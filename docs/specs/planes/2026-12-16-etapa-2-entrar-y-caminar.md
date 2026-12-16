@@ -2,16 +2,16 @@
 
 > **Para quien lo ejecute con agentes:** SUB-SKILL OBLIGATORIA: usar superpowers:subagent-driven-development o superpowers:executing-plans, tarea por tarea. Los pasos llevan casillas (`- [ ]`).
 
-**Estado: aprobado. El usuario lo mergeó el 2026-12-16.** Lo escribió Claude con lo ya decidido. Lo que propuso por su cuenta está marcado, y se aprobó con el resto, sin discutirlo punto por punto: se ajusta con las pruebas.
+**Estado: aprobado. El usuario lo mergeó el 2026-12-16.** El mismo día se sumó la tarea 13b, la codificación del texto, por decisión suya: [`codificacion-del-texto.md`](../codificacion-del-texto.md). Lo escribió Claude con lo ya decidido. Lo que propuso por su cuenta está marcado, y se aprobó con el resto, sin discutirlo punto por punto: se ajusta con las pruebas.
 
 **Objetivo:** que dos clientes 1.02i originales entren con su cuenta a `mu-world`, creen un personaje y se vean caminar en Lorencia. Las cuentas, los personajes y la lista de mundos viven en PostgreSQL.
 
 **Arquitectura:** cada paquete se describe en un archivo de `protocols/webzen-1.02i/`, y un generador del repositorio escribe el Rust, las pruebas y las páginas. `mu-world` tiene un hilo común, sin `async`, que es dueño del mundo (`game`): las conexiones y la base son tareas de tokio que le mandan mensajes y reciben hechos, y el hilo nunca espera a nadie. Todo el SQL está en `storage`. `mu-login` y `mu-world` no se hablan: se encuentran en la base.
 
-**Tecnología:** la de la etapa 1, más `sqlx` 0.9, `uuid` 1, `argon2` 0.6, `regex` 1, `slotmap` 1.1, `ratatui` 0.30 y `crossterm` 0.29 (versiones de [`librerias.md`](../librerias.md)). PostgreSQL 18.
+**Tecnología:** la de la etapa 1, más `sqlx` 0.9, `uuid` 1, `argon2` 0.6, `regex` 1, `slotmap` 1.1, `ratatui` 0.30, `crossterm` 0.29 y `encoding_rs` 0.8 (versiones de [`librerias.md`](../librerias.md)). PostgreSQL 18.
 
 **Diseño:** [`2026-12-15-servidor-rust-design.md`](../2026-12-15-servidor-rust-design.md)
-**Lo que este plan lleva a tareas:** [`protocolos-por-version.md`](../protocolos-por-version.md), [`librerias.md`](../librerias.md), [`caidas-y-respaldos.md`](../caidas-y-respaldos.md) (lo que pone en la etapa 2), [`reconexion.md`](../reconexion.md), [`entrada-y-vip.md`](../entrada-y-vip.md) (entrar, sin el permiso), [`base-de-datos.md`](../base-de-datos.md), [`reglas-de-nombres-de-jugadores.md`](../reglas-de-nombres-de-jugadores.md), [`registro.md`](../registro.md) y los errores 4, 18 a 21, 25 y 28 de [`errores-del-1.02i.md`](../errores-del-1.02i.md).
+**Lo que este plan lleva a tareas:** [`protocolos-por-version.md`](../protocolos-por-version.md), [`librerias.md`](../librerias.md), [`caidas-y-respaldos.md`](../caidas-y-respaldos.md) (lo que pone en la etapa 2), [`reconexion.md`](../reconexion.md), [`entrada-y-vip.md`](../entrada-y-vip.md) (entrar, sin el permiso), [`base-de-datos.md`](../base-de-datos.md), [`reglas-de-nombres-de-jugadores.md`](../reglas-de-nombres-de-jugadores.md), [`codificacion-del-texto.md`](../codificacion-del-texto.md), [`registro.md`](../registro.md) y los errores 4, 18 a 21, 25 y 28 de [`errores-del-1.02i.md`](../errores-del-1.02i.md).
 **Contrato con el original:** lo trae la tarea 1 a `docs/specs/evidencia/gameserver.md` (en adelante, «la evidencia»). Hasta entonces está en los repositorios de investigación.
 
 ## Qué entra y qué no
@@ -45,6 +45,7 @@
 | **Se acepta la licencia Zlib, y la base se usa con `sqlx`** | 2026-12-16, al escribir este plan |
 | **Los mapas van convertidos, dentro del repositorio:** un archivo propio en `generations/season-1`, sacado del `Terrain<N>.att` del servidor. Se preguntó por Lorencia; Noria sigue el mismo criterio porque ahí nace la elfa | 2026-12-16, al escribir este plan |
 | **El nombre de un personaje borrado queda reservado** los 30 días | 2026-12-16, al escribir este plan |
+| **El texto del cliente se lee en la codificación que declara cada servidor.** El mecanismo, antes de la tarea 14. Contraseñas y nombres siguen en ASCII hasta la tarea 23 | 2026-12-16, [`codificacion-del-texto.md`](../codificacion-del-texto.md) |
 
 **Propuestas de Claude, aprobadas con este plan**
 
@@ -56,7 +57,7 @@
 | Código personal, para borrar un personaje | Se carga al crear la cuenta por consola, y se guarda como la contraseña | No pedirlo |
 | Quién crea las tablas | `mu-login` y `mu-world` aplican las migraciones al arrancar | Un comando aparte |
 | Fechas | Las comparaciones se hacen en SQL. No se suma `time` ni `chrono` | Sumar una de las dos |
-| `num_enum`, `bitflags`, `encoding_rs`, `governor`, `rand` | No se suman todavía: nada de esta etapa las necesita. Los nombres son ASCII por el patrón | |
+| `num_enum`, `bitflags`, `governor`, `rand` | No se suman todavía: nada de esta etapa las necesita | |
 | Pantalla | En `runtime`, detrás de una característica que prende `mu-world`. `mu-login` sigue con líneas | Las dos con pantalla |
 | Cuántos jugadores tiene que aguantar un mundo | **Sin meta: solo lo sabe el usuario.** La tarea 22 mide y anota | Fijar una meta antes |
 
@@ -66,7 +67,7 @@
 | | |
 |---|---|
 | Programas y crates | `apps/mu-world`, `tools/protocol-gen`, `crates/storage`, `crates/game`, `crates/content` |
-| Dependencias | `sqlx`, `uuid`, `argon2`, `regex`, `slotmap`, `ratatui`, `crossterm`. En el CI, `sqlx-cli` |
+| Dependencias | `sqlx`, `uuid`, `argon2`, `regex`, `slotmap`, `ratatui`, `crossterm`. En el CI, `sqlx-cli`. **`encoding_rs`, sumada con la tarea 13b:** la aprueba el merge del PR que la trae, no el del plan original |
 | Licencia | Zlib, en `deny.toml` |
 | Esquema | Migraciones con `accounts`, `worlds`, `characters` y `account_sessions`, como en [`schema_draft.sql`](../sql/schema_draft.sql), con tres cambios: `worlds.is_listed`, `worlds.is_accepting_players` y `characters.deleted_at` (un personaje borrado no ocupa lugar: su `slot` queda vacío) |
 | Tabla de `AGENTS.md` | `protocol-gen`: nada nuestro. `storage` y `game`: nada nuestro. `content`: `game`. `mu-login` suma `storage`. `mu-world`: todas |
@@ -126,7 +127,7 @@ mu-server/
   protocols/webzen-1.02i/{profile.toml,connect/*.toml,game/*.toml}
   docs/protocols/webzen-1.02i/        generated: one page per message and the index
   tools/protocol-gen/                 reads protocols/, writes Rust, tests and pages
-  crates/protocol/src/{world_code.rs,cipher/,profiles/webzen_1_02i/{mod,connect,game}.rs}
+  crates/protocol/src/{world_code.rs,text_encoding.rs,cipher/,profiles/webzen_1_02i/{mod,connect,game}.rs}
   crates/obfuscation/src/game.rs
   crates/runtime/src/{outbox,watchdog}.rs  crates/runtime/src/screen/
   crates/storage/{migrations/,src/{lib,database,accounts,worlds,characters,sessions}.rs}
@@ -624,6 +625,55 @@ pub async fn serve<S: Session>(listener: TcpListener, service: Service, open: im
 
 - [ ] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa; las pruebas de `mu-login` no cambian. **Paso 5:** commit `runtime: encrypted connections with a bounded outbox`.
 
+### Tarea 13b: la codificación del texto
+
+Sumada el 2026-12-16 por decisión del usuario: [`codificacion-del-texto.md`](../codificacion-del-texto.md). Es protocolo, como el bloque A; va acá porque la tarea 14 es la primera que la usa.
+
+**Archivos:** `Cargo.toml`, `crates/protocol/{Cargo.toml,src/{lib,text_encoding}.rs,src/profiles/wire.rs,tests/text_encoding.rs}`, `tools/protocol-gen/src/{model,check,rust,tests_out,pages}.rs`, `protocols/webzen-1.02i/game/{login,character-list,select-character}.toml`, lo que el generador vuelve a escribir, `docs/differences.md`
+
+**Suma al formato:** `charset = "client"` en un campo `text` o `secret`: es texto del jugador y viaja en la codificación del servidor. Sin él, el campo es un identificador, y es ASCII en cualquier servidor. Lo llevan la contraseña y los nombres de personaje. La cuenta, la versión, el serial y la dirección quedan sin él.
+
+**Deja listo:**
+
+```rust
+pub enum TextEncoding { Ascii, Windows1252, Utf8 }      // a closed list: a page joins it with its test
+impl FromStr for TextEncoding                           // "ascii", "windows-1252" and "utf-8", the names the configuration uses
+impl TextEncoding {
+    pub fn decode(self, bytes: &[u8]) -> Option<String>;    // None: not text in this encoding
+    pub fn encode(self, text: &str) -> Option<Vec<u8>>;     // None: a letter this encoding does not have
+}
+// a message with a `charset = "client"` field takes the encoding; the others do not change
+impl Login { pub fn read(packet: &Packet, encoding: TextEncoding) -> Result<Option<Login>, ReadError>; }
+impl CharacterList { pub fn write(&self, encoding: TextEncoding) -> Result<Packet, WriteError>; }
+```
+
+- **Estricto en los dos sentidos.** Lo que no se puede leer es `NotText`. Lo que no entra en la página es un error nuevo al escribir, que no muestra un secreto. Nunca `U+FFFD`, `?` ni la letra más parecida.
+- **Los largos se miden en bytes ya codificados.**
+- **Un identificador es ASCII al leer y al escribir.** Hoy `Writer::text` y `Writer::secret` dejan salir el UTF-8 del `String` sin comprobarlo.
+- **No cambia qué se acepta:** la contraseña sigue en ASCII imprimible y el nombre en su patrón. Eso se decide después de la tarea 23.
+- Los caracteres de control los rechaza la regla de cada campo, no esta tarea.
+- `crates/protocol` no lee la configuración: la codificación le llega como dato.
+- Los ejemplos de los archivos siguen en ASCII, así el generador no necesita la librería. Las pruebas generadas usan `Ascii`.
+- Antes de escribir, leer la documentación de `encoding_rs` en su crate (Context7 no la tiene). Su `encode` reemplaza lo que no entra por `&#NNN;` y solo avisa con una bandera; sus nombres de página toman `ascii` y `latin1` como Windows-1252.
+
+- [ ] **Paso 1: pruebas a mano, que fallan.** Los bytes salen de la investigación del cliente: pegados en una ventana del original, `é` da `E9` y `€` da `80`.
+
+```rust
+#[test] fn reads_an_accent_in_the_page_of_the_server()          // windows-1252: 4A 6F 73 E9 -> "José"
+#[test] fn writes_the_euro_sign_as_the_client_does()            // windows-1252: "€" -> 80
+#[test] fn refuses_to_write_a_letter_the_page_does_not_have()   // windows-1252: "漢" is an error, never 3F
+#[test] fn refuses_bytes_that_are_not_utf_8()                   // utf-8: 4A 6F 73 E9 is NotText, never "Jos\u{FFFD}"
+#[test] fn ascii_refuses_any_other_byte_in_both_directions()    // "sesión" is not written; E9 is not read
+#[test] fn measures_a_field_in_encoded_bytes()                  // ten "ñ" fit in 10 bytes of windows-1252 and not of utf-8
+#[test] fn an_identifier_is_ascii_in_every_encoding()           // a host with "ñ" is refused even with utf-8
+#[test] fn any_byte_of_windows_1252_comes_back_unchanged()      // 01 to FF: what one client sends, another receives
+#[test] fn a_password_with_an_accent_is_never_printed()
+#[test] fn knows_only_the_names_of_the_configuration()          // "latin1" and "cp1252" are refused
+proptest! { fn reading_text_never_panics(bytes in vec(any::<u8>(), 0..64)) }
+```
+
+- [ ] **Paso 2:** falla. **Paso 3:** implementar y regenerar; `cargo run -p protocol-gen -- --check` pasa. **Paso 4:** pasa; las pruebas de `mu-login` no cambian. **Paso 5:** anotar en `docs/differences.md` que el original no interpreta el texto y el nuevo rechaza lo que no es de la codificación declarada; commit `feat(protocol): read and write text in the encoding of the server`.
+
 ### Tarea 14: `mu-world`, el programa y el hilo del mundo
 
 **Archivos:** `apps/mu-world/{Cargo.toml,src/{main,lib,args,config,program,command,world_thread,registry}.rs,tests/behavior/}`, `config/mu-world.example.toml`, `Dockerfile`, `compose.yaml`, `tests/architecture/tests/dependencies.rs`, `AGENTS.md`, `README.md`
@@ -644,6 +694,7 @@ listen = "0.0.0.0:55901"
 obfuscation = true
 version = "1.02.09"
 serial = "MULORDSVERSAO102"
+text_encoding = "windows-1252"   # how the players of this server write text: "ascii", "windows-1252" or "utf-8"
 ```
 
 ```rust
@@ -657,6 +708,7 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, std::thre
 - El hilo es un `std::thread` que lee con `blocking_recv`. Una tarea le manda `Time`. Cada hecho se pasa a paquetes (`profile.rs`) y va al `Outbox` de quien lo tiene que ver.
 - **Al arrancar:** leer la configuración y la generación, aplicar las migraciones, anunciar el mundo, borrar las sesiones propias, y recién entonces aceptar jugadores. Renueva su fila cada 10 s. Si la renovación contesta `Replaced`, se apaga.
 - **Al apagar** (`shutdown`, `quit`, Ctrl+C o `SIGTERM`): deja de aceptar, avisa la cuenta regresiva con un `0D`, cierra las conexiones, borra sus sesiones y retira el mundo. Con 60 s de límite.
+- **El texto que escribe el servidor** (los avisos) se convierte con `text_encoding` al arrancar. Si alguno no entra en esa codificación, el programa no arranca y dice cuál.
 - `compose.yaml`: el servicio `mu-world`, con `stop_grace_period: 90s` y `restart: unless-stopped`.
 
 - [ ] **Paso 1: pruebas que fallan**
@@ -664,6 +716,8 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, std::thre
 ```rust
 #[test] fn reads_the_example()                                      // config
 #[test] fn rejects_a_host_the_client_cannot_read()                  // 16 bytes
+#[test] fn rejects_a_text_encoding_it_does_not_know()               // "latin1"
+#[test] fn rejects_a_notice_its_text_encoding_cannot_write()        // "sesión" with ascii; the error names the notice
 #[test] fn rejects_obfuscation_in_a_build_without_it()
 #[test] fn a_player_gets_at_most_its_share_of_messages_per_turn()   // world_thread: the rest wait for the next turn
 // with the real program and the database
@@ -713,6 +767,8 @@ fn too_many_failures_for_an_account_refuse_it_from_any_connection()
 fn a_login_in_clear_is_closed()
 fn a_full_world_says_so()                                // 04
 fn a_stopped_database_is_named_and_is_not_a_missing_account()      // a notice and 07; with the database back, 01
+fn a_notice_with_an_accent_arrives_in_the_encoding_of_the_server() // windows-1252: "ó" travels as F3, one byte
+fn a_password_the_encoding_cannot_read_is_a_wrong_password()       // utf-8 and a lone E9: C1 05 F1 01 00, and the connection stays
 fn the_password_never_reaches_the_log()
 fn a_walk_before_the_login_closes_the_connection()
 fn a_connection_that_never_logs_in_is_closed_after_30_seconds()
@@ -755,7 +811,7 @@ fn every_cut_is_logged_with_who_closed_and_the_last_message()
 **Usa:** `content::{ClassData, CharacterRules}`, `storage::{list_characters, create_character, delete_character, restore_character, purge_deleted_characters}`.
 
 - **Lista:** un registro de `0x22` bytes por personaje. Sin ítems todavía, el equipo va vacío. El byte 4 dice hasta qué clase se puede crear.
-- **Crear:** el nombre cumple el patrón (`regex`); la clase existe y la cuenta cumple lo que pide; va al primer lugar libre. Resultados: 1 creado, 0 rechazado, 2 sin lugar.
+- **Crear:** el nombre se lee con la codificación del servidor (tarea 13b) y cumple el patrón (`regex`); la clase existe y la cuenta cumple lo que pide; va al primer lugar libre. Resultados: 1 creado, 0 rechazado, 2 sin lugar.
 - **Borrar:** pide el código personal, comprobado como la contraseña. Es un borrado suave. Resultados: 1 borrado; código equivocado, el 2, que es lo que manda el GameServer (el cliente muestra lo mismo para cualquier otro número que no sea 0, 1 ni 3).
 - En `mu-login`: la orden `character restore <nombre>`, y una limpieza por día de lo borrado hace más de 30.
 
@@ -768,6 +824,7 @@ fn a_created_character_is_in_the_next_list()             // result 1, with its n
 fn the_sixth_character_has_no_place()                    // 2
 fn a_name_already_taken_or_outside_the_pattern_is_refused()   // 0: "tester" against "Tester"; two letters; a space
 fn webzen_and_gm_are_common_names()                      // "Webzen", "webzen1" and "GM" are created
+fn a_name_with_an_accent_is_refused_by_the_pattern()     // 0: "José" in windows-1252; the connection stays
 fn a_magic_gladiator_needs_its_level_220_character()
 fn a_dark_lord_is_born_with_25_of_command()
 fn deleting_with_the_wrong_code_deletes_nothing()
@@ -912,6 +969,7 @@ No tiene meta: cuántos jugadores tiene que aguantar un mundo lo dice el usuario
 - [ ] **Paso 1: sin ofuscación,** con MuRet compilado con `-DMU_XOR_REMAP=OFF`: ingresa, crea un personaje y camina.
 - [ ] **Paso 2: dos clientes originales.** Cada uno ingresa con su cuenta, crea un personaje, entra en Lorencia, y cada uno ve caminar al otro.
 - [ ] **Paso 3:** los avisos: contraseña equivocada, cuenta bloqueada, mundo lleno, la base frenada, el sexto personaje, un nombre tomado y borrar con el código equivocado. Anotar qué texto muestra el cliente en cada uno.
+- [ ] **Paso 3b: el texto.** Con el teclado, pedir crear un personaje «José» y otro «Ñandú», e ingresar con una contraseña que lleve «ñ». Anotar los bytes del nombre que llegan y qué contesta el cliente; la contraseña no se anota. Con ese dato se decide qué letras aceptan contraseñas y nombres ([`codificacion-del-texto.md`](../codificacion-del-texto.md)).
 - [ ] **Paso 4:** cortar la red de un cliente y volver a entrar antes de 60 s: aparece donde estaba, y el otro no lo vio irse. Ingresar con la misma cuenta desde el otro cliente: gana el de adentro.
 - [ ] **Paso 5:** `shutdown 30`: los dos ven la cuenta regresiva y la lista muestra el mundo cerrado. `kill -9`: el mundo vuelve y los dos entran.
 - [ ] **Paso 6:** devolver `ConnectIp` y comprobarlo. Commit `stage 2 verified`.
