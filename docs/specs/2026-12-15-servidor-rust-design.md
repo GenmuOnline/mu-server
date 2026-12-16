@@ -1,6 +1,6 @@
 # Servidor de MU en Rust: diseño
 
-Versión 4, 2026-12-15. **Falta la aprobación del usuario. Todavía no hay código.**
+Versión 5, 2026-12-16. **No quedan decisiones abiertas. Falta la aprobación del usuario para programar.**
 Une lo investigado de los ocho programas viejos, el plan de octubre y la arquitectura elegida. Fable y Astra revisaron la versión 1. Esta no la revisó nadie entera; sobre las decisiones abiertas opinaron los dos, a ciegas.
 
 ## Para qué
@@ -9,7 +9,7 @@ Un servidor de MU Online **nuevo**, hecho en Rust a partir de lo que se pudo rec
 | Del 1.02i se toma | No se toma |
 |---|---|
 | Lo que el jugador ve: mensajes, números, reglas, eventos | Cómo está hecho |
-| Las reglas escondidas en la base y en programas auxiliares | Comandos ocultos. ◇ Errores que pierden datos o permiten trampas |
+| Las reglas escondidas en la base y en programas auxiliares | Comandos ocultos. Errores que pierden datos o permiten trampas |
 
 Las dos listas están en [`que-se-rescata.md`](que-se-rescata.md). Cada diferencia queda anotada, con la prueba que la muestra.
 
@@ -20,11 +20,9 @@ Las dos listas están en [`que-se-rescata.md`](que-se-rescata.md). Cada diferenc
 | | |
 |---|---|
 | **El usuario** | Rust, sin etapa en C++ moderno. Consola. Dos programas, `mu-login` y `mu-world`. PostgreSQL con nombres nuevos. Lua y recarga en caliente. Cliente 1.02i original. La ofuscación del cliente, opcional y con ese nombre. Arquitectura D. Nada se crea hasta que se necesite. Es una recreación, y el comando oculto que borra tablas no existe. Subservidores sin duplicar programas ni datos, y se reinicia uno sin desconectar a los otros. `mu-login` administra los servidores. Entrada y VIP como OpenMU por ahora; a futuro, un canal con tiempo a la vista, como el Gold Channel. Mensajes privados y de gremio entre subservidores. El asedio, en uno fijo. Los demás eventos, configurables como en OpenMU |
-| **Abierto** | El hilo único por `mu-world` y si la base empieza vacía. En [`decisiones-abiertas.md`](decisiones-abiertas.md) |
+| **El usuario, 2026-12-16** | Un solo hilo del juego por `mu-world`. La base empieza vacía. Con esto no queda ninguna decisión abierta: [`decisiones-abiertas.md`](decisiones-abiertas.md) |
 | **El usuario, en su documento** | [Subservidores](subservidores.md), [entrada y VIP](entrada-y-vip.md), [resets](resets.md), [reconexión](reconexion.md), [administradores](administradores.md), [nombres](reglas-de-nombres-de-jugadores.md) y los [errores del 1.02i](errores-del-1.02i.md) |
 | **Propuesto por Claude, sin discutir** | Todo lo demás: las crates, los límites de conexión, cómo se guarda, el esquema, los cuatro tipos de script y el orden de las etapas |
-
-**Este borrador está escrito con una opción de cada decisión abierta, para que se pueda leer entero. No quiere decir que esté elegida.** Van marcadas con ◇. Si se elige otra, se reescribe esa parte.
 
 La arquitectura se comparó en [`arquitecturas.md`](arquitecturas.md): un servidor por generación, un núcleo con datos por versión, una línea de tiempo, y la D, que eligió el usuario.
 
@@ -38,7 +36,7 @@ La arquitectura se comparó en [`arquitecturas.md`](arquitecturas.md): un servid
 - **`mu-login`** da la lista de mundos y administra cuentas por consola.
 - **`mu-world`** es el juego. La contraseña llega acá: así funciona el cliente original.
 - **`mu-login` administra los servidores** (pedido por el usuario): lista, reparto de carga y, más adelante, cola. La entrada y el VIP siguen a OpenMU: un permiso con vencimiento en la cuenta, que el mundo comprueba después de la contraseña. Detalle en [`entrada-y-vip.md`](entrada-y-vip.md).
-- ◇ **Entre ellos no se hablan directo: usan la base.** El mundo renueva su fila; si deja de hacerlo, sale de la lista.
+- **Entre ellos no se hablan directo: usan la base** (propuesto por Claude). El mundo renueva su fila; si deja de hacerlo, sale de la lista.
 - Son dos para poder reiniciar el mundo sin cortar la entrada.
 
 **Subservidores** (decidido por el usuario): con y sin PvP, VIP y otros, y reiniciar uno no desconecta a los demás. Cada uno es el mismo `mu-world` abierto con su archivo, sobre la misma base. Los cambios de gremio se avisan por la base. Detalle en [`subservidores.md`](subservidores.md).
@@ -82,13 +80,13 @@ Comparación con OpenMU, TrinityCore y AzerothCore en [`conexiones.md`](conexion
 
 ## Entrar
 - **Primero la contraseña; después, si ya está conectada.**
-- ◇ **Si la cuenta ya está adentro,** se comprueba si esa conexión responde: si responde, gana; si no, el nuevo retoma el personaje. Detalle en [`reconexion.md`](reconexion.md).
+- **Si la cuenta ya está adentro,** se comprueba si esa conexión responde: si responde, gana; si no, el nuevo retoma el personaje. Detalle en [`reconexion.md`](reconexion.md).
 - **Los fallos se cuentan por cuenta y por dirección,** no solo por conexión.
 - **Si la base no contesta, lo dice.** No contesta «no existe».
 - La sesión se borra junto con el último guardado, así que reingresar rápido nunca carga datos viejos.
 
 ## Concurrencia
-1. ◇ **Un hilo común, sin `async`, es dueño del mundo.** Red y base son tareas aparte que le mandan mensajes. El paso del tiempo también es un mensaje.
+1. **Un hilo común, sin `async`, es dueño del mundo.** Red y base son tareas aparte que le mandan mensajes. El paso del tiempo también es un mensaje.
 2. **El mundo nunca espera a nadie.** Pide y sigue; la respuesta llega después.
 3. **Cada mapa es dueño de lo suyo desde el principio**, aunque corran en un hilo. Repartirlos después no obliga a rediseñar.
 4. **Los identificadores llevan número de uso:** una respuesta atrasada no le llega a quien ocupó el mismo lugar.
@@ -159,7 +157,7 @@ Esquema en [`schema_draft.sql`](sql/schema_draft.sql), probado en PostgreSQL 18,
 - Contraseñas con Argon2id, comprobadas fuera del hilo del mundo.
 - Cada sistema trae sus tablas cuando se construye.
 
-◇ **La base nueva empieza vacía** y no hay importador.
+**La base nueva empieza vacía** y no hay importador (decidido por el usuario).
 
 **El GameServer viejo no se usa** (decidido por el usuario).
 
@@ -172,7 +170,7 @@ Esquema en [`schema_draft.sql`](sql/schema_draft.sql), probado en PostgreSQL 18,
 | **2. Entrar y caminar** | `mu-world`, cuentas y personajes en PostgreSQL | Dos clientes se ven caminar en Lorencia. Prueba de carga con cifrado |
 | **3. Ítems** | Inventario, tiendas, baúl, comercio, guardado | Cortar la conexión o la base en cualquier paso no crea ni pierde nada |
 | **4. Combate** | Monstruos, habilidades, experiencia, grupos, fórmulas en Lua | Mismos números que el 1.02i. Prueba de carga con monstruos |
-| **5. Sistemas y eventos** | Mezclas, misiones, gremios ◇, Blood Castle, Devil Square y lo propio de MyDll, de a uno | Cada uno, completo, de la entrada al premio |
+| **5. Sistemas y eventos** | Mezclas, misiones, gremios, Blood Castle, Devil Square y lo propio de MyDll, de a uno | Cada uno, completo, de la entrada al premio |
 | **6. Abrir** | Respaldos, administración y prueba larga con gente | Se puede dejar prendido |
 
 Cada etapa tiene su propio plan, que se escribe al llegar. El de la primera ya está: [La lista de mundos](planes/2026-12-15-etapa-1-lista-de-mundos.md).
@@ -181,7 +179,7 @@ Cada etapa tiene su propio plan, que se escribe al llegar. El de la primera ya e
 Funciones sueltas contra el C++ (solo la durabilidad son 32.768 casos), paquetes contra los capturados, la misma conversación contra los dos servidores, y jugando al cerrar cada etapa.
 
 - Si la reconstrucción y el ejecutable original no coinciden, manda el ejecutable.
-- ◇ **Si lo que hace el ejecutable es un error** (pierde datos, permite trampa, o contradice lo que le dice al jugador), se hace lo que quiso hacer y se anota.
+- **Si lo que hace el ejecutable es un error** (pierde datos, permite trampa, o contradice lo que le dice al jugador), se hace lo que quiso hacer y se anota.
 
 ## Riesgos
 

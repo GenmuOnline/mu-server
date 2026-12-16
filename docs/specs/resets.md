@@ -72,7 +72,7 @@ Un archivo, `scripts/reset.lua`, con dos funciones. Las dos reciben al personaje
 | Campo | Qué es | Si no está |
 |---|---|---|
 | `level` | con qué nivel queda | 1 |
-| `keep_stats` | conserva lo repartido, o vuelve al inicio de su clase | `true` |
+| `stats` | `"keep"` los conserva; `"reset"` los borra y vuelve al inicio de su clase; o una tabla con **el valor exacto de cada uno** | `"keep"` |
 | `points` | puntos para repartir | 0 |
 | `points_mode` | `"add"` los suma a los que tenía; `"replace"` los reemplaza | `"add"` |
 | `go_to_town` | lo manda al pueblo | `true` |
@@ -93,7 +93,7 @@ function reset.requirements(character)
 end
 
 function reset.result(character)
-    return { level = 1, keep_stats = true }
+    return { level = 1, stats = "keep" }
 end
 
 return reset
@@ -112,7 +112,7 @@ end
 function reset.result(character)
     return {
         level = 10,
-        keep_stats = false,
+        stats = "reset",
         points = 1500 * (character.resets + 1),
         points_mode = "replace",
         back_to_selection = true,
@@ -131,6 +131,46 @@ return reset
 **Lo que el servidor rechaza, diga lo que diga el script:** un campo con un nombre que no existe, números negativos o con decimales, un nivel fuera de rango, un ítem que no existe, y pasar los 64.000 por atributo. Un script así no se carga, y sigue el anterior. Si falla con un jugador, ese reset no se hace, no se cobra, y la consola dice por qué.
 
 **Cómo se prueba:** un comando de consola muestra qué pediría y qué daría el script a un personaje, sin hacerlo.
+
+### Más ejemplos
+**Progresivo, por tramos:** más resets, más nivel, más caro y más puntos.
+
+```lua
+local tiers = {
+    { from = 50, level = 400, zen = 100_000_000, points = 800 },
+    { from = 10, level = 380, zen = 25_000_000, points = 500 },
+    { from = 0, level = 350, zen = 5_000_000, points = 300 },
+}
+
+local function tier_of(resets)
+    for _, tier in tiers do
+        if resets >= tier.from then return tier end
+    end
+    error("no tier")
+end
+```
+
+**Borra la mitad de cada atributo:**
+
+```lua
+function reset.result(character)
+    local after = {}
+    for name, value in character.stats do after[name] = value // 2 end
+    return { stats = after, points = 100 }
+end
+```
+
+### Qué tan confiable es
+**Probado el 2026-12-16 con Luau en un programa descartable:** [30 scripts](evidencia/contrato-de-resets.md), 5 buenos y 25 malos a propósito. Los 25 se rechazaron. La primera versión del contrato tenía dos fallas, que salieron ahí y están corregidas.
+
+1. **Cada reset usa un motor de Lua nuevo.** El script no puede acordarse del jugador anterior. Cuesta 0,16 ms.
+2. **Límites:** 5 ms y 8 MB. Se corta aunque el script trate de atajar el error.
+3. **Ensayo al cargar:** se corre con las cinco clases, con y sin VIP, y cada cantidad de resets hasta el máximo, o hasta 1000 si no hay. Encuentra errores que solo aparecen en el reset 37, o solo con el Dark Lord. Puede tardar un segundo y medio: va **afuera del hilo del juego.**
+4. **Un atributo que la clase no tiene no aparece.** Si el script da valores exactos, tienen que estar todos los de esa clase.
+
+**Lo que no puede saber el servidor:** si las reglas son justas. Un reset que cuesta 0 es válido. Para eso está la muestra por consola.
+
+**Sin probar todavía:** que cobrar y aplicar sea todo junto también en la base. Se prueba al programarlo, cortando en cada paso.
 
 ## Qué permite configurar OpenMU
 Sirve de lista para elegir (`ResetConfiguration.cs`). Se pide con `/reset` o con un NPC.

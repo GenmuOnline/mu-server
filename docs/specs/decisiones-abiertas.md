@@ -1,4 +1,4 @@
-# Decisiones abiertas
+# Decisiones: todas tomadas
 
 2026-12-15, segunda versión. Hechos y opciones. El orden de las opciones no significa nada.
 
@@ -7,16 +7,16 @@ La primera versión la respondieron por separado [Fable](consultas/decisiones-fa
 **El proyecto:** un servidor nuevo de MU Online en Rust, hecho a partir de lo recuperado del 1.02i. Lo mantiene una persona con ayuda de agentes. Cliente 1.02i original, PostgreSQL, reglas en Lua que se recargan sin reiniciar, y dos programas: `mu-login` (lista de mundos) y `mu-world` (el juego). Tiene que poder avanzar a seasons posteriores.
 
 ## Lo que solo sabe el usuario
-1. **Cuántos jugadores a la vez se esperan.** Fable dice que sin ese dato no se cierran los puntos 1 a 4; Astra también lo pide.
-2. **Si hay otra copia de la base con jugadores que se quieran conservar.** Decide el punto 3.
-3. **Si alguien juega hoy en el servidor viejo.** Pesa en el punto 4.
+**Cuántos jugadores a la vez se esperan.** No frena nada: sirve para fijar cuánto puede tardar una respuesta.
 
 ## 1. Subservidores: decidido
 **El usuario (2026-12-16):** se reinicia uno sin desconectar a los de los otros. Cada subservidor es el mismo `mu-world` abierto aparte, sobre la misma base. Queda en [`subservidores.md`](subservidores.md), con lo que falta.
 
 **Entrada y VIP, decididos por el usuario** (2026-12-16): como OpenMU por ahora. En [`entrada-y-vip.md`](entrada-y-vip.md).
 
-## 2. Cómo se reparte el trabajo: falta confirmar
+## 2. Cómo se reparte el trabajo: decidido
+**El usuario (2026-12-16): un solo hilo del juego en cada `mu-world`.** El estado se guarda por mapa, para poder repartirlo si una prueba lo pide.
+
 **Fable y Astra, a ciegas y con los datos de WoW (2026-12-16): un hilo dueño del juego en cada `mu-world`.** Los dos descartan atender a cada jugador por separado con candados. Los dos dicen que, si el asedio lo llena, lo primero es que otros hilos hagan los cálculos (quién ve a quién, armar y cifrar paquetes), porque repartir mapas no alivia un mapa solo. Difieren en qué hacer si se llenan varios mapas: Astra, un hilo por grupo de mapas; Fable, los mapas en paralelo dentro de cada vuelta, como AzerothCore. Respuestas: [Fable](consultas/hilos-y-reconexion-fable.md), [Astra](consultas/hilos-y-reconexion-astra.md).
 
 **Los de WoW:** AzerothCore y TrinityCore, una vuelta con los mapas en paralelo y 1 hilo de fábrica; CMaNGOS, igual con 3; VMaNGOS reparte también adentro de un mapa, con 4.
@@ -36,7 +36,9 @@ La primera versión la respondieron por separado [Fable](consultas/decisiones-fa
 
 **Fable:** A, con el estado guardado por mapa para poder pasar a B. **Astra:** A, como punto de partida. Los dos cambiarían si una prueba con monstruos y combate no cumple el tiempo buscado, que **todavía no está fijado**.
 
-## 3. Los datos del servidor de hoy
+## 3. Los datos del servidor de hoy: decidido
+**El usuario (2026-12-16): la base empieza vacía.** No hay importador.
+
 **Hechos**
 - La copia del 2026-10-16 tiene 1 cuenta, 2 personajes, 1 baúl, 2 baúles extra y ningún gremio.
 - También tiene 1720 filas de estado de conexión y 543 de amigos, sin sus cuentas.
@@ -48,8 +50,6 @@ La primera versión la respondieron por separado [Fable](consultas/decisiones-fa
 | C. Importar una copia en cada etapa | El esquema se prueba temprano con datos reales | Mantener el importador en cada etapa |
 | D. Un ensayo temprano y la importación definitiva al final | Se prueba temprano, sin mantenerlo en cada etapa | Lo que cambie entre los dos puede traer sorpresas |
 | E. Usar la copia solo para probar el esquema | Se prueba temprano, sin comprometerse a conservar | Escribir una parte del importador |
-
-**Fable y Astra:** no eligen; falta el dato del usuario.
 
 ## 4. El GameServer viejo: decidido
 **El usuario (2026-12-16): no se usa, se reemplaza.** No comparte la base nueva ni se usa en la etapa 1.
