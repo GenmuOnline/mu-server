@@ -6,3 +6,4 @@ Whenever the new server does something different on purpose, it is recorded here
 |---|---|---|---|
 
 There are none yet: there is no server code.
+
