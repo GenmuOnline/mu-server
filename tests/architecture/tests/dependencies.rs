@@ -1,7 +1,9 @@
 //! Which crates of the project may use which.
 
-// clippy.toml allows `expect` in #[test] functions, not in their helpers.
-#![allow(clippy::expect_used)]
+#![allow(
+    clippy::expect_used,
+    reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
