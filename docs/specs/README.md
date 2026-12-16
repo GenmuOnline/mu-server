@@ -18,6 +18,7 @@
 | Conexiones: el original, OpenMU, TrinityCore y AzerothCore | [conexiones.md](conexiones.md) |
 | Paquetes del 1.02i | [paquetes.md](paquetes.md) |
 | Motor de Lua | [motor-de-lua.md](motor-de-lua.md) |
+| Librerías que ahorran trabajo, por etapa | [librerias.md](librerias.md) |
 | Administradores y GM | [administradores.md](administradores.md) |
 | Ítems | [items.md](items.md) |
 | Base de datos y nombres | [base-de-datos.md](base-de-datos.md), [nombres.md](nombres.md), [`sql/`](sql) |
