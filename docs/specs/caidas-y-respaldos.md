@@ -2,7 +2,7 @@
 
 2026-12-16. El usuario: hace falta un sistema que cuide los datos cuando el juego se corta por cualquier motivo, mirando cómo lo resuelven OpenMU, los emuladores de WoW y otros servidores populares.
 
-**Estado: propuesto por Claude, sin aprobar.** El usuario pidió este documento con las recomendaciones de Claude, para corregirlo en la revisión. Lo que dice «ya decidido» viene del [diseño](2026-12-15-servidor-rust-design.md); todo lo demás es propuesta.
+**Estado: el usuario tomó las seis [decisiones](#decisiones) el 2026-12-16; la 3 vale por ahora y se reevalúa.** El resto sigue siendo propuesta de Claude hasta que se apruebe en la revisión: el detalle de cada punto, los números del punto 9 y cuánto se conserva de los respaldos. Lo que dice «ya decidido» viene del [diseño](2026-12-15-servidor-rust-design.md).
 
 Citas: `om/` y `ac/` como en el [índice](README.md). `tc/` es TrinityCore, acá en `d5316bc`. `ra/` es rAthena `1c33058` (Ragnarok) y `fs/`, Forgotten Server `2beaf08` (Tibia). Salvo OpenMU, todos son GPL: ideas, nunca código.
 
@@ -63,7 +63,7 @@ Leído en el código, sin ejecutar ninguno. La comparación de intervalos y de c
 | B | **Guardar al morir,** como rAthena | Pierde menos experiencia en un pánico | No cubre las caídas sin aviso. Puede guardar un estado a medio cambiar |
 | C | **Un diario propio en disco:** cada cambio se anota antes de aplicarlo y se repite al arrancar | No pierde ni la experiencia | Es un segundo sistema de durabilidad para escribir y probar, cuando PostgreSQL ya trae el suyo. Ninguno de los proyectos leídos lo hace |
 
-**Se propone el A** (Claude). El B se descarta porque lo importante no puede depender de que el proceso llegue a correr algo al morir. El C, por la regla de no crear nada antes de necesitarlo.
+**Queda el A:** lo propuso Claude y es lo que sale de las decisiones 1 y 2 del usuario. El B se descarta porque lo importante no puede depender de que el proceso llegue a correr algo al morir. El C, por la regla de no crear nada antes de necesitarlo.
 
 ## Cómo queda
 
@@ -112,7 +112,11 @@ Un vigilante, en otro hilo, mira si el mundo dio una vuelta. Si pasa el tiempo l
 - **Una caída de la base no cuenta como un mundo muerto.** Frena a todos a la vez: ningún mundo tiene la base sana como para dar por muerto a otro. Cuando vuelve, cada mundo renueva su fila y guarda lo que tenía retenido antes de que se cumpla el plazo de otro.
 
 ### 6. Base caída
-Ya decidido: se sigue jugando, sin operaciones de ítems ni zen. Se agrega:
+Ya decidido: se sigue jugando, sin operaciones de ítems ni zen.
+
+**Vale por ahora (decisión 3).** El usuario eligió seguir jugando y pidió reevaluarlo. Cuándo, lo propone Claude: al cerrar la etapa 3, con la prueba de frenar PostgreSQL hecha, y otra vez antes de abrir. Hay que llegar con tres datos medidos: cuánto progreso sin guardar se junta por minuto de corte, cuánto tarda en guardarse todo cuando la base vuelve, y si alguien llegó a perder algo. La otra opción sigue siendo apagarse solo tras unos intentos.
+
+Mientras tanto, se agrega:
 
 - **El que sale queda en memoria hasta que su guardado final esté confirmado,** y su sesión sigue ocupada. Así nadie carga una copia vieja.
 - Lo pendiente de un personaje no se apila: queda un solo guardado, el más nuevo.
@@ -129,14 +133,44 @@ Hay dos fallas distintas: perder el disco, y arruinar los datos con la base sana
 | B | Copia base más [archivo continuo del registro de cambios](https://www.postgresql.org/docs/18/continuous-archiving.html) | Alrededor de un minuto, con [`archive_timeout`](https://www.postgresql.org/docs/18/runtime-config-wal.html) | Sí | Configurar una herramienta, espacio para el archivo y practicar la restauración |
 | C | La B más una réplica en otra máquina | Segundos | Sí | Una segunda máquina prendida |
 
-- **Se propone:** la A desde la primera vez que entre gente de verdad, aunque sea de prueba y en la etapa que sea; la B antes de abrir. La C queda afuera.
+- **Decidido (4):** la A desde la primera vez que entre gente de verdad, aunque sea de prueba y en la etapa que sea; la B antes de abrir. La C queda afuera.
 - **Solo lo sabe el usuario:** a qué máquina o servicio se copian, y cuántos días hacia atrás hay que poder volver. Sin una copia fuera de la máquina, ninguna opción cubre el disco roto.
 - `fsync` y `synchronous_commit` quedan prendidos, como vienen. Apagar `fsync` para ganar velocidad [puede corromper la base](https://www.postgresql.org/docs/18/wal-async-commit.html) si se cae la máquina.
-- **Un respaldo que nunca se restauró no cuenta.** La etapa 6 se cierra restaurando uno en una máquina limpia, a un minuto elegido.
+- **Un respaldo que nunca se restauró no cuenta.** El primero de cada noche se restaura una vez en una base vacía. La etapa 6 se cierra restaurando uno en una máquina limpia, a un minuto elegido.
 - La herramienta se elige en la etapa 6. Dato de hoy: el autor de [pgBackRest](https://pgbackrest.org/news.html) anunció en abril de 2026 que lo dejaba y en mayo que sigue, con patrocinadores.
 
+#### Cuánto se conserva, con qué tope y si se comprime
+El usuario pidió verlo en los otros proyectos antes de fijarlo.
+
+**Lo que se encontró**
+- **Ningún servidor de juego leído rota ni comprime respaldos de la base.** AzerothCore muestra un `mysqldump` a mano, sin comprimir (`ac/apps/docker/README.md:69`). OpenMU no trae nada en `deploy/`. El modelo sale de las herramientas de PostgreSQL.
+- **Sí le ponen tope a lo que anotan en la base,** por antigüedad. AzerothCore y TrinityCore borran cada 10 minutos, de su tabla de registros, lo que pasó los 14 días (`ac/…/worldserver.conf.dist:629`, `tc/…/worldserver.conf.dist:486`).
+- **O dejan elegir qué se anota.** rAthena anota todos los movimientos de ítems y permite filtrar por tipo, precio, cantidad, refinado o rareza (`ra/conf/log_athena.conf:74`); no se encontró que borre por antigüedad. AzerothCore, si se le prende el guardado de ítems borrados, guarda solo los de calidad y nivel altos, y no los borra nunca salvo que se le pongan días (`ac/…/worldserver.conf.dist:2898` y `:2913`).
+- **`pg_dump` ya comprime.** Su formato propio (`-Fc`) [viene comprimido con gzip y acepta lz4 y zstd](https://www.postgresql.org/docs/18/app-pgdump.html). No hace falta zipear aparte.
+- **Las herramientas de vuelta a un minuto traen la retención y la compresión.** pgBackRest, por ejemplo, [conserva por cantidad o por días, borra lo viejo recién después de una copia buena y comprime copias y registro de cambios](https://pgbackrest.org/configuration.html). Pide espacio para una copia más de las que se conservan.
+- **El tope no puede ser «dejar de copiar».** Si el archivo del registro de cambios falla o se llena, los archivos se juntan en el disco de la base. Cuando ese se llena, [PostgreSQL se apaga](https://www.postgresql.org/docs/18/continuous-archiving.html) hasta que alguien libere espacio: no pierde nada confirmado, pero nadie juega.
+- **Perder como mucho un minuto ocupa lugar.** Con `archive_timeout` en 60 segundos sale un archivo de 16 MB por minuto aunque casi no haya cambios: hasta unos 23 GB por día antes de comprimir. Lo que sobra de cada archivo [va en ceros](https://www.postgresql.org/docs/release/11.0/), para que comprima bien; cuánto queda no se midió.
+
+**Se propone** (Claude; los números no tienen otra base que su criterio)
+
+| | Respaldo de cada noche (A) | Vuelta a un minuto (B) |
+|---|---|---|
+| Compresión | La de `pg_dump -Fc`, como viene | La de la herramienta, para las copias y para el registro de cambios |
+| Se conserva | Los últimos 7 de cada noche y 4 de los domingos | Lo necesario para volver a cualquier minuto de los últimos 7 días |
+| Se borra lo viejo | Recién cuando el nuevo terminó bien y se pudo leer | Lo hace la herramienta, después de una copia buena |
+| Tope | Aviso cuando el disco de los respaldos pasa el 80 %. Nunca se borra el último respaldo bueno para hacer lugar | Lo mismo, más un aviso si el archivado falla o se atrasa ([`pg_stat_archiver`](https://www.postgresql.org/docs/18/monitoring-stats.html)) |
+
+- Nada de esto vive en `mu-world` ni en `mu-login`: es un comando programado al lado de la base.
+- Los 7 días son un valor de arranque. El número real es el que diga el usuario.
+- El respaldo de cada noche sigue cuando entre la B: es una segunda copia, en otro formato.
+- Un respaldo tiene los datos de los jugadores: se copia a un lugar privado, nunca al repositorio.
+- Los archivos de registro de los programas no son respaldos. Su rotación se decide con el registro, no acá.
+
 ### 8. Poder reparar a mano
-- **Historial de ítems:** una fila por movimiento (creado, comerciado, tirado, levantado, destruido), escrita en la misma transacción. Sirve para contestar un reclamo y para encontrar duplicados. Cuánto se conserva se decide en la etapa 3.
+Decidido (5): van los dos.
+
+- **Historial de ítems:** una fila por movimiento (creado, comerciado, tirado, levantado, destruido), escrita en la misma transacción. Sirve para contestar un reclamo y para encontrar duplicados.
+- **El historial necesita un tope,** porque crece con cada movimiento. Los dos caminos vistos están en el punto 7: borrar por antigüedad o anotar solo lo que vale. Claude propone borrar por antigüedad y anotar todo, porque un duplicado de algo barato también importa. Cuántos días, se decide en la etapa 3 midiendo cuánto crece.
 - **Borrado suave de personajes:** quedan un tiempo antes de borrarse del todo, como en los emuladores de WoW. Si el nombre queda reservado mientras tanto se decide con el borrado, en la etapa 2.
 
 ### 9. Números iniciales
@@ -153,6 +187,9 @@ Todos salen de la configuración. Los que dicen «propuesta» no tienen otra bas
 | Sesiones de un mundo que no renueva su fila | Dejan de bloquear a los 2 min | Propuesta |
 | Personaje borrado | 30 días | AzerothCore y TrinityCore |
 | `archive_timeout` | 60 s | La documentación de PostgreSQL sugiere «un minuto, más o menos» |
+| Respaldos de cada noche que se conservan | 7 diarios y 4 de los domingos | Propuesta |
+| Hasta cuándo se puede volver a un minuto exacto | 7 días | Propuesta, hasta que el usuario diga cuántos |
+| Aviso de espacio en el disco de los respaldos | Al 80 % | Propuesta |
 
 ### 10. Pruebas que tiene que pasar
 
@@ -179,19 +216,21 @@ Nada se programa antes de su etapa.
 | 4. Combate | Hitos de nivel, puntos y habilidades |
 | 5. Sistemas y eventos | Resets y misiones. Qué pasa con la entrada ya cobrada de un evento si el mundo se cae: no se revisó en los otros proyectos |
 | 6. Abrir | Respaldos con vuelta a un minuto, y el ensayo de restauración |
-| Cuando entre gente a probar | El respaldo de cada noche, sea la etapa que sea |
+| Cuando entre gente a probar | El respaldo de cada noche, con lo que se conserva y el aviso de espacio, sea la etapa que sea |
 
-## Decisiones a confirmar
-Las seis están redactadas arriba con la opción que propone Claude. El orden de las opciones no significa nada.
+## Decisiones
+**El usuario (2026-12-16)** eligió en las seis la opción que proponía Claude. El orden de las opciones no significa nada.
 
-| | Decisión | Opciones, con lo que gana y cuesta cada una | Propone Claude |
+| | Decisión | Opciones, con lo que gana y cuesta cada una | Decidió el usuario |
 |---|---|---|---|
 | 1 | Cuánta experiencia se puede perder en una caída | **1 minuto** (OpenMU): más escrituras. **5 minutos** (rAthena): menos escrituras. **10 minutos** (el original): casi gratis, pero el jugador lo nota | 1 minuto, más los hitos en el momento |
 | 2 | Qué hace el mundo ante un pánico | **Caerse y reiniciar** (WoW): simple y seguro, pero se desconectan todos. **Guardar todo antes de morir** (rAthena): pierde menos experiencia, pero puede guardar un estado roto. **Anotar el error y seguir** (OpenMU): nadie más lo nota, pero el mundo sigue con un estado dudoso | Caerse y reiniciar |
-| 3 | Qué se hace si la base sigue caída | **Seguir sin ítems hasta que vuelva** (diseño de hoy): un corte corto no se nota, pero se junta progreso sin guardar. **Apagarse solo** tras unos intentos (WoW): no se junta nada, pero un corte corto tira el mundo | Seguir, cerrar la entrada pasado un tiempo, y que apague el operador |
-| 4 | Respaldos | Las opciones A, B y C del punto 7. Falta saber dónde se copian y cuántos días hacia atrás hay que poder volver | A desde que entre gente; B antes de abrir |
+| 3 | Qué se hace si la base sigue caída | **Seguir sin ítems hasta que vuelva** (diseño de hoy): un corte corto no se nota, pero se junta progreso sin guardar. **Apagarse solo** tras unos intentos (WoW): no se junta nada, pero un corte corto tira el mundo | Seguir, cerrar la entrada pasado un tiempo, y que apague el operador. **Por ahora: se reevalúa** (punto 6) |
+| 4 | Respaldos | Las opciones A, B y C del punto 7 | A desde que entre gente; B antes de abrir. Pidió ver cuánto se conserva, con qué tope y si se comprime: está propuesto en el punto 7 |
 | 5 | Historial de ítems y borrado suave | **Sí:** un reclamo se puede comprobar y un duplicado se encuentra; cuesta una tabla, una columna y espacio. **No:** menos para mantener, y un reclamo queda en la palabra del jugador | Sí a los dos |
 | 6 | Los ítems que estaban en el piso cuando el mundo se cae | **Se borran:** simple, pero pierde el ítem quien lo tiró segundos antes para dárselo a otro. **Vuelven al que los tiró:** nadie pierde, pero hay que guardar quién lo tiró y resolver qué pasa si no le entra, y lo que cayó de un monstruo no tiene a quién volver | Se borran |
+
+**Falta que diga el usuario:** a qué máquina o servicio se copian los respaldos, y cuántos días hacia atrás hay que poder volver.
 
 ## Qué cambia en otros documentos, si se aprueba
 - **Diseño:** «Guardado» y «Conexiones» enlazan acá, y la etapa 6 nombra el ensayo de restauración.
@@ -202,7 +241,8 @@ Las seis están redactadas arriba con la opción que propone Claude. El orden de
 ## Qué se verificó y qué no
 - **Leído en el código:** OpenMU `7dd03ea`, AzerothCore `557c5d4`, TrinityCore `d5316bc`, rAthena `1c33058` y Forgotten Server `2beaf08`. No se ejecutó ninguno ni se provocó una caída.
 - **Leído en parte:** de TrinityCore, `src` y `contrib`; de rAthena, `src`, `conf` y `doc`. «No trae respaldos» y «no trae reinicio» valen para esas carpetas.
-- **Solo documentación:** PostgreSQL, Docker, `tokio` y Paper (Minecraft), en sus sitios o vía Context7. De CMaNGOS, solo su archivo de configuración, sin fijar versión: guarda cada 15 minutos.
+- **Solo documentación:** PostgreSQL, pgBackRest, Docker, `tokio` y Paper (Minecraft), en sus sitios o vía Context7. De CMaNGOS, solo su archivo de configuración, sin fijar versión: guarda cada 15 minutos.
+- **Respaldos:** no se hizo ninguno ni se midió ningún tamaño. Los 23 GB por día son una cuenta. Que rAthena no borra sus tablas de registro sale de no encontrarlo en `src`.
 - **Tomado de nuestros documentos, sin releer el desensamblado:** lo del 1.02i, de [`servidores/dataserver.md`](servidores/dataserver.md).
 - **Deducido, sin probar:** la cuenta de 50 escrituras por segundo, y que 10 segundos no alcancen para apagar un mundo lleno.
 - **Sin medir:** ninguno de los números propuestos del punto 9.
