@@ -9,11 +9,10 @@ use tokio::net::TcpSocket;
 use tokio::time::sleep;
 
 use crate::support::{
-    Client, LIST_REQUEST, PLAIN_LIST_OF_WORLD_0, SELECT_WORLD_0, TestServer, UNKNOWN_REQUEST, WORLD_0_ADDRESS, limits,
-    open_world_0, wait_until, world,
+    Client, LIST_REQUEST, PLAIN_LIST_OF_WORLD_0, SELECT_WORLD_0, SELECT_WORLD_1, TestServer, UNKNOWN_REQUEST,
+    WORLD_0_ADDRESS, limits, open_world_0, wait_until, world,
 };
 
-const SELECT_WORLD_1: [u8; 6] = [0xC1, 0x06, 0xF4, 0x03, 0x01, 0x00];
 const NOT_HTTP_BUT_LOOKS_LIKE_IT: &[u8] = b"GET / HTTP/1.1\r\n\r\n";
 
 async fn server_with(limits: Limits) -> TestServer {
@@ -93,7 +92,7 @@ async fn requests_within_the_limit_are_all_answered() {
     client.expect(&PLAIN_LIST_OF_WORLD_0.repeat(20)).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_request_split_in_two_is_answered_once() {
     let server = server_with(limits()).await;
     let mut client = Client::greeted(server.address).await;

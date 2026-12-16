@@ -70,69 +70,85 @@ mod tests {
     use super::*;
     use crate::config::example::{example, example_with};
 
-    fn scratch_file(name: &str, text: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mu-login-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        let path = dir.join("mu-login.toml");
-        std::fs::write(&path, text).expect("write config");
-        path
+    /// A configuration file in a folder of its own, removed when the test ends.
+    struct ScratchFile {
+        folder: PathBuf,
+        path: PathBuf,
     }
 
-    fn running_from(name: &str) -> (PathBuf, Config) {
-        let path = scratch_file(name, &example());
-        let running = config::load(&path).expect("good file");
-        (path, running)
+    impl ScratchFile {
+        fn new(name: &str, text: &str) -> Self {
+            let folder = std::env::temp_dir().join(format!("mu-login-{}-{name}", std::process::id()));
+            std::fs::create_dir_all(&folder).expect("temp dir");
+            let path = folder.join("mu-login.toml");
+            std::fs::write(&path, text).expect("write config");
+            Self { folder, path }
+        }
+    }
+
+    impl Drop for ScratchFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    fn running_from(name: &str) -> (ScratchFile, Config) {
+        let file = ScratchFile::new(name, &example());
+        let running = config::load(&file.path).expect("good file");
+        (file, running)
     }
 
     #[test]
     fn a_broken_file_is_refused_and_names_the_file() {
-        let (path, running) = running_from("broken");
-        std::fs::write(&path, "[client\nlisten =").expect("break the file");
-        let message = reload(&path, &running).expect_err("broken").to_string();
-        assert!(message.starts_with(&path.display().to_string()), "{message}");
+        let (file, running) = running_from("broken");
+        std::fs::write(&file.path, "[client\nlisten =").expect("break the file");
+        let message = reload(&file.path, &running).expect_err("broken").to_string();
+        assert!(message.starts_with(&file.path.display().to_string()), "{message}");
     }
 
     #[test]
     fn a_good_file_gives_the_new_list_and_needs_no_restart() {
-        let (path, running) = running_from("good");
-        std::fs::write(&path, example_with("state = \"open\"", "state = \"closed\"")).expect("edit the file");
-        let reloaded = reload(&path, &running).expect("reload");
+        let (file, running) = running_from("good");
+        std::fs::write(&file.path, example_with("state = \"open\"", "state = \"closed\"")).expect("edit the file");
+        let reloaded = reload(&file.path, &running).expect("reload");
         assert_eq!(reloaded.directory.entries()[0].load, 128);
         assert!(reloaded.restart_needed.is_empty());
     }
 
     #[test]
     fn changed_limits_and_launcher_version_ask_for_a_restart() {
-        let (path, running) = running_from("limits");
+        let (file, running) = running_from("limits");
         let edited = example_with("idle_seconds = 180", "idle_seconds = 60").replace("0.97.02", "0.97.03");
-        std::fs::write(&path, edited).expect("edit the file");
-        let reloaded = reload(&path, &running).expect("reload");
+        std::fs::write(&file.path, edited).expect("edit the file");
+        let reloaded = reload(&file.path, &running).expect("reload");
         assert_eq!(reloaded.restart_needed, ["client.launcher_version", "limits"]);
     }
 
     #[cfg(feature = "obfuscation")]
     #[test]
     fn a_reload_keeps_to_the_codes_the_running_obfuscation_can_send() {
-        let (path, running) = running_from("running-layer");
+        let (file, running) = running_from("running-layer");
         let edited = example_with("obfuscation = true", "obfuscation = false").replace("code = 0", "code = 25");
-        std::fs::write(&path, edited).expect("edit the file");
-        let message = reload(&path, &running).expect_err("code 25 is refused").to_string();
+        std::fs::write(&file.path, edited).expect("edit the file");
+        let message = reload(&file.path, &running)
+            .expect_err("code 25 is refused")
+            .to_string();
         assert!(message.contains("obfuscation stays on until a restart"), "{message}");
     }
 
     #[test]
     fn a_changed_log_asks_for_a_restart() {
-        let (path, running) = running_from("log");
-        std::fs::write(&path, example_with("level = \"info\"", "level = \"debug\"")).expect("edit the file");
-        let reloaded = reload(&path, &running).expect("reload");
+        let (file, running) = running_from("log");
+        std::fs::write(&file.path, example_with("level = \"info\"", "level = \"debug\"")).expect("edit the file");
+        let reloaded = reload(&file.path, &running).expect("reload");
         assert_eq!(reloaded.restart_needed, ["log"]);
     }
 
     #[test]
     fn a_changed_port_asks_for_a_restart() {
-        let (path, running) = running_from("restart");
-        std::fs::write(&path, example_with("44405", "44406")).expect("edit the file");
-        let reloaded = reload(&path, &running).expect("reload");
+        let (file, running) = running_from("restart");
+        std::fs::write(&file.path, example_with("44405", "44406")).expect("edit the file");
+        let reloaded = reload(&file.path, &running).expect("reload");
         assert_eq!(reloaded.restart_needed, ["client.listen"]);
     }
 }

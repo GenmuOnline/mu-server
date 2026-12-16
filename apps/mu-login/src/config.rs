@@ -440,8 +440,12 @@ mod tests {
 
     #[test]
     fn names_the_line_of_a_misspelled_field() {
+        let line = 1 + example()
+            .lines()
+            .position(|line| line == "visible = true")
+            .expect("the example shows `visible`");
         let message = message_of(&example_with("visible = true", "visibel = true"));
-        assert!(message.contains("line 21"), "{message}");
+        assert!(message.contains(&format!("line {line},")), "{message}");
         assert!(message.contains("visibel"), "{message}");
     }
 
