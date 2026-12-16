@@ -17,7 +17,7 @@ Pedido del usuario: buscar librerías populares que ayuden a armar el proyecto s
 | 2 a 4 | `rand`, `mlua` | El azar con semilla y el motor de Lua |
 
 - **El plan de la etapa 1 ya usa las más descargadas de Rust.** No hay que cambiar ninguna.
-- **Para una consola con pantalla, como la de Codex: `ratatui`.** No reemplaza a la consola de líneas de la tarea 8. Ver [La consola](#la-consola).
+- **Para una consola con pantalla, como la de Codex: `ratatui`.** Decidido por el usuario: entra en la etapa 2, con `mu-world`. No reemplaza a la consola de líneas de la tarea 8. Ver [La consola](#la-consola).
 - **Lo propio de MU se escribe acá:** el cifrado y la forma de cada mensaje. No hay ninguna librería popular para eso.
 - `sqlx`, `governor` y `slotmap` traen una licencia que `deny.toml` no lista. Ver [Licencias](#licencias).
 
@@ -165,7 +165,9 @@ Pedido del usuario (2026-12-16): una terminal linda, como la de Codex y Claude C
 | **A.** Una tarea aparte en la etapa 1, después de la 8 | La pantalla desde el principio | Hay poco para mostrar: mundos, conexiones y cierres. La decisión sobre Zlib se adelanta |
 | **B.** En la etapa 2, con `mu-world` | Hay jugadores, mundos y carga para mostrar. Zlib se decide una vez, junto con `sqlx` | La etapa 1 queda con líneas |
 
-**Opinión de Claude:** la B, con `Viewport::Inline`. La tarea 8 queda como está, porque la consola de líneas hace falta igual.
+**Decidido por el usuario (2026-12-16): la B.** La pantalla entra en la etapa 2, con `mu-world`. La tarea 8 queda como está, con líneas, y la licencia Zlib se decide entonces, junto con `sqlx`.
+
+**Opinión de Claude:** hacerla con `Viewport::Inline`, para no tapar el registro.
 
 ## Base de datos y cuentas (etapa 2)
 
@@ -263,7 +265,7 @@ Comprobado con `cargo-deny` 0.22.3 y el `deny.toml` de hoy, sobre un proyecto de
 
 | Etapa | Qué se decide |
 |---|---|
-| 1 | `rlimit` y `tempfile`. Si la tarea 7 usa el codec. Si la pantalla con `ratatui` entra ahora o en la etapa 2 |
-| 2 | `sqlx` y si se acepta Zlib. `argon2`, `uuid`, `regex`, `num_enum`, `bitflags`. `binrw` o `deku`, con la prueba de tres paquetes. `slotmap`. La página de códigos, para `encoding_rs` |
+| 1 | `rlimit` y `tempfile`. Si la tarea 7 usa el codec |
+| 2 | `sqlx` y si se acepta Zlib. La pantalla con `ratatui`, que ya está decidida para esta etapa. `argon2`, `uuid`, `regex`, `num_enum`, `bitflags`. `binrw` o `deku`, con la prueba de tres paquetes. `slotmap`. La página de códigos, para `encoding_rs` |
 | 3 y 4 | `rand`, `criterion`, y `pathfinding` contra lo que hace el original |
 | 6 | `tracing-appender`, `clap`. `rustyline` o `reedline`, si la consola de líneas sigue en uso |
