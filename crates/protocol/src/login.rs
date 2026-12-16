@@ -13,6 +13,7 @@ const SUBCODE_WORLD_ADDRESS: u8 = 0x03;
 const HELLO_BODY: u8 = 0x01;
 const LAUNCHER_ACCEPTED_BODY: u8 = 0x00;
 const ADDRESS_FIELD_LENGTH: usize = 16;
+const WORLD_LIST_ENTRY_LENGTH: usize = 4;
 
 /// What the address field holds at most: the last byte is the terminating zero.
 pub const MAX_HOST_LENGTH: usize = ADDRESS_FIELD_LENGTH - 1;
@@ -40,8 +41,10 @@ pub enum Reply {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReadError {
-    #[error("request {code:#04x} needs {needed} bytes after its length but has {found}")]
+    #[error("packet {code:#04x} needs {needed} bytes after its length but has {found}")]
     Truncated { code: u8, needed: usize, found: usize },
+    #[error("the world list says {count} worlds but carries {bytes} bytes of them")]
+    WrongWorldCount { count: usize, bytes: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -91,6 +94,35 @@ fn truncated(code: u8, needed: usize, body: &[u8]) -> ReadError {
         needed,
         found: body.len(),
     }
+}
+
+/// `None` means the packet is not the world list.
+pub fn read_world_list(packet: &Packet) -> Result<Option<Vec<WorldEntry>>, ReadError> {
+    if packet.kind() != Kind::C2 || packet.code() != CODE_WORLDS {
+        return Ok(None);
+    }
+    match packet.body() {
+        [SUBCODE_WORLD_LIST, high, low, worlds @ ..] => {
+            read_worlds(usize::from(u16::from_be_bytes([*high, *low])), worlds).map(Some)
+        }
+        [SUBCODE_WORLD_LIST, ..] => Err(truncated(CODE_WORLDS, 3, packet.body())),
+        _ => Ok(None),
+    }
+}
+
+fn read_worlds(count: usize, bytes: &[u8]) -> Result<Vec<WorldEntry>, ReadError> {
+    let (worlds, rest) = bytes.as_chunks::<WORLD_LIST_ENTRY_LENGTH>();
+    if worlds.len() != count || !rest.is_empty() {
+        return Err(ReadError::WrongWorldCount {
+            count,
+            bytes: bytes.len(),
+        });
+    }
+    let entry = |&[low, high, load, _]: &[u8; WORLD_LIST_ENTRY_LENGTH]| WorldEntry {
+        code: u16::from_le_bytes([low, high]),
+        load,
+    };
+    Ok(worlds.iter().map(entry).collect())
 }
 
 pub fn write_reply(reply: &Reply) -> Result<Packet, WriteError> {
@@ -276,6 +308,52 @@ mod tests {
         assert_eq!(
             written(&list),
             [0xC2, 0x00, 0x0F, 0xF4, 0x06, 0x00, 0x02, 0, 0, 3, 0, 1, 0, 40, 0]
+        );
+    }
+
+    #[test]
+    fn reads_back_the_list_as_the_1_02_client_receives_it() {
+        let list = packet_of(fixture!("server-world-list-client"));
+        assert_eq!(read_world_list(&list), Ok(Some(vec![WorldEntry { code: 0, load: 0 }])));
+    }
+
+    #[test]
+    fn reading_a_list_gives_back_every_world_written() {
+        let worlds = vec![WorldEntry { code: 0, load: 3 }, WorldEntry { code: 300, load: 128 }];
+        let list = write_reply(&Reply::WorldList(worlds.clone())).unwrap();
+        assert_eq!(read_world_list(&list), Ok(Some(worlds)));
+    }
+
+    #[test]
+    fn a_packet_that_is_not_the_list_is_not_read_as_one() {
+        let hello = write_reply(&Reply::Hello).unwrap();
+        let address = write_reply(&Reply::WorldAddress {
+            host: "192.0.2.10".to_owned(),
+            port: 55901,
+        })
+        .unwrap();
+        assert_eq!(read_world_list(&hello), Ok(None));
+        assert_eq!(read_world_list(&address), Ok(None));
+    }
+
+    #[test]
+    fn rejects_a_list_whose_count_does_not_match_its_worlds() {
+        let two_declared_one_present = packet_of("C2000BF406000200000000");
+        assert_eq!(
+            read_world_list(&two_declared_one_present),
+            Err(ReadError::WrongWorldCount { count: 2, bytes: 4 })
+        );
+    }
+
+    #[test]
+    fn rejects_a_list_cut_before_its_count() {
+        assert_eq!(
+            read_world_list(&packet_of("C20005F406")),
+            Err(ReadError::Truncated {
+                code: 0xF4,
+                needed: 3,
+                found: 1
+            })
         );
     }
 

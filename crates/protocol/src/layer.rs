@@ -4,6 +4,8 @@ use crate::Packet;
 pub enum LayerError {
     #[error("malformed packet with code {code:#04x}")]
     Malformed { code: u8 },
+    #[error("packet {code:#04x} holds something the client of the day cannot receive")]
+    Unsupported { code: u8 },
 }
 
 /// What the client of the day adds to the base protocol, applied to each packet at the edge.
