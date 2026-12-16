@@ -136,3 +136,18 @@ fn a_broken_file_stops_it_at_the_start_and_names_the_line() {
     assert!(!status.success());
     assert!(message.contains("line 3"), "{message}");
 }
+
+#[cfg(unix)]
+#[test]
+fn stops_cleanly_on_the_terminate_signal() {
+    let mut running = start("terminate", |address| config_text(address, "open"));
+    let list = list_of_world_0(0);
+    assert_eq!(ask_for_the_list(running.address, list.len()), list);
+    type_into(&mut running, "status\n");
+    let sent = Command::new("kill")
+        .args(["-TERM", &running.child.id().to_string()])
+        .status()
+        .expect("run kill");
+    assert!(sent.success());
+    assert!(wait_for_exit(&mut running).success());
+}

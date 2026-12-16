@@ -20,7 +20,10 @@ pub enum PacketError {
 
 /// Always a whole packet whose declared length matches its bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Packet(Bytes);
+pub struct Packet {
+    kind: Kind,
+    bytes: Bytes,
+}
 
 impl Kind {
     pub(crate) fn from_header(byte: u8) -> Result<Kind, PacketError> {
@@ -52,28 +55,25 @@ impl Kind {
 }
 
 impl Packet {
-    /// The caller has checked the header, the declared length and that `bytes` holds exactly that.
-    pub(crate) fn from_checked(bytes: Bytes) -> Packet {
-        Packet(bytes)
+    /// The caller has checked that `bytes` starts with the header of `kind` and holds exactly the declared length.
+    pub(crate) fn from_checked(kind: Kind, bytes: Bytes) -> Packet {
+        Packet { kind, bytes }
     }
 
     pub fn kind(&self) -> Kind {
-        match Kind::from_header(self.0[0]) {
-            Ok(kind) => kind,
-            Err(_) => unreachable!("a packet is built only with a valid header"),
-        }
+        self.kind
     }
 
     pub fn code(&self) -> u8 {
-        self.0[self.kind().code_offset()]
+        self.bytes[self.kind.code_offset()]
     }
 
     pub fn body(&self) -> &[u8] {
-        &self.0[self.kind().code_offset() + 1..]
+        &self.bytes[self.kind.code_offset() + 1..]
     }
 
     pub fn as_bytes(&self) -> &[u8] {
-        &self.0
+        &self.bytes
     }
 
     pub fn short(code: u8, body: &[u8]) -> Result<Packet, PacketError> {
@@ -81,7 +81,7 @@ impl Packet {
         let length_byte = u8::try_from(length).map_err(|_| PacketError::TooLong { length, max: 0xFF })?;
         let mut bytes = vec![Kind::C1.header_byte(), length_byte, code];
         bytes.extend_from_slice(body);
-        Ok(Packet(Bytes::from(bytes)))
+        Ok(Packet::from_checked(Kind::C1, Bytes::from(bytes)))
     }
 
     pub fn long(code: u8, body: &[u8]) -> Result<Packet, PacketError> {
@@ -91,7 +91,7 @@ impl Packet {
         bytes.extend_from_slice(&length_field.to_be_bytes());
         bytes.push(code);
         bytes.extend_from_slice(body);
-        Ok(Packet(Bytes::from(bytes)))
+        Ok(Packet::from_checked(Kind::C2, Bytes::from(bytes)))
     }
 }
 

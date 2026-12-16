@@ -20,7 +20,7 @@ pub fn split(buffer: &mut BytesMut, max: usize) -> Result<Option<Packet>, Packet
     if buffer.len() < length {
         return Ok(None);
     }
-    Ok(Some(Packet::from_checked(buffer.split_to(length).freeze())))
+    Ok(Some(Packet::from_checked(kind, buffer.split_to(length).freeze())))
 }
 
 fn declared_length(kind: Kind, buffer: &[u8]) -> Option<usize> {
