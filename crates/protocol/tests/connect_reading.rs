@@ -28,7 +28,9 @@ macro_rules! fixture {
 #[test]
 fn reads_the_world_code_low_byte_first() {
     let packet = packet_of("C106F4032C01").unwrap();
-    let expected = ClientMessage::SelectWorld(SelectWorld { code: 300 });
+    let expected = ClientMessage::SelectWorld(SelectWorld {
+        code: WorldCode::new(300),
+    });
     assert_eq!(read(&packet), Ok(Some(expected)));
 }
 
