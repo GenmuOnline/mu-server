@@ -13,7 +13,6 @@ Pedido del usuario: buscar librerías populares que ayuden a armar el proyecto s
 | 1 | `rlimit`, `tempfile` | Leer el límite de archivos abiertos sin `unsafe`, y los archivos temporales de las pruebas |
 | 2 | `sqlx`, `argon2`, `uuid` | La conexión con PostgreSQL, las migraciones, las contraseñas y los identificadores |
 | 2 | `num_enum`, `bitflags`, `regex`, `slotmap` | Las tablas de número a enum, las banderas, el patrón de nombres y los identificadores con número de uso |
-| 2 | `binrw` o `deku`, a probar | El código de lectura y escritura de cada paquete |
 | 2 a 4 | `rand`, `mlua` | El azar con semilla y el motor de Lua |
 
 - **El plan de la etapa 1 ya usa las más descargadas de Rust.** No hay que cambiar ninguna.
@@ -72,7 +71,9 @@ Ya está hecho a mano: `protocol::split`, de la tarea 2.
 | Describir un paquete con atributos | `binrw` | 7,1 M | 251 | 0.15.2, julio | Ver abajo |
 | Lo mismo, con bits | `deku` | 1,2 M | 73 | 0.21.0, diciembre | Ver abajo |
 
-**`binrw` y `deku` son el «generador» que [`paquetes.md`](paquetes.md) deja para cuando haya repetición.** Se anota cada campo y la librería escribe la lectura y la escritura, campo por campo. No copian el struct a la red.
+**`binrw` y `deku`: descartadas por el usuario el 2026-12-16.** Eligió que el código de cada paquete se genere desde archivos propios, uno por mensaje y por perfil: [`protocolos-por-version.md`](protocolos-por-version.md). Lo que sigue queda como registro de la comparación.
+
+Con ellas se anota cada campo y la librería escribe la lectura y la escritura, campo por campo. No copian el struct a la red.
 
 | | `binrw` | `deku` |
 |---|---|---|
@@ -88,7 +89,7 @@ Ya está hecho a mano: `protocol::split`, de la tarea 2.
 - **Se gana:** un paquete nuevo es un struct anotado, sin código de lectura ni de escritura.
 - **Cuesta:** el código lo escribe una macro y no se ve. Los errores son los de la librería, y `AGENTS.md` pide que digan qué falló y con qué.
 
-**Opinión de Claude:** hoy, a mano, como dice el plan. Al llegar la etapa 2, escribir tres paquetes reales con cada una, comparar contra los bytes del original y elegir.
+**Opinión de Claude, antes de esa decisión:** hoy, a mano, como dice el plan. Al llegar la etapa 2, escribir tres paquetes reales con cada una, comparar contra los bytes del original y elegir.
 
 **Descartadas**
 
@@ -266,6 +267,6 @@ Comprobado con `cargo-deny` 0.22.3 y el `deny.toml` de hoy, sobre un proyecto de
 | Etapa | Qué se decide |
 |---|---|
 | 1 | `rlimit` y `tempfile`. Si la tarea 7 usa el codec |
-| 2 | `sqlx` y si se acepta Zlib. La pantalla con `ratatui`, que ya está decidida para esta etapa. `argon2`, `uuid`, `regex`, `num_enum`, `bitflags`. `binrw` o `deku`, con la prueba de tres paquetes. `slotmap`. La página de códigos, para `encoding_rs` |
+| 2 | `sqlx` y si se acepta Zlib. La pantalla con `ratatui`, que ya está decidida para esta etapa. `argon2`, `uuid`, `regex`, `num_enum`, `bitflags`. `slotmap`. La página de códigos, para `encoding_rs` |
 | 3 y 4 | `rand`, `criterion`, y `pathfinding` contra lo que hace el original |
 | 6 | `tracing-appender`, `clap`. `rustyline` o `reedline`, si la consola de líneas sigue en uso |
