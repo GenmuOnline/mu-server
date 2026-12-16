@@ -65,7 +65,7 @@ cp config/mu-world.example.toml config/mu-world.toml   # set `[world]` and `list
 DATABASE_URL=postgres://postgres:<password>@127.0.0.1:5432/mu cargo run -p mu-world -- --config config/mu-world.toml
 ```
 
-It does not play yet: it announces itself in the `worlds` table, renews its row every `renew_seconds`, and shows closed with no players until the game exists. It needs the database from the start and says which variable is missing when it is not there. The console has `status`, `shutdown [seconds]`, `help` and `quit`; `quit`, `shutdown`, Ctrl+C and the terminate signal retire the world at once, so `mu-login` shows it closed without waiting.
+It does not play yet: it announces itself in the `worlds` table, renews its row every `renew_seconds`, and shows closed with no players until the game exists. It needs the database from the start and says which variable is missing when it is not there. If the database refuses the world, for example because another world number already has its name, it stops and says why; if it refuses a renewal, `status` says so and it keeps trying. The console has `status`, `shutdown [seconds]`, `help` and `quit`; `quit`, `shutdown`, Ctrl+C and the terminate signal retire the world at once, so `mu-login` shows it closed without waiting.
 
 One `mu-world` runs per world number. A new one does not take a number that another renewed within `takeover_seconds`: it waits until that time runs out, or starts at once if the old one retired. If another `mu-world` takes the number later, this one stops. Keep `takeover_seconds` equal to `seen_within_seconds` of `mu-login`.
 

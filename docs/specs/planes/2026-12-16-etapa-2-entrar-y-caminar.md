@@ -705,9 +705,9 @@ takeover_seconds = 30            # must be longer than renew_seconds
 ```
 
 - Las secciones `[log]`, `[console]` y `[database]` son las de `mu-login`, y las dos las leen de la crate `crates/config` (decisión de Emanuel, 2026-12-16: no esperar al tercer programa).
-- **Al arrancar:** leer la configuración, abrir la consola y el registro, conectarse a la base **sin esperarla** (si falta la variable o no contesta, no arranca y dice por qué), aplicar las migraciones y anunciarse. `Registry` (`registry.rs`) lo hace en su propia tarea: lee de un `watch` cuántos jugadores tiene y si acepta, y hoy son siempre 0 y no.
+- **Al arrancar:** leer la configuración, abrir la consola y el registro, conectarse a la base **sin esperarla** (si falta la variable o no contesta, no arranca y dice por qué), aplicar las migraciones y anunciarse; si la base rechaza el anuncio (por ejemplo, otro número ya tiene ese nombre), se apaga y dice por qué. `Registry` (`registry.rs`) lo hace en su propia tarea: lee de un `watch` cuántos jugadores tiene y si acepta, y hoy son siempre 0 y no.
 - **Regla «no pisa un mundo vivo»:** si otro `mu-world` renovó ese número hace `takeover_seconds` o menos, el nuevo espera (`Waiting`, se ve en `status`) hasta que venza; si el viejo se retiró, entra de una. Reemplaza la prueba `a_second_mu_world_with_the_same_number_makes_the_first_stop`. Si la renovación contesta `Replaced` (otro tomó el número), el mundo se apaga.
-- **Renueva** cada `renew_seconds`. Si la base no contesta lo anota una vez, sigue intentando y la fila envejece hasta figurar cerrada.
+- **Renueva** cada `renew_seconds`. Si la base no contesta, o rechaza la renovación, lo anota una vez (`status` dice cuál de las dos), sigue intentando y la fila envejece hasta figurar cerrada.
 - **Al apagar** (`quit`, `shutdown`, Ctrl+C o `SIGTERM`): retira la fila y recién entonces termina. `shutdown N` espera N segundos; sin número, para de una.
 - Sin `Dockerfile` ni `compose.yaml` todavía: el servicio `mu-world` entra con la 14b, cuando escuche.
 
@@ -723,6 +723,9 @@ fn a_world_that_stops_leaves_the_table_closed_at_once()
 fn the_terminate_signal_leaves_the_world_closed()
 fn does_not_start_without_the_database_and_says_why()
 fn the_world_a_live_one_holds_is_not_taken_by_a_new_program()
+fn a_world_whose_name_another_number_uses_stops_with_the_refusal()
+fn a_refused_renewal_shows_refused_and_the_world_keeps_trying()
+fn does_not_start_when_another_world_has_its_name_and_says_why()
 ```
 
 ### Tarea 14b: `mu-world`, el hilo del mundo y el juego

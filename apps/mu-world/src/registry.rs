@@ -6,7 +6,7 @@ use storage::{Announcement, Database, Renewal, RunId, StorageError, WorldAnnounc
 use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval_at, sleep};
 use tokio_util::sync::CancellationToken;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RegistrySettings {
@@ -36,6 +36,8 @@ pub enum Registration {
     Registered,
     /// The database does not answer; the row grows older and the world shows closed.
     Unreachable,
+    /// The database answers with a refusal; the log says which.
+    Refused,
     Replaced,
     Retired,
 }
@@ -46,18 +48,21 @@ impl Registration {
             Self::Waiting => "waiting: another mu-world has this number and is alive",
             Self::Registered => "registered",
             Self::Unreachable => "the database does not answer",
+            Self::Refused => "the database refuses the world; the log says why",
             Self::Replaced => "replaced by another mu-world",
             Self::Retired => "retired",
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// It was asked to stop, and the world is retired.
     Stopped,
     /// Another run announced this world number: this one must stop.
     Replaced,
+    /// The database refused the announcement, so the world was never listed.
+    Refused(StorageError),
 }
 
 pub struct Registry {
@@ -70,40 +75,40 @@ pub struct Registry {
 
 impl Registry {
     pub async fn run(self, shutdown: CancellationToken) -> Outcome {
-        let Some(run) = self.announce(&shutdown).await else {
-            return Outcome::Stopped;
-        };
-        let outcome = self.renew_until_the_end(run, &shutdown).await;
-        match outcome {
-            Outcome::Stopped => self.retire(run).await,
-            Outcome::Replaced => {
-                self.registration.send_replace(Registration::Replaced);
-            }
+        match self.announce(&shutdown).await {
+            Ok(run) => self.renew_until_the_end(run, &shutdown).await,
+            Err(early) => early,
         }
-        outcome
     }
 
-    /// `None` when the stop came first.
-    async fn announce(&self, shutdown: &CancellationToken) -> Option<RunId> {
+    /// Ends early with `Stopped` when the stop comes first, or with `Refused` when trying again cannot help.
+    async fn announce(&self, shutdown: &CancellationToken) -> Result<RunId, Outcome> {
         loop {
             let wait = match self.try_to_announce().await {
-                Ok(Announcement::Started(run)) => return Some(run),
+                Ok(Announcement::Started(run)) => return Ok(run),
                 Ok(Announcement::Occupied { retry_after }) => {
                     self.registration.send_replace(Registration::Waiting);
                     note_occupied(&self.world, retry_after);
                     retry_after
                 }
-                Err(error) => {
+                Err(silence @ StorageError::Unavailable(_)) => {
                     self.registration.send_replace(Registration::Unreachable);
-                    note_unreachable(&error);
+                    note_unreachable(&silence);
                     self.settings.renew_every
                 }
+                Err(refusal @ StorageError::Failed(_)) => return Err(self.refused(refusal)),
             };
             tokio::select! {
-                () = shutdown.cancelled() => return None,
+                () = shutdown.cancelled() => return Err(Outcome::Stopped),
                 () = sleep(wait) => {}
             }
         }
+    }
+
+    fn refused(&self, refusal: StorageError) -> Outcome {
+        self.registration.send_replace(Registration::Refused);
+        error!(%refusal, "cannot announce the world; the database refuses it");
+        Outcome::Refused(refusal)
     }
 
     async fn try_to_announce(&self) -> Result<Announcement, StorageError> {
@@ -128,13 +133,16 @@ impl Registry {
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                () = shutdown.cancelled() => return Outcome::Stopped,
+                () = shutdown.cancelled() => break,
                 _ = ticks.tick() => {}
             }
             if self.renew(run).await == Some(Renewal::Replaced) {
+                self.registration.send_replace(Registration::Replaced);
                 return Outcome::Replaced;
             }
         }
+        self.retire(run).await;
+        Outcome::Stopped
     }
 
     /// `None` while the database does not answer.
@@ -150,7 +158,7 @@ impl Registry {
                 Some(renewal)
             }
             Err(error) => {
-                self.note_silence(&error);
+                self.note_trouble(&error);
                 None
             }
         }
@@ -158,14 +166,21 @@ impl Registry {
 
     fn note_answering(&self) {
         let before = self.registration.send_replace(Registration::Registered);
-        if before == Registration::Unreachable {
-            info!("the database answers again");
+        match before {
+            Registration::Unreachable => note_answers_again(),
+            Registration::Refused => note_takes_renewals_again(),
+            _ => {}
         }
     }
 
-    fn note_silence(&self, error: &StorageError) {
-        let before = self.registration.send_replace(Registration::Unreachable);
-        if before != Registration::Unreachable {
+    /// Once per change, so a database that stays down or keeps refusing does not fill the log.
+    fn note_trouble(&self, error: &StorageError) {
+        let now = match error {
+            StorageError::Unavailable(_) => Registration::Unreachable,
+            StorageError::Failed(_) => Registration::Refused,
+        };
+        let before = self.registration.send_replace(now);
+        if before != now {
             warn!(%error, "cannot renew the world; its row grows older and the login server will show it closed");
         }
     }
@@ -175,6 +190,14 @@ impl Registry {
         note_retirement(self.world.id.number(), retired.as_ref().err());
         self.registration.send_replace(Registration::Retired);
     }
+}
+
+fn note_answers_again() {
+    info!("the database answers again");
+}
+
+fn note_takes_renewals_again() {
+    info!("the database takes the renewals again");
 }
 
 fn note_retirement(world: i16, failure: Option<&StorageError>) {

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use mu_world::registry::{Outcome, Presence, Registration, Registry, RegistrySettings};
 use sqlx::PgPool;
-use storage::Database;
+use storage::{Database, StorageError, WorldAnnouncement, WorldId};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
@@ -174,4 +174,58 @@ async fn stopping_while_it_waits_does_not_touch_the_live_world(pool: PgPool) {
         database.renew_world(WORLD, first, 0, false).await.expect("renew"),
         storage::Renewal::Renewed
     );
+}
+
+/// A constraint that only new rows must meet, so every renewal from now on breaks it.
+async fn refuse_renewals(pool: &PgPool) {
+    sqlx::query("ALTER TABLE worlds ADD CONSTRAINT refuse_renewals CHECK (last_seen_at IS NULL) NOT VALID")
+        .execute(pool)
+        .await
+        .expect("the database refuses renewals");
+}
+
+async fn accept_renewals(pool: &PgPool) {
+    sqlx::query("ALTER TABLE worlds DROP CONSTRAINT refuse_renewals")
+        .execute(pool)
+        .await
+        .expect("the database accepts renewals again");
+}
+
+#[sqlx::test]
+async fn a_world_whose_name_another_number_uses_stops_with_the_refusal(pool: PgPool) {
+    let database = database_of(&pool).await;
+    let other = WorldAnnouncement {
+        id: WorldId::new(1),
+        ..announcement("Mine")
+    };
+    database
+        .announce_world(&other, SETTINGS.takeover_after)
+        .await
+        .expect("world 1 takes the name");
+    let running = start(&database, Presence::CLOSED);
+
+    let outcome = tokio::time::timeout(LIMIT, running.task)
+        .await
+        .expect("it stops")
+        .expect("the registry ends");
+
+    assert!(
+        matches!(outcome, Outcome::Refused(StorageError::Failed(_))),
+        "{outcome:?}"
+    );
+    assert_eq!(*running.registration.borrow(), Registration::Refused);
+}
+
+#[sqlx::test]
+async fn a_refused_renewal_shows_refused_and_the_world_keeps_trying(pool: PgPool) {
+    let database = database_of(&pool).await;
+    let mut running = start(&database, Presence::CLOSED);
+    wait_for(&mut running, Registration::Registered).await;
+
+    refuse_renewals(&pool).await;
+    wait_for(&mut running, Registration::Refused).await;
+    accept_renewals(&pool).await;
+    wait_for(&mut running, Registration::Registered).await;
+
+    assert!(!running.task.is_finished());
 }
