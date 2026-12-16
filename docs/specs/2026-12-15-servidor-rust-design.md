@@ -21,7 +21,7 @@ Las dos listas están en [`que-se-rescata.md`](que-se-rescata.md). Cada diferenc
 |---|---|
 | **El usuario** | Rust, sin etapa en C++ moderno. Consola. Dos programas, `mu-login` y `mu-world`. PostgreSQL con nombres nuevos. Lua y recarga en caliente. Cliente 1.02i original. La ofuscación del cliente, opcional y con ese nombre. Arquitectura D. Nada se crea hasta que se necesite. Es una recreación, y el comando oculto que borra tablas no existe. Subservidores sin duplicar programas ni datos, y se reinicia uno sin desconectar a los otros. `mu-login` administra los servidores. Entrada y VIP como OpenMU por ahora; a futuro, un canal con tiempo a la vista, como el Gold Channel. Mensajes privados y de gremio entre subservidores. El asedio, en uno fijo. Los demás eventos, configurables como en OpenMU |
 | **El usuario, 2026-12-16** | Un solo hilo del juego por `mu-world`. La base empieza vacía. Con esto no queda ninguna decisión abierta: [`decisiones-abiertas.md`](decisiones-abiertas.md) |
-| **El usuario, en su documento** | [Subservidores](subservidores.md), [entrada y VIP](entrada-y-vip.md), [resets](resets.md), [reconexión](reconexion.md), [administradores](administradores.md), [nombres](reglas-de-nombres-de-jugadores.md) y los [errores del 1.02i](errores-del-1.02i.md) |
+| **El usuario, en su documento** | [Subservidores](subservidores.md), [entrada y VIP](entrada-y-vip.md), [resets](resets.md), [reconexión](reconexion.md), [administradores](administradores.md), [nombres](reglas-de-nombres-de-jugadores.md), [ítems](items.md) y los [errores del 1.02i](errores-del-1.02i.md) |
 | **Propuesto por Claude, sin discutir** | Todo lo demás: las crates, los límites de conexión, cómo se guarda, el esquema, los cuatro tipos de script y el orden de las etapas |
 
 La arquitectura se comparó en [`arquitecturas.md`](arquitecturas.md): un servidor por generación, un núcleo con datos por versión, una línea de tiempo, y la D, que eligió el usuario.
@@ -137,7 +137,7 @@ No dice cuántos jugadores aguanta el juego completo: faltan monstruos, combate,
 
 | Tipo | Hace | Ejemplo |
 |---|---|---|
-| Fórmula | recibe números y devuelve un número | daño, experiencia |
+| Fórmula | recibe números y devuelve un número | experiencia, tasa de una mezcla |
 | Permiso | contesta sí o no | quién entra a un evento |
 | Aviso | se entera de algo que ya pasó | anunciar un premio |
 | Pedido | pide algo; Rust lo valida y lo hace | dar un ítem, empezar una invasión |
@@ -152,6 +152,7 @@ Hoy hay una sola. El manifiesto, las fases y la forma de pasar personajes a otra
 ## Base de datos
 Esquema en [`schema_draft.sql`](sql/schema_draft.sql), probado en PostgreSQL 18, y explicación en [`base-de-datos.md`](base-de-datos.md).
 
+- **Un ítem se guarda con su nombre propio,** como `kris`; el grupo y el número son del cliente. En [`items.md`](items.md).
 - La base cuida la coherencia: un ítem en un solo lugar, un gremio por personaje, un maestro por gremio.
 - Sin reglas de juego en procedimientos. Los datos del juego viven en archivos.
 - Contraseñas con Argon2id, comprobadas fuera del hilo del mundo.
@@ -169,7 +170,7 @@ Esquema en [`schema_draft.sql`](sql/schema_draft.sql), probado en PostgreSQL 18,
 | **1. La lista** | `mu-login`: consola, registro, `reload`, límites de conexión | El cliente ve la lista, elige y se conecta a la dirección que le dimos |
 | **2. Entrar y caminar** | `mu-world`, cuentas y personajes en PostgreSQL | Dos clientes se ven caminar en Lorencia. Prueba de carga con cifrado |
 | **3. Ítems** | Inventario, tiendas, baúl, comercio, guardado | Cortar la conexión o la base en cualquier paso no crea ni pierde nada |
-| **4. Combate** | Monstruos, habilidades, experiencia, grupos, fórmulas en Lua | Mismos números que el 1.02i. Prueba de carga con monstruos |
+| **4. Combate** | Monstruos, habilidades, experiencia, grupos. El daño en Rust, la experiencia en Lua | Mismos números que el 1.02i. Prueba de carga con monstruos |
 | **5. Sistemas y eventos** | Mezclas, misiones, gremios, Blood Castle, Devil Square y lo propio de MyDll, de a uno | Cada uno, completo, de la entrada al premio |
 | **6. Abrir** | Respaldos, administración y prueba larga con gente | Se puede dejar prendido |
 
@@ -190,6 +191,3 @@ Funciones sueltas contra el C++ (solo la durabilidad son 32.768 casos), paquetes
 | El azar no se repite igual | Comparar función por función, anotando cada sorteo |
 | Elegir mal dónde se enchufa un sistema | El punto se crea cuando un sistema real lo pide |
 | Diseñar de más para otra season | Nada se agrega hasta que se necesite |
-
-## Supuestos
-- Luau alcanza para las fórmulas de cada golpe; se mide en la etapa 2. Si no, la fórmula queda en Rust.

@@ -1,0 +1,113 @@
+# Ítems
+
+2026-12-16. **Aprobado por el usuario.** Pidió el mejor modelado posible, lo más semántico posible, fácil de sumar ítems y atributos de otra season, con OpenMU de ejemplo, y saber qué va en Lua y qué en Rust.
+
+Contestaron por separado [Fable](consultas/items-fable.md) y [Astra](consultas/items-astra.md), con la [misma pregunta](consultas/items-pregunta.md).
+
+## En qué coinciden los dos
+1. **Tres cosas separadas:** qué es el ítem (una Kris), qué tiene este ejemplar (+7, suerte) y cómo lo ve el cliente (grupo 0, número 0).
+2. **Cada ítem tiene un nombre propio y estable:** `kris`, `wings_of_dragon`. El grupo y el número quedan solo para hablar con el cliente. El código nunca pregunta por un número.
+3. **Si el nivel cambia qué es, son ítems distintos.** Box of Luck y Box of Kundun +1 comparten número en el cliente; acá son dos.
+4. **Las definiciones van en TOML,** no en la base como OpenMU ni en Lua. OpenMU ya lleva 282 actualizaciones de base para corregirlas.
+5. **Las seasons se suman como paquetes.** Uno base, y otro con lo que agrega o reemplaza. Repetir un ítem sin querer es un error al cargar.
+6. **Efectos: atributo, operación y valor,** como OpenMU. La lista de atributos está en Rust, para que un nombre mal escrito falle al cargar. Un atributo con un significado nuevo necesita Rust, porque alguien tiene que usarlo en el combate.
+7. **Lo especial son partes que tiene quien las necesita:** mascota, engarces, vencimiento. No columnas vacías en todos.
+8. **Usar un ítem elige una acción de Rust y le da sus números.** Una poción chica y una grande son la misma acción.
+9. **Nunca se guarda lo calculado:** daño, defensa y requisitos salen de la definición.
+10. **Si el cliente no puede mostrar algo, no se carga.** El 1.02i no tiene dónde llevar engarces.
+
+## En qué no coinciden
+
+| | Fable | Astra | Decidido |
+|---|---|---|---|
+| **Guardar las opciones** | Un JSON por ítem: una fila, sin migraciones | Una fila por opción, y una tabla por sistema | **Astra.** La base puede impedir una opción repetida y contestar quién tiene tal ítem. Cuesta una migración por cada sistema nuevo |
+| **Daño y defensa base** | Con nombre propio: `damage = [6, 11]` | Como cualquier otro atributo | **Fable.** Se lee mejor, y el daño tiene reglas propias |
+| **Recargar un cambio de tamaño, o un ítem borrado** | Con confirmación; lo que no entra va a un lugar aparte | Se rechaza: pide una migración | **Astra.** Es lo que menos puede perder |
+| **Cargar varios paquetes** | Desde el principio | Cuando llegue el segundo | **Astra.** Nada se crea hasta que haga falta |
+| **Lua** | Casi nada por ahora | Tasas, recetas, premios y restricciones | **Astra,** y cada gancho se hace con su sistema |
+
+## Cómo se escribe
+Los valores son de muestra: salen de la season 6 de OpenMU, no del 1.02i.
+
+```toml
+[items.kris]
+client = { group = 0, number = 0 }
+size = [1, 2]
+durability = 20
+classes = "all"
+requires = { strength = 40, agility = 40 }
+equip = "one_hand"
+weapon = { damage = [6, 11], attack_speed = 50 }
+upgrade = { profile = "weapon", max = 13 }
+options = ["luck", "additional_damage", "excellent_weapon"]
+
+[items.wings_of_dragon]
+client = { group = 12, number = 5 }
+size = [3, 3]
+durability = 200
+classes = ["blade_knight"]
+requires = { level = 215 }
+equip = "wings"
+armor = { defense = 45 }
+wings = { damage_increase_percent = 32, damage_absorb_percent = 25 }
+upgrade = { profile = "second_wings", max = 13 }
+options = ["luck", "second_wings"]
+
+[items.box_of_kundun_1]
+client = { group = 14, number = 11, level = 8 }
+size = [1, 1]
+on_drop = { action = "open", table = "box_of_kundun_1" }
+
+[items.dark_raven]
+client = { group = 13, number = 5 }
+size = [1, 1]
+durability = 255
+classes = ["dark_lord"]
+equip = "one_hand"
+pet = { species = "dark_raven", max_level = 50, experience = "dark_lord_pet" }
+```
+
+**Un efecto** es igual en una opción, un set o un engarce:
+
+```toml
+[options.excellent_weapon.attack_speed]
+effect = { attribute = "attack_speed", operation = "add", value = 7 }
+```
+
+**Agregar algo de otra season:**
+
+| Qué | Qué se toca |
+|---|---|
+| Una espada | Un bloque en TOML y `reload` |
+| Una opción con atributos que ya existen | TOML |
+| Un atributo con significado nuevo | Rust: la lista y dónde actúa |
+| Un sistema nuevo, como los engarces | Rust, su tabla, y el cliente que los muestre |
+
+## Qué va en cada lado
+
+| | Datos | Rust | Lua |
+|---|---|---|---|
+| Tamaño, clases, requisitos | todo | comprueba | |
+| Valores por nivel | tablas del perfil | la cuenta, igual a la del cliente | |
+| Daño de cada golpe | | todo | |
+| Opciones y sets | cuáles, cuánto dan, probabilidad | sortea y aplica | |
+| Pociones, orbes, invitaciones | acción y números | la acción | |
+| Joyas y mezclas | ingredientes y tasas | cobra, sortea y transforma | la tasa |
+| Caída de monstruos | tablas y pesos | sortea y crea | eventos |
+| Precio | valores | la cuenta | descuentos |
+| Quién puede usarlo | clase y requisitos | comprueba | restricciones del dueño |
+| Mascotas y engarces | curvas y límites | todo lo demás | multiplicador de experiencia |
+
+**La regla: los datos dicen cuánto, Lua decide, y Rust hace.** Igual que en los [resets](resets.md): el script contesta, y nunca toca el inventario.
+
+**Por qué no más Lua:** cada pregunta tarda entre 7 y 9 µs. Para una mezcla no se nota; con mil golpes serían 7 a 9 ms de un hilo que es uno solo. Y si Lua cambia el daño que muestra el cliente, el jugador ve un número y recibe otro.
+
+## Cómo se guarda
+En el [esquema](sql/schema_draft.sql), `items` guarda el nombre de la definición, el nivel, la durabilidad y dónde está. `item_options` guarda una fila por opción, con su nombre y su grado. Las mascotas y los engarces traen su tabla cuando se construyan.
+
+## Cómo se prueba
+- **Contra el 1.02i:** una tabla con cada ítem, en cada nivel, normal y excelente, comparada con las fórmulas recuperadas y con lo que muestra el cliente. OpenMU hace algo parecido cuando cambia sus fórmulas (`ItemFormulasEqualTodayTest.cs`), y los dos recomiendan copiarlo.
+- **Para empezar:** Kris, Wings of Dragon, Box of Luck y Dark Raven. Entre los cuatro tocan casi todo.
+
+## Qué no se construye todavía
+Paquetes de otra season, engarces, armonía, vencimiento, un editor en la base y un lenguaje de fórmulas. Se hacen cuando llegue el primer contenido que los use.
