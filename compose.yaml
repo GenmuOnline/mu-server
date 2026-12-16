@@ -1,8 +1,19 @@
 services:
   mu-login:
     build: .
+    command: ["--config", "/etc/mu-login/mu-login.toml"]
+    volumes:
+      # The folder, not the file, so that `reload` sees a file an editor replaced.
+      - type: bind
+        source: ./config
+        target: /etc/mu-login
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
       - "44405:44405"
+    stdin_open: true
+    tty: true
     restart: unless-stopped
     stop_grace_period: 10s
     read_only: true
