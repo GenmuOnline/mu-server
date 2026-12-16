@@ -1,6 +1,9 @@
 //! Comments are one line long.
 
-#![allow(clippy::expect_used)]
+#![allow(
+    clippy::expect_used,
+    reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
