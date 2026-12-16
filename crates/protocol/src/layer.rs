@@ -12,6 +12,8 @@ pub enum LayerError {
 pub trait ClientLayer: Send + Sync {
     fn inbound(&self, packet: Packet) -> Result<Packet, LayerError>;
     fn outbound(&self, packet: Packet) -> Result<Packet, LayerError>;
+    /// The last step before the bytes reach the socket.
+    fn wire(&self, _bytes: &mut [u8]) {}
 }
 
 /// The base protocol as Webzen wrote it.
