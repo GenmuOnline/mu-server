@@ -178,6 +178,16 @@ mod from_the_client_side {
     }
 
     #[test]
+    fn the_world_opens_a_c4_the_client_sends_where_the_original_cannot() {
+        let body: Vec<u8> = (0..300).map(|index| u8::try_from(index % 251).unwrap_or(0)).collect();
+        let logical = Packet::encrypted_long(0xF3, &body).unwrap();
+        let wire = client::Outbound::new().seal(logical.clone()).unwrap();
+        assert_eq!(wire.kind(), Kind::C4);
+        let opened = Inbound::new().open(wire).unwrap();
+        assert_eq!((opened.code(), opened.body()), (logical.code(), logical.body()));
+    }
+
+    #[test]
     fn the_client_sends_and_the_world_opens_every_size_that_fits_a_c3() {
         let (mut sending, mut receiving) = (client::Outbound::new(), Inbound::new());
         for length in 3..180 {
