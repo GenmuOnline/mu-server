@@ -16,6 +16,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("obfuscation", &["protocol"]),
     ("runtime", &["protocol"]),
     ("storage", &[]),
+    ("protocol-gen", &[]),
     ("mu-login", &["protocol", "runtime", "obfuscation"]),
 ];
 

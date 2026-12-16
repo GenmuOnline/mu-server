@@ -302,5 +302,5 @@ fn the_log_file_says_what_was_missing_from_a_request() {
     let events = events_of_one_client("log-short-request", choose_with_a_byte_missing);
     let bad = find(&events, "bad packet");
     let error = bad["fields"]["error"].as_str().expect("the error as text");
-    assert!(error.contains("needs 3 bytes after its length but has 2"), "{error}");
+    assert!(error.contains("SelectWorld needs 6 bytes but has 5"), "{error}");
 }

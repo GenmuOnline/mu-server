@@ -1,0 +1,26 @@
+message   = "WorldAddress"
+direction = "server-to-client"
+header    = "C1"
+code      = 0xF4
+subcode   = 0x03
+status    = "verified"
+sent_when = "El jugador eligió un mundo que se puede elegir."
+effect    = "El cliente se desconecta y se conecta a esa dirección."
+evidence  = ["docs/specs/evidencia/connectserver.md", "docs/specs/evidencia/connectserver-wire.json"]
+length    = 22
+
+[[field]]
+at     = 4
+type   = "text"
+name   = "host"
+length = 16
+
+[[field]]
+at   = 20
+type = "u16-le"
+name = "port"
+
+[[example]]
+source = "tests/fixtures/connectserver/server-world-address.hex"
+bytes  = "C1 16 F4 03 31 39 32 2E 30 2E 32 2E 31 30 00 00 00 00 00 00 5D DA"
+value  = { host = "192.0.2.10", port = 55901 }

@@ -1,6 +1,6 @@
 //! The worlds a client can see and choose. Built from the configuration and never changed: a reload builds a new one.
 
-use protocol::login::WorldEntry;
+use protocol::profiles::webzen_1_02i::connect::WorldListWorld;
 
 const FULL_LOAD: u8 = 100;
 const CLOSED_LOAD: u8 = 128;
@@ -44,11 +44,11 @@ impl Directory {
         &self.worlds
     }
 
-    pub fn entries(&self) -> Vec<WorldEntry> {
+    pub fn entries(&self) -> Vec<WorldListWorld> {
         self.worlds
             .iter()
             .filter(|world| world.visible)
-            .map(|world| WorldEntry {
+            .map(|world| WorldListWorld {
                 code: world.code,
                 load: listed_load(world.state),
             })

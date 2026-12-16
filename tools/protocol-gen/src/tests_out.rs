@@ -1,0 +1,130 @@
+//! The tests written from the examples: each one reads and writes its bytes.
+
+use std::fmt::Write as _;
+
+use toml::{Table, Value};
+
+use crate::check::Loaded;
+use crate::encode::parse_hex;
+use crate::model::{Direction, Field, FieldKind, Message};
+use crate::names::{camel, singular, snake};
+use crate::rust::HEADER_LINE;
+
+pub fn module(module: &str, profile_type: &str, messages: &[Loaded]) -> String {
+    let mut names: Vec<String> = Vec::new();
+    for loaded in messages.iter().filter(|loaded| !loaded.message.example.is_empty()) {
+        names.push(loaded.message.message.clone());
+        if let Some(list) = loaded.message.list() {
+            names.push(entry_name(&loaded.message.message, list));
+        }
+    }
+    if messages
+        .iter()
+        .any(|loaded| loaded.message.direction == Direction::ClientToServer)
+    {
+        names.push("ClientMessage".to_owned());
+        names.push("read".to_owned());
+    }
+    names.sort();
+    let mut out = format!("{HEADER_LINE}\n\nuse bytes::BytesMut;\nuse protocol::Packet;\n");
+    let _ = writeln!(
+        out,
+        "use protocol::profiles::{module}::{profile_type}::{{{}}};\n",
+        names.join(", ")
+    );
+    out.push_str("fn packet_of(bytes: &[u8]) -> Option<Packet> {\n    protocol::split(&mut BytesMut::from(bytes), 0x2000).ok().flatten()\n}\n\n");
+    for loaded in messages {
+        out.push_str(&message_tests(&loaded.message));
+    }
+    out
+}
+
+fn entry_name(message: &str, list: &Field) -> String {
+    let name = list.name.as_deref().unwrap_or_default();
+    format!("{message}{}", camel(singular(name).unwrap_or(name)))
+}
+
+fn message_tests(message: &Message) -> String {
+    let mut out = String::new();
+    for (index, example) in message.example.iter().enumerate() {
+        let (Ok(bytes), Ok(value)) = (parse_hex(&example.bytes), expression(message, &example.value)) else {
+            continue;
+        };
+        out.push_str(&examples_of(message, index + 1, &bytes, &value));
+    }
+    out
+}
+
+fn examples_of(message: &Message, number: usize, bytes: &[u8], value: &str) -> String {
+    let name = message.message.as_str();
+    let test = format!("{}_example_{number}", snake(name));
+    let literal = format!(
+        "[{}]",
+        bytes
+            .iter()
+            .map(|byte| format!("{byte:#04x}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let mut out = format!(
+        "#[test]\nfn {test}_reads_as_its_value() {{\n    let packet = packet_of(&{literal}).unwrap();\n    assert_eq!({name}::read(&packet), Ok(Some({value})));\n}}\n\n"
+    );
+    let _ = write!(
+        out,
+        "#[test]\nfn {test}_writes_as_its_bytes() {{\n    let value = {value};\n    assert_eq!(value.write().unwrap().as_bytes(), {literal});\n}}\n\n"
+    );
+    if message.direction == Direction::ClientToServer {
+        let _ = write!(
+            out,
+            "#[test]\nfn {test}_is_found_by_its_code() {{\n    let packet = packet_of(&{literal}).unwrap();\n    assert_eq!(read(&packet), Ok(Some(ClientMessage::{name}({value}))));\n}}\n\n"
+        );
+    }
+    out
+}
+
+/// The Rust expression of an example's value; a field the value does not carry is left out.
+pub fn expression(message: &Message, value: &Table) -> Result<String, String> {
+    let fields: Vec<&Field> = message
+        .field
+        .iter()
+        .filter(|field| !matches!(field.kind, FieldKind::Hole | FieldKind::Const) && !message.is_count_of_a_list(field))
+        .collect();
+    build(&message.message, message, &fields, value)
+}
+
+fn build(name: &str, message: &Message, fields: &[&Field], value: &Table) -> Result<String, String> {
+    if fields.is_empty() {
+        return Ok(name.to_owned());
+    }
+    let mut parts = Vec::new();
+    for field in fields {
+        let label = field.label();
+        let given = value.get(&label).ok_or_else(|| format!("the value has no `{label}`"))?;
+        parts.push(format!("{label}: {}", field_expression(name, message, field, given)?));
+    }
+    Ok(format!("{name} {{ {} }}", parts.join(", ")))
+}
+
+fn field_expression(owner: &str, message: &Message, field: &Field, given: &Value) -> Result<String, String> {
+    match (field.kind, given) {
+        (FieldKind::Text, Value::String(text)) => Ok(format!("{text:?}.to_owned()")),
+        (FieldKind::List, Value::Array(entries)) => {
+            let name = entry_name(owner, field);
+            let each: Vec<&Field> = field
+                .each
+                .iter()
+                .filter(|each| !matches!(each.kind, FieldKind::Hole | FieldKind::Const))
+                .collect();
+            let mut built = Vec::new();
+            for entry in entries {
+                let Value::Table(table) = entry else {
+                    return Err(format!("an entry of `{}` is not a table", field.label()));
+                };
+                built.push(build(&name, message, &each, table)?);
+            }
+            Ok(format!("vec![{}]", built.join(", ")))
+        }
+        (FieldKind::U8 | FieldKind::U16Le | FieldKind::U16Be, Value::Integer(number)) => Ok(number.to_string()),
+        _ => Err(format!("`{}` has a value of the wrong kind", field.label())),
+    }
+}

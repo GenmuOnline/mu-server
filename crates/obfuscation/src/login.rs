@@ -1,4 +1,4 @@
-use protocol::login::{WorldEntry, read_world_list};
+use protocol::profiles::webzen_1_02i::connect::{WorldList, WorldListWorld};
 use protocol::{ClientLayer, LayerError, Packet};
 
 /// FoxAnti keeps only the worlds 0 to 20 intact when one is chosen.
@@ -17,15 +17,15 @@ impl ClientLayer for LoginLayer {
     }
 
     fn outbound(&self, packet: Packet) -> Result<Packet, LayerError> {
-        match read_world_list(&packet) {
-            Ok(Some(worlds)) => lab_list(&worlds),
+        match WorldList::read(&packet) {
+            Ok(Some(list)) => lab_list(&list.worlds),
             Ok(None) => Ok(packet),
             Err(_) => Err(LayerError::Malformed { code: packet.code() }),
         }
     }
 }
 
-fn lab_list(worlds: &[WorldEntry]) -> Result<Packet, LayerError> {
+fn lab_list(worlds: &[WorldListWorld]) -> Result<Packet, LayerError> {
     let unsupported = || LayerError::Unsupported { code: CODE_LAB_LIST };
     let count = u8::try_from(worlds.len()).map_err(|_| unsupported())?;
     let mut body = vec![SUBCODE_LAB_LIST, count];

@@ -30,7 +30,7 @@ jobs:
           files=$(git diff --name-only HEAD^1 HEAD)
           touched() { grep -qE "$1" <<< "$files" && echo true || echo false; }
           {
-            echo "rust=$(touched '\.(rs|toml|sql|sh|js|yml)$|^Cargo\.lock$')"
+            echo "rust=$(touched '\.(rs|toml|sql|sh|js|yml)$|^Cargo\.lock$|^protocols/|^docs/protocols/')"
             echo "licenses=$(touched '(^|/)Cargo\.(toml|lock)$|^deny\.toml$|^\.github/workflows/')"
             echo "schema=$(touched '^docs/specs/sql/|^\.github/workflows/')"
           } | tee -a "$GITHUB_OUTPUT"
@@ -55,6 +55,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --check
+      - run: cargo run -p protocol-gen --locked -- --check
       - name: .sqlx matches the queries
         run: |
           cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres,rustls

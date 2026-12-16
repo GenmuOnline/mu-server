@@ -3,7 +3,11 @@
 use std::sync::Arc;
 
 use protocol::Packet;
-use protocol::login::{Reply, Request, read_request, write_reply};
+use protocol::profiles::WriteError;
+use protocol::profiles::webzen_1_02i::connect::{
+    ClientMessage, Hello, LauncherAccepted, LauncherVersion as OfferedLauncher, SelectWorld, WorldAddress, WorldList,
+    read,
+};
 use runtime::{CloseReason, Flow, Session};
 use tokio::sync::watch;
 use tracing::{debug, warn};
@@ -21,18 +25,18 @@ impl LoginSession {
         Self { directory, launcher }
     }
 
-    fn answer(&self, request: Request) -> Flow {
+    fn answer(&self, request: ClientMessage) -> Flow {
         match request {
-            Request::LauncherVersion { major, minor, patch } => self.check_launcher(major, minor, patch),
-            Request::WorldList => self.list_worlds(),
-            Request::SelectWorld { code } => self.select_world(code),
+            ClientMessage::LauncherVersion(offered) => self.check_launcher(&offered),
+            ClientMessage::WorldListRequest(_) => self.list_worlds(),
+            ClientMessage::SelectWorld(choice) => self.select_world(&choice),
         }
     }
 
-    fn check_launcher(&self, major: u8, minor: u8, patch: u8) -> Flow {
-        let offered = LauncherVersion { major, minor, patch };
-        if offered == self.launcher {
-            reply(&Reply::LauncherAccepted)
+    fn check_launcher(&self, offered: &OfferedLauncher) -> Flow {
+        let OfferedLauncher { major, minor, patch } = *offered;
+        if (LauncherVersion { major, minor, patch }) == self.launcher {
+            reply(LauncherAccepted.write())
         } else {
             debug!(major, minor, patch, "another launcher version");
             Flow::Close(CloseReason::Refused)
@@ -40,16 +44,16 @@ impl LoginSession {
     }
 
     fn list_worlds(&self) -> Flow {
-        let entries = self.directory.borrow().entries();
-        if entries.is_empty() {
+        let worlds = self.directory.borrow().entries();
+        if worlds.is_empty() {
             return Flow::Ignore;
         }
-        reply(&Reply::WorldList(entries))
+        reply(WorldList { worlds }.write())
     }
 
-    fn select_world(&self, code: u16) -> Flow {
-        let selection = self.directory.borrow().select(code);
-        answer_selection(code, selection)
+    fn select_world(&self, choice: &SelectWorld) -> Flow {
+        let selection = self.directory.borrow().select(choice.code);
+        answer_selection(choice.code, selection)
     }
 }
 
@@ -62,7 +66,7 @@ fn answer_selection(code: u16, selection: Selection) -> Flow {
 
 fn give_address(code: u16, host: String, port: u16) -> Flow {
     debug!(world = code, "gave the address of the world");
-    reply(&Reply::WorldAddress { host, port })
+    reply(WorldAddress { host, port }.write())
 }
 
 fn ignore_unavailable(code: u16) -> Flow {
@@ -71,8 +75,8 @@ fn ignore_unavailable(code: u16) -> Flow {
 }
 
 // The configuration rejects every reply that cannot be written, so a failure here is a bug.
-fn reply(reply: &Reply) -> Flow {
-    match write_reply(reply) {
+fn reply(written: Result<Packet, WriteError>) -> Flow {
+    match written {
         Ok(packet) => Flow::Reply(vec![packet]),
         Err(error) => {
             warn!(%error, "cannot write a reply");
@@ -83,11 +87,11 @@ fn reply(reply: &Reply) -> Flow {
 
 impl Session for LoginSession {
     fn greeting(&mut self) -> Vec<Packet> {
-        write_reply(&Reply::Hello).into_iter().collect()
+        Hello.write().into_iter().collect()
     }
 
     async fn handle(&mut self, packet: Packet) -> Flow {
-        match read_request(&packet) {
+        match read(&packet) {
             Ok(Some(request)) => self.answer(request),
             Ok(None) => Flow::Ignore,
             Err(error) => {
