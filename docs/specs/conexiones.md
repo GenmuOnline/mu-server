@@ -31,7 +31,7 @@ Fuentes: la reconstrucción del ConnectServer en la rama `connectserver/reconstr
 | **Qué se atiende** | Tabla: mensaje, estado en que vale, tamaño y función. Fuera de estado, cierra | Tabla por código; lo desconocido, según configuración | Tabla. Lo desconocido se ignora, porque el cliente 1.02 manda `A9` acá, pero cuenta para el límite |
 | **Tiempo para presentarse** | 60 s en el login, 30 en el mundo | Un tiempo de inactividad | 30 s para el primer pedido; después, 3 minutos, como el viejo |
 | **Abuso** | Tope de mensajes y bytes en espera; política por mensaje | Cuántas veces puede pedir la lista cada conexión | Pedidos por segundo |
-| **La lista** | Se arma por pedido, desde la base | Ya serializada y guardada hasta que cambia | Ya serializada; se publica entera y se lee sin candados |
+| **La lista** | Se arma por pedido, desde la base | Ya serializada y guardada hasta que cambia | Se arma en cada pedido desde el directorio, que se publica entero al recargar y se lee sin esperar a nadie |
 | **Cliente que no lee** | Tope de bytes sin enviar, y se cierra | — | Tiempo máximo por escritura, y se cierra |
 | **Cerrar** | Termina de mandar y después cierra | Espera el cierre | Igual que AzerothCore, con el motivo contado |
 | **Apagar** | Deja de aceptar, para los hilos y los espera | Para la escucha | Deja de aceptar, avisa a todas las tareas y las espera, con un tope de 5 s |
@@ -43,4 +43,6 @@ Fuentes: la reconstrucción del ConnectServer en la rama `connectserver/reconstr
 - AzerothCore acepta la dirección real detrás de un intermediario (protocolo PROXY). Sirve si algún día hay uno adelante; hoy no.
 
 ## Qué se conserva del viejo, porque lo ve el cliente
-El saludo, la lista, la dirección, «ocupado», los 10 segundos para apagar un mundo, los 3 minutos de silencio, y que sin mundos prendidos la conexión se cierra (acá, en orden y con el motivo anotado).
+El saludo, la lista, la dirección y los 3 minutos de silencio.
+
+El 2026-12-16, al dejar el GameServer viejo, se fueron «ocupado», los 10 segundos para apagar un mundo y el cierre cuando no hay mundos prendidos: ahora el cliente ve la lista con los mundos cerrados. Las diferencias, con su prueba, están en [`docs/differences.md`](../differences.md).

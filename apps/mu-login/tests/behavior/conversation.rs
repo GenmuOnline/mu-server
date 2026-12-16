@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use mu_login::directory::WorldState;
 use protocol::Plain;
+use runtime::Limits;
 use tokio::time::sleep;
 
 use crate::support::{
@@ -15,6 +16,8 @@ const WRONG_LAUNCHER: [u8; 6] = [0xC1, 0x06, 0x05, 0x00, 0x5F, 0x01];
 const RIGHT_LAUNCHER: [u8; 6] = [0xC1, 0x06, 0x05, 0x00, 0x61, 0x02];
 const LAUNCHER_ACCEPTED: [u8; 4] = [0xC1, 0x04, 0x02, 0x00];
 const ENTER_GAME: [u8; 6] = [0xC1, 0x06, 0xA9, 0x20, 0x9C, 0x2F];
+const RELOAD_ORDER: [u8; 3] = [0xC1, 0x03, 0x10];
+const DUMP_ORDER: [u8; 3] = [0xC1, 0x03, 0x11];
 
 async fn plain_server() -> TestServer {
     TestServer::start(Arc::new(Plain), limits(), open_world_0()).await
@@ -207,4 +210,38 @@ async fn closes_a_connection_that_asked_after_181_seconds_of_silence() {
     client.expect(&PLAIN_LIST_OF_WORLD_0).await;
     sleep(Duration::from_secs(181)).await;
     client.expect_closed().await;
+}
+
+#[tokio::test]
+async fn shows_the_list_when_no_world_can_be_chosen() {
+    let worlds = vec![world(0, WorldState::Closed), world(1, WorldState::Full)];
+    let server = TestServer::start(Arc::new(Plain), limits(), worlds).await;
+    let mut client = Client::greeted(server.address).await;
+    client.send(&LIST_REQUEST).await;
+    let list = [0xC2, 0x00, 0x0F, 0xF4, 0x06, 0x00, 0x02, 0, 0, 128, 0, 1, 0, 100, 0];
+    client.expect(&list).await;
+}
+
+#[tokio::test]
+async fn ignores_the_orders_that_reload_and_dump_the_original_table() {
+    let server = plain_server().await;
+    let mut client = Client::greeted(server.address).await;
+    client
+        .send(&[RELOAD_ORDER.as_slice(), DUMP_ORDER.as_slice(), LIST_REQUEST.as_slice()].concat())
+        .await;
+    client.expect(&PLAIN_LIST_OF_WORLD_0).await;
+    client.expect_silence().await;
+}
+
+// The original answers "busy" after 200 choices without a JoinServer notice.
+#[tokio::test]
+async fn never_answers_busy_however_many_times_a_world_is_chosen() {
+    let unlimited = Limits {
+        requests_per_second: u32::MAX,
+        ..limits()
+    };
+    let server = TestServer::start(Arc::new(Plain), unlimited, open_world_0()).await;
+    let mut client = Client::greeted(server.address).await;
+    client.send(&SELECT_WORLD_0.repeat(201)).await;
+    client.expect(&WORLD_0_ADDRESS.repeat(201)).await;
 }
