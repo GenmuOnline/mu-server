@@ -36,9 +36,6 @@ mod recorded {
         "old version request 07",
         "list request F4 04",
     ];
-    // Byte 8 of the list is uninitialized memory in the original, and the recordings disagree on it.
-    const LIST_UNINITIALIZED_BYTE: usize = 8;
-
     fn conversations() -> Vec<Value> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/specs/evidencia/connectserver-wire.json");
         let text = std::fs::read_to_string(path).expect("the recorded conversations");
@@ -49,17 +46,9 @@ mod recorded {
             .clone()
     }
 
-    fn expected_bytes(case: &str, hex_text: &str) -> Vec<u8> {
-        let mut bytes = hex(hex_text);
-        if case == "world list" && bytes.len() > LIST_UNINITIALIZED_BYTE {
-            bytes[LIST_UNINITIALIZED_BYTE] = 0;
-        }
-        bytes
-    }
-
     async fn replay(client: &mut Client, case: &str, step: &Value) {
         match (step["server"].as_str(), step["client"].as_str()) {
-            (Some(bytes), _) => client.expect(&expected_bytes(case, bytes)).await,
+            (Some(bytes), _) => client.expect(&hex(bytes)).await,
             (_, Some(bytes)) => client.send(&hex(bytes)).await,
             _ => panic!("{case}: a step with neither side"),
         }
@@ -67,7 +56,9 @@ mod recorded {
 
     async fn replay_conversation(conversation: &Value) {
         let case = conversation["case"].as_str().expect("case name");
-        let server = TestServer::start(Arc::new(LoginLayer), limits(), open_world_0()).await;
+        // The recorded world had a load of 1, which the list carries in its byte 8.
+        let worlds = vec![world(0, WorldState::Open { load: 1 })];
+        let server = TestServer::start(Arc::new(LoginLayer), limits(), worlds).await;
         let mut client = Client::connect(server.address).await;
         for step in conversation["steps"].as_array().expect("steps") {
             replay(&mut client, case, step).await;
@@ -86,6 +77,20 @@ mod recorded {
             replay_conversation(conversation).await;
         }
         assert_eq!(answered.len(), 7);
+    }
+
+    // connectserver.md: two bytes of code, then the load the client shows (100 full, 128 closed).
+    #[tokio::test]
+    async fn lists_a_full_and_a_closed_world_with_the_load_where_the_client_reads_it() {
+        let worlds = vec![
+            world(0, WorldState::Open { load: 0 }),
+            world(1, WorldState::Full),
+            world(2, WorldState::Closed),
+        ];
+        let server = TestServer::start(Arc::new(LoginLayer), limits(), worlds).await;
+        let mut client = Client::greeted(server.address).await;
+        client.send(&LIST_REQUEST).await;
+        client.expect(&hex("C20012F40203 000000CC 010064CC 020080CC")).await;
     }
 }
 

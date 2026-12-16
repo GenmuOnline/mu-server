@@ -35,12 +35,11 @@ fn lab_list(entries: &[u8]) -> Result<Packet, LayerError> {
     let count = u8::try_from(count).map_err(|_| malformed())?;
     let mut body = vec![SUBCODE_LAB_LIST, count];
     for world in worlds.chunks_exact(CLIENT_ENTRY_LENGTH) {
-        let code = u16::from_le_bytes([world[0], world[1]]);
-        let low_byte = u8::try_from(code)
-            .ok()
-            .filter(|_| code <= HIGHEST_WORLD_CODE)
-            .ok_or_else(malformed)?;
-        body.extend_from_slice(&[low_byte, world[2], 0x00, LAB_FILLER]);
+        let (code, load) = ([world[0], world[1]], world[2]);
+        if u16::from_le_bytes(code) > HIGHEST_WORLD_CODE {
+            return Err(malformed());
+        }
+        body.extend_from_slice(&[code[0], code[1], load, LAB_FILLER]);
     }
     Packet::long(CODE_WORLDS, &body).map_err(|_| malformed())
 }
@@ -63,8 +62,9 @@ mod tests {
         );
     }
 
+    // connectserver.md: two bytes of code, low first, then the load, then a byte the original never writes.
     #[test]
-    fn keeps_code_and_load_of_every_world() {
+    fn puts_the_load_after_the_two_bytes_of_the_code() {
         let ours = long(
             0xF4,
             &[0x06, 0x00, 0x02, 0x00, 0x00, 0x03, 0x00, 0x01, 0x00, 0x28, 0x00],
@@ -73,7 +73,7 @@ mod tests {
         assert_eq!(
             sent.as_bytes(),
             [
-                0xC2, 0x00, 0x0E, 0xF4, 0x02, 0x02, 0x00, 0x03, 0x00, 0xCC, 0x01, 0x28, 0x00, 0xCC
+                0xC2, 0x00, 0x0E, 0xF4, 0x02, 0x02, 0x00, 0x00, 0x03, 0xCC, 0x01, 0x00, 0x28, 0xCC
             ]
         );
     }

@@ -20,7 +20,7 @@ Preguntado al ConnectServer del laboratorio el 2026-12-15, por TCP al puerto 444
 
 **Esto cierra una duda de los dos planes:** el saludo sale al aceptar la conexión, no como respuesta al `A9`.
 
-La lista: cantidad en 1 byte y 4 bytes por servidor (código bajo primero, carga, y un byte que sale en `CC`: memoria sin inicializar, *inferido*). El cliente original recibe otra forma porque FoxAnti la traduce en la PC del jugador.
+La lista: cantidad en 1 byte y 4 bytes por servidor: el código en 2 bytes, bajo primero; la carga; y un byte que el original nunca escribe y sale en `CC`. El cliente original recibe otra forma porque FoxAnti la traduce en la PC del jugador.
 
 **Sin confirmar:** si el ConnectServer del laboratorio usa la carga que manda el GameServer por UDP (`PMSG_SERVERINFO`, `C1 01`, 16 bytes) y en qué puerto la espera.
 
@@ -48,9 +48,12 @@ La lista: cantidad en 1 byte y 4 bytes por servidor (código bajo primero, carga
 | Con la lista configurada vacía, no contesta. **Con mundos configurados pero todos apagados, desconecta al cliente** | `0x40c0a8`; `0x40c157`, en vivo |
 | Un código mayor que 999 se toma como 0 | `0x40c35d` |
 | Un mundo oculto no sale en la lista, pero se puede elegir | `0x40b864`, `0x40c3ed` |
+| Cada mundo de la lista: el código (2 bytes, de `slot+0x04`), la carga (`slot+0x2E`) y un byte sin escribir, que queda con el `CC` del relleno de la pila. La carga la pone en 0 la lectura del archivo y la cambia el aviso del GameServer | `0x40b876`; `0x40b811`; `0x409520`, `0x409909` |
 | Una cabecera que no es `C1` ni `C2`: tira lo acumulado y sigue. Un largo 0: lo anota y sigue, sin descartarlo | `0x402d4a`, `0x402de6` |
 
 **Defecto del original:** si el JoinServer deja de avisar, la cuenta no vuelve nunca a 0, y después de 200 elecciones contesta "ocupado" para siempre.
+
+**El byte 8 de la lista es la carga.** Las dos grabaciones difieren ahí porque el mundo tenía carga 1 el 2026-10-15 y 0 el 2026-12-15. FoxAnti lee igual: la palabra de los bytes 6 y 7 como código, el byte 8 como carga, y no mira el 9 (`fox_parse_f4_02`, `0x341170`, en `mu-online-reverse-lab`).
 
 **Las dos formas de la lista.** Este ConnectServer manda `F4 02`. El `main.exe` 1.02 entiende `F4 06`: `C2 00 0B F4 06 00 01 00 00 00 00`, con la cantidad en 2 bytes (alto primero) y 4 bytes por mundo. FoxAnti convierte una en la otra en la PC del jugador.
 Con FoxAnti, solo los códigos 0 a 20 vuelven iguales al elegir.
