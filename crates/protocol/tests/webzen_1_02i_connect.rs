@@ -2,6 +2,7 @@
 
 use bytes::BytesMut;
 use protocol::Packet;
+use protocol::WorldCode;
 use protocol::profiles::webzen_1_02i::connect::{
     ClientMessage, Hello, LauncherAccepted, LauncherVersion, SelectWorld, WorldAddress, WorldList, WorldListRequest,
     WorldListWorld, read,
@@ -74,12 +75,19 @@ fn launcher_version_example_1_is_found_by_its_code() {
 #[test]
 fn select_world_example_1_reads_as_its_value() {
     let packet = packet_of(&[0xc1, 0x06, 0xf4, 0x03, 0x00, 0x00]).unwrap();
-    assert_eq!(SelectWorld::read(&packet), Ok(Some(SelectWorld { code: 0 })));
+    assert_eq!(
+        SelectWorld::read(&packet),
+        Ok(Some(SelectWorld {
+            code: WorldCode::new(0)
+        }))
+    );
 }
 
 #[test]
 fn select_world_example_1_writes_as_its_bytes() {
-    let value = SelectWorld { code: 0 };
+    let value = SelectWorld {
+        code: WorldCode::new(0),
+    };
     assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x06, 0xf4, 0x03, 0x00, 0x00]);
 }
 
@@ -88,19 +96,28 @@ fn select_world_example_1_is_found_by_its_code() {
     let packet = packet_of(&[0xc1, 0x06, 0xf4, 0x03, 0x00, 0x00]).unwrap();
     assert_eq!(
         read(&packet),
-        Ok(Some(ClientMessage::SelectWorld(SelectWorld { code: 0 })))
+        Ok(Some(ClientMessage::SelectWorld(SelectWorld {
+            code: WorldCode::new(0)
+        })))
     );
 }
 
 #[test]
 fn select_world_example_2_reads_as_its_value() {
     let packet = packet_of(&[0xc1, 0x06, 0xf4, 0x03, 0x63, 0x00]).unwrap();
-    assert_eq!(SelectWorld::read(&packet), Ok(Some(SelectWorld { code: 99 })));
+    assert_eq!(
+        SelectWorld::read(&packet),
+        Ok(Some(SelectWorld {
+            code: WorldCode::new(99)
+        }))
+    );
 }
 
 #[test]
 fn select_world_example_2_writes_as_its_bytes() {
-    let value = SelectWorld { code: 99 };
+    let value = SelectWorld {
+        code: WorldCode::new(99),
+    };
     assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x06, 0xf4, 0x03, 0x63, 0x00]);
 }
 
@@ -109,7 +126,9 @@ fn select_world_example_2_is_found_by_its_code() {
     let packet = packet_of(&[0xc1, 0x06, 0xf4, 0x03, 0x63, 0x00]).unwrap();
     assert_eq!(
         read(&packet),
-        Ok(Some(ClientMessage::SelectWorld(SelectWorld { code: 99 })))
+        Ok(Some(ClientMessage::SelectWorld(SelectWorld {
+            code: WorldCode::new(99)
+        })))
     );
 }
 
@@ -171,7 +190,10 @@ fn world_list_example_1_reads_as_its_value() {
     assert_eq!(
         WorldList::read(&packet),
         Ok(Some(WorldList {
-            worlds: vec![WorldListWorld { code: 0, load: 0 }]
+            worlds: vec![WorldListWorld {
+                code: WorldCode::new(0),
+                load: 0
+            }]
         }))
     );
 }
@@ -179,7 +201,10 @@ fn world_list_example_1_reads_as_its_value() {
 #[test]
 fn world_list_example_1_writes_as_its_bytes() {
     let value = WorldList {
-        worlds: vec![WorldListWorld { code: 0, load: 0 }],
+        worlds: vec![WorldListWorld {
+            code: WorldCode::new(0),
+            load: 0,
+        }],
     };
     assert_eq!(
         value.write().unwrap().as_bytes(),

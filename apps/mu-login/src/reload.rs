@@ -28,11 +28,12 @@ fn check_running_obfuscation(next: &Config, running: bool) -> Result<(), ConfigP
     if !running {
         return Ok(());
     }
+    use protocol::WorldCode;
     let highest = obfuscation::HIGHEST_WORLD_CODE;
-    match next.worlds.iter().find(|world| world.code > highest) {
+    match next.worlds.iter().find(|world| WorldCode::new(world.code) > highest) {
         Some(world) => Err(ConfigProblem::CodeTooHighForRunningObfuscation {
             code: world.code,
-            highest,
+            highest: highest.number(),
         }),
         None => Ok(()),
     }

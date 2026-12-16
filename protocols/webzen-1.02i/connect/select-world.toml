@@ -10,7 +10,7 @@ evidence  = ["docs/specs/evidencia/connectserver.md", "docs/specs/evidencia/conn
 
 [[field]]
 at   = 4
-type = "u16-le"
+type = "world-code"
 name = "code"
 
 [[example]]

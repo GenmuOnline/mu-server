@@ -75,6 +75,8 @@ fn generate(root: &Path) -> Result<Outputs, Problem> {
             outputs.extend(type_outputs(root, &profile, name, &messages)?);
             types.push((name.clone(), messages));
         }
+        let constants = format!("crates/protocol/src/profiles/{}/profile.rs", profile.module);
+        outputs.insert(PathBuf::from(constants), format_rust(root, &rust::profile(&profile))?);
         let index = PathBuf::from(format!("docs/protocols/{}/README.md", profile.profile));
         outputs.insert(index, pages::index_page(&profile, &types));
     }

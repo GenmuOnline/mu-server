@@ -108,6 +108,15 @@ pub fn index_page(profile: &Profile, types: &[(String, Vec<Loaded>)]) -> String 
         "> Generado por `protocol-gen` desde `protocols/{}/`. No se edita a mano.\n",
         profile.profile
     );
+    let _ = writeln!(
+        out,
+        "El código de mundo más alto que el cliente sabe mostrar: **{}** ({}).\n",
+        profile.highest_world_code,
+        match profile.world_code_status {
+            Status::Verified => "comprobado",
+            Status::Inferred => "deducido, sin medir en el `main.exe`",
+        }
+    );
     let _ = writeln!(out, "**{} mensajes descritos · {verified} comprobados.**\n", all.len());
     for (name, loaded) in types {
         let _ = writeln!(out, "## {name}\n");

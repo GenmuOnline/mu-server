@@ -1,5 +1,6 @@
 //! The worlds a client can see and choose. Built from the configuration and never changed: a reload builds a new one.
 
+use protocol::WorldCode;
 use protocol::profiles::webzen_1_02i::connect::WorldListWorld;
 
 const FULL_LOAD: u8 = 100;
@@ -15,7 +16,7 @@ pub enum WorldState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct World {
-    pub code: u16,
+    pub code: WorldCode,
     pub name: String,
     pub host: String,
     pub port: u16,
@@ -55,7 +56,7 @@ impl Directory {
             .collect()
     }
 
-    pub fn select(&self, code: u16) -> Selection {
+    pub fn select(&self, code: WorldCode) -> Selection {
         match self.worlds.iter().find(|world| world.code == code) {
             Some(World {
                 host,
@@ -82,10 +83,11 @@ fn listed_load(state: WorldState) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use protocol::WorldCode;
 
     fn world(code: u16, state: WorldState) -> World {
         World {
-            code,
+            code: WorldCode::new(code),
             name: format!("World {code}"),
             host: "192.0.2.10".into(),
             port: 55901 + code,
@@ -105,7 +107,7 @@ mod tests {
             world(0, WorldState::Open { load: 3 }),
             world(1, WorldState::Closed),
         ]);
-        let codes: Vec<u16> = directory.entries().iter().map(|entry| entry.code).collect();
+        let codes: Vec<u16> = directory.entries().iter().map(|entry| entry.code.number()).collect();
         assert_eq!(codes, [0, 1, 2]);
     }
 
@@ -134,7 +136,7 @@ mod tests {
     fn an_open_world_gives_its_address() {
         let directory = Directory::new(vec![world(1, WorldState::Open { load: 0 })]);
         assert_eq!(
-            directory.select(1),
+            directory.select(WorldCode::new(1)),
             Selection::Address {
                 host: "192.0.2.10".into(),
                 port: 55902
@@ -145,15 +147,15 @@ mod tests {
     #[test]
     fn a_full_or_closed_world_gives_no_address() {
         let directory = Directory::new(vec![world(0, WorldState::Full), world(1, WorldState::Closed)]);
-        assert_eq!(directory.select(0), Selection::Unavailable);
-        assert_eq!(directory.select(1), Selection::Unavailable);
+        assert_eq!(directory.select(WorldCode::new(0)), Selection::Unavailable);
+        assert_eq!(directory.select(WorldCode::new(1)), Selection::Unavailable);
     }
 
     #[test]
     fn an_unknown_code_gives_no_address() {
         let directory = Directory::new(vec![world(0, WorldState::Open { load: 0 })]);
-        assert_eq!(directory.select(1000), Selection::Unavailable);
-        assert_eq!(directory.select(7), Selection::Unavailable);
+        assert_eq!(directory.select(WorldCode::new(1000)), Selection::Unavailable);
+        assert_eq!(directory.select(WorldCode::new(7)), Selection::Unavailable);
     }
 
     #[test]
@@ -165,7 +167,7 @@ mod tests {
         let directory = Directory::new(vec![world(0, WorldState::Open { load: 0 }), hidden]);
         assert_eq!(directory.entries().len(), 1);
         assert_eq!(
-            directory.select(5),
+            directory.select(WorldCode::new(5)),
             Selection::Address {
                 host: "192.0.2.10".into(),
                 port: 55906

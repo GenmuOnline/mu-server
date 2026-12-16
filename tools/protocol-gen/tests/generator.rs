@@ -14,8 +14,7 @@ impl Tree {
         let root = std::env::temp_dir().join(format!("protocol-gen-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("protocols/test-profile/connect"))?;
-        let profile =
-            "profile = \"test-profile\"\nmodule = \"test_profile\"\ndescription = \"prueba\"\ntypes = [\"connect\"]\n";
+        let profile = "profile = \"test-profile\"\nmodule = \"test_profile\"\ndescription = \"prueba\"\ntypes = [\"connect\"]\nhighest_world_code = 499\nworld_code_status = \"verified\"\n";
         fs::write(root.join("protocols/test-profile/profile.toml"), profile)?;
         Ok(Tree { root })
     }

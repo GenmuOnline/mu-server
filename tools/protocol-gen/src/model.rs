@@ -9,6 +9,8 @@ pub struct Profile {
     pub module: String,
     pub description: String,
     pub types: Vec<String>,
+    pub highest_world_code: u16,
+    pub world_code_status: Status,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -61,6 +63,7 @@ pub enum FieldKind {
     U8,
     U16Le,
     U16Be,
+    WorldCode,
     Text,
     List,
     Hole,
@@ -73,6 +76,7 @@ impl FieldKind {
             FieldKind::U8 => "u8",
             FieldKind::U16Le => "u16-le",
             FieldKind::U16Be => "u16-be",
+            FieldKind::WorldCode => "world-code",
             FieldKind::Text => "text",
             FieldKind::List => "list",
             FieldKind::Hole => "hole",
@@ -142,12 +146,21 @@ impl Message {
     }
 }
 
+impl Message {
+    pub fn uses_world_code(&self) -> bool {
+        let is_code = |field: &Field| field.kind == FieldKind::WorldCode;
+        self.field
+            .iter()
+            .any(|field| is_code(field) || field.each.iter().any(is_code))
+    }
+}
+
 impl Field {
     /// Bytes the field takes in the packet; a list has no fixed size.
     pub fn size(&self) -> Option<usize> {
         match self.kind {
             FieldKind::U8 | FieldKind::Const => Some(1),
-            FieldKind::U16Le | FieldKind::U16Be => Some(2),
+            FieldKind::U16Le | FieldKind::U16Be | FieldKind::WorldCode => Some(2),
             FieldKind::Text | FieldKind::Hole => Some(self.length.unwrap_or(1)),
             FieldKind::List => None,
         }

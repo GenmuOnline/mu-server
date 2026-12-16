@@ -17,7 +17,7 @@ La posición cuenta desde el primer byte del paquete.
 
 | Posición | Tipo | Nombre | Detalle |
 |---|---|---|---|
-| 4 | u16-le | `code` |  |
+| 4 | world-code | `code` |  |
 
 ## Ejemplo 1
 

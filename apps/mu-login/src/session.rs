@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::webzen_1_02i::connect::{
     ClientMessage, Hello, LauncherAccepted, LauncherVersion as OfferedLauncher, SelectWorld, WorldAddress, WorldList,
     read,
 };
+use protocol::{Packet, WorldCode};
 use runtime::{CloseReason, Flow, Session};
 use tokio::sync::watch;
 use tracing::{debug, warn};
@@ -57,20 +57,20 @@ impl LoginSession {
     }
 }
 
-fn answer_selection(code: u16, selection: Selection) -> Flow {
+fn answer_selection(code: WorldCode, selection: Selection) -> Flow {
     match selection {
         Selection::Address { host, port } => give_address(code, host, port),
         Selection::Unavailable => ignore_unavailable(code),
     }
 }
 
-fn give_address(code: u16, host: String, port: u16) -> Flow {
-    debug!(world = code, "gave the address of the world");
+fn give_address(code: WorldCode, host: String, port: u16) -> Flow {
+    debug!(world = code.number(), "gave the address of the world");
     reply(WorldAddress { host, port }.write())
 }
 
-fn ignore_unavailable(code: u16) -> Flow {
-    debug!(world = code, "the world cannot be chosen");
+fn ignore_unavailable(code: WorldCode) -> Flow {
+    debug!(world = code.number(), "the world cannot be chosen");
     Flow::Ignore
 }
 

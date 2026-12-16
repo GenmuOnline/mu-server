@@ -5,7 +5,7 @@ use std::time::Duration;
 use mu_login::config::{LauncherVersion, LimitsConfig};
 use mu_login::directory::{Directory, World, WorldState};
 use mu_login::session::LoginSession;
-use protocol::ClientLayer;
+use protocol::{ClientLayer, WorldCode};
 use runtime::{Limits, Service, Stats};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -39,7 +39,7 @@ pub fn limits() -> Limits {
 
 pub fn world(code: u16, state: WorldState) -> World {
     World {
-        code,
+        code: WorldCode::new(code),
         name: format!("World {code}"),
         host: "192.0.2.10".into(),
         port: 55901 + code,
