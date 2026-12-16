@@ -25,7 +25,7 @@ cargo deny check                                # licenses; requires cargo-deny
 docs/specs/sql/check_schema.sh                  # schema; requires Docker and Node
 ```
 
-CI runs all of them. Never silence a lint to get it green: fix the code, or ask.
+CI runs the checks related to the files that changed; documents alone start nothing. Run them all before pushing code. Never silence a lint to get it green: fix the code, or ask.
 
 ## Architecture
 Dependencies point inward: apps wire things together, the inner crates know nothing about who uses them.
