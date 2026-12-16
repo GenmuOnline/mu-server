@@ -25,14 +25,11 @@ pub(crate) struct Places {
 impl Places {
     pub(crate) fn take(self: &Arc<Self>, address: IpAddr, limits: &Limits, stats: &Stats) -> Option<Place> {
         let mut per_address = self.per_address.lock().unwrap_or_else(PoisonError::into_inner);
-        let taken = per_address.entry(address).or_insert(0);
-        if stats.connections() >= limits.connections || *taken >= limits.connections_per_address {
-            if *taken == 0 {
-                per_address.remove(&address);
-            }
+        let taken = per_address.get(&address).copied().unwrap_or(0);
+        if stats.connections() >= limits.connections || taken >= limits.connections_per_address {
             return None;
         }
-        *taken += 1;
+        *per_address.entry(address).or_insert(0) += 1;
         stats.connection_opened();
         Some(Place {
             places: Arc::clone(self),
