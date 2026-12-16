@@ -76,7 +76,7 @@ Comparación con OpenMU, TrinityCore y AzerothCore en [`conexiones.md`](conexion
 - **Una tabla dice qué mensaje se atiende y en qué estado** de la conexión.
 - **En el mundo, además:** cola de salida por jugador con tope de bytes, avisos juntados cuando hay espera, y tope de mensajes por jugador en cada vuelta.
 - **Administración, solo por la consola.** Nunca por un puerto.
-- **Apagado ordenado:** no entra nadie, se guarda lo pendiente, se cierra.
+- **Apagado ordenado:** no entra nadie, se guarda lo pendiente, se cierra. El orden y el tiempo límite, en [`caidas-y-respaldos.md`](caidas-y-respaldos.md).
 
 ## Entrar
 - **Primero la contraseña; después, si ya está conectada.**
@@ -106,12 +106,13 @@ No dice cuántos jugadores aguanta el juego completo: faltan monstruos, combate,
 - **Un ítem es una fila con su identificador, y cambia de dueño.** Nunca se borra y se crea de nuevo. El identificador lo pone el servidor, sin esperar a la base.
 - **Mezcla, comercio, compra y baúl:** los ítems quedan trabados, la base confirma, y recién entonces el jugador ve el resultado. Si la base falla, la operación no pasó.
 - **Tirar y levantar también se guardan.** Lo tirado se puede levantar cuando la base confirmó que se tiró.
-- **Experiencia, posición, vida y maná** se guardan cada tanto y al salir.
+- **Experiencia, posición, vida y maná** se guardan cada minuto y al salir.
 - **Cada personaje tiene una sola fila de guardados, en orden.** Un comercio guarda primero lo pendiente de los dos.
 - **«No hay» y «falló» son respuestas distintas.** Lo que no se cargó bien no se puede guardar. En 1.02i esa confusión puede vaciar un baúl.
 - **Cada operación tiene un identificador.** Si la conexión se corta justo al confirmar, se pregunta si entró; no se repite a ciegas.
 - **Si la base no responde,** se sigue jugando, pero no se aceptan operaciones que muevan ítems o zen.
 - **El guardado de una sesión reemplazada no entra.** Probado con dos conexiones a la vez.
+- **Caídas, base caída y respaldos:** en [`caidas-y-respaldos.md`](caidas-y-respaldos.md).
 
 ## Paquetes
 - **Se manda lo que espera el cliente de hoy:** el GameServer más los 32 mensajes que reescribe MyDll.
@@ -172,7 +173,7 @@ Esquema en [`schema_draft.sql`](sql/schema_draft.sql), probado en PostgreSQL 18,
 | **3. Ítems** | Inventario, tiendas, baúl, comercio, guardado | Cortar la conexión o la base en cualquier paso no crea ni pierde nada |
 | **4. Combate** | Monstruos, habilidades, experiencia, grupos. El daño en Rust, la experiencia en Lua | Mismos números que el 1.02i. Prueba de carga con monstruos |
 | **5. Sistemas y eventos** | Mezclas, misiones, gremios, Blood Castle, Devil Square y lo propio de MyDll, de a uno | Cada uno, completo, de la entrada al premio |
-| **6. Abrir** | Respaldos, administración y prueba larga con gente | Se puede dejar prendido |
+| **6. Abrir** | Respaldos, administración y prueba larga con gente | Se puede dejar prendido, y un respaldo se restauró en una máquina limpia |
 
 Cada etapa tiene su propio plan, que se escribe al llegar. El de la primera ya está: [La lista de mundos](planes/2026-12-15-etapa-1-lista-de-mundos.md).
 
