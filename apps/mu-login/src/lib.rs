@@ -5,5 +5,6 @@ pub mod command;
 pub mod config;
 pub mod directory;
 pub mod program;
+pub mod reload;
 pub mod report;
 pub mod session;

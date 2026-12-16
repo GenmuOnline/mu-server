@@ -15,6 +15,7 @@ use tracing::{info, warn};
 use crate::command::{self, Command};
 use crate::config::{self, ClientConfig, Config, ConfigError};
 use crate::directory::Directory;
+use crate::reload::{self, Reload};
 use crate::report;
 use crate::session::LoginSession;
 
@@ -181,13 +182,25 @@ impl Program {
     }
 
     fn reload(&self) {
-        match config::reload(&self.config_path, &self.config, &self.directory) {
-            Ok(report) if report.restart_needed.is_empty() => info!(worlds = report.worlds, "reloaded"),
-            Ok(report) => {
-                let restart_to_apply = report.restart_needed.join(", ");
-                info!(worlds = report.worlds, restart_to_apply, "reloaded");
-            }
+        match reload::reload(&self.config_path, &self.config) {
+            Ok(reloaded) => self.publish(reloaded),
             Err(error) => warn!(%error, "reload failed; the previous list stays"),
+        }
+    }
+
+    fn publish(
+        &self,
+        Reload {
+            directory,
+            restart_needed,
+        }: Reload,
+    ) {
+        let worlds = directory.worlds().len();
+        self.directory.send_replace(Arc::new(directory));
+        if restart_needed.is_empty() {
+            info!(worlds, "reloaded");
+        } else {
+            info!(worlds, restart_to_apply = restart_needed.join(", "), "reloaded");
         }
     }
 }
