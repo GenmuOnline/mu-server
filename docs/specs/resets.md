@@ -1,13 +1,14 @@
 # Resets y tope de puntos
 
-2026-12-16. **Para trabajarlo con el usuario.** Todavía no hay nada aprobado salvo lo de acá abajo.
+2026-12-16. Decidido con el usuario.
 
 ## Qué decidió el usuario
 1. El sistema de resets va **adentro del servidor**.
 2. **El tope es 64.000 puntos por atributo.** Al llegar no se puede sumar más, ni con el botón ni por comando (`/addstr` y los demás).
 3. El nivel para crear un gremio es configurable, y conviene que dependa de los resets del personaje.
 4. El reset se pide **con `/reset` y con un NPC**, los dos.
-5. Nivel, costo, máximo y todo lo demás se cambian **en Lua**.
+5. **Todo el reset se define en Lua:** nivel, costo, máximo, y si se conservan los puntos o se dan de nuevo. El servidor pone el contrato; el dueño, las reglas.
+6. Velocidad de ataque: **200 como mucho**, como OpenMU, configurable.
 
 ## Cuánto tarda en llenarse
 Con los puntos por nivel del 1.02i y sin borrar los puntos en cada reset:
@@ -39,40 +40,97 @@ En el 1.02i se cuentan desde el nivel 1 y la vitalidad inicial, y en OpenMU desd
 
 Consecuencia: ese Dark Knight ve la barra llena hasta que le quedan 65.535, un tercio de su vida. Después baja normal.
 
-**La velocidad de ataque:** OpenMU la frena en 200, la física y la mágica (`Stats.cs`). El 1.02i no tiene tope: un Dark Knight con 64.000 de agilidad tendría 4.266. **Propuesta: 200, configurable.**
+**La velocidad de ataque:** OpenMU la frena en 200, la física y la mágica (`Stats.cs`). El 1.02i no tiene tope: un Dark Knight con 64.000 de agilidad tendría 4.266. **Decidido: 200, configurable.**
 
 **El tope por atributo:** en OpenMU es un dato de cada atributo, y el botón y el comando pasan por el mismo lugar (`IncreaseStatsAction`). Acá igual, con 64.000.
 
-## El reset, en Lua
-Idea del usuario. En OpenMU el reset se configura desde el panel, con una lista de opciones (abajo). Con un script, además, se pueden combinar como se quiera.
+## El contrato
+Un archivo, `scripts/reset.lua`, con dos funciones. Las dos reciben al personaje y no pueden cambiarlo: solo contestan.
+
+**Lo que el script puede mirar**
+
+| | |
+|---|---|
+| `character.name`, `class`, `level`, `resets`, `zen` | |
+| `character.vip` | nivel de VIP, 0 si no tiene |
+| `character.unspent_points` | puntos sin repartir |
+| `character.stats` | `strength`, `agility`, `vitality`, `energy`, `command` |
+| `character.world` | en qué subservidor está |
+
+**`reset.requirements(character)`: qué se pide**
+
+| Campo | Qué es | Si no está |
+|---|---|---|
+| `level` | nivel mínimo | obligatorio |
+| `zen` | costo | 0 |
+| `items` | lista de `{ group, number, amount }` | ninguno |
+| `maximum_resets` | tope | sin tope |
+| `denied` | un texto: no puede, y por qué | puede |
+
+**`reset.result(character)`: qué se da**
+
+| Campo | Qué es | Si no está |
+|---|---|---|
+| `level` | con qué nivel queda | 1 |
+| `keep_stats` | conserva lo repartido, o vuelve al inicio de su clase | `true` |
+| `points` | puntos para repartir | 0 |
+| `points_mode` | `"add"` los suma a los que tenía; `"replace"` los reemplaza | `"add"` |
+| `go_to_town` | lo manda al pueblo | `true` |
+| `back_to_selection` | vuelve a la selección de personajes | `false` |
+
+### Dos ejemplos, para copiar y cambiar
+Conserva los puntos, y cuesta cada vez más:
 
 ```lua
--- scripts/reset.lua: sample values
 local reset = {}
 
 function reset.requirements(character)
-    local discount = if character.vip > 0 then 0.5 else 1
     return {
-        level = if character.resets < 10 then 350 else 400,
-        zen = 10_000_000 * (character.resets + 1) * discount,
-        items = { { group = 14, number = 13, amount = 1 } },
+        level = 400,
+        zen = 10_000_000 * (character.resets + 1),
         maximum_resets = 100,
     }
 end
 
 function reset.result(character)
-    return { level = 1, keep_stats = true, points = 0, go_to_town = true }
+    return { level = 1, keep_stats = true }
 end
 
 return reset
 ```
 
-**El script decide; el servidor hace.**
-1. Rust le pregunta al script qué pide, y comprueba nivel, zen e ítems.
-2. Le pregunta qué da, y revisa que tenga sentido: nivel entre 1 y el máximo, puntos que no sean negativos, y el tope de 64.000.
-3. **Cobra y aplica todo junto, o nada.** Un error en el script, o un corte, no puede cobrar sin dar el reset.
+Como viene OpenMU, con descuento para VIP:
 
-El comando y el NPC pasan por el mismo lugar. Al jugador se le dice qué le falta. `reload` valida el script antes de usarlo; si está mal, sigue el anterior.
+```lua
+local reset = {}
+
+function reset.requirements(character)
+    local price = character.resets + 1
+    return { level = 400, zen = if character.vip > 0 then 0 else price }
+end
+
+function reset.result(character)
+    return {
+        level = 10,
+        keep_stats = false,
+        points = 1500 * (character.resets + 1),
+        points_mode = "replace",
+        back_to_selection = true,
+    }
+end
+
+return reset
+```
+
+### El script decide; el servidor hace
+1. Pregunta los requisitos y los comprueba. Si falta algo, le dice al jugador qué.
+2. Pregunta el resultado y lo revisa.
+3. **Cobra y aplica todo junto, o nada.** Ni un error ni un corte pueden cobrar sin dar el reset. En OpenMU sí puede pasar: [revisión de Astra](consultas/revision-de-openmu-astra.md).
+4. `/reset` y el NPC pasan por el mismo lugar.
+
+**Lo que el servidor rechaza, diga lo que diga el script:** un campo con un nombre que no existe, números negativos o con decimales, un nivel fuera de rango, un ítem que no existe, y pasar los 64.000 por atributo. Un script así no se carga, y sigue el anterior. Si falla con un jugador, ese reset no se hace, no se cobra, y la consola dice por qué.
+
+**Cómo se prueba:** un comando de consola muestra qué pediría y qué daría el script a un personaje, sin hacerlo.
 
 ## Qué permite configurar OpenMU
 Sirve de lista para elegir (`ResetConfiguration.cs`). Se pide con `/reset` o con un NPC.
@@ -88,16 +146,13 @@ Sirve de lista para elegir (`ResetConfiguration.cs`). Se pide con `/reset` o con
 | Máximo de resets | sin máximo |
 | Si manda al pueblo, y si vuelve a la selección de personajes | sí, y sí |
 
-## Qué falta decidir
-1. Si en cada reset se conservan los puntos ya repartidos, o vuelven al inicio y se dan puntos por reset.
+## Conservar o repartir de nuevo
+Para el que escriba el script. Todos los atributos de un Dark Knight en 64.000:
 
-| | Cómo es | Todos los atributos en 64.000 (4) |
-|---|---|---|
-| **Conservar** | Se suman los de cada vuelta, 1.995 | 128 resets |
-| **Como OpenMU** | Vuelven al inicio, y recibe 1.500 × los resets que lleva, para repartir de nuevo | 171 resets |
-
-2. Con qué valores arranca el script: nivel, costo y máximo. Se cambian cuando quieras.
-3. Si los 200 de velocidad de ataque están bien.
+| | Resets |
+|---|---|
+| Conserva los puntos, y suma 1.995 por vuelta | 128 |
+| Vuelven al inicio, y recibe 1.500 × los resets que lleva | 171 |
 
 ## Dónde queda
 - `characters.reset_count`, en el borrador de la base.

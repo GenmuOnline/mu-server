@@ -46,22 +46,22 @@
 | 26 | Después de 200 elecciones, la lista puede quedar en «ocupado» para siempre | No existe más, salvo que aparezca una razón | I | [connectserver](evidencia/connectserver.md) |
 | 27 | Nadie puede crear gremios mientras otro GameServer está arrancando | No depende de los otros | I | exdb §3 |
 
-## D. Se notan al jugar: hay que elegir uno por uno
+## D. Se notan al jugar
 
-| | Qué pasa hoy | Opciones | Certeza |
+| | Qué pasa hoy | Decidido | Certeza |
 |---|---|---|---|
-| 28 | El Dark Lord nace con los números del Dark Knight (28-20-25-10), un hacha y mando 0 | Igual; 26-26-26-26, lo que tiene cargado el GameServer; o los oficiales, que hay que buscar | V |
+| 28 | El Dark Lord nace con los números del Dark Knight (28-20-25-10), un hacha y mando 0 | **Los oficiales: 26 de fuerza, 20 de agilidad, 20 de vitalidad, 15 de energía y 25 de mando** ([Webzen](https://muonline.webzen.com/en/gameinfo/guide/detail/8), y los mismos en OpenMU, `ClassDarkLord.cs:37-41`) | V |
 | 29 | Borrar un personaje no lo saca del gremio. **Decidido: como OpenMU, ver el 16.** El cliente 1.02i ya trae el aviso: «no podés borrar un personaje que pertenece a un gremio» | | I |
-| 30 | Si se va el gremio líder, la alianza queda sin líder | Se disuelve, como en OpenMU; asciende otro; o el líder no puede irse | I |
-| 31 | Un portal puede dejarte en un lugar bloqueado: mira el mapa de salida en lugar del de llegada | Corregir o dejar | I |
-| 32 | Una misión puede cobrar el zen más de una vez, si tiene varias partes para la misma clase | Corregir o dejar | I |
-| 33 | Para casarse pide «1 reset», pero compara el nivel: lo cumple cualquiera | Nivel, resets, o sin requisito | I |
-| 34 | Avisa que la alianza salió bien aunque el otro gremio ya esté en otra | Corregir o dejar | I |
+| 30 | Si se va el gremio líder, la alianza queda sin líder | **La alianza se deshace,** como en OpenMU | I |
+| 31 | Un portal puede dejarte en un lugar bloqueado: mira el mapa de salida en lugar del de llegada | **Se corrige:** mira el mapa de llegada | I |
+| 32 | Una misión puede cobrar el zen más de una vez, si tiene varias partes para la misma clase | **Se corrige:** cobra una vez | I |
+| 33 | Para casarse pide «1 reset», pero compara el nivel: lo cumple cualquiera | **Pide el reset de verdad** | I |
+| 34 | Avisa que la alianza salió bien aunque el otro gremio ya esté en otra | **Se corrige:** avisa lo que pasó | I |
 | 35 | Un asesino no puede atacar monstruos en un subservidor sin PvP. **Decidido: juega normal** | | V |
 
 ## Qué respondió el usuario (2026-12-16)
 - **Del 1 al 27: se corrigen todos,** con los cambios que figuran en el 5, 10, 11, 13, 15, 16 y 26. El 25, como primer paso.
-- **Falta:** elegir el 28 y del 30 al 34.
+- **Del 28 al 35: decididos,** en la tabla D. No falta ninguno.
 
 **Sobre el 15, revisado otra vez en el código** (`user.cpp:1447-1462`): alcanza con que el nombre contenga «webzen» o «Webzen» para quedar como administrador. Ese permiso evita que le peguen (`ObjAttack.cpp:33`) y que los monstruos lo busquen (`gObjMonster.cpp:2836`), y habilita los comandos de administrador (`GMMng.cpp`). Hoy solo lo frena `badsyntax.txt`, la lista de palabras del DataServer: [detalle](reglas-de-nombres-de-jugadores.md).
 

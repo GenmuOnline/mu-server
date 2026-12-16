@@ -20,7 +20,8 @@ Las dos listas están en [`que-se-rescata.md`](que-se-rescata.md). Cada diferenc
 | | |
 |---|---|
 | **El usuario** | Rust, sin etapa en C++ moderno. Consola. Dos programas, `mu-login` y `mu-world`. PostgreSQL con nombres nuevos. Lua y recarga en caliente. Cliente 1.02i original. La ofuscación del cliente, opcional y con ese nombre. Arquitectura D. Nada se crea hasta que se necesite. Es una recreación, y el comando oculto que borra tablas no existe. Subservidores sin duplicar programas ni datos, y se reinicia uno sin desconectar a los otros. `mu-login` administra los servidores. Entrada y VIP como OpenMU por ahora; a futuro, un canal con tiempo a la vista, como el Gold Channel. Mensajes privados y de gremio entre subservidores. El asedio, en uno fijo. Los demás eventos, configurables como en OpenMU |
-| **Abierto** | Confirmar el hilo único, si la base empieza vacía, la reconexión y los [errores del 1.02i](errores-del-1.02i.md). En [`decisiones-abiertas.md`](decisiones-abiertas.md) |
+| **Abierto** | El hilo único por `mu-world` y si la base empieza vacía. En [`decisiones-abiertas.md`](decisiones-abiertas.md) |
+| **El usuario, en su documento** | [Subservidores](subservidores.md), [entrada y VIP](entrada-y-vip.md), [resets](resets.md), [reconexión](reconexion.md), [administradores](administradores.md), [nombres](reglas-de-nombres-de-jugadores.md) y los [errores del 1.02i](errores-del-1.02i.md) |
 | **Propuesto por Claude, sin discutir** | Todo lo demás: las crates, los límites de conexión, cómo se guarda, el esquema, los cuatro tipos de script y el orden de las etapas |
 
 **Este borrador está escrito con una opción de cada decisión abierta, para que se pueda leer entero. No quiere decir que esté elegida.** Van marcadas con ◇. Si se elige otra, se reescribe esa parte.

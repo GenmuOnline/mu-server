@@ -54,8 +54,8 @@ La primera versión la respondieron por separado [Fable](consultas/decisiones-fa
 ## 4. El GameServer viejo: decidido
 **El usuario (2026-12-16): no se usa, se reemplaza.** No comparte la base nueva ni se usa en la etapa 1.
 
-## 5. Cortes y doble ingreso
-El usuario quiere un sistema de reintentos, sólido en el servidor. Propuesta en [`reconexion.md`](reconexion.md).
+## 5. Cortes y doble ingreso: decidido
+El servidor, primero: [`reconexion.md`](reconexion.md).
 
-## 6. Los errores del 1.02i
-La lista completa, para decidir, en [`errores-del-1.02i.md`](errores-del-1.02i.md).
+## 6. Los errores del 1.02i: decididos
+[`errores-del-1.02i.md`](errores-del-1.02i.md).
