@@ -386,7 +386,7 @@ acquire_seconds = 5
 ```
 
 - `create` y `password` piden la contraseña en la línea siguiente; `create`, además, el código personal.
-- Cuenta: de 1 a 10 letras o números ASCII. Contraseña y código: de 1 a 10 bytes, lo que lleva el paquete.
+- Cuenta: de 1 a 10 letras o números ASCII. Contraseña: de 1 a 10 caracteres ASCII imprimibles, sin espacio (el cliente manda la página de códigos de Windows, no UTF-8; el original distingue mayúsculas). Código personal: exactamente 7 dígitos (el campo del cliente para borrar un personaje solo deja escribir dígitos hasta 7, y el teclado del baúl exige 7; decidido por Emanuel el 2026-12-16).
 - Antes de escribir, consultar la documentación de `argon2` con Context7.
 - **La consola de `mu-login` es un editor con historial (`reedline`, [registro.md](../registro.md#la-consola)):** todo lo que se escribe puede quedar en el archivo de historial. Por eso `create` y `password` no reciben la contraseña en la línea de la orden; el editor tiene que dejar de guardar la línea siguiente (que no entre en el historial) antes de escribir estas órdenes. Se suma el registro de las órdenes `account` en la tabla `COMMANDS`, con su resumen.
 

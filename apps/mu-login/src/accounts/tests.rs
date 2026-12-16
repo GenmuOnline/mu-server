@@ -52,7 +52,7 @@ fn show(account: &str) -> AccountCommand {
 async fn a_created_account_has_an_argon2id_hash(pool: PgPool) {
     let store = store_of(&pool);
 
-    let said = answer(&store, create("Test"), "pass123\n4321\n").await;
+    let said = answer(&store, create("Test"), "pass123\n1234567\n").await;
 
     let row = sqlx::query!("SELECT password_hash, personal_code_hash FROM accounts")
         .fetch_one(&pool)
@@ -76,7 +76,7 @@ async fn refuses_a_name_the_packet_cannot_carry(pool: PgPool) {
     store.ready().await.unwrap();
 
     for name in ["Elevenchars", "a b", "Zoë", "x;y"] {
-        let said = answer(&store, create(name), "pass123\n4321\n").await;
+        let said = answer(&store, create(name), "pass123\n1234567\n").await;
         assert!(said.starts_with("an account name has 1 to 10"), "{name}: {said}");
     }
 
@@ -92,7 +92,7 @@ async fn refuses_a_password_longer_than_ten_bytes(pool: PgPool) {
     let store = store_of(&pool);
     store.ready().await.unwrap();
 
-    let said = answer(&store, create("Test"), "12345678901\n4321\n").await;
+    let said = answer(&store, create("Test"), "12345678901\n1234567\n").await;
 
     assert!(said.starts_with("the password has 1 to 10 characters"), "{said}");
     let rows = sqlx::query_scalar!("SELECT count(*) FROM accounts")
@@ -103,12 +103,36 @@ async fn refuses_a_password_longer_than_ten_bytes(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn refuses_a_code_the_client_cannot_send(pool: PgPool) {
+async fn refuses_a_password_with_a_space_or_a_control_character(pool: PgPool) {
     let store = store_of(&pool);
 
-    let said = answer(&store, create("Test"), "pass123\ncódigo\n").await;
+    for password in ["two words", "tab\there"] {
+        let said = answer(&store, create("Test"), &format!("{password}\n1234567\n")).await;
+        assert!(
+            said.starts_with("the password has 1 to 10 characters"),
+            "{password}: {said}"
+        );
+    }
+}
 
-    assert!(said.starts_with("the personal code has 1 to 10 characters"), "{said}");
+#[sqlx::test]
+async fn refuses_a_personal_code_that_is_not_seven_digits(pool: PgPool) {
+    let store = store_of(&pool);
+    store.ready().await.unwrap();
+
+    for code in ["123456", "12345678", "12345a7", "código"] {
+        let said = answer(&store, create("Test"), &format!("pass123\n{code}\n")).await;
+        assert!(
+            said.starts_with("the personal code is exactly 7 digits"),
+            "{code}: {said}"
+        );
+    }
+
+    let rows = sqlx::query_scalar!("SELECT count(*) FROM accounts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, Some(0));
 }
 
 #[sqlx::test]
@@ -123,9 +147,9 @@ async fn says_the_secret_was_not_typed_when_the_console_closes(pool: PgPool) {
 #[sqlx::test]
 async fn says_the_name_is_taken(pool: PgPool) {
     let store = store_of(&pool);
-    answer(&store, create("Test"), "pass123\n4321\n").await;
+    answer(&store, create("Test"), "pass123\n1234567\n").await;
 
-    let said = answer(&store, create("tEST"), "other\n1234\n").await;
+    let said = answer(&store, create("tEST"), "other\n7654321\n").await;
 
     assert_eq!(said, "the account `tEST` already exists");
 }
@@ -133,7 +157,7 @@ async fn says_the_name_is_taken(pool: PgPool) {
 #[sqlx::test]
 async fn a_new_password_replaces_the_old_one(pool: PgPool) {
     let store = store_of(&pool);
-    answer(&store, create("Test"), "pass123\n4321\n").await;
+    answer(&store, create("Test"), "pass123\n1234567\n").await;
 
     let said = answer(&store, named("test", |account| Password { account }), "newpass\n").await;
 
@@ -149,7 +173,7 @@ async fn a_new_password_replaces_the_old_one(pool: PgPool) {
 #[sqlx::test]
 async fn a_banned_account_shows_until_when(pool: PgPool) {
     let store = store_of(&pool);
-    answer(&store, create("Test"), "pass123\n4321\n").await;
+    answer(&store, create("Test"), "pass123\n1234567\n").await;
     let ban = Ban {
         account: "Test".to_owned(),
         days: NonZeroU32::new(3),
@@ -168,7 +192,7 @@ async fn a_banned_account_shows_until_when(pool: PgPool) {
 #[sqlx::test]
 async fn a_ban_without_days_lasts_until_it_is_lifted_and_unban_lifts_it(pool: PgPool) {
     let store = store_of(&pool);
-    answer(&store, create("Test"), "pass123\n4321\n").await;
+    answer(&store, create("Test"), "pass123\n1234567\n").await;
 
     let banned = answer(
         &store,

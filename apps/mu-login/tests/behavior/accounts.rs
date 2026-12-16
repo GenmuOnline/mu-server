@@ -68,7 +68,7 @@ fn log_file(folder: &std::path::Path) -> String {
 
 #[sqlx::test]
 async fn the_password_never_reaches_the_log_or_the_screen(pool: PgPool) {
-    let typed = "account create Tester\nsecretpw1\ncode4242\naccount password Tester\nsecretpw2\n";
+    let typed = "account create Tester\nsecretpw1\n4242424\naccount password Tester\nsecretpw2\n";
 
     let (_running, finished) = run_session("accounts-secret", &url_of(&pool), typed);
 
@@ -88,7 +88,7 @@ async fn the_password_never_reaches_the_log_or_the_screen(pool: PgPool) {
         "{}",
         finished.screen
     );
-    for secret in ["secretpw1", "secretpw2", "code4242"] {
+    for secret in ["secretpw1", "secretpw2", "4242424"] {
         assert!(!finished.screen.contains(secret), "the screen shows {secret}");
         assert!(!finished.log.contains(secret), "the log shows {secret}");
     }
