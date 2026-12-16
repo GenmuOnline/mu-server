@@ -1,0 +1,24 @@
+[package]
+name = "mu-world"
+description = "A game world"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+runtime.workspace = true
+storage.workspace = true
+serde.workspace = true
+toml = "1.2.3"
+tokio = { workspace = true, features = ["sync", "time", "macros", "io-std", "rt-multi-thread"] }
+thiserror.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+sqlx = { workspace = true, features = ["postgres", "migrate", "macros", "runtime-tokio"] }
+tokio = { workspace = true, features = ["time", "io-util", "rt", "macros", "test-util"] }

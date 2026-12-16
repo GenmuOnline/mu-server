@@ -853,6 +853,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "mu-world"
+version = "0.1.0"
+dependencies = [
+ "runtime",
+ "serde",
+ "sqlx",
+ "storage",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tracing",
+]
+
+[[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

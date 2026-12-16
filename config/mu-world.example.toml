@@ -1,0 +1,30 @@
+[world]
+id = 0                           # the number the world list shows; one running mu-world per number
+name = "Main"
+host = "192.0.2.10"              # what the client is told to connect to: 15 bytes at most
+max_players = 1000
+listed = true                    # false: it can be chosen but is not shown
+
+[client]
+listen = "0.0.0.0:55901"         # its port is the one announced
+
+[registry]
+renew_seconds = 10               # how often the world says in the database that it is alive
+takeover_seconds = 30            # another mu-world with this number waits while this one renewed within this time; the same as mu-login's seen_within_seconds
+
+[log]
+level = "info"                   # "error", "warn", "info", "debug" or "trace"
+# directory = "logs"             # also one JSON file a day there; the console always shows the log
+files_kept = 14                  # 0 keeps them all
+waiting_lines = 128000           # lines that may wait for the file; the next ones are lost
+
+[console]
+interactive = true               # false keeps plain lines even on a terminal (history, Tab and colors need one)
+# history_file = "mu-world.history"   # without it the history ends with the program
+history_lines = 1000             # commands the history keeps
+waiting_lines = 1000             # log lines that may wait for the prompt; the next ones are lost
+
+[database]
+url_env = "DATABASE_URL"         # the name of the variable that holds the address; never the address itself
+connections = 5
+acquire_seconds = 5              # how long a query waits for the database before it says it does not answer
