@@ -163,15 +163,33 @@ fn choose_world_0(address: SocketAddr) {
     stream.read_exact(&mut world_address).expect("the address of world 0");
 }
 
-/// Starts with a debug log in a folder, lets one client choose world 0, quits, and gives back the events of the file.
-fn events_of_one_client(name: &str) -> Vec<serde_json::Value> {
+fn send_garbage(address: SocketAddr) {
+    let mut stream = connect(address);
+    let mut hello = [0; 4];
+    stream.read_exact(&mut hello).expect("hello");
+    stream.write_all(b"GET / HTTP/1.1\r\n\r\n").expect("send garbage");
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).expect("the server closes");
+}
+
+fn choose_with_a_byte_missing(address: SocketAddr) {
+    let mut stream = connect(address);
+    let mut hello = [0; 4];
+    stream.read_exact(&mut hello).expect("hello");
+    stream.write_all(&[0xC1, 0x05, 0xF4, 0x03, 0x00]).expect("choose");
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).expect("the server closes");
+}
+
+/// Starts with a debug log in a folder, lets one client do its part, quits, and gives back the events of the file.
+fn events_of_one_client(name: &str, client: impl Fn(SocketAddr)) -> Vec<serde_json::Value> {
     let logs = scratch_dir(name).join("logs");
     let with_log = |address| {
         let log = format!("\n[log]\nlevel = \"debug\"\ndirectory = \"{}\"\n", logs.display());
         config_text(address, "open") + &log
     };
     let mut running = start(name, with_log);
-    choose_world_0(running.address);
+    client(running.address);
     type_into(&mut running, "quit\n");
     assert!(wait_for_exit(&mut running).success());
     let files: Vec<_> = std::fs::read_dir(&logs).expect("the log folder").collect();
@@ -192,7 +210,7 @@ fn find<'a>(events: &'a [serde_json::Value], message: &str) -> &'a serde_json::V
 
 #[test]
 fn the_log_file_names_the_network_of_a_client_and_not_its_address() {
-    let events = events_of_one_client("log-client");
+    let events = events_of_one_client("log-client", choose_world_0);
     let closed = find(&events, "connection closed");
     assert_eq!(closed["span"]["client"], "127.0.0.0/24");
     assert_eq!(closed["fields"]["reason"], "peer left");
@@ -200,7 +218,7 @@ fn the_log_file_names_the_network_of_a_client_and_not_its_address() {
 
 #[test]
 fn the_log_file_records_the_start_and_why_it_stopped() {
-    let events = events_of_one_client("log-lifecycle");
+    let events = events_of_one_client("log-lifecycle", choose_world_0);
     assert_eq!(find(&events, "listening")["fields"]["worlds"], 1);
     assert_eq!(find(&events, "stopping")["fields"]["reason"], "quit");
     find(&events, "stopped");
@@ -208,8 +226,24 @@ fn the_log_file_records_the_start_and_why_it_stopped() {
 
 #[test]
 fn the_log_file_records_the_world_a_client_chose() {
-    let events = events_of_one_client("log-world");
+    let events = events_of_one_client("log-world", choose_world_0);
     let chosen = find(&events, "gave the address of the world");
     assert_eq!(chosen["fields"]["world"], 0);
     assert_eq!(chosen["span"]["client"], "127.0.0.0/24");
+}
+
+#[test]
+fn the_log_file_says_what_was_wrong_with_a_bad_packet() {
+    let events = events_of_one_client("log-bad-packet", send_garbage);
+    let bad = find(&events, "bad packet");
+    assert_eq!(bad["fields"]["error"], "unknown packet header 0x47");
+    assert_eq!(bad["span"]["client"], "127.0.0.0/24");
+}
+
+#[test]
+fn the_log_file_says_what_was_missing_from_a_request() {
+    let events = events_of_one_client("log-short-request", choose_with_a_byte_missing);
+    let bad = find(&events, "bad packet");
+    let error = bad["fields"]["error"].as_str().expect("the error as text");
+    assert!(error.contains("needs 3 bytes after its length but has 2"), "{error}");
 }

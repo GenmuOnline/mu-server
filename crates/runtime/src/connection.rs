@@ -6,6 +6,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::{Duration, Instant, timeout, timeout_at};
 use tokio_util::sync::CancellationToken;
+use tracing::{debug, warn};
 
 use crate::limits::Limits;
 use crate::serve::{Flow, Session};
@@ -85,7 +86,11 @@ impl<S: Session> Connection<S> {
             () = shutdown.cancelled() => Err(CloseReason::Shutdown),
             read = read => match read {
                 Err(_) => Err(self.on_deadline),
-                Ok(Ok(0) | Err(_)) => Err(CloseReason::PeerLeft),
+                Ok(Ok(0)) => Err(CloseReason::PeerLeft),
+                Ok(Err(error)) => {
+                    debug!(%error, "cannot read");
+                    Err(CloseReason::PeerLeft)
+                }
                 Ok(Ok(_)) => Ok(()),
             },
         }
@@ -96,7 +101,10 @@ impl<S: Session> Connection<S> {
             let packet = match split(&mut self.buffer, self.limits.request_bytes) {
                 Ok(Some(packet)) => packet,
                 Ok(None) => return None,
-                Err(_) => return Some(CloseReason::BadPacket),
+                Err(error) => {
+                    debug!(%error, "bad packet");
+                    return Some(CloseReason::BadPacket);
+                }
             };
             if let Some(reason) = self.answer(packet).await {
                 return Some(reason);
@@ -108,8 +116,12 @@ impl<S: Session> Connection<S> {
         if !self.rate.allows(Instant::now(), self.limits.requests_per_second) {
             return Some(CloseReason::TooManyRequests);
         }
-        let Ok(packet) = self.layer.inbound(packet) else {
-            return Some(CloseReason::BadPacket);
+        let packet = match self.layer.inbound(packet) {
+            Ok(packet) => packet,
+            Err(error) => {
+                debug!(%error, "bad packet");
+                return Some(CloseReason::BadPacket);
+            }
         };
         match self.session.handle(packet).await {
             Flow::Reply(packets) => {
@@ -124,10 +136,16 @@ impl<S: Session> Connection<S> {
 
     async fn send(&mut self, packets: Vec<Packet>) -> Result<(), CloseReason> {
         for packet in packets {
-            let packet = self.layer.outbound(packet).map_err(|_| CloseReason::BadPacket)?;
+            let packet = self.layer.outbound(packet).map_err(|error| {
+                warn!(%error, "cannot send a reply");
+                CloseReason::CannotSend
+            })?;
             match timeout(self.limits.write, self.stream.write_all(packet.as_bytes())).await {
                 Err(_) => return Err(CloseReason::WriteTimeout),
-                Ok(Err(_)) => return Err(CloseReason::PeerLeft),
+                Ok(Err(error)) => {
+                    debug!(%error, "cannot write");
+                    return Err(CloseReason::PeerLeft);
+                }
                 Ok(Ok(())) => {}
             }
         }

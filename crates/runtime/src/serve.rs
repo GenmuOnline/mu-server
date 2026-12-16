@@ -87,7 +87,9 @@ impl<S: Session, F: Fn(SocketAddr) -> S> Acceptor<F> {
             debug!(%client, "connection refused: too many connections");
             return;
         };
-        if stream.set_nodelay(true).is_err() {
+        if let Err(error) = stream.set_nodelay(true) {
+            self.service.stats.record_close(CloseReason::PeerLeft);
+            debug!(%client, %error, "connection closed before the greeting");
             return;
         }
         let session = (self.open)(address);
