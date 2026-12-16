@@ -11,7 +11,7 @@
 **Tecnología:** Rust 1.97.1, edición 2024; tokio 1.54, tokio-util 0.7, bytes 1.12, serde 1, toml 1.2, tracing 0.1, tracing-subscriber 0.3, thiserror 2, anyhow 1, proptest 1.12 (solo pruebas).
 
 **Diseño:** `docs/specs/2026-12-15-servidor-rust-design.md`
-**Contrato con el original:** `docs/specs/evidencia/connectserver.md` (en adelante, «la evidencia»), la reconstrucción de la rama `connectserver/reconstruction` (`docs/spec/M4`, `M5`) y sus conversaciones grabadas (`vm_evidence/wire_golden`)
+**Contrato con el original:** `docs/specs/evidencia/connectserver.md` (en adelante, «la evidencia») y `docs/specs/evidencia/connectserver-wire.json` (en adelante, «las conversaciones»). **Con esos dos alcanza:** lo demás está en otro repositorio y no hace falta.
 **Por qué se hace distinto por dentro:** `docs/specs/conexiones.md`
 
 ## Reglas para todas las tareas
@@ -136,8 +136,8 @@ pub fn read_request(packet: &Packet) -> Result<Option<Request>, ReadError>; // N
 pub fn write_reply(reply: &Reply) -> Result<Packet, WriteError>;
 ```
 
-- [ ] **Paso 1:** copiar a `tests/fixtures/connectserver/` los bytes de `wire_golden` y de la evidencia, un archivo por mensaje, con un comentario que diga de dónde salen. La dirección real se reemplaza por `192.0.2.10`. **No se copian** los paquetes de parche (`C1 A8`) ni el volcado (`11`):
-  llevan el usuario y la contraseña del FTP.
+- [ ] **Paso 1:** pasar a `tests/fixtures/connectserver/` los bytes de las conversaciones y de la evidencia, un archivo por mensaje, con una línea que diga de dónde salen. La dirección es siempre `192.0.2.10`. Ya se sacaron los paquetes de parche y el volcado, que llevaban una contraseña.
+- **Lo que el original atiende y acá no:** `01`, `06` y `07` (otras formas de preguntar la versión), `F4 04` y `F5 00`. El cliente 1.02i no los manda. Dan `None` y se anotan en `docs/differences.md`.
 - [ ] **Paso 2: pruebas que fallan**
 
 | Entrada | Resultado |
@@ -146,6 +146,7 @@ pub fn write_reply(reply: &Reply) -> Result<Packet, WriteError>;
 | `C1 06 F4 03 00 00`; con `63 00` | `SelectWorld { code: 0 }`; `{ code: 99 }` |
 | `C1 06 05 00 61 02` | `LauncherVersion { 0, 97, 2 }` |
 | `C1 04 99 00`, `C1 04 F4 09`, `C1 06 A9 20 9C 2F`, `C1 03 10`, `C1 03 11` | `None`: la administración no va por acá |
+| `C1 05 01 00 61`, `C1 06 06 00 00 00`, `C1 06 07 00 61 02`, `C1 04 F4 04`, `C1 04 F5 00` | `None`: el cliente 1.02i no los manda |
 | `C1 05 F4 03 00` (le falta un byte) | `Err` |
 | `Hello`; `LauncherAccepted` | `C1 04 00 01`; `C1 04 02 00` |
 | `WorldList([{0, 0}])` | `C2 00 0B F4 06 00 01 00 00 00 00` |
@@ -261,7 +262,7 @@ pub async fn serve<S: Session>(listener: TcpListener, layer: Arc<dyn ClientLayer
                                open: impl Fn(SocketAddr) -> S + Send + Sync + 'static, shutdown: CancellationToken);
 ```
 
-- [ ] **Paso 1: la conversación con el original, que falla.** `conversation.rs` levanta `mu-login` en un puerto libre de `127.0.0.1` y repite las filas 1 a 14 de la evidencia y las conversaciones de `wire_golden` con ofuscación. Compara los bytes exactos, menos los paquetes de parche y el volcado (ver paso 4). Los tiempos usan el reloj pausado de tokio: a los 179 s callado sigue, a los 181 no.
+- [ ] **Paso 1: la conversación con el original, que falla.** `conversation.rs` levanta `mu-login` en un puerto libre de `127.0.0.1` y repite las filas 1 a 14 de la evidencia y las conversaciones con ofuscación. Compara los bytes exactos, menos la fila 10 (ver paso 4) y los pedidos que acá no se atienden (tarea 3). Los tiempos usan el reloj pausado de tokio: a los 179 s callado sigue, a los 181 no.
   Después repite las filas 1 a 8 sin ofuscación: la lista esperada es `C2 00 0B F4 06 00 01 00 00 00 00`.
 - [ ] **Paso 2: los límites, que fallan** (`limits.rs`):
 

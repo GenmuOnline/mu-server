@@ -1,0 +1,16 @@
+{
+  "source": "original ConnectServer, recorded 2026-10-15; the world address was replaced by 192.0.2.10",
+  "conversations": [
+    {"case": "greeting on connect", "steps": [{"server": "C1040001"}], "connection": "stays open"},
+    {"case": "launcher with the right version", "steps": [{"server": "C1040001"}, {"client": "C10605006102"}, {"server": "C1040200"}], "connection": "stays open"},
+    {"case": "world list", "steps": [{"server": "C1040001"}, {"client": "C104F402"}, {"server": "C2000AF40201000001CC"}], "connection": "stays open"},
+    {"case": "choose world 0", "steps": [{"server": "C1040001"}, {"client": "C106F4030000"}, {"server": "C116F4033139322E302E322E31300000000000005DDA"}], "connection": "stays open"},
+    {"case": "choose a world that is off", "steps": [{"server": "C1040001"}, {"client": "C106F4030500"}], "connection": "stays open"},
+    {"case": "unknown order 12", "steps": [{"server": "C1040001"}, {"client": "C10312"}], "connection": "stays open"},
+    {"case": "unknown order F5 00", "steps": [{"server": "C1040001"}, {"client": "C104F500"}], "connection": "stays open"},
+    {"case": "old version request 01", "steps": [{"server": "C1040001"}, {"client": "C105010061"}, {"server": "C1040200"}], "connection": "stays open"},
+    {"case": "old version request 06", "steps": [{"server": "C1040001"}, {"client": "C10606000000"}, {"server": "C1040200"}], "connection": "stays open"},
+    {"case": "old version request 07", "steps": [{"server": "C1040001"}, {"client": "C10607006102"}, {"server": "C1040200"}], "connection": "stays open"},
+    {"case": "list request F4 04", "steps": [{"server": "C1040001"}, {"client": "C104F404"}, {"server": "C20012F40401000001000000000001CC6400"}], "connection": "stays open"}
+  ]
+}
