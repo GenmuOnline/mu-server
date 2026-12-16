@@ -53,6 +53,7 @@ Dependencies point inward: apps wire things together, the inner crates know noth
 - **Make wrong states impossible:** an enum instead of two booleans, a `CharacterId` instead of a bare `i64`.
 - **No untyped values.** `std::any::Any` is rejected; `serde_json::Value` and stringly-typed data only at the edge, and converted at once.
 - `unsafe` is forbidden. `unwrap` and `expect` only in tests. Errors say what failed and with what.
+- No `as` casts. No `dbg!`, `todo!` or `unimplemented!` left in the code. An `#[allow]` gives its reason.
 - Packets are read and written by position; a struct is never copied to the wire.
 - Every limit and every timeout comes from the configuration.
 - No code asks which season it is; it asks what is enabled.

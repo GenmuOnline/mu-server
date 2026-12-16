@@ -21,13 +21,18 @@ runtime = { path = "crates/runtime" }
 unsafe_code = "forbid"
 
 [workspace.lints.clippy]
+allow_attributes_without_reason = "deny"
+as_conversions = "deny"
 cognitive_complexity = "deny"
+dbg_macro = "deny"
 disallowed_types = "deny"
 excessive_nesting = "deny"
 expect_used = "deny"
 fn_params_excessive_bools = "deny"
 struct_excessive_bools = "deny"
+todo = "deny"
 too_many_arguments = "deny"
 too_many_lines = "deny"
+unimplemented = "deny"
 unwrap_used = "deny"
 wildcard_imports = "deny"
