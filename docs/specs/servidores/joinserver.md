@@ -79,7 +79,7 @@ El cliente distingue todos menos el 14, que muestra el texto genérico (según M
 | **Cola** | Con posición; el recién caído la saltea (`WorldSessionMgr.cpp:410`) | Igual (`World.cpp:407`) | No: «lleno» |
 | **Bloqueos** | Dirección, antes de leer; cuenta, con vencimiento (`AuthSession.cpp:206`, `402`) | Igual (`IpBanCheckConnectionInitializer.cpp:30`, `WorldSocket.cpp:810`) | Cuenta, fijo o temporal (`LoginAction.cs:200`) |
 
-~El cliente 1.02 no sabe mostrar una cola.
+El cliente 1.02 no tiene una pantalla de cola. ~Podría mostrar la posición como un mensaje en el login: [`entrada-y-vip.md`](../entrada-y-vip.md).
 
 ## 5. Qué hacer
 
