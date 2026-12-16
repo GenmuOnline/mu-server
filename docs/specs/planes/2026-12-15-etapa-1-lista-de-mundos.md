@@ -310,10 +310,17 @@ Hecha el 2026-12-16, con estas diferencias respecto de lo escrito arriba:
 
 **Deja listo:** `mu-login [--config RUTA]`. Órdenes: `worlds` (mundos y su estado), `status` (conexiones, y cierres contados por motivo), `reload`, `help`, `quit`.
 
-- [ ] **Paso 1: pruebas que fallan:** `parse_command` con cada orden, con espacios de más y con una desconocida. Una prueba que arranca el programa de verdad, pide la lista por TCP, cambia el archivo, manda `reload`, la pide otra vez y termina con `quit` y código 0.
-- [ ] **Paso 2:** falla. **Paso 3:** implementar. `main` solo arma las piezas. `quit`, Ctrl+C y la señal de terminar hacen el mismo apagado. Sin entrada estándar (como servicio) sigue andando. Al arrancar avisa si el sistema permite menos archivos abiertos que `connections`.
-- [ ] **Paso 4:** pasa. `README.md`: cómo compilar, configurar, arrancar y probar.
-- [ ] **Paso 5:** commit `mu-login: program, console and shutdown`.
+- [x] **Paso 1: pruebas que fallan:** `parse_command` con cada orden, con espacios de más y con una desconocida. Una prueba que arranca el programa de verdad, pide la lista por TCP, cambia el archivo, manda `reload`, la pide otra vez y termina con `quit` y código 0.
+- [x] **Paso 2:** falla. **Paso 3:** implementar. `main` solo arma las piezas. `quit`, Ctrl+C y la señal de terminar hacen el mismo apagado. Sin entrada estándar (como servicio) sigue andando. Al arrancar avisa si el sistema permite menos archivos abiertos que `connections`.
+- [x] **Paso 4:** pasa. `README.md`: cómo compilar, configurar, arrancar y probar.
+- [x] **Paso 5:** commit `mu-login: program, console and shutdown`.
+
+Hecha el 2026-12-16, con estas diferencias:
+- La lógica está en `mu_login::program::run`, y `main` solo lee los argumentos y arma el runtime. Se apaga con `shutdown_background` porque una lectura de la consola puede quedar esperando una tecla.
+- `runtime` suma `shutdown.rs` (Ctrl+C y SIGTERM) y `files.rs` (el límite de archivos abiertos, leído de `/proc/self/limits`, solo en Linux).
+- `reload` también avisa que pide reinicio un cambio de `launcher_version` o de `[limits]`.
+- Sin `tracing`: la consola y los avisos salen por la salida estándar y de errores.
+- La prueba del programa real es `tests/behavior/program.rs`.
 
 ### Tarea 9: con el cliente original
 
