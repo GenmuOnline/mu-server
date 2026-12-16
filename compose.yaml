@@ -12,6 +12,8 @@ services:
           create_host_path: false
     ports:
       - "44405:44405"
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/mu
     stdin_open: true
     tty: true
     restart: unless-stopped
