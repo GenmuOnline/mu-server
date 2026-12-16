@@ -1,6 +1,59 @@
 # Subservidores: PvP, sin PvP y otros
 
-Pedido del usuario (2026-12-15): poder tener subservidores, con y sin PvP, sin duplicar programas ni datos. Hechos y opciones, sin recomendación. El orden no significa nada.
+Pedido del usuario (2026-12-15): poder tener subservidores, con y sin PvP, sin duplicar programas ni datos.
+
+## Decisión
+**2026-12-16, el usuario: reiniciar uno no puede desconectar a los de los otros.** Es la opción B: cada subservidor corre aparte, sobre la misma base.
+
+- **Es el mismo programa, abierto varias veces.** Uno por entrada de la lista. No hay carpetas copiadas.
+- **Los datos del juego son una sola carpeta.** Cada subservidor tiene un archivo chico con lo suyo:
+
+```toml
+# worlds/vip.toml — datos de muestra
+id       = 3
+name     = "VIP"
+port     = 55903
+pvp      = false
+requires = { vip = 1 }
+```
+
+- **Las cuentas, los personajes, los baúles y los gremios son de todos.** Un personaje no puede estar en dos a la vez: lo impide la sesión única (`account_sessions`).
+- **No hacen falta canales dentro de un programa** (opción A). Se agregan si algún día hay muchos subservidores chicos y la memoria molesta.
+
+### Qué se avisa de uno a otro
+Hoy cruzan solo los gremios: altas, bajas, puntaje, aviso y quién está conectado ([`exdb.md`](servidores/exdb.md)). **No cruzan** los susurros, el chat de gremio ni la guerra. Para quedar igual que hoy alcanza con eso, más el dueño del castillo.
+
+**Propuesta: avisar por la misma base** (`NOTIFY` de PostgreSQL), sin otro programa. [Se entrega cuando la operación se confirma, y en orden](https://www.postgresql.org/docs/18/sql-notify.html), así que nadie se entera de algo que no pasó. El aviso dice qué cambió, y cada uno lo lee de la base. Si a uno se le corta la conexión [pierde los avisos de ese rato](https://docs.rs/sqlx/latest/sqlx/postgres/struct.PgListener.html): al volver, recarga los gremios.
+
+### Reiniciar uno
+1. Cuenta regresiva para los de ese subservidor, como en WoW.
+2. No entra nadie más, y en la lista aparece cerrado.
+3. Se guarda lo pendiente, se borran sus sesiones y se apaga.
+4. Al volver, borra solo sus propias sesiones y aparece en la lista.
+
+**Lo que sigue siendo común:** la base. Si se cae, se frenan todos. Y si una versión nueva cambia tablas de una forma que la anterior no entiende, hay que reiniciarlos a todos.
+
+### Cómo lo hacen los demás
+
+| | Reiniciar uno | Mismos personajes en todos | Qué hace falta |
+|---|---|---|---|
+| **AzerothCore, TrinityCore** | No toca a los otros | **No.** Cada reino tiene su base de personajes | Un programa y una base por reino |
+| **[ToCloud9](https://github.com/walkline/ToCloud9)** (`7fa8f2c`) | No toca a los otros, **y los del reiniciado tampoco se desconectan**: un intermediario espera y los pasa a otro | Sí | 11 programas propios, más NATS y Redis. Banco de gremio y arenas sin hacer. [AzerothCore](https://www.azerothcore.org/wiki/cluster-mode) lo llama experimental |
+| **OpenMU repartido** | No toca a los otros | Sí | Un programa central, más Dapr y RabbitMQ. Lo marcan experimental |
+| **Hoy** | No toca a los otros | Sí | Un GameServer y su carpeta, más cuatro programas |
+
+**Por qué no se puede usar lo de WoW tal cual:** dos mundos sobre la misma base de personajes se pisan. Al arrancar, cada uno marca a **todos** como desconectados (AzerothCore `Main.cpp:522`, TrinityCore `Main.cpp:691`), y numera los ítems desde el más alto que encontró, en su propia memoria (`ObjectMgr.cpp:7718`): los dos darían el mismo número. Acá no pasa: cada mundo borra solo sus sesiones, y el identificador del ítem es único sin ponerse de acuerdo.
+
+**Qué se toma de cada uno:** de WoW, la cuenta regresiva; de OpenMU, un proceso por servidor con la misma base; de ToCloud9, la idea de **pasar a la gente a otro subservidor antes de reiniciar**, para más adelante. El cliente tiene con qué (`B1`), sin probar.
+
+## Qué falta decidir
+1. Qué puede cambiar un subservidor además del PvP y el permiso: experiencia, premios, nivel, eventos.
+2. En cuál se juega el asedio, y si los eventos son uno para todos o uno por subservidor.
+3. Si los susurros y el chat de gremio tienen que cruzar. Hoy no cruzan.
+4. Qué pasa con un asesino en uno sin PvP. Hoy no puede atacar ni a los monstruos.
+
+# Lo que se comparó antes de decidir
+Hechos y opciones, como se le presentaron al usuario. El orden no significa nada.
 
 ## Cómo se hace hoy
 Cada subservidor es **un GameServer entero, en otra carpeta**: otro proceso, otro puerto, otras cuatro conexiones (JoinServer, DataServer, ExDB y CustomDB), y todos los mapas y monstruos cargados otra vez.
@@ -96,10 +149,3 @@ Algunos mapas, o algunas zonas, son PvP y otros no.
 | Tablas nuevas | ninguna | avisos entre programas | una columna | ninguna |
 
 **Cambiar de canal no puede duplicar ítems:** en todas, el personaje termina de guardar antes de entrar al otro lado.
-
-## Qué falta decidir
-1. Cuál de las opciones, o qué combinación.
-2. Qué puede cambiar un subservidor además del PvP: experiencia, premios, nivel para entrar, VIP, eventos.
-3. Si el castillo y los eventos son uno para todos, o uno por subservidor.
-4. Si se puede cambiar sin salir a la lista.
-5. Qué pasa con un asesino en un subservidor sin PvP. Hoy no puede ni atacar monstruos.

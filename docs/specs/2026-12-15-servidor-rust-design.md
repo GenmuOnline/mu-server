@@ -19,7 +19,7 @@ Las dos listas están en [`que-se-rescata.md`](que-se-rescata.md). Cada diferenc
 
 | | |
 |---|---|
-| **El usuario** | Rust, sin etapa en C++ moderno. Consola. Dos programas, `mu-login` y `mu-world`. PostgreSQL con nombres nuevos. Lua y recarga en caliente. Cliente 1.02i original. FoxAnti opcional. Arquitectura D. Nada se crea hasta que se necesite. Es una recreación, y el comando oculto que borra tablas no existe. Subservidores sin duplicar programas ni datos. `mu-login` administra los servidores. Entrada y VIP como OpenMU por ahora; a futuro, un canal con tiempo a la vista, como el Gold Channel |
+| **El usuario** | Rust, sin etapa en C++ moderno. Consola. Dos programas, `mu-login` y `mu-world`. PostgreSQL con nombres nuevos. Lua y recarga en caliente. Cliente 1.02i original. FoxAnti opcional. Arquitectura D. Nada se crea hasta que se necesite. Es una recreación, y el comando oculto que borra tablas no existe. Subservidores sin duplicar programas ni datos, y se reinicia uno sin desconectar a los otros. `mu-login` administra los servidores. Entrada y VIP como OpenMU por ahora; a futuro, un canal con tiempo a la vista, como el Gold Channel |
 | **Abierto** | Cómo se hacen los subservidores, cómo se reparte el trabajo del mundo, qué se hace con los datos de hoy, el GameServer viejo y la base nueva, el doble ingreso, qué errores se copian, y tres casos chicos. Opciones, en [`decisiones-abiertas.md`](decisiones-abiertas.md) |
 | **Propuesto por Claude, sin discutir** | Todo lo demás: las crates, los límites de conexión, cómo se guarda, el esquema, los cuatro tipos de script y el orden de las etapas |
 
@@ -37,10 +37,10 @@ La arquitectura se comparó en [`arquitecturas.md`](arquitecturas.md): un servid
 - **`mu-login`** da la lista de mundos y administra cuentas por consola.
 - **`mu-world`** es el juego. La contraseña llega acá: así funciona el cliente original.
 - **`mu-login` administra los servidores** (pedido por el usuario): lista, reparto de carga y, más adelante, cola. La entrada y el VIP siguen a OpenMU: un permiso con vencimiento en la cuenta, que el mundo comprueba después de la contraseña. Detalle en [`entrada-y-vip.md`](entrada-y-vip.md).
-- ◇ **Entre ellos no se hablan.** El mundo renueva su fila en la base; si deja de hacerlo, sale de la lista.
+- ◇ **Entre ellos no se hablan directo: usan la base.** El mundo renueva su fila; si deja de hacerlo, sale de la lista.
 - Son dos para poder reiniciar el mundo sin cortar la entrada.
 
-**Subservidores** (pedido por el usuario): con y sin PvP, sin duplicar programas ni datos. ◇ Cómo, en [`subservidores.md`](subservidores.md). Este borrador supone un programa `mu-world`; si son varios, cambian los gremios y el castillo.
+**Subservidores** (decidido por el usuario): con y sin PvP, VIP y otros, y reiniciar uno no desconecta a los demás. Cada uno es el mismo `mu-world` abierto con su archivo, sobre la misma base. Los cambios de gremio se avisan por la base. Detalle en [`subservidores.md`](subservidores.md).
 
 ## Organización del código
 Este repositorio.

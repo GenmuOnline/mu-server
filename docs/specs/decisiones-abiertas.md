@@ -11,12 +11,8 @@ La primera versión la respondieron por separado [Fable](consultas/decisiones-fa
 2. **Si hay otra copia de la base con jugadores que se quieran conservar.** Decide el punto 3.
 3. **Si alguien juega hoy en el servidor viejo.** Pesa en el punto 4.
 
-## 1. Subservidores
-**El usuario pidió tener subservidores, con y sin PvP, sin duplicar programas ni datos** (2026-12-15). Se interpreta que eso descarta un mundo sin divisiones, y también los mundos con personajes separados.
-
-Cómo hacerlo está abierto, con cuatro opciones en [`subservidores.md`](subservidores.md): canales en un solo programa, canales en varios programas, PvP elegido por cada jugador, o PvP según el mapa.
-
-Fable y Astra opinaron antes de este pedido, y habían elegido un solo mundo. **Fable** mencionó como opción faltante varios mundos en la lista dentro de un solo proceso, y **Astra**, varios canales con los mismos personajes.
+## 1. Subservidores: decidido
+**El usuario (2026-12-16):** se reinicia uno sin desconectar a los de los otros. Cada subservidor es el mismo `mu-world` abierto aparte, sobre la misma base. Queda en [`subservidores.md`](subservidores.md), con lo que falta.
 
 **Entrada y VIP, decididos por el usuario** (2026-12-16): como OpenMU por ahora. En [`entrada-y-vip.md`](entrada-y-vip.md).
 
