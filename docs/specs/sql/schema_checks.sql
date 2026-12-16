@@ -16,9 +16,9 @@ INSERT INTO accounts (login_name, password_hash) VALUES ('ana', '$argon2id$x'), 
 INSERT INTO characters (account_id, slot, name, class, strength, agility, vitality, energy, current_health, current_mana, map_number, position_x, position_y)
 SELECT a, s, n, 'dark_knight', 28, 20, 25, 10, 110, 20, 0, 130, 130 FROM (VALUES (1, 0, 'Ana'), (1, 1, 'AnaDos'), (2, 0, 'Beto')) v(a, s, n);
 INSERT INTO vaults (account_id) VALUES (1);
-INSERT INTO items (id, character_id, slot, item_group, item_number, durability) VALUES
-    ('00000000-0000-7000-8000-000000000001', 1, 0, 0, 3, 27), ('00000000-0000-7000-8000-000000000002', 1, 1, 0, 5, 30), ('00000000-0000-7000-8000-000000000003', 3, 0, 7, 1, 40);
-INSERT INTO item_options (item_id, option_type) VALUES ('00000000-0000-7000-8000-000000000001', 'luck');
+INSERT INTO items (id, character_id, slot, definition, durability) VALUES
+    ('00000000-0000-7000-8000-000000000001', 1, 0, 'katana', 27), ('00000000-0000-7000-8000-000000000002', 1, 1, 'blade', 30), ('00000000-0000-7000-8000-000000000003', 3, 0, 'dragon_helm', 40);
+INSERT INTO item_options (item_id, definition) VALUES ('00000000-0000-7000-8000-000000000001', 'luck');
 
 \echo '-- accepts'
 BEGIN;      -- swap two items
@@ -49,11 +49,13 @@ END $$;
 \echo 'swap, trade, drop, pick up, store in the vault, create a guild, leave a guild, renew VIP'
 
 \echo '-- rejects'
-SELECT pg_temp.must_fail('two items in the same slot', $q$INSERT INTO items (id, character_id, slot, item_group, item_number, durability) VALUES (gen_random_uuid(), 3, 0, 0, 0, 1)$q$, '23505');
+SELECT pg_temp.must_fail('two items in the same slot', $q$INSERT INTO items (id, character_id, slot, definition, durability) VALUES (gen_random_uuid(), 3, 0, 'kris', 1)$q$, '23505');
 SELECT pg_temp.must_fail('an item in two places', $q$UPDATE items SET character_id = 1 WHERE vault_id = 1$q$, '23514');
 SELECT pg_temp.must_fail('an owned item without a slot', $q$UPDATE items SET slot = NULL WHERE vault_id = 1$q$, '23514');
 SELECT pg_temp.must_fail('an item on the ground with a slot', $q$UPDATE items SET vault_id = NULL WHERE vault_id = 1$q$, '23514');
-SELECT pg_temp.must_fail('inserting the same item twice', $q$INSERT INTO items (id, item_group, item_number, durability) VALUES ('00000000-0000-7000-8000-000000000001', 0, 0, 1)$q$, '23505');
+SELECT pg_temp.must_fail('inserting the same item twice', $q$INSERT INTO items (id, definition, durability) VALUES ('00000000-0000-7000-8000-000000000001', 'kris', 1)$q$, '23505');
+SELECT pg_temp.must_fail('an item named by its number', $q$INSERT INTO items (id, definition, durability) VALUES (gen_random_uuid(), '0-3', 1)$q$, '23514');
+SELECT pg_temp.must_fail('the same option twice', $q$INSERT INTO item_options (item_id, definition) VALUES ('00000000-0000-7000-8000-000000000001', 'luck')$q$, '23505');
 SELECT pg_temp.must_fail('negative zen', $q$UPDATE characters SET zen = -1 WHERE id = 1$q$, '23514');
 SELECT pg_temp.must_fail('same name with different case', $q$UPDATE characters SET name = 'ANA' WHERE id = 3$q$, '23505');
 SELECT pg_temp.must_fail('a name ending in a space', $q$UPDATE characters SET name = 'Ana ' WHERE id = 1$q$, '23514');

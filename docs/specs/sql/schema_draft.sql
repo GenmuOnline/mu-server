@@ -132,8 +132,7 @@ CREATE TABLE items (
     character_id  bigint      REFERENCES characters ON DELETE CASCADE,
     vault_id      bigint      REFERENCES vaults ON DELETE CASCADE,
     slot          smallint    CHECK (slot >= 0),
-    item_group    smallint    NOT NULL CHECK (item_group  >= 0),
-    item_number   smallint    NOT NULL CHECK (item_number >= 0),
+    definition    text        NOT NULL CHECK (definition ~ '^[a-z][a-z0-9_]*$'),   -- key in the item files, such as 'kris'
     level         smallint    NOT NULL DEFAULT 0 CHECK (level >= 0),
     durability    smallint    NOT NULL CHECK (durability >= 0),
     created_at    timestamptz NOT NULL DEFAULT now(),
@@ -144,11 +143,10 @@ CREATE TABLE items (
 );
 
 CREATE TABLE item_options (
-    item_id        uuid     NOT NULL REFERENCES items ON DELETE CASCADE,
-    option_type    text     NOT NULL,
-    option_number  smallint NOT NULL DEFAULT 0 CHECK (option_number >= 0),
-    level          smallint NOT NULL DEFAULT 1 CHECK (level >= 1),
-    PRIMARY KEY (item_id, option_type, option_number)
+    item_id     uuid     NOT NULL REFERENCES items ON DELETE CASCADE,
+    definition  text     NOT NULL CHECK (definition ~ '^[a-z][a-z0-9_]*$'),
+    rank        smallint NOT NULL DEFAULT 1 CHECK (rank >= 1),
+    PRIMARY KEY (item_id, definition)
 );
 
 -- Tells whether an operation went in when the connection drops at commit.

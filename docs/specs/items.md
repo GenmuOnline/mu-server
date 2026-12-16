@@ -1,6 +1,6 @@
 # Ítems
 
-2026-12-16. **Propuesta. Falta que la apruebe el usuario.** Pidió el mejor modelado posible, lo más semántico posible, fácil de sumar ítems y atributos de otra season, con OpenMU de ejemplo, y saber qué va en Lua y qué en Rust.
+2026-12-16. **Aprobado por el usuario.** Pidió el mejor modelado posible, lo más semántico posible, fácil de sumar ítems y atributos de otra season, con OpenMU de ejemplo, y saber qué va en Lua y qué en Rust.
 
 Contestaron por separado [Fable](consultas/items-fable.md) y [Astra](consultas/items-astra.md), con la [misma pregunta](consultas/items-pregunta.md).
 
@@ -18,7 +18,7 @@ Contestaron por separado [Fable](consultas/items-fable.md) y [Astra](consultas/i
 
 ## En qué no coinciden
 
-| | Fable | Astra | Recomendado |
+| | Fable | Astra | Decidido |
 |---|---|---|---|
 | **Guardar las opciones** | Un JSON por ítem: una fila, sin migraciones | Una fila por opción, y una tabla por sistema | **Astra.** La base puede impedir una opción repetida y contestar quién tiene tal ítem. Cuesta una migración por cada sistema nuevo |
 | **Daño y defensa base** | Con nombre propio: `damage = [6, 11]` | Como cualquier otro atributo | **Fable.** Se lee mejor, y el daño tiene reglas propias |
@@ -103,13 +103,7 @@ effect = { attribute = "attack_speed", operation = "add", value = 7 }
 **Por qué no más Lua:** cada pregunta tarda entre 7 y 9 µs. Para una mezcla no se nota; con mil golpes serían 7 a 9 ms de un hilo que es uno solo. Y si Lua cambia el daño que muestra el cliente, el jugador ve un número y recibe otro.
 
 ## Cómo se guarda
-Cambia el [borrador del esquema](sql/schema_draft.sql), que hoy usa grupo y número:
-
-```sql
-items        (id, definition, level, durability, owner and slot)
-item_options (item_id, option, rank)
-item_pets    (item_id, level, experience)      -- created with the pet system
-```
+En el [esquema](sql/schema_draft.sql), `items` guarda el nombre de la definición, el nivel, la durabilidad y dónde está. `item_options` guarda una fila por opción, con su nombre y su grado. Las mascotas y los engarces traen su tabla cuando se construyan.
 
 ## Cómo se prueba
 - **Contra el 1.02i:** una tabla con cada ítem, en cada nivel, normal y excelente, comparada con las fórmulas recuperadas y con lo que muestra el cliente. OpenMU hace algo parecido cuando cambia sus fórmulas (`ItemFormulasEqualTodayTest.cs`), y los dos recomiendan copiarlo.
