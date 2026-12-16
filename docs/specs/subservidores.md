@@ -61,6 +61,8 @@ En OpenMU el chat de gremio y de alianza cruza, pero **el mensaje privado no**: 
 **Qué se toma de cada uno:** de WoW, la cuenta regresiva; de OpenMU, un proceso por servidor con la misma base; de ToCloud9, la idea de **pasar a la gente a otro subservidor antes de reiniciar**, para más adelante. El cliente tiene con qué (`B1`), sin probar.
 
 ## El asedio
+**Decidido por el usuario (2026-12-16): la opción 1, en un subservidor fijo. El salto automático (la 2) se ve después.**
+
 ### Cómo lo hace OpenMU
 - **Un solo castillo por base:** una ficha con dueño, impuestos y tesoro (`CastleSiegeData.cs`).
 - **Pero cada servidor corre su propio asedio** (`CastleSiegePlugIn.cs`), y todos guardan en esa ficha. Con dos servidores con el mapa del castillo, gana el que guarda último. Sus pruebas aclaran que apuntan a un solo servidor (`docs/CastleSiegeTesting.md`).
@@ -78,7 +80,7 @@ En OpenMU el chat de gremio y de alianza cruza, pero **el mensaje privado no**: 
 | **2. Igual, con salto.** Al ir a Loren, el cliente pasa solo a ese subservidor, y vuelve al salir (`B1`) | Lo más cómodo. Es para lo que Webzen hizo ese paquete | Hay que probarlo con el cliente. Guardar antes de saltar, por lo que avisa OpenMU |
 | **3. Uno por subservidor** | Cada uno con su dueño; nadie se mueve | Divide a los gremios, y multiplica premios e impuestos |
 
-**Opinión: la 1, y pasar a la 2 cuando se pruebe el salto.** No hay que rehacer nada: cambia solo cómo se llega.
+Pasar de la 1 a la 2 no obliga a rehacer nada: cambia solo cómo se llega.
 
 **En la 1 y la 2:**
 - Se elige con una línea en el archivo del subservidor. Tiene que ser uno donde pueda entrar cualquiera, no el VIP.
@@ -86,11 +88,35 @@ En OpenMU el chat de gremio y de alianza cruza, pero **el mensaje privado no**: 
 - Los impuestos se cobran en todos y van al mismo tesoro.
 - Ese día se junta todo el mundo en un programa: hay que medirlo antes.
 
+## Los otros eventos
+**El usuario (2026-12-16): que se pueda configurar dónde, global o uno por servidor.**
+
+### Cómo lo hacen los demás
+- **OpenMU:** cada evento tiene una lista de servidores donde corre (`PeriodicTaskConfiguration.AllowedServerIds`). Vacía quiere decir en todos, cada uno con el suyo. También elige si el mapa es uno para todos, uno por grupo o uno por jugador (`MiniGameMapCreationPolicy`). Crywolf corre en un solo servidor y su resultado vale para todos (`CrywolfContext.cs`).
+- **MU oficial:** las guías no lo dicen. Una lo deja ver: [Chaos Castle](https://muonline.webzen.com/en/gameinfo/guide/detail/37) abría 4 veces por día en los canales comunes y 8 en los dorados, y el White Wizard solo aparecía en los dorados. ~O sea, por canal, con horarios distintos. Aparte, un [Chaos Castle para varios servidores](https://muonline.webzen.com/en/gameinfo/guide/detail/164) corría en un servidor propio.
+- **Hoy:** cada GameServer hace los suyos. Blood Castle y Devil Square se configuran en `commonserver.cfg`, que es común a todos. Chaos Castle lo agrega MyDll y se prende en el `mx_config.ini` de cada GameServer.
+
+### Cómo queda
+Cada evento tiene su archivo, y ahí dice dónde corre. Se cambia con `reload`.
+
+```toml
+# events/blood_castle.toml — datos de muestra
+worlds = "all"                  # uno por subservidor
+# worlds = ["principal"]        # uno solo para todos
+times  = ["00:30", "02:30"]
+
+[world.vip]                     # opcional: lo que cambia en ese subservidor
+times  = ["00:30", "01:30", "02:30"]
+```
+
+- **Con uno solo para todos,** el aviso de que abre sale en todos los subservidores y dice dónde es. Para ir hay que entrar a ese, como en el asedio; cuando se pruebe el salto, lleva solo.
+- **Con uno por subservidor,** las entradas por día se cuentan por personaje en la base, para que nadie sume entradas cambiando de servidor. Solo si se decide poner un límite: hoy no encontré ninguno.
+
+**Propuesta para arrancar:** Blood Castle, Devil Square, Chaos Castle e invasiones, uno por subservidor, como hoy y como trae OpenMU. Los lugares son pocos (hoy, 15 por puente en Blood Castle y 70 por nivel en Chaos Castle): uno solo para todos podría dejar gente afuera. El asedio, uno solo.
+
 ## Qué falta decidir
-1. El asedio: cuál de las tres.
-2. Qué puede cambiar un subservidor además del PvP y el permiso: experiencia, premios, nivel, eventos.
-3. Si los otros eventos (Blood Castle, Devil Square, Chaos Castle) son uno para todos o uno por subservidor.
-4. Qué pasa con un asesino en uno sin PvP. Hoy no puede atacar ni a los monstruos.
+1. Qué puede cambiar un subservidor además del PvP, el permiso y los eventos: experiencia, premios, nivel.
+2. Qué pasa con un asesino en uno sin PvP. Hoy no puede atacar ni a los monstruos.
 
 # Lo que se comparó antes de decidir
 Hechos y opciones, como se le presentaron al usuario. El orden no significa nada.
