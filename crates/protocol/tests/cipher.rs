@@ -22,6 +22,9 @@ const KEEPALIVE_ON_THE_WIRE: [&str; 3] = [
 ];
 // Server to client, serial 0, Enc2, padding of zeros.
 const ENTER_RESULT_ON_THE_WIRE: &str = "C34F46810D8A00DC62B2D9C2F7CBCD38705422B35F7C71443F0205A5D94971B5298EBB6FA21F2D982BB71D8EE6D31E423B640FFAC163B48ABFCE4C296B451BA2E9597742451B0D0F125202D4D8C6F8";
+// The inventory with no items, made by the research's c3c4_reference.py: server to client, serial 0, Enc2.
+const EMPTY_INVENTORY: &str = "C4 00 06 F3 10 00";
+const EMPTY_INVENTORY_ON_THE_WIRE: &str = "C4 00 0E A3 CB 1A 80 84 18 B1 66 6C 22 1B";
 
 fn bytes_of(hex: &str) -> Vec<u8> {
     let digits: Vec<u8> = hex
@@ -149,6 +152,21 @@ fn seals_the_entry_to_the_world_as_the_client_opens_it() {
 }
 
 #[test]
+fn seals_a_short_c4_as_a_c4() {
+    let sealed = Outbound::new().seal(packet_from_hex(EMPTY_INVENTORY).unwrap()).unwrap();
+    assert_eq!(sealed.as_bytes(), bytes_of(EMPTY_INVENTORY_ON_THE_WIRE));
+}
+
+#[test]
+fn a_c3_holds_up_to_185_bytes() {
+    let mut outbound = Outbound::new();
+    let largest = Packet::encrypted_short(0xF3, &[0; 182]).unwrap();
+    assert_eq!(outbound.seal(largest).unwrap().as_bytes().len(), 0xFF);
+    let one_more = Packet::encrypted_short(0xF3, &[0; 183]).unwrap();
+    assert_eq!(outbound.seal(one_more), Err(CipherError::BadLength { length: 266 }));
+}
+
+#[test]
 fn sends_c1_and_c2_untouched() {
     let mut outbound = Outbound::new();
     for hex in [ENTER_RESULT, INVENTORY] {
@@ -178,6 +196,13 @@ mod from_the_client_side {
     }
 
     #[test]
+    fn the_client_side_opens_a_short_c4() {
+        let wire = packet_from_hex(EMPTY_INVENTORY_ON_THE_WIRE).unwrap();
+        let opened = client::Inbound::new().open(wire).unwrap();
+        assert_eq!(opened.as_bytes(), bytes_of(EMPTY_INVENTORY));
+    }
+
+    #[test]
     fn a_packet_over_255_bytes_travels_as_c4_and_comes_back_whole() {
         let logical = encrypted_form(INVENTORY, 0xC4).unwrap();
         let wire = Outbound::new().seal(logical.clone()).unwrap();
@@ -198,7 +223,7 @@ mod from_the_client_side {
     #[test]
     fn the_client_sends_and_the_world_opens_every_size_that_fits_a_c3() {
         let (mut sending, mut receiving) = (client::Outbound::new(), Inbound::new());
-        for length in 3..180 {
+        for length in 3..=185 {
             let body: Vec<u8> = (0..length - 3)
                 .map(|index| u8::try_from(index % 251).unwrap_or(0))
                 .collect();
