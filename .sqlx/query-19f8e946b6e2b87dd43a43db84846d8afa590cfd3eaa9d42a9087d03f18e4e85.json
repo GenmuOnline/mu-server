@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO worlds (id, name, address, port, max_players, last_seen_at)\n         VALUES (1, 'Second', '192.0.2.10', 55902, 100, 'infinity')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "19f8e946b6e2b87dd43a43db84846d8afa590cfd3eaa9d42a9087d03f18e4e85"
+}

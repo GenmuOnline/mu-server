@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE worlds SET last_seen_at = $2::text::timestamptz WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int2",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "863c5d45aa533974a7e74ed48fd00a67161ee998f0f1d9f3cefa9e5017362407"
+}

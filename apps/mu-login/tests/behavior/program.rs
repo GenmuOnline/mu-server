@@ -407,6 +407,34 @@ async fn the_log_file_says_what_was_wrong_with_a_bad_packet(pool: PgPool) {
     assert_eq!(bad["span"]["client"], "127.0.0.0/24");
 }
 
+/// World 1 at a time no clock reaches, as only SQL written by hand can leave it.
+async fn add_world_1_seen_at_infinity(pool: &PgPool) {
+    let limits = PoolLimits {
+        connections: 1,
+        acquire: Duration::from_secs(5),
+    };
+    let database = Database::connect_lazy(&url_of(pool), limits).expect("a valid address");
+    database.migrate().await.expect("migrate");
+    sqlx::query!(
+        "INSERT INTO worlds (id, name, address, port, max_players, last_seen_at)
+         VALUES (1, 'Second', '192.0.2.10', 55902, 100, 'infinity')"
+    )
+    .execute(pool)
+    .await
+    .expect("world 1");
+}
+
+#[sqlx::test]
+async fn the_log_file_names_a_world_row_it_cannot_read_and_the_others_stay_listed(pool: PgPool) {
+    add_world_1_seen_at_infinity(&pool).await;
+
+    let events = events_of_one_client("log-unreadable", &pool, |_| {}).await;
+
+    let unreadable = find(&events, "a world row cannot be read; the list leaves it out");
+    assert_eq!(unreadable["fields"]["world"], 1);
+    assert_eq!(unreadable["fields"]["problem"], "last_seen_at is not a finite time");
+}
+
 #[sqlx::test]
 async fn the_log_file_says_what_was_missing_from_a_request(pool: PgPool) {
     let events = events_of_one_client("log-short-request", &pool, choose_with_a_byte_missing).await;

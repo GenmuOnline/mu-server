@@ -46,6 +46,27 @@ pub struct ListedWorld {
     pub seconds_since_seen: Option<u32>,
 }
 
+/// What `list_worlds` found: the rows it could read, and the ones it left out so that the others still show.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorldList {
+    pub worlds: Vec<ListedWorld>,
+    pub unreadable: Vec<UnreadableWorld>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadableWorld {
+    pub id: WorldId,
+    pub problem: RowProblem,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RowProblem {
+    #[error("last_seen_at is not a finite time")]
+    SeenAtNotFinite,
+    #[error("{column} holds {value}")]
+    OutOfRange { column: &'static str, value: i32 },
+}
+
 /// What happened to a request to start a world.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Announcement {
@@ -91,6 +112,7 @@ impl Database {
                    player_count = 0, is_accepting_players = false,
                    run_id = excluded.run_id, last_seen_at = excluded.last_seen_at
                WHERE worlds.last_seen_at IS NULL
+                  OR NOT isfinite(worlds.last_seen_at)
                   OR worlds.last_seen_at <= now() - make_interval(secs => $7)
                RETURNING run_id AS "run_id!""#,
             world.id.0,
@@ -110,8 +132,9 @@ impl Database {
     /// Zero when the world is free by now, as it can be if the other run retired since the refusal.
     async fn time_until_free(&self, id: WorldId, takeover_after: Duration) -> Result<Duration, StorageError> {
         let seconds = sqlx::query_scalar!(
-            r#"SELECT GREATEST(0, extract(epoch FROM last_seen_at + make_interval(secs => $2) - now()))::float8
-                      AS "seconds"
+            r#"SELECT CASE WHEN isfinite(last_seen_at)
+                           THEN GREATEST(0, extract(epoch FROM last_seen_at + make_interval(secs => $2) - now()))::float8
+                      END AS "seconds"
                FROM worlds
                WHERE id = $1"#,
             id.0,
@@ -122,7 +145,8 @@ impl Database {
         .map_err(|error| classify("time_until_free", &error))?
         .flatten()
         .unwrap_or(0.0);
-        Ok(Duration::try_from_secs_f64(seconds).unwrap_or(Duration::ZERO))
+        // A wait it cannot read is never zero, which would make the caller ask again at once, forever.
+        Ok(Duration::try_from_secs_f64(seconds).unwrap_or(takeover_after))
     }
 
     pub async fn renew_world(
@@ -166,31 +190,63 @@ impl Database {
         Ok(())
     }
 
-    pub async fn list_worlds(&self) -> Result<Vec<ListedWorld>, StorageError> {
-        let rows = sqlx::query!(
+    /// A row that makes no sense is left out and named, so one bad row cannot empty the list.
+    pub async fn list_worlds(&self) -> Result<WorldList, StorageError> {
+        let rows = sqlx::query_as!(
+            WorldRow,
             r#"SELECT id, name, address, port, player_count, max_players, is_listed, is_accepting_players,
-                      floor(extract(epoch FROM now() - last_seen_at))::bigint AS seconds_since_seen
+                      isfinite(last_seen_at) AS "seen_at_is_finite?",
+                      CASE WHEN isfinite(last_seen_at)
+                           THEN floor(extract(epoch FROM now() - last_seen_at))::bigint
+                      END AS "seconds_since_seen?"
                FROM worlds
                ORDER BY id"#
         )
         .fetch_all(&self.pool)
         .await
         .map_err(|error| classify("list_worlds", &error))?;
-        rows.into_iter()
-            .map(|row| {
-                Ok(ListedWorld {
-                    id: WorldId(row.id),
-                    name: row.name,
-                    address: row.address,
-                    port: from_database("port", row.port)?,
-                    player_count: from_database("player_count", row.player_count)?,
-                    max_players: from_database("max_players", row.max_players)?,
-                    is_listed: row.is_listed,
-                    is_accepting_players: row.is_accepting_players,
-                    seconds_since_seen: row.seconds_since_seen.map(seconds),
-                })
-            })
-            .collect()
+        let mut list = WorldList::default();
+        for row in rows {
+            let id = WorldId(row.id);
+            match row.read() {
+                Ok(world) => list.worlds.push(world),
+                Err(problem) => list.unreadable.push(UnreadableWorld { id, problem }),
+            }
+        }
+        Ok(list)
+    }
+}
+
+struct WorldRow {
+    id: i16,
+    name: String,
+    address: String,
+    port: i32,
+    player_count: i32,
+    max_players: i32,
+    is_listed: bool,
+    is_accepting_players: bool,
+    /// `None` when it was never seen or left on purpose.
+    seen_at_is_finite: Option<bool>,
+    seconds_since_seen: Option<i64>,
+}
+
+impl WorldRow {
+    fn read(self) -> Result<ListedWorld, RowProblem> {
+        if self.seen_at_is_finite == Some(false) {
+            return Err(RowProblem::SeenAtNotFinite);
+        }
+        Ok(ListedWorld {
+            id: WorldId(self.id),
+            name: self.name,
+            address: self.address,
+            port: from_database("port", self.port)?,
+            player_count: from_database("player_count", self.player_count)?,
+            max_players: from_database("max_players", self.max_players)?,
+            is_listed: self.is_listed,
+            is_accepting_players: self.is_accepting_players,
+            seconds_since_seen: self.seconds_since_seen.map(seconds),
+        })
     }
 }
 
@@ -198,8 +254,8 @@ fn to_count(column: &str, value: u32) -> Result<i32, StorageError> {
     i32::try_from(value).map_err(|_| StorageError::Failed(format!("{column}: {value} does not fit the database")))
 }
 
-fn from_database<T: TryFrom<i32>>(column: &str, value: i32) -> Result<T, StorageError> {
-    T::try_from(value).map_err(|_| StorageError::Failed(format!("{column}: the database holds {value}")))
+fn from_database<T: TryFrom<i32>>(column: &'static str, value: i32) -> Result<T, RowProblem> {
+    T::try_from(value).map_err(|_| RowProblem::OutOfRange { column, value })
 }
 
 /// Never negative, because a clock that went back must not make a world look newer than now.

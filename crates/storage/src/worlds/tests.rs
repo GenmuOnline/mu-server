@@ -28,7 +28,7 @@ async fn a_world_that_renews_is_listed_with_its_players(pool: PgPool) {
     let run = start(&database, &announcement(0, 200)).await;
 
     let renewal = database.renew_world(WorldId::new(0), run, 50, true).await.unwrap();
-    let listed = database.list_worlds().await.unwrap();
+    let listed = database.list_worlds().await.unwrap().worlds;
 
     assert_eq!(renewal, Renewal::Renewed);
     assert_eq!(listed.len(), 1);
@@ -48,7 +48,7 @@ async fn a_world_that_has_just_announced_does_not_accept_players_yet(pool: PgPoo
     let database = Database { pool };
     start(&database, &announcement(0, 200)).await;
 
-    let listed = database.list_worlds().await.unwrap();
+    let listed = database.list_worlds().await.unwrap().worlds;
 
     assert!(!listed[0].is_accepting_players);
 }
@@ -75,7 +75,7 @@ async fn a_second_run_does_not_take_a_world_that_just_renewed(pool: PgPool) {
         database.renew_world(WorldId::new(0), first, 8, true).await.unwrap(),
         Renewal::Renewed
     );
-    let listed = database.list_worlds().await.unwrap();
+    let listed = database.list_worlds().await.unwrap().worlds;
     assert_eq!((listed[0].player_count, listed[0].max_players), (8, 200));
 }
 
@@ -93,7 +93,7 @@ async fn a_second_run_takes_a_world_that_stopped_renewing(pool: PgPool) {
     let old = database.renew_world(WorldId::new(0), first, 1, true).await.unwrap();
     let current = database.renew_world(WorldId::new(0), second, 2, true).await.unwrap();
     assert_eq!((old, current), (Renewal::Replaced, Renewal::Renewed));
-    let listed = database.list_worlds().await.unwrap();
+    let listed = database.list_worlds().await.unwrap().worlds;
     assert_eq!((listed[0].player_count, listed[0].max_players), (2, 300));
 }
 
@@ -145,7 +145,7 @@ async fn a_world_that_does_not_renew_shows_how_long_ago(pool: PgPool) {
         .await
         .unwrap();
 
-    let listed = database.list_worlds().await.unwrap();
+    let listed = database.list_worlds().await.unwrap().worlds;
 
     assert_eq!(listed[0].seconds_since_seen, Some(31));
 }
@@ -158,7 +158,7 @@ async fn a_world_that_leaves_is_not_seen_and_accepts_nobody(pool: PgPool) {
 
     database.retire_world(WorldId::new(0), run).await.unwrap();
 
-    let listed = database.list_worlds().await.unwrap();
+    let listed = database.list_worlds().await.unwrap().worlds;
     assert_eq!(
         (
             listed[0].seconds_since_seen,
@@ -182,7 +182,7 @@ async fn an_old_run_cannot_retire_the_world_of_the_new_one(pool: PgPool) {
 
     database.retire_world(WorldId::new(0), first).await.unwrap();
 
-    assert!(database.list_worlds().await.unwrap()[0].is_accepting_players);
+    assert!(database.list_worlds().await.unwrap().worlds[0].is_accepting_players);
 }
 
 #[sqlx::test]
@@ -195,6 +195,7 @@ async fn the_worlds_come_in_order(pool: PgPool) {
         .list_worlds()
         .await
         .unwrap()
+        .worlds
         .iter()
         .map(|world| world.id.number())
         .collect();
@@ -213,4 +214,49 @@ async fn the_database_refuses_an_address_the_client_cannot_read(pool: PgPool) {
     let refused = database.announce_world(&world, TAKEOVER_AFTER).await;
 
     assert!(matches!(refused, Err(StorageError::Failed(_))), "{refused:?}");
+}
+
+/// Only SQL written by hand leaves such a time: the programs always write `now()` or NULL.
+async fn set_last_seen_at(pool: &PgPool, number: i16, time: &str) {
+    sqlx::query!(
+        "UPDATE worlds SET last_seen_at = $2::text::timestamptz WHERE id = $1",
+        number,
+        time
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[sqlx::test]
+async fn a_world_seen_at_an_infinite_time_is_left_out_and_named(pool: PgPool) {
+    let database = Database { pool: pool.clone() };
+    for number in 0..3 {
+        start(&database, &announcement(number, 10)).await;
+    }
+    set_last_seen_at(&pool, 1, "infinity").await;
+    set_last_seen_at(&pool, 2, "-infinity").await;
+
+    let list = database.list_worlds().await.unwrap();
+
+    let listed: Vec<i16> = list.worlds.iter().map(|world| world.id.number()).collect();
+    assert_eq!(listed, [0]);
+    assert_eq!(
+        list.unreadable,
+        [1, 2].map(|number| UnreadableWorld {
+            id: WorldId::new(number),
+            problem: RowProblem::SeenAtNotFinite,
+        })
+    );
+}
+
+#[sqlx::test]
+async fn a_second_run_takes_a_world_seen_at_an_infinite_time(pool: PgPool) {
+    let database = Database { pool: pool.clone() };
+    start(&database, &announcement(0, 10)).await;
+    set_last_seen_at(&pool, 0, "infinity").await;
+
+    let second = database.announce_world(&announcement(0, 10), TAKEOVER_AFTER).await;
+
+    assert!(matches!(second, Ok(Announcement::Started(_))), "{second:?}");
 }
