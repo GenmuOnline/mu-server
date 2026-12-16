@@ -15,6 +15,10 @@ obfuscation = ["dep:obfuscation"]
 protocol.workspace = true
 runtime.workspace = true
 obfuscation = { workspace = true, optional = true }
+serde.workspace = true
+toml = "1.2.3"
+tokio = { version = "1.54.2", features = ["sync"] }
+thiserror = "2.0.21"
 
 [lints]
 workspace = true

@@ -1,0 +1,21 @@
+[client]
+listen = "0.0.0.0:44405"
+obfuscation = true               # the current client needs it
+launcher_version = "0.97.02"
+
+[limits]
+connections = 10000              # same number of places as the original
+connections_per_address = 30
+request_bytes = 64               # the client's longest request is 6 bytes
+requests_per_second = 20
+first_request_seconds = 30
+idle_seconds = 180               # 3 minutes, like the original
+write_seconds = 10
+
+[[world]]
+code = 0
+name = "Principal"
+host = "192.0.2.10"
+port = 55901
+state = "open"                   # "open", "full" or "closed"
+visible = true
