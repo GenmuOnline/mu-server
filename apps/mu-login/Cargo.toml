@@ -1,0 +1,20 @@
+[package]
+name = "mu-login"
+description = "La lista de mundos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["foxanti"]
+# Habla con el cliente 1.02i de hoy. Sin ella, solo con un cliente sin FoxAnti.
+foxanti = ["dep:foxanti"]
+
+[dependencies]
+protocol.workspace = true
+runtime.workspace = true
+foxanti = { workspace = true, optional = true }
+
+[lints]
+workspace = true

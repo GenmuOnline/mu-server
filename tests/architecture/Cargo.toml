@@ -1,0 +1,16 @@
+[package]
+name = "architecture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[[test]]
+name = "dependencies"
+path = "tests/dependencies.rs"
+
+[lints]
+workspace = true

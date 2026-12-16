@@ -59,10 +59,11 @@ mu-server/
 
 **Deja listo:** el espacio de trabajo con `[workspace.lints]` (`unsafe_code = "forbid"`, `clippy::unwrap_used` y `clippy::expect_used` en `deny`).
 
-- [ ] **Paso 1: prueba que falla**, en `tests/architecture/tests/dependencies.rs`. Lee `cargo metadata --no-deps --format-version 1` y compara las dependencias entre crates propias:
+- [x] **Paso 1: prueba que falla**, en `tests/architecture/tests/dependencies.rs`. Lee `cargo metadata --no-deps --format-version 1` y compara las dependencias entre crates propias:
 
 ```rust
 const ALLOWED: &[(&str, &[&str])] = &[
+    ("architecture", &[]),
     ("protocol", &[]),
     ("foxanti", &["protocol"]),
     ("runtime", &["protocol"]),
@@ -71,10 +72,12 @@ const ALLOWED: &[(&str, &[&str])] = &[
 #[test] fn crates_only_use_what_they_may() // cada dependencia interna figura en ALLOWED; una crate que falta en la tabla también falla
 ```
 
-- [ ] **Paso 2:** `cargo test -p architecture`. Falla: no existen las crates.
-- [ ] **Paso 3:** crear las crates vacías y `mu-login` con la característica `foxanti`, prendida por defecto (`foxanti = ["dep:foxanti"]`).
-- [ ] **Paso 4:** pasan `cargo test`, `cargo build -p mu-login --no-default-features` y `cargo deny check licenses` (permite MIT, Apache-2.0, BSD, ISC, Unicode-3.0; rechaza GPL).
-- [ ] **Paso 5:** commit «Proyecto: crates, controles y regla de dependencias».
+- [x] **Paso 2:** `cargo test -p architecture`. Falla: no existen las crates.
+- [x] **Paso 3:** crear las crates vacías y `mu-login` con la característica `foxanti`, prendida por defecto (`foxanti = ["dep:foxanti"]`).
+- [x] **Paso 4:** pasan `cargo test`, `cargo build -p mu-login --no-default-features` y `cargo deny check licenses` (permite MIT, Apache-2.0, BSD, ISC, Unicode-3.0; rechaza GPL).
+- [x] **Paso 5:** commit «Proyecto: crates, controles y regla de dependencias».
+
+Hecha el 2026-12-16, al crear el repositorio. La prueba también comprueba que exista cada crate de la tabla, y se vio que falla si `foxanti` usa `runtime`.
 
 ### Tarea 2: cortar el flujo en paquetes (`protocol`)
 
