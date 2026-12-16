@@ -11,7 +11,7 @@ use tracing::{Instrument, debug, debug_span, warn};
 
 use crate::client_network::ClientNetwork;
 use crate::connection::Connection;
-use crate::limits::{Limits, Places};
+use crate::limits::{Limits, Place, Places};
 use crate::stats::{CloseReason, Stats};
 
 const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
@@ -54,13 +54,7 @@ pub async fn serve<S: Session>(
     loop {
         tokio::select! {
             () = acceptor.shutdown.cancelled() => break,
-            accepted = listener.accept() => match accepted {
-                Ok((stream, address)) => acceptor.admit(stream, address),
-                Err(error) => {
-                    warn!(%error, "cannot accept a connection");
-                    sleep(ACCEPT_ERROR_PAUSE).await;
-                }
-            },
+            accepted = listener.accept() => acceptor.accepted(accepted).await,
         }
     }
     acceptor.tracker.close();
@@ -77,14 +71,30 @@ struct Acceptor<F> {
 }
 
 impl<S: Session, F: Fn(SocketAddr) -> S> Acceptor<F> {
-    fn admit(&self, stream: TcpStream, address: SocketAddr) {
-        let client = ClientNetwork::of(address.ip());
-        let Some(place) = self
+    async fn accepted(&self, accepted: std::io::Result<(TcpStream, SocketAddr)>) {
+        match accepted {
+            Ok((stream, address)) => self.admit(stream, address),
+            Err(error) => {
+                warn!(%error, "cannot accept a connection");
+                sleep(ACCEPT_ERROR_PAUSE).await;
+            }
+        }
+    }
+
+    fn take_place(&self, address: SocketAddr, client: &ClientNetwork) -> Option<Place> {
+        let place = self
             .places
-            .take(address.ip(), &self.service.limits, &self.service.stats)
-        else {
+            .take(address.ip(), &self.service.limits, &self.service.stats);
+        if place.is_none() {
             self.service.stats.record_close(CloseReason::TooManyConnections);
             debug!(%client, "connection refused: too many connections");
+        }
+        place
+    }
+
+    fn admit(&self, stream: TcpStream, address: SocketAddr) {
+        let client = ClientNetwork::of(address.ip());
+        let Some(place) = self.take_place(address, &client) else {
             return;
         };
         if let Err(error) = stream.set_nodelay(true) {

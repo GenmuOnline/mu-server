@@ -4,6 +4,7 @@ use bytes::BytesMut;
 use protocol::{ClientLayer, Packet, split};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::time::error::Elapsed;
 use tokio::time::{Duration, Instant, timeout, timeout_at};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
@@ -84,15 +85,19 @@ impl<S: Session> Connection<S> {
         let read = timeout_at(self.deadline, self.stream.read_buf(&mut self.buffer));
         tokio::select! {
             () = shutdown.cancelled() => Err(CloseReason::Shutdown),
-            read = read => match read {
-                Err(_) => Err(self.on_deadline),
-                Ok(Ok(0)) => Err(CloseReason::PeerLeft),
-                Ok(Err(error)) => {
-                    debug!(%error, "cannot read");
-                    Err(CloseReason::PeerLeft)
-                }
-                Ok(Ok(_)) => Ok(()),
-            },
+            read = read => self.after_read(read),
+        }
+    }
+
+    fn after_read(&self, read: Result<std::io::Result<usize>, Elapsed>) -> Result<(), CloseReason> {
+        match read {
+            Err(_) => Err(self.on_deadline),
+            Ok(Ok(0)) => Err(CloseReason::PeerLeft),
+            Ok(Err(error)) => {
+                debug!(%error, "cannot read");
+                Err(CloseReason::PeerLeft)
+            }
+            Ok(Ok(_)) => Ok(()),
         }
     }
 
