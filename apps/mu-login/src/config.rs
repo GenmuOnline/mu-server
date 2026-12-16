@@ -1,6 +1,7 @@
 //! The configuration file: read, checked as a whole, and turned into the world directory.
 
 use std::net::SocketAddr;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -107,7 +108,14 @@ pub struct LogConfig {
     pub level: LogLevel,
     pub directory: Option<PathBuf>,
     pub files_kept: usize,
+    pub waiting_lines: NonZeroUsize,
 }
+
+// The default of tracing-appender; past it, lines are dropped rather than slowing a player down.
+const WAITING_LINES: NonZeroUsize = match NonZeroUsize::new(128_000) {
+    Some(lines) => lines,
+    None => panic!("checked when compiling"),
+};
 
 impl Default for LogConfig {
     fn default() -> Self {
@@ -115,6 +123,7 @@ impl Default for LogConfig {
             level: LogLevel::Info,
             directory: None,
             files_kept: 14,
+            waiting_lines: WAITING_LINES,
         }
     }
 }
@@ -142,6 +151,7 @@ impl From<&LogConfig> for runtime::LogSettings {
             level,
             directory: config.directory.clone(),
             files_kept: config.files_kept,
+            waiting_lines: config.waiting_lines,
         }
     }
 }
@@ -419,8 +429,15 @@ mod tests {
             level: LogLevel::Info,
             directory: None,
             files_kept: 14,
+            waiting_lines: NonZeroUsize::new(128_000).expect("not zero"),
         };
         assert_eq!(config.log, expected);
+    }
+
+    #[test]
+    fn rejects_a_log_that_cannot_wait_for_any_line() {
+        let message = message_of(&example_with("waiting_lines = 128000", "waiting_lines = 0"));
+        assert!(message.contains("nonzero"), "{message}");
     }
 
     #[test]

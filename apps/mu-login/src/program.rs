@@ -39,6 +39,7 @@ struct Program {
     config: Config,
     directory: watch::Sender<Arc<Directory>>,
     stats: Stats,
+    log: runtime::LogGuard,
 }
 
 enum Control {
@@ -65,7 +66,7 @@ impl StopReason {
 pub async fn run(config_path: PathBuf, input: impl AsyncBufRead + Unpin + Send + 'static) -> Result<(), StartError> {
     let config = config::load(&config_path)?;
     let listener = bind(&config).await?;
-    let _log = runtime::start_logging(PROGRAM, &runtime::LogSettings::from(&config.log))?;
+    let log = runtime::start_logging(PROGRAM, &runtime::LogSettings::from(&config.log))?;
     warn_about_open_files(config.limits.connections);
     info!(address = %config.client.listen, worlds = config.worlds.len(), "listening");
     println!("type `help` for the commands");
@@ -75,6 +76,7 @@ pub async fn run(config_path: PathBuf, input: impl AsyncBufRead + Unpin + Send +
         config,
         directory,
         stats: Stats::default(),
+        log,
     };
     let shutdown = CancellationToken::new();
     let server = tokio::spawn(start_serving(&program, listener, receiver, shutdown.clone()));
@@ -170,7 +172,7 @@ impl Program {
     fn execute(&self, command: Command) -> Control {
         match command {
             Command::Worlds => println!("{}", report::describe_worlds(&self.directory.borrow())),
-            Command::Status => println!("{}", report::describe_status(&self.stats)),
+            Command::Status => println!("{}", report::describe_status(&self.stats, self.log.lost_lines())),
             Command::Reload => self.reload(),
             Command::Help => println!("{}", report::HELP),
             Command::Quit => return Control::Stop,

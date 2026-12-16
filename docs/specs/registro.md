@@ -23,6 +23,7 @@ La salida estándar queda para lo que contestan las órdenes: `worlds`, `status`
 level = "info"          # "error", "warn", "info", "debug" o "trace"
 directory = "logs"      # sin esto, solo la consola; relativo a donde arranca el programa
 files_kept = 14         # un archivo por día; 0 los guarda todos
+waiting_lines = 128000  # líneas que pueden esperar al archivo; no puede ser 0
 ```
 
 Cambiar `[log]` pide reinicio, y `reload` lo avisa. Un error que no deja arrancar (un archivo de configuración roto, un puerto ocupado) sale solo por la consola: el registro empieza después.
@@ -42,4 +43,25 @@ Los eventos de una conexión llevan la red del cliente, para seguir a uno sin mi
 - **El contenido de los paquetes.**
 
 ## Lo que no frena al servidor
-Los archivos los escribe otro hilo. Si se atrasa, guarda hasta 128.000 líneas, el valor de la librería, y las que siguen se pierden antes que demorar a un jugador.
+Los archivos los escribe otro hilo. Si el disco se atrasa, hasta `waiting_lines` líneas esperan en memoria (128.000 por defecto, el valor de la librería) y las que siguen se pierden antes que demorar a un jugador. `status` dice cuántas se perdieron.
+
+Ese tope es de memoria, no de disco. Lo que ocupa el disco lo limita `files_kept`.
+
+## Cuánto ocupa
+Medido el 2026-12-16 con 5.000 clientes que piden la lista y eligen un mundo, en debug: 2 líneas por cliente, 252 bytes por línea, unos 500 bytes por cliente. Con gzip, el archivo quedó 52 veces más chico; todos venían de la misma red, así que con jugadores reales seguramente comprime menos (no medido). En info solo se anotan arranques, recargas y apagados.
+
+## Cómo lo hacen otros
+
+| Servidor | Cuándo empieza otro archivo | Cuántos guarda | Comprime |
+|---|---|---|---|
+| OpenMU | Serilog, configurable desde su panel; no confirmé con qué archivos. El de archivos de Serilog, por defecto, deja de escribir a 1 GB | 31, el de Serilog | No; hay un agregado aparte con gzip |
+| TrinityCore | Por tamaño (`MaxFileSize`, hasta 4 GB), con fecha en el nombre | No encontré opción | No |
+| AzerothCore | Al arrancar: agrega o sobrescribe, con copia opcional del anterior. También puede escribir en la base | No encontré opción | No |
+| Minecraft (log4j2, en Sponge) | Al arrancar o a los 200 MB | 5 | Sí, `.log.gz` |
+| Docker, driver `local` | A los 20 MB | 5 (100 MB) | Sí |
+| Docker, driver `json-file` (el de siempre) | Nunca, salvo que se configure | Sin límite | No |
+| `mu-login` | Por día (UTC) | `files_kept`, 14 | **A decidir** |
+
+Fuentes: [AzerothCore](https://www.azerothcore.org/wiki/logging-configuration), [TrinityCore](https://dduarte.github.io/tc_335_wiki/worldserver.conf_1704044.html), [OpenMU #1235](https://github.com/MUnique/OpenMU/pull/1235), [Serilog.Sinks.File](https://libraries.io/nuget/Serilog.Sinks.File), [Sponge](https://docs.spongepowered.org/7.4.0/de/server/spongineer/logs.html), Docker [`local`](https://docs.docker.com/engine/logging/drivers/local.md) y [`json-file`](https://docs.docker.com/engine/logging/drivers/json-file.md).
+
+`tracing-appender` 0.2.6 solo corta por tiempo y no comprime. La única crate que suma tamaño y gzip encima, `logroller`, es GPL-3.0 y casi no se usa.

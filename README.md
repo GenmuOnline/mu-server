@@ -27,7 +27,7 @@ It answers the original ConnectServer: the greeting, the world list and the addr
 | Command | What it does |
 |---|---|
 | `worlds` | the worlds and their state |
-| `status` | connections, and how many were closed for each reason |
+| `status` | connections, how many were closed for each reason, and log lines lost |
 | `reload` | reads the file again; if it is wrong, the previous list stays and the error names the line |
 | `help` | the list of commands |
 | `quit` | stops the server (Ctrl+C and SIGTERM do the same) |

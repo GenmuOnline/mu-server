@@ -24,3 +24,4 @@ visible = true
 level = "info"                   # "error", "warn", "info", "debug" or "trace"
 # directory = "logs"             # also one JSON file a day there; the console always shows the log
 files_kept = 14                  # 0 keeps them all
+waiting_lines = 128000           # lines that may wait for the file; the next ones are lost and `status` counts them
