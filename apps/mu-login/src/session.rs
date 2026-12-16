@@ -34,7 +34,8 @@ impl LoginSession {
         if offered == self.launcher {
             reply(&Reply::LauncherAccepted)
         } else {
-            Flow::Close(CloseReason::LauncherVersion)
+            debug!(major, minor, patch, "another launcher version");
+            Flow::Close(CloseReason::Refused)
         }
     }
 

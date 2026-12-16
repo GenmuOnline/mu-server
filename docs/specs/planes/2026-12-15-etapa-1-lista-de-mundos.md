@@ -324,6 +324,7 @@ Hecha el 2026-12-16, con estas diferencias:
 - `reload` también avisa que pide reinicio un cambio de `launcher_version` o de `[limits]`.
 - Sin `tracing`: la consola y los avisos salen por la salida estándar y de errores. Se sumó después, el 2026-12-16, a pedido del usuario: [registro.md](../registro.md).
 - La prueba del programa real es `tests/behavior/program.rs`.
+- Después de la etapa, con desloppify: las órdenes, `parse_command` y la ayuda pasaron a `mu_login::command`, y `runtime` solo lee líneas (`read_console`). El cierre por otra versión del launcher se cuenta como `Refused`.
 
 ### Tarea 9: con el cliente original
 
