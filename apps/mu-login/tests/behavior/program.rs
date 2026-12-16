@@ -74,14 +74,22 @@ fn connect(address: SocketAddr) -> TcpStream {
     }
 }
 
-fn ask_for_the_list(address: SocketAddr, answer_length: usize) -> Vec<u8> {
+fn greeted(address: SocketAddr) -> TcpStream {
     let mut stream = connect(address);
     let mut hello = [0; 4];
     stream.read_exact(&mut hello).expect("hello");
+    stream
+}
+
+fn ask_on(stream: &mut TcpStream, answer_length: usize) -> Vec<u8> {
     stream.write_all(&LIST_REQUEST).expect("ask");
     let mut list = vec![0; answer_length];
     stream.read_exact(&mut list).expect("the list");
     list
+}
+
+fn ask_for_the_list(address: SocketAddr, answer_length: usize) -> Vec<u8> {
+    ask_on(&mut greeted(address), answer_length)
 }
 
 fn wait_for_the_list(address: SocketAddr, expected: &[u8]) {
@@ -117,6 +125,23 @@ fn serves_the_list_reloads_it_and_stops_on_quit() {
     std::fs::write(&running.config, config_text(running.address, "closed")).expect("edit the config");
     type_into(&mut running, "reload\n");
     wait_for_the_list(running.address, &list_of_world_0(128));
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+}
+
+#[test]
+fn a_reload_reaches_a_client_that_was_already_connected() {
+    let mut running = start("already-connected", |address| config_text(address, "open"));
+    let mut stream = greeted(running.address);
+    let (open, closed) = (list_of_world_0(0), list_of_world_0(128));
+    assert_eq!(ask_on(&mut stream, open.len()), open);
+    std::fs::write(&running.config, config_text(running.address, "closed")).expect("edit the config");
+    type_into(&mut running, "reload\n");
+    let started = Instant::now();
+    while ask_on(&mut stream, closed.len()) != closed {
+        assert!(started.elapsed() < WAIT, "the open connection never saw the new list");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     type_into(&mut running, "quit\n");
     assert!(wait_for_exit(&mut running).success());
 }
