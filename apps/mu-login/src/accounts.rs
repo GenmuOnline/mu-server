@@ -10,7 +10,8 @@ use crate::store::Store;
 
 /// What the packet carries.
 const LONGEST_NAME: usize = 10;
-const LONGEST_SECRET: usize = 10;
+const LONGEST_PASSWORD: usize = 10;
+const PERSONAL_CODE_DIGITS: usize = 7;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AccountProblem {
@@ -18,8 +19,12 @@ pub enum AccountProblem {
     NoDatabase,
     #[error("an account name has 1 to {LONGEST_NAME} letters or digits, without accents or spaces")]
     InvalidName,
-    #[error("the {what} has 1 to {LONGEST_SECRET} characters, without accents: that is what the client can send")]
-    InvalidSecret { what: &'static str },
+    #[error(
+        "the password has 1 to {LONGEST_PASSWORD} characters, without accents or spaces: that is what the client can send"
+    )]
+    InvalidPassword,
+    #[error("the personal code is exactly {PERSONAL_CODE_DIGITS} digits: that is all the client lets the player type")]
+    InvalidPersonalCode,
     #[error("the {what} was not typed")]
     NotTyped { what: &'static str },
     #[error("the account `{0}` already exists")]
@@ -53,10 +58,10 @@ async fn execute(store: Option<&Store>, command: AccountCommand, lines: &mut Lin
 
 async fn create(store: &Store, account: &str, lines: &mut Lines) -> Result<String, AccountProblem> {
     check_name(account)?;
-    let password = ask(lines, "password", "password").await?;
-    let code = ask(lines, "personal code", "personal code").await?;
-    let password_hash = hash(password, "password").await?;
-    let code_hash = hash(code, "personal code").await?;
+    let password = ask(lines, Credential::Password, "password").await?;
+    let code = ask(lines, Credential::PersonalCode, "personal code").await?;
+    let password_hash = hash(password, Credential::Password).await?;
+    let code_hash = hash(code, Credential::PersonalCode).await?;
     match store
         .ready()
         .await?
@@ -71,8 +76,8 @@ async fn create(store: &Store, account: &str, lines: &mut Lines) -> Result<Strin
 async fn change_password(store: &Store, account: &str, lines: &mut Lines) -> Result<String, AccountProblem> {
     check_name(account)?;
     let found = find(store.ready().await?, account).await?;
-    let password = ask(lines, "password", "new password").await?;
-    let password_hash = hash(password, "password").await?;
+    let password = ask(lines, Credential::Password, "new password").await?;
+    let password_hash = hash(password, Credential::Password).await?;
     store.ready().await?.change_password(found.id, &password_hash).await?;
     Ok(format!("password of `{}` changed", found.login_name))
 }
@@ -122,22 +127,50 @@ fn check_name(account: &str) -> Result<(), AccountProblem> {
     if fits { Ok(()) } else { Err(AccountProblem::InvalidName) }
 }
 
-async fn ask(lines: &mut Lines, what: &'static str, prompt: &str) -> Result<Secret, AccountProblem> {
-    let secret = lines
-        .ask_secret(prompt)
-        .await
-        .ok_or(AccountProblem::NotTyped { what })?;
-    let text = secret.expose();
-    let fits = (1..=LONGEST_SECRET).contains(&text.len()) && text.is_ascii();
-    if fits {
+#[derive(Clone, Copy)]
+enum Credential {
+    Password,
+    PersonalCode,
+}
+
+impl Credential {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::PersonalCode => "personal code",
+        }
+    }
+
+    fn accepts(self, text: &str) -> bool {
+        match self {
+            Self::Password => {
+                (1..=LONGEST_PASSWORD).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic())
+            }
+            Self::PersonalCode => text.len() == PERSONAL_CODE_DIGITS && text.bytes().all(|byte| byte.is_ascii_digit()),
+        }
+    }
+
+    fn refusal(self) -> AccountProblem {
+        match self {
+            Self::Password => AccountProblem::InvalidPassword,
+            Self::PersonalCode => AccountProblem::InvalidPersonalCode,
+        }
+    }
+}
+
+async fn ask(lines: &mut Lines, credential: Credential, prompt: &str) -> Result<Secret, AccountProblem> {
+    let secret = lines.ask_secret(prompt).await.ok_or(AccountProblem::NotTyped {
+        what: credential.label(),
+    })?;
+    if credential.accepts(secret.expose()) {
         Ok(secret)
     } else {
-        Err(AccountProblem::InvalidSecret { what })
+        Err(credential.refusal())
     }
 }
 
 /// On its own thread: hashing takes tens of milliseconds, and the server keeps answering meanwhile.
-async fn hash(secret: Secret, what: &'static str) -> Result<String, AccountProblem> {
+async fn hash(secret: Secret, credential: Credential) -> Result<String, AccountProblem> {
     let text = secret.expose().to_owned();
     tokio::task::spawn_blocking(move || {
         Argon2::default()
@@ -147,7 +180,9 @@ async fn hash(secret: Secret, what: &'static str) -> Result<String, AccountProbl
     .await
     .ok()
     .and_then(Result::ok)
-    .ok_or(AccountProblem::Hashing { what })
+    .ok_or(AccountProblem::Hashing {
+        what: credential.label(),
+    })
 }
 
 #[cfg(test)]

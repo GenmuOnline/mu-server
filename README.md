@@ -44,7 +44,7 @@ docker compose up -d postgres
 export DATABASE_URL=postgres://postgres:<password>@127.0.0.1:5432/mu
 ```
 
-An account name has 1 to 10 letters or digits; a password and a personal code, 1 to 10 characters without accents (the client sends bytes in its own code page, not UTF-8).
+An account name has 1 to 10 letters or digits. A password has 1 to 10 ASCII characters, without spaces or accents (the client sends bytes in its Windows code page, not UTF-8, and the original compares them as they are, so case matters). The personal code is exactly 7 digits: that is all the client lets the player type to delete a character or open the vault.
 
 A new `listen`, `obfuscation`, `launcher_version`, `[limits]`, `[log]`, `[console]` or `[database]` needs a restart; `reload` says so. Without standard input (as a service) it keeps running.
 
