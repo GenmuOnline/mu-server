@@ -85,6 +85,7 @@ Valen las de la [etapa 1](2026-12-15-etapa-1-lista-de-mundos.md). Se agregan:
 - Los bytes esperados salen de la evidencia. Si una captura trae datos privados, el ejemplo se arma con `c3c4_reference.py` de la investigación, nunca con el código de este repositorio.
 - Las pruebas que usan la base corren con `#[sqlx::test]`, cada una en una base vacía.
 - Cada número de la tabla de abajo sale de la configuración.
+- La versión de una dependencia que usan dos crates va en la tabla del workspace.
 
 ## Números iniciales
 Los que dicen «propuesta» no tienen otra base que el criterio de Claude.
@@ -132,7 +133,7 @@ mu-server/
   crates/game/src/{lib,cell,terrain,view,walk,world}.rs
   crates/content/src/{lib,generation,maps,classes}.rs
   generations/season-1/{generation.toml,content/{maps,classes,characters}.toml,content/maps/*.cells}
-  apps/mu-world/src/{main,lib,args,config,program,commands,world_thread,registry,supervision,session,login,presence,characters,profile}.rs
+  apps/mu-world/src/{main,lib,args,config,program,command,world_thread,registry,supervision,session,login,presence,characters,profile}.rs
   apps/mu-world/tests/{behavior/,load.rs}
   config/mu-world.example.toml
   tests/fixtures/gameserver/*.hex
@@ -140,6 +141,8 @@ mu-server/
 ```
 
 **Orden:** el bloque A (tareas 1 a 6) y el B (7 a 9) no dependen entre sí. El C necesita los dos.
+
+**PR abiertos al escribir este plan,** de la limpieza de la etapa 1: el 29 (`LoginLayer` lee la lista con `protocol`), el 30 (anotar qué falló antes de cerrar) y el 31 (`runtime` no conoce las órdenes ni los motivos de `mu-login`). El plan sigue su criterio y usa sus nombres (`command.rs`, `Refused`). Si alguno no entra, la tarea que lo toca hace esa parte.
 
 ---
 
@@ -162,7 +165,7 @@ mu-server/
 
 ### Tarea 2: el generador, con los 7 mensajes de la entrada
 
-**Archivos:** `tools/protocol-gen/`, `protocols/webzen-1.02i/profile.toml`, `protocols/webzen-1.02i/connect/*.toml` (7), `crates/protocol/src/profiles/`, `docs/protocols/webzen-1.02i/`, `apps/mu-login/src/{session,directory}.rs`, `tests/architecture/tests/dependencies.rs`, `.github/workflows/ci.yml`, `AGENTS.md`. Se borra `crates/protocol/src/login.rs`.
+**Archivos:** `tools/protocol-gen/`, `protocols/webzen-1.02i/profile.toml`, `protocols/webzen-1.02i/connect/*.toml` (7), `crates/protocol/src/profiles/`, `docs/protocols/webzen-1.02i/`, `apps/mu-login/src/{session,directory}.rs`, `crates/obfuscation/src/login.rs`, `tests/architecture/tests/dependencies.rs`, `.github/workflows/ci.yml`, `AGENTS.md`. Se borra `crates/protocol/src/login.rs`.
 
 **Usa:** `protocol::Packet`. **Deja listo:**
 
@@ -178,11 +181,15 @@ pub struct WorldList { pub worlds: Vec<WorldListWorld> }
 pub struct WorldListWorld { pub code: u16, pub load: u8 }
 pub enum ClientMessage { LauncherVersion(LauncherVersion), WorldListRequest(WorldListRequest), SelectWorld(SelectWorld) }
 pub fn read(packet: &Packet) -> Result<Option<ClientMessage>, ReadError>;   // None: a code this profile does not describe
-impl WorldList { pub fn write(&self) -> Result<Packet, WriteError>; }       // one `write` per message the server sends
+impl WorldList {                                                            // every message can be written and read
+    pub fn write(&self) -> Result<Packet, WriteError>;
+    pub fn read(packet: &Packet) -> Result<Option<WorldList>, ReadError>;   // None: another message
+}
 ```
 
 - El formato de cada archivo es el de [`protocolos-por-version.md`](../protocolos-por-version.md). Tipos de campo de esta tarea: `u8`, `u16-le`, `u16-be`, `text` con su largo, `list`, `hole` y `const`.
 - Lo generado lleva una sola línea de cabecera, pasa `rustfmt` (el generador lo llama) y cumple clippy: una función por paquete, y la tabla de códigos como datos, no como un `match` largo.
+- Cada mensaje se puede escribir y leer, en los dos sentidos: lo que manda el servidor lo leen la capa de ofuscación (`LoginLayer`, PR 29) y el cliente de las pruebas.
 - De cada `[[example]]` sale una prueba en `crates/protocol/tests/webzen_1_02i_connect.rs`. El índice `docs/protocols/webzen-1.02i/README.md` cuenta descritos y comprobados.
 - `AGENTS.md`: la fila del generador, la regla «un paquete se describe antes de programarlo», y los textos de `protocols/` y `docs/protocols/` entre lo que va en español. El CI corre `--check` y suma `protocols/` y `docs/protocols/` a lo que dispara el trabajo de Rust.
 
@@ -365,9 +372,9 @@ fn a_database_that_does_not_answer_is_unavailable()     // a closed port: Unavai
 
 ### Tarea 8: cuentas por consola, en `mu-login`
 
-**Archivos:** `crates/runtime/src/console.rs`, `apps/mu-login/src/{commands,accounts,config,program}.rs`, `config/mu-login.example.toml`, `README.md`
+**Archivos:** `apps/mu-login/src/{command,accounts,config,program}.rs`, `config/mu-login.example.toml`, `README.md`
 
-**Usa:** `storage::Database`. **Deja listo:** `runtime` entrega líneas, y cada programa conoce sus órdenes. Órdenes nuevas: `account create <cuenta>`, `account password <cuenta>`, `account ban <cuenta> [días]`, `account unban <cuenta>` y `account show <cuenta>`.
+**Usa:** `storage::Database`. **Deja listo:** las órdenes nuevas, en `mu_login::command` (`runtime` solo entrega las líneas escritas, desde el PR 31): `account create <cuenta>`, `account password <cuenta>`, `account ban <cuenta> [días]`, `account unban <cuenta>` y `account show <cuenta>`.
 
 ```toml
 [database]
@@ -593,14 +600,15 @@ fn a_session_cannot_play_another_accounts_character()
 pub struct Transport { pub layer: Arc<dyn ClientLayer>, pub encrypted: bool }
 pub struct Service { pub transport: Transport, pub limits: Limits, pub stats: Stats }
 pub struct Outbox;      // what the server sends without being asked; cheap to clone
-impl Outbox { pub fn push(&self, packet: Packet) -> Result<(), OutboxFull>; pub fn close(&self, reason: CloseReason); }
+impl Outbox { pub fn push(&self, packet: Packet) -> Result<(), OutboxFull>; pub fn close(&self); }
 pub struct Limits { /* ... */ pub outbox_bytes: usize }
-pub enum CloseReason { /* ... */ BadCipher, OutboxFull, Replaced, Left }
+pub enum CloseReason { /* ... */ BadCipher, OutboxFull, Ended }
 pub async fn serve<S: Session>(listener: TcpListener, service: Service, open: impl Fn(SocketAddr, Outbox) -> S + Send + Sync + 'static, shutdown: CancellationToken);
 ```
 
 - **Al llegar:** cortar, `Inbound::open`, `layer.inbound`, sesión. **Al salir:** `layer.outbound`, `Outbound::seal`, `layer.wire`, socket.
 - `push` no espera nunca. Si la cola pasa su tope, la conexión se cierra. Lo que espera sale junto, en una escritura.
+- `runtime` cuenta los motivos que ve ella. Un cierre que decide el programa es `Refused` si rechazó al cliente y `Ended` si terminó bien (`Outbox::close`); el porqué lo sabe y lo cuenta el programa.
 
 - [ ] **Paso 1: pruebas que fallan**
 
@@ -617,7 +625,7 @@ pub async fn serve<S: Session>(listener: TcpListener, service: Service, open: im
 
 ### Tarea 14: `mu-world`, el programa y el hilo del mundo
 
-**Archivos:** `apps/mu-world/{Cargo.toml,src/{main,lib,args,config,program,commands,world_thread,registry}.rs,tests/behavior/}`, `config/mu-world.example.toml`, `Dockerfile`, `compose.yaml`, `tests/architecture/tests/dependencies.rs`, `AGENTS.md`, `README.md`
+**Archivos:** `apps/mu-world/{Cargo.toml,src/{main,lib,args,config,program,command,world_thread,registry}.rs,tests/behavior/}`, `config/mu-world.example.toml`, `Dockerfile`, `compose.yaml`, `tests/architecture/tests/dependencies.rs`, `AGENTS.md`, `README.md`
 
 **Usa:** `game::World`, `content::load`, `storage::Database`, `runtime::{serve, Outbox}`. **Deja listo:** `mu-world [--config RUTA]`, con las órdenes `status`, `players`, `shutdown [segundos]`, `help` y `quit`.
 
@@ -722,7 +730,7 @@ fn a_flood_of_logins_checks_few_passwords_at_once()      // never more than the 
 - **Con la contraseña correcta y la cuenta adentro de este mundo,** se le pregunta a la conexión vieja con `71`, dos veces. Si contesta, gana: el nuevo recibe 3 y el viejo un aviso. Si no, entra el nuevo y la vieja se cierra.
 - **Si la sesión es de otro mundo:** vivo, el nuevo recibe 3; sin renovar su fila hace 2 minutos, entra.
 - **Si se corta la conexión de alguien que está jugando,** el personaje queda 60 s en el mundo, quieto; 10 s en zona segura. Si vuelve a entrar en ese tiempo, lo retoma donde está, sin leerlo de la base. Si no, sale del mundo y se cierra la sesión.
-- Cada corte se anota: quién cerró, cómo y cuál fue el último mensaje.
+- Cada corte se anota: quién cerró, cómo y cuál fue el último mensaje. `status` los cuenta por motivo: salió, se cortó y volvió, se cortó y no volvió, la reemplazó otro ingreso.
 
 - [ ] **Paso 1: pruebas que fallan,** con el programa real
 
@@ -741,7 +749,7 @@ fn every_cut_is_logged_with_who_closed_and_the_last_message()
 
 ### Tarea 17: personajes: lista, crear y borrar
 
-**Archivos:** `protocols/webzen-1.02i/game/{create-character,create-character-result,delete-character,delete-character-result}.toml`, `apps/mu-world/src/{characters,profile}.rs`, `apps/mu-world/tests/behavior/characters.rs`, `apps/mu-login/src/{commands,accounts}.rs`, `docs/differences.md`
+**Archivos:** `protocols/webzen-1.02i/game/{create-character,create-character-result,delete-character,delete-character-result}.toml`, `apps/mu-world/src/{characters,profile}.rs`, `apps/mu-world/tests/behavior/characters.rs`, `apps/mu-login/src/{command,accounts}.rs`, `docs/differences.md`
 
 **Usa:** `content::{ClassData, CharacterRules}`, `storage::{list_characters, create_character, delete_character, restore_character, purge_deleted_characters}`.
 
@@ -861,6 +869,7 @@ fn a_panic_in_one_connection_closes_only_that_one()
 
 **Deja listo:** la característica `screen` de `runtime`, que prende `mu-world`. Con una terminal en la entrada y en la salida, `mu-world` dibuja en las últimas líneas (`Viewport::Inline`): el mundo y su estado, jugadores, conexiones, cierres por motivo, la base, el tiempo de la última vuelta y el renglón para escribir órdenes. El registro pasa por arriba y queda en la terminal.
 
+- `runtime` no sabe qué muestra: `mu-world` le pasa filas de nombre y valor, y recibe las líneas escritas, como con la consola de líneas.
 - Sin terminal (servicio, contenedor, pruebas) sigue la consola de líneas, sin cambios.
 - Ctrl+C llega como tecla: hace lo mismo que `quit`. Al salir, también por un pánico, la terminal queda como estaba.
 - Antes de escribir, consultar la documentación de `ratatui` y `crossterm` con Context7.
