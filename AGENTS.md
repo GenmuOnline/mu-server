@@ -104,7 +104,8 @@ In `.agents/skills/`, linked from `.claude/skills/`; licenses in [`ORIGINS.md`](
 
 | When | Skill |
 |---|---|
-| Writing or reviewing Rust | `rust-best-practices` |
+| Writing Rust | `rust-best-practices` |
+| Reviewing Rust | `rust-review` |
 | Async code with tokio | `rust-async-patterns` |
 | Tests | `rust-testing` |
 | Tables, queries or migrations | `postgresql-table-design`, `supabase-postgres-best-practices` |
