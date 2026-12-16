@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO worlds (id, name, address, port, max_players, is_listed, run_id, last_seen_at)\n               VALUES ($1, $2, $3, $4, $5, $6, gen_random_uuid(), now())\n               ON CONFLICT (id) DO UPDATE\n               SET name = excluded.name, address = excluded.address, port = excluded.port,\n                   max_players = excluded.max_players, is_listed = excluded.is_listed,\n                   player_count = 0, is_accepting_players = false,\n                   run_id = excluded.run_id, last_seen_at = excluded.last_seen_at\n               WHERE worlds.last_seen_at IS NULL\n                  OR worlds.last_seen_at <= now() - make_interval(secs => $7)\n               RETURNING run_id AS \"run_id!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "run_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "worlds",
+            "name": "run_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int2",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4",
+        "Bool",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "ad94379ad7709170f627208aa973f82cec450276511b150fd6842b2e7fc71d6c"
+}

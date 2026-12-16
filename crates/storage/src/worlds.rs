@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use uuid::Uuid;
 
 use crate::database::Database;
@@ -44,6 +46,15 @@ pub struct ListedWorld {
     pub seconds_since_seen: Option<u32>,
 }
 
+/// What happened to a request to start a world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Announcement {
+    /// The caller owns the world now.
+    Started(RunId),
+    /// Another run renewed this world too recently: the caller may ask again after `retry_after`.
+    Occupied { retry_after: Duration },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Renewal {
     Renewed,
@@ -52,9 +63,27 @@ pub enum Renewal {
 }
 
 impl Database {
-    /// Starts a new run, not accepting players yet.
-    pub async fn announce_world(&self, world: &WorldAnnouncement) -> Result<RunId, StorageError> {
-        let run = sqlx::query_scalar!(
+    /// Starts a new run, not accepting players yet, unless a run of the same world renewed within `takeover_after`.
+    /// A run that retired, or never renewed, leaves the world free at once.
+    pub async fn announce_world(
+        &self,
+        world: &WorldAnnouncement,
+        takeover_after: Duration,
+    ) -> Result<Announcement, StorageError> {
+        match self.start_world_if_free(world, takeover_after).await? {
+            Some(run) => Ok(Announcement::Started(run)),
+            None => Ok(Announcement::Occupied {
+                retry_after: self.time_until_free(world.id, takeover_after).await?,
+            }),
+        }
+    }
+
+    async fn start_world_if_free(
+        &self,
+        world: &WorldAnnouncement,
+        takeover_after: Duration,
+    ) -> Result<Option<RunId>, StorageError> {
+        let started = sqlx::query_scalar!(
             r#"INSERT INTO worlds (id, name, address, port, max_players, is_listed, run_id, last_seen_at)
                VALUES ($1, $2, $3, $4, $5, $6, gen_random_uuid(), now())
                ON CONFLICT (id) DO UPDATE
@@ -62,6 +91,8 @@ impl Database {
                    max_players = excluded.max_players, is_listed = excluded.is_listed,
                    player_count = 0, is_accepting_players = false,
                    run_id = excluded.run_id, last_seen_at = excluded.last_seen_at
+               WHERE worlds.last_seen_at IS NULL
+                  OR worlds.last_seen_at <= now() - make_interval(secs => $7)
                RETURNING run_id AS "run_id!""#,
             world.id.0,
             world.name,
@@ -69,11 +100,30 @@ impl Database {
             i32::from(world.port),
             to_count("max_players", world.max_players)?,
             world.is_listed,
+            takeover_after.as_secs_f64(),
         )
-        .fetch_one(&self.pool)
+        .fetch_optional(&self.pool)
         .await
         .map_err(|error| classify("announce_world", &error))?;
-        Ok(RunId(run))
+        Ok(started.map(RunId))
+    }
+
+    /// Zero when the world is free by now, as it can be if the other run retired since the refusal.
+    async fn time_until_free(&self, id: WorldId, takeover_after: Duration) -> Result<Duration, StorageError> {
+        let seconds = sqlx::query_scalar!(
+            r#"SELECT GREATEST(0, extract(epoch FROM last_seen_at + make_interval(secs => $2) - now()))::float8
+                      AS "seconds"
+               FROM worlds
+               WHERE id = $1"#,
+            id.0,
+            takeover_after.as_secs_f64(),
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| classify("time_until_free", &error))?
+        .flatten()
+        .unwrap_or(0.0);
+        Ok(Duration::try_from_secs_f64(seconds).unwrap_or(Duration::ZERO))
     }
 
     pub async fn renew_world(

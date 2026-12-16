@@ -5,7 +5,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use sqlx::PgPool;
-use storage::{Database, PoolLimits, RunId, WorldAnnouncement, WorldId};
+use storage::{Announcement, Database, PoolLimits, RunId, WorldAnnouncement, WorldId};
 
 use crate::support::{LIST_REQUEST, SELECT_WORLD_0};
 
@@ -84,7 +84,14 @@ pub(super) async fn announce_world_0(pool: &PgPool, player_count: u32) -> (Datab
         max_players: 100,
         is_listed: true,
     };
-    let run = database.announce_world(&world).await.expect("announce");
+    let run = match database
+        .announce_world(&world, Duration::from_secs(30))
+        .await
+        .expect("announce")
+    {
+        Announcement::Started(run) => run,
+        Announcement::Occupied { .. } => panic!("world 0 is taken"),
+    };
     database
         .renew_world(world.id, run, player_count, true)
         .await
