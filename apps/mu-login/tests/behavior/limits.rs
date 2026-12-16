@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mu_login::directory::WorldState;
-use protocol::Plain;
+use protocol::{ClientLayer, LayerError, Packet, Plain};
 use runtime::{CloseReason, Limits};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpSocket;
@@ -194,4 +194,24 @@ async fn shutdown_closes_everyone_and_returns() {
     first.expect_closed().await;
     second.expect_closed().await;
     assert_eq!(stats.closed(CloseReason::Shutdown), 2);
+}
+
+struct RefusesToSend;
+
+impl ClientLayer for RefusesToSend {
+    fn inbound(&self, packet: Packet) -> Result<Packet, LayerError> {
+        Ok(packet)
+    }
+
+    fn outbound(&self, packet: Packet) -> Result<Packet, LayerError> {
+        Err(LayerError::Malformed { code: packet.code() })
+    }
+}
+
+#[tokio::test]
+async fn a_reply_the_server_cannot_send_is_not_counted_as_the_clients_fault() {
+    let server = TestServer::start(Arc::new(RefusesToSend), limits(), open_world_0()).await;
+    Client::connect(server.address).await.expect_closed().await;
+    assert_eq!(server.stats.closed(CloseReason::CannotSend), 1);
+    assert_eq!(server.stats.closed(CloseReason::BadPacket), 0);
 }

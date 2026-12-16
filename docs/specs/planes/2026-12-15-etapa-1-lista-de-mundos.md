@@ -305,6 +305,7 @@ Hecha el 2026-12-16, con estas diferencias respecto de lo escrito arriba:
 - Las pruebas de TCP son un solo programa, `tests/behavior/{conversation,limits,support}.rs`, para compartir el apoyo sin código sin uso.
 - La conversación grabada de la lista se compara entera. El byte 8, en el que difieren las dos grabaciones, es la carga del mundo; la prueba arranca con carga 1, como el mundo grabado.
 - El plazo para apagar (5 s) es una constante de `runtime`, no sale de la configuración.
+- Después de la etapa, con desloppify: el error que cierra una conexión queda en debug, y lo que el servidor no puede mandar se cuenta como `CannotSend` en vez de `BadPacket` ([registro.md](../registro.md)).
 
 ### Tarea 8: el programa
 
