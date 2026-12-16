@@ -20,6 +20,7 @@ tokio-util = "0.7.20"
 toml = "1.2.3"
 tracing = "0.1.45"
 
+config = { path = "crates/config" }
 obfuscation = { path = "crates/obfuscation" }
 protocol = { path = "crates/protocol" }
 runtime = { path = "crates/runtime" }

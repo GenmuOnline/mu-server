@@ -3,7 +3,7 @@
 use storage::{Database, PoolLimits, StorageError};
 use tokio::sync::OnceCell;
 
-use crate::config::DatabaseConfig;
+use config::DatabaseConfig;
 
 pub struct Store {
     database: Database,
