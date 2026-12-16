@@ -32,7 +32,9 @@ It answers the original ConnectServer: the greeting, the world list and the addr
 | `help` | the list of commands |
 | `quit` | stops the server (Ctrl+C and SIGTERM do the same) |
 
-A new `listen`, `obfuscation`, `launcher_version`, `[limits]` or `[log]` needs a restart; `reload` says so. Without standard input (as a service) it keeps running.
+A new `listen`, `obfuscation`, `launcher_version`, `[limits]`, `[log]` or `[console]` needs a restart; `reload` says so. Without standard input (as a service) it keeps running.
+
+In a terminal the console is a line editor: arrows for the history, Tab to complete and list the commands, the rest of the command in gray (right arrow takes it), green for a command and red for a word that is not one. Without a terminal, or with `interactive = false` in `[console]`, it reads plain lines. `history_file` in `[console]` keeps the history between runs; `NO_COLOR` turns the colors off. Details in [registro.md](docs/specs/registro.md#la-consola).
 
 The log goes to standard error, and with `directory` in `[log]` also to one JSON file a day, ready for Grafana or CloudWatch agents. `level = "debug"` adds each connection, with the client's network but not its address. Details in [registro.md](docs/specs/registro.md).
 

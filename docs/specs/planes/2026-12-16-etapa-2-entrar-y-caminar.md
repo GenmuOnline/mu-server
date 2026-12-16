@@ -388,6 +388,7 @@ acquire_seconds = 5
 - `create` y `password` piden la contraseña en la línea siguiente; `create`, además, el código personal.
 - Cuenta: de 1 a 10 letras o números ASCII. Contraseña y código: de 1 a 10 bytes, lo que lleva el paquete.
 - Antes de escribir, consultar la documentación de `argon2` con Context7.
+- **La consola de `mu-login` es un editor con historial (`reedline`, [registro.md](../registro.md#la-consola)):** todo lo que se escribe puede quedar en el archivo de historial. Por eso `create` y `password` no reciben la contraseña en la línea de la orden; el editor tiene que dejar de guardar la línea siguiente (que no entre en el historial) antes de escribir estas órdenes. Se suma el registro de las órdenes `account` en la tabla `COMMANDS`, con su resumen.
 
 - [ ] **Paso 1: pruebas que fallan**
 
@@ -864,6 +865,8 @@ fn a_panic_in_one_connection_closes_only_that_one()
 - [ ] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa. **Paso 5:** commit `mu-world: panics, stalls and restarts`.
 
 ### Tarea 21: la pantalla
+
+> **Decidido por el usuario (2026-12-16): `ratatui` a pantalla completa.** El panel de `mu-world` se abre con una orden y pausa el editor de líneas (`reedline`, ya en `mu-login` y `mu-world`) mientras se mira. Lo que sigue de esta tarea (`Viewport::Inline`, el renglón propio para escribir órdenes y la prueba `typing_a_command_and_enter_runs_it`) **ya no vale** y se reescribe al llegar a ella. **Sin definir:** dónde va el registro mientras el panel está abierto y cómo se sale del panel.
 
 **Archivos:** `crates/runtime/{Cargo.toml,src/screen/}`, `apps/mu-world/src/program.rs`, `README.md`
 

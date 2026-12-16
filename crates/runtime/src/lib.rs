@@ -10,7 +10,7 @@ mod serve;
 mod shutdown;
 mod stats;
 
-pub use console::read_console;
+pub use console::{CommandSpec, Console, ConsoleSettings, Lines, LogSink, help_text};
 pub use files::open_files_limit;
 pub use limits::Limits;
 pub use logging::{LogError, LogGuard, LogSettings, start_logging};

@@ -1,4 +1,3 @@
-use std::io::IsTerminal;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +8,8 @@ use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::fmt;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::{SubscriberInitExt, TryInitError};
+
+use crate::console::{LogSink, colors_wanted};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogSettings {
@@ -26,11 +27,12 @@ pub struct LogSettings {
 pub struct LogGuard {
     _file: Option<WorkerGuard>,
     lost: Option<ErrorCounter>,
+    console: LogSink,
 }
 
 impl LogGuard {
     pub fn lost_lines(&self) -> usize {
-        self.lost.as_ref().map_or(0, ErrorCounter::dropped_lines)
+        self.lost.as_ref().map_or(0, ErrorCounter::dropped_lines) + self.console.dropped()
     }
 }
 
@@ -44,8 +46,8 @@ pub enum LogError {
     AlreadyStarted(#[from] TryInitError),
 }
 
-/// Sends the events to the console and, if there is a directory, to a JSON file a day named after `program`.
-pub fn start_logging(program: &str, settings: &LogSettings) -> Result<LogGuard, LogError> {
+/// Sends the events to the console (the error output, above the prompt if there is one) and, if there is a directory, to a JSON file a day named after `program`.
+pub fn start_logging(program: &str, settings: &LogSettings, console: &LogSink) -> Result<LogGuard, LogError> {
     let (file_layer, guard) = match &settings.directory {
         Some(directory) => {
             let (writer, file) = file_writer(program, directory, settings)?;
@@ -53,6 +55,7 @@ pub fn start_logging(program: &str, settings: &LogSettings) -> Result<LogGuard, 
             let guard = LogGuard {
                 _file: Some(file),
                 lost: Some(lost),
+                console: console.clone(),
             };
             (Some(fmt::layer().json().with_writer(writer)), guard)
         }
@@ -61,12 +64,11 @@ pub fn start_logging(program: &str, settings: &LogSettings) -> Result<LogGuard, 
             LogGuard {
                 _file: None,
                 lost: None,
+                console: console.clone(),
             },
         ),
     };
-    let console = fmt::layer()
-        .with_writer(std::io::stderr)
-        .with_ansi(std::io::stderr().is_terminal());
+    let console = fmt::layer().with_writer(console.writer()).with_ansi(colors_wanted());
     tracing_subscriber::registry()
         .with(LevelFilter::from_level(settings.level))
         .with(console)

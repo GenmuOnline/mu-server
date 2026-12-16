@@ -1,5 +1,7 @@
 //! The commands typed in the console of `mu-login`, and the help that lists them.
 
+use runtime::CommandSpec;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Worlds,
@@ -13,11 +15,28 @@ pub enum Command {
 #[error("unknown command `{0}`; type `help`")]
 pub struct UnknownCommand(pub String);
 
-pub const HELP: &str = "worlds   the worlds and their state\n\
-                        status   connections, how many were closed for each reason, and log lines lost\n\
-                        reload   read the configuration file again\n\
-                        help     this list\n\
-                        quit     stop the server";
+pub const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "worlds",
+        summary: "the worlds and their state",
+    },
+    CommandSpec {
+        name: "status",
+        summary: "connections, how many were closed for each reason, and log lines lost",
+    },
+    CommandSpec {
+        name: "reload",
+        summary: "read the configuration file again",
+    },
+    CommandSpec {
+        name: "help",
+        summary: "this list",
+    },
+    CommandSpec {
+        name: "quit",
+        summary: "stop the server",
+    },
+];
 
 /// `None` for a blank line, which asks for nothing.
 pub fn parse_command(line: &str) -> Option<Result<Command, UnknownCommand>> {
@@ -50,12 +69,11 @@ mod tests {
     }
 
     #[test]
-    fn the_help_names_every_command() {
-        for line in HELP.lines() {
-            let word = line.split_whitespace().next().unwrap_or_default();
-            assert!(matches!(parse_command(word), Some(Ok(_))), "{line}");
+    fn the_list_names_every_command() {
+        for command in COMMANDS {
+            assert!(matches!(parse_command(command.name), Some(Ok(_))), "{}", command.name);
         }
-        assert_eq!(HELP.lines().count(), 5);
+        assert_eq!(COMMANDS.len(), 5);
     }
 
     #[test]

@@ -25,3 +25,9 @@ level = "info"                   # "error", "warn", "info", "debug" or "trace"
 # directory = "logs"             # also one JSON file a day there; the console always shows the log
 files_kept = 14                  # 0 keeps them all
 waiting_lines = 128000           # lines that may wait for the file; the next ones are lost and `status` counts them
+
+[console]
+interactive = true               # false keeps plain lines even on a terminal (history, Tab and colors need one)
+# history_file = "mu-login.history"   # without it the history ends with the program; anything typed is saved in it
+history_lines = 1000             # commands the history keeps
+waiting_lines = 1000             # log lines that may wait for the prompt; the next ones are lost and `status` counts them

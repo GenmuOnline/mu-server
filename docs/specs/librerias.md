@@ -166,7 +166,9 @@ Pedido del usuario (2026-12-16): una terminal linda, como la de Codex y Claude C
 | **A.** Una tarea aparte en la etapa 1, después de la 8 | La pantalla desde el principio | Hay poco para mostrar: mundos, conexiones y cierres. La decisión sobre Zlib se adelanta |
 | **B.** En la etapa 2, con `mu-world` | Hay jugadores, mundos y carga para mostrar. Zlib se decide una vez, junto con `sqlx` | La etapa 1 queda con líneas |
 
-**Decidido por el usuario (2026-12-16): la B.** La pantalla entra en la etapa 2, con `mu-world`. La tarea 8 queda como está, con líneas, y la licencia Zlib se decide entonces, junto con `sqlx`.
+**Decidido por el usuario (2026-12-16): una consola de líneas con `reedline`, ahora, en `mu-login`; `ratatui` queda para el panel de `mu-world`, a pantalla completa.** `reedline` da historial, Tab, sugerencias y colores; no suma Zlib. Ver [registro.md](registro.md#la-consola).
+
+**Antes, decidido por el usuario (2026-12-16): la B.** La pantalla entra en la etapa 2, con `mu-world`. La tarea 8 queda como está, con líneas, y la licencia Zlib se decide entonces, junto con `sqlx`.
 
 **Opinión de Claude:** hacerla con `Viewport::Inline`, para no tapar el registro.
 

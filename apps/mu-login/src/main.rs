@@ -5,7 +5,6 @@ use std::process::ExitCode;
 
 use mu_login::args::{Args, USAGE};
 use mu_login::program;
-use tokio::io::BufReader;
 use tokio::runtime::Runtime;
 
 fn main() -> ExitCode {
@@ -30,7 +29,7 @@ fn main() -> ExitCode {
 }
 
 async fn run(config: PathBuf) -> ExitCode {
-    match program::run(config, BufReader::new(tokio::io::stdin())).await {
+    match program::run(config).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
