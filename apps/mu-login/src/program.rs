@@ -122,9 +122,12 @@ fn layer_for(_client: &ClientConfig) -> Arc<dyn ClientLayer> {
 impl Program {
     async fn wait_for_the_end(&self, commands: mpsc::Receiver<Typed>) {
         let mut commands = Some(commands);
+        // Listening for the whole loop, so a signal that arrives during a command is not lost.
+        let termination = runtime::termination_requested();
+        tokio::pin!(termination);
         loop {
             tokio::select! {
-                () = runtime::termination_requested() => return,
+                () = &mut termination => return,
                 typed = next_command(&mut commands) => if let Control::Stop = self.handle(typed) {
                     return;
                 },

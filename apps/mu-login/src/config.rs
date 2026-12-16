@@ -5,13 +5,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use protocol::login::MAX_HOST_LENGTH;
 use serde::Deserialize;
 use tokio::sync::watch;
 
 use crate::directory::{Directory, World, WorldState};
 
 const HIGHEST_CODE: u16 = 999;
-const LONGEST_HOST: usize = 15;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,7 +131,7 @@ pub enum ConfigError {
     Parse { path: PathBuf, source: toml::de::Error },
     #[error("{}: world code {code} is used twice", path.display())]
     DuplicateCode { path: PathBuf, code: u16 },
-    #[error("{}: world {code} has a host of {length} bytes; the client reads at most {LONGEST_HOST}", path.display())]
+    #[error("{}: world {code} has a host of {length} bytes; the client reads at most {MAX_HOST_LENGTH}", path.display())]
     HostTooLong { path: PathBuf, code: u16, length: usize },
     #[error("{}: world code {code} is above {HIGHEST_CODE}", path.display())]
     CodeTooHigh { path: PathBuf, code: u16 },
@@ -209,7 +209,7 @@ fn check_world(world: &WorldConfig, obfuscation: bool, path: &Path) -> Result<()
     if world.code > HIGHEST_CODE {
         return Err(ConfigError::CodeTooHigh { path, code: world.code });
     }
-    if world.host.len() > LONGEST_HOST {
+    if world.host.len() > MAX_HOST_LENGTH {
         return Err(ConfigError::HostTooLong {
             path,
             code: world.code,
