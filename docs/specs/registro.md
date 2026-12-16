@@ -60,8 +60,10 @@ Medido el 2026-12-16 con 5.000 clientes que piden la lista y eligen un mundo, en
 | Minecraft (log4j2, en Sponge) | Al arrancar o a los 200 MB | 5 | Sí, `.log.gz` |
 | Docker, driver `local` | A los 20 MB | 5 (100 MB) | Sí |
 | Docker, driver `json-file` (el de siempre) | Nunca, salvo que se configure | Sin límite | No |
-| `mu-login` | Por día (UTC) | `files_kept`, 14 | **A decidir** |
+| `mu-login` | Por día (UTC) | `files_kept`, 14 | No, por ahora |
 
 Fuentes: [AzerothCore](https://www.azerothcore.org/wiki/logging-configuration), [TrinityCore](https://dduarte.github.io/tc_335_wiki/worldserver.conf_1704044.html), [OpenMU #1235](https://github.com/MUnique/OpenMU/pull/1235), [Serilog.Sinks.File](https://libraries.io/nuget/Serilog.Sinks.File), [Sponge](https://docs.spongepowered.org/7.4.0/de/server/spongineer/logs.html), Docker [`local`](https://docs.docker.com/engine/logging/drivers/local.md) y [`json-file`](https://docs.docker.com/engine/logging/drivers/json-file.md).
+
+**Decidido por el usuario (2026-12-16): no se comprime por ahora.** Se vuelve a ver si debug queda prendido mucho tiempo o si no se usa Grafana.
 
 `tracing-appender` 0.2.6 solo corta por tiempo y no comprime. La única crate que suma tamaño y gzip encima, `logroller`, es GPL-3.0 y casi no se usa.
