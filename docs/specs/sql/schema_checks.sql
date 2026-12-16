@@ -1,0 +1,68 @@
+-- What the schema must accept and what it must reject. Run by check_schema.sh. Stops at the first difference.
+\set ON_ERROR_STOP on
+CREATE FUNCTION pg_temp.must_fail(title text, statement text, expected text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+    BEGIN
+        EXECUTE statement;
+        SET CONSTRAINTS ALL IMMEDIATE;                                  -- what is checked at commit
+    EXCEPTION WHEN integrity_constraint_violation THEN
+        IF SQLSTATE <> expected THEN RAISE EXCEPTION 'CHECK: % failed for another reason: % %', title, SQLSTATE, SQLERRM; END IF;
+        RETURN 'rejects: ' || title;
+    END;
+    RAISE EXCEPTION 'CHECK: should have rejected: %', title;
+END $$;
+
+INSERT INTO accounts (login_name, password_hash) VALUES ('ana', '$argon2id$x'), ('beto', '$argon2id$x');
+INSERT INTO characters (account_id, slot, name, class, strength, agility, vitality, energy, current_health, current_mana, map_number, position_x, position_y)
+SELECT a, s, n, 'dark_knight', 28, 20, 25, 10, 110, 20, 0, 130, 130 FROM (VALUES (1, 0, 'Ana'), (1, 1, 'AnaDos'), (2, 0, 'Beto')) v(a, s, n);
+INSERT INTO vaults (account_id) VALUES (1);
+INSERT INTO items (id, character_id, slot, item_group, item_number, durability) VALUES
+    ('00000000-0000-7000-8000-000000000001', 1, 0, 0, 3, 27), ('00000000-0000-7000-8000-000000000002', 1, 1, 0, 5, 30), ('00000000-0000-7000-8000-000000000003', 3, 0, 7, 1, 40);
+INSERT INTO item_options (item_id, option_type) VALUES ('00000000-0000-7000-8000-000000000001', 'luck');
+
+\echo '-- accepts'
+BEGIN;      -- swap two items
+SET CONSTRAINTS ALL DEFERRED;
+UPDATE items SET slot = 1 - slot WHERE character_id = 1;
+COMMIT;
+BEGIN;      -- trade: each item changes owner
+SET CONSTRAINTS ALL DEFERRED;
+UPDATE items SET character_id = 3, slot = 0 WHERE id = '00000000-0000-7000-8000-000000000002';
+UPDATE items SET character_id = 1, slot = 0 WHERE id = '00000000-0000-7000-8000-000000000003';
+COMMIT;
+UPDATE items SET character_id = NULL, slot = NULL WHERE id = '00000000-0000-7000-8000-000000000001';        -- drop
+UPDATE items SET character_id = 3, slot = 5 WHERE id = '00000000-0000-7000-8000-000000000001';              -- someone else picks it up
+UPDATE items SET character_id = NULL, vault_id = 1, slot = 0 WHERE id = '00000000-0000-7000-8000-000000000001';   -- into the vault
+DO $$ BEGIN ASSERT (SELECT count(*) FROM items) = 3 AND (SELECT count(*) FROM item_options) = 1, 'an item or its option was lost'; END $$;
+BEGIN;      -- create a guild with its master
+INSERT INTO guilds (name, master_character_id, emblem) VALUES ('Wolves', 1, decode(repeat('00', 32), 'hex'));
+INSERT INTO guild_members (character_id, guild_id) VALUES (1, 1), (3, 1);
+COMMIT;
+DELETE FROM guild_members WHERE character_id = 3;       -- a member leaves
+INSERT INTO account_grants (account_id, attribute, value, starts_at, expires_at) VALUES      -- VIP for 30 days, renewed before it expires
+    (1, 'vip', 1, '2027-01-01', '2027-01-31'), (1, 'vip', 1, '2027-01-31', '2027-03-02');
+DO $$ DECLARE d timestamptz; BEGIN
+    FOREACH d IN ARRAY ARRAY['2027-01-15', '2027-01-31', '2027-02-15']::timestamptz[] LOOP
+        ASSERT (SELECT sum(value) FROM account_grants WHERE account_id = 1 AND attribute = 'vip' AND starts_at <= d AND (expires_at IS NULL OR expires_at > d)) = 1, 'renewing raised or interrupted the level';
+    END LOOP;
+END $$;
+\echo 'swap, trade, drop, pick up, store in the vault, create a guild, leave a guild, renew VIP'
+
+\echo '-- rejects'
+SELECT pg_temp.must_fail('two items in the same slot', $q$INSERT INTO items (id, character_id, slot, item_group, item_number, durability) VALUES (gen_random_uuid(), 3, 0, 0, 0, 1)$q$, '23505');
+SELECT pg_temp.must_fail('an item in two places', $q$UPDATE items SET character_id = 1 WHERE vault_id = 1$q$, '23514');
+SELECT pg_temp.must_fail('an owned item without a slot', $q$UPDATE items SET slot = NULL WHERE vault_id = 1$q$, '23514');
+SELECT pg_temp.must_fail('an item on the ground with a slot', $q$UPDATE items SET vault_id = NULL WHERE vault_id = 1$q$, '23514');
+SELECT pg_temp.must_fail('inserting the same item twice', $q$INSERT INTO items (id, item_group, item_number, durability) VALUES ('00000000-0000-7000-8000-000000000001', 0, 0, 1)$q$, '23505');
+SELECT pg_temp.must_fail('negative zen', $q$UPDATE characters SET zen = -1 WHERE id = 1$q$, '23514');
+SELECT pg_temp.must_fail('same name with different case', $q$UPDATE characters SET name = 'ANA' WHERE id = 3$q$, '23505');
+SELECT pg_temp.must_fail('a name ending in a space', $q$UPDATE characters SET name = 'Ana ' WHERE id = 1$q$, '23514');
+SELECT pg_temp.must_fail('a plain-text password', $q$UPDATE accounts SET password_hash = '1234' WHERE id = 1$q$, '23514');
+SELECT pg_temp.must_fail('deleting the master of a guild', $q$DELETE FROM characters WHERE id = 1$q$, '23503');
+SELECT pg_temp.must_fail('removing the master from its guild', $q$DELETE FROM guild_members WHERE character_id = 1$q$, '23503');
+SELECT pg_temp.must_fail('a master who is not a member', $q$UPDATE guilds SET master_character_id = 2$q$, '23503');
+SELECT pg_temp.must_fail('a guild without members', $q$INSERT INTO guilds (name, master_character_id, emblem) VALUES ('Bears', 2, decode(repeat('00', 32), 'hex'))$q$, '23503');
+SELECT pg_temp.must_fail('being in two guilds', $q$INSERT INTO guild_members (character_id, guild_id) VALUES (1, 1)$q$, '23505');
+SELECT pg_temp.must_fail('a grant that expires before it starts', $q$INSERT INTO account_grants (account_id, attribute, value, starts_at, expires_at) VALUES (1, 'vip', 1, '2027-02-01', '2027-01-01')$q$, '23514');
+SELECT pg_temp.must_fail('playing another account''s character', $q$INSERT INTO worlds (id, name, address, port, max_players) VALUES (2, 'B', 'x', 55902, 500); INSERT INTO account_sessions (account_id, world_id, token, character_id) VALUES (1, 2, gen_random_uuid(), 3)$q$, '23503');
+SELECT pg_temp.must_fail('the same account online twice', $q$INSERT INTO worlds (id, name, address, port, max_players) VALUES (1, 'A', 'x', 55901, 500); INSERT INTO account_sessions VALUES (1, 1, gen_random_uuid()), (1, 1, gen_random_uuid())$q$, '23505');

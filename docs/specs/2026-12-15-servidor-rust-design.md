@@ -151,7 +151,7 @@ Una generación es una combinación con nombre: protocolo, datos, reglas y siste
 Hoy hay una sola. El manifiesto, las fases y la forma de pasar personajes a otra generación se hacen cuando exista la segunda.
 
 ## Base de datos
-Esquema en [`borrador_esquema.sql`](sql/borrador_esquema.sql), probado en PostgreSQL 18, y explicación en [`base-de-datos.md`](base-de-datos.md).
+Esquema en [`schema_draft.sql`](sql/schema_draft.sql), probado en PostgreSQL 18, y explicación en [`base-de-datos.md`](base-de-datos.md).
 
 - La base cuida la coherencia: un ítem en un solo lugar, un gremio por personaje, un maestro por gremio.
 - Sin reglas de juego en procedimientos. Los datos del juego viven en archivos.

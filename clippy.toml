@@ -1,3 +1,3 @@
-# unwrap y expect, solo en pruebas.
+# unwrap and expect, only in tests.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true

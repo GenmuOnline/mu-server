@@ -1,6 +1,6 @@
 [package]
 name = "runtime"
-description = "Conexiones, consola y apagado"
+description = "Connections, console and shutdown"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

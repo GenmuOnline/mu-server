@@ -1,4 +1,4 @@
-// DESCARTABLE. Mide la arquitectura del diseño: tareas de red asíncronas + un hilo dueño del mundo + colas con tope.
+// THROWAWAY. Measures the architecture in the design: async network tasks + one thread that owns the world + bounded queues.
 use bytes::{Buf, Bytes, BytesMut};
 use std::{collections::HashMap, env, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant}};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::{TcpListener, TcpSocket}, sync::mpsc};
@@ -15,7 +15,7 @@ fn world(mut rx: mpsc::Receiver<Msg>, grid: bool) {
     let mut maps: Vec<Map> = (0..64).map(|_| Map { all: vec![], cells: vec![vec![]; 1024] }).collect();
     let mut st = Stats::default();
     let mut slow = vec![];
-    let auto = env::var("AUTO").is_ok(); let turn = Duration::from_millis(env::var("VUELTA").map_or(0, |v| v.parse().unwrap())); let mut dirty: Vec<u16> = vec![]; let mut last = Instant::now();
+    let auto = env::var("AUTO").is_ok(); let turn = Duration::from_millis(env::var("TICK").map_or(0, |v| v.parse().unwrap())); let mut dirty: Vec<u16> = vec![]; let mut last = Instant::now();
     let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
     loop {
         if !dirty.is_empty() && last.elapsed() >= turn { let t = Instant::now();
@@ -42,7 +42,7 @@ fn world(mut rx: mpsc::Receiver<Msg>, grid: bool) {
             }
             Msg::Report(tx) => { let _ = tx.send(std::mem::take(&mut st)); continue; }
         }
-        for id in slow.drain(..) { if players.contains_key(&id) { st.slow += 1; remove(&mut players, &mut maps, id); } } // cola llena: afuera
+        for id in slow.drain(..) { if players.contains_key(&id) { st.slow += 1; remove(&mut players, &mut maps, id); } } // full queue: out
         let d = t.elapsed(); st.busy += d; st.worst = st.worst.max(d); st.costs.push(d.as_nanos() as u32);
     }
 }
@@ -50,7 +50,7 @@ fn remove(players: &mut HashMap<u16, Player>, maps: &mut [Map], id: u16) { if le
 
 async fn serve(shards: usize, grid: bool, secs: u64) {
     let worlds: Arc<Vec<_>> = Arc::new((0..shards).map(|_| { let (tx, rx) = mpsc::channel(65536); std::thread::spawn(move || world(rx, grid)); tx }).collect());
-    let sock = TcpSocket::new_v4().unwrap(); sock.set_reuseaddr(true).unwrap(); let outq = env::var("COLA").map_or(OUT_QUEUE, |v| v.parse().unwrap()); if let Ok(v) = env::var("BUF") { sock.set_send_buffer_size(v.parse().unwrap()).unwrap() } sock.bind("127.0.0.1:45901".parse().unwrap()).unwrap();
+    let sock = TcpSocket::new_v4().unwrap(); sock.set_reuseaddr(true).unwrap(); let outq = env::var("QUEUE").map_or(OUT_QUEUE, |v| v.parse().unwrap()); if let Ok(v) = env::var("BUF") { sock.set_send_buffer_size(v.parse().unwrap()).unwrap() } sock.bind("127.0.0.1:45901".parse().unwrap()).unwrap();
     let l: TcpListener = sock.listen(4096).unwrap();
     let writes = Arc::new(AtomicU64::new(0)); let w2 = writes.clone(); let ws = worlds.clone();
     tokio::spawn(async move { loop {
@@ -70,7 +70,7 @@ async fn serve(shards: usize, grid: bool, secs: u64) {
     tokio::time::sleep(Duration::from_secs(6)).await; ask().await; writes.store(0, Relaxed); let t = Instant::now();
     tokio::time::sleep(Duration::from_secs(secs)).await; let el = t.elapsed().as_secs_f64(); let v = ask().await;
     let mut c: Vec<u32> = v.iter().flat_map(|s| s.costs.iter().copied()).collect(); c.sort_unstable(); let q = |p: f64| c.get(((c.len() as f64 * p) as usize).min(c.len().saturating_sub(1))).copied().unwrap_or(0) as f64 / 1000.0;
-    println!("  servidor: {:.0} pasos/s, {:.0} avisos/s en {:.0} escrituras/s | hilo del mundo ocupado {} | por paso: mitad {:.0} us, 99% {:.0} us, peor {:.1} ms | lentos echados {}",
+    println!("  server: {:.0} steps/s, {:.0} notices/s in {:.0} writes/s | world thread busy {} | per step: median {:.0} us, 99% {:.0} us, worst {:.1} ms | slow clients dropped {}",
         v.iter().map(|s| s.handled).sum::<u64>() as f64 / el, v.iter().map(|s| s.sent).sum::<u64>() as f64 / el, writes.load(Relaxed) as f64 / el, v.iter().map(|s| format!("{:.0}%", s.busy.as_secs_f64() / el * 100.0)).collect::<Vec<_>>().join(" "), q(0.5), q(0.99), v.iter().map(|s| s.worst).max().unwrap().as_secs_f64() * 1000.0, v.iter().map(|s| s.slow).sum::<u64>());
 }
 async fn load(n: usize, maps: usize, side: u32, stuck: usize, secs: u64) {
@@ -89,7 +89,7 @@ async fn load(n: usize, maps: usize, side: u32, stuck: usize, secs: u64) {
                 *sent.lock().unwrap() = Some((x as u8, y as u8, Instant::now())); if w.write_all(&[0xC1, 5, 0xD3, x as u8, y as u8]).await.is_err() { return } }
         })); }
     for h in hs { let _ = h.await; } let mut l = lat.lock().unwrap(); l.sort_unstable(); let q = |p: f64| l[((l.len() as f64 * p) as usize).min(l.len() - 1)] as f64 / 1000.0;
-    println!("  cliente: ida y vuelta, mitad {:.2} ms, 99% {:.1} ms, peor {:.1} ms ({} medidas)", q(0.5), q(0.99), q(1.0), l.len());
+    println!("  client: round trip, median {:.2} ms, 99% {:.1} ms, worst {:.1} ms ({} samples)", q(0.5), q(0.99), q(1.0), l.len());
 }
 fn main() { let a: Vec<String> = env::args().collect(); let n = |i: usize| a[i].parse::<usize>().unwrap(); let rt = tokio::runtime::Runtime::new().unwrap();
-    if a[1] == "s" { rt.block_on(serve(n(2), a[3] == "grilla", n(4) as u64)) } else { rt.block_on(load(n(2), n(3), n(4) as u32, n(5), n(6) as u64)) } }
+    if a[1] == "s" { rt.block_on(serve(n(2), a[3] == "grid", n(4) as u64)) } else { rt.block_on(load(n(2), n(3), n(4) as u32, n(5), n(6) as u64)) } }

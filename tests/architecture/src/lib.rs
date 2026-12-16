@@ -1,1 +1,1 @@
-//! Pruebas sobre la forma del proyecto. No tiene código propio.
+//! Tests about the shape of the project. It has no code of its own.

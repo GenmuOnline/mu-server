@@ -22,4 +22,4 @@
 
 20 clientes que no leen, entre 800: el servidor los echó, y los otros 780 siguieron en 4,7 ms.
 
-Para repetirla: `cargo build --release`, después `spike s <hilos> <simple|grilla> <segundos>` y `spike c <clientes> <mapas> <lado> <trabados> <segundos>`. `VUELTA=10` junta cada 10 ms; `AUTO=1`, solo si hay espera.
+Para repetirla: `cargo build --release`, después `spike s <threads> <simple|grid> <seconds>` y `spike c <clients> <maps> <side> <stuck> <seconds>`. `TICK=10` junta cada 10 ms; `AUTO=1`, solo si hay espera.

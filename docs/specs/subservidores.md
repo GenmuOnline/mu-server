@@ -9,7 +9,7 @@ Pedido del usuario (2026-12-15): poder tener subservidores, con y sin PvP, sin d
 - **Los datos del juego son una sola carpeta.** Cada subservidor tiene un archivo chico con lo suyo:
 
 ```toml
-# worlds/vip.toml — datos de muestra
+# worlds/vip.toml: sample data
 id       = 3
 name     = "VIP"
 port     = 55903
@@ -100,12 +100,12 @@ Pasar de la 1 a la 2 no obliga a rehacer nada: cambia solo cómo se llega.
 Cada evento tiene su archivo, y ahí dice dónde corre. Se cambia con `reload`.
 
 ```toml
-# events/blood_castle.toml — datos de muestra
-worlds = "all"                  # uno por subservidor
-# worlds = ["principal"]        # uno solo para todos
+# events/blood_castle.toml: sample data
+worlds = "all"                  # one per world
+# worlds = ["principal"]        # a single one for everybody
 times  = ["00:30", "02:30"]
 
-[world.vip]                     # opcional: lo que cambia en ese subservidor
+[world.vip]                     # optional: what changes in that world
 times  = ["00:30", "01:30", "02:30"]
 ```
 
@@ -158,7 +158,7 @@ Leído en el cliente, a través de MuRet. No se probó jugando.
 `mu-world` abre varios canales. Cada uno tiene un nombre, un puerto, sus reglas y sus copias de los mapas. Las cuentas, los personajes, los baúles, los gremios y el castillo son de todos. Como OpenMU en un proceso.
 
 ```toml
-# Datos de muestra
+# Sample data
 [[channel]]
 code = 0
 name = "Principal"

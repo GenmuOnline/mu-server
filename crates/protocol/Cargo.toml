@@ -1,6 +1,6 @@
 [package]
 name = "protocol"
-description = "El protocolo original de Webzen: cabeceras, cortar el flujo y mensajes"
+description = "Webzen's original protocol: headers, framing and messages"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

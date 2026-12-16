@@ -1,3 +1,3 @@
-//! La capa de FoxAnti, entre el protocolo original y el cable.
+//! The FoxAnti layer, between the original protocol and the wire.
 //!
-//! Es opcional: sin esta crate, todo lo demás compila y pasa sus pruebas.
+//! It is optional: without this crate, everything else builds and passes its tests.

@@ -1,1 +1,1 @@
-//! Lo que comparten los dos programas: conexiones con límites, consola y apagado ordenado.
+//! What both programs share: connections with limits, console and orderly shutdown.

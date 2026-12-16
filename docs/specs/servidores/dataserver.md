@@ -2,7 +2,7 @@
 
 2026-12-15, solo lectura. **Sin marca:** comprobado. ***(deducido)***: sale del código, sin reproducir. ***(supuesto)***: falta probarlo.
 
-Citas: `0x…`, `Dataserver.asm`; `GS/`, `gameserver/src/integrated/win32-vc6/`; `defs` y `tablas`, `muonline_defs_app.sql` y `out_muonline_schema.txt`; `MyDll/`, `clean-mydll/src/`; `esq`, `borrador_esquema.sql`.
+Citas: `0x…`, `Dataserver.asm`; `GS/`, `gameserver/src/integrated/win32-vc6/`; `defs` y `tablas`, `muonline_defs_app.sql` y `out_muonline_schema.txt`; `MyDll/`, `clean-mydll/src/`; `esq`, `schema_draft.sql`.
 
 ## En una línea
 Traduce mensajes a SQL. **No se rescata su forma de guardar; sí una docena de reglas escondidas.** Y un error pasajero de la base puede vaciar un baúl.

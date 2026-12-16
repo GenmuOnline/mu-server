@@ -1,3 +1,3 @@
-//! El protocolo original de Webzen: cabeceras, cortar el flujo en paquetes y los mensajes.
+//! Webzen's original protocol: headers, splitting the stream into packets, and the messages.
 //!
-//! No conoce la red, los archivos ni el reloj, y tampoco FoxAnti.
+//! It knows nothing about the network, files or the clock, nor about FoxAnti.

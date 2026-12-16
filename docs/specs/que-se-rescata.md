@@ -54,7 +54,7 @@ Estaban en procedimientos de la base o en programas auxiliares. Copiando solo la
 | Quien reusa el nombre de un personaje borrado hereda su gremio y sus teclas | Todo se une por clave | informe, deducido |
 | El aviso del gremio se pega sin filtrar en la consulta | Consultas con parámetros | informe |
 
-Cada diferencia, cuando se construya, va a `docs/diferencias.md` del proyecto, con la prueba que la muestra.
+Cada diferencia, cuando se construya, va a `docs/differences.md` del proyecto, con la prueba que la muestra.
 
 ## Casos en que el 1.02i no es claro
 El Dark Lord, borrar un personaje con gremio, y la alianza que se queda sin líder están abiertos: [`decisiones-abiertas.md`](decisiones-abiertas.md), punto 7. El borrador del esquema hoy rechaza borrar al maestro y saca del gremio al miembro; se ajusta a lo que se elija.

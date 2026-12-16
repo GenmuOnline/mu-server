@@ -1,3 +1,3 @@
-//! Da la lista de mundos. Todavía no hace nada: ver `docs/specs/planes`.
+//! Serves the server list. It does nothing yet: see `docs/specs/planes`.
 
 fn main() {}

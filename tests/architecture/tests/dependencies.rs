@@ -1,6 +1,6 @@
-//! Quién puede usar a quién. Una crate nueva, o una dependencia nueva entre crates propias, se agrega acá a propósito.
+//! Who may use whom. A new crate, or a new dependency between our own crates, is added here on purpose.
 
-// El permiso de clippy.toml alcanza a las funciones #[test], no a las que ellas usan.
+// The permission in clippy.toml covers #[test] functions, not the helpers they call.
 #![allow(clippy::expect_used)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,22 +16,22 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("mu-login", &["protocol", "runtime", "foxanti"]),
 ];
 
-/// Las crates del proyecto, y qué otras crates del proyecto usa cada una.
+/// The crates of the project, and which other crates of the project each one uses.
 fn internal_dependencies() -> BTreeMap<String, BTreeSet<String>> {
     let output = Command::new(env!("CARGO"))
         .args(["metadata", "--no-deps", "--format-version", "1"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
-        .expect("cargo metadata tiene que poder ejecutarse");
+        .expect("cargo metadata must be able to run");
     assert!(
         output.status.success(),
-        "cargo metadata falló: {}",
+        "cargo metadata failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
 
-    let metadata: Value = serde_json::from_slice(&output.stdout).expect("cargo metadata devuelve JSON");
-    let packages = metadata["packages"].as_array().expect("hay una lista de paquetes");
-    let name_of = |value: &Value| value["name"].as_str().expect("todo paquete tiene nombre").to_owned();
+    let metadata: Value = serde_json::from_slice(&output.stdout).expect("cargo metadata returns JSON");
+    let packages = metadata["packages"].as_array().expect("there is a list of packages");
+    let name_of = |value: &Value| value["name"].as_str().expect("every package has a name").to_owned();
     let own: BTreeSet<String> = packages.iter().map(name_of).collect();
 
     packages
@@ -39,7 +39,7 @@ fn internal_dependencies() -> BTreeMap<String, BTreeSet<String>> {
         .map(|package| {
             let uses = package["dependencies"]
                 .as_array()
-                .expect("hay una lista de dependencias")
+                .expect("there is a list of dependencies")
                 .iter()
                 .map(name_of)
                 .filter(|name| own.contains(name))
@@ -55,9 +55,9 @@ fn crates_only_use_what_they_may() {
     for (name, uses) in internal_dependencies() {
         let may_use = allowed
             .get(name.as_str())
-            .unwrap_or_else(|| panic!("`{name}` no está en la tabla ALLOWED"));
+            .unwrap_or_else(|| panic!("`{name}` is not in the ALLOWED table"));
         for used in uses {
-            assert!(may_use.contains(&used.as_str()), "`{name}` no puede usar `{used}`");
+            assert!(may_use.contains(&used.as_str()), "`{name}` may not use `{used}`");
         }
     }
 }
@@ -68,7 +68,7 @@ fn every_crate_in_the_table_exists() {
     for (name, _) in ALLOWED {
         assert!(
             found.contains_key(*name),
-            "`{name}` está en la tabla ALLOWED, pero no existe"
+            "`{name}` is in the ALLOWED table, but does not exist"
         );
     }
 }

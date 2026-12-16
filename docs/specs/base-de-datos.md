@@ -1,7 +1,7 @@
 # Base de datos nueva: PostgreSQL
 
 Pedido del 2026-12-15: base nueva, con nombres claros en lugar de los de MU Online, y procedimientos almacenados solo si hacen falta. Borrador probado en PostgreSQL 18:
-[`sql/borrador_esquema.sql`](sql/borrador_esquema.sql).
+[`sql/schema_draft.sql`](sql/schema_draft.sql).
 
 ## Cómo es la de hoy (leída de una copia)
 - 71 tablas, 45 vacías, varias son copias de respaldo hechas a mano (en octubre eran 62: `database/docs/00_EVIDENCE_PACK.md`). **Ninguna clave foránea.**
@@ -50,7 +50,7 @@ Las reglas están en [`nombres.md`](nombres.md).
 **Corregido el 2026-12-15:** el mando sale de `Leaderpoint`; los bytes de `Quest` son una copia. `zs_count` no es la cantidad de resets: todos los personajes nacen con 5 y ningún programa revisado lo usa.
 
 ## Qué está probado
-`sql/revisar_esquema.sh` carga el esquema en un PostgreSQL 18 descartable, revisa los nombres y corre [`sql/pruebas_esquema.sql`](sql/pruebas_esquema.sql): 8 operaciones que tienen que andar y 17 que tiene que rechazar.
+`sql/check_schema.sh` carga el esquema en un PostgreSQL 18 descartable, revisa los nombres y corre [`sql/schema_checks.sql`](sql/schema_checks.sql): 8 operaciones que tienen que andar y 17 que tiene que rechazar.
 
 Aparte, con dos conexiones a la vez: si una sesión está guardando y otra la reemplaza, la segunda espera a que termine y lee lo último. Un guardado que llega después del reemplazo no cambia nada.
 

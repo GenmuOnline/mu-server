@@ -1,15 +1,15 @@
 # mu-server
 
-Servidor de MU Online en Rust, para el cliente 1.02i.
+A MU Online server in Rust, for the 1.02i client.
 
-**Estado:** en diseño. Por ahora solo está el armado del proyecto.
+**Status:** in design. For now there is only the project scaffolding.
 
-- [Documentos](docs/specs/README.md): diseño, decisiones abiertas, plan y evidencia.
-- [AGENTS.md](AGENTS.md): reglas y comandos, para personas y agentes.
+- [Documents](docs/specs/README.md) (in Spanish): design, open decisions, plan and evidence.
+- [AGENTS.md](AGENTS.md): rules and commands, for people and agents.
 
-## Probar
+## Try it
 
-Hace falta [rustup](https://rustup.rs); la versión de Rust la elige `rust-toolchain.toml`.
+You need [rustup](https://rustup.rs); `rust-toolchain.toml` picks the Rust version.
 
 ```sh
 cargo test

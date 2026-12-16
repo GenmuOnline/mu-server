@@ -19,15 +19,14 @@
 **El servidor VIP lo ven todos,** y el que no es VIP se entera después de la contraseña. Pasa lo mismo en OpenMU, con todas las versiones de cliente: el orden es del cliente.
 
 ### VIP
-Un permiso en la cuenta: atributo, valor, desde y hasta (`account_grants` en [`sql/borrador_esquema.sql`](sql/borrador_esquema.sql)).
+Un permiso en la cuenta: atributo, valor, desde y hasta (`account_grants` en [`sql/schema_draft.sql`](sql/schema_draft.sql)).
 
 - Vale para todos los personajes de la cuenta. Al entrar se suma a sus atributos, y se quita solo al vencer.
 - `vip` abre la puerta. La experiencia, la caída u otra ventaja son otros atributos.
 - **Diferencia con OpenMU:** cada permiso tiene también fecha de inicio. En OpenMU, dos VIP 1 de 30 días a la vez dan VIP 2 por 30 días. Acá, renovar agrega uno que empieza cuando termina el anterior: son 60 días de VIP 1. Comprobado en la base.
 
 ```toml
-# Datos de muestra
-[[channel]]
+# worlds/vip.toml: sample data
 name     = "VIP"
 requires = { vip = 1 }
 ```

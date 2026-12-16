@@ -149,7 +149,7 @@ number = 3
 name = "Katana"
 size = [1, 3]
 durability = 27
-options = ["luck", "additional", "excellent"]     # cada tipo lo aporta un sistema
+options = ["luck", "additional", "excellent"]     # each type is provided by a system
 ```
 
 OpenMU se quedó corto también acá: `SocketCount`, `PetExperience` y `ExpiresAt` son columnas fijas de **todos** los ítems (`DataModel/Entities/Item.cs`), también en las versiones que no los tienen. Acá, lo que es de un sistema se guarda con ese sistema.
@@ -177,7 +177,7 @@ Pregunta del usuario (2026-12-15). Son dos casos distintos.
 # generations/season-1/content/blood_castle.toml
 [[castle]]
 enter_level = [15, 80]
-enter_level_special = [10, 60]      # Magic Gladiator y Dark Lord
+enter_level_special = [10, 60]      # Magic Gladiator and Dark Lord
 [[castle]]
 enter_level = [81, 130]
 enter_level_special = [61, 110]

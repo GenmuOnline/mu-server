@@ -1,70 +1,73 @@
 # mu-server
 
-Servidor de MU Online en Rust. Es una **recreación** a partir de lo recuperado del 1.02i, no una copia: se toma lo que el jugador ve y juega, no cómo estaba hecho.
+A MU Online server in Rust. It is a **recreation** based on what was recovered from 1.02i, not a copy: we keep what the player sees and plays, not how it was built.
 
-## Estado
-**El diseño no está aprobado.** Solo existe el armado del proyecto. No escribas código del servidor hasta que el usuario apruebe el diseño.
+## Status
+**The design is not approved.** Only the project scaffolding exists. Do not write server code until the user approves the design.
 
-Antes de empezar, leé [`docs/specs/README.md`](docs/specs/README.md). El diseño dice quién decidió cada cosa; lo marcado con ◇ está abierto.
+Before you start, read [`docs/specs/README.md`](docs/specs/README.md). The design says who decided each thing; anything marked ◇ is open.
 
-## Cómo trabajar con el usuario
-- En español, claro y corto. Primero el resultado.
-- **Sin sesgos.** En lo que está abierto: hechos, opciones, qué se gana y qué cuesta cada una. No escribas tu preferencia como si estuviera decidida, ni cuentes una medición a medias.
-- Si algo solo lo sabe el usuario, preguntalo. No lo supongas en silencio.
-- Separá siempre lo comprobado de lo deducido.
+## Language
+- **Spanish: only specs and plans** (the prose in `docs/specs/`), and the conversation with the user.
+- **English: everything else.** Code, comments, SQL, scripts, configuration, file names of code, this file, the README, skills and commit messages. This includes the SQL, the scripts and the code blocks inside `docs/specs/`.
 
-## Comandos
+## Working with the user
+- In Spanish, clear and short. The result first.
+- **No bias.** For anything open: facts, options, and what each one gains and costs. Do not write your preference as if it were decided, and do not report half of a measurement.
+- If only the user knows something, ask. Do not assume it silently.
+- Always separate what was verified from what was inferred.
+
+## Commands
 
 ```sh
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-cargo build -p mu-login --no-default-features   # sin FoxAnti también tiene que compilar
-cargo deny check                                # licencias; hay que instalar cargo-deny
-docs/specs/sql/revisar_esquema.sh               # esquema; necesita Docker y Node
+cargo build -p mu-login --no-default-features   # must also build without FoxAnti
+cargo deny check                                # licenses; requires cargo-deny
+docs/specs/sql/check_schema.sh                  # schema; requires Docker and Node
 ```
 
-Los cinco de `cargo` tienen que pasar sin avisos antes de cerrar una tarea.
+The five `cargo` commands must pass without warnings before a task is closed.
 
-## Estructura
+## Layout
 
-| Carpeta | Qué es | Puede usar |
+| Folder | What it is | May use |
 |---|---|---|
-| `apps/mu-login` | la lista de mundos | `protocol`, `runtime`, `foxanti` |
-| `crates/protocol` | el protocolo original de Webzen | nada propio |
-| `crates/foxanti` | la capa de FoxAnti, opcional | `protocol` |
-| `crates/runtime` | conexiones, consola, apagado | `protocol` |
-| `tests/architecture` | controla esta tabla | |
+| `apps/mu-login` | the server list | `protocol`, `runtime`, `foxanti` |
+| `crates/protocol` | Webzen's original protocol | nothing of ours |
+| `crates/foxanti` | the FoxAnti layer, optional | `protocol` |
+| `crates/runtime` | connections, console, shutdown | `protocol` |
+| `tests/architecture` | enforces this table | |
 
-**No crees nada antes de necesitarlo:** ni crates, ni carpetas de sistemas, ni dependencias. Una crate nueva se agrega a la tabla de `tests/architecture` a propósito.
+**Do not create anything before it is needed:** no crates, no system folders, no dependencies. A new crate is added to the table in `tests/architecture` on purpose.
 
-## Reglas de código
-- Nombres en inglés. Documentos, comentarios y commits en español.
-- `unsafe` prohibido. `unwrap` y `expect`, solo en pruebas.
-- La prueba primero, y vela fallar.
-- `protocol` y `foxanti` no conocen red, archivos ni reloj. Cuando exista `game`, tampoco, ni la base.
-- Los paquetes se leen y escriben por posición. Nunca se copia un struct a la red.
-- Ningún código pregunta de qué season es; pregunta qué está prendido.
-- Todo límite y todo tiempo sale de la configuración.
-- En la base: nombres según [`docs/specs/nombres.md`](docs/specs/nombres.md), sin reglas de juego en procedimientos.
-- Cada diferencia a propósito con el 1.02i va a [`docs/diferencias.md`](docs/diferencias.md), con su prueba.
+## Code rules
+- `unsafe` is forbidden. `unwrap` and `expect` only in tests.
+- Test first, and watch it fail.
+- `protocol` and `foxanti` know nothing about the network, files or the clock. Neither will `game`, when it exists, nor about the database.
+- Packets are read and written by position. A struct is never copied to the wire.
+- No code asks which season it is; it asks what is enabled.
+- Every limit and every timeout comes from the configuration.
+- Database: names follow [`docs/specs/nombres.md`](docs/specs/nombres.md); no game rules in procedures.
+- Every deliberate difference from 1.02i goes to [`docs/differences.md`](docs/differences.md), with its test.
 
-## Cuidados
-- No subas contraseñas, direcciones reales, capturas con datos de jugadores ni binarios del juego. En ejemplos, `192.0.2.10`.
-- De TrinityCore, AzerothCore y MaNGOS (GPL) se toman ideas, nunca código. OpenMU es MIT: se puede citar.
-- No escribas en la base ni en la configuración del servidor viejo sin permiso.
-- Contra el ConnectServer original, solo pedidos válidos: cada conexión que él cierra le mata un hilo.
+## Cautions
+- Do not commit passwords, real addresses, captures with player data or game binaries. In examples, use `192.0.2.10`.
+- From TrinityCore, AzerothCore and MaNGOS (GPL) we take ideas, never code. OpenMU is MIT: it may be quoted.
+- Do not write to the old server's database or configuration without permission.
+- Against the original ConnectServer, send only valid requests: each connection it closes kills one of its threads.
 
 ## Skills
-Están en `.agents/skills/`; `.claude/skills/` son enlaces. Orígenes y licencias en [`ORIGENES.md`](.agents/skills/ORIGENES.md).
+They live in `.agents/skills/`; `.claude/skills/` are links. Origins and licenses in [`ORIGINS.md`](.agents/skills/ORIGINS.md).
 
-| Cuándo | Skill |
+| When | Skill |
 |---|---|
-| Escribir o revisar Rust | `rust-best-practices` |
-| Código asíncrono con tokio | `rust-async-patterns` |
-| Pruebas | `rust-testing` |
-| Tablas, consultas o migraciones | `postgresql-table-design`, `supabase-postgres-best-practices` |
+| Writing or reviewing Rust | `rust-best-practices` |
+| Async code with tokio | `rust-async-patterns` |
+| Tests | `rust-testing` |
+| Tables, queries or migrations | `postgresql-table-design`, `supabase-postgres-best-practices` |
 
-Si un skill contradice este archivo o el diseño, mandan estos. Para diseñar y planificar se usa el plugin Superpowers, que no está copiado acá: los diseños van en `docs/specs/` y los planes en `docs/specs/planes/`.
+If a skill contradicts this file or the design, these win. Design and planning use the Superpowers plugin, which is not copied here: designs go in `docs/specs/` and plans in `docs/specs/planes/`.
 
-Para la documentación de una biblioteca, consultá la versión actual con Context7 en lugar de confiar en la memoria.
+For library documentation, check the current version with Context7 instead of trusting memory.

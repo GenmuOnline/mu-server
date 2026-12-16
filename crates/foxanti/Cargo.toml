@@ -1,6 +1,6 @@
 [package]
 name = "foxanti"
-description = "La capa de FoxAnti, opcional"
+description = "The FoxAnti layer, optional"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

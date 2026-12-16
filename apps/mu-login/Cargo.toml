@@ -1,6 +1,6 @@
 [package]
 name = "mu-login"
-description = "La lista de mundos"
+description = "The server list"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ publish.workspace = true
 
 [features]
 default = ["foxanti"]
-# Habla con el cliente 1.02i de hoy. Sin ella, solo con un cliente sin FoxAnti.
+# Talks to the current 1.02i client. Without it, only to a client without FoxAnti.
 foxanti = ["dep:foxanti"]
 
 [dependencies]
