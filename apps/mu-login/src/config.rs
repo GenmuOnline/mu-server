@@ -6,13 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use protocol::WorldCode;
-use protocol::profiles::webzen_1_02i::connect::WorldAddress;
-use protocol::profiles::webzen_1_02i::{HIGHEST_WORLD_CODE, NAME};
+use protocol::profiles::webzen_1_02i::HIGHEST_WORLD_CODE;
 use serde::Deserialize;
-
-use crate::directory::{Directory, World, WorldState};
-
-const MAX_HOST_LENGTH: usize = WorldAddress::HOST_MAX_LENGTH;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,8 +21,8 @@ pub struct Config {
     pub console: ConsoleConfig,
     #[serde(default)]
     pub database: DatabaseConfig,
-    #[serde(default, rename = "world")]
-    pub worlds: Vec<WorldConfig>,
+    #[serde(default)]
+    pub worlds: WorldsConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -235,27 +230,31 @@ impl From<&LogConfig> for runtime::LogSettings {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum WorldStateConfig {
-    Open,
-    Full,
-    Closed,
+#[serde(default, deny_unknown_fields)]
+pub struct WorldsConfig {
+    /// How often the list is read again from the database.
+    pub refresh_seconds: NonZeroU64,
+    /// A world that did not renew for longer than this shows as closed.
+    pub seen_within_seconds: NonZeroU64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WorldConfig {
-    pub code: u16,
-    pub name: String,
-    pub host: String,
-    pub port: u16,
-    pub state: WorldStateConfig,
-    #[serde(default = "visible_by_default")]
-    pub visible: bool,
-}
+const REFRESH_SECONDS: NonZeroU64 = match NonZeroU64::new(5) {
+    Some(seconds) => seconds,
+    None => panic!("checked when compiling"),
+};
 
-fn visible_by_default() -> bool {
-    true
+const SEEN_WITHIN_SECONDS: NonZeroU64 = match NonZeroU64::new(30) {
+    Some(seconds) => seconds,
+    None => panic!("checked when compiling"),
+};
+
+impl Default for WorldsConfig {
+    fn default() -> Self {
+        Self {
+            refresh_seconds: REFRESH_SECONDS,
+            seen_within_seconds: SEEN_WITHIN_SECONDS,
+        }
+    }
 }
 
 /// What is wrong with the configuration, and in which file.
@@ -272,22 +271,6 @@ pub enum ConfigProblem {
     Read(#[source] std::io::Error),
     #[error(transparent)]
     Parse(#[from] toml::de::Error),
-    #[error("world code {code} is used twice")]
-    DuplicateCode { code: u16 },
-    #[error("world {code} has a host of {length} bytes; the client reads at most {MAX_HOST_LENGTH}")]
-    HostTooLong { code: u16, length: usize },
-    #[error("world code {code} is above {highest}, the highest the profile {profile} shows")]
-    CodeTooHigh {
-        code: u16,
-        highest: u16,
-        profile: &'static str,
-    },
-    #[cfg(feature = "obfuscation")]
-    #[error("world code {code} is above {highest}, the highest the client can choose with obfuscation")]
-    CodeTooHighForObfuscation { code: u16, highest: u16 },
-    #[cfg(feature = "obfuscation")]
-    #[error("world code {code} is above {highest}, and obfuscation stays on until a restart")]
-    CodeTooHighForRunningObfuscation { code: u16, highest: u16 },
     #[error("obfuscation is on but this build has no obfuscation")]
     ObfuscationNotBuilt,
 }
@@ -302,25 +285,24 @@ impl ConfigProblem {
 }
 
 impl Config {
-    pub fn directory(&self) -> Directory {
-        Directory::new(self.worlds.iter().map(world_of).collect())
+    /// The highest world code a client of this configuration can choose.
+    pub fn highest_world_code(&self) -> WorldCode {
+        highest_with(self.client.obfuscation)
     }
 }
 
-fn world_of(config: &WorldConfig) -> World {
-    let state = match config.state {
-        WorldStateConfig::Open => WorldState::Open { load: 0 },
-        WorldStateConfig::Full => WorldState::Full,
-        WorldStateConfig::Closed => WorldState::Closed,
-    };
-    World {
-        code: WorldCode::new(config.code),
-        name: config.name.clone(),
-        host: config.host.clone(),
-        port: config.port,
-        state,
-        visible: config.visible,
+#[cfg(feature = "obfuscation")]
+fn highest_with(obfuscation: bool) -> WorldCode {
+    if obfuscation {
+        HIGHEST_WORLD_CODE.min(obfuscation::HIGHEST_WORLD_CODE)
+    } else {
+        HIGHEST_WORLD_CODE
     }
+}
+
+#[cfg(not(feature = "obfuscation"))]
+fn highest_with(_obfuscation: bool) -> WorldCode {
+    HIGHEST_WORLD_CODE
 }
 
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
@@ -335,56 +317,9 @@ fn parse(text: &str) -> Result<Config, ConfigProblem> {
 }
 
 fn check(config: &Config) -> Result<(), ConfigProblem> {
-    check_obfuscation_built(config)?;
-    let mut seen = Vec::new();
-    for world in &config.worlds {
-        check_world(world, config.client.obfuscation)?;
-        if seen.contains(&world.code) {
-            return Err(ConfigProblem::DuplicateCode { code: world.code });
-        }
-        seen.push(world.code);
-    }
-    Ok(())
-}
-
-fn check_obfuscation_built(config: &Config) -> Result<(), ConfigProblem> {
     if config.client.obfuscation && !cfg!(feature = "obfuscation") {
         return Err(ConfigProblem::ObfuscationNotBuilt);
     }
-    Ok(())
-}
-
-fn check_world(world: &WorldConfig, obfuscation: bool) -> Result<(), ConfigProblem> {
-    if WorldCode::new(world.code) > HIGHEST_WORLD_CODE {
-        return Err(ConfigProblem::CodeTooHigh {
-            code: world.code,
-            highest: HIGHEST_WORLD_CODE.number(),
-            profile: NAME,
-        });
-    }
-    if world.host.len() > MAX_HOST_LENGTH {
-        return Err(ConfigProblem::HostTooLong {
-            code: world.code,
-            length: world.host.len(),
-        });
-    }
-    check_obfuscated_code(world.code, obfuscation)
-}
-
-#[cfg(feature = "obfuscation")]
-fn check_obfuscated_code(code: u16, obfuscation: bool) -> Result<(), ConfigProblem> {
-    let highest = obfuscation::HIGHEST_WORLD_CODE;
-    if obfuscation && WorldCode::new(code) > highest {
-        return Err(ConfigProblem::CodeTooHighForObfuscation {
-            code,
-            highest: highest.number(),
-        });
-    }
-    Ok(())
-}
-
-#[cfg(not(feature = "obfuscation"))]
-fn check_obfuscated_code(_code: u16, _obfuscation: bool) -> Result<(), ConfigProblem> {
     Ok(())
 }
 
@@ -433,8 +368,8 @@ mod tests {
                 patch: 2
             }
         );
-        assert_eq!(config.worlds.len(), 1);
-        assert_eq!(config.worlds[0].port, 55901);
+        assert_eq!(config.worlds, WorldsConfig::default());
+        assert_eq!(config.worlds.seen_within_seconds.get(), 30);
     }
 
     #[test]
@@ -478,6 +413,26 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_list_that_is_never_read_again() {
+        let message = message_of(&example_with("refresh_seconds = 5", "refresh_seconds = 0"));
+        assert!(message.contains("nonzero"), "{message}");
+    }
+
+    #[test]
+    fn the_highest_world_code_is_the_profiles_without_obfuscation() {
+        let config =
+            parse_text(&example().replace("obfuscation = true", "obfuscation = false")).expect("the example loads");
+        assert_eq!(config.highest_world_code().number(), 499);
+    }
+
+    #[cfg(feature = "obfuscation")]
+    #[test]
+    fn the_highest_world_code_is_the_one_the_obfuscated_client_can_choose() {
+        let config = parse_text(&example()).expect("the example loads");
+        assert_eq!(config.highest_world_code().number(), 20);
+    }
+
+    #[test]
     fn rejects_a_log_that_cannot_wait_for_any_line() {
         let message = message_of(&example_with("waiting_lines = 128000", "waiting_lines = 0"));
         assert!(message.contains("nonzero"), "{message}");
@@ -499,43 +454,7 @@ mod tests {
         assert_eq!(limits.first_request, Duration::from_secs(30));
     }
 
-    #[test]
-    fn rejects_a_repeated_world_code() {
-        let twice = format!(
-            "{}\n[[world]]\ncode = 0\nname = \"Copy\"\nhost = \"192.0.2.11\"\nport = 55902\nstate = \"open\"\n",
-            example()
-        );
-        assert!(message_of(&twice).contains("world code 0 is used twice"));
-    }
-
-    #[test]
-    fn rejects_a_host_the_client_cannot_read() {
-        let message = message_of(&example_with("192.0.2.10", "192.0.2.100.200.30"));
-        assert!(message.contains("host of 18 bytes"), "{message}");
-    }
-
-    #[test]
-    fn rejects_a_code_above_what_the_profile_shows() {
-        let text = example()
-            .replace("obfuscation = true", "obfuscation = false")
-            .replace("code = 0", "code = 500");
-        let message = message_of(&text);
-        assert!(
-            message.contains("above 499") && message.contains("webzen-1.02i"),
-            "{message}"
-        );
-    }
-
     #[cfg(feature = "obfuscation")]
-    #[test]
-    fn rejects_a_code_the_obfuscated_client_cannot_choose() {
-        let message = message_of(&example().replace("code = 0", "code = 21"));
-        assert!(
-            message.contains("above 20") && message.contains("obfuscation"),
-            "{message}"
-        );
-    }
-
     #[cfg(not(feature = "obfuscation"))]
     #[test]
     fn rejects_obfuscation_in_a_build_without_it() {
@@ -554,11 +473,11 @@ mod tests {
     fn names_the_line_of_a_misspelled_field() {
         let line = 1 + example()
             .lines()
-            .position(|line| line == "visible = true")
-            .expect("the example shows `visible`");
-        let message = message_of(&example_with("visible = true", "visibel = true"));
+            .position(|line| line.starts_with("refresh_seconds"))
+            .expect("the example shows `refresh_seconds`");
+        let message = message_of(&example_with("refresh_seconds = 5", "refresh_secnds = 5"));
         assert!(message.contains(&format!("line {line},")), "{message}");
-        assert!(message.contains("visibel"), "{message}");
+        assert!(message.contains("refresh_secnds"), "{message}");
     }
 
     #[test]

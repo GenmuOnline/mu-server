@@ -2,46 +2,12 @@
 
 use std::path::Path;
 
-use crate::config::{self, Config, ConfigError, ConfigProblem};
-use crate::directory::Directory;
+use crate::config::{self, Config, ConfigError};
 
-/// The new list, and the settings that only a restart applies.
-#[derive(Debug, Clone)]
-pub struct Reload {
-    pub directory: Directory,
-    pub restart_needed: Vec<&'static str>,
-}
-
-/// Reads the file at `path`, checked against what `running` started with.
-pub fn reload(path: &Path, running: &Config) -> Result<Reload, ConfigError> {
+/// Reads the file at `path` and says which settings only a restart applies.
+pub fn reload(path: &Path, running: &Config) -> Result<Vec<&'static str>, ConfigError> {
     let next = config::load(path)?;
-    check_running_obfuscation(&next, running.client.obfuscation).map_err(|problem| problem.in_file(path))?;
-    Ok(Reload {
-        directory: next.directory(),
-        restart_needed: restart_needed(running, &next),
-    })
-}
-
-// The layer chosen at the start stays until a restart, whatever the new file says.
-#[cfg(feature = "obfuscation")]
-fn check_running_obfuscation(next: &Config, running: bool) -> Result<(), ConfigProblem> {
-    if !running {
-        return Ok(());
-    }
-    use protocol::WorldCode;
-    let highest = obfuscation::HIGHEST_WORLD_CODE;
-    match next.worlds.iter().find(|world| WorldCode::new(world.code) > highest) {
-        Some(world) => Err(ConfigProblem::CodeTooHighForRunningObfuscation {
-            code: world.code,
-            highest: highest.number(),
-        }),
-        None => Ok(()),
-    }
-}
-
-#[cfg(not(feature = "obfuscation"))]
-fn check_running_obfuscation(_next: &Config, _running: bool) -> Result<(), ConfigProblem> {
-    Ok(())
+    Ok(restart_needed(running, &next))
 }
 
 fn restart_needed(running: &Config, next: &Config) -> Vec<&'static str> {
@@ -66,6 +32,9 @@ fn restart_needed(running: &Config, next: &Config) -> Vec<&'static str> {
     }
     if running.database != next.database {
         names.push("database");
+    }
+    if running.worlds != next.worlds {
+        names.push("worlds");
     }
     names
 }
@@ -114,12 +83,9 @@ mod tests {
     }
 
     #[test]
-    fn a_good_file_gives_the_new_list_and_needs_no_restart() {
+    fn a_good_file_that_changes_nothing_needs_no_restart() {
         let (file, running) = running_from("good");
-        std::fs::write(&file.path, example_with("state = \"open\"", "state = \"closed\"")).expect("edit the file");
-        let reloaded = reload(&file.path, &running).expect("reload");
-        assert_eq!(reloaded.directory.entries()[0].load, 128);
-        assert!(reloaded.restart_needed.is_empty());
+        assert!(reload(&file.path, &running).expect("reload").is_empty());
     }
 
     #[test]
@@ -127,35 +93,35 @@ mod tests {
         let (file, running) = running_from("limits");
         let edited = example_with("idle_seconds = 180", "idle_seconds = 60").replace("0.97.02", "0.97.03");
         std::fs::write(&file.path, edited).expect("edit the file");
-        let reloaded = reload(&file.path, &running).expect("reload");
-        assert_eq!(reloaded.restart_needed, ["client.launcher_version", "limits"]);
-    }
-
-    #[cfg(feature = "obfuscation")]
-    #[test]
-    fn a_reload_keeps_to_the_codes_the_running_obfuscation_can_send() {
-        let (file, running) = running_from("running-layer");
-        let edited = example_with("obfuscation = true", "obfuscation = false").replace("code = 0", "code = 25");
-        std::fs::write(&file.path, edited).expect("edit the file");
-        let message = reload(&file.path, &running)
-            .expect_err("code 25 is refused")
-            .to_string();
-        assert!(message.contains("obfuscation stays on until a restart"), "{message}");
+        let restart_needed = reload(&file.path, &running).expect("reload");
+        assert_eq!(restart_needed, ["client.launcher_version", "limits"]);
     }
 
     #[test]
     fn a_changed_log_asks_for_a_restart() {
         let (file, running) = running_from("log");
         std::fs::write(&file.path, example_with("level = \"info\"", "level = \"debug\"")).expect("edit the file");
-        let reloaded = reload(&file.path, &running).expect("reload");
-        assert_eq!(reloaded.restart_needed, ["log"]);
+        let restart_needed = reload(&file.path, &running).expect("reload");
+        assert_eq!(restart_needed, ["log"]);
+    }
+
+    #[test]
+    fn changed_worlds_settings_ask_for_a_restart() {
+        let (file, running) = running_from("worlds");
+        std::fs::write(
+            &file.path,
+            example_with("seen_within_seconds = 30", "seen_within_seconds = 45"),
+        )
+        .expect("edit the file");
+        let restart_needed = reload(&file.path, &running).expect("reload");
+        assert_eq!(restart_needed, ["worlds"]);
     }
 
     #[test]
     fn a_changed_port_asks_for_a_restart() {
         let (file, running) = running_from("restart");
         std::fs::write(&file.path, example_with("44405", "44406")).expect("edit the file");
-        let reloaded = reload(&file.path, &running).expect("reload");
-        assert_eq!(reloaded.restart_needed, ["client.listen"]);
+        let restart_needed = reload(&file.path, &running).expect("reload");
+        assert_eq!(restart_needed, ["client.listen"]);
     }
 }

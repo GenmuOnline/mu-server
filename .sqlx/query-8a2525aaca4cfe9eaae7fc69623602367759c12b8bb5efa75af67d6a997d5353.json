@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "ALTER TABLE worlds RENAME TO worlds_unreachable",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "8a2525aaca4cfe9eaae7fc69623602367759c12b8bb5efa75af67d6a997d5353"
+}

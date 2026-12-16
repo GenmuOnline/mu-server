@@ -1,18 +1,6 @@
 -- Draft schema for PostgreSQL 18, explained in ../base-de-datos.md.
 
--- The table accounts is in crates/storage/migrations; check_schema.sh loads it first.
-
--- A world with an old last_seen_at is shown as down.
-CREATE TABLE worlds (
-    id            smallint PRIMARY KEY,
-    name          text     NOT NULL UNIQUE,
-    address       text     NOT NULL,
-    port          integer  NOT NULL CHECK (port BETWEEN 1 AND 65535),
-    player_count  integer  NOT NULL DEFAULT 0 CHECK (player_count >= 0),
-    max_players   integer  NOT NULL CHECK (max_players > 0),
-    run_id        uuid,                                     -- changes every time the world starts
-    last_seen_at  timestamptz
-);
+-- The tables accounts and worlds are in crates/storage/migrations; check_schema.sh loads them first.
 
 -- A role without a world is valid in every world.
 CREATE TABLE account_roles (

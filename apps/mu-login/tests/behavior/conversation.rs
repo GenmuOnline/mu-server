@@ -166,11 +166,11 @@ async fn lists_a_closed_world_as_closed_and_does_not_give_its_address() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn gives_no_list_when_there_are_no_worlds() {
+async fn gives_an_empty_list_when_there_are_no_worlds() {
     let server = TestServer::start(Arc::new(Plain), limits(), vec![]).await;
     let mut client = Client::greeted(server.address).await;
     client.send(&LIST_REQUEST).await;
-    client.expect_silence().await;
+    client.expect(&[0xC2, 0x00, 0x07, 0xF4, 0x06, 0x00, 0x00]).await;
 }
 
 #[tokio::test]

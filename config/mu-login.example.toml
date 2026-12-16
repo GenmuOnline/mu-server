@@ -12,13 +12,9 @@ first_request_seconds = 30
 idle_seconds = 180               # 3 minutes, like the original
 write_seconds = 10
 
-[[world]]
-code = 0
-name = "Principal"
-host = "192.0.2.10"
-port = 55901
-state = "open"                   # "open", "full" or "closed"
-visible = true
+[worlds]                         # the worlds come from the database: each mu-world announces itself there
+refresh_seconds = 5              # how often the list is read again
+seen_within_seconds = 30         # a world that did not renew for longer than this shows as closed
 
 [log]
 level = "info"                   # "error", "warn", "info", "debug" or "trace"

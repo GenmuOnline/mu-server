@@ -1,0 +1,117 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, name, address, port, player_count, max_players, is_listed, is_accepting_players,\n                      floor(extract(epoch FROM now() - last_seen_at))::bigint AS seconds_since_seen\n               FROM worlds\n               ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "worlds",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "worlds",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "address",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "worlds",
+            "name": "address"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "port",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "worlds",
+            "name": "port"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "player_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "worlds",
+            "name": "player_count"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "max_players",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "worlds",
+            "name": "max_players"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "is_listed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "worlds",
+            "name": "is_listed"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "is_accepting_players",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "worlds",
+            "name": "is_accepting_players"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "seconds_since_seen",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "1ce0d7172888aa0ee1817ef1847fdd684662bcf6064b15dcf74287c7c5a33f8d"
+}
