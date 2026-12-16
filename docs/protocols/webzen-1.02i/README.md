@@ -4,6 +4,8 @@ El cliente 1.02i de Webzen, sin FoxAnti: los dos `main.exe` 1.02 del laboratorio
 
 > Generado por `protocol-gen` desde `protocols/webzen-1.02i/`. No se edita a mano.
 
+El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
+
 **7 mensajes descritos · 7 comprobados.**
 
 ## connect

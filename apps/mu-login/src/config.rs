@@ -5,12 +5,13 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use protocol::WorldCode;
 use protocol::profiles::webzen_1_02i::connect::WorldAddress;
+use protocol::profiles::webzen_1_02i::{HIGHEST_WORLD_CODE, NAME};
 use serde::Deserialize;
 
 use crate::directory::{Directory, World, WorldState};
 
-const HIGHEST_CODE: u16 = 999;
 const MAX_HOST_LENGTH: usize = WorldAddress::HOST_MAX_LENGTH;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -235,8 +236,12 @@ pub enum ConfigProblem {
     DuplicateCode { code: u16 },
     #[error("world {code} has a host of {length} bytes; the client reads at most {MAX_HOST_LENGTH}")]
     HostTooLong { code: u16, length: usize },
-    #[error("world code {code} is above {HIGHEST_CODE}")]
-    CodeTooHigh { code: u16 },
+    #[error("world code {code} is above {highest}, the highest the profile {profile} shows")]
+    CodeTooHigh {
+        code: u16,
+        highest: u16,
+        profile: &'static str,
+    },
     #[cfg(feature = "obfuscation")]
     #[error("world code {code} is above {highest}, the highest the client can choose with obfuscation")]
     CodeTooHighForObfuscation { code: u16, highest: u16 },
@@ -269,7 +274,7 @@ fn world_of(config: &WorldConfig) -> World {
         WorldStateConfig::Closed => WorldState::Closed,
     };
     World {
-        code: config.code,
+        code: WorldCode::new(config.code),
         name: config.name.clone(),
         host: config.host.clone(),
         port: config.port,
@@ -310,8 +315,12 @@ fn check_obfuscation_built(config: &Config) -> Result<(), ConfigProblem> {
 }
 
 fn check_world(world: &WorldConfig, obfuscation: bool) -> Result<(), ConfigProblem> {
-    if world.code > HIGHEST_CODE {
-        return Err(ConfigProblem::CodeTooHigh { code: world.code });
+    if WorldCode::new(world.code) > HIGHEST_WORLD_CODE {
+        return Err(ConfigProblem::CodeTooHigh {
+            code: world.code,
+            highest: HIGHEST_WORLD_CODE.number(),
+            profile: NAME,
+        });
     }
     if world.host.len() > MAX_HOST_LENGTH {
         return Err(ConfigProblem::HostTooLong {
@@ -325,8 +334,11 @@ fn check_world(world: &WorldConfig, obfuscation: bool) -> Result<(), ConfigProbl
 #[cfg(feature = "obfuscation")]
 fn check_obfuscated_code(code: u16, obfuscation: bool) -> Result<(), ConfigProblem> {
     let highest = obfuscation::HIGHEST_WORLD_CODE;
-    if obfuscation && code > highest {
-        return Err(ConfigProblem::CodeTooHighForObfuscation { code, highest });
+    if obfuscation && WorldCode::new(code) > highest {
+        return Err(ConfigProblem::CodeTooHighForObfuscation {
+            code,
+            highest: highest.number(),
+        });
     }
     Ok(())
 }
@@ -463,18 +475,25 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_code_above_999() {
+    fn rejects_a_code_above_what_the_profile_shows() {
         let text = example()
             .replace("obfuscation = true", "obfuscation = false")
-            .replace("code = 0", "code = 1000");
-        assert!(message_of(&text).contains("above 999"));
+            .replace("code = 0", "code = 500");
+        let message = message_of(&text);
+        assert!(
+            message.contains("above 499") && message.contains("webzen-1.02i"),
+            "{message}"
+        );
     }
 
     #[cfg(feature = "obfuscation")]
     #[test]
     fn rejects_a_code_the_obfuscated_client_cannot_choose() {
         let message = message_of(&example().replace("code = 0", "code = 21"));
-        assert!(message.contains("above 20"), "{message}");
+        assert!(
+            message.contains("above 20") && message.contains("obfuscation"),
+            "{message}"
+        );
     }
 
     #[cfg(not(feature = "obfuscation"))]

@@ -19,7 +19,7 @@ La posición cuenta desde el primer byte del paquete.
 |---|---|---|---|
 | 5 | u16-be | `count` |  |
 | 7 | list | `worlds` | cuenta en `count`, 4 bytes por entrada |
-| cada entrada, 0 | u16-le | `code` |  |
+| cada entrada, 0 | world-code | `code` |  |
 | cada entrada, 2 | u8 | `load` |  |
 | cada entrada, 3 | hole |  | 1 bytes sin leer, en cero al escribir |
 

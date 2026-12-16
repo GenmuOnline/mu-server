@@ -149,7 +149,7 @@ fn number_bytes(kind: FieldKind, number: i64, label: &str) -> Result<Vec<u8>, St
     let out_of_range = || format!("`{label}` is {number}, which a {} cannot hold", kind.name());
     match kind {
         FieldKind::U8 => Ok(vec![u8::try_from(number).map_err(|_| out_of_range())?]),
-        FieldKind::U16Le => Ok(u16::try_from(number)
+        FieldKind::U16Le | FieldKind::WorldCode => Ok(u16::try_from(number)
             .map_err(|_| out_of_range())?
             .to_le_bytes()
             .to_vec()),

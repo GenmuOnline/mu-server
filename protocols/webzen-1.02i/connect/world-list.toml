@@ -22,7 +22,7 @@ stride = 4
 
   [[field.each]]
   at   = 0
-  type = "u16-le"
+  type = "world-code"
   name = "code"
 
   [[field.each]]

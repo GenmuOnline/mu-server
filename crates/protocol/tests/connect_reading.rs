@@ -1,9 +1,9 @@
 //! What the entry messages do with packets the examples of their files do not cover.
 
 use bytes::BytesMut;
-use protocol::Packet;
 use protocol::profiles::ReadError;
 use protocol::profiles::webzen_1_02i::connect::{ClientMessage, SelectWorld, WorldList, read};
+use protocol::{Packet, WorldCode};
 
 fn packet_of(hex: &str) -> Option<Packet> {
     let digits: Vec<u8> = hex
@@ -28,7 +28,9 @@ macro_rules! fixture {
 #[test]
 fn reads_the_world_code_low_byte_first() {
     let packet = packet_of("C106F4032C01").unwrap();
-    let expected = ClientMessage::SelectWorld(SelectWorld { code: 300 });
+    let expected = ClientMessage::SelectWorld(SelectWorld {
+        code: WorldCode::new(300),
+    });
     assert_eq!(read(&packet), Ok(Some(expected)));
 }
 

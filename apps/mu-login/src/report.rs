@@ -25,7 +25,10 @@ fn describe_world(world: &World) -> String {
     let hidden = if world.visible { "" } else { " (hidden)" };
     format!(
         "{:>3}  {}  {}:{}  {state}{hidden}",
-        world.code, world.name, world.host, world.port
+        world.code.number(),
+        world.name,
+        world.host,
+        world.port
     )
 }
 
@@ -39,10 +42,11 @@ pub fn describe_status(stats: &Stats, lost_log_lines: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use protocol::WorldCode;
 
     fn world(code: u16, name: &str, state: WorldState, visible: bool) -> World {
         World {
-            code,
+            code: WorldCode::new(code),
             name: name.into(),
             host: "192.0.2.10".into(),
             port: 55901,

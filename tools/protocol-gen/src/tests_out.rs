@@ -27,6 +27,9 @@ pub fn module(module: &str, profile_type: &str, messages: &[Loaded]) -> String {
     }
     names.sort();
     let mut out = format!("{HEADER_LINE}\n\nuse bytes::BytesMut;\nuse protocol::Packet;\n");
+    if messages.iter().any(|loaded| loaded.message.uses_world_code()) {
+        out.push_str("use protocol::WorldCode;\n");
+    }
     let _ = writeln!(
         out,
         "use protocol::profiles::{module}::{profile_type}::{{{}}};\n",
@@ -125,6 +128,7 @@ fn field_expression(owner: &str, message: &Message, field: &Field, given: &Value
             Ok(format!("vec![{}]", built.join(", ")))
         }
         (FieldKind::U8 | FieldKind::U16Le | FieldKind::U16Be, Value::Integer(number)) => Ok(number.to_string()),
+        (FieldKind::WorldCode, Value::Integer(number)) => Ok(format!("WorldCode::new({number})")),
         _ => Err(format!("`{}` has a value of the wrong kind", field.label())),
     }
 }

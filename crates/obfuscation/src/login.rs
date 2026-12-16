@@ -1,8 +1,8 @@
 use protocol::profiles::webzen_1_02i::connect::{WorldList, WorldListWorld};
-use protocol::{ClientLayer, LayerError, Packet};
+use protocol::{ClientLayer, LayerError, Packet, WorldCode};
 
 /// FoxAnti keeps only the worlds 0 to 20 intact when one is chosen.
-pub const HIGHEST_WORLD_CODE: u16 = 20;
+pub const HIGHEST_WORLD_CODE: WorldCode = WorldCode::new(20);
 
 const CODE_LAB_LIST: u8 = 0xF4;
 const SUBCODE_LAB_LIST: u8 = 0x02;
@@ -33,7 +33,7 @@ fn lab_list(worlds: &[WorldListWorld]) -> Result<Packet, LayerError> {
         if world.code > HIGHEST_WORLD_CODE {
             return Err(unsupported());
         }
-        body.extend_from_slice(&world.code.to_le_bytes());
+        body.extend_from_slice(&world.code.number().to_le_bytes());
         body.extend_from_slice(&[world.load, LAB_FILLER]);
     }
     Packet::long(CODE_LAB_LIST, &body).map_err(|_| unsupported())
