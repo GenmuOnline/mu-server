@@ -197,7 +197,7 @@ impl Directory {
 }
 ```
 
-- [ ] **Paso 1: pruebas que fallan.**
+- [x] **Paso 1: pruebas que fallan.**
 
 ```rust
 #[test] fn worlds_are_listed_by_code()
@@ -209,8 +209,10 @@ impl Directory {
 #[test] fn a_hidden_world_is_not_listed_but_can_be_chosen()
 ```
 
-- [ ] **Paso 2:** `cargo test -p mu-login directory`. Falla. **Paso 3:** implementar. **Paso 4:** pasa.
-- [ ] **Paso 5:** anotar en `docs/differences.md`: con todos los mundos apagados el original desconecta al cliente, y acá ve la lista con los mundos cerrados; y el original puede quedar en «ocupado» para siempre, que acá no existe. Commit `mu-login: world directory`.
+- [x] **Paso 2:** `cargo test -p mu-login directory`. Falla. **Paso 3:** implementar. **Paso 4:** pasa.
+- [x] **Paso 5:** anotar en `docs/differences.md`: con todos los mundos apagados el original desconecta al cliente, y acá ve la lista con los mundos cerrados; y el original puede quedar en «ocupado» para siempre, que acá no existe. Commit `mu-login: world directory`.
+
+Hecha el 2026-12-16. `directory` se declara solo en pruebas (`#[cfg(test)]`) hasta que la tarea 6 lo use; si no, clippy rechaza el código sin uso.
 
 ### Tarea 6: configuración y recarga
 
