@@ -127,3 +127,63 @@ async fn a_database_that_does_not_answer_is_unavailable() {
         result.err()
     );
 }
+
+#[sqlx::test]
+async fn an_account_is_shown_with_the_day_its_ban_ends(pool: PgPool) {
+    let database = Database { pool: pool.clone() };
+    created(&database, "Test").await;
+    sqlx::query!("UPDATE accounts SET banned_until = '2999-01-02 03:04:59+00'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let shown = database.find_account("tEST").await.unwrap().unwrap();
+
+    assert_eq!(shown.login_name, "Test");
+    assert_eq!(shown.ban, Ban::Until("2999-01-02 03:04 UTC".to_owned()));
+}
+
+#[sqlx::test]
+async fn an_account_banned_without_days_is_shown_banned_for_ever(pool: PgPool) {
+    let database = Database { pool };
+    let id = created(&database, "Test").await;
+    database.ban_account(id, None).await.unwrap();
+
+    let shown = database.find_account("Test").await.unwrap().unwrap();
+
+    assert_eq!(shown.ban, Ban::Forever);
+}
+
+#[sqlx::test]
+async fn an_account_whose_ban_ended_is_shown_without_ban(pool: PgPool) {
+    let database = Database { pool: pool.clone() };
+    created(&database, "Test").await;
+    sqlx::query!("UPDATE accounts SET banned_until = now() - interval '1 second'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let shown = database.find_account("Test").await.unwrap().unwrap();
+
+    assert_eq!(shown.ban, Ban::None);
+}
+
+#[sqlx::test]
+async fn showing_a_missing_account_is_not_an_error(pool: PgPool) {
+    let database = Database { pool };
+
+    assert_eq!(database.find_account("nobody").await, Ok(None));
+}
+
+#[tokio::test]
+async fn a_lazy_connection_to_a_database_that_does_not_answer_fails_on_the_first_query() {
+    let limits = PoolLimits {
+        connections: 1,
+        acquire: Duration::from_secs(2),
+    };
+    let database = Database::connect_lazy("postgres://nobody@127.0.0.1:1/mu", limits).unwrap();
+
+    let result = database.find_account_for_login("Test").await;
+
+    assert!(matches!(result, Err(StorageError::Unavailable(_))), "got {result:?}");
+}

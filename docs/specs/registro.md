@@ -91,4 +91,14 @@ history_lines = 1000
 waiting_lines = 1000
 ```
 
-Las órdenes se declaran en una tabla (`CommandSpec`: nombre y resumen) y de ahí salen `help`, Tab, la sugerencia y el color. Argumentos con tipo, subcomandos y completado de nombres de mapas o jugadores se suman cuando una orden los necesite (tarea 8 de la etapa 2), no antes.
+Las órdenes se declaran en una tabla (`CommandSpec`: nombre y resumen) y de ahí salen `help`, Tab, la sugerencia y el color. Los subcomandos y sus argumentos (`account create <cuenta>`) los lee cada programa; completar nombres de mapas o jugadores se suma cuando una orden lo necesite, no antes.
+
+### Pedir un secreto
+Una orden que necesita una contraseña no la recibe en su línea: pide la respuesta con `Lines::ask_secret`, y la consola la lee aparte.
+
+- **Con terminal,** un segundo editor, solo para esa línea: muestra un `*` por cada carácter y no tiene historial ni archivo. El editor de las órdenes guarda `account create Test` y nada más.
+- **Sin terminal,** el secreto es la línea siguiente de la entrada; la consola escribe el nombre de lo que pide y nunca el texto.
+- **Ctrl+C o Ctrl+D** mientras se pide cancelan la orden; el servidor sigue. Una señal de cierre (SIGTERM) la corta y deja la terminal como estaba.
+- El texto viaja en un `Secret`, que no se imprime ni con `{:?}`. Mientras se escribe, el registro espera en su cola.
+
+Comprobado en una pseudo-terminal el 2026-12-16: con una contraseña de 10 caracteres la pantalla mostró solo asteriscos, el archivo de historial no la tiene y la terminal volvió con eco, también con SIGTERM a mitad del pedido.

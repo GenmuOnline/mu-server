@@ -12,8 +12,10 @@ default = ["obfuscation"]
 obfuscation = ["dep:obfuscation"]
 
 [dependencies]
+argon2 = "0.6.0"
 protocol.workspace = true
 runtime.workspace = true
+storage.workspace = true
 obfuscation = { workspace = true, optional = true }
 serde.workspace = true
 toml = "1.2.3"
@@ -27,4 +29,5 @@ workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+sqlx = { workspace = true, features = ["postgres", "migrate", "macros", "runtime-tokio"] }
 tokio = { workspace = true, features = ["net", "time", "io-util", "rt", "macros", "test-util"] }

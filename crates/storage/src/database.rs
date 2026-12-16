@@ -29,6 +29,16 @@ impl Database {
         Ok(Database { pool })
     }
 
+    /// Does not touch the network: the first query connects, and fails as `Unavailable` while the database is down.
+    pub fn connect_lazy(url: &str, limits: PoolLimits) -> Result<Database, StorageError> {
+        let pool = PgPoolOptions::new()
+            .max_connections(limits.connections)
+            .acquire_timeout(limits.acquire)
+            .connect_lazy(url)
+            .map_err(|error| classify("connect_lazy", &error))?;
+        Ok(Database { pool })
+    }
+
     /// Safe to run on every start: what already ran is skipped.
     pub async fn migrate(&self) -> Result<(), StorageError> {
         sqlx::migrate!("./migrations")

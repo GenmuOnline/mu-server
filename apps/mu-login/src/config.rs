@@ -1,7 +1,7 @@
 //! The configuration file: read, checked as a whole, and turned into the world directory.
 
 use std::net::SocketAddr;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -24,6 +24,8 @@ pub struct Config {
     pub log: LogConfig,
     #[serde(default)]
     pub console: ConsoleConfig,
+    #[serde(default)]
+    pub database: DatabaseConfig,
     #[serde(default, rename = "world")]
     pub worlds: Vec<WorldConfig>,
 }
@@ -162,6 +164,44 @@ impl From<&ConsoleConfig> for runtime::ConsoleSettings {
             history_file: config.history_file.clone(),
             history_lines: config.history_lines,
             waiting_lines: config.waiting_lines,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DatabaseConfig {
+    /// The name of the variable that holds the address; the address itself never goes in the file.
+    pub url_env: String,
+    pub connections: NonZeroU32,
+    pub acquire_seconds: NonZeroU64,
+}
+
+const DATABASE_CONNECTIONS: NonZeroU32 = match NonZeroU32::new(5) {
+    Some(connections) => connections,
+    None => panic!("checked when compiling"),
+};
+
+const DATABASE_ACQUIRE_SECONDS: NonZeroU64 = match NonZeroU64::new(5) {
+    Some(seconds) => seconds,
+    None => panic!("checked when compiling"),
+};
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            url_env: "DATABASE_URL".to_owned(),
+            connections: DATABASE_CONNECTIONS,
+            acquire_seconds: DATABASE_ACQUIRE_SECONDS,
+        }
+    }
+}
+
+impl From<&DatabaseConfig> for storage::PoolLimits {
+    fn from(config: &DatabaseConfig) -> Self {
+        Self {
+            connections: config.connections.get(),
+            acquire: Duration::from_secs(config.acquire_seconds.get()),
         }
     }
 }
