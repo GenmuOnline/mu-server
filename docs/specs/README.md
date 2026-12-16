@@ -1,0 +1,38 @@
+# Documentos del servidor
+
+**Estado (2026-12-15): el diseño no está aprobado.** Hay decisiones abiertas. Del código solo existe el armado del proyecto.
+
+## Empezar por acá
+1. [Diseño](2026-12-15-servidor-rust-design.md): qué se hace y cómo. Dice quién decidió cada cosa.
+2. [Decisiones abiertas](decisiones-abiertas.md): hechos y opciones, sin recomendación.
+3. [Subservidores](subservidores.md): PvP, sin PvP y otros.
+4. [Etapa 1: la lista de mundos](planes/2026-12-15-etapa-1-lista-de-mundos.md): el plan paso a paso.
+
+## Por tema
+
+| Tema | Documento |
+|---|---|
+| Arquitectura elegida, y las que se compararon | [arquitecturas.md](arquitecturas.md) |
+| Por qué dos programas | [programas.md](programas.md) |
+| Conexiones: el original, OpenMU, TrinityCore y AzerothCore | [conexiones.md](conexiones.md) |
+| Paquetes del 1.02i | [paquetes.md](paquetes.md) |
+| Base de datos y nombres | [base-de-datos.md](base-de-datos.md), [nombres.md](nombres.md), [`sql/`](sql) |
+| Qué se toma del 1.02i y qué no | [que-se-rescata.md](que-se-rescata.md) |
+| Qué trajo cada versión de MU | [historia-de-las-versiones.md](historia-de-las-versiones.md) |
+| Cómo lo resolvieron OpenMU y los emuladores de WoW | [estudio-openmu-y-wow.md](estudio-openmu-y-wow.md) |
+
+## Evidencia
+- [`servidores/`](servidores): qué hacía cada programa viejo.
+- [`evidencia/`](evidencia): qué contesta el ConnectServer original, y la prueba de carga.
+- [`consultas/`](consultas): respuestas de Fable y Astra, a ciegas.
+
+## De dónde salen las citas
+Las citas como `user.cpp:8404` o `0x401eb0` son del servidor viejo, que no está en este repositorio.
+
+| Cita | Dónde está |
+|---|---|
+| Reconstrucciones y análisis de cada programa | `EmaNLJN/mu-server-repack-research-102i` (privado). El ConnectServer, en la rama `connectserver/reconstruction` |
+| `gameserver/src/integrated` | rama `gameserver/integrado-reglas` de ese repositorio, **sin subir** |
+| `clean-mydll/` | `EmaNLJN/MyDLL-Research` |
+| Plan de octubre de la base | `database/docs/01_RECOMENDACION.md`, en la rama `master` del primero |
+| `om/`, `ac/`, `tc/` | OpenMU `7dd03ea`, AzerothCore `557c5d4`, TrinityCore `e9ad13b` |

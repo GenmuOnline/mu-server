@@ -1,0 +1,60 @@
+# Base de datos nueva: PostgreSQL
+
+Pedido del 2026-12-15: base nueva, con nombres claros en lugar de los de MU Online, y procedimientos almacenados solo si hacen falta. Borrador probado en PostgreSQL 18:
+[`sql/borrador_esquema.sql`](sql/borrador_esquema.sql).
+
+## Cómo es la de hoy (leída de una copia)
+- 71 tablas, 45 vacías, varias son copias de respaldo hechas a mano (en octubre eran 62: `database/docs/00_EVIDENCE_PACK.md`). **Ninguna clave foránea.**
+- 72 procedimientos; 31 (`dt_*`) son restos de una herramienta de Visual Studio.
+- El inventario es un bloque de 760 bytes y el baúl uno de 1200: no se puede consultar ni proteger un ítem.
+- Contraseñas en texto plano (`memb__pwd`, 10 letras).
+- Datos escondidos: `Quest` guarda misiones, una copia del mando del Dark Lord (bytes 47 y 48) y el VIP (byte 49).
+- Los personajes de una cuenta son cinco columnas (`GameID1`..`GameID5`).
+
+## Principios
+1. **La base cuida la coherencia; el servidor, las reglas.** Claves foráneas, valores únicos y rangos en la base. Sin reglas de juego en procedimientos.
+2. **Un ítem es una fila y está en un solo lugar:** un personaje, un baúl o el piso. Cambiar de lugar es cambiarle el dueño, nunca borrarlo y crearlo.
+3. **Lo que se hace junto, se guarda junto:** un comercio, una mezcla, o avanzar una misión y cobrar su premio, es una transacción.
+4. Contraseñas con Argon2id. Los cambios de esquema, en migraciones versionadas junto al código.
+5. **Una tabla nace con el sistema que la usa,** en su etapa.
+6. **Los largos en bytes los cuida el servidor.** El paquete lleva 10 bytes de nombre, en la codificación del cliente; la base guarda UTF-8 y solo puede poner un tope de letras. La cuenta es ASCII, así que ahí coinciden.
+
+## Qué se tomó del plan de octubre
+De [`database/docs/01_RECOMENDACION.md`](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/master/database/docs/01_RECOMENDACION.md) y su prototipo:
+
+| Idea | Cómo quedó |
+|---|---|
+| Guardar enseguida todo lo que mueve ítems o zen; lo demás, cada tanto | Igual |
+| Operaciones con identificador: nunca repetir a ciegas una que no se sabe si entró | `applied_operations` |
+| El maestro tiene que ser miembro de su gremio | Clave que se comprueba al confirmar. La columna `rank` sobra: en 1.02i hay maestro y miembros |
+| Nombres sin espacios en los bordes | Igual |
+| Último baúl elegido, en la cuenta | `accounts.selected_vault_position` |
+| Alianza de cinco sin contador, con posiciones de 0 a 4 | Igual, cuando se haga el sistema |
+| El guardado de una sesión vieja no entra | Con el token de la sesión |
+| Contenedores en una tabla aparte | No: con dos lugares posibles alcanza con dos columnas |
+| Capa `legacy` con los bytes viejos, y un servicio que habla con el GameServer de 2003 | No: el servidor nuevo no comparte la base con el viejo |
+
+## Nombres
+Las reglas están en [`nombres.md`](nombres.md).
+
+| Hoy | Nuevo |
+|---|---|
+| `MEMB_INFO.memb___id`, `memb__pwd` | `accounts.login_name`, `password_hash` |
+| `AccountCharacter.GameID1..5` | `characters.account_id`, `slot` |
+| `Character.cLevel`, `LevelUpPoint`, `Dexterity`, `Leaderpoint` | `characters.level`, `unspent_stat_points`, `agility`, `command` |
+| `Character.Inventory`, `warehouse.Items` | `items` |
+| `Character.MagicList`, `Quest` | `character_skills`, `character_quests` |
+| `Guild.G_Name`, `G_Master`, `G_Mark` | `guilds.name`, `master_character_id`, `emblem` |
+| `OptionData` | `characters.client_settings` |
+
+**Corregido el 2026-12-15:** el mando sale de `Leaderpoint`; los bytes de `Quest` son una copia. `zs_count` no es la cantidad de resets: todos los personajes nacen con 5 y ningún programa revisado lo usa.
+
+## Qué está probado
+`sql/revisar_esquema.sh` carga el esquema en un PostgreSQL 18 descartable, revisa los nombres y corre [`sql/pruebas_esquema.sql`](sql/pruebas_esquema.sql): 7 operaciones que tienen que andar y 15 que tiene que rechazar.
+
+Aparte, con dos conexiones a la vez: si una sesión está guardando y otra la reemplaza, la segunda espera a que termine y lee lo último. Un guardado que llega después del reemplazo no cambia nada.
+
+## Tablas que llegan con su sistema
+Alianzas, matrimonio, castillo (una fila por puerta y estatua), inscripciones al asedio y puntajes de eventos.
+
+VIP y resets no están: hoy nada los escribe. Entran si se decide tenerlos.
