@@ -2,7 +2,7 @@
 
 2026-12-16. El usuario: hace falta un sistema que cuide los datos cuando el juego se corta por cualquier motivo, mirando cómo lo resuelven OpenMU, los emuladores de WoW y otros servidores populares.
 
-**Estado: el usuario tomó las seis [decisiones](#decisiones) el 2026-12-16; la 3 vale por ahora y se reevalúa.** Ese día también fijó cuánto se conserva de los respaldos y que su destino se elige. El resto sigue siendo propuesta de Claude hasta que se apruebe en la revisión: el detalle de cada punto y los demás números del punto 9. Lo que dice «ya decidido» viene del [diseño](2026-12-15-servidor-rust-design.md).
+**Estado: aprobado. El usuario lo mergeó el 2026-12-16.** Las seis [decisiones](#decisiones) son suyas; la 3 vale por ahora y se reevalúa. También fijó cuánto se conserva de los respaldos y que su destino se elige. El detalle de cada punto y los demás números del punto 9 los propuso Claude y se aprobaron con el resto, sin discutirlos punto por punto: se ajustan con las pruebas. Lo que dice «ya decidido» viene del [diseño](2026-12-15-servidor-rust-design.md).
 
 Citas: `om/` y `ac/` como en el [índice](README.md). `tc/` es TrinityCore, acá en `d5316bc`. `ra/` es rAthena `1c33058` (Ragnarok) y `fs/`, Forgotten Server `2beaf08` (Tibia). Salvo OpenMU, todos son GPL: ideas, nunca código.
 
@@ -242,8 +242,8 @@ Nada se programa antes de su etapa.
 
 **Falta elegir:** qué proveedor, si se usa uno. Se ve con la herramienta.
 
-## Qué cambia en otros documentos, si se aprueba
-- **Diseño:** «Guardado» y «Conexiones» enlazan acá, y la etapa 6 nombra el ensayo de restauración.
+## Qué cambia en otros documentos
+- **Diseño:** hecho. «Guardado» y «Conexiones» enlazan acá, y la etapa 6 nombra el ensayo de restauración.
 - **`sql/schema_draft.sql`:** el ítem en el piso con su mundo y su arranque, el historial de ítems y el borrado suave. Son cambios de esquema: se preguntan antes, cada uno en su etapa.
 - **`compose.yaml`:** el `stop_grace_period` de `mu-world`, cuando exista.
 - **[`differences.md`](../differences.md):** cada diferencia con el 1.02i (guardar cada minuto en lugar de cada 10, y los hitos), con su prueba, cuando se programe.

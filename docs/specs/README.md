@@ -17,6 +17,7 @@
 | Por qué dos programas | [programas.md](programas.md) |
 | Conexiones: el original, OpenMU, TrinityCore y AzerothCore | [conexiones.md](conexiones.md) |
 | Paquetes del 1.02i | [paquetes.md](paquetes.md) |
+| Protocolos por versión: un perfil por cliente, y el código sale de sus archivos | [protocolos-por-version.md](protocolos-por-version.md) |
 | Motor de Lua | [motor-de-lua.md](motor-de-lua.md) |
 | Librerías que ahorran trabajo, por etapa | [librerias.md](librerias.md) |
 | Administradores y GM | [administradores.md](administradores.md) |
@@ -25,7 +26,7 @@
 | Qué se toma del 1.02i y qué no | [que-se-rescata.md](que-se-rescata.md) |
 | Qué trajo cada versión de MU | [historia-de-las-versiones.md](historia-de-las-versiones.md) |
 | Cómo lo resolvieron OpenMU y los emuladores de WoW | [estudio-openmu-y-wow.md](estudio-openmu-y-wow.md) |
-| Caídas, apagado y respaldos: **decisiones tomadas, el detalle en revisión** | [caidas-y-respaldos.md](caidas-y-respaldos.md) |
+| Caídas, apagado y respaldos | [caidas-y-respaldos.md](caidas-y-respaldos.md) |
 | Registro: qué se anota, dónde y qué no | [registro.md](registro.md) |
 
 ## Evidencia
