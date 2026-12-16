@@ -1,14 +1,12 @@
 //! Wires the configuration, the server and the console together.
 
-use std::future::pending;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use protocol::{ClientLayer, Plain};
-use runtime::{Limits, Service, Stats};
-use tokio::io::AsyncBufRead;
+use runtime::{Console, Limits, Lines, Output, Service, Stats};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -41,6 +39,7 @@ struct Program {
     directory: watch::Sender<Arc<Directory>>,
     stats: Stats,
     log: runtime::LogGuard,
+    output: Output,
 }
 
 enum Control {
@@ -64,13 +63,11 @@ impl StopReason {
 }
 
 /// Runs until `quit`, Ctrl+C or the terminate signal. Without a console the server keeps running.
-pub async fn run(config_path: PathBuf, input: impl AsyncBufRead + Unpin + Send + 'static) -> Result<(), StartError> {
-    let (program, listener, receiver) = prepare(config_path).await?;
+pub async fn run(config_path: PathBuf, console: Console) -> Result<(), StartError> {
+    let (program, listener, receiver) = prepare(config_path, &console.output()).await?;
     let shutdown = CancellationToken::new();
     let server = tokio::spawn(start_serving(&program, listener, receiver, shutdown.clone()));
-    let (lines_sender, lines) = mpsc::channel(16);
-    tokio::spawn(runtime::read_console(input, lines_sender));
-    let reason = program.wait_for_the_end(lines).await;
+    let reason = program.wait_for_the_end(console.start()).await;
     stop(reason, &shutdown, server).await;
     announce_stopped();
     Ok(())
@@ -86,13 +83,16 @@ fn announce_stopped() {
     info!("stopped");
 }
 
-async fn prepare(config_path: PathBuf) -> Result<(Program, TcpListener, watch::Receiver<Arc<Directory>>), StartError> {
+async fn prepare(
+    config_path: PathBuf,
+    output: &Output,
+) -> Result<(Program, TcpListener, watch::Receiver<Arc<Directory>>), StartError> {
     let config = config::load(&config_path)?;
     let listener = bind(&config).await?;
-    let log = runtime::start_logging(PROGRAM, &runtime::LogSettings::from(&config.log))?;
+    let log = runtime::start_logging(PROGRAM, &runtime::LogSettings::from(&config.log), output)?;
     warn_about_open_files(config.limits.connections);
     info!(address = %config.client.listen, worlds = config.worlds.len(), "listening");
-    println!("type `help` for the commands");
+    output.line("type `help` for the commands");
     let (directory, receiver) = watch::channel(Arc::new(config.directory()));
     let program = Program {
         config_path,
@@ -100,6 +100,7 @@ async fn prepare(config_path: PathBuf) -> Result<(Program, TcpListener, watch::R
         directory,
         stats: Stats::default(),
         log,
+        output: output.clone(),
     };
     Ok((program, listener, receiver))
 }
@@ -158,16 +159,17 @@ fn layer_for(_client: &ClientConfig) -> Arc<dyn ClientLayer> {
 }
 
 impl Program {
-    async fn wait_for_the_end(&self, lines: mpsc::Receiver<String>) -> StopReason {
-        let mut lines = Some(lines);
+    async fn wait_for_the_end(&self, mut lines: Lines) -> StopReason {
         // Listening for the whole loop, so a signal that arrives during a command is not lost.
         let termination = runtime::termination_requested();
         tokio::pin!(termination);
         loop {
             tokio::select! {
                 () = &mut termination => return StopReason::Signal,
-                line = next_line(&mut lines) => if let Control::Stop = self.handle(&line) {
+                line = lines.next() => if let Control::Stop = self.handle(&line) {
                     return StopReason::Quit;
+                } else {
+                    lines.answered();
                 },
             }
         }
@@ -177,7 +179,7 @@ impl Program {
         match command::parse_command(line) {
             Some(Ok(command)) => self.execute(command),
             Some(Err(unknown)) => {
-                println!("{unknown}");
+                self.output.line(unknown);
                 Control::Continue
             }
             None => Control::Continue,
@@ -186,10 +188,12 @@ impl Program {
 
     fn execute(&self, command: Command) -> Control {
         match command {
-            Command::Worlds => println!("{}", report::describe_worlds(&self.directory.borrow())),
-            Command::Status => println!("{}", report::describe_status(&self.stats, self.log.lost_lines())),
+            Command::Worlds => self.output.line(report::describe_worlds(&self.directory.borrow())),
+            Command::Status => self
+                .output
+                .line(report::describe_status(&self.stats, self.log.lost_lines())),
             Command::Reload => self.reload(),
-            Command::Help => println!("{}", command::HELP),
+            Command::Help => self.output.line(runtime::help_text(command::COMMANDS)),
             Command::Quit => return Control::Stop,
         }
         Control::Continue
@@ -225,17 +229,4 @@ fn announce_reload(worlds: usize, restart_needed: &[&str]) {
 
 fn announce_restart_needed(worlds: usize, restart_needed: &[&str]) {
     info!(worlds, restart_to_apply = restart_needed.join(", "), "reloaded");
-}
-
-/// Waits forever once the console is gone, so that only a signal ends the program.
-async fn next_line(lines: &mut Option<mpsc::Receiver<String>>) -> String {
-    if let Some(line) = receive(lines).await {
-        return line;
-    }
-    *lines = None;
-    pending().await
-}
-
-async fn receive(lines: &mut Option<mpsc::Receiver<String>>) -> Option<String> {
-    lines.as_mut()?.recv().await
 }

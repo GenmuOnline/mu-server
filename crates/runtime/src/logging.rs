@@ -10,6 +10,8 @@ use tracing_subscriber::fmt;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::{SubscriberInitExt, TryInitError};
 
+use crate::console::Output;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogSettings {
     pub level: Level,
@@ -44,8 +46,8 @@ pub enum LogError {
     AlreadyStarted(#[from] TryInitError),
 }
 
-/// Sends the events to the console and, if there is a directory, to a JSON file a day named after `program`.
-pub fn start_logging(program: &str, settings: &LogSettings) -> Result<LogGuard, LogError> {
+/// Sends the events to the console (the error output, above the prompt if there is one) and, if there is a directory, to a JSON file a day named after `program`.
+pub fn start_logging(program: &str, settings: &LogSettings, console: &Output) -> Result<LogGuard, LogError> {
     let (file_layer, guard) = match &settings.directory {
         Some(directory) => {
             let (writer, file) = file_writer(program, directory, settings)?;
@@ -65,7 +67,7 @@ pub fn start_logging(program: &str, settings: &LogSettings) -> Result<LogGuard, 
         ),
     };
     let console = fmt::layer()
-        .with_writer(std::io::stderr)
+        .with_writer(console.log_writer())
         .with_ansi(std::io::stderr().is_terminal());
     tracing_subscriber::registry()
         .with(LevelFilter::from_level(settings.level))

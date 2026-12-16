@@ -8,9 +8,11 @@ publish.workspace = true
 
 [dependencies]
 bytes.workspace = true
+nu-ansi-term = "0.50.3"
 protocol.workspace = true
+reedline = "0.53.0"
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net", "time", "io-util", "rt", "sync", "macros", "signal"] }
+tokio = { workspace = true, features = ["net", "time", "io-std", "io-util", "rt", "sync", "macros", "signal"] }
 tokio-util = { workspace = true, features = ["rt"] }
 tracing.workspace = true
 tracing-appender = "0.2.6"
