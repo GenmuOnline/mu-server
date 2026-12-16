@@ -272,9 +272,9 @@ pub async fn serve<S: Session>(listener: TcpListener, layer: Arc<dyn ClientLayer
                                open: impl Fn(SocketAddr) -> S + Send + Sync + 'static, shutdown: CancellationToken);
 ```
 
-- [ ] **Paso 1: la conversación con el original, que falla.** `conversation.rs` levanta `mu-login` en un puerto libre de `127.0.0.1` y repite las filas 1 a 14 de la evidencia y las conversaciones con ofuscación. Compara los bytes exactos, menos la fila 10 (ver paso 4) y los pedidos que acá no se atienden (tarea 3). Los tiempos usan el reloj pausado de tokio: a los 179 s callado sigue, a los 181 no.
+- [x] **Paso 1: la conversación con el original, que falla.** `conversation.rs` levanta `mu-login` en un puerto libre de `127.0.0.1` y repite las filas 1 a 14 de la evidencia y las conversaciones con ofuscación. Compara los bytes exactos, menos la fila 10 (ver paso 4) y los pedidos que acá no se atienden (tarea 3). Los tiempos usan el reloj pausado de tokio: a los 179 s callado sigue, a los 181 no.
   Después repite las filas 1 a 8 sin ofuscación: la lista esperada es `C2 00 0B F4 06 00 01 00 00 00 00`.
-- [ ] **Paso 2: los límites, que fallan** (`limits.rs`):
+- [x] **Paso 2: los límites, que fallan** (`limits.rs`):
 
 ```rust
 #[tokio::test] async fn garbage_closes_only_that_connection()         // the other one keeps receiving the list
@@ -290,11 +290,19 @@ pub async fn serve<S: Session>(listener: TcpListener, layer: Arc<dyn ClientLayer
 #[tokio::test] async fn shutdown_closes_everyone_and_returns()        // in under 5 s
 ```
 
-- [ ] **Paso 3:** implementar `serve`. El orden al aceptar: topes, `TCP_NODELAY`, saludo, lectura. Una tarea por conexión en un `TaskTracker`; `CancellationToken` para cerrar; el lugar ocupado se libera con un guardián (`Drop`), pase lo que pase. Un error al aceptar se registra y se espera 100 ms, sin cortar el
+- [x] **Paso 3:** implementar `serve`. El orden al aceptar: topes, `TCP_NODELAY`, saludo, lectura. Una tarea por conexión en un `TaskTracker`; `CancellationToken` para cerrar; el lugar ocupado se libera con un guardián (`Drop`), pase lo que pase. Un error al aceptar se registra y se espera 100 ms, sin cortar el
   servicio. Al cerrar se termina de mandar lo pendiente. Si la sesión responde `Close`, no se procesa nada más de esa conexión.
-- [ ] **Paso 4:** implementar `LoginSession` como una tabla: pedido, respuesta y si renueva el plazo. Un mundo que no se puede elegir no lo renueva. Anotar en `docs/differences.md`: si la versión del lanzador no coincide se cierra, porque el original entrega el usuario y la contraseña del FTP; y las órdenes
+- [x] **Paso 4:** implementar `LoginSession` como una tabla: pedido, respuesta y si renueva el plazo. Un mundo que no se puede elegir no lo renueva. Anotar en `docs/differences.md`: si la versión del lanzador no coincide se cierra, porque el original entrega el usuario y la contraseña del FTP; y las órdenes
   `10` y `11`, que el original atiende sin clave, acá se ignoran.
-- [ ] **Paso 5:** pasan las dos; commit `mu-login: serve clients`.
+- [x] **Paso 5:** pasan las dos; commit `mu-login: serve clients`.
+
+Hecha el 2026-12-16, con estas diferencias respecto de lo escrito arriba:
+- `serve` recibe `Service { layer, limits, stats }` en vez de tres argumentos sueltos, porque la consola de la tarea 8 necesita `Stats` y clippy limita a 5 parámetros.
+- `Flow` no tiene `ReplyWithoutRenewing`: sin el «ocupado» del original, un mundo que no se puede elegir no contesta nada, y `Ignore` no renueva el plazo.
+- `mu-login` tiene ahora `src/lib.rs` (`config`, `directory`, `session`) para que las pruebas de `tests/` lo usen sin arrancar el programa; con eso ya no hace falta `#[cfg(test)]` en `main.rs`.
+- Las pruebas de TCP son un solo programa, `tests/behavior/{conversation,limits,support}.rs`, para compartir el apoyo sin código sin uso.
+- La conversación grabada de la lista se compara salvo el byte 8, que el original deja sin inicializar y las dos grabaciones no repiten (anotado en `docs/differences.md`).
+- El plazo para apagar (5 s) es una constante de `runtime`, no sale de la configuración.
 
 ### Tarea 8: el programa
 

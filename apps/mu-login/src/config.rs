@@ -3,6 +3,7 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Deserialize;
 use tokio::sync::watch;
@@ -80,6 +81,20 @@ impl Default for LimitsConfig {
             first_request_seconds: 30,
             idle_seconds: 180,
             write_seconds: 10,
+        }
+    }
+}
+
+impl From<&LimitsConfig> for runtime::Limits {
+    fn from(config: &LimitsConfig) -> Self {
+        Self {
+            connections: config.connections,
+            connections_per_address: config.connections_per_address,
+            request_bytes: config.request_bytes,
+            requests_per_second: config.requests_per_second,
+            first_request: Duration::from_secs(config.first_request_seconds),
+            idle: Duration::from_secs(config.idle_seconds),
+            write: Duration::from_secs(config.write_seconds),
         }
     }
 }
@@ -315,6 +330,16 @@ mod tests {
         assert_eq!(config.limits.first_request_seconds, 30);
         assert_eq!(config.limits.idle_seconds, 180);
         assert_eq!(config.limits.write_seconds, 10);
+    }
+
+    #[test]
+    fn turns_the_seconds_into_durations() {
+        let limits = runtime::Limits::from(&LimitsConfig {
+            idle_seconds: 7,
+            ..LimitsConfig::default()
+        });
+        assert_eq!(limits.idle, Duration::from_secs(7));
+        assert_eq!(limits.first_request, Duration::from_secs(30));
     }
 
     #[test]

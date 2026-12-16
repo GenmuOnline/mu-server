@@ -22,3 +22,8 @@ thiserror = "2.0.21"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tokio = { version = "1.54.2", features = ["net", "time", "io-util", "rt", "macros", "test-util"] }
+tokio-util = { version = "0.7.20" }

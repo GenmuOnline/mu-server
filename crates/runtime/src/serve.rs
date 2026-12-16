@@ -1,0 +1,96 @@
+use std::future::Future;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use protocol::{ClientLayer, Packet};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::time::{Duration, sleep, timeout};
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+
+use crate::connection::Connection;
+use crate::limits::{Limits, Places};
+use crate::stats::{CloseReason, Stats};
+
+const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// What one client is told and what it asks, one packet at a time.
+pub trait Session: Send + 'static {
+    fn greeting(&mut self) -> Vec<Packet>;
+    fn handle(&mut self, packet: Packet) -> impl Future<Output = Flow> + Send;
+}
+
+pub enum Flow {
+    /// Sends the packets and gives the client more time before the idle limit.
+    Reply(Vec<Packet>),
+    Ignore,
+    Close(CloseReason),
+}
+
+/// What `serve` needs besides the listener and the way to open a session.
+pub struct Service {
+    pub layer: Arc<dyn ClientLayer>,
+    pub limits: Limits,
+    pub stats: Stats,
+}
+
+/// Accepts until `shutdown` is cancelled, then waits for the connections to end.
+pub async fn serve<S: Session>(
+    listener: TcpListener,
+    service: Service,
+    open: impl Fn(SocketAddr) -> S + Send + Sync + 'static,
+    shutdown: CancellationToken,
+) {
+    let acceptor = Acceptor {
+        tracker: TaskTracker::new(),
+        places: Arc::new(Places::default()),
+        service,
+        shutdown,
+        open,
+    };
+    loop {
+        tokio::select! {
+            () = acceptor.shutdown.cancelled() => break,
+            accepted = listener.accept() => match accepted {
+                Ok((stream, address)) => acceptor.admit(stream, address),
+                Err(_) => sleep(ACCEPT_ERROR_PAUSE).await,
+            },
+        }
+    }
+    acceptor.tracker.close();
+    // Whatever is still open after the grace period is dropped with the runtime.
+    let _ = timeout(SHUTDOWN_GRACE, acceptor.tracker.wait()).await;
+}
+
+struct Acceptor<F> {
+    tracker: TaskTracker,
+    places: Arc<Places>,
+    service: Service,
+    shutdown: CancellationToken,
+    open: F,
+}
+
+impl<S: Session, F: Fn(SocketAddr) -> S> Acceptor<F> {
+    fn admit(&self, stream: TcpStream, address: SocketAddr) {
+        let Some(place) = self
+            .places
+            .take(address.ip(), &self.service.limits, &self.service.stats)
+        else {
+            self.service.stats.record_close(CloseReason::TooManyConnections);
+            return;
+        };
+        if stream.set_nodelay(true).is_err() {
+            return;
+        }
+        let session = (self.open)(address);
+        let layer = Arc::clone(&self.service.layer);
+        let connection = Connection::new(stream, session, layer, self.service.limits);
+        let (stats, shutdown) = (self.service.stats.clone(), self.shutdown.clone());
+        self.tracker.spawn(async move {
+            let reason = connection.run(&shutdown).await;
+            stats.record_close(reason);
+            drop(place);
+        });
+    }
+}
