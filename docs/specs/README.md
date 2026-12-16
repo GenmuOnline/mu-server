@@ -25,6 +25,7 @@
 | Qué se toma del 1.02i y qué no | [que-se-rescata.md](que-se-rescata.md) |
 | Qué trajo cada versión de MU | [historia-de-las-versiones.md](historia-de-las-versiones.md) |
 | Cómo lo resolvieron OpenMU y los emuladores de WoW | [estudio-openmu-y-wow.md](estudio-openmu-y-wow.md) |
+| Caídas, apagado y respaldos: **propuesto, sin aprobar** | [caidas-y-respaldos.md](caidas-y-respaldos.md) |
 
 ## Evidencia
 - [`servidores/`](servidores): qué hacía cada programa viejo.
