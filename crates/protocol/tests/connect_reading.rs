@@ -1,9 +1,9 @@
 //! What the entry messages do with packets the examples of their files do not cover.
 
 use bytes::BytesMut;
-use protocol::Packet;
 use protocol::profiles::ReadError;
 use protocol::profiles::webzen_1_02i::connect::{ClientMessage, SelectWorld, WorldList, read};
+use protocol::{Packet, WorldCode};
 
 fn packet_of(hex: &str) -> Option<Packet> {
     let digits: Vec<u8> = hex
