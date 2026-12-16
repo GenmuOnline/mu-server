@@ -30,17 +30,6 @@ CREATE TABLE worlds (
     last_seen_at  timestamptz
 );
 
--- Una cuenta no puede estar dos veces: la clave primaria lo impide.
--- La fila se borra en la misma transacción que el último guardado. Al arrancar, cada mundo borra las suyas; la de un mundo muerto se puede reemplazar.
--- Todo guardado lee su token con FOR KEY SHARE: si otro lo reemplazó, no entra; si está por reemplazarlo, espera.
-CREATE TABLE account_sessions (
-    account_id  bigint      PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
-    world_id    smallint    NOT NULL REFERENCES worlds ON DELETE CASCADE,
-    token       uuid        NOT NULL UNIQUE,
-    started_at  timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX account_sessions_world_id_idx ON account_sessions (world_id);
-
 -- Permisos con vencimiento, como en OpenMU: 'vip', 'experience_rate'... Valen para todos los personajes de la cuenta, y un mundo puede pedir un mínimo.
 -- Lo vigente del mismo atributo se suma. Renovar es agregar una fila que empieza cuando termina la anterior: así suma días y no nivel.
 CREATE TABLE account_grants (
@@ -88,9 +77,23 @@ CREATE TABLE characters (
     save_version         bigint      NOT NULL DEFAULT 0 CHECK (save_version >= 0),   -- un guardado atrasado no pisa a uno nuevo
     last_played_at       timestamptz,
     created_at           timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (account_id, slot) DEFERRABLE
+    UNIQUE (account_id, slot) DEFERRABLE,
+    UNIQUE (id, account_id)                                     -- para que una sesión no juegue con el personaje de otro
 );
 CREATE UNIQUE INDEX characters_name_key ON characters (lower(name));
+
+-- Una cuenta no puede estar dos veces: la clave primaria lo impide.
+-- La fila se borra en la misma transacción que el último guardado. Al arrancar, cada mundo borra las suyas; la de un mundo muerto se puede reemplazar.
+-- Todo guardado lee su token con FOR KEY SHARE: si otro lo reemplazó, no entra; si está por reemplazarlo, espera.
+CREATE TABLE account_sessions (
+    account_id  bigint      PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
+    world_id    smallint    NOT NULL REFERENCES worlds ON DELETE CASCADE,
+    token       uuid        NOT NULL UNIQUE,
+    started_at  timestamptz NOT NULL DEFAULT now(),
+    character_id bigint     UNIQUE,                             -- con quién juega; NULL: está eligiendo. Dice en qué mundo está cada uno, para mensajes y gremio
+    FOREIGN KEY (character_id, account_id) REFERENCES characters (id, account_id)
+);
+CREATE INDEX account_sessions_world_id_idx ON account_sessions (world_id);
 
 CREATE TABLE character_skills (
     character_id  bigint   NOT NULL REFERENCES characters ON DELETE CASCADE,

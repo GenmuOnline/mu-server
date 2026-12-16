@@ -20,10 +20,24 @@ requires = { vip = 1 }
 - **Las cuentas, los personajes, los baúles y los gremios son de todos.** Un personaje no puede estar en dos a la vez: lo impide la sesión única (`account_sessions`).
 - **No hacen falta canales dentro de un programa** (opción A). Se agregan si algún día hay muchos subservidores chicos y la memoria molesta.
 
-### Qué se avisa de uno a otro
-Hoy cruzan solo los gremios: altas, bajas, puntaje, aviso y quién está conectado ([`exdb.md`](servidores/exdb.md)). **No cruzan** los susurros, el chat de gremio ni la guerra. Para quedar igual que hoy alcanza con eso, más el dueño del castillo.
+### Qué cruza de uno a otro
+**El usuario (2026-12-16): estando en el 1 se tiene que poder hablar con alguien del 4.** Cruzan:
 
-**Propuesta: avisar por la misma base** (`NOTIFY` de PostgreSQL), sin otro programa. [Se entrega cuando la operación se confirma, y en orden](https://www.postgresql.org/docs/18/sql-notify.html), así que nadie se entera de algo que no pasó. El aviso dice qué cambió, y cada uno lo lee de la base. Si a uno se le corta la conexión [pierde los avisos de ese rato](https://docs.rs/sqlx/latest/sqlx/postgres/struct.PgListener.html): al volver, recarga los gremios.
+| | Hoy | Acá |
+|---|---|---|
+| Mensaje privado | No | **Sí** |
+| Chat de gremio, y el de alianza por el mismo camino | No | **Sí** |
+| Altas, bajas, puntaje, aviso y conectados del gremio | Sí ([`exdb.md`](servidores/exdb.md)) | Sí |
+| Dueño del castillo | Cada GameServer lo lee al arrancar | Sí |
+| Chat común, grupo y comercio | No | No: hace falta estar en el mismo mapa |
+
+En OpenMU el chat de gremio y de alianza cruza, pero **el mensaje privado no**: contesta que no encontró al personaje (`ChatMessageWhisperProcessor.cs`). ToCloud9 cruza los dos.
+
+**Propuesta: avisar por la misma base** (`NOTIFY` de PostgreSQL), sin otro programa.
+- **Cambios de gremio:** [se entregan cuando la operación se confirma, y en orden](https://www.postgresql.org/docs/18/sql-notify.html), así que nadie se entera de algo que no pasó. El aviso dice qué cambió, y cada mundo lo lee de la base.
+- **Mensajes:** van en el aviso mismo, y no se guardan. La sesión dice en qué mundo está cada personaje (`account_sessions.character_id`); si no está en ninguno, se contesta «no está conectado», como hoy.
+- **Si a un mundo se le corta la conexión con la base,** [pierde los avisos de ese rato](https://docs.rs/sqlx/latest/sqlx/postgres/struct.PgListener.html). Al volver recarga los gremios; los mensajes de ese rato se pierden.
+- No se midió con mucho chat. Si llegara a molestar, los mensajes pasan a una conexión directa entre mundos, y lo demás queda igual.
 
 ### Reiniciar uno
 1. Cuenta regresiva para los de ese subservidor, como en WoW.
@@ -46,10 +60,36 @@ Hoy cruzan solo los gremios: altas, bajas, puntaje, aviso y quién está conecta
 
 **Qué se toma de cada uno:** de WoW, la cuenta regresiva; de OpenMU, un proceso por servidor con la misma base; de ToCloud9, la idea de **pasar a la gente a otro subservidor antes de reiniciar**, para más adelante. El cliente tiene con qué (`B1`), sin probar.
 
+## El asedio
+### Cómo lo hace OpenMU
+- **Un solo castillo por base:** una ficha con dueño, impuestos y tesoro (`CastleSiegeData.cs`).
+- **Pero cada servidor corre su propio asedio** (`CastleSiegePlugIn.cs`), y todos guardan en esa ficha. Con dos servidores con el mapa del castillo, gana el que guarda último. Sus pruebas aclaran que apuntan a un solo servidor (`docs/CastleSiegeTesting.md`).
+- **Para juntar a todos, comparte el mapa:** se deja en un solo servidor, y el que entra desde otro aparece ahí sin desconectarse. [Solo anda si todos corren en el mismo proceso](https://github.com/MUnique/OpenMU/blob/master/docs-website/docs/admin-panel/servers.md). Separados haría falta que el cliente cambie de servidor, y no lo tienen hecho. El autor avisa que en el servidor original ese cambio daba demoras y permitía duplicar ítems ([#818](https://github.com/MUnique/OpenMU/issues/818)).
+- **Opciones que trae:** prendido o no, calendario de cada fase, nivel (200) y miembros (20) para anotarse, atacantes (3), segundos en la corona (30), impuestos, cuota de Land of Trials, precios y mejoras de puertas y estatuas, premio por participar. Desde el panel: forzar una fase, poner dueño, reiniciar el ciclo, sacar una inscripción.
+
+**En el MU oficial:** [un solo castillo por grupo de servidores](https://muonline.webzen.com/en/gameinfo/guide/detail/118), y el dueño cobra impuestos de todo el grupo.
+**Hoy en el repack:** se prende en cada GameServer (`city_war`, en `city_war.cpp:64`) y todos usan la misma base: con dos prendidos, el mismo problema que OpenMU.
+
+### Opciones acá
+
+| | Se gana | Cuesta |
+|---|---|---|
+| **1. En un subservidor fijo.** El que quiere ir, entra a ese por la lista | Un dueño para todos. Anda sin probar nada nuevo del cliente | Hay que salir y volver a entrar con la contraseña |
+| **2. Igual, con salto.** Al ir a Loren, el cliente pasa solo a ese subservidor, y vuelve al salir (`B1`) | Lo más cómodo. Es para lo que Webzen hizo ese paquete | Hay que probarlo con el cliente. Guardar antes de saltar, por lo que avisa OpenMU |
+| **3. Uno por subservidor** | Cada uno con su dueño; nadie se mueve | Divide a los gremios, y multiplica premios e impuestos |
+
+**Opinión: la 1, y pasar a la 2 cuando se pruebe el salto.** No hay que rehacer nada: cambia solo cómo se llega.
+
+**En la 1 y la 2:**
+- Se elige con una línea en el archivo del subservidor. Tiene que ser uno donde pueda entrar cualquiera, no el VIP.
+- Loren y Land of Trials existen solo ahí, y ahí siempre se puede pelear, aunque el subservidor sea sin PvP.
+- Los impuestos se cobran en todos y van al mismo tesoro.
+- Ese día se junta todo el mundo en un programa: hay que medirlo antes.
+
 ## Qué falta decidir
-1. Qué puede cambiar un subservidor además del PvP y el permiso: experiencia, premios, nivel, eventos.
-2. En cuál se juega el asedio, y si los eventos son uno para todos o uno por subservidor.
-3. Si los susurros y el chat de gremio tienen que cruzar. Hoy no cruzan.
+1. El asedio: cuál de las tres.
+2. Qué puede cambiar un subservidor además del PvP y el permiso: experiencia, premios, nivel, eventos.
+3. Si los otros eventos (Blood Castle, Devil Square, Chaos Castle) son uno para todos o uno por subservidor.
 4. Qué pasa con un asesino en uno sin PvP. Hoy no puede atacar ni a los monstruos.
 
 # Lo que se comparó antes de decidir

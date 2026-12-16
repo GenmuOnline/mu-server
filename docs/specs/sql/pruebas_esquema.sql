@@ -64,4 +64,5 @@ SELECT pg_temp.must_fail('un maestro que no es miembro', $q$UPDATE guilds SET ma
 SELECT pg_temp.must_fail('un gremio sin miembros', $q$INSERT INTO guilds (name, master_character_id, emblem) VALUES ('Osos', 2, decode(repeat('00', 32), 'hex'))$q$, '23503');
 SELECT pg_temp.must_fail('estar en dos gremios', $q$INSERT INTO guild_members (character_id, guild_id) VALUES (1, 1)$q$, '23505');
 SELECT pg_temp.must_fail('un permiso que vence antes de empezar', $q$INSERT INTO account_grants (account_id, attribute, value, starts_at, expires_at) VALUES (1, 'vip', 1, '2027-02-01', '2027-01-01')$q$, '23514');
+SELECT pg_temp.must_fail('jugar con el personaje de otra cuenta', $q$INSERT INTO worlds (id, name, address, port, max_players) VALUES (2, 'B', 'x', 55902, 500); INSERT INTO account_sessions (account_id, world_id, token, character_id) VALUES (1, 2, gen_random_uuid(), 3)$q$, '23503');
 SELECT pg_temp.must_fail('la misma cuenta conectada dos veces', $q$INSERT INTO worlds (id, name, address, port, max_players) VALUES (1, 'A', 'x', 55901, 500); INSERT INTO account_sessions VALUES (1, 1, gen_random_uuid()), (1, 1, gen_random_uuid())$q$, '23505');
