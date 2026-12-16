@@ -33,10 +33,23 @@
 ## De dónde salen las citas
 Las citas como `user.cpp:8404` o `0x401eb0` son del servidor viejo, que no está en este repositorio.
 
+**Programas del servidor viejo,** en `EmaNLJN/mu-server-repack-research-102i` (privado). Cada carpeta empieza por su `README.md`.
+
+| Programa | Carpeta | Rama | Estado |
+|---|---|---|---|
+| GameServer, fiel al ejecutable | `gameserver/src/reconstructed` | `master` | Reconstruido |
+| GameServer, con MyDll y las reglas del repack | `gameserver/src/integrated` | `gameserver/integrado-reglas`, [PR #42](https://github.com/EmaNLJN/mu-server-repack-research-102i/pull/42) | Reconstruido |
+| DataServer | `dataserver` | `master` | Reconstruido |
+| CustomDB | `customdb` | `master` | Reconstruido |
+| JoinServer | `joinserver` | `master` | Descompilado |
+| ExDB | `exdb` | `master` | Descompilado |
+| ConnectServer | `connectserver` | `connectserver/reconstruction`, [PR #25](https://github.com/EmaNLJN/mu-server-repack-research-102i/pull/25) | Analizado y probado en vivo |
+| Eventos y ranking | | | Sin descompilar. [No hacen nada con la configuración de hoy](servidores/eventos-y-ranking.md) |
+
+**Lo demás:**
+
 | Cita | Dónde está |
 |---|---|
-| Reconstrucciones y análisis de cada programa | `EmaNLJN/mu-server-repack-research-102i` (privado). El ConnectServer, en la rama `connectserver/reconstruction` |
-| `gameserver/src/integrated` | rama `gameserver/integrado-reglas` de ese repositorio, **sin subir** |
-| `clean-mydll/` | `EmaNLJN/MyDLL-Research` |
+| `clean-mydll/` | `EmaNLJN/MyDLL-Research`, [PR #27](https://github.com/EmaNLJN/MyDLL-Research/pull/27) |
 | Plan de octubre de la base | `database/docs/01_RECOMENDACION.md`, en la rama `master` del primero |
 | `om/`, `ac/`, `tc/` | OpenMU `7dd03ea`, AzerothCore `557c5d4`, TrinityCore `e9ad13b` |
