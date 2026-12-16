@@ -1,0 +1,9 @@
+services:
+  mu-login:
+    build: .
+    ports:
+      - "44405:44405"
+    restart: unless-stopped
+    stop_grace_period: 10s
+    read_only: true
+    cap_drop: [ALL]
