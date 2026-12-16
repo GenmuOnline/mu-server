@@ -63,8 +63,7 @@ pub enum Renewal {
 }
 
 impl Database {
-    /// Starts a new run, not accepting players yet, unless a run of the same world renewed within `takeover_after`.
-    /// A run that retired, or never renewed, leaves the world free at once.
+    /// Starts a new run, not accepting players yet, unless the world renewed within `takeover_after` (a retired one is free).
     pub async fn announce_world(
         &self,
         world: &WorldAnnouncement,
