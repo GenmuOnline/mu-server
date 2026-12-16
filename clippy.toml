@@ -1,3 +1,7 @@
-# unwrap and expect, only in tests.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
+cognitive-complexity-threshold = 10
+excessive-nesting-threshold = 4
+too-many-arguments-threshold = 5
+too-many-lines-threshold = 60
+disallowed-types = [{ path = "std::any::Any", reason = "use a concrete type or a trait" }]

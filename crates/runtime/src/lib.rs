@@ -1,1 +1,1 @@
-//! What both programs share: connections with limits, console and orderly shutdown.
+//! Connections with limits, console and orderly shutdown.

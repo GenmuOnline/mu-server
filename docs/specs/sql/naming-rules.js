@@ -1,6 +1,4 @@
-// Our own rules for schemalint: names are written in full and say what they hold.
-
-// Abbreviations from the MU Online database, and the most common ones in general. Compared word by word: "level" does not clash with "lvl".
+// Abbreviations from the old MU Online database, plus common ones.
 const FORBIDDEN = new Set(
   ("memb guid pwd pw sno tel phon appl modi bloc ctl jf zs bs pt banl shiji mr pk gm cw ml dl dk dw mg lv lvl str dex agi vit ene pos dir num nbr cnt qty amt " +
     "idx val tmp flg cfg usr acc acct char chr inv wh itm opt dur exp pts ts dt desc msg src dst").split(" "),

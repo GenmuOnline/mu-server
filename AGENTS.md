@@ -2,24 +2,21 @@
 
 A MU Online server in Rust. It is a **recreation** based on what was recovered from 1.02i, not a copy: we keep what the player sees and plays, not how it was built.
 
-## Status
-**The design is not approved.** Only the project scaffolding exists. Do not write server code until the user approves the design.
+**Status: the design is not approved.** Only the scaffolding exists. Do not write server code until the user approves the design. Start at [`docs/specs/README.md`](docs/specs/README.md); anything marked ◇ is open.
 
-Before you start, read [`docs/specs/README.md`](docs/specs/README.md). The design says who decided each thing; anything marked ◇ is open.
+## Workflow
+1. **Spec first.** Behavior is written in `docs/specs/` and approved before any code.
+2. **Plan.** Each stage has a plan in `docs/specs/planes/`, split into small tasks.
+3. **Test.** Write the test and watch it fail for the right reason.
+4. **Code.** The least that makes it pass. Then refactor with the tests green.
+5. **Check.** Run the commands below. A task is done when all pass without warnings.
 
-## Language
-- **Spanish: only specs and plans** (the prose in `docs/specs/`), and the conversation with the user.
-- **English: everything else.** Code, comments, SQL, scripts, configuration, file names of code, this file, the README, skills and commit messages. This includes the SQL, the scripts and the code blocks inside `docs/specs/`.
-
-## Working with the user
-- In Spanish, clear and short. The result first.
-- **No bias.** For anything open: facts, options, and what each one gains and costs. Do not write your preference as if it were decided, and do not report half of a measurement.
-- If only the user knows something, ask. Do not assume it silently.
-- Always separate what was verified from what was inferred.
+One branch per task, small commits, CI green before merging.
 
 ## Commands
 
 ```sh
+cargo test -p <crate>                           # while working
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
@@ -28,38 +25,80 @@ cargo deny check                                # licenses; requires cargo-deny
 docs/specs/sql/check_schema.sh                  # schema; requires Docker and Node
 ```
 
-The five `cargo` commands must pass without warnings before a task is closed.
+CI runs all of them. Never silence a lint to get it green: fix the code, or ask.
 
-## Layout
+## Architecture
+Dependencies point inward: apps wire things together, the inner crates know nothing about who uses them.
 
-| Folder | What it is | May use |
-|---|---|---|
-| `apps/mu-login` | the server list | `protocol`, `runtime`, `foxanti` |
-| `crates/protocol` | Webzen's original protocol | nothing of ours |
-| `crates/foxanti` | the FoxAnti layer, optional | `protocol` |
-| `crates/runtime` | connections, console, shutdown | `protocol` |
-| `tests/architecture` | enforces this table | |
+| Layer | Where | Knows about | May use |
+|---|---|---|---|
+| Programs | `apps/mu-login` | configuration and wiring | `protocol`, `runtime`, `foxanti` |
+| Infrastructure | `crates/runtime` | network, console, shutdown | `protocol` |
+| Adapter | `crates/foxanti` | the FoxAnti layer, optional | `protocol` |
+| Pure logic | `crates/protocol` | bytes and messages only | nothing of ours |
 
-**Do not create anything before it is needed:** no crates, no system folders, no dependencies. A new crate is added to the table in `tests/architecture` on purpose.
+- `protocol`, `foxanti` and the future `game` never touch the network, files, the clock, randomness or the database: they receive them as data.
+- A module has one reason to change. If its name needs "and", "manager", "utils" or "helper", split it.
+- Keep things private by default; a public item is a promise.
+- **Do not create anything before it is needed:** no crates, folders, traits, options or dependencies "for later".
 
-## Code rules
-- `unsafe` is forbidden. `unwrap` and `expect` only in tests.
-- Test first, and watch it fail.
-- `protocol` and `foxanti` know nothing about the network, files or the clock. Neither will `game`, when it exists, nor about the database.
-- Packets are read and written by position. A struct is never copied to the wire.
-- No code asks which season it is; it asks what is enabled.
+`tests/architecture` enforces this table. Change it on purpose, never to make a build pass.
+
+## Code
+- **Readable before clever.** The next reader should not have to stop and think.
+- **Small and flat.** Clippy rejects functions over 60 lines, 5 parameters, 4 levels of nesting or a complexity of 10.
+- **No god types or functions.** A type that knows everything is several types.
+- **Names say what the game does:** `Guild::expel(member)`, not `process_data(flag)`. No abbreviations.
+- **Make wrong states impossible:** an enum instead of two booleans, a `CharacterId` instead of a bare `i64`.
+- **No untyped values.** `std::any::Any` is rejected; `serde_json::Value` and stringly-typed data only at the edge, and converted at once.
+- `unsafe` is forbidden. `unwrap` and `expect` only in tests. Errors say what failed and with what.
+- Packets are read and written by position; a struct is never copied to the wire.
 - Every limit and every timeout comes from the configuration.
-- Database: names follow [`docs/specs/nombres.md`](docs/specs/nombres.md); no game rules in procedures.
-- Every deliberate difference from 1.02i goes to [`docs/differences.md`](docs/differences.md), with its test.
+- No code asks which season it is; it asks what is enabled.
 
-## Cautions
-- Do not commit passwords, real addresses, captures with player data or game binaries. In examples, use `192.0.2.10`.
-- From TrinityCore, AzerothCore and MaNGOS (GPL) we take ideas, never code. OpenMU is MIT: it may be quoted.
-- Do not write to the old server's database or configuration without permission.
-- Against the original ConnectServer, send only valid requests: each connection it closes kills one of its threads.
+## Comments
+- Few, short, one line. CI rejects comment blocks of two lines or more.
+- Explain **why**, never what. If the code needs an explanation, rename or split it first.
+- No history, no commented-out code, no task numbers. Long explanations go to `docs/specs/`.
+
+## Tests
+- A test describes behavior a player or an operator would notice, and fails if that behavior breaks.
+- **No tautologies:** do not repeat the implementation, test the compiler or the library, or assert on a mock you just configured.
+- Expected values come from the spec or from captured evidence, not from running the code.
+- Test through the public interface. One behavior per test; the name says which.
+- When fixing a bug, the test that shows it comes first.
+
+## Database
+- Queries live in one place and are named after what they mean: `transfer_item`, `renew_vip`, not `update_items`. The same goes for models if an ORM is ever used.
+- Names follow [`docs/specs/nombres.md`](docs/specs/nombres.md). Constraints live in the schema, game rules in Rust or Lua.
+- "Not found" and "failed" are different results.
+
+## Boundaries
+**Always**
+- Record each deliberate difference from 1.02i in [`docs/differences.md`](docs/differences.md), with its test.
+- Separate what was verified from what was inferred, and report failures as they are.
+- Check a library's current documentation with Context7 instead of trusting memory.
+
+**Ask first**
+- Adding a dependency, a crate or a program, or changing the schema or the architecture table.
+- Anything only the user knows: gameplay choices, expected players, real data.
+- Touching the old server, its database or its configuration.
+
+**Never**
+- Commit passwords, real addresses, player data or game binaries. Examples use `192.0.2.10`.
+- Copy code from TrinityCore, AzerothCore or MaNGOS (GPL): ideas only. OpenMU is MIT and may be quoted.
+- Delete or weaken a test to make it pass.
+
+## Language
+**Spanish** for specs, plans and talking with the user. **English** for everything else: code, comments, SQL, scripts, configuration, file names, this file, skills and commits.
+
+## Working with the user
+- Short and clear, the result first.
+- **No bias.** Show facts, options, and what each one gains and costs. Label your opinion as yours.
+- If you do not know, ask.
 
 ## Skills
-They live in `.agents/skills/`; `.claude/skills/` are links. Origins and licenses in [`ORIGINS.md`](.agents/skills/ORIGINS.md).
+In `.agents/skills/`, linked from `.claude/skills/`; licenses in [`ORIGINS.md`](.agents/skills/ORIGINS.md). This file and the design win over any skill.
 
 | When | Skill |
 |---|---|
@@ -68,6 +107,4 @@ They live in `.agents/skills/`; `.claude/skills/` are links. Origins and license
 | Tests | `rust-testing` |
 | Tables, queries or migrations | `postgresql-table-design`, `supabase-postgres-best-practices` |
 
-If a skill contradicts this file or the design, these win. Design and planning use the Superpowers plugin, which is not copied here: designs go in `docs/specs/` and plans in `docs/specs/planes/`.
-
-For library documentation, check the current version with Context7 instead of trusting memory.
+Design and planning use the Superpowers plugin, which is not copied here.

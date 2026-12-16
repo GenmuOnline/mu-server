@@ -1,6 +1,5 @@
 #!/bin/bash
-# Loads a schema into a throwaway PostgreSQL, runs schema_checks.sql and reviews names (schemalint) and changes (squawk). Touches no existing database.
-# Usage: check_schema.sh [file.sql]     Requires docker and node.
+# Checks a schema in a throwaway PostgreSQL. Usage: check_schema.sh [file.sql]
 set -euo pipefail
 cd "$(dirname "$0")"
 SCHEMA=${1:-schema_draft.sql}

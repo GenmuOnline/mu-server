@@ -1,7 +1,7 @@
-# Allowed licenses. Not GPL: from the WoW emulators we take ideas, never code.
+# GPL is left out on purpose.
 [licenses]
 allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0"]
-private = { ignore = true }         # our own crates are not published
+private = { ignore = true }
 unused-allowed-license = "allow"
 
 [bans]

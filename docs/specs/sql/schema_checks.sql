@@ -1,4 +1,4 @@
--- What the schema must accept and what it must reject. Run by check_schema.sh. Stops at the first difference.
+-- What the schema must accept and reject. Run by check_schema.sh.
 \set ON_ERROR_STOP on
 CREATE FUNCTION pg_temp.must_fail(title text, statement text, expected text) RETURNS text LANGUAGE plpgsql AS $$
 BEGIN
