@@ -61,7 +61,7 @@ Todo está en sus documentos. Lo que más se olvida:
 
 | Qué | Dónde | Cuándo hace falta |
 |---|---|---|
-| El servidor viejo reconstruido y sus análisis | `EmaNLJN/mu-server-repack-research-102i`, privado. El GameServer, en la rama `gameserver/integrado-reglas`. DataServer, JoinServer, CustomDB y ExDB, en ramas que todavía están solo en la máquina del usuario | Desde la etapa 2. **No hace falta para la 1** |
+| El servidor viejo: los seis programas, reconstruidos y analizados | `EmaNLJN/mu-server-repack-research-102i`, privado. [En qué rama está cada uno](README.md#de-dónde-salen-las-citas) | Desde la etapa 2. **No hace falta para la 1** |
 | MyDll, lo que reescribe paquetes en el juego | `EmaNLJN/MyDLL-Research`, privado, [PR #27](https://github.com/EmaNLJN/MyDLL-Research/pull/27) | Desde la etapa 2 |
 | El cliente original, la máquina virtual y la base vieja | En la máquina del usuario | Tarea 9, y al cerrar cada etapa |
 
