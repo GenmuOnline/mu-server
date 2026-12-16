@@ -28,7 +28,7 @@ requires = { vip = 1 }
 | Mensaje privado | No | **Sí** |
 | Chat de gremio, y el de alianza por el mismo camino | No | **Sí** |
 | Altas, bajas, puntaje, aviso y conectados del gremio | Sí ([`exdb.md`](servidores/exdb.md)) | Sí |
-| Dueño del castillo | Cada GameServer lo lee al arrancar | Sí |
+| Dueño del castillo | Cada GameServer lo lee de la base | Sí |
 | Chat común, grupo y comercio | No | No: hace falta estar en el mismo mapa |
 
 En OpenMU el chat de gremio y de alianza cruza, pero **el mensaje privado no**: contesta que no encontró al personaje (`ChatMessageWhisperProcessor.cs`). ToCloud9 cruza los dos.
