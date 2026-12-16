@@ -10,8 +10,6 @@ use crate::{Kind, Packet};
 use keys::{Key, OPEN_CLIENT_BLOCKS, SEAL_SERVER_BLOCKS};
 use simple_modulus::{CLEAR_BLOCK, WIRE_BLOCK, decrypt_block, encrypt_block};
 
-const LARGEST_C3: usize = 0xFF;
-
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CipherError {
     #[error("expected serial {expected} but the packet carries {found}")]
@@ -47,18 +45,19 @@ impl Opener {
     fn decrypt(&mut self, packet: &Packet) -> Result<Packet, CipherError> {
         let kind = packet.kind();
         let clear = self.decrypt_blocks(&packet.as_bytes()[kind.code_offset()..])?;
-        let [serial, rest @ ..] = clear.as_slice() else {
-            return Err(CipherError::BadLength { length: clear.len() });
+        let (serial, content) = match clear.as_slice() {
+            [serial, content @ ..] if !content.is_empty() => (*serial, content),
+            _ => return Err(CipherError::BadLength { length: clear.len() }),
         };
-        if *serial != self.next_serial {
+        if serial != self.next_serial {
             return Err(CipherError::WrongSerial {
                 expected: self.next_serial,
-                found: *serial,
+                found: serial,
             });
         }
         self.next_serial = self.next_serial.wrapping_add(1);
-        let mut bytes = header_for(kind, rest.len() + kind.code_offset())?;
-        bytes.extend_from_slice(rest);
+        let mut bytes = header_for(kind, content.len() + kind.code_offset())?;
+        bytes.extend_from_slice(content);
         Ok(self.without_xor32(kind, bytes))
     }
 
@@ -110,11 +109,12 @@ impl Sealer {
         }
         match kind {
             Kind::C1 | Kind::C2 => Ok(Packet::from_checked(kind, Bytes::from(bytes))),
-            Kind::C3 | Kind::C4 => self.encrypt(&bytes[kind.code_offset()..]),
+            Kind::C3 | Kind::C4 => self.encrypt(kind, &bytes[kind.code_offset()..]),
         }
     }
 
-    fn encrypt(&mut self, content: &[u8]) -> Result<Packet, CipherError> {
+    /// Keeps the kind as the GameServer does; the client reads a C4's fields where a C2 has them.
+    fn encrypt(&mut self, kind: Kind, content: &[u8]) -> Result<Packet, CipherError> {
         let mut clear = vec![self.next_serial];
         clear.extend_from_slice(content);
         let mut blocks = Vec::new();
@@ -124,11 +124,6 @@ impl Sealer {
             let used = u8::try_from(chunk.len()).unwrap_or(0);
             blocks.extend_from_slice(&encrypt_block(&self.key, &block, used));
         }
-        let kind = if blocks.len() + Kind::C3.code_offset() <= LARGEST_C3 {
-            Kind::C3
-        } else {
-            Kind::C4
-        };
         let mut bytes = header_for(kind, blocks.len() + kind.code_offset())?;
         bytes.extend_from_slice(&blocks);
         self.next_serial = self.next_serial.wrapping_add(1);
@@ -172,7 +167,7 @@ impl Outbound {
         })
     }
 
-    /// A C3 or C4 is encrypted with the next serial; a C1 or C2 goes as it is.
+    /// A C3 or C4 is encrypted with the next serial and keeps its kind; a C1 or C2 goes as it is.
     pub fn seal(&mut self, packet: Packet) -> Result<Packet, CipherError> {
         self.0.seal(packet)
     }
