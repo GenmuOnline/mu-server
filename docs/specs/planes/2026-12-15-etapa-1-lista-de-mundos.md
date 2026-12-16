@@ -321,7 +321,7 @@ Hecha el 2026-12-16, con estas diferencias:
 - La lógica está en `mu_login::program::run`, y `main` solo lee los argumentos y arma el runtime. Se apaga con `shutdown_background` porque una lectura de la consola puede quedar esperando una tecla.
 - `runtime` suma `shutdown.rs` (Ctrl+C y SIGTERM) y `files.rs` (el límite de archivos abiertos, leído de `/proc/self/limits`, solo en Linux).
 - `reload` también avisa que pide reinicio un cambio de `launcher_version` o de `[limits]`.
-- Sin `tracing`: la consola y los avisos salen por la salida estándar y de errores.
+- Sin `tracing`: la consola y los avisos salen por la salida estándar y de errores. Se sumó después, el 2026-12-16, a pedido del usuario: [registro.md](../registro.md).
 - La prueba del programa real es `tests/behavior/program.rs`.
 
 ### Tarea 9: con el cliente original
