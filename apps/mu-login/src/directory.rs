@@ -1,0 +1,171 @@
+//! The worlds a client can see and choose. Built from the configuration and never changed: a reload builds a new one.
+
+use protocol::login::WorldEntry;
+
+const FULL_LOAD: u8 = 100;
+const CLOSED_LOAD: u8 = 128;
+const HIGHEST_OPEN_LOAD: u8 = FULL_LOAD - 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorldState {
+    Open { load: u8 },
+    Full,
+    Closed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct World {
+    pub code: u16,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub state: WorldState,
+    pub visible: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Selection {
+    Address { host: String, port: u16 },
+    Unavailable,
+}
+
+#[derive(Debug, Clone)]
+pub struct Directory {
+    worlds: Vec<World>,
+}
+
+impl Directory {
+    pub fn new(mut worlds: Vec<World>) -> Self {
+        worlds.sort_by_key(|world| world.code);
+        Self { worlds }
+    }
+
+    pub fn entries(&self) -> Vec<WorldEntry> {
+        self.worlds
+            .iter()
+            .filter(|world| world.visible)
+            .map(|world| WorldEntry {
+                code: world.code,
+                load: listed_load(world.state),
+            })
+            .collect()
+    }
+
+    pub fn select(&self, code: u16) -> Selection {
+        match self.worlds.iter().find(|world| world.code == code) {
+            Some(World {
+                host,
+                port,
+                state: WorldState::Open { .. },
+                ..
+            }) => Selection::Address {
+                host: host.clone(),
+                port: *port,
+            },
+            _ => Selection::Unavailable,
+        }
+    }
+}
+
+fn listed_load(state: WorldState) -> u8 {
+    match state {
+        WorldState::Open { load } => load.min(HIGHEST_OPEN_LOAD),
+        WorldState::Full => FULL_LOAD,
+        WorldState::Closed => CLOSED_LOAD,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn world(code: u16, state: WorldState) -> World {
+        World {
+            code,
+            name: format!("World {code}"),
+            host: "192.0.2.10".into(),
+            port: 55901 + code,
+            state,
+            visible: true,
+        }
+    }
+
+    fn load_of(state: WorldState) -> u8 {
+        Directory::new(vec![world(0, state)]).entries()[0].load
+    }
+
+    #[test]
+    fn worlds_are_listed_by_code() {
+        let directory = Directory::new(vec![
+            world(2, WorldState::Full),
+            world(0, WorldState::Open { load: 3 }),
+            world(1, WorldState::Closed),
+        ]);
+        let codes: Vec<u16> = directory.entries().iter().map(|entry| entry.code).collect();
+        assert_eq!(codes, [0, 1, 2]);
+    }
+
+    #[test]
+    fn an_open_world_keeps_its_load() {
+        assert_eq!(load_of(WorldState::Open { load: 40 }), 40);
+    }
+
+    #[test]
+    fn an_open_world_never_looks_full() {
+        assert_eq!(load_of(WorldState::Open { load: 100 }), 99);
+        assert_eq!(load_of(WorldState::Open { load: 255 }), 99);
+    }
+
+    #[test]
+    fn a_full_world_is_listed_as_full() {
+        assert_eq!(load_of(WorldState::Full), 100);
+    }
+
+    #[test]
+    fn a_closed_world_is_listed_as_closed() {
+        assert_eq!(load_of(WorldState::Closed), 128);
+    }
+
+    #[test]
+    fn an_open_world_gives_its_address() {
+        let directory = Directory::new(vec![world(1, WorldState::Open { load: 0 })]);
+        assert_eq!(
+            directory.select(1),
+            Selection::Address {
+                host: "192.0.2.10".into(),
+                port: 55902
+            }
+        );
+    }
+
+    #[test]
+    fn a_full_or_closed_world_gives_no_address() {
+        let directory = Directory::new(vec![world(0, WorldState::Full), world(1, WorldState::Closed)]);
+        assert_eq!(directory.select(0), Selection::Unavailable);
+        assert_eq!(directory.select(1), Selection::Unavailable);
+    }
+
+    #[test]
+    fn an_unknown_code_gives_no_address() {
+        let directory = Directory::new(vec![world(0, WorldState::Open { load: 0 })]);
+        assert_eq!(directory.select(1000), Selection::Unavailable);
+        assert_eq!(directory.select(7), Selection::Unavailable);
+    }
+
+    #[test]
+    fn a_hidden_world_is_not_listed_but_can_be_chosen() {
+        let hidden = World {
+            visible: false,
+            ..world(5, WorldState::Open { load: 0 })
+        };
+        let directory = Directory::new(vec![world(0, WorldState::Open { load: 0 }), hidden]);
+        assert_eq!(directory.entries().len(), 1);
+        assert_eq!(
+            directory.select(5),
+            Selection::Address {
+                host: "192.0.2.10".into(),
+                port: 55906
+            }
+        );
+    }
+}
