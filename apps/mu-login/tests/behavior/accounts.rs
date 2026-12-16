@@ -93,6 +93,7 @@ fn says_the_database_does_not_answer_and_keeps_serving() {
         |address| {
             with_log(address, &Scratch::path_of("accounts-no-answer").join("logs"))
                 .replace("obfuscation = true", "obfuscation = false")
+                .replace("[database]\n", "[database]\nacquire_seconds = 1\n")
         },
     );
     type_into(&mut running, "account show Tester\n");
