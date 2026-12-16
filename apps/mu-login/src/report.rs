@@ -4,12 +4,6 @@ use runtime::{CloseReason, Stats};
 
 use crate::directory::{Directory, World, WorldState};
 
-pub const HELP: &str = "worlds   the worlds and their state\n\
-                        status   connections, how many were closed for each reason, and log lines lost\n\
-                        reload   read the configuration file again\n\
-                        help     this list\n\
-                        quit     stop the server";
-
 pub fn describe_worlds(directory: &Directory) -> String {
     if directory.worlds().is_empty() {
         return "no worlds configured".to_owned();
