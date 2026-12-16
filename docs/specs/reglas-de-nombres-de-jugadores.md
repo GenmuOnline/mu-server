@@ -14,4 +14,4 @@
 ## De dónde sale
 - **OpenMU:** el patrón es `CharacterNameRegex` (`CharacterInitialization.cs:40`). Para gremios, `GuildCreateAction.cs`. Ser administrador es `Character.CharacterStatus`. No tiene ningún filtro de palabras: se buscó en todo el proyecto, incluido el panel web.
 - **1.02i:** el GameServer hace administrador a quien tenga «webzen» o «Webzen» en el nombre (`user.cpp:1447-1462`). Lo único que lo evita es `badsyntax.txt`, una lista de palabras del DataServer. **Los dos se sacan:** sin el primero, el segundo no hace falta para eso.
-- **Si algún día se quiere un filtro:** AzerothCore tiene dos listas, reservados y groserías, que se recargan sin reiniciar (`ObjectMgr.cpp:9418`).
+- **Si algún día se quiere prohibir una palabra:** alcanza con cambiar el patrón, como en OpenMU. Para algo más completo, AzerothCore tiene dos listas, reservados y groserías, que se recargan sin reiniciar (`ObjectMgr.cpp:9418`).

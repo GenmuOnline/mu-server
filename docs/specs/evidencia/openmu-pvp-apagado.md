@@ -31,6 +31,8 @@ Hay otro lugar que puede frenar un golpe, `IPlayerAttackRestrictionPlugIn`, pero
 
 **Límite:** esa prueba es del asedio, donde pelear es lo correcto. Sirve porque la regla no distingue el asedio de un mapa común.
 
+**Segunda lectura:** [Astra](../consultas/revision-de-openmu-astra.md) llegó a lo mismo por su cuenta, siguiendo el golpe normal, la habilidad y la mascota.
+
 **Sin hacer:** una prueba propia en un mapa común, o verlo con dos clientes. No encontré que lo tengan informado.
 
 ## Qué se hace acá
