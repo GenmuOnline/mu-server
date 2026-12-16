@@ -7,11 +7,10 @@ use runtime::{CloseReason, Limits};
 use tokio::time::sleep;
 
 use crate::support::{
-    Client, HELLO, LIST_REQUEST, PLAIN_LIST_OF_WORLD_0, SELECT_WORLD_0, TestServer, UNKNOWN_REQUEST, WORLD_0_ADDRESS,
-    limits, open_world_0, world,
+    Client, HELLO, LIST_REQUEST, PLAIN_LIST_OF_WORLD_0, SELECT_WORLD_0, SELECT_WORLD_1, TestServer, UNKNOWN_REQUEST,
+    WORLD_0_ADDRESS, limits, open_world_0, world,
 };
 
-const SELECT_WORLD_1: [u8; 6] = [0xC1, 0x06, 0xF4, 0x03, 0x01, 0x00];
 const WRONG_LAUNCHER: [u8; 6] = [0xC1, 0x06, 0x05, 0x00, 0x5F, 0x01];
 const RIGHT_LAUNCHER: [u8; 6] = [0xC1, 0x06, 0x05, 0x00, 0x61, 0x02];
 const LAUNCHER_ACCEPTED: [u8; 4] = [0xC1, 0x04, 0x02, 0x00];
@@ -129,7 +128,7 @@ async fn gives_the_address_of_the_chosen_world() {
     client.expect(&WORLD_0_ADDRESS).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn says_nothing_to_what_the_client_sends_on_entering_the_game() {
     let server = plain_server().await;
     let mut client = Client::greeted(server.address).await;
@@ -154,7 +153,7 @@ async fn closes_on_another_launcher_version() {
     assert_eq!(server.stats.closed(CloseReason::Refused), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn lists_a_closed_world_as_closed_and_does_not_give_its_address() {
     let worlds = vec![world(0, WorldState::Open { load: 0 }), world(1, WorldState::Closed)];
     let server = TestServer::start(Arc::new(Plain), limits(), worlds).await;
@@ -166,7 +165,7 @@ async fn lists_a_closed_world_as_closed_and_does_not_give_its_address() {
     client.expect_silence().await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn gives_no_list_when_there_are_no_worlds() {
     let server = TestServer::start(Arc::new(Plain), limits(), vec![]).await;
     let mut client = Client::greeted(server.address).await;
@@ -223,7 +222,7 @@ async fn shows_the_list_when_no_world_can_be_chosen() {
     client.expect(&list).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn ignores_the_orders_that_reload_and_dump_the_original_table() {
     let server = plain_server().await;
     let mut client = Client::greeted(server.address).await;

@@ -78,3 +78,37 @@ impl Stats {
         self.counters.open.fetch_sub(1, Ordering::Relaxed);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::CloseReason;
+
+    // No wildcard arm: a new reason stops compiling here until it is given a place, in ALL too.
+    fn place(reason: CloseReason) -> usize {
+        match reason {
+            CloseReason::PeerLeft => 0,
+            CloseReason::BadPacket => 1,
+            CloseReason::TooManyRequests => 2,
+            CloseReason::NeverAsked => 3,
+            CloseReason::Idle => 4,
+            CloseReason::WriteTimeout => 5,
+            CloseReason::CannotSend => 6,
+            CloseReason::TooManyConnections => 7,
+            CloseReason::Refused => 8,
+            CloseReason::Shutdown => 9,
+        }
+    }
+
+    #[test]
+    fn every_reason_has_its_own_counter_and_its_own_line_in_the_status() {
+        for (listed, reason) in CloseReason::ALL.into_iter().enumerate() {
+            assert_eq!(place(reason), listed, "{} is out of place in ALL", reason.name());
+            assert_eq!(
+                reason as usize,
+                listed,
+                "{} counts in another reason's place",
+                reason.name()
+            );
+        }
+    }
+}
