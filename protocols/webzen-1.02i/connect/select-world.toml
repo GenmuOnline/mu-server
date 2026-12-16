@@ -1,0 +1,24 @@
+message   = "SelectWorld"
+direction = "client-to-server"
+header    = "C1"
+code      = 0xF4
+subcode   = 0x03
+status    = "verified"
+sent_when = "El jugador elige un mundo de la lista."
+effect    = "Si el mundo se puede elegir, el servidor contesta `WorldAddress`; si no, no contesta."
+evidence  = ["docs/specs/evidencia/connectserver.md", "docs/specs/evidencia/connectserver-wire.json"]
+
+[[field]]
+at   = 4
+type = "u16-le"
+name = "code"
+
+[[example]]
+source = "tests/fixtures/connectserver/client-select-world-0.hex"
+bytes  = "C1 06 F4 03 00 00"
+value  = { code = 0 }
+
+[[example]]
+source = "tests/fixtures/connectserver/client-select-world-99.hex"
+bytes  = "C1 06 F4 03 63 00"
+value  = { code = 99 }

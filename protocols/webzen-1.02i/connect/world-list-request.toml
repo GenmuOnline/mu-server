@@ -1,0 +1,14 @@
+message   = "WorldListRequest"
+direction = "client-to-server"
+header    = "C1"
+code      = 0xF4
+subcode   = 0x02
+status    = "verified"
+sent_when = "El cliente quiere mostrar los mundos que puede elegir."
+effect    = "El servidor contesta `WorldList`."
+evidence  = ["docs/specs/evidencia/connectserver.md", "docs/specs/evidencia/connectserver-wire.json"]
+
+[[example]]
+source = "tests/fixtures/connectserver/client-world-list.hex"
+bytes  = "C1 04 F4 02"
+value  = {}

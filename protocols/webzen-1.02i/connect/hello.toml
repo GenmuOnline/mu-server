@@ -1,0 +1,18 @@
+message   = "Hello"
+direction = "server-to-client"
+header    = "C1"
+code      = 0x00
+status    = "verified"
+sent_when = "Apenas el cliente se conecta, antes de que diga nada."
+effect    = "El cliente sabe que el servidor de entrada lo atiende y manda la versión del lanzador."
+evidence  = ["docs/specs/evidencia/connectserver.md", "docs/specs/evidencia/connectserver-wire.json"]
+
+[[field]]
+at    = 3
+type  = "const"
+value = 1
+
+[[example]]
+source = "tests/fixtures/connectserver/server-hello.hex"
+bytes  = "C1 04 00 01"
+value  = {}

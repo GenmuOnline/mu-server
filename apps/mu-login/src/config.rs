@@ -5,12 +5,13 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use protocol::login::MAX_HOST_LENGTH;
+use protocol::profiles::webzen_1_02i::connect::WorldAddress;
 use serde::Deserialize;
 
 use crate::directory::{Directory, World, WorldState};
 
 const HIGHEST_CODE: u16 = 999;
+const MAX_HOST_LENGTH: usize = WorldAddress::HOST_MAX_LENGTH;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

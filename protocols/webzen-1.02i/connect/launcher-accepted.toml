@@ -1,0 +1,18 @@
+message   = "LauncherAccepted"
+direction = "server-to-client"
+header    = "C1"
+code      = 0x02
+status    = "verified"
+sent_when = "El servidor acepta la versión del lanzador que mandó el cliente."
+effect    = "El cliente sigue y pide la lista de mundos."
+evidence  = ["docs/specs/evidencia/connectserver.md", "docs/specs/evidencia/connectserver-wire.json"]
+
+[[field]]
+at    = 3
+type  = "const"
+value = 0
+
+[[example]]
+source = "tests/fixtures/connectserver/server-launcher-accepted.hex"
+bytes  = "C1 04 02 00"
+value  = {}

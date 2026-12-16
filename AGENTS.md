@@ -46,6 +46,7 @@ Dependencies point inward: apps wire things together, the inner crates know noth
 | Infrastructure | `crates/storage` | PostgreSQL: every query and the migrations | nothing of ours |
 | Adapter | `crates/obfuscation` | what the current client adds to the protocol, optional | `protocol` |
 | Pure logic | `crates/protocol` | bytes and messages only | nothing of ours |
+| Tool | `tools/protocol-gen` | reads `protocols/`; writes the Rust of `protocol`, its tests and `docs/protocols/` | nothing of ours |
 
 - `protocol`, `obfuscation` and the future `game` never touch the network, files, the clock, randomness or the database: they receive them as data.
 - A module has one reason to change. If its name needs "and", "manager", "utils" or "helper", split it.
@@ -64,6 +65,7 @@ Dependencies point inward: apps wire things together, the inner crates know noth
 - `unsafe` is forbidden. `unwrap` and `expect` only in tests. Errors say what failed and with what.
 - No `as` casts. No `dbg!`, `todo!` or `unimplemented!` left in the code. An `#[allow]` gives its reason.
 - Packets are read and written by position; a struct is never copied to the wire.
+- **Describe a packet in `protocols/` before coding it.** Its Rust is written by `cargo run -p protocol-gen`, never by hand, except what its file marks `manual = true`; `-- --check` must pass.
 - Every limit and every timeout comes from the configuration.
 - No code asks which season it is; it asks what is enabled.
 
@@ -102,7 +104,7 @@ Dependencies point inward: apps wire things together, the inner crates know noth
 - Delete or weaken a test to make it pass.
 
 ## Language
-**Spanish** for specs, plans and talking with the user. **English** for everything else: code, comments, SQL, scripts, configuration, file names, this file, skills and commits.
+**Spanish** for specs, plans, the texts of `protocols/` and `docs/protocols/`, and talking with the user (the names in them are English). **English** for everything else: code, comments, SQL, scripts, configuration, file names, this file, skills and commits.
 
 ## Working with the user
 - Short and clear, the result first.
