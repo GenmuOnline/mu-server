@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const LIST_REQUEST: [u8; 4] = [0xC1, 0x04, 0xF4, 0x02];
-const SELECT_WORLD_0: [u8; 6] = [0xC1, 0x06, 0xF4, 0x03, 0x00, 0x00];
+use crate::support::{LIST_REQUEST, SELECT_WORLD_0};
+
 const ADDRESS_LENGTH: usize = 22;
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -13,6 +13,30 @@ struct Running {
     child: Child,
     address: SocketAddr,
     config: PathBuf,
+    _scratch: Scratch,
+}
+
+/// A folder for one run's files, removed when the test ends.
+struct Scratch {
+    path: PathBuf,
+}
+
+impl Scratch {
+    fn path_of(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("mu-login-program-{}-{name}", std::process::id()))
+    }
+
+    fn new(name: &str) -> Self {
+        let path = Self::path_of(name);
+        std::fs::create_dir_all(&path).expect("temp dir");
+        Self { path }
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
 }
 
 fn free_address() -> SocketAddr {
@@ -37,15 +61,10 @@ fn list_of_world_0(load: u8) -> Vec<u8> {
     }
 }
 
-fn scratch_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mu-login-program-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    dir
-}
-
 fn start(name: &str, config_for: impl Fn(SocketAddr) -> String) -> Running {
     let address = free_address();
-    let config = scratch_dir(name).join("mu-login.toml");
+    let scratch = Scratch::new(name);
+    let config = scratch.path.join("mu-login.toml");
     std::fs::write(&config, config_for(address)).expect("write config");
     let child = Command::new(env!("CARGO_BIN_EXE_mu-login"))
         .arg("--config")
@@ -55,7 +74,12 @@ fn start(name: &str, config_for: impl Fn(SocketAddr) -> String) -> Running {
         .stderr(Stdio::piped())
         .spawn()
         .expect("start mu-login");
-    Running { child, address, config }
+    Running {
+        child,
+        address,
+        config,
+        _scratch: scratch,
+    }
 }
 
 fn connect(address: SocketAddr) -> TcpStream {
@@ -186,6 +210,14 @@ fn choose_world_0(address: SocketAddr) {
     stream.write_all(&SELECT_WORLD_0).expect("choose");
     let mut world_address = [0; ADDRESS_LENGTH];
     stream.read_exact(&mut world_address).expect("the address of world 0");
+    hang_up(stream);
+}
+
+/// Leaves and waits until the server closes its side, so a later quit cannot be the reason.
+fn hang_up(mut stream: TcpStream) {
+    stream.shutdown(std::net::Shutdown::Write).expect("hang up");
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).expect("the server closes");
 }
 
 fn send_garbage(address: SocketAddr) {
@@ -208,7 +240,7 @@ fn choose_with_a_byte_missing(address: SocketAddr) {
 
 /// Starts with a debug log in a folder, lets one client do its part, quits, and gives back the events of the file.
 fn events_of_one_client(name: &str, client: impl Fn(SocketAddr)) -> Vec<serde_json::Value> {
-    let logs = scratch_dir(name).join("logs");
+    let logs = Scratch::path_of(name).join("logs");
     let with_log = |address| {
         let log = format!("\n[log]\nlevel = \"debug\"\ndirectory = \"{}\"\n", logs.display());
         config_text(address, "open") + &log
