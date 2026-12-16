@@ -205,7 +205,7 @@ Lo que cuesta:
 | Contraseñas con Argon2id | `argon2` | 41 M | 1.862 | 0.6.0, agosto | Se comprueba fuera del hilo del mundo |
 | Identificadores de ítems y de operaciones | `uuid` | 320 M | 25.470 | 1.29.3, noviembre | El esquema ya pide UUID v7 |
 | El patrón de nombres | `regex` | 401 M | 26.858 | 1.13.2, noviembre | El patrón configurable, como OpenMU |
-| Texto del cliente a UTF-8 | `encoding_rs` | 196 M | 1.787 | 0.8.44, octubre | Para nombres y chat. **Falta saber qué página de códigos usa el cliente** |
+| Texto del cliente a UTF-8 | `encoding_rs` | 196 M | 1.787 | 0.8.44, octubre | Para nombres y chat. Qué página usa el cliente y cómo se elegiría: [`codificacion-del-texto.md`](codificacion-del-texto.md), sin decidir |
 | Fechas: vencimiento del VIP, horarios | `time` o `chrono` | 301 M y 293 M | 7.900 y 39.795 | 0.3.55 y 0.4.46 | `sqlx` trae soporte para las dos. Para `jiff` (175 M), no |
 
 ## El juego (etapas 2 a 4)
@@ -260,7 +260,7 @@ Comprobado con `cargo-deny` 0.22.3 y el `deny.toml` de hoy, sobre un proyecto de
 | **Comprobado** | Con qué está hecha la terminal de Codex: sus `Cargo.toml` |
 | **De segunda mano** | Con qué está hecha la de Claude Code: un artículo de septiembre de 2025 |
 | **Sin medir** | Las 15 líneas que ahorraría el codec |
-| **Sin comprobar** | Qué página de códigos usa el cliente, y cómo busca caminos el original |
+| **Sin comprobar** | Cómo busca caminos el original. La página de códigos del cliente se analizó después, en [`codificacion-del-texto.md`](codificacion-del-texto.md) |
 | **A medias** | Las estrellas salen de la página de GitHub; algunas copias eran de octubre y noviembre. De los tres proyectos de MU solo se leyó la portada |
 | **No se hizo** | Compilar el servidor con alguna de ellas |
 
