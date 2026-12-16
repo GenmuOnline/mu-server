@@ -1,9 +1,11 @@
-//! Connections with limits, console and orderly shutdown.
+//! Connections with limits, console, log and orderly shutdown.
 
+mod client_network;
 mod connection;
 mod console;
 mod files;
 mod limits;
+mod logging;
 mod serve;
 mod shutdown;
 mod stats;
@@ -11,6 +13,7 @@ mod stats;
 pub use console::{Command, UnknownCommand, parse_command, read_commands};
 pub use files::open_files_limit;
 pub use limits::Limits;
+pub use logging::{LogError, LogGuard, LogSettings, start_logging};
 pub use serve::{Flow, Service, Session, serve};
 pub use shutdown::termination_requested;
 pub use stats::{CloseReason, Stats};

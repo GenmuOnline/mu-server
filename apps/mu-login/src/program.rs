@@ -10,6 +10,7 @@ use tokio::io::AsyncBufRead;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
+use tracing::{info, warn};
 
 use crate::config::{self, ClientConfig, Config, ConfigError};
 use crate::directory::Directory;
@@ -20,12 +21,16 @@ use crate::session::LoginSession;
 pub enum StartError {
     #[error(transparent)]
     Config(#[from] ConfigError),
+    #[error(transparent)]
+    Log(#[from] runtime::LogError),
     #[error("cannot listen on {address}: {source}")]
     Listen {
         address: std::net::SocketAddr,
         source: std::io::Error,
     },
 }
+
+const PROGRAM: &str = "mu-login";
 
 type Typed = Result<Command, UnknownCommand>;
 
@@ -34,6 +39,7 @@ struct Program {
     config: Config,
     directory: watch::Sender<Arc<Directory>>,
     stats: Stats,
+    log: runtime::LogGuard,
 }
 
 enum Control {
@@ -41,25 +47,46 @@ enum Control {
     Stop,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum StopReason {
+    Quit,
+    Signal,
+}
+
+impl StopReason {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Quit => "quit",
+            Self::Signal => "signal",
+        }
+    }
+}
+
 /// Runs until `quit`, Ctrl+C or the terminate signal. Without a console the server keeps running.
 pub async fn run(config_path: PathBuf, input: impl AsyncBufRead + Unpin + Send + 'static) -> Result<(), StartError> {
     let config = config::load(&config_path)?;
-    warn_about_open_files(config.limits.connections);
     let listener = bind(&config).await?;
+    let log = runtime::start_logging(PROGRAM, &runtime::LogSettings::from(&config.log))?;
+    warn_about_open_files(config.limits.connections);
+    info!(address = %config.client.listen, worlds = config.worlds.len(), "listening");
+    println!("type `help` for the commands");
     let (directory, receiver) = watch::channel(Arc::new(config.directory()));
     let program = Program {
         config_path,
         config,
         directory,
         stats: Stats::default(),
+        log,
     };
     let shutdown = CancellationToken::new();
     let server = tokio::spawn(start_serving(&program, listener, receiver, shutdown.clone()));
     let (commands_sender, commands) = mpsc::channel(16);
     tokio::spawn(runtime::read_commands(input, commands_sender));
-    program.wait_for_the_end(commands).await;
+    let reason = program.wait_for_the_end(commands).await;
+    info!(reason = reason.name(), "stopping");
     shutdown.cancel();
     let _ = server.await;
+    info!("stopped");
     Ok(())
 }
 
@@ -68,18 +95,15 @@ async fn bind(config: &Config) -> Result<TcpListener, StartError> {
     let listener = TcpListener::bind(address)
         .await
         .map_err(|source| StartError::Listen { address, source })?;
-    println!(
-        "listening on {address} with {} worlds; type `help` for the commands",
-        config.worlds.len()
-    );
     Ok(listener)
 }
 
 fn warn_about_open_files(connections: usize) {
     let allowed = runtime::open_files_limit().and_then(|limit| usize::try_from(limit).ok());
     if let Some(allowed) = allowed.filter(|allowed| *allowed < connections) {
-        eprintln!(
-            "warning: the system lets this process open {allowed} files and the limit is {connections} connections"
+        warn!(
+            allowed,
+            connections, "the system lets this process open fewer files than the connection limit"
         );
     }
 }
@@ -120,16 +144,16 @@ fn layer_for(_client: &ClientConfig) -> Arc<dyn ClientLayer> {
 }
 
 impl Program {
-    async fn wait_for_the_end(&self, commands: mpsc::Receiver<Typed>) {
+    async fn wait_for_the_end(&self, commands: mpsc::Receiver<Typed>) -> StopReason {
         let mut commands = Some(commands);
         // Listening for the whole loop, so a signal that arrives during a command is not lost.
         let termination = runtime::termination_requested();
         tokio::pin!(termination);
         loop {
             tokio::select! {
-                () = &mut termination => return,
+                () = &mut termination => return StopReason::Signal,
                 typed = next_command(&mut commands) => if let Control::Stop = self.handle(typed) {
-                    return;
+                    return StopReason::Quit;
                 },
             }
         }
@@ -148,7 +172,7 @@ impl Program {
     fn execute(&self, command: Command) -> Control {
         match command {
             Command::Worlds => println!("{}", report::describe_worlds(&self.directory.borrow())),
-            Command::Status => println!("{}", report::describe_status(&self.stats)),
+            Command::Status => println!("{}", report::describe_status(&self.stats, self.log.lost_lines())),
             Command::Reload => self.reload(),
             Command::Help => println!("{}", report::HELP),
             Command::Quit => return Control::Stop,
@@ -158,15 +182,12 @@ impl Program {
 
     fn reload(&self) {
         match config::reload(&self.config_path, &self.config, &self.directory) {
-            Ok(report) if report.restart_needed.is_empty() => println!("reloaded: {} worlds", report.worlds),
+            Ok(report) if report.restart_needed.is_empty() => info!(worlds = report.worlds, "reloaded"),
             Ok(report) => {
-                println!(
-                    "reloaded: {} worlds; restart to apply {}",
-                    report.worlds,
-                    report.restart_needed.join(", ")
-                );
+                let restart_to_apply = report.restart_needed.join(", ");
+                info!(worlds = report.worlds, restart_to_apply, "reloaded");
             }
-            Err(error) => eprintln!("the previous list stays: {error}"),
+            Err(error) => warn!(%error, "reload failed; the previous list stays"),
         }
     }
 }

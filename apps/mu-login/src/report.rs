@@ -5,7 +5,7 @@ use runtime::{CloseReason, Stats};
 use crate::directory::{Directory, World, WorldState};
 
 pub const HELP: &str = "worlds   the worlds and their state\n\
-                        status   connections, and how many were closed for each reason\n\
+                        status   connections, how many were closed for each reason, and log lines lost\n\
                         reload   read the configuration file again\n\
                         help     this list\n\
                         quit     stop the server";
@@ -35,9 +35,10 @@ fn describe_world(world: &World) -> String {
     )
 }
 
-pub fn describe_status(stats: &Stats) -> String {
+pub fn describe_status(stats: &Stats, lost_log_lines: usize) -> String {
     let mut lines = vec![format!("connections: {}", stats.connections())];
     lines.extend(CloseReason::ALL.map(|reason| format!("closed, {}: {}", reason.name(), stats.closed(reason))));
+    lines.push(format!("log lines lost: {lost_log_lines}"));
     lines.join("\n")
 }
 
@@ -75,9 +76,15 @@ mod tests {
     #[test]
     fn counts_the_closes_of_each_reason() {
         let stats = Stats::default();
-        let text = describe_status(&stats);
+        let text = describe_status(&stats, 0);
         assert!(text.starts_with("connections: 0\n"));
-        assert_eq!(text.lines().count(), 1 + CloseReason::ALL.len());
+        assert_eq!(text.lines().count(), 2 + CloseReason::ALL.len());
         assert!(text.contains("closed, bad packet: 0"));
+    }
+
+    #[test]
+    fn says_how_many_log_lines_were_lost() {
+        let text = describe_status(&Stats::default(), 3);
+        assert!(text.ends_with("\nlog lines lost: 3"), "{text}");
     }
 }

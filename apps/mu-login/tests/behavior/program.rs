@@ -5,6 +5,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const LIST_REQUEST: [u8; 4] = [0xC1, 0x04, 0xF4, 0x02];
+const SELECT_WORLD_0: [u8; 6] = [0xC1, 0x06, 0xF4, 0x03, 0x00, 0x00];
+const ADDRESS_LENGTH: usize = 22;
 const WAIT: Duration = Duration::from_secs(10);
 
 struct Running {
@@ -150,4 +152,64 @@ fn stops_cleanly_on_the_terminate_signal() {
         .expect("run kill");
     assert!(sent.success());
     assert!(wait_for_exit(&mut running).success());
+}
+
+fn choose_world_0(address: SocketAddr) {
+    let mut stream = connect(address);
+    let mut hello = [0; 4];
+    stream.read_exact(&mut hello).expect("hello");
+    stream.write_all(&SELECT_WORLD_0).expect("choose");
+    let mut world_address = [0; ADDRESS_LENGTH];
+    stream.read_exact(&mut world_address).expect("the address of world 0");
+}
+
+/// Starts with a debug log in a folder, lets one client choose world 0, quits, and gives back the events of the file.
+fn events_of_one_client(name: &str) -> Vec<serde_json::Value> {
+    let logs = scratch_dir(name).join("logs");
+    let with_log = |address| {
+        let log = format!("\n[log]\nlevel = \"debug\"\ndirectory = \"{}\"\n", logs.display());
+        config_text(address, "open") + &log
+    };
+    let mut running = start(name, with_log);
+    choose_world_0(running.address);
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+    let files: Vec<_> = std::fs::read_dir(&logs).expect("the log folder").collect();
+    assert_eq!(files.len(), 1, "one file a day");
+    let path = files[0].as_ref().expect("a file").path();
+    let text = std::fs::read_to_string(path).expect("the log file");
+    text.lines()
+        .map(|line| serde_json::from_str(line).expect("one JSON object a line"))
+        .collect()
+}
+
+fn find<'a>(events: &'a [serde_json::Value], message: &str) -> &'a serde_json::Value {
+    events
+        .iter()
+        .find(|event| event["fields"]["message"] == message)
+        .unwrap_or_else(|| panic!("no `{message}` in {events:#?}"))
+}
+
+#[test]
+fn the_log_file_names_the_network_of_a_client_and_not_its_address() {
+    let events = events_of_one_client("log-client");
+    let closed = find(&events, "connection closed");
+    assert_eq!(closed["span"]["client"], "127.0.0.0/24");
+    assert_eq!(closed["fields"]["reason"], "peer left");
+}
+
+#[test]
+fn the_log_file_records_the_start_and_why_it_stopped() {
+    let events = events_of_one_client("log-lifecycle");
+    assert_eq!(find(&events, "listening")["fields"]["worlds"], 1);
+    assert_eq!(find(&events, "stopping")["fields"]["reason"], "quit");
+    find(&events, "stopped");
+}
+
+#[test]
+fn the_log_file_records_the_world_a_client_chose() {
+    let events = events_of_one_client("log-world");
+    let chosen = find(&events, "gave the address of the world");
+    assert_eq!(chosen["fields"]["world"], 0);
+    assert_eq!(chosen["span"]["client"], "127.0.0.0/24");
 }

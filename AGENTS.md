@@ -34,7 +34,7 @@ Dependencies point inward: apps wire things together, the inner crates know noth
 | Layer | Where | Knows about | May use |
 |---|---|---|---|
 | Programs | `apps/mu-login` | configuration and wiring | `protocol`, `runtime`, `obfuscation` |
-| Infrastructure | `crates/runtime` | network, console, shutdown | `protocol` |
+| Infrastructure | `crates/runtime` | network, console, log, shutdown | `protocol` |
 | Adapter | `crates/obfuscation` | what the current client adds to the protocol, optional | `protocol` |
 | Pure logic | `crates/protocol` | bytes and messages only | nothing of ours |
 

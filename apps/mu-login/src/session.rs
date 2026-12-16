@@ -6,6 +6,7 @@ use protocol::Packet;
 use protocol::login::{Reply, Request, read_request, write_reply};
 use runtime::{CloseReason, Flow, Session};
 use tokio::sync::watch;
+use tracing::debug;
 
 use crate::config::LauncherVersion;
 use crate::directory::{Directory, Selection};
@@ -48,8 +49,14 @@ impl LoginSession {
     fn select_world(&self, code: u16) -> Flow {
         let selection = self.directory.borrow().select(code);
         match selection {
-            Selection::Address { host, port } => reply(&Reply::WorldAddress { host, port }),
-            Selection::Unavailable => Flow::Ignore,
+            Selection::Address { host, port } => {
+                debug!(world = code, "gave the address of the world");
+                reply(&Reply::WorldAddress { host, port })
+            }
+            Selection::Unavailable => {
+                debug!(world = code, "the world cannot be chosen");
+                Flow::Ignore
+            }
         }
     }
 }

@@ -27,6 +27,7 @@
 | Qué trajo cada versión de MU | [historia-de-las-versiones.md](historia-de-las-versiones.md) |
 | Cómo lo resolvieron OpenMU y los emuladores de WoW | [estudio-openmu-y-wow.md](estudio-openmu-y-wow.md) |
 | Caídas, apagado y respaldos | [caidas-y-respaldos.md](caidas-y-respaldos.md) |
+| Registro: qué se anota, dónde y qué no | [registro.md](registro.md) |
 
 ## Evidencia
 - [`servidores/`](servidores): qué hacía cada programa viejo.

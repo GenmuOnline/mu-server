@@ -120,7 +120,7 @@ Con ellas se anota cada campo y la librería escribe la lectura y la escritura, 
 | Pedidos por segundo | `governor` | 26 M | 539 | 0.10.4, diciembre de 2025 | Todavía no. Un contador por conexión son pocas líneas. Mirarla en la etapa 2: trae un limitador por clave para los fallos por cuenta y por dirección |
 | `--config` | `clap` | 335 M | 54.177 | 4.6.10, noviembre | Todavía no. Son 21 crates para un argumento |
 | Una consola más linda | `ratatui`, `rustyline` o `reedline` | | | | Ver [La consola](#la-consola) |
-| Registro a archivos que rotan | `tracing-appender` | 58 M | 1.469 | 0.2.6, diciembre | En la etapa 6 |
+| Registro a archivos que rotan | `tracing-appender` | 58 M | 1.469 | 0.2.6, diciembre | En la etapa 1, pedido del 2026-12-16: ver [registro.md](registro.md) |
 
 ## La consola
 
@@ -269,4 +269,4 @@ Comprobado con `cargo-deny` 0.22.3 y el `deny.toml` de hoy, sobre un proyecto de
 | 1 | `rlimit` y `tempfile`. Si la tarea 7 usa el codec |
 | 2 | `sqlx` y si se acepta Zlib. La pantalla con `ratatui`, que ya está decidida para esta etapa. `argon2`, `uuid`, `regex`, `num_enum`, `bitflags`. `slotmap`. La página de códigos, para `encoding_rs` |
 | 3 y 4 | `rand`, `criterion`, y `pathfinding` contra lo que hace el original |
-| 6 | `tracing-appender`, `clap`. `rustyline` o `reedline`, si la consola de líneas sigue en uso |
+| 6 | `clap`. `rustyline` o `reedline`, si la consola de líneas sigue en uso |
