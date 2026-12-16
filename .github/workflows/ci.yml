@@ -60,7 +60,7 @@ jobs:
           cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres,rustls
           sqlx database create
           sqlx migrate run --source crates/storage/migrations
-          SQLX_OFFLINE=false cargo sqlx prepare --check --workspace
+          SQLX_OFFLINE=false cargo sqlx prepare --check --workspace -- --all-targets
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: cargo build -p mu-login --no-default-features --locked
