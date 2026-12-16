@@ -132,6 +132,14 @@ fn rejects_blocks_that_do_not_fill_a_whole_number() {
 }
 
 #[test]
+fn rejects_a_block_that_holds_only_the_serial() {
+    // Sealed by c3c4_reference.py with the client's keys: serial 0 and nothing after it.
+    let only_the_serial = packet_from_hex("C3 0D 04 89 7C FD 0B 03 21 9C AC C4 F8").unwrap();
+    let opened = Inbound::new().open(only_the_serial);
+    assert_eq!(opened, Err(CipherError::BadLength { length: 1 }));
+}
+
+#[test]
 fn seals_the_entry_to_the_world_as_the_client_opens_it() {
     let sealed = Outbound::new()
         .seal(encrypted_form(ENTER_RESULT, 0xC3).unwrap())
@@ -213,7 +221,9 @@ proptest! {
         }
         bytes.extend_from_slice(&body);
         if let Some(packet) = packet_of(&bytes) {
-            let _ = Inbound::new().open(packet.clone());
+            if let Ok(opened) = Inbound::new().open(packet.clone()) {
+                let _ = (opened.code(), opened.body());
+            }
             let _ = Outbound::new().seal(packet);
         }
     }

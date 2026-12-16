@@ -47,18 +47,19 @@ impl Opener {
     fn decrypt(&mut self, packet: &Packet) -> Result<Packet, CipherError> {
         let kind = packet.kind();
         let clear = self.decrypt_blocks(&packet.as_bytes()[kind.code_offset()..])?;
-        let [serial, rest @ ..] = clear.as_slice() else {
-            return Err(CipherError::BadLength { length: clear.len() });
+        let (serial, content) = match clear.as_slice() {
+            [serial, content @ ..] if !content.is_empty() => (*serial, content),
+            _ => return Err(CipherError::BadLength { length: clear.len() }),
         };
-        if *serial != self.next_serial {
+        if serial != self.next_serial {
             return Err(CipherError::WrongSerial {
                 expected: self.next_serial,
-                found: *serial,
+                found: serial,
             });
         }
         self.next_serial = self.next_serial.wrapping_add(1);
-        let mut bytes = header_for(kind, rest.len() + kind.code_offset())?;
-        bytes.extend_from_slice(rest);
+        let mut bytes = header_for(kind, content.len() + kind.code_offset())?;
+        bytes.extend_from_slice(content);
         Ok(self.without_xor32(kind, bytes))
     }
 
