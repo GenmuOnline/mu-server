@@ -2,7 +2,7 @@
 
 > **Para quien lo ejecute con agentes:** SUB-SKILL OBLIGATORIA: usar superpowers:subagent-driven-development o superpowers:executing-plans, tarea por tarea. Los pasos llevan casillas (`- [ ]`).
 
-**Estado: propuesta del 2026-12-16.** La escribió Claude con lo ya decidido. Lo que propone por su cuenta está marcado, y se aprueba o se cambia al revisar este documento.
+**Estado: aprobado. El usuario lo mergeó el 2026-12-16.** Lo escribió Claude con lo ya decidido. Lo que propuso por su cuenta está marcado, y se aprobó con el resto, sin discutirlo punto por punto: se ajusta con las pruebas.
 
 **Objetivo:** que dos clientes 1.02i originales entren con su cuenta a `mu-world`, creen un personaje y se vean caminar en Lorencia. Las cuentas, los personajes y la lista de mundos viven en PostgreSQL.
 
@@ -46,7 +46,7 @@
 | **Los mapas van convertidos, dentro del repositorio:** un archivo propio en `generations/season-1`, sacado del `Terrain<N>.att` del servidor. Se preguntó por Lorencia; Noria sigue el mismo criterio porque ahí nace la elfa | 2026-12-16, al escribir este plan |
 | **El nombre de un personaje borrado queda reservado** los 30 días | 2026-12-16, al escribir este plan |
 
-**Propuestas de Claude, a aprobar o cambiar con este plan**
+**Propuestas de Claude, aprobadas con este plan**
 
 | Tema | Propuesta | La otra opción |
 |---|---|---|
@@ -61,7 +61,7 @@
 | Cuántos jugadores tiene que aguantar un mundo | **Sin meta: solo lo sabe el usuario.** La tarea 22 mide y anota | Fijar una meta antes |
 
 ## Qué aprueba este plan
-`AGENTS.md` pide preguntar antes de sumar una crate, un programa o una dependencia, y antes de cambiar el esquema o la tabla de arquitectura. **Mergear este plan aprueba lo de esta lista, y nada más.** Lo que aparezca después se pregunta.
+`AGENTS.md` pide preguntar antes de sumar una crate, un programa o una dependencia, y antes de cambiar el esquema o la tabla de arquitectura. **El merge de este plan aprobó lo de esta lista, y nada más.** Lo que aparezca después se pregunta.
 
 | | |
 |---|---|
@@ -142,7 +142,7 @@ mu-server/
 
 **Orden:** el bloque A (tareas 1 a 6) y el B (7 a 9) no dependen entre sí. El C necesita los dos.
 
-**PR abiertos al escribir este plan,** de la limpieza de la etapa 1: el 29 (`LoginLayer` lee la lista con `protocol`), el 30 (anotar qué falló antes de cerrar) y el 31 (`runtime` no conoce las órdenes ni los motivos de `mu-login`). El plan sigue su criterio y usa sus nombres (`command.rs`, `Refused`). Si alguno no entra, la tarea que lo toca hace esa parte.
+**PR de la limpieza de la etapa 1 que este plan toca:** el 29 (`LoginLayer` lee la lista con `protocol`), ya en `main`; el 30 (anotar qué falló antes de cerrar) y el 31 (`runtime` no conoce las órdenes ni los motivos de `mu-login`), abiertos al 2026-12-16. El plan sigue su criterio y usa sus nombres (`command.rs`, `Refused`). Si alguno no entra, la tarea que lo toca hace esa parte.
 
 ---
 

@@ -8,7 +8,7 @@
 3. [Subservidores](subservidores.md): PvP, sin PvP y otros. Y [la entrada](entrada-y-vip.md): qué administra `mu-login`, VIP y cola.
 4. [Resets y tope de puntos](resets.md), [nombres de jugadores](reglas-de-nombres-de-jugadores.md), [errores del 1.02i](errores-del-1.02i.md) y [reconexión](reconexion.md): decidido.
 5. [Etapa 1: la lista de mundos](planes/2026-12-15-etapa-1-lista-de-mundos.md): el plan paso a paso.
-6. [Etapa 2: entrar y caminar](planes/2026-12-16-etapa-2-entrar-y-caminar.md): el plan que sigue. Es una propuesta hasta que se apruebe.
+6. [Etapa 2: entrar y caminar](planes/2026-12-16-etapa-2-entrar-y-caminar.md): el plan que sigue, aprobado el 2026-12-16.
 
 ## Por tema
 

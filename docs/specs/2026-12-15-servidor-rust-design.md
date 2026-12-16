@@ -175,7 +175,7 @@ Esquema en [`schema_draft.sql`](sql/schema_draft.sql), probado en PostgreSQL 18,
 | **5. Sistemas y eventos** | Mezclas, misiones, gremios, Blood Castle, Devil Square y lo propio de MyDll, de a uno | Cada uno, completo, de la entrada al premio |
 | **6. Abrir** | Respaldos, administración y prueba larga con gente | Se puede dejar prendido, y un respaldo se restauró en una máquina limpia |
 
-Cada etapa tiene su propio plan, que se escribe al llegar. El de la primera ya está: [La lista de mundos](planes/2026-12-15-etapa-1-lista-de-mundos.md). El de la segunda está propuesto: [Entrar y caminar](planes/2026-12-16-etapa-2-entrar-y-caminar.md).
+Cada etapa tiene su propio plan, que se escribe al llegar. El de la primera ya está: [La lista de mundos](planes/2026-12-15-etapa-1-lista-de-mundos.md). El de la segunda también: [Entrar y caminar](planes/2026-12-16-etapa-2-entrar-y-caminar.md).
 
 ## Cómo se sabe que juega igual
 Funciones sueltas contra el C++ (solo la durabilidad son 32.768 casos), paquetes contra los capturados, la misma conversación contra los dos servidores, y jugando al cerrar cada etapa.
