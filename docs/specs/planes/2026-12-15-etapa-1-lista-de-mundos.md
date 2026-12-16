@@ -138,9 +138,9 @@ pub fn read_request(packet: &Packet) -> Result<Option<Request>, ReadError>; // N
 pub fn write_reply(reply: &Reply) -> Result<Packet, WriteError>;
 ```
 
-- [ ] **Paso 1:** pasar a `tests/fixtures/connectserver/` los bytes de las conversaciones y de la evidencia, un archivo por mensaje, con una línea que diga de dónde salen. La dirección es siempre `192.0.2.10`. Ya se sacaron los paquetes de parche y el volcado, que llevaban una contraseña.
+- [x] **Paso 1:** pasar a `tests/fixtures/connectserver/` los bytes de las conversaciones y de la evidencia, un archivo por mensaje, con una línea que diga de dónde salen. La dirección es siempre `192.0.2.10`. Ya se sacaron los paquetes de parche y el volcado, que llevaban una contraseña.
 - **Lo que el original atiende y acá no:** `01`, `06` y `07` (otras formas de preguntar la versión), `F4 04` y `F5 00`. El cliente 1.02i no los manda. Dan `None` y se anotan en `docs/differences.md`.
-- [ ] **Paso 2: pruebas que fallan**
+- [x] **Paso 2: pruebas que fallan**
 
 | Entrada | Resultado |
 |---|---|
@@ -155,7 +155,9 @@ pub fn write_reply(reply: &Reply) -> Result<Packet, WriteError>;
 | `WorldAddress { "192.0.2.10", 55901 }` | 22 bytes: `C1 16 F4 03`, la dirección con ceros hasta 16, `5D DA` |
 | `WorldAddress` con 16 letras | `Err`: entran 15 y un cero |
 
-- [ ] **Paso 3:** `cargo test -p protocol`. Falla. **Paso 4:** implementar; leer y escribir por posición, sin structs. **Paso 5:** pasa; commit `protocol: login messages`.
+- [x] **Paso 3:** `cargo test -p protocol`. Falla. **Paso 4:** implementar; leer y escribir por posición, sin structs. **Paso 5:** pasa; commit `protocol: login messages`.
+
+Hecha el 2026-12-16. Una petición `C2` con un código conocido da `None`: los pedidos del cliente son siempre `C1`.
 
 ### Tarea 4: la capa de ofuscación (`obfuscation`)
 
