@@ -40,7 +40,7 @@ se puede apagar.
 
 ## Qué seguimos
 1. **Con el cliente 1.02, los bytes del original, exactos.** No es una elección: si se mueve un byte, el cliente lee mal.
-2. **Ningún struct de Rust se copia directo a la red.** Se lee y se escribe por posición, campo por campo. Los primeros paquetes, a mano; describirlos en un archivo y generar el código entra cuando haya repetición.
+2. **Ningún struct de Rust se copia directo a la red.** Se lee y se escribe por posición, campo por campo. Los paquetes de la etapa 1, a mano. Desde la etapa 2, cada paquete se describe en un archivo de su perfil y el código se genera de ahí: lo decidió el usuario el 2026-12-16, en [`protocolos-por-version.md`](protocolos-por-version.md).
    Además, Rust rechaza tomar la dirección de un campo desalineado (error E0793).
 3. **Los huecos que manda el servidor se escriben en cero, y los que llegan no se miran.** El largo se comprueba antes de leer, sin exigir el relleno del final: el login trae 49 bytes, no 52.
 

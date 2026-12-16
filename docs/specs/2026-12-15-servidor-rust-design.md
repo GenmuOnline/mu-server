@@ -123,7 +123,7 @@ No dice cuántos jugadores aguanta el juego completo: faltan monstruos, combate,
 | sin ofuscación | un cliente sin esa DLL | MuRet compilado sin la capa, y el `main.exe` decompilado |
 
   MuRet está incompleto: sirve para probar rápido, pero ninguna etapa se cierra solo con él.
-- **Se lee y escribe por posición.** Los primeros a mano; el generador entra cuando haya repetición.
+- **Se lee y escribe por posición.** Los de la etapa 1, a mano. Desde la etapa 2, cada paquete se describe en un archivo de su perfil, y de ahí salen el código, la documentación y las pruebas (decidido por el usuario el 2026-12-16): [`protocolos-por-version.md`](protocolos-por-version.md).
 
 ## Datos y reglas en caliente
 

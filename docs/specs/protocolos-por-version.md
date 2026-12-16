@@ -1,15 +1,15 @@
 # Protocolos por versión: cómo se guardan y se documentan
 
-**Estado: propuesta del 2026-12-16, sin aprobar.** No trae código. Las tres decisiones del final son del usuario.
+**Estado: propuesta del 2026-12-16, con sus tres decisiones tomadas por el usuario ese día:** el código sale de los archivos, los textos van en español, y `WorldCode` solo identifica y se hace en la etapa 2. Lo demás lo propone Claude. No trae código.
 
 Pedido del usuario (2026-12-16): que todos los protocolos queden bien documentados y guardados por versión de MU y por tipo de protocolo, porque el 1.02i no tiene los mismos paquetes que una season 2 o 3. Que eso sirva para portar el servidor a versiones futuras. Y tomar lo mejor de OpenMU, de los servidores de WoW y de otros parecidos.
 
 ## En corto
 - **Un perfil por cliente, en una carpeta con su nombre:** `protocols/webzen-1.02i/`. Adentro, una carpeta por tipo de protocolo (`connect`, `game`) y un archivo por mensaje.
 - **Cada archivo dice todo lo del paquete:** código, sentido, campos por posición, cuándo se manda, qué provoca, de dónde se sabe y un ejemplo con bytes reales.
-- **De esos archivos sale la documentación:** una página por mensaje y un índice por perfil que muestra cuánto falta. Con la opción B, también el código y las pruebas.
+- **De esos archivos sale todo lo demás:** el código que lee y escribe, las pruebas, una página por mensaje y un índice por perfil que muestra cuánto falta.
 - **Portar a otra versión es copiar la carpeta, corregirla contra el cliente nuevo y mirar la diferencia.** El perfil viejo no se toca y sus pruebas siguen dando lo mismo.
-- Sigue la [arquitectura D](arquitecturas.md): es su «perfil de protocolo por cliente», con forma concreta. De lo ya escrito, solo puede cambiar la regla 2 de [`paquetes.md`](paquetes.md).
+- Sigue la [arquitectura D](arquitecturas.md): es su «perfil de protocolo por cliente», con forma concreta.
 
 ## Qué hay hoy
 
@@ -61,7 +61,7 @@ Los que ordenan las versiones en una línea (OpenMU, WowPacketParser, vMaNGOS, r
 
 | Palabra | Qué es | Ejemplo |
 |---|---|---|
-| **Perfil** | Un cliente tal como es, identificado por su ejecutable. Tiene nombre, no número de orden | `webzen-1.02i`: el `main.exe` 1.02 (`c32bbd5f`), sin FoxAnti |
+| **Perfil** | Un cliente tal como es, identificado por sus ejecutables. Tiene nombre, no número de orden | `webzen-1.02i`: los dos `main.exe` 1.02 del laboratorio, `c32bbd5f` y `2f16a9c6`, que tienen las mismas instrucciones y distintas constantes (investigación de MuRet). Sin FoxAnti |
 | **Tipo de protocolo** | Cada conversación distinta de un perfil | `transport`: cabeceras y cifrado, en `profile.toml`. `connect`: con `mu-login`. `game`: con `mu-world` |
 | **Mensaje** | Lo que se dice, con un nombre del juego y sin versión | `WorldList` |
 | **Paquete** | Cómo viaja ese mensaje en un perfil | `C2 F4 06`, la cantidad en la posición 5 y los mundos desde la 7 |
@@ -81,7 +81,7 @@ protocols/
     game/
       …
   layers/
-    foxanti/              qué le cambia a qué perfil; se documenta igual
+    obfuscation/          qué le cambia FoxAnti a qué perfil; se documenta igual
 docs/protocols/
   webzen-1.02i/           las páginas y el índice, que salen de lo de arriba
 ```
@@ -131,6 +131,7 @@ bytes  = "C2 00 0B F4 06 00 01 00 00 00 00"
 value  = { worlds = [{ code = 0, load = 0 }] }
 ```
 
+- **Los textos van en español y los nombres en inglés** (decidido por el usuario): los nombres terminan en el código.
 - **`at` es la posición desde el principio del paquete,** como en OpenMU. No se calcula: el cliente 1.02 no alinea ([`paquetes.md`](paquetes.md)).
 - **`hole`** es un hueco: se escribe en cero y al leer no se mira.
 - **`status`** separa lo comprobado contra el ejecutable o una captura (`verified`) de lo deducido (`inferred`).
@@ -150,11 +151,37 @@ webzen-1.02i · game        211 códigos que lee el cliente · 14 descritos · 9
 
 Los datos del boceto son de muestra. El índice es lo que deja ver si «todos los protocolos están documentados».
 
+### El generador
+Que exista lo decidió el usuario, con la opción B. Cómo es, lo propone Claude, y se cierra en el plan.
+
+- **Es un programa del repositorio que se usa al desarrollar.** Lee `protocols/` y escribe archivos. No corre en el servidor, y `crates/protocol` sigue sin tocar archivos.
+- **No suma dependencias:** usa `toml` y `serde`, que el proyecto ya tiene.
+- **Lo que escribe se guarda en el repositorio,** como hacen OpenMU y wow_messages: el Rust en `crates/protocol` y las páginas en `docs/protocols/`. Así el código generado se lee y se revisa como cualquier otro.
+- **El CI lo vuelve a correr y falla si algo cambia.** Hoy un cambio que solo toca `.md` no corre el trabajo de Rust: la tarea que crea el generador suma `docs/protocols/` a lo que lo dispara.
+- **Genera solo lo que el servidor usa:** leer lo que manda el cliente y escribir lo que manda el servidor.
+- **El código generado cumple las reglas del escrito a mano:** las de clippy, sin `unsafe`, errores que dicen qué falló y con qué, y la regla 3 de [`paquetes.md`](paquetes.md) para huecos y largos.
+- **Antes de escribir, revisa los archivos:** que dos campos no se pisen, que entren en el largo, que exista el campo de cantidad de una lista, y que un perfil no tenga dos mensajes con el mismo código y sentido.
+- **De cada ejemplo sale una prueba:** los bytes de un pedido se leen y dan esos valores; los valores de una respuesta se escriben y dan esos bytes.
+- **Lo marcado `manual = true` no genera código.** Genera la página y las pruebas, que corren contra el código escrito a mano.
+- Es un programa nuevo: entra en la tabla de arquitectura de `AGENTS.md` en la tarea que lo crea.
+
 ### Cómo lo usa el código
-- `crates/protocol` conserva lo común (cortar el flujo en paquetes) y los mensajes por su significado. Suma un módulo por perfil, que los lee y los escribe.
-- `game` y los programas hablan en mensajes. No ven códigos ni versiones.
+Propuesta de Claude, sobre cómo lo separa OpenMU.
+
+- `crates/protocol` conserva lo común: las cabeceras y cortar el flujo en paquetes.
+- **Por perfil, un módulo generado:** un tipo por paquete, con sus campos tal como viajan; el código que lo lee o lo escribe; y la tabla que dice qué pedido es cada código.
+- **El paso entre esos tipos y lo que el juego quiere decir se escribe a mano, por perfil.** Ahí queda lo que no es posición: cómo se arma un ítem en 7 bytes, o qué `WorldCode` es un número. OpenMU hace lo mismo: genera los paquetes, y escribe a mano el plugin de cada versión que los llena.
+- **Los archivos no nombran tipos del juego.** Solo tipos de campo y listas de valores declaradas en los mismos archivos.
+- `game` no ve paquetes, códigos ni versiones. `mu-login` usa directo los tipos del perfil, porque en la entrada el paso es casi uno a uno.
+- **El nombre del mensaje es lo que comparten dos perfiles:** `WorldList` se llama igual en los dos, aunque viaje distinto. Por ese nombre se comparan.
 - Un mensaje que el perfil no tiene, no se manda.
 - Elegir el perfil por configuración nace con el segundo perfil. Hoy hay uno y se usa directo.
+
+### De dónde sale la evidencia
+- **No está en este repositorio.** Las capturas del cable, el `main.exe` decompilado y los structs del GameServer están en los repositorios de investigación ([de dónde salen las citas](README.md#de-dónde-salen-las-citas)).
+- **Antes de describir un grupo de paquetes, se trae su evidencia acá, como archivos.** Es lo que hizo la etapa 1 con [`evidencia/connectserver.md`](evidencia/connectserver.md) y sus conversaciones. Es la primera tarea del plan.
+- **Las capturas del cable pasaron por FoxAnti y por el cifrado.** El ejemplo de un paquete del perfil lleva los bytes sin la capa, y dice de qué captura salió.
+- Un paquete sin captura ni lectura del ejecutable queda `inferred` hasta tenerla. Si hace falta capturar con el cliente del usuario, se le pide, como en la tarea 9 de la etapa 1.
 
 ### Portar a otra versión
 1. Copiar la carpeta del perfil más parecido, con el nombre nuevo.
@@ -164,7 +191,10 @@ Los datos del boceto son de muestra. El índice es lo que deja ver si «todos lo
 
 El perfil viejo queda como estaba.
 
-## Las opciones
+## Las opciones que se compararon
+
+> **Elegida por el usuario (2026-12-16): la B.**
+
 En las tres hay perfil, carpeta por tipo, una página por mensaje y ejemplos con bytes. Cambia de dónde sale el código.
 
 | | A. Archivos y código a mano | B. Los archivos generan el código | C. El código anotado es la fuente |
@@ -176,10 +206,12 @@ En las tres hay perfil, carpeta por tipo, una página por mensaje y ejemplos con
 
 **A y B usan los mismos archivos.** Se puede empezar por A y pasar a B sin tirar nada. De C a las otras, no.
 
-**Opinión de Claude:** B, construido en la primera tarea de la etapa 2 con los primeros paquetes del juego: el login de 49 bytes, la lista de personajes, la entrada al mundo y caminar. Son los casos difíciles, y ahí se ve si el formato alcanza. Si el generador cuesta más de lo que ahorra, queda A con los mismos archivos. Es una opinión: A es más barata hoy, y C es la que menos cosas propias agrega.
+**Opinión de Claude, antes de la elección:** B. A es más barata hoy, y C es la que menos cosas propias agrega.
+
+**Cómo se hace la B** (propuesta de Claude): el generador se construye al empezar la etapa 2. Primero con los 7 mensajes de la entrada, que ya están comprobados. Enseguida con los primeros del juego: el login de 49 bytes, la lista de personajes, la entrada al mundo y caminar. Son los casos difíciles, y ahí se ve si el formato alcanza. Si el generador cuesta más de lo que ahorra, se le avisa al usuario: queda la opción A con los mismos archivos.
 
 ## `WorldCode`
-Pregunta que quedó del review de la etapa 1: el código de mundo es un `u16` suelto en cuatro lugares, y `AGENTS.md` pide un tipo propio.
+Pregunta que quedó del review de la etapa 1: el código de mundo es un `u16` suelto en el protocolo, la ofuscación y `mu-login`, y `AGENTS.md` pide un tipo propio.
 
 **Hechos**
 
@@ -198,7 +230,11 @@ Son tres dueños distintos. El 999 es del servidor viejo, no del cliente ni del 
 | B. `WorldCode` no se puede crear arriba de 999 | Un código fuera de rango no puede existir | Mete en un tipo común un número que es de un servidor que no se usa. Otro perfil obliga a cambiarlo. El 20 de la capa igual queda aparte |
 | C. Dejarlo como `u16` | Nada que hacer | No cumple `AGENTS.md` |
 
-**Opinión de Claude:** A, en la misma tarea que le pone el nombre del perfil al módulo, porque esa tarea ya mueve esas constantes. Antes, medir en el `main.exe` qué códigos sabe mostrar: ese es el límite real del perfil.
+> **Elegida por el usuario (2026-12-16): la A, en la etapa 2.**
+
+Se hace en la tarea que crea el módulo del perfil. Ahí el perfil pasa a declarar su límite, y la configuración se lo pregunta a él y a la capa en vez de tener el 999 escrito. El 20 sigue en la capa.
+
+**El número del perfil:** hay que medir en el `main.exe` decompilado qué códigos sabe mostrar; ese es el límite real. Mientras no esté medido, el perfil declara 999, como hoy, y no cambia qué configuraciones cargan. Si el medido es otro, se anota en `docs/differences.md`.
 
 ## Qué queda afuera
 - **Los protocolos internos del servidor viejo** (JoinServer, DataServer, ExDB y los avisos por UDP). El servidor nuevo no los habla. Siguen en [`servidores/`](servidores).
@@ -210,17 +246,18 @@ Son tres dueños distintos. El 999 es del servidor viejo, no del cliente ni del 
 
 | Pieza | Nace cuando |
 |---|---|
-| `protocols/webzen-1.02i/connect/`, con los 7 mensajes de la entrada, y su índice | Se apruebe esto. Son datos y documentos |
-| El generador (B) o la prueba que corre los ejemplos (A) | Primera tarea de la etapa 2, con los primeros paquetes del juego |
-| El módulo de Rust con el nombre del perfil, y `WorldCode` | Esa misma tarea |
-| `layers/foxanti/` | Se documente la capa para el juego |
+| La evidencia de los primeros paquetes del juego, traída a este repositorio | Primera tarea de la etapa 2 |
+| El generador, con `protocols/webzen-1.02i/connect/` y los 7 mensajes de la entrada | La tarea siguiente. Esos mensajes pasan a salir de sus archivos, y los `.hex` de hoy muestran que los bytes no cambiaron |
+| El módulo de Rust del perfil, y `WorldCode` | Esa misma tarea |
+| `protocols/webzen-1.02i/game/`, con los primeros paquetes del juego | Enseguida después. Ahí se ve si el formato alcanza |
+| `layers/obfuscation/` | Se documente la capa para el juego |
 | Elegir el perfil por configuración | Exista el segundo perfil |
 | Compartir entre perfiles | Exista el segundo perfil |
 
-## Si se aprueba, cambia
-- [`paquetes.md`](paquetes.md), regla 2, según la opción elegida.
-- El [diseño](2026-12-15-servidor-rust-design.md): el último punto de «Paquetes» y la línea de `protocol` en «Organización del código».
-- `AGENTS.md`: una línea que diga que un paquete se describe en `protocols/` antes de programarlo.
+## Qué cambia en otros documentos
+- **Ya cambiado, con la elección de la B:** la regla 2 de [`paquetes.md`](paquetes.md), el último punto de «Paquetes» del [diseño](2026-12-15-servidor-rust-design.md), y [`librerias.md`](librerias.md), donde `binrw` y `deku` pasan a descartadas.
+- **En el PR que crea `protocols/`:** la regla de idioma de `AGENTS.md` suma los textos de esos archivos y sus páginas a lo que va en español. Hoy solo nombra specs y planes.
+- **En la tarea que crea el generador:** `AGENTS.md` suma una línea que dice que un paquete se describe en `protocols/` antes de programarlo, y la fila del generador en su tabla. El CI suma el control de lo generado. Antes no, porque hoy esas reglas no se podrían cumplir.
 - El plan de la etapa 2 empieza por esto.
 
 ## Riesgos
@@ -228,14 +265,18 @@ Son tres dueños distintos. El 999 es del servidor viejo, no del cliente ni del 
 | Riesgo | Control |
 |---|---|
 | El formato no alcanza para un paquete raro | La salida a mano, marcada en el archivo. OpenMU la necesitó en 5 archivos y 6 campos, sobre 619 definiciones |
-| El generador cuesta más de lo que ahorra | Se construye con paquetes reales. Si no rinde, queda la opción A con los mismos archivos |
+| El generador cuesta más de lo que ahorra | Se construye con paquetes reales. Si no rinde, se le avisa al usuario y queda la opción A con los mismos archivos |
 | La documentación queda vieja | Sale de los archivos, y el CI comprueba que regenerar no cambie nada |
 | Diseñar de más para otra versión | Hay un solo perfil. Nada del segundo se hace hasta que exista |
 
 ## Decisiones del usuario
-1. **De dónde sale el código:** A, B o C. Opinión de Claude: B.
-2. **Idioma de los textos de cada archivo** («se manda cuando», «qué provoca»). Los nombres van siempre en inglés, porque terminan en el código. En español quedan como el resto de los specs; en inglés los puede leer gente de OpenMU o de otros proyectos. Opinión de Claude: español.
-3. **`WorldCode`:** A, B o C, y si se hace ahora o en la etapa 2. Opinión de Claude: A, en la etapa 2.
+Tomadas el 2026-12-16. En las tres coincidió con la opinión de Claude.
+
+| | Decidido | Lo que se descartó |
+|---|---|---|
+| De dónde sale el código | **B:** los archivos lo generan | Código a mano (A). Structs anotados con `binrw` o `deku` (C) |
+| Idioma de los textos de cada archivo | **Español.** Los nombres, en inglés | Todo en inglés, que podía leer gente de OpenMU o de otros proyectos |
+| `WorldCode` | **Solo identifica, y se hace en la etapa 2** | Hacerlo ahora. Un tope de 999 adentro del tipo. Dejarlo como `u16` |
 
 ## Fuentes
 - OpenMU: `src/Network/Packets/*.xml`, `PacketDefinitions.xsd`, `Generate*.xslt`, `docs/Packets/`, `src/GameServer/MinimumClientAttribute.cs`, `PlugInTypeExtensions.cs`, `RemoteView/ViewPlugInContainer.cs`, `src/Network/PlugIns/`.
