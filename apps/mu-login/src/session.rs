@@ -6,7 +6,7 @@ use protocol::Packet;
 use protocol::login::{Reply, Request, read_request, write_reply};
 use runtime::{CloseReason, Flow, Session};
 use tokio::sync::watch;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::config::LauncherVersion;
 use crate::directory::{Directory, Selection};
@@ -61,9 +61,15 @@ impl LoginSession {
     }
 }
 
-// Only a host over 15 bytes can fail to be written, and the configuration rejects it.
+// The configuration rejects every reply that cannot be written, so a failure here is a bug.
 fn reply(reply: &Reply) -> Flow {
-    write_reply(reply).map_or(Flow::Ignore, |packet| Flow::Reply(vec![packet]))
+    match write_reply(reply) {
+        Ok(packet) => Flow::Reply(vec![packet]),
+        Err(error) => {
+            warn!(%error, "cannot write a reply");
+            Flow::Ignore
+        }
+    }
 }
 
 impl Session for LoginSession {
@@ -75,7 +81,10 @@ impl Session for LoginSession {
         match read_request(&packet) {
             Ok(Some(request)) => self.answer(request),
             Ok(None) => Flow::Ignore,
-            Err(_) => Flow::Close(CloseReason::BadPacket),
+            Err(error) => {
+                debug!(%error, "bad packet");
+                Flow::Close(CloseReason::BadPacket)
+            }
         }
     }
 }

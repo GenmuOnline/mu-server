@@ -9,19 +9,21 @@ pub enum CloseReason {
     NeverAsked,
     Idle,
     WriteTimeout,
+    CannotSend,
     TooManyConnections,
     LauncherVersion,
     Shutdown,
 }
 
 impl CloseReason {
-    pub const ALL: [CloseReason; 9] = [
+    pub const ALL: [CloseReason; 10] = [
         Self::PeerLeft,
         Self::BadPacket,
         Self::TooManyRequests,
         Self::NeverAsked,
         Self::Idle,
         Self::WriteTimeout,
+        Self::CannotSend,
         Self::TooManyConnections,
         Self::LauncherVersion,
         Self::Shutdown,
@@ -35,6 +37,7 @@ impl CloseReason {
             Self::NeverAsked => "never asked",
             Self::Idle => "idle",
             Self::WriteTimeout => "write timeout",
+            Self::CannotSend => "cannot send",
             Self::TooManyConnections => "too many connections",
             Self::LauncherVersion => "launcher version",
             Self::Shutdown => "shutdown",

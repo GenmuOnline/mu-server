@@ -32,15 +32,17 @@ Cambiar `[log]` pide reinicio, y `reload` lo avisa. Un error que no deja arranca
 
 | Nivel | Evento |
 |---|---|
-| warn | el sistema deja abrir menos archivos que `connections`; `reload` falló y sigue la lista anterior; no se pudo aceptar una conexión |
+| warn | el sistema deja abrir menos archivos que `connections`; `reload` falló y sigue la lista anterior; no se pudo aceptar una conexión; el servidor no pudo armar o mandar una respuesta (es un error suyo o de la configuración, no del cliente) |
 | info | escucha, en qué dirección y con cuántos mundos; `reload`, con cuántos mundos y qué pide reinicio; se apaga y por qué (`quit` o una señal); terminó |
-| debug | cada conexión que se cierra, con el motivo; una conexión rechazada por los límites; el mundo que eligió el cliente y si recibió la dirección |
+| debug | cada conexión que se cierra, con el motivo; antes, si hubo un error, qué falló (`bad packet`, `cannot read`, `cannot write`); una conexión rechazada por los límites; el mundo que eligió el cliente y si recibió la dirección |
 
 Los eventos de una conexión llevan la red del cliente, para seguir a uno sin mirar a los demás.
 
+Lo que no pudo mandar el servidor se cuenta aparte en `status` (`cannot send`), para no culpar al cliente con un `bad packet`.
+
 ## Qué no se registra
 - **La dirección completa de un jugador:** solo su red, `192.0.2.0/24` en IPv4 y los primeros 48 bits en IPv6. La del servidor sí.
-- **El contenido de los paquetes.**
+- **El contenido de los paquetes.** De un paquete malo se anota el error: el encabezado, el código o los largos, nunca el resto.
 
 ## Lo que no frena al servidor
 Los archivos los escribe otro hilo. Si el disco se atrasa, hasta `waiting_lines` líneas esperan en memoria (128.000 por defecto, el valor de la librería) y las que siguen se pierden antes que demorar a un jugador. `status` dice cuántas se perdieron.
