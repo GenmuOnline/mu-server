@@ -138,6 +138,9 @@ pub enum ConfigError {
     #[cfg(feature = "obfuscation")]
     #[error("{}: world code {code} is above {highest}, the highest the client can choose with obfuscation", path.display())]
     CodeTooHighForObfuscation { path: PathBuf, code: u16, highest: u16 },
+    #[cfg(feature = "obfuscation")]
+    #[error("{}: world code {code} is above {highest}, and obfuscation stays on until a restart", path.display())]
+    CodeTooHighForRunningObfuscation { path: PathBuf, code: u16, highest: u16 },
     #[error("{}: obfuscation is on but this build has no obfuscation", path.display())]
     ObfuscationNotBuilt { path: PathBuf },
 }
@@ -233,6 +236,25 @@ fn check_obfuscated_code(_code: u16, _obfuscation: bool, _path: PathBuf) -> Resu
     Ok(())
 }
 
+// The layer chosen at the start stays until a restart, whatever the new file says.
+#[cfg(feature = "obfuscation")]
+fn check_running_obfuscation(next: &Config, running: bool, path: &Path) -> Result<(), ConfigError> {
+    let highest = obfuscation::HIGHEST_WORLD_CODE;
+    match next.worlds.iter().find(|world| running && world.code > highest) {
+        Some(world) => Err(ConfigError::CodeTooHighForRunningObfuscation {
+            path: path.to_owned(),
+            code: world.code,
+            highest,
+        }),
+        None => Ok(()),
+    }
+}
+
+#[cfg(not(feature = "obfuscation"))]
+fn check_running_obfuscation(_next: &Config, _running: bool, _path: &Path) -> Result<(), ConfigError> {
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReloadReport {
     pub worlds: usize,
@@ -245,6 +267,7 @@ pub fn reload(
     directory: &watch::Sender<Arc<Directory>>,
 ) -> Result<ReloadReport, ConfigError> {
     let next = load(path)?;
+    check_running_obfuscation(&next, current.client.obfuscation, path)?;
     directory.send_replace(Arc::new(next.directory()));
     Ok(ReloadReport {
         worlds: next.worlds.len(),
@@ -437,6 +460,21 @@ mod tests {
         std::fs::write(&path, edited).expect("edit the file");
         let report = reload(&path, &current, &directory).expect("reload");
         assert_eq!(report.restart_needed, ["client.launcher_version", "limits"]);
+    }
+
+    #[cfg(feature = "obfuscation")]
+    #[test]
+    fn a_reload_keeps_to_the_codes_the_running_obfuscation_can_send() {
+        let path = scratch_file("running-layer", &example());
+        let current = load(&path).expect("good file");
+        let directory = directory_of(&current);
+        let edited = example_with("obfuscation = true", "obfuscation = false").replace("code = 0", "code = 25");
+        std::fs::write(&path, edited).expect("edit the file");
+        let message = reload(&path, &current, &directory)
+            .expect_err("code 25 is refused")
+            .to_string();
+        assert!(message.contains("obfuscation stays on until a restart"), "{message}");
+        assert_eq!(directory.borrow().entries()[0].code, 0);
     }
 
     #[test]

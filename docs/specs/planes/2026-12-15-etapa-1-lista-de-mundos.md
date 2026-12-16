@@ -251,6 +251,7 @@ visible = true
 - [x] **Paso 5:** pasa; commit `mu-login: validated configuration and reload`.
 
 Hecha el 2026-12-16. `config` también se declara solo en pruebas (`#[cfg(test)]`) hasta la tarea 8. Con `--no-default-features` el ejemplo (que trae `obfuscation = true`) se rechaza a propósito, y las pruebas lo corrigen antes de usarlo.
+Corregida el mismo día, en el review de la etapa: `reload` validaba los códigos con la ofuscación del archivo nuevo, y la capa en uso cerraba cada pedido de lista. Ahora los valida también con la que está corriendo.
 
 ### Tarea 7: conexiones (`runtime`) y sesión
 
