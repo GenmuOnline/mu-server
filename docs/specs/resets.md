@@ -7,6 +7,7 @@
 2. **El tope es 64.000 puntos por atributo.** Al llegar no se puede sumar más, ni con el botón ni por comando (`/addstr` y los demás).
 3. El nivel para crear un gremio es configurable, y conviene que dependa de los resets del personaje.
 4. El reset se pide **con `/reset` y con un NPC**, los dos.
+5. Nivel, costo, máximo y todo lo demás se cambian **en Lua**.
 
 ## Cuánto tarda en llenarse
 Con los puntos por nivel del 1.02i y sin borrar los puntos en cada reset:
@@ -42,6 +43,37 @@ En el 1.02i se cuentan desde el nivel 1 y la vitalidad inicial, y en OpenMU desd
 
 **El tope por atributo:** en OpenMU es un dato de cada atributo, y el botón y el comando pasan por el mismo lugar (`IncreaseStatsAction`). Acá igual, con 64.000.
 
+## El reset, en Lua
+Idea del usuario. En OpenMU el reset se configura desde el panel, con una lista de opciones (abajo). Con un script, además, se pueden combinar como se quiera.
+
+```lua
+-- scripts/reset.lua: sample values
+local reset = {}
+
+function reset.requirements(character)
+    local discount = if character.vip > 0 then 0.5 else 1
+    return {
+        level = if character.resets < 10 then 350 else 400,
+        zen = 10_000_000 * (character.resets + 1) * discount,
+        items = { { group = 14, number = 13, amount = 1 } },
+        maximum_resets = 100,
+    }
+end
+
+function reset.result(character)
+    return { level = 1, keep_stats = true, points = 0, go_to_town = true }
+end
+
+return reset
+```
+
+**El script decide; el servidor hace.**
+1. Rust le pregunta al script qué pide, y comprueba nivel, zen e ítems.
+2. Le pregunta qué da, y revisa que tenga sentido: nivel entre 1 y el máximo, puntos que no sean negativos, y el tope de 64.000.
+3. **Cobra y aplica todo junto, o nada.** Un error en el script, o un corte, no puede cobrar sin dar el reset.
+
+El comando y el NPC pasan por el mismo lugar. Al jugador se le dice qué le falta. `reload` valida el script antes de usarlo; si está mal, sigue el anterior.
+
 ## Qué permite configurar OpenMU
 Sirve de lista para elegir (`ResetConfiguration.cs`). Se pide con `/reset` o con un NPC.
 
@@ -64,10 +96,10 @@ Sirve de lista para elegir (`ResetConfiguration.cs`). Se pide con `/reset` o con
 | **Conservar** | Se suman los de cada vuelta, 1.995 | 128 resets |
 | **Como OpenMU** | Vuelven al inicio, y recibe 1.500 × los resets que lleva, para repartir de nuevo | 171 resets |
 
-2. Nivel necesario, costo y máximo de resets.
+2. Con qué valores arranca el script: nivel, costo y máximo. Se cambian cuando quieras.
 3. Si la barra de vida en proporción y los 200 de velocidad están bien.
 
 ## Dónde queda
 - `characters.reset_count`, en el borrador de la base.
-- Lo demás, en archivos que se cambian con `reload`. El tope también.
+- Las reglas, en `scripts/reset.lua`. Los topes, en un archivo de datos. Los dos se cambian con `reload`.
 - El tope lo controla **un solo lugar** del juego, por el que pasan el botón, los comandos y cualquier premio.
