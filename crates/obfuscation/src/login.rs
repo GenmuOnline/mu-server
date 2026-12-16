@@ -1,12 +1,11 @@
-use protocol::{ClientLayer, Kind, LayerError, Packet};
+use protocol::login::{WorldEntry, read_world_list};
+use protocol::{ClientLayer, LayerError, Packet};
 
 /// FoxAnti keeps only the worlds 0 to 20 intact when one is chosen.
 pub const HIGHEST_WORLD_CODE: u16 = 20;
 
-const CODE_WORLDS: u8 = 0xF4;
+const CODE_LAB_LIST: u8 = 0xF4;
 const SUBCODE_LAB_LIST: u8 = 0x02;
-const SUBCODE_CLIENT_LIST: u8 = 0x06;
-const CLIENT_ENTRY_LENGTH: usize = 4;
 const LAB_FILLER: u8 = 0xCC;
 
 /// What the DLL on the player's PC expects from the entry server.
@@ -18,30 +17,26 @@ impl ClientLayer for LoginLayer {
     }
 
     fn outbound(&self, packet: Packet) -> Result<Packet, LayerError> {
-        match (packet.kind(), packet.code(), packet.body()) {
-            (Kind::C2, CODE_WORLDS, [SUBCODE_CLIENT_LIST, entries @ ..]) => lab_list(entries),
-            _ => Ok(packet),
+        match read_world_list(&packet) {
+            Ok(Some(worlds)) => lab_list(&worlds),
+            Ok(None) => Ok(packet),
+            Err(_) => Err(LayerError::Malformed { code: packet.code() }),
         }
     }
 }
 
-fn lab_list(entries: &[u8]) -> Result<Packet, LayerError> {
-    let malformed = || LayerError::Malformed { code: CODE_WORLDS };
-    let (count, worlds) = entries.split_first_chunk::<2>().ok_or_else(malformed)?;
-    let count = usize::from(u16::from_be_bytes(*count));
-    if worlds.len() != count * CLIENT_ENTRY_LENGTH {
-        return Err(malformed());
-    }
-    let count = u8::try_from(count).map_err(|_| malformed())?;
+fn lab_list(worlds: &[WorldEntry]) -> Result<Packet, LayerError> {
+    let unsupported = || LayerError::Unsupported { code: CODE_LAB_LIST };
+    let count = u8::try_from(worlds.len()).map_err(|_| unsupported())?;
     let mut body = vec![SUBCODE_LAB_LIST, count];
-    for world in worlds.chunks_exact(CLIENT_ENTRY_LENGTH) {
-        let (code, load) = ([world[0], world[1]], world[2]);
-        if u16::from_le_bytes(code) > HIGHEST_WORLD_CODE {
-            return Err(malformed());
+    for world in worlds {
+        if world.code > HIGHEST_WORLD_CODE {
+            return Err(unsupported());
         }
-        body.extend_from_slice(&[code[0], code[1], load, LAB_FILLER]);
+        body.extend_from_slice(&world.code.to_le_bytes());
+        body.extend_from_slice(&[world.load, LAB_FILLER]);
     }
-    Packet::long(CODE_WORLDS, &body).map_err(|_| malformed())
+    Packet::long(CODE_LAB_LIST, &body).map_err(|_| unsupported())
 }
 
 #[cfg(test)]
@@ -104,8 +99,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_world_the_client_could_not_choose() {
+    fn refuses_a_world_the_client_could_not_choose_without_calling_it_malformed() {
         let world_21 = long(0xF4, &[0x06, 0x00, 0x01, 0x15, 0x00, 0x00, 0x00]);
-        assert_eq!(LoginLayer.outbound(world_21), Err(LayerError::Malformed { code: 0xF4 }));
+        assert_eq!(
+            LoginLayer.outbound(world_21),
+            Err(LayerError::Unsupported { code: 0xF4 })
+        );
     }
 }
