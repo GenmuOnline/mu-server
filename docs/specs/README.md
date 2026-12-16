@@ -32,7 +32,7 @@
 
 ## Evidencia
 - [`servidores/`](servidores): qué hacía cada programa viejo.
-- [`evidencia/`](evidencia): qué contesta el ConnectServer original, la prueba de carga y el PvP de OpenMU.
+- [`evidencia/`](evidencia): qué contesta el ConnectServer original, qué manda y espera el GameServer (con sus ejemplos en `tests/fixtures/gameserver`), la prueba de carga y el PvP de OpenMU.
 - [`consultas/`](consultas): respuestas de Fable y Astra, a ciegas.
 
 ## De dónde salen las citas

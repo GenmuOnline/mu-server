@@ -107,7 +107,7 @@ Los que dicen «propuesta» no tienen otra base que el criterio de Claude.
 | Personaje borrado | 30 días, con el nombre reservado | Punto 9, y el usuario |
 | Cola de salida por jugador; mensajes por jugador en una vuelta; pedidos por segundo | 64 KiB; 20; 50 | Propuesta; se ajustan en la tarea 22 |
 | Distancia tolerada entre donde el cliente dice estar y donde está | 3 celdas | Propuesta |
-| Alcance de la vista; tiempo por paso; pedido más largo | Los trae la tarea 1 | El GameServer y el cliente |
+| Alcance de la vista; tiempo por paso; pedido más largo | 15 celdas; sin tiempo por paso, pero no menos de 100 ms entre pedidos; 14 pasos | [La evidencia](../evidencia/gameserver.md#lo-que-no-es-paquete). La vista del original es una caja de 15 celdas más un cuadrilátero que no se midió en el cable |
 
 ## En qué fijarse al revisar
 
@@ -154,14 +154,14 @@ mu-server/
 
 **De dónde se trae:** la investigación de MuRet (`Client/docs/research/03-red-y-cifrado.md` y `04-protocolo.md`, en `ealujan/modern-mu-client-season-1` `c77d676`); la sesión real del 2026-10-30 (`reports/gameserver-passive-2026-10-30/`, PR 45 de `mu-online-reverse-lab`); y, de `mu-server-repack-research-102i`, `gameserver/src/reconstructed/win32-vc6/gs_protocol.h`, `gameserver/evidence/keyfiles/`, `mydll-gameserver/decompilacion-completa/reimpl/ANALISIS_FOXANTI_PACKETS.md`, `client-research/analysis/mainexe/scripts/c3c4_reference.py` y `client-research/mu-golden/servidor-en-uso-vm2003/`.
 
-- [ ] **Paso 1: la conversación,** de la conexión a `mu-world` hasta salir, en `gameserver-wire.json`: cada paquete en claro (sin cifrado, sin XOR32 y sin la capa), con su sentido, su orden y de qué captura salió. Sin la cuenta, la contraseña ni los nombres: se reemplazan por `test` y `Tester`.
-- [ ] **Paso 2: una tabla por paquete** en `gameserver.md`, con cada campo y su posición, la función del `main.exe` que lo lee o lo arma, y si está comprobado en el cable o solo leído. Los de esta etapa: `F1 00`, `F1 01`, `F1 02`, `0E`, `71`, `0D`, `F3 00` a `F3 03`, `F3 10`, `F3 30`, `A0`, `12`, `14` y `D3`.
-- [ ] **Paso 3: los resultados que entiende el cliente,** con el texto que muestra para cada uno (`Text.bmd`): los del ingreso (0 a 9, y el genérico 408), los de crear (0, 1, 2) y los de borrar (0, 1, 3 y «otro»).
-- [ ] **Paso 4: el transporte.** Las cuatro claves de SimpleModulus y la de XOR32 comparadas con las constantes de OpenMU; cómo se cuenta el serial; qué C1 del cliente no llevan XOR32.
-- [ ] **Paso 5: la capa del juego.** Qué cambia FoxAnti en cada sentido (el XOR `AA`, los cinco códigos que cambia al mandar, el byte que agrega al `F3 11`) y qué reescribe MyDll en los paquetes de esta etapa (la lista de personajes y los bytes 50 y 51 de la entrada al mundo).
-- [ ] **Paso 6: lo que no es paquete.** Dónde nace cada clase (mapa y celda), con qué vida y maná nace el Dark Lord, qué muestra hoy el repack para crear un Magic Gladiator y un Dark Lord (`Lv01` y `Lv02` de `mx_config.ini`), el alcance de la vista de un jugador, el tiempo por paso, qué manda el GameServer cuando rechaza un camino, los bits de `Terrain<N>.att` que lee el servidor, y qué códigos de mundo sabe mostrar el `main.exe` (`0x4c1860`).
-- [ ] **Paso 7: los `.hex`,** uno por paquete, con una línea que diga de dónde sale. Los C3 con datos privados se arman de nuevo con `c3c4_reference.py`.
-- [ ] **Paso 8:** una lista de lo que quedó deducido y sin comprobar. Commit `docs: evidence for the first game packets`.
+- [x] **Paso 1: la conversación,** de la conexión a `mu-world` hasta salir (la captura no llega a salir: queda hasta caminar), en `gameserver-wire.json`: cada paquete en claro (sin cifrado, sin XOR32 y sin la capa), con su sentido, su orden y de qué captura salió. Sin la cuenta, la contraseña ni los nombres: se reemplazan por `test` y `Tester`.
+- [x] **Paso 2: una tabla por paquete** en `gameserver.md`, con cada campo y su posición, la función del `main.exe` que lo lee o lo arma, y si está comprobado en el cable o solo leído. Los de esta etapa: `F1 00`, `F1 01`, `F1 02`, `0E`, `71`, `0D`, `F3 00` a `F3 03`, `F3 10`, `F3 30`, `A0`, `12`, `14` y `D3`.
+- [x] **Paso 3: los resultados que entiende el cliente,** con el texto que muestra para cada uno (`Text.bmd`): los del ingreso (0 a 9, y el genérico 408), los de crear (0, 1, 2) y los de borrar (0, 1, 3 y «otro»).
+- [x] **Paso 4: el transporte.** Las cuatro claves de SimpleModulus y la de XOR32 comparadas con las constantes de OpenMU (la comparación es la de `paquetes.md`; acá quedan los números); cómo se cuenta el serial; qué C1 del cliente no llevan XOR32.
+- [x] **Paso 5: la capa del juego.** Qué cambia FoxAnti en cada sentido (el XOR `AA`, los cinco códigos que cambia al mandar, el byte que agrega al `F3 11`) y qué reescribe MyDll en los paquetes de esta etapa (la lista de personajes y los bytes 50 y 51 de la entrada al mundo).
+- [x] **Paso 6: lo que no es paquete.** Dónde nace cada clase (mapa y celda), con qué vida y maná nace el Dark Lord, qué muestra hoy el repack para crear un Magic Gladiator y un Dark Lord (`Lv01` y `Lv02` de `mx_config.ini`), el alcance de la vista de un jugador, el tiempo por paso, qué manda el GameServer cuando rechaza un camino, los bits de `Terrain<N>.att` que lee el servidor, y qué códigos de mundo sabe mostrar el `main.exe` (`0x4c1860`).
+- [x] **Paso 7: los `.hex`,** uno por paquete, con una línea que diga de dónde sale. Los C3 con datos privados se arman de nuevo con `c3c4_reference.py`.
+- [x] **Paso 8:** una lista de lo que quedó deducido y sin comprobar. Commit `docs: evidence for the first game packets`.
 
 ### Tarea 2: el generador, con los 7 mensajes de la entrada
 
@@ -755,7 +755,7 @@ fn every_cut_is_logged_with_who_closed_and_the_last_message()
 
 - **Lista:** un registro de `0x22` bytes por personaje. Sin ítems todavía, el equipo va vacío. El byte 4 dice hasta qué clase se puede crear.
 - **Crear:** el nombre cumple el patrón (`regex`); la clase existe y la cuenta cumple lo que pide; va al primer lugar libre. Resultados: 1 creado, 0 rechazado, 2 sin lugar.
-- **Borrar:** pide el código personal, comprobado como la contraseña. Es un borrado suave. Resultados: 1 borrado; código equivocado, el número que manda el GameServer (lo trae la tarea 1; el cliente muestra lo mismo para cualquier otro).
+- **Borrar:** pide el código personal, comprobado como la contraseña. Es un borrado suave. Resultados: 1 borrado; código equivocado, el 2, que es lo que manda el GameServer (el cliente muestra lo mismo para cualquier otro número que no sea 0, 1 ni 3).
 - En `mu-login`: la orden `character restore <nombre>`, y una limpieza por día de lo borrado hace más de 30.
 
 - [ ] **Paso 1: pruebas que fallan,** con el programa real
@@ -784,7 +784,7 @@ fn nothing_is_created_or_deleted_while_the_database_does_not_answer()   // and t
 **Usa:** `storage::{load_character, play_character}`, `ToWorld`, `game::Fact`, `profiles::webzen_1_02i::game`.
 
 - **Al elegir personaje:** se lee de la base, fuera del hilo, y solo si es de la cuenta. Entra al mundo y recibe, en este orden, la entrada (`F3 03`, cifrada) y el inventario (`F3 10`, cifrado y vacío). Al `A0` del cliente se le contesta sin misiones.
-- **`Appeared`** sale como `12` y **`Disappeared`** como `14`. **`Walking`** sale como `D3`, también para el que camina. **`WalkRefused`**, como lo que manda el GameServer en ese caso (tarea 1).
+- **`Appeared`** sale como `12` y **`Disappeared`** como `14`. **`Walking`** sale como `D3`, también para el que camina. **`WalkRefused`**, como lo que manda el GameServer en ese caso: el mismo `D3`, con la celda donde estaba el jugador, sin ningún aviso aparte.
 - El número de cada jugador en los paquetes es el que se le dio en el saludo; se reusa. `PlayerId` no viaja.
 - No se manda la comprobación del ejecutable (`03`): se anota en `docs/differences.md`.
 
