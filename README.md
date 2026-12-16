@@ -69,6 +69,8 @@ It does not play yet: it announces itself in the `worlds` table, renews its row 
 
 One `mu-world` runs per world number. A new one does not take a number that another renewed within `takeover_seconds`: it waits until that time runs out, or starts at once if the old one retired. If another `mu-world` takes the number later, this one stops. Keep `takeover_seconds` equal to `seen_within_seconds` of `mu-login`.
 
+`shutdown [seconds]` waits `longest_countdown_seconds` of `[shutdown]` at most; a longer wait is refused and the world keeps running.
+
 ## Run it with Docker
 
 ```sh

@@ -19,6 +19,8 @@ pub struct Config {
     #[serde(default)]
     pub registry: RegistryConfig,
     #[serde(default)]
+    pub shutdown: ShutdownConfig,
+    #[serde(default)]
     pub log: LogConfig,
     #[serde(default)]
     pub console: ConsoleConfig,
@@ -78,6 +80,32 @@ impl From<&RegistryConfig> for crate::registry::RegistrySettings {
             renew_every: Duration::from_secs(config.renew_seconds.get()),
             takeover_after: Duration::from_secs(config.takeover_seconds.get()),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ShutdownConfig {
+    /// `shutdown N` refuses a longer N.
+    pub longest_countdown_seconds: NonZeroU64,
+}
+
+const LONGEST_COUNTDOWN_SECONDS: NonZeroU64 = match NonZeroU64::new(3600) {
+    Some(seconds) => seconds,
+    None => panic!("checked when compiling"),
+};
+
+impl Default for ShutdownConfig {
+    fn default() -> Self {
+        Self {
+            longest_countdown_seconds: LONGEST_COUNTDOWN_SECONDS,
+        }
+    }
+}
+
+impl ShutdownConfig {
+    pub fn longest_countdown(&self) -> Duration {
+        Duration::from_secs(self.longest_countdown_seconds.get())
     }
 }
 
@@ -194,6 +222,8 @@ mod tests {
         assert_eq!(config.registry, RegistryConfig::default());
         assert_eq!(config.registry.renew_seconds.get(), 10);
         assert_eq!(config.registry.takeover_seconds.get(), 30);
+        assert_eq!(config.shutdown, ShutdownConfig::default());
+        assert_eq!(config.shutdown.longest_countdown(), Duration::from_secs(3600));
     }
 
     #[test]
@@ -255,6 +285,7 @@ mod tests {
                        [client]\nlisten = \"127.0.0.1:55902\"\n";
         let config = parse(minimal).expect("minimal file");
         assert_eq!(config.registry, RegistryConfig::default());
+        assert_eq!(config.shutdown, ShutdownConfig::default());
         assert_eq!(config.log, LogConfig::default());
         assert_eq!(config.console, ConsoleConfig::default());
         assert_eq!(config.database, DatabaseConfig::default());

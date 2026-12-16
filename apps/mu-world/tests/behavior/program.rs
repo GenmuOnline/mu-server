@@ -94,6 +94,18 @@ fn send_terminate(running: &Running) {
     assert!(status.success());
 }
 
+fn read_stdout(running: &mut Running) -> String {
+    let mut answers = String::new();
+    running
+        .child
+        .stdout
+        .as_mut()
+        .expect("piped stdout")
+        .read_to_string(&mut answers)
+        .expect("stdout");
+    answers
+}
+
 #[sqlx::test]
 async fn is_listed_closed_and_empty_once_it_starts(pool: PgPool) {
     let _running = start("listed", Some(&url_of(&pool)));
@@ -135,6 +147,21 @@ async fn a_shutdown_with_seconds_stops_it_after_them(pool: PgPool) {
     assert!(wait_for_exit(&mut running).success());
     assert!(asked.elapsed() >= Duration::from_millis(900), "{:?}", asked.elapsed());
     assert_left_closed(&pool).await;
+}
+
+#[sqlx::test]
+async fn a_shutdown_past_the_longest_countdown_is_refused_and_the_world_keeps_running(pool: PgPool) {
+    let mut running = start("far-shutdown", Some(&url_of(&pool)));
+    wait_until_listed(&pool).await;
+
+    type_into(&mut running, "shutdown 3601\nshutdown 18446744073709551615\n");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(running.child.try_wait().expect("wait").is_none(), "mu-world stopped");
+    type_into(&mut running, "quit\n");
+
+    assert!(wait_for_exit(&mut running).success());
+    let answers = read_stdout(&mut running);
+    assert_eq!(answers.matches("3600 s at most").count(), 2, "{answers}");
 }
 
 #[sqlx::test]
