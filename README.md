@@ -29,10 +29,24 @@ It answers the original ConnectServer: the greeting, the world list and the addr
 | `worlds` | the worlds and their state |
 | `status` | connections, how many were closed for each reason, and log lines lost |
 | `reload` | reads the file again; if it is wrong, the previous list stays and the error names the line |
+| `account create <account>` | creates an account; the password and the personal code are asked on the next lines, hidden, and never reach the history, the log or the screen |
+| `account password <account>` | asks for a new password |
+| `account ban <account> [days]` | bans for that many days, or until it is lifted |
+| `account unban <account>` | lifts the ban |
+| `account show <account>` | when it was created and whether it is banned |
 | `help` | the list of commands |
 | `quit` | stops the server (Ctrl+C and SIGTERM do the same) |
 
-A new `listen`, `obfuscation`, `launcher_version`, `[limits]`, `[log]` or `[console]` needs a restart; `reload` says so. Without standard input (as a service) it keeps running.
+The account commands need PostgreSQL. `[database]` names the variable that holds its address (`DATABASE_URL` by default; the address itself never goes in the file). `mu-login` starts without waiting for the database, creates its tables the first time it answers, and says "the database does not answer" while it does not.
+
+```sh
+docker compose up -d postgres
+export DATABASE_URL=postgres://postgres:<password>@127.0.0.1:5432/mu
+```
+
+An account name has 1 to 10 letters or digits; a password and a personal code, 1 to 10 characters without accents (the client sends bytes in its own code page, not UTF-8).
+
+A new `listen`, `obfuscation`, `launcher_version`, `[limits]`, `[log]`, `[console]` or `[database]` needs a restart; `reload` says so. Without standard input (as a service) it keeps running.
 
 In a terminal the console is a line editor: arrows for the history, Tab to complete and list the commands, the rest of the command in gray (right arrow takes it), green for a command and red for a word that is not one. Without a terminal, or with `interactive = false` in `[console]`, it reads plain lines. `history_file` in `[console]` keeps the history between runs; `NO_COLOR` turns the colors off. Details in [registro.md](docs/specs/registro.md#la-consola).
 

@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 use super::commands::CommandSpec;
 use super::editing::{CommandHighlighter, CommandHinter};
 use super::log_sink::LogSink;
+use super::secret::Mask;
 use super::{ConsoleSettings, Reply};
 
 const MENU: &str = "completion_menu";
@@ -27,9 +28,16 @@ pub(super) struct Terminal {
     break_signal: Arc<AtomicBool>,
 }
 
+/// What the program tells the editor after a line: the answer, or that it needs a secret.
+enum Turn {
+    Answer(Reply),
+    Secret(String),
+}
+
 /// What the program keeps to answer the editor and to close it.
 pub(super) struct Editing {
-    replies: Sender<Reply>,
+    turns: Sender<Turn>,
+    secrets: mpsc::Receiver<Option<String>>,
     break_signal: Arc<AtomicBool>,
     thread: JoinHandle<()>,
 }
@@ -69,15 +77,22 @@ impl Terminal {
 
     /// Reads on its own thread, because the editor blocks.
     pub(super) fn start(self, lines: mpsc::Sender<String>) -> Editing {
-        let (replies, receiver) = channel();
+        let (turns, receiver) = channel();
+        let (secrets_sender, secrets) = mpsc::channel(1);
         let break_signal = Arc::clone(&self.break_signal);
         let thread = thread::spawn(move || {
             let logs = self.logs.clone();
-            read_until_the_end(self, &lines, &receiver);
+            let channels = Channels {
+                lines,
+                secrets: secrets_sender,
+                turns: receiver,
+            };
+            read_until_the_end(self, &channels);
             print_all(&logs.close());
         });
         Editing {
-            replies,
+            turns,
+            secrets,
             break_signal,
             thread,
         }
@@ -86,13 +101,19 @@ impl Terminal {
 
 impl Editing {
     pub(super) fn answer(&self, reply: Reply) {
-        let _ = self.replies.send(reply);
+        let _ = self.turns.send(Turn::Answer(reply));
+    }
+
+    /// `None` when the operator gave up with Ctrl+C or Ctrl+D, or the editor is gone.
+    pub(super) async fn ask_secret(&mut self, prompt: &str) -> Option<String> {
+        self.turns.send(Turn::Secret(prompt.to_owned())).ok()?;
+        self.secrets.recv().await.flatten()
     }
 
     /// Gives the terminal back as it was, also with the prompt waiting for a key.
     pub(super) fn close(self) {
         self.break_signal.store(true, Ordering::Release);
-        drop(self.replies);
+        drop(self.turns);
         let _ = self.thread.join();
     }
 }
@@ -140,7 +161,14 @@ fn with_history(editor: Reedline, settings: &ConsoleSettings) -> Reedline {
     }
 }
 
-fn read_until_the_end(mut terminal: Terminal, lines: &mpsc::Sender<String>, replies: &Receiver<Reply>) {
+/// The ways the editor thread talks to the program.
+struct Channels {
+    lines: mpsc::Sender<String>,
+    secrets: mpsc::Sender<Option<String>>,
+    turns: Receiver<Turn>,
+}
+
+fn read_until_the_end(mut terminal: Terminal, channels: &Channels) {
     loop {
         let line = match terminal.editor.read_line(&terminal.prompt) {
             Ok(Signal::Success(line)) => line,
@@ -155,26 +183,48 @@ fn read_until_the_end(mut terminal: Terminal, lines: &mpsc::Sender<String>, repl
                 return;
             }
         };
-        if lines.blocking_send(line).is_err() || !wait_for_the_answer(&terminal.logs, replies) {
+        if channels.lines.blocking_send(line).is_err() || !wait_for_the_answer(&terminal, channels) {
             return;
         }
     }
 }
 
 /// Prints what happens meanwhile, so the prompt does not hide the log. False when the program is done with the console.
-fn wait_for_the_answer(logs: &LogSink, replies: &Receiver<Reply>) -> bool {
+fn wait_for_the_answer(terminal: &Terminal, channels: &Channels) -> bool {
     loop {
-        match replies.recv_timeout(POLL) {
-            Ok(reply) => {
-                print_all(&logs.take());
+        match channels.turns.recv_timeout(POLL) {
+            Ok(Turn::Answer(reply)) => {
+                print_all(&terminal.logs.take());
                 if let Some(text) = reply {
                     println!("{text}");
                 }
                 return true;
             }
-            Err(RecvTimeoutError::Timeout) => print_all(&logs.take()),
+            Ok(Turn::Secret(prompt)) => {
+                let typed = read_secret(&prompt, &terminal.break_signal);
+                if channels.secrets.blocking_send(typed).is_err() {
+                    return false;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => print_all(&terminal.logs.take()),
             Err(RecvTimeoutError::Disconnected) => return false,
         }
+    }
+}
+
+/// An editor of its own, so what is typed never reaches the history of the commands or the screen.
+fn read_secret(prompt: &str, break_signal: &Arc<AtomicBool>) -> Option<String> {
+    let mut editor = Reedline::create()
+        .with_break_signal(Arc::clone(break_signal))
+        .with_ansi_colors(false)
+        .with_highlighter(Box::new(Mask));
+    let prompt = DefaultPrompt::new(
+        DefaultPromptSegment::Basic(prompt.to_owned()),
+        DefaultPromptSegment::Empty,
+    );
+    match editor.read_line(&prompt) {
+        Ok(Signal::Success(line)) => Some(line),
+        _ => None,
     }
 }
 

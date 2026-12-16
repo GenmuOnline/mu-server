@@ -29,6 +29,25 @@ pub enum NewAccount {
     NameTaken,
 }
 
+/// Whether an account may log in, and until when it may not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ban {
+    None,
+    /// The moment it ends, as `YYYY-MM-DD HH:MM UTC`.
+    Until(String),
+    Forever,
+}
+
+/// What an operator reads about an account; never the hashes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountSummary {
+    pub id: AccountId,
+    pub login_name: String,
+    pub ban: Ban,
+    /// As `YYYY-MM-DD HH:MM UTC`.
+    pub created_at: String,
+}
+
 impl Database {
     pub async fn create_account(
         &self,
@@ -70,6 +89,28 @@ impl Database {
         }))
     }
 
+    pub async fn find_account(&self, login_name: &str) -> Result<Option<AccountSummary>, StorageError> {
+        let found = sqlx::query!(
+            r#"SELECT id, login_name,
+                      COALESCE(banned_until > now(), false) AS "is_banned!",
+                      COALESCE(banned_until = 'infinity', false) AS "is_forever!",
+                      to_char(banned_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI "UTC"') AS ban_ends_at,
+                      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI "UTC"') AS "created_at!"
+               FROM accounts
+               WHERE lower(login_name) = lower($1)"#,
+            login_name,
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| classify("find_account", &error))?;
+        Ok(found.map(|row| AccountSummary {
+            id: AccountId(row.id),
+            login_name: row.login_name,
+            ban: ban_of(row.is_banned, row.is_forever, row.ban_ends_at),
+            created_at: row.created_at,
+        }))
+    }
+
     pub async fn change_password(&self, account: AccountId, password_hash: &str) -> Result<(), StorageError> {
         sqlx::query!(
             "UPDATE accounts SET password_hash = $2 WHERE id = $1",
@@ -105,6 +146,14 @@ impl Database {
             .await
             .map_err(|error| classify("lift_ban", &error))?;
         Ok(())
+    }
+}
+
+fn ban_of(is_banned: bool, is_forever: bool, ends_at: Option<String>) -> Ban {
+    match (is_banned, is_forever, ends_at) {
+        (true, true, _) => Ban::Forever,
+        (true, false, Some(ends_at)) => Ban::Until(ends_at),
+        _ => Ban::None,
     }
 }
 
