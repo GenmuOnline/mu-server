@@ -46,9 +46,40 @@ impl CloseReason {
 }
 
 #[derive(Default)]
+struct ClosedByReason {
+    peer_left: AtomicU64,
+    bad_packet: AtomicU64,
+    too_many_requests: AtomicU64,
+    never_asked: AtomicU64,
+    idle: AtomicU64,
+    write_timeout: AtomicU64,
+    cannot_send: AtomicU64,
+    too_many_connections: AtomicU64,
+    refused: AtomicU64,
+    shutdown: AtomicU64,
+}
+
+impl ClosedByReason {
+    fn counter(&self, reason: CloseReason) -> &AtomicU64 {
+        match reason {
+            CloseReason::PeerLeft => &self.peer_left,
+            CloseReason::BadPacket => &self.bad_packet,
+            CloseReason::TooManyRequests => &self.too_many_requests,
+            CloseReason::NeverAsked => &self.never_asked,
+            CloseReason::Idle => &self.idle,
+            CloseReason::WriteTimeout => &self.write_timeout,
+            CloseReason::CannotSend => &self.cannot_send,
+            CloseReason::TooManyConnections => &self.too_many_connections,
+            CloseReason::Refused => &self.refused,
+            CloseReason::Shutdown => &self.shutdown,
+        }
+    }
+}
+
+#[derive(Default)]
 struct Counters {
     open: AtomicUsize,
-    closed: [AtomicU64; CloseReason::ALL.len()],
+    closed: ClosedByReason,
 }
 
 /// How many connections there are and how many were closed for each reason. Clones share the counts.
@@ -63,11 +94,11 @@ impl Stats {
     }
 
     pub fn closed(&self, reason: CloseReason) -> u64 {
-        self.counters.closed[reason as usize].load(Ordering::Relaxed)
+        self.counters.closed.counter(reason).load(Ordering::Relaxed)
     }
 
     pub(crate) fn record_close(&self, reason: CloseReason) {
-        self.counters.closed[reason as usize].fetch_add(1, Ordering::Relaxed);
+        self.counters.closed.counter(reason).fetch_add(1, Ordering::Relaxed);
     }
 
     pub(crate) fn connection_opened(&self) {
@@ -81,7 +112,7 @@ impl Stats {
 
 #[cfg(test)]
 mod tests {
-    use super::CloseReason;
+    use super::{CloseReason, Stats};
 
     // No wildcard arm: a new reason stops compiling here until it is given a place, in ALL too.
     fn place(reason: CloseReason) -> usize {
@@ -103,9 +134,13 @@ mod tests {
     fn every_reason_has_its_own_counter_and_its_own_line_in_the_status() {
         for (listed, reason) in CloseReason::ALL.into_iter().enumerate() {
             assert_eq!(place(reason), listed, "{} is out of place in ALL", reason.name());
+            let stats = Stats::default();
+            stats.record_close(reason);
+            let counted = CloseReason::ALL.map(|other| stats.closed(other));
+            let only_its_own = CloseReason::ALL.map(|other| u64::from(other == reason));
             assert_eq!(
-                reason as usize,
-                listed,
+                counted,
+                only_its_own,
                 "{} counts in another reason's place",
                 reason.name()
             );
