@@ -17,6 +17,7 @@
 | Por qué dos programas | [programas.md](programas.md) |
 | Conexiones: el original, OpenMU, TrinityCore y AzerothCore | [conexiones.md](conexiones.md) |
 | Paquetes del 1.02i | [paquetes.md](paquetes.md) |
+| Motor de Lua | [motor-de-lua.md](motor-de-lua.md) |
 | Base de datos y nombres | [base-de-datos.md](base-de-datos.md), [nombres.md](nombres.md), [`sql/`](sql) |
 | Qué se toma del 1.02i y qué no | [que-se-rescata.md](que-se-rescata.md) |
 | Qué trajo cada versión de MU | [historia-de-las-versiones.md](historia-de-las-versiones.md) |
