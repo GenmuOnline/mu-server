@@ -32,7 +32,9 @@ It answers the original ConnectServer: the greeting, the world list and the addr
 | `help` | the list of commands |
 | `quit` | stops the server (Ctrl+C and SIGTERM do the same) |
 
-A new `listen`, `obfuscation`, `launcher_version` or `[limits]` needs a restart; `reload` says so. Without standard input (as a service) it keeps running.
+A new `listen`, `obfuscation`, `launcher_version`, `[limits]` or `[log]` needs a restart; `reload` says so. Without standard input (as a service) it keeps running.
+
+The log goes to standard error, and with `directory` in `[log]` also to one JSON file a day, ready for Grafana or CloudWatch agents. `level = "debug"` adds each connection, with the client's network but not its address. Details in [registro.md](docs/specs/registro.md).
 
 To try it without a client, ask for the list with `printf '\xc1\x04\xf4\x02' | nc 127.0.0.1 44405 | xxd`.
 

@@ -19,3 +19,8 @@ host = "192.0.2.10"
 port = 55901
 state = "open"                   # "open", "full" or "closed"
 visible = true
+
+[log]
+level = "info"                   # "error", "warn", "info", "debug" or "trace"
+# directory = "logs"             # also one JSON file a day there; the console always shows the log
+files_kept = 14                  # 0 keeps them all

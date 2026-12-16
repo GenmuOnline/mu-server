@@ -19,6 +19,8 @@ pub struct Config {
     pub client: ClientConfig,
     #[serde(default)]
     pub limits: LimitsConfig,
+    #[serde(default)]
+    pub log: LogConfig,
     #[serde(default, rename = "world")]
     pub worlds: Vec<WorldConfig>,
 }
@@ -95,6 +97,51 @@ impl From<&LimitsConfig> for runtime::Limits {
             first_request: Duration::from_secs(config.first_request_seconds),
             idle: Duration::from_secs(config.idle_seconds),
             write: Duration::from_secs(config.write_seconds),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LogConfig {
+    pub level: LogLevel,
+    pub directory: Option<PathBuf>,
+    pub files_kept: usize,
+}
+
+impl Default for LogConfig {
+    fn default() -> Self {
+        Self {
+            level: LogLevel::Info,
+            directory: None,
+            files_kept: 14,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+impl From<&LogConfig> for runtime::LogSettings {
+    fn from(config: &LogConfig) -> Self {
+        let level = match config.level {
+            LogLevel::Error => tracing::Level::ERROR,
+            LogLevel::Warn => tracing::Level::WARN,
+            LogLevel::Info => tracing::Level::INFO,
+            LogLevel::Debug => tracing::Level::DEBUG,
+            LogLevel::Trace => tracing::Level::TRACE,
+        };
+        Self {
+            level,
+            directory: config.directory.clone(),
+            files_kept: config.files_kept,
         }
     }
 }
@@ -289,6 +336,9 @@ fn restart_needed(current: &Config, next: &Config) -> Vec<&'static str> {
     if current.limits != next.limits {
         names.push("limits");
     }
+    if current.log != next.log {
+        names.push("log");
+    }
     names
 }
 
@@ -359,6 +409,24 @@ mod tests {
         assert_eq!(config.limits.first_request_seconds, 30);
         assert_eq!(config.limits.idle_seconds, 180);
         assert_eq!(config.limits.write_seconds, 10);
+    }
+
+    #[test]
+    fn logs_to_the_console_only_by_default() {
+        let minimal = "[client]\nlisten = \"127.0.0.1:44405\"\nobfuscation = false\nlauncher_version = \"0.97.02\"\n";
+        let config = parse_text(minimal).expect("minimal file");
+        let expected = LogConfig {
+            level: LogLevel::Info,
+            directory: None,
+            files_kept: 14,
+        };
+        assert_eq!(config.log, expected);
+    }
+
+    #[test]
+    fn rejects_an_unknown_log_level() {
+        let message = message_of(&example_with("level = \"info\"", "level = \"loud\""));
+        assert!(message.contains("unknown variant `loud`"), "{message}");
     }
 
     #[test]
@@ -475,6 +543,16 @@ mod tests {
             .to_string();
         assert!(message.contains("obfuscation stays on until a restart"), "{message}");
         assert_eq!(directory.borrow().entries()[0].code, 0);
+    }
+
+    #[test]
+    fn a_changed_log_asks_for_a_restart() {
+        let path = scratch_file("log", &example());
+        let current = load(&path).expect("good file");
+        let directory = directory_of(&current);
+        std::fs::write(&path, example_with("level = \"info\"", "level = \"debug\"")).expect("edit the file");
+        let report = reload(&path, &current, &directory).expect("reload");
+        assert_eq!(report.restart_needed, ["log"]);
     }
 
     #[test]

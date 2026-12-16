@@ -7,7 +7,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{Duration, sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
+use tracing::{Instrument, debug, debug_span, warn};
 
+use crate::client_network::ClientNetwork;
 use crate::connection::Connection;
 use crate::limits::{Limits, Places};
 use crate::stats::{CloseReason, Stats};
@@ -54,7 +56,10 @@ pub async fn serve<S: Session>(
             () = acceptor.shutdown.cancelled() => break,
             accepted = listener.accept() => match accepted {
                 Ok((stream, address)) => acceptor.admit(stream, address),
-                Err(_) => sleep(ACCEPT_ERROR_PAUSE).await,
+                Err(error) => {
+                    warn!(%error, "cannot accept a connection");
+                    sleep(ACCEPT_ERROR_PAUSE).await;
+                }
             },
         }
     }
@@ -73,11 +78,13 @@ struct Acceptor<F> {
 
 impl<S: Session, F: Fn(SocketAddr) -> S> Acceptor<F> {
     fn admit(&self, stream: TcpStream, address: SocketAddr) {
+        let client = ClientNetwork::of(address.ip());
         let Some(place) = self
             .places
             .take(address.ip(), &self.service.limits, &self.service.stats)
         else {
             self.service.stats.record_close(CloseReason::TooManyConnections);
+            debug!(%client, "connection refused: too many connections");
             return;
         };
         if stream.set_nodelay(true).is_err() {
@@ -87,10 +94,13 @@ impl<S: Session, F: Fn(SocketAddr) -> S> Acceptor<F> {
         let layer = Arc::clone(&self.service.layer);
         let connection = Connection::new(stream, session, layer, self.service.limits);
         let (stats, shutdown) = (self.service.stats.clone(), self.shutdown.clone());
-        self.tracker.spawn(async move {
+        let served = async move {
             let reason = connection.run(&shutdown).await;
             stats.record_close(reason);
+            debug!(reason = reason.name(), "connection closed");
             drop(place);
-        });
+        };
+        self.tracker
+            .spawn(served.instrument(debug_span!("connection", %client)));
     }
 }
