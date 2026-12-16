@@ -165,7 +165,7 @@ Hecha el 2026-12-16. Una petición `C2` con un código conocido da `None`: los p
 
 **Usa:** `protocol::{ClientLayer, Packet}`. **Deja listo:** `pub struct LoginLayer;` que implementa `ClientLayer`, y `pub const HIGHEST_WORLD_CODE: u16 = 20;`
 
-- [ ] **Paso 1: pruebas que fallan**
+- [x] **Paso 1: pruebas que fallan**
 
 ```rust
 #[test] fn rewrites_the_list_as_the_lab_sends_it()   // C2000BF406 0001 00000000 -> C2000AF402 01 000000CC
@@ -175,7 +175,9 @@ Hecha el 2026-12-16. Una petición `C2` con un código conocido da `None`: los p
 #[test] fn rejects_a_list_whose_count_does_not_match_its_length()
 ```
 
-- [ ] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa, y `cargo build -p mu-login --no-default-features` también. **Paso 5:** commit `obfuscation: the list in the shape the DLL expects`.
+- [x] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa, y `cargo build -p mu-login --no-default-features` también. **Paso 5:** commit `obfuscation: the list in the shape the DLL expects`.
+
+Hecha el 2026-12-16. Además de lo pedido, la capa rechaza un mundo con código mayor que 20, que el cliente no podría elegir.
 
 ### Tarea 5: el directorio de mundos
 
