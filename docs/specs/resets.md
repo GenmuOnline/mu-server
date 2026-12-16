@@ -35,9 +35,9 @@ En el 1.02i se cuentan desde el nivel 1 y la vitalidad inicial, y en OpenMU desd
 
 **Cómo lo resuelve OpenMU:** no toca la vida. El servidor usa la real, y al cliente original le manda 65.535 como mucho (`AttributeValueExtensions.cs`). Sin ese recorte, dicen, 290.505 se vería como 28.361. A su propio cliente le manda el número entero.
 
-**El problema de recortar:** ese Dark Knight pierde dos tercios de la vida sin que la barra se mueva.
+**Decidido por el usuario (2026-12-16): igual que OpenMU.** El servidor usa la vida real, y al cliente se le manda 65.535 como mucho. Lo mismo con el maná.
 
-**Propuesta: lo de OpenMU, pero en proporción.** El servidor usa la vida real. Si el máximo pasa de 65.535, al cliente se le mandan los dos números achicados por igual: con la mitad de la vida se ve la mitad de la barra. El número deja de ser el real; la barra, no miente nunca. Lo mismo para el maná.
+Consecuencia: ese Dark Knight ve la barra llena hasta que le quedan 65.535, un tercio de su vida. Después baja normal.
 
 **La velocidad de ataque:** OpenMU la frena en 200, la física y la mágica (`Stats.cs`). El 1.02i no tiene tope: un Dark Knight con 64.000 de agilidad tendría 4.266. **Propuesta: 200, configurable.**
 
@@ -97,7 +97,7 @@ Sirve de lista para elegir (`ResetConfiguration.cs`). Se pide con `/reset` o con
 | **Como OpenMU** | Vuelven al inicio, y recibe 1.500 × los resets que lleva, para repartir de nuevo | 171 resets |
 
 2. Con qué valores arranca el script: nivel, costo y máximo. Se cambian cuando quieras.
-3. Si la barra de vida en proporción y los 200 de velocidad están bien.
+3. Si los 200 de velocidad de ataque están bien.
 
 ## Dónde queda
 - `characters.reset_count`, en el borrador de la base.
