@@ -17,11 +17,13 @@ Merge only when every check that started is green. Only the repository owner may
 ## Commands
 
 ```sh
-cargo test -p <crate>                           # while working
+cargo test -p <crate>                           # while working; `storage` needs the database: docker compose up -d postgres
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build -p mu-login --no-default-features   # must also build without obfuscation
+DATABASE_URL=postgres://postgres:<password>@127.0.0.1:5432/mu   # for `cargo test` and sqlx; the password is in .env
+cargo sqlx prepare --workspace                  # after changing a query; commit .sqlx/; requires sqlx-cli
 cargo deny check                                # licenses; requires cargo-deny
 docs/specs/sql/check_schema.sh                  # schema; requires Docker and Node
 ```
@@ -35,6 +37,7 @@ Dependencies point inward: apps wire things together, the inner crates know noth
 |---|---|---|---|
 | Programs | `apps/mu-login` | configuration and wiring | `protocol`, `runtime`, `obfuscation` |
 | Infrastructure | `crates/runtime` | network, console, log, shutdown | `protocol` |
+| Infrastructure | `crates/storage` | PostgreSQL: every query and the migrations | nothing of ours |
 | Adapter | `crates/obfuscation` | what the current client adds to the protocol, optional | `protocol` |
 | Pure logic | `crates/protocol` | bytes and messages only | nothing of ours |
 

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE accounts\n             SET banned_until = CASE WHEN $2::bigint IS NULL THEN 'infinity'::timestamptz\n                                     ELSE now() + $2::bigint * interval '1 day' END\n             WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d467de4fc6752ec4cd6c32821f96b6468c4cca0d22964f8e6b86d7b508710963"
+}
