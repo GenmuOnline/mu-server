@@ -178,6 +178,7 @@ Hecha el 2026-12-16. Una petición `C2` con un código conocido da `None`: los p
 - [x] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa, y `cargo build -p mu-login --no-default-features` también. **Paso 5:** commit `obfuscation: the list in the shape the DLL expects`.
 
 Hecha el 2026-12-16. Además de lo pedido, la capa rechaza un mundo con código mayor que 20, que el cliente no podría elegir.
+Corregida el mismo día, en el review de la etapa: la carga iba en el byte 7, donde va el byte alto del código, y FoxAnti la lee en el 8. Con ofuscación, un mundo lleno o cerrado llegaba al cliente como abierto y con código 0.
 
 ### Tarea 5: el directorio de mundos
 
@@ -302,7 +303,7 @@ Hecha el 2026-12-16, con estas diferencias respecto de lo escrito arriba:
 - `Flow` no tiene `ReplyWithoutRenewing`: sin el «ocupado» del original, un mundo que no se puede elegir no contesta nada, y `Ignore` no renueva el plazo.
 - `mu-login` tiene ahora `src/lib.rs` (`config`, `directory`, `session`) para que las pruebas de `tests/` lo usen sin arrancar el programa; con eso ya no hace falta `#[cfg(test)]` en `main.rs`.
 - Las pruebas de TCP son un solo programa, `tests/behavior/{conversation,limits,support}.rs`, para compartir el apoyo sin código sin uso.
-- La conversación grabada de la lista se compara salvo el byte 8, que el original deja sin inicializar y las dos grabaciones no repiten (anotado en `docs/differences.md`).
+- La conversación grabada de la lista se compara entera. El byte 8, en el que difieren las dos grabaciones, es la carga del mundo; la prueba arranca con carga 1, como el mundo grabado.
 - El plazo para apagar (5 s) es una constante de `runtime`, no sale de la configuración.
 
 ### Tarea 8: el programa
