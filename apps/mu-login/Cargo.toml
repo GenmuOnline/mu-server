@@ -16,7 +16,7 @@ protocol.workspace = true
 runtime.workspace = true
 obfuscation = { workspace = true, optional = true }
 serde.workspace = true
-toml = "1.2.3"
+toml.workspace = true
 tokio = { workspace = true, features = ["sync", "net", "io-std", "io-util", "rt-multi-thread"] }
 thiserror.workspace = true
 tokio-util.workspace = true
