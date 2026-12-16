@@ -89,7 +89,7 @@ Pasar de la 1 a la 2 no obliga a rehacer nada: cambia solo cómo se llega.
 - Ese día se junta todo el mundo en un programa: hay que medirlo antes.
 
 ## Los otros eventos
-**El usuario (2026-12-16): que se pueda configurar dónde, global o uno por servidor.**
+**Decidido por el usuario (2026-12-16): como OpenMU.** Cada evento dice en qué subservidores corre: todos, cada uno con el suyo, o solo algunos.
 
 ### Cómo lo hacen los demás
 - **OpenMU:** cada evento tiene una lista de servidores donde corre (`PeriodicTaskConfiguration.AllowedServerIds`). Vacía quiere decir en todos, cada uno con el suyo. También elige si el mapa es uno para todos, uno por grupo o uno por jugador (`MiniGameMapCreationPolicy`). Crywolf corre en un solo servidor y su resultado vale para todos (`CrywolfContext.cs`).
@@ -110,13 +110,17 @@ times  = ["00:30", "01:30", "02:30"]
 ```
 
 - **Con uno solo para todos,** el aviso de que abre sale en todos los subservidores y dice dónde es. Para ir hay que entrar a ese, como en el asedio; cuando se pruebe el salto, lleva solo.
-- **Con uno por subservidor,** las entradas por día se cuentan por personaje en la base, para que nadie sume entradas cambiando de servidor. Solo si se decide poner un límite: hoy no encontré ninguno.
+- **Entradas por día: sin tope,** como hoy y como OpenMU: no encontré uno en ninguno de los dos. Con horarios distintos, alguien podría ir cambiando de subservidor para entrar a más. Si molesta, se agrega un tope por personaje, contado en la base para todos.
 
-**Propuesta para arrancar:** Blood Castle, Devil Square, Chaos Castle e invasiones, uno por subservidor, como hoy y como trae OpenMU. Los lugares son pocos (hoy, 15 por puente en Blood Castle y 70 por nivel en Chaos Castle): uno solo para todos podría dejar gente afuera. El asedio, uno solo.
+**Para arrancar:** Blood Castle, Devil Square, Chaos Castle e invasiones, uno por subservidor, como hoy y como trae OpenMU. Los lugares son pocos (hoy, 15 por puente en Blood Castle y 70 por nivel en Chaos Castle): uno solo para todos podría dejar gente afuera. El asedio, uno solo.
+
+## Asesinos en un subservidor sin PvP
+Siguiendo a OpenMU, **juegan normal**: nadie puede atacar a otro jugador, y nada más. Cada evento dice si deja entrar asesinos (`ArePlayerKillersAllowedToEnter`). Es una diferencia con el 1.02i, donde tampoco pueden atacar a los monstruos (`ObjAttack.cpp:214`).
+
+**No copiar cómo lo comprueba OpenMU.** Por lo que se lee en `Player.cs:867`, con el PvP apagado solo frena el golpe si el que lo recibe está en un evento que no permite matar. En un mapa común no lo frena, y adentro de ese evento frena también a los monstruos. No se probó corriéndolo. Acá la regla mira a los dos: si son jugadores y el mapa no permite pelear, no hay daño.
 
 ## Qué falta decidir
-1. Qué puede cambiar un subservidor además del PvP, el permiso y los eventos: experiencia, premios, nivel.
-2. Qué pasa con un asesino en uno sin PvP. Hoy no puede atacar ni a los monstruos.
+Qué puede cambiar un subservidor además del PvP, el permiso y los eventos: experiencia, premios, nivel.
 
 # Lo que se comparó antes de decidir
 Hechos y opciones, como se le presentaron al usuario. El orden no significa nada.
