@@ -53,6 +53,8 @@ Usa el mismo permiso, así que **no hay que rehacer nada**. Se agregan dos cosas
 - Conviven con los buffs: los sellos se suman a la experiencia del canal.
 
 ### Servidores privados
+**[RosarioMU](https://rosariomu.com.ar/info), 0.99b, hace casi lo mismo que se quiere acá:** una sala con PK y otra sin, «mismo personaje y misma economía», y VIP de 30 días con más experiencia (x45 contra x35), más caída y más horas sin estar conectado. No dice cómo lo guarda. [MuGNN](https://mugnn.games/guide/lista-de-servidores-mugnn), 97j, tiene una sala solo para VIP, sin PvP.
+
 Cinco guías, una muestra chica, en dos familias de textos casi iguales. El VIP es un nivel (gratis, plata, oro) con experiencia, caída, mezcla, baúles y a veces un mapa. Ninguna lo describe como un buff.
 
 ### Hoy en el repack
@@ -68,10 +70,13 @@ Leído en el `main.exe` original (`2f16a9c6`). **No se probó jugando.**
 - **Íconos de buff:** no encontré que los tenga.
 
 ## Guardado para más adelante
-- **Cola.** En AzerothCore y TrinityCore la lleva el mundo, en memoria, y la saltean los que tienen permiso. Acá puede ser igual: `mu-world` demora la respuesta a la contraseña y manda la posición.
-- **Que `mu-login` tome la contraseña,** como en WoW, y pase al jugador con `B1`. Serviría para que el VIP vaya solo a su servidor, sin estar en la lista. Primero hay que probarlo con el cliente.
+- **Cola.** En AzerothCore y TrinityCore la lleva el mundo, en memoria, y la saltean los que tienen permiso. Acá puede ser igual: `mu-world` demora la respuesta a la contraseña y manda la posición. **Ojo:** con la carga en 100 el cliente no deja elegir el servidor, así que nadie llegaría a la cola. Si hay cola, la lista tiene que mostrar 99 como mucho (lo marcó Astra).
+- **Que `mu-login` tome la contraseña,** como en WoW, y pase al jugador con `B1`. Serviría para que el VIP vaya solo a su servidor, sin estar en la lista. Primero hay que probarlo con el cliente. Haría falta un puerto por destino: en la segunda conexión el cliente no dice qué eligió (lo marcó Astra).
 - **Repartir entre copias iguales** de un servidor: `mu-login` elige la dirección. Puede separar amigos, porque al elegir no se sabe quién es.
 - **Todo el tráfico por un programa intermedio,** como [ToCloud9](https://github.com/walkline/ToCloud9). [AzerothCore](https://www.azerothcore.org/wiki/cluster-mode) lo llama experimental.
+
+## Otras formas de VIP
+De la [consulta a Astra](consultas/entrada-y-vip-astra.md): una sola fecha por cuenta, sin niveles; horas jugadas en lugar de días; un objeto equipado; por pertenecer a un gremio; por cantidad de usos. Con el permiso de arriba se puede hacer la primera sin cambiar nada.
 
 ## Qué falta decidir
 1. Qué da el VIP además de la puerta: experiencia, caída, puntos por nivel.
