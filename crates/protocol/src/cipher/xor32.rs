@@ -10,7 +10,6 @@ pub(super) fn remove(bytes: &mut [u8], start: usize) {
 }
 
 /// Does it on `bytes[start..]`.
-#[cfg(feature = "client")]
 pub(super) fn add(bytes: &mut [u8], start: usize) {
     for index in start..bytes.len() {
         bytes[index] ^= XOR32[index % XOR32.len()] ^ bytes[index - 1];
