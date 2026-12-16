@@ -1,6 +1,6 @@
 # Codificación del texto: qué manda el cliente y cómo leerlo
 
-**Estado: propuesta del 2026-12-16, sin decidir.** Es un análisis pedido por el usuario. No trae código. Lo que opina Claude está marcado; lo demás son hechos, con su fuente.
+**Estado: decidido por el usuario el 2026-12-16: la opción D, elegible por servidor, antes de la tarea 14 de la etapa 2.** Es un análisis que pidió él. No trae código. Lo que opina Claude está marcado; lo demás son hechos, con su fuente. Cómo se hace queda en la [tarea 13b del plan](planes/2026-12-16-etapa-2-entrar-y-caminar.md).
 
 Pedido del usuario (2026-12-16): evaluar si se puede usar UTF-8, como hacen OpenMU y los emuladores de WoW. Si no, que cada servidor que se levante pueda elegir su codificación.
 
@@ -11,7 +11,7 @@ Pedido del usuario (2026-12-16): evaluar si se puede usar UTF-8, como hacen Open
 - **Leer como UTF-8 lo que manda el 1.02i rompe todo lo que no sea ASCII:** se rechaza, o dos textos distintos quedan iguales.
 - **Elegir la codificación por servidor se puede.** Es un valor de la configuración, y `utf-8` es uno de sus valores, para un cliente que lo mande.
 - **Hoy el servidor lee solo ASCII, pero al escribir deja salir UTF-8 crudo** (ejecutado). Un aviso con tilde llegaría roto al cliente.
-- **Opinión de Claude:** la opción D, elegible por servidor, con `windows-1252` en el ejemplo. El mecanismo, antes de la tarea 14 de la etapa 2, que manda el primer aviso con texto propio. Qué letras se aceptan en contraseñas y nombres sigue como hoy hasta la tarea 23.
+- **Decidido por el usuario (2026-12-16):** la opción D, elegible por servidor. El mecanismo, antes de la tarea 14 de la etapa 2, que manda el primer aviso con texto propio. Qué letras se aceptan en contraseñas y nombres sigue como hoy hasta la tarea 23. Coincidió con la opinión de Claude.
 
 ## Hechos
 
@@ -77,6 +77,8 @@ La segunda y la última fila se ejecutaron con `encoding_rs` 0.8.44 (abajo). En 
 
 ## Las opciones
 
+> **Elegida por el usuario (2026-12-16): la D.**
+
 | | A. Solo ASCII | B. UTF-8 fijo | C. Windows-1252 fija | D. Elegible por servidor | E. Bytes sin interpretar |
 |---|---|---|---|---|---|
 | Qué es | Lo de hoy, cerrando también la escritura | Leer y escribir todo como UTF-8, como OpenMU | Una sola página, escrita en el código | Cada servidor declara la suya. `utf-8` es un valor más | Como el original: guardar y comparar bytes |
@@ -91,8 +93,8 @@ La segunda y la última fila se ejecutaron con `encoding_rs` 0.8.44 (abajo). En 
 - **Adivinar** (probar UTF-8 y, si falla, la página): la misma letra tendría dos formas en bytes, y al reenviar hay que elegir una sola igual.
 - **Una codificación por conexión:** el 1.02i no dice cuál usa, así que no hay de dónde sacarla. Con D queda posible para un cliente que la declare, porque la codificación entra como dato. Mezclar páginas en un servidor tiene además un costo fijo: un nombre tiene que entrar en 10 bytes en todas.
 
-## Si se elige D: cómo sería
-Propuesta de Claude. Se cierra en el plan.
+## Cómo es la D
+Propuesta de Claude, que el usuario no discutió punto por punto: se aprueba con el merge de este documento y se ajusta con las pruebas.
 
 ### Dónde se declara
 
@@ -144,7 +146,7 @@ Las páginas de dos bytes por letra (coreano, chino, japonés) no se abren hasta
 Sin ella (opción C) alcanza una tabla de 32 valores, pero solo para Windows-1252.
 
 ### Qué toca
-`crates/protocol` (el tipo de la codificación, leer y escribir texto), `tools/protocol-gen` y los archivos de `protocols/` (las dos clases de campo), la configuración de los dos programas, [`docs/differences.md`](../differences.md) (el original no interpreta; el nuevo rechaza lo que no es de la página declarada) y sus pruebas. Los valores esperados salen de la tabla de la investigación: `é` es `E9` y `€` es `80`.
+`crates/protocol` (el tipo de la codificación, leer y escribir texto), `tools/protocol-gen` y los archivos de `protocols/` (las dos clases de campo), la configuración de `mu-world` (`mu-login` la suma cuando sus contraseñas dejen de ser solo ASCII), [`docs/differences.md`](../differences.md) (el original no interpreta; el nuevo rechaza lo que no es de la página declarada) y sus pruebas. Los valores esperados salen de la tabla de la investigación: `é` es `E9` y `€` es `80`.
 
 ## Cuándo
 
@@ -154,7 +156,9 @@ Sin ella (opción C) alcanza una tabla de 32 valores, pero solo para Windows-125
 | Se gana | Los mensajes con texto de la etapa 2 (ingreso, avisos, personajes, quién aparece) se escriben una sola vez. Los avisos pueden llevar tildes | El plan aprobado no cambia. La tarea 23 trae antes el dato del cable |
 | Cuesta | Cambia un plan ya aprobado y suma una dependencia antes de lo previsto | Los avisos de la etapa 2 van sin tildes. Después hay que volver a pasar por esos mensajes y por quienes los llaman |
 
-**Opinión de Claude:** antes de la tarea 14. Separa el mecanismo, que no depende del dato de la tarea 23, de qué letras se aceptan, que sí conviene decidir con ese dato.
+> **Elegido por el usuario (2026-12-16): antes de la tarea 14.**
+
+Era también la opinión de Claude: separa el mecanismo, que no depende del dato de la tarea 23, de qué letras se aceptan, que sí conviene decidir con ese dato. Queda como la tarea 13b del plan.
 
 ## Riesgos
 
@@ -176,14 +180,14 @@ Sin ella (opción C) alcanza una tabla de 32 valores, pero solo para Windows-125
 | **Deducido** | Que OpenMU deja iguales dos textos distintos con un cliente de un byte por letra. Que un Windows en UTF-8 hace que el 1.02i mande UTF-8. Que el cliente muestra `Ã³` al recibir `C3 B3` |
 | **Sin comprobar** | El acento escrito con el teclado y visto en el cable. Las páginas de dos bytes. `lower` en la base del proyecto |
 
-## Decisiones para el usuario
+## Decisiones del usuario
 
-| | Opciones | Opinión de Claude |
+| | Decidido | Cuándo |
 |---|---|---|
-| Qué se hace con el texto que no es ASCII | A, B, C, D o E | D |
-| Cuándo | Antes de la tarea 14, o después de la etapa 2 | Antes de la tarea 14 |
-| Se suma `encoding_rs` | Sí, o una tabla a mano solo para Windows-1252 | Sí |
-| Tildes y ñ en contraseñas y nombres | Queda para después de la tarea 23, con el dato del cable | |
+| Qué se hace con el texto que no es ASCII | **D:** cada servidor declara su codificación | 2026-12-16, por tarjeta |
+| Cuándo | **Antes de la tarea 14** de la etapa 2 | 2026-12-16, la misma tarjeta |
+| Tildes y ñ en contraseñas y nombres | **Siguen en ASCII hasta la tarea 23.** Se decide con el dato del cable | 2026-12-16, la misma tarjeta |
+| Se suma `encoding_rs` | **Sin decidir por separado.** La tarjeta no la nombraba. Claude la propone, y la aprueba el merge de este documento con su tarea. La otra opción es una tabla a mano, que alcanza para los tres valores del principio y obliga a escribir otra por cada página nueva | |
 
 ## Fuentes
 - MuRet: `Client/docs/research/12-codificacion.md`, `08-pendientes.md` (P-C549) y `06-render-escenas-y-ui.md`, en `ealujan/modern-mu-client-season-1` `c77d676`.

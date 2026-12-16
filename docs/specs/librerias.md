@@ -205,7 +205,7 @@ Lo que cuesta:
 | Contraseñas con Argon2id | `argon2` | 41 M | 1.862 | 0.6.0, agosto | Se comprueba fuera del hilo del mundo |
 | Identificadores de ítems y de operaciones | `uuid` | 320 M | 25.470 | 1.29.3, noviembre | El esquema ya pide UUID v7 |
 | El patrón de nombres | `regex` | 401 M | 26.858 | 1.13.2, noviembre | El patrón configurable, como OpenMU |
-| Texto del cliente a UTF-8 | `encoding_rs` | 196 M | 1.787 | 0.8.44, octubre | Para nombres y chat. Qué página usa el cliente y cómo se elegiría: [`codificacion-del-texto.md`](codificacion-del-texto.md), sin decidir |
+| Texto del cliente a UTF-8 | `encoding_rs` | 196 M | 1.787 | 0.8.44, octubre | Para todo texto del jugador. Entra en la etapa 2, con la tarea 13b: [`codificacion-del-texto.md`](codificacion-del-texto.md) |
 | Fechas: vencimiento del VIP, horarios | `time` o `chrono` | 301 M y 293 M | 7.900 y 39.795 | 0.3.55 y 0.4.46 | `sqlx` trae soporte para las dos. Para `jiff` (175 M), no |
 
 ## El juego (etapas 2 a 4)

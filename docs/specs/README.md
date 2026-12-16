@@ -19,7 +19,7 @@
 | Conexiones: el original, OpenMU, TrinityCore y AzerothCore | [conexiones.md](conexiones.md) |
 | Paquetes del 1.02i | [paquetes.md](paquetes.md) |
 | Protocolos por versión: un perfil por cliente, y el código sale de sus archivos | [protocolos-por-version.md](protocolos-por-version.md) |
-| Codificación del texto: qué manda el cliente, UTF-8 y una página por servidor (propuesta) | [codificacion-del-texto.md](codificacion-del-texto.md) |
+| Codificación del texto: qué manda el cliente, UTF-8 y una página por servidor | [codificacion-del-texto.md](codificacion-del-texto.md) |
 | Motor de Lua | [motor-de-lua.md](motor-de-lua.md) |
 | Librerías que ahorran trabajo, por etapa | [librerias.md](librerias.md) |
 | Administradores y GM | [administradores.md](administradores.md) |
