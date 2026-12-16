@@ -105,7 +105,7 @@ pub trait ClientLayer: Send + Sync {
 pub struct Plain;                               // changes nothing
 ```
 
-- [ ] **Paso 1: pruebas que fallan**
+- [x] **Paso 1: pruebas que fallan**
 
 ```rust
 #[test] fn reads_two_packets_glued_together()   // C104F402 C106F4030000 -> two packets, empty buffer
@@ -117,10 +117,12 @@ proptest! { fn any_cut_gives_the_same_packets(cuts in vec(1usize..10, 1..10)) } 
 proptest! { fn never_panics(bytes in vec(any::<u8>(), 0..512)) }
 ```
 
-- [ ] **Paso 2:** `cargo test -p protocol`. Falla.
-- [ ] **Paso 3:** implementar. `split` mira el largo declarado antes de esperar el resto.
-- [ ] **Paso 4:** pasa.
-- [ ] **Paso 5:** anotar en `docs/differences.md`: ante una cabecera o un largo inválido, el original sigue con la conexión; acá se cierra. Commit `protocol: split the stream into packets`.
+- [x] **Paso 2:** `cargo test -p protocol`. Falla.
+- [x] **Paso 3:** implementar. `split` mira el largo declarado antes de esperar el resto.
+- [x] **Paso 4:** pasa.
+- [x] **Paso 5:** anotar en `docs/differences.md`: ante una cabecera o un largo inválido, el original sigue con la conexión; acá se cierra. Commit `protocol: split the stream into packets`.
+
+Hecha el 2026-12-16. `split` acepta cualquier largo declarado mayor que la cabecera, también `C1 03`, que la tarea 3 usa como mensaje de administración.
 
 ### Tarea 3: mensajes de la entrada (`protocol::login`)
 
