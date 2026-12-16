@@ -17,6 +17,7 @@
 | Por qué dos programas | [programas.md](programas.md) |
 | Conexiones: el original, OpenMU, TrinityCore y AzerothCore | [conexiones.md](conexiones.md) |
 | Paquetes del 1.02i | [paquetes.md](paquetes.md) |
+| Protocolos por versión: propuesta, sin aprobar | [protocolos-por-version.md](protocolos-por-version.md) |
 | Motor de Lua | [motor-de-lua.md](motor-de-lua.md) |
 | Librerías que ahorran trabajo, por etapa | [librerias.md](librerias.md) |
 | Administradores y GM | [administradores.md](administradores.md) |
