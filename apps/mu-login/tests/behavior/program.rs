@@ -268,6 +268,48 @@ async fn keeps_the_last_list_while_the_database_does_not_answer(pool: PgPool) {
     assert!(wait_for_exit(&mut running).success());
 }
 
+/// Holds every read of the worlds table until the transaction ends, as a migration waiting for a lock would.
+async fn block_the_worlds_table(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut lock = pool.begin().await.expect("begin");
+    sqlx::query!("LOCK TABLE worlds IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .expect("lock");
+    lock
+}
+
+#[sqlx::test]
+async fn the_list_grows_older_while_a_read_hangs(pool: PgPool) {
+    announce_world_0(&pool, 1).await;
+    let mut running = start_on("read-hangs", &url_of(&pool), config_text);
+    wait_for_the_list(running.address, &list_of_world_0(1));
+
+    let _lock = block_the_worlds_table(&pool).await;
+
+    wait_for_the_list(running.address, &list_of_world_0(128));
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+}
+
+#[sqlx::test]
+async fn quits_at_once_while_a_read_hangs(pool: PgPool) {
+    announce_world_0(&pool, 1).await;
+    let mut running = start_on("quit-while-hanging", &url_of(&pool), config_text);
+    wait_for_the_list(running.address, &list_of_world_0(1));
+    let _lock = block_the_worlds_table(&pool).await;
+    std::thread::sleep(Duration::from_millis(1500));
+
+    let asked = Instant::now();
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+
+    assert!(
+        asked.elapsed() < Duration::from_secs(5),
+        "quit took {:?}",
+        asked.elapsed()
+    );
+}
+
 #[test]
 fn starts_without_a_database_and_lists_no_world() {
     let mut running = start("no-database", |address| {
