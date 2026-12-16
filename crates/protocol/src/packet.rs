@@ -76,22 +76,42 @@ impl Packet {
         &self.bytes
     }
 
+    /// A C1 packet: it goes in clear.
     pub fn short(code: u8, body: &[u8]) -> Result<Packet, PacketError> {
-        let length = Kind::C1.code_offset() + 1 + body.len();
-        let length_byte = u8::try_from(length).map_err(|_| PacketError::TooLong { length, max: 0xFF })?;
-        let mut bytes = vec![Kind::C1.header_byte(), length_byte, code];
-        bytes.extend_from_slice(body);
-        Ok(Packet::from_checked(Kind::C1, Bytes::from(bytes)))
+        Packet::with_short_header(Kind::C1, code, body)
     }
 
+    /// A C2 packet: it goes in clear.
     pub fn long(code: u8, body: &[u8]) -> Result<Packet, PacketError> {
-        let length = Kind::C2.code_offset() + 1 + body.len();
+        Packet::with_long_header(Kind::C2, code, body)
+    }
+
+    /// A C3 packet as the game sees it, with the header of a C1; the cipher decides how it travels.
+    pub fn encrypted_short(code: u8, body: &[u8]) -> Result<Packet, PacketError> {
+        Packet::with_short_header(Kind::C3, code, body)
+    }
+
+    /// A C4 packet as the game sees it, with the header of a C2.
+    pub fn encrypted_long(code: u8, body: &[u8]) -> Result<Packet, PacketError> {
+        Packet::with_long_header(Kind::C4, code, body)
+    }
+
+    fn with_short_header(kind: Kind, code: u8, body: &[u8]) -> Result<Packet, PacketError> {
+        let length = kind.code_offset() + 1 + body.len();
+        let length_byte = u8::try_from(length).map_err(|_| PacketError::TooLong { length, max: 0xFF })?;
+        let mut bytes = vec![kind.header_byte(), length_byte, code];
+        bytes.extend_from_slice(body);
+        Ok(Packet::from_checked(kind, Bytes::from(bytes)))
+    }
+
+    fn with_long_header(kind: Kind, code: u8, body: &[u8]) -> Result<Packet, PacketError> {
+        let length = kind.code_offset() + 1 + body.len();
         let length_field = u16::try_from(length).map_err(|_| PacketError::TooLong { length, max: 0xFFFF })?;
-        let mut bytes = vec![Kind::C2.header_byte()];
+        let mut bytes = vec![kind.header_byte()];
         bytes.extend_from_slice(&length_field.to_be_bytes());
         bytes.push(code);
         bytes.extend_from_slice(body);
-        Ok(Packet::from_checked(Kind::C2, Bytes::from(bytes)))
+        Ok(Packet::from_checked(kind, Bytes::from(bytes)))
     }
 }
 

@@ -64,6 +64,7 @@ jobs:
           SQLX_OFFLINE=false cargo sqlx prepare --check --workspace -- --all-targets
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - run: cargo test -p protocol --features client --locked
       - run: cargo build -p mu-login --no-default-features --locked
 
   licenses:
