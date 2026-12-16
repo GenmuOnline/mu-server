@@ -67,8 +67,8 @@ pub fn read_request(packet: &Packet) -> Result<Option<Request>, ReadError> {
 }
 
 fn read_launcher_version(body: &[u8]) -> Result<Request, ReadError> {
-    let &[_, major, minor, patch, ..] = body else {
-        return Err(truncated(CODE_LAUNCHER_VERSION, 4, body));
+    let &[major, minor, patch, ..] = body else {
+        return Err(truncated(CODE_LAUNCHER_VERSION, 3, body));
     };
     Ok(Request::LauncherVersion { major, minor, patch })
 }
@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn ignores_a_request_in_a_long_packet() {
-        assert_eq!(request_of("C200 05F402 00"), Ok(None));
+        assert_eq!(request_of("C20005F402"), Ok(None));
     }
 
     #[test]
@@ -234,11 +234,11 @@ mod tests {
             })
         );
         assert_eq!(
-            request_of("C10405 0061"[..].replace(' ', "").as_str()),
+            request_of("C105050061"),
             Err(ReadError::Truncated {
                 code: 0x05,
-                needed: 4,
-                found: 1
+                needed: 3,
+                found: 2
             })
         );
         assert_eq!(
