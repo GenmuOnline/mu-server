@@ -11,7 +11,8 @@ A MU Online server in Rust. It is a **recreation** based on what was recovered f
 4. **Code.** The least that makes it pass. Then refactor with the tests green.
 5. **Check.** Run the commands below. A task is done when all pass without warnings.
 
-One branch per task, small commits, CI green before merging.
+One branch per task, small commits. Everything reaches `main` through a pull request, documents included.
+Merge only when every check that started is green. Only the repository owner may skip this.
 
 ## Commands
 
@@ -85,6 +86,7 @@ Dependencies point inward: apps wire things together, the inner crates know noth
 - Touching the old server, its database or its configuration.
 
 **Never**
+- Push to `main`, or merge a pull request the user did not ask to merge.
 - Commit passwords, real addresses, player data or game binaries. Examples use `192.0.2.10`.
 - Copy code from TrinityCore, AzerothCore or MaNGOS (GPL): ideas only. OpenMU is MIT and may be quoted.
 - Delete or weaken a test to make it pass.
