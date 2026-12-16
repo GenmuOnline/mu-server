@@ -27,7 +27,7 @@
 | 12 | Cualquier miembro mete en el gremio a quien no lo pidió | Hace falta el pedido del jugador y que el maestro acepte | I | §4 |
 | 13 | Se puede crear un gremio sin tener el nivel | El servidor lo comprueba. **Configurable, por nivel y por resets** del personaje | I | §4 |
 | 14 | Cualquier miembro saca a un gremio de la alianza | Solo el maestro del gremio líder | I | customdb §4 |
-| 15 | Un personaje con «webzen» en el nombre tiene permisos de administrador | **No existe.** Los permisos solo se dan por consola, y [el nombre no da ninguno](reglas-de-nombres-de-jugadores.md) | V | `user.cpp:1447-1458` |
+| 15 | Un personaje con «webzen» en el nombre tiene permisos de administrador | **No existe.** El nombre no da ningún permiso: [`administradores.md`](administradores.md) | V | `user.cpp:1447-1458` |
 | 16 | Quien reusa el nombre de un personaje borrado hereda su gremio y sus teclas | **Como OpenMU:** no se puede borrar un personaje que está en un gremio. Primero sale; el maestro, lo deshace | D | exdb §4 |
 | 17 | El maestro puede meter órdenes en la base desde el aviso del gremio | El texto nunca se mezcla con la consulta | I | exdb §4 |
 | 18 | Contraseñas en texto plano | Argon2id | V | [joinserver](servidores/joinserver.md) §3 |

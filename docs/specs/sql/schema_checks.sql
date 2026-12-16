@@ -64,6 +64,7 @@ SELECT pg_temp.must_fail('removing the master from its guild', $q$DELETE FROM gu
 SELECT pg_temp.must_fail('a master who is not a member', $q$UPDATE guilds SET master_character_id = 2$q$, '23503');
 SELECT pg_temp.must_fail('a guild without members', $q$INSERT INTO guilds (name, master_character_id, emblem) VALUES ('Bears', 2, decode(repeat('00', 32), 'hex'))$q$, '23503');
 SELECT pg_temp.must_fail('being in two guilds', $q$INSERT INTO guild_members (character_id, guild_id) VALUES (1, 1)$q$, '23505');
+SELECT pg_temp.must_fail('two roles for the same account everywhere', $q$INSERT INTO account_roles (account_id, role, granted_by) VALUES (1, 'moderator', 'console'), (1, 'game_master', 'console')$q$, '23505');
 SELECT pg_temp.must_fail('a grant that expires before it starts', $q$INSERT INTO account_grants (account_id, attribute, value, starts_at, expires_at) VALUES (1, 'vip', 1, '2027-02-01', '2027-01-01')$q$, '23514');
 SELECT pg_temp.must_fail('playing another account''s character', $q$INSERT INTO worlds (id, name, address, port, max_players) VALUES (2, 'B', 'x', 55902, 500); INSERT INTO account_sessions (account_id, world_id, token, character_id) VALUES (1, 2, gen_random_uuid(), 3)$q$, '23503');
 SELECT pg_temp.must_fail('the same account online twice', $q$INSERT INTO worlds (id, name, address, port, max_players) VALUES (1, 'A', 'x', 55901, 500); INSERT INTO account_sessions VALUES (1, 1, gen_random_uuid()), (1, 1, gen_random_uuid())$q$, '23505');

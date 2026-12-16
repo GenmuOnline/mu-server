@@ -27,6 +27,18 @@ CREATE TABLE worlds (
     last_seen_at  timestamptz
 );
 
+-- A role without a world is valid in every world.
+CREATE TABLE account_roles (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    account_id  bigint      NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    world_id    smallint    REFERENCES worlds ON DELETE CASCADE,
+    role        text        NOT NULL CHECK (role IN ('moderator', 'game_master', 'administrator')),
+    granted_by  text        NOT NULL,                       -- login name, or 'console'
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    UNIQUE NULLS NOT DISTINCT (account_id, world_id)
+);
+CREATE INDEX account_roles_world_id_idx ON account_roles (world_id);
+
 -- Valid grants of the same attribute add up, so a renewal starts when the previous one ends.
 CREATE TABLE account_grants (
     id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -66,7 +78,6 @@ CREATE TABLE characters (
                                      CHECK (reputation IN ('great_hero', 'hero', 'commoner', 'warned', 'outlaw', 'murderer')),
     murder_count         integer     NOT NULL DEFAULT 0 CHECK (murder_count BETWEEN -3 AND 100),     -- goes below zero by killing murderers
     reputation_progress  integer     NOT NULL DEFAULT 0 CHECK (reputation_progress >= 0),            -- time played and monsters killed
-    is_game_master       boolean     NOT NULL DEFAULT false,
     is_blocked           boolean     NOT NULL DEFAULT false,
     has_items_locked     boolean     NOT NULL DEFAULT false,
     client_settings      bytea       CHECK (octet_length(client_settings) <= 64),    -- opaque: only the client reads it

@@ -7,7 +7,7 @@
 |---|---|
 | **Personaje** | Un patrón configurable: letras y números, de 3 a 10. No se repite, sin distinguir mayúsculas |
 | **Gremio** | No puede estar vacío, hasta 8 letras, y no se repite |
-| **Administrador** | Un dato del personaje que solo se cambia por consola (`characters.is_game_master`). **El nombre no da ningún permiso,** sea cual sea |
+| **Administrador** | **El nombre no da ningún permiso,** sea cual sea. Cómo se dan: [`administradores.md`](administradores.md) |
 
 **Pruebas que tiene que pasar:** un personaje llamado «Webzen», uno «webzen1» y uno «GM» entran como jugadores comunes. Los comandos de administrador les contestan que no tienen permiso.
 
