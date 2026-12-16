@@ -20,6 +20,8 @@ pub struct Config {
     pub limits: LimitsConfig,
     #[serde(default)]
     pub log: LogConfig,
+    #[serde(default)]
+    pub console: ConsoleConfig,
     #[serde(default, rename = "world")]
     pub worlds: Vec<WorldConfig>,
 }
@@ -122,6 +124,42 @@ impl Default for LogConfig {
             directory: None,
             files_kept: 14,
             waiting_lines: WAITING_LINES,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ConsoleConfig {
+    pub interactive: bool,
+    pub history_file: Option<PathBuf>,
+    pub history_lines: NonZeroUsize,
+    pub waiting_lines: NonZeroUsize,
+}
+
+const HISTORY_LINES: NonZeroUsize = match NonZeroUsize::new(1_000) {
+    Some(lines) => lines,
+    None => panic!("checked when compiling"),
+};
+
+impl Default for ConsoleConfig {
+    fn default() -> Self {
+        Self {
+            interactive: true,
+            history_file: None,
+            history_lines: HISTORY_LINES,
+            waiting_lines: HISTORY_LINES,
+        }
+    }
+}
+
+impl From<&ConsoleConfig> for runtime::ConsoleSettings {
+    fn from(config: &ConsoleConfig) -> Self {
+        Self {
+            interactive: config.interactive,
+            history_file: config.history_file.clone(),
+            history_lines: config.history_lines,
+            waiting_lines: config.waiting_lines,
         }
     }
 }
@@ -370,6 +408,20 @@ mod tests {
             waiting_lines: NonZeroUsize::new(128_000).expect("not zero"),
         };
         assert_eq!(config.log, expected);
+    }
+
+    #[test]
+    fn the_console_is_interactive_without_a_history_file_by_default() {
+        let minimal = "[client]\nlisten = \"127.0.0.1:44405\"\nobfuscation = false\nlauncher_version = \"0.97.02\"\n";
+        let config = parse_text(minimal).expect("minimal file");
+        assert_eq!(config.console, ConsoleConfig::default());
+        assert!(config.console.interactive && config.console.history_file.is_none());
+    }
+
+    #[test]
+    fn rejects_a_console_that_keeps_no_history_lines() {
+        let message = message_of(&example_with("history_lines = 1000", "history_lines = 0"));
+        assert!(message.contains("nonzero"), "{message}");
     }
 
     #[test]

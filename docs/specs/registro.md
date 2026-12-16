@@ -12,7 +12,7 @@ Pedido del usuario (2026-12-16): registrar todo, en la consola y en archivos, y 
 | Consola, por la salida de errores | Texto, con colores si es una terminal | Siempre |
 | Archivos `<programa>.<fecha>.jsonl` | Una línea JSON por evento, un archivo por día (UTC) | Si `[log] directory` está puesto |
 
-La salida estándar queda para lo que contestan las órdenes: `worlds`, `status` y `help`.
+La salida estándar queda para lo que contestan las órdenes: `worlds`, `status` y `help`. Ver [La consola](#la-consola).
 
 **JSON, porque es lo que leen sin traducir** los agentes de Grafana (Alloy, para Loki) y de AWS (CloudWatch). Mandar directo a esos sistemas, con OpenTelemetry, se suma cuando haya uno: no cambia los eventos, agrega una salida.
 
@@ -69,3 +69,26 @@ Fuentes: [AzerothCore](https://www.azerothcore.org/wiki/logging-configuration), 
 **Decidido por el usuario (2026-12-16): no se comprime por ahora.** Se vuelve a ver si debug queda prendido mucho tiempo o si no se usa Grafana.
 
 `tracing-appender` 0.2.6 solo corta por tiempo y no comprime. La única crate que suma tamaño y gzip encima, `logroller`, es GPL-3.0 y casi no se usa.
+
+## La consola
+
+Con una terminal, `mu-login` abre un editor de líneas (`reedline`): historial con flechas, Tab que completa y lista las órdenes, la orden en gris mientras se escribe (la flecha derecha la acepta) y colores: verde si la primera palabra es una orden, rojo si no. Sin terminal (servicio, contenedor sin `tty`, pruebas) lee líneas de la entrada estándar, como antes.
+
+- **El editor solo se abre** si la entrada y la salida de errores son una terminal, `TERM` no es `dumb` y `[console] interactive` no es `false`.
+- **El registro pasa por arriba del renglón.** Espera en una cola que nunca bloquea: si pasan más de `[console] waiting_lines`, las nuevas se pierden y `status` las cuenta. Mientras una orden contesta, el registro sigue saliendo por la salida de errores.
+- **Las respuestas las escribe solo la consola,** por la salida estándar, en los dos modos.
+- **Ctrl+C** hace lo mismo que `quit`. **Ctrl+D** avisa y no cierra. Si el editor falla, se cierra la consola y el servidor sigue.
+- **Se cierra en toda salida** (`quit`, Ctrl+C, SIGTERM): la terminal queda como estaba y se ven `stopping` y `stopped`.
+- **Colores:** solo en una terminal, y nunca con `NO_COLOR` puesto ([no-color.org](https://no-color.org)).
+- **Historial:** con `[console] history_file` se guarda en un archivo (uno por programa, hasta `history_lines`; `*.history` está en `.gitignore`). **Todo lo que se escribe queda ahí:** las órdenes que pidan contraseñas (tarea 8 de la etapa 2) no pueden recibirlas en la misma línea.
+- Cambiar `[console]` pide reinicio.
+
+```toml
+[console]
+interactive = true
+# history_file = "mu-login.history"
+history_lines = 1000
+waiting_lines = 1000
+```
+
+Las órdenes se declaran en una tabla (`CommandSpec`: nombre y resumen) y de ahí salen `help`, Tab, la sugerencia y el color. Argumentos con tipo, subcomandos y completado de nombres de mapas o jugadores se suman cuando una orden los necesite (tarea 8 de la etapa 2), no antes.

@@ -60,6 +60,9 @@ fn restart_needed(running: &Config, next: &Config) -> Vec<&'static str> {
     if running.log != next.log {
         names.push("log");
     }
+    if running.console != next.console {
+        names.push("console");
+    }
     names
 }
 

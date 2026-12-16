@@ -1,46 +1,108 @@
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread;
+use std::io::IsTerminal;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use reedline::{
-    ColumnarMenu, DefaultCompleter, DefaultPrompt, DefaultPromptSegment, Emacs, ExternalPrinter, KeyCode, KeyModifiers,
-    MenuBuilder, Reedline, ReedlineEvent, ReedlineMenu, Signal, default_emacs_keybindings,
+    ColumnarMenu, DefaultCompleter, DefaultPrompt, DefaultPromptSegment, Emacs, FileBackedHistory, KeyCode,
+    KeyModifiers, MenuBuilder, Reedline, ReedlineEvent, ReedlineMenu, Signal, default_emacs_keybindings,
 };
 use tokio::sync::mpsc;
 
 use super::commands::CommandSpec;
 use super::editing::{CommandHighlighter, CommandHinter};
-use super::output::Output;
+use super::log_sink::LogSink;
+use super::{ConsoleSettings, Reply};
 
 const MENU: &str = "completion_menu";
-const PRINTER_LINES_WAITING: usize = 256;
 const EXIT: &str = "quit";
+const POLL: Duration = Duration::from_millis(50);
 
 pub(super) struct Terminal {
     editor: Reedline,
     prompt: DefaultPrompt,
+    logs: LogSink,
+    break_signal: Arc<AtomicBool>,
+}
+
+/// What the program keeps to answer the editor and to close it.
+pub(super) struct Editing {
+    replies: Sender<Reply>,
+    break_signal: Arc<AtomicBool>,
+    thread: JoinHandle<()>,
+}
+
+/// The editor needs a terminal on input and on the error output, where it draws, and a TERM that can move the cursor.
+pub(super) fn available(settings: &ConsoleSettings) -> bool {
+    let term_is_dumb = std::env::var("TERM").is_ok_and(|term| term == "dumb");
+    settings.interactive && std::io::stdin().is_terminal() && std::io::stderr().is_terminal() && !term_is_dumb
+}
+
+/// Colors only on a terminal, and never if the operator asked for none (https://no-color.org).
+pub(crate) fn colors_wanted() -> bool {
+    let no_color = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
+    std::io::stderr().is_terminal() && !no_color
 }
 
 impl Terminal {
-    pub(super) fn new(commands: &'static [CommandSpec], program: &str) -> (Self, Output) {
-        let printer = ExternalPrinter::<String>::new(PRINTER_LINES_WAITING);
-        let output = Output::through_the_prompt(printer.sender());
+    pub(super) fn new(
+        commands: &'static [CommandSpec],
+        program: &str,
+        settings: &ConsoleSettings,
+        logs: &LogSink,
+    ) -> Self {
+        let break_signal = Arc::new(AtomicBool::new(false));
         let prompt = DefaultPrompt::new(
             DefaultPromptSegment::Basic(program.to_owned()),
             DefaultPromptSegment::Empty,
         );
-        let editor = editor(commands, printer);
-        (Self { editor, prompt }, output)
+        let editor = editor(commands, settings, logs, &break_signal);
+        Self {
+            editor,
+            prompt,
+            logs: logs.clone(),
+            break_signal,
+        }
     }
 
-    /// Reads on its own thread, because the editor blocks. The returned sender lets it prompt again.
-    pub(super) fn start(self, lines: mpsc::Sender<String>) -> Sender<()> {
-        let (answered, ready) = channel();
-        thread::spawn(move || read_until_the_end(self, &lines, &ready));
-        answered
+    /// Reads on its own thread, because the editor blocks.
+    pub(super) fn start(self, lines: mpsc::Sender<String>) -> Editing {
+        let (replies, receiver) = channel();
+        let break_signal = Arc::clone(&self.break_signal);
+        let thread = thread::spawn(move || {
+            let logs = self.logs.clone();
+            read_until_the_end(self, &lines, &receiver);
+            print_all(&logs.close());
+        });
+        Editing {
+            replies,
+            break_signal,
+            thread,
+        }
     }
 }
 
-fn editor(commands: &'static [CommandSpec], printer: ExternalPrinter<String>) -> Reedline {
+impl Editing {
+    pub(super) fn answer(&self, reply: Reply) {
+        let _ = self.replies.send(reply);
+    }
+
+    /// Gives the terminal back as it was, also with the prompt waiting for a key.
+    pub(super) fn close(self) {
+        self.break_signal.store(true, Ordering::Release);
+        drop(self.replies);
+        let _ = self.thread.join();
+    }
+}
+
+fn editor(
+    commands: &'static [CommandSpec],
+    settings: &ConsoleSettings,
+    logs: &LogSink,
+    break_signal: &Arc<AtomicBool>,
+) -> Reedline {
     let names = commands.iter().map(|command| command.name.to_owned()).collect();
     let mut keybindings = default_emacs_keybindings();
     keybindings.add_binding(
@@ -48,29 +110,76 @@ fn editor(commands: &'static [CommandSpec], printer: ExternalPrinter<String>) ->
         KeyCode::Tab,
         ReedlineEvent::UntilFound(vec![ReedlineEvent::Menu(MENU.to_owned()), ReedlineEvent::MenuNext]),
     );
-    Reedline::create()
-        .with_external_printer(printer)
+    let editor = Reedline::create()
+        .with_break_signal(Arc::clone(break_signal))
+        .with_ansi_colors(colors_wanted())
         .with_completer(Box::new(DefaultCompleter::new_with_wordlen(names, 1)))
         .with_menu(ReedlineMenu::EngineCompleter(Box::new(
             ColumnarMenu::default().with_name(MENU),
         )))
         .with_edit_mode(Box::new(Emacs::new(keybindings)))
         .with_hinter(Box::new(CommandHinter::new(commands)))
-        .with_highlighter(Box::new(CommandHighlighter::new(commands)))
+        .with_highlighter(Box::new(CommandHighlighter::new(commands)));
+    let editor = match logs.for_the_editor() {
+        Some(output) => editor.with_external_printer(output),
+        None => editor,
+    };
+    with_history(editor, settings)
 }
 
-fn read_until_the_end(mut terminal: Terminal, lines: &mpsc::Sender<String>, ready: &Receiver<()>) {
+fn with_history(editor: Reedline, settings: &ConsoleSettings) -> Reedline {
+    let Some(file) = settings.history_file.clone() else {
+        return editor;
+    };
+    match FileBackedHistory::with_file(settings.history_lines.get(), file) {
+        Ok(history) => editor.with_history(Box::new(history)),
+        Err(error) => {
+            eprintln!("cannot keep the history of the console: {error}");
+            editor
+        }
+    }
+}
+
+fn read_until_the_end(mut terminal: Terminal, lines: &mpsc::Sender<String>, replies: &Receiver<Reply>) {
     loop {
         let line = match terminal.editor.read_line(&terminal.prompt) {
             Ok(Signal::Success(line)) => line,
-            Ok(_) => EXIT.to_owned(),
+            Ok(Signal::CtrlC(_)) => EXIT.to_owned(),
+            Ok(Signal::CtrlD) => {
+                println!("type `{EXIT}` to stop the server");
+                continue;
+            }
+            Ok(_) => return,
             Err(error) => {
-                eprintln!("the console stopped: {error}");
+                eprintln!("the console stopped, the server keeps running: {error}");
                 return;
             }
         };
-        if lines.blocking_send(line).is_err() || ready.recv().is_err() {
+        if lines.blocking_send(line).is_err() || !wait_for_the_answer(&terminal.logs, replies) {
             return;
         }
+    }
+}
+
+/// Prints what happens meanwhile, so the prompt does not hide the log. False when the program is done with the console.
+fn wait_for_the_answer(logs: &LogSink, replies: &Receiver<Reply>) -> bool {
+    loop {
+        match replies.recv_timeout(POLL) {
+            Ok(reply) => {
+                print_all(&logs.take());
+                if let Some(text) = reply {
+                    println!("{text}");
+                }
+                return true;
+            }
+            Err(RecvTimeoutError::Timeout) => print_all(&logs.take()),
+            Err(RecvTimeoutError::Disconnected) => return false,
+        }
+    }
+}
+
+fn print_all(lines: &[String]) {
+    for line in lines {
+        eprintln!("{line}");
     }
 }

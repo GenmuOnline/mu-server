@@ -3,23 +3,38 @@
 mod commands;
 mod editing;
 mod lines;
-mod output;
+mod log_sink;
 mod terminal;
 
-use std::io::IsTerminal;
-use std::sync::mpsc::Sender;
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
 
 use tokio::io::{AsyncBufRead, BufReader};
 use tokio::sync::mpsc;
 
 pub use commands::{CommandSpec, help_text};
 pub use lines::read_console;
-pub use output::Output;
+pub use log_sink::LogSink;
+pub(crate) use terminal::colors_wanted;
 
 const LINES_WAITING: usize = 16;
 
+/// What the program says to the operator for a line; `None` when the command prints nothing.
+pub type Reply = Option<String>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsoleSettings {
+    /// False keeps the plain lines even on a terminal.
+    pub interactive: bool,
+    /// Where the editor keeps what was typed; without it the history ends with the program.
+    pub history_file: Option<PathBuf>,
+    pub history_lines: NonZeroUsize,
+    /// How many log lines may wait for the prompt; the next ones are lost and counted.
+    pub waiting_lines: NonZeroUsize,
+}
+
 pub struct Console {
-    output: Output,
+    logs: LogSink,
     input: Input,
 }
 
@@ -30,36 +45,33 @@ enum Input {
 
 impl Console {
     /// The editor when the program runs in a terminal; lines from the standard input when it is a service or a container.
-    pub fn standard(commands: &'static [CommandSpec], program: &str) -> Self {
-        if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
-            return Self::terminal(commands, program);
+    pub fn standard(commands: &'static [CommandSpec], program: &str, settings: &ConsoleSettings) -> Self {
+        if !terminal::available(settings) {
+            return Self::reader(BufReader::new(tokio::io::stdin()));
         }
-        Self::reader(BufReader::new(tokio::io::stdin()))
-    }
-
-    pub fn terminal(commands: &'static [CommandSpec], program: &str) -> Self {
-        let (terminal, output) = terminal::Terminal::new(commands, program);
+        let logs = LogSink::waiting(settings.waiting_lines.get());
+        let terminal = terminal::Terminal::new(commands, program, settings, &logs);
         Self {
-            output,
+            logs,
             input: Input::Terminal(Box::new(terminal)),
         }
     }
 
     pub fn reader(input: impl AsyncBufRead + Unpin + Send + 'static) -> Self {
         Self {
-            output: Output::standard(),
+            logs: LogSink::standard(),
             input: Input::Reader(Box::new(input)),
         }
     }
 
-    pub fn output(&self) -> Output {
-        self.output.clone()
+    pub fn log_sink(&self) -> LogSink {
+        self.logs.clone()
     }
 
     /// Starts reading. Call it once nothing can fail to start, so the terminal is never left waiting for a key.
     pub fn start(self) -> Lines {
         let (sender, received) = mpsc::channel(LINES_WAITING);
-        let ready = match self.input {
+        let editing = match self.input {
             Input::Terminal(terminal) => Some(terminal.start(sender)),
             Input::Reader(input) => {
                 tokio::spawn(read_console(input, sender));
@@ -68,14 +80,14 @@ impl Console {
         };
         Lines {
             received: Some(received),
-            ready,
+            editing,
         }
     }
 }
 
 pub struct Lines {
     received: Option<mpsc::Receiver<String>>,
-    ready: Option<Sender<()>>,
+    editing: Option<terminal::Editing>,
 }
 
 impl Lines {
@@ -88,10 +100,22 @@ impl Lines {
         std::future::pending().await
     }
 
-    /// Tells the editor to show its prompt again: the command has printed its answer.
-    pub fn answered(&self) {
-        if let Some(ready) = &self.ready {
-            let _ = ready.send(());
+    /// The only place that prints an answer, so it never lands in the middle of what is being typed.
+    pub fn answer(&self, reply: Reply) {
+        match &self.editing {
+            Some(editing) => editing.answer(reply),
+            None => {
+                if let Some(text) = reply {
+                    println!("{text}");
+                }
+            }
+        }
+    }
+
+    /// Leaves the terminal as it was; call it on every way out, with the last log lines already written.
+    pub fn close(self) {
+        if let Some(editing) = self.editing {
+            editing.close();
         }
     }
 
