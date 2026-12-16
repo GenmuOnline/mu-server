@@ -50,11 +50,11 @@ Las reglas están en [`nombres.md`](nombres.md).
 **Corregido el 2026-12-15:** el mando sale de `Leaderpoint`; los bytes de `Quest` son una copia. `zs_count` no es la cantidad de resets: todos los personajes nacen con 5 y ningún programa revisado lo usa.
 
 ## Qué está probado
-`sql/revisar_esquema.sh` carga el esquema en un PostgreSQL 18 descartable, revisa los nombres y corre [`sql/pruebas_esquema.sql`](sql/pruebas_esquema.sql): 7 operaciones que tienen que andar y 15 que tiene que rechazar.
+`sql/revisar_esquema.sh` carga el esquema en un PostgreSQL 18 descartable, revisa los nombres y corre [`sql/pruebas_esquema.sql`](sql/pruebas_esquema.sql): 8 operaciones que tienen que andar y 16 que tiene que rechazar.
 
 Aparte, con dos conexiones a la vez: si una sesión está guardando y otra la reemplaza, la segunda espera a que termine y lee lo último. Un guardado que llega después del reemplazo no cambia nada.
 
 ## Tablas que llegan con su sistema
 Alianzas, matrimonio, castillo (una fila por puerta y estatua), inscripciones al asedio y puntajes de eventos.
 
-VIP y resets no están: hoy nada los escribe. Entran si se decide tenerlos.
+Los resets no están: hoy nada los escribe. Entran si se decide tenerlos. El VIP es un permiso de la cuenta, en `account_grants`: [`entrada-y-vip.md`](entrada-y-vip.md).

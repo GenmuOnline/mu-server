@@ -41,6 +41,21 @@ CREATE TABLE account_sessions (
 );
 CREATE INDEX account_sessions_world_id_idx ON account_sessions (world_id);
 
+-- Permisos con vencimiento, como en OpenMU: 'vip', 'experience_rate'... Valen para todos los personajes de la cuenta, y un mundo puede pedir un mínimo.
+-- Lo vigente del mismo atributo se suma. Renovar es agregar una fila que empieza cuando termina la anterior: así suma días y no nivel.
+CREATE TABLE account_grants (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    account_id  bigint      NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    attribute   text        NOT NULL CHECK (attribute ~ '^[a-z][a-z_]*$'),
+    value       real        NOT NULL CHECK (value > 0),
+    starts_at   timestamptz NOT NULL DEFAULT now(),
+    expires_at  timestamptz,                                    -- NULL: no vence
+    reason      text,                                           -- compra, premio, quién lo dio
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    CHECK (expires_at > starts_at)
+);
+CREATE INDEX account_grants_account_id_idx ON account_grants (account_id);
+
 CREATE TABLE characters (
     id                   bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     account_id           bigint      NOT NULL REFERENCES accounts ON DELETE RESTRICT,

@@ -18,7 +18,7 @@ Cómo hacerlo está abierto, con cuatro opciones en [`subservidores.md`](subserv
 
 Fable y Astra opinaron antes de este pedido, y habían elegido un solo mundo. **Fable** mencionó como opción faltante varios mundos en la lista dentro de un solo proceso, y **Astra**, varios canales con los mismos personajes.
 
-**Entrada, VIP y cola** (2026-12-16): el usuario quiere que `mu-login` administre los servidores, y le gusta el VIP de OpenMU. Cómo, en [`entrada-y-vip.md`](entrada-y-vip.md). Fable y Astra no lo vieron.
+**Entrada y VIP, decididos por el usuario** (2026-12-16): como OpenMU por ahora. En [`entrada-y-vip.md`](entrada-y-vip.md).
 
 ## 2. Cómo se reparte el trabajo del mundo
 **Hechos**
