@@ -78,6 +78,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
 
 Hecha el 2026-12-16, al crear el repositorio. La prueba también comprueba que exista cada crate de la tabla, y se vio que falla si `obfuscation` usa `runtime`.
 
+Después de la etapa: clippy rechaza también los `as`, un `dbg!`, `todo!` o `unimplemented!` que quede en el código, y un `allow` sin motivo.
+
 ### Tarea 2: cortar el flujo en paquetes (`protocol`)
 
 **Archivos:** `crates/protocol/src/{packet,split,layer}.rs`
@@ -307,6 +309,7 @@ Hecha el 2026-12-16, con estas diferencias respecto de lo escrito arriba:
 - La conversación grabada de la lista se compara entera. El byte 8, en el que difieren las dos grabaciones, es la carga del mundo; la prueba arranca con carga 1, como el mundo grabado.
 - El plazo para apagar (5 s) es una constante de `runtime`, no sale de la configuración.
 - Después de la etapa, con desloppify: el error que cierra una conexión queda en debug, y lo que el servidor no puede mandar se cuenta como `CannotSend` en vez de `BadPacket` ([registro.md](../registro.md)).
+- Después de la etapa: cada motivo de cierre tiene su contador con nombre, en vez de un arreglo que se leía con `reason as usize`.
 
 ### Tarea 8: el programa
 
