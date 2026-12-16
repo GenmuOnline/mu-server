@@ -61,8 +61,8 @@ Todo está en sus documentos. Lo que más se olvida:
 
 | Qué | Dónde | Cuándo hace falta |
 |---|---|---|
-| El servidor viejo reconstruido y sus análisis | `EmaNLJN/mu-server-repack-research-102i`, privado. Una rama, `gameserver/integrado-reglas`, está solo en la máquina del usuario | Desde la etapa 2. **No hace falta para la 1** |
-| MyDll, lo que reescribe paquetes en el juego | `EmaNLJN/MyDLL-Research`, privado | Desde la etapa 2 |
+| El servidor viejo reconstruido y sus análisis | `EmaNLJN/mu-server-repack-research-102i`, privado. El GameServer, en la rama `gameserver/integrado-reglas`. DataServer, JoinServer, CustomDB y ExDB, en ramas que todavía están solo en la máquina del usuario | Desde la etapa 2. **No hace falta para la 1** |
+| MyDll, lo que reescribe paquetes en el juego | `EmaNLJN/MyDLL-Research`, privado, [PR #27](https://github.com/EmaNLJN/MyDLL-Research/pull/27) | Desde la etapa 2 |
 | El cliente original, la máquina virtual y la base vieja | En la máquina del usuario | Tarea 9, y al cerrar cada etapa |
 
 Las citas como `user.cpp:8404` o `0x401eb0` son de ahí. **Antes de la etapa 2** hay que traer a este repositorio la evidencia que use, limpia, como se hizo con las conversaciones.

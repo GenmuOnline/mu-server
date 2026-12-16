@@ -36,7 +36,7 @@ Las citas como `user.cpp:8404` o `0x401eb0` son del servidor viejo, que no está
 | Cita | Dónde está |
 |---|---|
 | Reconstrucciones y análisis de cada programa | `EmaNLJN/mu-server-repack-research-102i` (privado). El ConnectServer, en la rama `connectserver/reconstruction` |
-| `gameserver/src/integrated` | rama `gameserver/integrado-reglas` de ese repositorio, **sin subir** |
+| `gameserver/src/integrated` | rama `gameserver/integrado-reglas` de ese repositorio |
 | `clean-mydll/` | `EmaNLJN/MyDLL-Research` |
 | Plan de octubre de la base | `database/docs/01_RECOMENDACION.md`, en la rama `master` del primero |
 | `om/`, `ac/`, `tc/` | OpenMU `7dd03ea`, AzerothCore `557c5d4`, TrinityCore `e9ad13b` |
