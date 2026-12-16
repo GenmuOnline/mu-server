@@ -1,6 +1,6 @@
 # Servidor de MU en Rust: diseño
 
-Versión 5, 2026-12-16. **No quedan decisiones abiertas. Falta la aprobación del usuario para programar.**
+Versión 5. **Aprobado por el usuario el 2026-12-16.** Se programa por etapas, con un PR por tarea.
 Une lo investigado de los ocho programas viejos, el plan de octubre y la arquitectura elegida. Fable y Astra revisaron la versión 1. Esta no la revisó nadie entera; sobre las decisiones abiertas opinaron los dos, a ciegas.
 
 ## Para qué
@@ -22,7 +22,7 @@ Las dos listas están en [`que-se-rescata.md`](que-se-rescata.md). Cada diferenc
 | **El usuario** | Rust, sin etapa en C++ moderno. Consola. Dos programas, `mu-login` y `mu-world`. PostgreSQL con nombres nuevos. Lua y recarga en caliente. Cliente 1.02i original. La ofuscación del cliente, opcional y con ese nombre. Arquitectura D. Nada se crea hasta que se necesite. Es una recreación, y el comando oculto que borra tablas no existe. Subservidores sin duplicar programas ni datos, y se reinicia uno sin desconectar a los otros. `mu-login` administra los servidores. Entrada y VIP como OpenMU por ahora; a futuro, un canal con tiempo a la vista, como el Gold Channel. Mensajes privados y de gremio entre subservidores. El asedio, en uno fijo. Los demás eventos, configurables como en OpenMU |
 | **El usuario, 2026-12-16** | Un solo hilo del juego por `mu-world`. La base empieza vacía. Con esto no queda ninguna decisión abierta: [`decisiones-abiertas.md`](decisiones-abiertas.md) |
 | **El usuario, en su documento** | [Subservidores](subservidores.md), [entrada y VIP](entrada-y-vip.md), [resets](resets.md), [reconexión](reconexion.md), [administradores](administradores.md), [nombres](reglas-de-nombres-de-jugadores.md), [ítems](items.md) y los [errores del 1.02i](errores-del-1.02i.md) |
-| **Propuesto por Claude, sin discutir** | Todo lo demás: las crates, los límites de conexión, cómo se guarda, el esquema, los cuatro tipos de script y el orden de las etapas |
+| **Propuesto por Claude,** aprobado con el resto, sin discutirlo punto por punto | Todo lo demás: las crates, los límites de conexión, cómo se guarda, el esquema, los cuatro tipos de script y el orden de las etapas |
 
 La arquitectura se comparó en [`arquitecturas.md`](arquitecturas.md): un servidor por generación, un núcleo con datos por versión, una línea de tiempo, y la D, que eligió el usuario.
 

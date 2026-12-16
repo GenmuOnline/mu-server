@@ -2,7 +2,7 @@
 
 A MU Online server in Rust. It is a **recreation** based on what was recovered from 1.02i, not a copy: we keep what the player sees and plays, not how it was built.
 
-**Status: the design is not approved.** Only the scaffolding exists. Do not write server code until the user approves the design. Start at [`docs/specs/README.md`](docs/specs/README.md); anything marked ◇ is open.
+**Status: the design is approved and stage 1 is being written.** New here? Read [`docs/specs/HANDOFF.md`](docs/specs/HANDOFF.md) first: what is done, what comes next, and what is not in this repository.
 
 ## Workflow
 1. **Spec first.** Behavior is written in `docs/specs/` and approved before any code.
