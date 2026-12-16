@@ -11,8 +11,14 @@ A MU Online server in Rust. It is a **recreation** based on what was recovered f
 4. **Code.** The least that makes it pass. Then refactor with the tests green.
 5. **Check.** Run the commands below. A task is done when all pass without warnings.
 
-One branch per task, small commits. Everything reaches `main` through a pull request, documents included.
+Small commits. Everything reaches `main` through a pull request, documents included.
 Merge only when every check that started is green. Only the repository owner may skip this.
+
+### Branches and pull requests
+- **One problem, one branch, one pull request.** A branch never mixes two problems.
+- **Stacked branches** only for a project split into milestones or tasks: each branch starts from the previous one, and its pull request targets that branch. Merge in order; after each merge, retarget the next pull request to `main`. A single problem is never stacked.
+- **Names follow Conventional Commits (Angular):** `<type>/<short-kebab-description>` for the branch (`feat/world-code-type`, `fix/login-checksum`, `docs/agents-rules`), and `<type>(<scope>): <description>` for the title and each commit (`feat(protocol): add the world code type`). Types: `feat`, `fix`, `docs`, `refactor`, `test`, `perf`, `build`, `ci`, `chore`. Imperative, lower case, no final period.
+- **The description is in English and complete:** the problem (what is wrong or missing, and for whom), the cause when known, what changed and why this way, what was verified and how, what was inferred and not verified, and any deliberate difference from 1.02i. A reviewer must understand it without opening the thread that produced it.
 
 ## Commands
 
