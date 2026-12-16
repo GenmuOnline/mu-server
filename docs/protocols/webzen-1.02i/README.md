@@ -6,7 +6,7 @@ El cliente 1.02i de Webzen, sin FoxAnti: los dos `main.exe` 1.02 del laboratorio
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**7 mensajes descritos · 7 comprobados.**
+**16 mensajes descritos · 16 comprobados.**
 
 ## connect
 
@@ -19,4 +19,18 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 F4 03` | [WorldAddress](connect/world-address.md) | servidor a cliente | comprobado |
 | `C1 F4 02` | [WorldListRequest](connect/world-list-request.md) | cliente a servidor | comprobado |
 | `C2 F4 06` | [WorldList](connect/world-list.md) | servidor a cliente | comprobado |
+
+## game
+
+| Código | Mensaje | Sentido | Estado |
+|---|---|---|---|
+| `C1 F3 00` | [CharacterListRequest](game/character-list-request.md) | cliente a servidor | comprobado |
+| `C1 F3 00` | [CharacterList](game/character-list.md) | servidor a cliente | comprobado |
+| `C1 F3 03` | [EnterWorld](game/enter-world.md) | servidor a cliente | comprobado |
+| `C1 F1 00` | [Hello](game/hello.md) | servidor a cliente | comprobado |
+| `C1 F1 01` | [LoginResult](game/login-result.md) | servidor a cliente | comprobado |
+| `C1 F1 01` | [Login](game/login.md) | cliente a servidor | comprobado |
+| `C1 D3` | [Moved](game/moved.md) | servidor a cliente | comprobado |
+| `C1 F3 03` | [SelectCharacter](game/select-character.md) | cliente a servidor | comprobado |
+| `C1 D3` | [Walk](game/walk.md) | cliente a servidor | comprobado |
 

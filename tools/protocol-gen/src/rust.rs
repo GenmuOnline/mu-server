@@ -18,8 +18,13 @@ pub fn profile(profile: &Profile) -> String {
 
 pub fn module(messages: &[Loaded]) -> String {
     let mut out = format!("{HEADER_LINE}\n\n");
-    out.push_str("use crate::profiles::wire::{self, ReadError, Reader, WriteError, Writer};\n");
-    let world_code = messages.iter().any(|loaded| loaded.message.uses_world_code());
+    let secret = messages.iter().any(|loaded| loaded.message.uses(FieldKind::Secret));
+    out.push_str(if secret {
+        "use crate::profiles::wire::{self, ReadError, Reader, Secret, WriteError, Writer};\n"
+    } else {
+        "use crate::profiles::wire::{self, ReadError, Reader, WriteError, Writer};\n"
+    });
+    let world_code = messages.iter().any(|loaded| loaded.message.uses(FieldKind::WorldCode));
     out.push_str(if world_code {
         "use crate::{Kind, Packet, WorldCode};\n\n"
     } else {
@@ -33,6 +38,9 @@ pub fn module(messages: &[Loaded]) -> String {
 }
 
 fn message(message: &Message) -> String {
+    if message.manual {
+        return format!("pub use super::{0}::{1};\n\n", snake(&message.message), message.message);
+    }
     let mut out = declaration(&message.message, &value_fields(message), message);
     out.push_str(&implementation(message));
     if let Some(list) = message.list() {
@@ -58,6 +66,10 @@ fn type_of(message: &str, field: &Field) -> String {
         FieldKind::U8 => "u8".to_owned(),
         FieldKind::U16Le | FieldKind::U16Be => "u16".to_owned(),
         FieldKind::WorldCode => "WorldCode".to_owned(),
+        FieldKind::U32Le => "u32".to_owned(),
+        FieldKind::NibbleHigh => "u8".to_owned(),
+        FieldKind::Bytes => "Vec<u8>".to_owned(),
+        FieldKind::Secret => "Secret".to_owned(),
         FieldKind::Text => "String".to_owned(),
         _ => format!("Vec<{}>", entry_name(message, field)),
     }
@@ -85,7 +97,7 @@ fn declaration(name: &str, fields: &[&Field], message: &Message) -> String {
 fn implementation(message: &Message) -> String {
     let mut out = format!("impl {} {{\n", message.message);
     for field in message.field.iter().filter(|field| field.kind == FieldKind::Text) {
-        let limit = field.length.unwrap_or(1) - 1;
+        let limit = field.length.unwrap_or(1) - usize::from(field.terminated.unwrap_or(true));
         let _ = writeln!(
             out,
             "    pub const {}_MAX_LENGTH: usize = {limit};\n",
@@ -98,10 +110,12 @@ fn implementation(message: &Message) -> String {
     out
 }
 
-fn kind_of(header: Header) -> &'static str {
-    match header {
-        Header::C1 => "Kind::C1",
-        Header::C2 => "Kind::C2",
+fn kind_of(message: &Message) -> &'static str {
+    match (message.header, message.encrypted) {
+        (Header::C1, false) => "Kind::C1",
+        (Header::C2, false) => "Kind::C2",
+        (Header::C1, true) => "Kind::C3",
+        (Header::C2, true) => "Kind::C4",
     }
 }
 
@@ -136,7 +150,7 @@ fn write_function(message: &Message) -> String {
         out,
         "        let {mutable}writer = Writer::new({:?}, {}, {total}, {:#04x}, {subcode});",
         message.message,
-        kind_of(message.header),
+        kind_of(message),
         message.code
     );
     out.push_str(&lines);
@@ -170,11 +184,27 @@ fn write_field(message: &Message, field: &Field, base: Option<&str>, owner: &str
         FieldKind::U16Le => format!("        writer.u16_le({at}, {owner}.{label});\n"),
         FieldKind::WorldCode => format!("        writer.u16_le({at}, {owner}.{label}.number());\n"),
         FieldKind::U16Be => format!("        writer.u16_be({at}, {owner}.{label});\n"),
-        FieldKind::Text => format!(
-            "        writer.text({at}, {}, {:?}, &{owner}.{label})?;\n",
-            field.length.unwrap_or(1),
-            label
+        FieldKind::U32Le => format!("        writer.u32_le({at}, {owner}.{label});\n"),
+        FieldKind::NibbleHigh => format!("        writer.high_nibble({at}, {label:?}, {owner}.{label})?;\n"),
+        FieldKind::Bytes => format!(
+            "        writer.bytes({at}, {}, {label:?}, &{owner}.{label})?;\n",
+            field.length.unwrap_or(1)
         ),
+        FieldKind::Secret => format!(
+            "        writer.secret({at}, {}, {label:?}, &{owner}.{label})?;\n",
+            field.length.unwrap_or(1)
+        ),
+        FieldKind::Text => {
+            let writing = if field.terminated.unwrap_or(true) {
+                "text"
+            } else {
+                "text_to_the_end"
+            };
+            format!(
+                "        writer.{writing}({at}, {}, {label:?}, &{owner}.{label})?;\n",
+                field.length.unwrap_or(1)
+            )
+        }
         FieldKind::List => list_write(message, field),
     }
 }
@@ -225,7 +255,7 @@ fn read_function(message: &Message) -> String {
     let _ = writeln!(
         out,
         "        if !wire::is(packet, {}, {:#04x}, {subcode}) {{\n            return Ok(None);\n        }}",
-        kind_of(message.header),
+        kind_of(message),
         message.code
     );
     let _ = writeln!(
@@ -259,15 +289,25 @@ fn read_field(message: &Message, field: &Field) -> String {
             };
             format!("        let {label} = usize::from(reader.{reading}({at}));\n")
         }
-        FieldKind::U8 => format!("        let {label} = reader.u8({at});\n"),
-        FieldKind::U16Le => format!("        let {label} = reader.u16_le({at});\n"),
-        FieldKind::WorldCode => format!("        let {label} = WorldCode::new(reader.u16_le({at}));\n"),
-        FieldKind::U16Be => format!("        let {label} = reader.u16_be({at});\n"),
-        FieldKind::Text => format!(
-            "        let {label} = reader.text({at}, {}, {label:?})?;\n",
-            field.length.unwrap_or(1)
-        ),
-        _ => list_read(message, field),
+        FieldKind::List => list_read(message, field),
+        _ => format!("        let {label} = {};\n", read_expression(field, &at.to_string())),
+    }
+}
+
+/// The expression that reads a field that holds one value.
+fn read_expression(field: &Field, at: &str) -> String {
+    let length = field.length.unwrap_or(1);
+    let label = field.label();
+    match field.kind {
+        FieldKind::U8 => format!("reader.u8({at})"),
+        FieldKind::U16Le => format!("reader.u16_le({at})"),
+        FieldKind::U16Be => format!("reader.u16_be({at})"),
+        FieldKind::U32Le => format!("reader.u32_le({at})"),
+        FieldKind::WorldCode => format!("WorldCode::new(reader.u16_le({at}))"),
+        FieldKind::NibbleHigh => format!("reader.high_nibble({at})"),
+        FieldKind::Bytes => format!("reader.bytes({at}, {length})"),
+        FieldKind::Secret => format!("reader.secret({at}, {length}, {label:?})?"),
+        _ => format!("reader.text({at}, {length}, {label:?})?"),
     }
 }
 
@@ -326,13 +366,7 @@ fn entry_reader(message: &Message, list: &Field, name: &str, fields: &[&Field]) 
     );
     for field in fields {
         let at = offset(Some("base"), field.at);
-        let reading = match field.kind {
-            FieldKind::U8 => format!("reader.u8({at})"),
-            FieldKind::U16Le => format!("reader.u16_le({at})"),
-            FieldKind::WorldCode => format!("WorldCode::new(reader.u16_le({at}))"),
-            FieldKind::U16Be => format!("reader.u16_be({at})"),
-            _ => format!("reader.text({at}, {}, {:?})?", field.length.unwrap_or(1), field.label()),
-        };
+        let reading = read_expression(field, &at);
         let _ = writeln!(out, "    let {} = {reading};", field.label());
     }
     let names: Vec<String> = fields.iter().map(|field| field.label()).collect();
@@ -343,6 +377,21 @@ fn entry_reader(message: &Message, list: &Field, name: &str, fields: &[&Field]) 
     };
     let _ = writeln!(out, "    Ok({built})\n}}\n");
     out
+}
+
+fn dispatch_line(message: &Message) -> String {
+    let name = &message.message;
+    if !message.manual {
+        return format!("    |packet| Ok({name}::read(packet)?.map(ClientMessage::{name})),\n");
+    }
+    let subcode = message
+        .subcode
+        .map_or("None".to_owned(), |code| format!("Some({code:#04x})"));
+    format!(
+        "    |packet| {{\n        if wire::is(packet, {}, {:#04x}, {subcode}) {{\n            return Ok(Some(ClientMessage::{name}({name}::read(packet)?)));\n        }}\n        Ok(None)\n    }},\n",
+        kind_of(message),
+        message.code
+    )
 }
 
 fn client_messages(messages: &[Loaded]) -> String {
@@ -364,11 +413,7 @@ fn client_messages(messages: &[Loaded]) -> String {
         client.len()
     );
     for message in &client {
-        let _ = writeln!(
-            out,
-            "    |packet| Ok({0}::read(packet)?.map(ClientMessage::{0})),",
-            message.message
-        );
+        out.push_str(&dispatch_line(message));
     }
     out.push_str(
         "];\n\n/// `None`: a code this profile does not describe.\npub fn read(packet: &Packet) -> Result<Option<ClientMessage>, ReadError> {\n    for reader in CLIENT_READERS {\n        if let Some(message) = reader(packet)? {\n            return Ok(Some(message));\n        }\n    }\n    Ok(None)\n}\n",

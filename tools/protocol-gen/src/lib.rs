@@ -134,13 +134,16 @@ fn check_examples(root: &Path, file: &str, message: &Message) -> Result<(), Prob
     for (index, example) in message.example.iter().enumerate() {
         let number = index + 1;
         let fail = |text: String| Problem::new(file, format!("example {number}: {text}"));
-        let claimed = encode::parse_hex(&example.bytes).map_err(fail)?;
-        let encoded = encode::encode(message, &example.value).map_err(fail)?;
-        if let Some(difference) = encode::first_difference(&encoded, &claimed) {
-            return Err(fail(format!("the bytes do not match the value at {difference}")));
+        let claimed = encode::bytes_of_example(message, &example.bytes).map_err(fail)?;
+        if !message.manual {
+            let encoded = encode::encode(message, &example.value).map_err(fail)?;
+            if let Some(difference) = encode::first_difference(&encoded, &claimed) {
+                return Err(fail(format!("the bytes do not match the value at {difference}")));
+            }
         }
         tests_out::expression(message, &example.value).map_err(fail)?;
-        check_source(root, &example.source, &claimed).map_err(fail)?;
+        let written = encode::parse_hex(&example.bytes).map_err(fail)?;
+        check_source(root, &example.source, &written).map_err(fail)?;
     }
     Ok(())
 }

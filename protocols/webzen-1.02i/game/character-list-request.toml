@@ -1,0 +1,14 @@
+message   = "CharacterListRequest"
+direction = "client-to-server"
+header    = "C1"
+code      = 0xF3
+subcode   = 0x00
+status    = "verified"
+sent_when = "El ingreso fue aceptado y el cliente muestra la selección de personaje."
+effect    = "El servidor contesta `CharacterList`."
+evidence  = ["docs/specs/evidencia/gameserver.md"]
+
+[[example]]
+source = "tests/fixtures/gameserver/client-char-list-request-f300.hex"
+bytes  = "C1 04 F3 00"
+value  = {}

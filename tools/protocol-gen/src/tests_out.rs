@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use toml::{Table, Value};
 
 use crate::check::Loaded;
-use crate::encode::parse_hex;
+use crate::encode::bytes_of_example;
 use crate::model::{Direction, Field, FieldKind, Message};
 use crate::names::{camel, singular, snake};
 use crate::rust::HEADER_LINE;
@@ -20,15 +20,18 @@ pub fn module(module: &str, profile_type: &str, messages: &[Loaded]) -> String {
     }
     if messages
         .iter()
-        .any(|loaded| loaded.message.direction == Direction::ClientToServer)
+        .any(|loaded| loaded.message.direction == Direction::ClientToServer && !loaded.message.example.is_empty())
     {
         names.push("ClientMessage".to_owned());
         names.push("read".to_owned());
     }
     names.sort();
     let mut out = format!("{HEADER_LINE}\n\nuse bytes::BytesMut;\nuse protocol::Packet;\n");
-    if messages.iter().any(|loaded| loaded.message.uses_world_code()) {
+    if messages.iter().any(|loaded| loaded.message.uses(FieldKind::WorldCode)) {
         out.push_str("use protocol::WorldCode;\n");
+    }
+    if messages.iter().any(|loaded| loaded.message.uses(FieldKind::Secret)) {
+        out.push_str("use protocol::profiles::Secret;\n");
     }
     let _ = writeln!(
         out,
@@ -50,7 +53,10 @@ fn entry_name(message: &str, list: &Field) -> String {
 fn message_tests(message: &Message) -> String {
     let mut out = String::new();
     for (index, example) in message.example.iter().enumerate() {
-        let (Ok(bytes), Ok(value)) = (parse_hex(&example.bytes), expression(message, &example.value)) else {
+        let (Ok(bytes), Ok(value)) = (
+            bytes_of_example(message, &example.bytes),
+            expression(message, &example.value),
+        ) else {
             continue;
         };
         out.push_str(&examples_of(message, index + 1, &bytes, &value));
@@ -69,13 +75,20 @@ fn examples_of(message: &Message, number: usize, bytes: &[u8], value: &str) -> S
             .collect::<Vec<_>>()
             .join(", ")
     );
+    let read = if message.manual {
+        format!("Ok({value})")
+    } else {
+        format!("Ok(Some({value}))")
+    };
     let mut out = format!(
-        "#[test]\nfn {test}_reads_as_its_value() {{\n    let packet = packet_of(&{literal}).unwrap();\n    assert_eq!({name}::read(&packet), Ok(Some({value})));\n}}\n\n"
+        "#[test]\nfn {test}_reads_as_its_value() {{\n    let packet = packet_of(&{literal}).unwrap();\n    assert_eq!({name}::read(&packet), {read});\n}}\n\n"
     );
-    let _ = write!(
-        out,
-        "#[test]\nfn {test}_writes_as_its_bytes() {{\n    let value = {value};\n    assert_eq!(value.write().unwrap().as_bytes(), {literal});\n}}\n\n"
-    );
+    if !message.manual {
+        let _ = write!(
+            out,
+            "#[test]\nfn {test}_writes_as_its_bytes() {{\n    let value = {value};\n    assert_eq!(value.write().unwrap().as_bytes(), {literal});\n}}\n\n"
+        );
+    }
     if message.direction == Direction::ClientToServer {
         let _ = write!(
             out,
@@ -87,12 +100,31 @@ fn examples_of(message: &Message, number: usize, bytes: &[u8], value: &str) -> S
 
 /// The Rust expression of an example's value; a field the value does not carry is left out.
 pub fn expression(message: &Message, value: &Table) -> Result<String, String> {
+    if message.manual {
+        return Ok(free_expression(&message.message, value));
+    }
     let fields: Vec<&Field> = message
         .field
         .iter()
         .filter(|field| !matches!(field.kind, FieldKind::Hole | FieldKind::Const) && !message.is_count_of_a_list(field))
         .collect();
     build(&message.message, message, &fields, value)
+}
+
+/// A message written by hand has the fields its struct says, so the example names them.
+fn free_expression(name: &str, value: &Table) -> String {
+    let parts: Vec<String> = value
+        .iter()
+        .map(|(field, given)| format!("{field}: {}", free_value(given)))
+        .collect();
+    format!("{name} {{ {} }}", parts.join(", "))
+}
+
+fn free_value(value: &Value) -> String {
+    match value {
+        Value::Array(items) => format!("vec![{}]", items.iter().map(free_value).collect::<Vec<_>>().join(", ")),
+        other => other.to_string(),
+    }
 }
 
 fn build(name: &str, message: &Message, fields: &[&Field], value: &Table) -> Result<String, String> {
@@ -127,7 +159,15 @@ fn field_expression(owner: &str, message: &Message, field: &Field, given: &Value
             }
             Ok(format!("vec![{}]", built.join(", ")))
         }
-        (FieldKind::U8 | FieldKind::U16Le | FieldKind::U16Be, Value::Integer(number)) => Ok(number.to_string()),
+        (
+            FieldKind::U8 | FieldKind::U16Le | FieldKind::U16Be | FieldKind::U32Le | FieldKind::NibbleHigh,
+            Value::Integer(number),
+        ) => Ok(number.to_string()),
+        (FieldKind::Secret, Value::String(text)) => Ok(format!("Secret::new({text:?})")),
+        (FieldKind::Bytes, Value::Array(items)) => {
+            let numbers: Vec<String> = items.iter().map(Value::to_string).collect();
+            Ok(format!("vec![{}]", numbers.join(", ")))
+        }
         (FieldKind::WorldCode, Value::Integer(number)) => Ok(format!("WorldCode::new({number})")),
         _ => Err(format!("`{}` has a value of the wrong kind", field.label())),
     }

@@ -1,0 +1,73 @@
+message   = "CharacterList"
+direction = "server-to-client"
+header    = "C1"
+code      = 0xF3
+subcode   = 0x00
+status    = "verified"
+sent_when = "El cliente pidió la lista con `CharacterListRequest`."
+effect    = "El cliente dibuja a cada personaje en su lugar y habilita crear hasta la clase más alta."
+evidence  = ["docs/specs/evidencia/gameserver.md", "main.exe 0x4c20a0"]
+
+[[field]]
+at   = 4
+type = "u16-le"
+name = "highest_class"
+
+[[field]]
+at   = 6
+type = "u8"
+name = "count"
+
+[[field]]
+at     = 7
+type   = "list"
+name   = "characters"
+count  = "count"
+stride = 34
+
+  [[field.each]]
+  at   = 0
+  type = "u8"
+  name = "slot"
+
+  [[field.each]]
+  at         = 1
+  type       = "text"
+  name       = "name"
+  length     = 10
+  terminated = false
+
+  [[field.each]]
+  at   = 11
+  type = "hole"
+
+  [[field.each]]
+  at   = 12
+  type = "u16-le"
+  name = "level"
+
+  [[field.each]]
+  at   = 14
+  type = "u8"
+  name = "flags"
+
+  [[field.each]]
+  at   = 15
+  type = "u8"
+  name = "class"
+
+  [[field.each]]
+  at     = 16
+  type   = "bytes"
+  name   = "equipment"
+  length = 17
+
+  [[field.each]]
+  at   = 33
+  type = "u8"
+  name = "guild_status"
+
+[[example]]
+source = "tests/fixtures/gameserver/server-char-list-f300.hex"
+bytes  = "C1 29 F3 00 04 00 01 00 54 65 73 74 65 72 00 00 00 00 00 83 01 00 20 10 F0 00 10 FD 03 9F C7 D8 01 00 00 F0 00 0F F0 00 FF"
+value  = { highest_class = 4, characters = [{ slot = 0, name = "Tester", level = 387, flags = 0, class = 32, equipment = [16, 240, 0, 16, 253, 3, 159, 199, 216, 1, 0, 0, 240, 0, 15, 240, 0], guild_status = 255 }] }

@@ -48,6 +48,14 @@ impl Header {
             Header::C2 => "C2",
         }
     }
+
+    /// The header an encrypted message has once the cipher opened it.
+    pub fn encrypted_byte(self) -> u8 {
+        match self {
+            Header::C1 => 0xC3,
+            Header::C2 => 0xC4,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -63,7 +71,11 @@ pub enum FieldKind {
     U8,
     U16Le,
     U16Be,
+    U32Le,
     WorldCode,
+    NibbleHigh,
+    Bytes,
+    Secret,
     Text,
     List,
     Hole,
@@ -76,7 +88,11 @@ impl FieldKind {
             FieldKind::U8 => "u8",
             FieldKind::U16Le => "u16-le",
             FieldKind::U16Be => "u16-be",
+            FieldKind::U32Le => "u32-le",
             FieldKind::WorldCode => "world-code",
+            FieldKind::NibbleHigh => "nibble-high",
+            FieldKind::Bytes => "bytes",
+            FieldKind::Secret => "secret",
             FieldKind::Text => "text",
             FieldKind::List => "list",
             FieldKind::Hole => "hole",
@@ -93,6 +109,7 @@ pub struct Field {
     pub kind: FieldKind,
     pub name: Option<String>,
     pub length: Option<usize>,
+    pub terminated: Option<bool>,
     pub value: Option<u8>,
     pub count: Option<String>,
     pub stride: Option<usize>,
@@ -122,6 +139,10 @@ pub struct Message {
     pub evidence: Vec<String>,
     pub length: Option<usize>,
     #[serde(default)]
+    pub encrypted: bool,
+    #[serde(default)]
+    pub manual: bool,
+    #[serde(default)]
     pub field: Vec<Field>,
     #[serde(default)]
     pub example: Vec<Example>,
@@ -131,6 +152,14 @@ impl Message {
     /// The first position a field may use: after the header, the length field, the code and the subcode.
     pub fn first_free(&self) -> usize {
         self.header.code_at() + 1 + usize::from(self.subcode.is_some())
+    }
+
+    pub fn header_byte(&self) -> u8 {
+        if self.encrypted {
+            self.header.encrypted_byte()
+        } else {
+            self.header.byte()
+        }
     }
 
     pub fn list(&self) -> Option<&Field> {
@@ -147,11 +176,11 @@ impl Message {
 }
 
 impl Message {
-    pub fn uses_world_code(&self) -> bool {
-        let is_code = |field: &Field| field.kind == FieldKind::WorldCode;
+    pub fn uses(&self, kind: FieldKind) -> bool {
+        let is_kind = |field: &Field| field.kind == kind;
         self.field
             .iter()
-            .any(|field| is_code(field) || field.each.iter().any(is_code))
+            .any(|field| is_kind(field) || field.each.iter().any(is_kind))
     }
 }
 
@@ -159,9 +188,10 @@ impl Field {
     /// Bytes the field takes in the packet; a list has no fixed size.
     pub fn size(&self) -> Option<usize> {
         match self.kind {
-            FieldKind::U8 | FieldKind::Const => Some(1),
+            FieldKind::U8 | FieldKind::Const | FieldKind::NibbleHigh => Some(1),
+            FieldKind::U32Le => Some(4),
             FieldKind::U16Le | FieldKind::U16Be | FieldKind::WorldCode => Some(2),
-            FieldKind::Text | FieldKind::Hole => Some(self.length.unwrap_or(1)),
+            FieldKind::Text | FieldKind::Hole | FieldKind::Bytes | FieldKind::Secret => Some(self.length.unwrap_or(1)),
             FieldKind::List => None,
         }
     }

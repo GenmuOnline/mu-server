@@ -90,7 +90,9 @@ fn check_fields(message: &Message, first_free: usize) -> Result<(), String> {
 fn check_shape(field: &Field) -> Result<(), String> {
     let missing = |what: &str| Err(format!("{} at {} needs `{what}`", field.kind.name(), field.at));
     match field.kind {
-        FieldKind::Text if field.length.is_none_or(|length| length == 0) => missing("length"),
+        FieldKind::Text | FieldKind::Bytes | FieldKind::Secret if field.length.is_none_or(|length| length == 0) => {
+            missing("length")
+        }
         FieldKind::Const if field.value.is_none() => missing("value"),
         FieldKind::List if field.count.is_none() || field.stride.is_none() || field.each.is_empty() => {
             missing("count, stride and at least one `each` field")
