@@ -9,6 +9,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The client's side of the cipher, to test the world with.
+client = []
+
 [dependencies]
 bytes.workspace = true
 thiserror.workspace = true
