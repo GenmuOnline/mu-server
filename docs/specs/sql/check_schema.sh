@@ -6,7 +6,7 @@ SCHEMA=${1:-schema_draft.sql}
 MIGRATIONS=(../../../crates/storage/migrations/*.sql)
 NAME=mu-schema-$$
 export PGPASSWORD_CHECK=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
-docker run -d --rm --name "$NAME" -p 127.0.0.1::5432 -e POSTGRES_PASSWORD="$PGPASSWORD_CHECK" postgres:18 > /dev/null
+docker run -d --rm --name "$NAME" -p 127.0.0.1::5432 -e POSTGRES_PASSWORD="$PGPASSWORD_CHECK" public.ecr.aws/docker/library/postgres:18 > /dev/null
 trap 'docker stop "$NAME" > /dev/null' EXIT
 export PORT_CHECK=$(docker port "$NAME" 5432/tcp | head -1 | sed 's/.*://')
 for _ in $(seq 30); do docker exec "$NAME" pg_isready -q -h 127.0.0.1 -U postgres && break; sleep 1; done
