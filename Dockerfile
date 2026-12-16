@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM rust:1.97.1-bookworm AS build
+# The image already has this toolchain; building needs neither rustfmt nor clippy.
+ENV RUSTUP_TOOLCHAIN=1.97.1
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/src/target \

@@ -39,3 +39,16 @@ The log goes to standard error, and with `directory` in `[log]` also to one JSON
 To try it without a client, ask for the list with `printf '\xc1\x04\xf4\x02' | nc 127.0.0.1 44405 | xxd`.
 
 `cargo build -p mu-login --no-default-features` builds it without the obfuscation layer; then `obfuscation` must be `false` in the configuration.
+
+## Run it with Docker
+
+```sh
+cp config/mu-login.example.toml config/mu-login.toml   # the container reads the `config` folder
+echo 'POSTGRES_PASSWORD=choose-one' > .env              # compose also starts PostgreSQL
+docker compose up -d --build
+docker compose logs mu-login
+```
+
+`docker compose attach mu-login` opens the console; Ctrl+P and then Ctrl+Q leave it with the server running. To change the worlds, edit `config/mu-login.toml` and type `reload`.
+In the container, `quit` and Ctrl+C restart the server; `docker compose stop mu-login` stops it. The port in `listen` has to match the one in `compose.yaml`.
+The log is in `docker compose logs mu-login`. The container is read-only, so a `directory` in `[log]` needs a volume mounted there.
