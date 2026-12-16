@@ -17,6 +17,7 @@ Pedido del usuario: buscar librerías populares que ayuden a armar el proyecto s
 | 2 a 4 | `rand`, `mlua` | El azar con semilla y el motor de Lua |
 
 - **El plan de la etapa 1 ya usa las más descargadas de Rust.** No hay que cambiar ninguna.
+- **Para una consola con pantalla, como la de Codex: `ratatui`.** No reemplaza a la consola de líneas de la tarea 8. Ver [La consola](#la-consola).
 - **Lo propio de MU se escribe acá:** el cifrado y la forma de cada mensaje. No hay ninguna librería popular para eso.
 - `sqlx`, `governor` y `slotmap` traen una licencia que `deny.toml` no lista. Ver [Licencias](#licencias).
 
@@ -117,8 +118,54 @@ Ya está hecho a mano: `protocol::split`, de la tarea 2.
 | Decir la línea de un valor inválido, como un código repetido (tarea 6) | `toml::Spanned` | 387 M | | ya está | **Sí.** Es parte de `toml` |
 | Pedidos por segundo | `governor` | 26 M | 539 | 0.10.4, diciembre de 2025 | Todavía no. Un contador por conexión son pocas líneas. Mirarla en la etapa 2: trae un limitador por clave para los fallos por cuenta y por dirección |
 | `--config` | `clap` | 335 M | 54.177 | 4.6.10, noviembre | Todavía no. Son 21 crates para un argumento |
-| Historial y edición en la consola | `rustyline` | 17 M | 1.316 | 19.0.0, octubre | Todavía no. Son cinco órdenes |
+| Una consola más linda | `ratatui`, `rustyline` o `reedline` | | | | Ver [La consola](#la-consola) |
 | Registro a archivos que rotan | `tracing-appender` | 58 M | 1.469 | 0.2.6, diciembre | En la etapa 6 |
+
+## La consola
+
+Pedido del usuario (2026-12-16): una terminal linda, como la de Codex y Claude Code, y saber si la de ellos es propietaria o sale de una crate conocida.
+
+**No es propietaria.**
+
+| Programa | Con qué está hecha | Fuente |
+|---|---|---|
+| Codex, de OpenAI | Rust, con `ratatui` 0.30.2 sobre `crossterm` 0.29.0. Usa una copia propia de `crossterm`, fijada a un commit, y funciones de `ratatui` marcadas como inestables | Los `Cargo.toml` de `openai/codex`, leídos el 2026-12-16 |
+| Claude Code | No es Rust: TypeScript, con React e Ink | [The Pragmatic Engineer](https://newsletter.pragmaticengineer.com/p/how-claude-code-is-built), septiembre de 2025 |
+
+### Las opciones
+
+| | Qué da | Descargas | La usan | Versión | Crates que suma | Licencias |
+|---|---|---|---|---|---|---|
+| Líneas, sin librería | Lo que pide hoy la tarea 8. `tracing-subscriber` ya trae colores para el registro | | | | 0 | |
+| `rustyline` | Historial y edición de la línea | 17 M | 1.316 | 19.0.0, octubre | 20 | BSL-1.0, en Windows |
+| `reedline` | Lo mismo. Es la de Nushell | 1,5 M | 171 | 0.53.0, noviembre | 61 | Pasan |
+| `ratatui` con `crossterm` | Una pantalla: paneles, tablas y colores | 32 M y 68 M | 7.532 y 9.092 | 0.30.2, junio, y 0.29.0, abril de 2025 | 79 | Zlib |
+
+`ratatui` tiene 23.300 estrellas y es MIT, igual que `crossterm`. **Descartada:** `cursive` (351.000), sin versión desde agosto de 2024.
+
+### Qué trae `ratatui` que acá sirve
+- **Una pantalla que no tapa el registro.** Con `Viewport::Inline` ocupa solo las últimas líneas, y `insert_before` escribe arriba. El registro queda en la terminal y se puede subir a leerlo.
+- **Deja la terminal como estaba.** `ratatui::init` la prepara y la devuelve si el programa entra en pánico; `restore` hace lo mismo al salir.
+- **Se prueba sin terminal:** `TestBackend` dibuja en memoria.
+- **Va con tokio:** `crossterm`, con `event-stream`, entrega las teclas como un flujo asíncrono.
+
+### Qué cuesta
+- **No reemplaza a la consola de líneas.** La tarea 8 pide que el programa siga andando sin entrada estándar, como servicio, y su prueba le manda las órdenes por ahí. En un contenedor pasa lo mismo. La pantalla sería un segundo modo, solo cuando hay una terminal.
+- **El registro tiene que pasar por la pantalla.** Mientras está dibujada, no puede escribir directo en la salida.
+- **Ctrl+C llega como una tecla, no como señal.** Hay que tratarla como `quit`.
+- **No trae un campo para escribir.** Se hace a mano, o con `tui-input` (812.000) o `tui-textarea` (658.000, sin versión desde octubre de 2024).
+- **Suma 79 crates y la licencia Zlib,** por `foldhash`, igual que `sqlx`.
+- **`crossterm` no saca versión desde abril de 2025,** y Codex usa una copia propia.
+- **El diseño dice «Consola» y deja afuera la interfaz gráfica.** Una pantalla en la terminal no es una ventana, pero cambia qué es la consola. Lo decide el usuario.
+
+### Cuándo
+
+| Opción | Se gana | Cuesta |
+|---|---|---|
+| **A.** Una tarea aparte en la etapa 1, después de la 8 | La pantalla desde el principio | Hay poco para mostrar: mundos, conexiones y cierres. La decisión sobre Zlib se adelanta |
+| **B.** En la etapa 2, con `mu-world` | Hay jugadores, mundos y carga para mostrar. Zlib se decide una vez, junto con `sqlx` | La etapa 1 queda con líneas |
+
+**Opinión de Claude:** la B, con `Viewport::Inline`. La tarea 8 queda como está, porque la consola de líneas hace falta igual.
 
 ## Base de datos y cuentas (etapa 2)
 
@@ -133,7 +180,7 @@ Ya está hecho a mano: `protocol::split`, de la tarea 2.
 | Se comprueba al compilar | Sí, con `query!` | No | Sí | No se miró |
 | Migraciones | Propias: `migrate!` | Con otra crate (`refinery`, 4 M) | Propias | Propias |
 | Avisos de PostgreSQL | `PgListener` | Sí, más a mano | No se miró | No se miró |
-| Crates que suma | 152 | 82 | No se contó | No se contó |
+| Crates que suma | 133 | 85 | No se contó | No se contó |
 
 `sqlx` tiene 17.600 estrellas. Sus puntos a favor para este proyecto:
 - El SQL queda en SQL, en un solo lugar y con nombre, como pide `AGENTS.md`.
@@ -142,7 +189,7 @@ Ya está hecho a mano: `protocol::split`, de la tarea 2.
 
 Lo que cuesta:
 - **Comprobar al compilar pide una base encendida,** o guardar en el repositorio lo que genera `cargo sqlx prepare` y controlarlo en el CI.
-- Suma 152 crates y una licencia nueva.
+- Suma 133 crates y una licencia nueva.
 
 **Opinión de Claude:** `sqlx`.
 
@@ -177,7 +224,7 @@ Lo que cuesta:
 | Lecturas partidas sin abrir un puerto | `tokio-test` | 24 M | 4.269 | Opcional. El plan ya prueba con puertos de verdad |
 | Medir el costo de una fórmula | `criterion` | 95 M | 21.053 | En la etapa 4 |
 | Arrancar el programa en una prueba | `assert_cmd` | 23 M | 5.822 | No hace falta: Cargo ya da la ruta en `CARGO_BIN_EXE_mu-login` |
-| PostgreSQL en un contenedor por prueba | `testcontainers` | 21 M | 952 | No. Son 284 crates, y con `#[sqlx::test]` alcanza |
+| PostgreSQL en un contenedor por prueba | `testcontainers` | 21 M | 952 | No. Son 240 crates, y con `#[sqlx::test]` alcanza |
 | Guardar la salida y compararla después | `insta` | 49 M | 5.832 | **No.** El valor esperado saldría de correr el código, y `AGENTS.md` no lo permite |
 
 ## Licencias
@@ -188,20 +235,25 @@ Lo que cuesta:
 | `sqlx` | `foldhash`, Zlib | `hashlink`, que pide el hasher por defecto de `hashbrown` |
 | `governor` | `foldhash`, Zlib | `hashbrown` |
 | `slotmap` | Ella misma, Zlib | |
+| `ratatui` | `foldhash`, Zlib | `hashbrown`, desde `ratatui-core` y `kasuari` |
 | `rustyline` | `clipboard-win` y `error-code`, BSL-1.0 | Solo en Windows |
-| `testcontainers` | Zlib, CDLA-Permissive-2.0 y una excepción de LLVM | Varias |
+| `testcontainers` | CDLA-Permissive-2.0 y una excepción de LLVM | `webpki-root-certs` y `winx` |
 | `bevy_ecs` | `foldhash` y `slotmap`, Zlib | |
 
 **Zlib y BSL-1.0 son licencias permisivas, no son GPL.** Aceptarlas es una línea en `deny.toml`, y lo decide el usuario. Las demás de este documento pasan con la lista de hoy.
 
-Se calculó con `cargo metadata` sobre un proyecto descartable por librería, contra la lista de `deny.toml`. **No se corrió `cargo-deny`.**
+Comprobado con `cargo-deny` 0.22.3 y el `deny.toml` de hoy, sobre un proyecto descartable por librería. Las crates que suma cada una se contaron con `cargo tree --target all`.
+
+**Corregido el 2026-12-16:** la primera versión contaba con `cargo metadata`, que incluye dependencias opcionales apagadas. Daba crates de más (152, 82 y 284, en lugar de 133, 85 y 240) y le atribuía Zlib a `testcontainers`. Las conclusiones no cambian.
 
 ## Qué se comprobó y qué no
 
 | | |
 |---|---|
 | **Comprobado** | Descargas, quién las usa, versiones y licencias: API de crates.io, el 2026-12-16 |
-| **Comprobado** | Qué hace cada una: su documentación, por Context7 (`tokio-util`, `binrw`, `deku`, `sqlx`), y su código para lo demás (`toml`, `rlimit`, `governor`, `num_enum`, `tokio`, `argon2`) |
+| **Comprobado** | Qué hace cada una: su documentación, por Context7 (`tokio-util`, `binrw`, `deku`, `sqlx`, `ratatui`), y su código para lo demás (`toml`, `rlimit`, `governor`, `num_enum`, `tokio`, `argon2`, `crossterm`) |
+| **Comprobado** | Con qué está hecha la terminal de Codex: sus `Cargo.toml` |
+| **De segunda mano** | Con qué está hecha la de Claude Code: un artículo de septiembre de 2025 |
 | **Sin medir** | Las 15 líneas que ahorraría el codec |
 | **Sin comprobar** | Qué página de códigos usa el cliente, y cómo busca caminos el original |
 | **A medias** | Las estrellas salen de la página de GitHub; algunas copias eran de octubre y noviembre. De los tres proyectos de MU solo se leyó la portada |
@@ -211,7 +263,7 @@ Se calculó con `cargo metadata` sobre un proyecto descartable por librería, co
 
 | Etapa | Qué se decide |
 |---|---|
-| 1 | `rlimit` y `tempfile`. Si la tarea 7 usa el codec |
+| 1 | `rlimit` y `tempfile`. Si la tarea 7 usa el codec. Si la pantalla con `ratatui` entra ahora o en la etapa 2 |
 | 2 | `sqlx` y si se acepta Zlib. `argon2`, `uuid`, `regex`, `num_enum`, `bitflags`. `binrw` o `deku`, con la prueba de tres paquetes. `slotmap`. La página de códigos, para `encoding_rs` |
 | 3 y 4 | `rand`, `criterion`, y `pathfinding` contra lo que hace el original |
-| 6 | `tracing-appender`, `clap`, `rustyline` |
+| 6 | `tracing-appender`, `clap`. `rustyline` o `reedline`, si la consola de líneas sigue en uso |
