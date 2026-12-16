@@ -9,6 +9,7 @@ use runtime::{Limits, Service, Stats};
 use tokio::io::AsyncBufRead;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
@@ -64,6 +65,28 @@ impl StopReason {
 
 /// Runs until `quit`, Ctrl+C or the terminate signal. Without a console the server keeps running.
 pub async fn run(config_path: PathBuf, input: impl AsyncBufRead + Unpin + Send + 'static) -> Result<(), StartError> {
+    let (program, listener, receiver) = prepare(config_path).await?;
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(start_serving(&program, listener, receiver, shutdown.clone()));
+    let (lines_sender, lines) = mpsc::channel(16);
+    tokio::spawn(runtime::read_console(input, lines_sender));
+    let reason = program.wait_for_the_end(lines).await;
+    stop(reason, &shutdown, server).await;
+    announce_stopped();
+    Ok(())
+}
+
+async fn stop(reason: StopReason, shutdown: &CancellationToken, server: JoinHandle<()>) {
+    info!(reason = reason.name(), "stopping");
+    shutdown.cancel();
+    let _ = server.await;
+}
+
+fn announce_stopped() {
+    info!("stopped");
+}
+
+async fn prepare(config_path: PathBuf) -> Result<(Program, TcpListener, watch::Receiver<Arc<Directory>>), StartError> {
     let config = config::load(&config_path)?;
     let listener = bind(&config).await?;
     let log = runtime::start_logging(PROGRAM, &runtime::LogSettings::from(&config.log))?;
@@ -78,16 +101,7 @@ pub async fn run(config_path: PathBuf, input: impl AsyncBufRead + Unpin + Send +
         stats: Stats::default(),
         log,
     };
-    let shutdown = CancellationToken::new();
-    let server = tokio::spawn(start_serving(&program, listener, receiver, shutdown.clone()));
-    let (lines_sender, lines) = mpsc::channel(16);
-    tokio::spawn(runtime::read_console(input, lines_sender));
-    let reason = program.wait_for_the_end(lines).await;
-    info!(reason = reason.name(), "stopping");
-    shutdown.cancel();
-    let _ = server.await;
-    info!("stopped");
-    Ok(())
+    Ok((program, listener, receiver))
 }
 
 async fn bind(config: &Config) -> Result<TcpListener, StartError> {
@@ -197,12 +211,20 @@ impl Program {
     ) {
         let worlds = directory.worlds().len();
         self.directory.send_replace(Arc::new(directory));
-        if restart_needed.is_empty() {
-            info!(worlds, "reloaded");
-        } else {
-            info!(worlds, restart_to_apply = restart_needed.join(", "), "reloaded");
-        }
+        announce_reload(worlds, &restart_needed);
     }
+}
+
+fn announce_reload(worlds: usize, restart_needed: &[&str]) {
+    if restart_needed.is_empty() {
+        info!(worlds, "reloaded");
+    } else {
+        announce_restart_needed(worlds, restart_needed);
+    }
+}
+
+fn announce_restart_needed(worlds: usize, restart_needed: &[&str]) {
+    info!(worlds, restart_to_apply = restart_needed.join(", "), "reloaded");
 }
 
 /// Waits forever once the console is gone, so that only a signal ends the program.

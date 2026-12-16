@@ -49,17 +49,25 @@ impl LoginSession {
 
     fn select_world(&self, code: u16) -> Flow {
         let selection = self.directory.borrow().select(code);
-        match selection {
-            Selection::Address { host, port } => {
-                debug!(world = code, "gave the address of the world");
-                reply(&Reply::WorldAddress { host, port })
-            }
-            Selection::Unavailable => {
-                debug!(world = code, "the world cannot be chosen");
-                Flow::Ignore
-            }
-        }
+        answer_selection(code, selection)
     }
+}
+
+fn answer_selection(code: u16, selection: Selection) -> Flow {
+    match selection {
+        Selection::Address { host, port } => give_address(code, host, port),
+        Selection::Unavailable => ignore_unavailable(code),
+    }
+}
+
+fn give_address(code: u16, host: String, port: u16) -> Flow {
+    debug!(world = code, "gave the address of the world");
+    reply(&Reply::WorldAddress { host, port })
+}
+
+fn ignore_unavailable(code: u16) -> Flow {
+    debug!(world = code, "the world cannot be chosen");
+    Flow::Ignore
 }
 
 // The configuration rejects every reply that cannot be written, so a failure here is a bug.
