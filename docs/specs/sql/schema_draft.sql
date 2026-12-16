@@ -70,6 +70,7 @@ CREATE TABLE characters (
     is_blocked           boolean     NOT NULL DEFAULT false,
     has_items_locked     boolean     NOT NULL DEFAULT false,
     client_settings      bytea       CHECK (octet_length(client_settings) <= 64),    -- opaque: only the client reads it
+    reset_count          integer     NOT NULL DEFAULT 0 CHECK (reset_count >= 0),
     save_version         bigint      NOT NULL DEFAULT 0 CHECK (save_version >= 0),   -- a late save does not overwrite a newer one
     last_played_at       timestamptz,
     created_at           timestamptz NOT NULL DEFAULT now(),
@@ -158,7 +159,7 @@ CREATE TABLE guilds (
 CREATE UNIQUE INDEX guilds_name_key ON guilds (lower(name));
 
 CREATE TABLE guild_members (
-    character_id  bigint      PRIMARY KEY REFERENCES characters ON DELETE CASCADE,       -- one guild per character
+    character_id  bigint      PRIMARY KEY REFERENCES characters,       -- a character leaves its guild before being deleted
     guild_id      bigint      NOT NULL REFERENCES guilds ON DELETE CASCADE,
     joined_at     timestamptz NOT NULL DEFAULT now(),
     UNIQUE (guild_id, character_id)

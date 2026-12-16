@@ -58,6 +58,7 @@ SELECT pg_temp.must_fail('negative zen', $q$UPDATE characters SET zen = -1 WHERE
 SELECT pg_temp.must_fail('same name with different case', $q$UPDATE characters SET name = 'ANA' WHERE id = 3$q$, '23505');
 SELECT pg_temp.must_fail('a name ending in a space', $q$UPDATE characters SET name = 'Ana ' WHERE id = 1$q$, '23514');
 SELECT pg_temp.must_fail('a plain-text password', $q$UPDATE accounts SET password_hash = '1234' WHERE id = 1$q$, '23514');
+SELECT pg_temp.must_fail('deleting a member of a guild', $q$INSERT INTO guild_members (character_id, guild_id) VALUES (3, 1); DELETE FROM characters WHERE id = 3$q$, '23503');
 SELECT pg_temp.must_fail('deleting the master of a guild', $q$DELETE FROM characters WHERE id = 1$q$, '23503');
 SELECT pg_temp.must_fail('removing the master from its guild', $q$DELETE FROM guild_members WHERE character_id = 1$q$, '23503');
 SELECT pg_temp.must_fail('a master who is not a member', $q$UPDATE guilds SET master_character_id = 2$q$, '23503');

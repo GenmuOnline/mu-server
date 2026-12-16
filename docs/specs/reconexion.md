@@ -18,7 +18,7 @@ Leído en el ejecutable original. **No se probó jugando.**
 | **OpenMU** | Sale y se guarda. Conserva el lugar en el grupo. Su propio cliente reintenta solo; el original no | Gana el viejo |
 | **Hoy** | Tarda hasta 60 s en darse cuenta, y mientras tanto no se puede volver | Gana el viejo |
 
-## Propuesta: primero, el servidor
+## Primero, el servidor
 Anda con el cliente original, sin tocar nada.
 
 1. **El personaje y la conexión son cosas separadas.** Si se corta, el personaje queda en el mundo 60 segundos, configurable. En zona segura, 10.
@@ -44,6 +44,5 @@ Anda con el cliente original, sin tocar nada.
 
 **Antes de elegir hay que saber por qué se corta.** Lo marcaron Fable y Astra: si el que corta es el servidor, o FoxAnti, reintentar lo tapa y no lo arregla. Por eso `mu-world` anota en cada corte quién cerró, cómo y cuál fue el último mensaje.
 
-## Qué falta decidir
-1. Si la propuesta para el servidor está bien, y los 60 segundos.
-2. Lo del cliente, con esos datos en la mano.
+## Estado
+El usuario aprobó lo del servidor como primer paso (2026-12-16). Lo del cliente se decide después, con los datos de por qué se corta.

@@ -6,7 +6,7 @@
 1. [Diseño](2026-12-15-servidor-rust-design.md): qué se hace y cómo. Dice quién decidió cada cosa.
 2. [Decisiones abiertas](decisiones-abiertas.md).
 3. [Subservidores](subservidores.md): PvP, sin PvP y otros. Y [la entrada](entrada-y-vip.md): qué administra `mu-login`, VIP y cola.
-4. [Reconexión](reconexion.md) y [errores del 1.02i](errores-del-1.02i.md): esperan respuesta del usuario.
+4. [Resets y tope de puntos](resets.md), [errores del 1.02i](errores-del-1.02i.md) y [reconexión](reconexion.md): lo que se está decidiendo.
 5. [Etapa 1: la lista de mundos](planes/2026-12-15-etapa-1-lista-de-mundos.md): el plan paso a paso.
 
 ## Por tema
