@@ -244,11 +244,13 @@ visible = true
 
 **Deja listo:** `pub fn load(path: &Path) -> Result<Config, ConfigError>`. `ConfigError` muestra archivo, línea y motivo. Los campos desconocidos son un error (`deny_unknown_fields`).
 
-- [ ] **Paso 1: pruebas que fallan:** lee el ejemplo; completa los valores por defecto de `[limits]`; rechaza código repetido, `host` de más de 15 bytes, código mayor que 999, código mayor que 20 con `obfuscation = true`, `obfuscation = true` en una compilación sin esa característica, versión que no son tres números, y un campo mal escrito (el mensaje dice la línea).
-- [ ] **Paso 2:** falla. **Paso 3:** implementar.
-- [ ] **Paso 4: recarga.** `pub fn reload(path: &Path, current: &Config, directory: &watch::Sender<Arc<Directory>>) -> Result<ReloadReport, ConfigError>`: publica un directorio nuevo. Los puertos y la capa piden reinicio, y el informe lo dice.
+- [x] **Paso 1: pruebas que fallan:** lee el ejemplo; completa los valores por defecto de `[limits]`; rechaza código repetido, `host` de más de 15 bytes, código mayor que 999, código mayor que 20 con `obfuscation = true`, `obfuscation = true` en una compilación sin esa característica, versión que no son tres números, y un campo mal escrito (el mensaje dice la línea).
+- [x] **Paso 2:** falla. **Paso 3:** implementar.
+- [x] **Paso 4: recarga.** `pub fn reload(path: &Path, current: &Config, directory: &watch::Sender<Arc<Directory>>) -> Result<ReloadReport, ConfigError>`: publica un directorio nuevo. Los puertos y la capa piden reinicio, y el informe lo dice.
   Pruebas: un archivo roto deja la lista anterior; uno bueno la cambia para las conexiones abiertas.
-- [ ] **Paso 5:** pasa; commit `mu-login: validated configuration and reload`.
+- [x] **Paso 5:** pasa; commit `mu-login: validated configuration and reload`.
+
+Hecha el 2026-12-16. `config` también se declara solo en pruebas (`#[cfg(test)]`) hasta la tarea 8. Con `--no-default-features` el ejemplo (que trae `obfuscation = true`) se rechaza a propósito, y las pruebas lo corrigen antes de usarlo.
 
 ### Tarea 7: conexiones (`runtime`) y sesión
 
