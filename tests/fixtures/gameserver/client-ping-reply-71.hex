@@ -1,0 +1,2 @@
+# gameserver.md, 71 reply: the client answers with the same three bytes, clear and without XOR32 (main.exe 0x4D5910); NOT seen on the wire
+C10371
