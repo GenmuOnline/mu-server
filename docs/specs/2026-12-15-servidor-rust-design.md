@@ -19,8 +19,8 @@ Las dos listas están en [`que-se-rescata.md`](que-se-rescata.md). Cada diferenc
 
 | | |
 |---|---|
-| **El usuario** | Rust, sin etapa en C++ moderno. Consola. Dos programas, `mu-login` y `mu-world`. PostgreSQL con nombres nuevos. Lua y recarga en caliente. Cliente 1.02i original. FoxAnti opcional. Arquitectura D. Nada se crea hasta que se necesite. Es una recreación, y el comando oculto que borra tablas no existe. Subservidores sin duplicar programas ni datos, y se reinicia uno sin desconectar a los otros. `mu-login` administra los servidores. Entrada y VIP como OpenMU por ahora; a futuro, un canal con tiempo a la vista, como el Gold Channel. Mensajes privados y de gremio entre subservidores. El asedio, en uno fijo. Los demás eventos, configurables como en OpenMU |
-| **Abierto** | Cómo se reparte el trabajo del mundo, qué se hace con los datos de hoy, el GameServer viejo y la base nueva, el doble ingreso, qué errores se copian, y tres casos chicos. Opciones, en [`decisiones-abiertas.md`](decisiones-abiertas.md) |
+| **El usuario** | Rust, sin etapa en C++ moderno. Consola. Dos programas, `mu-login` y `mu-world`. PostgreSQL con nombres nuevos. Lua y recarga en caliente. Cliente 1.02i original. La ofuscación del cliente, opcional y con ese nombre. Arquitectura D. Nada se crea hasta que se necesite. Es una recreación, y el comando oculto que borra tablas no existe. Subservidores sin duplicar programas ni datos, y se reinicia uno sin desconectar a los otros. `mu-login` administra los servidores. Entrada y VIP como OpenMU por ahora; a futuro, un canal con tiempo a la vista, como el Gold Channel. Mensajes privados y de gremio entre subservidores. El asedio, en uno fijo. Los demás eventos, configurables como en OpenMU |
+| **Abierto** | Confirmar el hilo único, si la base empieza vacía, la reconexión y los [errores del 1.02i](errores-del-1.02i.md). En [`decisiones-abiertas.md`](decisiones-abiertas.md) |
 | **Propuesto por Claude, sin discutir** | Todo lo demás: las crates, los límites de conexión, cómo se guarda, el esquema, los cuatro tipos de script y el orden de las etapas |
 
 **Este borrador está escrito con una opción de cada decisión abierta, para que se pueda leer entero. No quiere decir que esté elegida.** Van marcadas con ◇. Si se elige otra, se reescribe esa parte.
@@ -50,7 +50,7 @@ mu-server/
   apps/mu-login   apps/mu-world
   crates/
     protocol     cabeceras, cifrado, cortar el flujo, y los mensajes en la forma original de Webzen
-    foxanti      la capa de FoxAnti; se puede borrar y todo lo demás compila
+    obfuscation  lo que el cliente de hoy le agrega al protocolo; se puede borrar y todo lo demás compila
     runtime      conexiones, consola, registro y apagado
     storage      todo el SQL, en operaciones con nombre
     game         el núcleo: mapas, personajes, ítems, combate, grupos
@@ -59,7 +59,7 @@ mu-server/
   generations/season-1/   datos, reglas en Lua y pruebas
 ```
 
-**Cada pieza nace en la etapa que la usa:** `protocol`, `foxanti` y `runtime` en la 1; `storage`, `game` y `content` en la 2; el primer sistema, cuando haga falta.
+**Cada pieza nace en la etapa que la usa:** `protocol`, `obfuscation` y `runtime` en la 1; `storage`, `game` y `content` en la 2; el primer sistema, cuando haga falta.
 
 Tres reglas desde el principio, que después serían caras:
 1. **`game` no nombra versiones, ni conoce la red, la base o el reloj.** Recibe acciones y tiempo, y devuelve hechos («se movió», «recibió daño»). Así se prueba una partida entera en memoria.
@@ -81,7 +81,7 @@ Comparación con OpenMU, TrinityCore y AzerothCore en [`conexiones.md`](conexion
 
 ## Entrar
 - **Primero la contraseña; después, si ya está conectada.**
-- ◇ **El que llega es rechazado** y al de adentro se le avisa, como en 1.02i. Si el mundo de esa sesión está muerto, entra.
+- ◇ **Si la cuenta ya está adentro,** se comprueba si esa conexión responde: si responde, gana; si no, el nuevo retoma el personaje. Detalle en [`reconexion.md`](reconexion.md).
 - **Los fallos se cuentan por cuenta y por dirección,** no solo por conexión.
 - **Si la base no contesta, lo dice.** No contesta «no existe».
 - La sesión se borra junto con el último guardado, así que reingresar rápido nunca carga datos viejos.
@@ -116,12 +116,12 @@ No dice cuántos jugadores aguanta el juego completo: faltan monstruos, combate,
 
 ## Paquetes
 - **Se manda lo que espera el cliente de hoy:** el GameServer más los 32 mensajes que reescribe MyDll.
-- **El servidor habla siempre el protocolo original de Webzen. FoxAnti es una capa aparte**, entre ese protocolo y el cable, que se elige por configuración:
+- **El servidor habla siempre el protocolo original de Webzen. La ofuscación es una capa aparte**, entre ese protocolo y el cable, que se elige por configuración:
 
 | Modo | Cliente | Con qué se comprueba |
 |---|---|---|
-| `foxanti` | el `main.exe` 1.02i de hoy, que no arranca sin la DLL | el cliente original y las capturas |
-| `webzen` | un cliente sin FoxAnti | MuRet compilado sin la capa, y el `main.exe` decompilado |
+| con ofuscación | el `main.exe` 1.02i de hoy, que no arranca sin su DLL | el cliente original y las capturas |
+| sin ofuscación | un cliente sin esa DLL | MuRet compilado sin la capa, y el `main.exe` decompilado |
 
   MuRet está incompleto: sirve para probar rápido, pero ninguna etapa se cierra solo con él.
 - **Se lee y escribe por posición.** Los primeros a mano; el generador entra cuando haya repetición.
@@ -160,14 +160,14 @@ Esquema en [`schema_draft.sql`](sql/schema_draft.sql), probado en PostgreSQL 18,
 
 ◇ **La base nueva empieza vacía** y no hay importador.
 
-◇ **El GameServer viejo no la usa.** En la etapa 1 sirve solo para probar.
+**El GameServer viejo no se usa** (decidido por el usuario).
 
 ## Etapas
 
 | | Qué se hace | Termina cuando |
 |---|---|---|
 | **0. Referencia** | Cerrar las pruebas del C++ y congelarlo. Guardar casos y bytes como archivos | Las pruebas corren sin la máquina virtual |
-| **1. La lista** | `mu-login`: consola, registro, `reload`, límites de conexión | El cliente ve la lista, elige y entra al GameServer viejo, que acá solo sirve para probar |
+| **1. La lista** | `mu-login`: consola, registro, `reload`, límites de conexión | El cliente ve la lista, elige y se conecta a la dirección que le dimos |
 | **2. Entrar y caminar** | `mu-world`, cuentas y personajes en PostgreSQL | Dos clientes se ven caminar en Lorencia. Prueba de carga con cifrado |
 | **3. Ítems** | Inventario, tiendas, baúl, comercio, guardado | Cortar la conexión o la base en cualquier paso no crea ni pierde nada |
 | **4. Combate** | Monstruos, habilidades, experiencia, grupos, fórmulas en Lua | Mismos números que el 1.02i. Prueba de carga con monstruos |

@@ -13,7 +13,7 @@ El servidor nuevo es **una recreación, no una copia** (aclarado por el usuario 
 | CustomDB | Alianzas, asedio, matrimonio, baúles extra | un sistema cada uno | [informe](servidores/customdb.md) |
 | Eventos y ranking | Nada, con la configuración de hoy | afuera | [informe](servidores/eventos-y-ranking.md) |
 | GameServer | El juego | núcleo y sistemas | |
-| MyDll | Sistemas nuevos, reglas y traducción de paquetes | sistemas, reglas, `protocol` y `foxanti` | [arquitecturas](arquitecturas.md) |
+| MyDll | Sistemas nuevos, reglas y traducción de paquetes | sistemas, reglas, `protocol` y `obfuscation` | [arquitecturas](arquitecturas.md) |
 
 Ocho programas que se hablaban por red, sin contraseña, pasan a ser dos y una base.
 
@@ -57,4 +57,4 @@ Estaban en procedimientos de la base o en programas auxiliares. Copiando solo la
 Cada diferencia, cuando se construya, va a `docs/differences.md` del proyecto, con la prueba que la muestra.
 
 ## Casos en que el 1.02i no es claro
-El Dark Lord, borrar un personaje con gremio, y la alianza que se queda sin líder están abiertos: [`decisiones-abiertas.md`](decisiones-abiertas.md), punto 7. El borrador del esquema hoy rechaza borrar al maestro y saca del gremio al miembro; se ajusta a lo que se elija.
+El Dark Lord, borrar un personaje con gremio, y la alianza que se queda sin líder están abiertos: [`errores-del-1.02i.md`](errores-del-1.02i.md), del 28 al 30. El borrador del esquema hoy rechaza borrar al maestro y saca del gremio al miembro; se ajusta a lo que se elija.

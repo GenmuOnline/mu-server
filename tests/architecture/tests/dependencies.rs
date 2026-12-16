@@ -11,9 +11,9 @@ use serde::Deserialize;
 const ALLOWED: &[(&str, &[&str])] = &[
     ("architecture", &[]),
     ("protocol", &[]),
-    ("foxanti", &["protocol"]),
+    ("obfuscation", &["protocol"]),
     ("runtime", &["protocol"]),
-    ("mu-login", &["protocol", "runtime", "foxanti"]),
+    ("mu-login", &["protocol", "runtime", "obfuscation"]),
 ];
 
 #[derive(Deserialize)]

@@ -86,7 +86,7 @@ mu-server/
   apps/        mu-login   mu-world
   crates/
     protocol   cabeceras, cifrado y mensajes; un perfil por cliente
-    foxanti    capa opcional
+    obfuscation  capa opcional
     game       el núcleo: mapas, personajes, ítems, combate, grupos
     systems/   guild  alliance  duel  marriage  devil_square  blood_castle  castle_siege …
     content    lee, valida y recarga archivos y scripts
@@ -191,7 +191,7 @@ enter_level_special = [61, 110]
 |---|---|
 | Castle Siege completo | sistema `castle_siege`, que pide `alliance` |
 | Ítems de 7 bytes en lugar de 4 | protocolo |
-| Códigos cambiados por FoxAnti | capa `foxanti` |
+| Códigos cambiados por FoxAnti | capa `obfuscation` |
 | 29 mapas, ítems nuevos | contenido |
 | Sets antiguos | sistema, con sus opciones como filas en `item_options` |
 | Durabilidad de +12 y +13, puntos por nivel | reglas |

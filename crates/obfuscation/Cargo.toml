@@ -1,6 +1,6 @@
 [package]
-name = "foxanti"
-description = "The FoxAnti layer, optional"
+name = "obfuscation"
+description = "The optional obfuscation layer of the current client"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

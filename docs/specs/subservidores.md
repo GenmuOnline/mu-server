@@ -117,7 +117,7 @@ times  = ["00:30", "01:30", "02:30"]
 ## Asesinos en un subservidor sin PvP
 Siguiendo a OpenMU, **juegan normal**: nadie puede atacar a otro jugador, y nada más. Cada evento dice si deja entrar asesinos (`ArePlayerKillersAllowedToEnter`). Es una diferencia con el 1.02i, donde tampoco pueden atacar a los monstruos (`ObjAttack.cpp:214`).
 
-**No copiar cómo lo comprueba OpenMU.** Por lo que se lee en `Player.cs:867`, con el PvP apagado solo frena el golpe si el que lo recibe está en un evento que no permite matar. En un mapa común no lo frena, y adentro de ese evento frena también a los monstruos. No se probó corriéndolo. Acá la regla mira a los dos: si son jugadores y el mapa no permite pelear, no hay daño.
+**No copiar cómo lo comprueba OpenMU:** con el PvP apagado, en un mapa común se puede pegar igual. Confirmado en [`evidencia/openmu-pvp-apagado.md`](evidencia/openmu-pvp-apagado.md), con las pruebas que tiene que pasar el nuestro.
 
 ## Qué falta decidir
 Qué puede cambiar un subservidor además del PvP, el permiso y los eventos: experiencia, premios, nivel.

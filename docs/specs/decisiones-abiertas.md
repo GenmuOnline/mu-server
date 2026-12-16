@@ -16,7 +16,11 @@ La primera versión la respondieron por separado [Fable](consultas/decisiones-fa
 
 **Entrada y VIP, decididos por el usuario** (2026-12-16): como OpenMU por ahora. En [`entrada-y-vip.md`](entrada-y-vip.md).
 
-## 2. Cómo se reparte el trabajo del mundo
+## 2. Cómo se reparte el trabajo: falta confirmar
+**Fable y Astra, a ciegas y con los datos de WoW (2026-12-16): un hilo dueño del juego en cada `mu-world`.** Los dos descartan atender a cada jugador por separado con candados. Los dos dicen que, si el asedio lo llena, lo primero es que otros hilos hagan los cálculos (quién ve a quién, armar y cifrar paquetes), porque repartir mapas no alivia un mapa solo. Difieren en qué hacer si se llenan varios mapas: Astra, un hilo por grupo de mapas; Fable, los mapas en paralelo dentro de cada vuelta, como AzerothCore. Respuestas: [Fable](consultas/hilos-y-reconexion-fable.md), [Astra](consultas/hilos-y-reconexion-astra.md).
+
+**Los de WoW:** AzerothCore y TrinityCore, una vuelta con los mapas en paralelo y 1 hilo de fábrica; CMaNGOS, igual con 3; VMaNGOS reparte también adentro de un mapa, con 4.
+
 **Hechos**
 - Prueba propia, descartable: **solo caminar**, sin monstruos, combate, Lua, cifrado ni base; una corrida por caso; servidor y clientes en la misma máquina de 8 núcleos.
 - 3000 jugadores en 20 mapas. Con un hilo: 99% de las respuestas en 3,9 ms, hilo al 30%. Con cuatro: 4,5 ms, cada hilo al 11%, 44% entre todos.
@@ -47,61 +51,11 @@ La primera versión la respondieron por separado [Fable](consultas/decisiones-fa
 
 **Fable y Astra:** no eligen; falta el dato del usuario.
 
-## 4. El GameServer viejo y la base nueva
-**Hechos**
-- El GameServer habla por red con cuatro programas y nunca usa SQL. Los cuatro protocolos están documentados y hay reconstrucciones en C++.
-- El plan de octubre proponía un servicio que los imitara y guardara en PostgreSQL. Su esquema está probado; el servicio no se escribió.
-- El GameServer manda un comercio en dos mensajes separados, y no guarda al tirar, levantar, comprar ni mezclar.
+## 4. El GameServer viejo: decidido
+**El usuario (2026-12-16): no se usa, se reemplaza.** No comparte la base nueva ni se usa en la etapa 1.
 
-| Opción | Se gana | Cuesta |
-|---|---|---|
-| A. Sin compartir nada | Todo el trabajo va al servidor nuevo | No hay partidas completas sobre la base nueva hasta las últimas etapas |
-| B. Un servicio que imita a los cuatro | Partidas completas sobre PostgreSQL desde temprano | Escribir y comparar cuatro protocolos. El esquema se tiene que acomodar a cómo guarda el GameServer viejo |
-| C. Solo las cuentas | El ingreso nuevo se prueba con el juego viejo | Imitar al JoinServer |
-| D. Grabar partidas del viejo y repetir sus operaciones contra el nuevo | Prueba la base y el juego con casos reales, sin compartir nada | Grabar y traducir esas operaciones |
-
-**Fable:** A. **Astra:** A. Los dos proponen sumarle D.
-
-## 5. Dos ingresos con la misma cuenta
-**Hechos**
-- 1.02i y OpenMU rechazan al que llega y avisan al que está. AzerothCore y TrinityCore dejan entrar al nuevo y sacan al viejo.
-- En el GameServer, una conexión que quedó muerta tarda 60 segundos en cerrarse (`user.cpp:9868-9905`). Mientras tanto, la cuenta figura conectada.
-- Con la contraseña sola no se puede saber quién es el dueño.
-
-| Opción | Se gana | Cuesta |
-|---|---|---|
-| A. Rechazar al que llega | Nadie corta una partida en curso desde afuera | Después de un corte hay que esperar |
-| B. Entra el nuevo y sale el viejo | Se vuelve enseguida después de un corte | Cualquiera con la contraseña corta la partida en curso |
-| C. Rechazar, pero antes comprobar si la conexión vieja responde | La partida en curso sigue, y después de un corte se espera poco | Encontrar un mensaje que el cliente 1.02i conteste siempre |
-
-**Fable:** A, con un plazo corto. **Astra:** A, comprobando si la vieja responde. Es decir, los dos describen la C.
+## 5. Cortes y doble ingreso
+El usuario quiere un sistema de reintentos, sólido en el servidor. Propuesta en [`reconexion.md`](reconexion.md).
 
 ## 6. Los errores del 1.02i
-**Hechos**
-- El usuario dijo que es una recreación nueva, y que el comando oculto que borra tablas se saca.
-- Algunos errores pierden datos o permiten trampas, otros traban algo (el calendario del asedio), y otros solo cambian números.
-- Cada diferencia sale de la comparación con el original y se comprueba aparte.
-
-| Opción | Se gana | Cuesta |
-|---|---|---|
-| A. Copiar todo y corregir después | La comparación cubre todo | Se construyen errores conocidos, y se vuelven a tocar |
-| B. Corregir solo los que pierden datos o permiten trampas | Menos diferencias que la C, sin esos dos tipos de error | Decidir caso por caso |
-| C. Corregir también los que traban una misión o un evento | Nada queda trabado | Más diferencias, caso por caso |
-| D. Corregir todo lo que parezca un error | Ningún error conocido | Más diferencias con lo que el jugador conoce. No siempre se sabe qué quisieron hacer |
-| E. Un interruptor por error, fiel o corregido | Se compara todo y se juega corregido | Escribir y probar dos comportamientos por error |
-
-**Fable:** B. **Astra:** B, y pasaría a C si aparece un error que impide avanzar. Ya hay uno: el calendario del asedio.
-
-## 7. Tres casos chicos
-
-**Con qué nace el Dark Lord.** El DataServer es de octubre de 2003, anterior a esa clase: no la reconoce, anota un error y lo crea como Dark Knight, con 28-20-25-10, un hacha y mando 0. El GameServer respeta esos números al entrar, y calcula la vida como si partiera de 26-26-26-26.
-- A. Como nace hoy. B. 26-26-26-26, lo que tiene cargado el GameServer. C. Los de una versión oficial, que hay que buscar.
-- **Fable:** no elige. **Astra:** A.
-
-**Borrar un personaje que está en un gremio.** Hoy se borra y su nombre queda en el gremio. El cliente 1.02i ya trae un aviso para este caso: lo muestra cuando el servidor contesta 0 (según MuRet, `CharacterDelete.h:31`). AzerothCore y TrinityCore rechazan solo al jefe; OpenMU, a cualquiera.
-- A. Rechazar a cualquiera. B. Rechazar al maestro; el miembro sale del gremio. C. Permitirlo siempre.
-- **Fable:** A. **Astra:** B.
-
-**Se va el gremio líder de una alianza.** Hoy la alianza sigue sin líder. En OpenMU se disuelve.
-- A. Como hoy. B. Se disuelve. C. Asciende otro. D. El líder no puede irse mientras queden otros.
-- **Fable:** B. **Astra:** no elige; propone agregar la D.
+La lista completa, para decidir, en [`errores-del-1.02i.md`](errores-del-1.02i.md).

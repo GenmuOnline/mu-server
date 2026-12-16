@@ -20,7 +20,7 @@ cargo test -p <crate>                           # while working
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-cargo build -p mu-login --no-default-features   # must also build without FoxAnti
+cargo build -p mu-login --no-default-features   # must also build without obfuscation
 cargo deny check                                # licenses; requires cargo-deny
 docs/specs/sql/check_schema.sh                  # schema; requires Docker and Node
 ```
@@ -32,12 +32,12 @@ Dependencies point inward: apps wire things together, the inner crates know noth
 
 | Layer | Where | Knows about | May use |
 |---|---|---|---|
-| Programs | `apps/mu-login` | configuration and wiring | `protocol`, `runtime`, `foxanti` |
+| Programs | `apps/mu-login` | configuration and wiring | `protocol`, `runtime`, `obfuscation` |
 | Infrastructure | `crates/runtime` | network, console, shutdown | `protocol` |
-| Adapter | `crates/foxanti` | the FoxAnti layer, optional | `protocol` |
+| Adapter | `crates/obfuscation` | what the current client adds to the protocol, optional | `protocol` |
 | Pure logic | `crates/protocol` | bytes and messages only | nothing of ours |
 
-- `protocol`, `foxanti` and the future `game` never touch the network, files, the clock, randomness or the database: they receive them as data.
+- `protocol`, `obfuscation` and the future `game` never touch the network, files, the clock, randomness or the database: they receive them as data.
 - A module has one reason to change. If its name needs "and", "manager", "utils" or "helper", split it.
 - Keep things private by default; a public item is a promise.
 - **Do not create anything before it is needed:** no crates, folders, traits, options or dependencies "for later".

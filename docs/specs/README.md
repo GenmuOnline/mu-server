@@ -1,12 +1,13 @@
 # Documentos del servidor
 
-**Estado (2026-12-15): el diseño no está aprobado.** Hay decisiones abiertas. Del código solo existe el armado del proyecto.
+**Estado (2026-12-16): el diseño no está aprobado.** Hay decisiones abiertas. Del código solo existe el armado del proyecto.
 
 ## Empezar por acá
 1. [Diseño](2026-12-15-servidor-rust-design.md): qué se hace y cómo. Dice quién decidió cada cosa.
-2. [Decisiones abiertas](decisiones-abiertas.md): hechos y opciones, sin recomendación.
+2. [Decisiones abiertas](decisiones-abiertas.md).
 3. [Subservidores](subservidores.md): PvP, sin PvP y otros. Y [la entrada](entrada-y-vip.md): qué administra `mu-login`, VIP y cola.
-4. [Etapa 1: la lista de mundos](planes/2026-12-15-etapa-1-lista-de-mundos.md): el plan paso a paso.
+4. [Reconexión](reconexion.md) y [errores del 1.02i](errores-del-1.02i.md): esperan respuesta del usuario.
+5. [Etapa 1: la lista de mundos](planes/2026-12-15-etapa-1-lista-de-mundos.md): el plan paso a paso.
 
 ## Por tema
 
@@ -23,7 +24,7 @@
 
 ## Evidencia
 - [`servidores/`](servidores): qué hacía cada programa viejo.
-- [`evidencia/`](evidencia): qué contesta el ConnectServer original, y la prueba de carga.
+- [`evidencia/`](evidencia): qué contesta el ConnectServer original, la prueba de carga y el PvP de OpenMU.
 - [`consultas/`](consultas): respuestas de Fable y Astra, a ciegas.
 
 ## De dónde salen las citas
