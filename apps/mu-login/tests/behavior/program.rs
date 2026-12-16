@@ -210,6 +210,14 @@ fn choose_world_0(address: SocketAddr) {
     stream.write_all(&SELECT_WORLD_0).expect("choose");
     let mut world_address = [0; ADDRESS_LENGTH];
     stream.read_exact(&mut world_address).expect("the address of world 0");
+    hang_up(stream);
+}
+
+/// Leaves and waits until the server closes its side, so a later quit cannot be the reason.
+fn hang_up(mut stream: TcpStream) {
+    stream.shutdown(std::net::Shutdown::Write).expect("hang up");
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).expect("the server closes");
 }
 
 fn send_garbage(address: SocketAddr) {
