@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use mu_login::directory::WorldState;
 use protocol::Plain;
-use runtime::Limits;
+use runtime::{CloseReason, Limits};
 use tokio::time::sleep;
 
 use crate::support::{
@@ -151,6 +151,7 @@ async fn closes_on_another_launcher_version() {
     let mut client = Client::greeted(server.address).await;
     client.send(&WRONG_LAUNCHER).await;
     client.expect_closed().await;
+    assert_eq!(server.stats.closed(CloseReason::Refused), 1);
 }
 
 #[tokio::test]

@@ -11,7 +11,7 @@ pub enum CloseReason {
     WriteTimeout,
     CannotSend,
     TooManyConnections,
-    LauncherVersion,
+    Refused,
     Shutdown,
 }
 
@@ -25,7 +25,7 @@ impl CloseReason {
         Self::WriteTimeout,
         Self::CannotSend,
         Self::TooManyConnections,
-        Self::LauncherVersion,
+        Self::Refused,
         Self::Shutdown,
     ];
 
@@ -39,7 +39,7 @@ impl CloseReason {
             Self::WriteTimeout => "write timeout",
             Self::CannotSend => "cannot send",
             Self::TooManyConnections => "too many connections",
-            Self::LauncherVersion => "launcher version",
+            Self::Refused => "refused",
             Self::Shutdown => "shutdown",
         }
     }

@@ -5,13 +5,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use protocol::{ClientLayer, Plain};
-use runtime::{Command, Limits, Service, Stats, UnknownCommand};
+use runtime::{Limits, Service, Stats};
 use tokio::io::AsyncBufRead;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
+use crate::command::{self, Command};
 use crate::config::{self, ClientConfig, Config, ConfigError};
 use crate::directory::Directory;
 use crate::report;
@@ -31,8 +32,6 @@ pub enum StartError {
 }
 
 const PROGRAM: &str = "mu-login";
-
-type Typed = Result<Command, UnknownCommand>;
 
 struct Program {
     config_path: PathBuf,
@@ -80,9 +79,9 @@ pub async fn run(config_path: PathBuf, input: impl AsyncBufRead + Unpin + Send +
     };
     let shutdown = CancellationToken::new();
     let server = tokio::spawn(start_serving(&program, listener, receiver, shutdown.clone()));
-    let (commands_sender, commands) = mpsc::channel(16);
-    tokio::spawn(runtime::read_commands(input, commands_sender));
-    let reason = program.wait_for_the_end(commands).await;
+    let (lines_sender, lines) = mpsc::channel(16);
+    tokio::spawn(runtime::read_console(input, lines_sender));
+    let reason = program.wait_for_the_end(lines).await;
     info!(reason = reason.name(), "stopping");
     shutdown.cancel();
     let _ = server.await;
@@ -144,28 +143,29 @@ fn layer_for(_client: &ClientConfig) -> Arc<dyn ClientLayer> {
 }
 
 impl Program {
-    async fn wait_for_the_end(&self, commands: mpsc::Receiver<Typed>) -> StopReason {
-        let mut commands = Some(commands);
+    async fn wait_for_the_end(&self, lines: mpsc::Receiver<String>) -> StopReason {
+        let mut lines = Some(lines);
         // Listening for the whole loop, so a signal that arrives during a command is not lost.
         let termination = runtime::termination_requested();
         tokio::pin!(termination);
         loop {
             tokio::select! {
                 () = &mut termination => return StopReason::Signal,
-                typed = next_command(&mut commands) => if let Control::Stop = self.handle(typed) {
+                line = next_line(&mut lines) => if let Control::Stop = self.handle(&line) {
                     return StopReason::Quit;
                 },
             }
         }
     }
 
-    fn handle(&self, typed: Typed) -> Control {
-        match typed {
-            Ok(command) => self.execute(command),
-            Err(unknown) => {
+    fn handle(&self, line: &str) -> Control {
+        match command::parse_command(line) {
+            Some(Ok(command)) => self.execute(command),
+            Some(Err(unknown)) => {
                 println!("{unknown}");
                 Control::Continue
             }
+            None => Control::Continue,
         }
     }
 
@@ -174,7 +174,7 @@ impl Program {
             Command::Worlds => println!("{}", report::describe_worlds(&self.directory.borrow())),
             Command::Status => println!("{}", report::describe_status(&self.stats, self.log.lost_lines())),
             Command::Reload => self.reload(),
-            Command::Help => println!("{}", report::HELP),
+            Command::Help => println!("{}", command::HELP),
             Command::Quit => return Control::Stop,
         }
         Control::Continue
@@ -193,14 +193,14 @@ impl Program {
 }
 
 /// Waits forever once the console is gone, so that only a signal ends the program.
-async fn next_command(commands: &mut Option<mpsc::Receiver<Typed>>) -> Typed {
-    if let Some(typed) = receive(commands).await {
-        return typed;
+async fn next_line(lines: &mut Option<mpsc::Receiver<String>>) -> String {
+    if let Some(line) = receive(lines).await {
+        return line;
     }
-    *commands = None;
+    *lines = None;
     pending().await
 }
 
-async fn receive(commands: &mut Option<mpsc::Receiver<Typed>>) -> Option<Typed> {
-    commands.as_mut()?.recv().await
+async fn receive(lines: &mut Option<mpsc::Receiver<String>>) -> Option<String> {
+    lines.as_mut()?.recv().await
 }
