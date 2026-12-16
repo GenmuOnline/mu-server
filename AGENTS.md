@@ -29,6 +29,8 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build -p mu-login --no-default-features   # must also build without obfuscation
 DATABASE_URL=postgres://postgres:<password>@127.0.0.1:5432/mu   # for `cargo test` and sqlx; the password is in .env
+SQLX_OFFLINE=true                               # compile the queries from .sqlx/, as CI does; otherwise a set DATABASE_URL wins and needs the tables
+sqlx migrate run --source crates/storage/migrations   # before compiling against a new database, and before `cargo sqlx prepare`
 cargo sqlx prepare --workspace -- --all-targets   # after changing a query; commit .sqlx/; requires sqlx-cli
 cargo deny check                                # licenses; requires cargo-deny
 docs/specs/sql/check_schema.sh                  # schema; requires Docker and Node
