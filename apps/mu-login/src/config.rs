@@ -454,7 +454,6 @@ mod tests {
         assert_eq!(limits.first_request, Duration::from_secs(30));
     }
 
-    #[cfg(feature = "obfuscation")]
     #[cfg(not(feature = "obfuscation"))]
     #[test]
     fn rejects_obfuscation_in_a_build_without_it() {

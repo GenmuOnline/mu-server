@@ -66,6 +66,7 @@ jobs:
       - run: cargo test --locked
       - run: cargo test -p protocol --features client --locked
       - run: cargo build -p mu-login --no-default-features --locked
+      - run: cargo test -p mu-login --no-default-features --lib --locked
 
   licenses:
     needs: changes
