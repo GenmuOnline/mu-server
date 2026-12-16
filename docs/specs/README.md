@@ -1,6 +1,6 @@
 # Documentos del servidor
 
-**Estado (2026-12-16): diseño aprobado.** Del código solo existe el armado del proyecto. Para seguir el trabajo desde otra sesión: [HANDOFF.md](HANDOFF.md).
+**Estado: diseño aprobado, etapa 1 en marcha.** Qué está hecho y qué sigue: el [plan de la etapa 1](planes/2026-12-15-etapa-1-lista-de-mundos.md).
 
 ## Empezar por acá
 1. [Diseño](2026-12-15-servidor-rust-design.md): qué se hace y cómo. Dice quién decidió cada cosa.
