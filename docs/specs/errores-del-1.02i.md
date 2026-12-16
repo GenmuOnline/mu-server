@@ -23,11 +23,11 @@
 
 | | Qué pasa | Cómo quedaría | Certeza | Dónde |
 |---|---|---|---|---|
-| 11 | Cualquier miembro del gremio echa a cualquiera, incluso al maestro | **Falta precisar** quién puede sacar a alguien | V | [exdb](servidores/exdb.md) §4 |
+| 11 | Cualquier miembro del gremio echa a cualquiera, incluso al maestro | **Como OpenMU:** cada uno puede salir solo, y solo el maestro echa a otro. Si el maestro sale, el gremio se deshace. Pide el código personal | V | [exdb](servidores/exdb.md) §4 |
 | 12 | Cualquier miembro mete en el gremio a quien no lo pidió | Hace falta el pedido del jugador y que el maestro acepte | I | §4 |
 | 13 | Se puede crear un gremio sin tener el nivel | El servidor lo comprueba. **Configurable, por nivel y por resets** del personaje | I | §4 |
 | 14 | Cualquier miembro saca a un gremio de la alianza | Solo el maestro del gremio líder | I | customdb §4 |
-| 15 | Un personaje con «webzen» en el nombre tiene permisos de administrador | **No existe.** Los permisos solo se dan por consola | I | `user.cpp:1447-1458` |
+| 15 | Un personaje con «webzen» en el nombre tiene permisos de administrador | **No existe.** Los permisos solo se dan por consola. Y hay un [filtro de nombres](reglas-de-nombres-de-jugadores.md) | V | `user.cpp:1447-1458` |
 | 16 | Quien reusa el nombre de un personaje borrado hereda su gremio y sus teclas | **Como OpenMU:** no se puede borrar un personaje que está en un gremio. Primero sale; el maestro, lo deshace | D | exdb §4 |
 | 17 | El maestro puede meter órdenes en la base desde el aviso del gremio | El texto nunca se mezcla con la consulta | I | exdb §4 |
 | 18 | Contraseñas en texto plano | Argon2id | V | [joinserver](servidores/joinserver.md) §3 |
@@ -60,9 +60,9 @@
 | 35 | Un asesino no puede atacar monstruos en un subservidor sin PvP. **Decidido: juega normal** | | V |
 
 ## Qué respondió el usuario (2026-12-16)
-- **Del 1 al 27: se corrigen todos,** con los cambios que figuran en el 5, 10, 13, 15, 16 y 26. El 25, como primer paso.
-- **Falta:** precisar el 11, y elegir el 28 y del 30 al 34.
+- **Del 1 al 27: se corrigen todos,** con los cambios que figuran en el 5, 10, 11, 13, 15, 16 y 26. El 25, como primer paso.
+- **Falta:** elegir el 28 y del 30 al 34.
 
-**Sobre el 15, revisado otra vez en el código** (`user.cpp:1447-1462`): alcanza con que el nombre contenga «webzen» o «Webzen» para quedar como administrador. Ese permiso evita que le peguen (`ObjAttack.cpp:33`) y que los monstruos lo busquen (`gObjMonster.cpp:2836`), y habilita los comandos de administrador (`GMMng.cpp`). No se comprobó si el filtro de nombres de hoy deja crear uno.
+**Sobre el 15, revisado otra vez en el código** (`user.cpp:1447-1462`): alcanza con que el nombre contenga «webzen» o «Webzen» para quedar como administrador. Ese permiso evita que le peguen (`ObjAttack.cpp:33`) y que los monstruos lo busquen (`gObjMonster.cpp:2836`), y habilita los comandos de administrador (`GMMng.cpp`). Hoy solo lo frena `badsyntax.txt`, la lista de palabras del DataServer: [detalle](reglas-de-nombres-de-jugadores.md).
 
 Esta lista no está cerrada: cada etapa puede sumar otros, y se preguntan igual.
