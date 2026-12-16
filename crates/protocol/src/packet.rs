@@ -68,6 +68,13 @@ impl Packet {
         self.bytes[self.kind.code_offset()]
     }
 
+    /// The same packet with another code.
+    pub fn with_code(&self, code: u8) -> Packet {
+        let mut bytes = self.bytes.to_vec();
+        bytes[self.kind.code_offset()] = code;
+        Packet::from_checked(self.kind, Bytes::from(bytes))
+    }
+
     pub fn body(&self) -> &[u8] {
         &self.bytes[self.kind.code_offset() + 1..]
     }
@@ -137,6 +144,12 @@ mod tests {
         );
         assert_eq!(packet.kind(), Kind::C2);
         assert_eq!(packet.code(), 0xF4);
+    }
+
+    #[test]
+    fn changing_the_code_keeps_everything_else() {
+        let packet = Packet::long(0xA3, &[1, 2]).unwrap();
+        assert_eq!(packet.with_code(0xD3).as_bytes(), [0xC2, 0x00, 0x06, 0xD3, 1, 2]);
     }
 
     #[test]
