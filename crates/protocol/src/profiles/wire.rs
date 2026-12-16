@@ -1,6 +1,32 @@
 //! What the generated code of every profile stands on: reading and writing fields by position.
 
+use std::fmt;
+
 use crate::{Kind, Packet, PacketError};
+
+/// Each byte of an account or a password travels with this XOR, restarted at every field.
+const SECRET_XOR: [u8; 3] = [0xFC, 0xCF, 0xAB];
+
+/// A text that is never printed: not its characters, not its bytes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn new(text: &str) -> Secret {
+        Secret(text.to_owned())
+    }
+
+    /// The only way to the text; whoever calls it answers for not writing it down.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Secret(..)")
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReadError {
@@ -17,6 +43,13 @@ pub enum ReadError {
         count: usize,
         bytes: usize,
     },
+    #[error("{field} of {message} holds {value}, and it can be at most {highest}")]
+    OutOfRange {
+        message: &'static str,
+        field: &'static str,
+        value: u8,
+        highest: u8,
+    },
     #[error("{field} of {message} is not text")]
     NotText { message: &'static str, field: &'static str },
 }
@@ -29,6 +62,19 @@ pub enum WriteError {
         field: &'static str,
         length: usize,
         max: usize,
+    },
+    #[error("{field} of {message} is {length} bytes and the field holds exactly {expected}")]
+    WrongSize {
+        message: &'static str,
+        field: &'static str,
+        length: usize,
+        expected: usize,
+    },
+    #[error("{field} of {message} is {value}, and a half byte holds up to 15")]
+    NibbleTooBig {
+        message: &'static str,
+        field: &'static str,
+        value: u8,
     },
     #[error("{count} entries do not fit in {field} of {message}")]
     TooMany {
@@ -77,6 +123,23 @@ impl<'a> Reader<'a> {
         self.bytes[at]
     }
 
+    pub fn u32_le(&self, at: usize) -> u32 {
+        u32::from_le_bytes([
+            self.bytes[at],
+            self.bytes[at + 1],
+            self.bytes[at + 2],
+            self.bytes[at + 3],
+        ])
+    }
+
+    pub fn high_nibble(&self, at: usize) -> u8 {
+        self.bytes[at] >> 4
+    }
+
+    pub fn bytes(&self, at: usize, length: usize) -> Vec<u8> {
+        self.bytes[at..at + length].to_vec()
+    }
+
     pub fn u16_le(&self, at: usize) -> u16 {
         u16::from_le_bytes([self.bytes[at], self.bytes[at + 1]])
     }
@@ -98,6 +161,23 @@ impl<'a> Reader<'a> {
                 field,
             })
         }
+    }
+
+    /// Text that goes through the XOR of the secrets, up to the first zero.
+    pub fn secret(&self, at: usize, length: usize, field: &'static str) -> Result<Secret, ReadError> {
+        let clear: Vec<u8> = self.bytes[at..at + length]
+            .iter()
+            .zip(SECRET_XOR.iter().cycle())
+            .map(|(byte, key)| byte ^ key)
+            .take_while(|byte| *byte != 0)
+            .collect();
+        if !clear.is_ascii() {
+            return Err(ReadError::NotText {
+                message: self.message,
+                field,
+            });
+        }
+        Ok(Secret(String::from_utf8_lossy(&clear).into_owned()))
     }
 
     /// The packet ends exactly where `count` entries of `stride` bytes, from `start`, end.
@@ -144,6 +224,75 @@ impl Writer {
         put(&mut self.bytes, at, &value.to_le_bytes());
     }
 
+    pub fn u32_le(&mut self, at: usize, value: u32) {
+        put(&mut self.bytes, at, &value.to_le_bytes());
+    }
+
+    pub fn high_nibble(&mut self, at: usize, field: &'static str, value: u8) -> Result<(), WriteError> {
+        if value > 0x0F {
+            return Err(WriteError::NibbleTooBig {
+                message: self.message,
+                field,
+                value,
+            });
+        }
+        put(&mut self.bytes, at, &[value << 4]);
+        Ok(())
+    }
+
+    /// The field holds exactly `length` bytes.
+    pub fn bytes(&mut self, at: usize, length: usize, field: &'static str, bytes: &[u8]) -> Result<(), WriteError> {
+        if bytes.len() != length {
+            return Err(WriteError::WrongSize {
+                message: self.message,
+                field,
+                length: bytes.len(),
+                expected: length,
+            });
+        }
+        put(&mut self.bytes, at, bytes);
+        Ok(())
+    }
+
+    /// Text that fills the field if it must, with no zero after it.
+    pub fn text_to_the_end(
+        &mut self,
+        at: usize,
+        length: usize,
+        field: &'static str,
+        text: &str,
+    ) -> Result<(), WriteError> {
+        if text.len() > length {
+            return Err(WriteError::TextTooLong {
+                message: self.message,
+                field,
+                length: text.len(),
+                max: length,
+            });
+        }
+        put(&mut self.bytes, at, text.as_bytes());
+        Ok(())
+    }
+
+    pub fn secret(&mut self, at: usize, length: usize, field: &'static str, secret: &Secret) -> Result<(), WriteError> {
+        let text = secret.expose();
+        if text.len() > length {
+            return Err(WriteError::TextTooLong {
+                message: self.message,
+                field,
+                length: text.len(),
+                max: length,
+            });
+        }
+        let mut field_bytes = text.as_bytes().to_vec();
+        field_bytes.resize(length, 0);
+        for (byte, key) in field_bytes.iter_mut().zip(SECRET_XOR.iter().cycle()) {
+            *byte ^= key;
+        }
+        put(&mut self.bytes, at, &field_bytes);
+        Ok(())
+    }
+
     pub fn u16_be(&mut self, at: usize, value: u16) {
         put(&mut self.bytes, at, &value.to_be_bytes());
     }
@@ -164,8 +313,10 @@ impl Writer {
 
     pub fn finish(self) -> Result<Packet, WriteError> {
         let packet = match self.kind {
-            Kind::C1 | Kind::C3 => Packet::short(self.bytes[2], &self.bytes[3..])?,
-            Kind::C2 | Kind::C4 => Packet::long(self.bytes[3], &self.bytes[4..])?,
+            Kind::C1 => Packet::short(self.bytes[2], &self.bytes[3..])?,
+            Kind::C2 => Packet::long(self.bytes[3], &self.bytes[4..])?,
+            Kind::C3 => Packet::encrypted_short(self.bytes[2], &self.bytes[3..])?,
+            Kind::C4 => Packet::encrypted_long(self.bytes[3], &self.bytes[4..])?,
         };
         Ok(packet)
     }

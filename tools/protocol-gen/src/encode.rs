@@ -65,7 +65,7 @@ fn entries_of<'a>(list: &Field, value: &'a Table) -> Result<&'a [Value], String>
 
 fn write_header(message: &Message, bytes: &mut [u8], total: usize) -> Result<(), String> {
     let header = message.header;
-    put(bytes, 0, &[header.byte()])?;
+    put(bytes, 0, &[message.header_byte()])?;
     match header {
         Header::C1 => put(
             bytes,
@@ -125,19 +125,50 @@ fn encode_field(message: &Message, field: &Field, value: &Table, writing: &mut W
 fn data_of(field: &Field, value: &Table, label: &str) -> Result<Vec<u8>, String> {
     let given = value.get(label).ok_or_else(|| format!("the value has no `{label}`"))?;
     match (field.kind, given) {
-        (FieldKind::Text, Value::String(text)) => text_bytes(text, field.length.unwrap_or(0), label),
-        (FieldKind::Text, _) => Err(format!("`{label}` is not a string")),
+        (FieldKind::Text, Value::String(text)) => {
+            let room = field.length.unwrap_or(0) - usize::from(field.terminated.unwrap_or(true));
+            text_bytes(text, field.length.unwrap_or(0), room, label)
+        }
+        (FieldKind::Secret, Value::String(text)) => {
+            let length = field.length.unwrap_or(0);
+            let mut data = text_bytes(text, length, length, label)?;
+            for (byte, key) in data.iter_mut().zip([0xFC_u8, 0xCF, 0xAB].iter().cycle()) {
+                *byte ^= key;
+            }
+            Ok(data)
+        }
+        (FieldKind::Bytes, Value::Array(items)) => items
+            .iter()
+            .map(|item| match item {
+                Value::Integer(number) => {
+                    u8::try_from(*number).map_err(|_| format!("`{label}` holds {number}, not a byte"))
+                }
+                _ => Err(format!("`{label}` holds something that is not a byte")),
+            })
+            .collect::<Result<Vec<u8>, String>>()
+            .and_then(|data| {
+                if data.len() == field.length.unwrap_or(0) {
+                    Ok(data)
+                } else {
+                    Err(format!(
+                        "`{label}` has {} bytes and the field {}",
+                        data.len(),
+                        field.length.unwrap_or(0)
+                    ))
+                }
+            }),
+        (FieldKind::Text | FieldKind::Secret, _) => Err(format!("`{label}` is not a string")),
+        (FieldKind::Bytes, _) => Err(format!("`{label}` is not an array of bytes")),
         (_, Value::Integer(number)) => number_bytes(field.kind, *number, label),
         _ => Err(format!("`{label}` is not a number")),
     }
 }
 
-fn text_bytes(text: &str, length: usize, label: &str) -> Result<Vec<u8>, String> {
-    if text.len() >= length {
+fn text_bytes(text: &str, length: usize, room: usize, label: &str) -> Result<Vec<u8>, String> {
+    if text.len() > room {
         return Err(format!(
-            "`{label}` is {} bytes and the field leaves room for {} and a zero",
-            text.len(),
-            length - 1
+            "`{label}` is {} bytes and the field leaves room for {room}",
+            text.len()
         ));
     }
     let mut data = text.as_bytes().to_vec();
@@ -149,6 +180,14 @@ fn number_bytes(kind: FieldKind, number: i64, label: &str) -> Result<Vec<u8>, St
     let out_of_range = || format!("`{label}` is {number}, which a {} cannot hold", kind.name());
     match kind {
         FieldKind::U8 => Ok(vec![u8::try_from(number).map_err(|_| out_of_range())?]),
+        FieldKind::NibbleHigh => match u8::try_from(number) {
+            Ok(half) if half <= 0x0F => Ok(vec![half << 4]),
+            _ => Err(out_of_range()),
+        },
+        FieldKind::U32Le => Ok(u32::try_from(number)
+            .map_err(|_| out_of_range())?
+            .to_le_bytes()
+            .to_vec()),
         FieldKind::U16Le | FieldKind::WorldCode => Ok(u16::try_from(number)
             .map_err(|_| out_of_range())?
             .to_le_bytes()
@@ -178,6 +217,19 @@ fn encode_list(message: &Message, list: &Field, value: &Table, writing: &mut Wri
         }
     }
     Ok(())
+}
+
+/// The bytes of an example as the cipher hands them over: an encrypted message arrives as C3 or C4.
+pub fn bytes_of_example(message: &Message, text: &str) -> Result<Vec<u8>, String> {
+    let mut bytes = parse_hex(text)?;
+    if let (true, Some(first)) = (message.encrypted, bytes.first_mut()) {
+        *first = match *first {
+            0xC1 => 0xC3,
+            0xC2 => 0xC4,
+            other => other,
+        };
+    }
+    Ok(bytes)
 }
 
 /// Reads `C2 00 0B F4` as bytes.

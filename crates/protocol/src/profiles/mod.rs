@@ -3,4 +3,4 @@
 pub mod webzen_1_02i;
 pub(crate) mod wire;
 
-pub use wire::{ReadError, WriteError};
+pub use wire::{ReadError, Secret, WriteError};

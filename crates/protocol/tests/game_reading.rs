@@ -1,0 +1,119 @@
+//! What the first game messages do with packets the examples of their files do not cover.
+
+use bytes::BytesMut;
+use protocol::Packet;
+use protocol::profiles::ReadError;
+use protocol::profiles::webzen_1_02i::game::{Login, Moved, Walk};
+
+fn packet_of(bytes: &[u8]) -> Option<Packet> {
+    protocol::split(&mut BytesMut::from(bytes), 0x2000).ok().flatten()
+}
+
+#[test]
+fn the_password_is_never_printed() {
+    let login = Login::read(&packet_of(&login_bytes()).unwrap()).unwrap().unwrap();
+    let printed = format!("{login:?}");
+    assert!(!printed.contains("hunter2") && !printed.contains("myname"), "{printed}");
+    assert!(!printed.contains("104, 117"), "{printed}");
+}
+
+/// A login of the account `myname` and the password `hunter2`, as the cipher hands it over.
+fn login_bytes() -> Vec<u8> {
+    let secret = |text: &[u8]| -> Vec<u8> {
+        let mut field = text.to_vec();
+        field.resize(10, 0);
+        field
+            .iter()
+            .zip([0xFC, 0xCF, 0xAB].iter().cycle())
+            .map(|(byte, key)| byte ^ key)
+            .collect()
+    };
+    let mut bytes = vec![0xC3, 0x31, 0xF1, 0x01];
+    bytes.extend(secret(b"myname"));
+    bytes.extend(secret(b"hunter2"));
+    bytes.extend([0; 4]);
+    bytes.extend(b"10209");
+    bytes.extend(b"MULORDSVERSAO102");
+    bytes
+}
+
+#[test]
+fn reads_a_path_of_three_steps() {
+    let walk = Walk::read(&packet_of(&[0xC1, 0x08, 0xD3, 0xB6, 0x73, 0x73, 0x76, 0x70]).unwrap()).unwrap();
+    assert_eq!(
+        walk,
+        Walk {
+            from_x: 0xB6,
+            from_y: 0x73,
+            facing: 7,
+            steps: vec![7, 6, 7]
+        }
+    );
+}
+
+#[test]
+fn reads_the_longest_path_the_client_sends() {
+    let bytes = [
+        0xC1, 0x0D, 0xD3, 0x64, 0x64, 0x3D, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x30,
+    ];
+    let walk = Walk::read(&packet_of(&bytes).unwrap()).unwrap();
+    assert_eq!((walk.facing, walk.steps), (3, vec![3; 13]));
+}
+
+#[test]
+fn reads_a_turn_without_steps() {
+    let walk = Walk::read(&packet_of(&[0xC1, 0x06, 0xD3, 0x64, 0x64, 0x30]).unwrap()).unwrap();
+    assert_eq!((walk.facing, walk.steps), (3, vec![]));
+}
+
+#[test]
+fn rejects_a_path_shorter_than_it_says() {
+    let short = packet_of(&[0xC1, 0x07, 0xD3, 0x64, 0x64, 0x33, 0x33]).unwrap();
+    assert_eq!(
+        Walk::read(&short),
+        Err(ReadError::Truncated {
+            message: "Walk",
+            needed: 8,
+            found: 7
+        })
+    );
+}
+
+#[test]
+fn rejects_a_step_that_is_not_a_direction() {
+    let odd = packet_of(&[0xC1, 0x07, 0xD3, 0x64, 0x64, 0x02, 0x18]).unwrap();
+    assert_eq!(
+        Walk::read(&odd),
+        Err(ReadError::OutOfRange {
+            message: "Walk",
+            field: "steps",
+            value: 8,
+            highest: 7
+        })
+    );
+}
+
+#[test]
+fn writes_where_a_character_goes() {
+    let moved = Moved {
+        key: 0x1234,
+        x: 0xB3,
+        y: 0x74,
+        facing: 7,
+    };
+    assert_eq!(
+        moved.write().unwrap().as_bytes(),
+        [0xC1, 0x08, 0xD3, 0x12, 0x34, 0xB3, 0x74, 0x70]
+    );
+}
+
+#[test]
+fn a_facing_that_does_not_fit_half_a_byte_is_not_written() {
+    let moved = Moved {
+        key: 1,
+        x: 1,
+        y: 1,
+        facing: 16,
+    };
+    assert!(moved.write().is_err());
+}

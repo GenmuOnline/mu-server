@@ -1,0 +1,46 @@
+message   = "Login"
+direction = "client-to-server"
+header    = "C1"
+code      = 0xF1
+subcode   = 0x01
+encrypted = true
+status    = "verified"
+sent_when = "El jugador escribió su cuenta y su contraseña."
+effect    = "El servidor comprueba la cuenta y contesta `LoginResult`."
+evidence  = ["docs/specs/evidencia/gameserver.md", "main.exe 0x641bf0"]
+
+[[field]]
+at     = 4
+type   = "secret"
+name   = "account"
+length = 10
+
+[[field]]
+at     = 14
+type   = "secret"
+name   = "password"
+length = 10
+
+[[field]]
+at   = 24
+type = "u32-le"
+name = "tick"
+
+[[field]]
+at         = 28
+type       = "text"
+name       = "version"
+length     = 5
+terminated = false
+
+[[field]]
+at         = 33
+type       = "text"
+name       = "serial"
+length     = 16
+terminated = false
+
+[[example]]
+source = "tests/fixtures/gameserver/client-login-f101.hex"
+bytes  = "C1 31 F1 01 88 AA D8 88 CF AB FC CF AB FC 88 AA D8 88 CF AB FC CF AB FC 81 60 00 01 31 30 32 30 39 4D 55 4C 4F 52 44 53 56 45 52 53 41 4F 31 30 32"
+value  = { account = "test", password = "test", tick = 16801921, version = "10209", serial = "MULORDSVERSAO102" }

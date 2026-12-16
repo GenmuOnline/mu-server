@@ -1,0 +1,136 @@
+message   = "EnterWorld"
+direction = "server-to-client"
+header    = "C1"
+code      = 0xF3
+subcode   = 0x03
+encrypted = true
+length    = 52
+status    = "verified"
+sent_when = "El servidor puso al personaje elegido en el mundo."
+effect    = "El cliente pasa a la escena del juego, con el personaje en esa celda y con esos números."
+evidence  = ["docs/specs/evidencia/gameserver.md", "main.exe 0x4c3940"]
+
+[[field]]
+at   = 4
+type = "u8"
+name = "x"
+
+[[field]]
+at   = 5
+type = "u8"
+name = "y"
+
+[[field]]
+at   = 6
+type = "u8"
+name = "map"
+
+[[field]]
+at   = 7
+type = "u8"
+name = "direction"
+
+[[field]]
+at   = 8
+type = "u32-le"
+name = "experience"
+
+[[field]]
+at   = 12
+type = "u32-le"
+name = "next_level_experience"
+
+[[field]]
+at   = 16
+type = "u16-le"
+name = "points_to_assign"
+
+[[field]]
+at   = 18
+type = "u16-le"
+name = "strength"
+
+[[field]]
+at   = 20
+type = "u16-le"
+name = "agility"
+
+[[field]]
+at   = 22
+type = "u16-le"
+name = "vitality"
+
+[[field]]
+at   = 24
+type = "u16-le"
+name = "energy"
+
+[[field]]
+at   = 26
+type = "u16-le"
+name = "life"
+
+[[field]]
+at   = 28
+type = "u16-le"
+name = "max_life"
+
+[[field]]
+at   = 30
+type = "u16-le"
+name = "mana"
+
+[[field]]
+at   = 32
+type = "u16-le"
+name = "max_mana"
+
+[[field]]
+at   = 34
+type = "u16-le"
+name = "bp"
+
+[[field]]
+at   = 36
+type = "u16-le"
+name = "max_bp"
+
+[[field]]
+at     = 38
+type   = "hole"
+length = 2
+
+[[field]]
+at   = 40
+type = "u32-le"
+name = "zen"
+
+[[field]]
+at   = 44
+type = "u8"
+name = "pk_level"
+
+[[field]]
+at   = 45
+type = "u8"
+name = "control_code"
+
+[[field]]
+at   = 46
+type = "u16-le"
+name = "added_points"
+
+[[field]]
+at   = 48
+type = "u16-le"
+name = "max_added_points"
+
+[[field]]
+at   = 50
+type = "u16-le"
+name = "leadership"
+
+[[example]]
+source = "tests/fixtures/gameserver/server-enter-result-f303.hex"
+bytes  = "C1 34 F3 03 8D 4A 00 00 38 36 8E 26 68 AB 1A 27 DC 59 BD 3E FC 2C 7C 27 12 27 5D 12 9B 79 DB 0F 75 29 A9 22 52 45 00 00 F2 B7 27 00 02 00 46 0C 62 00 00 00"
+value  = { x = 141, y = 74, map = 0, direction = 0, experience = 646854200, next_level_experience = 656059240, points_to_assign = 23004, strength = 16061, agility = 11516, vitality = 10108, energy = 10002, life = 4701, max_life = 31131, mana = 4059, max_mana = 10613, bp = 8873, max_bp = 17746, zen = 2602994, pk_level = 2, control_code = 0, added_points = 3142, max_added_points = 98, leadership = 0 }

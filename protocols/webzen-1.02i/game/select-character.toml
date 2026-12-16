@@ -1,0 +1,21 @@
+message   = "SelectCharacter"
+direction = "client-to-server"
+header    = "C1"
+code      = 0xF3
+subcode   = 0x03
+status    = "verified"
+sent_when = "El jugador eligió un personaje para entrar al mundo."
+effect    = "El servidor lo pone en el mundo y contesta `EnterWorld`."
+evidence  = ["docs/specs/evidencia/gameserver.md", "main.exe 0x636290"]
+
+[[field]]
+at         = 4
+type       = "text"
+name       = "name"
+length     = 10
+terminated = false
+
+[[example]]
+source = "tests/fixtures/gameserver/client-enter-f303.hex"
+bytes  = "C1 0E F3 03 54 65 73 74 65 72 00 00 00 00"
+value  = { name = "Tester" }

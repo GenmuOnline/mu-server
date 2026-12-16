@@ -39,6 +39,12 @@ pub fn message_page(file: &str, message: &Message) -> String {
     );
     out.push_str("| | |\n|---|---|\n");
     let _ = writeln!(out, "| Sentido | {} |", direction(message));
+    if message.encrypted {
+        out.push_str("| Cifrado | sí: viaja como C3 o C4 |\n");
+    }
+    if message.manual {
+        out.push_str("| Código | escrito a mano; el archivo da la página y los ejemplos |\n");
+    }
     let _ = writeln!(out, "| Cabecera y código | `{}` |", code_of(message));
     let _ = writeln!(out, "| Estado | {} |", status(message));
     let _ = writeln!(out, "| Se manda cuando | {} |", message.sent_when);
@@ -69,7 +75,16 @@ fn field_row(field: &Field, prefix: &str) -> String {
         .as_deref()
         .map_or_else(String::new, |name| format!("`{name}`"));
     let detail = match field.kind {
-        crate::model::FieldKind::Text => format!("{} bytes, con ceros al final", field.length.unwrap_or(1)),
+        crate::model::FieldKind::Text if field.terminated == Some(false) => {
+            format!("{} bytes, con ceros hasta completar", field.length.unwrap_or(1))
+        }
+        crate::model::FieldKind::Text => format!("{} bytes, con un cero al final", field.length.unwrap_or(1)),
+        crate::model::FieldKind::Secret => format!(
+            "{} bytes con XOR `FC CF AB` desde el primero; el texto nunca se escribe",
+            field.length.unwrap_or(1)
+        ),
+        crate::model::FieldKind::Bytes => format!("{} bytes sin interpretar", field.length.unwrap_or(1)),
+        crate::model::FieldKind::NibbleHigh => "el número va en los 4 bits de arriba".to_owned(),
         crate::model::FieldKind::Hole => format!("{} bytes sin leer, en cero al escribir", field.length.unwrap_or(1)),
         crate::model::FieldKind::Const => format!("siempre {}", field.value.unwrap_or(0)),
         crate::model::FieldKind::List => format!(

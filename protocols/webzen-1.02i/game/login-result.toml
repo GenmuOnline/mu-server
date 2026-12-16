@@ -1,0 +1,19 @@
+message   = "LoginResult"
+direction = "server-to-client"
+header    = "C1"
+code      = 0xF1
+subcode   = 0x01
+status    = "verified"
+sent_when = "El servidor terminó de comprobar el ingreso."
+effect    = "Con 1 el cliente pasa a la selección de personaje; con otro número muestra el aviso de ese resultado."
+evidence  = ["docs/specs/evidencia/gameserver.md"]
+
+[[field]]
+at   = 4
+type = "u8"
+name = "result"
+
+[[example]]
+source = "tests/fixtures/gameserver/server-login-result-f101.hex"
+bytes  = "C1 05 F1 01 01"
+value  = { result = 1 }
