@@ -40,6 +40,10 @@ impl Directory {
         Self { worlds }
     }
 
+    pub fn worlds(&self) -> &[World] {
+        &self.worlds
+    }
+
     pub fn entries(&self) -> Vec<WorldEntry> {
         self.worlds
             .iter()

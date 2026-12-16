@@ -260,6 +260,12 @@ fn restart_needed(current: &Config, next: &Config) -> Vec<&'static str> {
     if current.client.obfuscation != next.client.obfuscation {
         names.push("client.obfuscation");
     }
+    if current.client.launcher_version != next.client.launcher_version {
+        names.push("client.launcher_version");
+    }
+    if current.limits != next.limits {
+        names.push("limits");
+    }
     names
 }
 
@@ -420,6 +426,17 @@ mod tests {
             }
         );
         assert_eq!(connection.borrow().entries()[0].load, 128);
+    }
+
+    #[test]
+    fn changed_limits_and_launcher_version_ask_for_a_restart() {
+        let path = scratch_file("limits", &example());
+        let current = load(&path).expect("good file");
+        let directory = directory_of(&current);
+        let edited = example_with("idle_seconds = 180", "idle_seconds = 60").replace("0.97.02", "0.97.03");
+        std::fs::write(&path, edited).expect("edit the file");
+        let report = reload(&path, &current, &directory).expect("reload");
+        assert_eq!(report.restart_needed, ["client.launcher_version", "limits"]);
     }
 
     #[test]

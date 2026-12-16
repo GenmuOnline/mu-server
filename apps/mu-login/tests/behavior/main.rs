@@ -5,4 +5,6 @@ mod conversation;
 #[cfg(test)]
 mod limits;
 #[cfg(test)]
+mod program;
+#[cfg(test)]
 mod support;
