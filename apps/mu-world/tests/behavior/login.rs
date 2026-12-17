@@ -240,6 +240,7 @@ async fn the_keepalive_renews_the_idle_limit(pool: PgPool) {
     let mut silent = greet(&running).await;
     silent.login("Silent", PASSWORD, VERSION, true).await;
     silent.expect_login_result(1).await;
+    let started = Instant::now();
 
     let mut active = greet(&running).await;
     active.login("Active", PASSWORD, VERSION, true).await;
@@ -254,7 +255,6 @@ async fn the_keepalive_renews_the_idle_limit(pool: PgPool) {
         active.expect_silence(Duration::from_secs(1)).await;
     };
     let check_silent = async {
-        let started = Instant::now();
         silent.expect_closed(Duration::from_secs(65)).await;
         assert!(started.elapsed() >= Duration::from_secs(59), "{:?}", started.elapsed());
     };
@@ -275,7 +275,8 @@ async fn a_flood_of_logins_checks_few_passwords_at_once(pool: PgPool) {
         let mut client = greet(&running).await;
         clients.spawn(async move {
             client.login(&format!("Missing{index}"), b"wrong", VERSION, true).await;
-            client.expect_login_result(0).await;
+            let reply = client.receive_within(Duration::from_secs(30)).await;
+            assert_eq!(reply.as_bytes(), [0xc1, 5, 0xf1, 1, 0]);
         });
     }
     type_into(&mut running, "status\n");

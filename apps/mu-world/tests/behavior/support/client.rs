@@ -31,7 +31,11 @@ impl Client {
     }
 
     pub(crate) async fn receive(&mut self) -> Packet {
-        timeout(WAIT, self.next())
+        self.receive_within(WAIT).await
+    }
+
+    pub(crate) async fn receive_within(&mut self, timeout_after: Duration) -> Packet {
+        timeout(timeout_after, self.next())
             .await
             .expect("a complete response within the deadline")
             .expect("a response before the connection closes")
