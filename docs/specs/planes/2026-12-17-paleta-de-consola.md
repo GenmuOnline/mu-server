@@ -10,7 +10,7 @@
 
 ## Reglas globales
 
-Mantener la sintaxis, los efectos, los lectores sin terminal, las señales y la entrada privada. Usar solo el catálogo local. Sin dependencias nuevas. Interfaz en inglés.
+Mantener la sintaxis, los efectos, los lectores sin terminal, las señales y la entrada privada. Usar solo el catálogo local. Las dependencias de los ejecutables se mantienen. La revisión autorizó una dependencia directa para las pruebas de terminal, `portable-pty`. Interfaz en inglés.
 
 ## Casos para la revisión
 
@@ -55,11 +55,17 @@ Archivos · `README.md`, `docs/specs/registro.md` y pruebas de comportamiento de
 - En `mu-world`, escribir `s`, bajar a `shutdown` y apretar Enter completó la línea sin cerrar el proceso. En `mu-login` se probaron ráfagas de teclas, el historial con Ctrl+R y la llegada de un mensaje de registro durante la edición.
 - Al completar `bn   Nóra  7` se conservaron todos los argumentos y separadores. Al borrar la acción de `account ban Nora 7` y volver a completarla, la cuenta y los días siguieron en la línea. Se repitió con una cuenta llamada `B`. Las pruebas de edición no aplicaron bloqueos.
 - Se canceló una contraseña de prueba con Ctrl+C. Solo se vieron asteriscos y el historial guardó la orden sin la contraseña.
-- Pasaron las 371 pruebas de la rama de la consola, incluidas 56 de `runtime` y las dos de ayuda por tubería. También pasaron 94 pruebas de protocolo con `client` y 66 de la biblioteca de `mu-login` sin las funciones predeterminadas.
+- Después de integrar los cambios de `main` y corregir el PR pasaron las 469 pruebas del repositorio, incluidas 68 de `runtime`, dos de ayuda por tubería y dos en pseudoterminal. También pasaron 94 pruebas de protocolo con `client` y 67 de la biblioteca de `mu-login` sin las funciones predeterminadas.
 - Pasaron el formato, Clippy estricto, la comprobación del generador de protocolo, la compilación de `mu-login` sin las funciones predeterminadas y `cargo deny check`. Persisten los avisos previos de versiones duplicadas de `hashbrown`, `syn` y `windows-sys`.
 
 ## Revisión del PR #70
 
-- [ ] Priorizar la primera coincidencia en cada descripción. Comprobar que `lift` ofrece desbloquear antes que bloquear y usar el mismo catálogo para los errores de uso y la ayuda.
-- [ ] Comprobar que Enter solo completa una orden iniciada o una opción elegida. Mantener cerrada la paleta al editar una línea vacía y simplificar la búsqueda.
-- [ ] Probar las teclas en ambos binarios desde Rust con una pseudoterminal y una sola dependencia directa de pruebas. Verificar el envío de órdenes completas y la respuesta a `stop`.
+- [x] Priorizar la primera coincidencia en cada descripción. Comprobar que `lift` ofrece desbloquear antes que bloquear y usar el mismo catálogo para los errores de uso y la ayuda.
+- [x] Comprobar que Enter solo completa una orden iniciada o una opción elegida. Mantener cerrada la paleta al editar una línea vacía y simplificar la búsqueda.
+- [x] Probar las teclas en ambos binarios desde Rust con una pseudoterminal y una sola dependencia directa de pruebas. Verificar el envío de órdenes completas y la respuesta a `stop`.
+
+Las pruebas en pseudoterminal fallaron sobre la versión anterior del PR (`28c6e7b`). En `mu-login`, `lift` seleccionaba primero el bloqueo. En `mu-world`, Enter sobre `stop` dejaba `shutdown` en la línea. Después de las correcciones pasaron cinco veces seguidas. Se pueden repetir con PostgreSQL configurado y este comando.
+
+```sh
+cargo test --locked -p mu-login -p mu-world --test behavior console::
+```
