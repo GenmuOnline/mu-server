@@ -961,7 +961,7 @@ fn an_immediate_walk_reports_the_final_view_even_when_it_moves_farther_than_the_
     rules.step = Duration::ZERO;
     let mut world = World::new(BTreeMap::from([(MAP, rules)]));
     let walker = enter(&mut world, "Walker", cell(0, 0));
-    enter(&mut world, "Passed", cell(7, 0));
+    enter(&mut world, "Passed", cell(12, 0));
     let observer = enter(&mut world, "Observer", cell(15, 0));
     let mut facts = Vec::new();
 
@@ -1044,7 +1044,12 @@ fn measure_walks(mut world: World, mode: VisibilityUpdate, crowd: &[(PlayerId, C
 
     let mut now = Duration::ZERO;
     let mut facts = Vec::new();
-    for stride in [1, 2] {
+    // Only the 42 pairs of columns 16 cells apart can cross the boundary.
+    let (all, half) = match mode {
+        VisibilityUpdate::Simultaneous => (0, 42 * (275 + 30)),
+        VisibilityUpdate::Sequential => (2 * 42 * (1050 + 60), 42 * (525 + 30 + 250 + 30)),
+    };
+    for (stride, changes) in [(1, all), (2, half)] {
         for round in 0..10 {
             let mut announcements = 0;
             let start = Instant::now();
@@ -1066,7 +1071,7 @@ fn measure_walks(mut world: World, mode: VisibilityUpdate, crowd: &[(PlayerId, C
             );
             // The radius spans 7 columns and 9 rows either way, counting each walker too.
             assert_eq!(announcements, 694 * 1050 / stride);
-            assert_eq!(facts.is_empty(), stride == 1 && mode == VisibilityUpdate::Simultaneous);
+            assert_eq!(facts.len(), changes);
             facts.clear();
 
             for &(player, _) in crowd.iter().step_by(stride) {
