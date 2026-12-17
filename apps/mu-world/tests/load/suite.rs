@@ -323,15 +323,26 @@ fn milliseconds(duration: Duration) -> f64 {
 mod tests {
     use game::Cell;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
+    use tokio::net::{TcpListener, TcpSocket};
 
     use super::*;
+    use crate::player::Phase;
 
     fn character() -> Character {
         Character {
             name: "Load0000".to_owned(),
             cell: Cell { x: 133, y: 127 },
         }
+    }
+
+    #[tokio::test]
+    async fn a_refused_connection_contributes_no_handshake_samples() {
+        let reserved = TcpSocket::new_v4().unwrap();
+        reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let (entries, _, _) = burst(reserved.local_addr().unwrap(), vec![character()]).await;
+        assert_eq!(entries.failures.get(&Failure::Connection), Some(&1));
+        assert!(entries.connect.is_empty());
+        assert!(entries.greeting.is_empty());
     }
 
     #[tokio::test]
@@ -347,12 +358,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_greeting_deadline_reports_its_phase_and_keeps_the_tcp_sample() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = burst(listener.local_addr().unwrap(), vec![character()]);
+        let ((entries, _, _), _silent_peer) = tokio::join!(client, async {
+            let (stream, _) = listener.accept().await.unwrap();
+            time::pause();
+            stream
+        });
+        assert_eq!(entries.failures.get(&Failure::Deadline(Phase::Greeting)), Some(&1));
+        assert_eq!(entries.connect.len(), 1);
+        assert!(entries.greeting.is_empty());
+    }
+
+    #[tokio::test]
     async fn the_wrong_version_does_not_count_as_a_verified_greeting() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = burst(listener.local_addr().unwrap(), vec![character()]);
         let ((entries, _, _), ()) = tokio::join!(client, async {
             let (mut stream, _) = listener.accept().await.unwrap();
-            let greeting = [0xc1, 12, 0xf1, 0, 1, 0, 1, b'1', b'0', b'2', b'0', b'8'];
+            let greeting = [0xc1, 12, 0xf1, 0, 1, 0x12, 0xc0, b'1', b'0', b'2', b'0', b'8'];
             stream.write_all(&greeting.map(|byte| byte ^ 0xaa)).await.unwrap();
         });
         assert!(entries.greeting.is_empty());
@@ -365,10 +390,11 @@ mod tests {
         let client = burst(listener.local_addr().unwrap(), vec![character()]);
         let ((entries, _, _), ()) = tokio::join!(client, async {
             let (mut stream, _) = listener.accept().await.unwrap();
-            let greeting = [0xc1, 12, 0xf1, 0, 1, 0, 1, b'1', b'0', b'2', b'0', b'9'];
+            let greeting = [0xc1, 12, 0xf1, 0, 1, 0x12, 0xc0, b'1', b'0', b'2', b'0', b'9'];
             stream.write_all(&greeting.map(|byte| byte ^ 0xaa)).await.unwrap();
-            let mut login = [0; 128];
-            assert!(stream.read(&mut login).await.unwrap() > 0);
+            let mut login = [0; 68];
+            stream.read_exact(&mut login).await.unwrap();
+            assert_eq!(login[..2], [0xc3, 68]);
             let refusal = [0xc1, 5, 0xf1, 1, 0];
             stream.write_all(&refusal.map(|byte| byte ^ 0xaa)).await.unwrap();
         });

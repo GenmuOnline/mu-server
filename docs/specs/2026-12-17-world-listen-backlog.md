@@ -1,6 +1,6 @@
 # Cola de conexiones de cada mundo
 
-**Diseño aprobado** · [Plan de implementación](planes/2026-12-17-world-listen-backlog.md).
+**Propuesta de diseño.** Se aprueba al integrar la PR que incluye este documento y su [plan de implementación](planes/2026-12-17-world-listen-backlog.md).
 
 En las [ráfagas de 500 clientes](evidencia/etapa-2.md#ráfaga-de-500) hubo clientes que completaron la conexión TCP y agotaron el plazo esperando el saludo. En Linux, la llamada anterior pedía una cola de 128 conexiones pendientes de aceptación.
 
