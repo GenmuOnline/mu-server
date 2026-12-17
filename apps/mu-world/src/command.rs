@@ -7,6 +7,7 @@ use runtime::CommandSpec;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Status,
+    Panel,
     Players,
     /// `None` stops at once.
     Shutdown {
@@ -24,6 +25,8 @@ pub enum CommandError {
     BadSeconds { typed: String },
     #[error("usage: {}", SHUTDOWN.usage())]
     ShutdownUsage,
+    #[error("usage: panel")]
+    PanelUsage,
 }
 
 const SHUTDOWN: CommandSpec = CommandSpec {
@@ -39,6 +42,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         arguments: "",
         summary: "Show the world, whether it is listed, and its players.",
         example: "status",
+    },
+    CommandSpec {
+        name: "panel",
+        arguments: "",
+        summary: "Open the live world panel in an interactive terminal.",
+        example: "panel",
     },
     CommandSpec {
         name: "players",
@@ -68,6 +77,8 @@ pub fn parse_command(line: &str) -> Option<Result<Command, CommandError>> {
     let arguments: Vec<&str> = words.collect();
     Some(match word.to_ascii_lowercase().as_str() {
         "status" => Ok(Command::Status),
+        "panel" if arguments.is_empty() => Ok(Command::Panel),
+        "panel" => Err(CommandError::PanelUsage),
         "players" => Ok(Command::Players),
         "shutdown" => parse_shutdown(&arguments),
         "help" => Ok(Command::Help),
@@ -108,9 +119,16 @@ mod tests {
     #[test]
     fn knows_every_command() {
         assert_eq!(
-            [parsed("status"), parsed("help"), parsed("quit"), parsed("shutdown")],
+            [
+                parsed("status"),
+                parsed("panel"),
+                parsed("help"),
+                parsed("quit"),
+                parsed("shutdown")
+            ],
             [
                 Ok(Command::Status),
+                Ok(Command::Panel),
                 Ok(Command::Help),
                 Ok(Command::Quit),
                 Ok(Command::Shutdown { after: None })
@@ -155,7 +173,7 @@ mod tests {
     #[test]
     fn help_lists_its_own_command_usages() {
         let help = runtime::help_text(COMMANDS);
-        for name in ["status", "help", "quit"] {
+        for name in ["status", "panel", "help", "quit"] {
             assert!(help.lines().any(|line| line.starts_with(&format!("{name} "))), "{help}");
         }
         assert!(help.contains("shutdown [seconds]"), "{help}");

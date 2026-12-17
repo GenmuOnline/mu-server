@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -7,6 +8,8 @@ use std::time::{Duration, Instant};
 use portable_pty::{Child, CommandBuilder, PtySize, native_pty_system};
 
 const WAIT: Duration = Duration::from_secs(10);
+pub(super) const ROWS: u16 = 29;
+pub(super) const COLUMNS: u16 = 105;
 const CURSOR_QUERY: &str = "\x1b[6n";
 const PAINT_START: &str = "\x1b[?2026h";
 const PAINT_END: &str = "\x1b[?2026l";
@@ -23,11 +26,21 @@ pub(super) struct Terminal {
 
 impl Terminal {
     pub(super) fn start(app: &str, binary: &str, config: &str, database_url: Option<&str>) -> Self {
+        Self::start_with_log_level(app, binary, config, database_url, "error")
+    }
+
+    pub(super) fn start_with_log_level(
+        app: &str,
+        binary: &str,
+        config: &str,
+        database_url: Option<&str>,
+        level: &str,
+    ) -> Self {
         let scratch = Scratch::new(app);
         let config_path = scratch.0.join("server.toml");
         std::fs::write(
             &config_path,
-            format!("{config}\n[log]\nlevel = \"error\"\n[database]\nurl_env = \"{DATABASE_VARIABLE}\"\n"),
+            format!("{config}\n[log]\nlevel = \"{level}\"\n[database]\nurl_env = \"{DATABASE_VARIABLE}\"\n"),
         )
         .expect("write terminal test config");
 
@@ -45,8 +58,8 @@ impl Terminal {
 
         let pair = native_pty_system()
             .openpty(PtySize {
-                rows: 29,
-                cols: 105,
+                rows: ROWS,
+                cols: COLUMNS,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -68,6 +81,18 @@ impl Terminal {
         let since = self.transcript.len();
         self.write(keys);
         since
+    }
+
+    #[cfg(unix)]
+    pub(super) fn send_terminate(&mut self) -> usize {
+        let process = self.child.process_id().expect("server process");
+        let sent = std::process::Command::new("kill")
+            .arg("-TERM")
+            .arg(process.to_string())
+            .status()
+            .expect("send SIGTERM");
+        assert!(sent.success());
+        self.transcript.len()
     }
 
     pub(super) fn expect_prompt(&mut self, since: usize, command: &str) -> String {
@@ -95,11 +120,13 @@ impl Terminal {
             if let Some(result) = find(&output) {
                 return result;
             }
-            assert!(
-                self.read_output(deadline.saturating_duration_since(Instant::now()))
-                    .is_ok(),
-                "expected {description} on the terminal"
-            );
+            if self
+                .read_output(deadline.saturating_duration_since(Instant::now()))
+                .is_err()
+            {
+                let output = String::from_utf8_lossy(&self.transcript[since..]);
+                panic!("expected {description} on the terminal, saw {output:?}");
+            }
             assert!(Instant::now() < deadline, "timed out waiting for {description}");
         }
     }
@@ -183,7 +210,9 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(app: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("{app}-terminal-{}", std::process::id()));
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("{app}-terminal-{}-{serial}", std::process::id()));
         std::fs::create_dir_all(&path).expect("create terminal test directory");
         Self(path)
     }

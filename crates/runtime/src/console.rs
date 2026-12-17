@@ -82,6 +82,13 @@ impl Console {
         self.logs.clone()
     }
 
+    /// Retains the recent console log for the panel, bounded by the configured waiting lines.
+    #[cfg(feature = "screen")]
+    pub fn with_panel_history(self) -> Self {
+        self.logs.keep_recent();
+        self
+    }
+
     /// Starts reading. Call it once nothing can fail to start, so the terminal is never left waiting for a key.
     pub fn start(self) -> Lines {
         let (sender, received) = mpsc::channel(LINES_WAITING);
@@ -138,11 +145,18 @@ impl Lines {
         }
     }
 
+    /// Opens a live panel until the operator returns to the prompt or the program stops.
+    #[cfg(feature = "screen")]
+    pub fn show_panel(&self, read: impl Fn() -> crate::Panel + Send + 'static) {
+        match &self.editing {
+            Some(editing) => editing.show_panel(Box::new(read)),
+            None => self.answer(Some("`panel` needs an interactive terminal".into())),
+        }
+    }
+
     /// Leaves the terminal as it was; call it on every way out, with the last log lines already written.
     pub fn close(self) {
-        if let Some(editing) = self.editing {
-            editing.close();
-        }
+        drop(self.editing);
     }
 
     async fn receive(&mut self) -> Option<String> {

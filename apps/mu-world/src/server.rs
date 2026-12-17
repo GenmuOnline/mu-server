@@ -12,8 +12,6 @@ use tracing::{error, info};
 
 use crate::config::{Config, countdown_notice};
 use crate::session::{Clients, Services};
-use storage::Database;
-
 pub(super) struct Server {
     clients: Clients,
     pub(super) presence: crate::presence::Presence,
@@ -26,18 +24,12 @@ pub(super) struct Server {
 }
 
 impl Server {
-    pub(super) async fn start(
-        registry: tokio::sync::watch::Sender<crate::registry::Presence>,
-        config: &Config,
-        database: Database,
-        world: (crate::world_thread::WorldHandle, storage::RunId),
-        game: Arc<crate::session::GameServices>,
-    ) -> std::io::Result<Self> {
+    pub(super) async fn start(config: &Config, services: Services, stats: Stats) -> std::io::Result<Self> {
         let socket = TcpListener::bind(config.client.listen).await?;
         let clients = Clients::new();
         let accepting = CancellationToken::new();
         let shutdown = CancellationToken::new();
-        let services = Arc::new(Services::new(config, registry, database, world, game));
+        let services = Arc::new(services);
         let presence = services.presence.clone();
         let connected = clients.clone();
         let service = Service {
@@ -46,7 +38,7 @@ impl Server {
                 encrypted: true,
             },
             limits: Limits::from(&config.limits),
-            stats: Stats::default(),
+            stats,
         };
         let listener = tokio::spawn(runtime::accept_until(
             socket,
@@ -134,6 +126,7 @@ fn layer(_enabled: bool) -> Arc<dyn ClientLayer> {
 mod tests {
     use std::time::Duration;
 
+    use storage::Database;
     use tokio::io::AsyncReadExt;
     use tokio::net::TcpStream;
 
@@ -203,14 +196,14 @@ mod tests {
             database.clone(),
             simulation.handle.clone(),
         )?);
-        let server = Server::start(
-            tokio::sync::watch::channel(crate::registry::Presence::CLOSED).0,
+        let services = Services::new(
             &config,
+            tokio::sync::watch::channel(crate::registry::Presence::CLOSED).0,
             database,
             (simulation.handle.clone(), run),
             game,
-        )
-        .await?;
+        );
+        let server = Server::start(&config, services, Stats::default()).await?;
         let mut client = TcpStream::connect(address).await?;
         client.read_exact(&mut [0; 12]).await?;
         let packet =

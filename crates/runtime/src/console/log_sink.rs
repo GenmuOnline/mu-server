@@ -6,6 +6,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use reedline::ExternalOutput;
 use tracing_subscriber::fmt::MakeWriter;
 
+#[cfg(feature = "screen")]
+use crate::screen::RecentLogs;
+
 /// Where the log lines for the console go: above the prompt while there is one, the error output otherwise.
 #[derive(Debug, Clone)]
 pub struct LogSink {
@@ -15,6 +18,8 @@ pub struct LogSink {
 #[derive(Debug)]
 struct Queue {
     lines: Mutex<VecDeque<String>>,
+    #[cfg(feature = "screen")]
+    recent: Mutex<RecentLogs>,
     capacity: usize,
     dropped: AtomicUsize,
     open: AtomicBool,
@@ -28,6 +33,8 @@ impl LogSink {
     pub(super) fn waiting(capacity: usize) -> Self {
         let queue = Queue {
             lines: Mutex::default(),
+            #[cfg(feature = "screen")]
+            recent: Mutex::new(RecentLogs::new(0)),
             capacity,
             dropped: AtomicUsize::new(0),
             open: AtomicBool::new(true),
@@ -69,8 +76,26 @@ impl LogSink {
         queue.take()
     }
 
-    pub(super) fn take(&self) -> Vec<String> {
+    pub(crate) fn take(&self) -> Vec<String> {
         self.queue.as_ref().map(|queue| queue.take()).unwrap_or_default()
+    }
+
+    #[cfg(feature = "screen")]
+    pub(super) fn keep_recent(&self) {
+        if let Some(queue) = &self.queue {
+            *queue.recent.lock().unwrap_or_else(PoisonError::into_inner) = RecentLogs::new(queue.capacity);
+        }
+    }
+
+    #[cfg(feature = "screen")]
+    pub(crate) fn capacity(&self) -> usize {
+        self.queue.as_ref().map_or(0, |queue| queue.capacity)
+    }
+
+    #[cfg(feature = "screen")]
+    pub(crate) fn recent(&self) -> Option<std::sync::MutexGuard<'_, RecentLogs>> {
+        let queue = self.queue.as_ref()?;
+        Some(queue.recent.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 
@@ -85,8 +110,18 @@ impl Queue {
     }
 
     fn take(&self) -> Vec<String> {
-        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
-        lines.drain(..).collect()
+        let drained: Vec<_> = self
+            .lines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain(..)
+            .collect();
+        #[cfg(feature = "screen")]
+        self.recent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(drained.iter().cloned());
+        drained
     }
 }
 

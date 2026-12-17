@@ -154,9 +154,10 @@ An abrupt process kill skips cleanup. On restart the new owner waits for the pre
 | Command | Result |
 |---|---|
 | `status` | Show the registration, player count and any countdown. |
+| `panel` | Open the live world dashboard in an interactive terminal. |
 | `players` | List the active characters in alphabetical order. |
 | `shutdown 30` | Close the listening socket immediately, mark the world closed and notify connected clients of the time left. |
-| `shutdown` or `quit` | Shut down immediately. Ctrl+C and SIGTERM do the same. |
+| `shutdown` or `quit` | Shut down immediately. Ctrl+C at the prompt and SIGTERM do the same. |
 | `help` | List commands and arguments. |
 
 A new countdown replaces the previous one. Values above `shutdown.longest_countdown_seconds` leave it unchanged. Set `shutdown.notice` with exactly one `{seconds}` placeholder. The example sends a notice at the start and once a second for the final ten seconds. Set `shutdown.notice_last_seconds = 0` to send only the first one.
@@ -180,6 +181,10 @@ Matches found only in a description or by letters in order require Tab or an exp
 Examples are for reference only. Check optional arguments before pressing Enter. A bare `shutdown` stops the world immediately and `account ban Nora` keeps the ban until you lift it. Enter passwords and personal codes only at their private prompts.
 
 In `[console]`, set `theme` to `"jade"` (default), `"violet"`, `"amber"` or `"mono"`. `NO_COLOR` disables colors. Set `history_file` to keep history between runs. Restart after changing these settings. Pipes and `interactive = false` use plain lines and require the full command. See [console details](docs/specs/registro.md#la-consola).
+
+In `mu-world`, type `panel` to see the world and its database registration, player count and limit, open connections, connection closures by reason, and the last simulation turn's duration. Recent console logs appear below the status. The panel uses the console theme and is available when the interactive editor is active.
+
+Press **q**, **Esc** or **Ctrl+C** to return to the command prompt. Press **Ctrl+C** again at the prompt to shut down the world. SIGTERM shuts it down even while the panel is open. When the panel closes, the terminal shows up to `console.waiting_lines` recent messages received while it was open.
 
 ## Run it with Docker
 

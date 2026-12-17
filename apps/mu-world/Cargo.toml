@@ -19,7 +19,7 @@ obfuscation = { workspace = true, optional = true }
 config.workspace = true
 regex-syntax = "0.8"
 regex.workspace = true
-runtime.workspace = true
+runtime = { workspace = true, features = ["screen"] }
 storage.workspace = true
 serde.workspace = true
 toml.workspace = true

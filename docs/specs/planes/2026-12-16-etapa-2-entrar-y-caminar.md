@@ -750,7 +750,7 @@ longest_countdown_seconds = 3600 # `shutdown N` refuses a longer N
 - **Al arrancar:** leer la configuración, abrir la consola y el registro, conectarse a la base **sin esperarla** (si falta la variable o no contesta, no arranca y dice por qué), aplicar las migraciones y anunciarse; si la base rechaza el anuncio (por ejemplo, otro número ya tiene ese nombre), se apaga y dice por qué. `Registry` (`registry.rs`) lo hace en su propia tarea: lee de un `watch` cuántos jugadores tiene y si acepta, y hoy son siempre 0 y no.
 - **Regla «no pisa un mundo vivo»:** si otro `mu-world` renovó ese número hace `takeover_seconds` o menos, el nuevo espera (`Waiting`, se ve en `status`) hasta que venza; si el viejo se retiró, entra de una. Reemplaza la prueba `a_second_mu_world_with_the_same_number_makes_the_first_stop`. Si la renovación contesta `Replaced` (otro tomó el número), el mundo se apaga.
 - **Renueva** cada `renew_seconds`. Si la base no contesta, o rechaza la renovación, lo anota una vez (`status` dice cuál de las dos), sigue intentando y la fila envejece hasta figurar cerrada.
-- **Al apagar** (`quit`, `shutdown`, Ctrl+C o `SIGTERM`): retira la fila y recién entonces termina. `shutdown N` espera N segundos; sin número, para de una.
+- **Al apagar** (`quit`, `shutdown`, Ctrl+C en la línea de órdenes o `SIGTERM`): retira la fila y recién entonces termina. `shutdown N` espera N segundos; sin número, para de una.
 - Sin `Dockerfile` ni `compose.yaml` todavía: el servicio `mu-world` entra con la 14b, cuando escuche.
 - **Espera más larga:** `shutdown N` acepta N hasta `longest_countdown_seconds` (propuesta: una hora); más que eso se rechaza y el mundo sigue.
 
@@ -792,7 +792,7 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldH
 - **Al arrancar:** además de lo de la tarea 14, leer la generación, validarla contra el perfil de protocolo y borrar las sesiones propias, y recién entonces aceptar jugadores: el mundo le pasa al `Registry` que acepta (y cuántos tiene) por el `watch` de `Presence`.
 - Si hay una ruta de ajustes en `[world] content_settings`, aplicar ese archivo a la generación con `load_for_server`. Si se omite el ajuste, usar `load`. Las dos rutas se resuelven desde la carpeta del archivo de configuración. Una ruta configurada que no se puede leer impide el arranque. Pasar el modo de visibilidad efectivo a `World::with_visibility`.
 - **Capacidad del perfil:** `mu-world` rechaza al arrancar una generación cuyo `per_account` supere las plazas del perfil o cuyo `name_pattern` pueda admitir un nombre que exceda el campo en la codificación del servidor. Para `webzen-1.02i` son cinco plazas y un campo de nombre de diez bytes. El perfil aporta ambos límites. Se usa `regex-syntax` para comprobar que todas las alternativas estén ancladas al nombre completo y acotadas en bytes. Se rechazan caracteres que el servidor no puede codificar.
-- **Al apagar** (`shutdown`, `quit`, Ctrl+C o `SIGTERM`): deja de aceptar, avisa la cuenta regresiva con un `0D`, cierra las conexiones, borra sus sesiones y retira el mundo (lo último ya lo hace la tarea 14). El ejemplo da 60 s para el cierre después de la cuenta regresiva. Se corta la escucha al iniciarla. El aviso editable `shutdown.notice` incluye `{seconds}` una vez. Se envía al inicio y cada segundo del tramo final configurable con `notice_last_seconds` (10 en el ejemplo, 0 para avisar solo al inicio).
+- **Al apagar** (`shutdown`, `quit`, Ctrl+C en la línea de órdenes o `SIGTERM`): deja de aceptar, avisa la cuenta regresiva con un `0D`, cierra las conexiones, borra sus sesiones y retira el mundo (lo último ya lo hace la tarea 14). El ejemplo da 60 s para el cierre después de la cuenta regresiva. Se corta la escucha al iniciarla. El aviso editable `shutdown.notice` incluye `{seconds}` una vez. Se envía al inicio y cada segundo del tramo final configurable con `notice_last_seconds` (10 en el ejemplo, 0 para avisar solo al inicio).
 - **El texto que escribe el servidor** (los avisos) se convierte con `text_encoding` al arrancar. Si alguno no entra en esa codificación, el programa no arranca y dice cuál.
 - `compose.yaml`: el servicio `mu-world`, con `stop_grace_period: 90s` y `restart: unless-stopped`.
 
@@ -1025,29 +1025,15 @@ fn shutdown_preserves_the_session_until_a_pending_deletion_can_lock_it()
 
 ### Tarea 21: la pantalla
 
-> **Decidido por el usuario (2026-12-16): `ratatui` a pantalla completa.** El panel de `mu-world` se abre con una orden y pausa el editor de líneas (`reedline`, ya en `mu-login` y `mu-world`) mientras se mira. Lo que sigue de esta tarea (`Viewport::Inline`, el renglón propio para escribir órdenes y la prueba `typing_a_command_and_enter_runs_it`) **ya no vale** y se reescribe al llegar a ella. **Sin definir:** dónde va el registro mientras el panel está abierto y cómo se sale del panel.
+La orden `panel` de `mu-world` pausa el editor y abre Ratatui a pantalla completa. Los últimos mensajes del registro aparecen abajo. SIGTERM apaga el mundo incluso con el panel abierto.
 
-**Archivos:** `crates/runtime/{Cargo.toml,src/screen/}`, `apps/mu-world/src/program.rs`, `README.md`
+**Decisión del usuario (2026-12-17).** En el panel, Ctrl+C devuelve la consola igual que Esc o `q`. Otro Ctrl+C en la línea de órdenes apaga el mundo.
 
-**Deja listo:** la característica `screen` de `runtime`, que prende `mu-world`. Con una terminal en la entrada y en la salida, `mu-world` dibuja en las últimas líneas (`Viewport::Inline`): el mundo y su estado, jugadores, conexiones, cierres por motivo, la base, el tiempo de la última vuelta y el renglón para escribir órdenes. El registro pasa por arriba y queda en la terminal.
+**Archivos:** `crates/runtime/{Cargo.toml,src/screen/}`, `apps/mu-world/src/program.rs`, `README.md`.
 
-- `runtime` no sabe qué muestra: `mu-world` le pasa filas de nombre y valor, y recibe las líneas escritas, como con la consola de líneas.
-- Sin terminal (servicio, contenedor, pruebas) sigue la consola de líneas, sin cambios.
-- Ctrl+C llega como tecla: hace lo mismo que `quit`. Al salir, también por un pánico, la terminal queda como estaba.
-- Antes de escribir, consultar la documentación de `ratatui` y `crossterm` con Context7.
-
-- [ ] **Paso 1: pruebas que fallan,** con `TestBackend`
-
-```rust
-#[test] fn shows_players_connections_and_closes_by_reason()
-#[test] fn a_log_line_goes_above_and_the_panel_stays()
-#[test] fn typing_a_command_and_enter_runs_it()                 // "status"
-#[test] fn ctrl_c_asks_for_the_shutdown()
-#[test] fn says_when_the_database_does_not_answer()
-#[test] fn without_a_terminal_the_program_reads_lines()         // the behavior tests keep passing
-```
-
-- [ ] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa; `cargo build -p mu-login` no trae `ratatui`. **Paso 5:** `README.md`; commit `mu-world: a screen for the console`.
+- [x] **Paso 1.** Probar con el backend de memoria, una pseudoterminal y entrada por cañería. Comprobar las conexiones, los cierres por motivo, los jugadores, el estado de la base, los registros y la salida del panel.
+- [x] **Pasos 2 a 4.** Observar la falla, implementar y comprobar la recuperación de la consola, incluidos los colores y las órdenes existentes. El mundo entrega las filas. La característica `screen` de `runtime` aporta Ratatui y Crossterm solo a la compilación de `mu-world`. Al compilar `mu-login` por separado se conserva el editor sin esas dependencias opcionales del panel.
+- [x] **Paso 5.** Documentar los controles y el funcionamiento sin terminal.
 
 ---
 

@@ -7,6 +7,8 @@ mod files;
 mod limits;
 mod logging;
 mod outbox;
+#[cfg(feature = "screen")]
+mod screen;
 mod serve;
 mod shutdown;
 mod stats;
@@ -18,6 +20,8 @@ pub use files::open_files_limit;
 pub use limits::Limits;
 pub use logging::{LogError, LogGuard, LogSettings, start_logging};
 pub use outbox::{Outbox, PushRefused};
+#[cfg(feature = "screen")]
+pub use screen::Panel;
 pub use serve::{Connections, Flow, Service, Session, Transport, accept_until, serve};
 pub use shutdown::termination_requested;
 pub use stats::{CloseReason, Stats};

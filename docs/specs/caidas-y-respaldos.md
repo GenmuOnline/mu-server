@@ -86,7 +86,7 @@ Leído en el código, sin ejecutar ninguno. La comparación de intervalos y de c
 ### 2. Apagado pedido
 Ya decidido: cuenta regresiva, no entra nadie, se guarda lo pendiente y se borran las sesiones ([`subservidores.md`](subservidores.md)). Se agrega:
 
-- `SIGTERM` y Ctrl+C hacen lo mismo que el comando de la consola. `mu-login` ya los escucha (`crates/runtime/src/shutdown.rs`).
+- `SIGTERM` y Ctrl+C en la línea de órdenes hacen lo mismo que el comando de la consola. `mu-login` ya los escucha (`crates/runtime/src/shutdown.rs`).
 - **Orden fijo:** cortar la entrada, frenar los eventos, cancelar comercios y mezclas abiertos, guardar a todos, vaciar la fila de la base, borrar las sesiones.
 - **Tiempo límite.** Si vence, la consola nombra a los personajes que quedaron sin guardar.
 - El `stop_grace_period` del contenedor tiene que ser mayor que ese límite: al vencer, [Docker manda `SIGKILL`](https://docs.docker.com/compose/support-and-feedback/faq/). Los 10 segundos que hoy tiene `mu-login` en `compose.yaml` no se copian a `mu-world`.

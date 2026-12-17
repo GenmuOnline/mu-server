@@ -217,7 +217,7 @@ async fn shutdown_reports_a_session_cleanup_failure(pool: PgPool) {
 async fn piped_help_lists_world_commands_and_passes_input_to_the_parser(pool: PgPool) {
     let mut running = start("piped-help", Some(&url_of(&pool)));
     wait_until_open(&pool).await;
-    type_into(&mut running, "help\ns\nshutdown soon\nshutdown\n");
+    type_into(&mut running, "help\ns\nshutdown soon\npanel\nstatus\nshutdown\n");
     assert!(wait_for_exit(&mut running).success());
 
     let answers = read_stdout(&mut running);
@@ -228,6 +228,8 @@ async fn piped_help_lists_world_commands_and_passes_input_to_the_parser(pool: Pg
     assert!(answers.lines().any(|line| line.starts_with("players ")), "{answers}");
     assert!(answers.contains("unknown command `s`"), "{answers}");
     assert!(answers.contains("`soon` is not a number of seconds"), "{answers}");
+    assert!(answers.contains("`panel` needs an interactive terminal"), "{answers}");
+    assert!(answers.contains("players: 0 of 100, accepting players"), "{answers}");
     for absent in ["account", "worlds", "\x1b", "❯", "Tab  Complete"] {
         assert!(!answers.contains(absent), "{answers}");
     }
