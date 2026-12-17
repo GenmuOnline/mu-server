@@ -154,7 +154,7 @@ impl Clients {
             services,
             address,
             last_message: None,
-            exit: None,
+            exit: exit::Exit::None,
             state: State::Greeted {
                 attempts: LoginAttempts::default(),
                 expires,
@@ -205,7 +205,7 @@ pub(super) struct GameSession {
     services: Arc<Services>,
     last_message: Option<u8>,
     state: State,
-    exit: Option<exit::PendingExit>,
+    exit: exit::Exit,
 }
 
 enum State {
@@ -250,7 +250,11 @@ impl Session for GameSession {
     }
 
     fn next_deadline(&self) -> Option<tokio::time::Instant> {
-        self.exit.as_ref().map(|exit| exit.deadline)
+        self.exit.deadline()
+    }
+
+    fn pause_idle_timeout(&self) -> bool {
+        self.exit.deadline().is_some()
     }
 
     async fn on_deadline(&mut self) -> Flow {
@@ -289,7 +293,10 @@ impl Session for GameSession {
                 address: self.address,
             };
             match (packet.code(), packet.body().first()) {
-                (0xf3, Some(0)) => return characters.list(account.id, &packet).await,
+                (0xf3, Some(0)) => {
+                    self.exit = exit::Exit::None;
+                    return characters.list(account.id, &packet).await;
+                }
                 (0xf3, Some(1)) => return characters.create(&session, &packet).await,
                 (0xf3, Some(2)) => return characters.delete(&session, &self.services.login, &packet).await,
                 _ => {}
@@ -303,6 +310,7 @@ impl GameSession {
     async fn game_message(&mut self, packet: &Packet) -> Flow {
         match game::read(packet, self.services.encoding) {
             Ok(None) => Flow::Ignore,
+            Ok(Some(message)) if self.exit.in_flight(&message) => Flow::Ignore,
             Ok(Some(ClientMessage::Keepalive(_))) => Flow::Reply(Vec::new()),
             Ok(Some(ClientMessage::SelectCharacter(request))) => self.enter(&request.name).await,
             Ok(Some(ClientMessage::CloseRequest(request))) => self.request_exit(request.mode),
@@ -334,7 +342,7 @@ impl GameSession {
         self.services
             .game
             .playing
-            .save_settings(presence, playing, settings)
+            .save_settings(presence, playing, settings, self.next_deadline())
             .await
     }
 
@@ -350,6 +358,7 @@ impl GameSession {
             .await
         {
             Ok(player) => {
+                self.exit = exit::Exit::None;
                 *playing = Some(player);
                 Flow::Reply(Vec::new())
             }

@@ -13,7 +13,7 @@ use std::time::Duration;
 use crate::session::Place;
 use game::PlayerId;
 use protocol::Packet;
-use protocol::profiles::webzen_1_02i::game::Ping;
+use protocol::profiles::webzen_1_02i::game::{ClientSettings, Ping};
 use runtime::{CloseReason, Outbox};
 use storage::{
     AccountId, CharacterId, Database, Opening, RunId, Selection, SessionObservation, SessionToken, StorageError,
@@ -28,7 +28,7 @@ use crate::world_thread::{PlayerPosition, ToWorld, WorldHandle};
 use self::cuts::Cuts;
 pub(crate) use self::cuts::{Cut, CutCounts};
 use self::jobs::{Jobs, database_deadline, retry_close};
-use self::owners::{Account, Accounts, Detached, Link, Owner, OwnerState, Played, Playing};
+use self::owners::{Account, Accounts, CachedSettings, Detached, Link, Owner, OwnerState, Played, Playing};
 use self::probe::Answer;
 
 #[derive(Clone, Copy)]
@@ -511,6 +511,24 @@ impl Presence {
         .await
     }
 
+    async fn recover_settings(&self, played: &mut Arc<Played>, expires: Instant) {
+        if !matches!(played.settings, CachedSettings::Uncertain) {
+            return;
+        }
+        let character = played.character.id;
+        let wait = database_wait(self.0.limits.database_timeout, Some(expires));
+        if wait.is_zero() {
+            return;
+        }
+        match database_deadline(wait, "client_settings", self.0.database.client_settings(character)).await {
+            Ok(settings) => {
+                let packet = settings.and_then(|settings| settings_packet(character, &settings));
+                Arc::make_mut(played).settings = CachedSettings::Known(packet);
+            }
+            Err(problem) => warn!(?character, %problem, "cannot recover client settings"),
+        }
+    }
+
     fn arm(&self, account: Arc<Account>, token: SessionToken, detached: &Detached) {
         let alarm = detached.alarm.clone();
         let expires = detached.expires;
@@ -611,7 +629,7 @@ impl PresenceSession {
         intro: impl FnOnce(&StoredCharacter, PlayerPosition) -> Option<Vec<Packet>> + Send + 'static,
     ) -> Resume {
         let mut playing = self.link.playing.lock().await;
-        let Some(Playing::Waiting(detached)) = playing.as_ref() else {
+        let Some(Playing::Waiting(detached)) = playing.as_mut() else {
             return Resume::Missing;
         };
         if detached.played.character.name.to_lowercase() != name.to_lowercase() {
@@ -632,6 +650,12 @@ impl PresenceSession {
         {
             return Resume::Unavailable;
         }
+        self.presence
+            .recover_settings(&mut detached.played, detached.expires)
+            .await;
+        if self.link.gone.is_cancelled() {
+            return Resume::Unavailable;
+        }
         if !detached.in_grace() {
             return Resume::Missing;
         }
@@ -648,7 +672,7 @@ impl PresenceSession {
                 self.link.outbox.clone(),
                 move |position| {
                     let mut packets = intro(&for_intro.character, position)?;
-                    packets.extend(for_intro.settings.iter().cloned());
+                    packets.extend(for_intro.settings.packet());
                     Some(packets)
                 },
             )
@@ -687,7 +711,7 @@ impl PresenceSession {
         *playing = Some(Playing::Active(Arc::new(Played {
             player,
             character: Arc::new(character),
-            settings,
+            settings: CachedSettings::Known(settings),
         })));
         true
     }
@@ -697,6 +721,7 @@ impl PresenceSession {
         character: CharacterId,
         settings: Vec<u8>,
         packet: Packet,
+        leave_deadline: Option<Instant>,
     ) -> Result<bool, StorageError> {
         let presence = self.presence.clone();
         let link = self.link.clone();
@@ -710,16 +735,22 @@ impl PresenceSession {
             if link.gone.is_cancelled() || played.character.id != character {
                 return Ok(false);
             }
+            let wait = database_wait(presence.0.limits.database_timeout, leave_deadline);
+            if wait.is_zero() {
+                return Ok(true);
+            }
             let saved = database_deadline(
-                presence.0.limits.database_timeout,
+                wait,
                 "save_client_settings",
                 presence.0.database.save_client_settings(token, character, &settings),
             )
-            .await?;
-            if saved {
-                Arc::make_mut(played).settings = Some(packet);
+            .await;
+            match saved {
+                Ok(true) => Arc::make_mut(played).settings = CachedSettings::Known(Some(packet)),
+                Ok(false) => {}
+                Err(_) => Arc::make_mut(played).settings = CachedSettings::Uncertain,
             }
-            Ok(saved)
+            saved
         }) else {
             return Ok(false);
         };
@@ -728,30 +759,25 @@ impl PresenceSession {
             .map_err(|problem| StorageError::Failed(format!("save_client_settings: {problem}")))?
     }
 
-    pub(crate) async fn end_session(&self) {
-        self.link.disconnect(Cut::Explicit {
-            last_message: self.link.last_message(),
-        });
-        self.presence.finish(self.account.clone(), self.token).await;
-    }
-
-    pub(crate) async fn leave_world(&self) -> Result<bool, StorageError> {
+    pub(crate) async fn leave_world(&self, response: Packet, keep_session: bool) -> Result<bool, StorageError> {
         let mut playing = self.link.playing.lock().await;
         if self.link.gone.is_cancelled() {
             return Ok(false);
         }
-        let result = database_deadline(
-            self.presence.0.limits.database_timeout,
-            "stop_playing",
-            self.presence.0.database.stop_playing(self.token),
-        )
-        .await?;
-        if result != storage::Selection::Selected {
-            return Ok(false);
+        if keep_session {
+            self.presence.clear_player(self.token).await?;
+        } else {
+            let closed = self.presence.delete_token(self.token).await;
+            self.link.disconnect(Cut::Explicit {
+                last_message: self.link.last_message(),
+            });
+            closed?;
         }
+        // Queue the confirmation before observers can receive a disappearance.
+        let sent = self.link.outbox.push(response).is_ok();
         self.presence
             .remove_player(playing.take().map(|player| player.player()));
-        Ok(true)
+        Ok(sent)
     }
 
     pub(crate) fn pong(&self) {
@@ -782,6 +808,21 @@ impl Drop for PresenceSession {
             .jobs
             .spawn(async move { presence.finish(account, token).await });
     }
+}
+
+pub(crate) fn settings_packet(character: CharacterId, bytes: &[u8]) -> Option<Packet> {
+    ClientSettings {
+        settings: bytes.to_vec(),
+    }
+    .write()
+    .inspect_err(|problem| warn!(?character, %problem, "invalid client settings"))
+    .ok()
+}
+
+fn database_wait(limit: Duration, deadline: Option<Instant>) -> Duration {
+    deadline.map_or(limit, |deadline| {
+        limit.min(deadline.saturating_duration_since(Instant::now()))
+    })
 }
 
 fn stale_world(seconds_since_seen: Option<u32>, stale_after: Duration) -> bool {

@@ -190,3 +190,87 @@ async fn the_settings_of_another_accounts_character_cannot_be_written(pool: PgPo
     player.client.expect_closed(WAIT).await;
     assert_eq!(stored_settings(&pool, "Knight").await, None);
 }
+
+#[sqlx::test]
+async fn packets_in_flight_do_not_disconnect_a_player_returning_to_selection(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    let running = start(&pool, "return-in-flight", "[presence]\nleave_seconds = 1", |config| {
+        config
+    })
+    .await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.enter("Knight", OPEN_CELL).await;
+    let started = request_exit(&mut player, 1).await;
+    expect_exit(&mut player, 1, started, Duration::from_secs(1)).await;
+
+    player
+        .client
+        .send_sequence([
+            Packet::short(0xd3, &[OPEN_CELL[0], OPEN_CELL[1], 0x71, 0x30]).unwrap(),
+            Packet::encrypted_short(0xf1, &[2, 1]).unwrap(),
+            Packet::short(0xf3, &[0]).unwrap(),
+        ])
+        .await;
+    assert_eq!(&player.client.receive().await.as_bytes()[2..4], &[0xf3, 0]);
+    player.step_east(OPEN_CELL, false).await;
+    player.client.expect_closed(WAIT).await;
+}
+
+#[sqlx::test]
+async fn a_short_idle_timeout_cannot_interrupt_an_explicit_exit(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    let running = start(
+        &pool,
+        "short-idle",
+        "[presence]\nleave_seconds = 2\n[limits]\nidle_seconds = 1",
+        |config| config,
+    )
+    .await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.enter("Knight", OPEN_CELL).await;
+    let started = request_exit(&mut player, 1).await;
+    expect_exit(&mut player, 1, started, Duration::from_secs(2)).await;
+    player.client.send(Packet::short(0xf3, &[0]).unwrap()).await;
+    assert_eq!(&player.client.receive().await.as_bytes()[2..4], &[0xf3, 0]);
+    player.client.expect_closed(Duration::from_secs(3)).await;
+}
+
+#[sqlx::test]
+async fn a_failed_session_release_does_not_confirm_return_to_the_world_list(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    let running = start(&pool, "exit-outage", "[presence]\nleave_seconds = 1", |config| config).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.enter("Knight", OPEN_CELL).await;
+    let mut outage = crate::support::cut_database_connections(&pool).await;
+    request_exit(&mut player, 2).await;
+    let notice = player.client.receive().await;
+    outage.reopen().await;
+    assert_eq!(notice.code(), 0x0d);
+    player.client.expect_closed(WAIT).await;
+    let _returned = Player::login(&running, "Player", false).await;
+}
+
+#[sqlx::test]
+async fn an_uncertain_settings_write_rechecks_the_saved_options_on_reconnection(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    let running = start(&pool, "settings-outage", "", |config| config).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.enter("Knight", OPEN_CELL).await;
+
+    let mut outage = crate::support::cut_database_connections(&pool).await;
+    player.client.send(options_request(0)).await;
+    let notice = player.client.receive().await;
+    outage.reopen().await;
+    assert_eq!(notice.code(), 0x0d);
+    drop(player);
+
+    // Simulate a write which committed without reaching the old connection.
+    sqlx::query("UPDATE characters SET client_settings = $1 WHERE name = 'Knight'")
+        .bind(SETTINGS.as_slice())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut returned = Player::login(&running, "Player", false).await;
+    returned.enter("Knight", OPEN_CELL).await;
+    expect_restored_settings(&mut returned).await;
+}

@@ -68,7 +68,22 @@ pub(super) enum OwnerState {
 pub(super) struct Played {
     pub(super) player: PlayerId,
     pub(super) character: Arc<StoredCharacter>,
-    pub(super) settings: Option<Packet>,
+    pub(super) settings: CachedSettings,
+}
+
+#[derive(Clone)]
+pub(super) enum CachedSettings {
+    Known(Option<Packet>),
+    Uncertain,
+}
+
+impl CachedSettings {
+    pub(super) fn packet(&self) -> Option<Packet> {
+        match self {
+            Self::Known(packet) => packet.clone(),
+            Self::Uncertain => None,
+        }
+    }
 }
 
 pub(super) enum Playing {

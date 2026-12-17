@@ -5,7 +5,7 @@ use std::time::Duration;
 use content::Generation;
 use game::{Arrival, Cell, ClassKey, Direction, MapNumber, Path, PlayerId};
 use protocol::profiles::WriteError;
-use protocol::profiles::webzen_1_02i::game::{ClientSettings, Notice, QuestState, Walk};
+use protocol::profiles::webzen_1_02i::game::{Notice, QuestState, Walk};
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow, Outbox};
 use storage::{CharacterId, Database, Selection, StorageError, StoredCharacter};
@@ -14,7 +14,7 @@ use tokio::time::Instant;
 use tracing::{error, warn};
 
 use crate::config::Config;
-use crate::presence::{PresenceSession, Resume};
+use crate::presence::{PresenceSession, Resume, settings_packet};
 use crate::session::PlayerSlot;
 use crate::world_thread::{PlayerPosition, ToWorld, WorldHandle};
 
@@ -150,15 +150,27 @@ impl PlayingService {
         Ok(playing)
     }
 
-    pub(crate) async fn save_settings(&self, presence: &PresenceSession, playing: &Playing, settings: Vec<u8>) -> Flow {
+    pub(crate) async fn save_settings(
+        &self,
+        presence: &PresenceSession,
+        playing: &Playing,
+        settings: Vec<u8>,
+        leave_deadline: Option<Instant>,
+    ) -> Flow {
         let Some(packet) = settings_packet(playing.character, &settings) else {
             return Flow::Close(CloseReason::BadPacket);
         };
-        match presence.save_settings(playing.character, settings, packet).await {
+        match presence
+            .save_settings(playing.character, settings, packet, leave_deadline)
+            .await
+        {
             Ok(true) => Flow::Reply(Vec::new()),
             Ok(false) => Flow::Close(CloseReason::Refused),
             Err(problem) => {
                 warn!(%problem, "cannot save client settings");
+                if leave_deadline.is_some_and(|deadline| deadline <= Instant::now()) {
+                    return Flow::Reply(Vec::new());
+                }
                 reply(self.database_notice.write(self.encoding))
             }
         }
@@ -221,15 +233,6 @@ impl PlayingService {
                 reply(self.database_notice.write(self.encoding))
             })
     }
-}
-
-fn settings_packet(character: CharacterId, bytes: &[u8]) -> Option<Packet> {
-    ClientSettings {
-        settings: bytes.to_vec(),
-    }
-    .write()
-    .inspect_err(|problem| warn!(?character, %problem, "invalid client settings"))
-    .ok()
 }
 
 fn reply(packet: Result<Packet, WriteError>) -> Flow {

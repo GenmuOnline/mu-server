@@ -1,13 +1,36 @@
-use protocol::profiles::webzen_1_02i::game::CloseResult;
+use protocol::profiles::webzen_1_02i::game::{ClientMessage, CloseResult};
 use runtime::{CloseReason, Flow};
 use tokio::time::Instant;
 use tracing::error;
 
 use super::{GameSession, State};
 
-pub(super) struct PendingExit {
-    pub(super) deadline: Instant,
-    mode: u8,
+#[derive(Default)]
+pub(super) enum Exit {
+    #[default]
+    None,
+    Pending {
+        deadline: Instant,
+        mode: u8,
+    },
+    Returning,
+}
+
+impl Exit {
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        match self {
+            Self::Pending { deadline, .. } => Some(*deadline),
+            _ => None,
+        }
+    }
+
+    pub(super) fn in_flight(&self, message: &ClientMessage) -> bool {
+        matches!(self, Self::Returning)
+            && matches!(
+                message,
+                ClientMessage::Walk(_) | ClientMessage::CloseRequest(_) | ClientMessage::SaveClientSettings(_)
+            )
+    }
 }
 
 impl GameSession {
@@ -15,41 +38,44 @@ impl GameSession {
         if !matches!(self.state, State::LoggedIn(_, _, Some(_))) || mode > 2 {
             return Flow::Close(CloseReason::BadPacket);
         }
-        self.exit.get_or_insert_with(|| PendingExit {
-            deadline: Instant::now() + self.services.leave_delay,
-            mode,
-        });
+        if self.exit.deadline().is_none() {
+            self.exit = Exit::Pending {
+                deadline: Instant::now() + self.services.leave_delay,
+                mode,
+            };
+        }
         Flow::Reply(Vec::new())
     }
 
     pub(super) async fn complete_exit(&mut self) -> Flow {
-        let Some(exit) = self.exit.take() else {
+        let Exit::Pending { mode, .. } = std::mem::take(&mut self.exit) else {
             return Flow::Ignore;
         };
         let State::LoggedIn(presence, _, playing) = &mut self.state else {
             return Flow::Close(CloseReason::BadPacket);
         };
-        let Ok(response) = (CloseResult { result: exit.mode }).write() else {
+        let Ok(response) = (CloseResult { result: mode }).write() else {
             return Flow::Close(CloseReason::CannotSend);
         };
-        if exit.mode == 1 {
-            match presence.leave_world().await {
-                Ok(true) => {
-                    *playing = None;
-                    return Flow::Reply(vec![response]);
+        let keep_session = mode == 1;
+        match presence.leave_world(response, keep_session).await {
+            Ok(true) if keep_session => {
+                *playing = None;
+                self.exit = Exit::Returning;
+                Flow::Reply(Vec::new())
+            }
+            Ok(true) => {
+                self.outbox.close();
+                Flow::Close(CloseReason::Ended)
+            }
+            Ok(false) => Flow::Close(CloseReason::Refused),
+            Err(problem) => {
+                error!(%problem, "cannot finish leaving the world");
+                if let Ok(notice) = self.services.login.database_notice() {
+                    let _ = self.outbox.push(notice);
                 }
-                Ok(false) => return Flow::Close(CloseReason::Refused),
-                Err(problem) => {
-                    error!(%problem, "cannot return to character selection");
-                    return Flow::Close(CloseReason::Refused);
-                }
+                Flow::Close(CloseReason::Refused)
             }
         }
-        presence.end_session().await;
-        if self.outbox.push(response).is_err() {
-            return Flow::Close(CloseReason::CannotSend);
-        }
-        self.outbox.close();
-        Flow::Close(CloseReason::Ended)
     }
 }
