@@ -357,6 +357,8 @@ impl Database {
 
 - La migración crea solo `accounts`, como está en el borrador. Cada tabla llega con la tarea que la usa, y sale del borrador: `check_schema.sh` carga las migraciones y después lo que queda del borrador.
 - Las consultas usan `query!`, con lo que escribe `cargo sqlx prepare --workspace` guardado en `.sqlx/`. El CI levanta PostgreSQL 18, compila con `SQLX_OFFLINE=true` y corre `cargo sqlx prepare --check --workspace`.
+- **Compilación local.** Cargo usa por defecto los metadatos versionados en `.sqlx/`, incluso con `DATABASE_URL` configurada. Se puede pedir la comprobación en línea con `SQLX_OFFLINE=false`. Agregar un archivo a `crates/storage/migrations/` vuelve a compilar las migraciones incluidas en el programa. La compilación deja intacta la base.
+- **Prueba de actualización.** El CI conserva una instalación limpia y su validación en línea. En una segunda base de PostgreSQL 18 comprueba que `mu-world` compila con el esquema anterior a `0003` y que el arranque aplica las migraciones pendientes. Verifica que se conservan una cuenta y un mundo de prueba y que el historial de migraciones coincide con el de la instalación limpia. Un segundo arranque debe conservar los datos sin volver a aplicar las migraciones.
 - Antes de escribir, consultar la documentación de `sqlx` con Context7: qué características prender y cómo se configura `#[sqlx::test]`.
 - `AGENTS.md`: las filas nuevas de la tabla, y que `cargo test` pide la base (`docker compose up -d postgres`).
 
