@@ -29,6 +29,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build -p mu-login --no-default-features   # must also build without obfuscation
 cargo test -p mu-login --no-default-features --lib   # and pass its own tests
+cargo test -p mu-world --no-default-features --locked   # exercise the world without obfuscation
 DATABASE_URL=postgres://postgres:<password>@127.0.0.1:5432/mu   # for `cargo test` and sqlx; the password is in .env
 SQLX_OFFLINE=true                               # compile the queries from .sqlx/, as CI does; otherwise a set DATABASE_URL wins and needs the tables
 sqlx migrate run --source crates/storage/migrations   # before compiling against a new database, and before `cargo sqlx prepare`
@@ -45,7 +46,7 @@ Dependencies point inward: apps wire things together, the inner crates know noth
 | Layer | Where | Knows about | May use |
 |---|---|---|---|
 | Programs | `apps/mu-login` | configuration and wiring | `protocol`, `runtime`, `obfuscation`, `storage`, `config` |
-| Programs | `apps/mu-world` | configuration and wiring | `runtime`, `storage`, `config` |
+| Programs | `apps/mu-world` | configuration and wiring | `runtime`, `storage`, `config`, `content`, `game`, `protocol`, `obfuscation` |
 | Infrastructure | `crates/config` | the sections every program reads: `[log]`, `[console]`, `[database]` | `runtime`, `storage` |
 | Infrastructure | `crates/content` | generation data, terrain files and server settings | `game` |
 | Infrastructure | `crates/runtime` | network, console, log, shutdown | `protocol` |

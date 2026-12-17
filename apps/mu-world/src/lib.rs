@@ -1,4 +1,4 @@
-//! A game world: its configuration, its console and its place in the world table.
+//! The world simulation, game connections, registry and operator console.
 
 pub mod args;
 pub mod command;
@@ -7,3 +7,6 @@ pub mod countdown;
 pub mod program;
 pub mod registry;
 pub mod report;
+
+mod profile;
+pub mod world_thread;
