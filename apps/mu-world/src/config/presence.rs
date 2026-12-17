@@ -12,6 +12,7 @@ pub struct PresenceConfig {
     pub ping_wait_seconds: NonZeroU64,
     pub world_stale_seconds: NonZeroU64,
     pub reconnect_seconds: NonZeroU64,
+    pub leave_seconds: NonZeroU64,
     pub safe_zone_seconds: NonZeroU64,
     pub duplicate_notice: String,
 }
@@ -23,6 +24,7 @@ impl Default for PresenceConfig {
             world_stale_seconds: nonzero_seconds(120),
             reconnect_seconds: nonzero_seconds(60),
             safe_zone_seconds: nonzero_seconds(10),
+            leave_seconds: nonzero_seconds(5),
             duplicate_notice: "Another login to this account was refused".to_owned(),
         }
     }

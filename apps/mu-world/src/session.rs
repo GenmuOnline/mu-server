@@ -21,6 +21,8 @@ use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow, Outbox, Session};
 use tracing::error;
 
+mod exit;
+
 const FIRST_PLAYER: usize = 4800;
 const LAST_PLAYER: usize = 0x7fff;
 pub(crate) const MAX_CONNECTIONS: usize = LAST_PLAYER - FIRST_PLAYER + 1;
@@ -65,6 +67,7 @@ pub(super) struct Services {
     version: String,
     encoding: TextEncoding,
     login_timeout: Duration,
+    leave_delay: Duration,
 }
 
 impl Services {
@@ -101,6 +104,7 @@ impl Services {
             version: config.client.version.clone(),
             encoding: config.client.text_encoding,
             login_timeout: config.login.timeout(),
+            leave_delay: Duration::from_secs(config.presence.leave_seconds.get()),
         }
     }
 }
@@ -150,6 +154,7 @@ impl Clients {
             services,
             address,
             last_message: None,
+            exit: None,
             state: State::Greeted {
                 attempts: LoginAttempts::default(),
                 expires,
@@ -200,6 +205,7 @@ pub(super) struct GameSession {
     services: Arc<Services>,
     last_message: Option<u8>,
     state: State,
+    exit: Option<exit::PendingExit>,
 }
 
 enum State {
@@ -241,6 +247,14 @@ impl Session for GameSession {
                 Vec::new()
             }
         }
+    }
+
+    fn next_deadline(&self) -> Option<tokio::time::Instant> {
+        self.exit.as_ref().map(|exit| exit.deadline)
+    }
+
+    async fn on_deadline(&mut self) -> Flow {
+        self.complete_exit().await
     }
 
     fn cancel_on_disconnect(&self) -> bool {
@@ -291,6 +305,8 @@ impl GameSession {
             Ok(None) => Flow::Ignore,
             Ok(Some(ClientMessage::Keepalive(_))) => Flow::Reply(Vec::new()),
             Ok(Some(ClientMessage::SelectCharacter(request))) => self.enter(&request.name).await,
+            Ok(Some(ClientMessage::CloseRequest(request))) => self.request_exit(request.mode),
+            Ok(Some(ClientMessage::SaveClientSettings(request))) => self.save_settings(request.settings).await,
             Ok(Some(ClientMessage::Walk(walk))) => {
                 let (State::LoggedIn(_, _, Some(playing)), Some(slot)) = (&mut self.state, &self.slot) else {
                     return Flow::Close(CloseReason::BadPacket);
@@ -309,6 +325,17 @@ impl GameSession {
             },
             _ => Flow::Close(CloseReason::BadPacket),
         }
+    }
+
+    async fn save_settings(&self, settings: Vec<u8>) -> Flow {
+        let State::LoggedIn(presence, _, Some(playing)) = &self.state else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        self.services
+            .game
+            .playing
+            .save_settings(presence, playing, settings)
+            .await
     }
 
     async fn enter(&mut self, name: &str) -> Flow {

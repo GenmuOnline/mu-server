@@ -646,7 +646,11 @@ impl PresenceSession {
                 played.player,
                 self.link.player_index,
                 self.link.outbox.clone(),
-                move |position| intro(&for_intro.character, position),
+                move |position| {
+                    let mut packets = intro(&for_intro.character, position)?;
+                    packets.extend(for_intro.settings.iter().cloned());
+                    Some(packets)
+                },
             )
             .await;
         if position.is_none() {
@@ -674,14 +678,80 @@ impl PresenceSession {
         true
     }
 
-    pub(crate) async fn entered(&self, character: StoredCharacter, player: PlayerId) -> bool {
+    pub(crate) async fn entered(&self, character: StoredCharacter, player: PlayerId, settings: Option<Packet>) -> bool {
         let mut playing = self.link.playing.lock().await;
         if self.link.gone.is_cancelled() || playing.is_some() {
             self.presence.remove_player(Some(player));
             return false;
         }
-        *playing = Some(Playing::Active(Arc::new(Played { player, character })));
+        *playing = Some(Playing::Active(Arc::new(Played {
+            player,
+            character: Arc::new(character),
+            settings,
+        })));
         true
+    }
+
+    pub(crate) async fn save_settings(
+        &self,
+        character: CharacterId,
+        settings: Vec<u8>,
+        packet: Packet,
+    ) -> Result<bool, StorageError> {
+        let presence = self.presence.clone();
+        let link = self.link.clone();
+        let token = self.token;
+        // Finish caching a committed save even if its connection closes during the write.
+        let Some(saved) = self.presence.0.jobs.spawn(async move {
+            let mut playing = link.playing.lock().await;
+            let Some(Playing::Active(played)) = playing.as_mut() else {
+                return Ok(false);
+            };
+            if link.gone.is_cancelled() || played.character.id != character {
+                return Ok(false);
+            }
+            let saved = database_deadline(
+                presence.0.limits.database_timeout,
+                "save_client_settings",
+                presence.0.database.save_client_settings(token, character, &settings),
+            )
+            .await?;
+            if saved {
+                Arc::make_mut(played).settings = Some(packet);
+            }
+            Ok(saved)
+        }) else {
+            return Ok(false);
+        };
+        saved
+            .await
+            .map_err(|problem| StorageError::Failed(format!("save_client_settings: {problem}")))?
+    }
+
+    pub(crate) async fn end_session(&self) {
+        self.link.disconnect(Cut::Explicit {
+            last_message: self.link.last_message(),
+        });
+        self.presence.finish(self.account.clone(), self.token).await;
+    }
+
+    pub(crate) async fn leave_world(&self) -> Result<bool, StorageError> {
+        let mut playing = self.link.playing.lock().await;
+        if self.link.gone.is_cancelled() {
+            return Ok(false);
+        }
+        let result = database_deadline(
+            self.presence.0.limits.database_timeout,
+            "stop_playing",
+            self.presence.0.database.stop_playing(self.token),
+        )
+        .await?;
+        if result != storage::Selection::Selected {
+            return Ok(false);
+        }
+        self.presence
+            .remove_player(playing.take().map(|player| player.player()));
+        Ok(true)
     }
 
     pub(crate) fn pong(&self) {

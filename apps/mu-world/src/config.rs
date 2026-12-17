@@ -324,6 +324,10 @@ fn check_clock_durations(config: &Config) -> Result<(), ConfigProblem> {
         ("presence.ping_wait_seconds", presence.ping_wait),
         ("presence.world_stale_seconds", presence.world_stale_after),
         ("presence.reconnect_seconds", presence.reconnect_grace),
+        (
+            "presence.leave_seconds",
+            Duration::from_secs(config.presence.leave_seconds.get()),
+        ),
         ("presence.safe_zone_seconds", presence.safe_zone_grace),
         ("login.timeout_seconds", config.login.timeout()),
         ("login.failure_window_seconds", config.login.failure_window()),

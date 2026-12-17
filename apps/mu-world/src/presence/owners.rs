@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use crate::session::Place;
 use game::PlayerId;
+use protocol::Packet;
 use runtime::Outbox;
 use storage::{AccountId, SessionToken, StoredCharacter};
 use tokio::sync::Mutex as AsyncMutex;
@@ -63,9 +64,11 @@ pub(super) enum OwnerState {
     Detached(Detached),
 }
 
+#[derive(Clone)]
 pub(super) struct Played {
     pub(super) player: PlayerId,
-    pub(super) character: StoredCharacter,
+    pub(super) character: Arc<StoredCharacter>,
+    pub(super) settings: Option<Packet>,
 }
 
 pub(super) enum Playing {

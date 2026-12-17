@@ -5,7 +5,7 @@ use std::time::Duration;
 use content::Generation;
 use game::{Arrival, Cell, ClassKey, Direction, MapNumber, Path, PlayerId};
 use protocol::profiles::WriteError;
-use protocol::profiles::webzen_1_02i::game::{Notice, QuestState, Walk};
+use protocol::profiles::webzen_1_02i::game::{ClientSettings, Notice, QuestState, Walk};
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow, Outbox};
 use storage::{CharacterId, Database, Selection, StorageError, StoredCharacter};
@@ -105,12 +105,17 @@ impl PlayingService {
             cell: arrival.cell,
             facing: arrival.facing,
         };
-        let intro = self
+        let mut intro = self
             .intro
             .write(&character, position)
             .ok_or(Flow::Close(CloseReason::Refused))?
             .inspect_err(log_write_failure)
             .map_err(|_| Flow::Close(CloseReason::CannotSend))?;
+        let settings = self
+            .query(self.database.client_settings(character.id))
+            .await?
+            .and_then(|settings| settings_packet(character.id, &settings));
+        intro.extend(settings.iter().cloned());
         if !presence.release_retained().await {
             return Err(Flow::Close(CloseReason::Refused));
         }
@@ -138,11 +143,25 @@ impl PlayingService {
                 Flow::Close(CloseReason::Refused)
             })?;
         let playing = Playing::new(joining.player(), character.id);
-        if !presence.entered(character, playing.player).await {
+        if !presence.entered(character, playing.player, settings).await {
             return Err(Flow::Close(CloseReason::Refused));
         }
         joining.confirm();
         Ok(playing)
+    }
+
+    pub(crate) async fn save_settings(&self, presence: &PresenceSession, playing: &Playing, settings: Vec<u8>) -> Flow {
+        let Some(packet) = settings_packet(playing.character, &settings) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        match presence.save_settings(playing.character, settings, packet).await {
+            Ok(true) => Flow::Reply(Vec::new()),
+            Ok(false) => Flow::Close(CloseReason::Refused),
+            Err(problem) => {
+                warn!(%problem, "cannot save client settings");
+                reply(self.database_notice.write(self.encoding))
+            }
+        }
     }
 
     fn arrival(&self, character: &StoredCharacter) -> Option<Arrival> {
@@ -202,6 +221,15 @@ impl PlayingService {
                 reply(self.database_notice.write(self.encoding))
             })
     }
+}
+
+fn settings_packet(character: CharacterId, bytes: &[u8]) -> Option<Packet> {
+    ClientSettings {
+        settings: bytes.to_vec(),
+    }
+    .write()
+    .inspect_err(|problem| warn!(?character, %problem, "invalid client settings"))
+    .ok()
 }
 
 fn reply(packet: Result<Packet, WriteError>) -> Flow {

@@ -7,6 +7,8 @@ mod console;
 #[cfg(all(test, feature = "obfuscation"))]
 mod game_transport;
 #[cfg(test)]
+mod leaving;
+#[cfg(test)]
 mod login;
 #[cfg(test)]
 mod presence;
