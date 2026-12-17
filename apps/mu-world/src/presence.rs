@@ -533,6 +533,10 @@ pub(crate) enum Resume {
 }
 
 impl PresenceSession {
+    pub(crate) fn account_id(&self) -> AccountId {
+        self.account.id
+    }
+
     pub(crate) fn token(&self) -> SessionToken {
         self.token
     }

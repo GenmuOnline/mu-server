@@ -8,7 +8,7 @@ use protocol::profiles::WriteError;
 use protocol::profiles::webzen_1_02i::game::{Notice, QuestState, Walk};
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow, Outbox};
-use storage::{AccountId, CharacterId, Database, Selection, StorageError, StoredCharacter};
+use storage::{CharacterId, Database, Selection, StorageError, StoredCharacter};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 use tracing::{error, warn};
@@ -67,7 +67,6 @@ impl PlayingService {
 
     pub(crate) async fn enter(
         &self,
-        account: AccountId,
         presence: &PresenceSession,
         slot: PlayerSlot,
         outbox: Outbox,
@@ -84,7 +83,10 @@ impl PlayingService {
             Resume::Unavailable => return Err(Flow::Close(CloseReason::Refused)),
             Resume::Missing => {}
         }
-        let Some(character) = self.query(self.database.load_character(account, name)).await? else {
+        let Some(character) = self
+            .query(self.database.load_character(presence.account_id(), name))
+            .await?
+        else {
             return Err(Flow::Close(CloseReason::Refused));
         };
         self.join(presence, slot, outbox, character).await
@@ -189,12 +191,16 @@ impl PlayingService {
     }
 
     async fn query<T>(&self, query: impl Future<Output = Result<T, StorageError>>) -> Result<T, Flow> {
-        match tokio::time::timeout(self.database_timeout, query).await {
-            Ok(Ok(value)) => return Ok(value),
-            Ok(Err(problem)) => error!(%problem, "character selection failed"),
-            Err(_) => error!("character selection timed out"),
-        }
-        Err(reply(self.database_notice.write(self.encoding)))
+        tokio::time::timeout(self.database_timeout, query)
+            .await
+            .map_err(|_| {
+                error!("character selection timed out");
+                reply(self.database_notice.write(self.encoding))
+            })?
+            .map_err(|problem| {
+                error!(%problem, "character selection failed");
+                reply(self.database_notice.write(self.encoding))
+            })
     }
 }
 

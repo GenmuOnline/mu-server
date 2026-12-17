@@ -281,7 +281,13 @@ impl Session for GameSession {
                 _ => {}
             }
         }
-        match game::read(&packet, self.services.encoding) {
+        self.game_message(&packet).await
+    }
+}
+
+impl GameSession {
+    async fn game_message(&mut self, packet: &Packet) -> Flow {
+        match game::read(packet, self.services.encoding) {
             Ok(None) => Flow::Ignore,
             Ok(Some(ClientMessage::Keepalive(_))) => Flow::Reply(Vec::new()),
             Ok(Some(ClientMessage::SelectCharacter(request))) => self.enter(&request.name).await,
@@ -304,18 +310,16 @@ impl Session for GameSession {
             _ => Flow::Close(CloseReason::BadPacket),
         }
     }
-}
 
-impl GameSession {
     async fn enter(&mut self, name: &str) -> Flow {
-        let (State::LoggedIn(session, account, playing @ None), Some(slot)) = (&mut self.state, &self.slot) else {
+        let (State::LoggedIn(session, _, playing @ None), Some(slot)) = (&mut self.state, &self.slot) else {
             return Flow::Close(CloseReason::BadPacket);
         };
         match self
             .services
             .game
             .playing
-            .enter(account.id, session, slot.clone(), self.outbox.clone(), name)
+            .enter(session, slot.clone(), self.outbox.clone(), name)
             .await
         {
             Ok(player) => {

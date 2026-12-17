@@ -478,17 +478,19 @@ async fn a_disconnected_player_stops_walking_and_returns_at_the_last_step() {
 }
 
 fn return_walk(world: &WorldHandle, player: PlayerId, player_index: u16, from: Cell, facing: Direction) {
-    world
-        .send(ToWorld::WalkFrom {
-            player,
-            player_index,
-            path: Path {
-                from,
-                steps: vec![],
-                facing,
-            },
-        })
-        .unwrap();
+    assert!(
+        world
+            .send(ToWorld::WalkFrom {
+                player,
+                player_index,
+                path: Path {
+                    from,
+                    steps: vec![],
+                    facing,
+                },
+            })
+            .is_ok()
+    );
 }
 
 #[tokio::test]

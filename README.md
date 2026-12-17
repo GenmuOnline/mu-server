@@ -49,6 +49,7 @@ let world = game::World::with_visibility(generation.maps, generation.visibility_
 
 | Setting | Scope | Meaning |
 |---|---|---|
+| `walk_receive_milliseconds` | Generation, server | Minimum time between admitted walk requests. Season 1 uses 100 ms. Earlier requests are ignored and do not restart the interval |
 | `step_milliseconds` | Generation, server | Time per cell on all maps. Zero applies the whole walk immediately |
 | `max_step_milliseconds` | Generation | Upper bound for the generation's step time and server overrides. Season 1 uses 5000 ms |
 | `longest_path_steps` | Generation | Maximum steps in one walk request. Season 1 uses 14 |

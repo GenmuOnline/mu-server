@@ -304,22 +304,12 @@ impl Simulation {
                 intro,
                 entered,
             } => {
-                let Some(cleanup) = self.inbox.upgrade() else {
-                    return;
+                let output = JoiningOutput {
+                    index: VisibleIndex::Reserved(slot),
+                    outbox,
+                    intro,
                 };
-                self.enter(
-                    arrival,
-                    JoiningOutput {
-                        index: VisibleIndex::Reserved(slot),
-                        outbox,
-                        intro,
-                    },
-                    entered,
-                    |player| JoiningPlayer {
-                        player,
-                        cleanup: Some(cleanup),
-                    },
-                );
+                self.join(arrival, output, entered);
             }
             ToWorld::Detach { player, safe } => {
                 let _ = self.detach(player).map(|in_safe_zone| safe.send(in_safe_zone));
@@ -343,6 +333,21 @@ impl Simulation {
             ToWorld::Time(now) => self.turn(now),
             ToWorld::Stop => {}
         }
+    }
+
+    fn join(
+        &mut self,
+        arrival: Arrival,
+        output: JoiningOutput,
+        entered: oneshot::Sender<Result<JoiningPlayer, EnterError>>,
+    ) {
+        let Some(cleanup) = self.inbox.upgrade() else {
+            return;
+        };
+        self.enter(arrival, output, entered, |player| JoiningPlayer {
+            player,
+            cleanup: Some(cleanup),
+        });
     }
 
     fn queue_walk(&mut self, player: PlayerId, path: Path, index: Option<u16>) {

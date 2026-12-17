@@ -866,7 +866,7 @@ fn a_flood_of_logins_checks_few_passwords_at_once()      // never more than the 
 
 ### Tarea 16: una sesión por cuenta
 
-**Integración.** La tarea 16 prueba la exclusión de cuentas con el programa y la retención con el hilo de juego. Las pruebas de corte y regreso con un personaje seleccionado se completan al conectar la entrada real en la tarea 18.
+**Integración.** La tarea 16 prueba la exclusión de cuentas con el programa y la retención con el hilo de juego. La tarea 18 comprueba el regreso a la posición actual y la salida visible tras 10 y 60 segundos con dos clientes de prueba.
 
 **Archivos:** `protocols/webzen-1.02i/game/{ping,ping-reply}.toml`, `apps/mu-world/src/{presence,login,world_thread}.rs`, `apps/mu-world/tests/behavior/presence.rs`, `docs/differences.md`
 
@@ -938,7 +938,7 @@ fn nothing_is_created_or_deleted_while_the_database_does_not_answer()   // and t
 - El número de cada jugador en los paquetes es el que se le dio en el saludo; se reusa. `PlayerId` no viaja.
 - No se manda la comprobación del ejecutable (`03`): se anota en `docs/differences.md`.
 
-- [ ] **Paso 1: pruebas que fallan,** con el programa real y dos clientes
+- [x] **Paso 1: pruebas que fallan,** con el programa real y dos clientes
 
 ```rust
 fn entering_gives_the_character_and_an_empty_inventory()     // C3 F3 03 of 0x34 bytes with its cell and map, then C4 F3 10 with 0 items
@@ -954,7 +954,7 @@ fn with_obfuscation_a3_is_a_walk_and_every_byte_leaves_xored()
 fn the_one_who_leaves_is_seen_to_disappear()                 // a 14 with its key
 ```
 
-- [ ] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa, con y sin `obfuscation`. **Paso 5:** commit `mu-world: enter the world and walk`.
+- [x] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa, con y sin `obfuscation`. **Paso 5:** commit `mu-world: enter the world and walk`.
 
 ### Tarea 19: salir, y las opciones del cliente
 
