@@ -93,11 +93,9 @@ impl LogSink {
     }
 
     #[cfg(feature = "screen")]
-    pub(crate) fn recent(&self) -> RecentLogs {
-        self.queue.as_ref().map_or_else(
-            || RecentLogs::new(0),
-            |queue| queue.recent.lock().unwrap_or_else(PoisonError::into_inner).clone(),
-        )
+    pub(crate) fn recent(&self) -> Option<std::sync::MutexGuard<'_, RecentLogs>> {
+        let queue = self.queue.as_ref()?;
+        Some(queue.recent.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 

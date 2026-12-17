@@ -750,7 +750,7 @@ longest_countdown_seconds = 3600 # `shutdown N` refuses a longer N
 - **Al arrancar:** leer la configuración, abrir la consola y el registro, conectarse a la base **sin esperarla** (si falta la variable o no contesta, no arranca y dice por qué), aplicar las migraciones y anunciarse; si la base rechaza el anuncio (por ejemplo, otro número ya tiene ese nombre), se apaga y dice por qué. `Registry` (`registry.rs`) lo hace en su propia tarea: lee de un `watch` cuántos jugadores tiene y si acepta, y hoy son siempre 0 y no.
 - **Regla «no pisa un mundo vivo»:** si otro `mu-world` renovó ese número hace `takeover_seconds` o menos, el nuevo espera (`Waiting`, se ve en `status`) hasta que venza; si el viejo se retiró, entra de una. Reemplaza la prueba `a_second_mu_world_with_the_same_number_makes_the_first_stop`. Si la renovación contesta `Replaced` (otro tomó el número), el mundo se apaga.
 - **Renueva** cada `renew_seconds`. Si la base no contesta, o rechaza la renovación, lo anota una vez (`status` dice cuál de las dos), sigue intentando y la fila envejece hasta figurar cerrada.
-- **Al apagar** (`quit`, `shutdown`, Ctrl+C o `SIGTERM`): retira la fila y recién entonces termina. `shutdown N` espera N segundos; sin número, para de una.
+- **Al apagar** (`quit`, `shutdown`, Ctrl+C en la línea de órdenes o `SIGTERM`): retira la fila y recién entonces termina. `shutdown N` espera N segundos; sin número, para de una.
 - Sin `Dockerfile` ni `compose.yaml` todavía: el servicio `mu-world` entra con la 14b, cuando escuche.
 - **Espera más larga:** `shutdown N` acepta N hasta `longest_countdown_seconds` (propuesta: una hora); más que eso se rechaza y el mundo sigue.
 
@@ -782,7 +782,7 @@ fn does_not_start_when_another_world_has_its_name_and_says_why()
 pub enum ToWorld { Enter { arrival: Arrival, player_index: u16, outbox: Outbox, entered: oneshot::Sender<Result<PlayerId, EnterError>> },
                    Walk { player: PlayerId, path: Path }, Leave { player: PlayerId }, Time(Duration), Stop }
 pub struct WorldHandle;     impl WorldHandle { pub fn send(&self, message: ToWorld) -> Result<(), WorldGone>; pub fn turns(&self) -> u64; }
-pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, std::thread::JoinHandle<()>);
+pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldHandle, std::thread::JoinHandle<()>)>;
 ```
 
 - El hilo es un `std::thread` que lee con `blocking_recv`. Una tarea le manda `Time`. Cada hecho se pasa a paquetes (`profile.rs`) y va al `Outbox` de quien lo tiene que ver.
@@ -792,7 +792,7 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, std::thre
 - **Al arrancar:** además de lo de la tarea 14, leer la generación, validarla contra el perfil de protocolo y borrar las sesiones propias, y recién entonces aceptar jugadores: el mundo le pasa al `Registry` que acepta (y cuántos tiene) por el `watch` de `Presence`.
 - Si hay una ruta de ajustes en `[world] content_settings`, aplicar ese archivo a la generación con `load_for_server`. Si se omite el ajuste, usar `load`. Las dos rutas se resuelven desde la carpeta del archivo de configuración. Una ruta configurada que no se puede leer impide el arranque. Pasar el modo de visibilidad efectivo a `World::with_visibility`.
 - **Capacidad del perfil:** `mu-world` rechaza al arrancar una generación cuyo `per_account` supere las plazas del perfil o cuyo `name_pattern` pueda admitir un nombre que exceda el campo en la codificación del servidor. Para `webzen-1.02i` son cinco plazas y un campo de nombre de diez bytes. El perfil aporta ambos límites. Se usa `regex-syntax` para comprobar que todas las alternativas estén ancladas al nombre completo y acotadas en bytes. Se rechazan caracteres que el servidor no puede codificar.
-- **Al apagar** (`shutdown`, `quit`, Ctrl+C o `SIGTERM`): deja de aceptar, avisa la cuenta regresiva con un `0D`, cierra las conexiones, borra sus sesiones y retira el mundo (lo último ya lo hace la tarea 14). El ejemplo da 60 s para el cierre después de la cuenta regresiva. Se corta la escucha al iniciarla. El aviso editable `shutdown.notice` incluye `{seconds}` una vez. Se envía al inicio y cada segundo del tramo final configurable con `notice_last_seconds` (10 en el ejemplo, 0 para avisar solo al inicio).
+- **Al apagar** (`shutdown`, `quit`, Ctrl+C en la línea de órdenes o `SIGTERM`): deja de aceptar, avisa la cuenta regresiva con un `0D`, cierra las conexiones, borra sus sesiones y retira el mundo (lo último ya lo hace la tarea 14). El ejemplo da 60 s para el cierre después de la cuenta regresiva. Se corta la escucha al iniciarla. El aviso editable `shutdown.notice` incluye `{seconds}` una vez. Se envía al inicio y cada segundo del tramo final configurable con `notice_last_seconds` (10 en el ejemplo, 0 para avisar solo al inicio).
 - **El texto que escribe el servidor** (los avisos) se convierte con `text_encoding` al arrancar. Si alguno no entra en esa codificación, el programa no arranca y dice cuál.
 - `compose.yaml`: el servicio `mu-world`, con `stop_grace_period: 90s` y `restart: unless-stopped`.
 
@@ -989,14 +989,17 @@ fn the_settings_of_another_accounts_character_cannot_be_written()
 
 ```rust
 pub struct Watchdog;        // runtime
-impl Watchdog { pub fn watch(last_turn: impl Fn() -> Instant + Send + 'static, limit: Duration, stalled: impl FnOnce() + Send + 'static) -> Watchdog; }
+impl Watchdog { pub fn watch(last_turn: impl Fn() -> Instant + Send + 'static, limit: Duration, stalled: impl FnOnce() + Send + 'static) -> std::io::Result<Watchdog>; }
 pub enum Failure { WorldPanicked, WorldStalled { last_message: &'static str }, DatabaseTaskPanicked, Replaced }   // mu-world
-pub async fn watch_world(world: WorldHandle, limit: Duration) -> Failure;
+pub fn watch_world(world: WorldHandle, limit: Duration) -> std::io::Result<impl Future<Output = Failure>>;
 ```
 
-- Un pánico del hilo del mundo o de la tarea de la base termina el proceso con un código distinto de cero. El de una conexión cierra solo esa conexión.
-- Antes de salir se termina lo ya pedido a la base, con 15 s de límite. No se guarda nada de la memoria del mundo.
+- Si el sistema no puede crear el hilo del mundo o el del vigilante, se informa el error antes de anunciar el mundo.
+- Un pánico del hilo del mundo o de la tarea de la base termina el proceso con un código distinto de cero. El de una conexión cierra solo esa conexión y cuenta un cierre `ended`.
+- Antes de salir se termina lo ya pedido a la base, con 15 s de límite. El cierre de conexiones deja tiempo para limpiar las sesiones dentro de ese plazo. No se guarda nada de la memoria del mundo.
+- El cierre de una sesión espera a que termine la creación o el borrado de personaje pendiente, incluso si PostgreSQL todavía no pudo bloquear la cuenta.
 - El vigilante corre en otro hilo. Sin una vuelta en 60 s, anota el último mensaje atendido y termina por el mismo camino.
+- Al arrancar se advierte si el intervalo entre vueltas alcanza o supera el límite del vigilante.
 - El proceso que pierde el número del mundo también sale con error. No se compila con `panic = "abort"`.
 
 - [x] **Paso 1: pruebas que fallan**
@@ -1012,13 +1015,19 @@ pub async fn watch_world(world: WorldHandle, limit: Duration) -> Failure;
 fn sigterm_with_players_inside_leaves_no_session_and_the_world_closed()
 fn after_a_kill_9_the_world_comes_back_and_everyone_can_enter()                  // nobody is stopped by the old session
 fn a_panic_in_one_connection_closes_only_that_one()
+fn a_panic_during_a_request_counts_one_close_and_leaves_other_connections_alive()
+fn startup_warns_when_the_turn_interval_reaches_the_watchdog_limit()
+fn a_blocked_writer_leaves_time_for_cleanup_with_a_shorter_crash_deadline()
+fn shutdown_preserves_the_session_until_a_pending_deletion_can_lock_it()
 ```
 
 - [x] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa. **Paso 5:** commit `mu-world: panics, stalls and restarts`.
 
 ### Tarea 21: la pantalla
 
-**Decisión del usuario.** La orden `panel` de `mu-world` pausa el editor y abre Ratatui a pantalla completa. Esc o `q` devuelve la consola. Ctrl+C solicita el apagado. Los últimos mensajes del registro aparecen abajo.
+La orden `panel` de `mu-world` pausa el editor y abre Ratatui a pantalla completa. Los últimos mensajes del registro aparecen abajo. SIGTERM apaga el mundo incluso con el panel abierto.
+
+**Decisión del usuario (2026-12-17).** En el panel, Ctrl+C devuelve la consola igual que Esc o `q`. Otro Ctrl+C en la línea de órdenes apaga el mundo.
 
 **Archivos:** `crates/runtime/{Cargo.toml,src/screen/}`, `apps/mu-world/src/program.rs`, `README.md`.
 
@@ -1037,7 +1046,7 @@ fn a_panic_in_one_connection_closes_only_that_one()
 - [x] **Paso 1:** un cliente de carga, con el apoyo de las pruebas: ingresa, entra y camina un paso cada 400 ms, como la [prueba de diciembre](../evidencia/prueba-de-carga/LEEME.md).
 - [x] **Paso 2:** correr con 800 y con 3000 jugadores en Lorencia, con cifrado y con la capa; 20 que no leen; 20 que mandan basura. Y 500 ingresos a la vez.
 - [x] **Paso 3:** anotar, con fecha y máquina: el 99 % del tiempo de respuesta, cuánto ocupa el hilo del mundo, la memoria, y cuánto tardan los ingresos. Compararlo con diciembre.
-- [x] **Paso 4:** se conservaron los tres topes del ejemplo. Reducir los mensajes por vuelta no mejoró el resultado y los cierres no indicaron saturación de la cola de salida ni exceso de pedidos por segundo.
+- [x] **Paso 4:** se conservaron los tres topes del ejemplo. Reducir los mensajes por vuelta no mejoró el resultado. Las [pruebas posteriores](../evidencia/etapa-2.md#pruebas-posteriores) aislaron desbordes en la cola TCP y cierres por caminatas pendientes. La variante de #86 agrega `listen_backlog` y la de #87 distingue esos cierres como `inbox full`.
 
 Los [resultados y límites de la medición](../evidencia/etapa-2.md) incluyen también las desconexiones. No tiene meta: cuántos jugadores tiene que aguantar un mundo lo dice el usuario.
 

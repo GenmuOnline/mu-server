@@ -181,13 +181,14 @@ async fn collect_walks(tasks: &mut JoinSet<(Mode, Walks)>, invalid: &mut JoinSet
 
 fn report_walks(scenario: Scenario, observed: &mut Observed) {
     let walk = &mut observed.reading;
-    let reading = scenario.players - scenario.nonreading;
     println!(
-        "Lorencia requested={}, entered={}, readers={}, scheduled_steps_per_player={}, reading_steps_sent={}, \
+        "Lorencia requested={}, entered={}, readers_requested={}, readers_entered={}, \
+         scheduled_steps_per_player={}, reading_steps_sent={}, \
          reading_echoes={}, reading_without_matching_echo={}, reading_disconnects={}, peer_walks={}, appearances={}",
         scenario.players,
         observed.entered,
-        reading,
+        scenario.players - scenario.nonreading,
+        walk.entered,
         scenario.steps,
         walk.sent,
         walk.echoes.len(),
@@ -198,8 +199,10 @@ fn report_walks(scenario: Scenario, observed: &mut Observed) {
     );
     print_latency("walk to its matching echo", &mut walk.echoes);
     println!(
-        "nonreading clients={}, steps_sent={}, client_observed_disconnects={}; invalid headers={}, connections_closed={}",
+        "nonreading_requested={}, nonreading_entered={}, steps_sent={}, client_observed_disconnects={}; \
+         invalid headers={}, connections_closed={}",
         scenario.nonreading,
+        observed.nonreading.entered,
         observed.nonreading.sent,
         observed.nonreading.disconnected,
         scenario.invalid,

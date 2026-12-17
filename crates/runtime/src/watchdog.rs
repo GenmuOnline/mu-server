@@ -14,17 +14,17 @@ impl Watchdog {
         last_turn: impl Fn() -> Instant + Send + 'static,
         limit: Duration,
         stalled: impl FnOnce() + Send + 'static,
-    ) -> Self {
+    ) -> std::io::Result<Self> {
         let (stop, stopped) = mpsc::channel();
-        let thread = thread::spawn(move || {
+        let thread = thread::Builder::new().name("mu-watchdog".to_owned()).spawn(move || {
             if wait_for_stall(last_turn, limit, stopped) {
                 stalled();
             }
-        });
-        Self {
+        })?;
+        Ok(Self {
             stop,
             thread: Some(thread),
-        }
+        })
     }
 }
 

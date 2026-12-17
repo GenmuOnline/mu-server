@@ -14,6 +14,7 @@ const ECHO_WINDOW: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub(super) struct Walks {
+    pub(super) entered: usize,
     pub(super) sent: usize,
     pub(super) echoes: Vec<Duration>,
     pub(super) peer_walks: usize,
@@ -23,6 +24,7 @@ pub(super) struct Walks {
 
 impl Walks {
     pub(super) fn merge(&mut self, mut other: Self) {
+        self.entered += other.entered;
         self.sent += other.sent;
         self.echoes.append(&mut other.echoes);
         self.peer_walks += other.peer_walks;
@@ -38,7 +40,10 @@ pub(super) async fn walking(
     index: usize,
     steps: u32,
 ) -> Walks {
-    let mut walks = Walks::default();
+    let mut walks = Walks {
+        entered: 1,
+        ..Walks::default()
+    };
     let Some(start) = warmup(&mut player, start, &mut walks).await else {
         walks.disconnected = 1;
         return walks;
@@ -118,7 +123,7 @@ async fn walk_without_reading(
     mut walks: Walks,
 ) -> Walks {
     for ordinal in 0..usize::try_from(steps).unwrap() {
-        if time::timeout_at(end, ticks.tick()).await.is_err() {
+        if time::timeout_at(end, ticks.tick()).await.is_err() || Instant::now() >= end {
             break;
         }
         if player.walk(ordinal).await.is_err() {
@@ -154,4 +159,20 @@ fn appearances(packet: &Packet) -> usize {
         return packet.body().first().copied().map_or(0, usize::from);
     }
     0
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_nonreader_waking_after_the_walking_window_does_not_send_a_late_step() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let wire = crate::wire::Wire::connect(listener.local_addr().unwrap(), true, None)
+        .await
+        .unwrap();
+    let player = Player {
+        wire,
+        key: 4800,
+        cell: game::Cell { x: 133, y: 127 },
+    };
+    let (_, start) = watch::channel(Some(Instant::now() - STEP * 2));
+    let walks = walking(player, start, Mode::Nonreading, 0, 1).await;
+    assert_eq!(walks.sent, 0);
 }

@@ -107,13 +107,15 @@ impl CharacterService {
         let character = class.new_character(name);
         let database = self.database.clone();
         let (token, account, slots) = (session.presence.token(), session.account.id, self.slots);
-        let result = self
-            .query(session.presence.write_character(async move {
+        let result = session
+            .presence
+            .write_character(async move {
                 database
                     .create_character_in_session(token, account, &character, slots)
                     .await
-            }))
-            .await?;
+            })
+            .await
+            .map_err(report_failure)?;
         Ok(Some(match result {
             Creation::Created(character) => CreationReply::Created {
                 slot: character.slot,
@@ -151,13 +153,15 @@ impl CharacterService {
         }
         let database = self.database.clone();
         let (token, account) = (session.presence.token(), session.account.id);
-        match self
-            .query(session.presence.write_character(async move {
+        match session
+            .presence
+            .write_character(async move {
                 database
                     .delete_character_in_session(token, account, &request.name)
                     .await
-            }))
+            })
             .await
+            .map_err(report_failure)
         {
             Ok(Deletion::Deleted) => deletion_reply(1),
             Ok(Deletion::SessionGone) => Flow::Close(CloseReason::Refused),
@@ -173,10 +177,7 @@ impl CharacterService {
                 error!("character operation timed out");
                 Unavailable
             })?
-            .map_err(|error| {
-                error!(%error, "character operation failed");
-                Unavailable
-            })
+            .map_err(report_failure)
     }
 
     fn unavailable_with(&self, response: Result<Packet, WriteError>) -> Flow {
@@ -195,6 +196,11 @@ impl CharacterService {
 }
 
 struct Unavailable;
+
+fn report_failure(error: StorageError) -> Unavailable {
+    error!(%error, "character operation failed");
+    Unavailable
+}
 
 fn deletion_reply(result: u8) -> Flow {
     reply(DeleteCharacterResult { result }.write())

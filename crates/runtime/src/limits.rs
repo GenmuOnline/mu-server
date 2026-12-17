@@ -3,7 +3,7 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use crate::stats::Stats;
+use crate::stats::{CloseReason, Stats};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -37,6 +37,7 @@ impl Places {
             places: Arc::clone(self),
             address,
             stats: stats.clone(),
+            reason: CloseReason::Ended,
         })
     }
 }
@@ -46,6 +47,13 @@ pub(crate) struct Place {
     places: Arc<Places>,
     address: IpAddr,
     stats: Stats,
+    reason: CloseReason,
+}
+
+impl Place {
+    pub(crate) fn close(mut self, reason: CloseReason) {
+        self.reason = reason;
+    }
 }
 
 impl Drop for Place {
@@ -57,6 +65,8 @@ impl Drop for Place {
                 per_address.remove(&self.address);
             }
         }
+        // A panic during setup or request handling leaves the default reason.
+        self.stats.record_close(self.reason);
         self.stats.connection_closed();
     }
 }
