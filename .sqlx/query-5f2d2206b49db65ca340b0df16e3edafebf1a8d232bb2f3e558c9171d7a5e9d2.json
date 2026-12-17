@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO account_sessions (account_id, world_id, token)\n             VALUES ($1, $2, gen_random_uuid())\n             ON CONFLICT (account_id) DO NOTHING\n             RETURNING token",
+  "query": "INSERT INTO account_sessions (account_id, world_id, token, started_at)\n         VALUES ($1, $2, gen_random_uuid(), statement_timestamp())\n         RETURNING token",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "4c8ee1d5f62d3c53518271a3d522d395a2e2a89941153dbcf6b78439ab1fad11"
+  "hash": "5f2d2206b49db65ca340b0df16e3edafebf1a8d232bb2f3e558c9171d7a5e9d2"
 }

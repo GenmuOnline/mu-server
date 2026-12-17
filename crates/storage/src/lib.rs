@@ -11,7 +11,7 @@ pub use accounts::{AccountForLogin, AccountId, AccountSummary, Ban, NewAccount};
 pub use characters::{CharacterId, CharacterSummary, Creation, Deletion, NewCharacter, Restoration, StoredCharacter};
 pub use database::{Database, PoolLimits};
 pub use error::StorageError;
-pub use sessions::{Opening, SessionObservation, SessionToken, Takeover};
+pub use sessions::{Opening, Selection, SessionObservation, SessionToken, Takeover};
 pub use worlds::{
     Announcement, ListedWorld, Renewal, RowProblem, RunId, UnreadableWorld, WorldAnnouncement, WorldId, WorldList,
 };

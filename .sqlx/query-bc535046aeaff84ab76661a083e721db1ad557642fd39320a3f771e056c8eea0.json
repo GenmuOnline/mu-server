@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT account_sessions.world_id, account_sessions.token, worlds.run_id,\n                      pg_catalog.timestamptz_send(worlds.last_seen_at) AS \"heartbeat?\",\n                      CASE WHEN isfinite(worlds.last_seen_at)\n                           THEN floor(extract(epoch FROM now() - worlds.last_seen_at))::bigint\n                      END AS \"seconds_since_seen?\"\n               FROM account_sessions\n               JOIN worlds ON worlds.id = account_sessions.world_id\n               WHERE account_sessions.account_id = $1",
+  "query": "SELECT account_sessions.world_id, account_sessions.token, worlds.run_id,\n                  pg_catalog.timestamptz_send(worlds.last_seen_at) AS \"heartbeat?\",\n                  CASE WHEN isfinite(worlds.last_seen_at)\n                       THEN floor(extract(epoch FROM statement_timestamp() - worlds.last_seen_at))::bigint\n                  END AS \"seconds_since_seen?\"\n           FROM account_sessions\n           JOIN worlds ON worlds.id = account_sessions.world_id\n           WHERE account_sessions.account_id = $1",
   "describe": {
     "columns": [
       {
@@ -62,5 +62,5 @@
       null
     ]
   },
-  "hash": "e8da50831b5dee6aed0e08495596fcbcda1a83b59e79494ca88168256a200d3f"
+  "hash": "bc535046aeaff84ab76661a083e721db1ad557642fd39320a3f771e056c8eea0"
 }

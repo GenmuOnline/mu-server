@@ -1,6 +1,6 @@
 use sqlx::PgConnection;
 
-use crate::accounts::AccountId;
+use crate::accounts::{AccountId, lock_account};
 use crate::database::Database;
 use crate::error::{StorageError, classify};
 
@@ -230,26 +230,24 @@ impl Database {
     }
 
     pub async fn purge_deleted_characters(&self, older_than_days: u32) -> Result<u64, StorageError> {
+        // Clamp at PostgreSQL's earliest finite timestamp without shortening the retention period.
         let purged = sqlx::query!(
-            "DELETE FROM characters
-             WHERE deleted_at IS NOT NULL
-               AND extract(epoch FROM now()) - extract(epoch FROM deleted_at) > $1::bigint",
-            i64::from(older_than_days) * 86_400,
+            "WITH clock AS (SELECT now() AT TIME ZONE 'UTC' AS utc_now)
+             DELETE FROM characters USING clock
+             WHERE deleted_at < CASE
+                 WHEN $1::bigint > utc_now::date - DATE '4714-11-24 BC'
+                 THEN TIMESTAMPTZ '4714-11-24 00:00:00+00 BC'
+                 ELSE (utc_now - make_interval(
+                     days => LEAST($1::bigint, utc_now::date - DATE '4714-11-24 BC')::integer
+                 )) AT TIME ZONE 'UTC'
+             END",
+            i64::from(older_than_days),
         )
         .execute(&self.pool)
         .await
         .map_err(|error| classify("purge_deleted_characters", &error))?;
         Ok(purged.rows_affected())
     }
-}
-
-// Allocate and release slots while holding the same account lock, even when it has no characters.
-async fn lock_account(connection: &mut PgConnection, account: AccountId) -> Result<(), StorageError> {
-    sqlx::query_scalar!("SELECT id FROM accounts WHERE id = $1 FOR NO KEY UPDATE", account.0)
-        .fetch_optional(connection)
-        .await
-        .map_err(|error| classify("lock_account", &error))?;
-    Ok(())
 }
 
 #[expect(

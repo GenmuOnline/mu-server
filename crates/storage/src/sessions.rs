@@ -3,7 +3,7 @@ use std::fmt;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::accounts::AccountId;
+use crate::accounts::{AccountId, lock_account};
 use crate::characters::CharacterId;
 use crate::database::Database;
 use crate::error::{StorageError, classify};
@@ -44,59 +44,32 @@ pub enum Takeover {
     Changed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Selection {
+    Selected,
+    /// This token no longer owns the account.
+    SessionGone,
+    /// The character is missing, deleted or belongs to another account.
+    CharacterUnavailable,
+}
+
 impl Database {
     pub async fn open_session(&self, account: AccountId, world: WorldId) -> Result<Opening, StorageError> {
-        loop {
-            if let Some(token) = self.insert_session(account, world).await? {
-                return Ok(Opening::Opened(token));
-            }
-            // A close that removed the conflicting row makes the slot available for another attempt.
-            if let Some(opening) = self.opened_session(account).await? {
-                return Ok(opening);
-            }
-        }
-    }
-
-    async fn insert_session(&self, account: AccountId, world: WorldId) -> Result<Option<SessionToken>, StorageError> {
-        let token = sqlx::query_scalar!(
-            "INSERT INTO account_sessions (account_id, world_id, token)
-             VALUES ($1, $2, gen_random_uuid())
-             ON CONFLICT (account_id) DO NOTHING
-             RETURNING token",
-            account.0,
-            world.number(),
-        )
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|error| classify("open_session", &error))?;
-        Ok(token.map(SessionToken))
-    }
-
-    async fn opened_session(&self, account: AccountId) -> Result<Option<Opening>, StorageError> {
-        let opened = sqlx::query!(
-            r#"SELECT account_sessions.world_id, account_sessions.token, worlds.run_id,
-                      pg_catalog.timestamptz_send(worlds.last_seen_at) AS "heartbeat?",
-                      CASE WHEN isfinite(worlds.last_seen_at)
-                           THEN floor(extract(epoch FROM now() - worlds.last_seen_at))::bigint
-                      END AS "seconds_since_seen?"
-               FROM account_sessions
-               JOIN worlds ON worlds.id = account_sessions.world_id
-               WHERE account_sessions.account_id = $1"#,
-            account.0,
-        )
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|error| classify("open_session", &error))?;
-        Ok(opened.map(|row| Opening::AlreadyOpen {
-            world: WorldId::new(row.world_id),
-            world_seconds_since_seen: row.seconds_since_seen.map(seconds),
-            observation: SessionObservation {
-                token: SessionToken(row.token),
-                world: WorldId::new(row.world_id),
-                run: row.run_id,
-                heartbeat: row.heartbeat,
-            },
-        }))
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await
+            .map_err(|error| classify("open_session", &error))?;
+        lock_account(&mut transaction, account).await?;
+        let opening = match opened_session(&mut transaction, account).await? {
+            Some(opening) => opening,
+            None => Opening::Opened(insert_session(&mut transaction, account, world).await?),
+        };
+        transaction
+            .commit()
+            .await
+            .map_err(|error| classify("open_session", &error))?;
+        Ok(opening)
     }
 
     /// Replaces the observed session, preserving the character in the same world.
@@ -140,23 +113,26 @@ impl Database {
         &self,
         token: SessionToken,
         character: Option<CharacterId>,
-    ) -> Result<(), StorageError> {
+    ) -> Result<Selection, StorageError> {
         let mut transaction = self
             .pool
             .begin()
             .await
             .map_err(|error| classify("play_character", &error))?;
-        // Serialize character selection with soft deletion for the account.
-        sqlx::query_scalar!(
+        // Serialize with account deletion checks and with replacement of the token.
+        let owner = sqlx::query_scalar!(
             "SELECT accounts.id FROM accounts
              JOIN account_sessions ON account_sessions.account_id = accounts.id
              WHERE account_sessions.token = $1
-             FOR NO KEY UPDATE OF accounts",
+             FOR NO KEY UPDATE OF accounts, account_sessions",
             token.0,
         )
         .fetch_optional(&mut *transaction)
         .await
         .map_err(|error| classify("play_character", &error))?;
+        if owner.is_none() {
+            return Ok(Selection::SessionGone);
+        }
         let played = sqlx::query!(
             "UPDATE account_sessions
              SET character_id = $2
@@ -171,14 +147,13 @@ impl Database {
         .await
         .map_err(|error| classify("play_character", &error))?;
         if played.rows_affected() == 0 {
-            return Err(StorageError::Failed(
-                "play_character: session or character is no longer available".to_owned(),
-            ));
+            return Ok(Selection::CharacterUnavailable);
         }
         transaction
             .commit()
             .await
-            .map_err(|error| classify("play_character", &error))
+            .map_err(|error| classify("play_character", &error))?;
+        Ok(Selection::Selected)
     }
 
     pub async fn close_session(&self, token: SessionToken) -> Result<(), StorageError> {
@@ -217,6 +192,51 @@ impl Database {
             .map_err(|error| classify("clear_sessions_of", &error))?;
         Ok(cleared.rows_affected())
     }
+}
+
+async fn opened_session(connection: &mut PgConnection, account: AccountId) -> Result<Option<Opening>, StorageError> {
+    let opened = sqlx::query!(
+        r#"SELECT account_sessions.world_id, account_sessions.token, worlds.run_id,
+                  pg_catalog.timestamptz_send(worlds.last_seen_at) AS "heartbeat?",
+                  CASE WHEN isfinite(worlds.last_seen_at)
+                       THEN floor(extract(epoch FROM statement_timestamp() - worlds.last_seen_at))::bigint
+                  END AS "seconds_since_seen?"
+           FROM account_sessions
+           JOIN worlds ON worlds.id = account_sessions.world_id
+           WHERE account_sessions.account_id = $1"#,
+        account.0,
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(|error| classify("open_session", &error))?;
+    Ok(opened.map(|row| Opening::AlreadyOpen {
+        world: WorldId::new(row.world_id),
+        world_seconds_since_seen: row.seconds_since_seen.map(seconds),
+        observation: SessionObservation {
+            token: SessionToken(row.token),
+            world: WorldId::new(row.world_id),
+            run: row.run_id,
+            heartbeat: row.heartbeat,
+        },
+    }))
+}
+
+async fn insert_session(
+    connection: &mut PgConnection,
+    account: AccountId,
+    world: WorldId,
+) -> Result<SessionToken, StorageError> {
+    let token = sqlx::query_scalar!(
+        "INSERT INTO account_sessions (account_id, world_id, token, started_at)
+         VALUES ($1, $2, gen_random_uuid(), statement_timestamp())
+         RETURNING token",
+        account.0,
+        world.number(),
+    )
+    .fetch_one(connection)
+    .await
+    .map_err(|error| classify("open_session", &error))?;
+    Ok(SessionToken(token))
 }
 
 async fn observed_world_unchanged(

@@ -4,8 +4,8 @@ use sqlx::PgPool;
 
 use crate::characters::tests::{account, create};
 use crate::{
-    AccountId, Announcement, Database, Deletion, Opening, RunId, SessionObservation, SessionToken, StorageError,
-    Takeover, WorldAnnouncement, WorldId,
+    AccountId, Announcement, CharacterId, Database, Deletion, Opening, RunId, Selection, SessionObservation,
+    SessionToken, Takeover, WorldAnnouncement, WorldId,
 };
 
 async fn world(database: &Database, number: i16) -> WorldId {
@@ -41,6 +41,13 @@ async fn open(database: &Database, account: AccountId, world: WorldId) -> Sessio
     token
 }
 
+async fn select_character(database: &Database, token: SessionToken, character: Option<CharacterId>) {
+    assert_eq!(
+        database.play_character(token, character).await.unwrap(),
+        Selection::Selected
+    );
+}
+
 #[sqlx::test]
 async fn a_second_session_for_the_account_is_not_opened(pool: PgPool) {
     let database = Database { pool };
@@ -67,6 +74,24 @@ async fn a_second_session_for_the_account_is_not_opened(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn an_existing_session_can_be_observed_when_the_new_world_refuses_inserts(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let first = world(&database, 0).await;
+    let second = world(&database, 1).await;
+    open(&database, owner, first).await;
+    sqlx::query("ALTER TABLE account_sessions ADD CONSTRAINT only_the_first_world CHECK (world_id = 0)")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        database.open_session(owner, second).await.unwrap(),
+        Opening::AlreadyOpen { world, .. } if world == first
+    ));
+}
+
+#[sqlx::test]
 async fn after_a_takeover_the_old_token_can_do_nothing(pool: PgPool) {
     let database = Database { pool };
     let owner = account(&database, "tester").await;
@@ -80,12 +105,12 @@ async fn after_a_takeover_the_old_token_can_do_nothing(pool: PgPool) {
         panic!("the observed session changed");
     };
     assert_ne!(current, previous);
-    assert!(matches!(
-        database.play_character(previous, Some(anna)).await,
-        Err(StorageError::Failed(_))
-    ));
+    assert_eq!(
+        database.play_character(previous, Some(anna)).await.unwrap(),
+        Selection::SessionGone
+    );
     database.close_session(previous).await.unwrap();
-    database.play_character(current, Some(anna)).await.unwrap();
+    select_character(&database, current, Some(anna)).await;
     assert!(
         matches!(database.open_session(owner, first).await.unwrap(), Opening::AlreadyOpen { world, .. } if world == second)
     );
@@ -118,11 +143,14 @@ async fn a_session_cannot_play_another_accounts_character(pool: PgPool) {
     let owner_token = open(&database, owner, world).await;
     let other_token = open(&database, other, world).await;
 
-    assert!(matches!(
-        database.play_character(other_token, Some(anna)).await,
-        Err(StorageError::Failed(_))
-    ));
-    database.play_character(owner_token, Some(anna)).await.unwrap();
+    assert_eq!(
+        database.play_character(other_token, Some(anna)).await.unwrap(),
+        Selection::CharacterUnavailable
+    );
+    assert_eq!(
+        database.play_character(owner_token, Some(anna)).await.unwrap(),
+        Selection::Selected
+    );
 }
 
 #[sqlx::test]
@@ -150,7 +178,7 @@ async fn a_same_world_takeover_preserves_the_character_for_resumption(pool: PgPo
     let anna = create(&database, owner, "Anna", 5).await.id;
     let world = world(&database, 0).await;
     let previous = open(&database, owner, world).await;
-    database.play_character(previous, Some(anna)).await.unwrap();
+    select_character(&database, previous, Some(anna)).await;
 
     let old = observe(&database, owner, world).await;
     let Takeover::Replaced(current) = database.take_over_session(owner, world, &old).await.unwrap() else {
@@ -162,7 +190,7 @@ async fn a_same_world_takeover_preserves_the_character_for_resumption(pool: PgPo
         Takeover::Changed
     );
     assert_eq!(database.delete_character(owner, "Anna").await.unwrap(), Deletion::InUse);
-    database.play_character(current, None).await.unwrap();
+    select_character(&database, current, None).await;
     assert_eq!(
         database.delete_character(owner, "Anna").await.unwrap(),
         Deletion::Deleted
@@ -177,7 +205,7 @@ async fn a_takeover_in_another_world_returns_to_character_selection(pool: PgPool
     let first = world(&database, 0).await;
     let second = world(&database, 1).await;
     let previous = open(&database, owner, first).await;
-    database.play_character(previous, Some(anna)).await.unwrap();
+    select_character(&database, previous, Some(anna)).await;
 
     let old = observe(&database, owner, second).await;
     let Takeover::Replaced(current) = database.take_over_session(owner, second, &old).await.unwrap() else {
@@ -188,7 +216,7 @@ async fn a_takeover_in_another_world_returns_to_character_selection(pool: PgPool
         database.delete_character(owner, "Anna").await.unwrap(),
         Deletion::Deleted
     );
-    database.play_character(current, None).await.unwrap();
+    select_character(&database, current, None).await;
 }
 
 #[sqlx::test]
@@ -200,11 +228,11 @@ async fn a_deleted_character_cannot_be_selected_with_its_old_id(pool: PgPool) {
     let token = open(&database, owner, world).await;
     database.delete_character(owner, "Anna").await.unwrap();
 
-    assert!(matches!(
-        database.play_character(token, Some(anna)).await,
-        Err(StorageError::Failed(_))
-    ));
-    database.play_character(token, None).await.unwrap();
+    assert_eq!(
+        database.play_character(token, Some(anna)).await.unwrap(),
+        Selection::CharacterUnavailable
+    );
+    select_character(&database, token, None).await;
     assert!(matches!(
         database.open_session(owner, world).await.unwrap(),
         Opening::AlreadyOpen { .. }
@@ -218,9 +246,9 @@ async fn returning_to_character_selection_keeps_the_session_open(pool: PgPool) {
     let anna = create(&database, owner, "Anna", 5).await.id;
     let world = world(&database, 0).await;
     let token = open(&database, owner, world).await;
-    database.play_character(token, Some(anna)).await.unwrap();
+    select_character(&database, token, Some(anna)).await;
 
-    database.play_character(token, None).await.unwrap();
+    select_character(&database, token, None).await;
 
     assert_eq!(
         database.delete_character(owner, "Anna").await.unwrap(),
@@ -259,7 +287,7 @@ async fn only_one_replacement_of_the_observed_session_wins(pool: PgPool) {
         (Takeover::Changed, Takeover::Replaced(token)) => (token, third),
         outcomes => panic!("exactly one replacement should win: {outcomes:?}"),
     };
-    database.play_character(token, None).await.unwrap();
+    select_character(&database, token, None).await;
     assert!(
         matches!(database.open_session(owner, first).await.unwrap(), Opening::AlreadyOpen { world, .. } if world == winner)
     );
@@ -282,7 +310,7 @@ async fn a_world_that_renewed_after_observation_keeps_its_session(pool: PgPool) 
         database.take_over_session(owner, second, &observed).await.unwrap(),
         Takeover::Changed
     );
-    database.play_character(previous, None).await.unwrap();
+    select_character(&database, previous, None).await;
 }
 
 #[sqlx::test]
@@ -292,10 +320,10 @@ async fn a_character_in_use_cannot_be_deleted_until_it_leaves_play(pool: PgPool)
     let anna = create(&database, owner, "Anna", 5).await.id;
     let world = world(&database, 0).await;
     let token = open(&database, owner, world).await;
-    database.play_character(token, Some(anna)).await.unwrap();
+    select_character(&database, token, Some(anna)).await;
 
     assert_eq!(database.delete_character(owner, "Anna").await.unwrap(), Deletion::InUse);
-    database.play_character(token, None).await.unwrap();
+    select_character(&database, token, None).await;
 
     assert_eq!(
         database.delete_character(owner, "Anna").await.unwrap(),
@@ -317,8 +345,8 @@ async fn selection_and_deletion_cannot_both_win(pool: PgPool) {
     );
 
     assert!(matches!(
-        (played, deleted.unwrap()),
-        (Ok(()), Deletion::InUse) | (Err(StorageError::Failed(_)), Deletion::Deleted)
+        (played.unwrap(), deleted.unwrap()),
+        (Selection::Selected, Deletion::InUse) | (Selection::CharacterUnavailable, Deletion::Deleted)
     ));
 }
 
@@ -339,7 +367,7 @@ async fn a_different_world_run_with_the_same_heartbeat_keeps_its_session(pool: P
         database.take_over_session(owner, second, &observed).await.unwrap(),
         Takeover::Changed
     );
-    database.play_character(previous, None).await.unwrap();
+    select_character(&database, previous, None).await;
 }
 
 #[sqlx::test]
@@ -352,6 +380,6 @@ async fn an_old_run_cannot_clear_the_new_runs_sessions(pool: PgPool) {
     let token = open(&database, owner, world).await;
 
     assert_eq!(database.clear_sessions_of(world, old_run).await.unwrap(), 0);
-    database.play_character(token, None).await.unwrap();
+    select_character(&database, token, None).await;
     assert_eq!(database.clear_sessions_of(world, current_run).await.unwrap(), 1);
 }

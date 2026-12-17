@@ -1,4 +1,5 @@
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 
 use crate::{AccountId, CharacterSummary, Creation, Database, Deletion, NewAccount, NewCharacter, Restoration};
 
@@ -205,6 +206,83 @@ async fn a_purge_removes_only_what_was_deleted_long_ago(pool: PgPool) {
     ));
     assert!(database.load_character(owner, "Charlie").await.unwrap().is_some());
     create(&database, owner, "Anna", 5).await;
+}
+
+#[sqlx::test]
+async fn the_largest_retention_period_keeps_finite_deletion_dates(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    for name in ["Anna", "Betsy"] {
+        create(&database, owner, name, 5).await;
+        database.delete_character(owner, name).await.unwrap();
+    }
+    sqlx::query(
+        "UPDATE characters SET deleted_at = CASE name
+            WHEN 'Anna' THEN TIMESTAMPTZ '4714-11-24 00:00:00+00 BC'
+            ELSE TIMESTAMPTZ '-infinity' END",
+    )
+    .execute(&database.pool)
+    .await
+    .unwrap();
+
+    assert_eq!(database.purge_deleted_characters(u32::MAX).await.unwrap(), 1);
+    assert!(matches!(
+        database.restore_character("Anna", 5).await.unwrap(),
+        Restoration::Restored(_)
+    ));
+    assert_eq!(
+        database.restore_character("Betsy", 5).await.unwrap(),
+        Restoration::NotFound
+    );
+}
+
+#[sqlx::test]
+async fn a_purge_uses_elapsed_days_across_a_time_zone_change(pool: PgPool) {
+    let pool = PgPoolOptions::new()
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                sqlx::query("SET TIME ZONE 'Pacific/Apia'").execute(connection).await?;
+                Ok(())
+            })
+        })
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    for name in ["Anna", "Betsy"] {
+        create(&database, owner, name, 5).await;
+        database.delete_character(owner, name).await.unwrap();
+    }
+    let days: i32 = sqlx::query_scalar("SELECT (now() AT TIME ZONE 'UTC')::date - DATE '2011-12-20'")
+        .fetch_one(&database.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE characters
+         SET deleted_at = now() - make_interval(secs => $1::integer * 86400::double precision)
+             + CASE name WHEN 'Anna' THEN interval '-10 minutes' ELSE interval '10 minutes' END",
+    )
+    .bind(days)
+    .execute(&database.pool)
+    .await
+    .unwrap();
+
+    assert_eq!(
+        database
+            .purge_deleted_characters(u32::try_from(days).unwrap())
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        database.restore_character("Anna", 5).await.unwrap(),
+        Restoration::NotFound
+    );
+    assert!(matches!(
+        database.restore_character("Betsy", 5).await.unwrap(),
+        Restoration::Restored(_)
+    ));
 }
 
 #[sqlx::test]

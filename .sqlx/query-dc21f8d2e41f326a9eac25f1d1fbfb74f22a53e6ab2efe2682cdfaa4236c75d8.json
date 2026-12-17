@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT accounts.id FROM accounts\n             JOIN account_sessions ON account_sessions.account_id = accounts.id\n             WHERE account_sessions.token = $1\n             FOR NO KEY UPDATE OF accounts",
+  "query": "SELECT accounts.id FROM accounts\n             JOIN account_sessions ON account_sessions.account_id = accounts.id\n             WHERE account_sessions.token = $1\n             FOR NO KEY UPDATE OF accounts, account_sessions",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "48f11b59bf440750520f8cf4ee8226b8068b5baf2663d71cbfa4b43a38883b73"
+  "hash": "dc21f8d2e41f326a9eac25f1d1fbfb74f22a53e6ab2efe2682cdfaa4236c75d8"
 }
