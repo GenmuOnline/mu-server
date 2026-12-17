@@ -39,7 +39,10 @@ async fn the_one_inside_wins_while_it_answers(pool: PgPool) {
 #[sqlx::test]
 async fn the_new_one_enters_when_the_old_one_does_not_answer(pool: PgPool) {
     account(&pool, "Player").await;
-    let running = start(&pool, "old-socket-silent", "", |config| config).await;
+    let running = start(&pool, "old-socket-silent", "", |config| {
+        config.replace("max_players = 100", "max_players = 1")
+    })
+    .await;
     let mut first = greet(&running).await;
     request_login(&mut first).await;
     first.expect_login_result(1).await;
