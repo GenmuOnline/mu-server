@@ -39,7 +39,10 @@ async fn the_one_inside_wins_while_it_answers(pool: PgPool) {
 #[sqlx::test]
 async fn the_new_one_enters_when_the_old_one_does_not_answer(pool: PgPool) {
     account(&pool, "Player").await;
-    let running = start(&pool, "old-socket-silent", "", |config| config).await;
+    let running = start(&pool, "old-socket-silent", "", |config| {
+        config.replace("max_players = 100", "max_players = 1")
+    })
+    .await;
     let mut first = greet(&running).await;
     request_login(&mut first).await;
     first.expect_login_result(1).await;
@@ -252,4 +255,85 @@ async fn the_one_inside_can_answer_after_a_blocked_character_list(pool: PgPool) 
 
     assert_eq!(&first.receive().await.as_bytes()[2..4], &[0xf3, 0]);
     second.expect_login_result(3).await;
+}
+
+#[sqlx::test]
+async fn a_shutdown_countdown_refuses_a_second_login_without_disturbing_the_first(pool: PgPool) {
+    account(&pool, "Player").await;
+    let mut running = start(
+        &pool,
+        "closed-to-transfers",
+        "[presence]\nping_wait_seconds = 1",
+        |config| config,
+    )
+    .await;
+    let mut first = greet(&running).await;
+    request_login(&mut first).await;
+    first.expect_login_result(1).await;
+    let mut second = greet(&running).await;
+    type_into(&mut running, "shutdown 30\n");
+    assert_eq!(first.receive().await.code(), 0x0d);
+    assert_eq!(second.receive().await.code(), 0x0d);
+
+    request_login(&mut second).await;
+
+    second.expect_login_result(4).await;
+    first.expect_silence(Duration::from_millis(250)).await;
+    assert_eq!(session_count(&pool).await, 1);
+}
+
+#[sqlx::test]
+async fn a_shutdown_countdown_stops_a_transfer_waiting_for_the_database(pool: PgPool) {
+    account(&pool, "Player").await;
+    let mut running = start(
+        &pool,
+        "shutdown-during-transfer",
+        "[presence]\nping_wait_seconds = 1",
+        |config| config,
+    )
+    .await;
+    let mut first = greet(&running).await;
+    request_login(&mut first).await;
+    first.expect_login_result(1).await;
+    let mut second = greet(&running).await;
+    let mut lock = pool.begin().await.unwrap();
+    let blocker =
+        sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid() FROM account_sessions WHERE world_id = 0 FOR UPDATE")
+            .fetch_one(&mut *lock)
+            .await
+            .unwrap();
+    request_login(&mut second).await;
+    expect_ping(&mut first).await;
+    expect_ping(&mut first).await;
+    wait_for_transfer(&pool, blocker).await;
+
+    type_into(&mut running, "shutdown 30\n");
+    assert_eq!(first.receive().await.code(), 0x0d);
+    assert_eq!(second.receive().await.code(), 0x0d);
+    lock.commit().await.unwrap();
+
+    second.expect_login_result(4).await;
+    first.expect_silence(Duration::from_millis(250)).await;
+    assert_eq!(session_count(&pool).await, 1);
+}
+
+async fn wait_for_transfer(pool: &PgPool, blocker: i32) {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let waiting = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database()
+                 AND $1 = ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(blocker)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if waiting {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a transfer must be waiting for the locked session");
 }
