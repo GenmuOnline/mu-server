@@ -29,6 +29,12 @@ pub(crate) struct Place {
     registry: watch::Sender<RegistryPresence>,
 }
 
+impl Place {
+    pub(crate) fn can_transfer(&self) -> bool {
+        self.registry.borrow().is_accepting_players
+    }
+}
+
 impl Drop for Place {
     fn drop(&mut self) {
         self.registry
