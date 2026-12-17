@@ -145,7 +145,7 @@ impl Lines {
         }
     }
 
-    /// Opens a live panel until the operator returns to the prompt or requests shutdown.
+    /// Opens a live panel until the operator returns to the prompt or the program stops.
     #[cfg(feature = "screen")]
     pub fn show_panel(&self, read: impl Fn() -> crate::Panel + Send + 'static) {
         match &self.editing {

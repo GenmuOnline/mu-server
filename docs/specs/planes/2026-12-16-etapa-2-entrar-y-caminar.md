@@ -750,7 +750,7 @@ longest_countdown_seconds = 3600 # `shutdown N` refuses a longer N
 - **Al arrancar:** leer la configuración, abrir la consola y el registro, conectarse a la base **sin esperarla** (si falta la variable o no contesta, no arranca y dice por qué), aplicar las migraciones y anunciarse; si la base rechaza el anuncio (por ejemplo, otro número ya tiene ese nombre), se apaga y dice por qué. `Registry` (`registry.rs`) lo hace en su propia tarea: lee de un `watch` cuántos jugadores tiene y si acepta, y hoy son siempre 0 y no.
 - **Regla «no pisa un mundo vivo»:** si otro `mu-world` renovó ese número hace `takeover_seconds` o menos, el nuevo espera (`Waiting`, se ve en `status`) hasta que venza; si el viejo se retiró, entra de una. Reemplaza la prueba `a_second_mu_world_with_the_same_number_makes_the_first_stop`. Si la renovación contesta `Replaced` (otro tomó el número), el mundo se apaga.
 - **Renueva** cada `renew_seconds`. Si la base no contesta, o rechaza la renovación, lo anota una vez (`status` dice cuál de las dos), sigue intentando y la fila envejece hasta figurar cerrada.
-- **Al apagar** (`quit`, `shutdown`, Ctrl+C o `SIGTERM`): retira la fila y recién entonces termina. `shutdown N` espera N segundos; sin número, para de una.
+- **Al apagar** (`quit`, `shutdown`, Ctrl+C en la línea de órdenes o `SIGTERM`): retira la fila y recién entonces termina. `shutdown N` espera N segundos; sin número, para de una.
 - Sin `Dockerfile` ni `compose.yaml` todavía: el servicio `mu-world` entra con la 14b, cuando escuche.
 - **Espera más larga:** `shutdown N` acepta N hasta `longest_countdown_seconds` (propuesta: una hora); más que eso se rechaza y el mundo sigue.
 
@@ -792,7 +792,7 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, std::thre
 - **Al arrancar:** además de lo de la tarea 14, leer la generación, validarla contra el perfil de protocolo y borrar las sesiones propias, y recién entonces aceptar jugadores: el mundo le pasa al `Registry` que acepta (y cuántos tiene) por el `watch` de `Presence`.
 - Si hay una ruta de ajustes en `[world] content_settings`, aplicar ese archivo a la generación con `load_for_server`. Si se omite el ajuste, usar `load`. Las dos rutas se resuelven desde la carpeta del archivo de configuración. Una ruta configurada que no se puede leer impide el arranque. Pasar el modo de visibilidad efectivo a `World::with_visibility`.
 - **Capacidad del perfil:** `mu-world` rechaza al arrancar una generación cuyo `per_account` supere las plazas del perfil o cuyo `name_pattern` pueda admitir un nombre que exceda el campo en la codificación del servidor. Para `webzen-1.02i` son cinco plazas y un campo de nombre de diez bytes. El perfil aporta ambos límites. Se usa `regex-syntax` para comprobar que todas las alternativas estén ancladas al nombre completo y acotadas en bytes. Se rechazan caracteres que el servidor no puede codificar.
-- **Al apagar** (`shutdown`, `quit`, Ctrl+C o `SIGTERM`): deja de aceptar, avisa la cuenta regresiva con un `0D`, cierra las conexiones, borra sus sesiones y retira el mundo (lo último ya lo hace la tarea 14). El ejemplo da 60 s para el cierre después de la cuenta regresiva. Se corta la escucha al iniciarla. El aviso editable `shutdown.notice` incluye `{seconds}` una vez. Se envía al inicio y cada segundo del tramo final configurable con `notice_last_seconds` (10 en el ejemplo, 0 para avisar solo al inicio).
+- **Al apagar** (`shutdown`, `quit`, Ctrl+C en la línea de órdenes o `SIGTERM`): deja de aceptar, avisa la cuenta regresiva con un `0D`, cierra las conexiones, borra sus sesiones y retira el mundo (lo último ya lo hace la tarea 14). El ejemplo da 60 s para el cierre después de la cuenta regresiva. Se corta la escucha al iniciarla. El aviso editable `shutdown.notice` incluye `{seconds}` una vez. Se envía al inicio y cada segundo del tramo final configurable con `notice_last_seconds` (10 en el ejemplo, 0 para avisar solo al inicio).
 - **El texto que escribe el servidor** (los avisos) se convierte con `text_encoding` al arrancar. Si alguno no entra en esa codificación, el programa no arranca y dice cuál.
 - `compose.yaml`: el servicio `mu-world`, con `stop_grace_period: 90s` y `restart: unless-stopped`.
 
@@ -1018,7 +1018,9 @@ fn a_panic_in_one_connection_closes_only_that_one()
 
 ### Tarea 21: la pantalla
 
-**Decisión del usuario.** La orden `panel` de `mu-world` pausa el editor y abre Ratatui a pantalla completa. Esc o `q` devuelve la consola. Ctrl+C solicita el apagado. Los últimos mensajes del registro aparecen abajo.
+La orden `panel` de `mu-world` pausa el editor y abre Ratatui a pantalla completa. Los últimos mensajes del registro aparecen abajo. SIGTERM apaga el mundo incluso con el panel abierto.
+
+**Decisión del usuario (2026-12-17).** En el panel, Ctrl+C devuelve la consola igual que Esc o `q`. Otro Ctrl+C en la línea de órdenes apaga el mundo.
 
 **Archivos:** `crates/runtime/{Cargo.toml,src/screen/}`, `apps/mu-world/src/program.rs`, `README.md`.
 
