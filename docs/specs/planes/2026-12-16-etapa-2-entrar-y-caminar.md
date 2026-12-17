@@ -1043,7 +1043,7 @@ Los [resultados y límites de la medición](../evidencia/etapa-2.md) incluyen ta
 
 ### Tarea 23: con el cliente original
 
-**Archivos:** `docs/specs/evidencia/etapa-2.md`. Requiere al usuario, y su permiso para cambiar `ConnectIp`, como la tarea 9 de la etapa 1.
+**Guía preparada.** El operador hará la [prueba en Windows](../evidencia/etapa-2-windows.md) y registrará los resultados. Solo el operador cambia y restaura `ConnectIp` en sus copias del cliente. Las [mediciones automáticas](../evidencia/etapa-2.md) corresponden a la tarea 22.
 
 - [ ] **Paso 1: sin ofuscación,** con MuRet compilado con `-DMU_XOR_REMAP=OFF`: ingresa, crea un personaje y camina.
 - [ ] **Paso 2: dos clientes originales.** Cada uno ingresa con su cuenta, crea un personaje, entra en Lorencia, y cada uno ve caminar al otro.

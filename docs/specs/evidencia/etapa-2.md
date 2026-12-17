@@ -1,6 +1,6 @@
 # Etapa 2 · Ingreso y caminata
 
-**17 de diciembre de 2026.** Prueba automática del binario real de `mu-world` con clientes sintéticos. El caso de 800 conservó a los 780 lectores. Con 3000 entraron todos y durante la caminata se desconectaron 2680 de los 2980 lectores. Estas corridas no establecen una capacidad por mundo. La prueba manual con dos clientes originales en Windows sigue pendiente.
+**17 de diciembre de 2026.** Prueba automática del binario real de `mu-world` con clientes sintéticos. El caso de 800 conservó a los 780 lectores. Con 3000 entraron todos y durante la caminata se desconectaron 2680 de los 2980 lectores. Estas corridas no establecen una capacidad por mundo. La [prueba manual con dos clientes originales en Windows](etapa-2-windows.md) sigue pendiente.
 
 ## Repetición
 
