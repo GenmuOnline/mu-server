@@ -145,6 +145,38 @@ fn the_position_advances_one_cell_per_step_time() {
 }
 
 #[test]
+fn a_sighting_during_a_walk_shows_the_latest_step_direction_and_final_target() {
+    let mut world = world(5, &[]);
+    let walker = enter(&mut world, "Walker", test_path().from);
+    let mut facts = Vec::new();
+    let target = cell(0xB3, 0x74);
+
+    world.walk(walker, test_path(), Duration::ZERO, &mut facts);
+    world.advance(STEP * 2, &mut facts);
+    assert_eq!(
+        facts,
+        vec![Fact::Walking {
+            to: walker,
+            who: walker,
+            target,
+            facing: West,
+        }]
+    );
+    facts.clear();
+
+    let observer = world.enter(arrival("Observer", cell(0xB4, 0x75)), &mut facts).unwrap();
+    assert_eq!(facts.len(), 2);
+    assert!(facts.contains(&Fact::Appeared {
+        to: observer,
+        who: vec![Sighting {
+            target,
+            facing: SouthWest,
+            ..sighting(walker, "Walker", cell(0xB4, 0x74))
+        }],
+    }));
+}
+
+#[test]
 fn walking_into_view_makes_both_appear_and_out_of_it_disappear() {
     let mut world = world(1, &[]);
     let observer = enter(&mut world, "Observer", cell(16, 10));

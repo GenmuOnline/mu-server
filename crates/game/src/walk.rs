@@ -16,7 +16,13 @@ pub struct Path {
 
 #[derive(Default)]
 pub(crate) struct Walk {
-    steps: VecDeque<(Duration, Cell)>,
+    steps: VecDeque<Step>,
+}
+
+pub(crate) struct Step {
+    due: Duration,
+    pub(crate) cell: Cell,
+    pub(crate) facing: Direction,
 }
 
 impl Walk {
@@ -38,20 +44,24 @@ impl Walk {
                 return None;
             }
             due = due.checked_add(rules.step)?;
-            steps.push_back((due, cell));
+            steps.push_back(Step {
+                due,
+                cell,
+                facing: direction,
+            });
         }
         Some((origin, Self { steps }))
     }
 
     pub(crate) fn target(&self) -> Option<Cell> {
-        self.steps.back().map(|&(_, cell)| cell)
+        self.steps.back().map(|step| step.cell)
     }
 
     pub(crate) fn due(&self) -> Option<Duration> {
-        self.steps.front().map(|&(due, _)| due)
+        self.steps.front().map(|step| step.due)
     }
 
-    pub(crate) fn take_step(&mut self) -> Option<Cell> {
-        self.steps.pop_front().map(|(_, cell)| cell)
+    pub(crate) fn take_step(&mut self) -> Option<Step> {
+        self.steps.pop_front()
     }
 }

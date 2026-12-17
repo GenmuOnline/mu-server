@@ -248,14 +248,15 @@ impl Map {
         let Some(player) = self.players.get_mut(local) else {
             return;
         };
-        let Some(next) = player.walk.take_step() else {
+        let Some(step) = player.walk.take_step() else {
             return;
         };
         let from = player.cell;
+        player.facing = step.facing;
         if let Some(due) = player.walk.due() {
             self.due.insert((due, local));
         }
-        self.move_player(local, from, next, facts);
+        self.move_player(local, from, step.cell, facts);
     }
 
     fn move_player(&mut self, local: LocalPlayerId, from: Cell, next: Cell, facts: &mut Vec<Fact>) {
