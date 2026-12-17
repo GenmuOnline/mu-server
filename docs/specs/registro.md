@@ -72,26 +72,34 @@ Fuentes: [AzerothCore](https://www.azerothcore.org/wiki/logging-configuration), 
 
 ## La consola
 
-Con una terminal, `mu-login` abre un editor de líneas (`reedline`): historial con flechas, Tab que completa y lista las órdenes, la orden en gris mientras se escribe (la flecha derecha la acepta) y colores: verde si la primera palabra es una orden, rojo si no. Sin terminal (servicio, contenedor sin `tty`, pruebas) lee líneas de la entrada estándar, como antes.
+En `mu-login` y `mu-world`, `help` lista las órdenes y sus argumentos. Con una terminal, el editor de líneas de `reedline` muestra la [paleta de comandos](2026-12-17-paleta-de-consola.md). Con una entrada por tubería, un servicio sin terminal o `interactive = false`, cada programa lee órdenes completas desde la entrada estándar.
 
-- **El editor solo se abre** si la entrada y la salida de errores son una terminal, `TERM` no es `dumb` y `[console] interactive` no es `false`.
-- **El registro pasa por arriba del renglón.** Espera en una cola que nunca bloquea: si pasan más de `[console] waiting_lines`, las nuevas se pierden y `status` las cuenta. Mientras una orden contesta, el registro sigue saliendo por la salida de errores.
-- **Las respuestas las escribe solo la consola,** por la salida estándar, en los dos modos.
-- **Ctrl+C** hace lo mismo que `quit`. **Ctrl+D** avisa y no cierra. Si el editor falla, se cierra la consola y el servidor sigue.
-- **Se cierra en toda salida** (`quit`, Ctrl+C, SIGTERM): la terminal queda como estaba y se ven `stopping` y `stopped`.
-- **Colores:** solo en una terminal, y nunca con `NO_COLOR` puesto ([no-color.org](https://no-color.org)).
-- **Historial:** con `[console] history_file` se guarda en un archivo (uno por programa, hasta `history_lines`; `*.history` está en `.gitignore`). **Todo lo que se escribe queda ahí:** las órdenes que pidan contraseñas (tarea 8 de la etapa 2) no pueden recibirlas en la misma línea.
-- Cambiar `[console]` pide reinicio.
+### Elegir una orden
+
+1. Apretá Tab con la línea vacía para ver el catálogo. También podés escribir parte de una orden, acción o descripción. En `mu-login`, escribí `account` seguido de un espacio para ver sus cinco acciones. Buscá `ban` para llegar a `account ban`. En `mu-world`, probá `s` para elegir entre `status` y `shutdown`.
+2. Recorré las opciones con ↑ y ↓. A la derecha se ven los argumentos, un resumen y un ejemplo. En una ventana angosta la ayuda pasa debajo de la lista. Si falta altura se priorizan la línea y la selección.
+3. Tab completa la orden elegida. La flecha derecha completa el prefijo al final de la línea. Si hay espacio, la barra de teclas muestra qué completaría, por ejemplo `→  account ban`. Esc cierra la paleta y conserva el texto. Con la paleta cerrada, ↑ y ↓ recorren el historial y la flecha derecha acepta la sugerencia en gris.
+4. Enter sobre una búsqueda parcial la completa. Si falta un argumento obligatorio, el editor lo señala y deja la línea para corregirla. Enter sobre una orden completa la envía al programa. Los ejemplos nunca se insertan. Con `account ban Nora` el bloqueo dura hasta que se levante. Con `shutdown` sin segundos el mundo se apaga de inmediato.
+
+Cada programa declara la ruta, los argumentos, el resumen y el ejemplo en `CommandSpec`. La paleta busca solo en ese catálogo y conserva los argumentos escritos. El intérprete de cada programa sigue validando las órdenes. Por ejemplo, por tubería hay que escribir `account ban Nora 7` completo.
+
+### Ajustes y registro
+
+- El editor se abre si la entrada y la salida de errores son una terminal, `TERM` es distinto de `dumb` y `interactive` está activado.
+- El registro aparece encima de la línea. Si la cola supera `waiting_lines`, se descartan las líneas nuevas y `status` las cuenta. Mientras una orden contesta, el registro sigue saliendo por la salida de errores. La consola escribe las respuestas por la salida estándar.
+- Ctrl+C hace lo mismo que `quit`. Ctrl+D avisa y deja el servidor en marcha. Si el editor falla, se cierra la consola y el servidor sigue. Al salir por `quit`, Ctrl+C o SIGTERM, la terminal vuelve a su estado anterior.
+- Los temas son `jade` (predeterminado), `violet`, `amber` y `mono`. Tanto `mono` como [`NO_COLOR`](https://no-color.org) desactivan los colores de la consola. El marcador `›` identifica la selección.
+- `history_file` guarda hasta `history_lines` órdenes entre sesiones. Usá un archivo por programa. Todo lo que envíes en la línea de la orden queda en el historial. Ingresá las contraseñas y los códigos personales solo cuando se pidan por separado.
+- Cambiar `[console]` requiere reiniciar el programa.
 
 ```toml
 [console]
 interactive = true
+theme = "jade"
 # history_file = "mu-login.history"
 history_lines = 1000
 waiting_lines = 1000
 ```
-
-Las órdenes se declaran en una tabla (`CommandSpec`: nombre y resumen) y de ahí salen `help`, Tab, la sugerencia y el color. Los subcomandos y sus argumentos (`account create <cuenta>`) los lee cada programa; completar nombres de mapas o jugadores se suma cuando una orden lo necesite, no antes.
 
 ### Pedir un secreto
 Una orden que necesita una contraseña no la recibe en su línea: pide la respuesta con `Lines::ask_secret`, y la consola la lee aparte.

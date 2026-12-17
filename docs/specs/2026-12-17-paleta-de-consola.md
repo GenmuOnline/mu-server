@@ -16,21 +16,21 @@ mu-login ❯ account b
   › account ban      │ account ban <account> [days]
                      │ Omit days to ban until lifted.
                      │ Example  account ban Nora 7
-  ↑ ↓  Select     Tab  Complete     Esc  Close
+  ↑ ↓  Select     Tab  Complete     Esc  Close     →  account ban
 ```
 
 - Con la línea vacía, Tab muestra las órdenes de ese programa. Al escribir, el menú filtra las opciones. Con `account ` aparecen `create`, `show`, `password`, `ban` y `unban`. En `mu-world`, `s` ofrece `status` y `shutdown`.
 - Se priorizan las coincidencias exactas, los prefijos y después la búsqueda por acción, descripción o letras en orden. Se ignoran las mayúsculas de las órdenes y se respeta el texto de los argumentos.
-- Las flechas verticales recorren el menú. Cuando está cerrado recorren el historial. Tab acepta la selección y la flecha derecha acepta la sugerencia en gris al final de la línea. Esc cierra el menú y conserva el texto.
+- Las flechas verticales recorren el menú. Cuando está cerrado recorren el historial. Tab acepta la selección. Al final de la línea, la flecha derecha completa un prefijo de la opción elegida. Con el menú abierto y ancho suficiente, la barra de teclas muestra el destino de →. Al cerrar el menú, `reedline` muestra el sufijo en gris. Esc cierra el menú y conserva el texto.
 - Completar una orden nunca la ejecuta. Enter sobre una búsqueda parcial solo la completa. Enter sobre una orden completa envía el texto escrito al intérprete habitual. Si falta un argumento, se indica cuál y se conserva la línea para corregirla. Los ejemplos y marcadores nunca se insertan como argumentos.
 - `account ban Nora ` indica que los días son opcionales y que omitirlos mantiene el bloqueo hasta levantarlo. `shutdown` advierte que sin segundos apaga de inmediato. Se conservan ambos comportamientos.
 - `help` lista las órdenes y sus usos, incluidas las cinco acciones de `account`. No se añaden alias. La búsqueda de `ban` es una ayuda de edición y la orden válida sigue siendo `account ban`.
 
 ## Estilo y compatibilidad
 
-Se propone `theme = "jade"` en `[console]`, con `"violet"`, `"amber"` y `"mono"` como alternativas. La selección lleva un marcador visible incluso sin color. Se respeta `NO_COLOR`. En una terminal angosta la ayuda pasa debajo de la lista. Si falta altura se priorizan la línea y la selección. Los ajustes de consola siguen requiriendo reinicio.
+El tema predeterminado es `theme = "jade"` en `[console]`, con `"violet"`, `"amber"` y `"mono"` como alternativas. La selección lleva un marcador visible incluso sin color. Se respeta `NO_COLOR`. En una terminal angosta la ayuda pasa debajo de la lista. Si falta altura se priorizan la línea y la selección. Los ajustes de consola siguen requiriendo reinicio.
 
-Cada programa mantiene su catálogo con la ruta de la orden, argumentos, resumen y ejemplo. El editor compartido de `runtime` usa esos datos para mostrar la ayuda, completar y resaltar. Se propone aprovechar `reedline` y su menú con descripciones. El panel de pantalla completa de la tarea 21 queda separado.
+Cada programa mantiene su catálogo con la ruta de la orden, argumentos, resumen y ejemplo. El editor compartido de `runtime` usa esos datos para mostrar la ayuda, completar y resaltar. La paleta implementa el menú de `reedline` y aprovecha su editor y su historial. El panel de pantalla completa de la tarea 21 queda separado.
 
 La primera versión solo busca en el catálogo local. No consulta cuentas reales ni propone datos personales. Las entradas de contraseña y código personal siguen aisladas del menú, historial y registro. Se mantienen la salida del registro encima de la línea y el modo de líneas para servicios, pruebas y terminales desactivadas, según [la consola actual](registro.md#la-consola).
 
