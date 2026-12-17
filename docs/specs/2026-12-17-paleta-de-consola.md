@@ -1,6 +1,6 @@
 # Paleta de comandos para la consola
 
-**Estado** · Opción visual B elegida. Falta aprobar el comportamiento propuesto.
+**Estado** · Diseño de la opción B aprobado el 2026-12-17.
 
 El administrador de `mu-login` o `mu-world` debe poder encontrar una orden aunque recuerde solo la acción, ver qué argumentos necesita y completar la línea sin perder de vista el registro. Se conservan las órdenes, su sintaxis y sus efectos. La consola sigue en inglés, como el resto del programa.
 
@@ -9,7 +9,7 @@ El administrador de `mu-login` o `mu-world` debe poder encontrar una orden aunqu
 - **A · Consola compacta.** Completar una palabra a la vez ocupa menos renglones. Para encontrar `ban` hay que saber que pertenece a `account`.
 - **B · Paleta con ayuda.** Buscar por acción permite encontrar `account ban` escribiendo `ban`. La ayuda contigua muestra el uso y un ejemplo antes de elegir. Ocupa más ancho. Es la opción elegida en la comparación.
 
-## Uso propuesto
+## Uso
 
 ```text
 mu-login ❯ account b
