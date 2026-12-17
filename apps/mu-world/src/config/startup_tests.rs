@@ -53,6 +53,38 @@ fn rejects_an_invalid_leave_notice() {
 }
 
 #[test]
+fn worlds_can_limit_the_delay_between_final_save_retries() {
+    use std::time::Duration;
+
+    use crate::presence::PresenceLimits;
+
+    let example = without_obfuscation();
+    let setting = "save_interval_seconds = 60";
+    assert!(example.contains(setting));
+    for (replacement, seconds) in [("", 60), (setting, 60), ("save_interval_seconds = 7", 7)] {
+        let config = parse(&example.replace(setting, replacement)).expect("valid save interval");
+        assert_eq!(
+            PresenceLimits::from(&config).save_interval,
+            Duration::from_secs(seconds)
+        );
+    }
+}
+
+#[test]
+fn refuses_an_invalid_save_interval() {
+    for seconds in ["0", "-1", "4294967296"] {
+        let error = rejected_change(
+            "save_interval_seconds = 60",
+            &format!("save_interval_seconds = {seconds}"),
+        );
+        assert!(
+            error.contains("save_interval_seconds") && error.contains(seconds),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn rejects_identifiers_that_do_not_fit_their_wire_fields() {
     for (original, replacement, field) in [
         ("10209", "102090", "client.version"),

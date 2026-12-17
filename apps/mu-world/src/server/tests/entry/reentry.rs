@@ -9,6 +9,9 @@ use super::wire::Wire;
 use super::{Server, WAIT, login, receive, send, start};
 use crate::presence::{Candidate, OpenPresence, PresenceSession};
 
+const SPAWN: [u8; 4] = [133, 127, 0, 0];
+const WALKED: [u8; 4] = [134, 127, 0, 7];
+
 #[sqlx::test]
 async fn a_second_cut_renews_the_reservation_even_if_the_return_reply_is_lost(pool: sqlx::PgPool) {
     let (server, simulation, address, account) = start(pool, 65_536).await.unwrap();
@@ -34,18 +37,23 @@ async fn a_second_cut_renews_the_reservation_even_if_the_return_reply_is_lost(po
     assert!(simulation.stop().await);
 }
 
-async fn enter(address: SocketAddr) -> Result<(Wire, Vec<Packet>), Box<dyn std::error::Error>> {
+pub(super) async fn enter(address: SocketAddr) -> Result<(Wire, Vec<Packet>), Box<dyn std::error::Error>> {
     let mut client = login(address, "Player", 1).await;
     send(&mut client, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
     assert_eq!(&receive(&mut client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
-    send(&mut client, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
-    let packets = vec![receive(&mut client).await, receive(&mut client).await];
-    assert_eq!(&packets[0].as_bytes()[2..4], &[0xf3, 3]);
-    assert_eq!(&packets[1].as_bytes()[3..5], &[0xf3, 0x10]);
+    let packets = select_knight(&mut client).await?;
     Ok((client, packets))
 }
 
-async fn reservation(server: &Server, account: AccountId) -> (game::PlayerId, Instant) {
+pub(super) async fn select_knight(client: &mut Wire) -> Result<Vec<Packet>, protocol::PacketError> {
+    send(client, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
+    let packets = vec![receive(client).await, receive(client).await];
+    assert_eq!(&packets[0].as_bytes()[2..4], &[0xf3, 3]);
+    assert_eq!(&packets[1].as_bytes()[3..5], &[0xf3, 0x10]);
+    Ok(packets)
+}
+
+pub(super) async fn reservation(server: &Server, account: AccountId) -> (game::PlayerId, Instant) {
     timeout(WAIT, async {
         loop {
             if server.clients.outboxes().is_empty()
@@ -86,9 +94,11 @@ enum Interrupt {
 }
 
 #[sqlx::test]
-async fn cancelling_while_building_the_return_preserves_the_original_reservation(pool: sqlx::PgPool) {
+async fn a_second_cut_before_the_return_entry_preserves_the_completed_walk(pool: sqlx::PgPool) {
     let (server, simulation, address, account) = start(pool, 65_536).await.unwrap();
-    let (first, packets) = enter(address).await.unwrap();
+    let (mut first, packets) = enter(address).await.unwrap();
+    assert_eq!(packets[0].as_bytes()[4..8], SPAWN);
+    walk_east(&mut first).await.unwrap();
     drop(first);
     let before = reservation(&server, account).await;
     let (mut client, session) = returning_session(&server, address, account).await.unwrap();
@@ -104,8 +114,22 @@ async fn cancelling_while_building_the_return_preserves_the_original_reservation
     drop(client);
     drop(session);
     assert_eq!(reservation(&server, account).await, before);
+
+    let mut returned = login(address, "Player", 1).await;
+    let packets = select_knight(&mut returned).await.unwrap();
+    assert_eq!(packets[0].as_bytes()[4..8], WALKED);
+    drop(returned);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
+}
+
+pub(super) async fn walk_east(client: &mut Wire) -> Result<(), protocol::PacketError> {
+    let [x, y, ..] = SPAWN;
+    send(client, Packet::short(0xa3, &[x, y, 0x71, 0x30])?).await;
+    let packet = receive(client).await;
+    assert_eq!(packet.code(), 0xd3);
+    assert_eq!(packet.as_bytes()[5..8], [134, 127, 0x70]);
+    Ok(())
 }
 
 async fn wait_for_turn(world: &super::WorldHandle) {

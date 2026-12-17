@@ -149,6 +149,10 @@ async fn start(
         .create_account("Other", credentials::PASSWORD_HASH, credentials::PERSONAL_CODE_HASH)
         .await?;
     let mut generation = config.load_generation()?;
+    // Make the walking acknowledgement mark a completed step.
+    for map in generation.maps.values_mut() {
+        map.step = Duration::ZERO;
+    }
     let simulation = Simulation::start(&config, &mut generation)?;
     let world = simulation.handle.clone();
     let game = GameServices::new(&config, &generation, database.clone(), world.clone())?;

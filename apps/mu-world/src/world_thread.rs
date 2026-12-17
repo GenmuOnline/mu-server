@@ -54,6 +54,11 @@ pub enum ToWorld {
         introduce: Introduction<PlayerId>,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
     },
+    ValidateArrival {
+        map: MapNumber,
+        cell: Cell,
+        checked: oneshot::Sender<Result<(), EnterError>>,
+    },
     Detach {
         player: PlayerId,
         safe: oneshot::Sender<bool>,
@@ -100,6 +105,7 @@ impl ToWorld {
         match self {
             Self::Enter { .. } => "enter",
             Self::Join { .. } => "join",
+            Self::ValidateArrival { .. } => "validate arrival",
             Self::Detach { .. } => "detach",
             Self::Reattach { .. } => "reattach",
             Self::Walk { .. } | Self::WalkFrom { .. } => "walk",
@@ -162,6 +168,16 @@ impl WorldHandle {
             self.stopping.store(true, Ordering::Release);
         }
         Ok(())
+    }
+
+    pub(crate) async fn validate_arrival(
+        &self,
+        map: MapNumber,
+        cell: Cell,
+    ) -> Result<Result<(), EnterError>, WorldGone> {
+        let (checked, result) = oneshot::channel();
+        self.send(ToWorld::ValidateArrival { map, cell, checked })?;
+        result.await.map_err(|_| WorldGone)
     }
 
     /// Reads the last cell reached without interrupting movement.
@@ -383,6 +399,9 @@ impl Simulation {
                     outbox,
                 };
                 self.enter(arrival, output, entered, introduce);
+            }
+            ToWorld::ValidateArrival { map, cell, checked } => {
+                let _ = checked.send(self.world.validate_arrival(map, cell));
             }
             ToWorld::Detach { player, safe } => reply_if_present(safe, self.detach(player)),
             ToWorld::Reattach {

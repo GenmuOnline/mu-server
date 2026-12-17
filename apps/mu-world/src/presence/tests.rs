@@ -84,6 +84,7 @@ fn a_world_stops_blocking_logins_when_its_renewal_expires() {
 #[test]
 fn safe_zones_have_a_shorter_grace() {
     let limits = PresenceLimits {
+        save_interval: Duration::from_secs(60),
         ping_wait: Duration::from_secs(3),
         world_stale_after: Duration::from_secs(120),
         reconnect_grace: Duration::from_secs(60),

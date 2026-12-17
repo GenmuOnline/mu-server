@@ -1,4 +1,4 @@
-use std::num::NonZeroU64;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -12,6 +12,7 @@ pub struct PresenceConfig {
     pub ping_wait_seconds: NonZeroU64,
     pub world_stale_seconds: NonZeroU64,
     pub reconnect_seconds: NonZeroU64,
+    pub save_interval_seconds: NonZeroU32,
     pub leave_seconds: NonZeroU64,
     pub leave_notice: String,
     pub safe_zone_seconds: NonZeroU64,
@@ -24,6 +25,12 @@ impl Default for PresenceConfig {
             ping_wait_seconds: nonzero_seconds(3),
             world_stale_seconds: nonzero_seconds(120),
             reconnect_seconds: nonzero_seconds(60),
+            save_interval_seconds: const {
+                match NonZeroU32::new(60) {
+                    Some(seconds) => seconds,
+                    None => panic!("checked when compiling"),
+                }
+            },
             safe_zone_seconds: nonzero_seconds(10),
             leave_seconds: nonzero_seconds(5),
             leave_notice: "Leaving in {seconds} s".to_owned(),
@@ -41,6 +48,7 @@ impl From<&super::Config> for PresenceLimits {
             ping_wait: Duration::from_secs(config.ping_wait_seconds.get()),
             world_stale_after: Duration::from_secs(config.world_stale_seconds.get()),
             reconnect_grace: Duration::from_secs(config.reconnect_seconds.get()),
+            save_interval: Duration::from_secs(u64::from(config.save_interval_seconds.get())),
             safe_zone_grace: Duration::from_secs(config.safe_zone_seconds.get()),
         }
     }

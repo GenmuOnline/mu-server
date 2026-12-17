@@ -1,5 +1,5 @@
+use crate::profile::direction_byte;
 use content::{ClassData, Generation};
-use game::Direction;
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::webzen_1_02i::game::{EnterWorld, Inventory};
@@ -99,19 +99,6 @@ fn resource_word(value: f32) -> u16 {
     let exponent = (bits >> 23) - 127;
     let significand = (bits & 0x7f_ffff) | 0x80_0000;
     u16::try_from(significand >> (23 - exponent)).unwrap_or(u16::MAX)
-}
-
-fn direction_byte(facing: Direction) -> u8 {
-    match facing {
-        Direction::NorthWest => 0,
-        Direction::North => 1,
-        Direction::NorthEast => 2,
-        Direction::East => 3,
-        Direction::SouthEast => 4,
-        Direction::South => 5,
-        Direction::SouthWest => 6,
-        Direction::West => 7,
-    }
 }
 
 fn pk_level(reputation: &str) -> u8 {
