@@ -7,6 +7,8 @@ use storage::AccountForLogin;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::{error, trace};
 
+use super::failures::Attempt;
+
 const DUMMY_HASH: &str =
     "$argon2id$v=19$m=19456,t=2,p=1$ZHVtbXktbG9naW4tc2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
@@ -42,6 +44,7 @@ impl PasswordCheck {
         &self,
         password: Option<Secret>,
         account: Option<AccountForLogin>,
+        attempt: Attempt,
     ) -> Option<Option<AccountForLogin>> {
         self.run(move || {
             let password_hash = account
@@ -52,7 +55,11 @@ impl PasswordCheck {
             let matches = Argon2::default()
                 .verify_password(candidate.as_bytes(), password_hash)
                 .is_ok();
-            account.filter(|_| matches && password.is_some())
+            let account = account.filter(|_| matches && password.is_some());
+            if account.is_none() {
+                attempt.fail();
+            }
+            account
         })
         .await
     }

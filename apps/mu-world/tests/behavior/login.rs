@@ -134,6 +134,10 @@ async fn a_full_world_says_so(pool: PgPool) {
     let mut second = greet(&running).await;
     second.login("Second", PASSWORD, VERSION, true).await;
     second.expect_login_result(4).await;
+    let database = database_of(&pool).await;
+    wait_for_listed(&database, |world| world.player_count == 1).await;
+    drop(first);
+    wait_for_listed(&database, |world| world.player_count == 0).await;
 }
 
 #[sqlx::test]
@@ -223,7 +227,7 @@ async fn a_connection_that_never_logs_in_is_closed_after_30_seconds(pool: PgPool
     let running = start(&pool, "login-deadline", "", |config| config).await;
     let mut client = greet(&running).await;
     let started = Instant::now();
-    client.send(Packet::short(0x31, &[]).unwrap()).await;
+    client.keepalive(1).await;
     client.expect_closed(Duration::from_secs(35)).await;
     assert!(started.elapsed() >= Duration::from_secs(29), "{:?}", started.elapsed());
 }

@@ -6,7 +6,7 @@ use protocol::profiles::webzen_1_02i::game::{Login, Notice};
 use protocol::profiles::{ReadError, Secret, WriteError};
 use protocol::{Kind, Packet, TextEncoding};
 use storage::{AccountForLogin, Database};
-use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::error;
 
 use crate::config::Config;
@@ -85,23 +85,46 @@ impl LoginRequest {
         if packet.kind() != Kind::C3 {
             return Err(LoginRefusal::Unencrypted);
         }
-        let (login, password_is_text) = match Login::read(packet, encoding) {
-            Ok(Some(login)) => (login, true),
-            Err(ReadError::NotText { field: "password", .. }) => (
-                Login::read(packet, TextEncoding::Windows1252)
-                    .map_err(Self::refusal_for)?
-                    .ok_or(LoginRefusal::Malformed)?,
-                false,
-            ),
-            Err(error) => return Err(Self::refusal_for(error)),
-            Ok(None) => return Err(LoginRefusal::Malformed),
-        };
+        let login = Self::decode(packet, encoding)?.ok_or(LoginRefusal::Malformed)?;
+        let password = Some(login.password).filter(|password| {
+            let bytes = password.expose().as_bytes();
+            !bytes.is_empty() && bytes.iter().all(u8::is_ascii_graphic)
+        });
         Ok(Self {
             account: login.account,
-            password: password_is_text.then_some(login.password),
+            password,
             version: login.version,
             serial: login.serial,
         })
+    }
+
+    fn account_name(&self) -> Option<&str> {
+        let name = self.account.expose();
+        (!name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric())).then_some(name)
+    }
+
+    fn decode(packet: &Packet, encoding: TextEncoding) -> Result<Option<Login>, LoginRefusal> {
+        let decoded = match Self::decode_password(packet, encoding) {
+            Err(ReadError::NotText { field: "account", .. }) => {
+                let mut body = packet.body().to_vec();
+                // An empty XOR account lets the generated reader recover the version and serial.
+                let Some(first_account_byte) = body.get_mut(1) else {
+                    return Err(LoginRefusal::Malformed);
+                };
+                *first_account_byte = 0xfc;
+                let sanitized = Packet::encrypted_short(packet.code(), &body).map_err(|_| LoginRefusal::Malformed)?;
+                Self::decode_password(&sanitized, encoding)
+            }
+            decoded => decoded,
+        };
+        decoded.map_err(Self::refusal_for)
+    }
+
+    fn decode_password(packet: &Packet, encoding: TextEncoding) -> Result<Option<Login>, ReadError> {
+        match Login::read(packet, encoding) {
+            Err(ReadError::NotText { field: "password", .. }) => Login::read(packet, TextEncoding::Windows1252),
+            decoded => decoded,
+        }
     }
 
     fn refusal_for(error: ReadError) -> LoginRefusal {
@@ -121,7 +144,7 @@ pub(crate) struct LoginService {
     serial: String,
     encoding: TextEncoding,
     attempts_per_connection: usize,
-    failures: Mutex<Failures>,
+    failures: Failures,
     checks: PasswordChecks,
     capacity: Arc<Semaphore>,
     database_notice: Notice,
@@ -139,11 +162,11 @@ impl LoginService {
             serial: config.client.serial.clone(),
             encoding: config.client.text_encoding,
             attempts_per_connection: config.login.attempts_per_connection.get(),
-            failures: Mutex::new(Failures::new(
+            failures: Failures::new(
                 config.login.failure_window(),
                 config.login.failures_per_account.get(),
                 config.login.failures_per_address.get(),
-            )),
+            ),
             checks: PasswordChecks::new(config.login.concurrent_password_checks.get()),
             capacity: Arc::new(Semaphore::new(slots)),
             database_notice: Notice {
@@ -176,20 +199,17 @@ impl LoginService {
             return Err(LoginRefusal::ClientMismatch);
         }
         attempts.next(self.attempts_per_connection)?;
+        let attempt = self.failures.reserve(request.account.expose(), address).await?;
+        let account = match request.account_name() {
+            Some(name) if request.password.is_some() => self.find_account(name).await?,
+            _ => None,
+        };
         let check = self.checks.reserve().await.ok_or(LoginRefusal::DatabaseUnavailable)?;
-        let account_name = request.account.expose();
-        if self.failures.lock().await.reached(account_name, address) {
-            return Err(LoginRefusal::TooManyAttempts);
-        }
-        let account = self.find_account(account_name).await?;
         let verified = check
-            .verify(request.password, account)
+            .verify(request.password, account, attempt)
             .await
             .ok_or(LoginRefusal::DatabaseUnavailable)?;
-        let Some(account) = verified else {
-            self.failures.lock().await.record(account_name, address);
-            return Err(LoginRefusal::InvalidCredentials);
-        };
+        let account = verified.ok_or(LoginRefusal::InvalidCredentials)?;
         if account.is_banned {
             return Err(LoginRefusal::Banned);
         }

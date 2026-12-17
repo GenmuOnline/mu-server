@@ -2,12 +2,14 @@
 
 use crate::config::Config;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
+use crate::registry::Presence as RegistryPresence;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use storage::Database;
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::watch;
+
 use tokio_util::task::AbortOnDropHandle;
 
 use protocol::profiles::webzen_1_02i::game::{self, ClientMessage, Hello, LoginResult};
@@ -19,7 +21,20 @@ const FIRST_PLAYER: usize = 4800;
 const LAST_PLAYER: usize = 0x7fff;
 pub(crate) const MAX_CONNECTIONS: usize = LAST_PLAYER - FIRST_PLAYER + 1;
 
+pub(crate) struct Place {
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    registry: watch::Sender<RegistryPresence>,
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.registry
+            .send_modify(|row| row.player_count = row.player_count.saturating_sub(1));
+    }
+}
+
 pub(super) struct Services {
+    registry: watch::Sender<RegistryPresence>,
     login: LoginService,
     version: String,
     encoding: TextEncoding,
@@ -27,8 +42,18 @@ pub(super) struct Services {
 }
 
 impl Services {
-    pub(super) fn new(config: &Config, database: Database) -> Self {
+    fn try_admit(&self) -> Option<Place> {
+        let permit = self.login.try_admit()?;
+        self.registry.send_modify(|row| row.player_count += 1);
+        Some(Place {
+            _permit: permit,
+            registry: self.registry.clone(),
+        })
+    }
+
+    pub(super) fn new(config: &Config, registry: watch::Sender<RegistryPresence>, database: Database) -> Self {
         Self {
+            registry,
             login: LoginService::new(database, config),
             version: config.client.version.clone(),
             encoding: config.client.text_encoding,
@@ -65,7 +90,8 @@ impl Clients {
             outbox.close();
         }
         let pending = outbox.clone();
-        let deadline = tokio::time::sleep(services.login_timeout);
+        let expires = tokio::time::Instant::now() + services.login_timeout;
+        let deadline = tokio::time::sleep_until(expires);
         let timeout = AbortOnDropHandle::new(tokio::spawn(async move {
             deadline.await;
             pending.close();
@@ -78,6 +104,7 @@ impl Clients {
             address,
             state: State::Greeted {
                 attempts: LoginAttempts::default(),
+                expires,
                 _timeout: timeout,
             },
         }
@@ -109,10 +136,11 @@ pub(super) struct GameSession {
 enum State {
     Greeted {
         attempts: LoginAttempts,
+        expires: tokio::time::Instant,
         _timeout: AbortOnDropHandle<()>,
     },
     LoggedIn {
-        _place: OwnedSemaphorePermit,
+        _place: Place,
     },
 }
 
@@ -157,13 +185,17 @@ impl Session for GameSession {
 
 impl GameSession {
     async fn log_in(&mut self, packet: &Packet) -> Flow {
-        let State::Greeted { attempts, .. } = &mut self.state else {
+        let State::Greeted { attempts, expires, .. } = &mut self.state else {
             return Flow::Close(CloseReason::BadPacket);
         };
         let service = &self.services.login;
-        match service.authenticate(packet, self.address, attempts).await {
+        let result = service.authenticate(packet, self.address, attempts).await;
+        if tokio::time::Instant::now() >= *expires || self.outbox.is_closed() {
+            return Flow::Close(CloseReason::NeverAsked);
+        }
+        match result {
             Ok(authenticated) => {
-                let Some(place) = service.try_admit() else {
+                let Some(place) = self.services.try_admit() else {
                     return login_result(4);
                 };
                 tracing::debug!(account = ?authenticated.account.id, "account admitted");

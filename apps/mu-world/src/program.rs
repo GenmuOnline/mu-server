@@ -243,8 +243,8 @@ impl Program<'_> {
         if changed.is_err() {
             return Reply::Stop(StopReason::WorldStopped);
         }
-        self.presence
-            .send_modify(|current| current.player_count = *count.borrow_and_update());
+        // The simulation reports its liveness. Admission also counts players in character selection.
+        count.borrow_and_update();
         Reply::Continue
     }
 
@@ -260,7 +260,7 @@ impl Program<'_> {
         if *self.registration.borrow_and_update() != Registration::Registered {
             return Reply::Continue;
         }
-        match Server::start(&self.config, self.database.clone()).await {
+        match Server::start(self.presence.clone(), &self.config, self.database.clone()).await {
             Ok(server) => {
                 self.server = Some(server);
                 self.presence.send_modify(|current| current.is_accepting_players = true);
