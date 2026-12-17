@@ -3,12 +3,48 @@ use std::time::Duration;
 use sqlx::PgPool;
 
 use super::{
-    FIRST_POSITION, NEXT, WALKED_POSITION, assert_version, playing, position, request_exit, wait_for_position, walk,
+    FAR, FIRST_POSITION, NEXT, WALKED_POSITION, assert_version, playing, position, request_exit, return_after_logout,
+    wait_for_position, walk,
 };
-use crate::login::log_text;
-use crate::program::{Running, wait_for_exit};
+use crate::login::{log_text, start};
+use crate::program::{Running, assert_left_closed, send_terminate, wait_for_exit};
 use crate::support::{WAIT, cut_database_connections, session_count};
-use crate::world::Player;
+use crate::world::{Player, seed};
+
+async fn wait_for_disconnect(world: &Running) {
+    tokio::time::timeout(WAIT, async {
+        while !log_text(world).contains("connection closed") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the world must see the disconnect before shutdown");
+}
+
+#[sqlx::test]
+async fn sigterm_saves_both_the_retained_character_and_the_one_still_online(pool: PgPool) {
+    seed(&pool, "Second", "Other", FAR).await;
+    let log = "[log]\nlevel = \"debug\"\ndirectory = \"logs\"";
+    let (mut world, mut first) = playing(&pool, "save-shutdown", log).await;
+    walk(&mut first).await;
+    drop(first);
+    wait_for_disconnect(&world).await;
+
+    let mut second = Player::login(&world, "Second", false).await;
+    second.enter("Other", FAR).await;
+    second.step_east(FAR, false).await;
+    second.sees_move(second.key, [221, 110], 0x70).await;
+    assert_eq!(session_count(&pool).await, 2);
+    send_terminate(&world);
+    assert!(wait_for_exit(&mut world).success());
+    assert_left_closed(&pool).await;
+    assert_eq!(session_count(&pool).await, 0);
+
+    let restarted = start(&pool, "after-save-shutdown", "", |config| config).await;
+    return_after_logout(&restarted).await;
+    let mut returned = Player::login(&restarted, "Second", false).await;
+    returned.enter("Other", [221, 110]).await;
+}
 
 #[sqlx::test]
 async fn a_failed_logout_saves_after_the_database_recovers_without_another_login(pool: PgPool) {

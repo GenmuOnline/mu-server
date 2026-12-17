@@ -146,7 +146,12 @@ impl Presence {
     }
 
     pub(crate) async fn shutdown(&self) {
+        // Keep detached accounts alive when the grace timers are cancelled.
+        let accounts = self.0.accounts.live();
         self.0.jobs.drain().await;
+        if !self.0.simulation_lost.is_cancelled() {
+            self.flush_accounts(accounts).await;
+        }
     }
 
     pub(crate) async fn open(&self, account: AccountId, candidate: Candidate) -> Result<OpenPresence, StorageError> {

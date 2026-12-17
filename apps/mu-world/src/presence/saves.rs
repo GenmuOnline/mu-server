@@ -294,3 +294,34 @@ impl Presence {
         }
     }
 }
+
+impl Presence {
+    pub(super) async fn flush_accounts(&self, accounts: Vec<Arc<Account>>) {
+        let mut pending = tokio::task::JoinSet::new();
+        for account in accounts {
+            let presence = self.clone();
+            pending.spawn(async move { presence.flush_account(account).await });
+        }
+        while let Some(result) = pending.join_next().await {
+            if let Err(error) = result {
+                warn!(%error, "a final position task stopped");
+                self.0.jobs.failed.cancel();
+            }
+        }
+    }
+
+    async fn flush_account(&self, account: Arc<Account>) {
+        let Some(owner) = account.owner.lock().await.take() else {
+            return;
+        };
+        let played = match owner.state {
+            OwnerState::Online(link) => link.playing.lock().await.take().map(|playing| playing.played().clone()),
+            OwnerState::Detached(detached) => Some(detached.played.clone()),
+        };
+        if let Some(played) = played {
+            self.finish_position(&played, owner.token, AfterSave::CloseSession)
+                .await;
+            self.remove_player(Some(played.player));
+        }
+    }
+}

@@ -95,7 +95,7 @@ enum Interrupt {
 
 #[sqlx::test]
 async fn a_second_cut_before_the_return_entry_preserves_the_completed_walk(pool: sqlx::PgPool) {
-    let (server, simulation, address, account) = start(pool, 65_536).await.unwrap();
+    let (server, simulation, address, account) = start(pool.clone(), 65_536).await.unwrap();
     let (mut first, packets) = enter(address).await.unwrap();
     assert_eq!(packets[0].as_bytes()[4..8], SPAWN);
     walk_east(&mut first).await.unwrap();
@@ -121,6 +121,7 @@ async fn a_second_cut_before_the_return_entry_preserves_the_completed_walk(pool:
     drop(returned);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
+    assert_eq!(saved_position(&pool).await.unwrap(), (0, 134, 127, 7));
 }
 
 pub(super) async fn walk_east(client: &mut Wire) -> Result<(), protocol::PacketError> {
@@ -130,6 +131,12 @@ pub(super) async fn walk_east(client: &mut Wire) -> Result<(), protocol::PacketE
     assert_eq!(packet.code(), 0xd3);
     assert_eq!(packet.as_bytes()[5..8], [134, 127, 0x70]);
     Ok(())
+}
+
+async fn saved_position(pool: &sqlx::PgPool) -> Result<(i16, i16, i16, i16), sqlx::Error> {
+    sqlx::query_as("SELECT map_number, position_x, position_y, facing_direction FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
 }
 
 async fn wait_for_turn(world: &super::WorldHandle) {

@@ -11,6 +11,7 @@ use crate::world::{OPEN_CELL, Player, seed};
 
 mod recovery;
 mod selection;
+mod shutdown;
 
 const NEXT: [u8; 2] = [179, 116];
 const FAR: [u8; 2] = [220, 110];
