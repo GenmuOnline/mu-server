@@ -6,8 +6,8 @@ mod probe;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use crate::session::Place;
@@ -58,6 +58,7 @@ pub(crate) struct Candidate {
 pub(crate) enum OpenPresence {
     Opened(PresenceSession),
     AlreadyOpen,
+    WorldTaken,
     Full,
     Cancelled,
 }
@@ -86,6 +87,7 @@ struct WorldPresence {
     accounts: Arc<Accounts>,
     cuts: Cuts,
     jobs: Jobs,
+    world_taken: Once,
 }
 
 #[derive(Clone)]
@@ -108,6 +110,7 @@ impl Presence {
             accounts: Arc::default(),
             cuts: Cuts::default(),
             jobs: Jobs::default(),
+            world_taken: Once::new(),
         }))
     }
 
@@ -223,6 +226,7 @@ impl Presence {
         )
         .await?;
         match opening {
+            Opening::WorldTaken => Ok(self.world_taken()),
             Opening::Opened(token) => {
                 self.discard(current.take());
                 let permit = (attempt.candidate.admit)();
@@ -283,6 +287,7 @@ impl Presence {
         )
         .await?;
         Ok(match takeover {
+            Takeover::WorldTaken => self.world_taken(),
             Takeover::Changed => Claim::Changed,
             Takeover::Replaced(token) => Claim::Owned {
                 token,
@@ -290,6 +295,16 @@ impl Presence {
                 permit,
             },
         })
+    }
+
+    fn world_taken(&self) -> Claim {
+        self.0.world_taken.call_once(|| {
+            warn!(
+                world = self.0.world_id.number(),
+                "refusing logins after another run took the world"
+            );
+        });
+        Claim::Refused(OpenPresence::WorldTaken)
     }
 
     fn discard(&self, owner: Option<Owner>) {

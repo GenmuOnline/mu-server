@@ -108,6 +108,33 @@ async fn a_session_of_a_living_world_does(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_replaced_world_refuses_logins_without_reporting_a_database_failure(pool: PgPool) {
+    account(&pool, "Player").await;
+    let settings = "[registry]\nrenew_seconds = 60\ntakeover_seconds = 120\n[log]\ndirectory = \"logs\"";
+    let mut running = start(&pool, "world-taken", settings, |config| config).await;
+    sqlx::query("UPDATE worlds SET run_id = gen_random_uuid() WHERE id = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for _ in 0..2 {
+        let mut client = greet(&running).await;
+        request_login(&mut client).await;
+        client.expect_closed(WAIT).await;
+    }
+    assert_eq!(session_count(&pool).await, 0);
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+    let log = log_text(&running);
+    assert!(!log.contains("cannot open account session"), "{log}");
+    assert_eq!(
+        log.matches("refusing logins after another run took the world").count(),
+        1,
+        "{log}"
+    );
+}
+
+#[sqlx::test]
 async fn every_cut_is_logged_with_who_closed_and_the_last_message(pool: PgPool) {
     account(&pool, "Player").await;
     let mut running = start(&pool, "logged-cut", "[log]\ndirectory = \"logs\"", |config| config).await;

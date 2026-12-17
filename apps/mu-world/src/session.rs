@@ -299,7 +299,7 @@ impl GameSession {
             }
             Ok(OpenPresence::AlreadyOpen) => login_result(3),
             Ok(OpenPresence::Full) => login_result(4),
-            Ok(OpenPresence::Cancelled) => Flow::Close(CloseReason::Refused),
+            Ok(OpenPresence::WorldTaken | OpenPresence::Cancelled) => Flow::Close(CloseReason::Refused),
             Err(problem) => {
                 error!(%problem, "cannot open account session");
                 self.refuse_login(LoginRefusal::DatabaseUnavailable)
