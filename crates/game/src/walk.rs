@@ -1,0 +1,57 @@
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use crate::{Cell, Direction, MapRules};
+
+/// A requested walk or, with no steps, a turn in place.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Path {
+    /// Reported starting cell.
+    pub from: Cell,
+    /// Directions to take in order.
+    pub steps: Vec<Direction>,
+    /// Facing to announce for this walk or turn.
+    pub facing: Direction,
+}
+
+#[derive(Default)]
+pub(crate) struct Walk {
+    steps: VecDeque<(Duration, Cell)>,
+}
+
+impl Walk {
+    pub(crate) fn plan(path: &Path, from: Cell, rules: &MapRules, now: Duration) -> Option<(Cell, Self)> {
+        if !from.within_distance(path.from, rules.start_tolerance_cells) {
+            return None;
+        }
+        let origin = if path.steps.is_empty() { from } else { path.from };
+        if !from.cells_to(origin).all(|cell| rules.terrain.can_walk(cell)) {
+            return None;
+        }
+
+        let mut steps = VecDeque::new();
+        let mut cell = origin;
+        let mut due = now;
+        for &direction in &path.steps {
+            cell = cell.step(direction)?;
+            if !rules.terrain.can_walk(cell) {
+                return None;
+            }
+            due = due.checked_add(rules.step)?;
+            steps.push_back((due, cell));
+        }
+        Some((origin, Self { steps }))
+    }
+
+    pub(crate) fn target(&self) -> Option<Cell> {
+        self.steps.back().map(|&(_, cell)| cell)
+    }
+
+    pub(crate) fn due(&self) -> Option<Duration> {
+        self.steps.front().map(|&(due, _)| due)
+    }
+
+    pub(crate) fn take_step(&mut self) -> Option<Cell> {
+        self.steps.pop_front().map(|(_, cell)| cell)
+    }
+}

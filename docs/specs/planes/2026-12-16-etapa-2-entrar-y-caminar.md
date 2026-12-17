@@ -109,7 +109,7 @@ Los que dicen «propuesta» no tienen otra base que el criterio de Claude.
 | Personaje borrado | 30 días, con el nombre reservado | Punto 9, y el usuario |
 | Cola de salida por jugador; mensajes por jugador en una vuelta; pedidos por segundo | 64 KiB; 20; 50 | Propuesta; se ajustan en la tarea 22 |
 | Distancia tolerada entre donde el cliente dice estar y donde está | 3 celdas | Propuesta |
-| Alcance de la vista; tiempo por paso; pedido más largo | 15 celdas; sin tiempo por paso, pero no menos de 100 ms entre pedidos; 14 pasos | [La evidencia](../evidencia/gameserver.md#lo-que-no-es-paquete). La vista del original es una caja de 15 celdas más un cuadrilátero que no se midió en el cable |
+| Alcance de la vista; tiempo por paso; pedido más largo | 15 celdas, intervalo por paso configurable y 14 pasos por pedido | [La evidencia](../evidencia/gameserver.md#lo-que-no-es-paquete). Los 100 ms del receptor son entre pedidos. La vista original agrega un cuadrilátero que no se midió en el cable |
 
 ## En qué fijarse al revisar
 
@@ -497,7 +497,7 @@ impl World {
 - Las direcciones son las del cliente: 0 (−1, −1), 1 (0, −1), 2 (1, −1), 3 (1, 0), 4 (1, 1), 5 (0, 1), 6 (−1, 1) y 7 (−1, 0).
 - Cada mapa es dueño de sus jugadores y de su grilla. El personaje avanza una celda por cada tiempo de paso; `Walking` avisa una vez, con la celda final.
 
-- [ ] **Paso 1: pruebas que fallan**
+- [x] **Paso 1: pruebas que fallan**
 
 ```rust
 #[test] fn two_players_in_view_see_each_other_appear()
@@ -514,7 +514,7 @@ impl World {
 proptest! { fn whatever_the_paths_nobody_stands_on_a_blocked_cell(..) }
 ```
 
-- [ ] **Paso 2:** `cargo test -p game`. Falla. **Paso 3:** implementar, con `slotmap` para los identificadores (consultar su documentación con Context7). **Paso 4:** pasa. **Paso 5:** commit `game: who sees whom, and walking`.
+- [x] **Paso 2:** `cargo test -p game`. Falla. **Paso 3:** implementar, con `slotmap` para los identificadores (consultar su documentación con Context7). **Paso 4:** pasa. **Paso 5:** commit `game: who sees whom, and walking`.
 
 ### Tarea 11: `content`, los datos de la generación
 

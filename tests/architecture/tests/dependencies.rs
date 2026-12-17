@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 const ALLOWED: &[(&str, &[&str])] = &[
     ("architecture", &[]),
+    ("game", &[]),
     ("protocol", &[]),
     ("obfuscation", &["protocol"]),
     ("runtime", &["protocol"]),
