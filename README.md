@@ -19,6 +19,8 @@ export DATABASE_URL='postgres://postgres:<password>@127.0.0.1:5432/mu'  # replac
 cargo test
 ```
 
+With [`just`](https://github.com/casey/just), `just check` starts PostgreSQL, checks the style and the lints, and runs the tests with and without obfuscation. It reads the password from `POSTGRES_PASSWORD` in `.env`, unless `DATABASE_URL` is already exported. `just` lists every recipe, including `login` and `world` to run the servers.
+
 ## Refresh SQLx query metadata
 
 After changing a SQLx query or the schema, point `DATABASE_URL` to your development database. From the repository root, use SQLx CLI 0.9.1 to apply migrations and regenerate `.sqlx/`. Commit any metadata changes with the query or migration.

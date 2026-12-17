@@ -39,6 +39,8 @@ cargo deny check                                # licenses; requires cargo-deny
 docs/specs/sql/check_schema.sh                  # schema; requires Docker and Node
 ```
 
+`just` lists these commands as recipes, and `just check` runs the ones every change needs. The `justfile` and the block above say the same thing: change both.
+
 CI runs the checks related to the files that changed; documents alone only run `changes`. The rules of `main` are in `.github/rulesets/main.json`. Run them all before pushing code. Never silence a lint to get it green: fix the code, or ask.
 
 ## Architecture
