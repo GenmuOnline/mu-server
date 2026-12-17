@@ -16,9 +16,15 @@ enum Acceptance {
     #[default]
     Enter,
     Tab,
-    Right {
-        keep_open: bool,
-    },
+    Right,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuVisibility {
+    Closed,
+    Opening,
+    OpeningWithText,
+    Open,
 }
 
 pub(super) struct Palette {
@@ -26,14 +32,14 @@ pub(super) struct Palette {
     theme: ConsoleTheme,
     settings: MenuSettings,
     search: Search,
+    line: String,
+    cursor: usize,
     width: u16,
     rows: u16,
-    active: bool,
-    opening: bool,
-    selected: usize,
+    visibility: MenuVisibility,
+    picked: Option<usize>,
     acceptance: Acceptance,
     accept_value: [Suggestion; 1],
-    can_accept: bool,
     missing: Option<&'static str>,
     right_prefix: Option<&'static str>,
 }
@@ -45,14 +51,14 @@ impl Palette {
             theme,
             settings: MenuSettings::default().with_name(NAME).with_marker(indicator),
             search: search(commands, "", 0),
+            line: String::new(),
+            cursor: 0,
             width: 0,
             rows: 0,
-            active: false,
-            opening: false,
-            selected: 0,
+            visibility: MenuVisibility::Closed,
+            picked: None,
             acceptance: Acceptance::default(),
             accept_value: [Suggestion::default()],
-            can_accept: false,
             missing: None,
             right_prefix: None,
         }
@@ -61,10 +67,13 @@ impl Palette {
     fn refresh(&mut self, editor: &Editor) {
         let line = editor.get_buffer();
         let cursor = editor.line_buffer().insertion_point();
-        let search = search(self.commands, line, cursor);
-        if self.search.replace != search.replace || self.search.choices != search.choices {
-            self.selected = 0;
+        if self.cursor != cursor || self.line != line {
+            self.picked = None;
+            self.cursor = cursor;
+            self.line.clear();
+            self.line.push_str(line);
         }
+        let search = search(self.commands, line, cursor);
         self.missing = search
             .exact
             .filter(|_| search.missing)
@@ -79,30 +88,49 @@ impl Palette {
             None
         };
         self.search = search;
-        self.can_accept = match self.acceptance {
+        if self.search.choices.is_empty()
+            || (self.visibility == MenuVisibility::OpeningWithText && line.trim().is_empty())
+            || (self.visibility == MenuVisibility::Opening
+                && matches!(self.acceptance, Acceptance::Right)
+                && self.right_completion().is_none())
+        {
+            self.visibility = MenuVisibility::Closed;
+        }
+    }
+
+    fn can_accept(&self) -> bool {
+        match self.acceptance {
             Acceptance::Enter => {
                 self.search.missing
-                    || (self.search.exact.is_none() && !line.trim().is_empty() && !self.search.choices.is_empty())
+                    || self.picked_different_command()
+                    || (self.search.exact.is_none() && self.search.completes_on_enter)
             }
             Acceptance::Tab => !self.search.choices.is_empty(),
-            Acceptance::Right { .. } => self.right_completion().is_some(),
-        };
-        self.active &= match self.acceptance {
-            Acceptance::Right { keep_open: false } => self.can_accept,
-            _ => !self.search.choices.is_empty(),
-        };
+            Acceptance::Right => self.right_completion().is_some(),
+        }
+    }
+
+    fn selected(&self) -> usize {
+        self.picked.unwrap_or_default()
+    }
+
+    fn picked_different_command(&self) -> bool {
+        self.picked
+            .is_some_and(|index| self.search.choices.get(index).copied() != self.search.exact)
     }
 
     fn right_completion(&self) -> Option<&'static str> {
-        let name = self.search.choices.get(self.selected)?.name;
+        let name = self.search.choices.get(self.selected())?.name;
         strip_prefix(name, self.right_prefix?)?;
         Some(name)
     }
 
     fn move_selection(&mut self, forward: bool) {
-        let count = self.search.choices.len().max(1);
-        let offset = if forward { 1 } else { count - 1 };
-        self.selected = (self.selected + offset) % count;
+        let count = self.search.choices.len();
+        if count != 0 {
+            let offset = if forward { 1 } else { count - 1 };
+            self.picked = Some((self.selected() + offset) % count);
+        }
     }
 
     fn render(&self, width: u16, rows: u16, theme: ConsoleTheme) -> String {
@@ -112,22 +140,22 @@ impl Palette {
         };
         if rows == 1
             && let Some(argument) = self.missing
-            && let Some(command) = self.search.choices.get(self.selected)
+            && let Some(command) = self.search.choices.get(self.selected())
         {
             return display::selection_notice(command, width, theme, argument);
         }
         if rows < 2 {
-            return display::render(&self.search.choices, self.selected, width, rows, options);
+            return display::render(&self.search.choices, self.selected(), width, rows, options);
         }
         if let Some(argument) = self.missing {
             let status: String = format!("  Missing {argument}")
                 .chars()
                 .take(usize::from(width))
                 .collect();
-            let menu = display::render(&self.search.choices, self.selected, width, rows - 1, options);
+            let menu = display::render(&self.search.choices, self.selected(), width, rows - 1, options);
             return format!("{menu}\r\n{status}");
         }
-        display::render(&self.search.choices, self.selected, width, rows, options)
+        display::render(&self.search.choices, self.selected(), width, rows, options)
     }
 }
 
@@ -170,40 +198,49 @@ impl Menu for Palette {
     }
 
     fn is_active(&self) -> bool {
-        self.active
+        self.visibility != MenuVisibility::Closed
     }
 
     fn set_active(&mut self, active: bool) {
-        self.active = active;
+        self.visibility = if active {
+            MenuVisibility::Opening
+        } else {
+            MenuVisibility::Closed
+        };
     }
 
     fn is_visible(&self) -> bool {
-        self.active && !self.search.choices.is_empty()
+        self.is_active() && !self.search.choices.is_empty()
     }
 
     fn on_activate(&mut self) {
-        self.acceptance = Acceptance::Enter;
-        self.opening = true;
+        self.clear_input();
     }
 
     fn clear_input(&mut self) {
-        self.selected = 0;
+        self.picked = None;
         self.acceptance = Acceptance::default();
     }
 
     fn menu_event(&mut self, event: MenuEvent) {
         self.handle_menu_event(&event);
         match event {
-            MenuEvent::MoveUp | MenuEvent::PreviousElement => self.move_selection(false),
+            MenuEvent::MoveUp => self.move_selection(false),
             MenuEvent::MoveDown => self.move_selection(true),
-            MenuEvent::MoveLeft => self.acceptance = Acceptance::Enter,
-            MenuEvent::MoveRight => {
-                self.acceptance = Acceptance::Right {
-                    keep_open: !self.opening,
-                };
+            MenuEvent::MoveLeft => {
+                self.acceptance = Acceptance::Enter;
+                if self.visibility == MenuVisibility::Opening {
+                    self.visibility = MenuVisibility::OpeningWithText;
+                }
             }
-            MenuEvent::NextElement => self.opening = false,
+            MenuEvent::MoveRight => self.acceptance = Acceptance::Right,
+            MenuEvent::NextElement if self.is_active() => self.visibility = MenuVisibility::Open,
             MenuEvent::NextPage => self.acceptance = Acceptance::Tab,
+            MenuEvent::Edit(_) => self.clear_input(),
+            MenuEvent::PreviousElement => {
+                self.clear_input();
+                self.visibility = MenuVisibility::OpeningWithText;
+            }
             _ => {}
         }
     }
@@ -228,7 +265,7 @@ impl Menu for Palette {
     }
 
     fn reset_position(&mut self) {
-        self.selected = 0;
+        self.picked = None;
     }
 
     fn update_working_details(&mut self, editor: &mut Editor, completer: &mut dyn Completer, painter: &Painter) {
@@ -240,24 +277,24 @@ impl Menu for Palette {
     fn replace_in_buffer(&self, editor: &mut Editor) {
         let replace = self.search.replace.clone();
         let (span, text, append_space) = match self.acceptance {
-            Acceptance::Right { .. } => {
+            Acceptance::Right => {
                 let line = editor.get_buffer();
-                let Some(suffix) = suffix(self.search.choices.get(self.selected), line) else {
+                let Some(suffix) = suffix(self.search.choices.get(self.selected()), line) else {
                     return;
                 };
                 (line.len()..line.len(), suffix, false)
             }
-            Acceptance::Enter if self.search.exact.is_some() => return,
+            Acceptance::Enter if self.search.exact.is_some() && !self.picked_different_command() => return,
             Acceptance::Tab
                 if self
                     .search
                     .exact
-                    .is_some_and(|exact| Some(&exact) == self.search.choices.get(self.selected)) =>
+                    .is_some_and(|exact| Some(&exact) == self.search.choices.get(self.selected())) =>
             {
                 return;
             }
             _ => {
-                let Some(command) = self.search.choices.get(self.selected) else {
+                let Some(command) = self.search.choices.get(self.selected()) else {
                     return;
                 };
                 let append_space =
@@ -299,7 +336,7 @@ impl Menu for Palette {
 
     fn get_values(&self) -> &[Suggestion] {
         // Reedline uses this slice to decide whether Enter is consumed by the menu.
-        if self.can_accept { &self.accept_value } else { &[] }
+        if self.can_accept() { &self.accept_value } else { &[] }
     }
 }
 
@@ -347,8 +384,133 @@ mod tests {
         let mut palette = Palette::new(COMMANDS, ConsoleTheme::Mono, "");
         let mut editor = entered("ban", 3);
         palette.refresh(&editor);
+        assert!(!palette.get_values().is_empty());
         palette.replace_in_buffer(&mut editor);
         assert_eq!(editor.get_buffer(), "account ban ");
+    }
+
+    #[test]
+    fn enter_submits_summary_and_ordered_letter_queries_as_typed() {
+        for line in ["stop", "sd", "lift"] {
+            let mut palette = Palette::new(COMMANDS, ConsoleTheme::Mono, "");
+            palette.refresh(&entered(line, line.len()));
+            assert!(palette.get_values().is_empty(), "{line}");
+        }
+    }
+
+    #[test]
+    fn explicitly_picking_a_summary_or_ordered_letter_match_allows_enter() {
+        for line in ["stop", "sd"] {
+            let mut palette = Palette::new(COMMANDS, ConsoleTheme::Mono, "");
+            let mut editor = entered(line, line.len());
+            palette.refresh(&editor);
+            palette.menu_event(MenuEvent::MoveDown);
+            assert!(!palette.get_values().is_empty(), "{line}");
+            palette.replace_in_buffer(&mut editor);
+            assert_eq!(editor.get_buffer(), "shutdown");
+        }
+    }
+
+    #[test]
+    fn editing_clears_the_arrow_selection_even_when_the_same_choice_matches() {
+        let mut palette = Palette::new(COMMANDS, ConsoleTheme::Mono, "");
+        palette.refresh(&entered("stop", 4));
+        palette.menu_event(MenuEvent::MoveDown);
+        palette.menu_event(MenuEvent::Edit(false));
+        palette.refresh(&entered("STOP", 4));
+        assert!(palette.get_values().is_empty());
+    }
+
+    #[test]
+    fn moving_the_cursor_clears_a_pick_even_when_the_same_choice_matches() {
+        let mut palette = Palette::new(COMMANDS, ConsoleTheme::Mono, "");
+        palette.refresh(&entered("stop", 4));
+        palette.menu_event(MenuEvent::MoveDown);
+        palette.refresh(&entered("stop", 3));
+        assert!(palette.get_values().is_empty());
+    }
+
+    #[test]
+    fn a_recalled_line_does_not_inherit_the_previous_search_pick() {
+        let mut palette = Palette::new(COMMANDS, ConsoleTheme::Mono, "");
+        palette.refresh(&entered("stop", 4));
+        palette.menu_event(MenuEvent::MoveDown);
+        palette.refresh(&entered("iate", 4));
+        assert!(palette.get_values().is_empty());
+    }
+
+    #[test]
+    fn enter_completes_a_path_prefix() {
+        let mut palette = Palette::new(COMMANDS, ConsoleTheme::Mono, "");
+        let mut editor = entered("s", 1);
+        palette.refresh(&editor);
+        assert!(!palette.get_values().is_empty());
+        palette.replace_in_buffer(&mut editor);
+        assert_eq!(editor.get_buffer(), "status");
+    }
+
+    #[test]
+    fn enter_corrects_one_typo_in_a_family_and_preserves_arguments() {
+        let mut palette = Palette::new(COMMANDS, ConsoleTheme::Mono, "");
+        let mut editor = entered("acount ban Nóra", "acount ban Nóra".len());
+        palette.refresh(&editor);
+        assert!(!palette.get_values().is_empty());
+        palette.replace_in_buffer(&mut editor);
+        assert_eq!(editor.get_buffer(), "account ban Nóra");
+    }
+
+    #[test]
+    fn enter_completes_an_explicit_pick_different_from_the_exact_command() {
+        let mut palette = Palette::new(&COMMANDS[1..], ConsoleTheme::Mono, "");
+        let mut editor = entered("shutdown", 0);
+        palette.refresh(&editor);
+        palette.menu_event(MenuEvent::MoveDown);
+        palette.menu_event(MenuEvent::MoveUp);
+        assert!(!palette.get_values().is_empty());
+        palette.replace_in_buffer(&mut editor);
+        assert_eq!(editor.get_buffer(), "status");
+    }
+
+    #[test]
+    fn entering_an_explicit_pick_from_the_empty_catalog_only_inserts_its_path() {
+        let mut palette = Palette::new(&COMMANDS[1..], ConsoleTheme::Mono, "");
+        let mut editor = entered("", 0);
+        palette.menu_event(MenuEvent::Activate(false));
+        palette.refresh(&editor);
+        palette.menu_event(MenuEvent::NextElement);
+        palette.menu_event(MenuEvent::MoveDown);
+        palette.menu_event(MenuEvent::MoveLeft);
+        palette.refresh(&editor);
+        assert!(!palette.get_values().is_empty());
+        palette.replace_in_buffer(&mut editor);
+        assert_eq!(editor.get_buffer(), "shutdown");
+    }
+
+    #[test]
+    fn editing_to_an_ordered_letter_query_discards_a_pick_for_a_prefix() {
+        let mut palette = Palette::new(&COMMANDS[1..], ConsoleTheme::Mono, "");
+        palette.refresh(&entered("s", 1));
+        palette.menu_event(MenuEvent::MoveDown);
+        palette.menu_event(MenuEvent::PreviousElement);
+        palette.refresh(&entered("sd", 2));
+        assert!(palette.get_values().is_empty());
+    }
+
+    #[test]
+    fn only_tab_opens_the_catalog_on_a_blank_prompt() {
+        let mut palette = Palette::new(COMMANDS, ConsoleTheme::Mono, "");
+        for line in ["", "  "] {
+            let editor = entered(line, line.len());
+            palette.menu_event(MenuEvent::Activate(false));
+            palette.menu_event(MenuEvent::PreviousElement);
+            palette.refresh(&editor);
+            assert!(!palette.is_visible(), "{line:?}");
+
+            palette.menu_event(MenuEvent::Activate(false));
+            palette.refresh(&editor);
+            assert!(palette.is_visible(), "{line:?}");
+            palette.menu_event(MenuEvent::Deactivate);
+        }
     }
 
     #[test]

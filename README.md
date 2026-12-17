@@ -114,7 +114,9 @@ Both programs list their commands and arguments with `help`. In a terminal, pres
 | Tab | Complete the selected command. Supply your own arguments. |
 | → | Finish a matching prefix at the end of the line. The footer shows the match when space allows. |
 | Esc | Close the menu and keep the line. |
-| Enter | Complete a partial match. Submit a complete command. If a required argument is missing, the editor keeps the line and names the missing argument. |
+| Enter | Complete a command prefix, an action or its prefix, a one-letter correction to the command family, or a choice selected with ↑ / ↓. Otherwise submit the line as typed. A missing required argument keeps the line open. |
+
+Matches found only in a description or by letters in order require Tab or an explicit selection. For example, typing `stop` and pressing Enter reports an unknown command. In `mu-login`, `lift` highlights `account unban` first.
 
 Examples are for reference only. Check optional arguments before pressing Enter. A bare `shutdown` stops the world immediately and `account ban Nora` keeps the ban until you lift it. Enter passwords and personal codes only at their private prompts.
 

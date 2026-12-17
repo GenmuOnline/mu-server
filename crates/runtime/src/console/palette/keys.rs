@@ -41,12 +41,13 @@ impl EditMode for PaletteKeys {
     fn parse_event(&mut self, event: ReedlineRawEvent) -> ReedlineEvent {
         let event = self.0.parse_event(event);
         match event {
-            ReedlineEvent::Edit(_) => with_history_fallback(vec![event.clone(), open_visible_menu()], event),
+            ReedlineEvent::Edit(_) => with_history_fallback(vec![event.clone(), open_menu_with_text()], event),
+            ReedlineEvent::SearchHistory => with_history_fallback(vec![ReedlineEvent::Esc, event.clone()], event),
             ReedlineEvent::Enter => with_history_fallback(
                 vec![
                     open_menu(),
                     on_menu(ReedlineEvent::MenuLeft, event.clone()),
-                    open_visible_menu(),
+                    open_menu_with_text(),
                 ],
                 event,
             ),
@@ -74,6 +75,11 @@ fn open_menu() -> ReedlineEvent {
 
 fn open_visible_menu() -> ReedlineEvent {
     ReedlineEvent::Multiple(vec![open_menu(), ReedlineEvent::MenuNext])
+}
+
+fn open_menu_with_text() -> ReedlineEvent {
+    // MenuPrevious distinguishes edit-driven refreshes from Tab, which may open an empty catalog.
+    ReedlineEvent::Multiple(vec![open_menu(), ReedlineEvent::MenuPrevious, ReedlineEvent::MenuNext])
 }
 
 fn with_history_fallback(events: Vec<ReedlineEvent>, fallback: ReedlineEvent) -> ReedlineEvent {

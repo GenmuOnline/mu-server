@@ -7,33 +7,36 @@ pub(in crate::console) struct Search {
     pub replace: Range<usize>,
     pub exact: Option<&'static CommandSpec>,
     pub missing: bool,
+    pub completes_on_enter: bool,
 }
 
 pub(in crate::console) fn search(commands: &'static [CommandSpec], line: &str, cursor: usize) -> Search {
     let cursor = line.floor_char_boundary(cursor.min(line.len()));
     let words = word_ranges(line);
     let start = words.first().map_or(cursor, |word| word.start);
-    let exact = exact_command(commands, line, &words);
+    let exact = matching_command(commands, line, &words, FamilyMatch::Exact);
     let first = words.first().map_or("", |word| &line[word.clone()]);
     let first_word_match = command_words(commands, first);
     let corrected = if exact.is_none() && first_word_match.is_none() {
-        corrected_command(commands, line, &words)
+        matching_command(commands, line, &words, FamilyMatch::OneTypo)
     } else {
         None
     };
-    let path_words = exact
-        .or(corrected)
-        .map(|command| command.name.split_whitespace().count())
-        .or(first_word_match)
-        .or_else(|| command_words(commands, &first[..first.len().min(cursor.saturating_sub(start))]));
-    let end = path_words
-        .and_then(|count| {
-            let last = words.get(count - 1)?;
-            let confirmed =
-                exact.or(corrected).is_some() || last.start < cursor || known_action(commands, line, &words[..count]);
-            confirmed.then_some(last)
-        })
-        .map_or_else(|| word_end(&words, cursor).max(start), |word| word.end);
+    let matched = exact.or(corrected);
+    let path_words = if let Some(command) = matched {
+        Some(command.name.split_whitespace().count())
+    } else {
+        let typed = &first[..first.len().min(cursor.saturating_sub(start))];
+        first_word_match.or_else(|| command_words(commands, typed))
+    };
+    let end = if matched.is_some() {
+        path_words
+            .and_then(|count| words.get(count - 1))
+            .map_or(cursor, |word| word.end)
+    } else {
+        replacement_end(commands, line, &words, cursor, path_words)
+    }
+    .max(start);
     let replace = start..end;
     let missing = exact.zip(path_words).is_some_and(|(command, count)| {
         let required = command
@@ -49,6 +52,7 @@ pub(in crate::console) fn search(commands: &'static [CommandSpec], line: &str, c
             replace,
             exact,
             missing,
+            completes_on_enter: true,
         };
     }
 
@@ -57,19 +61,40 @@ pub(in crate::console) fn search(commands: &'static [CommandSpec], line: &str, c
         .collect::<Vec<_>>()
         .join(" ")
         .to_ascii_lowercase();
+    let matches = ranked_matches(commands, &query, corrected);
+    let completes_on_enter = matches
+        .first()
+        .is_some_and(|(rank, _)| corrected.is_some() || (!query.is_empty() && rank.completes_on_enter()));
     Search {
-        choices: ranked_choices(commands, &query, corrected),
+        choices: matches.into_iter().map(|(_, command)| command).collect(),
         replace,
         exact,
         missing,
+        completes_on_enter,
     }
 }
 
-fn ranked_choices(
+fn replacement_end(
+    commands: &[CommandSpec],
+    line: &str,
+    words: &[Range<usize>],
+    cursor: usize,
+    path_words: Option<usize>,
+) -> usize {
+    if let Some(count) = path_words
+        && let Some(last) = words.get(count - 1)
+        && (last.start < cursor || known_action(commands, line, &words[..count]))
+    {
+        return last.end;
+    }
+    word_end(words, cursor)
+}
+
+fn ranked_matches(
     commands: &'static [CommandSpec],
     query: &str,
     corrected: Option<&CommandSpec>,
-) -> Vec<&'static CommandSpec> {
+) -> Vec<(Rank, &'static CommandSpec)> {
     let mut matches: Vec<_> = commands
         .iter()
         .filter_map(|command| {
@@ -82,7 +107,7 @@ fn ranked_choices(
         })
         .collect();
     matches.sort_by_key(|(priority, _)| *priority);
-    matches.into_iter().map(|(_, command)| command).collect()
+    matches
 }
 
 fn word_ranges(line: &str) -> Vec<Range<usize>> {
@@ -119,32 +144,30 @@ fn known_action(commands: &[CommandSpec], line: &str, words: &[Range<usize>]) ->
     })
 }
 
-fn exact_command(commands: &'static [CommandSpec], line: &str, words: &[Range<usize>]) -> Option<&'static CommandSpec> {
-    commands.iter().find(|command| {
-        let mut input = words.iter().map(|word| &line[word.clone()]);
-        command
-            .name
-            .split_whitespace()
-            .all(|word| input.next().is_some_and(|typed| typed.eq_ignore_ascii_case(word)))
-    })
+enum FamilyMatch {
+    Exact,
+    OneTypo,
 }
 
-fn corrected_command(
+fn matching_command(
     commands: &'static [CommandSpec],
     line: &str,
     words: &[Range<usize>],
+    family_match: FamilyMatch,
 ) -> Option<&'static CommandSpec> {
-    let mut remaining = words.iter().map(|word| &line[word.clone()]);
-    let family = remaining.next()?.to_ascii_lowercase();
+    let (family, rest) = words.split_first()?;
+    let family = &line[family.clone()];
     commands.iter().find(|command| {
-        let mut typed = remaining.clone();
         let mut path = command.name.split_whitespace().peekable();
-        let Some(namespace) = path.next() else {
+        let Some(first) = path.next() else {
             return false;
         };
-        path.peek().is_some()
-            && one_typo(&family, namespace)
-            && path.all(|known| typed.next().is_some_and(|entered| known.eq_ignore_ascii_case(entered)))
+        let family_matches = match family_match {
+            FamilyMatch::Exact => first.eq_ignore_ascii_case(family),
+            FamilyMatch::OneTypo => path.peek().is_some() && one_typo(&family.to_ascii_lowercase(), first),
+        };
+        let mut remaining = rest.iter().map(|word| &line[word.clone()]);
+        family_matches && path.all(|known| remaining.next().is_some_and(|typed| known.eq_ignore_ascii_case(typed)))
     })
 }
 
@@ -187,8 +210,14 @@ enum Rank {
     Prefix,
     Action,
     ActionPrefix,
-    Summary,
+    Summary { at: usize },
     Ordered,
+}
+
+impl Rank {
+    fn completes_on_enter(self) -> bool {
+        matches!(self, Self::Exact | Self::Prefix | Self::Action | Self::ActionPrefix)
+    }
 }
 
 fn rank(command: &CommandSpec, query: &str) -> Option<Rank> {
@@ -208,8 +237,8 @@ fn rank(command: &CommandSpec, query: &str) -> Option<Rank> {
     if query.len() <= 1 {
         return None;
     }
-    if command.summary.to_ascii_lowercase().contains(query) {
-        return Some(Rank::Summary);
+    if let Some(at) = command.summary.to_ascii_lowercase().find(query) {
+        return Some(Rank::Summary { at });
     }
     let mut path = command.name.chars();
     query
@@ -268,6 +297,27 @@ mod tests {
             .iter()
             .map(|command| command.name)
             .collect()
+    }
+
+    #[test]
+    fn an_earlier_summary_match_wins_over_catalog_order() {
+        const COMMANDS: &[CommandSpec] = &[
+            CommandSpec {
+                name: "account ban",
+                arguments: "<account> [days]",
+                summary: "Ban an account. Omit days to ban until lifted.",
+                example: "account ban Nora 7",
+            },
+            CommandSpec {
+                name: "account unban",
+                arguments: "<account>",
+                summary: "Lift an account ban.",
+                example: "account unban Nora",
+            },
+        ];
+        let result = search(COMMANDS, "lift", 4);
+        let names: Vec<_> = result.choices.iter().map(|command| command.name).collect();
+        assert_eq!(names, ["account unban", "account ban"]);
     }
 
     #[test]
