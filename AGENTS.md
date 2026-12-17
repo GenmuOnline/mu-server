@@ -30,9 +30,9 @@ cargo test
 cargo build -p mu-login --no-default-features   # must also build without obfuscation
 cargo test -p mu-login --no-default-features --lib   # and pass its own tests
 DATABASE_URL=postgres://postgres:<password>@127.0.0.1:5432/mu   # for `cargo test` and sqlx; the password is in .env
-SQLX_OFFLINE=true                               # compile the queries from .sqlx/, as CI does; otherwise a set DATABASE_URL wins and needs the tables
-sqlx migrate run --source crates/storage/migrations   # before compiling against a new database, and before `cargo sqlx prepare`
-cargo sqlx prepare --workspace -- --all-targets   # after changing a query; commit .sqlx/; requires sqlx-cli
+sqlx migrate run --source crates/storage/migrations   # before checking queries against the development database
+SQLX_OFFLINE=false cargo sqlx prepare --workspace -- --all-targets   # regenerate .sqlx/ after query or schema changes
+SQLX_OFFLINE=false cargo sqlx prepare --check --workspace -- --all-targets   # verify the committed metadata
 cargo deny check                                # licenses; requires cargo-deny
 docs/specs/sql/check_schema.sh                  # schema; requires Docker and Node
 ```
@@ -89,6 +89,9 @@ Dependencies point inward: apps wire things together, the inner crates know noth
 - When fixing a bug, the test that shows it comes first.
 
 ## Database
+
+Cargo compiles queries using the committed `.sqlx/` metadata, even with `DATABASE_URL` set. Set `SQLX_OFFLINE=false` to check queries against a live database. Adding files to `crates/storage/migrations/` rebuilds the embedded migrations. For database tests and the SQLx CLI, [export `DATABASE_URL`](README.md#try-it) first. Commit changes to `.sqlx/` with the code.
+
 - Queries live in one place and are named after what they mean: `transfer_item`, `renew_vip`, not `update_items`. The same goes for models if an ORM is ever used.
 - Names follow [`docs/specs/nombres.md`](docs/specs/nombres.md). Constraints live in the schema, game rules in Rust or Lua.
 - "Not found" and "failed" are different results.

@@ -11,9 +11,24 @@ A MU Online server in Rust, for the 1.02i client.
 
 You need [rustup](https://rustup.rs); `rust-toolchain.toml` picks the Rust version.
 
+`cargo build` compiles SQL queries using the committed `.sqlx/` metadata, even when `DATABASE_URL` is set. PostgreSQL is needed when the database tests run and when the servers use the database. To run the full test suite locally, set `POSTGRES_PASSWORD` in `.env` and use the same password in `DATABASE_URL`.
+
 ```sh
+docker compose up -d --wait postgres
+export DATABASE_URL='postgres://postgres:<password>@127.0.0.1:5432/mu'  # replace <password>
 cargo test
 ```
+
+## Refresh SQLx query metadata
+
+After changing a SQLx query or the schema, point `DATABASE_URL` to your development database. From the repository root, use SQLx CLI 0.9.1 to apply migrations and regenerate `.sqlx/`. Commit any metadata changes with the query or migration.
+
+```sh
+sqlx migrate run --source crates/storage/migrations
+SQLX_OFFLINE=false cargo sqlx prepare --workspace -- --all-targets
+```
+
+To verify the committed metadata against the migrated database, run `SQLX_OFFLINE=false cargo sqlx prepare --check --workspace -- --all-targets`.
 
 ## Test movement and generation data
 
