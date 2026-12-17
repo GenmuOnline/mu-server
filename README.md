@@ -155,4 +155,4 @@ docker compose logs mu-login mu-world
 
 Use `docker compose attach mu-world` or `docker compose attach mu-login` to open the console. Press Ctrl+P then Ctrl+Q to detach. Both services restart on exit. Use `docker compose stop mu-world` to keep the world stopped. Compose allows 90 seconds for it to shut down.
 
-The ports in `client.listen` must match the published container ports. The world reads `config/` and `generations/` through read-only mounts. To keep log files, mount a writable volume at the configured log directory.
+The ports in `client.listen` must match the published container ports. The world reads `config/` and `generations/` through read-only mounts. Both containers run as UID 65532. On a host with restrictive file permissions, grant that user read access to the files and search access to their directories. To keep log files, mount a writable volume at the configured log directory.

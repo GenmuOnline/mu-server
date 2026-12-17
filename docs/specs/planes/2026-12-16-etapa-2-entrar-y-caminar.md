@@ -793,7 +793,7 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, std::thre
 - **El texto que escribe el servidor** (los avisos) se convierte con `text_encoding` al arrancar. Si alguno no entra en esa codificación, el programa no arranca y dice cuál.
 - `compose.yaml`: el servicio `mu-world`, con `stop_grace_period: 90s` y `restart: unless-stopped`.
 
-- [ ] **Paso 1: pruebas que fallan**
+- [x] **Paso 1: pruebas que fallan**
 
 ```rust
 #[test] fn rejects_a_text_encoding_it_does_not_know()               // "latin1"
@@ -806,9 +806,12 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, std::thre
 fn clears_its_sessions_and_only_then_is_listed_open()
 fn sigterm_leaves_no_session_and_the_world_listed_closed()
 fn a_shutdown_with_a_countdown_refuses_new_connections_at_once()
+fn the_final_countdown_reaches_the_connected_client_before_shutdown()
+fn a_blocked_writer_leaves_time_for_the_registry_to_clean_up()
+fn only_the_player_overflowing_the_movement_queue_is_disconnected()
 ```
 
-- [ ] **Paso 2:** falla. **Paso 3:** implementar; `main` solo arma las piezas. **Paso 4:** pasa, con y sin `obfuscation`. **Paso 5:** `README.md`; commit `mu-world: world thread and game connections`.
+- [x] **Paso 2:** falla. **Paso 3:** implementar; `main` solo arma las piezas. **Paso 4:** pasa, con y sin `obfuscation`. **Paso 5:** `README.md`; commit `mu-world: world thread and game connections`.
 
 ### Tarea 15: entrar con cuenta y contraseña
 
