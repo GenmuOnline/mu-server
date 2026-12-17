@@ -115,32 +115,29 @@ impl PlayingService {
         if selection != Selection::Selected {
             return Err(Flow::Close(CloseReason::Refused));
         }
+        let character_id = character.id;
+        let (_request, introduce) = presence.prepare_entry(character, settings, intro).await;
         let (entered, joining) = oneshot::channel();
         self.world
             .send(ToWorld::Join {
                 arrival,
                 slot,
                 outbox,
-                intro,
+                introduce,
                 entered,
             })
             .map_err(|_| Flow::Close(CloseReason::Shutdown))?;
-        let joining = joining
+        let player = joining
             .await
             .map_err(|_| Flow::Close(CloseReason::Shutdown))?
             .map_err(|problem| {
                 warn!(%problem, "cannot place character in the world");
                 Flow::Close(CloseReason::Refused)
             })?;
-        let playing = Playing {
-            player: joining.player(),
-            character: character.id,
-        };
-        if !presence.entered(character, playing.player, settings).await {
-            return Err(Flow::Close(CloseReason::Refused));
-        }
-        joining.confirm();
-        Ok(playing)
+        Ok(Playing {
+            player,
+            character: character_id,
+        })
     }
 
     pub(crate) async fn save_settings(

@@ -147,3 +147,16 @@ fn a_dropped_connection_rejects_further_sends_as_closed_after_an_overflow() {
         Err(crate::PushRefused::Closed)
     );
 }
+
+#[tokio::test]
+async fn a_group_that_does_not_fit_never_sends_its_first_packet() {
+    let (outbox, mut waiting) = OutboxDrain::channel(7);
+    let previous = Packet::short(0x71, &[]).unwrap();
+    outbox.push(previous.clone()).unwrap();
+    let entry = Packet::short(0xf3, &[3]).unwrap();
+    let inventory = Packet::short(0xf3, &[0x10]).unwrap();
+
+    assert_eq!(outbox.push_all(vec![entry, inventory]), Err(crate::PushRefused::Full));
+    assert_eq!(waiting.queued().await, [previous]);
+    assert!(waiting.overflowed());
+}

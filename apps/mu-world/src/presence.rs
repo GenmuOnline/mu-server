@@ -24,7 +24,7 @@ use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
-use crate::world_thread::{PlayerPosition, ToWorld, WorldHandle};
+use crate::world_thread::{Introduction, PlayerPosition, ToWorld, WorldHandle, pending_introduction};
 
 use self::cuts::Cuts;
 pub(crate) use self::cuts::{Cut, CutCounts};
@@ -96,7 +96,7 @@ struct WorldPresence {
     world: WorldHandle,
     limits: PresenceLimits,
     accounts: Arc<Accounts>,
-    cuts: Cuts,
+    cuts: Arc<Cuts>,
     jobs: Jobs,
     heartbeats: Heartbeats,
     world_taken: Once,
@@ -122,7 +122,7 @@ impl Presence {
             world,
             limits,
             accounts: Arc::default(),
-            cuts: Cuts::default(),
+            cuts: Arc::default(),
             jobs,
             world_taken: Once::new(),
         }))
@@ -699,7 +699,7 @@ impl PresenceSession {
         name: &str,
         intro: impl FnOnce(&StoredCharacter, PlayerPosition) -> Option<Vec<Packet>> + Send + 'static,
     ) -> Resume {
-        let mut playing = self.link.playing.lock().await;
+        let mut playing = self.link.playing.clone().lock_owned().await;
         let Some(Playing::Waiting(detached)) = playing.as_mut() else {
             return Resume::Missing;
         };
@@ -709,22 +709,7 @@ impl PresenceSession {
         if !detached.in_grace() {
             return Resume::Missing;
         }
-        if self.link.gone.is_cancelled() {
-            return Resume::Unavailable;
-        }
-        if !matches!(
-            self.presence
-                .select_player(self.token, Some(detached.played.character.id))
-                .await,
-            Ok(Selection::Selected)
-        ) || self.link.gone.is_cancelled()
-        {
-            return Resume::Unavailable;
-        }
-        self.presence
-            .recover_settings(&mut detached.played, detached.expires)
-            .await;
-        if self.link.gone.is_cancelled() {
+        if !self.prepare_return(detached).await {
             return Resume::Unavailable;
         }
         if !detached.in_grace() {
@@ -732,7 +717,11 @@ impl PresenceSession {
         }
         let cut = detached.cut;
         let played = detached.played.clone();
-        let for_intro = played.clone();
+        let resumed = Resume::Resumed(played.player, played.character.id);
+        let cuts = self.presence.0.cuts.clone();
+        // A cancelled request can still be preparing packets on the simulation thread.
+        let cancelled = self.link.gone.child_token();
+        let _cancel_on_drop = cancelled.clone().drop_guard();
         let position = self
             .presence
             .0
@@ -741,20 +730,46 @@ impl PresenceSession {
                 played.player,
                 self.link.player_index,
                 self.link.outbox.clone(),
-                move |position| {
-                    let mut packets = intro(&for_intro.character, position)?;
-                    packets.extend(for_intro.settings.packet());
-                    Some(packets)
+                move |position, outbox| {
+                    let Some(mut packets) = intro(&played.character, position) else {
+                        return false;
+                    };
+                    packets.extend(played.settings.packet());
+                    if cancelled.is_cancelled() || !matches!(&*playing, Some(Playing::Waiting(old)) if old.in_grace()) {
+                        return false;
+                    }
+                    let confirmed = publish_entry(&mut playing, played, outbox, packets);
+                    if confirmed {
+                        cuts.finish_retention(cut, true);
+                    }
+                    confirmed
                 },
             )
             .await;
-        if position.is_none() {
-            return Resume::Unavailable;
+        if position.is_some() {
+            resumed
+        } else {
+            Resume::Unavailable
         }
-        let resumed = Resume::Resumed(played.player, played.character.id);
-        *playing = Some(Playing::Active(played));
-        self.presence.0.cuts.finish_retention(cut, true);
-        resumed
+    }
+
+    async fn prepare_return(&self, detached: &mut Detached) -> bool {
+        if self.link.gone.is_cancelled() {
+            return false;
+        }
+        if !matches!(
+            self.presence
+                .select_player(self.token, Some(detached.played.character.id))
+                .await,
+            Ok(Selection::Selected)
+        ) || self.link.gone.is_cancelled()
+        {
+            return false;
+        }
+        self.presence
+            .recover_settings(&mut detached.played, detached.expires)
+            .await;
+        !self.link.gone.is_cancelled()
     }
 
     pub(crate) async fn release_retained(&self) -> bool {
@@ -770,19 +785,27 @@ impl PresenceSession {
         true
     }
 
-    pub(crate) async fn entered(&self, character: StoredCharacter, player: PlayerId, settings: Option<Packet>) -> bool {
-        let mut playing = self.link.playing.lock().await;
-        if self.link.gone.is_cancelled() || playing.is_some() {
-            self.presence.remove_player(Some(player));
-            return false;
-        }
-        *playing = Some(Playing::Active(Arc::new(Played {
-            player,
-            character: Arc::new(character),
-            last_walk: None,
-            settings: CachedSettings::Known(settings),
-        })));
-        true
+    pub(crate) async fn prepare_entry(
+        &self,
+        character: StoredCharacter,
+        settings: Option<Packet>,
+        packets: Vec<Packet>,
+    ) -> (impl Drop + use<>, Introduction<PlayerId>) {
+        // Take the guard here so the simulation never waits for the connection.
+        let mut playing = self.link.playing.clone().lock_owned().await;
+        let gone = self.link.gone.clone();
+        pending_introduction(move |player, outbox| {
+            if gone.is_cancelled() || playing.is_some() {
+                return false;
+            }
+            let played = Arc::new(Played {
+                player,
+                character: Arc::new(character),
+                last_walk: None,
+                settings: CachedSettings::Known(settings),
+            });
+            publish_entry(&mut playing, played, outbox, packets)
+        })
     }
 
     pub(crate) async fn save_settings(
@@ -887,6 +910,15 @@ impl PresenceSession {
     pub(crate) fn disconnect(self, cut: Cut) {
         self.link.disconnect(cut);
     }
+}
+
+fn publish_entry(playing: &mut Option<Playing>, played: Arc<Played>, outbox: &Outbox, packets: Vec<Packet>) -> bool {
+    let previous = playing.replace(Playing::Active(played));
+    if outbox.push_all(packets).is_err() {
+        *playing = previous;
+        return false;
+    }
+    true
 }
 
 fn admit_walk(last: &mut Option<Instant>, now: Instant, interval: Duration) -> bool {

@@ -65,6 +65,18 @@ impl Outbox {
         self.publish(Delivery::Single(packet), bytes)
     }
 
+    /// Admits the whole group in order or queues none of it.
+    pub fn push_all(&self, packets: Vec<Packet>) -> Result<(), PushRefused> {
+        if packets.is_empty() {
+            return Ok(());
+        }
+        let bytes = packets
+            .iter()
+            .fold(0usize, |bytes, packet| bytes.saturating_add(packet.as_bytes().len()));
+        self.reserve(bytes)?;
+        self.publish(Delivery::Batch(packets), bytes)
+    }
+
     /// Reserves bytes on each push. Drop the batch before waiting for the connection to drain.
     pub fn batch(&self) -> OutboxBatch<'_> {
         OutboxBatch {
@@ -82,11 +94,11 @@ impl Outbox {
     }
 
     fn reserve(&self, bytes: usize) -> Result<(), PushRefused> {
-        let reserve = |state| {
+        let reserve = |state: usize| {
             if state & (CLOSED | FULL) != 0 {
                 return None;
             }
-            let total = state + bytes;
+            let total = state.saturating_add(bytes);
             Some(if total > self.limit { state | FULL } else { total })
         };
         let before = self
@@ -94,7 +106,7 @@ impl Outbox {
             .state
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, reserve);
         match before {
-            Ok(queued) if queued + bytes <= self.limit => Ok(()),
+            Ok(queued) if queued.saturating_add(bytes) <= self.limit => Ok(()),
             Ok(_) => {
                 self.pending.overflow.cancel();
                 Err(PushRefused::Full)
@@ -126,7 +138,7 @@ impl OutboxBatch<'_> {
     pub fn push(&mut self, packet: Packet) -> Result<(), PushRefused> {
         let bytes = packet.as_bytes().len();
         self.outbox.reserve(bytes)?;
-        self.bytes += bytes;
+        self.bytes = self.bytes.saturating_add(bytes);
         self.packets.push(packet);
         Ok(())
     }

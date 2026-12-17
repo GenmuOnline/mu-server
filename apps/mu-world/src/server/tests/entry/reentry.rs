@@ -1,0 +1,184 @@
+use std::net::SocketAddr;
+
+use protocol::Packet;
+use storage::AccountId;
+use tokio::sync::oneshot;
+use tokio::time::{Instant, timeout};
+
+use super::wire::Wire;
+use super::{Server, WAIT, login, receive, send, start};
+use crate::presence::{Candidate, OpenPresence, PresenceSession};
+
+#[sqlx::test]
+async fn a_second_cut_renews_the_reservation_even_if_the_return_reply_is_lost(pool: sqlx::PgPool) {
+    let (server, simulation, address, account) = start(pool, 65_536).await.unwrap();
+    let (first, packets) = enter(address).await.unwrap();
+    drop(first);
+    let (original, first_deadline) = reservation(&server, account).await;
+
+    let (mut client, session) = returning_session(&server, address, account).await.unwrap();
+    interrupt_return(&mut client, &session, packets, Interrupt::AfterEntry)
+        .await
+        .unwrap();
+    drop(client);
+    drop(session);
+    let (retained, next_deadline) = reservation(&server, account).await;
+    assert_eq!(original, retained);
+    assert!(
+        next_deadline > first_deadline,
+        "the first deadline survived a confirmed return"
+    );
+    assert_eq!(server.presence.counts().reconnected, 1);
+    drop(login(address, "Other", 4).await);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}
+
+async fn enter(address: SocketAddr) -> Result<(Wire, Vec<Packet>), Box<dyn std::error::Error>> {
+    let mut client = login(address, "Player", 1).await;
+    send(&mut client, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(&mut client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    send(&mut client, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
+    let packets = vec![receive(&mut client).await, receive(&mut client).await];
+    assert_eq!(&packets[0].as_bytes()[2..4], &[0xf3, 3]);
+    assert_eq!(&packets[1].as_bytes()[3..5], &[0xf3, 0x10]);
+    Ok((client, packets))
+}
+
+async fn reservation(server: &Server, account: AccountId) -> (game::PlayerId, Instant) {
+    timeout(WAIT, async {
+        loop {
+            if server.clients.outboxes().is_empty()
+                && let Some(retained) = server.presence.reservation(account).await
+            {
+                return retained;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("a disconnected player must retain the last place"))
+}
+
+async fn returning_session(
+    server: &Server,
+    address: SocketAddr,
+    account: AccountId,
+) -> Result<(Wire, PresenceSession), Box<dyn std::error::Error>> {
+    let mut client = Wire::connect(address, true, None).await?;
+    let hello = receive(&mut client).await;
+    let player_index = u16::from_be_bytes(hello.as_bytes()[5..7].try_into()?);
+    let candidate = Candidate {
+        player_index,
+        outbox: server.clients.outboxes().pop().ok_or("missing returning connection")?,
+        notice: Packet::short(0x0d, &[0])?,
+        admit: Box::new(|| None),
+    };
+    let OpenPresence::Opened(session) = server.presence.open(account, candidate).await? else {
+        return Err("the returning account must take its own reservation".into());
+    };
+    Ok((client, session))
+}
+
+enum Interrupt {
+    BeforeEntry,
+    AfterEntry,
+}
+
+#[sqlx::test]
+async fn cancelling_while_building_the_return_preserves_the_original_reservation(pool: sqlx::PgPool) {
+    let (server, simulation, address, account) = start(pool, 65_536).await.unwrap();
+    let (first, packets) = enter(address).await.unwrap();
+    drop(first);
+    let before = reservation(&server, account).await;
+    let (mut client, session) = returning_session(&server, address, account).await.unwrap();
+    interrupt_return(&mut client, &session, packets, Interrupt::BeforeEntry)
+        .await
+        .unwrap();
+    wait_for_turn(&simulation.handle).await;
+    // An entry already queued for this connection would arrive before the ping.
+    let outbox = server.clients.outboxes().pop().unwrap();
+    outbox.push(Packet::short(0x71, &[]).unwrap()).unwrap();
+    assert_eq!(receive(&mut client).await.as_bytes(), [0xc1, 3, 0x71]);
+    assert_eq!(server.presence.counts().reconnected, 0);
+    drop(client);
+    drop(session);
+    assert_eq!(reservation(&server, account).await, before);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}
+
+async fn wait_for_turn(world: &super::WorldHandle) {
+    let turn = world.turns();
+    timeout(WAIT, async {
+        while world.turns() == turn {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("simulation did not finish the return"));
+}
+
+async fn interrupt_return(
+    client: &mut Wire,
+    session: &PresenceSession,
+    packets: Vec<Packet>,
+    when: Interrupt,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (started, ready) = oneshot::channel();
+    let (release, paused) = std::sync::mpsc::channel();
+    let mut request = Box::pin(session.resume("Knight", move |_, _| {
+        started.send(()).ok()?;
+        paused.recv_timeout(WAIT).ok()?;
+        Some(packets)
+    }));
+    tokio::select! {
+        result = timeout(WAIT, ready) => result??,
+        _ = &mut request => panic!("return ended before preparing the entry"),
+    }
+    if matches!(when, Interrupt::BeforeEntry) {
+        drop(request);
+        release.send(())?;
+        return Ok(());
+    }
+    // Poll only the client so the handler never consumes the world's reply.
+    release.send(())?;
+    assert_eq!(&receive(client).await.as_bytes()[2..4], &[0xf3, 3]);
+    drop(request);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_rejected_return_keeps_the_original_deadline_and_sends_no_partial_entry(pool: sqlx::PgPool) {
+    // Entry and inventory fit in 58 bytes, but the saved options require another 19.
+    let (server, simulation, address, account) = start(pool.clone(), 58).await.unwrap();
+    let (mut first, _) = enter(address).await.unwrap();
+    save_options(&mut first, &pool).await.unwrap();
+    drop(first);
+    let before = reservation(&server, account).await;
+    let mut client = login(address, "Player", 1).await;
+    send(&mut client, Packet::short(0xf3, b"\x03Knight\0\0\0\0").unwrap()).await;
+    assert!(timeout(WAIT, client.next()).await.unwrap().unwrap().is_none());
+    assert_eq!(reservation(&server, account).await, before);
+    assert_eq!(server.presence.counts().reconnected, 0);
+    drop(login(address, "Other", 4).await);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}
+
+async fn save_options(first: &mut Wire, pool: &sqlx::PgPool) -> Result<(), Box<dyn std::error::Error>> {
+    let mut body = [0; 25];
+    body[0] = 0x30;
+    send(first, Packet::short(0xf3, &body)?).await;
+    timeout(WAIT, async {
+        while !sqlx::query_scalar::<_, bool>("SELECT client_settings IS NOT NULL FROM characters WHERE name = 'Knight'")
+            .fetch_one(pool)
+            .await?
+        {
+            tokio::task::yield_now().await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await??;
+    Ok(())
+}

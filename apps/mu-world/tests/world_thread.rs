@@ -130,7 +130,7 @@ async fn a_reattached_player_has_a_fresh_movement_queue() {
     let (_new_socket, outbox) = server.connect().await;
     let position = server
         .world
-        .reattach(alice, 3, outbox.clone(), |_| Some(Vec::new()))
+        .reattach(alice, 3, outbox.clone(), |_, _| true)
         .await
         .unwrap();
 
@@ -553,11 +553,7 @@ async fn a_disconnected_player_stops_walking_and_returns_at_the_last_step() {
     server.world.send(ToWorld::Time(Duration::from_secs(1))).unwrap();
 
     let (mut returned, new_outbox) = server.connect().await;
-    let position = server
-        .world
-        .reattach(player, 3, new_outbox, |_| Some(Vec::new()))
-        .await
-        .unwrap();
+    let position = server.world.reattach(player, 3, new_outbox, |_, _| true).await.unwrap();
     assert_eq!(*count.borrow(), 2);
     assert_eq!(position.cell, Cell { x: 142, y: 74 });
     assert_eq!(&read_bytes(&mut returned, 49).await[3..7], &[0x12, 1, 0, 1]);
@@ -595,11 +591,13 @@ async fn a_returning_connection_receives_the_entry_and_inventory_before_the_view
     let (mut returned, new_outbox) = server.connect().await;
     let position = server
         .world
-        .reattach(player, 3, new_outbox, |position| {
-            Some(vec![
-                Packet::short(0xf3, &[0x03, position.cell.x, position.cell.y]).unwrap(),
-                Packet::short(0xf3, &[0x10, 0]).unwrap(),
-            ])
+        .reattach(player, 3, new_outbox, |position, output| {
+            output
+                .push_all(vec![
+                    Packet::short(0xf3, &[0x03, position.cell.x, position.cell.y]).unwrap(),
+                    Packet::short(0xf3, &[0x10, 0]).unwrap(),
+                ])
+                .is_ok()
         })
         .await
         .unwrap();
@@ -621,7 +619,7 @@ async fn a_world_that_panics_ends_as_world_panicked() {
     let failure = mu_world::supervision::watch_world(server.world.clone(), WAIT).expect("start the watchdog");
     let crash = server
         .world
-        .reattach(alice, 2, outbox, |_| panic!("interrupted return"));
+        .reattach(alice, 2, outbox, |_, _| panic!("interrupted return"));
     let (ending, response) = tokio::join!(failure, crash);
     assert_eq!(ending, mu_world::supervision::Failure::WorldPanicked);
     assert!(response.is_none());
@@ -641,10 +639,10 @@ async fn a_stuck_reattachment_is_named_before_it_returns() {
     let (started, blocked) = oneshot::channel();
     let reconnect = tokio::spawn(async move {
         handle
-            .reattach(alice, 2, outbox, move |_| {
+            .reattach(alice, 2, outbox, move |_, _| {
                 let _ = started.send(());
                 let _ = unblock.recv_timeout(WAIT);
-                None
+                false
             })
             .await
     });
@@ -674,16 +672,37 @@ async fn two_observers_keep_the_world_index_when_the_walker_reconnects() {
     assert_eq!(server.world.detach(player).await, Some(false));
     drop(old);
     let (mut returned, outbox) = server.connect().await;
-    let position = server
-        .world
-        .reattach(player, 4, outbox, |_| Some(Vec::new()))
-        .await
-        .unwrap();
+    let position = server.world.reattach(player, 4, outbox, |_, _| true).await.unwrap();
     assert_eq!(&read_bytes(&mut returned, 93).await[..5], &[0xc2, 0, 93, 0x12, 2]);
     return_walk(&server.world, player, 4, position.cell, Direction::East);
     server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
     assert_eq!(read_bytes(&mut returned, 8).await, movement(4, 0x30));
     assert_eq!(read_bytes(&mut alice, 8).await, movement(3, 0x30));
     assert_eq!(read_bytes(&mut bobby, 8).await, movement(3, 0x30));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn cancelling_a_queued_return_releases_the_session_even_if_the_world_is_stuck() {
+    let mut server = Server::start().await;
+    let (alice, _socket) = server.enter("Alice", 1).await;
+    server.world.detach(alice).await.unwrap();
+    let (bob, _other) = server.enter("Bobby", 2).await;
+    let (_returning, outbox) = server.connect().await;
+    let (guard, mut released) = oneshot::channel::<()>();
+    let count = server.world.subscribe_player_count();
+    {
+        // Hold the preceding departure so the return cannot run.
+        let _pause = count.borrow();
+        server.world.send(ToWorld::Leave { player: bob }).unwrap();
+        let mut returning = Box::pin(server.world.reattach(alice, 3, outbox, move |_, _| {
+            drop(guard);
+            true
+        }));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(returning.as_mut().poll(&mut context).is_pending());
+        drop(returning);
+        assert_eq!(released.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+    }
     server.stop().await;
 }

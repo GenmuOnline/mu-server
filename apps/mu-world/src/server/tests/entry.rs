@@ -1,0 +1,163 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use protocol::Packet;
+use runtime::Stats;
+use tokio::sync::{oneshot, watch};
+use tokio::time::timeout;
+
+use super::{Server, Services, announced_world, example};
+use crate::registry::Presence;
+use crate::session::GameServices;
+use crate::simulation::Simulation;
+use crate::world_thread::WorldHandle;
+
+#[path = "../../../tests/shared/credentials.rs"]
+mod credentials;
+#[path = "../../../tests/shared/wire.rs"]
+mod wire;
+
+mod reentry;
+
+const WAIT: Duration = Duration::from_secs(10);
+
+#[sqlx::test]
+async fn losing_the_connection_after_the_entry_packet_keeps_the_last_place(pool: sqlx::PgPool) {
+    let (server, simulation, address, _) = start(pool, 65_536).await.unwrap();
+    let mut client = login(address, "Player", 1).await;
+    let create = Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10").unwrap();
+    send(&mut client, create).await;
+    assert_eq!(&receive(&mut client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+
+    let resume = pause_count_update(&simulation.handle).await;
+    let select = Packet::short(0xf3, b"\x03Knight\0\0\0\0").unwrap();
+    send(&mut client, select.clone()).await;
+    assert_eq!(&receive(&mut client).await.as_bytes()[2..4], &[0xf3, 3]);
+    drop(client);
+    timeout(WAIT, async {
+        while !server.clients.outboxes().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    resume.send(()).expect("the world must still be paused");
+
+    let turn = simulation.handle.turns();
+    timeout(WAIT, async {
+        while simulation.handle.turns() == turn {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(simulation.handle.players(), ["Knight"]);
+    drop(login(address, "Other", 4).await);
+    let mut returned = login(address, "Player", 1).await;
+    send(&mut returned, select).await;
+    assert_eq!(&receive(&mut returned).await.as_bytes()[2..4], &[0xf3, 3]);
+    assert_eq!(&receive(&mut returned).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    assert_eq!(simulation.handle.players(), ["Knight"]);
+    drop(returned);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}
+
+#[sqlx::test]
+async fn an_entry_without_room_for_the_inventory_does_not_keep_the_place(pool: sqlx::PgPool) {
+    // The entry alone fits in 52 bytes, but the inventory needs another six.
+    let (server, simulation, address, _) = start(pool.clone(), 52).await.unwrap();
+    let mut client = login(address, "Player", 1).await;
+    send(&mut client, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10").unwrap()).await;
+    assert_eq!(&receive(&mut client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    send(&mut client, Packet::short(0xf3, b"\x03Knight\0\0\0\0").unwrap()).await;
+    assert!(timeout(WAIT, client.next()).await.unwrap().unwrap().is_none());
+    timeout(WAIT, async {
+        while sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM account_sessions)")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(simulation.handle.players().is_empty());
+    drop(login(address, "Other", 1).await);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}
+
+async fn pause_count_update(world: &WorldHandle) -> std::sync::mpsc::Sender<()> {
+    let count = world.subscribe_player_count();
+    let (pause, paused) = oneshot::channel();
+    let (resume, resumed) = std::sync::mpsc::channel();
+    tokio::task::spawn_blocking(move || {
+        // Hold the world before it can reply to the selection handler.
+        let _guard = count.borrow();
+        let _ = pause.send(());
+        let _ = resumed.recv_timeout(WAIT);
+    });
+    assert!(paused.await.is_ok());
+    resume
+}
+
+async fn send(client: &mut wire::Wire, request: Packet) {
+    let packet = client
+        .encode(request)
+        .unwrap_or_else(|e| panic!("encoding the request failed: {e}"));
+    assert!(client.write(packet.as_bytes()).await.is_ok());
+}
+
+async fn receive(client: &mut wire::Wire) -> Packet {
+    match timeout(WAIT, client.next()).await {
+        Ok(Ok(Some(packet))) => packet,
+        response => panic!("expected a world packet, got {response:?}"),
+    }
+}
+
+async fn login(address: SocketAddr, name: &str, result: u8) -> wire::Wire {
+    let mut client = wire::Wire::connect(address, true, None)
+        .await
+        .unwrap_or_else(|e| panic!("connection failed: {e}"));
+    assert_eq!(receive(&mut client).await.code(), 0xf1);
+    let request = wire::login_packet(name, credentials::PASSWORD, b"10209", true);
+    send(&mut client, request).await;
+    assert_eq!(receive(&mut client).await.as_bytes(), [0xc1, 5, 0xf1, 1, result]);
+    client
+}
+
+async fn start(
+    pool: sqlx::PgPool,
+    outbox_bytes: usize,
+) -> Result<(Server, Simulation, SocketAddr, storage::AccountId), Box<dyn std::error::Error>> {
+    let mut config = example()?;
+    config.limits.outbox_bytes = outbox_bytes;
+    config.world.max_players = std::num::NonZeroU32::MIN;
+    assert!(config.client.obfuscation);
+    config.client.listen = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+    let (database, run) = announced_world(&pool, &config).await?;
+    let storage::NewAccount::Created(account) = database
+        .create_account("Player", credentials::PASSWORD_HASH, credentials::PERSONAL_CODE_HASH)
+        .await?
+    else {
+        return Err("expected a new player account".into());
+    };
+    database
+        .create_account("Other", credentials::PASSWORD_HASH, credentials::PERSONAL_CODE_HASH)
+        .await?;
+    let mut generation = config.load_generation()?;
+    let simulation = Simulation::start(&config, &mut generation)?;
+    let world = simulation.handle.clone();
+    let game = GameServices::new(&config, &generation, database.clone(), world.clone())?;
+    let registry = watch::channel(Presence {
+        player_count: 0,
+        is_accepting_players: true,
+    })
+    .0;
+    let services = Services::new(&config, registry, database, (world, run), Arc::new(game));
+    let server = Server::start(&config, services, Stats::default())?;
+    Ok((server, simulation, config.client.listen, account))
+}

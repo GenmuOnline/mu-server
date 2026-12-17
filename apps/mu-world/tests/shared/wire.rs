@@ -120,7 +120,7 @@ pub(crate) fn login_packet(account: &str, password: &[u8], version: &[u8; 5], en
     } else {
         Packet::short(0xf1, &body)
     }
-    .expect("build the login request")
+    .unwrap_or_else(|error| panic!("build the login request: {error}"))
 }
 
 fn credentials(value: &[u8]) -> [u8; 10] {

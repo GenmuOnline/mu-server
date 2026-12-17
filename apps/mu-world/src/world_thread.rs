@@ -17,7 +17,26 @@ mod walks;
 use delivery::Deliveries;
 use walks::WalkSlots;
 
-pub type ReentryPackets = Box<dyn FnOnce(PlayerPosition) -> Option<Vec<Packet>> + Send>;
+/// Commits the player's presence before publishing their initial packets.
+pub type Introduction<T> = Box<dyn FnOnce(T, &Outbox) -> bool + Send>;
+
+// A queued request must not keep the session locked if the simulation stalls.
+pub(crate) fn pending_introduction<T>(
+    introduce: impl FnOnce(T, &Outbox) -> bool + Send + 'static,
+) -> (impl Drop, Introduction<T>) {
+    let request = Arc::new(std::sync::Mutex::new(Some(introduce)));
+    let pending = Arc::downgrade(&request);
+    let publish = move |value, outbox: &Outbox| {
+        let Some(request) = pending.upgrade() else {
+            return false;
+        };
+        let Some(introduce) = request.try_lock().ok().and_then(|mut action| action.take()) else {
+            return false;
+        };
+        introduce(value, outbox)
+    };
+    (request, Box::new(publish))
+}
 
 /// Commands accepted by the simulation on its dedicated thread.
 pub enum ToWorld {
@@ -32,8 +51,8 @@ pub enum ToWorld {
         arrival: Arrival,
         slot: PlayerSlot,
         outbox: Outbox,
-        intro: Vec<Packet>,
-        entered: oneshot::Sender<Result<JoiningPlayer, EnterError>>,
+        introduce: Introduction<PlayerId>,
+        entered: oneshot::Sender<Result<PlayerId, EnterError>>,
     },
     Detach {
         player: PlayerId,
@@ -43,7 +62,7 @@ pub enum ToWorld {
         player: PlayerId,
         player_index: u16,
         outbox: Outbox,
-        intro: ReentryPackets,
+        introduce: Introduction<PlayerPosition>,
         attached: oneshot::Sender<PlayerPosition>,
     },
     Walk {
@@ -80,30 +99,6 @@ impl ToWorld {
             Self::FinishExit { .. } => "finish exit",
             Self::Time(_) => "turn",
             Self::Stop => "stop",
-        }
-    }
-}
-
-/// Removes an arrival if its session stops before recording the selected character.
-pub struct JoiningPlayer {
-    player: PlayerId,
-    cleanup: Option<mpsc::UnboundedSender<ToWorld>>,
-}
-
-impl JoiningPlayer {
-    pub fn player(&self) -> PlayerId {
-        self.player
-    }
-
-    pub fn confirm(mut self) {
-        self.cleanup = None;
-    }
-}
-
-impl Drop for JoiningPlayer {
-    fn drop(&mut self) {
-        if let Some(cleanup) = &self.cleanup {
-            let _ = cleanup.send(ToWorld::Leave { player: self.player });
         }
     }
 }
@@ -181,20 +176,21 @@ impl WorldHandle {
         detached.await.ok()
     }
 
-    /// Reattaches a connection at the player's authoritative position.
+    /// The introduction must publish the whole entry before accepting the returning connection.
     pub async fn reattach(
         &self,
         player: PlayerId,
         player_index: u16,
         outbox: Outbox,
-        intro: impl FnOnce(PlayerPosition) -> Option<Vec<Packet>> + Send + 'static,
+        introduce: impl FnOnce(PlayerPosition, &Outbox) -> bool + Send + 'static,
     ) -> Option<PlayerPosition> {
+        let (_request, introduce) = pending_introduction(introduce);
         let (attached, position) = oneshot::channel();
         self.send(ToWorld::Reattach {
             player,
             player_index,
             outbox,
-            intro: Box::new(intro),
+            introduce,
             attached,
         })
         .ok()?;
@@ -251,7 +247,6 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldH
     let simulation = Simulation {
         handling,
         completion,
-        inbox: handle.inbox.downgrade(),
         world,
         limits,
         walks,
@@ -296,7 +291,6 @@ struct Client {
 struct JoiningOutput {
     index: VisibleIndex,
     outbox: Outbox,
-    intro: Vec<Packet>,
 }
 
 struct Connection {
@@ -304,16 +298,9 @@ struct Connection {
     outbox: Outbox,
 }
 
-impl Connection {
-    fn introduce(&self, packets: Vec<Packet>) -> bool {
-        packets.into_iter().all(|packet| self.outbox.push(packet).is_ok())
-    }
-}
-
 struct Simulation {
     completion: watch::Sender<(Instant, Option<Duration>)>,
     handling: watch::Sender<&'static str>,
-    inbox: mpsc::WeakUnboundedSender<ToWorld>,
     world: World,
     limits: WorldLimits,
     walks: Arc<WalkSlots>,
@@ -350,23 +337,21 @@ impl Simulation {
                 let output = JoiningOutput {
                     index: VisibleIndex::Unmanaged(player_index),
                     outbox,
-                    intro: Vec::new(),
                 };
-                self.enter(arrival, output, entered, std::convert::identity);
+                self.enter(arrival, output, entered, |_, _| true);
             }
             ToWorld::Join {
                 arrival,
                 slot,
                 outbox,
-                intro,
+                introduce,
                 entered,
             } => {
                 let output = JoiningOutput {
                     index: VisibleIndex::Reserved(slot),
                     outbox,
-                    intro,
                 };
-                self.join(arrival, output, entered);
+                self.enter(arrival, output, entered, introduce);
             }
             ToWorld::Detach { player, safe } => {
                 let _ = self.detach(player).map(|in_safe_zone| safe.send(in_safe_zone));
@@ -375,10 +360,10 @@ impl Simulation {
                 player,
                 player_index: index,
                 outbox,
-                intro,
+                introduce,
                 attached,
             } => {
-                self.reattach(player, Connection { index, outbox }, intro, attached);
+                self.reattach(player, Connection { index, outbox }, introduce, attached);
             }
             ToWorld::Walk { player, path } => self.queue_walk(player, path, None),
             ToWorld::WalkFrom {
@@ -395,21 +380,6 @@ impl Simulation {
             ToWorld::Time(now) => self.turn(now),
             ToWorld::Stop => {}
         }
-    }
-
-    fn join(
-        &mut self,
-        arrival: Arrival,
-        output: JoiningOutput,
-        entered: oneshot::Sender<Result<JoiningPlayer, EnterError>>,
-    ) {
-        let Some(cleanup) = self.inbox.upgrade() else {
-            return;
-        };
-        self.enter(arrival, output, entered, |player| JoiningPlayer {
-            player,
-            cleanup: Some(cleanup),
-        });
     }
 
     fn queue_walk(&mut self, player: PlayerId, path: Path, index: Option<u16>) {
@@ -429,12 +399,12 @@ impl Simulation {
         self.pending.entry(player).or_default().push_back(path);
     }
 
-    fn enter<Joined>(
+    fn enter(
         &mut self,
         arrival: Arrival,
-        JoiningOutput { index, outbox, intro }: JoiningOutput,
-        entered: oneshot::Sender<Result<Joined, EnterError>>,
-        joined: impl FnOnce(PlayerId) -> Joined,
+        JoiningOutput { index, outbox }: JoiningOutput,
+        entered: oneshot::Sender<Result<PlayerId, EnterError>>,
+        introduce: impl FnOnce(PlayerId, &Outbox) -> bool,
     ) {
         if entered.is_closed() || outbox.is_closed() {
             return;
@@ -453,7 +423,8 @@ impl Simulation {
             index: index.number(),
             outbox,
         };
-        if entered.is_closed() || !connection.introduce(intro) {
+        let retained = index.retains_player();
+        if entered.is_closed() || !introduce(player, &connection.outbox) {
             self.world.leave(player, &mut Vec::new());
             return;
         }
@@ -472,7 +443,8 @@ impl Simulation {
             },
         );
         self.publish_presence();
-        if entered.send(Ok(joined(player))).is_err() {
+        // A lost reply after a confirmed entry is a disconnect, so the session owns cleanup.
+        if entered.send(Ok(player)).is_err() && !retained {
             self.world.leave(player, &mut Vec::new());
             self.walks.disconnect(player);
             self.clients.remove(&player);
@@ -503,7 +475,7 @@ impl Simulation {
         &mut self,
         player: PlayerId,
         connection: Connection,
-        intro: ReentryPackets,
+        introduce: Introduction<PlayerPosition>,
         attached: oneshot::Sender<PlayerPosition>,
     ) {
         let Some(position) = self.position(player) else {
@@ -515,10 +487,7 @@ impl Simulation {
         if client.connection.is_some() || connection.outbox.is_closed() || attached.is_closed() {
             return;
         }
-        let Some(intro) = intro(position) else {
-            return;
-        };
-        if !connection.introduce(intro) {
+        if !introduce(position, &connection.outbox) {
             return;
         }
         self.walks.connect(
