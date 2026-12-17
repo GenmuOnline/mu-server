@@ -18,7 +18,7 @@ const COUNTDOWN: &str = "[registry]\nrenew_seconds = 90\ntakeover_seconds = 120\
                          [shutdown]\nnotice = \"Cerrará en {seconds} s\"\n";
 
 pub(super) struct Running {
-    child: Child,
+    pub(super) child: Child,
     pub(super) scratch: PathBuf,
     pub(super) address: SocketAddr,
 }
@@ -91,7 +91,7 @@ pub(super) fn wait_for_exit(running: &mut Running) -> std::process::ExitStatus {
     }
 }
 
-fn read_stderr(running: &mut Running) -> String {
+pub(super) fn read_stderr(running: &mut Running) -> String {
     let mut error = String::new();
     running
         .child
@@ -107,12 +107,12 @@ async fn wait_until_open(pool: &PgPool) {
     wait_for_listed(&database_of(pool).await, |world| world.is_accepting_players).await;
 }
 
-async fn assert_left_closed(pool: &PgPool) {
+pub(super) async fn assert_left_closed(pool: &PgPool) {
     let listed = world_0(&database_of(pool).await).await.expect("the row stays");
     assert_eq!((listed.seconds_since_seen, listed.is_accepting_players), (None, false));
 }
 
-fn send_terminate(running: &Running) {
+pub(super) fn send_terminate(running: &Running) {
     let status = Command::new("kill")
         .arg("-TERM")
         .arg(running.child.id().to_string())

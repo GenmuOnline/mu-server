@@ -2,7 +2,7 @@
 
 A MU Online server in Rust, for the 1.02i client.
 
-**Stage 2 is in progress.** `mu-login` serves the world list. `mu-world` loads a generation, runs the simulation and accepts TCP connections. Clients receive the greeting and shutdown notices. Account login, character selection and walking from a client are still pending.
+**Stage 2 is in progress.** `mu-login` serves the world list. `mu-world` loads a generation, runs the simulation and accepts TCP connections. Automated clients can log in, create, select and delete characters, enter a map and see each other walk. Verification with two original Windows clients is pending.
 
 - [Documents](docs/specs/README.md) (in Spanish): design, decisions, plan and evidence.
 - [AGENTS.md](AGENTS.md): rules and commands, for people and agents.
@@ -135,12 +135,19 @@ The running server requires PostgreSQL. At startup the world applies pending mig
 
 Run one process per world number. If another process renewed the same number within `registry.takeover_seconds`, the new one waits. A process that loses ownership stops. Keep `takeover_seconds` equal to `mu-login`'s `seen_within_seconds`. A refused announcement stops startup. A failed renewal appears in `status` while the world retries.
 
+### Recovery after a crash
+
+A separate thread checks completed turns. If the simulation stops making progress for `supervision.watchdog_seconds` (60 by default), the server reports the last message type. A stalled or panicked simulation and a panic in a tracked database task stop the process with a failure code. The server gives pending work up to `supervision.crash_drain_seconds` (15 by default) to finish. It never saves a snapshot of a failed simulation. A panic in a connection only affects that client.
+
+An abrupt process kill skips cleanup. On restart the new owner waits for the previous announcement to expire, clears stale sessions and opens the world. Docker Compose restarts the world automatically. Use `docker compose stop mu-world` to keep it stopped.
+
 ### Configure a world
 
 - Set `world.generation` to a generation directory. To override settings on one server, copy [content.example.toml](config/content.example.toml) and set `world.content_settings` to the copy. Both paths resolve relative to the world configuration file. A missing override file stops startup.
 - The 1.02i profile supports five characters per account and ten bytes per name. Anchor the entire name, for example `^[A-Za-z0-9]{3,10}$`. Startup checks every alternative and repetition against the byte limit and rejects unbounded matches or characters the server cannot encode. The same name can take more bytes in UTF-8 than in Windows-1252.
 - Set `client.text_encoding` to `windows-1252`, `ascii` or `utf-8`. Startup checks the version, serial and longest shutdown notice. If you build with `cargo build -p mu-world --no-default-features`, set `client.obfuscation = false`.
 - In the example, a turn runs every 50 ms. Each player can use 20 movement requests per turn. Further requests wait in order. Exceeding `limits.pending_messages_per_player` (50) closes that player's connection. The generation controls the time per step independently.
+- Keep `supervision.watchdog_seconds` longer than the interval set by `limits.turn_milliseconds`. Otherwise startup logs a warning and the watchdog can stop a healthy world before the next turn.
 
 ### Operate a world
 

@@ -16,29 +16,39 @@ pub(super) struct Simulation {
 }
 
 impl Simulation {
-    pub fn start(config: &Config, generation: &mut Generation) -> Self {
+    pub fn start(config: &Config, generation: &mut Generation) -> std::io::Result<Self> {
         let world = World::with_visibility(std::mem::take(&mut generation.maps), generation.visibility_update);
         let limits = WorldLimits {
             pending_messages_per_player: config.limits.pending_messages_per_player,
             messages_per_player_per_turn: config.limits.messages_per_player_per_turn,
             text_encoding: config.client.text_encoding,
         };
-        let (handle, thread) = spawn_world(world, limits);
-        let every = Duration::from_millis(config.limits.turn_milliseconds.get());
+        let (handle, thread) = spawn_world(world, limits)?;
+        let turn_milliseconds = config.limits.turn_milliseconds.get();
+        let every = Duration::from_millis(turn_milliseconds);
+        let watchdog_seconds = config.supervision.watchdog_seconds.get();
+        if every >= Duration::from_secs(watchdog_seconds) {
+            tracing::warn!(
+                turn_milliseconds,
+                watchdog_seconds,
+                "the watchdog may stop the world before its next turn"
+            );
+        }
         let clock = tokio::spawn(tick(handle.clone(), every));
-        Self {
+        Ok(Self {
             handle,
             thread: Some(thread),
             clock,
-        }
+        })
     }
 
-    pub async fn stop(mut self) {
+    pub async fn stop(mut self) -> bool {
         let thread = self.thread.take();
         drop(self);
         if let Some(thread) = thread {
-            let _ = tokio::task::spawn_blocking(move || thread.join()).await;
+            return matches!(tokio::task::spawn_blocking(move || thread.join()).await, Ok(Ok(())));
         }
+        true
     }
 }
 
@@ -70,7 +80,7 @@ mod tests {
     async fn dropping_the_program_stops_the_world_even_if_the_clock_was_live() {
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mu-world.example.toml");
         let config = config::load(&file).unwrap();
-        let simulation = Simulation::start(&config, &mut config.load_generation().unwrap());
+        let simulation = Simulation::start(&config, &mut config.load_generation().unwrap()).unwrap();
         let mut count = simulation.handle.subscribe_player_count();
         drop(simulation);
         let closed = tokio::time::timeout(Duration::from_secs(2), count.changed()).await;

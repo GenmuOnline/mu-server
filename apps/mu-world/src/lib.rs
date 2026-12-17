@@ -7,6 +7,7 @@ pub mod countdown;
 pub mod program;
 pub mod registry;
 pub mod report;
+pub mod supervision;
 
 mod characters;
 mod login;

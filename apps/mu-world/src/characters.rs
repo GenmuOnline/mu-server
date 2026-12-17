@@ -9,7 +9,7 @@ use protocol::profiles::webzen_1_02i::game::{
 use protocol::profiles::{ReadError, WriteError};
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow};
-use storage::{AccountForLogin, AccountId, Creation, Database, Deletion, SessionToken, StorageError};
+use storage::{AccountForLogin, AccountId, Creation, Database, Deletion, StorageError};
 use tracing::error;
 
 use crate::config::Config;
@@ -36,7 +36,7 @@ pub(crate) struct CharacterService {
 
 pub(crate) struct CharacterSession<'a> {
     pub(crate) account: &'a AccountForLogin,
-    pub(crate) token: SessionToken,
+    pub(crate) presence: &'a crate::presence::PresenceSession,
     pub(crate) address: IpAddr,
 }
 
@@ -105,12 +105,17 @@ impl CharacterService {
             }
         }
         let character = class.new_character(name);
-        let result = self
-            .query(
-                self.database
-                    .create_character_in_session(session.token, session.account.id, &character, self.slots),
-            )
-            .await?;
+        let database = self.database.clone();
+        let (token, account, slots) = (session.presence.token(), session.account.id, self.slots);
+        let result = session
+            .presence
+            .write_character(async move {
+                database
+                    .create_character_in_session(token, account, &character, slots)
+                    .await
+            })
+            .await
+            .map_err(report_failure)?;
         Ok(Some(match result {
             Creation::Created(character) => CreationReply::Created {
                 slot: character.slot,
@@ -146,12 +151,17 @@ impl CharacterService {
             Ok(false) => return deletion_reply(2),
             Err(_) => return self.unavailable(),
         }
-        match self
-            .query(
-                self.database
-                    .delete_character_in_session(session.token, session.account.id, &request.name),
-            )
+        let database = self.database.clone();
+        let (token, account) = (session.presence.token(), session.account.id);
+        match session
+            .presence
+            .write_character(async move {
+                database
+                    .delete_character_in_session(token, account, &request.name)
+                    .await
+            })
             .await
+            .map_err(report_failure)
         {
             Ok(Deletion::Deleted) => deletion_reply(1),
             Ok(Deletion::SessionGone) => Flow::Close(CloseReason::Refused),
@@ -167,10 +177,7 @@ impl CharacterService {
                 error!("character operation timed out");
                 Unavailable
             })?
-            .map_err(|error| {
-                error!(%error, "character operation failed");
-                Unavailable
-            })
+            .map_err(report_failure)
     }
 
     fn unavailable_with(&self, response: Result<Packet, WriteError>) -> Flow {
@@ -189,6 +196,11 @@ impl CharacterService {
 }
 
 struct Unavailable;
+
+fn report_failure(error: StorageError) -> Unavailable {
+    error!(%error, "character operation failed");
+    Unavailable
+}
 
 fn deletion_reply(result: u8) -> Flow {
     reply(DeleteCharacterResult { result }.write())

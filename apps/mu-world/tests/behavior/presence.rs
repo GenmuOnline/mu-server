@@ -155,7 +155,7 @@ async fn a_replaced_world_refuses_logins_without_reporting_a_database_failure(po
     }
     assert_eq!(session_count(&pool).await, 0);
     type_into(&mut running, "quit\n");
-    assert!(wait_for_exit(&mut running).success());
+    assert!(!wait_for_exit(&mut running).success());
     let log = log_text(&running);
     assert!(!log.contains("cannot open account session"), "{log}");
     assert_eq!(

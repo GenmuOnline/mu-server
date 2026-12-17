@@ -302,7 +302,7 @@ impl Session for GameSession {
             let characters = &self.services.game.characters;
             let session = CharacterSession {
                 account,
-                token: presence.token(),
+                presence,
                 address: self.address,
             };
             let _request = presence.handling_character_request();

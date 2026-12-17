@@ -51,6 +51,10 @@ duplicate_notice = "Another login to this account was refused"
 renew_seconds = 10               # how often the world says in the database that it is alive
 takeover_seconds = 30            # another mu-world with this number waits while this one renewed within this time; the same as mu-login's seen_within_seconds
 
+[supervision]
+watchdog_seconds = 60           # maximum time without a completed turn, longer than limits.turn_milliseconds
+crash_drain_seconds = 15        # time for pending work after a failure
+
 [shutdown]
 timeout_seconds = 60            # maximum time for cleanup after the countdown
 notice = "Server shutdown in {seconds} s"
