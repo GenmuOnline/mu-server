@@ -506,6 +506,10 @@ impl PresenceSession {
         self.token
     }
 
+    pub(crate) fn handling_character_request(&self) -> impl Drop + '_ {
+        self.link.probe.handling_request()
+    }
+
     pub(crate) fn pong(&self) {
         self.link.probe.reply();
     }

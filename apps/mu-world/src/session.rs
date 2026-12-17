@@ -251,6 +251,7 @@ impl Session for GameSession {
                 token: presence.token(),
                 address: self.address,
             };
+            let _request = presence.handling_character_request();
             match (packet.code(), packet.body().first()) {
                 (0xf3, Some(0)) => return characters.list(account.id, &packet).await,
                 (0xf3, Some(1)) => return characters.create(&session, &packet).await,
