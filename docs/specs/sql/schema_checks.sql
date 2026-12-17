@@ -48,6 +48,13 @@ DO $$ DECLARE d timestamptz; BEGIN
 END $$;
 \echo 'swap, trade, drop, pick up, store in the vault, create a guild, leave a guild, renew VIP'
 
+BEGIN;
+UPDATE characters SET deleted_at = now(), slot = NULL WHERE id = 1;
+UPDATE characters SET slot = 0 WHERE id = 2;
+SET CONSTRAINTS ALL IMMEDIATE;
+ROLLBACK;
+\echo 'reuse the slot of a deleted character'
+
 \echo '-- rejects'
 SELECT pg_temp.must_fail('two items in the same slot', $q$INSERT INTO items (id, character_id, slot, definition, durability) VALUES (gen_random_uuid(), 3, 0, 'kris', 1)$q$, '23505');
 SELECT pg_temp.must_fail('an item in two places', $q$UPDATE items SET character_id = 1 WHERE vault_id = 1$q$, '23514');
@@ -70,3 +77,5 @@ SELECT pg_temp.must_fail('two roles for the same account everywhere', $q$INSERT 
 SELECT pg_temp.must_fail('a grant that expires before it starts', $q$INSERT INTO account_grants (account_id, attribute, value, starts_at, expires_at) VALUES (1, 'vip', 1, '2027-02-01', '2027-01-01')$q$, '23514');
 SELECT pg_temp.must_fail('playing another account''s character', $q$INSERT INTO worlds (id, name, address, port, max_players) VALUES (2, 'B', 'x', 55902, 500); INSERT INTO account_sessions (account_id, world_id, token, character_id) VALUES (1, 2, gen_random_uuid(), 3)$q$, '23503');
 SELECT pg_temp.must_fail('the same account online twice', $q$INSERT INTO worlds (id, name, address, port, max_players) VALUES (1, 'A', 'x', 55901, 500); INSERT INTO account_sessions VALUES (1, 1, gen_random_uuid()), (1, 1, gen_random_uuid())$q$, '23505');
+SELECT pg_temp.must_fail('a deleted character with a slot', $q$UPDATE characters SET deleted_at = now() WHERE id = 1$q$, '23514');
+SELECT pg_temp.must_fail('an active character without a slot', $q$UPDATE characters SET slot = NULL WHERE id = 1$q$, '23514');
