@@ -46,15 +46,15 @@ pub enum Fact {
         /// Players no longer visible to the recipient.
         who: Vec<PlayerId>,
     },
-    /// A visible player has started a walk or turned.
+    /// A visible player has started a walk, turned, or stopped.
     Walking {
         /// Recipient of the update.
         to: PlayerId,
-        /// Player walking or turning.
+        /// Player whose movement changed.
         who: PlayerId,
-        /// Destination of the walk.
+        /// Destination of the walk, or the current cell when stopped.
         target: Cell,
-        /// Requested facing.
+        /// Facing to display.
         facing: Direction,
     },
     /// A walk was rejected.

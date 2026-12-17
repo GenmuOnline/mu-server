@@ -28,7 +28,7 @@
 | Entrar al mundo, verse y caminar en Lorencia y Noria | Los demás mapas, monstruos, NPC, habilidades, chat y acciones: etapas 3 a 5 |
 | Apagado pedido, pánico, vigilante, reinicio y limpieza de sesiones | **Guardar la posición, el guardado de cada minuto y la base caída a mitad del juego: etapa 3** |
 | La pantalla de `mu-world` | Recargar datos con `reload`: con el primer dato que cambie en caliente |
-| Prueba de carga con cifrado | Control de velocidad al caminar: etapa 4 |
+| Prueba de carga con cifrado | Control de velocidad al caminar: etapa 4, incluidos los desplazamientos repetidos al origen declarado |
 
 **En esta etapa no se guarda la posición:** el personaje vuelve a entrar donde nació. Es lo que dice [`caidas-y-respaldos.md`](../caidas-y-respaldos.md), que pone el guardado en la etapa 3.
 
@@ -472,7 +472,7 @@ pub enum Direction { /* 0 to 7, numbered as the client does */ }
 pub struct Terrain;     impl Terrain { pub fn new(cells: Box<[u8; 65536]>) -> Terrain; pub fn can_walk(&self, cell: Cell) -> bool; pub fn is_safe(&self, cell: Cell) -> bool; }
 pub struct MapNumber(pub u8);
 pub struct ClassKey(pub String);
-pub struct MapRules { pub terrain: Terrain, pub view_cells: u8, pub step: Duration, pub start_tolerance_cells: u8 }
+pub struct MapRules { pub terrain: Terrain, pub view_cells: u8, pub step: Duration, pub start_tolerance_cells: u8, pub longest_path_steps: u8 }
 pub struct PlayerId;    // slot and use number: a late answer never reaches whoever took the slot
 pub struct Arrival { pub name: String, pub class: ClassKey, pub map: MapNumber, pub cell: Cell, pub facing: Direction }
 pub struct Path { pub from: Cell, pub steps: Vec<Direction>, pub facing: Direction }
@@ -496,6 +496,9 @@ impl World {
 
 - Las direcciones son las del cliente: 0 (−1, −1), 1 (0, −1), 2 (1, −1), 3 (1, 0), 4 (1, 1), 5 (0, 1), 6 (−1, 1) y 7 (−1, 0).
 - Cada mapa es dueño de sus jugadores y de su grilla. El personaje avanza una celda por cada tiempo de paso; `Walking` avisa una vez, con la celda final.
+- Al recibir un camino de un jugador vigente, se aplican primero todos los pasos con plazo cumplido de su mapa según el modo de visibilidad. El camino nuevo se valida desde la posición resultante.
+- Se rechaza todo camino que supere `longest_path_steps` antes de planificarlo. La primera generación admite hasta 14 pasos por pedido.
+- `WalkRefused` corrige al que hizo el pedido. Si el rechazo cancela una marcha en curso, los observadores que aún lo ven reciben `Walking` con la celda y la dirección actuales.
 
 - [x] **Paso 1: pruebas que fallan**
 
@@ -508,6 +511,10 @@ impl World {
 #[test] fn a_path_through_a_blocked_cell_is_refused_and_nobody_sees_it()
 #[test] fn a_path_that_starts_too_far_from_the_player_is_refused()  // the fact says where the player is
 #[test] fn a_new_path_replaces_the_one_in_progress()
+#[test] fn a_replacement_applies_due_steps_using_the_maps_visibility_mode()
+#[test] fn a_refused_replacement_cancels_the_path_in_progress()
+#[test] fn a_path_at_the_limit_is_accepted()
+#[test] fn a_path_longer_than_the_limit_is_refused()
 #[test] fn a_player_who_leaves_is_seen_to_disappear()
 #[test] fn an_old_id_does_nothing_once_its_slot_was_reused()
 #[test] fn nobody_enters_on_a_blocked_cell_or_an_unknown_map()
@@ -880,6 +887,7 @@ fn nothing_is_created_or_deleted_while_the_database_does_not_answer()   // and t
 
 - **Al elegir personaje:** se lee de la base, fuera del hilo, y solo si es de la cuenta. Entra al mundo y recibe, en este orden, la entrada (`F3 03`, cifrada) y el inventario (`F3 10`, cifrado y vacío). Al `A0` del cliente se le contesta sin misiones.
 - **`Appeared`** sale como `12` y **`Disappeared`** como `14`. **`Walking`** sale como `D3`, también para el que camina. **`WalkRefused`**, como lo que manda el GameServer en ese caso: el mismo `D3`, con la celda donde estaba el jugador, sin ningún aviso aparte.
+- Al recibir un pedido de movimiento, aplicar el intervalo mínimo de 100 ms entre pedidos descrito en [la evidencia](../evidencia/gameserver.md#lo-que-no-es-paquete). Los pedidos que llegan antes del mínimo se ignoran sin responder.
 - El número de cada jugador en los paquetes es el que se le dio en el saludo; se reusa. `PlayerId` no viaja.
 - No se manda la comprobación del ejecutable (`03`): se anota en `docs/differences.md`.
 
@@ -893,6 +901,7 @@ fn a_walk_is_echoed_and_seen()                               // both get C1 08 D
 fn a_player_far_away_sees_neither()
 fn a_path_from_somewhere_else_moves_nobody()
 fn a_path_through_a_wall_moves_nobody()
+fn a_walk_request_inside_the_receive_interval_is_ignored()
 fn a_thousand_walks_in_a_second_close_only_that_client()
 fn with_obfuscation_a3_is_a_walk_and_every_byte_leaves_xored()
 fn the_one_who_leaves_is_seen_to_disappear()                 // a 14 with its key

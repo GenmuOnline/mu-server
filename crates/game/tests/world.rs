@@ -21,7 +21,9 @@ fn cell(x: u8, y: u8) -> Cell {
 }
 
 fn terrain(attributes: &[(Cell, u8)]) -> Terrain {
-    let mut cells = Box::new([0; 65_536]);
+    let Ok(mut cells): Result<Box<[u8; 65_536]>, _> = vec![0; 65_536].into_boxed_slice().try_into() else {
+        panic!("terrain must have 65,536 cells");
+    };
     for &(cell, attribute) in attributes {
         cells[usize::from(cell.y) * 256 + usize::from(cell.x)] = attribute;
     }
@@ -34,6 +36,7 @@ fn rules(view_cells: u8, attributes: &[(Cell, u8)]) -> MapRules {
         view_cells,
         step: STEP,
         start_tolerance_cells: 3,
+        longest_path_steps: 14,
     }
 }
 
@@ -507,26 +510,120 @@ fn a_new_path_replaces_the_one_in_progress() {
 }
 
 #[test]
-fn a_refused_replacement_cancels_the_path_in_progress() {
-    let from = cell(10, 10);
-    let mut world = world(5, &[(cell(10, 11), 8)]);
-    let walker = enter(&mut world, "Walker", from);
-    enter(&mut world, "Observer", cell(9, 10));
-    let mut facts = Vec::new();
-    world.walk(walker, path(from, [East], East), Duration::ZERO, &mut facts);
-    facts.clear();
+fn a_replacement_applies_due_steps_using_the_maps_visibility_mode() {
+    for mode in [VisibilityUpdate::Simultaneous, VisibilityUpdate::Sequential] {
+        let mut world = World::with_visibility(BTreeMap::from([(MAP, rules(1, &[]))]), mode);
+        let left = enter(&mut world, "Left", cell(10, 10));
+        let right = enter(&mut world, "Right", cell(12, 10));
+        start_walk(&mut world, left, East, Duration::ZERO);
+        start_walk(&mut world, right, East, Duration::ZERO);
+        let mut facts = Vec::new();
 
-    world.walk(walker, path(from, [South], South), Duration::ZERO, &mut facts);
-    world.advance(STEP, &mut facts);
+        world.walk(left, path(cell(11, 10), [], North), STEP, &mut facts);
+
+        assert_eq!(world.where_is(left), Some((MAP, cell(11, 10))), "{mode:?}");
+        assert_eq!(world.where_is(right), Some((MAP, cell(13, 10))), "{mode:?}");
+        assert_eq!(
+            facts.pop(),
+            Some(Fact::Walking {
+                to: left,
+                who: left,
+                target: cell(11, 10),
+                facing: North,
+            })
+        );
+        match mode {
+            VisibilityUpdate::Simultaneous => assert!(facts.is_empty(), "{facts:?}"),
+            VisibilityUpdate::Sequential => assert_transient_eastward_sightings(&facts, left, right),
+        }
+    }
+}
+
+#[test]
+fn a_refused_replacement_cancels_the_path_in_progress() {
+    for mode in [VisibilityUpdate::Simultaneous, VisibilityUpdate::Sequential] {
+        let from = cell(10, 10);
+        let stopped_at = cell(11, 10);
+        let mut world = World::with_visibility(BTreeMap::from([(MAP, rules(5, &[(cell(11, 11), 8)]))]), mode);
+        let walker = enter(&mut world, "Walker", from);
+        let observer = enter(&mut world, "Observer", cell(9, 10));
+        enter(&mut world, "Far", cell(50, 10));
+        let mut facts = Vec::new();
+        world.walk(walker, path(from, [East; 2], North), Duration::ZERO, &mut facts);
+        world.advance(STEP, &mut facts);
+        facts.clear();
+
+        world.walk(walker, path(stopped_at, [South], South), STEP, &mut facts);
+        world.advance(STEP * 2, &mut facts);
+
+        assert_eq!(
+            facts,
+            vec![
+                Fact::WalkRefused {
+                    player: walker,
+                    at: stopped_at
+                },
+                Fact::Walking {
+                    to: observer,
+                    who: walker,
+                    target: stopped_at,
+                    facing: East
+                },
+            ],
+            "{mode:?}"
+        );
+        assert_eq!(world.where_is(walker), Some((MAP, stopped_at)));
+    }
+}
+
+#[test]
+fn a_path_at_the_limit_is_accepted() {
+    let from = cell(10, 10);
+    let mut world = world(5, &[]);
+    let walker = enter(&mut world, "Walker", from);
+    let mut facts = Vec::new();
+
+    world.walk(walker, path(from, [East; 14], East), Duration::ZERO, &mut facts);
 
     assert_eq!(
         facts,
-        vec![Fact::WalkRefused {
-            player: walker,
-            at: from
+        vec![Fact::Walking {
+            to: walker,
+            who: walker,
+            target: cell(24, 10),
+            facing: East
         }]
     );
-    assert_eq!(world.where_is(walker), Some((MAP, from)));
+}
+
+#[test]
+fn a_path_longer_than_the_limit_is_refused() {
+    for (longest_path_steps, requested_steps) in [(14, 15), (2, 3)] {
+        let from = cell(10, 10);
+        let mut map_rules = rules(5, &[]);
+        map_rules.longest_path_steps = longest_path_steps;
+        let mut world = World::new(BTreeMap::from([(MAP, map_rules)]));
+        let walker = enter(&mut world, "Walker", from);
+        enter(&mut world, "Observer", cell(9, 10));
+        let mut facts = Vec::new();
+
+        world.walk(
+            walker,
+            path(cell(11, 10), vec![East; requested_steps], East),
+            Duration::ZERO,
+            &mut facts,
+        );
+        world.advance(STEP * 15, &mut facts);
+
+        assert_eq!(
+            facts,
+            vec![Fact::WalkRefused {
+                player: walker,
+                at: from
+            }]
+        );
+        assert_eq!(world.where_is(walker), Some((MAP, from)));
+    }
 }
 
 #[test]
@@ -568,7 +665,7 @@ fn assert_turn_refused(blocked: Cell) {
     let from = cell(10, 10);
     let mut world = world(5, &[(blocked, 4)]);
     let walker = enter(&mut world, "Walker", from);
-    enter(&mut world, "Observer", cell(9, 10));
+    let observer = enter(&mut world, "Observer", cell(9, 10));
     let mut facts = Vec::new();
     world.walk(walker, path(from, [South], South), Duration::ZERO, &mut facts);
     facts.clear();
@@ -578,10 +675,18 @@ fn assert_turn_refused(blocked: Cell) {
 
     assert_eq!(
         facts,
-        vec![Fact::WalkRefused {
-            player: walker,
-            at: from
-        }]
+        vec![
+            Fact::WalkRefused {
+                player: walker,
+                at: from
+            },
+            Fact::Walking {
+                to: observer,
+                who: walker,
+                target: from,
+                facing: South
+            },
+        ]
     );
     assert_eq!(world.where_is(walker), Some((MAP, from)));
 }

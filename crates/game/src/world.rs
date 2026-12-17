@@ -27,6 +27,8 @@ pub struct MapRules {
     pub step: Duration,
     /// Inclusive straight-line distance allowed for a reported starting cell.
     pub start_tolerance_cells: u8,
+    /// Maximum number of steps in a single walk request.
+    pub longest_path_steps: u8,
 }
 
 new_key_type! {
@@ -100,7 +102,7 @@ impl World {
             .enter(arrival, facts)
     }
 
-    /// Replaces a player's walk using their current state after the caller's latest advance.
+    /// Applies due steps on the player's map before replacing their walk.
     pub fn walk(&mut self, player: PlayerId, path: Path, now: Duration, facts: &mut Vec<Fact>) {
         if let Some(map) = self.maps.get_mut(&player.map) {
             map.walk(player.local, path, now, facts);
@@ -208,17 +210,18 @@ impl Map {
     }
 
     fn walk(&mut self, local: LocalPlayerId, path: Path, now: Duration, facts: &mut Vec<Fact>) {
-        let id = self.id(local);
-        let Some(player) = self.players.get_mut(local) else {
+        if !self.players.contains_key(local) {
             return;
-        };
+        }
+        self.advance(now, facts);
+        let id = self.id(local);
+        let player = &mut self.players[local];
         if let Some(due) = player.walk.due() {
             self.due.remove(&(due, local));
         }
         let cell = player.cell;
         let Some((origin, walk)) = Walk::plan(&path, cell, &self.rules, now) else {
-            player.walk = Walk::default();
-            facts.push(Fact::WalkRefused { player: id, at: cell });
+            self.refuse_walk(local, facts);
             return;
         };
         if let Some(due) = walk.due() {
@@ -241,6 +244,25 @@ impl Map {
         }
         if self.rules.step.is_zero() {
             self.advance(now, facts);
+        }
+    }
+
+    fn refuse_walk(&mut self, local: LocalPlayerId, facts: &mut Vec<Fact>) {
+        let id = self.id(local);
+        let player = &mut self.players[local];
+        let (cell, facing) = (player.cell, player.facing);
+        facts.push(Fact::WalkRefused { player: id, at: cell });
+        if player.walk.target().is_none() {
+            return;
+        }
+        player.walk = Walk::default();
+        for to in self.visible(local, cell) {
+            facts.push(Fact::Walking {
+                to: self.id(to),
+                who: id,
+                target: cell,
+                facing,
+            });
         }
     }
 
