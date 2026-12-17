@@ -62,6 +62,12 @@ jobs:
           sqlx database create
           sqlx migrate run --source crates/storage/migrations
           SQLX_OFFLINE=false cargo sqlx prepare --check --workspace -- --all-targets
+      - name: mu-world upgrades an existing database
+        env:
+          UPGRADE_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/mu_upgrade
+        run: |
+          unset SQLX_OFFLINE
+          bash crates/storage/tests/database-upgrade.sh
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: cargo test -p protocol --features client --locked
