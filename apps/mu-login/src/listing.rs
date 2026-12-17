@@ -19,23 +19,28 @@ pub struct ListingRules {
 
 pub struct Listing {
     pub directory: Directory,
-    /// Worlds the database has and this client cannot choose.
+    /// Worlds with a code this client cannot choose.
     pub skipped: Vec<i16>,
+    /// Worlds whose address cannot be sent to the client.
+    pub skipped_for_address: Vec<i16>,
 }
 
 /// `extra_age` is how long ago the database was read, for a list kept while it does not answer.
 pub fn listing_of(worlds: &[ListedWorld], extra_age: Duration, rules: &ListingRules) -> Listing {
     let mut shown = Vec::new();
     let mut skipped = Vec::new();
+    let mut skipped_for_address = Vec::new();
     for world in worlds {
         match code_of(world, rules) {
-            Some(code) => shown.push(world_of(world, code, extra_age, rules)),
+            Some(code) if world.address.is_ascii() => shown.push(world_of(world, code, extra_age, rules)),
+            Some(_) => skipped_for_address.push(world.id.number()),
             None => skipped.push(world.id.number()),
         }
     }
     Listing {
         directory: Directory::new(shown),
         skipped,
+        skipped_for_address,
     }
 }
 
@@ -162,6 +167,21 @@ mod tests {
         );
         assert_eq!(listing.directory.worlds().len(), 1);
         assert_eq!(listing.skipped, [21]);
+    }
+
+    #[test]
+    fn a_non_ascii_world_address_keeps_the_world_out_of_the_directory() {
+        let world = ListedWorld {
+            address: "mú.example".to_owned(),
+            ..listed(5, 0, 10, Some(1))
+        };
+        let listing = listing_of(&[listed(0, 0, 10, Some(1)), world], Duration::ZERO, &RULES);
+        assert_eq!(listing.directory.entries().len(), 1);
+        assert_eq!(listing.skipped_for_address, [5]);
+        assert_eq!(
+            listing.directory.select(WorldCode::new(5)),
+            crate::directory::Selection::Unavailable
+        );
     }
 
     #[test]

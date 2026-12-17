@@ -8,7 +8,7 @@ use std::time::Duration;
 use config::{ConsoleConfig, DatabaseConfig, LogConfig};
 use serde::Deserialize;
 
-/// What the client reads: the address of a world is 15 bytes in the world list.
+/// The maximum address length in the world address packet.
 const HOST_BYTES: usize = 15;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -129,6 +129,8 @@ pub enum ConfigProblem {
     EmptyName,
     #[error("world.host `{host}` is {bytes} bytes: the client reads 1 to {HOST_BYTES}")]
     HostLength { host: String, bytes: usize },
+    #[error("world.host `{0}` must be ASCII")]
+    NonAsciiHost(String),
     #[error(
         "registry.takeover_seconds ({takeover}) must be longer than registry.renew_seconds ({renew}), \
          or a world that is alive could be taken between two renewals"
@@ -169,6 +171,9 @@ fn check(config: &Config) -> Result<(), ConfigProblem> {
             host: world.host.clone(),
             bytes: world.host.len(),
         });
+    }
+    if !world.host.is_ascii() {
+        return Err(ConfigProblem::NonAsciiHost(world.host.clone()));
     }
     let registry = &config.registry;
     if registry.takeover_seconds <= registry.renew_seconds {
@@ -254,6 +259,12 @@ mod tests {
             message.contains("mu.example.invalid") && message.contains("1 to 15"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn rejects_a_non_ascii_world_host() {
+        let message = message_of(&example_with("192.0.2.10", "mú.example"));
+        assert!(message.contains("world.host") && message.contains("ASCII"), "{message}");
     }
 
     #[test]
