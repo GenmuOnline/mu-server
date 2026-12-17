@@ -376,8 +376,11 @@ Un jugador ve a otro (jugador, monstruo, ítem) si (leído, `gObjCheckViewport`,
 La lista de vecinos de un jugador tiene 75 lugares y la de un monstruo, 20 (`VpPlayer2`). **No se midió en el cable** (con un jugador solo no hay con quién). El plan puede empezar con la caja de 15 y dejar el cuadrilátero para la tarea 23.
 
 ### El tiempo por paso y el pedido más largo
-- **El GameServer no mide un tiempo por celda.** Lo único que mira es el tiempo entre pedidos: **si el pedido anterior fue hace menos de 100 ms, lo ignora sin contestar** (leído, `CGMoveRecv`, `m_LastMoveTime`). En el cable, el cliente mandó dos pedidos con 2 ms y 92 ms de diferencia en 59; el servidor original habría ignorado esos dos.
-- **El ritmo del cliente:** mediana de 0,35 s entre dos pedidos seguidos de un mismo recorrido (44 pares). No es un tiempo por paso: el cliente manda un camino por cada clic.
+- **El GameServer controla dos tiempos distintos.** Al recibir, ignora sin contestar un pedido a menos de 100 ms del anterior (leído en `protocol.cpp:6262–6271`). En el cable hubo intervalos de 2 y 92 ms entre pedidos.
+- **Avance del personaje.** En el repack `7253ea15`, `gameserver/src/reconstructed/win32-vc6/GameServer.cpp:141,370–371` programa una revisión cada 300 ms. En `user.cpp:278–317` avanza como máximo una celda cuando el tiempo desde el último avance supera 400 ms en línea recta o 520 ms en diagonal, sin efectos. Son umbrales leídos en el código. El intervalo efectivo entre pasos no se midió en el cliente.
+- **Desfase al comenzar.** OpenMU `83d04c2`, `src/GameLogic/PlayerMovement.cs:512–562`, mide la distancia euclídea al origen informado y puede adoptar esa celda si es transitable. Su tolerancia admite ajustes por demora y por redondeo. En este proyecto el límite lo fija el mapa. Para un recorrido con pasos se comprueban las celdas intermedias hasta el origen y todo el recorrido antes de cambiar la posición.
+- **El paso en el cliente.** MuRet `c77d676`, `Client/docs/research/06-render-escenas-y-ui.md:11664–11697`, calcula 3 celdas por segundo caminando en línea recta y 3,75 corriendo. Para caminar, OpenMU `83d04c2`, `PlayerMovement.cs:623–648`, da el mismo valor al dividir 100 unidades por 12 y multiplicar por 40 ms.
+- **El ritmo de los pedidos del cliente:** mediana de 0,35 s entre dos pedidos seguidos de un mismo recorrido (44 pares). No es un tiempo por paso: el cliente manda un camino por cada clic.
 - **El pedido más largo:** el cliente manda hasta 14 pasos (13 bytes con la cabecera). El GameServer acepta un nibble de hasta 15 pasos y lo cuenta una vez de más: con 15 llena un arreglo de 15 con 16 celdas (leído; *deducido* que es un desborde). El servidor nuevo corta en 14.
 
 ### Qué manda el GameServer cuando rechaza un camino

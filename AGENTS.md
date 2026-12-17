@@ -51,9 +51,10 @@ Dependencies point inward: apps wire things together, the inner crates know noth
 | Infrastructure | `crates/storage` | PostgreSQL: every query and the migrations | nothing of ours |
 | Adapter | `crates/obfuscation` | what the current client adds to the protocol, optional | `protocol` |
 | Pure logic | `crates/protocol` | bytes and messages only | nothing of ours |
+| Pure logic | `crates/game` | terrain, movement and visibility | nothing of ours |
 | Tool | `tools/protocol-gen` | reads `protocols/`; writes the Rust of `protocol`, its tests and `docs/protocols/` | nothing of ours |
 
-- `protocol`, `obfuscation` and the future `game` never touch the network, files, the clock, randomness or the database: they receive them as data.
+- `protocol`, `obfuscation` and `game` never touch the network, files, the clock, randomness or the database: they receive them as data.
 - A module has one reason to change. If its name needs "and", "manager", "utils" or "helper", split it.
 - Keep things private by default; a public item is a promise.
 - **Do not create anything before it is needed:** no crates, folders, traits, options or dependencies "for later".

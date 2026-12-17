@@ -1,0 +1,70 @@
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use crate::{Cell, Direction, MapRules};
+
+/// A requested walk or, with no steps, a turn in place.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Path {
+    /// Reported starting cell, which must be within tolerance and reachable along a walkable segment.
+    pub from: Cell,
+    /// Directions from the reported cell, or empty for a turn at the player's current cell.
+    pub steps: Vec<Direction>,
+    /// Facing to announce for this walk or turn.
+    pub facing: Direction,
+}
+
+#[derive(Default)]
+pub(crate) struct Walk {
+    steps: VecDeque<Step>,
+}
+
+pub(crate) struct Step {
+    due: Duration,
+    pub(crate) cell: Cell,
+    pub(crate) facing: Direction,
+}
+
+impl Walk {
+    pub(crate) fn plan(path: &Path, from: Cell, rules: &MapRules, now: Duration) -> Option<(Cell, Self)> {
+        if path.steps.len() > usize::from(rules.longest_path_steps) {
+            return None;
+        }
+        if !from.within_distance(path.from, rules.start_tolerance_cells) {
+            return None;
+        }
+        if !from.cells_to(path.from).all(|cell| rules.terrain.can_walk(cell)) {
+            return None;
+        }
+        let origin = if path.steps.is_empty() { from } else { path.from };
+
+        let mut steps = VecDeque::new();
+        let mut cell = origin;
+        let mut due = now;
+        for &direction in &path.steps {
+            cell = cell.step(direction)?;
+            if !rules.terrain.can_walk(cell) {
+                return None;
+            }
+            due = due.checked_add(rules.step)?;
+            steps.push_back(Step {
+                due,
+                cell,
+                facing: direction,
+            });
+        }
+        Some((origin, Self { steps }))
+    }
+
+    pub(crate) fn target(&self) -> Option<Cell> {
+        self.steps.back().map(|step| step.cell)
+    }
+
+    pub(crate) fn due(&self) -> Option<Duration> {
+        self.steps.front().map(|step| step.due)
+    }
+
+    pub(crate) fn take_step(&mut self) -> Option<Step> {
+        self.steps.pop_front()
+    }
+}
