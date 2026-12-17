@@ -860,6 +860,169 @@ fn the_last_step_keeps_the_facing_announced_to_other_players() {
 }
 
 #[test]
+fn a_diagonal_step_at_the_corner_reports_the_lost_then_gained_players_in_id_order() {
+    for mode in [VisibilityUpdate::Simultaneous, VisibilityUpdate::Sequential] {
+        let mut world = World::with_visibility(BTreeMap::from([(MAP, rules(1, &[]))]), mode);
+        let walker = enter(&mut world, "Walker", cell(253, 253));
+        let left = enter(&mut world, "Left", cell(252, 254));
+        let above = enter(&mut world, "Above", cell(253, 252));
+        let below = enter(&mut world, "Below", cell(253, 255));
+        let right = enter(&mut world, "Right", cell(255, 253));
+        enter(&mut world, "Still visible", cell(254, 254));
+        start_walk(&mut world, walker, SouthEast, Duration::ZERO);
+        let mut facts = Vec::new();
+
+        world.advance(STEP, &mut facts);
+
+        let moved = Sighting {
+            facing: SouthEast,
+            ..sighting(walker, "Walker", cell(254, 254))
+        };
+        assert_eq!(
+            facts,
+            [
+                Fact::Disappeared {
+                    to: left,
+                    who: vec![walker]
+                },
+                Fact::Disappeared {
+                    to: above,
+                    who: vec![walker]
+                },
+                Fact::Disappeared {
+                    to: walker,
+                    who: vec![left, above]
+                },
+                Fact::Appeared {
+                    to: below,
+                    who: vec![moved.clone()]
+                },
+                Fact::Appeared {
+                    to: right,
+                    who: vec![moved]
+                },
+                Fact::Appeared {
+                    to: walker,
+                    who: vec![
+                        sighting(below, "Below", cell(253, 255)),
+                        sighting(right, "Right", cell(255, 253))
+                    ],
+                },
+            ],
+            "{mode:?}"
+        );
+    }
+}
+
+#[test]
+fn simultaneous_walkers_report_a_shared_cell_only_once_with_zero_view_radius() {
+    let mut world = world(0, &[]);
+    let left = enter(&mut world, "Left", cell(0, 0));
+    let right = enter(&mut world, "Right", cell(2, 0));
+    let staying = enter(&mut world, "Staying", cell(0, 0));
+    start_walk(&mut world, left, East, Duration::ZERO);
+    start_walk(&mut world, right, West, Duration::ZERO);
+    let mut facts = Vec::new();
+
+    world.advance(STEP, &mut facts);
+
+    assert_eq!(
+        facts,
+        [
+            Fact::Disappeared {
+                to: staying,
+                who: vec![left]
+            },
+            Fact::Disappeared {
+                to: left,
+                who: vec![staying]
+            },
+            Fact::Appeared {
+                to: right,
+                who: vec![Sighting {
+                    facing: East,
+                    ..sighting(left, "Left", cell(1, 0))
+                }],
+            },
+            Fact::Appeared {
+                to: left,
+                who: vec![Sighting {
+                    facing: West,
+                    ..sighting(right, "Right", cell(1, 0))
+                }],
+            },
+        ]
+    );
+}
+
+#[test]
+fn an_immediate_walk_reports_the_final_view_even_when_it_moves_farther_than_the_radius() {
+    let mut rules = rules(1, &[]);
+    rules.step = Duration::ZERO;
+    let mut world = World::new(BTreeMap::from([(MAP, rules)]));
+    let walker = enter(&mut world, "Walker", cell(0, 0));
+    enter(&mut world, "Passed", cell(7, 0));
+    let observer = enter(&mut world, "Observer", cell(15, 0));
+    let mut facts = Vec::new();
+
+    world.walk(walker, path(cell(0, 0), [East; 14], East), Duration::ZERO, &mut facts);
+
+    assert_eq!(
+        facts,
+        [
+            Fact::Walking {
+                to: walker,
+                who: walker,
+                target: cell(14, 0),
+                facing: East
+            },
+            Fact::Appeared {
+                to: observer,
+                who: vec![Sighting {
+                    facing: East,
+                    ..sighting(walker, "Walker", cell(14, 0))
+                }],
+            },
+            Fact::Appeared {
+                to: walker,
+                who: vec![sighting(observer, "Observer", cell(15, 0))],
+            },
+        ]
+    );
+}
+
+#[test]
+fn the_largest_radius_keeps_players_in_view_across_opposite_corners() {
+    let mut world = world(u8::MAX, &[]);
+    let walker = enter(&mut world, "Walker", cell(1, 1));
+    let far = enter(&mut world, "Far", cell(255, 255));
+    let near = enter(&mut world, "Near", cell(0, 0));
+    let mut facts = Vec::new();
+
+    world.walk(
+        walker,
+        path(cell(1, 1), [NorthWest], NorthWest),
+        Duration::ZERO,
+        &mut facts,
+    );
+    world.advance(STEP, &mut facts);
+
+    assert_eq!(
+        facts,
+        [walker, far, near].map(|to| Fact::Walking {
+            to,
+            who: walker,
+            target: cell(0, 0),
+            facing: NorthWest,
+        })
+    );
+    assert_eq!(
+        world.sightings(walker),
+        [sighting(far, "Far", cell(255, 255)), sighting(near, "Near", cell(0, 0))]
+    );
+}
+
+#[test]
 #[ignore = "measures crowded walks in release mode"]
 fn crowded_walks() {
     for mode in [VisibilityUpdate::Simultaneous, VisibilityUpdate::Sequential] {
