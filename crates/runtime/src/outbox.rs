@@ -65,7 +65,7 @@ impl Outbox {
         self.publish(Delivery::Single(packet), bytes)
     }
 
-    /// Reserves bytes on each push and publishes the packets together when the batch leaves scope.
+    /// Reserves bytes on each push. Drop the batch before waiting for the connection to drain.
     pub fn batch(&self) -> OutboxBatch<'_> {
         OutboxBatch {
             outbox: self,
@@ -167,6 +167,7 @@ pub(crate) struct OutboxDrain {
 
 pub(crate) enum Ready {
     Packets(Vec<Packet>),
+    Closing,
     Ended(CloseReason),
 }
 
@@ -214,15 +215,14 @@ impl OutboxDrain {
     }
 
     pub(crate) async fn next(&mut self) -> Ready {
+        if let Some(reason) = self.end_reason() {
+            return Ready::Ended(reason);
+        }
         let mut packets = Vec::new();
-        loop {
-            if let Some(reason) = self.end_reason() {
-                return Ready::Ended(reason);
-            }
-            tokio::select! {
-                1.. = self.receiver.recv_many(&mut packets, usize::MAX) => return Ready::Packets(flatten(packets)),
-                () = self.pending.closed.notified() => {}
-            }
+        tokio::select! {
+            biased;
+            1.. = self.receiver.recv_many(&mut packets, usize::MAX) => Ready::Packets(flatten(packets)),
+            () = self.pending.closed.notified() => Ready::Closing,
         }
     }
 
