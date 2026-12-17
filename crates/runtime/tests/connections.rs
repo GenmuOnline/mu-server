@@ -480,3 +480,65 @@ async fn a_pending_push_precedes_the_next_reply_even_after_the_handler_uses_its_
     reads(&mut client, &[0xc1, 3, 0x0d, 0xc1, 3, 0x72]).await;
     server.stop().await;
 }
+
+#[tokio::test]
+async fn closing_the_listener_keeps_open_clients_until_their_last_notice() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (sender, mut outboxes) = unbounded_channel();
+    let accepting = CancellationToken::new();
+    let shutdown = CancellationToken::new();
+    let service = Service {
+        transport: Transport {
+            layer: Arc::new(Plain),
+            encrypted: false,
+        },
+        limits: Limits {
+            connections: 2,
+            connections_per_address: 2,
+            request_bytes: 8192,
+            requests_per_second: 50,
+            first_request: WAIT,
+            idle: WAIT,
+            write: WAIT,
+            outbox_bytes: 64,
+        },
+        stats: Stats::default(),
+    };
+    let listening = tokio::spawn(runtime::accept_until(
+        listener,
+        service,
+        move |_, outbox| {
+            assert!(sender.send(outbox).is_ok());
+            Echo
+        },
+        accepting.clone(),
+        shutdown.clone(),
+    ));
+    let mut first = TcpStream::connect(address).await.unwrap();
+    let outbox = timeout(WAIT, outboxes.recv()).await.unwrap().unwrap();
+    accepting.cancel();
+    let connections = timeout(WAIT, listening).await.unwrap().unwrap();
+    assert!(TcpStream::connect(address).await.is_err());
+    outbox.push(short(0x0d)).unwrap();
+    outbox.close();
+    reads(&mut first, &[0xc1, 3, 0x0d]).await;
+    reaches_end(&mut first).await;
+    timeout(WAIT, connections.wait()).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_world_can_tell_when_a_connections_outbox_has_gone_away() {
+    let mut server = Server::start(|_| Echo, false, 64).await;
+    let (client, outbox) = server.connect().await;
+    assert!(!outbox.is_closed());
+    drop(client);
+    timeout(WAIT, async {
+        while !outbox.is_closed() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    server.stop().await;
+}
