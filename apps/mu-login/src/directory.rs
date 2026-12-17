@@ -30,23 +30,26 @@ pub enum Selection {
     Unavailable,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullWorlds {
+    Unavailable,
+    Selectable,
+}
+
 #[derive(Debug, Clone)]
 pub struct Directory {
     worlds: Vec<World>,
-    allow_full_world_selection: bool,
+    full_worlds: FullWorlds,
 }
 
 impl Directory {
     pub fn new(worlds: Vec<World>) -> Self {
-        Self::with_full_world_selection(worlds, false)
+        Self::with_full_world_selection(worlds, FullWorlds::Unavailable)
     }
 
-    pub(crate) fn with_full_world_selection(mut worlds: Vec<World>, allow_full_world_selection: bool) -> Self {
+    pub(crate) fn with_full_world_selection(mut worlds: Vec<World>, full_worlds: FullWorlds) -> Self {
         worlds.sort_by_key(|world| world.code);
-        Self {
-            worlds,
-            allow_full_world_selection,
-        }
+        Self { worlds, full_worlds }
     }
 
     pub fn worlds(&self) -> &[World] {
@@ -76,7 +79,7 @@ impl Directory {
 
     fn client_state(&self, world: &World) -> WorldState {
         match world.state {
-            WorldState::Full if self.allow_full_world_selection => WorldState::Open {
+            WorldState::Full if self.full_worlds == FullWorlds::Selectable => WorldState::Open {
                 load: HIGHEST_OPEN_LOAD,
             },
             state => state,

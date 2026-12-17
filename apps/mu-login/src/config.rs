@@ -10,6 +10,8 @@ use protocol::WorldCode;
 use protocol::profiles::webzen_1_02i::{HIGHEST_WORLD_CODE, MAX_CHARACTER_SLOTS};
 use serde::Deserialize;
 
+use crate::directory::FullWorlds;
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -116,6 +118,16 @@ pub struct WorldsConfig {
     pub seen_within_seconds: NonZeroU64,
     /// Let players reach a full world to reclaim their reserved places.
     pub allow_full_world_selection: bool,
+}
+
+impl WorldsConfig {
+    pub(crate) fn full_worlds(self) -> FullWorlds {
+        if self.allow_full_world_selection {
+            FullWorlds::Selectable
+        } else {
+            FullWorlds::Unavailable
+        }
+    }
 }
 
 const REFRESH_SECONDS: NonZeroU64 = match NonZeroU64::new(5) {

@@ -13,6 +13,8 @@ mod limits;
 #[cfg(test)]
 mod program;
 #[cfg(test)]
+mod refresh;
+#[cfg(test)]
 mod support;
 #[cfg(test)]
 #[path = "../../../../tests/support/terminal.rs"]

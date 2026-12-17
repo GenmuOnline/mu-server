@@ -19,6 +19,13 @@ pub(super) struct Running {
     _scratch: Scratch,
 }
 
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 /// A folder for one run's files, removed when the test ends.
 pub(super) struct Scratch {
     pub(super) path: PathBuf,
@@ -275,6 +282,23 @@ async fn a_full_world_can_be_chosen_when_enabled(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_full_world_expires_before_the_next_scheduled_read(pool: PgPool) {
+    announce_world_0(&pool, 100).await;
+    let mut running = start_on("full-expires", &url_of(&pool), |address| {
+        config_text(address).replace("refresh_seconds = 1", "refresh_seconds = 60")
+            + "allow_full_world_selection = true\n"
+    });
+    wait_for_the_list(running.address, &list_of_world_0(99));
+    let mut stream = greeted(running.address);
+    let closed = list_of_world_0(128);
+    wait_for_the_list(running.address, &closed);
+    stream.write_all(&SELECT_WORLD_0).expect("choose the stale world");
+    assert_eq!(ask_on(&mut stream, closed.len()), closed);
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+}
+
+#[sqlx::test]
 async fn a_change_in_the_database_reaches_a_client_that_was_already_connected(pool: PgPool) {
     let (database, run) = announce_world_0(&pool, 1).await;
     let mut running = start_on("already-connected", &url_of(&pool), config_text);
@@ -313,7 +337,7 @@ async fn keeps_the_last_list_while_the_database_does_not_answer(pool: PgPool) {
 }
 
 /// Holds every read of the worlds table until the transaction ends, as a migration waiting for a lock would.
-async fn block_the_worlds_table(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
+pub(super) async fn block_the_worlds_table(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
     let mut lock = pool.begin().await.expect("begin");
     sqlx::query!("LOCK TABLE worlds IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *lock)

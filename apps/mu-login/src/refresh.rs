@@ -6,7 +6,7 @@ use std::time::Duration;
 use storage::{ListedWorld, StorageError, UnreadableWorld, WorldList};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, MissedTickBehavior, interval};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
@@ -14,9 +14,9 @@ use crate::directory::Directory;
 use crate::listing::{ListingRules, listing_of};
 use crate::store::Store;
 
-type Read = Result<WorldList, StorageError>;
+type Read = Result<(Instant, WorldList), StorageError>;
 
-/// Reads at once and then every `every`, until `shutdown`; the list grows older on each tick, even while a read hangs.
+/// Reads at once and then every `every`, until `shutdown`; cached worlds expire even while a read hangs.
 pub async fn keep_current(
     store: Arc<Store>,
     every: Duration,
@@ -28,9 +28,11 @@ pub async fn keep_current(
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut kept = KeptList::new(rules);
     let mut reading: Option<JoinHandle<Read>> = None;
+    let mut expires = None;
     loop {
         tokio::select! {
             () = shutdown.cancelled() => break,
+            () = expire_at(expires) => {},
             _ = ticks.tick() => match &reading {
                 Some(_) => kept.note_still_reading(),
                 None => reading = Some(tokio::spawn(read_worlds(Arc::clone(&store)))),
@@ -40,7 +42,8 @@ pub async fn keep_current(
                 kept.take(read);
             }
         }
-        if let Some(current) = kept.directory() {
+        if let Some((current, deadline)) = kept.directory() {
+            expires = deadline;
             directory.send_replace(Arc::new(current));
         }
     }
@@ -50,7 +53,14 @@ pub async fn keep_current(
 }
 
 async fn read_worlds(store: Arc<Store>) -> Read {
-    store.ready().await?.list_worlds().await
+    store.ready().await?.list_worlds_timed(Instant::now).await
+}
+
+async fn expire_at(deadline: Option<Instant>) {
+    match deadline {
+        Some(when) => sleep_until(when).await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Never ends while nothing is being read.
@@ -92,14 +102,14 @@ impl KeptList {
 
     fn take(&mut self, read: Read) {
         match read {
-            Ok(list) => {
+            Ok((started, list)) => {
                 if !self.answering {
                     note_return();
                 }
                 self.answering = true;
                 note_unreadable(list.unreadable, &mut self.unreadable_before);
                 self.last = Some(LastRead {
-                    at: Instant::now(),
+                    at: started,
                     worlds: list.worlds,
                 });
             }
@@ -119,7 +129,7 @@ impl KeptList {
     }
 
     /// The last list, aged by the time since it was read; `None` before the first read.
-    fn directory(&mut self) -> Option<Directory> {
+    fn directory(&mut self) -> Option<(Directory, Option<Instant>)> {
         let last = self.last.as_ref()?;
         let listing = listing_of(&last.worlds, last.at.elapsed(), &self.rules);
         if listing.skipped != self.skipped_before {
@@ -135,7 +145,12 @@ impl KeptList {
             }
             self.skipped_for_address_before = listing.skipped_for_address;
         }
-        Some(listing.directory)
+        // An age exactly equal to seen_within is still valid.
+        let expires = listing
+            .valid_through
+            .and_then(|age| age.checked_add(Duration::from_nanos(1)))
+            .and_then(|age| last.at.checked_add(age));
+        Some((listing.directory, expires))
     }
 }
 
