@@ -9,24 +9,24 @@ use crate::support::{LIST_REQUEST, SELECT_WORLD_0};
 const ADDRESS_LENGTH: usize = 22;
 const WAIT: Duration = Duration::from_secs(10);
 
-struct Running {
-    child: Child,
-    address: SocketAddr,
-    config: PathBuf,
+pub(super) struct Running {
+    pub(super) child: Child,
+    pub(super) address: SocketAddr,
+    pub(super) config: PathBuf,
     _scratch: Scratch,
 }
 
 /// A folder for one run's files, removed when the test ends.
-struct Scratch {
-    path: PathBuf,
+pub(super) struct Scratch {
+    pub(super) path: PathBuf,
 }
 
 impl Scratch {
-    fn path_of(name: &str) -> PathBuf {
+    pub(super) fn path_of(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("mu-login-program-{}-{name}", std::process::id()))
     }
 
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let path = Self::path_of(name);
         std::fs::create_dir_all(&path).expect("temp dir");
         Self { path }
@@ -39,12 +39,12 @@ impl Drop for Scratch {
     }
 }
 
-fn free_address() -> SocketAddr {
+pub(super) fn free_address() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a free port");
     listener.local_addr().expect("local address")
 }
 
-fn config_text(address: SocketAddr, world_state: &str) -> String {
+pub(super) fn config_text(address: SocketAddr, world_state: &str) -> String {
     let obfuscation = cfg!(feature = "obfuscation");
     format!(
         "[client]\nlisten = \"{address}\"\nobfuscation = {obfuscation}\nlauncher_version = \"0.97.02\"\n\n\
@@ -53,7 +53,7 @@ fn config_text(address: SocketAddr, world_state: &str) -> String {
 }
 
 /// The list of world 0 as the client of this build receives it.
-fn list_of_world_0(load: u8) -> Vec<u8> {
+pub(super) fn list_of_world_0(load: u8) -> Vec<u8> {
     if cfg!(feature = "obfuscation") {
         vec![0xC2, 0x00, 0x0A, 0xF4, 0x02, 0x01, 0x00, 0x00, load, 0xCC]
     } else {
@@ -61,7 +61,16 @@ fn list_of_world_0(load: u8) -> Vec<u8> {
     }
 }
 
-fn start(name: &str, config_for: impl Fn(SocketAddr) -> String) -> Running {
+pub(super) fn start(name: &str, config_for: impl Fn(SocketAddr) -> String) -> Running {
+    start_with_env(name, &[], config_for)
+}
+
+/// `variables` are given to the program on top of what the test itself has.
+pub(super) fn start_with_env(
+    name: &str,
+    variables: &[(&str, &str)],
+    config_for: impl Fn(SocketAddr) -> String,
+) -> Running {
     let address = free_address();
     let scratch = Scratch::new(name);
     let config = scratch.path.join("mu-login.toml");
@@ -69,8 +78,9 @@ fn start(name: &str, config_for: impl Fn(SocketAddr) -> String) -> Running {
     let child = Command::new(env!("CARGO_BIN_EXE_mu-login"))
         .arg("--config")
         .arg(&config)
+        .envs(variables.iter().copied())
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("start mu-login");
@@ -112,7 +122,7 @@ fn ask_on(stream: &mut TcpStream, answer_length: usize) -> Vec<u8> {
     list
 }
 
-fn ask_for_the_list(address: SocketAddr, answer_length: usize) -> Vec<u8> {
+pub(super) fn ask_for_the_list(address: SocketAddr, answer_length: usize) -> Vec<u8> {
     ask_on(&mut greeted(address), answer_length)
 }
 
@@ -124,13 +134,13 @@ fn wait_for_the_list(address: SocketAddr, expected: &[u8]) {
     }
 }
 
-fn type_into(running: &mut Running, text: &str) {
+pub(super) fn type_into(running: &mut Running, text: &str) {
     let stdin = running.child.stdin.as_mut().expect("piped stdin");
     stdin.write_all(text.as_bytes()).expect("type");
     stdin.flush().expect("flush");
 }
 
-fn wait_for_exit(running: &mut Running) -> std::process::ExitStatus {
+pub(super) fn wait_for_exit(running: &mut Running) -> std::process::ExitStatus {
     let started = Instant::now();
     loop {
         if let Some(status) = running.child.try_wait().expect("wait") {

@@ -64,6 +64,9 @@ fn restart_needed(running: &Config, next: &Config) -> Vec<&'static str> {
     if running.console != next.console {
         names.push("console");
     }
+    if running.database != next.database {
+        names.push("database");
+    }
     names
 }
 

@@ -1,5 +1,6 @@
 //! The entry server: the world list, the configuration and the conversation with each client.
 
+pub mod accounts;
 pub mod args;
 pub mod command;
 pub mod config;
@@ -8,3 +9,4 @@ pub mod program;
 pub mod reload;
 pub mod report;
 pub mod session;
+pub mod store;

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE accounts SET banned_until = '2999-01-02 03:04:59+00'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "c4688df6548d1b123e142e25fe6572f2809762602eaaec7678b6e197c40772d8"
+}

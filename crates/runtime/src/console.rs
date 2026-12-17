@@ -4,6 +4,7 @@ mod commands;
 mod editing;
 mod lines;
 mod log_sink;
+mod secret;
 mod terminal;
 
 use std::num::NonZeroUsize;
@@ -15,6 +16,7 @@ use tokio::sync::mpsc;
 pub use commands::{CommandSpec, help_text};
 pub use lines::read_console;
 pub use log_sink::LogSink;
+pub use secret::Secret;
 pub(crate) use terminal::colors_wanted;
 
 const LINES_WAITING: usize = 16;
@@ -100,6 +102,18 @@ impl Lines {
         std::future::pending().await
     }
 
+    /// Asks for a line that is never shown, logged or kept in the history. `None` if the operator gives up or the console is gone.
+    pub async fn ask_secret(&mut self, prompt: &str) -> Option<Secret> {
+        let typed = match &mut self.editing {
+            Some(editing) => editing.ask_secret(prompt).await,
+            None => {
+                println!("{prompt}:");
+                self.receive().await
+            }
+        };
+        typed.map(Secret::new)
+    }
+
     /// The only place that prints an answer, so it never lands in the middle of what is being typed.
     pub fn answer(&self, reply: Reply) {
         match &self.editing {
@@ -121,5 +135,30 @@ impl Lines {
 
     async fn receive(&mut self) -> Option<String> {
         self.received.as_mut()?.recv().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_secret_is_the_next_line_and_the_commands_go_on_after_it() {
+        let mut lines = Console::reader(&b"account create Test\nhunter2\nstatus\n"[..]).start();
+
+        let command = lines.next().await;
+        let secret = lines.ask_secret("password").await;
+        let after = lines.next().await;
+
+        assert_eq!(command, "account create Test");
+        assert_eq!(secret.as_ref().map(Secret::expose), Some("hunter2"));
+        assert_eq!(after, "status");
+    }
+
+    #[tokio::test]
+    async fn no_secret_comes_when_the_input_ends() {
+        let mut lines = Console::reader(&b""[..]).start();
+
+        assert!(lines.ask_secret("password").await.is_none());
     }
 }

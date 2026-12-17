@@ -1,6 +1,8 @@
 //! What a client of `mu-login` sees over TCP.
 
 #[cfg(test)]
+mod accounts;
+#[cfg(test)]
 mod conversation;
 #[cfg(test)]
 mod limits;

@@ -11,12 +11,14 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
+use crate::accounts;
 use crate::command::{self, Command};
 use crate::config::{self, ClientConfig, Config, ConfigError};
 use crate::directory::Directory;
 use crate::reload::{self, Reload};
 use crate::report;
 use crate::session::LoginSession;
+use crate::store::{Store, StoreError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
@@ -24,6 +26,8 @@ pub enum StartError {
     Config(#[from] ConfigError),
     #[error(transparent)]
     Log(#[from] runtime::LogError),
+    #[error(transparent)]
+    Database(#[from] StoreError),
     #[error("cannot listen on {address}: {source}")]
     Listen {
         address: std::net::SocketAddr,
@@ -39,6 +43,7 @@ struct Program {
     directory: watch::Sender<Arc<Directory>>,
     stats: Stats,
     log: runtime::LogGuard,
+    store: Option<Store>,
 }
 
 enum Outcome {
@@ -94,6 +99,7 @@ async fn prepare(config_path: PathBuf) -> Result<Prepared, StartError> {
     warn_about_open_files(config.limits.connections);
     announce_listening(&config);
     announce_help();
+    let store = open_store(&config)?;
     let (directory, receiver) = watch::channel(Arc::new(config.directory()));
     let program = Program {
         config_path,
@@ -101,12 +107,24 @@ async fn prepare(config_path: PathBuf) -> Result<Prepared, StartError> {
         directory,
         stats: Stats::default(),
         log,
+        store,
     };
     Ok((program, listener, receiver, console))
 }
 
 fn announce_listening(config: &Config) {
     info!(address = %config.client.listen, worlds = config.worlds.len(), "listening");
+}
+
+fn open_store(config: &Config) -> Result<Option<Store>, StartError> {
+    let store = Store::open(&config.database)?;
+    if store.is_none() {
+        warn!(
+            variable = config.database.url_env,
+            "the variable is not set: the account commands do not work"
+        );
+    }
+    Ok(store)
 }
 
 fn announce_help() {
@@ -182,26 +200,31 @@ impl Program {
         let termination = runtime::termination_requested();
         tokio::pin!(termination);
         loop {
-            tokio::select! {
+            let line = tokio::select! {
                 () = &mut termination => return StopReason::Signal,
-                line = lines.next() => match self.handle(&line) {
-                    Outcome::Stop => return StopReason::Quit,
-                    Outcome::Answer(text) => lines.answer(Some(text)),
-                    Outcome::Nothing => lines.answer(None),
-                },
+                line = lines.next() => line,
+            };
+            let outcome = tokio::select! {
+                () = &mut termination => return StopReason::Signal,
+                outcome = self.handle(&line, lines) => outcome,
+            };
+            match outcome {
+                Outcome::Stop => return StopReason::Quit,
+                Outcome::Answer(text) => lines.answer(Some(text)),
+                Outcome::Nothing => lines.answer(None),
             }
         }
     }
 
-    fn handle(&self, line: &str) -> Outcome {
+    async fn handle(&self, line: &str, lines: &mut Lines) -> Outcome {
         match command::parse_command(line) {
-            Some(Ok(command)) => self.execute(command),
-            Some(Err(unknown)) => Outcome::Answer(unknown.to_string()),
+            Some(Ok(command)) => self.execute(command, lines).await,
+            Some(Err(problem)) => Outcome::Answer(problem.to_string()),
             None => Outcome::Nothing,
         }
     }
 
-    fn execute(&self, command: Command) -> Outcome {
+    async fn execute(&self, command: Command, lines: &mut Lines) -> Outcome {
         match command {
             Command::Worlds => Outcome::Answer(report::describe_worlds(&self.directory.borrow())),
             Command::Status => Outcome::Answer(report::describe_status(&self.stats, self.log.lost_lines())),
@@ -209,6 +232,7 @@ impl Program {
                 self.reload();
                 Outcome::Nothing
             }
+            Command::Account(account) => Outcome::Answer(accounts::run(self.store.as_ref(), account, lines).await),
             Command::Help => Outcome::Answer(runtime::help_text(command::COMMANDS)),
             Command::Quit => Outcome::Stop,
         }

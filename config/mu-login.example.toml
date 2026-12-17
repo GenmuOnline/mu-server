@@ -31,3 +31,8 @@ interactive = true               # false keeps plain lines even on a terminal (h
 # history_file = "mu-login.history"   # without it the history ends with the program; anything typed is saved in it
 history_lines = 1000             # commands the history keeps
 waiting_lines = 1000             # log lines that may wait for the prompt; the next ones are lost and `status` counts them
+
+[database]
+url_env = "DATABASE_URL"         # the name of the variable that holds the address; never the address itself
+connections = 5
+acquire_seconds = 5              # how long a query waits for the database before it says it does not answer
