@@ -36,11 +36,7 @@ fn list_entry(character: CharacterSummary, encoding: TextEncoding) -> Option<Cha
         return None;
     }
 
-    let key = ClassKey(character.class);
-    let Some(class) = class_byte(&key) else {
-        warn!(class = %key.0, "cannot list an unsupported character class");
-        return None;
-    };
+    let class = listed_class(ClassKey(character.class))?;
     Some(CharacterListCharacter {
         slot: character.slot,
         name: character.name,
@@ -50,6 +46,14 @@ fn list_entry(character: CharacterSummary, encoding: TextEncoding) -> Option<Cha
         equipment: EMPTY_LIST_EQUIPMENT.to_vec(),
         guild_status: NO_GUILD,
     })
+}
+
+fn listed_class(key: ClassKey) -> Option<u8> {
+    let class = class_byte(&key);
+    if class.is_none() {
+        warn!(class = %key.0, "cannot list an unsupported character class");
+    }
+    class
 }
 
 pub(super) enum CreationReply {
