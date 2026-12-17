@@ -90,11 +90,39 @@ async fn stop_renewing(pool: &PgPool, id: WorldId) {
 async fn a_session_of_a_world_that_stopped_renewing_does_not_block(pool: PgPool) {
     let other = open_session_in_another_world(&pool).await;
     stop_renewing(&pool, other).await;
-    let running = start(&pool, "stale-world", "", |config| config).await;
+    let settings = "[registry]\nrenew_seconds = 1\n[presence]\nworld_stale_seconds = 2";
+    let running = start(&pool, "stale-world", settings, |config| config).await;
     let mut client = greet(&running).await;
+    client.expect_silence(Duration::from_secs(3)).await;
     request_login(&mut client).await;
     client.expect_login_result(1).await;
     assert_eq!(session_count(&pool).await, 1);
+}
+
+#[sqlx::test]
+async fn an_old_heartbeat_alone_does_not_release_a_session_after_startup(pool: PgPool) {
+    let other = open_session_in_another_world(&pool).await;
+    stop_renewing(&pool, other).await;
+    let running = start(&pool, "first-observation", "", |config| config).await;
+    let mut client = greet(&running).await;
+    request_login(&mut client).await;
+    client.expect_login_result(3).await;
+    assert_eq!(session_count(&pool).await, 0);
+}
+
+#[sqlx::test]
+async fn a_shared_database_outage_does_not_count_as_a_dead_world(pool: PgPool) {
+    open_session_in_another_world(&pool).await;
+    let settings = "[registry]\nrenew_seconds = 1\n[presence]\nworld_stale_seconds = 6";
+    let running = start(&pool, "shared-outage", settings, |config| config).await;
+    let mut client = greet(&running).await;
+    let mut outage = crate::support::cut_database_connections(&pool).await;
+    client.expect_silence(Duration::from_secs(7)).await;
+    outage.reopen().await;
+
+    request_login(&mut client).await;
+    client.expect_login_result(3).await;
+    assert_eq!(session_count(&pool).await, 0);
 }
 
 #[sqlx::test]

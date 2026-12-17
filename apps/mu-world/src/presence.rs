@@ -1,4 +1,5 @@
 mod cuts;
+mod heartbeats;
 mod jobs;
 mod owners;
 mod probe;
@@ -24,6 +25,7 @@ use crate::world_thread::{ToWorld, WorldHandle};
 
 use self::cuts::Cuts;
 pub(crate) use self::cuts::{Cut, CutCounts};
+use self::heartbeats::Heartbeats;
 use self::jobs::{Jobs, database_deadline, retry_close};
 use self::owners::{Account, Accounts, Detached, Link, Owner, OwnerState};
 use self::probe::Answer;
@@ -87,6 +89,7 @@ struct WorldPresence {
     accounts: Arc<Accounts>,
     cuts: Cuts,
     jobs: Jobs,
+    heartbeats: Heartbeats,
     world_taken: Once,
 }
 
@@ -101,7 +104,9 @@ impl Presence {
         world: WorldHandle,
         limits: PresenceLimits,
     ) -> Self {
+        let jobs = Jobs::default();
         Self(Arc::new(WorldPresence {
+            heartbeats: Heartbeats::watch(database.clone(), limits, &jobs),
             database,
             world_id,
             run,
@@ -109,7 +114,7 @@ impl Presence {
             limits,
             accounts: Arc::default(),
             cuts: Cuts::default(),
-            jobs: Jobs::default(),
+            jobs,
             world_taken: Once::new(),
         }))
     }
@@ -244,7 +249,7 @@ impl Presence {
                 if current.as_ref().is_some_and(|owner| !observation.owns(owner.token)) {
                     self.discard(current.take());
                 }
-                if world != self.0.world_id && !stale_world(world_seconds_since_seen, self.0.limits.world_stale_after) {
+                if world != self.0.world_id && !self.0.heartbeats.can_replace(world, world_seconds_since_seen) {
                     return Ok(Claim::Refused(OpenPresence::AlreadyOpen));
                 }
                 self.claim_open_session(account, current, attempt, &observation).await
