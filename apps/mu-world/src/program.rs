@@ -26,6 +26,8 @@ pub enum StartError {
     DatabaseAddressMissing { variable: String },
     #[error("the database is not ready: {0}")]
     Database(#[from] StorageError),
+    #[error("the world cannot be announced: {0}")]
+    Announcement(StorageError),
 }
 
 const PROGRAM: &str = "mu-world";
@@ -43,33 +45,43 @@ enum Reply {
     Stop(StopReason),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 enum StopReason {
     Quit,
     Shutdown,
     Signal,
     Replaced,
+    Refused(StorageError),
     RegistryFailed,
 }
 
 impl StopReason {
     /// The registry task ended by itself, so there is nothing to wait for.
-    fn registry_is_done(self) -> bool {
-        matches!(self, Self::Replaced | Self::RegistryFailed)
+    fn registry_is_done(&self) -> bool {
+        matches!(self, Self::Replaced | Self::Refused(_) | Self::RegistryFailed)
     }
 
-    fn name(self) -> &'static str {
+    fn name(&self) -> &'static str {
         match self {
             Self::Quit => "quit",
             Self::Shutdown => "shutdown",
             Self::Signal => "signal",
             Self::Replaced => "replaced",
+            Self::Refused(_) => "refused",
             Self::RegistryFailed => "registry failed",
+        }
+    }
+
+    /// Only a refused world ends with an error: it was never listed, so whoever started it must look.
+    fn into_result(self) -> Result<(), StartError> {
+        match self {
+            Self::Refused(refusal) => Err(StartError::Announcement(refusal)),
+            _ => Ok(()),
         }
     }
 }
 
-/// Runs until `quit`, `shutdown`, Ctrl+C or the terminate signal, or until another `mu-world` takes its number.
+/// Runs until it is asked to stop, another `mu-world` takes its number or the database refuses the world.
 pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let config = config::load(&config_path)?;
     let (console, log) = open_console_and_log(&config)?;
@@ -85,13 +97,13 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     };
     let mut lines = console.start();
     let reason = program.wait_for_a_reason(&mut lines, &mut registry).await;
-    stop(reason, &shutdown, registry).await;
+    stop(&reason, &shutdown, registry).await;
     lines.close();
-    Ok(())
+    reason.into_result()
 }
 
 /// The world leaves the table before the program ends.
-async fn stop(reason: StopReason, shutdown: &CancellationToken, registry: JoinHandle<Outcome>) {
+async fn stop(reason: &StopReason, shutdown: &CancellationToken, registry: JoinHandle<Outcome>) {
     announce_stopping(reason);
     shutdown.cancel();
     if !reason.registry_is_done() {
@@ -100,7 +112,7 @@ async fn stop(reason: StopReason, shutdown: &CancellationToken, registry: JoinHa
     announce_stopped();
 }
 
-fn announce_stopping(reason: StopReason) {
+fn announce_stopping(reason: &StopReason) {
     info!(reason = reason.name(), "stopping");
 }
 
@@ -212,6 +224,7 @@ fn start_countdown(countdown: &mut Countdown, after: Duration) -> Reply {
 fn stop_for(ended: Result<Outcome, tokio::task::JoinError>) -> StopReason {
     match ended {
         Ok(Outcome::Replaced) => StopReason::Replaced,
+        Ok(Outcome::Refused(refusal)) => StopReason::Refused(refusal),
         // Only a stop request ends it with `Stopped`, and nobody asked yet.
         Ok(Outcome::Stopped) | Err(_) => StopReason::RegistryFailed,
     }

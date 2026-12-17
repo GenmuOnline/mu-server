@@ -68,6 +68,18 @@ fn wait_for_exit(running: &mut Running) -> std::process::ExitStatus {
     }
 }
 
+fn read_stderr(running: &mut Running) -> String {
+    let mut error = String::new();
+    running
+        .child
+        .stderr
+        .as_mut()
+        .expect("piped stderr")
+        .read_to_string(&mut error)
+        .expect("stderr");
+    error
+}
+
 async fn wait_until_listed(pool: &PgPool) {
     let database = database_of(pool).await;
     let started = Instant::now();
@@ -154,16 +166,32 @@ async fn does_not_start_without_the_database_and_says_why(_pool: PgPool) {
 
     let status = wait_for_exit(&mut running);
 
-    let mut error = String::new();
-    running
-        .child
-        .stderr
-        .as_mut()
-        .expect("piped stderr")
-        .read_to_string(&mut error)
-        .expect("stderr");
+    let error = read_stderr(&mut running);
     assert!(!status.success());
     assert!(error.contains(DATABASE_VARIABLE), "{error}");
+}
+
+#[sqlx::test]
+async fn does_not_start_when_another_world_has_its_name_and_says_why(pool: PgPool) {
+    let database = database_of(&pool).await;
+    let other = storage::WorldAnnouncement {
+        id: storage::WorldId::new(1),
+        ..crate::support::announcement("Main")
+    };
+    database
+        .announce_world(&other, Duration::from_secs(3))
+        .await
+        .expect("world 1 takes the name");
+    let mut running = start("name-taken", Some(&url_of(&pool)));
+
+    let status = wait_for_exit(&mut running);
+
+    let error = read_stderr(&mut running);
+    assert!(!status.success());
+    assert!(
+        error.contains("refused") && error.contains("worlds_name_key"),
+        "{error}"
+    );
 }
 
 #[sqlx::test]
