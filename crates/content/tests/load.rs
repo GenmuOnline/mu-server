@@ -1,13 +1,23 @@
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod support;
+
+use std::path::Path;
 use std::time::Duration;
 use std::{fs, io};
 
 use content::{load, load_for_server};
 use game::{Cell, MapNumber};
+use support::TestDirectory;
 
-const MAPS: &str =
-    "step_milliseconds = 100\nview_cells = 15\nstart_tolerance_cells = 3\n[[map]]\nnumber = 0\nterrain = 'one.cells'\n";
+const MAPS: &str = "
+step_milliseconds = 100
+max_step_milliseconds = 5000
+view_cells = 15
+start_tolerance_cells = 3
+longest_path_steps = 7
+[[map]]
+number = 0
+terrain = 'one.cells'
+";
 const CLASSES: &str = "
 [[class]]
 key = 'magic_gladiator'
@@ -23,19 +33,12 @@ start_cell = { x = 1, y = 1 }
 needs_a_character_of_level = 220
 ";
 
-struct Fixture(PathBuf);
+struct Fixture(TestDirectory);
 
 impl Fixture {
     fn new() -> io::Result<Self> {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let folder = std::env::temp_dir().join(format!(
-            "mu-content-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&folder)?;
-        let fixture = Self(folder);
-        fs::create_dir_all(fixture.0.join("content/maps"))?;
+        let fixture = Self(TestDirectory::new()?);
+        fs::create_dir_all(fixture.path().join("content/maps"))?;
         fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n")?;
         fixture.write(
             "content/characters.toml",
@@ -49,17 +52,11 @@ impl Fixture {
     }
 
     fn write(&self, file: &str, text: &str) -> io::Result<()> {
-        fs::write(self.0.join(file), text)
+        fs::write(self.path().join(file), text)
     }
 
     fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        self.0.path()
     }
 }
 
@@ -71,6 +68,14 @@ fn reads_a_generation_from_disk() -> io::Result<()> {
     assert_eq!(generation.protocol, "example");
     assert_eq!(generation.characters.per_account, 5);
     assert_eq!(generation.maps[&MapNumber(0)].step, Duration::from_millis(100));
+    Ok(())
+}
+
+#[test]
+fn loads_the_generations_walk_length_limit() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let generation = load(fixture.path()).unwrap();
+    assert_eq!(generation.maps[&MapNumber(0)].longest_path_steps, 7);
     Ok(())
 }
 
@@ -111,7 +116,7 @@ fn server_settings_override_step_time_requirement_and_spawn() -> io::Result<()> 
         "world.toml",
         "step_milliseconds = 42\n[[class]]\nkey = 'magic_gladiator'\nneeds_a_character_of_level = 0\nstart_map = 0\nstart_cell = { x = 2, y = 3 }\n",
     )?;
-    let generation = load_for_server(fixture.path(), &fixture.0.join("world.toml")).unwrap();
+    let generation = load_for_server(fixture.path(), &fixture.path().join("world.toml")).unwrap();
     assert_eq!(generation.maps[&MapNumber(0)].step, Duration::from_millis(42));
     assert_eq!(generation.classes[0].needs_a_character_of_level, None);
     assert_eq!(generation.classes[0].start_cell, Cell { x: 2, y: 3 });
@@ -123,12 +128,21 @@ fn server_settings_override_step_time_requirement_and_spawn() -> io::Result<()> 
 }
 
 #[test]
-fn rejects_a_missing_server_settings_file() -> io::Result<()> {
+fn names_a_missing_server_settings_file_without_a_line_number() -> io::Result<()> {
     let fixture = Fixture::new()?;
-    let error = load_for_server(fixture.path(), &fixture.0.join("world.toml"))
+    let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
         .unwrap_err()
         .to_string();
-    assert!(error.contains("world.toml:1"), "{error}");
+    assert!(error.contains("world.toml: "), "{error}");
+    Ok(())
+}
+
+#[test]
+fn a_base_class_can_use_level_zero_to_disable_the_requirement() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("content/classes.toml", &CLASSES.replace("= 220", "= 0"))?;
+    let generation = load(fixture.path()).unwrap();
+    assert_eq!(generation.classes[0].needs_a_character_of_level, None);
     Ok(())
 }
 
@@ -136,7 +150,7 @@ fn rejects_a_missing_server_settings_file() -> io::Result<()> {
 fn rejects_an_override_with_only_one_part_of_the_spawn() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("world.toml", "[[class]]\nkey = 'magic_gladiator'\nstart_map = 0\n")?;
-    let error = load_for_server(fixture.path(), &fixture.0.join("world.toml"))
+    let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
         .unwrap_err()
         .to_string();
     assert!(error.contains("world.toml:3"), "{error}");
@@ -152,7 +166,7 @@ fn rejects_a_duplicate_map_number() -> io::Result<()> {
         &format!("{MAPS}\n[[map]]\nnumber = 0\nterrain = 'one.cells'\n"),
     )?;
     let error = load(fixture.path()).unwrap_err().to_string();
-    assert!(error.contains("maps.toml:9: duplicate map 0"), "{error}");
+    assert!(error.contains("maps.toml:12: duplicate map 0"), "{error}");
     Ok(())
 }
 
@@ -162,7 +176,7 @@ fn rejects_a_terrain_path_outside_the_maps_directory() -> io::Result<()> {
     fixture.write("content/maps.toml", &MAPS.replace("one.cells", "../one.cells"))?;
     let error = load(fixture.path()).unwrap_err().to_string();
     assert!(
-        error.contains("maps.toml:6: terrain must be a .cells filename"),
+        error.contains("maps.toml:9: terrain must be a .cells filename"),
         "{error}"
     );
     Ok(())
@@ -190,7 +204,7 @@ fn rejects_an_override_to_an_unknown_map_or_blocked_cell() -> io::Result<()> {
             "world.toml",
             &format!("[[class]]\nkey = 'magic_gladiator'\nstart_map = {map}\nstart_cell = {{ x = 0, y = 0 }}\n"),
         )?;
-        let error = load_for_server(fixture.path(), &fixture.0.join("world.toml"))
+        let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
             .unwrap_err()
             .to_string();
         assert!(error.contains(&format!("world.toml:{line}: {reason}")), "{error}");
@@ -202,7 +216,7 @@ fn rejects_an_override_to_an_unknown_map_or_blocked_cell() -> io::Result<()> {
 fn rejects_an_unknown_server_settings_key() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("world.toml", "step_millisecond = 42\n")?;
-    let error = load_for_server(fixture.path(), &fixture.0.join("world.toml"))
+    let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
         .unwrap_err()
         .to_string();
     assert!(error.contains("world.toml:1: unknown field"), "{error}");
@@ -228,7 +242,7 @@ fn rejects_an_override_for_a_class_absent_from_the_generation() -> io::Result<()
         "world.toml",
         "[[class]]\nkey = 'garden_guard'\nneeds_a_character_of_level = 10\n",
     )?;
-    let error = load_for_server(fixture.path(), &fixture.0.join("world.toml"))
+    let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
         .unwrap_err()
         .to_string();
     assert!(
@@ -243,7 +257,7 @@ fn rejects_repeated_overrides_for_the_same_class() -> io::Result<()> {
     let fixture = Fixture::new()?;
     let row = "[[class]]\nkey = 'magic_gladiator'\nneeds_a_character_of_level = 100\n";
     fixture.write("world.toml", &row.repeat(2))?;
-    let error = load_for_server(fixture.path(), &fixture.0.join("world.toml"))
+    let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
         .unwrap_err()
         .to_string();
     assert!(
@@ -272,9 +286,46 @@ fn names_file_and_line_of_a_stat_out_of_range() -> io::Result<()> {
 fn permits_immediate_movement_for_one_server() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("world.toml", "step_milliseconds = 0\n")?;
-    let generation = load_for_server(fixture.path(), &fixture.0.join("world.toml")).unwrap();
+    let generation = load_for_server(fixture.path(), &fixture.path().join("world.toml")).unwrap();
     assert_eq!(generation.maps[&MapNumber(0)].step, Duration::ZERO);
     assert_eq!(generation.classes[0].needs_a_character_of_level, Some(220));
+    Ok(())
+}
+
+#[test]
+fn uses_the_generations_step_ceiling_for_its_base_speed() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    for time in [0, 5000, 5001] {
+        fixture.write(
+            "content/maps.toml",
+            &MAPS.replace("step_milliseconds = 100", &format!("step_milliseconds = {time}")),
+        )?;
+        let result = load(fixture.path());
+        if time == 5001 {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("maps.toml:2: step_milliseconds"), "{error}");
+            assert!(error.contains("5000"), "{error}");
+        } else {
+            assert_eq!(result.unwrap().maps[&MapNumber(0)].step, Duration::from_millis(time));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn uses_the_generations_step_ceiling_for_server_overrides() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("content/maps.toml", &MAPS.replace("= 5000", "= 1234"))?;
+    fixture.write("world.toml", "step_milliseconds = 1234\n")?;
+    let settings = fixture.path().join("world.toml");
+    assert_eq!(
+        load_for_server(fixture.path(), &settings).unwrap().maps[&MapNumber(0)].step,
+        Duration::from_millis(1234)
+    );
+    fixture.write("world.toml", "\nstep_milliseconds = 1235\n")?;
+    let error = load_for_server(fixture.path(), &settings).unwrap_err().to_string();
+    assert!(error.contains("world.toml:2: step_milliseconds"), "{error}");
+    assert!(error.contains("1234"), "{error}");
     Ok(())
 }
 
@@ -286,7 +337,7 @@ fn server_settings_can_override_starting_health_and_mana_independently() -> io::
             "world.toml",
             &format!("[[class]]\nkey = 'magic_gladiator'\n{override_value}\n"),
         )?;
-        let generation = load_for_server(fixture.path(), &fixture.0.join("world.toml")).unwrap();
+        let generation = load_for_server(fixture.path(), &fixture.path().join("world.toml")).unwrap();
         assert_eq!([generation.classes[0].health, generation.classes[0].mana], pools);
     }
     Ok(())
@@ -303,7 +354,7 @@ fn rejects_invalid_starting_health_and_mana_in_server_settings() -> io::Result<(
             "world.toml",
             &format!("[[class]]\nkey = 'magic_gladiator'\n{override_value}\n"),
         )?;
-        let error = load_for_server(fixture.path(), &fixture.0.join("world.toml"))
+        let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
             .unwrap_err()
             .to_string();
         assert!(error.contains(&format!("world.toml:3: {reason}")), "{error}");
@@ -315,7 +366,7 @@ fn rejects_invalid_starting_health_and_mana_in_server_settings() -> io::Result<(
 fn locates_invalid_utf8_in_toml() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fs::write(
-        fixture.0.join("content/characters.toml"),
+        fixture.path().join("content/characters.toml"),
         b"per_account = 5\n\n# character names\nname_pattern = '\xff'\n",
     )?;
     let error = load(fixture.path()).unwrap_err().to_string();
@@ -329,7 +380,7 @@ fn locates_invalid_utf8_in_terrain() -> io::Result<()> {
     let fixture = Fixture::new()?;
     let mut cells = format!("{}\n", "0".repeat(256)).repeat(256).into_bytes();
     cells[6 * 257 + 10] = 0xff;
-    fs::write(fixture.0.join("content/maps/one.cells"), cells)?;
+    fs::write(fixture.path().join("content/maps/one.cells"), cells)?;
     let error = load(fixture.path()).unwrap_err().to_string();
     assert!(error.contains("one.cells:7:"), "{error}");
     assert!(error.contains("UTF-8"), "{error}");
@@ -353,12 +404,12 @@ fn a_server_can_override_the_generations_visibility_updates() -> io::Result<()> 
     )?;
     fixture.write("world.toml", "visibility_update = 'simultaneous'\n")?;
     let base = load(fixture.path()).unwrap();
-    let server = load_for_server(fixture.path(), &fixture.0.join("world.toml")).unwrap();
+    let server = load_for_server(fixture.path(), &fixture.path().join("world.toml")).unwrap();
     assert_eq!(base.visibility_update, game::VisibilityUpdate::Sequential);
     assert_eq!(server.visibility_update, game::VisibilityUpdate::Simultaneous);
 
     fixture.write("world.toml", "step_milliseconds = 400\n")?;
-    let server = load_for_server(fixture.path(), &fixture.0.join("world.toml")).unwrap();
+    let server = load_for_server(fixture.path(), &fixture.path().join("world.toml")).unwrap();
     assert_eq!(server.visibility_update, game::VisibilityUpdate::Sequential);
     Ok(())
 }
@@ -391,7 +442,7 @@ fn rejects_invalid_visibility_updates_in_server_settings() -> io::Result<()> {
             "world.toml",
             &format!("step_milliseconds = 400\nvisibility_update = {value}\n"),
         )?;
-        let error = load_for_server(fixture.path(), &fixture.0.join("world.toml"))
+        let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
             .unwrap_err()
             .to_string();
         assert!(error.contains("world.toml:2:"), "{error}");

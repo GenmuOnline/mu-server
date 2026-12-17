@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU16;
 use std::path::Path;
 
 use game::{Cell, ClassKey, MapNumber, MapRules};
@@ -55,7 +54,7 @@ struct ClassRecord {
     mana: Spanned<f32>,
     start_map: Spanned<u8>,
     start_cell: Spanned<CellRecord>,
-    needs_a_character_of_level: Option<NonZeroU16>,
+    needs_a_character_of_level: Option<u16>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -117,7 +116,7 @@ impl ClassRecord {
             mana,
             start_map,
             start_cell,
-            needs_a_character_of_level: self.needs_a_character_of_level.map(NonZeroU16::get),
+            needs_a_character_of_level: self.needs_a_character_of_level.filter(|&level| level != 0),
         })
     }
 }

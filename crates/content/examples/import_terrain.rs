@@ -99,34 +99,16 @@ fn decode(original: &[u8]) -> Result<String, String> {
 }
 
 #[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod support;
+
+#[cfg(test)]
 mod tests {
     use std::fs;
     use std::io;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use super::support::TestDirectory;
     use super::{FILE_SIZE, convert, decode};
-
-    struct TestDirectory(PathBuf);
-
-    impl TestDirectory {
-        fn new() -> io::Result<Self> {
-            static NEXT: AtomicUsize = AtomicUsize::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "mu-import-terrain-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir(&path)?;
-            Ok(Self(path))
-        }
-    }
-
-    impl Drop for TestDirectory {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     fn source_bytes() -> Vec<u8> {
         let mut original = vec![0; FILE_SIZE];
@@ -137,7 +119,7 @@ mod tests {
     #[test]
     fn preserves_the_input_if_the_output_is_the_same_file() -> io::Result<()> {
         let directory = TestDirectory::new()?;
-        let input = directory.0.join("terrain.att");
+        let input = directory.path().join("terrain.att");
         let original = source_bytes();
         fs::write(&input, &original)?;
         let result = convert(&input, &input);
@@ -153,8 +135,8 @@ mod tests {
     #[test]
     fn preserves_the_input_if_the_output_is_a_hard_link_to_it() -> io::Result<()> {
         let directory = TestDirectory::new()?;
-        let input = directory.0.join("terrain.att");
-        let output = directory.0.join("alias.cells");
+        let input = directory.path().join("terrain.att");
+        let output = directory.path().join("alias.cells");
         let original = source_bytes();
         fs::write(&input, &original)?;
         fs::hard_link(&input, &output)?;
@@ -171,8 +153,8 @@ mod tests {
     #[test]
     fn preserves_an_existing_output() -> io::Result<()> {
         let directory = TestDirectory::new()?;
-        let input = directory.0.join("terrain.att");
-        let output = directory.0.join("terrain.cells");
+        let input = directory.path().join("terrain.att");
+        let output = directory.path().join("terrain.cells");
         fs::write(&input, source_bytes())?;
         fs::write(&output, "existing terrain")?;
         let result = convert(&input, &output);
@@ -185,20 +167,20 @@ mod tests {
             error.contains("terrain.cells") && error.contains("already exists"),
             "{error}"
         );
-        assert_eq!(fs::read_dir(&directory.0)?.count(), 2);
+        assert_eq!(fs::read_dir(directory.path())?.count(), 2);
         Ok(())
     }
 
     #[test]
     fn writes_a_new_output() -> io::Result<()> {
         let directory = TestDirectory::new()?;
-        let input = directory.0.join("terrain.att");
+        let input = directory.path().join("terrain.att");
         let output = directory
-            .0
+            .path()
             .join(format!(".mu-import-terrain-{}-0.part", std::process::id()));
         fs::write(&input, source_bytes())?;
         convert(&input, &output).unwrap();
-        assert_eq!(fs::read_dir(&directory.0)?.count(), 2);
+        assert_eq!(fs::read_dir(directory.path())?.count(), 2);
         assert_eq!(
             fs::read_to_string(&output)?,
             format!("{}\n", "0".repeat(256)).repeat(256)

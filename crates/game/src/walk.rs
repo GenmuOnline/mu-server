@@ -27,6 +27,9 @@ pub(crate) struct Step {
 
 impl Walk {
     pub(crate) fn plan(path: &Path, from: Cell, rules: &MapRules, now: Duration) -> Option<(Cell, Self)> {
+        if path.steps.len() > usize::from(rules.longest_path_steps) {
+            return None;
+        }
         if !from.within_distance(path.from, rules.start_tolerance_cells) {
             return None;
         }

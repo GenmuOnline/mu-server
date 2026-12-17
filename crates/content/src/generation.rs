@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU8;
 use std::path::Path;
-use std::time::Duration;
 
 use game::{MapNumber, MapRules, VisibilityUpdate};
 use regex::Regex;
@@ -55,13 +54,13 @@ struct CharacterFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ServerSettings {
-    step_milliseconds: Option<u64>,
+    step_milliseconds: Option<Spanned<u64>>,
     visibility_update: Option<VisibilitySetting>,
     #[serde(default, rename = "class")]
     classes: Vec<ClassOverride>,
 }
 
-/// Loads generation content or reports the file and line of an error.
+/// Loads generation content or reports the file and any relevant line of an error.
 pub fn load(folder: &Path) -> Result<Generation, ContentError> {
     load_generation(folder, None)
 }
@@ -80,6 +79,7 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
     let MapContent {
         maps,
         visibility_update,
+        max_step_milliseconds,
     } = maps::load(&content)?;
     let classes = classes::load(&content, &maps)?;
     let mut generation = Generation {
@@ -91,18 +91,19 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
         characters: load_characters(&content)?,
     };
     if let Some(settings) = settings {
-        generation.apply_settings(&Source::open(settings.to_owned())?)?;
+        generation.apply_settings(&Source::open(settings.to_owned())?, max_step_milliseconds)?;
     }
     Ok(generation)
 }
 
 impl Generation {
-    fn apply_settings(&mut self, source: &Source) -> Result<(), ContentError> {
+    fn apply_settings(&mut self, source: &Source, max_step_milliseconds: u64) -> Result<(), ContentError> {
         let settings: ServerSettings = source.parse()?;
         classes::apply_overrides(source, &mut self.classes, &self.maps, settings.classes)?;
         if let Some(step) = settings.step_milliseconds {
+            let step = maps::step_time(source, &step, max_step_milliseconds)?;
             for rules in self.maps.values_mut() {
-                rules.step = Duration::from_millis(step);
+                rules.step = step;
             }
         }
         if let Some(mode) = settings.visibility_update {

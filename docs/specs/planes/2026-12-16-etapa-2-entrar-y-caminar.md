@@ -28,7 +28,7 @@
 | Entrar al mundo, verse y caminar en Lorencia y Noria | Los demás mapas, monstruos, NPC, habilidades, chat y acciones: etapas 3 a 5 |
 | Apagado pedido, pánico, vigilante, reinicio y limpieza de sesiones | **Guardar la posición, el guardado de cada minuto y la base caída a mitad del juego: etapa 3** |
 | La pantalla de `mu-world` | Recargar datos con `reload`: con el primer dato que cambie en caliente |
-| Prueba de carga con cifrado | Control de velocidad al caminar: etapa 4 |
+| Prueba de carga con cifrado | Control de velocidad al caminar: etapa 4, incluidos los desplazamientos repetidos al origen declarado |
 
 **En esta etapa no se guarda la posición:** el personaje vuelve a entrar donde nació. Es lo que dice [`caidas-y-respaldos.md`](../caidas-y-respaldos.md), que pone el guardado en la etapa 3.
 
@@ -473,7 +473,7 @@ pub struct Terrain;     impl Terrain { pub fn new(cells: Box<[u8; 65536]>) -> Te
 pub struct MapNumber(pub u8);
 pub struct ClassKey(pub String);
 pub enum VisibilityUpdate { Simultaneous, Sequential }
-pub struct MapRules { pub terrain: Terrain, pub view_cells: u8, pub step: Duration, pub start_tolerance_cells: u8 }
+pub struct MapRules { pub terrain: Terrain, pub view_cells: u8, pub step: Duration, pub start_tolerance_cells: u8, pub longest_path_steps: u8 }
 pub struct PlayerId;    // slot and use number: a late answer never reaches whoever took the slot
 pub struct Arrival { pub name: String, pub class: ClassKey, pub map: MapNumber, pub cell: Cell, pub facing: Direction }
 pub struct Path { pub from: Cell, pub steps: Vec<Direction>, pub facing: Direction }
@@ -499,6 +499,9 @@ impl World {
 - Las direcciones son las del cliente: 0 (−1, −1), 1 (0, −1), 2 (1, −1), 3 (1, 0), 4 (1, 1), 5 (0, 1), 6 (−1, 1) y 7 (−1, 0).
 - Cada mapa es dueño de sus jugadores y de su grilla. El personaje avanza una celda por cada tiempo de paso; `Walking` avisa una vez, con la celda final.
 - `World::new` actualiza la vista después de aplicar todos los pasos del mapa que vencen en el mismo instante. `World::with_visibility` permite elegir además la actualización después de cada paso. Si vencieron pasos de distintos instantes, se procesan en orden y se conservan los cambios de vista entre ellos.
+- Al recibir un camino de un jugador vigente, se aplican primero todos los pasos con plazo cumplido de su mapa según el modo de visibilidad. El camino nuevo se valida desde la posición resultante.
+- Se rechaza todo camino que supere `longest_path_steps` antes de planificarlo. La primera generación admite hasta 14 pasos por pedido.
+- `WalkRefused` corrige al que hizo el pedido. Si el rechazo cancela una marcha en curso, los observadores que aún lo ven reciben `Walking` con la celda y la dirección actuales.
 
 - [x] **Paso 1: pruebas que fallan**
 
@@ -511,6 +514,10 @@ impl World {
 #[test] fn a_path_through_a_blocked_cell_is_refused_and_nobody_sees_it()
 #[test] fn a_path_that_starts_too_far_from_the_player_is_refused()  // the fact says where the player is
 #[test] fn a_new_path_replaces_the_one_in_progress()
+#[test] fn a_replacement_applies_due_steps_using_the_maps_visibility_mode()
+#[test] fn a_refused_replacement_cancels_the_path_in_progress()
+#[test] fn a_path_at_the_limit_is_accepted()
+#[test] fn a_path_longer_than_the_limit_is_refused()
 #[test] fn a_player_who_leaves_is_seen_to_disappear()
 #[test] fn an_old_id_does_nothing_once_its_slot_was_reused()
 #[test] fn nobody_enters_on_a_blocked_cell_or_an_unknown_map()
@@ -536,8 +543,8 @@ pub fn load_for_server(folder: &Path, settings: &Path) -> Result<Generation, Con
 
 - Un `.cells` son 256 líneas de 256 dígitos hexadecimales: los bits de cada celda de `Terrain<N>.att` que lee el servidor. `import_terrain` lo escribe a partir del original, que no se sube.
 - El Dark Lord tiene los cinco atributos del error 28. El usuario eligió 110 de vida y 60 de maná de la tabla del GameServer. Ambos valores se pueden ajustar por servidor.
-- `load` carga la generación. `load_for_server` aplica además un [archivo de ajustes](../../../config/content.example.toml) a esa instancia. Una referencia desconocida o un dato inválido da archivo, línea y motivo. Los límites de creación se configuran por clase. El ejemplo base pide nivel 220 para Magic Gladiator y no exige otro personaje para Dark Lord. Un ajuste de nivel 0 elimina el requisito.
-- La generación usa 333 ms por celda, redondeando el paso recto del cliente de 3 celdas por segundo. Cada servidor puede cambiar el intervalo. La elfa comienza en Noria (175, 112) y las demás clases en Lorencia (133, 127). Son celdas transitables dentro de las áreas de ingreso, elegidas para el ejemplo. Cada servidor puede indicar otro mapa y otra celda por clase.
+- `load` carga la generación. `load_for_server` aplica además un [archivo de ajustes](../../../config/content.example.toml) a esa instancia. Una referencia desconocida o un dato inválido da archivo, línea y motivo. Un fallo al leer un archivo da la ruta y el motivo. Los límites de creación se configuran por clase. El ejemplo base pide nivel 220 para Magic Gladiator y no exige otro personaje para Dark Lord. El nivel 0 elimina el requisito en la generación y en los ajustes del servidor.
+- La generación usa 333 ms por celda, redondeando el paso recto del cliente de 3 celdas por segundo. Cada servidor puede cambiar el intervalo. El intervalo base y los ajustes admiten desde 0 ms (movimiento inmediato) hasta el `max_step_milliseconds` que fija la generación (5000 ms en season-1). `longest_path_steps` limita la cantidad de pasos por pedido (14 en season-1). La elfa comienza en Noria (175, 112) y las demás clases en Lorencia (133, 127). Son celdas transitables dentro de las áreas de ingreso, elegidas para el ejemplo. Cada servidor puede indicar otro mapa y otra celda por clase.
 - `visibility_update` admite `"simultaneous"` (predeterminado) y `"sequential"`. La generación define el criterio en `content/maps.toml` y cada servidor puede cambiarlo en su archivo de ajustes. Al crear el mundo se pasa `generation.visibility_update` a `World::with_visibility`.
 - El lector y la simulación funcionan en memoria. La tarea 14b conectará los archivos con `mu-world`.
 
@@ -745,7 +752,7 @@ fn does_not_start_when_another_world_has_its_name_and_says_why()
 
 **Archivos:** `apps/mu-world/src/{world_thread,…}.rs`, `config/mu-world.example.toml`, `Dockerfile`, `compose.yaml`, `README.md`
 
-**Usa:** `game::World`, `content::load`, `runtime::{serve, Outbox}`, y el `Registry` de la tarea 14. **Suma:** la sección `[world] generation`, `[client] obfuscation`, `version`, `serial` y `text_encoding = "windows-1252"`, y la orden `players`.
+**Usa:** `game::World`, `content::{load, load_for_server}`, `runtime::{serve, Outbox}`, y el `Registry` de la tarea 14. **Suma:** la sección `[world] generation`, `[client] obfuscation`, `version`, `serial` y `text_encoding = "windows-1252"`, y la orden `players`.
 
 ```rust
 pub enum ToWorld { Enter { arrival: Arrival, outbox: Outbox, entered: oneshot::Sender<Result<PlayerId, EnterError>> },
@@ -755,7 +762,9 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, std::thre
 ```
 
 - El hilo es un `std::thread` que lee con `blocking_recv`. Una tarea le manda `Time`. Cada hecho se pasa a paquetes (`profile.rs`) y va al `Outbox` de quien lo tiene que ver.
-- **Al arrancar:** además de lo de la tarea 14, leer la generación y borrar las sesiones propias, y recién entonces aceptar jugadores: el mundo le pasa al `Registry` que acepta (y cuántos tiene) por el `watch` de `Presence`.
+- **Al arrancar:** además de lo de la tarea 14, leer la generación, validarla contra el perfil de protocolo y borrar las sesiones propias, y recién entonces aceptar jugadores: el mundo le pasa al `Registry` que acepta (y cuántos tiene) por el `watch` de `Presence`.
+- Si hay una ruta de ajustes en `[world] content_settings`, aplicar ese archivo a la generación con `load_for_server`. Si la ruta falta, usar `load`. Una ruta configurada que no se puede leer impide el arranque. Pasar el modo de visibilidad efectivo a `World::with_visibility`.
+- **Capacidad del perfil:** `mu-world` rechaza al arrancar una generación cuyo `per_account` supere las plazas del perfil o cuyo `name_pattern` pueda admitir un nombre que exceda el campo en la codificación del servidor. Para `webzen-1.02i` son cinco plazas y un campo de nombre de diez bytes. El perfil aporta ambos límites.
 - **Al apagar** (`shutdown`, `quit`, Ctrl+C o `SIGTERM`): deja de aceptar, avisa la cuenta regresiva con un `0D`, cierra las conexiones, borra sus sesiones y retira el mundo (lo último ya lo hace la tarea 14). Con 60 s de límite.
 - **El texto que escribe el servidor** (los avisos) se convierte con `text_encoding` al arrancar. Si alguno no entra en esa codificación, el programa no arranca y dice cuál.
 - `compose.yaml`: el servicio `mu-world`, con `stop_grace_period: 90s` y `restart: unless-stopped`.
@@ -766,6 +775,8 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, std::thre
 #[test] fn rejects_a_text_encoding_it_does_not_know()               // "latin1"
 #[test] fn rejects_a_notice_its_text_encoding_cannot_write()        // "sesión" with ascii; the error names the notice
 #[test] fn rejects_obfuscation_in_a_build_without_it()
+#[test] fn applies_the_selected_servers_content_settings_on_startup()
+#[test] fn refuses_a_generation_the_protocol_cannot_carry()       // webzen-1.02i: 6 slots or a pattern allowing an 11-byte name
 #[test] fn a_player_gets_at_most_its_share_of_messages_per_turn()   // world_thread: the rest wait for the next turn
 // with the real program and the database
 fn clears_its_sessions_and_only_then_is_listed_open()
@@ -856,7 +867,7 @@ fn every_cut_is_logged_with_who_closed_and_the_last_message()
 **Usa:** `content::{ClassData, CharacterRules}`, `storage::{list_characters, create_character, delete_character, restore_character, purge_deleted_characters}`.
 
 - **Lista:** un registro de `0x22` bytes por personaje. Sin ítems todavía, el equipo va vacío. El byte 4 dice hasta qué clase se puede crear.
-- **Crear:** el nombre se lee con la codificación del servidor (tarea 13b) y cumple el patrón (`regex`); la clase existe y la cuenta cumple lo que pide; va al primer lugar libre. Resultados: 1 creado, 0 rechazado, 2 sin lugar.
+- **Crear:** el nombre se lee con la codificación del servidor (tarea 13b) y cumple el patrón (`regex`); antes de guardar, se comprueba que el nombre codificado con esa misma codificación quepa en el campo del perfil (10 bytes en `webzen-1.02i`); la clase existe y la cuenta cumple lo que pide; va al primer lugar libre. Resultados: 1 creado, 0 rechazado, 2 sin lugar.
 - **Borrar:** pide el código personal, comprobado como la contraseña. Es un borrado suave. Resultados: 1 borrado; código equivocado, el 2, que es lo que manda el GameServer (el cliente muestra lo mismo para cualquier otro número que no sea 0, 1 ni 3).
 - En `mu-login`: la orden `character restore <nombre>`, y una limpieza por día de lo borrado hace más de 30.
 
@@ -869,6 +880,7 @@ fn a_created_character_is_in_the_next_list()             // result 1, with its n
 fn the_sixth_character_has_no_place()                    // 2
 fn a_name_already_taken_or_outside_the_pattern_is_refused()   // 0: "tester" against "Tester"; two letters; a space
 fn webzen_and_gm_are_common_names()                      // "Webzen", "webzen1" and "GM" are created
+fn a_name_that_exceeds_the_encoded_field_is_not_saved()  // 0, measured in bytes in the server encoding
 fn a_name_with_an_accent_is_refused_by_the_pattern()     // 0: "José" in windows-1252; the connection stays
 fn a_magic_gladiator_needs_its_level_220_character()
 fn a_dark_lord_is_born_with_25_of_command()
@@ -888,6 +900,7 @@ fn nothing_is_created_or_deleted_while_the_database_does_not_answer()   // and t
 
 - **Al elegir personaje:** se lee de la base, fuera del hilo, y solo si es de la cuenta. Entra al mundo y recibe, en este orden, la entrada (`F3 03`, cifrada) y el inventario (`F3 10`, cifrado y vacío). Al `A0` del cliente se le contesta sin misiones.
 - **`Appeared`** sale como `12` y **`Disappeared`** como `14`. **`Walking`** sale como `D3`, también para el que camina. **`WalkRefused`**, como lo que manda el GameServer en ese caso: el mismo `D3`, con la celda donde estaba el jugador, sin ningún aviso aparte.
+- Al recibir un pedido de movimiento, aplicar el intervalo mínimo de 100 ms entre pedidos descrito en [la evidencia](../evidencia/gameserver.md#lo-que-no-es-paquete). Los pedidos que llegan antes del mínimo se ignoran sin responder.
 - El número de cada jugador en los paquetes es el que se le dio en el saludo; se reusa. `PlayerId` no viaja.
 - No se manda la comprobación del ejecutable (`03`): se anota en `docs/differences.md`.
 
@@ -901,6 +914,7 @@ fn a_walk_is_echoed_and_seen()                               // both get C1 08 D
 fn a_player_far_away_sees_neither()
 fn a_path_from_somewhere_else_moves_nobody()
 fn a_path_through_a_wall_moves_nobody()
+fn a_walk_request_inside_the_receive_interval_is_ignored()
 fn a_thousand_walks_in_a_second_close_only_that_client()
 fn with_obfuscation_a3_is_a_walk_and_every_byte_leaves_xored()
 fn the_one_who_leaves_is_seen_to_disappear()                 // a 14 with its key

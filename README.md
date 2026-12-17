@@ -32,9 +32,11 @@ let world = game::World::with_visibility(generation.maps, generation.visibility_
 
 | Setting | Scope | Meaning |
 |---|---|---|
-| `step_milliseconds` | Server | Time per cell on all maps. Zero applies the whole walk immediately |
-| `visibility_update` | Server | `simultaneous` (default) checks visibility after all steps due at the same time. `sequential` checks after each step |
-| `needs_a_character_of_level` | Class | Minimum level on the account. Set to 0 to remove a requirement |
+| `step_milliseconds` | Generation, server | Time per cell on all maps. Zero applies the whole walk immediately |
+| `max_step_milliseconds` | Generation | Upper bound for the generation's step time and server overrides. Season 1 uses 5000 ms |
+| `longest_path_steps` | Generation | Maximum steps in one walk request. Season 1 uses 14 |
+| `visibility_update` | Generation, server | `simultaneous` (default) checks visibility after all steps due at the same time. `sequential` checks after each step |
+| `needs_a_character_of_level` | Class | Minimum level on the account. Set to 0 in the generation or server settings to allow creation without an existing character |
 | `health`, `mana` | Class | Starting values. The Dark Lord defaults to 110 health and 60 mana |
 | `start_map`, `start_cell` | Class | Set both together. The cell must be walkable on that map |
 

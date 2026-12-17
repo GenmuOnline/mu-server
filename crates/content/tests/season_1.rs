@@ -13,6 +13,14 @@ fn reads_the_generation() {
 }
 
 #[test]
+fn season_1_limits_walk_requests_to_14_steps_on_both_maps() {
+    let generation = load_season();
+    for map in [MapNumber(0), MapNumber(3)] {
+        assert_eq!(generation.maps[&map].longest_path_steps, 14);
+    }
+}
+
+#[test]
 fn lorencia_is_the_original_terrain() {
     let generation = load_season();
     let lorencia = &generation.maps[&MapNumber(0)].terrain;

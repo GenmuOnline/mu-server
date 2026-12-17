@@ -1,15 +1,30 @@
 use std::path::Path;
 use std::time::Duration;
 
-use content::{Generation, load, load_for_server};
+use content::{ContentError, Generation, load, load_for_server};
 use game::{Arrival, Cell, Direction, MapNumber, Path as Walk, World};
 
+fn load_servers() -> Result<(Generation, Generation), ContentError> {
+    let content = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let folder = content.join("../../generations/season-1");
+    let standard = load(&folder)?;
+    let custom = load_for_server(&folder, &content.join("tests/fixtures/server.toml"))?;
+    Ok((standard, custom))
+}
+
 #[test]
-fn two_servers_can_give_the_same_elf_different_spawns_and_paces() {
+fn the_servers_example_settings_load() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let folder = root.join("generations/season-1");
-    let standard = load(&folder).unwrap();
-    let custom = load_for_server(&folder, &root.join("config/content.example.toml")).unwrap();
+    load_for_server(
+        &root.join("generations/season-1"),
+        &root.join("config/content.example.toml"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn two_servers_can_give_the_same_elf_different_spawns_and_paces() -> Result<(), ContentError> {
+    let (standard, custom) = load_servers()?;
 
     assert_eq!(
         position_after_350_ms(standard),
@@ -19,6 +34,7 @@ fn two_servers_can_give_the_same_elf_different_spawns_and_paces() {
         position_after_350_ms(custom),
         Some((MapNumber(0), Cell { x: 133, y: 127 }))
     );
+    Ok(())
 }
 
 fn position_after_350_ms(generation: Generation) -> Option<(MapNumber, Cell)> {
@@ -47,11 +63,8 @@ fn position_after_350_ms(generation: Generation) -> Option<(MapNumber, Cell)> {
 }
 
 #[test]
-fn the_server_can_change_when_parallel_walkers_become_visible() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let folder = root.join("generations/season-1");
-    let standard = load(&folder).unwrap();
-    let custom = load_for_server(&folder, &root.join("config/content.example.toml")).unwrap();
+fn the_server_can_change_when_parallel_walkers_become_visible() -> Result<(), ContentError> {
+    let (standard, custom) = load_servers()?;
     for (generation, expected_changes) in [(standard, 0), (custom, 4)] {
         let map = MapNumber(0);
         let mut world = World::with_visibility(generation.maps, generation.visibility_update);
@@ -82,14 +95,12 @@ fn the_server_can_change_when_parallel_walkers_become_visible() {
         world.advance(Duration::from_millis(400), &mut facts);
         assert_eq!(facts.len(), expected_changes);
     }
+    Ok(())
 }
 
 #[test]
-fn the_server_can_set_different_levels_for_the_dark_lord_and_magic_gladiator() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let folder = root.join("generations/season-1");
-    let standard = load(&folder).unwrap();
-    let custom = load_for_server(&folder, &root.join("config/content.example.toml")).unwrap();
+fn the_server_can_set_different_levels_for_the_dark_lord_and_magic_gladiator() -> Result<(), ContentError> {
+    let (standard, custom) = load_servers()?;
 
     let requirement = |generation: &Generation, key: &str| {
         generation
@@ -103,4 +114,5 @@ fn the_server_can_set_different_levels_for_the_dark_lord_and_magic_gladiator() {
     assert_eq!(requirement(&standard, "dark_lord"), None);
     assert_eq!(requirement(&custom, "magic_gladiator"), None);
     assert_eq!(requirement(&custom, "dark_lord"), Some(300));
+    Ok(())
 }

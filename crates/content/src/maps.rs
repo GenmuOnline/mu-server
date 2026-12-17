@@ -13,9 +13,11 @@ const SIDE: usize = 256;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MapFile {
-    step_milliseconds: u64,
+    step_milliseconds: Spanned<u64>,
+    max_step_milliseconds: u64,
     view_cells: u8,
     start_tolerance_cells: u8,
+    longest_path_steps: u8,
     #[serde(default)]
     visibility_update: VisibilitySetting,
     #[serde(rename = "map")]
@@ -56,6 +58,7 @@ impl From<VisibilitySetting> for VisibilityUpdate {
 pub(crate) struct MapContent {
     pub maps: BTreeMap<MapNumber, MapRules>,
     pub visibility_update: VisibilityUpdate,
+    pub max_step_milliseconds: u64,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +71,7 @@ struct MapRecord {
 pub(crate) fn load(content: &Path) -> Result<MapContent, ContentError> {
     let source = Source::open(content.join("maps.toml"))?;
     let file: MapFile = source.parse()?;
+    let step = step_time(&source, &file.step_milliseconds, file.max_step_milliseconds)?;
     let directory = content.join("maps");
     let mut maps = BTreeMap::new();
     for map in file.maps {
@@ -84,15 +88,28 @@ pub(crate) fn load(content: &Path) -> Result<MapContent, ContentError> {
             MapRules {
                 terrain: load_terrain(&Source::open(directory.join(filename))?)?,
                 view_cells: file.view_cells,
-                step: Duration::from_millis(file.step_milliseconds),
+                step,
                 start_tolerance_cells: file.start_tolerance_cells,
+                longest_path_steps: file.longest_path_steps,
             },
         );
     }
     Ok(MapContent {
         maps,
         visibility_update: file.visibility_update.into(),
+        max_step_milliseconds: file.max_step_milliseconds,
     })
+}
+
+pub(crate) fn step_time(source: &Source, value: &Spanned<u64>, maximum: u64) -> Result<Duration, ContentError> {
+    let milliseconds = *value.get_ref();
+    if milliseconds > maximum {
+        return Err(source.wrong(
+            value,
+            format!("step_milliseconds is {milliseconds}, above max_step_milliseconds of {maximum}"),
+        ));
+    }
+    Ok(Duration::from_millis(milliseconds))
 }
 
 fn is_terrain_filename(name: &str) -> bool {
@@ -100,7 +117,7 @@ fn is_terrain_filename(name: &str) -> bool {
 }
 
 fn load_terrain(source: &Source) -> Result<Terrain, ContentError> {
-    let mut cells: Box<[u8; SIDE * SIDE]> = Box::new([0; SIDE * SIDE]);
+    let mut cells = vec![0; SIDE * SIDE].into_boxed_slice();
     let mut rows = source.text.lines();
     for (y, cells) in cells.chunks_exact_mut(SIDE).enumerate() {
         let line = y + 1;
@@ -116,7 +133,10 @@ fn load_terrain(source: &Source) -> Result<Terrain, ContentError> {
             format!("expected {SIDE} rows"),
         ));
     }
-    Ok(Terrain::new(cells))
+    cells
+        .try_into()
+        .map(Terrain::new)
+        .map_err(|_| source.error_at(0, format!("expected {} terrain cells", SIDE * SIDE)))
 }
 
 fn read_row(path: &Path, line: usize, row: &str, cells: &mut [u8]) -> Result<(), ContentError> {

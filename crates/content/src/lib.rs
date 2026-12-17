@@ -5,8 +5,8 @@ mod classes;
 mod generation;
 mod maps;
 
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use serde::de::DeserializeOwned;
 use thiserror::Error;
@@ -17,20 +17,24 @@ pub use generation::{CharacterRules, Generation, load, load_for_server};
 
 /// A generation or settings file could not be read or contained invalid data.
 #[derive(Debug, Error)]
-#[error("{}:{line}: {reason}", path.display())]
-pub struct ContentError {
-    path: PathBuf,
-    line: usize,
-    reason: String,
+#[error(transparent)]
+pub struct ContentError(FileError);
+
+#[derive(Debug, Error)]
+enum FileError {
+    #[error("{}: {source}", path.display())]
+    Read { path: PathBuf, source: io::Error },
+    #[error("{}:{line}: {reason}", path.display())]
+    Invalid { path: PathBuf, line: usize, reason: String },
 }
 
 impl ContentError {
     fn new(path: &Path, line: usize, reason: impl Into<String>) -> Self {
-        Self {
+        Self(FileError::Invalid {
             path: path.to_owned(),
             line,
             reason: reason.into(),
-        }
+        })
     }
 }
 
@@ -41,7 +45,12 @@ struct Source {
 
 impl Source {
     fn open(path: PathBuf) -> Result<Self, ContentError> {
-        let bytes = fs::read(&path).map_err(|error| ContentError::new(&path, 1, error.to_string()))?;
+        let bytes = fs::read(&path).map_err(|source| {
+            ContentError(FileError::Read {
+                path: path.clone(),
+                source,
+            })
+        })?;
         let text = String::from_utf8(bytes).map_err(|error| {
             let offset = error.utf8_error().valid_up_to();
             let line = line_at(error.as_bytes(), offset);
