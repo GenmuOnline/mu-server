@@ -149,6 +149,25 @@ async fn quit_stops_it_and_leaves_the_world_closed(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn piped_help_lists_world_commands_and_passes_input_to_the_parser(pool: PgPool) {
+    let mut running = start("piped-help", Some(&url_of(&pool)));
+    type_into(&mut running, "help\ns\nshutdown soon\nshutdown\n");
+    assert!(wait_for_exit(&mut running).success());
+
+    let answers = read_stdout(&mut running);
+    assert!(
+        answers.lines().any(|line| line.starts_with("shutdown [seconds]")),
+        "{answers}"
+    );
+    assert!(answers.contains("unknown command `s`"), "{answers}");
+    assert!(answers.contains("`soon` is not a number of seconds"), "{answers}");
+    for absent in ["account", "worlds", "\x1b", "❯", "Tab  Complete"] {
+        assert!(!answers.contains(absent), "{answers}");
+    }
+    assert_left_closed(&pool).await;
+}
+
+#[sqlx::test]
 async fn a_shutdown_with_seconds_stops_it_after_them(pool: PgPool) {
     let mut running = start("shutdown", Some(&url_of(&pool)));
     wait_until_listed(&pool).await;

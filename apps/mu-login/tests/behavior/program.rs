@@ -322,6 +322,35 @@ fn starts_without_a_database_and_lists_no_world() {
 }
 
 #[test]
+fn piped_help_lists_login_commands_and_passes_input_to_the_parser() {
+    let mut running = start("piped-help", config_text);
+    type_into(&mut running, "help\nban Nora 7\nquit\n");
+    assert!(wait_for_exit(&mut running).success());
+
+    let mut answers = String::new();
+    running
+        .child
+        .stdout
+        .as_mut()
+        .expect("piped stdout")
+        .read_to_string(&mut answers)
+        .expect("stdout");
+    for usage in [
+        "account create <account>",
+        "account show <account>",
+        "account password <account>",
+        "account ban <account> [days]",
+        "account unban <account>",
+    ] {
+        assert!(answers.lines().any(|line| line.starts_with(usage)), "{answers}");
+    }
+    assert!(answers.contains("unknown command `ban`"), "{answers}");
+    for absent in ["shutdown", "\x1b", "❯", "Tab  Complete"] {
+        assert!(!answers.contains(absent), "{answers}");
+    }
+}
+
+#[test]
 fn a_broken_file_stops_it_at_the_start_and_names_the_line() {
     let mut running = start("broken", |address| {
         format!("[client]\nlisten = \"{address}\"\nbogus = 1\n")
