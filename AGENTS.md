@@ -136,5 +136,6 @@ In `.agents/skills/`, linked from `.claude/skills/`; licenses in [`ORIGINS.md`](
 | Async code with tokio | `rust-async-patterns` |
 | Tests | `rust-testing` |
 | Tables, queries or migrations | `postgresql-table-design`, `supabase-postgres-best-practices` |
+| Writing or running recipes | `just` |
 
 Design and planning use the Superpowers plugin, which is not copied here.
