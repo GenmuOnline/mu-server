@@ -1,5 +1,6 @@
 # Only the values set here change for this server.
 step_milliseconds = 400
+walk_receive_milliseconds = 100
 visibility_update = "sequential"
 
 [[class]]

@@ -11,6 +11,7 @@ use support::TestDirectory;
 const MAPS: &str = "
 step_milliseconds = 100
 max_step_milliseconds = 5000
+walk_receive_milliseconds = 100
 view_cells = 15
 start_tolerance_cells = 3
 longest_path_steps = 7
@@ -166,7 +167,7 @@ fn rejects_a_duplicate_map_number() -> io::Result<()> {
         &format!("{MAPS}\n[[map]]\nnumber = 0\nterrain = 'one.cells'\n"),
     )?;
     let error = load(fixture.path()).unwrap_err().to_string();
-    assert!(error.contains("maps.toml:12: duplicate map 0"), "{error}");
+    assert!(error.contains("maps.toml:13: duplicate map 0"), "{error}");
     Ok(())
 }
 
@@ -176,7 +177,7 @@ fn rejects_a_terrain_path_outside_the_maps_directory() -> io::Result<()> {
     fixture.write("content/maps.toml", &MAPS.replace("one.cells", "../one.cells"))?;
     let error = load(fixture.path()).unwrap_err().to_string();
     assert!(
-        error.contains("maps.toml:9: terrain must be a .cells filename"),
+        error.contains("maps.toml:10: terrain must be a .cells filename"),
         "{error}"
     );
     Ok(())
@@ -448,5 +449,15 @@ fn rejects_invalid_visibility_updates_in_server_settings() -> io::Result<()> {
         assert!(error.contains("world.toml:2:"), "{error}");
         assert!(error.contains(reason), "{error}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_server_can_change_the_receive_interval_without_changing_step_time() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("world.toml", "walk_receive_milliseconds = 240\n")?;
+    let world = load_for_server(fixture.path(), &fixture.path().join("world.toml")).unwrap();
+    assert_eq!(world.walk_receive_interval, Duration::from_millis(240));
+    assert_eq!(world.maps[&MapNumber(0)].step, Duration::from_millis(100));
     Ok(())
 }

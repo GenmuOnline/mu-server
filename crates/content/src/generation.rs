@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU8;
 use std::path::Path;
+use std::time::Duration;
 
 use game::{MapNumber, MapRules, VisibilityUpdate};
 use regex::Regex;
@@ -22,6 +23,8 @@ pub struct Generation {
     pub maps: BTreeMap<MapNumber, MapRules>,
     /// How moves due at the same time update visibility.
     pub visibility_update: VisibilityUpdate,
+    /// Minimum interval between accepted walk requests from a player.
+    pub walk_receive_interval: Duration,
     /// Enabled classes and their starting data.
     pub classes: Vec<ClassData>,
     /// Character creation rules.
@@ -55,6 +58,7 @@ struct CharacterFile {
 #[serde(deny_unknown_fields)]
 struct ServerSettings {
     step_milliseconds: Option<Spanned<u64>>,
+    walk_receive_milliseconds: Option<u64>,
     visibility_update: Option<VisibilitySetting>,
     #[serde(default, rename = "class")]
     classes: Vec<ClassOverride>,
@@ -79,6 +83,7 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
     let MapContent {
         maps,
         visibility_update,
+        walk_receive_interval,
         max_step_milliseconds,
     } = maps::load(&content)?;
     let classes = classes::load(&content, &maps)?;
@@ -87,6 +92,7 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
         protocol,
         maps,
         visibility_update,
+        walk_receive_interval,
         classes,
         characters: load_characters(&content)?,
     };
@@ -105,6 +111,9 @@ impl Generation {
             for rules in self.maps.values_mut() {
                 rules.step = step;
             }
+        }
+        if let Some(interval) = settings.walk_receive_milliseconds {
+            self.walk_receive_interval = Duration::from_millis(interval);
         }
         if let Some(mode) = settings.visibility_update {
             self.visibility_update = mode.into();

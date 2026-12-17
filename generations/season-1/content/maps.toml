@@ -1,4 +1,5 @@
 step_milliseconds = 333
+walk_receive_milliseconds = 100
 max_step_milliseconds = 5000
 visibility_update = "simultaneous"
 view_cells = 15
