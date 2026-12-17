@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::ops::Range;
 
 use crate::world::LocalPlayerId;
 use crate::{Cell, ClassKey, Direction, PlayerId};
@@ -66,53 +67,63 @@ pub enum Fact {
     },
 }
 
-const BUCKET_SIDE: u8 = 16;
-
 #[derive(Default)]
 pub(crate) struct Grid {
-    buckets: BTreeMap<Cell, BTreeSet<LocalPlayerId>>,
+    rows: BTreeMap<u8, Vec<(u8, LocalPlayerId)>>,
 }
 
 impl Grid {
     pub(crate) fn insert(&mut self, cell: Cell, player: LocalPlayerId) {
-        self.buckets.entry(bucket(cell)).or_default().insert(player);
+        let row = self.rows.entry(cell.y).or_default();
+        let entry = (cell.x, player);
+        let index = row.partition_point(|&other| other < entry);
+        row.insert(index, entry);
     }
 
     pub(crate) fn remove(&mut self, cell: Cell, player: LocalPlayerId) {
-        let key = bucket(cell);
-        if let Some(players) = self.buckets.get_mut(&key) {
-            players.remove(&player);
-            if players.is_empty() {
-                self.buckets.remove(&key);
+        if let Some(row) = self.rows.get_mut(&cell.y)
+            && let Ok(index) = row.binary_search(&(cell.x, player))
+        {
+            row.remove(index);
+            if row.is_empty() {
+                self.rows.remove(&cell.y);
             }
         }
     }
 
-    pub(crate) fn move_player(&mut self, from: Cell, to: Cell, player: LocalPlayerId) {
-        if bucket(from) != bucket(to) {
-            self.remove(from, player);
-            self.insert(to, player);
-        }
+    pub(crate) fn in_view(&self, center: Cell, radius: u8) -> impl Iterator<Item = LocalPlayerId> {
+        self.candidates(center, radius, None)
     }
 
-    pub(crate) fn candidates(&self, center: Cell, radius: u8) -> impl Iterator<Item = LocalPlayerId> + '_ {
-        let min = bucket(Cell {
-            x: center.x.saturating_sub(radius),
-            y: center.y.saturating_sub(radius),
-        });
-        let max = bucket(Cell {
-            x: center.x.saturating_add(radius),
-            y: center.y.saturating_add(radius),
-        });
-        (min.x..=max.x)
-            .flat_map(move |x| self.buckets.range(Cell { x, y: min.y }..=Cell { x, y: max.y }))
-            .flat_map(|(_, players)| players.iter().copied())
+    pub(crate) fn near_boundary(
+        &self,
+        center: Cell,
+        radius: u8,
+        displacement: u8,
+    ) -> impl Iterator<Item = LocalPlayerId> {
+        self.candidates(
+            center,
+            radius.saturating_add(displacement),
+            radius.checked_sub(displacement),
+        )
+    }
+
+    fn candidates(&self, center: Cell, outer: u8, inner: Option<u8>) -> impl Iterator<Item = LocalPlayerId> {
+        self.rows
+            .range(center.y.saturating_sub(outer)..=center.y.saturating_add(outer))
+            .flat_map(move |(&y, row)| {
+                let slice = &row[columns(row, center.x, outer)];
+                let skip = inner
+                    .filter(|&radius| center.y.abs_diff(y) <= radius)
+                    .map_or(0..0, |radius| columns(slice, center.x, radius));
+                slice[..skip.start].iter().chain(&slice[skip.end..])
+            })
+            .map(|&(_, player)| player)
     }
 }
 
-fn bucket(cell: Cell) -> Cell {
-    Cell {
-        x: cell.x / BUCKET_SIDE,
-        y: cell.y / BUCKET_SIDE,
-    }
+fn columns(row: &[(u8, LocalPlayerId)], center: u8, radius: u8) -> Range<usize> {
+    let first = row.partition_point(|&(x, _)| x < center.saturating_sub(radius));
+    let end = row.partition_point(|&(x, _)| x <= center.saturating_add(radius));
+    first..end
 }
