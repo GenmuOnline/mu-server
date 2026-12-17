@@ -88,3 +88,34 @@ fn turns_the_settings_into_what_the_log_the_console_and_the_pool_take() {
     assert_eq!(console.history_file, Some(PathBuf::from("world.history")));
     assert_eq!((pool.connections, pool.acquire), (2, Duration::from_secs(7)));
 }
+
+#[test]
+fn accepts_each_named_console_theme() {
+    for (theme, expected) in [
+        ("jade", ConsoleTheme::Jade),
+        ("violet", ConsoleTheme::Violet),
+        ("amber", ConsoleTheme::Amber),
+        ("mono", ConsoleTheme::Mono),
+    ] {
+        let file = parse(&format!("[console]\ntheme = \"{theme}\"\n")).expect("a valid theme");
+        let settings = runtime::ConsoleSettings::from(&file.console);
+        assert_eq!(settings.theme, expected);
+    }
+}
+
+#[test]
+fn names_an_invalid_console_theme() {
+    let message = parse("[console]\ntheme = \"rainbow\"\n")
+        .expect_err("an unknown theme")
+        .to_string();
+    assert!(message.contains("unknown variant `rainbow`"), "{message}");
+}
+
+#[test]
+fn keeps_a_default_console_theme_without_a_theme_setting() {
+    for config in ["", "[console]\ninteractive = false\nhistory_file = \"world.history\"\n"] {
+        let file = parse(config).expect("an existing configuration");
+        let settings = runtime::ConsoleSettings::from(&file.console);
+        assert_eq!(settings.theme, ConsoleTheme::Jade);
+    }
+}

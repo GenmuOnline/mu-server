@@ -24,10 +24,21 @@ const LINES_WAITING: usize = 16;
 /// What the program says to the operator for a line; `None` when the command prints nothing.
 pub type Reply = Option<String>;
 
+/// The colors used by the interactive console.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ConsoleTheme {
+    #[default]
+    Jade,
+    Violet,
+    Amber,
+    Mono,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsoleSettings {
     /// False keeps the plain lines even on a terminal.
     pub interactive: bool,
+    pub theme: ConsoleTheme,
     /// Where the editor keeps what was typed; without it the history ends with the program.
     pub history_file: Option<PathBuf>,
     pub history_lines: NonZeroUsize,
