@@ -321,6 +321,27 @@ async fn someone_who_comes_back_in_time_is_where_it_walked_to(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_second_cut_during_reentry_keeps_the_character_visible_to_neighbors(pool: PgPool) {
+    let (running, first, mut watcher) = neighbors(&pool, "cut-during-reentry", OPEN_CELL).await;
+    let original = first.key;
+    drop(first);
+
+    let mut returning = Player::login(&running, "Player", false).await;
+    returning.select("Knight").await;
+    assert_eq!(
+        &returning.client.receive().await.as_bytes()[..4],
+        &[0xc3, 0x34, 0xf3, 3]
+    );
+    drop(returning);
+
+    let mut resumed = Player::login(&running, "Player", false).await;
+    resumed.enter("Knight", OPEN_CELL).await;
+    resumed.sees(watcher.key, "Watcher", NEAR_CELL).await;
+    resumed.step_east(OPEN_CELL, false).await;
+    watcher.sees_move(original, NEXT_CELL, 0x70).await;
+}
+
+#[sqlx::test]
 async fn only_the_retained_account_can_rejoin_a_full_world(pool: PgPool) {
     seed(&pool, "Player", "Knight", OPEN_CELL).await;
     account(&pool, "Second").await;

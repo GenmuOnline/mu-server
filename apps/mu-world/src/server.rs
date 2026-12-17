@@ -143,6 +143,8 @@ fn layer(_enabled: bool) -> Arc<dyn ClientLayer> {
 
 #[cfg(all(test, feature = "obfuscation"))]
 mod tests {
+    mod entry;
+
     use std::time::Duration;
 
     use storage::Database;

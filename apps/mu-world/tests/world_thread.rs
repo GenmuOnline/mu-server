@@ -687,3 +687,28 @@ async fn two_observers_keep_the_world_index_when_the_walker_reconnects() {
     assert_eq!(read_bytes(&mut bobby, 8).await, movement(3, 0x30));
     server.stop().await;
 }
+
+#[tokio::test]
+async fn cancelling_a_queued_return_releases_the_session_even_if_the_world_is_stuck() {
+    let mut server = Server::start().await;
+    let (alice, _socket) = server.enter("Alice", 1).await;
+    server.world.detach(alice).await.unwrap();
+    let (bob, _other) = server.enter("Bobby", 2).await;
+    let (_returning, outbox) = server.connect().await;
+    let (guard, mut released) = oneshot::channel::<()>();
+    let count = server.world.subscribe_player_count();
+    {
+        // Hold the preceding departure so the return cannot run.
+        let _pause = count.borrow();
+        server.world.send(ToWorld::Leave { player: bob }).unwrap();
+        let mut returning = Box::pin(server.world.reattach(alice, 3, outbox, move |_| {
+            drop(guard);
+            Some(Vec::new())
+        }));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(returning.as_mut().poll(&mut context).is_pending());
+        drop(returning);
+        assert_eq!(released.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+    }
+    server.stop().await;
+}
