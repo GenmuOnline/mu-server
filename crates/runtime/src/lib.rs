@@ -19,7 +19,7 @@ pub use console::{CommandSpec, Console, ConsoleSettings, ConsoleTheme, Lines, Lo
 pub use files::open_files_limit;
 pub use limits::Limits;
 pub use logging::{LogError, LogGuard, LogSettings, start_logging};
-pub use outbox::{Outbox, PushRefused};
+pub use outbox::{Outbox, OutboxBatch, PushRefused};
 #[cfg(feature = "screen")]
 pub use screen::Panel;
 pub use serve::{Connections, Flow, Service, Session, Transport, accept_until, serve};

@@ -6,9 +6,13 @@ use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 
-// The top bit marks closure, the next marks overflow, and the remaining bits count reserved bytes.
+use crate::CloseReason;
+
+// Keep admission, the first close reason and the byte count in one atomic update.
 const CLOSED: usize = 1 << (usize::BITS - 1);
 const FULL: usize = CLOSED >> 1;
+// The two high bits encode open, output overflow, normal drain or input overflow.
+const INBOX_FULL: usize = CLOSED | FULL;
 const BYTES: usize = FULL - 1;
 
 #[derive(Default)]
@@ -20,8 +24,10 @@ struct Pending {
 }
 
 impl Pending {
-    fn close(&self) {
-        self.state.fetch_or(CLOSED, Ordering::AcqRel);
+    fn close(&self, reason: usize) {
+        let _ = self.state.fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+            (state & (CLOSED | FULL) == 0).then_some(state | reason)
+        });
         self.closed.notify_one();
     }
 
@@ -33,7 +39,7 @@ impl Pending {
 /// What the program sends to a connection without a request. Clones share one queue.
 #[derive(Clone)]
 pub struct Outbox {
-    sender: UnboundedSender<Packet>,
+    sender: UnboundedSender<Delivery>,
     pending: Arc<Pending>,
     limit: usize,
 }
@@ -55,6 +61,27 @@ impl Outbox {
     /// Queues a packet without waiting and closes the connection immediately if the limit is exceeded.
     pub fn push(&self, packet: Packet) -> Result<(), PushRefused> {
         let bytes = packet.as_bytes().len();
+        self.reserve(bytes)?;
+        self.publish(Delivery::Single(packet), bytes)
+    }
+
+    /// Reserves bytes on each push and publishes the packets together when the batch leaves scope.
+    pub fn batch(&self) -> OutboxBatch<'_> {
+        OutboxBatch {
+            outbox: self,
+            packets: Vec::new(),
+            bytes: 0,
+        }
+    }
+
+    fn publish(&self, delivery: Delivery, bytes: usize) -> Result<(), PushRefused> {
+        self.sender.send(delivery).map_err(|_| {
+            self.pending.release(bytes);
+            PushRefused::Closed
+        })
+    }
+
+    fn reserve(&self, bytes: usize) -> Result<(), PushRefused> {
         let reserve = |state| {
             if state & (CLOSED | FULL) != 0 {
                 return None;
@@ -67,10 +94,7 @@ impl Outbox {
             .state
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, reserve);
         match before {
-            Ok(queued) if queued + bytes <= self.limit => self.sender.send(packet).map_err(|_| {
-                self.pending.release(bytes);
-                PushRefused::Closed
-            }),
+            Ok(queued) if queued + bytes <= self.limit => Ok(()),
             Ok(_) => {
                 self.pending.overflow.cancel();
                 Err(PushRefused::Full)
@@ -82,20 +106,68 @@ impl Outbox {
 
     /// Stops accepting packets and closes the connection after its pending packets have been written.
     pub fn close(&self) {
-        self.pending.close();
+        self.pending.close(CLOSED);
+    }
+
+    /// Drains prior sends and distinguishes exhausted input capacity from a normal close.
+    pub fn close_for_full_inbox(&self) {
+        self.pending.close(INBOX_FULL);
     }
 }
 
+/// Publishes on drop. Concurrent pushes and replies can precede an unfinished batch.
+pub struct OutboxBatch<'a> {
+    outbox: &'a Outbox,
+    packets: Vec<Packet>,
+    bytes: usize,
+}
+
+impl OutboxBatch<'_> {
+    pub fn push(&mut self, packet: Packet) -> Result<(), PushRefused> {
+        let bytes = packet.as_bytes().len();
+        self.outbox.reserve(bytes)?;
+        self.bytes += bytes;
+        self.packets.push(packet);
+        Ok(())
+    }
+}
+
+impl Drop for OutboxBatch<'_> {
+    fn drop(&mut self) {
+        if !self.packets.is_empty() {
+            let delivery = Delivery::Batch(std::mem::take(&mut self.packets));
+            let _ = self.outbox.publish(delivery, self.bytes);
+        }
+    }
+}
+
+enum Delivery {
+    Single(Packet),
+    Batch(Vec<Packet>),
+}
+
+fn flatten(deliveries: Vec<Delivery>) -> Vec<Packet> {
+    let mut packets = Vec::new();
+    for delivery in deliveries {
+        match delivery {
+            Delivery::Single(packet) => packets.push(packet),
+            Delivery::Batch(batch) if packets.is_empty() => packets = batch,
+            Delivery::Batch(batch) => packets.extend(batch),
+        }
+    }
+    packets
+}
+
 pub(crate) struct OutboxDrain {
-    receiver: UnboundedReceiver<Packet>,
+    receiver: UnboundedReceiver<Delivery>,
     pending: Arc<Pending>,
     // Dropping the last program handle leaves request handling active.
-    _sender: UnboundedSender<Packet>,
+    _sender: UnboundedSender<Delivery>,
 }
 
 pub(crate) enum Ready {
     Packets(Vec<Packet>),
-    Ended,
+    Ended(CloseReason),
 }
 
 impl OutboxDrain {
@@ -124,8 +196,8 @@ impl OutboxDrain {
         self.pending.release(bytes);
     }
 
-    pub(crate) fn has_pending(&self) -> bool {
-        self.pending.state.load(Ordering::Acquire) & BYTES != 0
+    pub(crate) fn has_queued_packets(&self) -> bool {
+        !self.receiver.is_empty()
     }
 
     pub(crate) async fn queued(&mut self) -> Vec<Packet> {
@@ -138,36 +210,40 @@ impl OutboxDrain {
                 break;
             }
         }
-        packets
+        flatten(packets)
     }
 
     pub(crate) async fn next(&mut self) -> Ready {
         let mut packets = Vec::new();
         loop {
-            if self.ended() {
-                return Ready::Ended;
+            if let Some(reason) = self.end_reason() {
+                return Ready::Ended(reason);
             }
             tokio::select! {
-                1.. = self.receiver.recv_many(&mut packets, usize::MAX) => return Ready::Packets(packets),
+                1.. = self.receiver.recv_many(&mut packets, usize::MAX) => return Ready::Packets(flatten(packets)),
                 () = self.pending.closed.notified() => {}
             }
         }
     }
 
     pub(crate) fn close(&self) {
-        self.pending.close();
+        self.pending.close(CLOSED);
     }
 
     pub(crate) fn overflowed(&self) -> bool {
-        self.pending.state.load(Ordering::Acquire) & FULL != 0
+        self.pending.state.load(Ordering::Acquire) & !BYTES == FULL
     }
 
     pub(crate) fn closing(&self) -> bool {
         self.pending.state.load(Ordering::Acquire) & CLOSED != 0
     }
 
-    fn ended(&self) -> bool {
-        self.pending.state.load(Ordering::Acquire) == CLOSED
+    fn end_reason(&self) -> Option<CloseReason> {
+        match self.pending.state.load(Ordering::Acquire) {
+            CLOSED => Some(CloseReason::Ended),
+            INBOX_FULL => Some(CloseReason::InboxFull),
+            _ => None,
+        }
     }
 }
 
