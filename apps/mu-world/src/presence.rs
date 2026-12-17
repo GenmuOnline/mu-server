@@ -75,6 +75,12 @@ enum Claim {
     Changed,
 }
 
+enum Replacement {
+    Ready(Place, Option<Detached>),
+    NoPlace,
+    SessionGone,
+}
+
 struct Attempt<'a> {
     candidate: &'a Candidate,
     cancelled: &'a CancellationToken,
@@ -187,10 +193,13 @@ impl Presence {
                 Claim::Refused(result) => return Ok(result),
                 Claim::Changed => continue,
             };
-            let (permit, retained) = self.replace(previous, permit, token).await?;
-            let Some(permit) = permit else {
-                self.close(token).await;
-                return Ok(OpenPresence::Full);
+            let (permit, retained) = match self.replace(previous, permit, token).await? {
+                Replacement::Ready(permit, retained) => (permit, retained),
+                Replacement::NoPlace => {
+                    self.close(token).await;
+                    return Ok(OpenPresence::Full);
+                }
+                Replacement::SessionGone => return Ok(OpenPresence::Cancelled),
             };
             if let Some(detached) = &retained {
                 self.arm(account.clone(), token, detached);
@@ -355,9 +364,9 @@ impl Presence {
         previous: Option<Owner>,
         permit: Option<Place>,
         token: SessionToken,
-    ) -> Result<(Option<Place>, Option<Detached>), StorageError> {
+    ) -> Result<Replacement, StorageError> {
         let Some(previous) = previous else {
-            return Ok((permit, None));
+            return Ok(permit.map_or(Replacement::NoPlace, |permit| Replacement::Ready(permit, None)));
         };
         let mut retained = match previous.state {
             OwnerState::Online(link) => self.replace_link(&link).await,
@@ -369,11 +378,17 @@ impl Presence {
         };
         if let Some(detached) = &mut retained {
             detached.restart_alarm();
-        } else if let Err(error) = self.clear_player(token).await {
-            self.close(token).await;
-            return Err(error);
+        } else {
+            match self.clear_player(token).await {
+                Ok(true) => {}
+                Ok(false) => return Ok(Replacement::SessionGone),
+                Err(error) => {
+                    self.close(token).await;
+                    return Err(error);
+                }
+            }
         }
-        Ok((Some(previous.permit), retained))
+        Ok(Replacement::Ready(previous.permit, retained))
     }
 
     async fn replace_link(&self, link: &Link) -> Option<Detached> {
@@ -465,8 +480,7 @@ impl Presence {
         }
         self.expire_retained(detached);
         *playing = None;
-        if let Err(error) = self.clear_player(token).await {
-            self.refuse_selection(link, &error);
+        if !self.clear_or_refuse(link, token).await {
             if let Some((cut, _)) = link.cut() {
                 self.0.cuts.count_cut(cut);
             }
@@ -480,22 +494,28 @@ impl Presence {
         self.0.cuts.finish_retention(detached.cut, false);
     }
 
-    fn refuse_selection(&self, link: &Link, error: &StorageError) {
-        warn!(%error, "closing an account session whose character could not be cleared");
+    async fn clear_or_refuse(&self, link: &Link, token: SessionToken) -> bool {
+        match self.clear_player(token).await {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(error) => warn!(%error, "closing an account session whose character could not be cleared"),
+        }
         link.disconnect(Cut::Transport {
             reason: CloseReason::Refused,
             last_message: link.last_message(),
         });
         link.outbox.close();
+        false
     }
 
-    async fn clear_player(&self, token: SessionToken) -> Result<(), StorageError> {
-        match self.select_player(token, None).await? {
-            Selection::Selected => Ok(()),
-            Selection::SessionGone | Selection::CharacterUnavailable => Err(StorageError::Failed(
-                "play_character: cannot clear the selected character".to_owned(),
-            )),
-        }
+    async fn clear_player(&self, token: SessionToken) -> Result<bool, StorageError> {
+        let selection = database_deadline(
+            self.0.limits.database_timeout,
+            "stop_playing",
+            self.0.database.stop_playing(token),
+        )
+        .await?;
+        Ok(selection == Selection::Selected)
     }
 
     async fn select_player(
@@ -700,10 +720,7 @@ impl PresenceSession {
         if let Some(Playing::Waiting(detached)) = playing.as_ref() {
             self.presence.expire_retained(detached);
             *playing = None;
-            if let Err(error) = self.presence.clear_player(self.token).await {
-                self.presence.refuse_selection(&self.link, &error);
-                return false;
-            }
+            return self.presence.clear_or_refuse(&self.link, self.token).await;
         }
         true
     }
@@ -783,13 +800,7 @@ impl PresenceSession {
             return Ok(false);
         }
         if keep_session {
-            let selection = database_deadline(
-                self.presence.0.limits.database_timeout,
-                "stop_playing",
-                self.presence.0.database.stop_playing(self.token),
-            )
-            .await?;
-            if selection != Selection::Selected {
+            if !self.presence.clear_player(self.token).await? {
                 self.presence
                     .remove_player(playing.take().map(|player| player.player()));
                 return Ok(false);
