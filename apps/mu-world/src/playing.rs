@@ -15,6 +15,7 @@ use tracing::{error, warn};
 
 use crate::config::Config;
 use crate::presence::{PresenceSession, Resume};
+use crate::profile::name_fits;
 use crate::session::PlayerSlot;
 use crate::world_thread::{PlayerPosition, ToWorld, WorldHandle};
 
@@ -138,14 +139,7 @@ impl PlayingService {
     }
 
     fn arrival(&self, character: &StoredCharacter) -> Option<Arrival> {
-        if character.is_blocked {
-            return None;
-        }
-        let name = self.encoding.encode(&character.name)?;
-        if name.is_empty()
-            || name.len() > protocol::profiles::webzen_1_02i::MAX_CHARACTER_NAME_BYTES
-            || name.contains(&0)
-        {
+        if character.is_blocked || !name_fits(&character.name, self.encoding) {
             return None;
         }
         Some(Arrival {

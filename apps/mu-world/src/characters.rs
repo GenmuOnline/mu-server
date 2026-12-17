@@ -3,7 +3,6 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use content::Generation;
-use protocol::profiles::webzen_1_02i::MAX_CHARACTER_NAME_BYTES;
 use protocol::profiles::webzen_1_02i::game::{
     CharacterListRequest, CreateCharacter, DeleteCharacter, DeleteCharacterResult, Notice,
 };
@@ -15,6 +14,7 @@ use tracing::error;
 
 use crate::config::Config;
 use crate::login::LoginService;
+use crate::profile::name_fits;
 
 use self::classes::Classes;
 use self::replies::{CreationReply, list_packet};
@@ -75,10 +75,10 @@ impl CharacterService {
             _ => return Flow::Close(CloseReason::BadPacket),
         };
         let name = request.name;
-        if !name_fits(&name, self.encoding) {
-            return reply(CreationReply::Refused.write(String::new(), 0, self.encoding));
-        }
         let appearance = self.classes.find(request.class).map_or(0, |class| class.appearance());
+        if !name_fits(&name, self.encoding) {
+            return reply(CreationReply::Refused.write(String::new(), appearance, self.encoding));
+        }
         match self.create_named(session, &name, request.class).await {
             Ok(result) => reply(result.write(name, appearance, self.encoding)),
             Err(Unavailable) => self.unavailable_with(CreationReply::Refused.write(name, appearance, self.encoding)),
@@ -94,7 +94,7 @@ impl CharacterService {
         let Some(class) = self.classes.find(class) else {
             return Ok(CreationReply::Refused);
         };
-        if !self.name_pattern.is_match(name) || name.is_empty() {
+        if !self.name_pattern.is_match(name) {
             return Ok(CreationReply::Refused);
         }
         if class.requires_existing_character() {
@@ -186,12 +186,6 @@ impl CharacterService {
 }
 
 struct Unavailable;
-
-fn name_fits(name: &str, encoding: TextEncoding) -> bool {
-    encoding
-        .encode(name)
-        .is_some_and(|bytes| bytes.len() <= MAX_CHARACTER_NAME_BYTES && !bytes.contains(&0))
-}
 
 fn deletion_reply(result: u8) -> Flow {
     reply(DeleteCharacterResult { result }.write())

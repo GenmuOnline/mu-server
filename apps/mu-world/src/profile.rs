@@ -101,6 +101,7 @@ fn appeared_player(
         return None;
     };
     if !name_fits(&sighting.name, encoding) {
+        warn!(player = ?sighting.player, %encoding, "cannot show player whose name cannot be sent");
         return None;
     }
     Some(PlayersAppearPlayer {
@@ -117,14 +118,10 @@ fn appeared_player(
     })
 }
 
-fn name_fits(name: &str, encoding: TextEncoding) -> bool {
-    let reason = match encoding.encode(name) {
-        None => "text is unencodable",
-        Some(bytes) if bytes.len() > MAX_CHARACTER_NAME_BYTES => "encoded text exceeds the name field",
-        Some(_) => return true,
-    };
-    warn!(%encoding, reason, "cannot show player whose name cannot be sent");
-    false
+pub(crate) fn name_fits(name: &str, encoding: TextEncoding) -> bool {
+    encoding
+        .encode(name)
+        .is_some_and(|bytes| !bytes.is_empty() && bytes.len() <= MAX_CHARACTER_NAME_BYTES && !bytes.contains(&0))
 }
 
 fn direction_byte(facing: Direction) -> u8 {
