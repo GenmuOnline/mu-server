@@ -288,7 +288,7 @@ impl Program<'_> {
             seconds = countdown.next_notice(self.config.shutdown.notice_last_seconds) => self.notify_or_stop(seconds),
             () = failed.cancelled() => Reply::Stop(StopReason::Crash(Failure::DatabaseTaskPanicked)),
             Ok(()) = self.registration.changed(), if self.server.is_none() && countdown.remaining().is_none() => {
-                self.open_if_registered().await
+                self.open_if_registered()
             }
             line = lines.next() => self.handle(&line, countdown).await,
         }
@@ -302,7 +302,7 @@ impl Program<'_> {
         Reply::Continue
     }
 
-    async fn open_if_registered(&mut self) -> Reply {
+    fn open_if_registered(&mut self) -> Reply {
         if *self.registration.borrow_and_update() != Registration::Registered {
             return Reply::Continue;
         }
@@ -316,7 +316,7 @@ impl Program<'_> {
             (self.simulation.handle.clone(), run),
             self.game.clone(),
         );
-        match Server::start(&self.config, services, self.connections.clone()).await {
+        match Server::start(&self.config, services, self.connections.clone()) {
             Ok(server) => {
                 self.server = Some(server);
                 self.presence.send_modify(|current| current.is_accepting_players = true);

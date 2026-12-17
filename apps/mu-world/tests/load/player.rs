@@ -14,6 +14,7 @@ use crate::wire::{Wire, login_packet};
 const LOGIN_LIMIT: Duration = Duration::from_secs(35);
 const WRITE_LIMIT: Duration = Duration::from_secs(3);
 const NONREADING_BUFFER: u32 = 4096;
+const CLIENT_VERSION: &[u8; 5] = b"10209";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Mode {
@@ -40,6 +41,12 @@ pub(super) enum Phase {
     Inventory,
 }
 
+#[derive(Default)]
+pub(super) struct Handshake {
+    pub(super) connect: Option<Duration>,
+    pub(super) greeting: Option<Duration>,
+}
+
 pub(super) struct Entry {
     pub(super) login: Duration,
     pub(super) enter: Duration,
@@ -52,11 +59,18 @@ pub(super) struct Player {
 }
 
 impl Player {
-    pub(super) async fn enter(address: SocketAddr, character: Character, mode: Mode) -> Result<(Self, Entry), Failure> {
+    pub(super) async fn enter(
+        address: SocketAddr,
+        character: Character,
+        mode: Mode,
+    ) -> (Handshake, Result<(Self, Entry), Failure>) {
         let mut phase = Phase::Connect;
-        timeout(LOGIN_LIMIT, Self::try_enter(address, character, mode, &mut phase))
+        let mut handshake = Handshake::default();
+        let attempt = Self::try_enter(address, character, mode, &mut phase, &mut handshake);
+        let result = timeout(LOGIN_LIMIT, attempt)
             .await
-            .map_err(|_| Failure::Deadline(phase))?
+            .unwrap_or(Err(Failure::Deadline(phase)));
+        (handshake, result)
     }
 
     async fn try_enter(
@@ -64,21 +78,25 @@ impl Player {
         character: Character,
         mode: Mode,
         phase: &mut Phase,
+        handshake: &mut Handshake,
     ) -> Result<(Self, Entry), Failure> {
         assert!(
             address.ip().is_loopback(),
             "load clients use the world fixture's loopback address"
         );
-        let started = Instant::now();
         let buffer = (mode == Mode::Nonreading).then_some(NONREADING_BUFFER);
+        let started = Instant::now();
         let mut wire = Wire::connect(address, true, buffer)
             .await
             .map_err(|_| Failure::Connection)?;
+        let connected = Instant::now();
+        handshake.connect = Some(connected - started);
         *phase = Phase::Greeting;
         let key = greeting_key(&mut wire).await?;
+        handshake.greeting = Some(connected.elapsed());
         *phase = Phase::Login;
         let login_started = Instant::now();
-        send(&mut wire, login_packet(&character.name, PASSWORD, b"10209", true))
+        send(&mut wire, login_packet(&character.name, PASSWORD, CLIENT_VERSION, true))
             .await
             .map_err(|_| Failure::Login)?;
         login_result(&mut wire).await?;
@@ -135,11 +153,13 @@ impl Expected {
 
 async fn greeting_key(wire: &mut Wire) -> Result<u16, Failure> {
     let greeting = receive(wire).await.ok_or(Failure::Greeting)?;
-    let bytes = greeting.as_bytes();
-    if !bytes.starts_with(&[0xc1, 12, 0xf1, 0, 1]) {
+    let [0xc1, 12, 0xf1, 0, 1, high, low, version @ ..] = greeting.as_bytes() else {
+        return Err(Failure::Greeting);
+    };
+    if version != CLIENT_VERSION {
         return Err(Failure::Greeting);
     }
-    Ok(u16::from_be_bytes([bytes[5], bytes[6]]))
+    Ok(u16::from_be_bytes([*high, *low]))
 }
 
 async fn login_result(wire: &mut Wire) -> Result<(), Failure> {

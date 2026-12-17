@@ -1,4 +1,4 @@
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -6,6 +6,7 @@ use serde::Deserialize;
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LimitsConfig {
+    pub listen_backlog: NonZeroU32,
     pub connections: NonZeroUsize,
     pub connections_per_address: usize,
     pub request_bytes: usize,
@@ -22,6 +23,12 @@ pub struct LimitsConfig {
 impl Default for LimitsConfig {
     fn default() -> Self {
         Self {
+            listen_backlog: const {
+                match NonZeroU32::new(1024) {
+                    Some(value) => value,
+                    None => panic!("checked when compiling"),
+                }
+            },
             connections: const {
                 match NonZeroUsize::new(10_000) {
                     Some(value) => value,
