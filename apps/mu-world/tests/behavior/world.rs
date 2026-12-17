@@ -5,9 +5,9 @@ use sqlx::PgPool;
 use storage::{Creation, NewCharacter};
 
 use crate::characters::Generation;
-use crate::login::{VERSION, start};
+use crate::login::{VERSION, greet, start};
 use crate::program::Running;
-use crate::support::{Client, PASSWORD, WAIT, account, database_of};
+use crate::support::{Client, PASSWORD, WAIT, account, database_of, wait_for_listed};
 
 pub(super) const OPEN_CELL: [u8; 2] = [0xb2, 0x74];
 const NEXT_CELL: [u8; 2] = [0xb3, 0x74];
@@ -318,6 +318,46 @@ async fn someone_who_comes_back_in_time_is_where_it_walked_to(pool: PgPool) {
     let mut returned = Player::login(&running, "Player", false).await;
     returned.enter("Knight", NEXT_CELL).await;
     watcher.client.expect_no_opcode(0x14, Duration::from_millis(500)).await;
+}
+
+#[sqlx::test]
+async fn only_the_retained_account_can_rejoin_a_full_world(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    account(&pool, "Second").await;
+    let running = start(&pool, "reserved-place", "", |config| {
+        config.replace("max_players = 100", "max_players = 1")
+    })
+    .await;
+    let mut first = Player::login(&running, "Player", false).await;
+    first.enter("Knight", OPEN_CELL).await;
+    drop(first);
+
+    let mut other = greet(&running).await;
+    other.login("Second", PASSWORD, VERSION, true).await;
+    other.expect_login_result(4).await;
+    wait_for_listed(&database_of(&pool).await, |world| world.player_count == 1).await;
+    let mut returned = Player::login(&running, "Player", false).await;
+    returned.enter("Knight", OPEN_CELL).await;
+}
+
+#[sqlx::test]
+async fn a_retained_place_becomes_available_when_grace_expires(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    account(&pool, "Second").await;
+    let running = start(&pool, "expired-place", "[presence]\nreconnect_seconds = 1", |config| {
+        config.replace("max_players = 100", "max_players = 1")
+    })
+    .await;
+    let database = database_of(&pool).await;
+    let mut first = Player::login(&running, "Player", false).await;
+    first.enter("Knight", OPEN_CELL).await;
+    wait_for_listed(&database, |world| world.player_count == 1).await;
+    let departed = Instant::now();
+    drop(first);
+
+    wait_for_listed(&database, |world| world.player_count == 0).await;
+    assert!(departed.elapsed() >= Duration::from_secs(1));
+    let _admitted = Player::login(&running, "Second", false).await;
 }
 
 #[sqlx::test]
