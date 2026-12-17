@@ -576,9 +576,11 @@ pub struct CharacterSummary { pub id: CharacterId, pub slot: u8, pub name: Strin
 pub struct NewCharacter { /* name, class, the numbers it is born with, map and cell */ }
 pub struct StoredCharacter { /* what the entry to the world sends */ }
 pub enum Creation { Created(CharacterSummary), NameTaken, NoFreeSlot }
-pub enum Deletion { Deleted, NotFound }
+pub enum Deletion { Deleted, NotFound, InUse }
 pub enum Restoration { Restored(CharacterSummary), NotFound, NoFreeSlot }
-pub enum Opening { Opened(SessionToken), AlreadyOpen { world: WorldId, world_seconds_since_seen: Option<u32> } }
+pub struct SessionObservation { /* private session and world state */ }
+pub enum Opening { Opened(SessionToken), AlreadyOpen { world: WorldId, world_seconds_since_seen: Option<u32>, observation: SessionObservation } }
+pub enum Takeover { Replaced(SessionToken), Changed }
 impl Database {
     pub async fn list_characters(&self, account: AccountId) -> Result<Vec<CharacterSummary>, StorageError>;
     pub async fn create_character(&self, account: AccountId, character: &NewCharacter, slots: u8) -> Result<Creation, StorageError>;
@@ -587,14 +589,18 @@ impl Database {
     pub async fn restore_character(&self, name: &str, slots: u8) -> Result<Restoration, StorageError>;
     pub async fn purge_deleted_characters(&self, older_than_days: u32) -> Result<u64, StorageError>;
     pub async fn open_session(&self, account: AccountId, world: WorldId) -> Result<Opening, StorageError>;
-    pub async fn take_over_session(&self, account: AccountId, world: WorldId) -> Result<SessionToken, StorageError>;
+    pub async fn take_over_session(&self, account: AccountId, world: WorldId, observed: &SessionObservation) -> Result<Takeover, StorageError>;
     pub async fn play_character(&self, token: SessionToken, character: Option<CharacterId>) -> Result<(), StorageError>;
     pub async fn close_session(&self, token: SessionToken) -> Result<(), StorageError>;
-    pub async fn clear_sessions_of(&self, world: WorldId) -> Result<u64, StorageError>;
+    pub async fn clear_sessions_of(&self, world: WorldId, run: RunId) -> Result<u64, StorageError>;
 }
 ```
 
-- [ ] **Paso 1: pruebas que fallan** (`#[sqlx::test]`)
+- **Borrado.** Si el personaje sigue seleccionado, la base devuelve `InUse` y conserva la sesión. La selección y el borrado se excluyen para la misma cuenta. [OpenMU](https://github.com/MUnique/OpenMU/blob/83d04c29604ba0135dbe38a682db137620c96744/src/GameLogic/PlayerActions/Character/DeleteCharacterAction.cs#L32-L37) exige estar en la selección. [TrinityCore](https://github.com/TrinityCore/TrinityCore/blob/41e42a9a5ad63d17bcae82ed60138f0354720aa6/src/server/game/Handlers/CharacterHandler.cpp#L617-L627) y [AzerothCore](https://github.com/azerothcore/azerothcore-wotlk/blob/05414bd894b554658df7ab11f4b448137d83af41/src/server/game/Handlers/CharacterHandler.cpp#L665-L671) rechazan borrar un personaje conectado.
+- **Reemplazo.** Solo se puede tomar la sesión observada. Si cambió o se cerró, `Changed` obliga a volver a consultar. Al cambiar de mundo también se comprueba que el mundo anterior siga en la misma ejecución y sin renovar su registro. Es una adaptación a PostgreSQL de la [escritura condicional de OpenMU](https://github.com/MUnique/OpenMU/blob/83d04c29604ba0135dbe38a682db137620c96744/src/Dapr/CentralServer.Host/PersistentLoginServer.cs#L103-L128). La tarea 16 decide cuándo se permite el reemplazo según [caídas y respaldos](../caidas-y-respaldos.md). En el mismo mundo se conserva la selección para retomar el personaje. En otro mundo se vuelve a elegir.
+- **Limpieza.** Solo la ejecución que posee el registro del mundo puede borrar sus sesiones. Se comprueba el mismo `RunId` que se usa al renovar y retirar el mundo.
+
+- [x] **Paso 1: pruebas que fallan** (`#[sqlx::test]`)
 
 ```rust
 fn five_characters_take_the_places_in_order_and_the_sixth_has_none()
@@ -609,9 +615,15 @@ fn a_second_session_for_the_account_is_not_opened()            // AlreadyOpen, w
 fn after_a_takeover_the_old_token_can_do_nothing()
 fn a_world_clears_only_its_own_sessions()
 fn a_session_cannot_play_another_accounts_character()
+fn a_character_in_use_cannot_be_deleted_until_it_leaves_play()
+fn selection_and_deletion_cannot_both_win()
+fn only_one_replacement_of_the_observed_session_wins()
+fn a_world_that_renewed_after_observation_keeps_its_session()
+fn a_different_world_run_with_the_same_heartbeat_keeps_its_session()
+fn an_old_run_cannot_clear_the_new_runs_sessions()
 ```
 
-- [ ] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa, y `check_schema.sh` también. **Paso 5:** commit `storage: characters and sessions`.
+- [x] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa, y `check_schema.sh` también. **Paso 5:** commit `storage: characters and sessions`.
 
 ### Tarea 13: conexiones del juego (`runtime`)
 
