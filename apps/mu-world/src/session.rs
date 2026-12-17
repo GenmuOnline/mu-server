@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use storage::Database;
 use tokio::sync::watch;
-use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 
 use protocol::profiles::webzen_1_02i::game::{self, ClientMessage, Hello, LoginResult};
@@ -285,8 +284,7 @@ impl GameSession {
             notice,
             admit: Box::new(move || services.try_admit()),
         };
-        let cancelled = CancellationToken::new();
-        match self.services.presence.open(account, candidate, &cancelled).await {
+        match self.services.presence.open(account, candidate).await {
             Ok(OpenPresence::Opened(session)) => {
                 if self.outbox.is_closed()
                     || matches!(&self.state, State::Greeted {expires, ..} if tokio::time::Instant::now() >= *expires)

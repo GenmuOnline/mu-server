@@ -127,15 +127,7 @@ impl Presence {
         self.0.jobs.drain().await;
     }
 
-    pub(crate) async fn open(
-        &self,
-        account: AccountId,
-        candidate: Candidate,
-        cancelled: &CancellationToken,
-    ) -> Result<OpenPresence, StorageError> {
-        if cancelled.is_cancelled() {
-            return Ok(OpenPresence::Cancelled);
-        }
+    pub(crate) async fn open(&self, account: AccountId, candidate: Candidate) -> Result<OpenPresence, StorageError> {
         let active = self.0.jobs.shutdown.child_token();
         let _cancel_when_dropped = active.clone().drop_guard();
         let presence = self.clone();
@@ -147,12 +139,7 @@ impl Presence {
         else {
             return Ok(OpenPresence::Cancelled);
         };
-        let opened = tokio::select! {
-            biased;
-            () = cancelled.cancelled() => return Ok(OpenPresence::Cancelled),
-            opened = opened => opened,
-        };
-        match opened {
+        match opened.await {
             Ok(result) => result,
             Err(error) => {
                 warn!(%error, "session opening task stopped");
