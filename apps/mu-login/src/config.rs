@@ -68,6 +68,7 @@ pub struct LimitsConfig {
     pub connections: usize,
     pub connections_per_address: usize,
     pub request_bytes: usize,
+    pub outbox_bytes: usize,
     pub requests_per_second: u32,
     pub first_request_seconds: u64,
     pub idle_seconds: u64,
@@ -80,6 +81,7 @@ impl Default for LimitsConfig {
             connections: 10_000,
             connections_per_address: 30,
             request_bytes: 64,
+            outbox_bytes: 64 * 1024,
             requests_per_second: 20,
             first_request_seconds: 30,
             idle_seconds: 180,
@@ -94,6 +96,7 @@ impl From<&LimitsConfig> for runtime::Limits {
             connections: config.connections,
             connections_per_address: config.connections_per_address,
             request_bytes: config.request_bytes,
+            outbox_bytes: config.outbox_bytes,
             requests_per_second: config.requests_per_second,
             first_request: Duration::from_secs(config.first_request_seconds),
             idle: Duration::from_secs(config.idle_seconds),
@@ -252,6 +255,7 @@ mod tests {
         assert_eq!(config.limits.connections, 10_000);
         assert_eq!(config.limits.connections_per_address, 30);
         assert_eq!(config.limits.request_bytes, 64);
+        assert_eq!(config.limits.outbox_bytes, 65_536);
         assert_eq!(config.limits.requests_per_second, 20);
         assert_eq!(config.limits.first_request_seconds, 30);
         assert_eq!(config.limits.idle_seconds, 180);

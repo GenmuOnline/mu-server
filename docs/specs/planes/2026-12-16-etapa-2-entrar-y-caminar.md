@@ -107,7 +107,8 @@ Los que dicen «propuesta» no tienen otra base que el criterio de Claude.
 | Personajes por cuenta; nivel para el Magic Gladiator | 5; 220 | DataServer, `0x409070` y `0x40b776` |
 | Nombre de personaje | `^[A-Za-z0-9]{3,10}$` | [`reglas-de-nombres-de-jugadores.md`](../reglas-de-nombres-de-jugadores.md) |
 | Personaje borrado | 30 días, con el nombre reservado | Punto 9, y el usuario |
-| Cola de salida por jugador; mensajes por jugador en una vuelta; pedidos por segundo | 64 KiB; 20; 50 | Propuesta; se ajustan en la tarea 22 |
+| Cola de salida por jugador | 64 KiB de bytes lógicos | El 1.02i cerraba la conexión al pasar 2 999 bytes de cable pendientes durante un envío. Leído en el repack `7253ea15`, `gameserver/src/reconstructed/win32-vc6/giocp.cpp:712,732` y `giocp.h:10`. El límite nuevo se ajusta en la tarea 22. |
+| Mensajes por jugador en una vuelta; pedidos por segundo | 20; 50 | Propuesta; se ajustan en la tarea 22 |
 | Distancia tolerada entre donde el cliente dice estar y donde está | 3 celdas | Propuesta |
 | Alcance de la vista; tiempo por paso; pedido más largo | 15 celdas, intervalo por paso configurable y 14 pasos por pedido | [La evidencia](../evidencia/gameserver.md#lo-que-no-es-paquete). Los 100 ms del receptor son entre pedidos. La vista original agrega un cuadrilátero que no se midió en el cable |
 
@@ -640,28 +641,31 @@ fn an_old_run_cannot_clear_the_new_runs_sessions()
 pub struct Transport { pub layer: Arc<dyn ClientLayer>, pub encrypted: bool }
 pub struct Service { pub transport: Transport, pub limits: Limits, pub stats: Stats }
 pub struct Outbox;      // what the server sends without being asked; cheap to clone
-impl Outbox { pub fn push(&self, packet: Packet) -> Result<(), OutboxFull>; pub fn close(&self); }
+impl Outbox { pub fn push(&self, packet: Packet) -> Result<(), PushRefused>; pub fn close(&self); }
+pub enum PushRefused { Full, Closed }
 pub struct Limits { /* ... */ pub outbox_bytes: usize }
 pub enum CloseReason { /* ... */ BadCipher, OutboxFull, Ended }
 pub async fn serve<S: Session>(listener: TcpListener, service: Service, open: impl Fn(SocketAddr, Outbox) -> S + Send + Sync + 'static, shutdown: CancellationToken);
 ```
 
 - **Al llegar:** cortar, `Inbound::open`, `layer.inbound`, sesión. **Al salir:** `layer.outbound`, `Outbound::seal`, `layer.wire`, socket.
-- `push` no espera nunca. Si la cola pasa su tope, la conexión se cierra. Lo que espera sale junto, en una escritura.
-- `runtime` cuenta los motivos que ve ella. Un cierre que decide el programa es `Refused` si rechazó al cliente y `Ended` si terminó bien (`Outbox::close`); el porqué lo sabe y lo cuenta el programa.
+- `push` no espera nunca. El límite `[limits].outbox_bytes` cuenta los bytes lógicos que se encolaron hasta que termina su escritura. El ejemplo de `mu-login` usa 65 536 bytes. Si un envío supera el límite, la conexión se cierra. Lo que espera sale junto, en una escritura.
+- `runtime` cuenta los motivos que ve ella. Un cierre que decide el programa es `Refused` si rechazó al cliente y `Ended` si terminó bien (`Outbox::close`); el porqué lo sabe y lo cuenta el programa. Cada paquete encolado antes de que esté lista una respuesta sale primero. Al rechazar o cerrar, se vacía la cola y se envía la respuesta disponible sin despachar otro pedido.
 
-- [ ] **Paso 1: pruebas que fallan**
+- [x] **Paso 1: pruebas que fallan**
 
 ```rust
 #[tokio::test] async fn a_c3_with_the_wrong_serial_closes_only_that_connection()
 #[tokio::test] async fn what_is_pushed_arrives_in_order_between_the_replies()
+#[tokio::test] async fn a_cross_thread_push_leaves_before_the_reply_it_preceded()
+#[tokio::test] async fn a_push_made_before_the_reply_leaves_first_when_the_outbox_closes()
 #[tokio::test] async fn pushes_that_wait_leave_in_one_write()
 #[tokio::test] async fn a_client_that_does_not_read_is_closed_when_its_outbox_fills()   // and `push` returns at once
 #[tokio::test] async fn a_closed_outbox_ends_the_connection_after_sending_what_was_pending()
 #[tokio::test] async fn with_the_game_layer_every_byte_leaves_xored()
 ```
 
-- [ ] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa; las pruebas de `mu-login` no cambian. **Paso 5:** commit `runtime: encrypted connections with a bounded outbox`.
+- [x] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa; las pruebas de `mu-login` no cambian. **Paso 5:** commit `runtime: encrypted connections with a bounded outbox`.
 
 ### Tarea 13b: la codificación del texto
 
