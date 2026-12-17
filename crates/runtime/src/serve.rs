@@ -154,7 +154,7 @@ impl<S: Session, F: Fn(SocketAddr, Outbox) -> S> Acceptor<F> {
             return;
         };
         if let Err(error) = stream.set_nodelay(true) {
-            self.service.stats.record_close(CloseReason::PeerLeft);
+            place.close(CloseReason::PeerLeft);
             debug!(%client, %error, "connection closed before the greeting");
             return;
         }
@@ -164,12 +164,11 @@ impl<S: Session, F: Fn(SocketAddr, Outbox) -> S> Acceptor<F> {
             return;
         };
         let connection = Connection::new(stream, session, self.service.transport.clone(), limits, drain);
-        let (stats, shutdown) = (self.service.stats.clone(), self.shutdown.clone());
+        let shutdown = self.shutdown.clone();
         let served = async move {
             let reason = connection.run(&shutdown).await;
-            stats.record_close(reason);
+            place.close(reason);
             debug!(reason = reason.name(), "connection closed");
-            drop(place);
         };
         self.tracker
             .spawn(served.instrument(debug_span!("connection", %client)));

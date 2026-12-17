@@ -49,6 +49,8 @@ async fn encrypted_load_smoke(pool: PgPool) {
     };
     let observed = on_client_runtime(walking_case(pool, scenario)).await;
     assert_eq!(observed.entered, 6);
+    assert_eq!(observed.reading.entered, 5);
+    assert_eq!(observed.nonreading.entered, 1);
     assert_eq!(observed.reading.echoes.len(), 15);
     assert!(observed.reading.peer_walks > 0);
     assert!(observed.reading.appearances > 0);

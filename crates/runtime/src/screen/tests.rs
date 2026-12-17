@@ -3,7 +3,7 @@ use ratatui::{Terminal, backend::TestBackend, style::Color};
 
 use crate::ConsoleTheme;
 
-use super::{Panel, PanelExit, RecentLogs, key_action, render};
+use super::{Panel, RecentLogs, closes_the_panel, render};
 
 fn panel() -> Panel {
     Panel {
@@ -80,9 +80,19 @@ fn recent_logs_appear_below_the_state_in_mono() {
 }
 
 #[test]
-fn ctrl_c_asks_for_the_shutdown() {
+fn ctrl_c_returns_to_the_console_like_q_and_escape() {
     let signal = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-    assert_eq!(key_action(signal), Some(PanelExit::Shutdown));
+    assert!(closes_the_panel(signal));
+}
+
+#[test]
+fn the_panel_labels_ctrl_c_as_a_return_key() {
+    let mut terminal = Terminal::new(TestBackend::new(48, 24)).unwrap();
+    terminal
+        .draw(|frame| render(frame, &panel(), &RecentLogs::new(16), ConsoleTheme::Mono))
+        .unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(screen.contains("q / Esc / Ctrl+C  Return to console"), "{screen}");
 }
 
 #[test]
@@ -99,4 +109,27 @@ fn a_narrow_terminal_fits_every_close_reason_and_the_latest_log() {
     let screen = terminal.backend().to_string();
     assert!(panel.details.iter().all(|(name, _)| screen.contains(name)), "{screen}");
     assert!(screen.contains("world announced"), "{screen}");
+}
+
+#[test]
+fn a_48_column_panel_keeps_each_count_beside_its_close_reason() {
+    let mut terminal = Terminal::new(TestBackend::new(48, 24)).unwrap();
+    let mut panel = panel();
+    panel.details = crate::CloseReason::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(index, reason)| (reason.name(), (100 + index).to_string()))
+        .collect();
+    terminal
+        .draw(|frame| render(frame, &panel, &RecentLogs::new(16), ConsoleTheme::Jade))
+        .unwrap();
+
+    let screen = terminal.backend().to_string();
+    for (reason, count) in panel.details {
+        let value = screen.lines().find_map(|line| {
+            let (_, rest) = line.split_once(reason)?;
+            rest.trim_start().split([' ', '│']).next()
+        });
+        assert_eq!(value, Some(count.as_str()), "{reason}\n{screen}");
+    }
 }
