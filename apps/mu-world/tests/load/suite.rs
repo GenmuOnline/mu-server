@@ -1,0 +1,310 @@
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use sqlx::PgPool;
+use tokio::sync::{Barrier, Semaphore, mpsc, watch};
+use tokio::task::{self, JoinSet};
+use tokio::time::{self, Instant};
+
+use super::fixture::{self, Character};
+use super::player::{Entry, Failure, Mode, Player, invalid_header};
+use super::process::{Proc, Running, Sample};
+use super::walk::{GRACE, STEP, Walks, walking};
+
+const WARMUP: Duration = Duration::from_secs(180);
+const WARMUP_CONCURRENCY: usize = 32;
+const START_LEAD: Duration = Duration::from_millis(250);
+
+#[derive(Clone, Copy)]
+pub(super) struct Scenario {
+    pub(super) players: usize,
+    pub(super) nonreading: usize,
+    pub(super) invalid: usize,
+    pub(super) steps: u32,
+    pub(super) clustered: usize,
+    pub(super) turn_budget: Option<std::num::NonZeroUsize>,
+}
+
+#[derive(Default)]
+struct Entries {
+    login: Vec<Duration>,
+    enter: Vec<Duration>,
+    failures: BTreeMap<Failure, usize>,
+}
+
+impl Entries {
+    fn record(&mut self, entry: Result<Entry, Failure>) {
+        match entry {
+            Ok(entry) => {
+                self.login.push(entry.login);
+                self.enter.push(entry.enter);
+            }
+            Err(error) => *self.failures.entry(error).or_default() += 1,
+        }
+    }
+
+    fn print(&mut self, attempted: usize) {
+        println!(
+            "entries attempted={attempted}, entered={}, failures={:?}",
+            self.enter.len(),
+            self.failures
+        );
+        print_latency("encrypted login to result", &mut self.login);
+        print_latency("connect to verified world inventory", &mut self.enter);
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Observed {
+    pub(super) entered: usize,
+    pub(super) reading: Walks,
+    pub(super) nonreading: Walks,
+    pub(super) invalid_closed: usize,
+}
+
+pub(super) async fn on_client_runtime<T: Send + 'static>(future: impl Future<Output = T> + Send + 'static) -> T {
+    task::spawn_blocking(move || {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("start the separate load client runtime")
+            .block_on(future)
+    })
+    .await
+    .expect("load client runtime completed")
+}
+
+pub(super) async fn walking_case(pool: PgPool, scenario: Scenario) -> Observed {
+    let url = fixture::isolated_url(&pool);
+    let database = fixture::open(&url).await;
+    let characters = fixture::seed(&database, scenario.players, scenario.clustered).await;
+    let mut world = Running::start(&url, scenario.players + scenario.invalid, scenario.turn_budget);
+    world.wait_until_open(&database).await;
+    let (start, gate) = watch::channel(None);
+    let (mut tasks, mut entries) = warmup(world.address, characters, scenario, gate).await;
+    entries.print(scenario.players);
+    let first = Instant::now() + START_LEAD;
+    let mut invalid = invalid_clients(world.address, scenario.invalid, first);
+    start.send(Some(first)).expect("walk clients arrived at the start gate");
+    time::sleep_until(first).await;
+    let ((), resources) = measure(world.proc(), time::sleep_until(first + STEP * scenario.steps)).await;
+    println!("server closes during load={:?}", world.closed_by_reason());
+    let mut observed = time::timeout(GRACE + Duration::from_secs(4), collect_walks(&mut tasks, &mut invalid))
+        .await
+        .expect("the load clients finished within their bounded drain period");
+    observed.entered = entries.enter.len();
+    report_walks(scenario, &mut observed);
+    resources.print("walking window");
+    world.stop().await;
+    observed
+}
+
+async fn warmup(
+    address: SocketAddr,
+    characters: Vec<Character>,
+    scenario: Scenario,
+    gate: watch::Receiver<Option<Instant>>,
+) -> (JoinSet<(Mode, Walks)>, Entries) {
+    let (ready, mut entries) = mpsc::channel(scenario.players);
+    let workers = Arc::new(Semaphore::new(WARMUP_CONCURRENCY));
+    let mut tasks = JoinSet::new();
+    for (index, character) in characters.into_iter().enumerate() {
+        let worker = Arc::clone(&workers);
+        let ready = ready.clone();
+        let start = gate.clone();
+        let mode = if index < scenario.nonreading {
+            Mode::Nonreading
+        } else {
+            Mode::Reading
+        };
+        tasks.spawn(async move {
+            let permit = worker.acquire().await.expect("warmup semaphore is open");
+            let result = Player::enter(address, character, mode).await;
+            drop(permit);
+            let walks = match result {
+                Ok((player, entry)) => {
+                    ready.send(Ok(entry)).await.expect("record the entry");
+                    walking(player, start, mode, index, scenario.steps).await
+                }
+                Err(problem) => {
+                    ready.send(Err(problem)).await.expect("record the failed entry");
+                    Walks::default()
+                }
+            };
+            (mode, walks)
+        });
+    }
+    drop(ready);
+    let entries = time::timeout(WARMUP, read_entries(&mut entries, scenario.players))
+        .await
+        .expect("the bounded walking warmup completed");
+    (tasks, entries)
+}
+
+async fn read_entries(ready: &mut mpsc::Receiver<Result<Entry, Failure>>, clients: usize) -> Entries {
+    let mut entries = Entries::default();
+    // Waiting for the channel to close would also wait for the still-running walking tasks.
+    for _ in 0..clients {
+        entries.record(ready.recv().await.expect("warmup client reported an entry result"));
+    }
+    entries
+}
+
+fn invalid_clients(address: SocketAddr, clients: usize, start: Instant) -> JoinSet<bool> {
+    let mut tasks = JoinSet::new();
+    for _ in 0..clients {
+        tasks.spawn(async move {
+            time::sleep_until(start).await;
+            invalid_header(address).await
+        });
+    }
+    tasks
+}
+
+async fn collect_walks(tasks: &mut JoinSet<(Mode, Walks)>, invalid: &mut JoinSet<bool>) -> Observed {
+    let mut observed = Observed::default();
+    while let Some(outcome) = tasks.join_next().await {
+        let (mode, walks) = outcome.expect("walk client task completed");
+        match mode {
+            Mode::Reading => observed.reading.merge(walks),
+            Mode::Nonreading => observed.nonreading.merge(walks),
+        }
+    }
+    while let Some(closed) = invalid.join_next().await {
+        observed.invalid_closed += usize::from(closed.expect("invalid-input client task completed"));
+    }
+    observed
+}
+
+fn report_walks(scenario: Scenario, observed: &mut Observed) {
+    let walk = &mut observed.reading;
+    let reading = scenario.players - scenario.nonreading;
+    println!(
+        "Lorencia requested={}, entered={}, readers={}, scheduled_steps_per_player={}, reading_steps_sent={}, \
+         reading_echoes={}, reading_without_matching_echo={}, reading_disconnects={}, peer_walks={}, appearances={}",
+        scenario.players,
+        observed.entered,
+        reading,
+        scenario.steps,
+        walk.sent,
+        walk.echoes.len(),
+        walk.sent - walk.echoes.len(),
+        walk.disconnected,
+        walk.peer_walks,
+        walk.appearances,
+    );
+    print_latency("walk to its matching echo", &mut walk.echoes);
+    println!(
+        "nonreading clients={}, steps_sent={}, client_observed_disconnects={}; invalid headers={}, connections_closed={}",
+        scenario.nonreading,
+        observed.nonreading.sent,
+        observed.nonreading.disconnected,
+        scenario.invalid,
+        observed.invalid_closed,
+    );
+}
+
+pub(super) async fn burst_case(pool: PgPool, clients: usize) -> usize {
+    let url = fixture::isolated_url(&pool);
+    let database = fixture::open(&url).await;
+    let characters = fixture::seed(&database, clients, 0).await;
+    let mut world = Running::start(&url, clients, None);
+    world.wait_until_open(&database).await;
+    let ((mut entries, connected, elapsed), resources) = measure(world.proc(), burst(world.address, characters)).await;
+    println!(
+        "simultaneous connect, login and world entry wall time={:.2} ms",
+        milliseconds(elapsed)
+    );
+    entries.print(clients);
+    resources.print("simultaneous entry window");
+    println!("server closes before shutdown={:?}", world.closed_by_reason());
+    world.stop().await;
+    drop(connected);
+    entries.enter.len()
+}
+
+async fn burst(address: SocketAddr, characters: Vec<Character>) -> (Entries, Vec<Player>, Duration) {
+    let gate = Arc::new(Barrier::new(characters.len() + 1));
+    let mut tasks = JoinSet::new();
+    for character in characters {
+        let gate = Arc::clone(&gate);
+        tasks.spawn(async move {
+            gate.wait().await;
+            Player::enter(address, character, Mode::Reading).await
+        });
+    }
+    let started = Instant::now();
+    gate.wait().await;
+    let mut entries = Entries::default();
+    let mut connected = Vec::new();
+    while let Some(outcome) = tasks.join_next().await {
+        match outcome.expect("simultaneous entry client task completed") {
+            Ok((player, entry)) => {
+                entries.record(Ok(entry));
+                connected.push(player);
+            }
+            Err(error) => entries.record(Err(error)),
+        }
+    }
+    (entries, connected, started.elapsed())
+}
+
+struct Resources {
+    before: Sample,
+    after: Sample,
+    max_rss: u64,
+}
+
+impl Resources {
+    fn print(&self, phase: &str) {
+        let wall = (self.after.at - self.before.at).as_secs_f64();
+        let cpu = (self.after.cpu - self.before.cpu).as_secs_f64();
+        println!(
+            "{phase}: world_thread_cpu={:.2}% of one core, elapsed={wall:.3}s, \
+             server_rss_start={} KiB, server_rss_peak_sampled={} KiB, server_rss_end={} KiB",
+            cpu * 100.0 / wall,
+            self.before.rss_kib,
+            self.max_rss,
+            self.after.rss_kib,
+        );
+    }
+}
+
+async fn measure<T>(process: Proc, work: impl Future<Output = T>) -> (T, Resources) {
+    let before = process.sample();
+    let mut max_rss = before.rss_kib;
+    let mut samples = time::interval(Duration::from_millis(250));
+    tokio::pin!(work);
+    let result = loop {
+        tokio::select! {
+            result = &mut work => break result,
+            _ = samples.tick() => max_rss = max_rss.max(process.sample().rss_kib),
+        }
+    };
+    let after = process.sample();
+    max_rss = max_rss.max(after.rss_kib);
+    (result, Resources { before, after, max_rss })
+}
+
+fn print_latency(label: &str, samples: &mut [Duration]) {
+    if samples.is_empty() {
+        println!("{label}: 0 samples");
+        return;
+    }
+    samples.sort_unstable();
+    let percentile = |point: usize| milliseconds(samples[(samples.len() * point).div_ceil(100) - 1]);
+    println!(
+        "{label}: samples={}, p50={:.2} ms, p99={:.2} ms, max={:.2} ms",
+        samples.len(),
+        percentile(50),
+        percentile(99),
+        percentile(100)
+    );
+}
+
+fn milliseconds(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1000.0
+}

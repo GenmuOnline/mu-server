@@ -133,12 +133,10 @@ pub(super) async fn world_0(database: &Database) -> Option<ListedWorld> {
 mod client;
 pub(super) use client::Client;
 
-pub(super) const PASSWORD: &[u8] = b"Right7Key";
-
-const PASSWORD_HASH: &str =
-    "$argon2id$v=19$m=19456,t=2,p=1$1NmuboV5bjTChY5C5LDMVg$brXZZeH8EQXUAh1oWshDpLnfJFP7GsrevurqTKZr5Xw";
-const PERSONAL_CODE_HASH: &str =
-    "$argon2id$v=19$m=19456,t=2,p=1$Cs8SjMQX72tBe8ZDwc6Q2w$itO8mVG7vf1Fgox9rEXffhqQrFXPEj1ZMeNjq4aYx4I";
+#[path = "../shared/credentials.rs"]
+mod credentials;
+pub(super) use credentials::PASSWORD;
+use credentials::{PASSWORD_HASH, PERSONAL_CODE_HASH};
 
 pub(super) async fn account(pool: &PgPool, name: &str) -> storage::AccountId {
     let NewAccount::Created(account) = database_of(pool)
