@@ -15,17 +15,20 @@ use game::PlayerId;
 use protocol::Packet;
 use protocol::profiles::webzen_1_02i::game::Ping;
 use runtime::{CloseReason, Outbox};
-use storage::{AccountId, Database, Opening, RunId, SessionObservation, SessionToken, StorageError, Takeover, WorldId};
+use storage::{
+    AccountId, CharacterId, Database, Opening, RunId, SessionObservation, SessionToken, StorageError, StoredCharacter,
+    Takeover, WorldId,
+};
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
-use crate::world_thread::{ToWorld, WorldHandle};
+use crate::world_thread::{PlayerPosition, ToWorld, WorldHandle};
 
 use self::cuts::Cuts;
 pub(crate) use self::cuts::{Cut, CutCounts};
 use self::jobs::{Jobs, database_deadline, retry_close};
-use self::owners::{Account, Accounts, Detached, Link, Owner, OwnerState};
+use self::owners::{Account, Accounts, Detached, Link, Owner, OwnerState, Played, Playing};
 use self::probe::Answer;
 
 #[derive(Clone, Copy)]
@@ -184,12 +187,15 @@ impl Presence {
                 Claim::Refused(result) => return Ok(result),
                 Claim::Changed => continue,
             };
-            let (permit, player) = self.replace(previous, permit, token).await;
+            let (permit, retained) = self.replace(previous, permit, token).await;
             let Some(permit) = permit else {
                 self.close(token).await;
                 return Ok(OpenPresence::Full);
             };
-            let link = Arc::new(Link::new(candidate.outbox, candidate.player_index, player));
+            if let Some(detached) = &retained {
+                self.arm(account.clone(), token, detached);
+            }
+            let link = Arc::new(Link::new(candidate.outbox, candidate.player_index, retained));
             *current = Some(Owner {
                 token,
                 permit,
@@ -224,7 +230,7 @@ impl Presence {
         .await?;
         match opening {
             Opening::Opened(token) => {
-                self.discard(current.take());
+                self.discard(current.take()).await;
                 let permit = (attempt.candidate.admit)();
                 Ok(Claim::Owned {
                     token,
@@ -238,7 +244,7 @@ impl Presence {
                 observation,
             } => {
                 if current.as_ref().is_some_and(|owner| !observation.owns(owner.token)) {
-                    self.discard(current.take());
+                    self.discard(current.take()).await;
                 }
                 if world != self.0.world_id && !stale_world(world_seconds_since_seen, self.0.limits.world_stale_after) {
                     return Ok(Claim::Refused(OpenPresence::AlreadyOpen));
@@ -292,7 +298,7 @@ impl Presence {
         })
     }
 
-    fn discard(&self, owner: Option<Owner>) {
+    async fn discard(&self, owner: Option<Owner>) {
         let Some(owner) = owner else {
             return;
         };
@@ -303,11 +309,11 @@ impl Presence {
                 });
                 link.outbox.close();
                 self.0.cuts.replaced.fetch_add(1, Ordering::Relaxed);
-                link.player
+                link.playing.lock().await.take().map(|playing| playing.player())
             }
             OwnerState::Detached(detached) => {
                 self.0.cuts.expired.fetch_add(1, Ordering::Relaxed);
-                Some(detached.player)
+                Some(detached.played.player)
             }
         };
         self.remove_player(player);
@@ -341,42 +347,40 @@ impl Presence {
         previous: Option<Owner>,
         permit: Option<Place>,
         token: SessionToken,
-    ) -> (Option<Place>, Option<PlayerId>) {
+    ) -> (Option<Place>, Option<Detached>) {
         let Some(previous) = previous else {
             return (permit, None);
         };
-        let player = match previous.state {
-            OwnerState::Online(link) => {
-                let replaced = link.disconnect(Cut::Replaced {
-                    last_message: link.last_message(),
-                });
-                link.outbox.close();
-                if replaced {
-                    self.0.cuts.replaced.fetch_add(1, Ordering::Relaxed);
-                    self.detach(link.player).await.map(|(player, _)| player)
-                } else {
-                    self.player_after_cut(&link).await
-                }
-            }
-            OwnerState::Detached(detached) if detached.in_grace() => Some(detached.player),
+        let mut retained = match previous.state {
+            OwnerState::Online(link) => self.replace_link(&link).await,
+            OwnerState::Detached(detached) if detached.in_grace() => Some(detached),
             OwnerState::Detached(detached) => {
-                self.remove_player(Some(detached.player));
-                self.clear_character(token).await;
+                self.remove_player(Some(detached.played.player));
                 self.0.cuts.expired.fetch_add(1, Ordering::Relaxed);
                 None
             }
         };
-        (Some(previous.permit), player)
+        if let Some(detached) = &mut retained {
+            detached.restart_alarm();
+        } else {
+            self.clear_player(token).await;
+        }
+        (Some(previous.permit), retained)
     }
 
-    async fn player_after_cut(&self, link: &Link) -> Option<PlayerId> {
+    async fn replace_link(&self, link: &Link) -> Option<Detached> {
+        let replaced = link.disconnect(Cut::Replaced {
+            last_message: link.last_message(),
+        });
+        link.outbox.close();
         let (cut, cut_at) = link.cut()?;
-        if let Some((player, _)) = self.during_grace(link, cut, cut_at).await {
-            return Some(player);
+        let retained = self.unplug(link, replaced || cut.retains_player(), cut_at).await;
+        if replaced {
+            self.0.cuts.replaced.fetch_add(1, Ordering::Relaxed);
+        } else if retained.is_none() {
+            self.count_cut(cut);
         }
-        self.remove_player(link.player);
-        self.count_cut(cut);
-        None
+        retained
     }
 
     async fn settle(&self, account: &Arc<Account>, current: &mut Option<Owner>) {
@@ -386,21 +390,21 @@ impl Presence {
         match &owner.state {
             OwnerState::Online(link) => {
                 let Some((cut, cut_at)) = link.cut() else {
+                    self.expire_while_online(link, owner.token).await;
                     return;
                 };
-                if let Some((player, expires)) = self.during_grace(link, cut, cut_at).await {
-                    let alarm = CancellationToken::new();
-                    self.arm(account.clone(), owner.token, expires, alarm.clone());
-                    owner.state = OwnerState::Detached(Detached { player, expires, alarm });
+                if let Some(mut detached) = self.unplug(link, cut.retains_player(), cut_at).await {
+                    detached.restart_alarm();
+                    self.arm(account.clone(), owner.token, &detached);
+                    owner.state = OwnerState::Detached(detached);
                     return;
                 }
-                self.remove_player(link.player);
                 self.close(owner.token).await;
                 *current = None;
                 self.count_cut(cut);
             }
             OwnerState::Detached(detached) if !detached.in_grace() => {
-                self.remove_player(Some(detached.player));
+                self.remove_player(Some(detached.played.player));
                 self.close(owner.token).await;
                 *current = None;
                 self.0.cuts.expired.fetch_add(1, Ordering::Relaxed);
@@ -409,13 +413,49 @@ impl Presence {
         }
     }
 
-    async fn during_grace(&self, link: &Link, cut: Cut, cut_at: Instant) -> Option<(PlayerId, Instant)> {
-        if !cut.retains_player() {
-            return None;
+    async fn unplug(&self, link: &Link, retain: bool, cut_at: Instant) -> Option<Detached> {
+        let playing = link.playing.lock().await.take()?;
+        let player = playing.player();
+        if retain && let Some(detached) = self.retain(playing, cut_at).await {
+            return Some(detached);
         }
-        let (player, in_safe_zone) = self.detach(link.player).await?;
-        let expires = cut_at + self.0.limits.grace(in_safe_zone);
-        (expires > Instant::now()).then_some((player, expires))
+        self.remove_player(Some(player));
+        None
+    }
+
+    async fn retain(&self, playing: Playing, cut_at: Instant) -> Option<Detached> {
+        // A reattachment may have reached the world before its socket was cancelled.
+        let safe = self.0.world.detach(playing.player()).await?;
+        let detached = match playing {
+            Playing::Active(played) => Detached::new(played, cut_at + self.0.limits.grace(safe)),
+            Playing::Waiting(detached) => detached,
+        };
+        detached.in_grace().then_some(detached)
+    }
+
+    async fn expire_while_online(&self, link: &Link, token: SessionToken) {
+        let mut playing = link.playing.lock().await;
+        let Some(Playing::Waiting(detached)) = playing.as_ref() else {
+            return;
+        };
+        if !detached.in_grace() {
+            self.remove_player(Some(detached.played.player));
+            self.clear_player(token).await;
+            *playing = None;
+            self.0.cuts.expired.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    async fn clear_player(&self, token: SessionToken) {
+        if let Err(error) = database_deadline(
+            self.0.limits.database_timeout,
+            "play_character",
+            self.0.database.play_character(token, None),
+        )
+        .await
+        {
+            warn!(%error, "cannot clear account session's character");
+        }
     }
 
     fn count_cut(&self, cut: Cut) {
@@ -427,12 +467,9 @@ impl Presence {
         counter.fetch_add(1, Ordering::Relaxed);
     }
 
-    async fn detach(&self, player: Option<PlayerId>) -> Option<(PlayerId, bool)> {
-        let player = player?;
-        self.0.world.detach(player).await.map(|safe| (player, safe))
-    }
-
-    fn arm(&self, account: Arc<Account>, token: SessionToken, expires: Instant, alarm: CancellationToken) {
+    fn arm(&self, account: Arc<Account>, token: SessionToken, detached: &Detached) {
+        let alarm = detached.alarm.clone();
+        let expires = detached.expires;
         let presence = self.clone();
         let shutdown = self.0.jobs.shutdown.clone();
         let _ = self.0.jobs.spawn(async move {
@@ -457,18 +494,6 @@ impl Presence {
     fn remove_player(&self, player: Option<PlayerId>) {
         if let Some(player) = player {
             let _ = self.0.world.send(ToWorld::Leave { player });
-        }
-    }
-
-    async fn clear_character(&self, token: SessionToken) {
-        let cleared = database_deadline(
-            self.0.limits.database_timeout,
-            "play_character",
-            self.0.database.play_character(token, None),
-        )
-        .await;
-        if let Err(error) = cleared {
-            warn!(%error, "cannot clear account session's character");
         }
     }
 
@@ -501,9 +526,79 @@ pub(crate) struct PresenceSession {
     link: Arc<Link>,
 }
 
+pub(crate) enum Resume {
+    Resumed(PlayerId, CharacterId),
+    Missing,
+    Unavailable,
+}
+
 impl PresenceSession {
     pub(crate) fn token(&self) -> SessionToken {
         self.token
+    }
+
+    pub(crate) async fn resume(
+        &self,
+        name: &str,
+        intro: impl FnOnce(&StoredCharacter, PlayerPosition) -> Option<Vec<Packet>> + Send + 'static,
+    ) -> Resume {
+        let mut playing = self.link.playing.lock().await;
+        let Some(Playing::Waiting(detached)) = playing.as_ref() else {
+            return Resume::Missing;
+        };
+        if detached.played.character.name.to_lowercase() != name.to_lowercase() {
+            return Resume::Missing;
+        }
+        if !detached.in_grace() {
+            return Resume::Missing;
+        }
+        if self.link.gone.is_cancelled() {
+            return Resume::Unavailable;
+        }
+        let played = detached.played.clone();
+        let for_intro = played.clone();
+        let position = self
+            .presence
+            .0
+            .world
+            .reattach(
+                played.player,
+                self.link.player_index,
+                self.link.outbox.clone(),
+                move |position| intro(&for_intro.character, position),
+            )
+            .await;
+        if position.is_none() {
+            return Resume::Unavailable;
+        }
+        let resumed = Resume::Resumed(played.player, played.character.id);
+        *playing = Some(Playing::Active(played));
+        self.presence.0.cuts.reconnected.fetch_add(1, Ordering::Relaxed);
+        resumed
+    }
+
+    pub(crate) async fn release_retained(&self) -> bool {
+        let mut playing = self.link.playing.lock().await;
+        if self.link.gone.is_cancelled() {
+            return false;
+        }
+        if let Some(Playing::Waiting(detached)) = playing.as_ref() {
+            self.presence.remove_player(Some(detached.played.player));
+            self.presence.clear_player(self.token).await;
+            self.presence.0.cuts.expired.fetch_add(1, Ordering::Relaxed);
+            *playing = None;
+        }
+        true
+    }
+
+    pub(crate) async fn entered(&self, character: StoredCharacter, player: PlayerId) -> bool {
+        let mut playing = self.link.playing.lock().await;
+        if self.link.gone.is_cancelled() || playing.is_some() {
+            self.presence.remove_player(Some(player));
+            return false;
+        }
+        *playing = Some(Playing::Active(Arc::new(Played { player, character })));
+        true
     }
 
     pub(crate) fn pong(&self) {

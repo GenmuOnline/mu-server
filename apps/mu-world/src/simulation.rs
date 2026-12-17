@@ -16,8 +16,8 @@ pub(super) struct Simulation {
 }
 
 impl Simulation {
-    pub fn start(config: &Config, generation: Generation) -> Self {
-        let world = World::with_visibility(generation.maps, generation.visibility_update);
+    pub fn start(config: &Config, generation: &mut Generation) -> Self {
+        let world = World::with_visibility(std::mem::take(&mut generation.maps), generation.visibility_update);
         let limits = WorldLimits {
             pending_messages_per_player: config.limits.pending_messages_per_player,
             messages_per_player_per_turn: config.limits.messages_per_player_per_turn,
@@ -70,7 +70,7 @@ mod tests {
     async fn dropping_the_program_stops_the_world_even_if_the_clock_was_live() {
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mu-world.example.toml");
         let config = config::load(&file).unwrap();
-        let simulation = Simulation::start(&config, config.load_generation().unwrap());
+        let simulation = Simulation::start(&config, &mut config.load_generation().unwrap());
         let mut count = simulation.handle.subscribe_player_count();
         drop(simulation);
         let closed = tokio::time::timeout(Duration::from_secs(2), count.changed()).await;

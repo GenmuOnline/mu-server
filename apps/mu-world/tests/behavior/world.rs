@@ -1,0 +1,286 @@
+use std::time::{Duration, Instant};
+
+use protocol::Packet;
+use sqlx::PgPool;
+use storage::{Creation, NewCharacter};
+
+use crate::login::{VERSION, start};
+use crate::program::Running;
+use crate::support::{Client, PASSWORD, WAIT, account, database_of};
+
+pub(super) const OPEN_CELL: [u8; 2] = [0xb2, 0x74];
+const NEXT_CELL: [u8; 2] = [0xb3, 0x74];
+const SAFE_CELL: [u8; 2] = [133, 127];
+const NEAR_CELL: [u8; 2] = [0xb2, 0x75];
+const FAR_CELL: [u8; 2] = [220, 110];
+const NEXT_TO_WALL: [u8; 2] = [173, 116];
+
+pub(super) async fn seed(pool: &PgPool, account_name: &str, name: &str, [x, y]: [u8; 2]) {
+    let player = account(pool, account_name).await;
+    let character = NewCharacter {
+        name: name.to_owned(),
+        class: "dark_knight".to_owned(),
+        strength: 28,
+        agility: 20,
+        vitality: 25,
+        energy: 10,
+        command: 0,
+        current_health: 110.0,
+        current_mana: 20.0,
+        map_number: 0,
+        position_x: x,
+        position_y: y,
+    };
+    let result = database_of(pool)
+        .await
+        .create_character(player, &character, 5)
+        .await
+        .unwrap();
+    assert!(matches!(result, Creation::Created(_)), "{result:?}");
+}
+
+pub(super) struct Player {
+    pub(super) client: Client,
+    pub(super) key: [u8; 2],
+}
+
+impl Player {
+    pub(super) async fn login(running: &Running, name: &str, obfuscated: bool) -> Self {
+        let mut client = Client::connect(running.address, obfuscated).await;
+        let hello = client.receive().await;
+        assert_eq!(&hello.as_bytes()[..5], &[0xc1, 12, 0xf1, 0, 1]);
+        let key = hello.as_bytes()[5..7].try_into().unwrap();
+        client.login(name, PASSWORD, VERSION, true).await;
+        client.expect_login_result(1).await;
+        Self { client, key }
+    }
+
+    pub(super) async fn select(&mut self, name: &str) {
+        let mut body = [0; 11];
+        body[0] = 3;
+        body[1..1 + name.len()].copy_from_slice(name.as_bytes());
+        self.client.send(Packet::short(0xf3, &body).unwrap()).await;
+    }
+
+    pub(super) async fn enter(&mut self, name: &str, cell: [u8; 2]) {
+        self.select(name).await;
+        let entry = self.client.receive().await;
+        assert_eq!(&entry.as_bytes()[..4], &[0xc3, 0x34, 0xf3, 3]);
+        assert_eq!(entry.as_bytes()[4..6], cell);
+        assert_eq!(entry.as_bytes()[6], 0);
+        assert_eq!(self.client.receive().await.as_bytes(), [0xc4, 0, 6, 0xf3, 0x10, 0]);
+    }
+
+    pub(super) async fn step_east(&mut self, [x, y]: [u8; 2], obfuscated: bool) {
+        let opcode = if obfuscated { 0xa3 } else { 0xd3 };
+        self.client
+            .send(Packet::short(opcode, &[x, y, 0x71, 0x30]).unwrap())
+            .await;
+    }
+
+    async fn sees(&mut self, key: [u8; 2], name: &str, cell: [u8; 2]) {
+        let packet = self.client.receive().await;
+        let bytes = packet.as_bytes();
+        assert_eq!(bytes[..5], [0xc2, 0, 49, 0x12, 1]);
+        assert_eq!([bytes[5] & 0x7f, bytes[6]], key);
+        assert_eq!(bytes[7..9], cell);
+        assert_eq!(bytes[9] & 0xf0, 0x20);
+        let mut padded = [0; 10];
+        padded[..name.len()].copy_from_slice(name.as_bytes());
+        assert_eq!(bytes[33..43], padded);
+    }
+
+    pub(super) async fn sees_leave(&mut self, [key_high, key_low]: [u8; 2], limit: Duration) {
+        let packet = self.client.receive_within(limit).await;
+        assert_eq!(packet.as_bytes(), [0xc1, 6, 0x14, 1, key_high, key_low]);
+    }
+
+    pub(super) async fn sees_move(&mut self, [key_high, key_low]: [u8; 2], [x, y]: [u8; 2], facing: u8) {
+        let packet = self.client.receive().await;
+        assert_eq!(packet.as_bytes(), [0xc1, 8, 0xd3, key_high, key_low, x, y, facing]);
+    }
+}
+
+async fn one_player(pool: &PgPool, name: &str, cell: [u8; 2], obfuscated: bool) -> (Running, Player) {
+    seed(pool, "Player", "Knight", cell).await;
+    let running = start(pool, name, "", |config| {
+        if obfuscated {
+            config.replace("obfuscation = false", "obfuscation = true")
+        } else {
+            config
+        }
+    })
+    .await;
+    let player = Player::login(&running, "Player", obfuscated).await;
+    (running, player)
+}
+
+pub(super) async fn neighbors(pool: &PgPool, name: &str, first_cell: [u8; 2]) -> (Running, Player, Player) {
+    let watcher_cell = if first_cell == SAFE_CELL { [134, 127] } else { NEAR_CELL };
+    seed(pool, "Second", "Watcher", watcher_cell).await;
+    let (running, mut first) = one_player(pool, name, first_cell, false).await;
+    let mut second = Player::login(&running, "Second", false).await;
+    first.enter("Knight", first_cell).await;
+    second.enter("Watcher", watcher_cell).await;
+    first.sees(second.key, "Watcher", watcher_cell).await;
+    second.sees(first.key, "Knight", first_cell).await;
+    (running, first, second)
+}
+
+#[sqlx::test]
+async fn entering_gives_the_character_and_an_empty_inventory(pool: PgPool) {
+    let (_running, mut player) = one_player(&pool, "enter-world", OPEN_CELL, false).await;
+    player.enter("Knight", OPEN_CELL).await;
+    player.client.send(Packet::encrypted_short(0xa0, &[]).unwrap()).await;
+    assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 4, 0xa0, 0]);
+}
+
+#[sqlx::test]
+async fn another_accounts_character_cannot_be_entered(pool: PgPool) {
+    seed(&pool, "Other", "Forbidden", OPEN_CELL).await;
+    let (_running, mut player) = one_player(&pool, "enter-other-character", OPEN_CELL, false).await;
+    player.select("Forbidden").await;
+    player.client.expect_closed(WAIT).await;
+}
+
+#[sqlx::test]
+async fn two_players_near_each_other_see_each_other(pool: PgPool) {
+    let _neighbors = neighbors(&pool, "nearby-players", OPEN_CELL).await;
+}
+
+#[sqlx::test]
+async fn a_walk_is_echoed_and_seen(pool: PgPool) {
+    let (_running, mut first, mut second) = neighbors(&pool, "walk-echo", OPEN_CELL).await;
+    first.step_east(OPEN_CELL, false).await;
+    first.sees_move(first.key, NEXT_CELL, 0x70).await;
+    second.sees_move(first.key, NEXT_CELL, 0x70).await;
+}
+
+#[sqlx::test]
+async fn a_player_far_away_sees_neither(pool: PgPool) {
+    seed(&pool, "Second", "Watcher", FAR_CELL).await;
+    let (running, mut first) = one_player(&pool, "distant-players", OPEN_CELL, false).await;
+    first.enter("Knight", OPEN_CELL).await;
+    let mut second = Player::login(&running, "Second", false).await;
+    second.enter("Watcher", FAR_CELL).await;
+    tokio::join!(
+        first.client.expect_silence(Duration::from_millis(500)),
+        second.client.expect_silence(Duration::from_millis(500))
+    );
+}
+
+#[sqlx::test]
+async fn a_path_from_somewhere_else_moves_nobody(pool: PgPool) {
+    let (_running, mut first, mut second) = neighbors(&pool, "wrong-walk-origin", OPEN_CELL).await;
+    first.step_east([0xb8, 0x74], false).await;
+    first.sees_move(first.key, OPEN_CELL, 0).await;
+    second.client.expect_silence(Duration::from_millis(350)).await;
+}
+
+#[sqlx::test]
+async fn a_path_through_a_wall_moves_nobody(pool: PgPool) {
+    let (_running, mut first, mut second) = neighbors(&pool, "walk-through-wall", NEXT_TO_WALL).await;
+    first.step_east(NEXT_TO_WALL, false).await;
+    first.sees_move(first.key, NEXT_TO_WALL, 0).await;
+    second.client.expect_silence(Duration::from_millis(350)).await;
+}
+
+#[sqlx::test]
+async fn a_walk_request_inside_the_receive_interval_is_ignored(pool: PgPool) {
+    let (_running, mut player) = one_player(&pool, "receive-interval", OPEN_CELL, false).await;
+    player.enter("Knight", OPEN_CELL).await;
+    let request = Packet::short(0xd3, &[OPEN_CELL[0], OPEN_CELL[1], 0x71, 0x30]).unwrap();
+    player.client.repeat_clear(request, 2).await;
+    player.sees_move(player.key, NEXT_CELL, 0x70).await;
+    player.client.expect_silence(Duration::from_millis(350)).await;
+}
+
+#[sqlx::test]
+async fn a_thousand_walks_in_a_second_close_only_that_client(pool: PgPool) {
+    seed(&pool, "Second", "Watcher", FAR_CELL).await;
+    let (running, mut first) = one_player(&pool, "walk-flood", OPEN_CELL, false).await;
+    first.enter("Knight", OPEN_CELL).await;
+    let mut second = Player::login(&running, "Second", false).await;
+    second.enter("Watcher", FAR_CELL).await;
+    let request = Packet::short(0xd3, &[OPEN_CELL[0], OPEN_CELL[1], 0]).unwrap();
+    first.client.repeat_clear(request, 1000).await;
+    first.client.expect_closed_after_traffic(WAIT).await;
+    second.step_east(FAR_CELL, false).await;
+    second.sees_move(second.key, [FAR_CELL[0] + 1, FAR_CELL[1]], 0x70).await;
+}
+
+#[cfg(feature = "obfuscation")]
+#[sqlx::test]
+async fn with_obfuscation_a3_is_a_walk_and_every_byte_leaves_xored(pool: PgPool) {
+    let (_running, mut player) = one_player(&pool, "walk-with-obfuscation", OPEN_CELL, true).await;
+    player.enter("Knight", OPEN_CELL).await;
+    player.step_east(OPEN_CELL, true).await;
+    player.sees_move(player.key, NEXT_CELL, 0x70).await;
+}
+
+#[sqlx::test]
+async fn the_one_who_leaves_is_seen_to_disappear(pool: PgPool) {
+    let cell = [178, 127];
+    let watcher_cell = [163, 127];
+    seed(&pool, "Second", "Watcher", watcher_cell).await;
+    let (running, mut first) = one_player(&pool, "player-disappears", cell, false).await;
+    first.enter("Knight", cell).await;
+    let mut second = Player::login(&running, "Second", false).await;
+    second.enter("Watcher", watcher_cell).await;
+    first.sees(second.key, "Watcher", watcher_cell).await;
+    second.sees(first.key, "Knight", cell).await;
+
+    first.step_east(cell, false).await;
+    second.sees_move(first.key, [cell[0] + 1, cell[1]], 0x70).await;
+    second.sees_leave(first.key, WAIT).await;
+}
+
+#[sqlx::test]
+async fn someone_who_comes_back_in_time_is_where_it_walked_to(pool: PgPool) {
+    let (running, mut first, mut watcher) = neighbors(&pool, "rejoin-at-current-cell", OPEN_CELL).await;
+    first.step_east(OPEN_CELL, false).await;
+    watcher.sees_move(first.key, NEXT_CELL, 0x70).await;
+
+    // The walk acknowledgement announces the destination before the step completes.
+    watcher.client.expect_silence(Duration::from_millis(500)).await;
+    drop(first);
+    let mut returned = Player::login(&running, "Player", false).await;
+    returned.enter("Knight", NEXT_CELL).await;
+    watcher.client.expect_no_opcode(0x14, Duration::from_millis(500)).await;
+}
+
+#[sqlx::test]
+async fn someone_who_does_not_come_back_is_seen_to_leave_after_60_seconds(pool: PgPool) {
+    let (running, first, mut watcher) = neighbors(&pool, "expire-outside-town", OPEN_CELL).await;
+    let departed = Instant::now();
+    let key = first.key;
+    drop(first);
+
+    for tick in [20_000, 40_000] {
+        watcher.client.expect_silence(Duration::from_secs(20)).await;
+        watcher.client.keepalive(tick).await;
+    }
+    watcher.sees_leave(key, Duration::from_secs(25)).await;
+    assert!(
+        departed.elapsed() >= Duration::from_secs(60),
+        "{:?}",
+        departed.elapsed()
+    );
+    let _signed_in_again = Player::login(&running, "Player", false).await;
+}
+
+#[sqlx::test]
+async fn in_a_safe_zone_it_leaves_after_10_seconds(pool: PgPool) {
+    let (running, first, mut watcher) = neighbors(&pool, "expire-in-town", SAFE_CELL).await;
+    let departed = Instant::now();
+    let key = first.key;
+    drop(first);
+
+    watcher.sees_leave(key, Duration::from_secs(14)).await;
+    assert!(
+        departed.elapsed() >= Duration::from_secs(10),
+        "{:?}",
+        departed.elapsed()
+    );
+    let _signed_in_again = Player::login(&running, "Player", false).await;
+}

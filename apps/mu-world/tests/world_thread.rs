@@ -462,22 +462,58 @@ async fn a_disconnected_player_stops_walking_and_returns_at_the_last_step() {
     server.world.send(ToWorld::Time(Duration::from_secs(1))).unwrap();
 
     let (mut returned, new_outbox) = server.connect().await;
-    let position = server.world.reattach(player, 3, new_outbox).await.unwrap();
+    let position = server
+        .world
+        .reattach(player, 3, new_outbox, |_| Some(Vec::new()))
+        .await
+        .unwrap();
     assert_eq!(position.cell, Cell { x: 142, y: 74 });
     assert_eq!(&read_bytes(&mut returned, 49).await[3..7], &[0x12, 1, 0, 1]);
-    server
-        .world
-        .send(ToWorld::Walk {
-            player,
-            path: Path {
-                from: position.cell,
-                steps: vec![],
-                facing: Direction::West,
-            },
-        })
-        .unwrap();
+    return_walk(&server.world, player, 2, position.cell, Direction::North);
+    return_walk(&server.world, player, 3, position.cell, Direction::West);
     server.world.send(ToWorld::Time(Duration::from_secs(1))).unwrap();
     assert_eq!(read_bytes(&mut observer, 8).await, [0xc1, 8, 0xd3, 0, 2, 142, 74, 0x70]);
     assert_eq!(read_bytes(&mut returned, 8).await, [0xc1, 8, 0xd3, 0, 3, 142, 74, 0x70]);
+    server.stop().await;
+}
+
+fn return_walk(world: &WorldHandle, player: PlayerId, player_index: u16, from: Cell, facing: Direction) {
+    world
+        .send(ToWorld::WalkFrom {
+            player,
+            player_index,
+            path: Path {
+                from,
+                steps: vec![],
+                facing,
+            },
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_returning_connection_receives_the_entry_and_inventory_before_the_view() {
+    let mut server = Server::start().await;
+    let (_, _observer) = server.enter("Alice", 1).await;
+    let (player, _old_socket) = server.enter("Bobby", 2).await;
+    assert_eq!(server.world.detach(player).await, Some(false));
+
+    let (mut returned, new_outbox) = server.connect().await;
+    let position = server
+        .world
+        .reattach(player, 3, new_outbox, |position| {
+            Some(vec![
+                Packet::short(0xf3, &[0x03, position.cell.x, position.cell.y]).unwrap(),
+                Packet::short(0xf3, &[0x10, 0]).unwrap(),
+            ])
+        })
+        .await
+        .unwrap();
+    assert_eq!(position.cell, Cell { x: 141, y: 74 });
+    assert_eq!(
+        read_bytes(&mut returned, 11).await,
+        [0xc1, 6, 0xf3, 0x03, 141, 74, 0xc1, 5, 0xf3, 0x10, 0]
+    );
+    assert_eq!(&read_bytes(&mut returned, 49).await[3..7], &[0x12, 1, 0, 1]);
     server.stop().await;
 }

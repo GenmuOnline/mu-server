@@ -111,6 +111,31 @@ impl Client {
         body[1..5].copy_from_slice(&tick.to_le_bytes());
         self.send(Packet::encrypted_short(0x0e, &body).unwrap()).await;
     }
+
+    pub(crate) async fn repeat_clear(&mut self, packet: Packet, count: usize) {
+        assert!(matches!(packet.kind(), protocol::Kind::C1 | protocol::Kind::C2));
+        let encoded = self.outbound.seal(packet).expect("encode client packet");
+        timeout(WAIT, self.stream.write_all(&encoded.as_bytes().repeat(count)))
+            .await
+            .expect("send the burst before the deadline")
+            .expect("send the burst to the world");
+    }
+
+    pub(crate) async fn expect_closed_after_traffic(&mut self, limit: Duration) {
+        timeout(limit, async { while self.next().await.is_some() {} })
+            .await
+            .expect("the connection closes");
+    }
+
+    pub(crate) async fn expect_no_opcode(&mut self, opcode: u8, limit: Duration) {
+        let result = timeout(limit, async {
+            while let Some(packet) = self.next().await {
+                assert_ne!(packet.code(), opcode, "unexpected packet: {packet:?}");
+            }
+        })
+        .await;
+        assert!(result.is_err(), "the connection closed");
+    }
 }
 
 type MakePacket = fn(u8, &[u8]) -> Result<Packet, protocol::PacketError>;
