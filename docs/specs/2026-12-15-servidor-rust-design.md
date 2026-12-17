@@ -106,7 +106,7 @@ No dice cuántos jugadores aguanta el juego completo: faltan monstruos, combate,
 - **Un ítem es una fila con su identificador, y cambia de dueño.** Nunca se borra y se crea de nuevo. El identificador lo pone el servidor, sin esperar a la base.
 - **Mezcla, comercio, compra y baúl:** los ítems quedan trabados, la base confirma, y recién entonces el jugador ve el resultado. Si la base falla, la operación no pasó.
 - **Tirar y levantar también se guardan.** Lo tirado se puede levantar cuando la base confirmó que se tiró.
-- **Experiencia, posición, vida y maná** se guardan cada minuto y al salir.
+- **Experiencia, posición, vida y maná** se guardan al salir y en [plazos configurables por mundo](evidencia/etapa-3.md#calendario-elegido-para-cada-mu-world). El ejemplo sortea el primer vencimiento entre 30 y 90 s. Después se guarda cada 60 s. La primera entrega cubre la posición.
 - **Cada personaje tiene una sola fila de guardados, en orden.** Un comercio guarda primero lo pendiente de los dos.
 - **«No hay» y «falló» son respuestas distintas.** Lo que no se cargó bien no se puede guardar. En 1.02i esa confusión puede vaciar un baúl.
 - **Cada operación tiene un identificador.** Si la conexión se corta justo al confirmar, se pregunta si entró; no se repite a ciegas.

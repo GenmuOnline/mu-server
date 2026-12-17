@@ -10,7 +10,7 @@
 
 **Diseño aprobado.** [Servidor](../2026-12-15-servidor-rust-design.md) · [Ítems](../items.md) · [Base de datos](../base-de-datos.md) · [Caídas y pruebas](../caidas-y-respaldos.md) · [Reconexión](../reconexion.md) · [Errores 1 a 3 y 6](../errores-del-1.02i.md) · [Paquetes](../paquetes.md).
 
-**Estado.** Propuesta de ejecución sobre `main` en `2c6a855`. Queda abierta la [prueba de Windows de la etapa 2](../evidencia/etapa-2-windows.md). Se puede trabajar en almacenamiento y reglas puras mientras tanto. Antes de integrar la presencia, revisar la [confirmación del ingreso del PR #90](https://github.com/GenmuOnline/mu-server/pull/90). La selección opcional de mundos llenos del [PR #91](https://github.com/GenmuOnline/mu-server/pull/91) solo afecta la prueba de reingreso desde la lista.
+**Estado.** Las casillas marcadas en el primer bloque corresponden a pruebas locales sobre la rama de guardado `feat/world-position-saves` en `3bc6307`. Este documento se publica por separado y el código aún no está en `main`. Sigue pendiente parte de la política de caídas y el trabajo con ítems. El resto es una propuesta de ejecución sobre `main` en `2c6a855`. Queda abierta la [prueba de Windows de la etapa 2](../evidencia/etapa-2-windows.md). Al integrar la [confirmación del ingreso del PR #90](https://github.com/GenmuOnline/mu-server/pull/90) hay que iniciar el reloj desde Tokio y verificar otra vez el corte durante la entrada. La selección opcional de mundos llenos del [PR #91](https://github.com/GenmuOnline/mu-server/pull/91) solo afecta la prueba de reingreso desde la lista.
 
 ## Orden y alcance
 
@@ -53,50 +53,53 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 
 ### 2. Escribir una posición con la sesión y versión vigentes
 
-**Archivos.** `crates/storage/src/{characters.rs,sessions.rs,lib.rs}`, nuevo `crates/storage/src/sessions/position.rs`, `crates/storage/src/sessions/tests.rs` y `.sqlx/`. Se usa [0003](../../../crates/storage/migrations/0003_characters_sessions.sql) tal como está. Hoy `Database::load_character` lee la celda pero omite `save_version`.
+**Archivos.** `crates/storage/src/{characters.rs,sessions.rs,lib.rs}`, nuevo `crates/storage/src/sessions/position.rs`, `crates/storage/src/sessions/tests.rs` y `.sqlx/`. Se usa [0003](../../../crates/storage/migrations/0003_characters_sessions.sql) tal como está. `Database::load_character` devuelve la celda y `save_version`.
 
-**Interfaz propuesta.** `StoredCharacter.save_version: SaveVersion` conserva la versión leída. `CharacterPosition` lleva `map_number`, `x`, `y` y `facing_direction` como `u8`. `PositionSave` reúne `character: CharacterId`, `expected: SaveVersion` y `position: CharacterPosition`. La operación es `Database::save_position(&self, run: RunId, token: SessionToken, save: PositionSave, after: AfterSave) -> Result<SaveResult, StorageError>`, asíncrona. `AfterSave` distingue seguir en juego, volver a selección y cerrar la sesión. El resultado distingue versión confirmada, versión desactualizada y pérdida de autorización.
+**Interfaz.** `StoredCharacter.save_version: SaveVersion` conserva la versión leída. `CharacterPosition` lleva `map_number`, `x`, `y` y `facing_direction` como `u8`. `PositionSave` reúne `character: CharacterId`, `expected: SaveVersion` y `position: CharacterPosition`. La operación es `Database::save_position(&self, run: RunId, token: SessionToken, save: PositionSave, after: AfterSave) -> Result<SaveResult, StorageError>`, asíncrona. `AfterSave` distingue seguir en juego, volver a selección y cerrar la sesión. El resultado distingue `Saved(SaveVersion)`, `Stale` y `NotPlaying`. `Database::recover_position` espera el bloqueo de la sesión y comprueba si un intento sin respuesta llegó a la base. Requiere la misma versión o su sucesora inmediata con los cuatro campos de posición esperados. La tarea cubre solo la base. La simulación empieza a usar esta operación en el bloque siguiente.
 
-- [ ] Crear `position_survives_a_fresh_login` usando `start_world`, `open` y `select_character`. Cargar el personaje de prueba en mapa 0, (182, 128), versión 0. Guardar (183, 128), dirección 3, y cerrar. Abrir otra sesión y exigir esos cuatro campos con versión 1. Comprobar que zen, vida, maná y opciones del cliente permanecen intactos.
-- [ ] Ejecutar `cargo test --locked -p storage position_` y comprobar la falla por la interfaz ausente. Añadir casos para seguir jugando y volver a selección. El primero conserva la selección y el segundo solo la desmarca.
-- [ ] Bloquear en orden el arranque vigente del mundo, la sesión seleccionada y el personaje. Asegurar que la sesión pertenece a ese mismo mundo y cuenta. Exigir el token, el personaje activo y la versión esperada. Actualizar exclusivamente mapa, celda, orientación y versión. Aplicar la salida en la misma transacción. Ante cualquier rechazo conservar la sesión y los datos previos.
-- [ ] Probar en dos conexiones un cambio de selección aún sin confirmar, un reemplazo de token y otro arranque del mismo mundo. Forzar un error al cerrar para comprobar que también se revierte la posición. Repetir la versión 0 después de guardar la 1 y comprobar que ninguna salida atrasada borra la sesión. Usar un bloqueo observable como en `a_pending_deselection_wins_over_a_late_client_settings_save`.
-- [ ] Migrar la base de prueba, ejecutar `cargo sqlx prepare --workspace -- --all-targets`, repetir el filtro y ejecutar `cargo test --locked -p storage`. Con todo verde, commit `feat(storage): save character position under the current session`.
+- [x] Crear `position_survives_a_fresh_login` usando `start_world`, `open` y `select_character`. Cargar el personaje de prueba en mapa 0, (182, 128), versión 0. Guardar (183, 128), dirección 3, y cerrar. Abrir otra sesión y exigir esos cuatro campos con versión 1. Comprobar que zen, vida, maná y opciones del cliente permanecen intactos.
+- [x] Ejecutar `cargo test --locked -p storage position_` y comprobar la falla por la interfaz ausente. Añadir casos para seguir jugando y volver a selección. El primero conserva la selección y el segundo solo la desmarca.
+- [x] Bloquear en orden el arranque vigente del mundo, la sesión seleccionada y el personaje. Asegurar que la sesión pertenece a ese mismo mundo y cuenta. Exigir el token, el personaje activo y la versión esperada. Actualizar exclusivamente mapa, celda, orientación y versión. Aplicar la salida en la misma transacción. Ante cualquier rechazo conservar la sesión y los datos previos.
+- [x] Probar en dos conexiones un cambio de selección aún sin confirmar, un reemplazo de token y otro arranque del mismo mundo. Forzar un error al cerrar para comprobar que también se revierte la posición. Repetir la versión 0 después de guardar la 1 y comprobar que ninguna salida atrasada borra la sesión. Usar un bloqueo observable como en `a_pending_deselection_wins_over_a_late_client_settings_save`.
+- [x] Migrar la base de prueba, ejecutar `cargo sqlx prepare --workspace -- --all-targets`, repetir el filtro y ejecutar `cargo test --locked -p storage`. Con todo verde, commit `feat(storage): save character position under the current session`.
 
 ### 3. Capturar la celda alcanzada y ordenar guardados
 
 **Archivos.** `apps/mu-world/src/{world_thread.rs,presence.rs,presence/owners.rs,presence/jobs.rs}`, nuevo `presence/saves.rs` dentro de `src/`, pruebas en `apps/mu-world/tests/world_thread.rs` y `src/presence/tests.rs`.
 
-- [ ] Probar una caminata de tres pasos. Tras el primero la copia periódica contiene la primera celda y deja seguir. La copia final frena la marcha, descarta el camino pendiente y sigue en la primera celda al avanzar el reloj. Usar el mapa, la celda y la orientación de `Simulation::position`.
-- [ ] Entregar copias por mensaje entre la simulación y las tareas de base. El hilo del juego nunca espera a SQL. Iniciar el seguimiento al confirmar la entrada. Una reconexión conserva el trabajo del personaje con su versión y el nuevo token. Un ingreso rechazado no origina guardados.
-- [ ] Demorar una escritura y producir dos copias más. Conservar una escritura en curso y solo la copia pendiente más reciente. Un cierre pendiente prevalece sobre otro guardado periódico. Si se pierde la confirmación, consultar dueño, selección y versión antes de continuar. Una versión ajena nunca se adopta para sobrescribirla.
-- [ ] Verificar con `cargo test --locked -p mu-world --test world_thread` y `cargo test --locked -p mu-world --lib presence`. Otro jugador debe poder caminar durante la demora.
+- [x] Probar una caminata de tres pasos. Tras el primero la copia periódica contiene la primera celda y deja seguir. La copia final frena la marcha, descarta el camino pendiente y sigue en la primera celda al avanzar el reloj. Usar el mapa, la celda y la orientación de `Simulation::position`.
+- [x] Entregar copias por mensaje entre la simulación y las tareas de base. El hilo del juego nunca espera a SQL. Iniciar el seguimiento al confirmar la entrada. Una reconexión conserva el trabajo del personaje con su versión y el nuevo token. Un ingreso rechazado no origina guardados.
+- [x] Demorar una escritura y producir dos copias más. Conservar una escritura en curso y solo la copia pendiente más reciente. Un cierre pendiente prevalece sobre otro guardado periódico. Si se pierde la confirmación, consultar dueño, selección y versión antes de continuar. Una versión ajena nunca se adopta para sobrescribirla.
+- [x] Verificar con `cargo test --locked -p mu-world --test world_thread` y `cargo test --locked -p mu-world --lib presence`. Otro jugador debe poder caminar durante la demora.
 
 ### 4. Salir, volver a selección y agotar la reserva
 
-**Archivos.** `apps/mu-world/src/{presence.rs,playing.rs,world_thread.rs}`, `apps/mu-world/tests/behavior/{leaving,world,presence}.rs`.
+**Archivos.** `apps/mu-world/src/{presence.rs,playing.rs,world_thread.rs}`, `apps/mu-world/tests/behavior/{saves,leaving,world,presence}.rs`.
 
-- [ ] Probar los tres modos de salida de 1.02i y volver a entrar por TCP. Comparar mapa, posición y dirección de `F3 03` con la última celda alcanzada. El pedido de salida mantiene su cuenta regresiva.
-- [ ] En `leave_world`, detener al personaje al terminar la cuenta y confirmar la escritura antes de responder. Mantener el orden de la respuesta y la desaparición para los vecinos. Si se corta el socket, el guardado sigue a cargo del mundo.
-- [ ] Al vencer la reserva o elegir otro personaje, guardar antes de liberar. Revisar `settle`, `expire_while_online`, `release_retained` y `PlayingService::enter`. Una solicitud inválida no quita la reserva. Si una carga anterior quedó vieja durante el cierre, repetirla tras confirmar. Un regreso a tiempo conserva al mismo personaje en memoria. Probar también una celda que dejó de ser transitable o un mapa ausente. La propuesta conserva el rechazo de `World::enter`, registra la causa y mantiene intacta la posición hasta corregir el contenido.
-- [ ] En `cargo test --locked -p mu-world --test behavior` cubrir regreso antes y después del límite, cambio de personaje, último cupo, dos cortes y un error al liberar la sesión. Confirmar que se preservan las opciones de cliente.
+- [x] Probar los tres modos de salida de 1.02i y volver a entrar por TCP. Comparar mapa, posición y dirección de `F3 03` con la última celda alcanzada. El pedido de salida mantiene su cuenta regresiva.
+- [x] En `leave_world`, detener al personaje al terminar la cuenta y confirmar la escritura antes de responder. Mantener el orden de la respuesta y la desaparición para los vecinos. Si se corta el socket, el guardado sigue a cargo del mundo.
+- [x] Al vencer la reserva o elegir otro personaje, guardar antes de liberar. Revisar `settle`, `expire_while_online`, `release_retained` y `PlayingService::enter`. Una solicitud inválida no quita la reserva. Esperar el cierre de la reserva vencida antes de cargar. Un regreso a tiempo conserva al mismo personaje en memoria. Probar también una celda que dejó de ser transitable o un mapa ausente. El servidor conserva el rechazo de `World::enter`, registra la causa y mantiene intacta la posición hasta corregir el contenido.
+- [x] En `cargo test --locked -p mu-world --test behavior` cubrir regreso antes y después del límite, cambio de personaje, último cupo, dos cortes y un error al liberar la sesión. Confirmar que se preservan las opciones de cliente.
 
 ### 5. Guardar periódicamente y recuperarse de una caída de PostgreSQL
 
 **Archivos.** `apps/mu-world/src/{config.rs,presence.rs,presence/saves.rs,registry.rs,report.rs}`, `config/mu-world.example.toml` y `apps/mu-world/tests/behavior/{presence,registration,world}.rs`.
 
-- [ ] Usar un reloj controlado y dos personajes. Escalonar el primer guardado y mantener el período configurado de 60 s del ejemplo. Resolver el primer plazo indicado al final de este plan. Medir desde el instante previsto, sin sumar la duración de cada consulta al siguiente período.
-- [ ] Guardar los campos que cambian en la simulación. Al incorporar cambios de experiencia, vida y maná, usar sus valores reales. El paquete de entrada puede redondear o limitar esos valores. Los hitos se envían de inmediato. Ítems y zen siguen la transacción de cada operación.
-- [ ] Suspender la base de laboratorio. Permitir caminar, bloquear movimientos de bienes y mantener sesión y último estado de quien sale hasta confirmar. Probar reintentos con espera creciente, aviso y cierre de admisión tras el plazo configurable propuesto de 120 s. Al recuperarse, comprobar propiedad, guardar, resolver salidas y reabrir solo si corresponde.
+- [x] Comprobar con dos sorteos controlados el calendario de cada personaje. El usuario eligió el [sorteo de WoW](../evidencia/etapa-3.md#cuándo-guardar-la-posición). Probar los dos extremos del primer vencimiento a los 30 y 90 s, y los siguientes a los 90 y 150 s respectivamente, con el período de 60 s del ejemplo. Medir desde el instante previsto, sin sumar la duración de cada consulta al siguiente período.
+- [x] Guardar la posición cuando cambia, incluyendo un giro sin desplazamiento. Conservar el calendario al reconectar y omitir escrituras periódicas sin cambios.
+- [ ] Al incorporar cambios de experiencia, vida y maná, usar sus valores reales. El paquete de entrada puede redondear o limitar esos valores. Los hitos se envían de inmediato. Ítems y zen siguen la transacción de cada operación.
+- [x] Interrumpir conexiones y provocar errores de escritura en una base de prueba. Probar movimiento durante el corte, reintentos y conservación de la sesión y el último estado al salir.
+- [ ] Suspender la base completa y bloquear movimientos de bienes. Probar el cierre de admisión tras el plazo configurable propuesto de 120 s. Al recuperarse, comprobar propiedad, guardar, resolver salidas y reabrir solo si corresponde.
 - [ ] Distinguir corte general de un mundo aislado. Probar que otro mundo con conexión sana puede reemplazar una sesión vencida y el anterior descarta escrituras sin autorización al volver. Medir pendientes por minuto, tiempo de recuperación y pérdida real.
 
 ### 6. Apagar sin perder a quien está caminando o en reserva
 
 **Archivos.** `apps/mu-world/src/{server.rs,program.rs,supervision.rs,registry.rs,presence.rs,presence/jobs.rs}` y `apps/mu-world/tests/behavior/crashes.rs`.
 
-- [ ] En un apagado pedido, cerrar ingresos, detener acciones, cancelar intercambios sin confirmar, tomar copias finales y vaciar los guardados antes de limpiar sesiones y retirar el mundo. Mantener vivos los trabajos de los desconectados aunque se cancelen sus alarmas. Conservar el límite de apagado y avisar qué personajes quedan pendientes.
-- [ ] Con PostgreSQL caído, advertir y pedir confirmación al operador en el apagado interactivo. Mantener acotada la espera de una señal externa. En pánico o bloqueo drenar solo lo ya solicitado, sin volver a leer la simulación dañada.
-- [ ] Probar `SIGTERM` con jugadores activos y en reserva, reiniciar y verificar cada celda. Con `SIGKILL` y base sana verificar la antigüedad de la última copia confirmada, incluido el primer intervalo. Registrar el retraso de SQL por separado. Documentar el cambio de frecuencia frente al original.
+- [x] En un apagado pedido, cerrar ingresos, detener acciones, tomar copias finales y vaciar los guardados antes de limpiar sesiones y retirar el mundo. Mantener vivos los trabajos de los desconectados aunque se cancelen sus alarmas. Conservar el límite de apagado y avisar qué personajes quedan pendientes.
+- [x] Acotar la espera de una señal externa. En pánico o bloqueo drenar solo lo ya solicitado, sin volver a leer la simulación dañada.
+- [ ] Con PostgreSQL caído, advertir y pedir confirmación al operador en el apagado interactivo. Cuando haya comercio, cancelar intercambios sin confirmar.
+- [x] Probar `SIGTERM` con jugadores activos y en reserva, reiniciar y verificar cada celda. Con `SIGKILL` y base sana cortar antes del primer guardado, que puede tardar hasta 90 s, y justo después de uno periódico. Verificar la última copia confirmada en ambos casos. Registrar el retraso de SQL por separado. Documentar el cambio de frecuencia frente al original.
 
 ## B. Qué es un objeto y dónde cabe
 
@@ -195,7 +198,6 @@ Cada tarea incluye los mensajes de `protocols/webzen-1.02i/game/`, el registro e
 
 | Antes de | Punto por resolver |
 |---|---|
-| 5 | El [ejemplo](../caidas-y-respaldos.md#9-números-iniciales) sortea el primer guardado entre 30 y 90 s. Un corte a los 80 s podría perder más del minuto elegido por el usuario. Propongo repartir el primero dentro del primer intervalo y mantener 60 s para los siguientes. Verificar el tiempo hasta la confirmación efectiva. |
 | 7 y 9 | Acordar los valores de ejemplo cuando cliente y repack difieren, en especial los coeficientes de Kris y la durabilidad +12 y +13. |
 | 10 | Aprobar las migraciones concretas y verificar cómo se resolverá una operación cuyo resultado quedó incierto. |
 | 11 | Elegir el equipo inicial editable del Dark Lord. El programa viejo le daba el del Dark Knight por error. |

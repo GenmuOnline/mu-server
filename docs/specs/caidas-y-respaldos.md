@@ -11,7 +11,7 @@ Que una caída no le cueste al jugador nada que le importe, y que al operador le
 
 | Si pasa esto | Tiene que cumplirse |
 |---|---|
-| Se cae `mu-world` | Ningún ítem ni zen de un personaje o de un baúl se pierde o se duplica. Lo que estaba en el piso se pierde (decisión 6). Como mucho, un minuto de experiencia y de posición |
+| Se cae `mu-world` | Ningún ítem ni zen de un personaje o de un baúl se pierde o se duplica. Lo que estaba en el piso se pierde (decisión 6). El primer tramo de experiencia y posición puede durar hasta 90 s. Después, 60 s por tramo. Se suma la demora de confirmación |
 | Se cae PostgreSQL o la red | Nada confirmado se pierde, y el que sale mientras tanto conserva su progreso, con la excepción del punto 6 |
 | Se rompe el disco, o un error arruina los datos | Se puede volver al minuto anterior al daño |
 | Después de cualquiera de las tres | El servidor vuelve solo, limpio, y deja anotado qué pasó |
@@ -59,7 +59,7 @@ Leído en el código, sin ejecutar ninguno. La comparación de intervalos y de c
 
 | | Enfoque | Gana | Cuesta |
 |---|---|---|---|
-| **A** | **La base tiene siempre lo valioso.** Ítems y zen en el momento, progreso cada minuto, y al caerse no se guarda nada | Cubre también un `kill -9` o un corte de luz, donde no corre ningún código. Nunca escribe un estado roto | Más escrituras. Se pierde hasta un minuto de experiencia |
+| **A** | **La base tiene siempre lo valioso.** Ítems y zen en el momento, progreso cada minuto, y al caerse no se guarda nada | Cubre también un `kill -9` o un corte de luz, donde no corre ningún código. Nunca escribe un estado roto | Más escrituras. En el primer tramo se pueden perder hasta 90 s de experiencia más la demora del guardado |
 | B | **Guardar al morir,** como rAthena | Pierde menos experiencia en un pánico | No cubre las caídas sin aviso. Puede guardar un estado a medio cambiar |
 | C | **Un diario propio en disco:** cada cambio se anota antes de aplicarlo y se repite al arrancar | No pierde ni la experiencia | Es un segundo sistema de durabilidad para escribir y probar, cuando PostgreSQL ya trae el suyo. Ninguno de los proyectos leídos lo hace |
 
@@ -74,7 +74,7 @@ Leído en el código, sin ejecutar ninguno. La comparación de intervalos y de c
 | Ítems y zen: comercio, mezcla, compra, baúl, tirar, levantar | En el momento, en una transacción | Sí (ya decidido) |
 | Lo que cobra o entrega ítems o zen aunque no lo parezca: un reset, aprender una habilidad con su ítem, el premio de una misión | En el momento, en la misma transacción que el cobro | Sí: es la regla de los ítems (ya decidido en [`resets.md`](resets.md) y [`base-de-datos.md`](base-de-datos.md)) |
 | Hitos sin ítems ni zen: subir de nivel, repartir puntos, avanzar una misión sin premio | En el momento | No: se pide y el juego sigue |
-| Experiencia, posición, vida y maná | Cada minuto. El primer guardado de cada personaje se sortea, para que no caigan todos juntos | No |
+| Experiencia, posición, vida y maná | El primero se sortea entre 30 y 90 s. Después, cada 60 s con la configuración de ejemplo | No |
 | Todo lo pendiente | Al salir, al cambiar de subservidor y al apagar | Sí |
 
 - Los hitos siguen la regla que ya se tomó para la pareja, el mando y el castillo: se guardan cuando cambian ([`errores-del-1.02i.md`](errores-del-1.02i.md), 7 y 8).
@@ -188,7 +188,7 @@ Todos salen de la configuración. Los que dicen «propuesta» no tienen otra bas
 
 | Qué | Valor inicial | De dónde sale |
 |---|---|---|
-| Guardado periódico | 60 s; el primero de cada personaje, entre 30 y 90 s | OpenMU; el sorteo, de AzerothCore (`ac/…/PlayerStorage.cpp:5436`) |
+| Guardado periódico | 60 s. Para el primero se sortea entre medio intervalo y uno y medio (30–90 s) | [Elección del usuario del 2026-12-17, con el sorteo de WoW](evidencia/etapa-3.md#cuándo-guardar-la-posición) |
 | Vigilante | 60 s sin una vuelta | TrinityCore |
 | Límite del apagado | 60 s | Propuesta |
 | `stop_grace_period` de `mu-world` | 90 s | Mayor que el límite del apagado |
@@ -209,7 +209,7 @@ Todos salen de la configuración. Los que dicen «propuesta» no tienen otra bas
 | 2 | `kill -9` con jugadores adentro | El mundo vuelve solo, y cada uno puede entrar sin que lo frene su sesión vieja |
 | 2 | El hilo del mundo deja de dar vueltas | Pasado el límite, el proceso termina con error y lo deja anotado |
 | 3 | `SIGTERM` con jugadores caminando | Todos quedan guardados donde estaban |
-| 3 | `kill -9` con jugadores caminando | Al volver, cada uno aparece donde estaba hace un minuto o menos |
+| 3 | `kill -9` con jugadores caminando | Verificar la última copia confirmada antes y después del primer guardado. En el ejemplo, el primer vencimiento cae entre 30 y 90 s y los siguientes cada 60 s. Medir la demora de confirmación aparte |
 | 3 | Se frena PostgreSQL y un jugador sale | No carga una copia vieja; cuando la base vuelve, aparece donde salió |
 | 3 | `kill -9` en cada paso de un comercio, una mezcla, una compra, el baúl, tirar y levantar | Cada ítem está en un solo lugar, y la suma de personajes y baúles es la de antes, menos lo que ya estaba confirmado en el piso. El zen, igual |
 | 3 | Se reinicia PostgreSQL en medio de un comercio | Quedan los dos lados del comercio, o ninguno |
@@ -233,7 +233,7 @@ Nada se programa antes de su etapa.
 
 | | Decisión | Opciones, con lo que gana y cuesta cada una | Decidió el usuario |
 |---|---|---|---|
-| 1 | Cuánta experiencia se puede perder en una caída | **1 minuto** (OpenMU): más escrituras. **5 minutos** (rAthena): menos escrituras. **10 minutos** (el original): casi gratis, pero el jugador lo nota | 1 minuto, más los hitos en el momento |
+| 1 | Cuánta experiencia se puede perder en una caída | **1 minuto** (OpenMU): más escrituras. **5 minutos** (rAthena): menos escrituras. **10 minutos** (el original): casi gratis, pero el jugador lo nota | 1 minuto, más los hitos en el momento. Primer vencimiento entre 30 y 90 s por decisión del 2026-12-17 |
 | 2 | Qué hace el mundo ante un pánico | **Caerse y reiniciar** (WoW): simple y seguro, pero se desconectan todos. **Guardar todo antes de morir** (rAthena): pierde menos experiencia, pero puede guardar un estado roto. **Anotar el error y seguir** (OpenMU): nadie más lo nota, pero el mundo sigue con un estado dudoso | Caerse y reiniciar |
 | 3 | Qué se hace si la base sigue caída | **Seguir sin ítems hasta que vuelva** (diseño de hoy): un corte corto no se nota, pero se junta progreso sin guardar. **Apagarse solo** tras unos intentos (WoW): no se junta nada, pero un corte corto tira el mundo | Seguir, cerrar la entrada pasado un tiempo, y que apague el operador. **Por ahora: se reevalúa** (punto 6) |
 | 4 | Respaldos | Las opciones A, B y C del punto 7 | A desde que entre gente; B antes de abrir. Se conserva lo que propuso Claude, con 7 días hacia atrás, y el destino se elige entre interno y un proveedor (punto 7) |

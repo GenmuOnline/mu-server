@@ -68,3 +68,72 @@ cargo test --locked -p protocol --features client --test world_messages the_inve
 El 2026-12-17 pasaron las dos pruebas. Una lee la cantidad, los lugares primero y último y el primer ítem de la captura. La otra comprueba el encabezado del inventario vacío. [MuRet](https://github.com/ealujan/modern-mu-client-season-1/blob/c77d6768/Client/src/game/Protocol/Items/InventoryList.cpp#L20-L55) también lee la cantidad en la posición 5. Falta contrastar la codificación de los atributos de cada ejemplar que produzca el juego.
 
 Para la durabilidad, el [banco de prueba del repack](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15/gameserver/src/integrated/tests/prueba_items.cpp#L154-L160) y [su comparador](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15/gameserver/src/integrated/tests/emular_items.py#L193-L197) recorren 1024 índices × 16 niveles × 2 estados de excelente. Se comprobó por lectura cómo se construyen los 32.768 casos. Sigue pendiente la comparación de Rust contra resultados independientes.
+
+## Cuándo guardar la posición
+
+Fuentes consultadas en GitHub el 2026-12-17. Se revisó código y configuración de estas revisiones. Las cifras de cada proyecto describen su programación del guardado. El tiempo hasta que la base lo confirma se mide aparte.
+
+| Proyecto | Primera escritura y siguientes | Consecuencia para un personaje que acaba de entrar |
+|---|---|---|
+| OpenMU | El [reloj por mundo](https://github.com/MUnique/OpenMU/blob/9822410f27c748290bd44315a18b5acea1a034ef/src/GameLogic/PlugIns/PeriodicTasks/PerServerSchedule.cs#L34-L51) admite la primera ronda de inmediato. Fija la próxima al inicio de la ronda más el [intervalo de un minuto](https://github.com/MUnique/OpenMU/blob/9822410f27c748290bd44315a18b5acea1a034ef/src/GameLogic/PlugIns/PeriodicSaveProgressPlugInConfiguration.cs#L12-L16). [Espera cada guardado](https://github.com/MUnique/OpenMU/blob/9822410f27c748290bd44315a18b5acea1a034ef/src/GameLogic/PlugIns/PeriodicSaveProgressPlugIn.cs#L28-L61) de los personajes en juego. | Entra en la próxima enumeración que lo incluya. Su espera depende de cuándo entró y de cuántos estén delante. |
+| TrinityCore 3.3.5 | [Sorteo al cargar](https://github.com/TrinityCore/TrinityCore/blob/41e42a9a5ad63d17bcae82ed60138f0354720aa6/src/server/game/Entities/Player/Player.cpp#L17351-L17353) entre medio intervalo y uno y medio. El [archivo distribuido](https://github.com/TrinityCore/TrinityCore/blob/41e42a9a5ad63d17bcae82ed60138f0354720aa6/src/server/worldserver/worldserver.conf.dist#L359-L363) indica 90 s. Al [iniciar un guardado](https://github.com/TrinityCore/TrinityCore/blob/41e42a9a5ad63d17bcae82ed60138f0354720aa6/src/server/game/Entities/Player/Player.cpp#L19005-L19010) reinicia la cuenta. | Con ese archivo, primero entre 45 y 135 s. Si falta la clave el [valor interno](https://github.com/TrinityCore/TrinityCore/blob/41e42a9a5ad63d17bcae82ed60138f0354720aa6/src/server/game/World/World.cpp#L719) es 15 min. |
+| AzerothCore | Mismo [sorteo individual](https://github.com/azerothcore/azerothcore-wotlk/blob/05414bd894b554658df7ab11f4b448137d83af41/src/server/game/Entities/Player/PlayerStorage.cpp#L5436-L5438). El [ejemplo](https://github.com/azerothcore/azerothcore-wotlk/blob/05414bd894b554658df7ab11f4b448137d83af41/src/server/apps/worldserver/worldserver.conf.dist#L1884-L1888) indica 15 min y [se reinicia al guardar](https://github.com/azerothcore/azerothcore-wotlk/blob/05414bd894b554658df7ab11f4b448137d83af41/src/server/game/Entities/Player/PlayerStorage.cpp#L7253-L7259). | Entre 7,5 y 22,5 min al cargar. Adaptar ese sorteo a un período de 60 s da los 30–90 s del borrador. |
+| rAthena | [Inicia la rotación](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/src/map/pc.cpp#L16148) tras un período. [Guarda como máximo uno por turno](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/src/map/pc.cpp#L13002-L13038) y separa los turnos según la población. El [ejemplo](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/conf/map_athena.conf#L87-L96) usa 300 s y un mínimo de 100 ms. | Depende del lugar en la rotación. Ese mínimo limita a diez por segundo. A 3000 jugadores la vuelta tarda al menos 300 s. |
+| Paper | [Revisa los vencimientos por jugador y limita cuántos guarda por turno](https://github.com/PaperMC/Paper/blob/8e8510ac0a09a4c3ade4cb64d7e5bb7780d0166e/paper-server/patches/features/0014-Incremental-chunk-and-player-saving.patch#L113-L151). | Si varios vencen a la vez, algunos esperan más turnos. |
+| Luanti | [Reloj compartido](https://github.com/luanti-org/luanti/blob/b9f2853b39cef24b8c10b419a831c2819728486d/src/server.cpp#L1115-L1137) y [guardado de los jugadores modificados](https://github.com/luanti-org/luanti/blob/b9f2853b39cef24b8c10b419a831c2819728486d/src/serverenvironment.cpp#L380-L394). | Un jugador sin cambios evita una escritura innecesaria. |
+
+### Calendario elegido para cada `mu-world`
+
+El usuario eligió el sorteo de WoW el 2026-12-17. Con el intervalo de 60 s del ejemplo, el primer guardado se programa entre 30 y 90 s del ingreso confirmado. Cada guardado posterior vence a los 60 s. Esto admite que el primer tramo sin guardar dure hasta 90 s, más la demora de confirmación.
+
+Criterios propuestos para implementarlo y medirlo
+
+1. Configurar el intervalo por mundo. Conservar el calendario del personaje durante una desconexión breve. Si el primero vence a los 42 s, los siguientes vencen a los 102 y 162 s. Reconectar a los 55 s mantiene el vencimiento de los 102 s.
+2. En cada vencimiento conservar el último estado modificado. Si la escritura anterior sigue en curso, juntar los cambios pendientes y atender primero los más atrasados. Omitir escrituras sin cambios. La salida pide un guardado final y espera su confirmación aunque falte tiempo para el periódico.
+3. Medir por separado la demora desde el vencimiento hasta la confirmación y la antigüedad del primer cambio aún sin confirmar. Si un personaje no se movió en una hora, la edad de su última escritura por sí sola exagera la pérdida posible.
+4. Comparar los vencimientos programados con el instante en que la base responde, incluido el primero. Un período de 60 s puede dejar más de 60 s sin confirmar. La prueba de carga del mundo completo debe informar ambas cifras. Se conserva la política de [base caída](../caidas-y-respaldos.md#6-base-caída). Ítems, zen y salidas tienen su propio compromiso de confirmación inmediata.
+
+### Prueba aislada de la operación de guardado
+
+Las mediciones y las pruebas siguientes corresponden al trabajo local de `feat/world-position-saves` en `3bc6307`. El plan se publica antes de integrar ese código.
+
+El 2026-12-17 se midió `Database::save_position` en Codex Cloud con cuatro CPU de cuota, Rust 1.97.1 en modo de prueba y PostgreSQL 18.7 local en Docker. Se usó una base descartable independiente, con `fsync` y `synchronous_commit` activados. Se ejecutaban a la vez las pruebas del proyecto en otras bases del mismo contenedor. Es una comparación exploratoria. Para elegir los tiempos definitivos falta la prueba de la tarea 18 con jugadores, simulación y red.
+
+Se crearon 3000 cuentas sintéticas con un personaje seleccionado por cuenta en el mismo mundo. Cinco conexiones disponibles. Las cinco rondas usaron la misma sesión de cada jugador y cambiaron la celda en cada escritura. Cada respuesta suministró la versión esperada para la siguiente ronda. Al final se leyeron de nuevo los 3000 personajes. Todos quedaron en (187, 128) con versión 5, después de 15.000 guardados.
+
+La demora se cuenta desde el vencimiento previsto de cada personaje hasta recibir la respuesta de la transacción. Incluye cualquier espera antes de pedir la conexión. Cada tarea procesa su parte de los jugadores en serie y las tareas se ejecutan en paralelo. Cuando vencen juntos, todos tienen el mismo instante de partida. La ronda repartida fija el vencimiento del jugador de índice `i`, a partir de cero, en `inicio + i × 20 ms`. Se tomó el valor número 2970 al ordenar las 3000 demoras de menor a mayor para el percentil 99.
+
+| Orden | Vencimientos | Tareas | Ronda completa | Demora mediana | Percentil 99 | Máximo |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | Juntos | 1 | 17,750 s | 8419 ms | 17.695 ms | 17.749 ms |
+| 2 | Juntos | 5 | 4,840 s | 2261 ms | 4780 ms | 4840 ms |
+| 3 | Cada 20 ms | 5 | 59,999 s | 5,5 ms | 82,2 ms | 143,1 ms |
+| 4 | Juntos | 5 | 2,982 s | 1671 ms | 2952 ms | 2982 ms |
+| 5 | Juntos | 1 | 9,804 s | 4818 ms | 9713 ms | 9804 ms |
+
+La ronda repartida duró un minuto por diseño. Lo relevante es cuánto esperó cada personaje a partir de su propio vencimiento. En esta prueba la base atendió 50 escrituras por segundo con una demora máxima de 143,1 ms. Ese espaciado uniforme permite comparar la cola. El sorteo individual elegido puede agrupar más vencimientos y necesita su propia medición. Los casos simultáneos sirven también para dimensionar el vaciado al apagar. No se ejecutó el código de los otros servidores para obtener estos tiempos.
+
+### Prueba del sorteo con 3000 personajes
+
+El 2026-12-17 se repitió la medición en una base nueva del mismo PostgreSQL de laboratorio. Se usaron los identificadores de 3000 personajes creados en un mapa de prueba de `game`, un mismo instante de ingreso para todos, el código de calendario de `apps/mu-world/src/presence/schedule.rs` y una tarea de Tokio por personaje. Las tareas compartieron cinco conexiones. Al mismo tiempo se ejecutaban pruebas del proyecto en otras bases del contenedor.
+
+Cada tarea tomó el primer vencimiento con `first_save`, esperó hasta ese instante, escribió la posición con `save_position` y usó la versión recibida para la segunda escritura. Se comprobó que `next_save` fijara el segundo vencimiento exactamente 60 s después del primero. Se contaron los vencimientos por segundo desde el ingreso y se midió el tiempo desde cada vencimiento hasta la respuesta de PostgreSQL.
+
+Los primeros vencimientos estuvieron entre 30,013 y 89,995 s. El segundo más concurrido tuvo 64 vencimientos. Tras las 6000 escrituras se volvieron a leer los 3000 personajes. Coincidieron las posiciones finales y las versiones.
+
+| Ronda | Mediana | Percentil 99 | Máximo |
+|---|---:|---:|---:|
+| Primer vencimiento sorteado | 6,778 ms | 109,363 ms | 303,052 ms |
+| Segundo vencimiento | 6,576 ms | 121,198 ms | 206,325 ms |
+
+Es una corrida con posiciones sintéticas. Mide el calendario, la espera por una conexión y la transacción. Falta medir el efecto de los clientes TCP, la simulación en marcha y las demás operaciones de un mundo completo. El máximo observado puede cambiar en otra corrida.
+
+### Pruebas de posición, salida y recuperación
+
+Las pruebas de guardado por TCP en `apps/mu-world/tests/behavior/saves.rs` usan procesos de `mu-world` y bases descartables. En los casos rápidos se configura un intervalo de un segundo. Los extremos de 30 y 90 s se comprueban con el reloj y los sorteos controlados en las pruebas de calendario.
+
+- Con la escritura periódica bloqueada en PostgreSQL, un vecino ve la corrección de la caminata al terminar la cuenta regresiva. Al liberar el bloqueo, la celda guardada coincide con la de esa corrección.
+- Una sesión retenida sigue guardando. La reconexión conserva el reloj y la revisión del personaje. Cuando vuelve con otro token, el siguiente paso se guarda bajo ese token.
+- Los tres modos de salida, el cambio de personaje y el vencimiento de la reserva conservan la posición. Una celda bloqueada o un mapa inexistente impiden entrar y quedan registrados sin cambiar la posición guardada.
+- Un corte de conexiones durante la salida impide confirmar el cierre al cliente. Cuando vuelve la base, el mundo termina la escritura. Si fallan varias escrituras mientras el jugador camina, se guarda la última celda. En las pruebas de `crates/storage/src/sessions/tests/position.rs` la recuperación espera la transacción anterior y rechaza una revisión incompatible.
+- `SIGTERM` guarda a un personaje conectado y otro en reserva. Si vence el límite mientras la fila sigue bloqueada, el proceso identifica al personaje y termina con error. Con `SIGKILL` antes del primer guardado vuelve la posición de ingreso. Después de un guardado periódico se recuperan la celda y la orientación confirmadas.
