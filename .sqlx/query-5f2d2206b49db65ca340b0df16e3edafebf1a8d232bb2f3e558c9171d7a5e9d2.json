@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO account_sessions (account_id, world_id, token, started_at)\n         VALUES ($1, $2, gen_random_uuid(), statement_timestamp())\n         RETURNING token",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "token",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "account_sessions",
+            "name": "token"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int2"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5f2d2206b49db65ca340b0df16e3edafebf1a8d232bb2f3e558c9171d7a5e9d2"
+}

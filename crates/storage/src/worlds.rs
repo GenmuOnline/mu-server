@@ -20,7 +20,7 @@ impl WorldId {
 
 /// One start of a world: a world that starts again gets another, and the old one stops counting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RunId(Uuid);
+pub struct RunId(pub(crate) Uuid);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorldAnnouncement {
@@ -259,7 +259,7 @@ fn from_database<T: TryFrom<i32>>(column: &'static str, value: i32) -> Result<T,
 }
 
 /// Never negative, because a clock that went back must not make a world look newer than now.
-fn seconds(value: i64) -> u32 {
+pub(crate) fn seconds(value: i64) -> u32 {
     u32::try_from(value.max(0)).unwrap_or(u32::MAX)
 }
 

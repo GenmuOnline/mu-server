@@ -1,0 +1,306 @@
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+
+use crate::{AccountId, CharacterSummary, Creation, Database, Deletion, NewAccount, NewCharacter, Restoration};
+
+pub(crate) async fn account(database: &Database, name: &str) -> AccountId {
+    let NewAccount::Created(id) = database
+        .create_account(name, "$argon2id$test", "$argon2id$test")
+        .await
+        .unwrap()
+    else {
+        panic!("account already exists")
+    };
+    id
+}
+
+pub(crate) fn starter(name: &str) -> NewCharacter {
+    NewCharacter {
+        name: name.to_owned(),
+        class: "dark_wizard".to_owned(),
+        strength: 18,
+        agility: 18,
+        vitality: 15,
+        energy: 30,
+        command: 0,
+        current_health: 60.0,
+        current_mana: 60.0,
+        map_number: 0,
+        position_x: 182,
+        position_y: 128,
+    }
+}
+
+pub(crate) async fn create(database: &Database, owner: AccountId, name: &str, slots: u8) -> CharacterSummary {
+    let Creation::Created(summary) = database.create_character(owner, &starter(name), slots).await.unwrap() else {
+        panic!("character was not created")
+    };
+    summary
+}
+
+#[sqlx::test]
+async fn five_characters_take_the_places_in_order_and_the_sixth_has_none(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    for (slot, name) in ["Anna", "Betsy", "Charlie", "Dora", "Edgar"].into_iter().enumerate() {
+        assert_eq!(usize::from(create(&database, owner, name, 5).await.slot), slot);
+    }
+
+    assert_eq!(
+        database.create_character(owner, &starter("Frank"), 5).await.unwrap(),
+        Creation::NoFreeSlot
+    );
+    let slots: Vec<_> = database
+        .list_characters(owner)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.slot)
+        .collect();
+    assert_eq!(slots, [0, 1, 2, 3, 4]);
+}
+
+#[sqlx::test]
+async fn a_name_is_taken_whatever_the_case(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let other = account(&database, "other").await;
+    create(&database, owner, "Anna", 5).await;
+
+    assert_eq!(
+        database.create_character(other, &starter("aNNa"), 5).await.unwrap(),
+        Creation::NameTaken
+    );
+}
+
+#[sqlx::test]
+async fn nothing_is_created_when_the_place_cannot_be_found(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let existing = create(&database, owner, "Anna", 1).await;
+
+    assert_eq!(
+        database.create_character(owner, &starter("Betsy"), 1).await.unwrap(),
+        Creation::NoFreeSlot
+    );
+    assert_eq!(database.list_characters(owner).await.unwrap(), [existing]);
+}
+
+#[sqlx::test]
+async fn another_accounts_character_cannot_be_loaded(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let other = account(&database, "other").await;
+    create(&database, owner, "Anna", 5).await;
+
+    assert!(database.load_character(other, "Anna").await.unwrap().is_none());
+}
+
+#[sqlx::test]
+async fn the_character_loads_with_its_starting_values(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let created = create(&database, owner, "Anna", 5).await;
+
+    let loaded = database.load_character(owner, "ANNA").await.unwrap().unwrap();
+
+    assert_eq!(
+        (loaded.id, loaded.level, loaded.class.as_str()),
+        (created.id, 1, "dark_wizard")
+    );
+    assert_eq!((loaded.map_number, loaded.position_x, loaded.position_y), (0, 182, 128));
+    assert_eq!(
+        (loaded.strength, loaded.current_health, loaded.current_mana),
+        (18, 60.0, 60.0)
+    );
+}
+
+#[sqlx::test]
+async fn a_deleted_character_leaves_the_list_and_frees_its_place(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let other = account(&database, "other").await;
+    create(&database, owner, "Anna", 1).await;
+
+    assert_eq!(
+        database.delete_character(other, "Anna").await.unwrap(),
+        Deletion::NotFound
+    );
+    assert_eq!(
+        database.delete_character(owner, "AnNA").await.unwrap(),
+        Deletion::Deleted
+    );
+    assert_eq!(
+        database.delete_character(owner, "Anna").await.unwrap(),
+        Deletion::NotFound
+    );
+    assert!(database.load_character(owner, "Anna").await.unwrap().is_none());
+    assert!(database.list_characters(owner).await.unwrap().is_empty());
+    assert_eq!(create(&database, owner, "Betsy", 1).await.slot, 0);
+}
+
+#[sqlx::test]
+async fn the_name_of_a_deleted_character_stays_taken(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let other = account(&database, "other").await;
+    create(&database, owner, "Anna", 5).await;
+    database.delete_character(owner, "Anna").await.unwrap();
+
+    assert_eq!(
+        database.create_character(other, &starter("ANNA"), 5).await.unwrap(),
+        Creation::NameTaken
+    );
+}
+
+#[sqlx::test]
+async fn a_restored_character_takes_the_first_free_place(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let anna = create(&database, owner, "Anna", 5).await;
+    database.delete_character(owner, "Anna").await.unwrap();
+    let betsy = create(&database, owner, "Betsy", 5).await;
+
+    assert_eq!(
+        database.restore_character("aNNa", 1).await.unwrap(),
+        Restoration::NoFreeSlot
+    );
+    let restored = CharacterSummary { slot: 1, ..anna };
+    assert_eq!(
+        database.restore_character("aNNa", 5).await.unwrap(),
+        Restoration::Restored(restored.clone())
+    );
+    assert_eq!(database.list_characters(owner).await.unwrap(), [betsy, restored]);
+    assert_eq!(
+        database.restore_character("aNNa", 5).await.unwrap(),
+        Restoration::NotFound
+    );
+}
+
+#[sqlx::test]
+async fn a_purge_removes_only_what_was_deleted_long_ago(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    for name in ["Anna", "Betsy", "Charlie"] {
+        create(&database, owner, name, 5).await;
+    }
+    for name in ["Anna", "Betsy"] {
+        database.delete_character(owner, name).await.unwrap();
+    }
+    sqlx::query!(
+        "UPDATE characters SET deleted_at = now() - CASE name
+                 WHEN 'Anna' THEN interval '31 days' ELSE interval '29 days' END WHERE deleted_at IS NOT NULL"
+    )
+    .execute(&database.pool)
+    .await
+    .unwrap();
+
+    assert_eq!(database.purge_deleted_characters(30).await.unwrap(), 1);
+    assert_eq!(
+        database.restore_character("Anna", 5).await.unwrap(),
+        Restoration::NotFound
+    );
+    assert!(matches!(
+        database.restore_character("Betsy", 5).await.unwrap(),
+        Restoration::Restored(_)
+    ));
+    assert!(database.load_character(owner, "Charlie").await.unwrap().is_some());
+    create(&database, owner, "Anna", 5).await;
+}
+
+#[sqlx::test]
+async fn the_largest_retention_period_keeps_finite_deletion_dates(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    for name in ["Anna", "Betsy"] {
+        create(&database, owner, name, 5).await;
+        database.delete_character(owner, name).await.unwrap();
+    }
+    sqlx::query(
+        "UPDATE characters SET deleted_at = CASE name
+            WHEN 'Anna' THEN TIMESTAMPTZ '4714-11-24 00:00:00+00 BC'
+            ELSE TIMESTAMPTZ '-infinity' END",
+    )
+    .execute(&database.pool)
+    .await
+    .unwrap();
+
+    assert_eq!(database.purge_deleted_characters(u32::MAX).await.unwrap(), 1);
+    assert!(matches!(
+        database.restore_character("Anna", 5).await.unwrap(),
+        Restoration::Restored(_)
+    ));
+    assert_eq!(
+        database.restore_character("Betsy", 5).await.unwrap(),
+        Restoration::NotFound
+    );
+}
+
+#[sqlx::test]
+async fn a_purge_uses_elapsed_days_across_a_time_zone_change(pool: PgPool) {
+    let pool = PgPoolOptions::new()
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                sqlx::query("SET TIME ZONE 'Pacific/Apia'").execute(connection).await?;
+                Ok(())
+            })
+        })
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    for name in ["Anna", "Betsy"] {
+        create(&database, owner, name, 5).await;
+        database.delete_character(owner, name).await.unwrap();
+    }
+    let days: i32 = sqlx::query_scalar("SELECT (now() AT TIME ZONE 'UTC')::date - DATE '2011-12-20'")
+        .fetch_one(&database.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE characters
+         SET deleted_at = now() - make_interval(secs => $1::integer * 86400::double precision)
+             + CASE name WHEN 'Anna' THEN interval '-10 minutes' ELSE interval '10 minutes' END",
+    )
+    .bind(days)
+    .execute(&database.pool)
+    .await
+    .unwrap();
+
+    assert_eq!(
+        database
+            .purge_deleted_characters(u32::try_from(days).unwrap())
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        database.restore_character("Anna", 5).await.unwrap(),
+        Restoration::NotFound
+    );
+    assert!(matches!(
+        database.restore_character("Betsy", 5).await.unwrap(),
+        Restoration::Restored(_)
+    ));
+}
+
+#[sqlx::test]
+async fn creation_and_restoration_cannot_both_take_the_last_place(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    create(&database, owner, "Anna", 1).await;
+    database.delete_character(owner, "Anna").await.unwrap();
+    let betsy = starter("Betsy");
+
+    let (created, restored) = tokio::join!(
+        database.create_character(owner, &betsy, 1),
+        database.restore_character("Anna", 1),
+    );
+
+    assert!(matches!(
+        (created.unwrap(), restored.unwrap()),
+        (Creation::Created(_), Restoration::NoFreeSlot) | (Creation::NoFreeSlot, Restoration::Restored(_))
+    ));
+    assert_eq!(database.list_characters(owner).await.unwrap().len(), 1);
+}

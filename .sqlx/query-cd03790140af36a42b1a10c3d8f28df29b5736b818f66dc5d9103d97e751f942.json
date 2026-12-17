@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE account_sessions\n               SET world_id = $2, token = gen_random_uuid(), started_at = statement_timestamp(),\n                   character_id = CASE WHEN world_id = $2 THEN character_id END\n               WHERE account_id = $1 AND token = $3 AND world_id = $4\n               RETURNING token",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "token",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "account_sessions",
+            "name": "token"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int2",
+        "Uuid",
+        "Int2"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "cd03790140af36a42b1a10c3d8f28df29b5736b818f66dc5d9103d97e751f942"
+}

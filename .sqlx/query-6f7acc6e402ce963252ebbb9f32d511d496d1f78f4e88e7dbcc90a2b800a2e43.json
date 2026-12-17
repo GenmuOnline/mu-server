@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE worlds SET last_seen_at = now() - interval '121 seconds' WHERE id = 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "6f7acc6e402ce963252ebbb9f32d511d496d1f78f4e88e7dbcc90a2b800a2e43"
+}

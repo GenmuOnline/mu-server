@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT candidate::smallint AS \"slot!\"\n           FROM generate_series(0, $2::integer - 1) AS candidate\n           WHERE NOT EXISTS (\n               SELECT 1 FROM characters WHERE account_id = $1 AND slot = candidate\n           )\n           ORDER BY candidate\n           LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "slot!",
+        "type_info": "Int2",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "9c54ed001e59e3441f9944b6b1b4f96f97ee99d044bc1ada410bef32752c9533"
+}

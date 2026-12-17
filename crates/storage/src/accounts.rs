@@ -1,8 +1,19 @@
+use sqlx::PgConnection;
+
 use crate::database::Database;
 use crate::error::{StorageError, classify};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AccountId(i64);
+pub struct AccountId(pub(crate) i64);
+
+// Serialize the per-account operations even when there are no characters or sessions yet.
+pub(crate) async fn lock_account(connection: &mut PgConnection, account: AccountId) -> Result<(), StorageError> {
+    sqlx::query_scalar!("SELECT id FROM accounts WHERE id = $1 FOR NO KEY UPDATE", account.0)
+        .fetch_optional(connection)
+        .await
+        .map_err(|error| classify("lock_account", &error))?;
+    Ok(())
+}
 
 /// What the login needs to decide; the hashes are never printed.
 #[derive(Clone, PartialEq, Eq)]

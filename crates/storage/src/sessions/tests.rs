@@ -1,0 +1,385 @@
+use std::time::Duration;
+
+use sqlx::PgPool;
+
+use crate::characters::tests::{account, create};
+use crate::{
+    AccountId, Announcement, CharacterId, Database, Deletion, Opening, RunId, Selection, SessionObservation,
+    SessionToken, Takeover, WorldAnnouncement, WorldId,
+};
+
+async fn world(database: &Database, number: i16) -> WorldId {
+    start_world(database, number).await.0
+}
+
+async fn start_world(database: &Database, number: i16) -> (WorldId, RunId) {
+    let id = WorldId::new(number);
+    let started = database
+        .announce_world(
+            &WorldAnnouncement {
+                id,
+                name: format!("World {number}"),
+                address: "192.0.2.10".to_owned(),
+                port: 55901,
+                max_players: 200,
+                is_listed: true,
+            },
+            Duration::from_secs(30),
+        )
+        .await
+        .unwrap();
+    let Announcement::Started(run) = started else {
+        panic!("the world should be free")
+    };
+    (id, run)
+}
+
+async fn open(database: &Database, account: AccountId, world: WorldId) -> SessionToken {
+    let Opening::Opened(token) = database.open_session(account, world).await.unwrap() else {
+        panic!("session already exists")
+    };
+    token
+}
+
+async fn select_character(database: &Database, token: SessionToken, character: Option<CharacterId>) {
+    assert_eq!(
+        database.play_character(token, character).await.unwrap(),
+        Selection::Selected
+    );
+}
+
+#[sqlx::test]
+async fn a_second_session_for_the_account_is_not_opened(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let first = world(&database, 0).await;
+    let second = world(&database, 1).await;
+
+    open(&database, owner, first).await;
+    sqlx::query!("UPDATE worlds SET last_seen_at = now() - interval '121 seconds' WHERE id = 0")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+
+    let Opening::AlreadyOpen {
+        world,
+        world_seconds_since_seen: Some(seconds),
+        ..
+    } = database.open_session(owner, second).await.unwrap()
+    else {
+        panic!("the first world's session should still own the account")
+    };
+    assert_eq!(world, first);
+    assert!(seconds >= 121);
+}
+
+#[sqlx::test]
+async fn an_existing_session_can_be_observed_when_the_new_world_refuses_inserts(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let first = world(&database, 0).await;
+    let second = world(&database, 1).await;
+    open(&database, owner, first).await;
+    sqlx::query("ALTER TABLE account_sessions ADD CONSTRAINT only_the_first_world CHECK (world_id = 0)")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        database.open_session(owner, second).await.unwrap(),
+        Opening::AlreadyOpen { world, .. } if world == first
+    ));
+}
+
+#[sqlx::test]
+async fn after_a_takeover_the_old_token_can_do_nothing(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let anna = create(&database, owner, "Anna", 5).await.id;
+    let first = world(&database, 0).await;
+    let second = world(&database, 1).await;
+    let previous = open(&database, owner, first).await;
+
+    let old = observe(&database, owner, second).await;
+    let Takeover::Replaced(current) = database.take_over_session(owner, second, &old).await.unwrap() else {
+        panic!("the observed session changed");
+    };
+    assert_ne!(current, previous);
+    assert_eq!(
+        database.play_character(previous, Some(anna)).await.unwrap(),
+        Selection::SessionGone
+    );
+    database.close_session(previous).await.unwrap();
+    select_character(&database, current, Some(anna)).await;
+    assert!(
+        matches!(database.open_session(owner, first).await.unwrap(), Opening::AlreadyOpen { world, .. } if world == second)
+    );
+}
+
+#[sqlx::test]
+async fn a_world_clears_only_its_own_sessions(pool: PgPool) {
+    let database = Database { pool };
+    let anna = account(&database, "anna").await;
+    let betsy = account(&database, "betsy").await;
+    let (first, run) = start_world(&database, 0).await;
+    let second = world(&database, 1).await;
+    open(&database, anna, first).await;
+    open(&database, betsy, second).await;
+
+    assert_eq!(database.clear_sessions_of(first, run).await.unwrap(), 1);
+    open(&database, anna, first).await;
+    assert!(
+        matches!(database.open_session(betsy, first).await.unwrap(), Opening::AlreadyOpen { world, .. } if world == second)
+    );
+}
+
+#[sqlx::test]
+async fn a_session_cannot_play_another_accounts_character(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let other = account(&database, "other").await;
+    let anna = create(&database, owner, "Anna", 5).await.id;
+    let world = world(&database, 0).await;
+    let owner_token = open(&database, owner, world).await;
+    let other_token = open(&database, other, world).await;
+
+    assert_eq!(
+        database.play_character(other_token, Some(anna)).await.unwrap(),
+        Selection::CharacterUnavailable
+    );
+    assert_eq!(
+        database.play_character(owner_token, Some(anna)).await.unwrap(),
+        Selection::Selected
+    );
+}
+
+#[sqlx::test]
+async fn simultaneous_logins_open_only_one_session(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let first = world(&database, 0).await;
+    let second = world(&database, 1).await;
+
+    let (one, two) = tokio::join!(
+        database.open_session(owner, first),
+        database.open_session(owner, second)
+    );
+    match (one.unwrap(), two.unwrap()) {
+        (Opening::Opened(_), Opening::AlreadyOpen { world, .. }) => assert_eq!(world, first),
+        (Opening::AlreadyOpen { world, .. }, Opening::Opened(_)) => assert_eq!(world, second),
+        outcome => panic!("only one session may open: {outcome:?}"),
+    }
+}
+
+#[sqlx::test]
+async fn a_same_world_takeover_preserves_the_character_for_resumption(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let anna = create(&database, owner, "Anna", 5).await.id;
+    let world = world(&database, 0).await;
+    let previous = open(&database, owner, world).await;
+    select_character(&database, previous, Some(anna)).await;
+
+    let old = observe(&database, owner, world).await;
+    let Takeover::Replaced(current) = database.take_over_session(owner, world, &old).await.unwrap() else {
+        panic!("the observed session changed");
+    };
+
+    assert_eq!(
+        database.take_over_session(owner, world, &old).await.unwrap(),
+        Takeover::Changed
+    );
+    assert_eq!(database.delete_character(owner, "Anna").await.unwrap(), Deletion::InUse);
+    select_character(&database, current, None).await;
+    assert_eq!(
+        database.delete_character(owner, "Anna").await.unwrap(),
+        Deletion::Deleted
+    );
+}
+
+#[sqlx::test]
+async fn a_takeover_in_another_world_returns_to_character_selection(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let anna = create(&database, owner, "Anna", 5).await.id;
+    let first = world(&database, 0).await;
+    let second = world(&database, 1).await;
+    let previous = open(&database, owner, first).await;
+    select_character(&database, previous, Some(anna)).await;
+
+    let old = observe(&database, owner, second).await;
+    let Takeover::Replaced(current) = database.take_over_session(owner, second, &old).await.unwrap() else {
+        panic!("the observed session changed");
+    };
+
+    assert_eq!(
+        database.delete_character(owner, "Anna").await.unwrap(),
+        Deletion::Deleted
+    );
+    select_character(&database, current, None).await;
+}
+
+#[sqlx::test]
+async fn a_deleted_character_cannot_be_selected_with_its_old_id(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let anna = create(&database, owner, "Anna", 5).await.id;
+    let world = world(&database, 0).await;
+    let token = open(&database, owner, world).await;
+    database.delete_character(owner, "Anna").await.unwrap();
+
+    assert_eq!(
+        database.play_character(token, Some(anna)).await.unwrap(),
+        Selection::CharacterUnavailable
+    );
+    select_character(&database, token, None).await;
+    assert!(matches!(
+        database.open_session(owner, world).await.unwrap(),
+        Opening::AlreadyOpen { .. }
+    ));
+}
+
+#[sqlx::test]
+async fn returning_to_character_selection_keeps_the_session_open(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let anna = create(&database, owner, "Anna", 5).await.id;
+    let world = world(&database, 0).await;
+    let token = open(&database, owner, world).await;
+    select_character(&database, token, Some(anna)).await;
+
+    select_character(&database, token, None).await;
+
+    assert_eq!(
+        database.delete_character(owner, "Anna").await.unwrap(),
+        Deletion::Deleted
+    );
+    assert!(matches!(
+        database.open_session(owner, world).await.unwrap(),
+        Opening::AlreadyOpen { .. }
+    ));
+}
+
+async fn observe(database: &Database, account: AccountId, world: WorldId) -> SessionObservation {
+    let Opening::AlreadyOpen { observation, .. } = database.open_session(account, world).await.unwrap() else {
+        panic!("the account should already have a session")
+    };
+    observation
+}
+
+#[sqlx::test]
+async fn only_one_replacement_of_the_observed_session_wins(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let first = world(&database, 0).await;
+    let second = world(&database, 1).await;
+    let third = world(&database, 2).await;
+    open(&database, owner, first).await;
+    let observed = observe(&database, owner, second).await;
+
+    let (two, three) = tokio::join!(
+        database.take_over_session(owner, second, &observed),
+        database.take_over_session(owner, third, &observed),
+    );
+
+    let (token, winner) = match (two.unwrap(), three.unwrap()) {
+        (Takeover::Replaced(token), Takeover::Changed) => (token, second),
+        (Takeover::Changed, Takeover::Replaced(token)) => (token, third),
+        outcomes => panic!("exactly one replacement should win: {outcomes:?}"),
+    };
+    select_character(&database, token, None).await;
+    assert!(
+        matches!(database.open_session(owner, first).await.unwrap(), Opening::AlreadyOpen { world, .. } if world == winner)
+    );
+}
+
+#[sqlx::test]
+async fn a_world_that_renewed_after_observation_keeps_its_session(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let first = world(&database, 0).await;
+    let second = world(&database, 1).await;
+    let previous = open(&database, owner, first).await;
+    let observed = observe(&database, owner, second).await;
+    sqlx::query!("UPDATE worlds SET last_seen_at = last_seen_at + interval '1 second' WHERE id = 0")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        database.take_over_session(owner, second, &observed).await.unwrap(),
+        Takeover::Changed
+    );
+    select_character(&database, previous, None).await;
+}
+
+#[sqlx::test]
+async fn a_character_in_use_cannot_be_deleted_until_it_leaves_play(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let anna = create(&database, owner, "Anna", 5).await.id;
+    let world = world(&database, 0).await;
+    let token = open(&database, owner, world).await;
+    select_character(&database, token, Some(anna)).await;
+
+    assert_eq!(database.delete_character(owner, "Anna").await.unwrap(), Deletion::InUse);
+    select_character(&database, token, None).await;
+
+    assert_eq!(
+        database.delete_character(owner, "Anna").await.unwrap(),
+        Deletion::Deleted
+    );
+}
+
+#[sqlx::test]
+async fn selection_and_deletion_cannot_both_win(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let anna = create(&database, owner, "Anna", 5).await.id;
+    let world = world(&database, 0).await;
+    let token = open(&database, owner, world).await;
+
+    let (played, deleted) = tokio::join!(
+        database.play_character(token, Some(anna)),
+        database.delete_character(owner, "Anna"),
+    );
+
+    assert!(matches!(
+        (played.unwrap(), deleted.unwrap()),
+        (Selection::Selected, Deletion::InUse) | (Selection::CharacterUnavailable, Deletion::Deleted)
+    ));
+}
+
+#[sqlx::test]
+async fn a_different_world_run_with_the_same_heartbeat_keeps_its_session(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let first = world(&database, 0).await;
+    let second = world(&database, 1).await;
+    let previous = open(&database, owner, first).await;
+    let observed = observe(&database, owner, second).await;
+    sqlx::query!("UPDATE worlds SET run_id = gen_random_uuid() WHERE id = 0")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        database.take_over_session(owner, second, &observed).await.unwrap(),
+        Takeover::Changed
+    );
+    select_character(&database, previous, None).await;
+}
+
+#[sqlx::test]
+async fn an_old_run_cannot_clear_the_new_runs_sessions(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (world, old_run) = start_world(&database, 0).await;
+    database.retire_world(world, old_run).await.unwrap();
+    let (_, current_run) = start_world(&database, 0).await;
+    let token = open(&database, owner, world).await;
+
+    assert_eq!(database.clear_sessions_of(world, old_run).await.unwrap(), 0);
+    select_character(&database, token, None).await;
+    assert_eq!(database.clear_sessions_of(world, current_run).await.unwrap(), 1);
+}

@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (run_id IS NOT DISTINCT FROM $2 AND\n                    pg_catalog.timestamptz_send(last_seen_at) IS NOT DISTINCT FROM $3) AS \"unchanged!\"\n           FROM worlds WHERE id = $1 FOR SHARE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "unchanged!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int2",
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4cca78d583cd0341ef5518785b31390fd1936e0d9dac903f81b6333ec9aa59ce"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE worlds SET run_id = gen_random_uuid() WHERE id = 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "913de135d2fe83e6f8a030f1980de3765426a8b7d72771a382ee439438538fa2"
+}
