@@ -348,7 +348,7 @@ impl Server {
                 text_encoding,
             },
         )
-        .expect("start the world thread");
+        .unwrap_or_else(|error| panic!("cannot start the world thread: {error}"));
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .unwrap_or_else(|error| panic!("bind on loopback: {error}"));
