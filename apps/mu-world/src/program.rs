@@ -34,6 +34,10 @@ pub enum StartError {
     Log(#[from] runtime::LogError),
     #[error(transparent)]
     Generation(#[from] config::GenerationError),
+    #[error("cannot start the world thread: {0}")]
+    WorldThread(#[source] std::io::Error),
+    #[error("cannot start the watchdog: {0}")]
+    Watchdog(#[source] std::io::Error),
     #[error("cannot listen on {address}: {source}")]
     Listen {
         address: std::net::SocketAddr,
@@ -140,7 +144,9 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let mut generation = config.load_generation()?;
     let (console, log) = open_console_and_log(&config)?;
     let database = open_database(&config).await?;
-    let simulation = Simulation::start(&config, &mut generation);
+    let simulation = Simulation::start(&config, &mut generation).map_err(StartError::WorldThread)?;
+    let limit = Duration::from_secs(config.supervision.watchdog_seconds.get());
+    let watch = watch_world(simulation.handle.clone(), limit).map_err(StartError::Watchdog)?;
     let game = Arc::new(GameServices::new(
         &config,
         &generation,
@@ -164,15 +170,17 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
         presence,
     };
     let mut lines = console.start();
-    let reason = program.wait_for_a_reason(&mut lines, &mut registry).await;
+    let reason = program.wait_for_a_reason(&mut lines, &mut registry, watch).await;
     announce_stopping(&reason);
-    let timeout = match reason {
+    let timeout = Duration::from_secs(match reason {
         StopReason::Crash(_) | StopReason::RegistryFailed => program.config.supervision.crash_drain_seconds.get(),
         _ => program.config.shutdown.timeout_seconds.get(),
-    };
-    let stopped = tokio::time::timeout(Duration::from_secs(timeout), program.stop(&reason, registry, &shutdown)).await;
+    });
+    let stopped = tokio::time::timeout(timeout, program.stop(&reason, registry, &shutdown, timeout)).await;
     shutdown.cancel();
-    let stopped = stopped.map_err(|_| StartError::ShutdownTimeout(timeout)).flatten();
+    let stopped = stopped
+        .map_err(|_| StartError::ShutdownTimeout(timeout.as_secs()))
+        .flatten();
     if stopped.is_ok() {
         announce_stopped();
     }
@@ -247,14 +255,15 @@ fn start_registering(config: &Config, database: Database, shutdown: Cancellation
 }
 
 impl Program<'_> {
-    async fn wait_for_a_reason(&mut self, lines: &mut Lines, registry: &mut JoinHandle<Outcome>) -> StopReason {
+    async fn wait_for_a_reason(
+        &mut self,
+        lines: &mut Lines,
+        registry: &mut JoinHandle<Outcome>,
+        watch: impl Future<Output = Failure>,
+    ) -> StopReason {
         let termination = runtime::termination_requested();
         tokio::pin!(termination);
         let mut countdown = Countdown::new(self.config.shutdown.longest_countdown());
-        let watch = watch_world(
-            self.simulation.handle.clone(),
-            Duration::from_secs(self.config.supervision.watchdog_seconds.get()),
-        );
         tokio::pin!(watch);
         loop {
             let reply = tokio::select! {
@@ -328,11 +337,12 @@ impl Program<'_> {
         reason: &StopReason,
         registry: JoinHandle<Outcome>,
         shutdown: &CancellationToken,
+        timeout: Duration,
     ) -> Result<(), StartError> {
         self.presence.send_replace(Presence::CLOSED);
         let database_failure = self.server.as_ref().map(|server| server.presence.database_failure());
         if let Some(server) = self.server.take() {
-            server.stop().await;
+            server.stop(timeout).await;
         }
         // A stuck native thread cannot be joined. The process exits after the database drains.
         let joined = if matches!(reason, StopReason::Crash(Failure::WorldStalled { .. })) {

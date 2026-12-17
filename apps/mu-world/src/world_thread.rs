@@ -230,7 +230,7 @@ impl WorldHandle {
     }
 }
 
-pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, JoinHandle<()>) {
+pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldHandle, JoinHandle<()>)> {
     let (inbox, receiver) = mpsc::unbounded_channel();
     let (active_names, names) = watch::channel(Vec::new());
     let (active_count, count) = watch::channel(0);
@@ -265,9 +265,8 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, JoinHandl
     };
     let thread = thread::Builder::new()
         .name("mu-simulation".to_owned())
-        .spawn(move || simulation.run(receiver))
-        .unwrap_or_else(|error| panic!("cannot start the world thread: {error}"));
-    (handle, thread)
+        .spawn(move || simulation.run(receiver))?;
+    Ok((handle, thread))
 }
 
 enum VisibleIndex {

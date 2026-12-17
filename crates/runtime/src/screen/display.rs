@@ -1,7 +1,7 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 
 use crate::ConsoleTheme;
@@ -40,10 +40,8 @@ pub(super) fn render(frame: &mut Frame<'_>, panel: &Panel, logs: &RecentLogs, th
     show_details(frame, details, panel, compact_details, accent);
     show_logs(frame, recent, section("Recent logs", accent), logs);
     let keys_hint = Line::from(vec![
-        Span::styled("q / Esc", heading),
-        Span::raw("  Return to console     "),
-        Span::styled("Ctrl+C", heading),
-        Span::raw("  Shut down"),
+        Span::styled("q / Esc / Ctrl+C", heading),
+        Span::raw("  Return to console"),
     ]);
     frame.render_widget(keys_hint.centered(), keys);
 }
@@ -58,27 +56,32 @@ fn show_details(frame: &mut Frame<'_>, area: Rect, panel: &Panel, compact: bool,
         frame.render_widget(rows_widget(&panel.details).block(block), area);
         return;
     }
-    let [left, right] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)])
-        .spacing(1)
-        .areas(block.inner(area));
     let (first, second) = panel.details.split_at(panel.details.len().div_ceil(2));
+    let columns = [first, second].map(|rows| row_text(rows, " "));
+    let widths = columns
+        .each_ref()
+        .map(|text| Constraint::Min(u16::try_from(text.width()).unwrap_or(u16::MAX)));
+    let areas: [Rect; 2] = Layout::horizontal(widths).spacing(1).areas(block.inner(area));
     frame.render_widget(block, area);
-    frame.render_widget(rows_widget(first), left);
-    frame.render_widget(rows_widget(second), right);
+    for (column, area) in columns.into_iter().zip(areas) {
+        frame.render_widget(Paragraph::new(column).wrap(Wrap { trim: true }), area);
+    }
 }
 
 fn rows_widget<'a>(rows: &'a [(&str, String)]) -> Paragraph<'a> {
+    Paragraph::new(row_text(rows, "  ")).wrap(Wrap { trim: true })
+}
+
+fn row_text<'a>(rows: &'a [(&str, String)], gap: &str) -> Text<'a> {
     let width = rows.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
-    let lines: Vec<_> = rows
-        .iter()
+    rows.iter()
         .map(|(name, value)| {
             Line::from(vec![
-                Span::raw(format!("{name:<width$}  ")),
+                Span::raw(format!("{name:<width$}{gap}")),
                 Span::styled(value, Style::default().add_modifier(Modifier::BOLD)),
             ])
         })
-        .collect();
-    Paragraph::new(lines).wrap(Wrap { trim: true })
+        .collect()
 }
 
 fn show_logs(frame: &mut Frame<'_>, area: Rect, block: Block<'_>, logs: &RecentLogs) {

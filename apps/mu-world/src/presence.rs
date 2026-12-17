@@ -675,12 +675,20 @@ impl PresenceSession {
         &self,
         write: impl Future<Output = Result<T, StorageError>> + Send + 'static,
     ) -> Result<T, StorageError> {
-        let wait = self.presence.0.limits.database_timeout;
+        let deadline = Instant::now() + self.presence.0.limits.database_timeout;
+        // Unplug must not delete the session before the queued write can lock its account.
+        let session = tokio::time::timeout_at(deadline, self.link.playing.clone().lock_owned())
+            .await
+            .map_err(|_| StorageError::Unavailable("lock character session: timed out".into()))?;
         let task = self
             .presence
             .0
             .jobs
-            .spawn(async move { database_deadline(wait, "write character", write).await })
+            .spawn(async move {
+                let _session = session;
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                database_deadline(remaining, "write character", write).await
+            })
             .ok_or_else(|| StorageError::Unavailable("the world is stopping".into()))?;
         task.await
             .map_err(|error| StorageError::Unavailable(format!("character task stopped: {error}")))?

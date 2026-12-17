@@ -141,7 +141,7 @@ impl Drop for Detached {
 pub(super) struct Link {
     pub(super) outbox: Outbox,
     pub(super) player_index: u16,
-    pub(super) playing: AsyncMutex<Option<Playing>>,
+    pub(super) playing: Arc<AsyncMutex<Option<Playing>>>,
     pub(super) probe: Probe,
     pub(super) gone: CancellationToken,
     last_message: AtomicU16,
@@ -153,7 +153,7 @@ impl Link {
         Self {
             outbox,
             player_index,
-            playing: AsyncMutex::new(retained.map(Playing::Waiting)),
+            playing: Arc::new(AsyncMutex::new(retained.map(Playing::Waiting))),
             probe: Probe::default(),
             gone: CancellationToken::new(),
             last_message: AtomicU16::new(u16::MAX),

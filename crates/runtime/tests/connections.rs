@@ -419,8 +419,8 @@ impl Session for HoldsBatch {
 
     async fn handle(&mut self, _: Packet) -> Flow {
         let mut batch = self.0.batch();
-        batch.push(short(0x0d)).unwrap();
-        self.0.push(short(0x71)).unwrap();
+        assert_eq!(batch.push(short(0x0d)), Ok(()));
+        assert_eq!(self.0.push(short(0x71)), Ok(()));
         std::future::pending().await
     }
 }
@@ -807,5 +807,34 @@ async fn a_panic_in_one_connection_closes_only_that_one() {
     let (mut survivor, _) = server.connect().await;
     survivor.write_all(&[0xc1, 3, 1]).await.unwrap();
     reads(&mut survivor, &[0xc1, 3, 1]).await;
-    server.stop().await;
+    let stats = server.stop().await;
+    assert_eq!(stats.closed(CloseReason::Ended), 1);
+    assert_eq!(stats.connections(), 0);
+}
+
+struct FailsOnRequest;
+
+impl Session for FailsOnRequest {
+    fn greeting(&mut self) -> Vec<Packet> {
+        Vec::new()
+    }
+
+    async fn handle(&mut self, packet: Packet) -> Flow {
+        assert_ne!(packet.code(), 0x99, "request handling panicked");
+        Flow::Reply(vec![packet])
+    }
+}
+
+#[tokio::test]
+async fn a_panic_during_a_request_counts_one_close_and_leaves_other_connections_alive() {
+    let mut server = Server::start(|_| FailsOnRequest, false, 1024).await;
+    let (mut survivor, _) = server.connect().await;
+    let (mut failed, _) = server.connect().await;
+    failed.write_all(&[0xc1, 3, 0x99]).await.unwrap();
+    reaches_end(&mut failed).await;
+    survivor.write_all(&[0xc1, 3, 1]).await.unwrap();
+    reads(&mut survivor, &[0xc1, 3, 1]).await;
+    let stats = server.stop().await;
+    assert_eq!(stats.closed(CloseReason::Ended), 1);
+    assert_eq!(stats.connections(), 0);
 }
