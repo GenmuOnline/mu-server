@@ -702,6 +702,9 @@ listen = "0.0.0.0:55901"         # its port is the one announced
 [registry]
 renew_seconds = 10
 takeover_seconds = 30            # must be longer than renew_seconds
+
+[shutdown]
+longest_countdown_seconds = 3600 # `shutdown N` refuses a longer N
 ```
 
 - Las secciones `[log]`, `[console]` y `[database]` son las de `mu-login`, y las dos las leen de la crate `crates/config` (decisión de Emanuel, 2026-12-16: no esperar al tercer programa).
@@ -710,6 +713,7 @@ takeover_seconds = 30            # must be longer than renew_seconds
 - **Renueva** cada `renew_seconds`. Si la base no contesta, o rechaza la renovación, lo anota una vez (`status` dice cuál de las dos), sigue intentando y la fila envejece hasta figurar cerrada.
 - **Al apagar** (`quit`, `shutdown`, Ctrl+C o `SIGTERM`): retira la fila y recién entonces termina. `shutdown N` espera N segundos; sin número, para de una.
 - Sin `Dockerfile` ni `compose.yaml` todavía: el servicio `mu-world` entra con la 14b, cuando escuche.
+- **Espera más larga:** `shutdown N` acepta N hasta `longest_countdown_seconds` (propuesta: una hora); más que eso se rechaza y el mundo sigue.
 
 - [x] **Pruebas** (en `crates/storage/src/worlds/tests.rs` y `apps/mu-world/tests/behavior/`)
 
@@ -720,6 +724,7 @@ fn a_second_run_takes_at_once_a_world_that_retired()
 fn a_second_world_waits_for_the_live_one_and_does_not_stop_it()
 fn a_world_that_another_one_took_stops()
 fn a_world_that_stops_leaves_the_table_closed_at_once()
+fn a_shutdown_past_the_longest_countdown_is_refused_and_the_world_keeps_running()
 fn the_terminate_signal_leaves_the_world_closed()
 fn does_not_start_without_the_database_and_says_why()
 fn the_world_a_live_one_holds_is_not_taken_by_a_new_program()

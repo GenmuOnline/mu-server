@@ -170,7 +170,7 @@ impl Program {
         // Listening for the whole loop, so a signal that arrives during a command is not lost.
         let termination = runtime::termination_requested();
         tokio::pin!(termination);
-        let mut countdown = Countdown::default();
+        let mut countdown = Countdown::new(self.config.shutdown.longest_countdown());
         loop {
             let line = tokio::select! {
                 () = &mut termination => return StopReason::Signal,
@@ -216,9 +216,15 @@ impl Program {
 }
 
 fn start_countdown(countdown: &mut Countdown, after: Duration) -> Reply {
-    countdown.start(after);
-    info!(seconds = after.as_secs(), "the world stops after the countdown");
-    Reply::Answer(format!("stopping in {} s", after.as_secs()))
+    match countdown.start(after) {
+        Ok(()) => {
+            info!(seconds = after.as_secs(), "the world stops after the countdown");
+            Reply::Answer(format!("stopping in {} s", after.as_secs()))
+        }
+        Err(too_long) => Reply::Answer(format!(
+            "{too_long} (shutdown.longest_countdown_seconds); `quit` stops at once"
+        )),
+    }
 }
 
 fn stop_for(ended: Result<Outcome, tokio::task::JoinError>) -> StopReason {

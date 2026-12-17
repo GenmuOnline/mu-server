@@ -12,6 +12,9 @@ listen = "0.0.0.0:55901"         # its port is the one announced
 renew_seconds = 10               # how often the world says in the database that it is alive
 takeover_seconds = 30            # another mu-world with this number waits while this one renewed within this time; the same as mu-login's seen_within_seconds
 
+[shutdown]
+longest_countdown_seconds = 3600 # `shutdown N` refuses a longer N; `quit` stops at once
+
 [log]
 level = "info"                   # "error", "warn", "info", "debug" or "trace"
 # directory = "logs"             # also one JSON file a day there; the console always shows the log
