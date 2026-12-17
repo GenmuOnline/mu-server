@@ -23,16 +23,17 @@ Merge only when every check that started is green. Only the repository owner may
 ## Commands
 
 ```sh
-cargo test -p <crate>                           # while working; `storage` needs the database: docker compose up -d postgres
+docker compose up -d --wait postgres
+export DATABASE_URL='postgres://postgres:<password>@127.0.0.1:5432/mu'   # replace <password> with the password in .env
+cargo test -p storage                           # example for a single crate
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build -p mu-login --no-default-features   # must also build without obfuscation
 cargo test -p mu-login --no-default-features --lib   # and pass its own tests
-DATABASE_URL=postgres://postgres:<password>@127.0.0.1:5432/mu   # for `cargo test` and sqlx; the password is in .env
-SQLX_OFFLINE=true                               # compile the queries from .sqlx/, as CI does; otherwise a set DATABASE_URL wins and needs the tables
-sqlx migrate run --source crates/storage/migrations   # before compiling against a new database, and before `cargo sqlx prepare`
-cargo sqlx prepare --workspace -- --all-targets   # after changing a query; commit .sqlx/; requires sqlx-cli
+bash crates/storage/tests/builds.sh             # default build and incremental rebuilds in a temporary copy
+sqlx migrate run --source crates/storage/migrations   # before checking queries against the development database
+cargo sqlx prepare --check --workspace -- --all-targets   # verify the committed metadata
 cargo deny check                                # licenses; requires cargo-deny
 docs/specs/sql/check_schema.sh                  # schema; requires Docker and Node
 ```
@@ -89,6 +90,10 @@ Dependencies point inward: apps wire things together, the inner crates know noth
 - When fixing a bug, the test that shows it comes first.
 
 ## Database
+
+Cargo compiles queries using the committed `.sqlx/` metadata, even with `DATABASE_URL` set. A change to the migration directory, query metadata or `SQLX_OFFLINE` rebuilds `storage`. Use `cargo sqlx prepare --check` with the flags above to verify a live schema even when Cargo has a cached build. For database tests and the SQLx CLI, [export `DATABASE_URL`](README.md#try-it) first. After query or schema changes, run `cargo sqlx prepare --workspace -- --all-targets` and commit the updated `.sqlx/` with the code.
+
+- Never edit a migration that reached `main` or its checksum. Add a new migration and pin its SHA-384 (`sha384sum <file>`) in `RELEASED` in [the storage test](crates/storage/src/database/tests.rs) in the same PR.
 - Queries live in one place and are named after what they mean: `transfer_item`, `renew_vip`, not `update_items`. The same goes for models if an ORM is ever used.
 - Names follow [`docs/specs/nombres.md`](docs/specs/nombres.md). Constraints live in the schema, game rules in Rust or Lua.
 - "Not found" and "failed" are different results.
