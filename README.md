@@ -186,3 +186,5 @@ The ports in `client.listen` must match the published container ports. The world
 The client sends its encrypted login to `mu-world`. Use the same PostgreSQL database as `mu-login` and create the account with the operator console. The client version and serial must match `[client]` in the world configuration.
 
 The `[login]` section in [mu-world.example.toml](config/mu-world.example.toml) sets the absolute login deadline, attempts per connection, failure limits per account and address, and the number of concurrent Argon2 checks. The failure counters belong to one running world. Keepalives renew the idle timer after authentication. They never extend the login deadline. A database outage produces the configured notice and allows a retry.
+
+The `[presence]` settings control the two probes sent to the current connection when another login succeeds with the same credentials. If the connection replies, it keeps the account. A session on another world can be replaced only after its heartbeat expires. The `status` command includes disconnect and replacement counts.

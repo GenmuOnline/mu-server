@@ -260,7 +260,14 @@ impl Program<'_> {
         if *self.registration.borrow_and_update() != Registration::Registered {
             return Reply::Continue;
         }
-        match Server::start(self.presence.clone(), &self.config, self.database.clone()).await {
+        match Server::start(
+            self.presence.clone(),
+            &self.config,
+            self.database.clone(),
+            self.simulation.handle.clone(),
+        )
+        .await
+        {
             Ok(server) => {
                 self.server = Some(server);
                 self.presence.send_modify(|current| current.is_accepting_players = true);
@@ -341,14 +348,20 @@ impl Program<'_> {
     }
 
     fn status(&self, countdown: &Countdown) -> String {
-        report::describe_status(&WorldState {
+        let status = report::describe_status(&WorldState {
             world: &self.config.world,
             listen: self.config.client.listen,
             registration: *self.registration.borrow(),
             presence: *self.presence.borrow(),
             stopping_in: countdown.remaining(),
             lost_log_lines: self.log.lost_lines(),
-        })
+        });
+        let Some(server) = &self.server else { return status };
+        let cuts = server.presence.counts();
+        format!(
+            "{status}\nsessions: {} left, {} reconnected, {} expired, {} replaced",
+            cuts.left, cuts.reconnected, cuts.expired, cuts.replaced
+        )
     }
 }
 

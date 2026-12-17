@@ -27,6 +27,12 @@ pub struct SessionObservation {
     heartbeat: Option<Vec<u8>>,
 }
 
+impl SessionObservation {
+    pub fn owns(&self, token: SessionToken) -> bool {
+        self.token == token
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opening {
     Opened(SessionToken),

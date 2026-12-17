@@ -11,9 +11,9 @@ use crate::support::{PASSWORD, WAIT, account};
 use crate::program::{Running, spawn};
 use crate::support::{Client, config_text, database_of, url_of, wait_for_listed};
 
-const VERSION: &[u8; 5] = b"10209";
+pub(super) const VERSION: &[u8; 5] = b"10209";
 
-async fn start(pool: &PgPool, name: &str, settings: &str, amend: impl FnOnce(String) -> String) -> Running {
+pub(super) async fn start(pool: &PgPool, name: &str, settings: &str, amend: impl FnOnce(String) -> String) -> Running {
     let database = database_of(pool).await;
     let running = spawn(name, Some(&url_of(pool)), |address| {
         format!("{}\n{settings}", amend(config_text(address)))
@@ -22,7 +22,7 @@ async fn start(pool: &PgPool, name: &str, settings: &str, amend: impl FnOnce(Str
     running
 }
 
-async fn greet(running: &Running) -> Client {
+pub(super) async fn greet(running: &Running) -> Client {
     let mut client = Client::connect(running.address, false).await;
     let hello = client.receive().await;
     assert_eq!(&hello.as_bytes()[..5], &[0xc1, 12, 0xf1, 0, 1]);
@@ -184,7 +184,7 @@ async fn a_password_the_encoding_cannot_read_is_a_wrong_password(pool: PgPool) {
     client.expect_login_result(1).await;
 }
 
-fn log_text(running: &Running) -> String {
+pub(super) fn log_text(running: &Running) -> String {
     fs::read_dir(running.scratch.join("logs"))
         .expect("the configured log directory")
         .map(|entry| fs::read_to_string(entry.unwrap().path()).expect("read log file"))

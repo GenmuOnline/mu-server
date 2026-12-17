@@ -1,0 +1,123 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+use crate::session::Place;
+use game::PlayerId;
+use runtime::Outbox;
+use storage::{AccountId, SessionToken};
+use tokio::sync::Mutex as AsyncMutex;
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+use super::Cut;
+use super::probe::Probe;
+
+#[derive(Default)]
+pub(super) struct Accounts(Mutex<HashMap<AccountId, Weak<Account>>>);
+
+impl Accounts {
+    pub(super) fn get(self: &Arc<Self>, id: AccountId) -> Arc<Account> {
+        let mut accounts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(account) = accounts.get(&id).and_then(Weak::upgrade) {
+            return account;
+        }
+        let account = Arc::new(Account {
+            id,
+            accounts: Arc::downgrade(self),
+            owner: AsyncMutex::default(),
+        });
+        accounts.insert(id, Arc::downgrade(&account));
+        account
+    }
+}
+
+pub(super) struct Account {
+    pub(super) id: AccountId,
+    accounts: Weak<Accounts>,
+    pub(super) owner: AsyncMutex<Option<Owner>>,
+}
+
+impl Drop for Account {
+    fn drop(&mut self) {
+        if let Some(accounts) = self.accounts.upgrade() {
+            let mut accounts = accounts.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if accounts
+                .get(&self.id)
+                .is_some_and(|account| account.strong_count() == 0)
+            {
+                accounts.remove(&self.id);
+            }
+        }
+    }
+}
+
+pub(super) struct Owner {
+    pub(super) token: SessionToken,
+    pub(super) permit: Place,
+    pub(super) state: OwnerState,
+}
+
+pub(super) enum OwnerState {
+    Online(Arc<Link>),
+    Detached(Detached),
+}
+
+pub(super) struct Detached {
+    pub(super) player: PlayerId,
+    pub(super) expires: Instant,
+    pub(super) alarm: CancellationToken,
+}
+
+impl Drop for Detached {
+    fn drop(&mut self) {
+        self.alarm.cancel();
+    }
+}
+
+pub(super) struct Link {
+    pub(super) outbox: Outbox,
+    pub(super) player_index: u16,
+    pub(super) player: Option<PlayerId>,
+    pub(super) probe: Probe,
+    pub(super) gone: CancellationToken,
+    last_message: AtomicU16,
+    cut: Mutex<Option<(Cut, Instant)>>,
+}
+
+impl Link {
+    pub(super) fn new(outbox: Outbox, player_index: u16, player: Option<PlayerId>) -> Self {
+        Self {
+            outbox,
+            player_index,
+            player,
+            probe: Probe::default(),
+            gone: CancellationToken::new(),
+            last_message: AtomicU16::new(u16::MAX),
+            cut: Mutex::default(),
+        }
+    }
+
+    pub(super) fn received(&self, message: u8) {
+        self.last_message.store(u16::from(message), Ordering::Relaxed);
+    }
+
+    pub(super) fn last_message(&self) -> Option<u8> {
+        u8::try_from(self.last_message.load(Ordering::Relaxed)).ok()
+    }
+
+    pub(super) fn disconnect(&self, cut: Cut) -> bool {
+        let mut disconnected = self.cut.lock().unwrap_or_else(PoisonError::into_inner);
+        if disconnected.is_some() {
+            return false;
+        }
+        *disconnected = Some((cut, Instant::now()));
+        cut.log(self.player_index);
+        self.gone.cancel();
+        true
+    }
+
+    pub(super) fn cut(&self) -> Option<(Cut, Instant)> {
+        *self.cut.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}

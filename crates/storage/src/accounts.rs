@@ -3,7 +3,7 @@ use sqlx::PgConnection;
 use crate::database::Database;
 use crate::error::{StorageError, classify};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AccountId(pub(crate) i64);
 
 // Serialize the per-account operations even when there are no characters or sessions yet.

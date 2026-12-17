@@ -2,14 +2,17 @@
 
 use crate::config::Config;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
+use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession};
 use crate::registry::Presence as RegistryPresence;
+use crate::world_thread::WorldHandle;
+use protocol::profiles::webzen_1_02i::game::Notice;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use storage::Database;
 use tokio::sync::watch;
-
+use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 
 use protocol::profiles::webzen_1_02i::game::{self, ClientMessage, Hello, LoginResult};
@@ -35,7 +38,9 @@ impl Drop for Place {
 
 pub(super) struct Services {
     registry: watch::Sender<RegistryPresence>,
-    login: LoginService,
+    login: Arc<LoginService>,
+    pub(super) presence: Presence,
+    duplicate_notice: Notice,
     version: String,
     encoding: TextEncoding,
     login_timeout: Duration,
@@ -51,10 +56,24 @@ impl Services {
         })
     }
 
-    pub(super) fn new(config: &Config, registry: watch::Sender<RegistryPresence>, database: Database) -> Self {
+    pub(super) fn new(
+        config: &Config,
+        registry: watch::Sender<RegistryPresence>,
+        database: Database,
+        world: WorldHandle,
+    ) -> Self {
         Self {
             registry,
-            login: LoginService::new(database, config),
+            presence: Presence::new(
+                database.clone(),
+                storage::WorldId::new(config.world.id),
+                world,
+                (&config.presence).into(),
+            ),
+            duplicate_notice: Notice {
+                text: config.presence.duplicate_notice.clone(),
+            },
+            login: Arc::new(LoginService::new(database, config)),
             version: config.client.version.clone(),
             encoding: config.client.text_encoding,
             login_timeout: config.login.timeout(),
@@ -97,11 +116,16 @@ impl Clients {
             pending.close();
         }));
         GameSession {
-            clients: self.clone(),
-            index,
+            slot: index.map(|index| {
+                PlayerSlot(Arc::new(Reservation {
+                    clients: self.clone(),
+                    index,
+                }))
+            }),
             outbox,
             services,
             address,
+            last_message: None,
             state: State::Greeted {
                 attempts: LoginAttempts::default(),
                 expires,
@@ -110,11 +134,10 @@ impl Clients {
         }
     }
 
-    fn release(&self, index: u16) {
+    fn disconnect(&self, index: u16) {
         let mut slots = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(outbox) = slots.connected.remove(&index) {
             outbox.close();
-            slots.available.push(index);
         }
     }
 
@@ -124,12 +147,34 @@ impl Clients {
     }
 }
 
-pub(super) struct GameSession {
+struct Reservation {
     clients: Clients,
-    index: Option<u16>,
+    index: u16,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        let mut slots = self.clients.0.lock().unwrap_or_else(PoisonError::into_inner);
+        slots.available.push(self.index);
+    }
+}
+
+/// The greeting index stays reserved while the character is visible without its connection.
+#[derive(Clone)]
+pub struct PlayerSlot(Arc<Reservation>);
+
+impl PlayerSlot {
+    pub fn index(&self) -> u16 {
+        self.0.index
+    }
+}
+
+pub(super) struct GameSession {
+    slot: Option<PlayerSlot>,
     outbox: Outbox,
     address: IpAddr,
     services: Arc<Services>,
+    last_message: Option<u8>,
     state: State,
 }
 
@@ -139,22 +184,21 @@ enum State {
         expires: tokio::time::Instant,
         _timeout: AbortOnDropHandle<()>,
     },
-    LoggedIn {
-        _place: Place,
-    },
+    LoggedIn(PresenceSession),
+    Closed,
 }
 
 impl Drop for GameSession {
     fn drop(&mut self) {
-        if let Some(index) = self.index {
-            self.clients.release(index);
+        if let Some(slot) = &self.slot {
+            slot.0.clients.disconnect(slot.index());
         }
     }
 }
 
 impl Session for GameSession {
     fn greeting(&mut self) -> Vec<Packet> {
-        let Some(player_index) = self.index else {
+        let Some(player_index) = self.slot.as_ref().map(PlayerSlot::index) else {
             return Vec::new();
         };
         let greeting = Hello {
@@ -171,13 +215,36 @@ impl Session for GameSession {
         }
     }
 
+    fn disconnected(&mut self, reason: CloseReason) {
+        let cut = Cut::Transport {
+            reason,
+            last_message: self.last_message,
+        };
+        if let State::LoggedIn(session) = std::mem::replace(&mut self.state, State::Closed) {
+            session.disconnect(cut);
+        } else if let Some(slot) = &self.slot {
+            cut.log(slot.index());
+        }
+    }
+
     async fn handle(&mut self, packet: Packet) -> Flow {
+        self.last_message = Some(packet.code());
+        if let State::LoggedIn(session) = &self.state {
+            session.received(packet.code());
+        }
         if LoginService::is_request(&packet) {
             return self.log_in(&packet).await;
         }
         match game::read(&packet, self.services.encoding) {
             Ok(None) => Flow::Ignore,
             Ok(Some(ClientMessage::Keepalive(_))) => Flow::Reply(Vec::new()),
+            Ok(Some(ClientMessage::PingReply(_))) => match &self.state {
+                State::LoggedIn(session) => {
+                    session.pong();
+                    Flow::Reply(Vec::new())
+                }
+                _ => Flow::Close(CloseReason::BadPacket),
+            },
             _ => Flow::Close(CloseReason::BadPacket),
         }
     }
@@ -194,15 +261,44 @@ impl GameSession {
             return Flow::Close(CloseReason::NeverAsked);
         }
         match result {
-            Ok(authenticated) => {
-                let Some(place) = self.services.try_admit() else {
-                    return login_result(4);
-                };
-                tracing::debug!(account = ?authenticated.account.id, "account admitted");
-                self.state = State::LoggedIn { _place: place };
+            Ok(authenticated) => self.open_session(authenticated.account.id).await,
+            Err(reason) => self.refuse_login(reason),
+        }
+    }
+
+    async fn open_session(&mut self, account: storage::AccountId) -> Flow {
+        let Some(slot) = &self.slot else {
+            return Flow::Close(CloseReason::Refused);
+        };
+        let Ok(notice) = self.services.duplicate_notice.write(self.services.encoding) else {
+            return Flow::Close(CloseReason::CannotSend);
+        };
+        let services = self.services.clone();
+        let candidate = Candidate {
+            outbox: self.outbox.clone(),
+            player_index: slot.index(),
+            notice,
+            admit: Box::new(move || services.try_admit()),
+        };
+        let cancelled = CancellationToken::new();
+        match self.services.presence.open(account, candidate, &cancelled).await {
+            Ok(OpenPresence::Opened(session)) => {
+                if self.outbox.is_closed()
+                    || matches!(&self.state, State::Greeted {expires, ..} if tokio::time::Instant::now() >= *expires)
+                {
+                    return Flow::Close(CloseReason::NeverAsked);
+                }
+                session.received(0xf1);
+                self.state = State::LoggedIn(session);
                 login_result(1)
             }
-            Err(reason) => self.refuse_login(reason),
+            Ok(OpenPresence::AlreadyOpen) => login_result(3),
+            Ok(OpenPresence::Full) => login_result(4),
+            Ok(OpenPresence::Cancelled) => Flow::Close(CloseReason::Refused),
+            Err(problem) => {
+                error!(%problem, "cannot open account session");
+                self.refuse_login(LoginRefusal::DatabaseUnavailable)
+            }
         }
     }
 

@@ -7,6 +7,8 @@ mod game_transport;
 #[cfg(test)]
 mod login;
 #[cfg(test)]
+mod presence;
+#[cfg(test)]
 mod program;
 #[cfg(test)]
 mod registration;

@@ -17,6 +17,7 @@ use storage::Database;
 
 pub(super) struct Server {
     clients: Clients,
+    pub(super) presence: crate::presence::Presence,
     accepting: CancellationToken,
     shutdown: CancellationToken,
     listener: Option<JoinHandle<Connections>>,
@@ -29,12 +30,14 @@ impl Server {
         registry: tokio::sync::watch::Sender<crate::registry::Presence>,
         config: &Config,
         database: Database,
+        world: crate::world_thread::WorldHandle,
     ) -> std::io::Result<Self> {
         let socket = TcpListener::bind(config.client.listen).await?;
         let clients = Clients::new();
         let accepting = CancellationToken::new();
         let shutdown = CancellationToken::new();
-        let services = Arc::new(Services::new(config, registry, database));
+        let services = Arc::new(Services::new(config, registry, database, world));
+        let presence = services.presence.clone();
         let connected = clients.clone();
         let service = Service {
             transport: Transport {
@@ -59,6 +62,7 @@ impl Server {
             .saturating_sub(config.database.acquire_seconds.get());
         Ok(Self {
             clients,
+            presence,
             accepting,
             shutdown,
             listener: Some(listener),
@@ -150,10 +154,12 @@ mod tests {
         config.shutdown.timeout_seconds = 1.try_into().unwrap();
         config.limits.outbox_bytes = 16 * 1024 * 1024;
         let database = Database::connect_lazy("postgres://127.0.0.1/mu", (&config.database).into()).unwrap();
+        let simulation = crate::simulation::Simulation::start(&config, config.load_generation().unwrap());
         let server = Server::start(
             tokio::sync::watch::channel(crate::registry::Presence::CLOSED).0,
             &config,
             database,
+            simulation.handle.clone(),
         )
         .await
         .unwrap();

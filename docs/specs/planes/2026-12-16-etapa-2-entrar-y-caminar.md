@@ -866,6 +866,8 @@ fn a_flood_of_logins_checks_few_passwords_at_once()      // never more than the 
 
 ### Tarea 16: una sesión por cuenta
 
+**Integración.** La tarea 16 prueba la exclusión de cuentas con el programa y la retención con el hilo de juego. Las pruebas de corte y regreso con un personaje seleccionado se completan al conectar la entrada real en la tarea 18.
+
 **Archivos:** `protocols/webzen-1.02i/game/{ping,ping-reply}.toml`, `apps/mu-world/src/{presence,login,world_thread}.rs`, `apps/mu-world/tests/behavior/presence.rs`, `docs/differences.md`
 
 **Usa:** `storage::{open_session, take_over_session, close_session}`, `game::World::is_in_a_safe_zone`. **Qué hace,** según [`reconexion.md`](../reconexion.md):
@@ -875,7 +877,7 @@ fn a_flood_of_logins_checks_few_passwords_at_once()      // never more than the 
 - **Si se corta la conexión de alguien que está jugando,** el personaje queda 60 s en el mundo, quieto; 10 s en zona segura. Si vuelve a entrar en ese tiempo, lo retoma donde está, sin leerlo de la base. Si no, sale del mundo y se cierra la sesión.
 - Cada corte se anota: quién cerró, cómo y cuál fue el último mensaje. `status` los cuenta por motivo: salió, se cortó y volvió, se cortó y no volvió, la reemplazó otro ingreso.
 
-- [ ] **Paso 1: pruebas que fallan,** con el programa real
+- [x] **Paso 1: pruebas que fallan,** con el programa real
 
 ```rust
 fn the_one_inside_wins_while_it_answers()                // the second gets 03; the first stays and is told
@@ -888,7 +890,7 @@ fn a_session_of_a_living_world_does()                    // 03
 fn every_cut_is_logged_with_who_closed_and_the_last_message()
 ```
 
-- [ ] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa. **Paso 5:** anotar en `docs/differences.md` (hoy gana siempre el de adentro, y una conexión muerta traba la cuenta 60 s); commit `mu-world: one session per account`.
+- [x] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa. **Paso 5:** anotar en `docs/differences.md` (hoy gana siempre el de adentro, y una conexión muerta traba la cuenta 60 s); commit `mu-world: one session per account`.
 
 ### Tarea 17: personajes: lista, crear y borrar
 

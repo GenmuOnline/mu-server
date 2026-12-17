@@ -123,6 +123,27 @@ impl World {
         }
     }
 
+    /// Cancels a walk at the last completed step and tells nearby observers.
+    pub fn stop_walking(&mut self, player: PlayerId, facts: &mut Vec<Fact>) {
+        if let Some(map) = self.maps.get_mut(&player.map) {
+            map.stop_walking(player.local, facts);
+        }
+    }
+
+    /// Returns the players currently visible to a connection joining this player.
+    pub fn sightings(&self, player: PlayerId) -> Vec<Sighting> {
+        let Some(map) = self.maps.get(&player.map) else {
+            return Vec::new();
+        };
+        let Some(character) = map.players.get(player.local) else {
+            return Vec::new();
+        };
+        map.visible(player.local, character.cell)
+            .into_iter()
+            .map(|other| map.sighting(other))
+            .collect()
+    }
+
     /// Looks up a player's current position.
     pub fn where_is(&self, player: PlayerId) -> Option<(MapNumber, Cell)> {
         let map = self.maps.get(&player.map)?;
@@ -222,14 +243,14 @@ impl Map {
         self.advance(now, facts);
         let id = self.id(local);
         let player = &mut self.players[local];
-        if let Some(due) = player.walk.due() {
-            self.due.remove(&(due, local));
-        }
         let cell = player.cell;
         let Some((origin, walk)) = Walk::plan(&path, cell, &self.rules, now) else {
             self.refuse_walk(local, facts);
             return;
         };
+        if let Some(due) = player.walk.due() {
+            self.due.remove(&(due, local));
+        }
         if let Some(due) = walk.due() {
             self.due.insert((due, local));
         }
@@ -254,18 +275,27 @@ impl Map {
     }
 
     fn refuse_walk(&mut self, local: LocalPlayerId, facts: &mut Vec<Fact>) {
-        let id = self.id(local);
-        let player = &mut self.players[local];
-        let (cell, facing) = (player.cell, player.facing);
-        facts.push(Fact::WalkRefused { player: id, at: cell });
-        if player.walk.target().is_none() {
+        facts.push(Fact::WalkRefused {
+            player: self.id(local),
+            at: self.players[local].cell,
+        });
+        self.stop_walking(local, facts);
+    }
+
+    fn stop_walking(&mut self, local: LocalPlayerId, facts: &mut Vec<Fact>) {
+        let Some(player) = self.players.get_mut(local) else {
             return;
-        }
+        };
+        let Some(due) = player.walk.due() else {
+            return;
+        };
+        self.due.remove(&(due, local));
         player.walk = Walk::default();
+        let (cell, facing) = (player.cell, player.facing);
         for to in self.visible(local, cell) {
             facts.push(Fact::Walking {
                 to: self.id(to),
-                who: id,
+                who: self.id(local),
                 target: cell,
                 facing,
             });

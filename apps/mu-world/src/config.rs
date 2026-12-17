@@ -16,10 +16,12 @@ use crate::session::MAX_CONNECTIONS;
 mod generation;
 mod limits;
 mod login;
+mod presence;
 
 pub use generation::{GenerationError, ProfileProblem};
 pub use limits::LimitsConfig;
 pub use login::LoginConfig;
+pub use presence::PresenceConfig;
 
 /// The maximum address length in the world address packet.
 const HOST_BYTES: usize = 15;
@@ -41,6 +43,8 @@ pub struct Config {
     pub limits: LimitsConfig,
     #[serde(default)]
     pub login: LoginConfig,
+    #[serde(default)]
+    pub presence: PresenceConfig,
     #[serde(default)]
     pub log: LogConfig,
     #[serde(default)]
@@ -242,6 +246,10 @@ pub enum ConfigProblem {
     EmptyDatabaseNotice,
     #[error("login.database_notice: {0}")]
     InvalidDatabaseNotice(#[source] WriteError),
+    #[error("presence.duplicate_notice: {0}")]
+    InvalidDuplicateNotice(#[source] WriteError),
+    #[error("presence.duplicate_notice is empty")]
+    EmptyDuplicateNotice,
     #[error("{field} exceeds the clock's supported duration")]
     ClockDuration { field: &'static str },
 }
@@ -276,6 +284,14 @@ fn check(config: &Config) -> Result<(), ConfigProblem> {
     check_registry(&config.registry)?;
     config.client.check()?;
     config.login.check(config.client.text_encoding)?;
+    if config.presence.duplicate_notice.trim().is_empty() {
+        return Err(ConfigProblem::EmptyDuplicateNotice);
+    }
+    Notice {
+        text: config.presence.duplicate_notice.clone(),
+    }
+    .write(config.client.text_encoding)
+    .map_err(ConfigProblem::InvalidDuplicateNotice)?;
     config.shutdown.check_notice(config.client.text_encoding)?;
     let connections = config.limits.connections.get();
     if connections > MAX_CONNECTIONS {
@@ -287,6 +303,7 @@ fn check(config: &Config) -> Result<(), ConfigProblem> {
 
 fn check_clock_durations(config: &Config) -> Result<(), ConfigProblem> {
     let now = Instant::now();
+    let presence = crate::presence::PresenceLimits::from(&config.presence);
     for (field, duration) in [
         (
             "registry.renew_seconds",
@@ -304,6 +321,10 @@ fn check_clock_durations(config: &Config) -> Result<(), ConfigProblem> {
             "limits.first_request_seconds",
             Duration::from_secs(config.limits.first_request_seconds),
         ),
+        ("presence.ping_wait_seconds", presence.ping_wait),
+        ("presence.world_stale_seconds", presence.world_stale_after),
+        ("presence.reconnect_seconds", presence.reconnect_grace),
+        ("presence.safe_zone_seconds", presence.safe_zone_grace),
         ("login.timeout_seconds", config.login.timeout()),
         ("login.failure_window_seconds", config.login.failure_window()),
         (

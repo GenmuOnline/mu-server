@@ -70,9 +70,12 @@ impl<S: Session> Connection<S> {
             Err(reason) = self.talk() => reason,
         };
         // A session can overflow its own outbox and finish in the same poll.
-        if self.outbox.overflowed() {
-            return CloseReason::OutboxFull;
-        }
+        let reason = if self.outbox.overflowed() {
+            CloseReason::OutboxFull
+        } else {
+            reason
+        };
+        self.session.disconnected(reason);
         reason
     }
 
