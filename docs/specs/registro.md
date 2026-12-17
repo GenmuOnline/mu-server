@@ -87,7 +87,8 @@ Cada programa declara la ruta, los argumentos, el resumen y el ejemplo en `Comma
 
 - El editor se abre si la entrada y la salida de errores son una terminal, `TERM` es distinto de `dumb` y `interactive` está activado.
 - El registro aparece encima de la línea. Si la cola supera `waiting_lines`, se descartan las líneas nuevas y `status` las cuenta. Mientras una orden contesta, el registro sigue saliendo por la salida de errores. La consola escribe las respuestas por la salida estándar.
-- Ctrl+C hace lo mismo que `quit`. Ctrl+D avisa y deja el servidor en marcha. Si el editor falla, se cierra la consola y el servidor sigue. Al salir por `quit`, Ctrl+C o SIGTERM, la terminal vuelve a su estado anterior.
+- En el panel de `mu-world`, Ctrl+C, Esc o `q` devuelve la consola. SIGTERM apaga el mundo incluso con el panel abierto. Al salir del panel se imprimen en la terminal hasta `waiting_lines` mensajes recientes recibidos mientras estaba abierto.
+- En la línea de órdenes, Ctrl+C hace lo mismo que `quit`. Ctrl+D avisa y deja el servidor en marcha. Si el editor falla, se cierra la consola y el servidor sigue. Al salir por `quit`, Ctrl+C o SIGTERM, la terminal vuelve a su estado anterior.
 - Los temas son `jade` (predeterminado), `violet`, `amber` y `mono`. Tanto `mono` como [`NO_COLOR`](https://no-color.org) desactivan los colores de la consola. El marcador `›` identifica la selección.
 - `history_file` guarda hasta `history_lines` órdenes entre sesiones. Usá un archivo por programa. Todo lo que envíes en la línea de la orden queda en el historial. Ingresá las contraseñas y los códigos personales solo cuando se pidan por separado.
 - Cambiar `[console]` requiere reiniciar el programa.

@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct RecentLogs {
     capacity: usize,
     lines: VecDeque<String>,

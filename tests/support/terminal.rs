@@ -83,6 +83,18 @@ impl Terminal {
         since
     }
 
+    #[cfg(unix)]
+    pub(super) fn send_terminate(&mut self) -> usize {
+        let process = self.child.process_id().expect("server process");
+        let sent = std::process::Command::new("kill")
+            .arg("-TERM")
+            .arg(process.to_string())
+            .status()
+            .expect("send SIGTERM");
+        assert!(sent.success());
+        self.transcript.len()
+    }
+
     pub(super) fn expect_prompt(&mut self, since: usize, command: &str) -> String {
         let expected = format!("{}{command}", self.prompt);
         let screen = self.wait_for(since, &format!("prompt {expected:?}"), |output| {
