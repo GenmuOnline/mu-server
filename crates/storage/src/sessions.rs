@@ -72,6 +72,25 @@ impl Database {
         self.open_session_with_run(account, world, None).await
     }
 
+    /// Checks a session after an outage without claiming the account if it was released.
+    pub async fn owns_session(
+        &self,
+        account: AccountId,
+        run: RunId,
+        token: SessionToken,
+    ) -> Result<bool, StorageError> {
+        let mut connection = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|error| classify("owns_session", &error))?;
+        Ok(matches!(
+            opened_session(&mut connection, account).await?,
+            Some(Opening::AlreadyOpen { observation, .. })
+                if observation.owns(token) && observation.run == Some(run.0)
+        ))
+    }
+
     /// Opens a session while the given run owns the world.
     pub async fn open_session_for_run(
         &self,
