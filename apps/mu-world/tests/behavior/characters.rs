@@ -1,0 +1,309 @@
+use std::fs;
+use std::path::PathBuf;
+
+use protocol::Packet;
+use sqlx::PgPool;
+
+use crate::login::{VERSION, greet, start};
+use crate::program::Running;
+use crate::support::{Client, PASSWORD, account, database_of};
+
+fn name_field(name: &[u8]) -> [u8; 10] {
+    let mut field = [0; 10];
+    field[..name.len()].copy_from_slice(name);
+    field
+}
+
+async fn signed_in(running: &Running) -> Client {
+    let mut client = greet(running).await;
+    client.login("Player", PASSWORD, VERSION, true).await;
+    client.expect_login_result(1).await;
+    client
+}
+
+async fn list(client: &mut Client) -> Packet {
+    client.send(Packet::short(0xf3, &[0]).unwrap()).await;
+    let reply = client.receive().await;
+    assert_eq!(&reply.as_bytes()[2..4], &[0xf3, 0]);
+    reply
+}
+
+async fn create_character(client: &mut Client, name: &[u8], class: u8) {
+    let mut body = vec![1];
+    body.extend(name_field(name));
+    body.push(class << 4);
+    client.send(Packet::short(0xf3, &body).unwrap()).await;
+}
+
+async fn creation_result(client: &mut Client, result: u8) -> Packet {
+    let reply = client.receive().await;
+    assert_eq!(&reply.as_bytes()[..5], &[0xc1, 0x2c, 0xf3, 1, result]);
+    assert_eq!(&reply.as_bytes()[19..43], &[0xff; 24]);
+    if result == 2 {
+        assert_eq!(reply.as_bytes()[15], 0xff);
+    }
+    reply
+}
+
+async fn create(client: &mut Client, name: &[u8], class: u8, result: u8) {
+    create_character(client, name, class).await;
+    creation_result(client, result).await;
+}
+
+async fn delete_character(client: &mut Client, name: &[u8], code: &[u8]) {
+    let mut body = vec![2];
+    body.extend(name_field(name));
+    body.extend(name_field(code));
+    client.send(Packet::short(0xf3, &body).unwrap()).await;
+}
+
+async fn delete(client: &mut Client, name: &[u8], code: &[u8], result: u8) {
+    delete_character(client, name, code).await;
+    assert_eq!(client.receive().await.as_bytes(), &[0xc1, 5, 0xf3, 2, result]);
+}
+
+fn expect_record(record: &[u8], slot: u8, name: &[u8], level: u16, class: u8) {
+    assert_eq!(record.len(), 0x22);
+    assert_eq!(record[0], slot);
+    assert_eq!(record[1..11], name_field(name));
+    assert_eq!(record[11], 0);
+    assert_eq!(record[12..14], level.to_le_bytes());
+    assert_eq!(record[14..16], [0, class]);
+    assert_eq!(
+        record[16..33],
+        [
+            0xff, 0xf0, 0xff, 0xff, 0xff, 0, 0, 0, 0xf8, 0, 0, 0xf0, 0xff, 0xff, 0xff, 0xf0, 0
+        ]
+    );
+    assert_eq!(record[33], 0xff);
+}
+
+async fn set_level(pool: &PgPool, name: &str, level: i32) {
+    assert_eq!(
+        sqlx::query("UPDATE characters SET level = $1 WHERE name = $2")
+            .bind(level)
+            .bind(name)
+            .execute(pool)
+            .await
+            .unwrap()
+            .rows_affected(),
+        1
+    );
+}
+
+#[sqlx::test]
+async fn an_account_without_characters_gets_an_empty_list(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "empty-character-list", "", |config| config).await;
+    let mut client = signed_in(&running).await;
+    assert_eq!(list(&mut client).await.as_bytes(), &[0xc1, 7, 0xf3, 0, 4, 0, 0]);
+}
+
+#[sqlx::test]
+async fn the_list_has_one_record_per_character_in_the_order_of_their_places(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "ordered-character-list", "", |config| config).await;
+    let mut client = signed_in(&running).await;
+    create(&mut client, b"Zorro", 1, 1).await;
+    create(&mut client, b"Alba", 2, 1).await;
+    set_level(&pool, "Zorro", 387).await;
+
+    let reply = list(&mut client).await;
+    let bytes = reply.as_bytes();
+    assert_eq!(&bytes[..7], &[0xc1, 75, 0xf3, 0, 4, 0, 2]);
+    expect_record(&bytes[7..41], 0, b"Zorro", 387, 0x20);
+    expect_record(&bytes[41..75], 1, b"Alba", 1, 0x40);
+}
+
+#[sqlx::test]
+async fn a_created_character_is_in_the_next_list(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "character-creation", "", |config| config).await;
+    let mut client = signed_in(&running).await;
+    create_character(&mut client, b"Tester", 1).await;
+    let reply = creation_result(&mut client, 1).await;
+    assert_eq!(reply.as_bytes()[5..15], name_field(b"Tester"));
+    assert_eq!(reply.as_bytes()[15..19], [0, 1, 0, 0x20]);
+
+    let listed = list(&mut client).await;
+    assert_eq!(listed.as_bytes()[6], 1);
+    expect_record(&listed.as_bytes()[7..], 0, b"Tester", 1, 0x20);
+}
+
+#[sqlx::test]
+async fn the_sixth_character_has_no_place(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "no-sixth-place", "", |config| config).await;
+    let mut client = signed_in(&running).await;
+    for name in ["One", "Two", "Three", "Four", "Five"] {
+        create(&mut client, name.as_bytes(), 0, 1).await;
+    }
+    create(&mut client, b"Six", 0, 2).await;
+    assert_eq!(list(&mut client).await.as_bytes()[6], 5);
+}
+
+#[sqlx::test]
+async fn a_name_already_taken_or_outside_the_pattern_is_refused(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "invalid-character-names", "", |config| config).await;
+    let mut client = signed_in(&running).await;
+    create(&mut client, b"Tester", 0, 1).await;
+    for name in ["tester", "AB", "A B"] {
+        create(&mut client, name.as_bytes(), 0, 0).await;
+    }
+    assert_eq!(list(&mut client).await.as_bytes()[6], 1);
+}
+
+#[sqlx::test]
+async fn webzen_and_gm_are_common_names(pool: PgPool) {
+    account(&pool, "Player").await;
+    let generation = Generation::with_two_letter_names();
+    let running = start(&pool, "ordinary-names", "", |config| generation.apply(config)).await;
+    let mut client = signed_in(&running).await;
+    for name in ["Webzen", "webzen1", "GM"] {
+        create(&mut client, name.as_bytes(), 0, 1).await;
+    }
+    let reply = list(&mut client).await;
+    for (slot, name) in [(0, "Webzen"), (1, "webzen1"), (2, "GM")] {
+        let at = 7 + usize::from(slot) * 34;
+        expect_record(&reply.as_bytes()[at..at + 34], slot, name.as_bytes(), 1, 0);
+    }
+}
+
+#[sqlx::test]
+async fn a_name_with_an_accent_is_refused_by_the_pattern(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "accented-character-name", "", |config| config).await;
+    let mut client = signed_in(&running).await;
+    create(&mut client, b"Jos\xe9", 0, 0).await;
+    assert_eq!(list(&mut client).await.as_bytes()[6], 0);
+}
+
+#[sqlx::test]
+async fn a_magic_gladiator_needs_its_level_220_character(pool: PgPool) {
+    account(&pool, "Player").await;
+    let generation = Generation::copy("locked-dark-lord");
+    generation.append_class_rule("needs_a_character_of_level = 300\n");
+    let running = start(&pool, "gladiator-unlock", "", |config| generation.apply(config)).await;
+    let mut client = signed_in(&running).await;
+    create(&mut client, b"Knight", 1, 1).await;
+
+    set_level(&pool, "Knight", 219).await;
+    assert_eq!(&list(&mut client).await.as_bytes()[4..6], &[2, 0]);
+    create(&mut client, b"Gladiator", 3, 0).await;
+
+    set_level(&pool, "Knight", 220).await;
+    assert_eq!(&list(&mut client).await.as_bytes()[4..6], &[3, 0]);
+    create(&mut client, b"Gladiator", 3, 1).await;
+}
+
+#[sqlx::test]
+async fn a_dark_lord_is_born_with_25_of_command(pool: PgPool) {
+    let player = account(&pool, "Player").await;
+    let running = start(&pool, "dark-lord-command", "", |config| config).await;
+    let mut client = signed_in(&running).await;
+    create(&mut client, b"Darklord", 4, 1).await;
+
+    let stored = database_of(&pool)
+        .await
+        .load_character(player, "Darklord")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((stored.class.as_str(), stored.command), ("dark_lord", 25));
+}
+
+#[sqlx::test]
+async fn deleting_with_the_wrong_code_deletes_nothing(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "wrong-delete-code", "", |config| config).await;
+    let mut client = signed_in(&running).await;
+    create(&mut client, b"Tester", 0, 1).await;
+
+    delete(&mut client, b"Tester", b"7654321", 2).await;
+    assert_eq!(list(&mut client).await.as_bytes()[6], 1);
+}
+
+#[sqlx::test]
+async fn a_deleted_character_leaves_the_list_and_its_name_stays_taken(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "soft-delete", "", |config| config).await;
+    let mut client = signed_in(&running).await;
+    create(&mut client, b"Tester", 0, 1).await;
+
+    delete(&mut client, b"Tester", b"1234567", 1).await;
+    assert_eq!(list(&mut client).await.as_bytes()[6], 0);
+    create(&mut client, b"tester", 0, 0).await;
+    create_character(&mut client, b"Another", 0).await;
+    assert_eq!(creation_result(&mut client, 1).await.as_bytes()[15], 0);
+}
+
+#[sqlx::test]
+async fn nothing_is_created_or_deleted_while_the_database_does_not_answer(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "character-outage", "", |config| config).await;
+    let mut client = signed_in(&running).await;
+    create(&mut client, b"Tester", 0, 1).await;
+
+    let mut outage = crate::support::cut_database_connections(&pool).await;
+    create_character(&mut client, b"Another", 0).await;
+    assert_eq!(client.receive().await.code(), 0x0d);
+    creation_result(&mut client, 0).await;
+    delete_character(&mut client, b"Tester", b"1234567").await;
+    assert_eq!(client.receive().await.code(), 0x0d);
+    assert_eq!(client.receive().await.as_bytes(), &[0xc1, 5, 0xf3, 2, 0]);
+    outage.reopen().await;
+
+    let reply = list(&mut client).await;
+    expect_record(&reply.as_bytes()[7..], 0, b"Tester", 1, 0);
+}
+
+struct Generation(PathBuf);
+
+impl Generation {
+    fn with_two_letter_names() -> Self {
+        let generation = Self::copy("two-letter-names");
+        fs::write(
+            generation.0.join("content/characters.toml"),
+            "per_account = 5\nname_pattern = \"^[A-Za-z0-9]{2,10}$\"\n",
+        )
+        .unwrap();
+        generation
+    }
+
+    fn copy(label: &str) -> Self {
+        let generation = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1"));
+        let scratch = std::env::temp_dir().join(format!("mu-world-{label}-{}", std::process::id()));
+        fs::create_dir_all(scratch.join("content/maps")).unwrap();
+        for file in [
+            "generation.toml",
+            "content/characters.toml",
+            "content/classes.toml",
+            "content/maps.toml",
+            "content/maps/lorencia.cells",
+            "content/maps/noria.cells",
+        ] {
+            fs::copy(generation.join(file), scratch.join(file)).unwrap();
+        }
+        Self(scratch)
+    }
+
+    fn append_class_rule(&self, rule: &str) {
+        let classes = self.0.join("content/classes.toml");
+        let original = fs::read_to_string(&classes).unwrap();
+        fs::write(classes, format!("{original}\n{rule}")).unwrap();
+    }
+
+    fn apply(&self, config: String) -> String {
+        config.replace(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1"),
+            self.0.to_str().unwrap(),
+        )
+    }
+}
+
+impl Drop for Generation {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}

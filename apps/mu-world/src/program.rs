@@ -1,6 +1,8 @@
 //! Starts the game after registration and retires it after the last connection.
 
+use crate::characters::CharacterService;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use runtime::{Console, Lines};
@@ -22,6 +24,8 @@ use crate::simulation::Simulation;
 pub enum StartError {
     #[error(transparent)]
     Config(#[from] ConfigError),
+    #[error("cannot compile the character name pattern: {0}")]
+    CharacterPattern(#[from] regex::Error),
     #[error(transparent)]
     Log(#[from] runtime::LogError),
     #[error(transparent)]
@@ -52,6 +56,7 @@ const PROGRAM: &str = "mu-world";
 struct Program<'a> {
     config: Config,
     database: Database,
+    characters: Arc<CharacterService>,
     log: &'a runtime::LogGuard,
     registration: watch::Receiver<Registration>,
     owner: oneshot::Receiver<storage::RunId>,
@@ -127,11 +132,13 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let generation = config.load_generation()?;
     let (console, log) = open_console_and_log(&config)?;
     let database = open_database(&config).await?;
+    let characters = Arc::new(CharacterService::new(database.clone(), &generation, &config)?);
     announce_help();
     let shutdown = CancellationToken::new();
     let (registration, owner, presence, mut registry) = start_registering(&config, database.clone(), shutdown.clone());
     let timeout = config.shutdown.timeout_seconds.get();
     let mut program = Program {
+        characters,
         simulation: Simulation::start(&config, generation),
         server: None,
         owner,
@@ -275,6 +282,7 @@ impl Program<'_> {
             &self.config,
             self.database.clone(),
             (self.simulation.handle.clone(), run),
+            self.characters.clone(),
         )
         .await
         {

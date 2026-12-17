@@ -39,6 +39,7 @@ impl Drop for Place {
 pub(super) struct Services {
     registry: watch::Sender<RegistryPresence>,
     login: Arc<LoginService>,
+    characters: Arc<crate::characters::CharacterService>,
     pub(super) presence: Presence,
     duplicate_notice: Notice,
     version: String,
@@ -61,9 +62,11 @@ impl Services {
         registry: watch::Sender<RegistryPresence>,
         database: Database,
         (world, run): (WorldHandle, storage::RunId),
+        characters: Arc<crate::characters::CharacterService>,
     ) -> Self {
         Self {
             registry,
+            characters,
             presence: Presence::new(
                 database.clone(),
                 storage::WorldId::new(config.world.id),
@@ -185,7 +188,7 @@ enum State {
         expires: tokio::time::Instant,
         _timeout: AbortOnDropHandle<()>,
     },
-    LoggedIn(PresenceSession),
+    LoggedIn(PresenceSession, storage::AccountForLogin),
     Closed,
 }
 
@@ -225,7 +228,7 @@ impl Session for GameSession {
             reason,
             last_message: self.last_message,
         };
-        if let State::LoggedIn(session) = std::mem::replace(&mut self.state, State::Closed) {
+        if let State::LoggedIn(session, _) = std::mem::replace(&mut self.state, State::Closed) {
             session.disconnect(cut);
         } else if let Some(slot) = &self.slot {
             cut.log(slot.index());
@@ -234,17 +237,26 @@ impl Session for GameSession {
 
     async fn handle(&mut self, packet: Packet) -> Flow {
         self.last_message = Some(packet.code());
-        if let State::LoggedIn(session) = &self.state {
+        if let State::LoggedIn(session, _) = &self.state {
             session.received(packet.code());
         }
         if LoginService::is_request(&packet) {
             return self.log_in(&packet).await;
         }
+        if let State::LoggedIn(_, account) = &self.state {
+            let characters = &self.services.characters;
+            match (packet.code(), packet.body().first()) {
+                (0xf3, Some(0)) => return characters.list(account.id, &packet).await,
+                (0xf3, Some(1)) => return characters.create(account.id, &packet).await,
+                (0xf3, Some(2)) => return characters.delete(account, &self.services.login, &packet).await,
+                _ => {}
+            }
+        }
         match game::read(&packet, self.services.encoding) {
             Ok(None) => Flow::Ignore,
             Ok(Some(ClientMessage::Keepalive(_))) => Flow::Reply(Vec::new()),
             Ok(Some(ClientMessage::PingReply(_))) => match &self.state {
-                State::LoggedIn(session) => {
+                State::LoggedIn(session, _) => {
                     session.pong();
                     Flow::Reply(Vec::new())
                 }
@@ -266,12 +278,12 @@ impl GameSession {
             return Flow::Close(CloseReason::NeverAsked);
         }
         match result {
-            Ok(authenticated) => self.open_session(authenticated.account.id).await,
+            Ok(authenticated) => self.open_session(authenticated.account).await,
             Err(reason) => self.refuse_login(reason),
         }
     }
 
-    async fn open_session(&mut self, account: storage::AccountId) -> Flow {
+    async fn open_session(&mut self, account: storage::AccountForLogin) -> Flow {
         let Some(slot) = &self.slot else {
             return Flow::Close(CloseReason::Refused);
         };
@@ -286,7 +298,7 @@ impl GameSession {
             admit: Box::new(move || services.try_admit()),
         };
         let cancelled = CancellationToken::new();
-        match self.services.presence.open(account, candidate, &cancelled).await {
+        match self.services.presence.open(account.id, candidate, &cancelled).await {
             Ok(OpenPresence::Opened(session)) => {
                 if self.outbox.is_closed()
                     || matches!(&self.state, State::Greeted {expires, ..} if tokio::time::Instant::now() >= *expires)
@@ -294,7 +306,7 @@ impl GameSession {
                     return Flow::Close(CloseReason::NeverAsked);
                 }
                 session.received(0xf1);
-                self.state = State::LoggedIn(session);
+                self.state = State::LoggedIn(session, account);
                 login_result(1)
             }
             Ok(OpenPresence::AlreadyOpen) => login_result(3),

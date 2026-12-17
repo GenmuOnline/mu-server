@@ -184,6 +184,25 @@ impl LoginService {
         Arc::clone(&self.capacity).try_acquire_owned().ok()
     }
 
+    pub(crate) async fn verify_personal_code(&self, code: Secret, hash: Option<&str>) -> Result<bool, LoginRefusal> {
+        if code.expose().len() != 7 || !code.expose().bytes().all(|byte| byte.is_ascii_digit()) {
+            return Ok(false);
+        }
+        let Some(hash) = hash.map(str::to_owned) else {
+            return Ok(false);
+        };
+        let check = self.checks.reserve().await.ok_or(LoginRefusal::DatabaseUnavailable)?;
+        check
+            .run(move || {
+                use argon2::password_hash::PasswordVerifier;
+                argon2::Argon2::default()
+                    .verify_password(code.expose().as_bytes(), hash.as_str())
+                    .is_ok()
+            })
+            .await
+            .ok_or(LoginRefusal::DatabaseUnavailable)
+    }
+
     pub(crate) fn database_notice(&self) -> Result<Packet, WriteError> {
         self.database_notice.write(self.encoding)
     }

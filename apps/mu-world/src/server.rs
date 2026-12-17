@@ -31,12 +31,13 @@ impl Server {
         config: &Config,
         database: Database,
         world: (crate::world_thread::WorldHandle, storage::RunId),
+        characters: Arc<crate::characters::CharacterService>,
     ) -> std::io::Result<Self> {
         let socket = TcpListener::bind(config.client.listen).await?;
         let clients = Clients::new();
         let accepting = CancellationToken::new();
         let shutdown = CancellationToken::new();
-        let services = Arc::new(Services::new(config, registry, database, world));
+        let services = Arc::new(Services::new(config, registry, database, world, characters));
         let presence = services.presence.clone();
         let connected = clients.clone();
         let service = Service {
@@ -166,12 +167,16 @@ mod tests {
         else {
             panic!("a fresh world must be announced");
         };
-        let simulation = crate::simulation::Simulation::start(&config, config.load_generation().unwrap());
+        let generation = config.load_generation().unwrap();
+        let characters =
+            Arc::new(crate::characters::CharacterService::new(database.clone(), &generation, &config).unwrap());
+        let simulation = crate::simulation::Simulation::start(&config, generation);
         let server = Server::start(
             tokio::sync::watch::channel(crate::registry::Presence::CLOSED).0,
             &config,
             database,
             (simulation.handle.clone(), run),
+            characters,
         )
         .await
         .unwrap();
