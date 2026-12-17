@@ -25,10 +25,12 @@ After changing a SQLx query or the schema, point `DATABASE_URL` to your developm
 
 ```sh
 sqlx migrate run --source crates/storage/migrations
-SQLX_OFFLINE=false cargo sqlx prepare --workspace -- --all-targets
+cargo sqlx prepare --workspace -- --all-targets
 ```
 
-To verify the committed metadata against the migrated database, run `SQLX_OFFLINE=false cargo sqlx prepare --check --workspace -- --all-targets`.
+To verify the committed metadata against the migrated database, run `cargo sqlx prepare --check --workspace -- --all-targets`. SQLx CLI runs this check online. Use it after switching databases or changing the live schema, since Cargo can reuse a previous build in those cases.
+
+For an individual build, `SQLX_OFFLINE=false cargo build` checks queries online when compiling them. Cargo rebuilds `storage` when this setting, the migrations or the cached queries change.
 
 ## Test movement and generation data
 
