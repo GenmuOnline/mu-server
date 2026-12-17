@@ -36,6 +36,8 @@ impl SessionObservation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opening {
     Opened(SessionToken),
+    /// Another run owns the target world.
+    WorldTaken,
     AlreadyOpen {
         world: WorldId,
         world_seconds_since_seen: Option<u32>,
@@ -46,6 +48,8 @@ pub enum Opening {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Takeover {
     Replaced(SessionToken),
+    /// Another run owns the target world.
+    WorldTaken,
     /// The transfer was cancelled or its observed session or world changed. Observe again before retrying.
     Changed,
 }
@@ -85,7 +89,11 @@ impl Database {
             .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
             .await
             .map_err(|error| classify("open_session", &error))?;
-        require_world_run(&mut transaction, world, run, "open_session").await?;
+        if let Some(run) = run
+            && !lock_world_run(&mut transaction, world, run, "open_session").await?
+        {
+            return Ok(Opening::WorldTaken);
+        }
         lock_account(&mut transaction, account).await?;
         let opening = match opened_session(&mut transaction, account).await? {
             Some(opening) => opening,
@@ -135,7 +143,11 @@ impl Database {
             .begin()
             .await
             .map_err(|error| classify("take_over_session", &error))?;
-        require_world_run(&mut transaction, world, run, "take_over_session").await?;
+        if let Some(run) = run
+            && !lock_world_run(&mut transaction, world, run, "take_over_session").await?
+        {
+            return Ok(Takeover::WorldTaken);
+        }
         if world != observed.world && !observed_world_unchanged(&mut transaction, observed).await? {
             return Ok(Takeover::Changed);
         }
@@ -250,23 +262,6 @@ pub(crate) async fn lock_session_account(
     .await
     .map_err(|error| classify(operation, &error))?;
     Ok(owner.map(AccountId))
-}
-
-async fn require_world_run(
-    connection: &mut PgConnection,
-    world: WorldId,
-    run: Option<RunId>,
-    operation: &str,
-) -> Result<(), StorageError> {
-    if let Some(run) = run
-        && !lock_world_run(connection, world, run, operation).await?
-    {
-        return Err(StorageError::Failed(format!(
-            "{operation}: the run no longer owns world {}",
-            world.number(),
-        )));
-    }
-    Ok(())
 }
 
 async fn lock_world_run(

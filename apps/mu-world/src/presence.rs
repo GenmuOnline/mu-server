@@ -1,4 +1,5 @@
 mod cuts;
+mod heartbeats;
 mod jobs;
 mod owners;
 mod probe;
@@ -6,8 +7,8 @@ mod probe;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use crate::session::Place;
@@ -24,6 +25,7 @@ use crate::world_thread::{ToWorld, WorldHandle};
 
 use self::cuts::Cuts;
 pub(crate) use self::cuts::{Cut, CutCounts};
+use self::heartbeats::Heartbeats;
 use self::jobs::{Jobs, database_deadline, retry_close};
 use self::owners::{Account, Accounts, Detached, Link, Owner, OwnerState};
 use self::probe::Answer;
@@ -58,6 +60,7 @@ pub(crate) struct Candidate {
 pub(crate) enum OpenPresence {
     Opened(PresenceSession),
     AlreadyOpen,
+    WorldTaken,
     Full,
     Cancelled,
 }
@@ -86,6 +89,8 @@ struct WorldPresence {
     accounts: Arc<Accounts>,
     cuts: Cuts,
     jobs: Jobs,
+    heartbeats: Heartbeats,
+    world_taken: Once,
 }
 
 #[derive(Clone)]
@@ -99,7 +104,9 @@ impl Presence {
         world: WorldHandle,
         limits: PresenceLimits,
     ) -> Self {
+        let jobs = Jobs::default();
         Self(Arc::new(WorldPresence {
+            heartbeats: Heartbeats::watch(database.clone(), limits, &jobs),
             database,
             world_id,
             run,
@@ -107,7 +114,8 @@ impl Presence {
             limits,
             accounts: Arc::default(),
             cuts: Cuts::default(),
-            jobs: Jobs::default(),
+            jobs,
+            world_taken: Once::new(),
         }))
     }
 
@@ -119,15 +127,7 @@ impl Presence {
         self.0.jobs.drain().await;
     }
 
-    pub(crate) async fn open(
-        &self,
-        account: AccountId,
-        candidate: Candidate,
-        cancelled: &CancellationToken,
-    ) -> Result<OpenPresence, StorageError> {
-        if cancelled.is_cancelled() {
-            return Ok(OpenPresence::Cancelled);
-        }
+    pub(crate) async fn open(&self, account: AccountId, candidate: Candidate) -> Result<OpenPresence, StorageError> {
         let active = self.0.jobs.shutdown.child_token();
         let _cancel_when_dropped = active.clone().drop_guard();
         let presence = self.clone();
@@ -139,12 +139,7 @@ impl Presence {
         else {
             return Ok(OpenPresence::Cancelled);
         };
-        let opened = tokio::select! {
-            biased;
-            () = cancelled.cancelled() => return Ok(OpenPresence::Cancelled),
-            opened = opened => opened,
-        };
-        match opened {
+        match opened.await {
             Ok(result) => result,
             Err(error) => {
                 warn!(%error, "session opening task stopped");
@@ -223,6 +218,7 @@ impl Presence {
         )
         .await?;
         match opening {
+            Opening::WorldTaken => Ok(self.world_taken()),
             Opening::Opened(token) => {
                 self.discard(current.take());
                 let permit = (attempt.candidate.admit)();
@@ -240,7 +236,7 @@ impl Presence {
                 if current.as_ref().is_some_and(|owner| !observation.owns(owner.token)) {
                     self.discard(current.take());
                 }
-                if world != self.0.world_id && !stale_world(world_seconds_since_seen, self.0.limits.world_stale_after) {
+                if world != self.0.world_id && !self.0.heartbeats.can_replace(world, world_seconds_since_seen) {
                     return Ok(Claim::Refused(OpenPresence::AlreadyOpen));
                 }
                 self.claim_open_session(account, current, attempt, &observation).await
@@ -283,6 +279,7 @@ impl Presence {
         )
         .await?;
         Ok(match takeover {
+            Takeover::WorldTaken => self.world_taken(),
             Takeover::Changed => Claim::Changed,
             Takeover::Replaced(token) => Claim::Owned {
                 token,
@@ -290,6 +287,16 @@ impl Presence {
                 permit,
             },
         })
+    }
+
+    fn world_taken(&self) -> Claim {
+        self.0.world_taken.call_once(|| {
+            warn!(
+                world = self.0.world_id.number(),
+                "refusing logins after another run took the world"
+            );
+        });
+        Claim::Refused(OpenPresence::WorldTaken)
     }
 
     fn discard(&self, owner: Option<Owner>) {

@@ -13,7 +13,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use storage::Database;
 use tokio::sync::watch;
-use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 
 use protocol::profiles::webzen_1_02i::game::{self, ClientMessage, Hello, LoginResult};
@@ -51,8 +50,14 @@ pub(super) struct Services {
 impl Services {
     fn try_admit(&self) -> Option<Place> {
         let permit = self.login.try_admit()?;
-        self.registry.send_modify(|row| row.player_count += 1);
-        Some(Place {
+        let admitted = self.registry.send_if_modified(|row| {
+            if !row.is_accepting_players {
+                return false;
+            }
+            row.player_count += 1;
+            true
+        });
+        admitted.then(|| Place {
             _permit: permit,
             registry: self.registry.clone(),
         })
@@ -304,8 +309,7 @@ impl GameSession {
             notice,
             admit: Box::new(move || services.try_admit()),
         };
-        let cancelled = CancellationToken::new();
-        match self.services.presence.open(account.id, candidate, &cancelled).await {
+        match self.services.presence.open(account.id, candidate).await {
             Ok(OpenPresence::Opened(session)) => {
                 if self.outbox.is_closed()
                     || matches!(&self.state, State::Greeted {expires, ..} if tokio::time::Instant::now() >= *expires)
@@ -318,7 +322,7 @@ impl GameSession {
             }
             Ok(OpenPresence::AlreadyOpen) => login_result(3),
             Ok(OpenPresence::Full) => login_result(4),
-            Ok(OpenPresence::Cancelled) => Flow::Close(CloseReason::Refused),
+            Ok(OpenPresence::WorldTaken | OpenPresence::Cancelled) => Flow::Close(CloseReason::Refused),
             Err(problem) => {
                 error!(%problem, "cannot open account session");
                 self.refuse_login(LoginRefusal::DatabaseUnavailable)
