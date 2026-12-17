@@ -630,10 +630,10 @@ pub async fn serve<S: Session>(listener: TcpListener, service: Service, open: im
 ```
 
 - **Al llegar:** cortar, `Inbound::open`, `layer.inbound`, sesión. **Al salir:** `layer.outbound`, `Outbound::seal`, `layer.wire`, socket.
-- `push` no espera nunca. Si la cola pasa su tope, la conexión se cierra. Lo que espera sale junto, en una escritura.
-- `runtime` cuenta los motivos que ve ella. Un cierre que decide el programa es `Refused` si rechazó al cliente y `Ended` si terminó bien (`Outbox::close`); el porqué lo sabe y lo cuenta el programa.
+- `push` no espera nunca. El límite `[limits].outbox_bytes` cuenta los bytes lógicos que se encolaron hasta que termina su escritura. El ejemplo de `mu-login` usa 65 536 bytes. Si un envío supera el límite, la conexión se cierra. Lo que espera sale junto, en una escritura.
+- `runtime` cuenta los motivos que ve ella. Un cierre que decide el programa es `Refused` si rechazó al cliente y `Ended` si terminó bien (`Outbox::close`); el porqué lo sabe y lo cuenta el programa. Al rechazar, se envían primero los avisos ya encolados. Al cerrar, se termina la respuesta disponible y se envían los pendientes sin despachar otro pedido.
 
-- [ ] **Paso 1: pruebas que fallan**
+- [x] **Paso 1: pruebas que fallan**
 
 ```rust
 #[tokio::test] async fn a_c3_with_the_wrong_serial_closes_only_that_connection()
@@ -644,7 +644,7 @@ pub async fn serve<S: Session>(listener: TcpListener, service: Service, open: im
 #[tokio::test] async fn with_the_game_layer_every_byte_leaves_xored()
 ```
 
-- [ ] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa; las pruebas de `mu-login` no cambian. **Paso 5:** commit `runtime: encrypted connections with a bounded outbox`.
+- [x] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa; las pruebas de `mu-login` no cambian. **Paso 5:** commit `runtime: encrypted connections with a bounded outbox`.
 
 ### Tarea 13b: la codificación del texto
 
