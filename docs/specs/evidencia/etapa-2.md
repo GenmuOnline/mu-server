@@ -1,6 +1,6 @@
 # Etapa 2 · Ingreso y caminata
 
-**17 de diciembre de 2026.** En la primera medición del binario real de `mu-world` se desconectaron 2680 de 2980 lectores con 3000 jugadores. En las [pruebas posteriores](#pruebas-posteriores) con los cambios de movimiento y visibilidad, los 2980 siguieron conectados. La cantidad de pasos confirmados a tiempo varió según la máquina. Todas las pruebas usaron clientes sintéticos. La prueba manual con dos clientes originales en Windows sigue pendiente.
+**17 de diciembre de 2026.** En la primera medición del binario real de `mu-world` se desconectaron 2680 de 2980 lectores con 3000 jugadores. En las [pruebas posteriores](#pruebas-posteriores) con los cambios de movimiento y visibilidad, los 2980 siguieron conectados. La cantidad de pasos confirmados a tiempo varió según la máquina. Todas las pruebas usaron clientes sintéticos. La [prueba manual con dos clientes originales en Windows](etapa-2-windows.md) sigue pendiente.
 
 ## Repetición
 
