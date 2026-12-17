@@ -39,14 +39,18 @@ pub enum AccountCommand {
 pub enum CommandError {
     #[error("unknown command `{0}`; type `help`")]
     Unknown(String),
-    #[error("usage:\n{ACCOUNT_USAGE}")]
+    #[error("usage:\n{}", account_usages())]
     AccountUsage,
-    #[error("`{typed}` is not a number of days, 1 or more; usage: {BAN_USAGE}")]
+    #[error("`{typed}` is not a number of days, 1 or more; usage: {}", ACCOUNT_BAN.usage())]
     BadDays { typed: String },
 }
 
-const BAN_USAGE: &str = "account ban <account> [days]";
-const ACCOUNT_USAGE: &str = "  account create <account>\n  account password <account>\n  account ban <account> [days]\n  account unban <account>\n  account show <account>";
+const ACCOUNT_BAN: CommandSpec = CommandSpec {
+    name: "account ban",
+    arguments: "<account> [days]",
+    summary: "Ban an account. Omit days to ban until lifted.",
+    example: "account ban Nora 7",
+};
 
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
@@ -85,12 +89,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         summary: "Change an account password. The new password is prompted for privately.",
         example: "account password Nora",
     },
-    CommandSpec {
-        name: "account ban",
-        arguments: "<account> [days]",
-        summary: "Omit days to ban until lifted.",
-        example: "account ban Nora 7",
-    },
+    ACCOUNT_BAN,
     CommandSpec {
         name: "account unban",
         arguments: "<account>",
@@ -110,6 +109,15 @@ pub const COMMANDS: &[CommandSpec] = &[
         example: "quit",
     },
 ];
+
+fn account_usages() -> String {
+    COMMANDS
+        .iter()
+        .filter(|command| command.name.starts_with("account "))
+        .map(|command| format!("  {}", command.usage()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 /// `None` for a blank line, which asks for nothing.
 pub fn parse_command(line: &str) -> Option<Result<Command, CommandError>> {
@@ -224,15 +232,24 @@ mod tests {
     }
 
     #[test]
-    fn names_what_a_command_lacks() {
-        for (line, expected) in [
-            ("account", "account create <account>"),
-            ("account create", "account create <account>"),
-            ("account show Test extra", "account show <account>"),
-            ("account delete Test", "account unban <account>"),
+    fn shows_account_usages_in_help_order() {
+        let help = runtime::help_text(COMMANDS);
+        let usages: Vec<_> = help
+            .lines()
+            .filter(|line| line.starts_with("account "))
+            .map(|line| line.split_once("   ").unwrap().0)
+            .collect();
+        for line in [
+            "account",
+            "account create",
+            "account show Test extra",
+            "account delete Test",
         ] {
             let message = parsed(line).expect_err("the line lacks something").to_string();
-            assert!(message.contains(expected), "{line}: {message}");
+            let (heading, usages_in_error) = message.split_once('\n').unwrap();
+            assert_eq!(heading, "usage:");
+            let usages_in_error: Vec<_> = usages_in_error.lines().map(str::trim).collect();
+            assert_eq!(usages_in_error, usages, "{line}: {message}");
         }
     }
 
@@ -243,7 +260,7 @@ mod tests {
                 .expect_err("not a number of days")
                 .to_string();
             assert!(
-                message.contains(&format!("`{typed}`")) && message.contains(BAN_USAGE),
+                message.contains(&format!("`{typed}`")) && message.contains("account ban <account> [days]"),
                 "{message}"
             );
         }
@@ -252,12 +269,22 @@ mod tests {
     #[test]
     fn help_lists_its_own_command_usages() {
         let help = runtime::help_text(COMMANDS);
+        for name in ["worlds", "status", "reload", "help", "quit"] {
+            assert!(help.lines().any(|line| line.starts_with(&format!("{name} "))), "{help}");
+        }
         assert!(help.contains("account create <account>"), "{help}");
         assert!(help.contains("account show <account>"), "{help}");
         assert!(help.contains("account password <account>"), "{help}");
         assert!(help.contains("account ban <account> [days]"), "{help}");
         assert!(help.contains("account unban <account>"), "{help}");
         assert!(!help.contains("shutdown"), "{help}");
+    }
+
+    #[test]
+    fn help_explains_what_an_account_ban_does() {
+        let help = runtime::help_text(COMMANDS);
+        let ban = help.lines().find(|line| line.starts_with("account ban ")).unwrap();
+        assert!(ban.ends_with("Ban an account. Omit days to ban until lifted."), "{ban}");
     }
 
     #[test]
@@ -269,7 +296,6 @@ mod tests {
                 command.example
             );
         }
-        assert_eq!(COMMANDS.len(), 10);
     }
 
     #[test]

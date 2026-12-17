@@ -19,13 +19,18 @@ pub enum Command {
 pub enum CommandError {
     #[error("unknown command `{0}`; type `help`")]
     Unknown(String),
-    #[error("`{typed}` is not a number of seconds; usage: {SHUTDOWN_USAGE}")]
+    #[error("`{typed}` is not a number of seconds; usage: {}", SHUTDOWN.usage())]
     BadSeconds { typed: String },
-    #[error("usage: {SHUTDOWN_USAGE}")]
+    #[error("usage: {}", SHUTDOWN.usage())]
     ShutdownUsage,
 }
 
-const SHUTDOWN_USAGE: &str = "shutdown [seconds]";
+const SHUTDOWN: CommandSpec = CommandSpec {
+    name: "shutdown",
+    arguments: "[seconds]",
+    summary: "Stop after the given seconds. Omit seconds to stop immediately.",
+    example: "shutdown 30",
+};
 
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
@@ -34,12 +39,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         summary: "Show the world, whether it is listed, and its players.",
         example: "status",
     },
-    CommandSpec {
-        name: "shutdown",
-        arguments: "[seconds]",
-        summary: "Stop after the given seconds. Omit seconds to stop immediately.",
-        example: "shutdown 30",
-    },
+    SHUTDOWN,
     CommandSpec {
         name: "help",
         arguments: "",
@@ -121,7 +121,7 @@ mod tests {
                 .expect_err("not seconds")
                 .to_string();
             assert!(
-                message.contains(&format!("`{typed}`")) && message.contains(SHUTDOWN_USAGE),
+                message.contains(&format!("`{typed}`")) && message.contains("shutdown [seconds]"),
                 "{message}"
             );
         }
@@ -133,8 +133,17 @@ mod tests {
     }
 
     #[test]
+    fn shows_shutdown_usage_for_extra_arguments() {
+        let message = parsed("shutdown 5 10").expect_err("too many arguments").to_string();
+        assert_eq!(message, "usage: shutdown [seconds]");
+    }
+
+    #[test]
     fn help_lists_its_own_command_usages() {
         let help = runtime::help_text(COMMANDS);
+        for name in ["status", "help", "quit"] {
+            assert!(help.lines().any(|line| line.starts_with(&format!("{name} "))), "{help}");
+        }
         assert!(help.contains("shutdown [seconds]"), "{help}");
         assert!(!help.contains("account"), "{help}");
     }
@@ -148,7 +157,6 @@ mod tests {
                 command.example
             );
         }
-        assert_eq!(COMMANDS.len(), 4);
     }
 
     #[test]
