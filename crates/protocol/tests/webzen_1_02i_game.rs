@@ -6,7 +6,7 @@ use protocol::TextEncoding;
 use protocol::profiles::Secret;
 use protocol::profiles::webzen_1_02i::game::{
     CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage, EnterWorld, Hello, Login, LoginResult,
-    Moved, SelectCharacter, Walk, read,
+    Moved, ObjectsDisappear, ObjectsDisappearObject, PlayersAppear, PlayersAppearPlayer, SelectCharacter, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -280,6 +280,78 @@ fn moved_example_1_writes_as_its_bytes() {
     assert_eq!(
         value.write().unwrap().as_bytes(),
         [0xc1, 0x08, 0xd3, 0x12, 0xc0, 0x8d, 0x47, 0x10]
+    );
+}
+
+#[test]
+fn objects_disappear_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x06, 0x14, 0x01, 0x02, 0xee]).unwrap();
+    assert_eq!(
+        ObjectsDisappear::read(&packet),
+        Ok(Some(ObjectsDisappear {
+            objects: vec![ObjectsDisappearObject { key: 750 }]
+        }))
+    );
+}
+
+#[test]
+fn objects_disappear_example_1_writes_as_its_bytes() {
+    let value = ObjectsDisappear {
+        objects: vec![ObjectsDisappearObject { key: 750 }],
+    };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x06, 0x14, 0x01, 0x02, 0xee]);
+}
+
+#[test]
+fn players_appear_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc2, 0x00, 0x31, 0x12, 0x01, 0x92, 0xc0, 0x8d, 0x4a, 0x21, 0x10, 0xf0, 0x00, 0x10, 0xfd, 0x03, 0x9f, 0xc7,
+        0xd8, 0x01, 0x00, 0x00, 0xf0, 0x00, 0x0f, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x54, 0x65, 0x73,
+        0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x8d, 0x4a, 0x10, 0x00, 0x00, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        PlayersAppear::read(&packet, TextEncoding::Ascii),
+        Ok(Some(PlayersAppear {
+            players: vec![PlayersAppearPlayer {
+                key: 37568,
+                x: 141,
+                y: 74,
+                class_and_state: 33,
+                equipment: vec![16, 240, 0, 16, 253, 3, 159, 199, 216, 1, 0, 0, 240, 0, 15, 240, 0],
+                effects: 0,
+                name: "Tester".to_owned(),
+                target_x: 141,
+                target_y: 74,
+                facing_and_pk: 16
+            }]
+        }))
+    );
+}
+
+#[test]
+fn players_appear_example_1_writes_as_its_bytes() {
+    let value = PlayersAppear {
+        players: vec![PlayersAppearPlayer {
+            key: 37568,
+            x: 141,
+            y: 74,
+            class_and_state: 33,
+            equipment: vec![16, 240, 0, 16, 253, 3, 159, 199, 216, 1, 0, 0, 240, 0, 15, 240, 0],
+            effects: 0,
+            name: "Tester".to_owned(),
+            target_x: 141,
+            target_y: 74,
+            facing_and_pk: 16,
+        }],
+    };
+    assert_eq!(
+        value.write(TextEncoding::Ascii).unwrap().as_bytes(),
+        [
+            0xc2, 0x00, 0x31, 0x12, 0x01, 0x92, 0xc0, 0x8d, 0x4a, 0x21, 0x10, 0xf0, 0x00, 0x10, 0xfd, 0x03, 0x9f, 0xc7,
+            0xd8, 0x01, 0x00, 0x00, 0xf0, 0x00, 0x0f, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x54, 0x65, 0x73,
+            0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x8d, 0x4a, 0x10, 0x00, 0x00, 0x00
+        ]
     );
 }
 

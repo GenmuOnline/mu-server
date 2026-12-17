@@ -62,6 +62,8 @@ pub enum WriteError {
         field: &'static str,
         encoding: TextEncoding,
     },
+    #[error("{field} of {message} contains a NUL byte")]
+    EmbeddedNul { message: &'static str, field: &'static str },
     #[error("{field} of {message} is {length} bytes long and only {max} fit")]
     TextTooLong {
         message: &'static str,

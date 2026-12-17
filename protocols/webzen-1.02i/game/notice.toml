@@ -1,0 +1,19 @@
+message   = "Notice"
+direction = "server-to-client"
+header    = "C1"
+code      = 0x0D
+manual    = true
+status    = "verified"
+sent_when = "El servidor muestra un aviso en el área de mensajes."
+effect    = "El cliente muestra el texto desde el byte 13. El texto usa la codificación del servidor, tiene largo variable de hasta 241 bytes y lleva un cero final."
+evidence  = ["docs/specs/evidencia/gameserver.md", "tests/fixtures/gameserver/server-notice-0d.hex", "main.exe 0x4c65b0"]
+
+[[field]]
+at    = 3
+type  = "const"
+value = 1
+
+[[field]]
+at     = 4
+type   = "hole"
+length = 9

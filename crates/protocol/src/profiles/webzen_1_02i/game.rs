@@ -386,6 +386,152 @@ impl Moved {
     }
 }
 
+pub use super::notice::Notice;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectsDisappear {
+    pub objects: Vec<ObjectsDisappearObject>,
+}
+
+impl ObjectsDisappear {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("ObjectsDisappear", Kind::C1, 4 + self.objects.len() * 2, 0x14, None);
+        writer.u8(3, wire::count("ObjectsDisappear", "objects", self.objects.len())?);
+        for (index, entry) in self.objects.iter().enumerate() {
+            write_objects_disappear_object(&mut writer, 4 + index * 2, entry)?;
+        }
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x14, None) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "ObjectsDisappear", 4)?;
+        let count = usize::from(reader.u8(3));
+        reader.check_list("objects", count, 4, 2)?;
+        let objects = (0..count)
+            .map(|index| read_objects_disappear_object(&reader, 4 + index * 2))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(Self { objects }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectsDisappearObject {
+    pub key: u16,
+}
+
+fn write_objects_disappear_object(
+    writer: &mut Writer,
+    base: usize,
+    entry: &ObjectsDisappearObject,
+) -> Result<(), WriteError> {
+    writer.u16_be(base, entry.key);
+    Ok(())
+}
+
+fn read_objects_disappear_object(reader: &Reader, base: usize) -> Result<ObjectsDisappearObject, ReadError> {
+    let key = reader.u16_be(base);
+    Ok(ObjectsDisappearObject { key })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayersAppear {
+    pub players: Vec<PlayersAppearPlayer>,
+}
+
+impl PlayersAppear {
+    pub fn write(&self, client_encoding: TextEncoding) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("PlayersAppear", Kind::C2, 5 + self.players.len() * 44, 0x12, None);
+        writer.u8(4, wire::count("PlayersAppear", "players", self.players.len())?);
+        for (index, entry) in self.players.iter().enumerate() {
+            write_players_appear_player(&mut writer, 5 + index * 44, entry, client_encoding)?;
+        }
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet, client_encoding: TextEncoding) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C2, 0x12, None) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "PlayersAppear", 5)?;
+        let count = usize::from(reader.u8(4));
+        reader.check_list("players", count, 5, 44)?;
+        let players = (0..count)
+            .map(|index| read_players_appear_player(&reader, 5 + index * 44, client_encoding))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(Self { players }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayersAppearPlayer {
+    pub key: u16,
+    pub x: u8,
+    pub y: u8,
+    pub class_and_state: u8,
+    pub equipment: Vec<u8>,
+    pub effects: u32,
+    pub name: String,
+    pub target_x: u8,
+    pub target_y: u8,
+    pub facing_and_pk: u8,
+}
+
+fn write_players_appear_player(
+    writer: &mut Writer,
+    base: usize,
+    entry: &PlayersAppearPlayer,
+    client_encoding: TextEncoding,
+) -> Result<(), WriteError> {
+    writer.u16_be(base, entry.key);
+    writer.u8(base + 2, entry.x);
+    writer.u8(base + 3, entry.y);
+    writer.u8(base + 4, entry.class_and_state);
+    writer.bytes(base + 5, 17, "equipment", &entry.equipment)?;
+    writer.u32_le(base + 24, entry.effects);
+    writer.text(
+        base + 28,
+        10,
+        "name",
+        &writer.encode("name", &entry.name, client_encoding)?,
+    )?;
+    writer.u8(base + 38, entry.target_x);
+    writer.u8(base + 39, entry.target_y);
+    writer.u8(base + 40, entry.facing_and_pk);
+    Ok(())
+}
+
+fn read_players_appear_player(
+    reader: &Reader,
+    base: usize,
+    client_encoding: TextEncoding,
+) -> Result<PlayersAppearPlayer, ReadError> {
+    let key = reader.u16_be(base);
+    let x = reader.u8(base + 2);
+    let y = reader.u8(base + 3);
+    let class_and_state = reader.u8(base + 4);
+    let equipment = reader.bytes(base + 5, 17);
+    let effects = reader.u32_le(base + 24);
+    let name = reader.text(base + 28, 10, "name", client_encoding)?;
+    let target_x = reader.u8(base + 38);
+    let target_y = reader.u8(base + 39);
+    let facing_and_pk = reader.u8(base + 40);
+    Ok(PlayersAppearPlayer {
+        key,
+        x,
+        y,
+        class_and_state,
+        equipment,
+        effects,
+        name,
+        target_x,
+        target_y,
+        facing_and_pk,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectCharacter {
     pub name: String,

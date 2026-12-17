@@ -1,0 +1,89 @@
+message   = "PlayersAppear"
+direction = "server-to-client"
+header    = "C2"
+code      = 0x12
+status    = "inferred"
+sent_when = "Uno o más jugadores entran a la vista de otro."
+effect    = "El cliente dibuja los jugadores con los registros de 44 bytes que lee su código. El bit 15 de la clave indica que el jugador acaba de llegar."
+evidence  = ["docs/specs/evidencia/gameserver.md", "main.exe 0x4c8860"]
+
+[[field]]
+at   = 4
+type = "u8"
+name = "count"
+
+[[field]]
+at     = 5
+type   = "list"
+name   = "players"
+count  = "count"
+stride = 44
+
+  [[field.each]]
+  at   = 0
+  type = "u16-be"
+  name = "key"
+
+  [[field.each]]
+  at   = 2
+  type = "u8"
+  name = "x"
+
+  [[field.each]]
+  at   = 3
+  type = "u8"
+  name = "y"
+
+  [[field.each]]
+  at   = 4
+  type = "u8"
+  name = "class_and_state"
+
+  [[field.each]]
+  at     = 5
+  type   = "bytes"
+  name   = "equipment"
+  length = 17
+
+  [[field.each]]
+  at     = 22
+  type   = "hole"
+  length = 2
+
+  [[field.each]]
+  at   = 24
+  type = "u32-le"
+  name = "effects"
+
+  [[field.each]]
+  at         = 28
+  type       = "text"
+  name       = "name"
+  charset    = "client"
+  length     = 10
+  terminated = false
+
+  [[field.each]]
+  at   = 38
+  type = "u8"
+  name = "target_x"
+
+  [[field.each]]
+  at   = 39
+  type = "u8"
+  name = "target_y"
+
+  [[field.each]]
+  at   = 40
+  type = "u8"
+  name = "facing_and_pk"
+
+  [[field.each]]
+  at     = 41
+  type   = "hole"
+  length = 3
+
+[[example]]
+source = "tests/fixtures/gameserver/server-viewport-create-12.hex"
+bytes  = "C2 00 31 12 01 92 C0 8D 4A 21 10 F0 00 10 FD 03 9F C7 D8 01 00 00 F0 00 0F F0 00 00 00 00 00 00 00 54 65 73 74 65 72 00 00 00 00 8D 4A 10 00 00 00"
+value  = { players = [{ key = 0x92C0, x = 0x8D, y = 0x4A, class_and_state = 0x21, equipment = [16, 240, 0, 16, 253, 3, 159, 199, 216, 1, 0, 0, 240, 0, 15, 240, 0], effects = 0, name = "Tester", target_x = 0x8D, target_y = 0x4A, facing_and_pk = 0x10 }] }

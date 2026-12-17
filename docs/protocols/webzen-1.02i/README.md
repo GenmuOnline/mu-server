@@ -6,7 +6,7 @@ El cliente 1.02i de Webzen, sin FoxAnti: los dos `main.exe` 1.02 del laboratorio
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**16 mensajes descritos · 16 comprobados.**
+**19 mensajes descritos · 18 comprobados.**
 
 ## connect
 
@@ -31,6 +31,9 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 F1 01` | [LoginResult](game/login-result.md) | servidor a cliente | comprobado |
 | `C1 F1 01` | [Login](game/login.md) | cliente a servidor | comprobado |
 | `C1 D3` | [Moved](game/moved.md) | servidor a cliente | comprobado |
+| `C1 0D` | [Notice](game/notice.md) | servidor a cliente | comprobado |
+| `C1 14` | [ObjectsDisappear](game/objects-disappear.md) | servidor a cliente | comprobado |
+| `C2 12` | [PlayersAppear](game/players-appear.md) | servidor a cliente | deducido |
 | `C1 F3 03` | [SelectCharacter](game/select-character.md) | cliente a servidor | comprobado |
 | `C1 D3` | [Walk](game/walk.md) | cliente a servidor | comprobado |
 

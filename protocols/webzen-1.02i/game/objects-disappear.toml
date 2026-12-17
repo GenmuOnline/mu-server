@@ -1,0 +1,30 @@
+message   = "ObjectsDisappear"
+direction = "server-to-client"
+header    = "C1"
+code      = 0x14
+status    = "verified"
+sent_when = "Uno o más objetos salen de la vista de un jugador."
+effect    = "El cliente retira los objetos de la vista a partir de sus claves completas."
+evidence  = ["docs/specs/evidencia/gameserver.md", "main.exe 0x4ca780"]
+
+[[field]]
+at   = 3
+type = "u8"
+name = "count"
+
+[[field]]
+at     = 4
+type   = "list"
+name   = "objects"
+count  = "count"
+stride = 2
+
+  [[field.each]]
+  at   = 0
+  type = "u16-be"
+  name = "key"
+
+[[example]]
+source = "tests/fixtures/gameserver/server-viewport-destroy-14.hex"
+bytes  = "C1 06 14 01 02 EE"
+value  = { objects = [{ key = 0x02EE }] }

@@ -1,0 +1,140 @@
+use protocol::profiles::WriteError;
+use protocol::profiles::webzen_1_02i::MAX_CHARACTER_NAME_BYTES;
+use protocol::profiles::webzen_1_02i::game::{CharacterList, CharacterListCharacter, Notice, PlayersAppear};
+use protocol::{Packet, TextEncoding};
+
+#[test]
+fn writes_a_notice_in_the_captured_chat_format() {
+    let notice = Notice {
+        text: "Bienvenido a Mu Baires 3".to_owned(),
+    };
+    let packet = notice.write(TextEncoding::Ascii).unwrap();
+    let fixture = include_str!("../../../tests/fixtures/gameserver/server-notice-0d.hex");
+    assert_eq!(packet.as_bytes(), fixture_bytes(fixture).unwrap());
+}
+
+#[test]
+fn a_notice_uses_the_servers_encoding() {
+    let notice = Notice {
+        text: "sesión".to_owned(),
+    };
+
+    assert_eq!(
+        notice.write(TextEncoding::Windows1252).unwrap().as_bytes(),
+        [
+            0xC1, 20, 0x0D, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, b's', b'e', b's', b'i', 0xF3, b'n', 0
+        ]
+    );
+}
+
+#[test]
+fn a_notice_with_an_unencodable_accent_is_refused() {
+    let notice = Notice {
+        text: "sesión".to_owned(),
+    };
+
+    assert_eq!(
+        notice.write(TextEncoding::Ascii),
+        Err(WriteError::UnencodableText {
+            message: "Notice",
+            field: "text",
+            encoding: TextEncoding::Ascii,
+        })
+    );
+}
+
+#[test]
+fn a_notice_can_fill_a_short_packet() {
+    let notice = Notice { text: "ó".repeat(241) };
+
+    assert_eq!(notice.write(TextEncoding::Windows1252).unwrap().as_bytes().len(), 255);
+}
+
+#[test]
+fn a_notice_too_long_after_encoding_is_refused() {
+    let notice = Notice { text: "ó".repeat(121) };
+
+    assert_eq!(
+        notice.write(TextEncoding::Utf8),
+        Err(WriteError::TextTooLong {
+            message: "Notice",
+            field: "text",
+            length: 242,
+            max: 241,
+        })
+    );
+}
+
+#[test]
+fn a_notice_does_not_write_an_embedded_terminator() {
+    let notice = Notice {
+        text: "A\0B".to_owned(),
+    };
+
+    assert_eq!(
+        notice.write(TextEncoding::Ascii),
+        Err(WriteError::EmbeddedNul {
+            message: "Notice",
+            field: "text",
+        })
+    );
+}
+
+#[test]
+fn a_player_appears_with_its_name_in_the_servers_encoding() {
+    let fixture = include_str!("../../../tests/fixtures/gameserver/server-viewport-create-12.hex");
+    let bytes = fixture_bytes(fixture).unwrap();
+    let packet = Packet::long(0x12, &bytes[4..]).unwrap();
+    let mut appearing = PlayersAppear::read(&packet, TextEncoding::Ascii).unwrap().unwrap();
+    appearing.players[0].name = "José".to_owned();
+    let packet = appearing.write(TextEncoding::Windows1252).unwrap();
+
+    assert_eq!(&packet.as_bytes()[33..43], b"Jos\xE9\0\0\0\0\0\0");
+}
+
+#[test]
+fn the_character_list_observes_the_profiles_name_limit() {
+    let mut list = CharacterList {
+        highest_class: 4,
+        characters: vec![CharacterListCharacter {
+            slot: 0,
+            name: "ó".repeat(MAX_CHARACTER_NAME_BYTES),
+            level: 1,
+            flags: 0,
+            class: 0,
+            equipment: vec![0; 17],
+            guild_status: 0,
+        }],
+    };
+    assert!(list.write(TextEncoding::Windows1252).is_ok());
+
+    list.characters[0].name.push('ó');
+    assert!(matches!(
+        list.write(TextEncoding::Windows1252),
+        Err(WriteError::TextTooLong { .. })
+    ));
+}
+
+#[test]
+fn a_notice_can_be_read_from_the_capture() {
+    let fixture = include_str!("../../../tests/fixtures/gameserver/server-notice-0d.hex");
+    let packet = Packet::short(0x0D, &fixture_bytes(fixture).unwrap()[3..]).unwrap();
+
+    assert_eq!(
+        Notice::read(&packet, TextEncoding::Ascii),
+        Ok(Some(Notice {
+            text: "Bienvenido a Mu Baires 3".to_owned(),
+        }))
+    );
+}
+
+fn fixture_bytes(fixture: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    fixture
+        .lines()
+        .find(|line| !line.starts_with('#'))
+        .ok_or("fixture contains no packet")?
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| Ok(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?))
+        .collect()
+}
