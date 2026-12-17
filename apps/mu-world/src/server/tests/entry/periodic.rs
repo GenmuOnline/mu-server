@@ -9,6 +9,8 @@ use super::reentry::{enter, reservation, select_knight, walk_east};
 use super::wire::Wire;
 use super::{Server, Simulation, WAIT, example, login, receive, send, start_with_config};
 
+mod crash;
+
 async fn jump(seconds: u64) {
     pause();
     advance(Duration::from_secs(seconds)).await;
@@ -26,11 +28,9 @@ async fn start(
 
 async fn block_first_save(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
     let mut lock = pool.begin().await?;
-    let blocker: i32 = sqlx::query_scalar(
-        "SELECT pg_backend_pid() FROM characters WHERE name = 'Knight' FOR UPDATE",
-    )
-    .fetch_one(&mut *lock)
-    .await?;
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM characters WHERE name = 'Knight' FOR UPDATE")
+        .fetch_one(&mut *lock)
+        .await?;
     // Locate the random first deadline to within ten seconds without replacing the production clock.
     jump(20).await;
     for _ in 0..8 {
@@ -69,11 +69,10 @@ async fn turn(client: &mut Wire, facing: u8) -> Result<(), protocol::PacketError
 async fn wait_for_facing(pool: &PgPool, facing: i16, version: i64) -> Result<(), sqlx::Error> {
     let saved = timeout(WAIT, async {
         loop {
-            let row: (i16, i64) = sqlx::query_as(
-                "SELECT facing_direction, save_version FROM characters WHERE name = 'Knight'",
-            )
-            .fetch_one(pool)
-            .await?;
+            let row: (i16, i64) =
+                sqlx::query_as("SELECT facing_direction, save_version FROM characters WHERE name = 'Knight'")
+                    .fetch_one(pool)
+                    .await?;
             if row.0 == facing {
                 return Ok::<_, sqlx::Error>(row);
             }
@@ -81,17 +80,13 @@ async fn wait_for_facing(pool: &PgPool, facing: i16, version: i64) -> Result<(),
         }
     })
     .await
-    .unwrap_or_else(|_| {
-        panic!("the latest position must be saved without waiting another minute")
-    })?;
+    .unwrap_or_else(|_| panic!("the latest position must be saved without waiting another minute"))?;
     assert_eq!(saved, (facing, version));
     Ok(())
 }
 
 #[sqlx::test]
-async fn two_deadlines_during_one_write_save_only_the_latest_turn_as_soon_as_it_finishes(
-    pool: PgPool,
-) {
+async fn two_deadlines_during_one_write_save_only_the_latest_turn_as_soon_as_it_finishes(pool: PgPool) {
     let (server, simulation, address, _) = start(&pool).await.unwrap();
     let (mut player, _) = enter(address).await.unwrap();
     walk_east(&mut player).await.unwrap();
@@ -109,18 +104,11 @@ async fn two_deadlines_during_one_write_save_only_the_latest_turn_as_soon_as_it_
 }
 
 #[sqlx::test]
-async fn reconnecting_keeps_the_next_deadline_and_an_idle_interval_does_not_bump_the_version(
-    pool: PgPool,
-) {
+async fn reconnecting_keeps_the_next_deadline_and_an_idle_interval_does_not_bump_the_version(pool: PgPool) {
     let (server, simulation, address, account) = start(&pool).await.unwrap();
     let (mut player, _) = enter(address).await.unwrap();
     walk_east(&mut player).await.unwrap();
-    block_first_save(&pool)
-        .await
-        .unwrap()
-        .commit()
-        .await
-        .unwrap();
+    block_first_save(&pool).await.unwrap().commit().await.unwrap();
     wait_for_facing(&pool, 7, 1).await.unwrap();
     jump(40).await;
     drop(player);
@@ -130,12 +118,11 @@ async fn reconnecting_keeps_the_next_deadline_and_an_idle_interval_does_not_bump
     turn(&mut returned, 3).await.unwrap();
     // The original deadline passes before even the earliest new draw at 30 seconds.
     jump(5).await;
-    let before: (i16, i64) = sqlx::query_as(
-        "SELECT facing_direction, save_version FROM characters WHERE name = 'Knight'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let before: (i16, i64) =
+        sqlx::query_as("SELECT facing_direction, save_version FROM characters WHERE name = 'Knight'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(before, (7, 1));
     jump(16).await;
     wait_for_facing(&pool, 3, 2).await.unwrap();
