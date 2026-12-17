@@ -27,8 +27,9 @@ pub enum AfterSave {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveResult {
+    /// During recovery, the expected revision means no commit and a matching next revision confirms it.
     Saved(SaveVersion),
-    /// The character has a newer saved position.
+    /// The stored position or revision conflicts with this request.
     Stale,
     /// The world, the session or the selected character changed.
     NotPlaying,
@@ -48,7 +49,7 @@ impl Database {
             .begin()
             .await
             .map_err(|error| classify("save_position", &error))?;
-        let Some(owner) = lock_selection(&mut transaction, run, token, save.character).await? else {
+        let Some(owner) = lock_selection(&mut transaction, run, token, save.character, "save_position").await? else {
             return Ok(SaveResult::NotPlaying);
         };
         let Some(version) = write_position(&mut transaction, owner, save).await? else {
@@ -61,6 +62,53 @@ impl Database {
             .map_err(|error| classify("save_position", &error))?;
         Ok(SaveResult::Saved(version))
     }
+
+    /// Resolves an uncertain save without writing or releasing the session.
+    pub async fn recover_position(
+        &self,
+        run: RunId,
+        token: SessionToken,
+        attempted: PositionSave,
+    ) -> Result<SaveResult, StorageError> {
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await
+            .map_err(|error| classify("recover_position", &error))?;
+        let Some(owner) = lock_selection(&mut transaction, run, token, attempted.character, "recover_position").await?
+        else {
+            return Ok(SaveResult::NotPlaying);
+        };
+        // A separate statement sees the commit that released the selection lock.
+        let stored = sqlx::query!(
+            "SELECT save_version, map_number, position_x, position_y, facing_direction
+             FROM characters
+             WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL",
+            attempted.character.0,
+            owner.0,
+        )
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|error| classify("recover_position", &error))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| classify("recover_position", &error))?;
+        let Some(stored) = stored else {
+            return Ok(SaveResult::NotPlaying);
+        };
+        let actual = SaveVersion(stored.save_version);
+        let position = attempted.position;
+        let matches = stored.map_number == i16::from(position.map_number)
+            && stored.position_x == i16::from(position.x)
+            && stored.position_y == i16::from(position.y)
+            && stored.facing_direction == i16::from(position.facing_direction);
+        if actual == attempted.expected || (actual.immediately_follows(attempted.expected) && matches) {
+            Ok(SaveResult::Saved(actual))
+        } else {
+            Ok(SaveResult::Stale)
+        }
+    }
 }
 
 async fn lock_selection(
@@ -68,6 +116,7 @@ async fn lock_selection(
     run: RunId,
     token: SessionToken,
     character: CharacterId,
+    operation: &str,
 ) -> Result<Option<AccountId>, StorageError> {
     // Lock the world before the selection, in the same order as a takeover.
     sqlx::query_scalar!(
@@ -87,7 +136,7 @@ async fn lock_selection(
     .fetch_optional(connection)
     .await
     .map(|owner| owner.map(AccountId))
-    .map_err(|error| classify("save_position", &error))
+    .map_err(|error| classify(operation, &error))
 }
 
 async fn write_position(

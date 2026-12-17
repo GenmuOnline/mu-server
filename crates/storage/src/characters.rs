@@ -14,6 +14,13 @@ pub struct CharacterId(pub(crate) i64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SaveVersion(pub(crate) i64);
 
+impl SaveVersion {
+    /// Checks whether exactly one save committed since the previous version.
+    pub(crate) fn immediately_follows(self, previous: Self) -> bool {
+        previous.0.checked_add(1) == Some(self.0)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharacterSummary {
     pub id: CharacterId,
@@ -509,3 +516,14 @@ fn read_integer<T: TryFrom<N>, N: Copy + std::fmt::Display>(column: &str, value:
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[test]
+fn only_the_next_save_version_immediately_follows_the_previous_one() {
+    assert!(SaveVersion(1).immediately_follows(SaveVersion(0)));
+    assert!(!SaveVersion(1).immediately_follows(SaveVersion(1)));
+    assert!(!SaveVersion(3).immediately_follows(SaveVersion(1)));
+    assert!(!SaveVersion(0).immediately_follows(SaveVersion(1)));
+    assert!(SaveVersion(i64::MAX).immediately_follows(SaveVersion(i64::MAX - 1)));
+    assert!(!SaveVersion(i64::MAX).immediately_follows(SaveVersion(i64::MAX)));
+    assert!(!SaveVersion(i64::MIN).immediately_follows(SaveVersion(i64::MAX)));
+}
