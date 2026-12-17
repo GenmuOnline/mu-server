@@ -292,10 +292,14 @@ impl GameSession {
             Ok(Some(ClientMessage::Keepalive(_))) => Flow::Reply(Vec::new()),
             Ok(Some(ClientMessage::SelectCharacter(request))) => self.enter(&request.name).await,
             Ok(Some(ClientMessage::Walk(walk))) => {
-                let (State::LoggedIn(_, _, Some(playing)), Some(slot)) = (&mut self.state, &self.slot) else {
+                let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
                     return Flow::Close(CloseReason::BadPacket);
                 };
-                self.services.game.playing.walk(playing, slot.index(), walk)
+                self.services
+                    .game
+                    .playing
+                    .walk(presence, playing, slot.index(), walk)
+                    .await
             }
             Ok(Some(ClientMessage::QuestStateRequest(_))) if matches!(self.state, State::LoggedIn(_, _, Some(_))) => {
                 crate::playing::PlayingService::quests()

@@ -934,7 +934,7 @@ fn nothing_is_created_or_deleted_while_the_database_does_not_answer()   // and t
 
 - **Al elegir personaje:** se lee de la base, fuera del hilo, y solo si es de la cuenta. Entra al mundo y recibe, en este orden, la entrada (`F3 03`, cifrada) y el inventario (`F3 10`, cifrado y vacío). Al `A0` del cliente se le contesta sin misiones.
 - **`Appeared`** sale como `12` y **`Disappeared`** como `14`. **`Walking`** sale como `D3`, también para el que camina. **`WalkRefused`**, como lo que manda el GameServer en ese caso: el mismo `D3`, con la celda donde estaba el jugador, sin ningún aviso aparte.
-- Al recibir un pedido de movimiento, contar el intervalo mínimo configurado desde el último pedido que pasó este control (100 ms en la primera generación), según [la evidencia](../evidencia/gameserver.md#lo-que-no-es-paquete). Los pedidos que llegan antes del mínimo se ignoran sin responder.
+- Al recibir un pedido de movimiento, contar el intervalo mínimo configurado desde el último pedido que pasó este control (100 ms en la primera generación), según [la evidencia](../evidencia/gameserver.md#lo-que-no-es-paquete). Los pedidos que llegan antes del mínimo se ignoran sin responder. Al retomar un personaje retenido se conserva el instante del último pedido admitido.
 - El número de cada jugador en los paquetes es el que se le dio en el saludo; se reusa. `PlayerId` no viaja.
 - No se manda la comprobación del ejecutable (`03`): se anota en `docs/differences.md`.
 

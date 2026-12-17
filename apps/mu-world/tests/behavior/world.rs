@@ -244,6 +244,29 @@ async fn a_walk_request_inside_the_receive_interval_is_ignored(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_reconnected_player_keeps_the_walk_receive_interval(pool: PgPool) {
+    let generation = Generation::copy("retain-walk-interval");
+    let maps = include_str!("../../../../generations/season-1/content/maps.toml");
+    generation.write(
+        "content/maps.toml",
+        &maps.replace("walk_receive_milliseconds = 100", "walk_receive_milliseconds = 60000"),
+    );
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    let running = start(&pool, "retain-walk-interval", "", |config| generation.apply(config)).await;
+    let mut first = Player::login(&running, "Player", false).await;
+    first.enter("Knight", OPEN_CELL).await;
+    let turn = Packet::short(0xd3, &[OPEN_CELL[0], OPEN_CELL[1], 0x30]).unwrap();
+    first.client.send(turn).await;
+    first.sees_move(first.key, OPEN_CELL, 0x30).await;
+    drop(first);
+
+    let mut returned = Player::login(&running, "Player", false).await;
+    returned.enter("Knight", OPEN_CELL).await;
+    returned.step_east(OPEN_CELL, false).await;
+    returned.client.expect_silence(Duration::from_millis(400)).await;
+}
+
+#[sqlx::test]
 async fn a_thousand_walks_in_a_second_close_only_that_client(pool: PgPool) {
     seed(&pool, "Second", "Watcher", FAR_CELL).await;
     let (running, mut first) = one_player(&pool, "walk-flood", OPEN_CELL, false).await;

@@ -680,8 +680,20 @@ impl PresenceSession {
             self.presence.remove_player(Some(player));
             return false;
         }
-        *playing = Some(Playing::Active(Arc::new(Played { player, character })));
+        *playing = Some(Playing::Active(Arc::new(Played {
+            player,
+            character: Arc::new(character),
+            last_walk: None,
+        })));
         true
+    }
+
+    pub(crate) async fn admit_walk(&self, now: Instant, interval: Duration) -> bool {
+        let mut playing = self.link.playing.lock().await;
+        let Some(Playing::Active(played)) = playing.as_mut() else {
+            return false;
+        };
+        !self.link.gone.is_cancelled() && admit_walk(&mut Arc::make_mut(played).last_walk, now, interval)
     }
 
     pub(crate) fn pong(&self) {
@@ -695,6 +707,14 @@ impl PresenceSession {
     pub(crate) fn disconnect(self, cut: Cut) {
         self.link.disconnect(cut);
     }
+}
+
+fn admit_walk(last: &mut Option<Instant>, now: Instant, interval: Duration) -> bool {
+    if last.is_some_and(|last| now.duration_since(last) < interval) {
+        return false;
+    }
+    *last = Some(now);
+    true
 }
 
 impl Drop for PresenceSession {

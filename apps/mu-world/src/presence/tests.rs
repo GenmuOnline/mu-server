@@ -9,7 +9,17 @@ use tokio_util::sync::CancellationToken;
 use super::jobs::{Jobs, database_deadline, retry_close};
 use super::owners::grace_is_open;
 use super::probe::{Answer, Probe};
-use super::{PresenceLimits, stale_world};
+use super::{PresenceLimits, admit_walk, stale_world};
+
+#[test]
+fn ignored_walks_do_not_postpone_the_next_accepted_request() {
+    let first = Instant::now();
+    let interval = Duration::from_millis(100);
+    let mut last = None;
+    assert!(admit_walk(&mut last, first, interval));
+    assert!(!admit_walk(&mut last, first + Duration::from_millis(99), interval));
+    assert!(admit_walk(&mut last, first + interval, interval));
+}
 
 #[tokio::test(start_paused = true)]
 async fn a_silent_connection_has_two_chances_over_six_seconds() {

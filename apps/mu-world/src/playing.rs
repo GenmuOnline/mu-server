@@ -37,17 +37,6 @@ pub(crate) struct PlayingService {
 pub(crate) struct Playing {
     pub(crate) player: PlayerId,
     character: CharacterId,
-    last_walk: Option<Instant>,
-}
-
-impl Playing {
-    fn new(player: PlayerId, character: CharacterId) -> Self {
-        Self {
-            player,
-            character,
-            last_walk: None,
-        }
-    }
 }
 
 impl PlayingService {
@@ -79,7 +68,7 @@ impl PlayingService {
             })
             .await
         {
-            Resume::Resumed(player, character) => return Ok(Playing::new(player, character)),
+            Resume::Resumed(player, character) => return Ok(Playing { player, character }),
             Resume::Unavailable => return Err(Flow::Close(CloseReason::Refused)),
             Resume::Missing => {}
         }
@@ -137,7 +126,10 @@ impl PlayingService {
                 warn!(%problem, "cannot place character in the world");
                 Flow::Close(CloseReason::Refused)
             })?;
-        let playing = Playing::new(joining.player(), character.id);
+        let playing = Playing {
+            player: joining.player(),
+            character: character.id,
+        };
         if !presence.entered(character, playing.player).await {
             return Err(Flow::Close(CloseReason::Refused));
         }
@@ -168,9 +160,9 @@ impl PlayingService {
         })
     }
 
-    pub(crate) fn walk(&self, playing: &mut Playing, index: u16, walk: Walk) -> Flow {
+    pub(crate) async fn walk(&self, presence: &PresenceSession, playing: &Playing, index: u16, walk: Walk) -> Flow {
         tracing::trace!(character = ?playing.character, player_index = index, "received walk request");
-        if !admit_walk(&mut playing.last_walk, Instant::now(), self.walk_receive_interval) {
+        if !presence.admit_walk(Instant::now(), self.walk_receive_interval).await {
             return Flow::Ignore;
         }
         let Some(path) = walk_path(walk) else {
@@ -213,14 +205,6 @@ fn reply(packet: Result<Packet, WriteError>) -> Flow {
 
 fn log_write_failure(problem: &WriteError) {
     error!(%problem, "cannot write playing packet");
-}
-
-fn admit_walk(last: &mut Option<Instant>, now: Instant, interval: Duration) -> bool {
-    if last.is_some_and(|last| now.duration_since(last) < interval) {
-        return false;
-    }
-    *last = Some(now);
-    true
 }
 
 fn walk_path(walk: Walk) -> Option<Path> {

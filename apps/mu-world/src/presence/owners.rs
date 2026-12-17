@@ -63,9 +63,11 @@ pub(super) enum OwnerState {
     Detached(Detached),
 }
 
+#[derive(Clone)]
 pub(super) struct Played {
     pub(super) player: PlayerId,
-    pub(super) character: StoredCharacter,
+    pub(super) character: Arc<StoredCharacter>,
+    pub(super) last_walk: Option<Instant>,
 }
 
 pub(super) enum Playing {
