@@ -1,12 +1,23 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]
-pub(super) struct Probe(Mutex<Option<oneshot::Sender<()>>>);
+pub(super) struct Probe {
+    reply: Mutex<Option<oneshot::Sender<()>>>,
+    busy: watch::Sender<bool>,
+}
+
+pub(super) struct ActiveRequest<'a>(&'a watch::Sender<bool>);
+
+impl Drop for ActiveRequest<'_> {
+    fn drop(&mut self) {
+        self.0.send_replace(false);
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Answer {
@@ -16,8 +27,13 @@ pub(super) enum Answer {
 }
 
 impl Probe {
+    pub(super) fn handling_request(&self) -> ActiveRequest<'_> {
+        self.busy.send_replace(true);
+        ActiveRequest(&self.busy)
+    }
+
     pub(super) fn reply(&self) {
-        if let Some(waiting) = self.0.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        if let Some(waiting) = self.reply.lock().unwrap_or_else(PoisonError::into_inner).take() {
             let _ = waiting.send(());
         }
     }
@@ -30,9 +46,9 @@ impl Probe {
         send: impl Fn() -> bool,
     ) -> Answer {
         let (reply, mut heard) = oneshot::channel();
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(reply);
-        let answer = Self::wait(wait, cancelled, disconnected, send, &mut heard).await;
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        *self.reply.lock().unwrap_or_else(PoisonError::into_inner) = Some(reply);
+        let answer = Self::wait(wait, cancelled, disconnected, send, (&mut heard, self.busy.subscribe())).await;
+        self.reply.lock().unwrap_or_else(PoisonError::into_inner).take();
         answer
     }
 
@@ -41,7 +57,7 @@ impl Probe {
         cancelled: &CancellationToken,
         disconnected: &CancellationToken,
         send: impl Fn() -> bool,
-        heard: &mut oneshot::Receiver<()>,
+        (heard, mut busy): (&mut oneshot::Receiver<()>, watch::Receiver<bool>),
     ) -> Answer {
         for _ in 0..2 {
             if cancelled.is_cancelled() {
@@ -55,9 +71,18 @@ impl Probe {
                 () = cancelled.cancelled() => return Answer::Cancelled,
                 () = disconnected.cancelled() => break,
                 Ok(()) = &mut *heard => return Answer::Alive,
-                () = sleep(wait) => {}
+                () = reply_window(wait, &mut busy) => {}
             }
         }
         Answer::Silent
+    }
+}
+
+async fn reply_window(wait: Duration, busy: &mut watch::Receiver<bool>) {
+    sleep(wait).await;
+    if *busy.borrow() {
+        // The same connection task dispatches the buffered reply after the request ends.
+        let _ = busy.wait_for(|busy| !busy).await;
+        sleep(wait).await;
     }
 }

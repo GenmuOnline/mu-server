@@ -68,6 +68,7 @@ pub(super) enum OwnerState {
 pub(super) struct Played {
     pub(super) player: PlayerId,
     pub(super) character: Arc<StoredCharacter>,
+    pub(super) last_walk: Option<Instant>,
     pub(super) settings: CachedSettings,
 }
 

@@ -40,7 +40,7 @@ database_notice = "The database cannot check your account right now"
 
 [presence]
 ping_wait_seconds = 3         # two probes before replacing an unresponsive connection
-world_stale_seconds = 120     # another world's last heartbeat
+world_stale_seconds = 120     # observe missing heartbeats with the local database connection healthy
 reconnect_seconds = 60        # keep a disconnected character visible and stationary
 safe_zone_seconds = 10
 leave_seconds = 5             # delay before an explicit exit

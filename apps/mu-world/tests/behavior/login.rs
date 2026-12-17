@@ -120,6 +120,21 @@ async fn a_login_in_clear_is_closed(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_client_greeted_before_the_countdown_cannot_log_in_during_it(pool: PgPool) {
+    account(&pool, "Player").await;
+    let mut running = start(&pool, "login-during-shutdown", "", |config| config).await;
+    let mut client = greet(&running).await;
+    type_into(&mut running, "shutdown 30\n");
+    assert_eq!(client.receive().await.code(), 0x0d);
+
+    client.login("Player", PASSWORD, VERSION, true).await;
+
+    client.expect_login_result(4).await;
+    let world = wait_for_listed(&database_of(&pool).await, |world| !world.is_accepting_players).await;
+    assert_eq!(world.player_count, 0);
+}
+
+#[sqlx::test]
 async fn a_full_world_says_so(pool: PgPool) {
     account(&pool, "First").await;
     account(&pool, "Second").await;

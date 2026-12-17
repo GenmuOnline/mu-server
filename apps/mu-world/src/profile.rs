@@ -100,9 +100,6 @@ fn appeared_player(
         warn!(class = %sighting.class.0, "cannot show unsupported player class");
         return None;
     };
-    if !name_fits(&sighting.name, encoding) {
-        return None;
-    }
     Some(PlayersAppearPlayer {
         key,
         x: sighting.cell.x,
@@ -110,21 +107,25 @@ fn appeared_player(
         class_and_state: class | NORMAL_STATE,
         equipment: vec![0; 17],
         effects: 0,
-        name: sighting.name,
+        name: visible_name(sighting.player, sighting.name, encoding)?,
         target_x: sighting.target.x,
         target_y: sighting.target.y,
         facing_and_pk: (direction_byte(sighting.facing) << 4) | NORMAL_PK,
     })
 }
 
-fn name_fits(name: &str, encoding: TextEncoding) -> bool {
-    let reason = match encoding.encode(name) {
-        None => "text is unencodable",
-        Some(bytes) if bytes.len() > MAX_CHARACTER_NAME_BYTES => "encoded text exceeds the name field",
-        Some(_) => return true,
-    };
-    warn!(%encoding, reason, "cannot show player whose name cannot be sent");
-    false
+fn visible_name(player: PlayerId, name: String, encoding: TextEncoding) -> Option<String> {
+    if name_fits(&name, encoding) {
+        return Some(name);
+    }
+    warn!(?player, %encoding, "cannot show player whose name cannot be sent");
+    None
+}
+
+pub(crate) fn name_fits(name: &str, encoding: TextEncoding) -> bool {
+    encoding
+        .encode(name)
+        .is_some_and(|bytes| !bytes.is_empty() && bytes.len() <= MAX_CHARACTER_NAME_BYTES && !bytes.contains(&0))
 }
 
 fn direction_byte(facing: Direction) -> u8 {

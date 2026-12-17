@@ -4,9 +4,10 @@ use protocol::Packet;
 use sqlx::PgPool;
 use storage::{Creation, NewCharacter};
 
-use crate::login::{VERSION, start};
+use crate::characters::Generation;
+use crate::login::{VERSION, greet, start};
 use crate::program::Running;
-use crate::support::{Client, PASSWORD, WAIT, account, database_of};
+use crate::support::{Client, PASSWORD, WAIT, account, database_of, wait_for_listed};
 
 pub(super) const OPEN_CELL: [u8; 2] = [0xb2, 0x74];
 const NEXT_CELL: [u8; 2] = [0xb3, 0x74];
@@ -243,6 +244,29 @@ async fn a_walk_request_inside_the_receive_interval_is_ignored(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_reconnected_player_keeps_the_walk_receive_interval(pool: PgPool) {
+    let generation = Generation::copy("retain-walk-interval");
+    let maps = include_str!("../../../../generations/season-1/content/maps.toml");
+    generation.write(
+        "content/maps.toml",
+        &maps.replace("walk_receive_milliseconds = 100", "walk_receive_milliseconds = 60000"),
+    );
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    let running = start(&pool, "retain-walk-interval", "", |config| generation.apply(config)).await;
+    let mut first = Player::login(&running, "Player", false).await;
+    first.enter("Knight", OPEN_CELL).await;
+    let turn = Packet::short(0xd3, &[OPEN_CELL[0], OPEN_CELL[1], 0x30]).unwrap();
+    first.client.send(turn).await;
+    first.sees_move(first.key, OPEN_CELL, 0x30).await;
+    drop(first);
+
+    let mut returned = Player::login(&running, "Player", false).await;
+    returned.enter("Knight", OPEN_CELL).await;
+    returned.step_east(OPEN_CELL, false).await;
+    returned.client.expect_silence(Duration::from_millis(400)).await;
+}
+
+#[sqlx::test]
 async fn a_thousand_walks_in_a_second_close_only_that_client(pool: PgPool) {
     seed(&pool, "Second", "Watcher", FAR_CELL).await;
     let (running, mut first) = one_player(&pool, "walk-flood", OPEN_CELL, false).await;
@@ -297,6 +321,46 @@ async fn someone_who_comes_back_in_time_is_where_it_walked_to(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn only_the_retained_account_can_rejoin_a_full_world(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    account(&pool, "Second").await;
+    let running = start(&pool, "reserved-place", "", |config| {
+        config.replace("max_players = 100", "max_players = 1")
+    })
+    .await;
+    let mut first = Player::login(&running, "Player", false).await;
+    first.enter("Knight", OPEN_CELL).await;
+    drop(first);
+
+    let mut other = greet(&running).await;
+    other.login("Second", PASSWORD, VERSION, true).await;
+    other.expect_login_result(4).await;
+    wait_for_listed(&database_of(&pool).await, |world| world.player_count == 1).await;
+    let mut returned = Player::login(&running, "Player", false).await;
+    returned.enter("Knight", OPEN_CELL).await;
+}
+
+#[sqlx::test]
+async fn a_retained_place_becomes_available_when_grace_expires(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    account(&pool, "Second").await;
+    let running = start(&pool, "expired-place", "[presence]\nreconnect_seconds = 1", |config| {
+        config.replace("max_players = 100", "max_players = 1")
+    })
+    .await;
+    let database = database_of(&pool).await;
+    let mut first = Player::login(&running, "Player", false).await;
+    first.enter("Knight", OPEN_CELL).await;
+    wait_for_listed(&database, |world| world.player_count == 1).await;
+    let departed = Instant::now();
+    drop(first);
+
+    wait_for_listed(&database, |world| world.player_count == 0).await;
+    assert!(departed.elapsed() >= Duration::from_secs(1));
+    let _admitted = Player::login(&running, "Second", false).await;
+}
+
+#[sqlx::test]
 async fn someone_who_does_not_come_back_is_seen_to_leave_after_60_seconds(pool: PgPool) {
     let (running, first, mut watcher) = neighbors(&pool, "expire-outside-town", OPEN_CELL).await;
     let departed = Instant::now();
@@ -333,7 +397,7 @@ async fn in_a_safe_zone_it_leaves_after_10_seconds(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn empty_mana_is_preserved_on_entry(pool: PgPool) {
+async fn empty_mana_enters_as_one_point(pool: PgPool) {
     let (_running, mut player) = one_player(&pool, "empty-mana", OPEN_CELL, false).await;
     sqlx::query("UPDATE characters SET current_mana = 0 WHERE name = 'Knight'")
         .execute(&pool)
@@ -341,7 +405,43 @@ async fn empty_mana_is_preserved_on_entry(pool: PgPool) {
         .unwrap();
     player.select("Knight").await;
     let entry = player.client.receive().await;
-    assert_eq!(&entry.as_bytes()[30..34], &[0, 0, 20, 0]);
+    // gObjSetCharacter raises empty mana to one on entry (user.cpp:1348–1351).
+    assert_eq!(&entry.as_bytes()[30..34], &[1, 0, 20, 0]);
+}
+
+#[sqlx::test]
+async fn entry_uses_the_generations_growth_and_bp_weights(pool: PgPool) {
+    let generation = Generation::copy("resource-growth");
+    generation.write(
+        "content/classes.toml",
+        r#"[[class]]
+key = "dark_knight"
+strength = 28
+agility = 20
+vitality = 25
+energy = 10
+command = 0
+health = 110.0
+mana = 20.0
+start_map = 0
+start_cell = { x = 133, y = 127 }
+health_per_level = 5.0
+mana_per_level = 3.0
+health_per_vitality = 4.0
+mana_per_energy = 5.0
+bp_weights = [0, 100, 0, 0, 0]
+"#,
+    );
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("UPDATE characters SET level = 3, vitality = 29, energy = 12 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let running = start(&pool, "resource-growth", "", |config| generation.apply(config)).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.select("Knight").await;
+    let entry = player.client.receive().await;
+    assert_eq!(&entry.as_bytes()[26..38], &[110, 0, 136, 0, 20, 0, 36, 0, 10, 0, 20, 0]);
 }
 
 #[sqlx::test]

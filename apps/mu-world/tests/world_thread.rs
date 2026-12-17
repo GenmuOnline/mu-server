@@ -68,6 +68,66 @@ async fn only_the_player_overflowing_the_movement_queue_is_disconnected() {
 }
 
 #[tokio::test]
+async fn walks_waiting_for_a_busy_world_count_towards_the_players_limit() {
+    let mut server = Server::start().await;
+    let (alice, _alice_socket, outbox) = server.enter_with_outbox("Alice", 1).await;
+    let (bob, _bob_socket) = server.enter("Bobby", 2).await;
+
+    let count = server.world.subscribe_player_count();
+    {
+        // Hold up publication of Bobby's departure until all three walks are waiting.
+        let _pause = count.borrow();
+        server.world.send(ToWorld::Leave { player: bob }).unwrap();
+        for facing in [Direction::East, Direction::South, Direction::West] {
+            server.walk(alice, facing);
+            server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+        }
+        assert!(outbox.is_closed(), "the third pending walk must close the connection");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_turn_frees_only_the_walk_slots_it_uses() {
+    let mut server = Server::start().await;
+    let (alice, mut socket, outbox) = server.enter_with_outbox("Alice", 1).await;
+    server.walk(alice, Direction::East);
+    server.walk(alice, Direction::South);
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    assert_eq!(read_bytes(&mut socket, 8).await, movement(1, 0x30));
+
+    server.walk(alice, Direction::West);
+    assert!(!outbox.is_closed());
+    server.walk(alice, Direction::North);
+    assert!(outbox.is_closed());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_reattached_player_has_a_fresh_movement_queue() {
+    let mut server = Server::start().await;
+    let (alice, _old_socket) = server.enter("Alice", 1).await;
+    server.walk(alice, Direction::North);
+    assert_eq!(server.world.detach(alice).await, Some(false));
+    let (_new_socket, outbox) = server.connect().await;
+    let position = server
+        .world
+        .reattach(alice, 3, outbox.clone(), |_| Some(Vec::new()))
+        .await
+        .unwrap();
+
+    for _ in 0..3 {
+        return_walk(&server.world, alice, 1, position.cell, Direction::North);
+    }
+    return_walk(&server.world, alice, 3, position.cell, Direction::East);
+    return_walk(&server.world, alice, 3, position.cell, Direction::South);
+    assert!(!outbox.is_closed());
+    return_walk(&server.world, alice, 3, position.cell, Direction::West);
+    assert!(outbox.is_closed());
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn nearby_players_see_the_greeting_index_and_encoded_name() {
     let mut server = Server::start().await;
     let (_, mut alice) = server.enter("Alice", 0x12c0).await;
@@ -327,13 +387,18 @@ impl Server {
     }
 
     async fn enter(&mut self, name: &str, player_index: u16) -> (PlayerId, TcpStream) {
+        let (player, socket, _) = self.enter_with_outbox(name, player_index).await;
+        (player, socket)
+    }
+
+    async fn enter_with_outbox(&mut self, name: &str, player_index: u16) -> (PlayerId, TcpStream, Outbox) {
         let (socket, outbox) = self.connect().await;
         let (entered, player) = oneshot::channel();
         self.world
             .send(ToWorld::Enter {
                 arrival: arrival(name),
                 player_index,
-                outbox,
+                outbox: outbox.clone(),
                 entered,
             })
             .unwrap_or_else(|error| panic!("send message to world: {error}"));
@@ -342,7 +407,7 @@ impl Server {
             .unwrap_or_else(|error| panic!("wait for arrival: {error}"))
             .unwrap_or_else(|error| panic!("world dropped the arrival reply: {error}"))
             .unwrap_or_else(|error| panic!("world rejected test arrival: {error}"));
-        (player, socket)
+        (player, socket, outbox)
     }
 
     fn walk(&self, player: PlayerId, facing: Direction) {

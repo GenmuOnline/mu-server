@@ -83,6 +83,7 @@ impl GameSession {
             return Flow::Close(CloseReason::CannotSend);
         };
         let keep_session = mode == 1;
+        let _request = presence.handling_character_request();
         match presence.leave_world(response, keep_session).await {
             Ok(true) if keep_session => {
                 *playing = None;

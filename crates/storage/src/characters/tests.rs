@@ -311,11 +311,12 @@ async fn a_replaced_session_cannot_create_a_character(pool: PgPool) {
     let owner = account(&database, "tester").await;
     let (previous, current) = replaced_session(&database, owner).await;
 
-    assert!(
+    assert_eq!(
         database
             .create_character_in_session(previous, owner, &starter("Anna"), 1)
             .await
-            .is_err()
+            .unwrap(),
+        Creation::SessionGone
     );
     assert!(matches!(
         database
@@ -333,11 +334,12 @@ async fn a_replaced_session_cannot_delete_a_character(pool: PgPool) {
     create(&database, owner, "Anna", 1).await;
     let (previous, current) = replaced_session(&database, owner).await;
 
-    assert!(
+    assert_eq!(
         database
             .delete_character_in_session(previous, owner, "Anna")
             .await
-            .is_err()
+            .unwrap(),
+        Deletion::SessionGone
     );
     assert_eq!(
         database
@@ -356,17 +358,19 @@ async fn a_session_cannot_edit_another_accounts_characters(pool: PgPool) {
     let anna = create(&database, other, "Anna", 5).await;
     let (_, token) = replaced_session(&database, owner).await;
 
-    assert!(
+    assert_eq!(
         database
             .create_character_in_session(token, other, &starter("Betsy"), 5)
             .await
-            .is_err()
+            .unwrap(),
+        Creation::SessionGone
     );
-    assert!(
+    assert_eq!(
         database
             .delete_character_in_session(token, other, "Anna")
             .await
-            .is_err()
+            .unwrap(),
+        Deletion::SessionGone
     );
     assert_eq!(database.list_characters(other).await.unwrap(), [anna]);
 }

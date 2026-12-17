@@ -1,21 +1,8 @@
-use std::time::Duration;
-
 use game::{Cell, Direction};
 use protocol::profiles::webzen_1_02i::game::Walk;
 use runtime::Flow;
-use tokio::time::Instant;
 
-use super::{PlayingService, admit_walk, walk_path};
-
-#[test]
-fn ignored_walks_do_not_postpone_the_next_accepted_request() {
-    let first = Instant::now();
-    let interval = Duration::from_millis(100);
-    let mut last = None;
-    assert!(admit_walk(&mut last, first, interval));
-    assert!(!admit_walk(&mut last, first + Duration::from_millis(99), interval));
-    assert!(admit_walk(&mut last, first + interval, interval));
-}
+use super::{PlayingService, walk_path};
 
 #[test]
 fn walking_translates_the_start_facing_and_steps_independently() {

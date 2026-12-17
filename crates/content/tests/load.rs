@@ -32,6 +32,11 @@ mana = 60.0
 start_map = 0
 start_cell = { x = 1, y = 1 }
 needs_a_character_of_level = 220
+health_per_level = 1.0
+mana_per_level = 1.0
+health_per_vitality = 3.0
+mana_per_energy = 2.0
+bp_weights = [20, 25, 30, 15, 0]
 ";
 
 struct Fixture(TestDirectory);
@@ -280,6 +285,48 @@ fn names_file_and_line_of_a_stat_out_of_range() -> io::Result<()> {
         error.contains("classes.toml:9: health must be finite and positive"),
         "{error}"
     );
+    Ok(())
+}
+
+#[test]
+fn requires_growth_for_each_class() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let (without_growth, _) = CLASSES.split_once("health_per_level").unwrap();
+    fixture.write("content/classes.toml", without_growth)?;
+    let error = load(fixture.path()).unwrap_err().to_string();
+    assert!(error.contains("health_per_level"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn rejects_negative_or_non_finite_growth_at_its_source_line() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    for (line, field, invalid) in [
+        (14, "health_per_level", "-1.0"),
+        (15, "mana_per_level", "inf"),
+        (16, "health_per_vitality", "-inf"),
+        (17, "mana_per_energy", "nan"),
+    ] {
+        let original = CLASSES.lines().find(|row| row.starts_with(field)).unwrap();
+        let classes = CLASSES.replace(original, &format!("{field} = {invalid}"));
+        fixture.write("content/classes.toml", &classes)?;
+        let error = load(fixture.path()).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("classes.toml:{line}: {field} must be finite and nonnegative")),
+            "{error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn requires_five_nonnegative_bp_weights() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    for weights in ["[-1, 0, 0, 0, 0]", "[10, 20, 30, 40]"] {
+        fixture.write("content/classes.toml", &CLASSES.replace("[20, 25, 30, 15, 0]", weights))?;
+        let error = load(fixture.path()).unwrap_err().to_string();
+        assert!(error.contains("classes.toml:18:"), "{error}");
+    }
     Ok(())
 }
 

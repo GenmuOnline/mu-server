@@ -65,6 +65,7 @@ pub enum Creation {
     Created(CharacterSummary),
     NameTaken,
     NoFreeSlot,
+    SessionGone,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -72,6 +73,7 @@ pub enum Deletion {
     Deleted,
     NotFound,
     InUse,
+    SessionGone,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -177,7 +179,9 @@ impl Database {
             .begin()
             .await
             .map_err(|error| classify("create_character", &error))?;
-        lock_character_account(&mut transaction, token, account, "create_character").await?;
+        if !lock_character_account(&mut transaction, token, account, "create_character").await? {
+            return Ok(Creation::SessionGone);
+        }
         let Some(slot) = free_slot(&mut transaction, account, slots).await? else {
             return Ok(Creation::NoFreeSlot);
         };
@@ -240,7 +244,9 @@ impl Database {
             .begin()
             .await
             .map_err(|error| classify("delete_character", &error))?;
-        lock_character_account(&mut transaction, token, account, "delete_character").await?;
+        if !lock_character_account(&mut transaction, token, account, "delete_character").await? {
+            return Ok(Deletion::SessionGone);
+        }
         let target = sqlx::query!(
             r#"SELECT id, EXISTS (
                    SELECT 1 FROM account_sessions WHERE character_id = characters.id
@@ -344,17 +350,12 @@ async fn lock_character_account(
     token: Option<SessionToken>,
     account: AccountId,
     operation: &str,
-) -> Result<(), StorageError> {
+) -> Result<bool, StorageError> {
     let Some(token) = token else {
-        return lock_account(connection, account).await;
+        lock_account(connection, account).await?;
+        return Ok(true);
     };
-    if lock_session_account(connection, token, operation).await? != Some(account) {
-        return Err(StorageError::Failed(format!(
-            "{operation}: the session no longer owns account {}",
-            account.0,
-        )));
-    }
-    Ok(())
+    Ok(lock_session_account(connection, token, operation).await? == Some(account))
 }
 
 #[expect(

@@ -246,6 +246,8 @@ El GameServer (`CGPCharDel`, `0x417680`) contesta él mismo, sin llegar a la bas
 
 Los campos de 2 y 4 bytes son little endian. Los de 2 bytes que el cliente lee en el offset 52 (`+0x34` a `+0x37`) **caen fuera del paquete**: no los manda nadie, y el cliente los toma de lo que haya en memoria (Q-C144). Ejemplos: [`client-enter-f303.hex`](../../../tests/fixtures/gameserver/client-enter-f303.hex) y [`server-enter-result-f303.hex`](../../../tests/fixtures/gameserver/server-enter-result-f303.hex). GameServer: `PMSG_CHARMAPJOINRESULT`, el mismo que el 0.97 de OpenMU (`paquetes.md`).
 
+Al cargar el personaje, `gObjSetCharacter` eleva la vida y el maná a 1 si están por debajo de ese valor (repack `7253ea15`, `user.cpp:1348–1351`). El paquete de entrada respeta el máximo de cada recurso.
+
 ### `F3 10`, el inventario — cable
 `C2 <largo:2> F3 10 <cantidad> <entrada:8>…`, **cifrado como C4** siempre, aunque sea corto: el GameServer lo arma con cabecera `C4` (leído: `DSProtocol.cpp`, el que manda `PMSG_INVENTORYLISTCOUNT`) y el cliente lee la cantidad en el byte 5, donde la pone un C2. `main.exe`: `0x4c55a0`. Cada entrada: el lugar (1 byte) y 7 bytes del ítem. El equipo del héroe sale de acá: del lugar 0 al 11 es el equipo; del 12 en adelante, el inventario. El cliente mira solo la cantidad y el stride de 8 (no mira el largo). Cable: 37 ítems, 6 + 37 · 8 = 302 bytes. Con una captura de 5 ítems (de otra sesión) mide 46. Ejemplo: [`server-inventory-f310.hex`](../../../tests/fixtures/gameserver/server-inventory-f310.hex).
 
@@ -367,6 +369,22 @@ Del GameServer (`DefaultClassInfo.cpp`, `Init`; leído). Son la vida y el maná 
 
 **El Dark Lord no tiene números propios.** El DataServer saca la clase del byte del cliente (la clase por 16) y, si es mayor que 3, **la deja en 1**: el Dark Lord nace con los números y el equipo del Dark Knight, y queda un aviso «Class over value» en el registro (leído, `0x40ba4d`). El GameServer escribe una quinta clase con los mismos números que el Magic Gladiator en un vector de 4 lugares. El [error 28](../errores-del-1.02i.md) fija los cinco atributos propios del Dark Lord. Para la generación inicial el usuario eligió 110 de vida y 60 de maná de la tabla del GameServer. Son ajustes por servidor.
 
+### Crecimiento y BP al entrar
+
+La generación declara en `content/classes.toml` el aumento por nivel, por cada punto de vitalidad o energía por encima del inicial y los cinco pesos del BP. Los aumentos deben ser finitos y no negativos. Los pesos son porcentajes enteros no negativos en orden de fuerza, agilidad, vitalidad, energía y comando. Se suman los aportes antes de truncar el BP máximo. El personaje entra con la mitad.
+
+| Clase | Vida por nivel | Maná por nivel | Vida por vitalidad | Maná por energía | Pesos del BP |
+|---|---:|---:|---:|---:|---|
+| Dark Wizard | 1 | 2 | 2 | 2 | 20, 30, 30, 20, 0 |
+| Dark Knight | 2 | 0,5 | 3 | 1 | 15, 20, 30, 100, 0 |
+| Fairy Elf | 1 | 1,5 | 2 | 1,5 | 30, 20, 30, 20, 0 |
+| Magic Gladiator | 1 | 1 | 3 | 2 | 20, 25, 30, 15, 0 |
+| Dark Lord | 1,5 | 1 | 2 | 1,5 | 30, 20, 10, 15, 30 |
+
+Las primeras cuatro filas corresponden al repack `7253ea15` (`DefaultClassInfo.cpp:20–23`, `user.cpp:1076–1093,1375`). La quinta sigue los coeficientes de OpenMU que usa esta generación. La fila 4 de `DefaultClassInfo.cpp:24` repite el crecimiento del Magic Gladiator. Falta verificar los valores del Dark Lord con el cliente original.
+
+### Desbloqueo de clases
+
 **Lo que muestra el cliente.** MyDLL compara el nivel más alto de los personajes con los umbrales de `mx_config.ini`. Una cuenta vacía tiene máximo 0. Con un umbral de 1 hace falta al menos un personaje (`MyDLL-Research` en `56a39acd`, `clean-mydll/src/game/account/character_packets.cpp:49–57,79–90`).
 
 | Clase | El binario (`mx_config.ini` sin tocar) | El `mx_config.ini` del repack |
@@ -434,7 +452,7 @@ La lista de mundos llega como `F4 06` (ya cubierta en la etapa 1). El cliente (`
 3. **Borrar (`F3 02`), el resultado 2 y el código personal:** leído en el GameServer; no grabado.
 4. **Salir (`F1 02`):** la captura se cortó antes. El tiempo de 5 s es del código.
 5. **El `71`:** no apareció en 3,5 minutos.
-6. **Lo que el cliente necesita al entrar:** el GameServer manda `F3 11` ×2, `26`, `27`, `03`, `A0` y `F3 30` junto con `F3 03` y `F3 10`. Si faltan algunos, el cliente quizá entre igual; **nunca se probó**. El plan de la tarea 6 solo nombra `F3 03`, `F3 10`, `F3 30`, `A0`, `12`, `14` y `D3`: conviene decidir con la tarea 18 qué más hay que mandar (por lo pronto, `26` y `27` para que el cliente tenga vida y maná).
+6. **Paquetes de entrada.** En la etapa 2, `mu-world` envía `F3 03` con vida, maná y BP y luego `F3 10` con el inventario vacío. Responde a `A0` sin misiones. La tarea 19 agrega `F3 30` después del inventario si hay opciones guardadas. El GameServer también envía la lista de habilidades (`F3 11` dos veces), los recursos por separado (`26` y `27`) y la comprobación del ejecutable (`03`). La etapa 2 omite esos cuatro tipos de paquete. Falta comprobar con el cliente original si entra y muestra los valores correctos.
 7. **Cuántos pasos por pedido y cuánta distancia caben antes de que el servidor lo rechace:** la regla de 15 celdas es del código; en el cable no hay ningún pedido rechazado.
 8. **El alcance de la vista:** el cuadrilátero sale de una cuenta hecha sobre constantes leídas.
 9. **El Dark Lord.** El DataServer le da 110 de vida y 20 de maná como al Dark Knight. En la tabla del GameServer figuran 110 y 60 (`DefaultClassInfo.cpp:24`). En OpenMU `83d04c2`, `ClassDarkLord.cs:37–43`, figuran 90 y 40. Ninguno de esos pares se confirmó con una creación en el cliente original.

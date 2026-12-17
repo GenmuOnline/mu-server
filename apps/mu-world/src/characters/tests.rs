@@ -12,6 +12,12 @@ fn a_multibyte_character_name_must_fit_the_wire_field() {
 }
 
 #[test]
+fn a_character_name_must_have_text_before_the_wire_terminator() {
+    assert!(!name_fits("", TextEncoding::Ascii));
+    assert!(!name_fits("Al\0ba", TextEncoding::Ascii));
+}
+
+#[test]
 fn the_dark_lord_can_be_available_while_the_magic_gladiator_is_locked() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
     let generation = content::load(&path).unwrap();

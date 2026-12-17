@@ -56,6 +56,9 @@ let world = game::World::with_visibility(generation.maps, generation.visibility_
 | `visibility_update` | Generation, server | `simultaneous` (default) checks visibility after all steps due at the same time. `sequential` checks after each step |
 | `needs_a_character_of_level` | Class | Minimum level on the account. Set to 0 in the generation or server settings to allow creation without an existing character |
 | `health`, `mana` | Class | Starting values. The Dark Lord defaults to 110 health and 60 mana |
+| `health_per_level`, `mana_per_level` | Generation, per class | Required finite, nonnegative increases in maximum health and mana per level |
+| `health_per_vitality`, `mana_per_energy` | Generation, per class | Required finite, nonnegative increases per extra point of vitality and energy |
+| `bp_weights` | Generation, per class | Five required nonnegative integer percentages applied to strength, agility, vitality, energy and command, in that order |
 | `start_map`, `start_cell` | Class | Set both together. The cell must be walkable on that map |
 
 Two players walking in parallel just outside each other's view keep their distance. With `simultaneous` they stay out of view. With `sequential` they can briefly see each other if the trailing player moves first. Both modes process different step times separately.
@@ -191,10 +194,10 @@ The client sends its encrypted login to `mu-world`. Use the same PostgreSQL data
 
 The `[login]` section in [mu-world.example.toml](config/mu-world.example.toml) sets the absolute login deadline, attempts per connection, failure limits per account and address, and the number of concurrent Argon2 checks. The failure counters belong to one running world. Keepalives renew the idle timer after authentication. They never extend the login deadline. A database outage produces the configured notice and allows a retry.
 
-The `[presence]` settings control the two probes sent to the current connection when another login succeeds with the same credentials. If the connection replies, it keeps the account. A session on another world can be replaced only after its heartbeat expires. The `status` command includes disconnect and replacement counts.
+The `[presence]` settings control the two probes sent to the current connection when another login succeeds with the same credentials. If the connection replies, it keeps the account. Each world must observe another world's missing renewals for the full `world_stale_seconds` before it can replace that world's session. A database outage restarts this observation period. The `status` command includes disconnect and replacement counts.
 
 ### Leaving a world
 
-A player can return to character selection on the same connection, return to the world list or exit the game. The first request starts the timer. Walking and duplicate requests leave the deadline unchanged. Set `presence.leave_seconds` in the world configuration to change the five-second default.
+A player can return to character selection on the same connection, return to the world list or exit the game. The first request starts the timer. Walking and duplicate requests leave the deadline unchanged. Set `presence.leave_seconds` to change the five-second default and `presence.leave_notice` to change the text displayed each second.
 
 The world stores the selected character's 15 client option bytes when the client sends them. It sends saved options after the inventory on entry and keeps them with the character during the reconnection grace period. Position and inventory persistence are outside this stage.
