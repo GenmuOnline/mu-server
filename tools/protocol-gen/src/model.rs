@@ -101,6 +101,12 @@ impl FieldKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Charset {
+    Client,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Field {
@@ -110,6 +116,7 @@ pub struct Field {
     pub name: Option<String>,
     pub length: Option<usize>,
     pub terminated: Option<bool>,
+    pub charset: Option<Charset>,
     pub value: Option<u8>,
     pub count: Option<String>,
     pub stride: Option<usize>,
@@ -176,6 +183,12 @@ impl Message {
 }
 
 impl Message {
+    pub fn uses_client_encoding(&self) -> bool {
+        self.field
+            .iter()
+            .any(|field| field.charset.is_some() || field.entries_use_client_encoding())
+    }
+
     pub fn uses(&self, kind: FieldKind) -> bool {
         let is_kind = |field: &Field| field.kind == kind;
         self.field
@@ -185,6 +198,10 @@ impl Message {
 }
 
 impl Field {
+    pub fn entries_use_client_encoding(&self) -> bool {
+        self.each.iter().any(|field| field.charset.is_some())
+    }
+
     /// Bytes the field takes in the packet; a list has no fixed size.
     pub fn size(&self) -> Option<usize> {
         match self.kind {

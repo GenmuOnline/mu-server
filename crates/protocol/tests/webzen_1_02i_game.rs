@@ -2,6 +2,7 @@
 
 use bytes::BytesMut;
 use protocol::Packet;
+use protocol::TextEncoding;
 use protocol::profiles::Secret;
 use protocol::profiles::webzen_1_02i::game::{
     CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage, EnterWorld, Hello, Login, LoginResult,
@@ -28,7 +29,7 @@ fn character_list_request_example_1_writes_as_its_bytes() {
 fn character_list_request_example_1_is_found_by_its_code() {
     let packet = packet_of(&[0xc1, 0x04, 0xf3, 0x00]).unwrap();
     assert_eq!(
-        read(&packet),
+        read(&packet, TextEncoding::Ascii),
         Ok(Some(ClientMessage::CharacterListRequest(CharacterListRequest)))
     );
 }
@@ -42,7 +43,7 @@ fn character_list_example_1_reads_as_its_value() {
     ])
     .unwrap();
     assert_eq!(
-        CharacterList::read(&packet),
+        CharacterList::read(&packet, TextEncoding::Ascii),
         Ok(Some(CharacterList {
             highest_class: 4,
             characters: vec![CharacterListCharacter {
@@ -73,7 +74,7 @@ fn character_list_example_1_writes_as_its_bytes() {
         }],
     };
     assert_eq!(
-        value.write().unwrap().as_bytes(),
+        value.write(TextEncoding::Ascii).unwrap().as_bytes(),
         [
             0xc1, 0x29, 0xf3, 0x00, 0x04, 0x00, 0x01, 0x00, 0x54, 0x65, 0x73, 0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00,
             0x00, 0x83, 0x01, 0x00, 0x20, 0x10, 0xf0, 0x00, 0x10, 0xfd, 0x03, 0x9f, 0xc7, 0xd8, 0x01, 0x00, 0x00, 0xf0,
@@ -204,7 +205,7 @@ fn login_example_1_reads_as_its_value() {
     ])
     .unwrap();
     assert_eq!(
-        Login::read(&packet),
+        Login::read(&packet, TextEncoding::Ascii),
         Ok(Some(Login {
             account: Secret::new("test"),
             password: Secret::new("test"),
@@ -225,7 +226,7 @@ fn login_example_1_writes_as_its_bytes() {
         serial: "MULORDSVERSAO102".to_owned(),
     };
     assert_eq!(
-        value.write().unwrap().as_bytes(),
+        value.write(TextEncoding::Ascii).unwrap().as_bytes(),
         [
             0xc3, 0x31, 0xf1, 0x01, 0x88, 0xaa, 0xd8, 0x88, 0xcf, 0xab, 0xfc, 0xcf, 0xab, 0xfc, 0x88, 0xaa, 0xd8, 0x88,
             0xcf, 0xab, 0xfc, 0xcf, 0xab, 0xfc, 0x81, 0x60, 0x00, 0x01, 0x31, 0x30, 0x32, 0x30, 0x39, 0x4d, 0x55, 0x4c,
@@ -243,7 +244,7 @@ fn login_example_1_is_found_by_its_code() {
     ])
     .unwrap();
     assert_eq!(
-        read(&packet),
+        read(&packet, TextEncoding::Ascii),
         Ok(Some(ClientMessage::Login(Login {
             account: Secret::new("test"),
             password: Secret::new("test"),
@@ -289,7 +290,7 @@ fn select_character_example_1_reads_as_its_value() {
     ])
     .unwrap();
     assert_eq!(
-        SelectCharacter::read(&packet),
+        SelectCharacter::read(&packet, TextEncoding::Ascii),
         Ok(Some(SelectCharacter {
             name: "Tester".to_owned()
         }))
@@ -302,7 +303,7 @@ fn select_character_example_1_writes_as_its_bytes() {
         name: "Tester".to_owned(),
     };
     assert_eq!(
-        value.write().unwrap().as_bytes(),
+        value.write(TextEncoding::Ascii).unwrap().as_bytes(),
         [
             0xc1, 0x0e, 0xf3, 0x03, 0x54, 0x65, 0x73, 0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00
         ]
@@ -316,7 +317,7 @@ fn select_character_example_1_is_found_by_its_code() {
     ])
     .unwrap();
     assert_eq!(
-        read(&packet),
+        read(&packet, TextEncoding::Ascii),
         Ok(Some(ClientMessage::SelectCharacter(SelectCharacter {
             name: "Tester".to_owned()
         })))
@@ -341,7 +342,7 @@ fn walk_example_1_reads_as_its_value() {
 fn walk_example_1_is_found_by_its_code() {
     let packet = packet_of(&[0xc1, 0x07, 0xd3, 0x8d, 0x49, 0x12, 0x11]).unwrap();
     assert_eq!(
-        read(&packet),
+        read(&packet, TextEncoding::Ascii),
         Ok(Some(ClientMessage::Walk(Walk {
             facing: 1,
             from_x: 141,
@@ -369,7 +370,7 @@ fn walk_example_2_reads_as_its_value() {
 fn walk_example_2_is_found_by_its_code() {
     let packet = packet_of(&[0xc1, 0x08, 0xd3, 0xb6, 0x73, 0x73, 0x76, 0x70]).unwrap();
     assert_eq!(
-        read(&packet),
+        read(&packet, TextEncoding::Ascii),
         Ok(Some(ClientMessage::Walk(Walk {
             facing: 7,
             from_x: 182,

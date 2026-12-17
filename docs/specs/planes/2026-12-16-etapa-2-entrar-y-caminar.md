@@ -669,7 +669,7 @@ pub async fn serve<S: Session>(listener: TcpListener, service: Service, open: im
 
 ### Tarea 13b: la codificación del texto
 
-Sumada el 2026-12-16 por decisión del usuario: [`codificacion-del-texto.md`](../codificacion-del-texto.md). Es protocolo, como el bloque A; va acá porque la tarea 14 es la primera que la usa.
+Sumada el 2026-12-16 por decisión del usuario: [`codificacion-del-texto.md`](../codificacion-del-texto.md). Es protocolo, como el bloque A; va acá porque la tarea 14b es la primera que la usa.
 
 **Archivos:** `Cargo.toml`, `crates/protocol/{Cargo.toml,src/{lib,text_encoding}.rs,src/profiles/wire.rs,tests/text_encoding.rs}`, `tools/protocol-gen/src/{model,check,rust,tests_out,pages}.rs`, `protocols/webzen-1.02i/game/{login,character-list,select-character}.toml`, lo que el generador vuelve a escribir, `docs/differences.md`
 
@@ -691,14 +691,14 @@ impl CharacterList { pub fn write(&self, encoding: TextEncoding) -> Result<Packe
 
 - **Estricto en los dos sentidos.** Lo que no se puede leer es `NotText`. Lo que no entra en la página es un error nuevo al escribir, que no muestra un secreto. Nunca `U+FFFD`, `?` ni la letra más parecida.
 - **Los largos se miden en bytes ya codificados.**
-- **Un identificador es ASCII al leer y al escribir.** Hoy `Writer::text` y `Writer::secret` dejan salir el UTF-8 del `String` sin comprobarlo.
+- **Un identificador es ASCII al leer y al escribir.** Las direcciones de mundo admiten solo ASCII gráfico (bytes `21` a `7E`). `mu-world` rechaza valores de `host` fuera de ese rango. Si la base contiene una dirección fuera de ese rango, `mu-login` avisa y omite el mundo.
 - **No cambia qué se acepta:** la contraseña sigue en ASCII imprimible y el nombre en su patrón. Eso se decide después de la tarea 23.
 - Los caracteres de control los rechaza la regla de cada campo, no esta tarea.
 - `crates/protocol` no lee la configuración: la codificación le llega como dato.
 - Los ejemplos de los archivos siguen en ASCII, así el generador no necesita la librería. Las pruebas generadas usan `Ascii`.
 - Antes de escribir, leer la documentación de `encoding_rs` en su crate (Context7 no la tiene). Su `encode` reemplaza lo que no entra por `&#NNN;` y solo avisa con una bandera; sus nombres de página toman `ascii` y `latin1` como Windows-1252.
 
-- [ ] **Paso 1: pruebas a mano, que fallan.** Los bytes salen de la investigación del cliente: pegados en una ventana del original, `é` da `E9` y `€` da `80`.
+- [x] **Paso 1: pruebas a mano, que fallan.** Los bytes salen de la investigación del cliente: pegados en una ventana del original, `é` da `E9` y `€` da `80`.
 
 ```rust
 #[test] fn reads_an_accent_in_the_page_of_the_server()          // windows-1252: 4A 6F 73 E9 -> "José"
@@ -714,7 +714,7 @@ impl CharacterList { pub fn write(&self, encoding: TextEncoding) -> Result<Packe
 proptest! { fn reading_text_never_panics(bytes in vec(any::<u8>(), 0..64)) }
 ```
 
-- [ ] **Paso 2:** falla. **Paso 3:** implementar y regenerar; `cargo run -p protocol-gen -- --check` pasa. **Paso 4:** pasa; las pruebas de `mu-login` no cambian. **Paso 5:** anotar en `docs/differences.md` que el original no interpreta el texto y el nuevo rechaza lo que no es de la codificación declarada; commit `feat(protocol): read and write text in the encoding of the server`.
+- [x] **Paso 2:** falla. **Paso 3:** implementar y regenerar; `cargo run -p protocol-gen -- --check` pasa. **Paso 4:** pasa; las pruebas de `mu-login` no cambian. **Paso 5:** anotar en `docs/differences.md` que el original no interpreta el texto y el nuevo rechaza lo que no es de la codificación declarada; commit `feat(protocol): read and write text in the encoding of the server`.
 
 ### Tarea 14: `mu-world`, el programa y su registro en la base
 

@@ -1,9 +1,9 @@
 //! What the first game messages do with packets the examples of their files do not cover.
 
 use bytes::BytesMut;
-use protocol::Packet;
 use protocol::profiles::ReadError;
 use protocol::profiles::webzen_1_02i::game::{Login, Moved, Walk};
+use protocol::{Packet, TextEncoding};
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
     protocol::split(&mut BytesMut::from(bytes), 0x2000).ok().flatten()
@@ -11,7 +11,9 @@ fn packet_of(bytes: &[u8]) -> Option<Packet> {
 
 #[test]
 fn the_password_is_never_printed() {
-    let login = Login::read(&packet_of(&login_bytes()).unwrap()).unwrap().unwrap();
+    let login = Login::read(&packet_of(&login_bytes()).unwrap(), TextEncoding::Ascii)
+        .unwrap()
+        .unwrap();
     let printed = format!("{login:?}");
     assert!(!printed.contains("hunter2") && !printed.contains("myname"), "{printed}");
     assert!(!printed.contains("104, 117"), "{printed}");

@@ -18,15 +18,25 @@ pub fn module(module: &str, profile_type: &str, messages: &[Loaded]) -> String {
             names.push(entry_name(&loaded.message.message, list));
         }
     }
-    if messages
+    let has_client_examples = messages
         .iter()
-        .any(|loaded| loaded.message.direction == Direction::ClientToServer && !loaded.message.example.is_empty())
-    {
+        .any(|loaded| loaded.message.direction == Direction::ClientToServer && !loaded.message.example.is_empty());
+    let dispatcher_uses_encoding = messages
+        .iter()
+        .any(|loaded| loaded.message.direction == Direction::ClientToServer && loaded.message.uses_client_encoding());
+    if has_client_examples {
         names.push("ClientMessage".to_owned());
         names.push("read".to_owned());
     }
     names.sort();
     let mut out = format!("{HEADER_LINE}\n\nuse bytes::BytesMut;\nuse protocol::Packet;\n");
+    if has_client_examples && dispatcher_uses_encoding
+        || messages
+            .iter()
+            .any(|loaded| !loaded.message.example.is_empty() && loaded.message.uses_client_encoding())
+    {
+        out.push_str("use protocol::TextEncoding;\n");
+    }
     if messages.iter().any(|loaded| loaded.message.uses(FieldKind::WorldCode)) {
         out.push_str("use protocol::WorldCode;\n");
     }
@@ -40,7 +50,7 @@ pub fn module(module: &str, profile_type: &str, messages: &[Loaded]) -> String {
     );
     out.push_str("fn packet_of(bytes: &[u8]) -> Option<Packet> {\n    protocol::split(&mut BytesMut::from(bytes), 0x2000).ok().flatten()\n}\n\n");
     for loaded in messages {
-        out.push_str(&message_tests(&loaded.message));
+        out.push_str(&message_tests(&loaded.message, dispatcher_uses_encoding));
     }
     out
 }
@@ -50,7 +60,7 @@ fn entry_name(message: &str, list: &Field) -> String {
     format!("{message}{}", camel(singular(name).unwrap_or(name)))
 }
 
-fn message_tests(message: &Message) -> String {
+fn message_tests(message: &Message, dispatcher_uses_encoding: bool) -> String {
     let mut out = String::new();
     for (index, example) in message.example.iter().enumerate() {
         let (Ok(bytes), Ok(value)) = (
@@ -59,12 +69,18 @@ fn message_tests(message: &Message) -> String {
         ) else {
             continue;
         };
-        out.push_str(&examples_of(message, index + 1, &bytes, &value));
+        out.push_str(&examples_of(
+            message,
+            index + 1,
+            &bytes,
+            &value,
+            dispatcher_uses_encoding,
+        ));
     }
     out
 }
 
-fn examples_of(message: &Message, number: usize, bytes: &[u8], value: &str) -> String {
+fn examples_of(message: &Message, number: usize, bytes: &[u8], value: &str, dispatcher_uses_encoding: bool) -> String {
     let name = message.message.as_str();
     let test = format!("{}_example_{number}", snake(name));
     let literal = format!(
@@ -75,33 +91,44 @@ fn examples_of(message: &Message, number: usize, bytes: &[u8], value: &str) -> S
             .collect::<Vec<_>>()
             .join(", ")
     );
+    let encoding = if message.uses_client_encoding() {
+        "TextEncoding::Ascii"
+    } else {
+        ""
+    };
+    let read_arg = ascii_read_argument(message.uses_client_encoding());
+    let dispatch_arg = ascii_read_argument(dispatcher_uses_encoding);
     let read = if message.manual {
         format!("Ok({value})")
     } else {
         format!("Ok(Some({value}))")
     };
     let mut out = format!(
-        "#[test]\nfn {test}_reads_as_its_value() {{\n    let packet = packet_of(&{literal}).unwrap();\n    assert_eq!({name}::read(&packet), {read});\n}}\n\n"
+        "#[test]\nfn {test}_reads_as_its_value() {{\n    let packet = packet_of(&{literal}).unwrap();\n    assert_eq!({name}::read(&packet{read_arg}), {read});\n}}\n\n"
     );
     if !message.manual {
         let _ = write!(
             out,
-            "#[test]\nfn {test}_writes_as_its_bytes() {{\n    let value = {value};\n    assert_eq!(value.write().unwrap().as_bytes(), {literal});\n}}\n\n"
+            "#[test]\nfn {test}_writes_as_its_bytes() {{\n    let value = {value};\n    assert_eq!(value.write({encoding}).unwrap().as_bytes(), {literal});\n}}\n\n"
         );
     }
     if message.direction == Direction::ClientToServer {
         let _ = write!(
             out,
-            "#[test]\nfn {test}_is_found_by_its_code() {{\n    let packet = packet_of(&{literal}).unwrap();\n    assert_eq!(read(&packet), Ok(Some(ClientMessage::{name}({value}))));\n}}\n\n"
+            "#[test]\nfn {test}_is_found_by_its_code() {{\n    let packet = packet_of(&{literal}).unwrap();\n    assert_eq!(read(&packet{dispatch_arg}), Ok(Some(ClientMessage::{name}({value}))));\n}}\n\n"
         );
     }
     out
 }
 
+fn ascii_read_argument(needed: bool) -> &'static str {
+    if needed { ", TextEncoding::Ascii" } else { "" }
+}
+
 /// The Rust expression of an example's value; a field the value does not carry is left out.
 pub fn expression(message: &Message, value: &Table) -> Result<String, String> {
     if message.manual {
-        return Ok(free_expression(&message.message, value));
+        return free_expression(&message.message, value);
     }
     let fields: Vec<&Field> = message
         .field
@@ -112,12 +139,16 @@ pub fn expression(message: &Message, value: &Table) -> Result<String, String> {
 }
 
 /// A message written by hand has the fields its struct says, so the example names them.
-fn free_expression(name: &str, value: &Table) -> String {
-    let parts: Vec<String> = value
-        .iter()
-        .map(|(field, given)| format!("{field}: {}", free_value(given)))
-        .collect();
-    format!("{name} {{ {} }}", parts.join(", "))
+fn free_expression(name: &str, value: &Table) -> Result<String, String> {
+    let mut parts = Vec::new();
+    for (field, given) in value {
+        let literal = free_value(given);
+        if !literal.is_ascii() {
+            return Err(format!("the example for `{field}` must use ASCII"));
+        }
+        parts.push(format!("{field}: {literal}"));
+    }
+    Ok(format!("{name} {{ {} }}", parts.join(", ")))
 }
 
 fn free_value(value: &Value) -> String {

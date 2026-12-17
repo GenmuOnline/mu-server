@@ -26,10 +26,17 @@ pub fn module(messages: &[Loaded]) -> String {
     });
     let world_code = messages.iter().any(|loaded| loaded.message.uses(FieldKind::WorldCode));
     out.push_str(if world_code {
-        "use crate::{Kind, Packet, WorldCode};\n\n"
+        "use crate::{Kind, Packet, WorldCode};\n"
     } else {
-        "use crate::{Kind, Packet};\n\n"
+        "use crate::{Kind, Packet};\n"
     });
+    if messages
+        .iter()
+        .any(|loaded| loaded.message.uses(FieldKind::Text) || loaded.message.uses(FieldKind::Secret))
+    {
+        out.push_str("use crate::TextEncoding;\n");
+    }
+    out.push('\n');
     for loaded in messages {
         out.push_str(&message(&loaded.message));
     }
@@ -145,7 +152,8 @@ fn write_function(message: &Message) -> String {
         lines.push_str(&write_field(message, field, None, "self"));
     }
     let mutable = if lines.is_empty() { "" } else { "mut " };
-    let mut out = String::from("    pub fn write(&self) -> Result<Packet, WriteError> {\n");
+    let encoding = encoding_parameter(message.uses_client_encoding());
+    let mut out = format!("    pub fn write(&self{encoding}) -> Result<Packet, WriteError> {{\n");
     let _ = writeln!(
         out,
         "        let {mutable}writer = Writer::new({:?}, {}, {total}, {:#04x}, {subcode});",
@@ -190,22 +198,37 @@ fn write_field(message: &Message, field: &Field, base: Option<&str>, owner: &str
             "        writer.bytes({at}, {}, {label:?}, &{owner}.{label})?;\n",
             field.length.unwrap_or(1)
         ),
-        FieldKind::Secret => format!(
-            "        writer.secret({at}, {}, {label:?}, &{owner}.{label})?;\n",
-            field.length.unwrap_or(1)
-        ),
-        FieldKind::Text => {
-            let writing = if field.terminated.unwrap_or(true) {
-                "text"
-            } else {
-                "text_to_the_end"
-            };
-            format!(
-                "        writer.{writing}({at}, {}, {label:?}, &{owner}.{label})?;\n",
-                field.length.unwrap_or(1)
-            )
-        }
+        FieldKind::Secret | FieldKind::Text => write_text(field, &at, owner),
         FieldKind::List => list_write(message, field),
+    }
+}
+
+fn write_text(field: &Field, at: &str, owner: &str) -> String {
+    let label = field.label();
+    let length = field.length.unwrap_or(1);
+    let encoding = field_encoding(field);
+    if field.kind == FieldKind::Secret {
+        return format!(
+            "        writer.secret({at}, {length}, {label:?}, writer.encode({label:?}, {owner}.{label}.expose(), {encoding})?)?;\n"
+        );
+    }
+    let max = length - usize::from(field.terminated.unwrap_or(true));
+    format!("        writer.text({at}, {max}, {label:?}, &writer.encode({label:?}, &{owner}.{label}, {encoding})?)?;\n")
+}
+
+fn encoding_parameter(needed: bool) -> &'static str {
+    if needed { ", client_encoding: TextEncoding" } else { "" }
+}
+
+fn encoding_argument(needed: bool) -> &'static str {
+    if needed { ", client_encoding" } else { "" }
+}
+
+fn field_encoding(field: &Field) -> &'static str {
+    if field.charset.is_some() {
+        "client_encoding"
+    } else {
+        "TextEncoding::Ascii"
     }
 }
 
@@ -225,8 +248,9 @@ fn count_line(message: &Message, field: &Field, at: &str) -> String {
 fn list_write(message: &Message, list: &Field) -> String {
     let function = entry_function("write", &message.message, list);
     let label = list.label();
+    let encoding = encoding_argument(list.entries_use_client_encoding());
     format!(
-        "        for (index, entry) in self.{label}.iter().enumerate() {{\n            {function}(&mut writer, {} + index * {}, entry)?;\n        }}\n",
+        "        for (index, entry) in self.{label}.iter().enumerate() {{\n            {function}(&mut writer, {} + index * {}, entry{encoding})?;\n        }}\n",
         list.at,
         list.stride.unwrap_or(0)
     )
@@ -251,7 +275,8 @@ fn read_function(message: &Message) -> String {
     } else {
         "let _reader"
     };
-    let mut out = String::from("    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {\n");
+    let encoding = encoding_parameter(message.uses_client_encoding());
+    let mut out = format!("    pub fn read(packet: &Packet{encoding}) -> Result<Option<Self>, ReadError> {{\n");
     let _ = writeln!(
         out,
         "        if !wire::is(packet, {}, {:#04x}, {subcode}) {{\n            return Ok(None);\n        }}",
@@ -298,6 +323,7 @@ fn read_field(message: &Message, field: &Field) -> String {
 fn read_expression(field: &Field, at: &str) -> String {
     let length = field.length.unwrap_or(1);
     let label = field.label();
+    let encoding = field_encoding(field);
     match field.kind {
         FieldKind::U8 => format!("reader.u8({at})"),
         FieldKind::U16Le => format!("reader.u16_le({at})"),
@@ -306,8 +332,8 @@ fn read_expression(field: &Field, at: &str) -> String {
         FieldKind::WorldCode => format!("WorldCode::new(reader.u16_le({at}))"),
         FieldKind::NibbleHigh => format!("reader.high_nibble({at})"),
         FieldKind::Bytes => format!("reader.bytes({at}, {length})"),
-        FieldKind::Secret => format!("reader.secret({at}, {length}, {label:?})?"),
-        _ => format!("reader.text({at}, {length}, {label:?})?"),
+        FieldKind::Secret => format!("reader.secret({at}, {length}, {label:?}, {encoding})?"),
+        _ => format!("reader.text({at}, {length}, {label:?}, {encoding})?"),
     }
 }
 
@@ -315,8 +341,9 @@ fn list_read(message: &Message, list: &Field) -> String {
     let label = list.label();
     let count = list.count.as_deref().unwrap_or_default();
     let function = entry_function("read", &message.message, list);
+    let encoding = encoding_argument(list.entries_use_client_encoding());
     format!(
-        "        reader.check_list({label:?}, {count}, {}, {})?;\n        let {label} = (0..{count})\n            .map(|index| {function}(&reader, {} + index * {}))\n            .collect::<Result<Vec<_>, _>>()?;\n",
+        "        reader.check_list({label:?}, {count}, {}, {})?;\n        let {label} = (0..{count})\n            .map(|index| {function}(&reader, {} + index * {}{encoding}))\n            .collect::<Result<Vec<_>, _>>()?;\n",
         list.at,
         list.stride.unwrap_or(0),
         list.at,
@@ -349,8 +376,9 @@ fn entry_writer(message: &Message, list: &Field, name: &str, used: bool) -> Stri
     let unused = if used { "" } else { "_" };
     let writer = if lines.is_empty() { "_writer" } else { "writer" };
     let base = if lines.is_empty() { "_base" } else { "base" };
+    let encoding = encoding_parameter(list.entries_use_client_encoding());
     let mut out = format!(
-        "fn {}({writer}: &mut Writer, {base}: usize, {unused}entry: &{name}) -> Result<(), WriteError> {{\n",
+        "fn {}({writer}: &mut Writer, {base}: usize, {unused}entry: &{name}{encoding}) -> Result<(), WriteError> {{\n",
         entry_function("write", &message.message, list)
     );
     out.push_str(&lines);
@@ -360,8 +388,9 @@ fn entry_writer(message: &Message, list: &Field, name: &str, used: bool) -> Stri
 
 fn entry_reader(message: &Message, list: &Field, name: &str, fields: &[&Field]) -> String {
     let unused = if fields.is_empty() { "_" } else { "" };
+    let encoding = encoding_parameter(list.entries_use_client_encoding());
     let mut out = format!(
-        "fn {}({unused}reader: &Reader, {unused}base: usize) -> Result<{name}, ReadError> {{\n",
+        "fn {}({unused}reader: &Reader, {unused}base: usize{encoding}) -> Result<{name}, ReadError> {{\n",
         entry_function("read", &message.message, list)
     );
     for field in fields {
@@ -379,16 +408,24 @@ fn entry_reader(message: &Message, list: &Field, name: &str, fields: &[&Field]) 
     out
 }
 
-fn dispatch_line(message: &Message) -> String {
+fn dispatch_line(message: &Message, dispatcher_uses_encoding: bool) -> String {
     let name = &message.message;
+    let argument = encoding_argument(message.uses_client_encoding());
+    let closure_parameter = match (dispatcher_uses_encoding, message.uses_client_encoding()) {
+        (true, true) => ", client_encoding",
+        (true, false) => ", _",
+        _ => "",
+    };
     if !message.manual {
-        return format!("    |packet| Ok({name}::read(packet)?.map(ClientMessage::{name})),\n");
+        return format!(
+            "    |packet{closure_parameter}| Ok({name}::read(packet{argument})?.map(ClientMessage::{name})),\n"
+        );
     }
     let subcode = message
         .subcode
         .map_or("None".to_owned(), |code| format!("Some({code:#04x})"));
     format!(
-        "    |packet| {{\n        if wire::is(packet, {}, {:#04x}, {subcode}) {{\n            return Ok(Some(ClientMessage::{name}({name}::read(packet)?)));\n        }}\n        Ok(None)\n    }},\n",
+        "    |packet{closure_parameter}| {{\n        if wire::is(packet, {}, {:#04x}, {subcode}) {{\n            return Ok(Some(ClientMessage::{name}({name}::read(packet{argument})?)));\n        }}\n        Ok(None)\n    }},\n",
         kind_of(message),
         message.code
     )
@@ -407,16 +444,21 @@ fn client_messages(messages: &[Loaded]) -> String {
     for message in &client {
         let _ = writeln!(out, "    {0}({0}),", message.message);
     }
+    let needs_encoding = client.iter().any(|message| message.uses_client_encoding());
+    let reader_encoding = if needs_encoding { ", TextEncoding" } else { "" };
     let _ = writeln!(
         out,
-        "}}\n\ntype ClientReader = fn(&Packet) -> Result<Option<ClientMessage>, ReadError>;\n\nconst CLIENT_READERS: [ClientReader; {}] = [",
+        "}}\n\ntype ClientReader = fn(&Packet{reader_encoding}) -> Result<Option<ClientMessage>, ReadError>;\n\nconst CLIENT_READERS: [ClientReader; {}] = [",
         client.len()
     );
     for message in &client {
-        out.push_str(&dispatch_line(message));
+        out.push_str(&dispatch_line(message, needs_encoding));
     }
-    out.push_str(
-        "];\n\n/// `None`: a code this profile does not describe.\npub fn read(packet: &Packet) -> Result<Option<ClientMessage>, ReadError> {\n    for reader in CLIENT_READERS {\n        if let Some(message) = reader(packet)? {\n            return Ok(Some(message));\n        }\n    }\n    Ok(None)\n}\n",
+    let parameter = encoding_parameter(needs_encoding);
+    let argument = encoding_argument(needs_encoding);
+    let _ = write!(
+        out,
+        "];\n\n/// `None`: a code this profile does not describe.\npub fn read(packet: &Packet{parameter}) -> Result<Option<ClientMessage>, ReadError> {{\n    for reader in CLIENT_READERS {{\n        if let Some(message) = reader(packet{argument})? {{\n            return Ok(Some(message));\n        }}\n    }}\n    Ok(None)\n}}\n",
     );
     out
 }

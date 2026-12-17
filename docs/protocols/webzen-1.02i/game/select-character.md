@@ -17,7 +17,7 @@ La posición cuenta desde el primer byte del paquete.
 
 | Posición | Tipo | Nombre | Detalle |
 |---|---|---|---|
-| 4 | text | `name` | 10 bytes, con ceros hasta completar |
+| 4 | text | `name` | 10 bytes, con ceros hasta completar, codificación del servidor |
 
 ## Ejemplo 1
 

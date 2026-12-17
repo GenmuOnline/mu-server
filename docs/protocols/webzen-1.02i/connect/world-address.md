@@ -17,7 +17,7 @@ La posición cuenta desde el primer byte del paquete.
 
 | Posición | Tipo | Nombre | Detalle |
 |---|---|---|---|
-| 4 | text | `host` | 16 bytes, con un cero al final |
+| 4 | text | `host` | 16 bytes, con un cero al final, ASCII |
 | 20 | u16-le | `port` |  |
 
 ## Ejemplo 1

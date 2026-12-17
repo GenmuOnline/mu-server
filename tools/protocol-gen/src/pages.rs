@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::check::Loaded;
-use crate::model::{Direction, Field, Message, Profile, Status};
+use crate::model::{Direction, Field, FieldKind, Message, Profile, Status};
 use crate::names::kebab;
 
 pub fn file_name(message: &Message) -> String {
@@ -75,26 +75,37 @@ fn field_row(field: &Field, prefix: &str) -> String {
         .as_deref()
         .map_or_else(String::new, |name| format!("`{name}`"));
     let detail = match field.kind {
-        crate::model::FieldKind::Text if field.terminated == Some(false) => {
+        FieldKind::Text if field.terminated == Some(false) => {
             format!("{} bytes, con ceros hasta completar", field.length.unwrap_or(1))
         }
-        crate::model::FieldKind::Text => format!("{} bytes, con un cero al final", field.length.unwrap_or(1)),
-        crate::model::FieldKind::Secret => format!(
+        FieldKind::Text => format!("{} bytes, con un cero al final", field.length.unwrap_or(1)),
+        FieldKind::Secret => format!(
             "{} bytes con XOR `FC CF AB` desde el primero; el texto nunca se escribe",
             field.length.unwrap_or(1)
         ),
-        crate::model::FieldKind::Bytes => format!("{} bytes sin interpretar", field.length.unwrap_or(1)),
-        crate::model::FieldKind::NibbleHigh => "el número va en los 4 bits de arriba".to_owned(),
-        crate::model::FieldKind::Hole => format!("{} bytes sin leer, en cero al escribir", field.length.unwrap_or(1)),
-        crate::model::FieldKind::Const => format!("siempre {}", field.value.unwrap_or(0)),
-        crate::model::FieldKind::List => format!(
+        FieldKind::Bytes => format!("{} bytes sin interpretar", field.length.unwrap_or(1)),
+        FieldKind::NibbleHigh => "el número va en los 4 bits de arriba".to_owned(),
+        FieldKind::Hole => format!("{} bytes sin leer, en cero al escribir", field.length.unwrap_or(1)),
+        FieldKind::Const => format!("siempre {}", field.value.unwrap_or(0)),
+        FieldKind::List => format!(
             "cuenta en `{}`, {} bytes por entrada",
             field.count.as_deref().unwrap_or_default(),
             field.stride.unwrap_or(0)
         ),
         _ => String::new(),
     };
-    format!("| {prefix}{} | {} | {name} | {detail} |\n", field.at, field.kind.name())
+    let encoding = if !matches!(field.kind, FieldKind::Text | FieldKind::Secret) {
+        ""
+    } else if field.charset.is_some() {
+        ", codificación del servidor"
+    } else {
+        ", ASCII"
+    };
+    format!(
+        "| {prefix}{} | {} | {name} | {detail}{encoding} |\n",
+        field.at,
+        field.kind.name()
+    )
 }
 
 fn examples(message: &Message) -> String {

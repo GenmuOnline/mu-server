@@ -21,7 +21,7 @@ La posición cuenta desde el primer byte del paquete.
 | 6 | u8 | `count` |  |
 | 7 | list | `characters` | cuenta en `count`, 34 bytes por entrada |
 | cada entrada, 0 | u8 | `slot` |  |
-| cada entrada, 1 | text | `name` | 10 bytes, con ceros hasta completar |
+| cada entrada, 1 | text | `name` | 10 bytes, con ceros hasta completar, codificación del servidor |
 | cada entrada, 11 | hole |  | 1 bytes sin leer, en cero al escribir |
 | cada entrada, 12 | u16-le | `level` |  |
 | cada entrada, 14 | u8 | `flags` |  |

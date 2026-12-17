@@ -73,6 +73,7 @@ struct KeptList {
     rules: ListingRules,
     last: Option<LastRead>,
     skipped_before: Vec<i16>,
+    skipped_for_address_before: Vec<i16>,
     unreadable_before: Vec<UnreadableWorld>,
     answering: bool,
 }
@@ -83,6 +84,7 @@ impl KeptList {
             rules,
             last: None,
             skipped_before: Vec::new(),
+            skipped_for_address_before: Vec::new(),
             unreadable_before: Vec::new(),
             answering: true,
         }
@@ -123,6 +125,15 @@ impl KeptList {
         if listing.skipped != self.skipped_before {
             note_skipped(&listing.skipped, &self.rules);
             self.skipped_before = listing.skipped;
+        }
+        if listing.skipped_for_address != self.skipped_for_address_before {
+            if !listing.skipped_for_address.is_empty() {
+                warn!(
+                    worlds = ?listing.skipped_for_address,
+                    "worlds with addresses outside graphic ASCII are omitted from the directory"
+                );
+            }
+            self.skipped_for_address_before = listing.skipped_for_address;
         }
         Some(listing.directory)
     }
