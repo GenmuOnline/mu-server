@@ -2,7 +2,7 @@
 
 A MU Online server in Rust, for the 1.02i client.
 
-**Status:** design approved, stage 1 (the world list) in progress. `mu-login` already serves the list; what is left is trying it with the original client. `mu-world` only registers itself so far: it has no game yet.
+**Stage 2 is in progress.** `mu-login` serves the world list. `mu-world` loads a generation, runs the simulation and accepts TCP connections. Clients receive the greeting and shutdown notices. Account login, character selection and walking from a client are still pending.
 
 - [Documents](docs/specs/README.md) (in Spanish): design, decisions, plan and evidence.
 - [AGENTS.md](AGENTS.md): rules and commands, for people and agents.
@@ -42,7 +42,7 @@ let world = game::World::with_visibility(generation.maps, generation.visibility_
 
 Two players walking in parallel just outside each other's view keep their distance. With `simultaneous` they stay out of view. With `sequential` they can briefly see each other if the trailing player moves first. Both modes process different step times separately.
 
-The current `mu-world` program only registers the world. The libraries can be tested independently until the game loop is connected.
+To test the game loop with TCP clients, run `cargo test --locked -p mu-world --test world_thread`. These tests send arrivals and walks directly to the simulation and check what each client receives. The appearance packet still needs verification with two original clients. See [differences](docs/differences.md).
 
 To convert a terrain file you supply, run the importer with an input path and a new output path. The importer writes a temporary file and creates a hard link to the completed terrain. Choose a directory on a filesystem that supports hard links. An interrupted import can leave a `.part` file. You can retry the import without overwriting an existing terrain. The output contains 256 rows of 256 hexadecimal digits. Keep the original file outside the repository.
 
@@ -94,15 +94,36 @@ To try it without a client, ask for the list with `printf '\xc1\x04\xf4\x02' | n
 ## Run `mu-world`
 
 ```sh
-cp config/mu-world.example.toml config/mu-world.toml   # set `[world]` and `listen`
-DATABASE_URL=postgres://postgres:<password>@127.0.0.1:5432/mu cargo run -p mu-world -- --config config/mu-world.toml
+cp config/mu-world.example.toml config/mu-world.toml
+# Set world.host to the address players can reach and client.listen to the local bind address.
+# Export DATABASE_URL as above.
+cargo run -p mu-world -- --config config/mu-world.toml
 ```
 
-It does not play yet: it announces itself in the `worlds` table, renews its row every `renew_seconds`, and shows closed with no players until the game exists. It needs the database from the start and says which variable is missing when it is not there. If the database refuses the world, for example because another world number already has its name, it stops and says why; if it refuses a renewal, `status` says so and it keeps trying. The console has `status`, `shutdown [seconds]`, `help` and `quit`; `quit`, `shutdown`, Ctrl+C and the terminate signal retire the world at once, so `mu-login` shows it closed without waiting.
+The world requires PostgreSQL at startup. It announces itself as closed, clears sessions from its previous run and verifies it still owns the world number. Then it opens the game port and updates the listing. It reports changes to the player count and renews its row every `registry.renew_seconds`. A TCP greeting alone counts as zero players.
 
-One `mu-world` runs per world number. A new one does not take a number that another renewed within `takeover_seconds`: it waits until that time runs out, or starts at once if the old one retired. If another `mu-world` takes the number later, this one stops. Keep `takeover_seconds` equal to `seen_within_seconds` of `mu-login`.
+Run one process per world number. If another process renewed the same number within `registry.takeover_seconds`, the new one waits. A process that loses ownership stops. Keep `takeover_seconds` equal to `mu-login`'s `seen_within_seconds`. A refused announcement stops startup. A failed renewal appears in `status` while the world retries.
 
-`shutdown [seconds]` waits `longest_countdown_seconds` of `[shutdown]` at most; a longer wait is refused and the world keeps running.
+### Configure a world
+
+- Set `world.generation` to a generation directory. To override settings on one server, copy [content.example.toml](config/content.example.toml) and set `world.content_settings` to the copy. Both paths resolve relative to the world configuration file. A missing override file stops startup.
+- The 1.02i profile supports five characters per account and ten bytes per name. Anchor the entire name, for example `^[A-Za-z0-9]{3,10}$`. Startup checks every alternative and repetition against the byte limit and rejects unbounded matches or characters the server cannot encode. The same name can take more bytes in UTF-8 than in Windows-1252.
+- Set `client.text_encoding` to `windows-1252`, `ascii` or `utf-8`. Startup checks the version, serial and longest shutdown notice. If you build with `cargo build -p mu-world --no-default-features`, set `client.obfuscation = false`.
+- In the example, a turn runs every 50 ms. Each player can use 20 movement requests per turn. Further requests wait in order. Exceeding `limits.pending_messages_per_player` (50) closes that player's connection. The generation controls the time per step independently.
+
+### Operate a world
+
+| Command | Result |
+|---|---|
+| `status` | Show the registration, player count and any countdown. |
+| `players` | List the active characters in alphabetical order. |
+| `shutdown 30` | Close the listening socket immediately, mark the world closed and notify connected clients of the time left. |
+| `shutdown` or `quit` | Shut down immediately. Ctrl+C and SIGTERM do the same. |
+| `help` | List commands and arguments. |
+
+A new countdown replaces the previous one. Values above `shutdown.longest_countdown_seconds` leave it unchanged. Set `shutdown.notice` with exactly one `{seconds}` placeholder. The example sends a notice at the start and once a second for the final ten seconds. Set `shutdown.notice_last_seconds = 0` to send only the first one.
+
+After the countdown the world closes connections, stops the simulation, clears its sessions and retires its listing. The example allows 60 seconds for cleanup. A stalled writer gets at most `limits.write_seconds`, leaving time for the database. A failed cleanup is reported on exit.
 
 ## Interactive console
 
@@ -125,12 +146,13 @@ In `[console]`, set `theme` to `"jade"` (default), `"violet"`, `"amber"` or `"mo
 ## Run it with Docker
 
 ```sh
-cp config/mu-login.example.toml config/mu-login.toml   # the container reads the `config` folder
+cp config/mu-login.example.toml config/mu-login.toml
+cp config/mu-world.example.toml config/mu-world.toml   # set world.host before starting
 echo 'POSTGRES_PASSWORD=choose-one' > .env              # compose also starts PostgreSQL
 docker compose up -d --build
-docker compose logs mu-login
+docker compose logs mu-login mu-world
 ```
 
-`docker compose attach mu-login` opens the console; Ctrl+P and then Ctrl+Q leave it with the server running. 
-In the container, `quit` and Ctrl+C restart the server; `docker compose stop mu-login` stops it. The port in `listen` has to match the one in `compose.yaml`.
-The log is in `docker compose logs mu-login`. The container is read-only, so a `directory` in `[log]` needs a volume mounted there.
+Use `docker compose attach mu-world` or `docker compose attach mu-login` to open the console. Press Ctrl+P then Ctrl+Q to detach. Both services restart on exit. Use `docker compose stop mu-world` to keep the world stopped. Compose allows 90 seconds for it to shut down.
+
+The ports in `client.listen` must match the published container ports. The world reads `config/` and `generations/` through read-only mounts. To keep log files, mount a writable volume at the configured log directory.

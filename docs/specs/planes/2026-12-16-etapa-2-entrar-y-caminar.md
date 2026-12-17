@@ -67,7 +67,7 @@
 | | |
 |---|---|
 | Programas y crates | `apps/mu-world`, `tools/protocol-gen`, `crates/storage`, `crates/game`, `crates/content` |
-| Dependencias | `sqlx`, `uuid`, `argon2`, `regex`, `slotmap`, `ratatui`, `crossterm`. En el CI, `sqlx-cli`. **`encoding_rs`, sumada con la tarea 13b:** la aprueba el merge del PR que la trae, no el del plan original |
+| Dependencias | `sqlx`, `uuid`, `argon2`, `regex`, `slotmap`, `ratatui`, `crossterm`. En el CI, `sqlx-cli`. **`encoding_rs`, sumada con la tarea 13b:** la aprueba el merge del PR que la trae, no el del plan original. El usuario aprobó `regex-syntax` para validar patrones en la 14b |
 | Licencia | Zlib, en `deny.toml` |
 | Esquema | Migraciones con `accounts`, `worlds`, `characters` y `account_sessions`, como en [`schema_draft.sql`](../sql/schema_draft.sql), con tres cambios: `worlds.is_listed`, `worlds.is_accepting_players` y `characters.deleted_at` (un personaje borrado no ocupa lugar: su `slot` queda vacío) |
 | Tabla de `AGENTS.md` | `protocol-gen`: nada nuestro. `storage` y `game`: nada nuestro. `content`: `game`. `mu-login` suma `storage`. `mu-world`: todas |
@@ -773,20 +773,23 @@ fn does_not_start_when_another_world_has_its_name_and_says_why()
 
 **Archivos:** `apps/mu-world/src/{world_thread,…}.rs`, `config/mu-world.example.toml`, `Dockerfile`, `compose.yaml`, `README.md`
 
-**Usa:** `game::World`, `content::{load, load_for_server}`, `runtime::{serve, Outbox}`, y el `Registry` de la tarea 14. **Suma:** la sección `[world] generation`, `[client] obfuscation`, `version`, `serial` y `text_encoding = "windows-1252"`, y la orden `players`.
+**Usa:** `game::World`, `content::{load, load_for_server}`, `runtime::{accept_until, Outbox}`, y el `Registry` de la tarea 14. **Suma:** la sección `[world] generation`, `[client] obfuscation`, `version`, `serial` y `text_encoding = "windows-1252"`, y la orden `players`.
 
 ```rust
-pub enum ToWorld { Enter { arrival: Arrival, outbox: Outbox, entered: oneshot::Sender<Result<PlayerId, EnterError>> },
+pub enum ToWorld { Enter { arrival: Arrival, player_index: u16, outbox: Outbox, entered: oneshot::Sender<Result<PlayerId, EnterError>> },
                    Walk { player: PlayerId, path: Path }, Leave { player: PlayerId }, Time(Duration), Stop }
 pub struct WorldHandle;     impl WorldHandle { pub fn send(&self, message: ToWorld) -> Result<(), WorldGone>; pub fn turns(&self) -> u64; }
 pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, std::thread::JoinHandle<()>);
 ```
 
 - El hilo es un `std::thread` que lee con `blocking_recv`. Una tarea le manda `Time`. Cada hecho se pasa a paquetes (`profile.rs`) y va al `Outbox` de quien lo tiene que ver.
+- El saludo asigna el índice que viaja en los paquetes. El hilo publica el recuento y la lista de nombres de `players`. Las pruebas le mandan entradas y recorridos directamente. La sesión TCP envía el saludo y los avisos. El ingreso por cuenta empieza en la tarea 15 y los pedidos de caminar se conectan en la 18.
+- En el ejemplo, `turn_milliseconds = 50`, `messages_per_player_per_turn = 20` y `pending_messages_per_player = 50`. Los recorridos pendientes conservan su orden. Si se supera el tope se cierra solo esa conexión. El pedido de apagado tiene prioridad sobre la cola.
+- El perfil aporta `0D`, `12` y `14`. Para `12` se usa provisionalmente el registro de 44 bytes que lee el cliente y se dejan en cero los 17 bytes del equipo. La [evidencia](../evidencia/gameserver.md) también documenta una captura de 32 bytes. Falta comprobarlo con dos clientes en la tarea 23.
 - **Al arrancar:** además de lo de la tarea 14, leer la generación, validarla contra el perfil de protocolo y borrar las sesiones propias, y recién entonces aceptar jugadores: el mundo le pasa al `Registry` que acepta (y cuántos tiene) por el `watch` de `Presence`.
-- Si hay una ruta de ajustes en `[world] content_settings`, aplicar ese archivo a la generación con `load_for_server`. Si la ruta falta, usar `load`. Una ruta configurada que no se puede leer impide el arranque. Pasar el modo de visibilidad efectivo a `World::with_visibility`.
-- **Capacidad del perfil:** `mu-world` rechaza al arrancar una generación cuyo `per_account` supere las plazas del perfil o cuyo `name_pattern` pueda admitir un nombre que exceda el campo en la codificación del servidor. Para `webzen-1.02i` son cinco plazas y un campo de nombre de diez bytes. El perfil aporta ambos límites.
-- **Al apagar** (`shutdown`, `quit`, Ctrl+C o `SIGTERM`): deja de aceptar, avisa la cuenta regresiva con un `0D`, cierra las conexiones, borra sus sesiones y retira el mundo (lo último ya lo hace la tarea 14). Con 60 s de límite.
+- Si hay una ruta de ajustes en `[world] content_settings`, aplicar ese archivo a la generación con `load_for_server`. Si se omite el ajuste, usar `load`. Las dos rutas se resuelven desde la carpeta del archivo de configuración. Una ruta configurada que no se puede leer impide el arranque. Pasar el modo de visibilidad efectivo a `World::with_visibility`.
+- **Capacidad del perfil:** `mu-world` rechaza al arrancar una generación cuyo `per_account` supere las plazas del perfil o cuyo `name_pattern` pueda admitir un nombre que exceda el campo en la codificación del servidor. Para `webzen-1.02i` son cinco plazas y un campo de nombre de diez bytes. El perfil aporta ambos límites. Se usa `regex-syntax` para comprobar que todas las alternativas estén ancladas al nombre completo y acotadas en bytes. Se rechazan caracteres que el servidor no puede codificar.
+- **Al apagar** (`shutdown`, `quit`, Ctrl+C o `SIGTERM`): deja de aceptar, avisa la cuenta regresiva con un `0D`, cierra las conexiones, borra sus sesiones y retira el mundo (lo último ya lo hace la tarea 14). El ejemplo da 60 s para el cierre después de la cuenta regresiva. Se corta la escucha al iniciarla. El aviso editable `shutdown.notice` incluye `{seconds}` una vez. Se envía al inicio y cada segundo del tramo final configurable con `notice_last_seconds` (10 en el ejemplo, 0 para avisar solo al inicio).
 - **El texto que escribe el servidor** (los avisos) se convierte con `text_encoding` al arrancar. Si alguno no entra en esa codificación, el programa no arranca y dice cuál.
 - `compose.yaml`: el servicio `mu-world`, con `stop_grace_period: 90s` y `restart: unless-stopped`.
 
