@@ -40,6 +40,8 @@ pub struct Config {
     #[serde(default)]
     pub shutdown: ShutdownConfig,
     #[serde(default)]
+    pub supervision: crate::supervision::Supervision,
+    #[serde(default)]
     pub limits: LimitsConfig,
     #[serde(default)]
     pub login: LoginConfig,
@@ -328,6 +330,14 @@ fn check_clock_durations(config: &Config) -> Result<(), ConfigProblem> {
     let now = Instant::now();
     let presence = crate::presence::PresenceLimits::from(config);
     for (field, duration) in [
+        (
+            "supervision.watchdog_seconds",
+            Duration::from_secs(config.supervision.watchdog_seconds.get()),
+        ),
+        (
+            "supervision.crash_drain_seconds",
+            Duration::from_secs(config.supervision.crash_drain_seconds.get()),
+        ),
         (
             "registry.renew_seconds",
             Duration::from_secs(config.registry.renew_seconds.get()),

@@ -989,17 +989,17 @@ fn the_settings_of_another_accounts_character_cannot_be_written()
 
 ```rust
 pub struct Watchdog;        // runtime
-impl Watchdog { pub fn watch(turns: impl Fn() -> u64 + Send + 'static, limit: Duration, stalled: impl FnOnce() + Send + 'static) -> Watchdog; }
-pub enum Ending { Asked, WorldPanicked, WorldStalled { last_message: &'static str }, DatabaseTaskPanicked, Replaced }   // mu-world
-pub async fn supervise(world: std::thread::JoinHandle<()>, handle: WorldHandle, database: JoinHandle<()>, limits: &Supervision) -> Ending;
+impl Watchdog { pub fn watch(last_turn: impl Fn() -> Instant + Send + 'static, limit: Duration, stalled: impl FnOnce() + Send + 'static) -> Watchdog; }
+pub enum Failure { WorldPanicked, WorldStalled { last_message: &'static str }, DatabaseTaskPanicked, Replaced }   // mu-world
+pub async fn watch_world(world: WorldHandle, limit: Duration) -> Failure;
 ```
 
 - Un pánico del hilo del mundo o de la tarea de la base termina el proceso con un código distinto de cero. El de una conexión cierra solo esa conexión.
 - Antes de salir se termina lo ya pedido a la base, con 15 s de límite. No se guarda nada de la memoria del mundo.
 - El vigilante corre en otro hilo. Sin una vuelta en 60 s, anota el último mensaje atendido y termina por el mismo camino.
-- No se compila con `panic = "abort"`.
+- El proceso que pierde el número del mundo también sale con error. No se compila con `panic = "abort"`.
 
-- [ ] **Paso 1: pruebas que fallan**
+- [x] **Paso 1: pruebas que fallan**
 
 ```rust
 #[test] fn the_watchdog_fires_when_no_turn_is_given_in_its_limit()
@@ -1014,7 +1014,7 @@ fn after_a_kill_9_the_world_comes_back_and_everyone_can_enter()                 
 fn a_panic_in_one_connection_closes_only_that_one()
 ```
 
-- [ ] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa. **Paso 5:** commit `mu-world: panics, stalls and restarts`.
+- [x] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa. **Paso 5:** commit `mu-world: panics, stalls and restarts`.
 
 ### Tarea 21: la pantalla
 

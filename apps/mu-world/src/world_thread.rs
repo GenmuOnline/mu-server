@@ -69,6 +69,22 @@ pub enum ToWorld {
     Stop,
 }
 
+impl ToWorld {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Enter { .. } => "enter",
+            Self::Join { .. } => "join",
+            Self::Detach { .. } => "detach",
+            Self::Reattach { .. } => "reattach",
+            Self::Walk { .. } | Self::WalkFrom { .. } => "walk",
+            Self::Leave { .. } => "leave",
+            Self::FinishExit { .. } => "finish exit",
+            Self::Time(_) => "turn",
+            Self::Stop => "stop",
+        }
+    }
+}
+
 /// Removes an arrival if its session stops before recording the selected character.
 pub struct JoiningPlayer {
     player: PlayerId,
@@ -117,6 +133,8 @@ pub struct WorldHandle {
     walks: Weak<WalkSlots>,
     stopping: Arc<AtomicBool>,
     turns: Arc<AtomicU64>,
+    completed: watch::Receiver<std::time::Instant>,
+    last_message: watch::Receiver<&'static str>,
     names: watch::Receiver<Vec<String>>,
     count: watch::Receiver<u32>,
 }
@@ -189,6 +207,14 @@ impl WorldHandle {
         self.turns.load(Ordering::Acquire)
     }
 
+    pub(crate) fn last_turn(&self) -> std::time::Instant {
+        *self.completed.borrow()
+    }
+
+    pub(crate) fn last_message(&self) -> &'static str {
+        *self.last_message.borrow()
+    }
+
     /// Names of active characters in alphabetical order.
     pub fn players(&self) -> Vec<String> {
         self.names.borrow().clone()
@@ -207,7 +233,11 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, JoinHandl
     let (active_count, count) = watch::channel(0);
     let walks = Arc::new(WalkSlots::default());
     let turns = Arc::new(AtomicU64::new(0));
+    let (completion, completed) = watch::channel(std::time::Instant::now());
+    let (handling, last_message) = watch::channel("startup");
     let handle = WorldHandle {
+        last_message,
+        completed,
         inbox,
         walks: Arc::downgrade(&walks),
         stopping: Arc::default(),
@@ -216,6 +246,8 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, JoinHandl
         count,
     };
     let simulation = Simulation {
+        handling,
+        completion,
         inbox: handle.inbox.downgrade(),
         world,
         limits,
@@ -228,7 +260,11 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, JoinHandl
         active_names,
         active_count,
     };
-    (handle, thread::spawn(move || simulation.run(receiver)))
+    let thread = thread::Builder::new()
+        .name("mu-simulation".to_owned())
+        .spawn(move || simulation.run(receiver))
+        .unwrap_or_else(|error| panic!("cannot start the world thread: {error}"));
+    (handle, thread)
 }
 
 enum VisibleIndex {
@@ -288,6 +324,8 @@ impl Connection {
 }
 
 struct Simulation {
+    completion: watch::Sender<std::time::Instant>,
+    handling: watch::Sender<&'static str>,
     inbox: mpsc::WeakUnboundedSender<ToWorld>,
     world: World,
     limits: WorldLimits,
@@ -307,6 +345,7 @@ impl Simulation {
             if self.stopping.load(Ordering::Acquire) || matches!(message, ToWorld::Stop) {
                 break;
             }
+            self.handling.send_replace(message.name());
             self.handle(message);
         }
         self.clients.clear();
@@ -583,6 +622,7 @@ impl Simulation {
                 self.pending.insert(player, paths);
             }
         }
+        self.completion.send_replace(std::time::Instant::now());
         self.turns.fetch_add(1, Ordering::Release);
     }
 

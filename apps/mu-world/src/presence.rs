@@ -132,6 +132,10 @@ impl Presence {
         self.0.cuts.counts()
     }
 
+    pub(crate) fn database_failure(&self) -> CancellationToken {
+        self.0.jobs.failed.clone()
+    }
+
     pub(crate) async fn shutdown(&self) {
         self.0.jobs.drain().await;
     }
@@ -475,7 +479,12 @@ impl Presence {
 
     async fn retain(&self, playing: Playing, origin: Cut, cut_at: Instant) -> Option<Detached> {
         // A reattachment may have reached the world before its socket was cancelled.
-        let safe = self.0.world.detach(playing.player()).await?;
+        let safe = self
+            .0
+            .jobs
+            .shutdown
+            .run_until_cancelled(self.0.world.detach(playing.player()))
+            .await??;
         let detached = match playing {
             Playing::Active(played) => Detached::new(played, origin, cut_at + self.0.limits.grace(safe)),
             Playing::Waiting(detached) => detached,
@@ -660,6 +669,21 @@ impl PresenceSession {
 
     pub(crate) fn token(&self) -> SessionToken {
         self.token
+    }
+
+    pub(crate) async fn write_character<T: Send + 'static>(
+        &self,
+        write: impl Future<Output = Result<T, StorageError>> + Send + 'static,
+    ) -> Result<T, StorageError> {
+        let wait = self.presence.0.limits.database_timeout;
+        let task = self
+            .presence
+            .0
+            .jobs
+            .spawn(async move { database_deadline(wait, "write character", write).await })
+            .ok_or_else(|| StorageError::Unavailable("the world is stopping".into()))?;
+        task.await
+            .map_err(|error| StorageError::Unavailable(format!("character task stopped: {error}")))?
     }
 
     pub(crate) async fn resume(

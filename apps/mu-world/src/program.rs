@@ -19,6 +19,7 @@ use crate::registry::{Outcome, Presence, Registration, Registry};
 use crate::report::{self, WorldState};
 use crate::server::Server;
 use crate::simulation::Simulation;
+use crate::supervision::{Failure, watch_world};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
@@ -35,8 +36,8 @@ pub enum StartError {
         address: std::net::SocketAddr,
         source: std::io::Error,
     },
-    #[error("the world thread stopped unexpectedly")]
-    WorldStopped,
+    #[error(transparent)]
+    Failure(#[from] Failure),
     #[error("the registry stopped unexpectedly")]
     RegistryStopped,
     #[error("cannot clean up the world: {0}")]
@@ -92,7 +93,7 @@ enum StopReason {
     Replaced,
     Refused(StorageError),
     RegistryFailed,
-    WorldStopped,
+    Crash(Failure),
     Listen(std::net::SocketAddr, std::io::Error),
 }
 
@@ -110,7 +111,7 @@ impl StopReason {
             Self::Replaced => "replaced",
             Self::Refused(_) => "refused",
             Self::RegistryFailed => "registry failed",
-            Self::WorldStopped => "world thread stopped",
+            Self::Crash(_) => "failure",
             Self::Listen(_, _) => "cannot listen",
         }
     }
@@ -119,7 +120,8 @@ impl StopReason {
         match self {
             Self::Refused(refusal) => Err(StartError::Announcement(refusal)),
             Self::RegistryFailed => Err(StartError::RegistryStopped),
-            Self::WorldStopped => Err(StartError::WorldStopped),
+            Self::Replaced => Err(Failure::Replaced.into()),
+            Self::Crash(failure) => Err(failure.into()),
             Self::Listen(address, source) => Err(StartError::Listen { address, source }),
             _ => Ok(()),
         }
@@ -142,7 +144,7 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     announce_help();
     let shutdown = CancellationToken::new();
     let (registration, owner, presence, mut registry) = start_registering(&config, database.clone(), shutdown.clone());
-    let timeout = config.shutdown.timeout_seconds.get();
+
     let mut program = Program {
         game,
         simulation,
@@ -157,6 +159,10 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let mut lines = console.start();
     let reason = program.wait_for_a_reason(&mut lines, &mut registry).await;
     announce_stopping(&reason);
+    let timeout = match reason {
+        StopReason::Crash(_) | StopReason::RegistryFailed => program.config.supervision.crash_drain_seconds.get(),
+        _ => program.config.shutdown.timeout_seconds.get(),
+    };
     let stopped = tokio::time::timeout(Duration::from_secs(timeout), program.stop(&reason, registry, &shutdown)).await;
     shutdown.cancel();
     let stopped = stopped.map_err(|_| StartError::ShutdownTimeout(timeout)).flatten();
@@ -169,7 +175,14 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
 }
 
 fn announce_stopping(reason: &StopReason) {
+    if let StopReason::Crash(failure) = reason {
+        announce_failure(*failure);
+    }
     info!(reason = reason.name(), "stopping");
+}
+
+fn announce_failure(failure: Failure) {
+    tracing::error!(%failure, "stopping after a failure");
 }
 
 fn announce_stopped() {
@@ -230,12 +243,17 @@ impl Program<'_> {
         let termination = runtime::termination_requested();
         tokio::pin!(termination);
         let mut countdown = Countdown::new(self.config.shutdown.longest_countdown());
-        let mut count = self.simulation.handle.subscribe_player_count();
+        let watch = watch_world(
+            self.simulation.handle.clone(),
+            Duration::from_secs(self.config.supervision.watchdog_seconds.get()),
+        );
+        tokio::pin!(watch);
         loop {
             let reply = tokio::select! {
                 () = &mut termination => return StopReason::Signal,
                 ended = &mut *registry => return stop_for(ended),
-                reply = self.next_reply(lines, &mut countdown, &mut count) => reply,
+                failure = &mut watch => return StopReason::Crash(failure),
+                reply = self.next_reply(lines, &mut countdown) => reply,
             };
             if let Some(reason) = reply.respond(lines) {
                 return reason;
@@ -243,29 +261,20 @@ impl Program<'_> {
         }
     }
 
-    async fn next_reply(
-        &mut self,
-        lines: &mut Lines,
-        countdown: &mut Countdown,
-        count: &mut watch::Receiver<u32>,
-    ) -> Reply {
+    async fn next_reply(&mut self, lines: &mut Lines, countdown: &mut Countdown) -> Reply {
+        let failed = self
+            .server
+            .as_ref()
+            .map(|server| server.presence.database_failure())
+            .unwrap_or_default();
         tokio::select! {
             seconds = countdown.next_notice(self.config.shutdown.notice_last_seconds) => self.notify_or_stop(seconds),
-            changed = count.changed() => self.update_count(changed, count),
+            () = failed.cancelled() => Reply::Stop(StopReason::Crash(Failure::DatabaseTaskPanicked)),
             Ok(()) = self.registration.changed(), if self.server.is_none() && countdown.remaining().is_none() => {
                 self.open_if_registered().await
             }
             line = lines.next() => self.handle(&line, countdown).await,
         }
-    }
-
-    fn update_count(&self, changed: Result<(), watch::error::RecvError>, count: &mut watch::Receiver<u32>) -> Reply {
-        if changed.is_err() {
-            return Reply::Stop(StopReason::WorldStopped);
-        }
-        // The simulation reports its liveness. Admission also counts players in character selection.
-        count.borrow_and_update();
-        Reply::Continue
     }
 
     fn notify_or_stop(&self, seconds: Option<u64>) -> Reply {
@@ -314,20 +323,28 @@ impl Program<'_> {
         shutdown: &CancellationToken,
     ) -> Result<(), StartError> {
         self.presence.send_replace(Presence::CLOSED);
+        let database_failure = self.server.as_ref().map(|server| server.presence.database_failure());
         if let Some(server) = self.server.take() {
             server.stop().await;
         }
-        self.simulation.stop().await;
+        // A stuck native thread cannot be joined. The process exits after the database drains.
+        let joined = if matches!(reason, StopReason::Crash(Failure::WorldStalled { .. })) {
+            drop(self.simulation);
+            true
+        } else {
+            self.simulation.stop().await
+        };
         shutdown.cancel();
-        if reason.registry_is_done() {
-            return Ok(());
+        if !reason.registry_is_done() {
+            finish_registry(registry).await?;
         }
-        match registry.await {
-            Ok(Outcome::Stopped | Outcome::Replaced) => Ok(()),
-            Ok(Outcome::CleanupFailed(problem)) => Err(StartError::Cleanup(problem)),
-            Ok(Outcome::Refused(problem)) => Err(StartError::Announcement(problem)),
-            Err(_) => Err(StartError::RegistryStopped),
+        if !joined {
+            return Err(Failure::WorldPanicked.into());
         }
+        if database_failure.is_some_and(|failed| failed.is_cancelled()) {
+            return Err(Failure::DatabaseTaskPanicked.into());
+        }
+        Ok(())
     }
 
     async fn handle(&mut self, line: &str, countdown: &mut Countdown) -> Reply {
@@ -389,11 +406,40 @@ impl Program<'_> {
     }
 }
 
+async fn finish_registry(registry: JoinHandle<Outcome>) -> Result<(), StartError> {
+    match registry.await {
+        Ok(Outcome::Stopped) => Ok(()),
+        Ok(Outcome::Replaced) => Err(Failure::Replaced.into()),
+        Ok(Outcome::CleanupFailed(problem)) => Err(StartError::Cleanup(problem)),
+        Ok(Outcome::Refused(problem)) => Err(StartError::Announcement(problem)),
+        Err(_) => Err(StartError::RegistryStopped),
+    }
+}
+
 fn stop_for(ended: Result<Outcome, tokio::task::JoinError>) -> StopReason {
     match ended {
         Ok(Outcome::Replaced) => StopReason::Replaced,
         Ok(Outcome::Refused(refusal)) => StopReason::Refused(refusal),
         // Only a stop request ends it with `Stopped`, and nobody asked yet.
         Ok(Outcome::Stopped | Outcome::CleanupFailed(_)) | Err(_) => StopReason::RegistryFailed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_ending_but_asked_is_a_failure_exit_code() {
+        assert!(StopReason::Quit.into_result().is_ok());
+        for end in [
+            StopReason::Replaced,
+            StopReason::Crash(Failure::WorldPanicked),
+            StopReason::Crash(Failure::DatabaseTaskPanicked),
+            StopReason::Crash(Failure::WorldStalled { last_message: "walk" }),
+            StopReason::RegistryFailed,
+        ] {
+            assert!(end.into_result().is_err());
+        }
     }
 }

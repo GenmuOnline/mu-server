@@ -4,6 +4,8 @@
 mod characters;
 #[cfg(test)]
 mod console;
+#[cfg(test)]
+mod crashes;
 #[cfg(all(test, feature = "obfuscation"))]
 mod game_transport;
 #[cfg(test)]

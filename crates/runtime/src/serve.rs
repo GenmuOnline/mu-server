@@ -141,6 +141,13 @@ impl<S: Session, F: Fn(SocketAddr, Outbox) -> S> Acceptor<F> {
         place
     }
 
+    // Register the outbox before the listener can hand its connections to shutdown.
+    fn open_session(&self, address: SocketAddr, outbox: Outbox) -> Option<S> {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.open)(address, outbox)))
+            .inspect_err(|_| warn!(client = %ClientNetwork::of(address.ip()), "connection setup panicked"))
+            .ok()
+    }
+
     fn admit(&self, stream: TcpStream, address: SocketAddr) {
         let client = ClientNetwork::of(address.ip());
         let Some(place) = self.take_place(address, &client) else {
@@ -153,7 +160,9 @@ impl<S: Session, F: Fn(SocketAddr, Outbox) -> S> Acceptor<F> {
         }
         let limits = self.service.limits;
         let (outbox, drain) = OutboxDrain::channel(limits.outbox_bytes);
-        let session = (self.open)(address, outbox);
+        let Some(session) = self.open_session(address, outbox) else {
+            return;
+        };
         let connection = Connection::new(stream, session, self.service.transport.clone(), limits, drain);
         let (stats, shutdown) = (self.service.stats.clone(), self.shutdown.clone());
         let served = async move {

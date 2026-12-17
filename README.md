@@ -2,7 +2,7 @@
 
 A MU Online server in Rust, for the 1.02i client.
 
-**Stage 2 is in progress.** `mu-login` serves the world list. `mu-world` loads a generation, runs the simulation and accepts TCP connections. Clients receive the greeting and shutdown notices. Account login, character selection and walking from a client are still pending.
+**Stage 2 is in progress.** `mu-login` serves the world list. `mu-world` loads a generation, runs the simulation and accepts TCP connections. Automated clients can log in, create, select and delete characters, enter a map and see each other walk. Verification with two original Windows clients is pending.
 
 - [Documents](docs/specs/README.md) (in Spanish): design, decisions, plan and evidence.
 - [AGENTS.md](AGENTS.md): rules and commands, for people and agents.
@@ -134,6 +134,12 @@ sqlx migrate run --source crates/storage/migrations
 The running server requires PostgreSQL. At startup the world applies pending migrations, announces itself as closed, clears sessions from its previous run and verifies it still owns the world number. Then it opens the game port and updates the listing. It reports changes to the player count and renews its row every `registry.renew_seconds`. A TCP greeting alone counts as zero players.
 
 Run one process per world number. If another process renewed the same number within `registry.takeover_seconds`, the new one waits. A process that loses ownership stops. Keep `takeover_seconds` equal to `mu-login`'s `seen_within_seconds`. A refused announcement stops startup. A failed renewal appears in `status` while the world retries.
+
+### Recovery after a crash
+
+A separate thread checks completed turns. If the simulation stops making progress for `supervision.watchdog_seconds` (60 by default), the server reports the last message type. A stalled or panicked simulation and a panic in a tracked database task stop the process with a failure code. The server gives pending work up to `supervision.crash_drain_seconds` (15 by default) to finish. It never saves a snapshot of a failed simulation. A panic in a connection only affects that client.
+
+An abrupt process kill skips cleanup. On restart the new owner waits for the previous announcement to expire, clears stale sessions and opens the world. Docker Compose restarts the world automatically. Use `docker compose stop mu-world` to keep it stopped.
 
 ### Configure a world
 

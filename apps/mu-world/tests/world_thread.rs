@@ -587,3 +587,52 @@ async fn a_returning_connection_receives_the_entry_and_inventory_before_the_view
     assert_eq!(&read_bytes(&mut returned, 49).await[3..7], &[0x12, 1, 0, 1]);
     server.stop().await;
 }
+
+#[tokio::test]
+async fn a_world_that_panics_ends_as_world_panicked() {
+    let mut server = Server::start().await;
+    let (alice, _socket) = server.enter("Alice", 1).await;
+    server.world.detach(alice).await.unwrap();
+    let (_new_socket, outbox) = server.connect().await;
+    let failure = mu_world::supervision::watch_world(server.world.clone(), WAIT);
+    let crash = server
+        .world
+        .reattach(alice, 2, outbox, |_| panic!("interrupted return"));
+    let (ending, response) = tokio::join!(failure, crash);
+    assert_eq!(ending, mu_world::supervision::Failure::WorldPanicked);
+    assert!(response.is_none());
+    assert!(server.thread.join().is_err());
+    server.shutdown.cancel();
+    server.service.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_stuck_reattachment_is_named_before_it_returns() {
+    let mut server = Server::start().await;
+    let (alice, _socket) = server.enter("Alice", 1).await;
+    server.world.detach(alice).await.unwrap();
+    let (_new_socket, outbox) = server.connect().await;
+    let (release, unblock) = std::sync::mpsc::channel();
+    let handle = server.world.clone();
+    let (started, blocked) = oneshot::channel();
+    let reconnect = tokio::spawn(async move {
+        handle
+            .reattach(alice, 2, outbox, move |_| {
+                let _ = started.send(());
+                let _ = unblock.recv_timeout(WAIT);
+                None
+            })
+            .await
+    });
+    blocked.await.unwrap();
+    let ending = mu_world::supervision::watch_world(server.world.clone(), Duration::from_millis(75)).await;
+    assert_eq!(
+        ending,
+        mu_world::supervision::Failure::WorldStalled {
+            last_message: "reattach"
+        }
+    );
+    release.send(()).unwrap();
+    reconnect.await.unwrap();
+    server.stop().await;
+}

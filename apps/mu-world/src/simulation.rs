@@ -33,12 +33,13 @@ impl Simulation {
         }
     }
 
-    pub async fn stop(mut self) {
+    pub async fn stop(mut self) -> bool {
         let thread = self.thread.take();
         drop(self);
         if let Some(thread) = thread {
-            let _ = tokio::task::spawn_blocking(move || thread.join()).await;
+            return matches!(tokio::task::spawn_blocking(move || thread.join()).await, Ok(Ok(())));
         }
+        true
     }
 }
 

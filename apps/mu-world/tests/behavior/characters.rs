@@ -397,3 +397,39 @@ async fn the_name_pattern_cannot_allow_outer_spaces(pool: PgPool) {
     create(&mut client, b"Sir ", 0, 0).await;
     create(&mut client, b"Sir Al", 0, 1).await;
 }
+
+#[sqlx::test]
+async fn a_pending_creation_finishes_even_when_shutdown_closes_the_client(pool: PgPool) {
+    use crate::program::{assert_left_closed, wait_for_exit};
+    use crate::support::WAIT;
+    account(&pool, "Player").await;
+    let mut running = start(&pool, "pending-creation", "", |c| c).await;
+    let mut client = signed_in(&running).await;
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE characters IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    create_character(&mut client, b"Knight", 0).await;
+    tokio::time::timeout(WAIT, async {
+        let waiting = "SELECT EXISTS(
+            SELECT FROM pg_locks WHERE relation = 'characters'::regclass
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+            AND NOT granted)";
+        while !sqlx::query_scalar::<_, bool>(waiting).fetch_one(&pool).await.unwrap() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("creation waiting on the table lock");
+    crate::program::send_terminate(&running);
+    client.expect_closed(WAIT).await;
+    lock.commit().await.unwrap();
+    assert!(wait_for_exit(&mut running).success());
+    assert_left_closed(&pool).await;
+    let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM characters")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(saved, 1);
+}

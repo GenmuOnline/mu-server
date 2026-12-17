@@ -711,3 +711,26 @@ async fn the_world_can_tell_when_a_connections_outbox_has_gone_away() {
     .unwrap();
     server.stop().await;
 }
+
+#[tokio::test]
+async fn a_panic_in_one_connection_closes_only_that_one() {
+    let first = std::sync::atomic::AtomicBool::new(true);
+    let mut server = Server::start(
+        move |_| {
+            assert!(
+                !first.swap(false, std::sync::atomic::Ordering::Relaxed),
+                "connection setup panicked"
+            );
+            Echo
+        },
+        false,
+        1024,
+    )
+    .await;
+    let (mut failed, _) = server.connect().await;
+    reaches_end(&mut failed).await;
+    let (mut survivor, _) = server.connect().await;
+    survivor.write_all(&[0xc1, 3, 1]).await.unwrap();
+    reads(&mut survivor, &[0xc1, 3, 1]).await;
+    server.stop().await;
+}

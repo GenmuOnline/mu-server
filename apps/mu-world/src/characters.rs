@@ -9,7 +9,7 @@ use protocol::profiles::webzen_1_02i::game::{
 use protocol::profiles::{ReadError, WriteError};
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow};
-use storage::{AccountForLogin, AccountId, Creation, Database, Deletion, SessionToken, StorageError};
+use storage::{AccountForLogin, AccountId, Creation, Database, Deletion, StorageError};
 use tracing::error;
 
 use crate::config::Config;
@@ -36,7 +36,7 @@ pub(crate) struct CharacterService {
 
 pub(crate) struct CharacterSession<'a> {
     pub(crate) account: &'a AccountForLogin,
-    pub(crate) token: SessionToken,
+    pub(crate) presence: &'a crate::presence::PresenceSession,
     pub(crate) address: IpAddr,
 }
 
@@ -105,11 +105,14 @@ impl CharacterService {
             }
         }
         let character = class.new_character(name);
+        let database = self.database.clone();
+        let (token, account, slots) = (session.presence.token(), session.account.id, self.slots);
         let result = self
-            .query(
-                self.database
-                    .create_character_in_session(session.token, session.account.id, &character, self.slots),
-            )
+            .query(session.presence.write_character(async move {
+                database
+                    .create_character_in_session(token, account, &character, slots)
+                    .await
+            }))
             .await?;
         Ok(Some(match result {
             Creation::Created(character) => CreationReply::Created {
@@ -146,11 +149,14 @@ impl CharacterService {
             Ok(false) => return deletion_reply(2),
             Err(_) => return self.unavailable(),
         }
+        let database = self.database.clone();
+        let (token, account) = (session.presence.token(), session.account.id);
         match self
-            .query(
-                self.database
-                    .delete_character_in_session(session.token, session.account.id, &request.name),
-            )
+            .query(session.presence.write_character(async move {
+                database
+                    .delete_character_in_session(token, account, &request.name)
+                    .await
+            }))
             .await
         {
             Ok(Deletion::Deleted) => deletion_reply(1),

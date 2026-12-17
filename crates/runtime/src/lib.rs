@@ -10,6 +10,8 @@ mod outbox;
 mod serve;
 mod shutdown;
 mod stats;
+mod watchdog;
+pub use watchdog::Watchdog;
 
 pub use console::{CommandSpec, Console, ConsoleSettings, ConsoleTheme, Lines, LogSink, Secret, help_text};
 pub use files::open_files_limit;
