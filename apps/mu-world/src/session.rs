@@ -44,8 +44,14 @@ pub(super) struct Services {
 impl Services {
     fn try_admit(&self) -> Option<Place> {
         let permit = self.login.try_admit()?;
-        self.registry.send_modify(|row| row.player_count += 1);
-        Some(Place {
+        let admitted = self.registry.send_if_modified(|row| {
+            if !row.is_accepting_players {
+                return false;
+            }
+            row.player_count += 1;
+            true
+        });
+        admitted.then(|| Place {
             _permit: permit,
             registry: self.registry.clone(),
         })
