@@ -246,6 +246,8 @@ El GameServer (`CGPCharDel`, `0x417680`) contesta él mismo, sin llegar a la bas
 
 Los campos de 2 y 4 bytes son little endian. Los de 2 bytes que el cliente lee en el offset 52 (`+0x34` a `+0x37`) **caen fuera del paquete**: no los manda nadie, y el cliente los toma de lo que haya en memoria (Q-C144). Ejemplos: [`client-enter-f303.hex`](../../../tests/fixtures/gameserver/client-enter-f303.hex) y [`server-enter-result-f303.hex`](../../../tests/fixtures/gameserver/server-enter-result-f303.hex). GameServer: `PMSG_CHARMAPJOINRESULT`, el mismo que el 0.97 de OpenMU (`paquetes.md`).
 
+Al cargar el personaje, `gObjSetCharacter` eleva la vida y el maná a 1 si están por debajo de ese valor (repack `7253ea15`, `user.cpp:1348–1351`). El paquete de entrada respeta el máximo de cada recurso.
+
 ### `F3 10`, el inventario — cable
 `C2 <largo:2> F3 10 <cantidad> <entrada:8>…`, **cifrado como C4** siempre, aunque sea corto: el GameServer lo arma con cabecera `C4` (leído: `DSProtocol.cpp`, el que manda `PMSG_INVENTORYLISTCOUNT`) y el cliente lee la cantidad en el byte 5, donde la pone un C2. `main.exe`: `0x4c55a0`. Cada entrada: el lugar (1 byte) y 7 bytes del ítem. El equipo del héroe sale de acá: del lugar 0 al 11 es el equipo; del 12 en adelante, el inventario. El cliente mira solo la cantidad y el stride de 8 (no mira el largo). Cable: 37 ítems, 6 + 37 · 8 = 302 bytes. Con una captura de 5 ítems (de otra sesión) mide 46. Ejemplo: [`server-inventory-f310.hex`](../../../tests/fixtures/gameserver/server-inventory-f310.hex).
 

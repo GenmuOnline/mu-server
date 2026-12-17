@@ -333,7 +333,7 @@ async fn in_a_safe_zone_it_leaves_after_10_seconds(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn empty_mana_is_preserved_on_entry(pool: PgPool) {
+async fn empty_mana_enters_as_one_point(pool: PgPool) {
     let (_running, mut player) = one_player(&pool, "empty-mana", OPEN_CELL, false).await;
     sqlx::query("UPDATE characters SET current_mana = 0 WHERE name = 'Knight'")
         .execute(&pool)
@@ -341,7 +341,8 @@ async fn empty_mana_is_preserved_on_entry(pool: PgPool) {
         .unwrap();
     player.select("Knight").await;
     let entry = player.client.receive().await;
-    assert_eq!(&entry.as_bytes()[30..34], &[0, 0, 20, 0]);
+    // gObjSetCharacter raises empty mana to one on entry (user.cpp:1348–1351).
+    assert_eq!(&entry.as_bytes()[30..34], &[1, 0, 20, 0]);
 }
 
 #[sqlx::test]
