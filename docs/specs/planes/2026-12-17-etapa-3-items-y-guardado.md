@@ -10,7 +10,7 @@
 
 **Diseño aprobado.** [Servidor](../2026-12-15-servidor-rust-design.md) · [Ítems](../items.md) · [Base de datos](../base-de-datos.md) · [Caídas y pruebas](../caidas-y-respaldos.md) · [Reconexión](../reconexion.md) · [Errores 1 a 3 y 6](../errores-del-1.02i.md) · [Paquetes](../paquetes.md).
 
-**Estado.** Las casillas marcadas en el primer bloque corresponden a pruebas locales sobre la rama de guardado `feat/world-position-saves` en `3bc6307`. Este documento se publica por separado y el código aún no está en `main`. Sigue pendiente parte de la política de caídas y el trabajo con ítems. El resto es una propuesta de ejecución sobre `main` en `2c6a855`. Queda abierta la [prueba de Windows de la etapa 2](../evidencia/etapa-2-windows.md). Al integrar la [confirmación del ingreso del PR #90](https://github.com/GenmuOnline/mu-server/pull/90) hay que iniciar el reloj desde Tokio y verificar otra vez el corte durante la entrada. La selección opcional de mundos llenos del [PR #91](https://github.com/GenmuOnline/mu-server/pull/91) solo afecta la prueba de reingreso desde la lista.
+**Estado.** Las comprobaciones de guardado se hicieron en la rama local `feat/position-save-order` sobre `main` en `6df04a4`. Ya incorpora la [confirmación del ingreso del PR #90](https://github.com/GenmuOnline/mu-server/pull/90) y la [selección opcional de mundos llenos del PR #91](https://github.com/GenmuOnline/mu-server/pull/91). Se repitió el corte durante el regreso al mundo. Quedan pendientes las pruebas de caída entre dos mundos completos, el aviso de apagado interactivo, la carga con clientes y el trabajo con ítems. Sigue abierta la [prueba de Windows de la etapa 2](../evidencia/etapa-2-windows.md).
 
 ## Orden y alcance
 
@@ -72,7 +72,7 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 - [x] Probar una caminata de tres pasos. Tras el primero la copia periódica contiene la primera celda y deja seguir. La copia final frena la marcha, descarta el camino pendiente y sigue en la primera celda al avanzar el reloj. Usar el mapa, la celda y la orientación de `Simulation::position`.
 - [x] Entregar copias por mensaje entre la simulación y las tareas de base. El hilo del juego nunca espera a SQL. Iniciar el seguimiento al confirmar la entrada. Una reconexión conserva el trabajo del personaje con su versión y el nuevo token. Un ingreso rechazado no origina guardados.
 - [x] Bloquear un guardado periódico y pedir la salida durante la marcha. Comprobar que se toma la copia final al terminar la cuenta regresiva y que se escribe al liberarse el bloqueo. Si falla una escritura periódica, volver a tomar la posición en el reintento y consultar dueño, selección y versión antes de escribir.
-- [ ] Probar una escritura lenta que abarque dos vencimientos periódicos. Hoy la tarea de guardado espera la respuesta y salta los vencimientos pasados. Falta comprobar la propuesta de conservar solo la copia pendiente más reciente y dar prioridad al cierre.
+- [x] Bloquear una escritura durante dos vencimientos periódicos. Al liberarla se toma una sola copia de la última posición. Si empezó la salida se da prioridad a la copia final, incluso durante la recuperación de una confirmación perdida.
 - [x] Verificar con `cargo test --locked -p mu-world --test world_thread` y `cargo test --locked -p mu-world --lib presence`. En `--test behavior`, comprobar que otro jugador puede caminar durante la demora.
 
 ### 4. Salir, volver a selección y agotar la reserva
@@ -82,20 +82,22 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 - [x] Probar los tres modos de salida de 1.02i y volver a entrar por TCP. Comparar mapa, posición y dirección de `F3 03` con la última celda alcanzada. El pedido de salida mantiene su cuenta regresiva.
 - [x] En `leave_world`, detener al personaje al terminar la cuenta y confirmar la escritura antes de responder. Mantener el orden de la respuesta y la desaparición para los vecinos. Si se corta el socket, el guardado sigue a cargo del mundo.
 - [x] Al vencer la reserva o elegir otro personaje, guardar antes de liberar. Esperar el cierre de la reserva vencida antes de cargar. Un regreso a tiempo conserva al mismo personaje en memoria. Sin reserva previa, probar que `World::enter` rechaza una celda bloqueada o un mapa ausente. El servidor registra la causa y conserva la posición guardada.
-- [ ] Probar un cambio de personaje rechazado con una reserva vigente. En `PlayingService::enter` un nombre inexistente se rechaza antes de `release_retained`. El mapa y la celda del otro personaje se validan después de liberar la reserva. Queda por cubrir que una solicitud inválida conserve la reserva en ambos casos.
+- [x] Con una reserva vigente, rechazar un nombre inexistente, un mapa ausente o una celda bloqueada del personaje siguiente antes de liberar la reserva. Comprobar que se conserva la posición alcanzada del personaje original.
 - [x] En `cargo test --locked -p mu-world --test behavior` cubrir regreso antes y después del límite, cambio de personaje, último cupo y un error al liberar la sesión. Confirmar que se preservan las opciones de cliente.
-- [ ] Repetir el corte antes de terminar de retomar al personaje y comprobar que se conserva la última posición.
+- [x] Repetir el corte antes de terminar de retomar al personaje y comprobar que se conserva la última posición.
 
 ### 5. Guardar periódicamente y recuperarse de una caída de PostgreSQL
 
-**Archivos.** `apps/mu-world/src/{config.rs,config/presence.rs,presence.rs,presence/saves.rs,presence/schedule.rs,registry.rs,report.rs}`, `config/mu-world.example.toml` y `apps/mu-world/tests/behavior/{presence,registration,world,saves,saves/recovery}.rs`.
+**Archivos.** `apps/mu-world/src/{config.rs,config/presence.rs,presence.rs,presence/saves.rs,presence/saves/reconcile.rs,presence/schedule.rs,program.rs,program/admission.rs,registry.rs,server.rs,session.rs}`, `config/mu-world.example.toml` y `apps/mu-world/tests/behavior/{admission,presence,registration,world,saves,saves/recovery}.rs`.
 
 - [x] Comprobar con dos sorteos controlados el calendario de cada personaje. El usuario eligió el [sorteo de WoW](../evidencia/etapa-3.md#cuándo-guardar-la-posición). Probar los dos extremos del primer vencimiento a los 30 y 90 s, y los siguientes a los 90 y 150 s respectivamente, con el período de 60 s del ejemplo. Medir desde el instante previsto, sin sumar la duración de cada consulta al siguiente período.
 - [x] Guardar un giro sin desplazamiento y luego un paso. Comprobar que el personaje en reserva sigue guardando y que la versión avanza al caminar tras reconectar con otro token.
-- [ ] Comprobar con un reloj controlado que la reconexión conserva el próximo vencimiento y que, sin cambios, no aumenta la versión.
+- [x] Comprobar con un reloj controlado que la reconexión conserva el próximo vencimiento y que, sin cambios, no aumenta la versión.
 - [ ] Al incorporar cambios de experiencia, vida y maná, usar sus valores reales. El paquete de entrada puede redondear o limitar esos valores. Los hitos se envían de inmediato. Ítems y zen siguen la transacción de cada operación.
 - [x] Interrumpir conexiones a la base durante la salida y verificar que al recuperarse se guarda la posición y se libera la sesión. Por separado, provocar errores de escritura mientras se camina y comprobar que se guarda la última celda al reintentar.
-- [ ] Suspender la base completa y bloquear movimientos de bienes. Probar el cierre de admisión tras el plazo configurable propuesto de 120 s. Al recuperarse, comprobar propiedad, guardar, resolver salidas y reabrir solo si corresponde.
+- [x] [Suspender PostgreSQL en un contenedor descartable](../evidencia/etapa-3.md#pruebas-de-corte-y-retorno). Dejar caminar y cerrar la admisión local al cumplirse `registry.close_after_seconds` desde la última renovación confirmada. El usuario eligió 30 s por mundo en el ejemplo. Repetir con otro plazo mediante una renovación bloqueada.
+- [x] Reabrir tras confirmar el arranque, revisar la propiedad de las sesiones y conciliar las posiciones. Una salida pendiente, una versión incompatible, un nuevo corte o el apagado impiden reabrir. Verificar también la cuenta que se quedó en selección, la reserva y el ingreso que esperaba una transferencia.
+- [ ] Bloquear movimientos de bienes durante el corte y probar el tratamiento de las operaciones en curso cuando estén disponibles.
 - [ ] Distinguir corte general de un mundo aislado. Probar que otro mundo con conexión sana puede reemplazar una sesión vencida y el anterior descarta escrituras sin autorización al volver. Medir pendientes por minuto, tiempo de recuperación y pérdida real.
 
 ### 6. Apagar sin perder a quien está caminando o en reserva

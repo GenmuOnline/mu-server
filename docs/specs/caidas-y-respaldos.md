@@ -41,7 +41,7 @@ Leído en el código, sin ejecutar ninguno. La comparación de intervalos y de c
 | **OpenMU** | 1 min (`om/…/PeriodicSaveProgressPlugInConfiguration.cs:16`) | Tirar, levantar, comercio, salir | Anota el error y no guarda (`om/src/Startup/Program.cs:329`). Un error en un paquete se anota y el servidor sigue (`om/…/RemotePlayer.cs:208`) | Cancela el tirar (`om/…/DropItemAction.cs:100`). Al salir, el progreso se pierde |
 | **AzerothCore** | 15 min (`ac/…/worldserver.conf.dist:1888`) | Comercio, correo, subasta, misión entregada, salir. Opcional: botín raro, avance de misiones y logros, a los 2 segundos (`ac/…/worldserver.conf.dist:1907`) | No guarda. Un script lo reinicia | Reintenta 5 veces y se apaga, «para no corromper datos» (`ac/…/MySQLConnection.cpp:675`) |
 | **TrinityCore** | 90 s en su archivo de ejemplo (`tc/…/worldserver.conf.dist:393`); 15 min si falta esa línea (`tc/…/World.cpp:718`) | Comercio, correo, subasta, salir | No guarda | Igual (`tc/…/MySQLConnection.cpp:569`) |
-| **rAthena** | 5 min, repartidos entre los jugadores (`ra/conf/map_athena.conf:91`) | Comercio, tienda, baúl, correo, misiones, banco (`ra/conf/map_athena.conf:114`) | **Intenta guardar a todos** antes de morir (`ra/src/map/map.cpp:5124`) | No se revisó |
+| **rAthena** | 5 min, repartidos entre los jugadores (`ra/conf/map_athena.conf:91`) | Comercio, tienda, baúl, correo, misiones, banco (`ra/conf/map_athena.conf:114`) | **Intenta guardar a todos** antes de morir (`ra/src/map/map.cpp:5124`) | [Reconexión configurable, por defecto sin límite](evidencia/etapa-3.md#cómo-responden-otros-servidores) |
 | **Forgotten Server** | No tiene: una vez al día (`fs/data/scripts/globalevents/server_save.lua`) | Salir, mercado | Nada: se vuelve al último ingreso | Tres intentos al salir (`fs/src/player.cpp:1419`) |
 
 **Lo que se repite**
@@ -120,7 +120,8 @@ Mientras tanto, se agrega:
 
 - **El que sale queda en memoria hasta que su guardado final esté confirmado,** y su sesión sigue ocupada. Así nadie carga una copia vieja.
 - Lo pendiente de un personaje no se apila: queda un solo guardado, el más nuevo.
-- Reintentos con espera creciente y aviso en la consola. Pasado un tiempo, se cierra la entrada.
+- Se reintenta el guardado con espera creciente y aviso en la consola. El mundo deja de admitir cuentas cuando pasan `registry.close_after_seconds` sin una renovación confirmada, incluso si la consulta sigue en curso. Quien intenta autenticarse recibe el aviso de base y el resultado 7. Si la consulta de autenticación falla antes, ya se informa el error.
+- Para reabrir se exige una renovación del mismo arranque con la entrada cerrada. Se revisan las sesiones, incluso las que están en selección, y se guardan las posiciones pendientes que aún corresponden al mundo. Si otra sesión tomó el lugar, se descarta la copia local. Si la versión es incompatible o hay una salida pendiente, se mantiene el cierre. Otro corte durante la verificación obliga a repetirla. El apagado impide reabrir.
 - **El mundo no se apaga solo.** Apagarlo con la base caída pierde ese progreso: la consola lo advierte y pide confirmar.
 - **La excepción:** un mundo que perdió la base mientras los demás la siguen viendo. Para ellos está muerto: pasado el plazo del punto 5, el jugador puede entrar a otro subservidor, y pierde lo que su mundo tenía retenido. Nunca ítems ni zen confirmados. Se propone aceptar esa pérdida a cambio de no dejar a nadie afuera.
 
@@ -193,8 +194,8 @@ Todos salen de la configuración. Los que dicen «propuesta» no tienen otra bas
 | Límite del apagado | 60 s | Propuesta |
 | `stop_grace_period` de `mu-world` | 90 s | Mayor que el límite del apagado |
 | Vaciar la fila después de una caída | 15 s | Propuesta |
-| Cerrar la entrada con la base caída | A los 2 min | Propuesta |
-| Sesiones de un mundo que no renueva su fila | Dejan de bloquear a los 2 min | Propuesta |
+| Cerrar la entrada con la base caída | 30 s desde la última renovación confirmada, configurable por mundo | [Elección del usuario del 2026-12-17](evidencia/etapa-3.md#cómo-responden-otros-servidores) |
+| Sesiones de un mundo que no renueva su fila | 120 s de observación con la conexión local sana | `presence.world_stale_seconds`, independiente del cierre de ingresos |
 | Personaje borrado | 30 días | AzerothCore y TrinityCore |
 | `archive_timeout` | 60 s | La documentación de PostgreSQL sugiere «un minuto, más o menos» |
 | Respaldos de cada noche que se conservan | 7 diarios y 4 de los domingos | Propuesta de Claude, tomada por el usuario (2026-12-16) |
