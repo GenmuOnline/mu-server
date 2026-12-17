@@ -858,3 +858,60 @@ fn the_last_step_keeps_the_facing_announced_to_other_players() {
     world.advance(STEP * 2, &mut Vec::new());
     assert_eq!(world.facing(walker), Some(West));
 }
+
+#[test]
+#[ignore = "measures crowded walks in release mode"]
+fn crowded_walks() {
+    for mode in [VisibilityUpdate::Simultaneous, VisibilityUpdate::Sequential] {
+        let mut world = World::with_visibility(BTreeMap::from([(MAP, rules(15, &[]))]), mode);
+        let mut crowd = Vec::new();
+        for column in 0..50 {
+            for row in 0..60 {
+                let at = cell(78 + 2 * column, 78 + row + 2 * row / 3);
+                let player = enter(&mut world, &format!("Player{}", crowd.len()), at);
+                crowd.push((player, at));
+            }
+        }
+        measure_walks(world, mode, &crowd);
+    }
+}
+
+fn measure_walks(mut world: World, mode: VisibilityUpdate, crowd: &[(PlayerId, Cell)]) {
+    use std::time::Instant;
+
+    let mut now = Duration::ZERO;
+    let mut facts = Vec::new();
+    for stride in [1, 2] {
+        for round in 0..10 {
+            let mut announcements = 0;
+            let start = Instant::now();
+            for &(player, from) in crowd.iter().step_by(stride) {
+                world.walk(player, path(from, [East], East), now, &mut facts);
+                announcements += facts.len();
+                facts.clear();
+            }
+            let walk = start.elapsed();
+            now += STEP;
+            let start = Instant::now();
+            world.advance(now, &mut facts);
+            let advance = start.elapsed();
+            println!(
+                "{mode:?} movers={} round={round} walk={walk:?} announcements={announcements} \
+                     advance={advance:?} changes={}",
+                crowd.len() / stride,
+                facts.len()
+            );
+            // The radius spans 7 columns and 9 rows either way, counting each walker too.
+            assert_eq!(announcements, 694 * 1050 / stride);
+            assert_eq!(facts.is_empty(), stride == 1 && mode == VisibilityUpdate::Simultaneous);
+            facts.clear();
+
+            for &(player, _) in crowd.iter().step_by(stride) {
+                start_walk(&mut world, player, West, now);
+            }
+            now += STEP;
+            world.advance(now, &mut facts);
+            facts.clear();
+        }
+    }
+}
