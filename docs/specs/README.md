@@ -1,6 +1,6 @@
 # Documentos del servidor
 
-**Estado: diseño aprobado, etapa 1 en marcha.** Qué está hecho y qué sigue: el [plan de la etapa 1](planes/2026-12-15-etapa-1-lista-de-mundos.md).
+**Etapa 3 en preparación.** Empezamos por el guardado. Sigue pendiente la [prueba con dos clientes originales de la etapa 2](evidencia/etapa-2-windows.md).
 
 ## Empezar por acá
 1. [Diseño](2026-12-15-servidor-rust-design.md): qué se hace y cómo. Dice quién decidió cada cosa.
@@ -8,7 +8,8 @@
 3. [Subservidores](subservidores.md): PvP, sin PvP y otros. Y [la entrada](entrada-y-vip.md): qué administra `mu-login`, VIP y cola.
 4. [Resets y tope de puntos](resets.md), [nombres de jugadores](reglas-de-nombres-de-jugadores.md), [errores del 1.02i](errores-del-1.02i.md) y [reconexión](reconexion.md): decidido.
 5. [Etapa 1: la lista de mundos](planes/2026-12-15-etapa-1-lista-de-mundos.md): el plan paso a paso.
-6. [Etapa 2: entrar y caminar](planes/2026-12-16-etapa-2-entrar-y-caminar.md): el plan que sigue, aprobado el 2026-12-16.
+6. [Etapa 2: entrar y caminar](planes/2026-12-16-etapa-2-entrar-y-caminar.md): plan aprobado el 2026-12-16.
+7. [Etapa 3 · Ítems y guardado](planes/2026-12-17-etapa-3-items-y-guardado.md) y [primeras referencias de 1.02i](evidencia/etapa-3.md).
 
 ## Por tema
 
