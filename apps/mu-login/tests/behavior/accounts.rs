@@ -4,10 +4,10 @@ use std::process::ExitStatus;
 
 use sqlx::PgPool;
 
-use crate::program::ask_for_the_list;
-use crate::program::{Running, Scratch, config_text, list_of_world_0, start_with_env, type_into, wait_for_exit};
-
-const DATABASE_VARIABLE: &str = "MU_LOGIN_BEHAVIOR_DATABASE_URL";
+use crate::program::{
+    DATABASE_VARIABLE, Running, Scratch, ask_for_the_list, config_text, start_on, start_with_env, type_into, url_of,
+    wait_for_exit,
+};
 
 struct Finished {
     status: ExitStatus,
@@ -15,31 +15,17 @@ struct Finished {
     log: String,
 }
 
-/// The address of the `#[sqlx::test]` database, with the credentials of `DATABASE_URL`.
-fn url_of(pool: &PgPool) -> String {
-    let base = std::env::var("DATABASE_URL").expect("DATABASE_URL names the server of the tests");
-    let (server, _) = base.rsplit_once('/').expect("an address with a database");
-    let name = pool
-        .connect_options()
-        .get_database()
-        .expect("a database name")
-        .to_owned();
-    format!("{server}/{name}")
-}
-
-fn with_database(address: SocketAddr, log_folder: &std::path::Path) -> String {
+fn with_log(address: SocketAddr, log_folder: &std::path::Path) -> String {
     format!(
-        "{}\n[database]\nurl_env = \"{DATABASE_VARIABLE}\"\nacquire_seconds = 2\n\n[log]\nlevel = \"trace\"\ndirectory = \"{}\"\n",
-        config_text(address, "open"),
+        "{}\n[log]\nlevel = \"trace\"\ndirectory = \"{}\"\n",
+        config_text(address),
         log_folder.display()
     )
 }
 
 fn run_session(name: &str, database_url: &str, typed: &str) -> (Running, Finished) {
     let logs = Scratch::path_of(name).join("logs");
-    let mut running = start_with_env(name, &[(DATABASE_VARIABLE, database_url)], |address| {
-        with_database(address, &logs)
-    });
+    let mut running = start_on(name, database_url, |address| with_log(address, &logs));
     type_into(&mut running, typed);
     type_into(&mut running, "quit\n");
     let status = wait_for_exit(&mut running);
@@ -104,10 +90,14 @@ fn says_the_database_does_not_answer_and_keeps_serving() {
     let mut running = start_with_env(
         "accounts-no-answer",
         &[(DATABASE_VARIABLE, "postgres://nobody@127.0.0.1:1/mu")],
-        |address| with_database(address, &Scratch::path_of("accounts-no-answer").join("logs")),
+        |address| {
+            with_log(address, &Scratch::path_of("accounts-no-answer").join("logs"))
+                .replace("obfuscation = true", "obfuscation = false")
+                .replace("[database]\n", "[database]\nacquire_seconds = 1\n")
+        },
     );
     type_into(&mut running, "account show Tester\n");
-    let list = list_of_world_0(0);
+    let list = vec![0xC2, 0x00, 0x07, 0xF4, 0x06, 0x00, 0x00];
 
     let served = ask_for_the_list(running.address, list.len());
     type_into(&mut running, "quit\n");

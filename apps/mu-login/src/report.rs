@@ -6,7 +6,7 @@ use crate::directory::{Directory, World, WorldState};
 
 pub fn describe_worlds(directory: &Directory) -> String {
     if directory.worlds().is_empty() {
-        return "no worlds configured".to_owned();
+        return "no worlds".to_owned();
     }
     directory
         .worlds()
@@ -68,7 +68,7 @@ mod tests {
 
     #[test]
     fn says_so_when_there_are_no_worlds() {
-        assert_eq!(describe_worlds(&Directory::new(vec![])), "no worlds configured");
+        assert_eq!(describe_worlds(&Directory::new(vec![])), "no worlds");
     }
 
     #[test]

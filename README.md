@@ -18,7 +18,7 @@ cargo test
 ## Run `mu-login`
 
 ```sh
-cp config/mu-login.example.toml config/mu-login.toml   # set `listen` and the worlds
+cp config/mu-login.example.toml config/mu-login.toml   # set `listen`
 cargo run -p mu-login -- --config config/mu-login.toml
 ```
 
@@ -26,9 +26,9 @@ It answers the original ConnectServer: the greeting, the world list and the addr
 
 | Command | What it does |
 |---|---|
-| `worlds` | the worlds and their state |
+| `worlds` | the worlds the database lists and their state |
 | `status` | connections, how many were closed for each reason, and log lines lost |
-| `reload` | reads the file again; if it is wrong, the previous list stays and the error names the line |
+| `reload` | checks the file again and says which changes need a restart; if it is wrong, the error names the line |
 | `account create <account>` | creates an account; the password and the personal code are asked on the next lines, hidden, and never reach the history, the log or the screen |
 | `account password <account>` | asks for a new password |
 | `account ban <account> [days]` | bans for that many days, or until it is lifted |
@@ -46,7 +46,9 @@ export DATABASE_URL=postgres://postgres:<password>@127.0.0.1:5432/mu
 
 An account name has 1 to 10 letters or digits. A password has 1 to 10 ASCII characters, without spaces or accents (the client sends bytes in its Windows code page, not UTF-8, and the original compares them as they are, so case matters). The personal code is exactly 7 digits: that is all the client lets the player type to delete a character or open the vault.
 
-A new `listen`, `obfuscation`, `launcher_version`, `[limits]`, `[log]`, `[console]` or `[database]` needs a restart; `reload` says so. Without standard input (as a service) it keeps running.
+The world list comes from the `worlds` table, not from the file: each `mu-world` announces itself there and renews its row every few seconds. A world shows as open, full (no places left) or closed (it does not accept players, or did not renew for `seen_within_seconds`); the load is the share of places taken, never 100. `mu-login` reads the table every `refresh_seconds`; if the database does not answer it keeps the last list, which grows older until every world shows closed. With no worlds, the client receives an empty list. A world appears when its `mu-world` runs and renews its row; without a renewal for `seen_within_seconds` it shows as closed.
+
+A new `listen`, `obfuscation`, `launcher_version`, `[limits]`, `[log]`, `[console]`, `[database]` or `[worlds]` needs a restart; `reload` says so. Without standard input (as a service) it keeps running.
 
 In a terminal the console is a line editor: arrows for the history, Tab to complete and list the commands, the rest of the command in gray (right arrow takes it), green for a command and red for a word that is not one. Without a terminal, or with `interactive = false` in `[console]`, it reads plain lines. `history_file` in `[console]` keeps the history between runs; `NO_COLOR` turns the colors off. Details in [registro.md](docs/specs/registro.md#la-consola).
 
@@ -65,6 +67,6 @@ docker compose up -d --build
 docker compose logs mu-login
 ```
 
-`docker compose attach mu-login` opens the console; Ctrl+P and then Ctrl+Q leave it with the server running. To change the worlds, edit `config/mu-login.toml` and type `reload`.
+`docker compose attach mu-login` opens the console; Ctrl+P and then Ctrl+Q leave it with the server running. 
 In the container, `quit` and Ctrl+C restart the server; `docker compose stop mu-login` stops it. The port in `listen` has to match the one in `compose.yaml`.
 The log is in `docker compose logs mu-login`. The container is read-only, so a `directory` in `[log]` needs a volume mounted there.

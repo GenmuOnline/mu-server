@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE worlds\n             SET player_count = $3, is_accepting_players = $4, last_seen_at = now()\n             WHERE id = $1 AND run_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int2",
+        "Uuid",
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "35f154061f87f9ff8cc11edfbbc353a6d5c4a3e80768331d5118a4a911a60485"
+}

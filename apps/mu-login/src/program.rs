@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use protocol::{ClientLayer, Plain};
 use runtime::{Console, Limits, Lines, Service, Stats};
@@ -15,7 +16,9 @@ use crate::accounts;
 use crate::command::{self, Command};
 use crate::config::{self, ClientConfig, Config, ConfigError};
 use crate::directory::Directory;
-use crate::reload::{self, Reload};
+use crate::listing::ListingRules;
+use crate::refresh;
+use crate::reload;
 use crate::report;
 use crate::session::LoginSession;
 use crate::store::{Store, StoreError};
@@ -40,10 +43,10 @@ const PROGRAM: &str = "mu-login";
 struct Program {
     config_path: PathBuf,
     config: Config,
-    directory: watch::Sender<Arc<Directory>>,
+    directory: Arc<watch::Sender<Arc<Directory>>>,
     stats: Stats,
     log: runtime::LogGuard,
-    store: Option<Store>,
+    store: Option<Arc<Store>>,
 }
 
 enum Outcome {
@@ -72,9 +75,11 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let (program, listener, receiver, console) = prepare(config_path).await?;
     let shutdown = CancellationToken::new();
     let server = tokio::spawn(start_serving(&program, listener, receiver, shutdown.clone()));
+    let refresher = start_refreshing(&program, shutdown.clone());
     let mut lines = console.start();
     let reason = program.wait_for_the_end(&mut lines).await;
     stop(reason, &shutdown, server).await;
+    let _ = refresher.await;
     announce_stopped();
     lines.close();
     Ok(())
@@ -100,7 +105,8 @@ async fn prepare(config_path: PathBuf) -> Result<Prepared, StartError> {
     announce_listening(&config);
     announce_help();
     let store = open_store(&config)?;
-    let (directory, receiver) = watch::channel(Arc::new(config.directory()));
+    let (directory, receiver) = watch::channel(Arc::new(Directory::new(Vec::new())));
+    let directory = Arc::new(directory);
     let program = Program {
         config_path,
         config,
@@ -113,15 +119,15 @@ async fn prepare(config_path: PathBuf) -> Result<Prepared, StartError> {
 }
 
 fn announce_listening(config: &Config) {
-    info!(address = %config.client.listen, worlds = config.worlds.len(), "listening");
+    info!(address = %config.client.listen, "listening");
 }
 
-fn open_store(config: &Config) -> Result<Option<Store>, StartError> {
-    let store = Store::open(&config.database)?;
+fn open_store(config: &Config) -> Result<Option<Arc<Store>>, StartError> {
+    let store = Store::open(&config.database)?.map(Arc::new);
     if store.is_none() {
         warn!(
             variable = config.database.url_env,
-            "the variable is not set: the account commands do not work"
+            "the variable is not set: the account commands do not work and no world is listed"
         );
     }
     Ok(store)
@@ -157,6 +163,25 @@ fn warn_about_open_files(connections: usize) {
             connections, "the system lets this process open fewer files than the connection limit"
         );
     }
+}
+
+fn start_refreshing(program: &Program, shutdown: CancellationToken) -> JoinHandle<()> {
+    let Some(store) = program.store.clone() else {
+        return tokio::spawn(async {});
+    };
+    let worlds = program.config.worlds;
+    let rules = ListingRules {
+        seen_within: Duration::from_secs(worlds.seen_within_seconds.get()),
+        highest_code: program.config.highest_world_code(),
+    };
+    let every = Duration::from_secs(worlds.refresh_seconds.get());
+    tokio::spawn(refresh::keep_current(
+        store,
+        every,
+        rules,
+        Arc::clone(&program.directory),
+        shutdown,
+    ))
 }
 
 fn start_serving(
@@ -232,7 +257,7 @@ impl Program {
                 self.reload();
                 Outcome::Nothing
             }
-            Command::Account(account) => Outcome::Answer(accounts::run(self.store.as_ref(), account, lines).await),
+            Command::Account(account) => Outcome::Answer(accounts::run(self.store.as_deref(), account, lines).await),
             Command::Help => Outcome::Answer(runtime::help_text(command::COMMANDS)),
             Command::Quit => Outcome::Stop,
         }
@@ -240,32 +265,27 @@ impl Program {
 
     fn reload(&self) {
         match reload::reload(&self.config_path, &self.config) {
-            Ok(reloaded) => self.publish(reloaded),
-            Err(error) => warn!(%error, "reload failed; the previous list stays"),
+            Ok(restart_needed) => announce_reload(&restart_needed),
+            Err(error) => warn!(%error, "reload failed"),
         }
     }
-
-    fn publish(
-        &self,
-        Reload {
-            directory,
-            restart_needed,
-        }: Reload,
-    ) {
-        let worlds = directory.worlds().len();
-        self.directory.send_replace(Arc::new(directory));
-        announce_reload(worlds, &restart_needed);
-    }
 }
 
-fn announce_reload(worlds: usize, restart_needed: &[&str]) {
+fn announce_reload(restart_needed: &[&str]) {
     if restart_needed.is_empty() {
-        info!(worlds, "reloaded");
+        announce_nothing_to_restart();
     } else {
-        announce_restart_needed(worlds, restart_needed);
+        announce_restart_needed(restart_needed);
     }
 }
 
-fn announce_restart_needed(worlds: usize, restart_needed: &[&str]) {
-    info!(worlds, restart_to_apply = restart_needed.join(", "), "reloaded");
+fn announce_nothing_to_restart() {
+    info!("the file is good; nothing changed that needs a restart");
+}
+
+fn announce_restart_needed(restart_needed: &[&str]) {
+    info!(
+        restart_to_apply = restart_needed.join(", "),
+        "the file is good; a restart applies the changes"
+    );
 }

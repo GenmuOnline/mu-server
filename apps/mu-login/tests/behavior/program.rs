@@ -4,15 +4,18 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use sqlx::PgPool;
+use storage::{Database, PoolLimits, RunId, WorldAnnouncement, WorldId};
+
 use crate::support::{LIST_REQUEST, SELECT_WORLD_0};
 
 const ADDRESS_LENGTH: usize = 22;
+pub(super) const DATABASE_VARIABLE: &str = "MU_LOGIN_BEHAVIOR_DATABASE_URL";
 const WAIT: Duration = Duration::from_secs(10);
 
 pub(super) struct Running {
     pub(super) child: Child,
     pub(super) address: SocketAddr,
-    pub(super) config: PathBuf,
     _scratch: Scratch,
 }
 
@@ -44,12 +47,57 @@ pub(super) fn free_address() -> SocketAddr {
     listener.local_addr().expect("local address")
 }
 
-pub(super) fn config_text(address: SocketAddr, world_state: &str) -> String {
+/// The configuration of a run: it reads the database named by `DATABASE_VARIABLE` every second.
+pub(super) fn config_text(address: SocketAddr) -> String {
     let obfuscation = cfg!(feature = "obfuscation");
     format!(
         "[client]\nlisten = \"{address}\"\nobfuscation = {obfuscation}\nlauncher_version = \"0.97.02\"\n\n\
-         [[world]]\ncode = 0\nname = \"Main\"\nhost = \"192.0.2.10\"\nport = 55901\nstate = \"{world_state}\"\n"
+         [database]\nurl_env = \"{DATABASE_VARIABLE}\"\n\n[worlds]\nrefresh_seconds = 1\nseen_within_seconds = 4\n"
     )
+}
+
+/// The address of the `#[sqlx::test]` database, with the credentials of `DATABASE_URL`.
+pub(super) fn url_of(pool: &PgPool) -> String {
+    let base = std::env::var("DATABASE_URL").expect("DATABASE_URL names the server of the tests");
+    let (server, _) = base.rsplit_once('/').expect("an address with a database");
+    let name = pool
+        .connect_options()
+        .get_database()
+        .expect("a database name")
+        .to_owned();
+    format!("{server}/{name}")
+}
+
+/// World 0 of the recording, accepting players, with `player_count` of its 100 places taken.
+pub(super) async fn announce_world_0(pool: &PgPool, player_count: u32) -> (Database, RunId) {
+    let limits = PoolLimits {
+        connections: 2,
+        acquire: Duration::from_secs(5),
+    };
+    let database = Database::connect_lazy(&url_of(pool), limits).expect("a valid address");
+    database.migrate().await.expect("migrate");
+    let world = WorldAnnouncement {
+        id: WorldId::new(0),
+        name: "Main".to_owned(),
+        address: "192.0.2.10".to_owned(),
+        port: 55901,
+        max_players: 100,
+        is_listed: true,
+    };
+    let run = database.announce_world(&world).await.expect("announce");
+    database
+        .renew_world(world.id, run, player_count, true)
+        .await
+        .expect("renew");
+    (database, run)
+}
+
+/// Keeps world 0 seen while a test runs for longer than the time it can go unseen.
+pub(super) async fn renew_world_0(database: &Database, run: RunId, accepting: bool) {
+    database
+        .renew_world(WorldId::new(0), run, 1, accepting)
+        .await
+        .expect("renew");
 }
 
 /// The list of world 0 as the client of this build receives it.
@@ -61,8 +109,13 @@ pub(super) fn list_of_world_0(load: u8) -> Vec<u8> {
     }
 }
 
+/// Without a database: the variable of the configuration is not set.
 pub(super) fn start(name: &str, config_for: impl Fn(SocketAddr) -> String) -> Running {
     start_with_env(name, &[], config_for)
+}
+
+pub(super) fn start_on(name: &str, database_url: &str, config_for: impl Fn(SocketAddr) -> String) -> Running {
+    start_with_env(name, &[(DATABASE_VARIABLE, database_url)], config_for)
 }
 
 /// `variables` are given to the program on top of what the test itself has.
@@ -87,7 +140,6 @@ pub(super) fn start_with_env(
     Running {
         child,
         address,
-        config,
         _scratch: scratch,
     }
 }
@@ -126,12 +178,21 @@ pub(super) fn ask_for_the_list(address: SocketAddr, answer_length: usize) -> Vec
     ask_on(&mut greeted(address), answer_length)
 }
 
+/// Asks again until the list is `expected`; a shorter or different answer just means the list is not there yet.
 fn wait_for_the_list(address: SocketAddr, expected: &[u8]) {
     let started = Instant::now();
-    while ask_for_the_list(address, expected.len()) != expected {
+    while read_list(address) != expected {
         assert!(started.elapsed() < WAIT, "the list never became {expected:02X?}");
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+fn read_list(address: SocketAddr) -> Vec<u8> {
+    let mut stream = greeted(address);
+    stream.write_all(&LIST_REQUEST).expect("ask");
+    let mut list = [0; 64];
+    let read = stream.read(&mut list).unwrap_or(0);
+    list[..read].to_vec()
 }
 
 pub(super) fn type_into(running: &mut Running, text: &str) {
@@ -151,31 +212,62 @@ pub(super) fn wait_for_exit(running: &mut Running) -> std::process::ExitStatus {
     }
 }
 
-#[test]
-fn serves_the_list_reloads_it_and_stops_on_quit() {
-    let mut running = start("lifecycle", |address| config_text(address, "open"));
-    let list = list_of_world_0(0);
-    assert_eq!(ask_for_the_list(running.address, list.len()), list);
-    std::fs::write(&running.config, config_text(running.address, "closed")).expect("edit the config");
-    type_into(&mut running, "reload\n");
+#[sqlx::test]
+async fn the_recorded_conversation_gives_the_same_bytes_from_the_database(pool: PgPool) {
+    let (database, run) = announce_world_0(&pool, 1).await;
+    let mut running = start_on("lifecycle", &url_of(&pool), config_text);
+    wait_for_the_list(running.address, &list_of_world_0(1));
+    renew_world_0(&database, run, false).await;
+    wait_for_the_list(running.address, &list_of_world_0(128));
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+}
+
+#[sqlx::test]
+async fn a_change_in_the_database_reaches_a_client_that_was_already_connected(pool: PgPool) {
+    let (database, run) = announce_world_0(&pool, 1).await;
+    let mut running = start_on("already-connected", &url_of(&pool), config_text);
+    wait_for_the_list(running.address, &list_of_world_0(1));
+    let mut stream = greeted(running.address);
+    let closed = list_of_world_0(128);
+    renew_world_0(&database, run, false).await;
+    let started = Instant::now();
+    while ask_on(&mut stream, closed.len()) != closed {
+        assert!(started.elapsed() < WAIT, "the open connection never saw the new list");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+}
+
+#[sqlx::test]
+async fn keeps_the_last_list_while_the_database_does_not_answer(pool: PgPool) {
+    announce_world_0(&pool, 1).await;
+    let mut running = start_on("keeps-last", &url_of(&pool), config_text);
+    let open = list_of_world_0(1);
+    wait_for_the_list(running.address, &open);
+    sqlx::query!("ALTER TABLE worlds RENAME TO worlds_unreachable")
+        .execute(&pool)
+        .await
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(
+        ask_for_the_list(running.address, open.len()),
+        open,
+        "the list vanished at once"
+    );
     wait_for_the_list(running.address, &list_of_world_0(128));
     type_into(&mut running, "quit\n");
     assert!(wait_for_exit(&mut running).success());
 }
 
 #[test]
-fn a_reload_reaches_a_client_that_was_already_connected() {
-    let mut running = start("already-connected", |address| config_text(address, "open"));
+fn starts_without_a_database_and_lists_no_world() {
+    let mut running = start("no-database", |address| {
+        config_text(address).replace("obfuscation = true", "obfuscation = false")
+    });
     let mut stream = greeted(running.address);
-    let (open, closed) = (list_of_world_0(0), list_of_world_0(128));
-    assert_eq!(ask_on(&mut stream, open.len()), open);
-    std::fs::write(&running.config, config_text(running.address, "closed")).expect("edit the config");
-    type_into(&mut running, "reload\n");
-    let started = Instant::now();
-    while ask_on(&mut stream, closed.len()) != closed {
-        assert!(started.elapsed() < WAIT, "the open connection never saw the new list");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    assert_eq!(ask_on(&mut stream, 7), [0xC2, 0x00, 0x07, 0xF4, 0x06, 0x00, 0x00]);
     type_into(&mut running, "quit\n");
     assert!(wait_for_exit(&mut running).success());
 }
@@ -201,9 +293,8 @@ fn a_broken_file_stops_it_at_the_start_and_names_the_line() {
 #[cfg(unix)]
 #[test]
 fn stops_cleanly_on_the_terminate_signal() {
-    let mut running = start("terminate", |address| config_text(address, "open"));
-    let list = list_of_world_0(0);
-    assert_eq!(ask_for_the_list(running.address, list.len()), list);
+    let mut running = start("terminate", config_text);
+    greeted(running.address);
     type_into(&mut running, "status\n");
     let sent = Command::new("kill")
         .args(["-TERM", &running.child.id().to_string()])
@@ -249,13 +340,15 @@ fn choose_with_a_byte_missing(address: SocketAddr) {
 }
 
 /// Starts with a debug log in a folder, lets one client do its part, quits, and gives back the events of the file.
-fn events_of_one_client(name: &str, client: impl Fn(SocketAddr)) -> Vec<serde_json::Value> {
+async fn events_of_one_client(name: &str, pool: &PgPool, client: impl Fn(SocketAddr)) -> Vec<serde_json::Value> {
+    announce_world_0(pool, 0).await;
     let logs = Scratch::path_of(name).join("logs");
     let with_log = |address| {
         let log = format!("\n[log]\nlevel = \"debug\"\ndirectory = \"{}\"\n", logs.display());
-        config_text(address, "open") + &log
+        config_text(address) + &log
     };
-    let mut running = start(name, with_log);
+    let mut running = start_on(name, &url_of(pool), with_log);
+    wait_for_the_list(running.address, &list_of_world_0(0));
     client(running.address);
     type_into(&mut running, "quit\n");
     assert!(wait_for_exit(&mut running).success());
@@ -275,41 +368,41 @@ fn find<'a>(events: &'a [serde_json::Value], message: &str) -> &'a serde_json::V
         .unwrap_or_else(|| panic!("no `{message}` in {events:#?}"))
 }
 
-#[test]
-fn the_log_file_names_the_network_of_a_client_and_not_its_address() {
-    let events = events_of_one_client("log-client", choose_world_0);
+#[sqlx::test]
+async fn the_log_file_names_the_network_of_a_client_and_not_its_address(pool: PgPool) {
+    let events = events_of_one_client("log-client", &pool, choose_world_0).await;
     let closed = find(&events, "connection closed");
     assert_eq!(closed["span"]["client"], "127.0.0.0/24");
     assert_eq!(closed["fields"]["reason"], "peer left");
 }
 
-#[test]
-fn the_log_file_records_the_start_and_why_it_stopped() {
-    let events = events_of_one_client("log-lifecycle", choose_world_0);
-    assert_eq!(find(&events, "listening")["fields"]["worlds"], 1);
+#[sqlx::test]
+async fn the_log_file_records_the_start_and_why_it_stopped(pool: PgPool) {
+    let events = events_of_one_client("log-lifecycle", &pool, choose_world_0).await;
+    find(&events, "listening");
     assert_eq!(find(&events, "stopping")["fields"]["reason"], "quit");
     find(&events, "stopped");
 }
 
-#[test]
-fn the_log_file_records_the_world_a_client_chose() {
-    let events = events_of_one_client("log-world", choose_world_0);
+#[sqlx::test]
+async fn the_log_file_records_the_world_a_client_chose(pool: PgPool) {
+    let events = events_of_one_client("log-world", &pool, choose_world_0).await;
     let chosen = find(&events, "gave the address of the world");
     assert_eq!(chosen["fields"]["world"], 0);
     assert_eq!(chosen["span"]["client"], "127.0.0.0/24");
 }
 
-#[test]
-fn the_log_file_says_what_was_wrong_with_a_bad_packet() {
-    let events = events_of_one_client("log-bad-packet", send_garbage);
+#[sqlx::test]
+async fn the_log_file_says_what_was_wrong_with_a_bad_packet(pool: PgPool) {
+    let events = events_of_one_client("log-bad-packet", &pool, send_garbage).await;
     let bad = find(&events, "bad packet");
     assert_eq!(bad["fields"]["error"], "unknown packet header 0x47");
     assert_eq!(bad["span"]["client"], "127.0.0.0/24");
 }
 
-#[test]
-fn the_log_file_says_what_was_missing_from_a_request() {
-    let events = events_of_one_client("log-short-request", choose_with_a_byte_missing);
+#[sqlx::test]
+async fn the_log_file_says_what_was_missing_from_a_request(pool: PgPool) {
+    let events = events_of_one_client("log-short-request", &pool, choose_with_a_byte_missing).await;
     let bad = find(&events, "bad packet");
     let error = bad["fields"]["error"].as_str().expect("the error as text");
     assert!(error.contains("SelectWorld needs 6 bytes but has 5"), "{error}");

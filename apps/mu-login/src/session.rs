@@ -45,9 +45,6 @@ impl LoginSession {
 
     fn list_worlds(&self) -> Flow {
         let worlds = self.directory.borrow().entries();
-        if worlds.is_empty() {
-            return Flow::Ignore;
-        }
         reply(WorldList { worlds }.write())
     }
 
