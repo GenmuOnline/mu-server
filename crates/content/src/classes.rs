@@ -8,7 +8,7 @@ use toml::Spanned;
 use crate::{ContentError, Source};
 
 /// Starting character data and creation requirements for a class.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ClassData {
     /// Class identifier.
     pub key: ClassKey,

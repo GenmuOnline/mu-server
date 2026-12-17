@@ -10,6 +10,7 @@ pub enum Command {
     Status,
     Reload,
     Account(AccountCommand),
+    RestoreCharacter { name: String },
     Help,
     Quit,
 }
@@ -41,6 +42,8 @@ pub enum CommandError {
     Unknown(String),
     #[error("usage:\n{}", account_usages())]
     AccountUsage,
+    #[error("usage: {}", CHARACTER_RESTORE.usage())]
+    CharacterUsage,
     #[error("`{typed}` is not a number of days, 1 or more; usage: {}", ACCOUNT_BAN.usage())]
     BadDays { typed: String },
 }
@@ -50,6 +53,13 @@ const ACCOUNT_BAN: CommandSpec = CommandSpec {
     arguments: "<account> [days]",
     summary: "Ban an account. Omit days to ban until lifted.",
     example: "account ban Nora 7",
+};
+
+const CHARACTER_RESTORE: CommandSpec = CommandSpec {
+    name: "character restore",
+    arguments: "<name>",
+    summary: "Restore a deleted character to its account.",
+    example: "character restore Nora",
 };
 
 pub const COMMANDS: &[CommandSpec] = &[
@@ -96,6 +106,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         summary: "Lift an account ban.",
         example: "account unban Nora",
     },
+    CHARACTER_RESTORE,
     CommandSpec {
         name: "help",
         arguments: "",
@@ -121,21 +132,38 @@ fn account_usages() -> String {
 
 /// `None` for a blank line, which asks for nothing.
 pub fn parse_command(line: &str) -> Option<Result<Command, CommandError>> {
-    let mut words = line.split_whitespace();
-    let word = words.next()?;
-    let arguments: Vec<&str> = words.collect();
+    let (word, arguments) = split_first_word(line.trim());
+    if word.is_empty() {
+        return None;
+    }
     Some(match word.to_ascii_lowercase().as_str() {
         "worlds" => Ok(Command::Worlds),
         "status" => Ok(Command::Status),
         "reload" => Ok(Command::Reload),
-        "account" => parse_account(&arguments).map(Command::Account),
+        "account" => parse_account(arguments).map(Command::Account),
+        "character" => parse_character(arguments),
         "help" => Ok(Command::Help),
         "quit" => Ok(Command::Quit),
         _ => Err(CommandError::Unknown(word.to_owned())),
     })
 }
 
-fn parse_account(arguments: &[&str]) -> Result<AccountCommand, CommandError> {
+fn split_first_word(line: &str) -> (&str, &str) {
+    let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    (word, rest.trim_start())
+}
+
+fn parse_character(arguments: &str) -> Result<Command, CommandError> {
+    let (action, name) = split_first_word(arguments);
+    if action.eq_ignore_ascii_case("restore") && !name.is_empty() {
+        Ok(Command::RestoreCharacter { name: name.to_owned() })
+    } else {
+        Err(CommandError::CharacterUsage)
+    }
+}
+
+fn parse_account(arguments: &str) -> Result<AccountCommand, CommandError> {
+    let arguments: Vec<_> = arguments.split_whitespace().collect();
     let (action, rest) = arguments.split_first().ok_or(CommandError::AccountUsage)?;
     let action = action.to_ascii_lowercase();
     match (action.as_str(), rest) {

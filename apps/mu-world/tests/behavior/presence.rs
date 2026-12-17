@@ -214,6 +214,50 @@ async fn a_challenger_that_disconnects_cannot_displace_the_first_player(pool: Pg
 }
 
 #[sqlx::test]
+async fn the_one_inside_can_answer_after_a_blocked_character_list(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(
+        &pool,
+        "probe-during-character-list",
+        "[presence]\nping_wait_seconds = 1",
+        |config| config,
+    )
+    .await;
+    let mut first = greet(&running).await;
+    request_login(&mut first).await;
+    first.expect_login_result(1).await;
+    let mut locked = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE characters IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *locked)
+        .await
+        .unwrap();
+    first.send(Packet::short(0xf3, &[0]).unwrap()).await;
+    tokio::time::timeout(WAIT, async {
+        while !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT FROM pg_locks WHERE relation = 'characters'::regclass AND NOT granted)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let mut second = greet(&running).await;
+    request_login(&mut second).await;
+    expect_ping(&mut first).await;
+    first.send(Packet::short(0x71, &[]).unwrap()).await;
+    second.expect_silence(Duration::from_millis(2200)).await;
+    locked.rollback().await.unwrap();
+
+    assert_eq!(&first.receive().await.as_bytes()[2..4], &[0xf3, 0]);
+    second.expect_login_result(3).await;
+}
+
+#[sqlx::test]
 async fn a_shutdown_countdown_refuses_a_second_login_without_disturbing_the_first(pool: PgPool) {
     account(&pool, "Player").await;
     let mut running = start(

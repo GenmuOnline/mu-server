@@ -5,7 +5,7 @@ use std::time::Duration;
 use protocol::profiles::webzen_1_02i::game::{Login, Notice};
 use protocol::profiles::{ReadError, Secret, WriteError};
 use protocol::{Kind, Packet, TextEncoding};
-use storage::{AccountForLogin, Database};
+use storage::{AccountForLogin, AccountId, Database};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::error;
 
@@ -145,6 +145,7 @@ pub(crate) struct LoginService {
     encoding: TextEncoding,
     attempts_per_connection: usize,
     failures: Failures,
+    personal_code_failures: Failures<AccountId>,
     checks: PasswordChecks,
     capacity: Arc<Semaphore>,
     database_notice: Notice,
@@ -167,6 +168,11 @@ impl LoginService {
                 config.login.failures_per_account.get(),
                 config.login.failures_per_address.get(),
             ),
+            personal_code_failures: Failures::new(
+                config.login.failure_window(),
+                config.login.failures_per_account.get(),
+                config.login.failures_per_address.get(),
+            ),
             checks: PasswordChecks::new(config.login.concurrent_password_checks.get()),
             capacity: Arc::new(Semaphore::new(slots)),
             database_notice: Notice {
@@ -182,6 +188,37 @@ impl LoginService {
 
     pub(crate) fn try_admit(&self) -> Option<OwnedSemaphorePermit> {
         Arc::clone(&self.capacity).try_acquire_owned().ok()
+    }
+
+    pub(crate) async fn verify_personal_code(
+        &self,
+        code: Option<Secret>,
+        account: &AccountForLogin,
+        address: IpAddr,
+    ) -> Result<bool, LoginRefusal> {
+        let Ok(attempt) = self.personal_code_failures.reserve_id(account.id, address).await else {
+            return Ok(false);
+        };
+        let code =
+            code.filter(|value| value.expose().len() == 7 && value.expose().bytes().all(|byte| byte.is_ascii_digit()));
+        let (Some(code), Some(hash)) = (code, account.personal_code_hash.clone()) else {
+            attempt.fail();
+            return Ok(false);
+        };
+        let check = self.checks.reserve().await.ok_or(LoginRefusal::DatabaseUnavailable)?;
+        check
+            .run(move || {
+                use argon2::password_hash::PasswordVerifier;
+                let matches = argon2::Argon2::default()
+                    .verify_password(code.expose().as_bytes(), hash.as_str())
+                    .is_ok();
+                if !matches {
+                    attempt.fail();
+                }
+                matches
+            })
+            .await
+            .ok_or(LoginRefusal::DatabaseUnavailable)
     }
 
     pub(crate) fn database_notice(&self) -> Result<Packet, WriteError> {

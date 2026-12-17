@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod accounts;
 #[cfg(test)]
+mod characters;
+#[cfg(test)]
 mod console;
 #[cfg(test)]
 mod conversation;

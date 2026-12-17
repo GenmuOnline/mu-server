@@ -1,13 +1,13 @@
 //! The configuration file: read, checked as a whole, and turned into the world directory.
 
 use std::net::SocketAddr;
-use std::num::NonZeroU64;
+use std::num::{NonZeroU8, NonZeroU32, NonZeroU64};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use config::{ConsoleConfig, DatabaseConfig, LogConfig};
 use protocol::WorldCode;
-use protocol::profiles::webzen_1_02i::HIGHEST_WORLD_CODE;
+use protocol::profiles::webzen_1_02i::{HIGHEST_WORLD_CODE, MAX_CHARACTER_SLOTS};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -24,6 +24,8 @@ pub struct Config {
     pub database: DatabaseConfig,
     #[serde(default)]
     pub worlds: WorldsConfig,
+    #[serde(default)]
+    pub characters: CharactersConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -133,6 +135,39 @@ impl Default for WorldsConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CharactersConfig {
+    pub per_account: NonZeroU8,
+    pub retention_days: NonZeroU32,
+    pub purge_interval_seconds: NonZeroU32,
+}
+
+const CHARACTERS_PER_ACCOUNT: NonZeroU8 = match NonZeroU8::new(5) {
+    Some(slots) => slots,
+    None => panic!("checked when compiling"),
+};
+
+const RETENTION_DAYS: NonZeroU32 = match NonZeroU32::new(30) {
+    Some(days) => days,
+    None => panic!("checked when compiling"),
+};
+
+const PURGE_INTERVAL_SECONDS: NonZeroU32 = match NonZeroU32::new(24 * 60 * 60) {
+    Some(seconds) => seconds,
+    None => panic!("checked when compiling"),
+};
+
+impl Default for CharactersConfig {
+    fn default() -> Self {
+        Self {
+            per_account: CHARACTERS_PER_ACCOUNT,
+            retention_days: RETENTION_DAYS,
+            purge_interval_seconds: PURGE_INTERVAL_SECONDS,
+        }
+    }
+}
+
 /// What is wrong with the configuration, and in which file.
 #[derive(Debug, thiserror::Error)]
 #[error("{}: {problem}", path.display())]
@@ -149,6 +184,8 @@ pub enum ConfigProblem {
     Parse(#[from] toml::de::Error),
     #[error("obfuscation is on but this build has no obfuscation")]
     ObfuscationNotBuilt,
+    #[error("[characters] per_account is {0}, but the client has only {MAX_CHARACTER_SLOTS} character slots")]
+    CharacterSlots(NonZeroU8),
 }
 
 impl ConfigProblem {
@@ -195,6 +232,9 @@ fn parse(text: &str) -> Result<Config, ConfigProblem> {
 fn check(config: &Config) -> Result<(), ConfigProblem> {
     if config.client.obfuscation && !cfg!(feature = "obfuscation") {
         return Err(ConfigProblem::ObfuscationNotBuilt);
+    }
+    if usize::from(config.characters.per_account.get()) > MAX_CHARACTER_SLOTS {
+        return Err(ConfigProblem::CharacterSlots(config.characters.per_account));
     }
     Ok(())
 }
@@ -288,6 +328,25 @@ mod tests {
     fn rejects_a_list_that_is_never_read_again() {
         let message = message_of(&example_with("refresh_seconds = 5", "refresh_seconds = 0"));
         assert!(message.contains("nonzero"), "{message}");
+    }
+
+    #[test]
+    fn character_settings_reject_values_outside_the_supported_range() {
+        for (field, value, problem) in [
+            ("per_account", 0, "nonzero"),
+            ("per_account", 6, "only 5 character slots"),
+            ("retention_days", 0, "nonzero"),
+            ("purge_interval_seconds", 0, "nonzero"),
+        ] {
+            let setting = example()
+                .lines()
+                .find(|line| line.starts_with(field))
+                .expect("the example shows the setting")
+                .to_owned();
+            let text = example_with(&setting, &format!("{field} = {value}"));
+            let message = message_of(&text);
+            assert!(message.contains(problem), "{message}");
+        }
     }
 
     #[test]

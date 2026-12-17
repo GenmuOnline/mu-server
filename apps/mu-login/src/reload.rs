@@ -36,6 +36,9 @@ fn restart_needed(running: &Config, next: &Config) -> Vec<&'static str> {
     if running.worlds != next.worlds {
         names.push("worlds");
     }
+    if running.characters != next.characters {
+        names.push("characters");
+    }
     names
 }
 
@@ -115,6 +118,14 @@ mod tests {
         .expect("edit the file");
         let restart_needed = reload(&file.path, &running).expect("reload");
         assert_eq!(restart_needed, ["worlds"]);
+    }
+
+    #[test]
+    fn character_settings_changes_ask_for_a_restart() {
+        let (file, running) = running_from("characters");
+        let edited = example_with("retention_days = 30", "retention_days = 60");
+        std::fs::write(&file.path, edited).expect("edit the file");
+        assert_eq!(reload(&file.path, &running).expect("reload"), ["characters"]);
     }
 
     #[test]

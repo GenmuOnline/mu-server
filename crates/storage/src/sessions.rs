@@ -186,18 +186,10 @@ impl Database {
             .begin()
             .await
             .map_err(|error| classify("play_character", &error))?;
-        // Serialize with account deletion checks and with replacement of the token.
-        let owner = sqlx::query_scalar!(
-            "SELECT accounts.id FROM accounts
-             JOIN account_sessions ON account_sessions.account_id = accounts.id
-             WHERE account_sessions.token = $1
-             FOR NO KEY UPDATE OF accounts, account_sessions",
-            token.0,
-        )
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(|error| classify("play_character", &error))?;
-        if owner.is_none() {
+        if lock_session_account(&mut transaction, token, "play_character")
+            .await?
+            .is_none()
+        {
             return Ok(Selection::SessionGone);
         }
         let played = sqlx::query!(
@@ -251,6 +243,25 @@ impl Database {
             .map_err(|error| classify("clear_sessions_of", &error))?;
         Ok(cleared.rows_affected())
     }
+}
+
+// Serialize account mutations, character selection and replacement of the token in the same order.
+pub(crate) async fn lock_session_account(
+    connection: &mut PgConnection,
+    token: SessionToken,
+    operation: &str,
+) -> Result<Option<AccountId>, StorageError> {
+    let owner = sqlx::query_scalar!(
+        "SELECT accounts.id FROM accounts
+             JOIN account_sessions ON account_sessions.account_id = accounts.id
+             WHERE account_sessions.token = $1
+             FOR NO KEY UPDATE OF accounts, account_sessions",
+        token.0,
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(|error| classify(operation, &error))?;
+    Ok(owner.map(AccountId))
 }
 
 async fn lock_world_run(

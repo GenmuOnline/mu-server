@@ -34,3 +34,8 @@ waiting_lines = 1000             # log lines that may wait for the prompt; the n
 url_env = "DATABASE_URL"         # the name of the variable that holds the address; never the address itself
 connections = 5
 acquire_seconds = 5              # how long a query waits for the database before it says it does not answer
+
+[characters]
+per_account = 5                  # match the generation's character limit in mu-world
+retention_days = 30              # keep deleted characters and reserve their names for this long
+purge_interval_seconds = 86400   # purge at startup and every 24 hours

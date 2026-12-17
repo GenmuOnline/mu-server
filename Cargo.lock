@@ -954,6 +954,7 @@ dependencies = [
  "obfuscation",
  "portable-pty",
  "protocol",
+ "regex",
  "regex-syntax",
  "runtime",
  "serde",

@@ -1,6 +1,8 @@
 //! What the login server and the operator see of a `mu-world`.
 
 #[cfg(test)]
+mod characters;
+#[cfg(test)]
 mod console;
 #[cfg(all(test, feature = "obfuscation"))]
 mod game_transport;

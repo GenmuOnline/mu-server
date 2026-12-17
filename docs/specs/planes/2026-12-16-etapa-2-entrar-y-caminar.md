@@ -896,6 +896,8 @@ fn every_cut_is_logged_with_who_closed_and_the_last_message()
 
 ### Tarea 17: personajes: lista, crear y borrar
 
+**Compatibilidad.** La respuesta de creación usa los 44 bytes que entrega la DLL al cliente. La lista solo anuncia la clase máxima disponible. Al crear, el servidor verifica el desbloqueo de cada clase por separado. La prueba de `GM` habilita nombres de dos letras en la configuración.
+
 **Archivos:** `protocols/webzen-1.02i/game/{create-character,create-character-result,delete-character,delete-character-result}.toml`, `apps/mu-world/src/{characters,profile}.rs`, `apps/mu-world/tests/behavior/characters.rs`, `apps/mu-login/src/{command,accounts}.rs`, `docs/differences.md`
 
 **Usa:** `content::{ClassData, CharacterRules}`, `storage::{list_characters, create_character, delete_character, restore_character, purge_deleted_characters}`.
@@ -905,7 +907,7 @@ fn every_cut_is_logged_with_who_closed_and_the_last_message()
 - **Borrar:** pide el código personal, comprobado como la contraseña. Es un borrado suave. Resultados: 1 borrado; código equivocado, el 2, que es lo que manda el GameServer (el cliente muestra lo mismo para cualquier otro número que no sea 0, 1 ni 3).
 - En `mu-login`: la orden `character restore <nombre>`, y una limpieza por día de lo borrado hace más de 30.
 
-- [ ] **Paso 1: pruebas que fallan,** con el programa real
+- [x] **Paso 1: pruebas que fallan,** con el programa real
 
 ```rust
 fn an_account_without_characters_gets_an_empty_list()
@@ -914,17 +916,17 @@ fn a_created_character_is_in_the_next_list()             // result 1, with its n
 fn the_sixth_character_has_no_place()                    // 2
 fn a_name_already_taken_or_outside_the_pattern_is_refused()   // 0: "tester" against "Tester"; two letters; a space
 fn webzen_and_gm_are_common_names()                      // "Webzen", "webzen1" and "GM" are created
-fn a_name_that_exceeds_the_encoded_field_is_not_saved()  // 0, measured in bytes in the server encoding
+fn a_multibyte_character_name_must_fit_the_wire_field()   // measured in bytes in the server encoding
 fn a_name_with_an_accent_is_refused_by_the_pattern()     // 0: "José" in windows-1252; the connection stays
 fn a_magic_gladiator_needs_its_level_220_character()
 fn a_dark_lord_is_born_with_25_of_command()
 fn deleting_with_the_wrong_code_deletes_nothing()
 fn a_deleted_character_leaves_the_list_and_its_name_stays_taken()
-fn a_restored_character_is_back_in_the_list()            // mu-login
+fn character_restore_puts_a_deleted_character_back_in_the_list()            // mu-login
 fn nothing_is_created_or_deleted_while_the_database_does_not_answer()   // and the player is told
 ```
 
-- [ ] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa. **Paso 5:** anotar en `docs/differences.md` (nombres por patrón y sin lista de palabras, borrado suave); commit `mu-world: character list, creation and deletion`.
+- [x] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa. **Paso 5:** anotar en `docs/differences.md` (nombres por patrón y sin lista de palabras, borrado suave); commit `mu-world: character list, creation and deletion`.
 
 ### Tarea 18: entrar al mundo y verse caminar
 

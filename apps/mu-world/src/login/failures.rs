@@ -5,26 +5,43 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use storage::AccountId;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::LoginRefusal;
 
-pub(super) struct Failures(Arc<Shared>);
+pub(super) struct Failures<Key = String>(Arc<Shared<Key>>);
 
-struct Shared {
-    state: Mutex<State>,
+struct Shared<Key> {
+    state: Mutex<State<Key>>,
     updated: Notify,
     window: Duration,
 }
 
-struct State {
-    accounts: History<String>,
+struct State<Key> {
+    accounts: History<Key>,
     addresses: History<IpAddr>,
     cleaned_at: Instant,
 }
 
-impl Failures {
+impl Failures<String> {
+    pub(super) async fn reserve(&self, account: &str, address: IpAddr) -> Result<Attempt, LoginRefusal> {
+        self.reserve_key(account.to_ascii_lowercase(), address).await
+    }
+}
+
+impl Failures<AccountId> {
+    pub(super) async fn reserve_id(
+        &self,
+        account: AccountId,
+        address: IpAddr,
+    ) -> Result<Attempt<AccountId>, LoginRefusal> {
+        self.reserve_key(account, address).await
+    }
+}
+
+impl<Key: Clone + Eq + Hash> Failures<Key> {
     pub(super) fn new(window: Duration, per_account: usize, per_address: usize) -> Self {
         Self(Arc::new(Shared {
             state: Mutex::new(State {
@@ -37,8 +54,7 @@ impl Failures {
         }))
     }
 
-    pub(super) async fn reserve(&self, account: &str, address: IpAddr) -> Result<Attempt, LoginRefusal> {
-        let account = account.to_ascii_lowercase();
+    async fn reserve_key(&self, account: Key, address: IpAddr) -> Result<Attempt<Key>, LoginRefusal> {
         let address = address.to_canonical();
         loop {
             let updated = self.0.updated.notified();
@@ -55,8 +71,8 @@ impl Failures {
     }
 }
 
-impl Shared {
-    fn try_reserve(&self, account: &str, address: IpAddr) -> Result<bool, LoginRefusal> {
+impl<Key: Clone + Eq + Hash> Shared<Key> {
+    fn try_reserve(&self, account: &Key, address: IpAddr) -> Result<bool, LoginRefusal> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();
         if now.duration_since(state.cleaned_at) >= self.window {
@@ -67,7 +83,7 @@ impl Shared {
         let account_room = state.accounts.has_room(account, now, self.window)?;
         let address_room = state.addresses.has_room(&address, now, self.window)?;
         if account_room && address_room {
-            state.accounts.reserve(account.to_owned());
+            state.accounts.reserve(account.clone());
             state.addresses.reserve(address);
             return Ok(true);
         }
@@ -75,20 +91,20 @@ impl Shared {
     }
 }
 
-pub(super) struct Attempt {
-    failures: Arc<Shared>,
-    account: String,
+pub(super) struct Attempt<Key: Clone + Eq + Hash = String> {
+    failures: Arc<Shared<Key>>,
+    account: Key,
     address: IpAddr,
     failed: bool,
 }
 
-impl Attempt {
+impl<Key: Clone + Eq + Hash> Attempt<Key> {
     pub(super) fn fail(mut self) {
         self.failed = true;
     }
 }
 
-impl Drop for Attempt {
+impl<Key: Clone + Eq + Hash> Drop for Attempt<Key> {
     fn drop(&mut self) {
         let window = self.failures.window;
         let mut state = self.failures.state.lock().unwrap_or_else(PoisonError::into_inner);

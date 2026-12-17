@@ -304,3 +304,112 @@ async fn creation_and_restoration_cannot_both_take_the_last_place(pool: PgPool) 
     ));
     assert_eq!(database.list_characters(owner).await.unwrap().len(), 1);
 }
+
+#[sqlx::test]
+async fn a_replaced_session_cannot_create_a_character(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (previous, current) = replaced_session(&database, owner).await;
+
+    assert_eq!(
+        database
+            .create_character_in_session(previous, owner, &starter("Anna"), 1)
+            .await
+            .unwrap(),
+        Creation::SessionGone
+    );
+    assert!(matches!(
+        database
+            .create_character_in_session(current, owner, &starter("Anna"), 1)
+            .await
+            .unwrap(),
+        Creation::Created(_)
+    ));
+}
+
+#[sqlx::test]
+async fn a_replaced_session_cannot_delete_a_character(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    create(&database, owner, "Anna", 1).await;
+    let (previous, current) = replaced_session(&database, owner).await;
+
+    assert_eq!(
+        database
+            .delete_character_in_session(previous, owner, "Anna")
+            .await
+            .unwrap(),
+        Deletion::SessionGone
+    );
+    assert_eq!(
+        database
+            .delete_character_in_session(current, owner, "Anna")
+            .await
+            .unwrap(),
+        Deletion::Deleted
+    );
+}
+
+#[sqlx::test]
+async fn a_session_cannot_edit_another_accounts_characters(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let other = account(&database, "other").await;
+    let anna = create(&database, other, "Anna", 5).await;
+    let (_, token) = replaced_session(&database, owner).await;
+
+    assert_eq!(
+        database
+            .create_character_in_session(token, other, &starter("Betsy"), 5)
+            .await
+            .unwrap(),
+        Creation::SessionGone
+    );
+    assert_eq!(
+        database
+            .delete_character_in_session(token, other, "Anna")
+            .await
+            .unwrap(),
+        Deletion::SessionGone
+    );
+    assert_eq!(database.list_characters(other).await.unwrap(), [anna]);
+}
+
+async fn replaced_session(database: &Database, account: AccountId) -> (crate::SessionToken, crate::SessionToken) {
+    use crate::{Announcement, Opening, Takeover, WorldAnnouncement, WorldId};
+    use std::time::Duration;
+
+    let world = WorldId::new(0);
+    let Announcement::Started(run) = database
+        .announce_world(
+            &WorldAnnouncement {
+                id: world,
+                name: "World".to_owned(),
+                address: "192.0.2.10".to_owned(),
+                port: 55901,
+                max_players: 200,
+                is_listed: true,
+            },
+            Duration::from_secs(30),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("the world should be free")
+    };
+    let Opening::Opened(previous) = database.open_session_for_run(account, world, run).await.unwrap() else {
+        panic!("the account should be free")
+    };
+    let Opening::AlreadyOpen { observation, .. } = database.open_session_for_run(account, world, run).await.unwrap()
+    else {
+        panic!("the account should already have a session")
+    };
+    let Takeover::Replaced(current) = database
+        .take_over_for_run(account, (world, run), &observation, || false)
+        .await
+        .unwrap()
+    else {
+        panic!("the observed session should be replaced")
+    };
+    (previous, current)
+}

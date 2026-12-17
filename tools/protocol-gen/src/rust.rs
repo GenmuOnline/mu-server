@@ -207,6 +207,11 @@ fn write_text(field: &Field, at: &str, owner: &str) -> String {
     let label = field.label();
     let length = field.length.unwrap_or(1);
     let encoding = field_encoding(field);
+    if field.kind == FieldKind::Secret && field.plain {
+        return format!(
+            "        writer.text({at}, {length}, {label:?}, &writer.encode({label:?}, {owner}.{label}.expose(), {encoding})?)?;\n"
+        );
+    }
     if field.kind == FieldKind::Secret {
         return format!(
             "        writer.secret({at}, {length}, {label:?}, writer.encode({label:?}, {owner}.{label}.expose(), {encoding})?)?;\n"
@@ -333,6 +338,7 @@ fn read_expression(field: &Field, at: &str) -> String {
         FieldKind::WorldCode => format!("WorldCode::new(reader.u16_le({at}))"),
         FieldKind::NibbleHigh => format!("reader.high_nibble({at})"),
         FieldKind::Bytes => format!("reader.bytes({at}, {length})"),
+        FieldKind::Secret if field.plain => format!("reader.plain_secret({at}, {length}, {label:?}, {encoding})?"),
         FieldKind::Secret => format!("reader.secret({at}, {length}, {label:?}, {encoding})?"),
         _ => format!("reader.text({at}, {length}, {label:?}, {encoding})?"),
     }

@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod args;
+mod characters;
 pub mod command;
 pub mod config;
 pub mod directory;

@@ -78,6 +78,10 @@ fn field_row(field: &Field, prefix: &str) -> String {
             format!("{} bytes, con ceros hasta completar", field.length.unwrap_or(1))
         }
         FieldKind::Text => format!("{} bytes, con un cero al final", field.length.unwrap_or(1)),
+        FieldKind::Secret if field.plain => format!(
+            "{} bytes con ceros hasta completar, sin XOR de campo; el texto nunca se registra",
+            field.length.unwrap_or(1)
+        ),
         FieldKind::Secret => format!(
             "{} bytes con XOR `FC CF AB` desde el primero; el texto nunca se escribe",
             field.length.unwrap_or(1)

@@ -1,2 +1,2 @@
-# gameserver.md, F3 01 result 1: CONSTRUCTED from the main.exe reader 0x4C2290 (slot 0, level 1, class byte 0x20); the GameServer struct and the reader disagree after byte 15, see "Sin comprobar"
-C128F301015465737465720000000000010020000000000000000000000000000000000000000000
+# gameserver.md, F3 01 result 1: CONSTRUCTED from the MyDLL rewrite before XOR AA. Slot 0, level 1, class 0x20, 24 empty equipment bytes (FF), zero at the end. No wire capture.
+C12CF301015465737465720000000000010020FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00

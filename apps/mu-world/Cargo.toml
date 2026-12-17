@@ -18,6 +18,7 @@ protocol.workspace = true
 obfuscation = { workspace = true, optional = true }
 config.workspace = true
 regex-syntax = "0.8"
+regex.workspace = true
 runtime.workspace = true
 storage.workspace = true
 serde.workspace = true
