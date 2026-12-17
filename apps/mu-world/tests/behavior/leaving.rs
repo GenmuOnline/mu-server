@@ -8,6 +8,7 @@ use crate::support::WAIT;
 use crate::world::{OPEN_CELL, Player, neighbors, seed};
 
 const DEFAULT_EXIT_DELAY: Duration = Duration::from_secs(5);
+const EXIT_NOTICE: &str = "Leaving in";
 const SETTINGS: [u8; 15] = [0, 41, 48, 22, 0, 0, 0, 0, 0, 47, 9, 0, 4, 8, 4];
 
 async fn request_exit(player: &mut Player, mode: u8) -> Instant {
@@ -20,6 +21,26 @@ async fn request_exit(player: &mut Player, mode: u8) -> Instant {
 }
 
 async fn expect_exit(player: &mut Player, mode: u8, started: Instant, delay: Duration) {
+    expect_countdown_and_exit(player, mode, started, delay, delay.as_secs()).await;
+}
+
+async fn expect_countdown_and_exit(
+    player: &mut Player,
+    mode: u8,
+    started: Instant,
+    delay: Duration,
+    first_notice: u64,
+) {
+    for seconds in (1..=first_notice).rev() {
+        let notice = player.client.receive().await;
+        check_exit_notice(&notice, seconds);
+        let expected = delay - Duration::from_secs(seconds);
+        assert!(
+            (expected..expected + Duration::from_secs(1)).contains(&started.elapsed()),
+            "countdown notice {seconds} arrived after {:?}",
+            started.elapsed()
+        );
+    }
     let response = player.client.receive().await;
     assert_eq!(response.as_bytes(), [0xc3, 5, 0xf1, 2, mode]);
     assert!(
@@ -29,12 +50,21 @@ async fn expect_exit(player: &mut Player, mode: u8, started: Instant, delay: Dur
     );
 }
 
+fn check_exit_notice(notice: &Packet, seconds: u64) {
+    assert_eq!(notice.code(), 0x0d);
+    assert_eq!(notice.body()[0], 1);
+    let text = format!("{EXIT_NOTICE} {seconds} s");
+    assert!(notice.body()[10..].starts_with(text.as_bytes()), "{notice:?}");
+}
+
 #[sqlx::test]
 async fn back_to_the_selection_answers_after_5_seconds_and_lists_again(pool: PgPool) {
     let (_running, mut first, mut watcher) = neighbors(&pool, "leave-for-selection", OPEN_CELL).await;
     let started = request_exit(&mut first, 1).await;
-    watcher.client.expect_silence(Duration::from_secs(4)).await;
-    expect_exit(&mut first, 1, started, DEFAULT_EXIT_DELAY).await;
+    tokio::join!(
+        watcher.client.expect_silence(Duration::from_secs(4)),
+        expect_exit(&mut first, 1, started, DEFAULT_EXIT_DELAY),
+    );
     watcher.sees_leave(first.key, WAIT).await;
 
     first.client.send(Packet::short(0xf3, &[0]).unwrap()).await;
@@ -89,11 +119,12 @@ async fn closing_uses_the_configured_delay(pool: PgPool) {
 async fn walking_cancels_nothing_but_leaving_twice_counts_once(pool: PgPool) {
     let (_running, mut first, mut watcher) = neighbors(&pool, "walk-before-exit", OPEN_CELL).await;
     let started = request_exit(&mut first, 1).await;
+    check_exit_notice(&first.client.receive().await, 5);
     first.step_east(OPEN_CELL, false).await;
     watcher.sees_move(first.key, [0xb3, 0x74], 0x70).await;
     first.sees_move(first.key, [0xb3, 0x74], 0x70).await;
     request_exit(&mut first, 1).await;
-    expect_exit(&mut first, 1, started, DEFAULT_EXIT_DELAY).await;
+    expect_countdown_and_exit(&mut first, 1, started, DEFAULT_EXIT_DELAY, 4).await;
     watcher.sees_leave(first.key, WAIT).await;
     tokio::join!(
         first.client.expect_silence(Duration::from_millis(500)),
@@ -243,9 +274,11 @@ async fn a_failed_session_release_does_not_confirm_return_to_the_world_list(pool
     player.enter("Knight", OPEN_CELL).await;
     let mut outage = crate::support::cut_database_connections(&pool).await;
     request_exit(&mut player, 2).await;
+    check_exit_notice(&player.client.receive().await, 1);
     let notice = player.client.receive().await;
     outage.reopen().await;
     assert_eq!(notice.code(), 0x0d);
+    assert!(notice.body()[10..].starts_with(b"The database cannot check your account right now"));
     player.client.expect_closed(WAIT).await;
     let _returned = Player::login(&running, "Player", false).await;
 }
@@ -273,4 +306,76 @@ async fn an_uncertain_settings_write_rechecks_the_saved_options_on_reconnection(
     let mut returned = Player::login(&running, "Player", false).await;
     returned.enter("Knight", OPEN_CELL).await;
     expect_restored_settings(&mut returned).await;
+}
+
+#[sqlx::test]
+async fn a_replaced_session_cannot_return_to_character_selection(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    let running = start(&pool, "leave-replaced", "[presence]\nleave_seconds = 1", |config| {
+        config
+    })
+    .await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.enter("Knight", OPEN_CELL).await;
+
+    request_exit(&mut player, 1).await;
+    check_exit_notice(&player.client.receive().await, 1);
+    sqlx::query("UPDATE account_sessions SET token = gen_random_uuid()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    player.client.expect_closed(WAIT).await;
+}
+
+#[sqlx::test]
+async fn an_unknown_exit_mode_closes_the_game_connection(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    let running = start(&pool, "invalid-leave-mode", "", |config| config).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.enter("Knight", OPEN_CELL).await;
+
+    request_exit(&mut player, 3).await;
+    player.client.expect_closed(WAIT).await;
+}
+
+#[sqlx::test]
+async fn an_exit_request_on_the_character_list_closes_the_game_connection(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    let running = start(&pool, "leave-without-character", "", |config| config).await;
+    let mut player = Player::login(&running, "Player", false).await;
+
+    request_exit(&mut player, 1).await;
+    player.client.expect_closed(WAIT).await;
+}
+
+#[sqlx::test]
+async fn the_exit_countdown_continues_while_a_settings_write_waits(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    let running = start(
+        &pool,
+        "leave-settings-waiting",
+        "[presence]\nleave_seconds = 3",
+        |config| config,
+    )
+    .await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.enter("Knight", OPEN_CELL).await;
+
+    let mut locked = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM characters WHERE name = 'Knight' FOR UPDATE")
+        .execute(&mut *locked)
+        .await
+        .unwrap();
+    let started = request_exit(&mut player, 1).await;
+    check_exit_notice(&player.client.receive().await, 3);
+    player.client.send(options_request(0)).await;
+    let second = player.client.receive_within(Duration::from_secs(2)).await;
+    check_exit_notice(&second, 2);
+    locked.rollback().await.unwrap();
+
+    expect_countdown_and_exit(&mut player, 1, started, Duration::from_secs(3), 1).await;
+    assert_eq!(
+        stored_settings(&pool, "Knight").await.as_deref(),
+        Some(SETTINGS.as_slice())
+    );
 }

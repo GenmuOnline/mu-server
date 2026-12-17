@@ -56,6 +56,11 @@ pub enum ToWorld {
     Leave {
         player: PlayerId,
     },
+    FinishExit {
+        player: PlayerId,
+        response: Packet,
+        ended: oneshot::Sender<bool>,
+    },
     /// Starts a turn using elapsed time since the world's clock started.
     Time(Duration),
     Stop,
@@ -124,6 +129,21 @@ impl WorldHandle {
             self.stopping.store(true, Ordering::Release);
         }
         Ok(())
+    }
+
+    pub(crate) async fn finish_exit(&self, player: PlayerId, response: Packet) -> bool {
+        let (ended, end) = oneshot::channel();
+        if self
+            .send(ToWorld::FinishExit {
+                player,
+                response,
+                ended,
+            })
+            .is_err()
+        {
+            return false;
+        }
+        end.await.unwrap_or(false)
     }
 
     /// Retains the player and returns whether they are standing in a safe zone.
@@ -286,16 +306,12 @@ impl Simulation {
                 outbox,
                 entered,
             } => {
-                self.enter(
-                    arrival,
-                    JoiningOutput {
-                        index: VisibleIndex::Unmanaged(player_index),
-                        outbox,
-                        intro: Vec::new(),
-                    },
-                    entered,
-                    std::convert::identity,
-                );
+                let output = JoiningOutput {
+                    index: VisibleIndex::Unmanaged(player_index),
+                    outbox,
+                    intro: Vec::new(),
+                };
+                self.enter(arrival, output, entered, std::convert::identity);
             }
             ToWorld::Join {
                 arrival,
@@ -330,6 +346,11 @@ impl Simulation {
                 path,
             } => self.queue_walk(player, path, Some(player_index)),
             ToWorld::Leave { player } => self.leave(player),
+            ToWorld::FinishExit {
+                player,
+                response,
+                ended,
+            } => self.finish_exit(player, response, ended),
             ToWorld::Time(now) => self.turn(now),
             ToWorld::Stop => {}
         }
@@ -477,6 +498,17 @@ impl Simulation {
         } else {
             self.leave(player);
         }
+    }
+
+    fn finish_exit(&mut self, player: PlayerId, response: Packet, ended: oneshot::Sender<bool>) {
+        let connection = self
+            .clients
+            .get_mut(&player)
+            .and_then(|client| client.connection.take());
+        // The connection receives its exit result before observers see it leave.
+        let sent = connection.is_some_and(|connection| connection.outbox.push(response).is_ok());
+        self.leave(player);
+        let _ = ended.send(sent);
     }
 
     fn leave(&mut self, player: PlayerId) {

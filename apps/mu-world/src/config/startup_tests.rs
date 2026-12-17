@@ -45,6 +45,14 @@ fn rejects_a_notice_longer_than_the_wire_field() {
 }
 
 #[test]
+fn rejects_an_invalid_leave_notice() {
+    for notice in ["Leaving soon", "{seconds} {seconds}", "雪 {seconds}"] {
+        let error = rejected_change("Leaving in {seconds} s", notice);
+        assert!(error.contains("presence.leave_notice"), "{error}");
+    }
+}
+
+#[test]
 fn rejects_identifiers_that_do_not_fit_their_wire_fields() {
     for (original, replacement, field) in [
         ("10209", "102090", "client.version"),

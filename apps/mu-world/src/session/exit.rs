@@ -1,9 +1,15 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use protocol::TextEncoding;
 use protocol::profiles::webzen_1_02i::game::{ClientMessage, CloseResult};
-use runtime::{CloseReason, Flow};
-use tokio::time::Instant;
+use runtime::{CloseReason, Flow, Outbox};
+use tokio::time::{Instant, sleep_until};
+use tokio_util::task::AbortOnDropHandle;
 use tracing::error;
 
-use super::{GameSession, State};
+use super::{GameSession, Services, State};
+use crate::config::countdown_notice;
 
 #[derive(Default)]
 pub(super) enum Exit {
@@ -12,6 +18,7 @@ pub(super) enum Exit {
     Pending {
         deadline: Instant,
         mode: u8,
+        _notices: AbortOnDropHandle<()>,
     },
     Returning,
 }
@@ -38,12 +45,30 @@ impl GameSession {
         if !matches!(self.state, State::LoggedIn(_, _, Some(_))) || mode > 2 {
             return Flow::Close(CloseReason::BadPacket);
         }
-        if self.exit.deadline().is_none() {
-            self.exit = Exit::Pending {
-                deadline: Instant::now() + self.services.leave_delay,
-                mode,
-            };
+        if self.exit.deadline().is_some() {
+            return Flow::Reply(Vec::new());
         }
+        let seconds = self.services.leave_delay.as_secs();
+        let deadline = Instant::now() + self.services.leave_delay;
+        if !send_notice(
+            &self.outbox,
+            &self.services.leave_notice,
+            self.services.encoding,
+            seconds,
+        ) {
+            return Flow::Close(CloseReason::CannotSend);
+        }
+        let notices = AbortOnDropHandle::new(tokio::spawn(announce_remaining(
+            self.outbox.clone(),
+            Arc::clone(&self.services),
+            deadline,
+            seconds,
+        )));
+        self.exit = Exit::Pending {
+            deadline,
+            mode,
+            _notices: notices,
+        };
         Flow::Reply(Vec::new())
     }
 
@@ -76,6 +101,31 @@ impl GameSession {
                 }
                 Flow::Close(CloseReason::Refused)
             }
+        }
+    }
+}
+
+async fn announce_remaining(outbox: Outbox, services: Arc<Services>, deadline: Instant, mut seconds: u64) {
+    // Let the countdown advance even while the session is saving client settings.
+    while seconds > 1 {
+        sleep_until(deadline - Duration::from_secs(seconds - 1)).await;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        seconds = remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0);
+        if !send_notice(&outbox, &services.leave_notice, services.encoding, seconds) {
+            break;
+        }
+    }
+}
+
+fn send_notice(outbox: &Outbox, template: &str, encoding: TextEncoding, seconds: u64) -> bool {
+    match countdown_notice(template, seconds).write(encoding) {
+        Ok(packet) => outbox.push(packet).is_ok(),
+        Err(problem) => {
+            error!(%problem, "cannot send the exit countdown");
+            false
         }
     }
 }

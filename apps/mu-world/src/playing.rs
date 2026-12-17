@@ -14,7 +14,7 @@ use tokio::time::Instant;
 use tracing::{error, warn};
 
 use crate::config::Config;
-use crate::presence::{PresenceSession, Resume, settings_packet};
+use crate::presence::{PresenceSession, Resume, SaveSettings, settings_packet};
 use crate::session::PlayerSlot;
 use crate::world_thread::{PlayerPosition, ToWorld, WorldHandle};
 
@@ -164,13 +164,11 @@ impl PlayingService {
             .save_settings(playing.character, settings, packet, leave_deadline)
             .await
         {
-            Ok(true) => Flow::Reply(Vec::new()),
-            Ok(false) => Flow::Close(CloseReason::Refused),
+            Ok(SaveSettings::Saved) => Flow::Reply(Vec::new()),
+            Ok(SaveSettings::SessionGone) => Flow::Close(CloseReason::Refused),
+            Ok(SaveSettings::TooLate) => Flow::Ignore,
             Err(problem) => {
                 warn!(%problem, "cannot save client settings");
-                if leave_deadline.is_some_and(|deadline| deadline <= Instant::now()) {
-                    return Flow::Reply(Vec::new());
-                }
                 reply(self.database_notice.write(self.encoding))
             }
         }

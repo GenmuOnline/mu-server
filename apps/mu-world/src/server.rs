@@ -3,7 +3,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use protocol::profiles::webzen_1_02i::game::Notice;
 use protocol::{ClientLayer, Plain, TextEncoding};
 use runtime::{Connections, Limits, Service, Stats, Transport};
 use tokio::net::TcpListener;
@@ -11,7 +10,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
-use crate::config::Config;
+use crate::config::{Config, countdown_notice};
 use crate::session::{Clients, Services};
 use storage::Database;
 
@@ -83,10 +82,7 @@ impl Server {
     }
 
     pub(super) fn announce(&self, template: &str, seconds: u64, encoding: TextEncoding) {
-        let notice = Notice {
-            text: template.replace("{seconds}", &seconds.to_string()),
-        };
-        match notice.write(encoding) {
+        match countdown_notice(template, seconds).write(encoding) {
             Ok(packet) => {
                 for outbox in self.clients.outboxes() {
                     let _ = outbox.push(packet.clone());
@@ -184,7 +180,9 @@ mod tests {
         .unwrap();
         let mut client = TcpStream::connect(address).await.unwrap();
         client.read_exact(&mut [0; 12]).await.unwrap();
-        let packet = Notice { text: "x".repeat(240) }.write(TextEncoding::Ascii).unwrap();
+        let packet = protocol::profiles::webzen_1_02i::game::Notice { text: "x".repeat(240) }
+            .write(TextEncoding::Ascii)
+            .unwrap();
         let outbox = server.clients.outboxes().pop().unwrap();
         for _ in 0..40_000 {
             outbox.push(packet.clone()).unwrap();

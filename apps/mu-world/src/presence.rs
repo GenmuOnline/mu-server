@@ -601,6 +601,12 @@ impl Cuts {
     }
 }
 
+pub(crate) enum SaveSettings {
+    Saved,
+    TooLate,
+    SessionGone,
+}
+
 pub(crate) struct PresenceSession {
     presence: Presence,
     account: Arc<Account>,
@@ -722,7 +728,7 @@ impl PresenceSession {
         settings: Vec<u8>,
         packet: Packet,
         leave_deadline: Option<Instant>,
-    ) -> Result<bool, StorageError> {
+    ) -> Result<SaveSettings, StorageError> {
         let presence = self.presence.clone();
         let link = self.link.clone();
         let token = self.token;
@@ -730,29 +736,41 @@ impl PresenceSession {
         let Some(saved) = self.presence.0.jobs.spawn(async move {
             let mut playing = link.playing.lock().await;
             let Some(Playing::Active(played)) = playing.as_mut() else {
-                return Ok(false);
+                return Ok(SaveSettings::SessionGone);
             };
             if link.gone.is_cancelled() || played.character.id != character {
-                return Ok(false);
+                return Ok(SaveSettings::SessionGone);
             }
             let wait = database_wait(presence.0.limits.database_timeout, leave_deadline);
             if wait.is_zero() {
-                return Ok(true);
+                return Ok(SaveSettings::TooLate);
             }
-            let saved = database_deadline(
+            let result = tokio::time::timeout(
                 wait,
-                "save_client_settings",
                 presence.0.database.save_client_settings(token, character, &settings),
             )
             .await;
-            match saved {
-                Ok(true) => Arc::make_mut(played).settings = CachedSettings::Known(Some(packet)),
-                Ok(false) => {}
-                Err(_) => Arc::make_mut(played).settings = CachedSettings::Uncertain,
+            match result {
+                Ok(Ok(true)) => {
+                    Arc::make_mut(played).settings = CachedSettings::Known(Some(packet));
+                    Ok(SaveSettings::Saved)
+                }
+                Ok(Ok(false)) => Ok(SaveSettings::SessionGone),
+                Ok(Err(problem)) => {
+                    Arc::make_mut(played).settings = CachedSettings::Uncertain;
+                    Err(problem)
+                }
+                Err(_) if leave_deadline.is_some_and(|deadline| Instant::now() >= deadline) => {
+                    Arc::make_mut(played).settings = CachedSettings::Uncertain;
+                    Ok(SaveSettings::TooLate)
+                }
+                Err(_) => {
+                    Arc::make_mut(played).settings = CachedSettings::Uncertain;
+                    Err(StorageError::Failed("save_client_settings: timed out".to_owned()))
+                }
             }
-            saved
         }) else {
-            return Ok(false);
+            return Ok(SaveSettings::SessionGone);
         };
         saved
             .await
@@ -765,7 +783,17 @@ impl PresenceSession {
             return Ok(false);
         }
         if keep_session {
-            self.presence.clear_player(self.token).await?;
+            let selection = database_deadline(
+                self.presence.0.limits.database_timeout,
+                "stop_playing",
+                self.presence.0.database.stop_playing(self.token),
+            )
+            .await?;
+            if selection != Selection::Selected {
+                self.presence
+                    .remove_player(playing.take().map(|player| player.player()));
+                return Ok(false);
+            }
         } else {
             let closed = self.presence.delete_token(self.token).await;
             self.link.disconnect(Cut::Explicit {
@@ -773,11 +801,10 @@ impl PresenceSession {
             });
             closed?;
         }
-        // Queue the confirmation before observers can receive a disappearance.
-        let sent = self.link.outbox.push(response).is_ok();
-        self.presence
-            .remove_player(playing.take().map(|player| player.player()));
-        Ok(sent)
+        let Some(player) = playing.take() else {
+            return Ok(false);
+        };
+        Ok(self.presence.0.world.finish_exit(player.player(), response).await)
     }
 
     pub(crate) fn pong(&self) {

@@ -68,6 +68,7 @@ pub(super) struct Services {
     encoding: TextEncoding,
     login_timeout: Duration,
     leave_delay: Duration,
+    leave_notice: String,
 }
 
 impl Services {
@@ -105,6 +106,7 @@ impl Services {
             encoding: config.client.text_encoding,
             login_timeout: config.login.timeout(),
             leave_delay: Duration::from_secs(config.presence.leave_seconds.get()),
+            leave_notice: config.presence.leave_notice.clone(),
         }
     }
 }
