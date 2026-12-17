@@ -129,3 +129,72 @@ pub(super) async fn world_0(database: &Database) -> Option<ListedWorld> {
         .into_iter()
         .find(|world| world.id == WORLD)
 }
+
+mod client;
+pub(super) use client::Client;
+
+pub(super) const PASSWORD: &[u8] = b"Right7Key";
+
+const PASSWORD_HASH: &str =
+    "$argon2id$v=19$m=19456,t=2,p=1$1NmuboV5bjTChY5C5LDMVg$brXZZeH8EQXUAh1oWshDpLnfJFP7GsrevurqTKZr5Xw";
+const PERSONAL_CODE_HASH: &str =
+    "$argon2id$v=19$m=19456,t=2,p=1$Cs8SjMQX72tBe8ZDwc6Q2w$itO8mVG7vf1Fgox9rEXffhqQrFXPEj1ZMeNjq4aYx4I";
+
+pub(super) async fn account(pool: &PgPool, name: &str) -> storage::AccountId {
+    let NewAccount::Created(account) = database_of(pool)
+        .await
+        .create_account(name, PASSWORD_HASH, PERSONAL_CODE_HASH)
+        .await
+        .expect("create test account")
+    else {
+        panic!("test account {name} already exists");
+    };
+    account
+}
+
+pub(super) struct DatabaseOutage {
+    administrator: sqlx::PgConnection,
+    quoted_database: String,
+}
+
+pub(super) async fn cut_database_connections(pool: &PgPool) -> DatabaseOutage {
+    use sqlx::Connection;
+
+    let (name, quoted_database): (String, String) =
+        sqlx::query_as("SELECT current_database(), quote_ident(current_database())")
+            .fetch_one(pool)
+            .await
+            .expect("identify the isolated test database");
+    let mut administrator =
+        sqlx::PgConnection::connect_with(&pool.connect_options().as_ref().clone().database("postgres"))
+            .await
+            .expect("connect to the maintenance database");
+    // PostgreSQL quoted the identifier returned by current_database().
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "ALTER DATABASE {quoted_database} ALLOW_CONNECTIONS false"
+    )))
+    .execute(&mut administrator)
+    .await
+    .expect("refuse new connections only to this test database");
+    sqlx::query("SELECT pg_terminate_backend(pid, 1000) FROM pg_stat_activity WHERE datname = $1")
+        .bind(name)
+        .execute(&mut administrator)
+        .await
+        .expect("disconnect existing world connections");
+    DatabaseOutage {
+        administrator,
+        quoted_database,
+    }
+}
+
+impl DatabaseOutage {
+    pub(super) async fn reopen(&mut self) {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "ALTER DATABASE {} ALLOW_CONNECTIONS true",
+            self.quoted_database
+        )))
+        .execute(&mut self.administrator)
+        .await
+        .expect("restore connections to the test database");
+    }
+}
