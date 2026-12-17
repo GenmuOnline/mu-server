@@ -1,4 +1,4 @@
-//! The worlds a client can see and choose. Built from the configuration and never changed: a reload builds a new one.
+//! The worlds a client can see and choose in one snapshot of the directory.
 
 use protocol::WorldCode;
 use protocol::profiles::webzen_1_02i::connect::WorldListWorld;
@@ -33,12 +33,20 @@ pub enum Selection {
 #[derive(Debug, Clone)]
 pub struct Directory {
     worlds: Vec<World>,
+    allow_full_world_selection: bool,
 }
 
 impl Directory {
-    pub fn new(mut worlds: Vec<World>) -> Self {
+    pub fn new(worlds: Vec<World>) -> Self {
+        Self::with_full_world_selection(worlds, false)
+    }
+
+    pub(crate) fn with_full_world_selection(mut worlds: Vec<World>, allow_full_world_selection: bool) -> Self {
         worlds.sort_by_key(|world| world.code);
-        Self { worlds }
+        Self {
+            worlds,
+            allow_full_world_selection,
+        }
     }
 
     pub fn worlds(&self) -> &[World] {
@@ -51,23 +59,27 @@ impl Directory {
             .filter(|world| world.visible)
             .map(|world| WorldListWorld {
                 code: world.code,
-                load: listed_load(world.state),
+                load: listed_load(self.client_state(world)),
             })
             .collect()
     }
 
     pub fn select(&self, code: WorldCode) -> Selection {
         match self.worlds.iter().find(|world| world.code == code) {
-            Some(World {
-                host,
-                port,
-                state: WorldState::Open { .. },
-                ..
-            }) => Selection::Address {
-                host: host.clone(),
-                port: *port,
+            Some(world) if matches!(self.client_state(world), WorldState::Open { .. }) => Selection::Address {
+                host: world.host.clone(),
+                port: world.port,
             },
             _ => Selection::Unavailable,
+        }
+    }
+
+    fn client_state(&self, world: &World) -> WorldState {
+        match world.state {
+            WorldState::Full if self.allow_full_world_selection => WorldState::Open {
+                load: HIGHEST_OPEN_LOAD,
+            },
+            state => state,
         }
     }
 }

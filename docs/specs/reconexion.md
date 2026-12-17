@@ -27,7 +27,10 @@ Anda con el cliente original, sin tocar nada.
    - no contesta: entra el nuevo, y retoma el personaje;
    - contesta: gana el viejo. Al nuevo se lo rechaza y al viejo se le avisa.
 4. **Vale entre todos los subservidores,** por la sesión única en la base. Un guardado atrasado de la sesión vieja no entra.
-5. **El personaje conserva su lugar durante la espera.** Si ocupaba el último, el mundo sigue lleno. Mientras esté lleno, `mu-login` muestra una carga de 100 y no entrega la dirección a nadie, incluso a quien se desconectó. Si el jugador vuelve directamente a `mu-world` a tiempo, retoma ese mismo lugar. Si vence el plazo sin que vuelva, se libera el lugar.
+5. **El personaje conserva su lugar durante la espera.** Si ocupaba el último, el mundo sigue lleno. Si el jugador vuelve a `mu-world` a tiempo, retoma ese mismo lugar. Si vence el plazo sin que vuelva, se libera el lugar.
+   - Por defecto, `mu-login` muestra una carga de 100 y no entrega la dirección de un mundo lleno. Solo puede volver quien se conecte directamente a `mu-world`.
+   - Con `allow_full_world_selection = true` en `[worlds]` de `mu-login`, todos los mundos llenos que siguen aceptando jugadores muestran 99 y entregan su dirección. Así el [cliente 1.02i](entrada-y-vip.md#qué-permite-el-cliente-102i) permite elegirlos. La lista todavía no conoce la cuenta. Cualquiera puede intentarlo, incluso si no hay personajes retenidos. Al verificar la cuenta, `mu-world` conserva el límite real y rechaza con 4 a quien necesite un lugar nuevo si sigue lleno.
+   - La consola sigue indicando que el mundo está lleno. Los mundos ocultos siguen fuera de la lista. Los cerrados o sin renovación vigente siguen inaccesibles.
 6. **Al anunciar el apagado se cierran los ingresos.** Tampoco se puede tomar el lugar de otra conexión. Si el anuncio llega mientras se espera una respuesta o un bloqueo de la base, se conserva la sesión anterior y el nuevo ingreso recibe 4.
 
 | Mientras está sin conexión | |

@@ -15,6 +15,7 @@ pub struct ListingRules {
     pub seen_within: Duration,
     /// A world above it cannot be shown to this client.
     pub highest_code: WorldCode,
+    pub allow_full_world_selection: bool,
 }
 
 pub struct Listing {
@@ -40,7 +41,7 @@ pub fn listing_of(worlds: &[ListedWorld], extra_age: Duration, rules: &ListingRu
         }
     }
     Listing {
-        directory: Directory::new(shown),
+        directory: Directory::with_full_world_selection(shown, rules.allow_full_world_selection),
         skipped,
         skipped_for_address,
     }
@@ -78,7 +79,7 @@ fn seen_in_time(world: &ListedWorld, extra_age: Duration, seen_within: Duration)
         .is_some_and(|seconds| Duration::from_secs(u64::from(seconds)) + extra_age <= seen_within)
 }
 
-/// The share of the places taken, never 100: that is what a full world shows.
+/// Keep open worlds selectable even when the load is near the client limit.
 fn load_of(world: &ListedWorld) -> u8 {
     let share = u64::from(world.player_count) * FULL_PERCENT / u64::from(world.max_players.max(1));
     u8::try_from(share).unwrap_or(HIGHEST_OPEN_LOAD).min(HIGHEST_OPEN_LOAD)
@@ -93,6 +94,7 @@ mod tests {
     const RULES: ListingRules = ListingRules {
         seen_within: Duration::from_secs(30),
         highest_code: WorldCode::new(20),
+        allow_full_world_selection: false,
     };
 
     fn listed(number: i16, player_count: u32, max_players: u32, seconds: Option<u32>) -> ListedWorld {
@@ -141,6 +143,78 @@ mod tests {
     #[test]
     fn a_world_with_no_place_left_is_full() {
         assert_eq!(state(listed(0, 200, 200, Some(1))), WorldState::Full);
+    }
+
+    const ALLOW_FULL: ListingRules = ListingRules {
+        allow_full_world_selection: true,
+        ..RULES
+    };
+
+    #[test]
+    fn full_world_selection_only_changes_the_full_worlds_in_a_mixed_list() {
+        use crate::directory::Selection::{Address, Unavailable};
+
+        let mut worlds = [
+            listed(0, 10, 10, Some(1)),
+            listed(1, 5, 20, Some(1)),
+            listed(2, 30, 30, Some(1)),
+            listed(3, 40, 40, Some(1)),
+        ];
+        worlds[3].is_accepting_players = false;
+        for (world, port) in worlds.iter_mut().zip(55901..) {
+            world.port = port;
+        }
+        let address = |port| Address {
+            host: "192.0.2.10".into(),
+            port,
+        };
+        let default = [Unavailable, address(55902), Unavailable, Unavailable];
+        let enabled = [address(55901), address(55902), address(55903), Unavailable];
+        for (rules, loads, addresses) in [
+            (RULES, [100, 25, 100, 128], default),
+            (ALLOW_FULL, [99, 25, 99, 128], enabled),
+        ] {
+            let directory = listing_of(&worlds, Duration::ZERO, &rules).directory;
+            let entries = directory.entries();
+            assert_eq!(entries.iter().map(|entry| entry.load).collect::<Vec<_>>(), loads);
+            assert_eq!(
+                [0, 1, 2, 3].map(|code| directory.select(WorldCode::new(code))),
+                addresses
+            );
+        }
+    }
+
+    #[test]
+    fn allowing_full_world_selection_keeps_hidden_worlds_off_the_list() {
+        let hidden = ListedWorld {
+            is_listed: false,
+            ..listed(5, 10, 10, Some(1))
+        };
+        let listing = listing_of(&[hidden], Duration::ZERO, &ALLOW_FULL);
+        assert!(listing.directory.entries().is_empty());
+        assert!(matches!(
+            listing.directory.select(WorldCode::new(5)),
+            crate::directory::Selection::Address { .. }
+        ));
+    }
+
+    #[test]
+    fn allowing_full_world_selection_never_opens_a_closed_or_stale_world() {
+        let closed = ListedWorld {
+            is_accepting_players: false,
+            ..listed(0, 10, 10, Some(1))
+        };
+        let stale = listed(1, 10, 10, Some(30));
+        let listing = listing_of(&[closed, stale], Duration::from_secs(1), &ALLOW_FULL);
+        let entries = listing.directory.entries();
+        assert_eq!(entries.len(), 2);
+        for entry in entries {
+            assert_eq!(entry.load, 128);
+            assert_eq!(
+                listing.directory.select(entry.code),
+                crate::directory::Selection::Unavailable
+            );
+        }
     }
 
     #[test]
