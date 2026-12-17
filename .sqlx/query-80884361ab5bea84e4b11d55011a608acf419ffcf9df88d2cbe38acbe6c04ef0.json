@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE account_sessions SET character_id = NULL WHERE token = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "80884361ab5bea84e4b11d55011a608acf419ffcf9df88d2cbe38acbe6c04ef0"
+}

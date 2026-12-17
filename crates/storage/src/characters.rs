@@ -10,6 +10,10 @@ const MAX_CLIENT_SETTINGS_BYTES: usize = 64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CharacterId(pub(crate) i64);
 
+/// The revision of the last committed position for this character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SaveVersion(pub(crate) i64);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharacterSummary {
     pub id: CharacterId,
@@ -39,6 +43,7 @@ pub struct NewCharacter {
 #[derive(Debug)]
 pub struct StoredCharacter {
     pub id: CharacterId,
+    pub save_version: SaveVersion,
     pub name: String,
     pub class: String,
     pub level: u16,
@@ -204,7 +209,7 @@ impl Database {
     ) -> Result<Option<StoredCharacter>, StorageError> {
         sqlx::query_as!(
             CharacterRow,
-            "SELECT id, name, class, level, experience, unspent_stat_points, strength, agility, vitality, energy,
+            "SELECT id, save_version, name, class, level, experience, unspent_stat_points, strength, agility, vitality, energy,
                     command, current_health, current_mana, zen, map_number, position_x, position_y, facing_direction,
                     reputation, is_blocked
              FROM characters
@@ -447,6 +452,7 @@ impl SummaryRow {
 
 struct CharacterRow {
     id: i64,
+    save_version: i64,
     name: String,
     class: String,
     level: i32,
@@ -472,6 +478,7 @@ impl CharacterRow {
     fn read(self) -> Result<StoredCharacter, StorageError> {
         Ok(StoredCharacter {
             id: CharacterId(self.id),
+            save_version: SaveVersion(self.save_version),
             name: self.name,
             class: self.class,
             level: read_integer("level", self.level)?,
