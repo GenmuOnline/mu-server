@@ -782,7 +782,7 @@ fn does_not_start_when_another_world_has_its_name_and_says_why()
 pub enum ToWorld { Enter { arrival: Arrival, player_index: u16, outbox: Outbox, entered: oneshot::Sender<Result<PlayerId, EnterError>> },
                    Walk { player: PlayerId, path: Path }, Leave { player: PlayerId }, Time(Duration), Stop }
 pub struct WorldHandle;     impl WorldHandle { pub fn send(&self, message: ToWorld) -> Result<(), WorldGone>; pub fn turns(&self) -> u64; }
-pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, std::thread::JoinHandle<()>);
+pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldHandle, std::thread::JoinHandle<()>)>;
 ```
 
 - El hilo es un `std::thread` que lee con `blocking_recv`. Una tarea le manda `Time`. Cada hecho se pasa a paquetes (`profile.rs`) y va al `Outbox` de quien lo tiene que ver.
@@ -989,14 +989,17 @@ fn the_settings_of_another_accounts_character_cannot_be_written()
 
 ```rust
 pub struct Watchdog;        // runtime
-impl Watchdog { pub fn watch(last_turn: impl Fn() -> Instant + Send + 'static, limit: Duration, stalled: impl FnOnce() + Send + 'static) -> Watchdog; }
+impl Watchdog { pub fn watch(last_turn: impl Fn() -> Instant + Send + 'static, limit: Duration, stalled: impl FnOnce() + Send + 'static) -> std::io::Result<Watchdog>; }
 pub enum Failure { WorldPanicked, WorldStalled { last_message: &'static str }, DatabaseTaskPanicked, Replaced }   // mu-world
-pub async fn watch_world(world: WorldHandle, limit: Duration) -> Failure;
+pub fn watch_world(world: WorldHandle, limit: Duration) -> std::io::Result<impl Future<Output = Failure>>;
 ```
 
-- Un pánico del hilo del mundo o de la tarea de la base termina el proceso con un código distinto de cero. El de una conexión cierra solo esa conexión.
-- Antes de salir se termina lo ya pedido a la base, con 15 s de límite. No se guarda nada de la memoria del mundo.
+- Si el sistema no puede crear el hilo del mundo o el del vigilante, se informa el error antes de anunciar el mundo.
+- Un pánico del hilo del mundo o de la tarea de la base termina el proceso con un código distinto de cero. El de una conexión cierra solo esa conexión y cuenta un cierre `ended`.
+- Antes de salir se termina lo ya pedido a la base, con 15 s de límite. El cierre de conexiones deja tiempo para limpiar las sesiones dentro de ese plazo. No se guarda nada de la memoria del mundo.
+- El cierre de una sesión espera a que termine la creación o el borrado de personaje pendiente, incluso si PostgreSQL todavía no pudo bloquear la cuenta.
 - El vigilante corre en otro hilo. Sin una vuelta en 60 s, anota el último mensaje atendido y termina por el mismo camino.
+- Al arrancar se advierte si el intervalo entre vueltas alcanza o supera el límite del vigilante.
 - El proceso que pierde el número del mundo también sale con error. No se compila con `panic = "abort"`.
 
 - [x] **Paso 1: pruebas que fallan**
@@ -1012,6 +1015,10 @@ pub async fn watch_world(world: WorldHandle, limit: Duration) -> Failure;
 fn sigterm_with_players_inside_leaves_no_session_and_the_world_closed()
 fn after_a_kill_9_the_world_comes_back_and_everyone_can_enter()                  // nobody is stopped by the old session
 fn a_panic_in_one_connection_closes_only_that_one()
+fn a_panic_during_a_request_counts_one_close_and_leaves_other_connections_alive()
+fn startup_warns_when_the_turn_interval_reaches_the_watchdog_limit()
+fn a_blocked_writer_leaves_time_for_cleanup_with_a_shorter_crash_deadline()
+fn shutdown_preserves_the_session_until_a_pending_deletion_can_lock_it()
 ```
 
 - [x] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa. **Paso 5:** commit `mu-world: panics, stalls and restarts`.

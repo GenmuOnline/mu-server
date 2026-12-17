@@ -398,6 +398,25 @@ async fn the_name_pattern_cannot_allow_outer_spaces(pool: PgPool) {
     create(&mut client, b"Sir Al", 0, 1).await;
 }
 
+async fn wait_for_table_lock(pool: &PgPool, table: &str) {
+    tokio::time::timeout(crate::support::WAIT, async {
+        let waiting = "SELECT EXISTS(
+            SELECT FROM pg_locks WHERE relation = $1::text::regclass
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+            AND NOT granted)";
+        while !sqlx::query_scalar::<_, bool>(waiting)
+            .bind(table)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no character request waiting for {table}"));
+}
+
 #[sqlx::test]
 async fn a_pending_creation_finishes_even_when_shutdown_closes_the_client(pool: PgPool) {
     use crate::program::{assert_left_closed, wait_for_exit};
@@ -411,17 +430,7 @@ async fn a_pending_creation_finishes_even_when_shutdown_closes_the_client(pool: 
         .await
         .unwrap();
     create_character(&mut client, b"Knight", 0).await;
-    tokio::time::timeout(WAIT, async {
-        let waiting = "SELECT EXISTS(
-            SELECT FROM pg_locks WHERE relation = 'characters'::regclass
-            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-            AND NOT granted)";
-        while !sqlx::query_scalar::<_, bool>(waiting).fetch_one(&pool).await.unwrap() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("creation waiting on the table lock");
+    wait_for_table_lock(&pool, "characters").await;
     crate::program::send_terminate(&running);
     client.expect_closed(WAIT).await;
     lock.commit().await.unwrap();
@@ -432,4 +441,30 @@ async fn a_pending_creation_finishes_even_when_shutdown_closes_the_client(pool: 
         .await
         .unwrap();
     assert_eq!(saved, 1);
+}
+
+#[sqlx::test]
+async fn shutdown_preserves_the_session_until_a_pending_deletion_can_lock_it(pool: PgPool) {
+    use crate::program::{assert_left_closed, send_terminate, wait_for_exit};
+    use crate::support::{WAIT, wait_for_listed};
+
+    let player = account(&pool, "Player").await;
+    let database = database_of(&pool).await;
+    let mut running = start(&pool, "pending-deletion", "", |c| c).await;
+    let mut client = signed_in(&running).await;
+    create(&mut client, b"Knight", 0, 1).await;
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE accounts IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    delete_character(&mut client, b"Knight", b"1234567").await;
+    wait_for_table_lock(&pool, "accounts").await;
+    send_terminate(&running);
+    client.expect_closed(WAIT).await;
+    wait_for_listed(&database, |world| !world.is_accepting_players).await;
+    lock.commit().await.unwrap();
+    assert!(wait_for_exit(&mut running).success());
+    assert_left_closed(&pool).await;
+    assert!(database.load_character(player, "Knight").await.unwrap().is_none());
 }
