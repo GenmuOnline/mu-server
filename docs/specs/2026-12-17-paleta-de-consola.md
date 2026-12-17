@@ -14,17 +14,17 @@ El administrador de `mu-login` o `mu-world` debe poder encontrar una orden aunqu
 ```text
 mu-login ❯ account b
   › account ban      │ account ban <account> [days]
-                     │ Omit days to ban until lifted.
+                     │ Ban an account. Omit days to ban until lifted.
                      │ Example  account ban Nora 7
   ↑ ↓  Select     Tab  Complete     Esc  Close     →  account ban
 ```
 
-- Con la línea vacía, Tab muestra las órdenes de ese programa. Al escribir, el menú filtra las opciones. Con `account ` aparecen `create`, `show`, `password`, `ban` y `unban`. En `mu-world`, `s` ofrece `status` y `shutdown`.
-- Se priorizan las coincidencias exactas, los prefijos y después la búsqueda por acción, descripción o letras en orden. Se ignoran las mayúsculas de las órdenes y se respeta el texto de los argumentos.
+- Con la línea vacía, solo Tab abre el catálogo de ese programa. Al escribir, el menú filtra las opciones. Con `account ` aparecen `create`, `show`, `password`, `ban` y `unban`. En `mu-world`, `s` ofrece `status` y `shutdown`.
+- Se priorizan las coincidencias exactas, los prefijos y después la búsqueda por acción, descripción o letras en orden. Al buscar en la descripción, gana la coincidencia que empieza antes. Por ejemplo, `lift` ofrece primero `account unban`. Se ignoran las mayúsculas de las órdenes y se respeta el texto de los argumentos.
 - Las flechas verticales recorren el menú. Cuando está cerrado recorren el historial. Tab acepta la selección. Al final de la línea, la flecha derecha completa un prefijo de la opción elegida. Con el menú abierto y ancho suficiente, la barra de teclas muestra el destino de →. Al cerrar el menú, `reedline` muestra el sufijo en gris. Esc cierra el menú y conserva el texto.
-- Completar una orden nunca la ejecuta. Enter sobre una búsqueda parcial solo la completa. Enter sobre una orden completa envía el texto escrito al intérprete habitual. Si falta un argumento, se indica cuál y se conserva la línea para corregirla. Los ejemplos y marcadores nunca se insertan como argumentos.
+- Completar una orden nunca la ejecuta. Enter completa un prefijo de orden o de acción, una acción, una corrección de una letra en la familia o una opción elegida con ↑ o ↓. Para las demás búsquedas, Enter envía el texto escrito al intérprete. Por ejemplo, `stop` devuelve un error de orden desconocida. Las coincidencias por descripción o letras en orden se pueden aceptar con Tab. Enter sobre una orden completa conserva su significado habitual. Si falta un argumento, se indica cuál y se conserva la línea para corregirla. Los ejemplos y marcadores nunca se insertan como argumentos.
 - `account ban Nora ` indica que los días son opcionales y que omitirlos mantiene el bloqueo hasta levantarlo. `shutdown` advierte que sin segundos apaga de inmediato. Se conservan ambos comportamientos.
-- `help` lista las órdenes y sus usos, incluidas las cinco acciones de `account`. No se añaden alias. La búsqueda de `ban` es una ayuda de edición y la orden válida sigue siendo `account ban`.
+- `help` lista las órdenes y sus usos, incluidas las cinco acciones de `account`. Los mensajes de uso siguen el mismo catálogo y orden que `help`. No se añaden alias. La búsqueda de `ban` es una ayuda de edición y la orden válida sigue siendo `account ban`.
 
 ## Estilo y compatibilidad
 

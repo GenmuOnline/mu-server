@@ -57,3 +57,9 @@ Archivos · `README.md`, `docs/specs/registro.md` y pruebas de comportamiento de
 - Se canceló una contraseña de prueba con Ctrl+C. Solo se vieron asteriscos y el historial guardó la orden sin la contraseña.
 - Pasaron las 371 pruebas de la rama de la consola, incluidas 56 de `runtime` y las dos de ayuda por tubería. También pasaron 94 pruebas de protocolo con `client` y 66 de la biblioteca de `mu-login` sin las funciones predeterminadas.
 - Pasaron el formato, Clippy estricto, la comprobación del generador de protocolo, la compilación de `mu-login` sin las funciones predeterminadas y `cargo deny check`. Persisten los avisos previos de versiones duplicadas de `hashbrown`, `syn` y `windows-sys`.
+
+## Revisión del PR #70
+
+- [ ] Priorizar la primera coincidencia en cada descripción. Comprobar que `lift` ofrece desbloquear antes que bloquear y usar el mismo catálogo para los errores de uso y la ayuda.
+- [ ] Comprobar que Enter solo completa una orden iniciada o una opción elegida. Mantener cerrada la paleta al editar una línea vacía y simplificar la búsqueda.
+- [ ] Probar las teclas en ambos binarios desde Rust con una pseudoterminal y una sola dependencia directa de pruebas. Verificar el envío de órdenes completas y la respuesta a `stop`.
