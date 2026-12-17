@@ -67,6 +67,22 @@ login: database-address
 world: database-address
     cargo run -p mu-world -- --config config/mu-world.toml
 
+# Start PostgreSQL and both servers together until Ctrl+C, without their consoles
+up: database build database-address
+    #!/usr/bin/env bash
+    set -uo pipefail
+    ./target/debug/mu-login --config config/mu-login.toml < /dev/null &
+    login=$!
+    ./target/debug/mu-world --config config/mu-world.toml < /dev/null &
+    world=$!
+    stop() { kill "$login" "$world" 2>/dev/null; }
+    trap 'stop; wait' EXIT
+    # Ctrl+C already reached both servers: let them finish, without a second signal
+    trap 'wait; exit 0' INT
+    status=0
+    wait -n "$login" "$world" || status=$?
+    exit "$status"
+
 # Stop at once when the password is not set, instead of failing on the database
 [private]
 database-address:

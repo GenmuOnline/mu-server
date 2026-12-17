@@ -19,7 +19,7 @@ export DATABASE_URL='postgres://postgres:<password>@127.0.0.1:5432/mu'  # replac
 cargo test
 ```
 
-With [`just`](https://github.com/casey/just), `just check` starts PostgreSQL, checks the style and the lints, and runs the tests with and without obfuscation. It reads the password from `POSTGRES_PASSWORD` in `.env`, unless `DATABASE_URL` is already exported. `just` lists every recipe, including `login` and `world` to run the servers.
+With [`just`](https://github.com/casey/just), `just check` starts PostgreSQL, checks the style and the lints, and runs the tests with and without obfuscation. It reads the password from `POSTGRES_PASSWORD` in `.env`, unless `DATABASE_URL` is already exported. `just up` starts PostgreSQL and both servers together until Ctrl+C, without their consoles; `just login` and `just world` run one server with its console. `just` lists every recipe.
 
 ## Refresh SQLx query metadata
 
