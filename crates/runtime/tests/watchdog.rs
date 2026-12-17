@@ -12,7 +12,8 @@ fn the_watchdog_fires_when_no_turn_is_given_in_its_limit() {
         move || {
             let _ = send.send(());
         },
-    );
+    )
+    .expect("start the watchdog");
     assert!(recv.recv_timeout(Duration::from_secs(2)).is_ok());
 }
 
@@ -26,7 +27,8 @@ fn the_watchdog_stays_quiet_while_turns_are_given() {
         move || {
             let _ = send.send(());
         },
-    );
+    )
+    .expect("start the watchdog");
     assert_eq!(
         recv.recv_timeout(Duration::from_millis(2100)),
         Err(mpsc::RecvTimeoutError::Timeout)
@@ -48,6 +50,7 @@ fn a_turn_that_is_already_overdue_is_reported_without_a_second_timeout() {
         move || {
             let _ = send.send(());
         },
-    );
+    )
+    .expect("start the watchdog");
     recv.recv_timeout(Duration::from_secs(2)).unwrap();
 }

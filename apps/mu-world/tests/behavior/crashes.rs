@@ -1,4 +1,4 @@
-use crate::login::start;
+use crate::login::{log_text, start};
 use crate::program::{Running, assert_left_closed, read_stderr, send_terminate, wait_for_exit};
 use crate::support::{WAIT, database_of, session_count, wait_for_listed};
 use crate::world::{OPEN_CELL, Player, seed};
@@ -56,6 +56,22 @@ async fn after_a_kill_9_the_world_comes_back_and_everyone_can_enter(pool: PgPool
     assert_eq!(session_count(&pool).await, 2);
     send_terminate(&replacement);
     assert!(wait_for_exit(&mut replacement).success());
+}
+
+#[sqlx::test]
+async fn startup_warns_when_the_turn_interval_reaches_the_watchdog_limit(pool: PgPool) {
+    let settings =
+        "[limits]\nturn_milliseconds = 60000\n[supervision]\nwatchdog_seconds = 60\n[log]\ndirectory = \"logs\"";
+    let mut running = start(&pool, "short-watchdog", settings, |c| c).await;
+    send_terminate(&running);
+    assert!(wait_for_exit(&mut running).success());
+    let log = log_text(&running);
+    assert!(
+        log.lines().any(|line| line.contains("WARN")
+            && line.contains("watchdog_seconds")
+            && line.contains("turn_milliseconds")),
+        "{log}"
+    );
 }
 
 #[sqlx::test]
