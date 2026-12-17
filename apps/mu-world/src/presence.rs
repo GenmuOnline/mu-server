@@ -4,6 +4,7 @@ mod jobs;
 mod owners;
 mod probe;
 mod saves;
+mod schedule;
 
 #[cfg(test)]
 mod tests;
@@ -307,7 +308,9 @@ impl Presence {
             self.0
                 .database
                 .take_over_for_run(account.id, (self.0.world_id, self.0.run), observation, || {
-                    cancelled.is_cancelled() || transfer_closed(current.as_ref())
+                    cancelled.is_cancelled()
+                        || transfer_closed(current.as_ref())
+                        || permit.as_ref().is_some_and(|place| !place.can_transfer())
                 }),
         )
         .await?;
@@ -834,7 +837,7 @@ impl PresenceSession {
         // Take the guard here so the simulation never waits for the connection.
         let mut playing = self.link.playing.clone().lock_owned().await;
         let gone = self.link.gone.clone();
-        let progress = Arc::new(saves::Progress::new(character.save_version));
+        let (progress, confirmed) = self.prepare_position(&character);
         pending_introduction(move |player, outbox| {
             if gone.is_cancelled() || playing.is_some() {
                 return false;
@@ -846,7 +849,11 @@ impl PresenceSession {
                 last_walk: None,
                 settings: CachedSettings::Known(settings),
             });
-            publish_entry(&mut playing, played, outbox, packets)
+            if !publish_entry(&mut playing, played, outbox, packets) {
+                return false;
+            }
+            let _ = confirmed.send(player);
+            true
         })
     }
 

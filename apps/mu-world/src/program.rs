@@ -21,6 +21,8 @@ use crate::session::{GameServices, Services};
 use crate::simulation::Simulation;
 use crate::supervision::{Failure, watch_world};
 
+mod admission;
+use admission::Admission;
 mod panel;
 use panel::WorldPanel;
 
@@ -67,6 +69,7 @@ struct Program<'a> {
     game: Arc<GameServices>,
     log: &'a runtime::LogGuard,
     registration: watch::Receiver<Registration>,
+    admission: Admission,
     owner: oneshot::Receiver<storage::RunId>,
     presence: watch::Sender<Presence>,
     simulation: Simulation,
@@ -155,7 +158,8 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     )?);
     announce_help();
     let shutdown = CancellationToken::new();
-    let (registration, owner, presence, mut registry) = start_registering(&config, database.clone(), shutdown.clone());
+    let (registration, owner, presence, admission, mut registry) =
+        start_registering(&config, database.clone(), shutdown.clone());
 
     let mut program = Program {
         game,
@@ -168,6 +172,7 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
         log: &log,
         registration,
         presence,
+        admission,
     };
     let mut lines = console.start();
     let reason = program.wait_for_a_reason(&mut lines, &mut registry, watch).await;
@@ -234,6 +239,7 @@ type Registering = (
     watch::Receiver<Registration>,
     oneshot::Receiver<storage::RunId>,
     watch::Sender<Presence>,
+    Admission,
     JoinHandle<Outcome>,
 );
 
@@ -248,10 +254,11 @@ fn start_registering(config: &Config, database: Database, shutdown: Cancellation
         registration,
     };
     let (ready, owner) = oneshot::channel();
-    let task = tokio::spawn(registry.run_with_owner(shutdown, move |run| {
+    let (admission, renewals) = Admission::new(config.registry.close_after());
+    let task = tokio::spawn(registry.run_with_owner(shutdown, Some(renewals), move |run| {
         let _ = ready.send(run);
     }));
-    (registration_seen, owner, presence, task)
+    (registration_seen, owner, presence, admission, task)
 }
 
 impl Program<'_> {
@@ -279,6 +286,7 @@ impl Program<'_> {
     }
 
     async fn next_reply(&mut self, lines: &mut Lines, countdown: &mut Countdown) -> Reply {
+        let registration = self.registration.clone();
         let failed = self
             .server
             .as_ref()
@@ -290,6 +298,7 @@ impl Program<'_> {
             Ok(()) = self.registration.changed(), if self.server.is_none() && countdown.remaining().is_none() => {
                 self.open_if_registered()
             }
+            reply = self.admission.update(self.server.as_ref(), &self.presence, &registration), if self.server.is_some() && countdown.remaining().is_none() => reply,
             line = lines.next() => self.handle(&line, countdown).await,
         }
     }
@@ -339,6 +348,7 @@ impl Program<'_> {
         shutdown: &CancellationToken,
         timeout: Duration,
     ) -> Result<(), StartError> {
+        self.admission.stop();
         self.presence.send_replace(Presence::CLOSED);
         let database_failure = self.server.as_ref().map(|server| server.presence.database_failure());
         if let Some(server) = self.server.take() {
@@ -399,6 +409,7 @@ impl Program<'_> {
                 "{too_long} (shutdown.longest_countdown_seconds); `quit` stops at once"
             ));
         }
+        self.admission.stop();
         self.presence
             .send_modify(|current| current.is_accepting_players = false);
         if let Some(server) = &mut self.server {

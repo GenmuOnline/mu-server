@@ -4,7 +4,7 @@ use std::{future::pending, time::Duration};
 
 use storage::{Announcement, Database, Renewal, RunId, StorageError, WorldAnnouncement};
 use tokio::sync::watch;
-use tokio::time::{MissedTickBehavior, interval_at, sleep};
+use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep};
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 
@@ -82,12 +82,42 @@ pub struct Registry {
     pub registration: watch::Sender<Registration>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Confirmation {
+    pub(crate) at: Instant,
+    pub(crate) continuous_since: Instant,
+    pub(crate) accepting: bool,
+}
+
+pub(crate) struct Renewals {
+    pub(crate) confirmed: watch::Sender<Confirmation>,
+    pub(crate) close_after: Duration,
+}
+
+impl Renewals {
+    pub(crate) fn confirm(&self, presence: Presence) {
+        let now = Instant::now();
+        self.confirmed.send_modify(|confirmation| {
+            if now.duration_since(confirmation.at) >= self.close_after {
+                confirmation.continuous_since = now;
+            }
+            confirmation.at = now;
+            confirmation.accepting = presence.is_accepting_players;
+        });
+    }
+}
+
 impl Registry {
     pub async fn run(self, shutdown: CancellationToken) -> Outcome {
-        self.run_with_owner(shutdown, |_| {}).await
+        self.run_with_owner(shutdown, None, |_| {}).await
     }
 
-    pub(crate) async fn run_with_owner(mut self, shutdown: CancellationToken, ready: impl FnOnce(RunId)) -> Outcome {
+    pub(crate) async fn run_with_owner(
+        mut self,
+        shutdown: CancellationToken,
+        renewals: Option<Renewals>,
+        ready: impl FnOnce(RunId),
+    ) -> Outcome {
         let run = match self.announce(&shutdown).await {
             Ok(run) => run,
             Err(early) => return early,
@@ -96,10 +126,13 @@ impl Registry {
             return early;
         }
         if !shutdown.is_cancelled() {
+            if let Some(updates) = &renewals {
+                updates.confirm(Presence::CLOSED);
+            }
             ready(run);
             self.announce_ready();
         }
-        self.renew_until_the_end(run, &shutdown).await
+        self.renew_until_the_end(run, &shutdown, renewals.as_ref()).await
     }
 
     /// Ends early with `Stopped` when the stop comes first, or with `Refused` when trying again cannot help.
@@ -171,7 +204,12 @@ impl Registry {
         );
     }
 
-    async fn renew_until_the_end(&mut self, run: RunId, shutdown: &CancellationToken) -> Outcome {
+    async fn renew_until_the_end(
+        &mut self,
+        run: RunId,
+        shutdown: &CancellationToken,
+        renewals: Option<&Renewals>,
+    ) -> Outcome {
         let every = self.settings.renew_every;
         let mut ticks = interval_at(tokio::time::Instant::now() + every, every);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -182,18 +220,22 @@ impl Registry {
                 _ = ticks.tick() => {},
                 () = presence_changed(&mut self.presence) => {},
             }
-            if self.renew(run).await == Some(Renewal::Replaced) {
+            if self.renew(run, renewals).await == Some(Renewal::Replaced) {
                 return self.replaced();
             }
         }
         self.stop(run).await
     }
 
-    async fn renew(&mut self, run: RunId) -> Option<Renewal> {
+    async fn renew(&mut self, run: RunId, renewals: Option<&Renewals>) -> Option<Renewal> {
         let presence = *self.presence.borrow_and_update();
+        // An abandoned UPDATE could still commit after a newer announcement.
         match self.renew_presence(run, presence).await {
             Ok(Renewal::Renewed) => {
                 self.note_answering();
+                if let Some(updates) = renewals {
+                    updates.confirm(presence);
+                }
                 Some(Renewal::Renewed)
             }
             Ok(Renewal::Replaced) => Some(Renewal::Replaced),

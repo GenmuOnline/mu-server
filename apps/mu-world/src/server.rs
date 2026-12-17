@@ -42,7 +42,7 @@ impl Server {
     pub(super) fn start(config: &Config, services: Services, stats: Stats) -> std::io::Result<Self> {
         let socket = listen(config.client.listen, config.limits.listen_backlog)?;
         let clients = Clients::new();
-        let accepting = CancellationToken::new();
+        let accepting = services.accepting.clone();
         let shutdown = CancellationToken::new();
         let services = Arc::new(services);
         let presence = services.presence.clone();

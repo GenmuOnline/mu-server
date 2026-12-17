@@ -53,7 +53,7 @@ fn rejects_an_invalid_leave_notice() {
 }
 
 #[test]
-fn worlds_can_limit_the_delay_between_final_save_retries() {
+fn existing_worlds_save_every_minute_unless_they_choose_another_interval() {
     use std::time::Duration;
 
     use crate::presence::PresenceLimits;
