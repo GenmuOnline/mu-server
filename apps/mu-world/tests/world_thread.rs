@@ -6,7 +6,7 @@ use std::time::Duration;
 use game::{Arrival, Cell, ClassKey, Direction, MapNumber, MapRules, Path, PlayerId, Terrain, World};
 use mu_world::world_thread::{ToWorld, WorldHandle, WorldLimits, spawn_world};
 use protocol::{Packet, Plain, TextEncoding};
-use runtime::{Flow, Limits, Outbox, Service, Session, Stats, Transport};
+use runtime::{CloseReason, Flow, Limits, Outbox, Service, Session, Stats, Transport};
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -65,6 +65,24 @@ async fn only_the_player_overflowing_the_movement_queue_is_disconnected() {
     assert_eq!(read_bytes(&mut bob_socket, 8).await, movement(2, 0x70));
     assert_eq!(server.world.players(), ["Bobby"]);
     server.stop().await;
+}
+
+#[tokio::test]
+async fn exceeding_the_pending_walk_limit_is_reported_as_a_full_inbox() {
+    let mut server = Server::start().await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    for facing in [Direction::East, Direction::South, Direction::West] {
+        return_walk(&server.world, alice, 1, Cell { x: 141, y: 74 }, facing);
+    }
+
+    assert_eq!(timeout(WAIT, socket.read(&mut [0])).await.unwrap().unwrap(), 0);
+    let stats = server.stop().await;
+    let closed: Vec<_> = CloseReason::ALL
+        .into_iter()
+        .map(|reason| (reason.name(), stats.closed(reason)))
+        .filter(|&(_, count)| count > 0)
+        .collect();
+    assert_eq!(closed, [("inbox full", 1)]);
 }
 
 #[tokio::test]
@@ -325,6 +343,7 @@ struct Server {
     outboxes: UnboundedReceiver<Outbox>,
     shutdown: CancellationToken,
     service: tokio::task::JoinHandle<()>,
+    stats: Stats,
 }
 
 impl Server {
@@ -356,9 +375,11 @@ impl Server {
             .unwrap_or_else(|error| panic!("get listener address: {error}"));
         let (send, outboxes) = unbounded_channel();
         let shutdown = CancellationToken::new();
+        let settings = service();
+        let stats = settings.stats.clone();
         let service = tokio::spawn(runtime::serve(
             listener,
-            service(),
+            settings,
             move |_, outbox| {
                 assert!(send.send(outbox).is_ok());
                 IdleSession
@@ -372,6 +393,7 @@ impl Server {
             outboxes,
             shutdown,
             service,
+            stats,
         }
     }
 
@@ -423,13 +445,14 @@ impl Server {
             .unwrap_or_else(|error| panic!("send message to world: {error}"));
     }
 
-    async fn stop(self) {
+    async fn stop(self) -> Stats {
         assert_eq!(self.world.send(ToWorld::Stop), Ok(()));
         assert!(self.world.send(ToWorld::Time(Duration::ZERO)).is_err());
         let stopped = tokio::task::spawn_blocking(move || self.thread.join()).await;
         assert!(stopped.is_ok_and(|joined| joined.is_ok()));
         self.shutdown.cancel();
         assert!(timeout(WAIT, self.service).await.is_ok_and(|joined| joined.is_ok()));
+        self.stats
     }
 }
 
@@ -634,5 +657,30 @@ async fn a_stuck_reattachment_is_named_before_it_returns() {
     );
     release.send(()).unwrap();
     reconnect.await.unwrap();
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn two_observers_keep_the_world_index_when_the_walker_reconnects() {
+    let mut server = Server::start().await;
+    let (_, mut alice) = server.enter("Alice", 1).await;
+    let (_, mut bobby) = server.enter("Bobby", 2).await;
+    let (player, old) = server.enter("Carol", 3).await;
+    read_bytes(&mut alice, 98).await;
+    read_bytes(&mut bobby, 98).await;
+    assert_eq!(server.world.detach(player).await, Some(false));
+    drop(old);
+    let (mut returned, outbox) = server.connect().await;
+    let position = server
+        .world
+        .reattach(player, 4, outbox, |_| Some(Vec::new()))
+        .await
+        .unwrap();
+    assert_eq!(&read_bytes(&mut returned, 93).await[..5], &[0xc2, 0, 93, 0x12, 2]);
+    return_walk(&server.world, player, 4, position.cell, Direction::East);
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    assert_eq!(read_bytes(&mut returned, 8).await, movement(4, 0x30));
+    assert_eq!(read_bytes(&mut alice, 8).await, movement(3, 0x30));
+    assert_eq!(read_bytes(&mut bobby, 8).await, movement(3, 0x30));
     server.stop().await;
 }

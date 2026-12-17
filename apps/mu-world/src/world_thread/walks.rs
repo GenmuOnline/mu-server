@@ -52,7 +52,7 @@ impl WalkSlots {
             return Ok(());
         }
         if available.slots == 0 {
-            available.outbox.close();
+            available.outbox.close_for_full_inbox();
             return Ok(());
         }
         inbox.send(message).map_err(|_| WorldGone)?;
