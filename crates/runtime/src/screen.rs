@@ -5,7 +5,7 @@ mod tests;
 
 use std::io::{self, Write, stderr};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::cursor::Show;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -31,23 +31,10 @@ pub struct Panel {
 
 pub(crate) type ReadPanel = Box<dyn Fn() -> Panel + Send>;
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum PanelExit {
-    Close,
-    Shutdown,
-}
-
-pub(crate) fn run(
-    read: &ReadPanel,
-    logs: &LogSink,
-    theme: ConsoleTheme,
-    stopping: &AtomicBool,
-) -> io::Result<PanelExit> {
+pub(crate) fn run(read: &ReadPanel, logs: &LogSink, theme: ConsoleTheme, stopping: &AtomicBool) -> io::Result<()> {
     let mut during_panel = RecentLogs::new(logs.capacity());
     let closed = draw_until_closed(read, logs, theme, stopping, &mut during_panel);
-    if !stopping.load(Ordering::Acquire) && !matches!(closed, Ok(PanelExit::Shutdown)) {
-        print_recent(&during_panel);
-    }
+    print_recent(&during_panel);
     closed
 }
 
@@ -66,39 +53,43 @@ fn draw_until_closed(
     theme: ConsoleTheme,
     stopping: &AtomicBool,
     during_panel: &mut RecentLogs,
-) -> io::Result<PanelExit> {
+) -> io::Result<()> {
     let _mode = ScreenMode::enter()?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stderr()))?;
     while !stopping.load(Ordering::Acquire) {
         during_panel.extend(logs.take());
-        let recent = logs.recent();
         let panel = read();
-        terminal.draw(|frame| render(frame, &panel, &recent, theme))?;
-        if let Some(action) = next_action()? {
-            return Ok(action);
+        terminal.draw(|frame| {
+            let recent = logs.recent();
+            render(frame, &panel, recent.as_deref().unwrap_or(during_panel), theme);
+        })?;
+        if close_requested()? {
+            break;
         }
     }
-    Ok(PanelExit::Close)
+    Ok(())
 }
 
-fn next_action() -> io::Result<Option<PanelExit>> {
-    if event::poll(REFRESH)?
-        && let Event::Key(key) = event::read()?
+fn close_requested() -> io::Result<bool> {
+    let started = Instant::now();
+    while let Some(remaining) = REFRESH.checked_sub(started.elapsed())
+        && event::poll(remaining)?
     {
-        return Ok(key_action(key));
+        if let Event::Key(key) = event::read()?
+            && closes_the_panel(key)
+        {
+            return Ok(true);
+        }
     }
-    Ok(None)
+    Ok(false)
 }
 
-fn key_action(key: KeyEvent) -> Option<PanelExit> {
-    if key.kind != KeyEventKind::Press {
-        return None;
-    }
-    match (key.code, key.modifiers) {
-        (KeyCode::Char('c'), KeyModifiers::CONTROL) => Some(PanelExit::Shutdown),
-        (KeyCode::Char('q'), KeyModifiers::NONE) | (KeyCode::Esc, _) => Some(PanelExit::Close),
-        _ => None,
-    }
+fn closes_the_panel(key: KeyEvent) -> bool {
+    key.kind == KeyEventKind::Press
+        && matches!(
+            (key.code, key.modifiers),
+            (KeyCode::Char('c'), KeyModifiers::CONTROL) | (KeyCode::Char('q'), KeyModifiers::NONE) | (KeyCode::Esc, _)
+        )
 }
 
 struct ScreenMode;

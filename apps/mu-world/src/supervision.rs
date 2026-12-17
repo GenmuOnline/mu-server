@@ -37,23 +37,27 @@ pub enum Failure {
     Replaced,
 }
 
-pub async fn watch_world(world: WorldHandle, limit: Duration) -> Failure {
+/// Start supervision before registration so a world never opens without a watchdog.
+pub fn watch_world(world: WorldHandle, limit: Duration) -> std::io::Result<impl Future<Output = Failure>> {
     let mut alive = world.subscribe_player_count();
     let (report, mut stalled) = oneshot::channel();
     let progress = world.clone();
-    let _watchdog = Watchdog::watch(
+    let watchdog = Watchdog::watch(
         move || progress.last_turn(),
         limit,
         move || {
             let _ = report.send(world.last_message());
         },
-    );
-    loop {
-        tokio::select! {
-            last = &mut stalled => return Failure::WorldStalled { last_message: last.unwrap_or("unknown") },
-            progress = alive.changed() => if progress.is_err() {
-                return Failure::WorldPanicked;
+    )?;
+    Ok(async move {
+        let _watchdog = watchdog;
+        loop {
+            tokio::select! {
+                last = &mut stalled => return Failure::WorldStalled { last_message: last.unwrap_or("unknown") },
+                progress = alive.changed() => if progress.is_err() {
+                    return Failure::WorldPanicked;
+                }
             }
         }
-    }
+    })
 }

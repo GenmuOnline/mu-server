@@ -347,7 +347,8 @@ impl Server {
                 messages_per_player_per_turn: NonZeroUsize::MIN,
                 text_encoding,
             },
-        );
+        )
+        .unwrap_or_else(|error| panic!("cannot start the world thread: {error}"));
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .unwrap_or_else(|error| panic!("bind on loopback: {error}"));
@@ -594,7 +595,7 @@ async fn a_world_that_panics_ends_as_world_panicked() {
     let (alice, _socket) = server.enter("Alice", 1).await;
     server.world.detach(alice).await.unwrap();
     let (_new_socket, outbox) = server.connect().await;
-    let failure = mu_world::supervision::watch_world(server.world.clone(), WAIT);
+    let failure = mu_world::supervision::watch_world(server.world.clone(), WAIT).expect("start the watchdog");
     let crash = server
         .world
         .reattach(alice, 2, outbox, |_| panic!("interrupted return"));
@@ -625,7 +626,9 @@ async fn a_stuck_reattachment_is_named_before_it_returns() {
             .await
     });
     blocked.await.unwrap();
-    let ending = mu_world::supervision::watch_world(server.world.clone(), Duration::from_millis(75)).await;
+    let ending = mu_world::supervision::watch_world(server.world.clone(), Duration::from_millis(75))
+        .expect("start the watchdog")
+        .await;
     assert_eq!(
         ending,
         mu_world::supervision::Failure::WorldStalled {

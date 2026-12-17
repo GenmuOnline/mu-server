@@ -13,7 +13,7 @@ use reedline::{
 use tokio::sync::mpsc;
 
 #[cfg(feature = "screen")]
-use crate::screen::{self, PanelExit, ReadPanel};
+use crate::screen::{self, ReadPanel};
 
 use super::commands::CommandSpec;
 use super::editing::{CommandHighlighter, CommandHinter};
@@ -254,7 +254,7 @@ fn wait_for_the_answer(terminal: &Terminal, channels: &Channels) -> bool {
                 }
             }
             #[cfg(feature = "screen")]
-            Ok(Turn::Panel(read)) => return show_panel(terminal, &channels.lines, &read),
+            Ok(Turn::Panel(read)) => return show_panel(terminal, &read),
             Err(RecvTimeoutError::Timeout) => print_all(&terminal.logs.take()),
             Err(RecvTimeoutError::Disconnected) => return false,
         }
@@ -263,18 +263,11 @@ fn wait_for_the_answer(terminal: &Terminal, channels: &Channels) -> bool {
 }
 
 #[cfg(feature = "screen")]
-fn show_panel(terminal: &Terminal, lines: &mpsc::Sender<String>, read: &ReadPanel) -> bool {
-    match screen::run(read, &terminal.logs, terminal.theme, &terminal.break_signal) {
-        Ok(PanelExit::Shutdown) => {
-            let _ = lines.blocking_send(EXIT.to_owned());
-            false
-        }
-        Ok(PanelExit::Close) => !terminal.break_signal.load(Ordering::Acquire),
-        Err(error) => {
-            eprintln!("the panel stopped: {error}");
-            true
-        }
+fn show_panel(terminal: &Terminal, read: &ReadPanel) -> bool {
+    if let Err(error) = screen::run(read, &terminal.logs, terminal.theme, &terminal.break_signal) {
+        eprintln!("the panel stopped: {error}");
     }
+    !terminal.break_signal.load(Ordering::Acquire)
 }
 
 /// An editor of its own, so what is typed never reaches the history of the commands or the screen.
