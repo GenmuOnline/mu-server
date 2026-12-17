@@ -3,13 +3,28 @@
 use std::net::SocketAddr;
 use std::num::{NonZeroU32, NonZeroU64};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use config::{ConsoleConfig, DatabaseConfig, LogConfig};
-use serde::Deserialize;
+use protocol::TextEncoding;
+use protocol::profiles::WriteError;
+use protocol::profiles::webzen_1_02i::game::{Hello, Login, Notice};
+use serde::{Deserialize, Deserializer, de};
+
+use crate::session::MAX_CONNECTIONS;
+
+mod generation;
+mod limits;
+
+pub use generation::{GenerationError, ProfileProblem};
+pub use limits::LimitsConfig;
 
 /// The maximum address length in the world address packet.
 const HOST_BYTES: usize = 15;
+const COUNTDOWN_PLACEHOLDER: &str = "{seconds}";
+
+#[cfg(test)]
+mod startup_tests;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +35,8 @@ pub struct Config {
     pub registry: RegistryConfig,
     #[serde(default)]
     pub shutdown: ShutdownConfig,
+    #[serde(default)]
+    pub limits: LimitsConfig,
     #[serde(default)]
     pub log: LogConfig,
     #[serde(default)]
@@ -38,12 +55,57 @@ pub struct WorldConfig {
     pub max_players: NonZeroU32,
     /// False: the world can be chosen but is not shown.
     pub listed: bool,
+    pub generation: PathBuf,
+    pub content_settings: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClientConfig {
     pub listen: SocketAddr,
+    #[serde(default = "default_version")]
+    pub version: String,
+    #[serde(default = "default_serial")]
+    pub serial: String,
+    #[serde(default)]
+    pub obfuscation: bool,
+    #[serde(default = "default_text_encoding", deserialize_with = "parse_text_encoding")]
+    pub text_encoding: TextEncoding,
+}
+
+fn default_version() -> String {
+    "10209".to_owned()
+}
+
+fn default_serial() -> String {
+    "MULORDSVERSAO102".to_owned()
+}
+
+const fn default_text_encoding() -> TextEncoding {
+    TextEncoding::Windows1252
+}
+
+fn parse_text_encoding<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TextEncoding, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    name.parse().map_err(de::Error::custom)
+}
+
+impl ClientConfig {
+    fn check(&self) -> Result<(), ConfigProblem> {
+        check_identifier("client.version", &self.version, Hello::VERSION_MAX_LENGTH)?;
+        check_identifier("client.serial", &self.serial, Login::SERIAL_MAX_LENGTH)?;
+        if self.obfuscation && !cfg!(feature = "obfuscation") {
+            return Err(ConfigProblem::ObfuscationNotBuilt);
+        }
+        Ok(())
+    }
+}
+
+fn check_identifier(field: &'static str, identifier: &str, bytes: usize) -> Result<(), ConfigProblem> {
+    if identifier.len() != bytes || !identifier.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
+        return Err(ConfigProblem::InvalidIdentifier { field, bytes });
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -83,14 +145,22 @@ impl From<&RegistryConfig> for crate::registry::RegistrySettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShutdownConfig {
     /// `shutdown N` refuses a longer N.
     pub longest_countdown_seconds: NonZeroU64,
+    pub timeout_seconds: NonZeroU64,
+    pub notice: String,
+    pub notice_last_seconds: u64,
 }
 
 const LONGEST_COUNTDOWN_SECONDS: NonZeroU64 = match NonZeroU64::new(3600) {
+    Some(seconds) => seconds,
+    None => panic!("checked when compiling"),
+};
+
+const SHUTDOWN_TIMEOUT_SECONDS: NonZeroU64 = match NonZeroU64::new(60) {
     Some(seconds) => seconds,
     None => panic!("checked when compiling"),
 };
@@ -99,6 +169,9 @@ impl Default for ShutdownConfig {
     fn default() -> Self {
         Self {
             longest_countdown_seconds: LONGEST_COUNTDOWN_SECONDS,
+            timeout_seconds: SHUTDOWN_TIMEOUT_SECONDS,
+            notice: "Server shutdown in {seconds} s".to_owned(),
+            notice_last_seconds: 10,
         }
     }
 }
@@ -106,6 +179,19 @@ impl Default for ShutdownConfig {
 impl ShutdownConfig {
     pub fn longest_countdown(&self) -> Duration {
         Duration::from_secs(self.longest_countdown_seconds.get())
+    }
+
+    fn check_notice(&self, encoding: TextEncoding) -> Result<(), ConfigProblem> {
+        if self.notice.matches(COUNTDOWN_PLACEHOLDER).count() != 1 {
+            return Err(ConfigProblem::NoticePlaceholder);
+        }
+        let notice = Notice {
+            text: self
+                .notice
+                .replace(COUNTDOWN_PLACEHOLDER, &self.longest_countdown_seconds.to_string()),
+        };
+        notice.write(encoding).map_err(ConfigProblem::InvalidNotice)?;
+        Ok(())
     }
 }
 
@@ -136,6 +222,18 @@ pub enum ConfigProblem {
          or a world that is alive could be taken between two renewals"
     )]
     TakeoverTooShort { takeover: u64, renew: u64 },
+    #[error("{field} must be exactly {bytes} printable ASCII bytes")]
+    InvalidIdentifier { field: &'static str, bytes: usize },
+    #[error("client.obfuscation is on but this build has no obfuscation")]
+    ObfuscationNotBuilt,
+    #[error("shutdown.notice must contain exactly one {COUNTDOWN_PLACEHOLDER} placeholder")]
+    NoticePlaceholder,
+    #[error("shutdown.notice: {0}")]
+    InvalidNotice(#[source] WriteError),
+    #[error("limits.connections is {0}: the profile supports at most {MAX_CONNECTIONS} connections")]
+    TooManyConnections(usize),
+    #[error("{field} exceeds the clock's supported duration")]
+    ClockDuration { field: &'static str },
 }
 
 impl ConfigProblem {
@@ -149,7 +247,12 @@ impl ConfigProblem {
 
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
     let text = std::fs::read_to_string(path).map_err(|error| ConfigProblem::Read(error).in_file(path))?;
-    parse(&text).map_err(|problem| problem.in_file(path))
+    let mut config = parse(&text).map_err(|problem| problem.in_file(path))?;
+    if let Some(directory) = path.parent() {
+        config.world.generation = directory.join(config.world.generation);
+        config.world.content_settings = config.world.content_settings.map(|settings| directory.join(settings));
+    }
+    Ok(config)
 }
 
 fn parse(text: &str) -> Result<Config, ConfigProblem> {
@@ -159,7 +262,49 @@ fn parse(text: &str) -> Result<Config, ConfigProblem> {
 }
 
 fn check(config: &Config) -> Result<(), ConfigProblem> {
-    let world = &config.world;
+    check_world(&config.world)?;
+    check_registry(&config.registry)?;
+    config.client.check()?;
+    config.shutdown.check_notice(config.client.text_encoding)?;
+    let connections = config.limits.connections.get();
+    if connections > MAX_CONNECTIONS {
+        return Err(ConfigProblem::TooManyConnections(connections));
+    }
+    check_clock_durations(config)?;
+    Ok(())
+}
+
+fn check_clock_durations(config: &Config) -> Result<(), ConfigProblem> {
+    let now = Instant::now();
+    for (field, duration) in [
+        (
+            "registry.renew_seconds",
+            Duration::from_secs(config.registry.renew_seconds.get()),
+        ),
+        (
+            "shutdown.timeout_seconds",
+            Duration::from_secs(config.shutdown.timeout_seconds.get()),
+        ),
+        (
+            "limits.turn_milliseconds",
+            Duration::from_millis(config.limits.turn_milliseconds.get()),
+        ),
+        (
+            "limits.first_request_seconds",
+            Duration::from_secs(config.limits.first_request_seconds),
+        ),
+        ("limits.idle_seconds", Duration::from_secs(config.limits.idle_seconds)),
+        ("limits.write_seconds", Duration::from_secs(config.limits.write_seconds)),
+    ] {
+        // Interval scheduling also needs room for the next tick.
+        if now.checked_add(duration.saturating_mul(2)).is_none() {
+            return Err(ConfigProblem::ClockDuration { field });
+        }
+    }
+    Ok(())
+}
+
+fn check_world(world: &WorldConfig) -> Result<(), ConfigProblem> {
     if world.id < 0 {
         return Err(ConfigProblem::NegativeWorldId(world.id));
     }
@@ -175,7 +320,10 @@ fn check(config: &Config) -> Result<(), ConfigProblem> {
     if !world.host.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err(ConfigProblem::InvalidHostCharacters(world.host.clone()));
     }
-    let registry = &config.registry;
+    Ok(())
+}
+
+fn check_registry(registry: &RegistryConfig) -> Result<(), ConfigProblem> {
     if registry.takeover_seconds <= registry.renew_seconds {
         return Err(ConfigProblem::TakeoverTooShort {
             takeover: registry.takeover_seconds.get(),
@@ -214,13 +362,21 @@ mod tests {
 
     use crate::config::example::{EXAMPLE, example_with};
 
+    fn parse_example(text: &str) -> Result<Config, ConfigProblem> {
+        if cfg!(feature = "obfuscation") {
+            parse(text)
+        } else {
+            parse(&text.replace("obfuscation = true", "obfuscation = false"))
+        }
+    }
+
     fn message_of(text: &str) -> String {
-        parse(text).expect_err("the file must be rejected").to_string()
+        parse_example(text).expect_err("the file must be rejected").to_string()
     }
 
     #[test]
     fn reads_the_example() {
-        let config = parse(EXAMPLE).expect("the example loads");
+        let config = parse_example(EXAMPLE).expect("the example loads");
         assert_eq!(config.world.id, 0);
         assert_eq!(config.world.host, "192.0.2.10");
         assert_eq!(config.client.listen.port(), 55901);
@@ -233,7 +389,7 @@ mod tests {
 
     #[test]
     fn announces_what_the_file_says() {
-        let announced = storage::WorldAnnouncement::from(&parse(EXAMPLE).expect("the example loads"));
+        let announced = storage::WorldAnnouncement::from(&parse_example(EXAMPLE).expect("the example loads"));
         assert_eq!(
             announced,
             storage::WorldAnnouncement {
@@ -249,7 +405,7 @@ mod tests {
 
     #[test]
     fn a_host_of_fifteen_bytes_is_accepted() {
-        assert!(parse(&example_with("192.0.2.10", "255.255.255.255")).is_ok());
+        assert!(parse_example(&example_with("192.0.2.10", "255.255.255.255")).is_ok());
     }
 
     #[test]
@@ -303,7 +459,8 @@ mod tests {
 
     #[test]
     fn fills_in_what_the_file_leaves_out() {
-        let minimal = "[world]\nid = 1\nname = \"Two\"\nhost = \"192.0.2.10\"\nmax_players = 10\nlisted = false\n\n\
+        let minimal = "[world]\nid = 1\nname = \"Two\"\nhost = \"192.0.2.10\"\nmax_players = 10\nlisted = false\n\
+                       generation = \"../generations/season-1\"\n\n\
                        [client]\nlisten = \"127.0.0.1:55902\"\n";
         let config = parse(minimal).expect("minimal file");
         assert_eq!(config.registry, RegistryConfig::default());

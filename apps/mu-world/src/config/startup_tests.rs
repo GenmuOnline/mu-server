@@ -1,0 +1,193 @@
+use super::{Config, example::EXAMPLE, load, parse};
+
+fn without_obfuscation() -> String {
+    EXAMPLE.replace("obfuscation = true", "obfuscation = false")
+}
+
+fn rejected_change(original: &str, replacement: &str) -> String {
+    let example = without_obfuscation();
+    assert!(example.contains(original));
+    parse(&example.replace(original, replacement))
+        .expect_err("the file must be rejected")
+        .to_string()
+}
+
+#[test]
+fn rejects_a_text_encoding_it_does_not_know() {
+    let error = rejected_change("windows-1252", "latin1");
+    assert!(error.contains("unsupported text encoding") && error.contains("latin1"));
+}
+
+#[test]
+fn rejects_a_notice_its_text_encoding_cannot_write() {
+    let example = without_obfuscation()
+        .replace("windows-1252", "ascii")
+        .replace("Server shutdown in {seconds} s", "Sesión termina en {seconds} s");
+    let error = parse(&example).expect_err("ASCII cannot write the notice");
+    assert!(error.to_string().contains("shutdown.notice"));
+}
+
+#[test]
+fn rejects_a_notice_without_exactly_one_countdown_placeholder() {
+    for notice in ["Server shutting down", "{seconds}: {seconds} seconds"] {
+        let error = rejected_change("Server shutdown in {seconds} s", notice);
+        assert!(error.contains("shutdown.notice") && error.contains("{seconds}"));
+    }
+}
+
+#[test]
+fn rejects_a_notice_longer_than_the_wire_field() {
+    let error = rejected_change(
+        "Server shutdown in {seconds} s",
+        &format!("{}{{seconds}}", "é".repeat(238)),
+    );
+    assert!(error.contains("shutdown.notice") && error.contains("only 241 fit"));
+}
+
+#[test]
+fn rejects_identifiers_that_do_not_fit_their_wire_fields() {
+    for (original, replacement, field) in [
+        ("10209", "102090", "client.version"),
+        ("10209", "é209", "client.version"),
+        ("MULORDSVERSAO102", "MULORDSVERSAO10", "client.serial"),
+        ("MULORDSVERSAO102", r"MULORDSVERSAO10\t", "client.serial"),
+    ] {
+        let error = rejected_change(original, replacement);
+        assert!(error.contains(field) && error.contains("printable ASCII"));
+    }
+}
+
+#[cfg(not(feature = "obfuscation"))]
+#[test]
+fn rejects_obfuscation_in_a_build_without_it() {
+    let error = parse(EXAMPLE).expect_err("obfuscation was requested but is unavailable");
+    assert!(error.to_string().contains("client.obfuscation"));
+}
+
+#[test]
+fn refuses_more_connections_than_the_profile_has_keys() {
+    let error = rejected_change("connections = 10000", "connections = 27969");
+    assert!(error.contains("limits.connections") && error.contains("27968"));
+}
+
+#[test]
+fn refuses_a_timeout_the_clock_cannot_reach() {
+    let error = rejected_change("timeout_seconds = 60", "timeout_seconds = 9223372036854775807");
+    assert!(error.contains("shutdown.timeout_seconds") && error.contains("clock"));
+}
+
+#[test]
+fn applies_the_selected_servers_content_settings_on_startup() {
+    use game::VisibilityUpdate;
+
+    let scratch = Scratch::new("settings");
+    let mut config = example_config();
+    let defaults = config.load_generation().expect("load the unchanged generation");
+    assert_eq!(defaults.visibility_update, VisibilityUpdate::Simultaneous);
+    scratch.write("world-settings.toml", "visibility_update = \"sequential\"\n");
+    config.world.content_settings = Some(scratch.0.join("world-settings.toml"));
+    let generation = config.load_generation().expect("load the server settings");
+    assert_eq!(generation.visibility_update, VisibilityUpdate::Sequential);
+}
+
+#[test]
+fn refuses_a_generation_the_protocol_cannot_carry() {
+    let scratch = Scratch::new("capacity");
+    let mut config = example_config();
+    scratch.copy_generation(&config.world.generation);
+    config.world.generation = scratch.0.clone();
+    for (slots, pattern, field) in [
+        (6, "^[A-Za-z0-9]{3,10}$", "per_account"),
+        (5, "^[A-Za-z0-9]{3,11}$", "name_pattern"),
+    ] {
+        scratch.write(
+            "content/characters.toml",
+            &format!("per_account = {slots}\nname_pattern = {pattern:?}\n"),
+        );
+        let error = config
+            .load_generation()
+            .expect_err("generation exceeds profile capacity");
+        assert!(error.to_string().contains(field), "{error}");
+    }
+}
+
+#[test]
+fn refuses_a_generation_for_a_different_protocol() {
+    let scratch = Scratch::new("protocol");
+    let mut config = example_config();
+    scratch.copy_generation(&config.world.generation);
+    config.world.generation = scratch.0.clone();
+    scratch.write(
+        "generation.toml",
+        "name = \"season-1\"\nprotocol = \"different-profile\"\n",
+    );
+    let error = config
+        .load_generation()
+        .expect_err("the protocol does not match")
+        .to_string();
+    assert!(error.contains("generation.toml") && error.contains("different-profile") && error.contains("webzen-1.02i"));
+}
+
+#[test]
+fn does_not_ignore_a_missing_server_settings_file() {
+    let mut config = example_config();
+    let scratch = Scratch::new("missing-settings");
+    config.world.content_settings = Some(scratch.0.join("unknown.toml"));
+    let error = config.load_generation().expect_err("the requested file does not exist");
+    assert!(error.to_string().contains("unknown.toml"), "{error}");
+}
+
+#[test]
+fn resolves_generation_and_settings_relative_to_the_config() {
+    let scratch = Scratch::new("relative-paths");
+    let example = without_obfuscation().replace("[client]", "content_settings = \"settings/custom.toml\"\n\n[client]");
+    scratch.write("world.toml", &example);
+    let config = load(&scratch.0.join("world.toml")).expect("load a config in another directory");
+    assert_eq!(config.world.generation, scratch.0.join("../generations/season-1"));
+    assert_eq!(
+        config.world.content_settings,
+        Some(scratch.0.join("settings/custom.toml"))
+    );
+}
+
+fn example_config() -> Config {
+    let mut config = parse(&without_obfuscation()).expect("valid example config");
+    config.world.generation = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../config")
+        .join(&config.world.generation);
+    config
+}
+
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("mu-world-config-{}-{name}", std::process::id()));
+        std::fs::create_dir(&path).expect("create test directory");
+        Self(path)
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        std::fs::write(self.0.join(file), text).expect("write test file");
+    }
+
+    fn copy_generation(&self, generation: &std::path::Path) {
+        std::fs::create_dir_all(self.0.join("content/maps")).expect("create generation directories");
+        for file in [
+            "generation.toml",
+            "content/characters.toml",
+            "content/classes.toml",
+            "content/maps.toml",
+            "content/maps/lorencia.cells",
+            "content/maps/noria.cells",
+        ] {
+            std::fs::copy(generation.join(file), self.0.join(file)).expect("copy generation file");
+        }
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}

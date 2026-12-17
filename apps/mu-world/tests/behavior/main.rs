@@ -2,6 +2,8 @@
 
 #[cfg(test)]
 mod console;
+#[cfg(all(test, feature = "obfuscation"))]
+mod game_transport;
 #[cfg(test)]
 mod program;
 #[cfg(test)]

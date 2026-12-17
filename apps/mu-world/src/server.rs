@@ -1,0 +1,162 @@
+//! The listening socket closes before the countdown. Connected players stay until it ends.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use protocol::profiles::webzen_1_02i::game::Notice;
+use protocol::{ClientLayer, Plain, TextEncoding};
+use runtime::{Connections, Limits, Service, Stats, Transport};
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+use tracing::{error, info};
+
+use crate::config::Config;
+use crate::session::Clients;
+
+pub(super) struct Server {
+    clients: Clients,
+    accepting: CancellationToken,
+    shutdown: CancellationToken,
+    listener: Option<JoinHandle<Connections>>,
+    draining: Option<Connections>,
+    drain_timeout: Duration,
+}
+
+impl Server {
+    pub(super) async fn start(config: &Config) -> std::io::Result<Self> {
+        let socket = TcpListener::bind(config.client.listen).await?;
+        let clients = Clients::new();
+        let accepting = CancellationToken::new();
+        let shutdown = CancellationToken::new();
+        let version = config.client.version.clone();
+        let connected = clients.clone();
+        let service = Service {
+            transport: Transport {
+                layer: layer(config.client.obfuscation),
+                encrypted: true,
+            },
+            limits: Limits::from(&config.limits),
+            stats: Stats::default(),
+        };
+        let listener = tokio::spawn(runtime::accept_until(
+            socket,
+            service,
+            move |_, outbox| connected.connect(outbox, &version),
+            accepting.clone(),
+            shutdown.clone(),
+        ));
+        info!(address = %config.client.listen, "listening for game clients");
+        let before_cleanup = config
+            .shutdown
+            .timeout_seconds
+            .get()
+            .saturating_sub(config.database.acquire_seconds.get());
+        Ok(Self {
+            clients,
+            accepting,
+            shutdown,
+            listener: Some(listener),
+            draining: None,
+            drain_timeout: Duration::from_secs(before_cleanup.min(config.limits.write_seconds)),
+        })
+    }
+
+    pub(super) async fn stop_accepting(&mut self) {
+        self.accepting.cancel();
+        if let Some(task) = self.listener.take() {
+            match task.await {
+                Ok(connections) => self.draining = Some(connections),
+                Err(problem) => error!(%problem, "the world listener stopped unexpectedly"),
+            }
+        }
+    }
+
+    pub(super) fn announce(&self, template: &str, seconds: u64, encoding: TextEncoding) {
+        let notice = Notice {
+            text: template.replace("{seconds}", &seconds.to_string()),
+        };
+        match notice.write(encoding) {
+            Ok(packet) => {
+                for outbox in self.clients.outboxes() {
+                    let _ = outbox.push(packet.clone());
+                }
+            }
+            Err(problem) => error!(%problem, "cannot send the shutdown notice"),
+        }
+    }
+
+    pub(super) async fn stop(mut self) {
+        self.stop_accepting().await;
+        for outbox in self.clients.outboxes() {
+            outbox.close();
+        }
+        if let Some(connections) = self.draining.take() {
+            let drained = connections.wait();
+            tokio::pin!(drained);
+            if tokio::time::timeout(self.drain_timeout, &mut drained).await.is_err() {
+                self.shutdown.cancel();
+                drained.await;
+            }
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.shutdown.cancel();
+    }
+}
+
+#[cfg(feature = "obfuscation")]
+fn layer(enabled: bool) -> Arc<dyn ClientLayer> {
+    if enabled {
+        Arc::new(obfuscation::GameLayer)
+    } else {
+        Arc::new(Plain)
+    }
+}
+
+#[cfg(not(feature = "obfuscation"))]
+fn layer(_enabled: bool) -> Arc<dyn ClientLayer> {
+    Arc::new(Plain)
+}
+
+#[cfg(all(test, feature = "obfuscation"))]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::io::AsyncReadExt;
+    use tokio::net::TcpStream;
+
+    use super::*;
+    use crate::config;
+
+    #[tokio::test]
+    async fn a_blocked_writer_leaves_time_for_the_registry_to_clean_up() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mu-world.example.toml");
+        let mut config = config::load(&file).unwrap();
+        let address = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        config.client.listen = address;
+        config.client.obfuscation = false;
+        config.shutdown.timeout_seconds = 1.try_into().unwrap();
+        config.limits.outbox_bytes = 16 * 1024 * 1024;
+        let server = Server::start(&config).await.unwrap();
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client.read_exact(&mut [0; 12]).await.unwrap();
+        let packet = Notice { text: "x".repeat(240) }.write(TextEncoding::Ascii).unwrap();
+        let outbox = server.clients.outboxes().pop().unwrap();
+        for _ in 0..40_000 {
+            outbox.push(packet.clone()).unwrap();
+        }
+        let stopped = tokio::time::timeout(Duration::from_millis(500), server.stop()).await;
+        assert!(
+            stopped.is_ok(),
+            "a pending write used the time reserved for the database"
+        );
+        assert!(outbox.is_closed());
+    }
+}

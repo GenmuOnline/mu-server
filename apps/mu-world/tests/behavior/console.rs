@@ -1,20 +1,11 @@
-use std::net::TcpListener;
-
 use sqlx::PgPool;
 
-use crate::support::url_of;
+use crate::support::{config_text, database_of, free_address, url_of, wait_for_listed};
 use crate::terminal::Terminal;
 
 #[sqlx::test]
 async fn the_world_palette_completes_before_enter_runs_a_command(pool: PgPool) {
-    let address = TcpListener::bind("127.0.0.1:0")
-        .expect("find an available port")
-        .local_addr()
-        .expect("read the local address");
-    let config = format!(
-        "[world]\nid = 0\nname = \"Main\"\nhost = \"192.0.2.10\"\nmax_players = 100\nlisted = true\n\
-         \n[client]\nlisten = \"{address}\"\n",
-    );
+    let config = config_text(free_address());
     let mut terminal = Terminal::start(
         "mu-world",
         env!("CARGO_BIN_EXE_mu-world"),
@@ -40,10 +31,11 @@ async fn the_world_palette_completes_before_enter_runs_a_command(pool: PgPool) {
     let edited = terminal.send("\x7f");
     terminal.expect_prompt(edited, "shutdow");
 
+    wait_for_listed(&database_of(&pool).await, |world| world.is_accepting_players).await;
     let entered = terminal.send("\x15status\r");
     terminal.wait_for(entered, "world status", |output| {
         output
-            .contains("\r\nplayers: 0 of 100, not accepting players\r\n")
+            .contains("\r\nplayers: 0 of 100, accepting players\r\n")
             .then_some(())
     });
     terminal.expect_prompt(entered, "");

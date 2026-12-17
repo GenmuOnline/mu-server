@@ -1,0 +1,79 @@
+//! A monotonic clock drives the world independently of the network and registry.
+
+use std::time::Duration;
+
+use content::Generation;
+use game::World;
+use tokio::time::{Instant, MissedTickBehavior, interval};
+
+use crate::config::Config;
+use crate::world_thread::{ToWorld, WorldHandle, WorldLimits, spawn_world};
+
+pub(super) struct Simulation {
+    pub handle: WorldHandle,
+    thread: Option<std::thread::JoinHandle<()>>,
+    clock: tokio::task::JoinHandle<()>,
+}
+
+impl Simulation {
+    pub fn start(config: &Config, generation: Generation) -> Self {
+        let world = World::with_visibility(generation.maps, generation.visibility_update);
+        let limits = WorldLimits {
+            pending_messages_per_player: config.limits.pending_messages_per_player,
+            messages_per_player_per_turn: config.limits.messages_per_player_per_turn,
+            text_encoding: config.client.text_encoding,
+        };
+        let (handle, thread) = spawn_world(world, limits);
+        let every = Duration::from_millis(config.limits.turn_milliseconds.get());
+        let clock = tokio::spawn(tick(handle.clone(), every));
+        Self {
+            handle,
+            thread: Some(thread),
+            clock,
+        }
+    }
+
+    pub async fn stop(mut self) {
+        let thread = self.thread.take();
+        drop(self);
+        if let Some(thread) = thread {
+            let _ = tokio::task::spawn_blocking(move || thread.join()).await;
+        }
+    }
+}
+
+impl Drop for Simulation {
+    fn drop(&mut self) {
+        self.clock.abort();
+        let _ = self.handle.send(ToWorld::Stop);
+    }
+}
+
+async fn tick(world: WorldHandle, every: Duration) {
+    let start = Instant::now();
+    let mut ticks = interval(every);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        ticks.tick().await;
+        if world.send(ToWorld::Time(start.elapsed())).is_err() {
+            break;
+        }
+    }
+}
+
+#[cfg(all(test, feature = "obfuscation"))]
+mod tests {
+    use super::*;
+    use crate::config;
+
+    #[tokio::test]
+    async fn dropping_the_program_stops_the_world_even_if_the_clock_was_live() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mu-world.example.toml");
+        let config = config::load(&file).unwrap();
+        let simulation = Simulation::start(&config, config.load_generation().unwrap());
+        let mut count = simulation.handle.subscribe_player_count();
+        drop(simulation);
+        let closed = tokio::time::timeout(Duration::from_secs(2), count.changed()).await;
+        assert!(matches!(closed, Ok(Err(_))));
+    }
+}

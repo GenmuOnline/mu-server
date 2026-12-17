@@ -5,14 +5,38 @@ host = "192.0.2.10"              # the address sent to the client, 1 to 15 graph
 max_players = 1000
 listed = true                    # false: it can be chosen but is not shown
 
+generation = "../generations/season-1" # relative to this file
+# content_settings = "season-1-settings.toml" # optional overrides, also relative to this file
+
 [client]
 listen = "0.0.0.0:55901"         # its port is the one announced
+
+obfuscation = true              # requires a build with the obfuscation feature
+version = "10209"
+serial = "MULORDSVERSAO102"
+text_encoding = "windows-1252"   # "ascii", "windows-1252" or "utf-8"
+
+[limits]
+connections = 10000              # simultaneous network connections
+connections_per_address = 30
+request_bytes = 8192
+outbox_bytes = 65536
+requests_per_second = 50
+first_request_seconds = 30
+idle_seconds = 60
+write_seconds = 10
+pending_messages_per_player = 50 # exceeding the queue closes only that connection
+messages_per_player_per_turn = 20
+turn_milliseconds = 50
 
 [registry]
 renew_seconds = 10               # how often the world says in the database that it is alive
 takeover_seconds = 30            # another mu-world with this number waits while this one renewed within this time; the same as mu-login's seen_within_seconds
 
 [shutdown]
+timeout_seconds = 60            # maximum time for cleanup after the countdown
+notice = "Server shutdown in {seconds} s"
+notice_last_seconds = 10         # announce at the start, then once a second over this final interval
 longest_countdown_seconds = 3600 # `shutdown N` refuses a longer N; `quit` stops at once
 
 [log]

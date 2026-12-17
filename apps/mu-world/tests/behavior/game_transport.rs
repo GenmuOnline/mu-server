@@ -10,7 +10,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::support::limits;
+use mu_world::config::LimitsConfig;
 
 struct WorldGreeting;
 
@@ -40,7 +40,7 @@ async fn with_the_game_layer_every_byte_leaves_xored() {
             layer: Arc::new(obfuscation::GameLayer),
             encrypted: true,
         },
-        limits: limits(),
+        limits: (&LimitsConfig::default()).into(),
         stats: Stats::default(),
     };
     let shutdown = CancellationToken::new();

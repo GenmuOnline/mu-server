@@ -8,5 +8,9 @@ pub mod program;
 pub mod registry;
 pub mod report;
 
+mod name_pattern;
 mod profile;
+mod server;
+mod session;
+mod simulation;
 pub mod world_thread;

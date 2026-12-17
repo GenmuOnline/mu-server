@@ -7,6 +7,7 @@ use runtime::CommandSpec;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Status,
+    Players,
     /// `None` stops at once.
     Shutdown {
         after: Option<Duration>,
@@ -39,6 +40,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         summary: "Show the world, whether it is listed, and its players.",
         example: "status",
     },
+    CommandSpec {
+        name: "players",
+        arguments: "",
+        summary: "List the characters in this world.",
+        example: "players",
+    },
     SHUTDOWN,
     CommandSpec {
         name: "help",
@@ -61,6 +68,7 @@ pub fn parse_command(line: &str) -> Option<Result<Command, CommandError>> {
     let arguments: Vec<&str> = words.collect();
     Some(match word.to_ascii_lowercase().as_str() {
         "status" => Ok(Command::Status),
+        "players" => Ok(Command::Players),
         "shutdown" => parse_shutdown(&arguments),
         "help" => Ok(Command::Help),
         "quit" => Ok(Command::Quit),
@@ -89,6 +97,12 @@ mod tests {
 
     fn parsed(line: &str) -> Result<Command, CommandError> {
         parse_command(line).expect("the line asks for something")
+    }
+
+    #[test]
+    fn players_is_in_the_catalog_and_the_parser() {
+        assert!(COMMANDS.iter().any(|command| command.name == "players"));
+        assert_eq!(parsed("players"), Ok(Command::Players));
     }
 
     #[test]
