@@ -178,3 +178,37 @@ fn the_inventory_reads_the_item_slots_from_the_capture() {
     assert_eq!(inventory.items[0].item, [0x10, 0xEF, 0x73, 0x40, 0, 0, 0]);
     assert_eq!(inventory.items[36].slot, 0x3A);
 }
+
+#[test]
+fn client_settings_ignore_the_nine_padding_bytes_sent_by_the_client() {
+    use protocol::profiles::webzen_1_02i::game::{ClientSettings, SaveClientSettings};
+
+    let settings = [0, 41, 48, 22, 0, 0, 0, 0, 0, 47, 9, 0, 4, 8, 4];
+    let mut body = vec![0x30];
+    body.extend(settings);
+    body.extend([0xFF; 9]);
+    let packet = Packet::short(0xF3, &body).unwrap();
+
+    let request = SaveClientSettings::read(&packet).unwrap().unwrap();
+    assert_eq!(request.settings, settings);
+    let response = ClientSettings {
+        settings: request.settings,
+    }
+    .write()
+    .unwrap();
+    assert_eq!(
+        response.as_bytes(),
+        [0xC1, 0x13, 0xF3, 0x30, 0, 41, 48, 22, 0, 0, 0, 0, 0, 47, 9, 0, 4, 8, 4]
+    );
+}
+
+#[test]
+fn client_settings_with_more_than_the_documented_padding_are_refused() {
+    use protocol::profiles::webzen_1_02i::game::SaveClientSettings;
+
+    let mut body = vec![0x30];
+    body.extend([0; 25]);
+    let packet = Packet::short(0xF3, &body).unwrap();
+
+    assert!(SaveClientSettings::read(&packet).is_err());
+}

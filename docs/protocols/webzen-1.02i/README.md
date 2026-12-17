@@ -6,7 +6,7 @@ El cliente 1.02i de Webzen, sin FoxAnti: los dos `main.exe` 1.02 del laboratorio
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**29 mensajes descritos · 22 comprobados.**
+**33 mensajes descritos · 23 comprobados.**
 
 ## connect
 
@@ -26,6 +26,9 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 |---|---|---|---|
 | `C1 F3 00` | [CharacterListRequest](game/character-list-request.md) | cliente a servidor | comprobado |
 | `C1 F3 00` | [CharacterList](game/character-list.md) | servidor a cliente | comprobado |
+| `C1 F3 30` | [ClientSettings](game/client-settings.md) | servidor a cliente | comprobado |
+| `C1 F1 02` | [CloseRequest](game/close-request.md) | cliente a servidor | deducido |
+| `C1 F1 02` | [CloseResult](game/close-result.md) | servidor a cliente | deducido |
 | `C1 F3 01` | [CreateCharacterResult](game/create-character-result.md) | servidor a cliente | deducido |
 | `C1 F3 01` | [CreateCharacter](game/create-character.md) | cliente a servidor | deducido |
 | `C1 F3 02` | [DeleteCharacterResult](game/delete-character-result.md) | servidor a cliente | deducido |
@@ -44,6 +47,7 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C2 12` | [PlayersAppear](game/players-appear.md) | servidor a cliente | deducido |
 | `C1 A0` | [QuestStateRequest](game/quest-state-request.md) | cliente a servidor | comprobado |
 | `C1 A0` | [QuestState](game/quest-state.md) | servidor a cliente | comprobado |
+| `C1 F3 30` | [SaveClientSettings](game/save-client-settings.md) | cliente a servidor | deducido |
 | `C1 F3 03` | [SelectCharacter](game/select-character.md) | cliente a servidor | comprobado |
 | `C1 D3` | [Walk](game/walk.md) | cliente a servidor | comprobado |
 

@@ -119,6 +119,72 @@ fn read_character_list_character(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientSettings {
+    pub settings: Vec<u8>,
+}
+
+impl ClientSettings {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("ClientSettings", Kind::C1, 19, 0xf3, Some(0x30));
+        writer.bytes(4, 15, "settings", &self.settings)?;
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xf3, Some(0x30)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "ClientSettings", 19)?;
+        let settings = reader.bytes(4, 15);
+        Ok(Some(Self { settings }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloseRequest {
+    pub mode: u8,
+}
+
+impl CloseRequest {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("CloseRequest", Kind::C3, 5, 0xf1, Some(0x02));
+        writer.u8(4, self.mode);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0xf1, Some(0x02)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "CloseRequest", 5)?;
+        let mode = reader.u8(4);
+        Ok(Some(Self { mode }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloseResult {
+    pub result: u8,
+}
+
+impl CloseResult {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("CloseResult", Kind::C3, 5, 0xf1, Some(0x02));
+        writer.u8(4, self.result);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0xf1, Some(0x02)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "CloseResult", 5)?;
+        let result = reader.u8(4);
+        Ok(Some(Self { result }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateCharacterResult {
     pub result: u8,
     pub name: String,
@@ -815,6 +881,28 @@ impl QuestState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveClientSettings {
+    pub settings: Vec<u8>,
+}
+
+impl SaveClientSettings {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("SaveClientSettings", Kind::C1, 28, 0xf3, Some(0x30));
+        writer.bytes(4, 15, "settings", &self.settings)?;
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xf3, Some(0x30)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "SaveClientSettings", 28)?;
+        let settings = reader.bytes(4, 15);
+        Ok(Some(Self { settings }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectCharacter {
     pub name: String,
 }
@@ -843,26 +931,30 @@ pub use super::walk::Walk;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientMessage {
     CharacterListRequest(CharacterListRequest),
+    CloseRequest(CloseRequest),
     CreateCharacter(CreateCharacter),
     DeleteCharacter(DeleteCharacter),
     Keepalive(Keepalive),
     Login(Login),
     PingReply(PingReply),
     QuestStateRequest(QuestStateRequest),
+    SaveClientSettings(SaveClientSettings),
     SelectCharacter(SelectCharacter),
     Walk(Walk),
 }
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 9] = [
+const CLIENT_READERS: [ClientReader; 11] = [
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
+    |packet, _| Ok(CloseRequest::read(packet)?.map(ClientMessage::CloseRequest)),
     |packet, client_encoding| Ok(CreateCharacter::read(packet, client_encoding)?.map(ClientMessage::CreateCharacter)),
     |packet, client_encoding| Ok(DeleteCharacter::read(packet, client_encoding)?.map(ClientMessage::DeleteCharacter)),
     |packet, _| Ok(Keepalive::read(packet)?.map(ClientMessage::Keepalive)),
     |packet, client_encoding| Ok(Login::read(packet, client_encoding)?.map(ClientMessage::Login)),
     |packet, _| Ok(PingReply::read(packet)?.map(ClientMessage::PingReply)),
     |packet, _| Ok(QuestStateRequest::read(packet)?.map(ClientMessage::QuestStateRequest)),
+    |packet, _| Ok(SaveClientSettings::read(packet)?.map(ClientMessage::SaveClientSettings)),
     |packet, client_encoding| Ok(SelectCharacter::read(packet, client_encoding)?.map(ClientMessage::SelectCharacter)),
     |packet, _| {
         if wire::is(packet, Kind::C1, 0xd3, None) {

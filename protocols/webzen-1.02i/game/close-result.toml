@@ -1,0 +1,21 @@
+message   = "CloseResult"
+direction = "server-to-client"
+header    = "C1"
+code      = 0xF1
+subcode   = 0x02
+exact_length = true
+encrypted = true
+status    = "inferred"
+sent_when = "Pasaron cinco segundos desde que el jugador pidió salir."
+effect    = "El cliente completa la salida indicada por el resultado."
+evidence  = ["docs/specs/evidencia/gameserver.md", "gObjCloseSet"]
+
+[[field]]
+at   = 4
+type = "u8"
+name = "result"
+
+[[example]]
+source = "tests/fixtures/gameserver/server-exit-result-f102.hex"
+bytes  = "C1 05 F1 02 00"
+value  = { result = 0 }

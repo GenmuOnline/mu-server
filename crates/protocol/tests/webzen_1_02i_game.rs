@@ -5,10 +5,11 @@ use protocol::Packet;
 use protocol::TextEncoding;
 use protocol::profiles::Secret;
 use protocol::profiles::webzen_1_02i::game::{
-    CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage, CreateCharacter, CreateCharacterResult,
-    DeleteCharacter, DeleteCharacterResult, EnterWorld, Hello, Inventory, InventoryItem, Keepalive, Login, LoginResult,
-    Moved, ObjectsDisappear, ObjectsDisappearObject, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState,
-    QuestStateRequest, SelectCharacter, Walk, read,
+    CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage, ClientSettings, CloseRequest,
+    CloseResult, CreateCharacter, CreateCharacterResult, DeleteCharacter, DeleteCharacterResult, EnterWorld, Hello,
+    Inventory, InventoryItem, Keepalive, Login, LoginResult, Moved, ObjectsDisappear, ObjectsDisappearObject, Ping,
+    PingReply, PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings, SelectCharacter,
+    Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -83,6 +84,68 @@ fn character_list_example_1_writes_as_its_bytes() {
             0x00, 0x0f, 0xf0, 0x00, 0xff
         ]
     );
+}
+
+#[test]
+fn client_settings_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc1, 0x13, 0xf3, 0x30, 0x00, 0x29, 0x30, 0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2f, 0x09, 0x00, 0x04, 0x08,
+        0x04,
+    ])
+    .unwrap();
+    assert_eq!(
+        ClientSettings::read(&packet),
+        Ok(Some(ClientSettings {
+            settings: vec![0, 41, 48, 22, 0, 0, 0, 0, 0, 47, 9, 0, 4, 8, 4]
+        }))
+    );
+}
+
+#[test]
+fn client_settings_example_1_writes_as_its_bytes() {
+    let value = ClientSettings {
+        settings: vec![0, 41, 48, 22, 0, 0, 0, 0, 0, 47, 9, 0, 4, 8, 4],
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [
+            0xc1, 0x13, 0xf3, 0x30, 0x00, 0x29, 0x30, 0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2f, 0x09, 0x00, 0x04, 0x08,
+            0x04
+        ]
+    );
+}
+
+#[test]
+fn close_request_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x05, 0xf1, 0x02, 0x00]).unwrap();
+    assert_eq!(CloseRequest::read(&packet), Ok(Some(CloseRequest { mode: 0 })));
+}
+
+#[test]
+fn close_request_example_1_writes_as_its_bytes() {
+    let value = CloseRequest { mode: 0 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x05, 0xf1, 0x02, 0x00]);
+}
+
+#[test]
+fn close_request_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x05, 0xf1, 0x02, 0x00]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::CloseRequest(CloseRequest { mode: 0 })))
+    );
+}
+
+#[test]
+fn close_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x05, 0xf1, 0x02, 0x00]).unwrap();
+    assert_eq!(CloseResult::read(&packet), Ok(Some(CloseResult { result: 0 })));
+}
+
+#[test]
+fn close_result_example_1_writes_as_its_bytes() {
+    let value = CloseResult { result: 0 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x05, 0xf1, 0x02, 0x00]);
 }
 
 #[test]
@@ -709,6 +772,50 @@ fn quest_state_example_2_reads_as_its_value() {
 fn quest_state_example_2_writes_as_its_bytes() {
     let value = QuestState { count: 0 };
     assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x04, 0xa0, 0x00]);
+}
+
+#[test]
+fn save_client_settings_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc1, 0x1c, 0xf3, 0x30, 0x00, 0x29, 0x30, 0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2f, 0x09, 0x00, 0x04, 0x08,
+        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        SaveClientSettings::read(&packet),
+        Ok(Some(SaveClientSettings {
+            settings: vec![0, 41, 48, 22, 0, 0, 0, 0, 0, 47, 9, 0, 4, 8, 4]
+        }))
+    );
+}
+
+#[test]
+fn save_client_settings_example_1_writes_as_its_bytes() {
+    let value = SaveClientSettings {
+        settings: vec![0, 41, 48, 22, 0, 0, 0, 0, 0, 47, 9, 0, 4, 8, 4],
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [
+            0xc1, 0x1c, 0xf3, 0x30, 0x00, 0x29, 0x30, 0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2f, 0x09, 0x00, 0x04, 0x08,
+            0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+        ]
+    );
+}
+
+#[test]
+fn save_client_settings_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[
+        0xc1, 0x1c, 0xf3, 0x30, 0x00, 0x29, 0x30, 0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2f, 0x09, 0x00, 0x04, 0x08,
+        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::SaveClientSettings(SaveClientSettings {
+            settings: vec![0, 41, 48, 22, 0, 0, 0, 0, 0, 47, 9, 0, 4, 8, 4]
+        })))
+    );
 }
 
 #[test]

@@ -1,0 +1,21 @@
+message   = "ClientSettings"
+direction = "server-to-client"
+header    = "C1"
+code      = 0xF3
+subcode   = 0x30
+exact_length = true
+status    = "verified"
+sent_when = "El personaje entra al mundo."
+effect    = "El cliente aplica sus diez teclas rápidas, las opciones, las ranuras Q, W y E y el ajuste del chat."
+evidence  = ["docs/specs/evidencia/gameserver.md", "main.exe 0x4dd570"]
+
+[[field]]
+at   = 4
+type = "bytes"
+name = "settings"
+length = 15
+
+[[example]]
+source = "tests/fixtures/gameserver/server-options-f330.hex"
+bytes  = "C1 13 F3 30 00 29 30 16 00 00 00 00 00 2F 09 00 04 08 04"
+value  = { settings = [0, 41, 48, 22, 0, 0, 0, 0, 0, 47, 9, 0, 4, 8, 4] }
