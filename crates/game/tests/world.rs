@@ -1,6 +1,6 @@
 //! Movement and visibility as observed through world facts.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use game::{
@@ -9,6 +9,7 @@ use game::{
 };
 use proptest::prelude::{Just, proptest};
 use proptest::prop_oneof;
+use proptest::sample::select;
 
 use Direction::{East, North, NorthEast, NorthWest, South, SouthEast, SouthWest, West};
 
@@ -1020,6 +1021,118 @@ fn the_largest_radius_keeps_players_in_view_across_opposite_corners() {
         world.sightings(walker),
         [sighting(far, "Far", cell(255, 255)), sighting(near, "Near", cell(0, 0))]
     );
+}
+
+proptest! {
+    #[test]
+    fn visibility_facts_match_player_positions(
+        radius in select(vec![0, 1, 2, 3, 5, 15, 254, 255]),
+        center in select(vec![0_u8, 127, 255]),
+        step in select(vec![Duration::ZERO, STEP]),
+        actions in proptest::collection::vec((
+            0_usize..4, -2_i8..=2, -2_i8..=2,
+            proptest::option::of(proptest::collection::vec(
+                select(vec![NorthWest, North, NorthEast, East, SouthEast, South, SouthWest, West]), 1..=4,
+            )),
+            proptest::bool::ANY,
+        ), 1..=16),
+    ) {
+        let low = center.saturating_sub(radius);
+        let high = center.saturating_add(radius);
+        for mode in [VisibilityUpdate::Simultaneous, VisibilityUpdate::Sequential] {
+            let mut map = rules(radius, &[]);
+            map.step = step;
+            let mut world = World::with_visibility(BTreeMap::from([(MAP, map)]), mode);
+            let mut views = PlayerViews::new();
+            let mut facts = Vec::new();
+            let starts = [cell(center, center), cell(low, high), cell(high, low), cell(high, high)];
+            let mut players = starts.map(|at| {
+                let player = world.enter(arrival("Player", at), &mut facts).unwrap();
+                views.insert(player, BTreeSet::new());
+                player
+            });
+            check_views(&world, radius, &mut views, &mut facts);
+
+            let mut now = Duration::ZERO;
+            for &(index, offset_x, offset_y, ref steps, advance) in &actions {
+                let player = players[index];
+                let (_, at) = world.where_is(player).unwrap();
+                let from = cell(at.x.saturating_add_signed(offset_x), at.y.saturating_add_signed(offset_y));
+                if let Some(steps) = steps {
+                    world.walk(player, path(from, steps.as_slice(), East), now, &mut facts);
+                } else {
+                    world.leave(player, &mut facts);
+                    views.remove(&player);
+                    check_views(&world, radius, &mut views, &mut facts);
+                    let replacement = world.enter(arrival("Replacement", from), &mut facts).unwrap();
+                    players[index] = replacement;
+                    views.insert(replacement, BTreeSet::new());
+                }
+                check_views(&world, radius, &mut views, &mut facts);
+                if advance {
+                    now += STEP;
+                    world.advance(now, &mut facts);
+                    check_views(&world, radius, &mut views, &mut facts);
+                }
+            }
+            world.advance(Duration::MAX, &mut facts);
+            check_views(&world, radius, &mut views, &mut facts);
+        }
+    }
+}
+
+type PlayerViews = BTreeMap<PlayerId, BTreeSet<PlayerId>>;
+
+fn apply_visibility_fact(views: &mut PlayerViews, fact: Fact) {
+    match fact {
+        Fact::Appeared { to, who } => {
+            let Some(seen) = views.get_mut(&to) else {
+                panic!("appearance for missing player {to:?}");
+            };
+            assert!(!who.is_empty() && who.iter().map(|sighting| sighting.player).is_sorted());
+            for sighting in who {
+                assert!(seen.insert(sighting.player), "duplicate appearance for {to:?}");
+            }
+        }
+        Fact::Disappeared { to, who } => {
+            let Some(seen) = views.get_mut(&to) else {
+                panic!("disappearance for missing player {to:?}");
+            };
+            assert!(!who.is_empty() && who.is_sorted());
+            for player in who {
+                assert!(seen.remove(&player), "unknown player {player:?} for {to:?}");
+            }
+        }
+        Fact::Walking { .. } | Fact::WalkRefused { .. } => {}
+    }
+}
+
+fn check_views(world: &World, radius: u8, views: &mut PlayerViews, facts: &mut Vec<Fact>) {
+    for fact in facts.drain(..) {
+        apply_visibility_fact(views, fact);
+    }
+    let mut positions = BTreeMap::new();
+    for &player in views.keys() {
+        let Some((_, at)) = world.where_is(player) else {
+            panic!("missing player {player:?}");
+        };
+        positions.insert(player, at);
+    }
+    for (&observer, &here) in &positions {
+        let expected: BTreeSet<_> = positions
+            .iter()
+            .filter_map(|(&other, &there)| {
+                let distance = here.x.abs_diff(there.x).max(here.y.abs_diff(there.y));
+                (observer != other && distance <= radius).then_some(other)
+            })
+            .collect();
+        assert_eq!(views[&observer], expected, "view of {observer:?} at {here:?}");
+        let sightings = world.sightings(observer);
+        assert!(
+            sightings.iter().map(|sighting| sighting.player).eq(expected),
+            "unexpected sightings of {observer:?} at {here:?}: {sightings:?}"
+        );
+    }
 }
 
 #[test]

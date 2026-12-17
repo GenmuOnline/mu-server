@@ -76,3 +76,20 @@ ni una garantía de tiempo por turno.
 En otra comprobación local se compararon 648 trazas de hechos y avistamientos
 con la base. Coincidieron en ambos modos, con nueve radios entre 0 y 255,
 pasos de 0 y 1 ms, correcciones de origen, salidas y reutilización de lugares.
+
+## Comprobación automática de la vista
+
+La prueba `visibility_facts_match_player_positions` genera recorridos con
+pasos inmediatos o de 10 ms, correcciones de origen, salidas y reingresos.
+Reconstruye la vista de cada jugador a partir de las apariciones y
+desapariciones. Para comprobarla, consulta todas las posiciones con
+`World::where_is` y cuenta como visible a cada vecino que esté a lo sumo a
+`view_cells` en ambos ejes. También verifica el orden de los identificadores
+en cada lista de cambios y en `World::sightings`.
+
+Este comando repite 6000 casos con una semilla fija en ambos modos de
+visibilidad, sin compilar la versión anterior.
+
+```sh
+PROPTEST_RNG_SEED=88 PROPTEST_CASES=6000 cargo test --locked -p game --test world visibility_facts_match_player_positions
+```
