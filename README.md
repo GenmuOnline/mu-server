@@ -76,7 +76,7 @@ The account commands need PostgreSQL. `[database]` names the variable that holds
 
 ```sh
 docker compose up -d postgres
-export DATABASE_URL=postgres://postgres:<password>@127.0.0.1:5432/mu
+export DATABASE_URL='postgres://postgres:<password>@127.0.0.1:5432/mu'  # replace <password>
 ```
 
 An account name has 1 to 10 letters or digits. A password has 1 to 10 ASCII characters, without spaces or accents (the client sends bytes in its Windows code page, not UTF-8, and the original compares them as they are, so case matters). The personal code is exactly 7 digits: that is all the client lets the player type to delete a character or open the vault.
@@ -100,7 +100,16 @@ cp config/mu-world.example.toml config/mu-world.toml
 cargo run -p mu-world -- --config config/mu-world.toml
 ```
 
-The world requires PostgreSQL at startup. It announces itself as closed, clears sessions from its previous run and verifies it still owns the world number. Then it opens the game port and updates the listing. It reports changes to the player count and renews its row every `registry.renew_seconds`. A TCP greeting alone counts as zero players.
+If compilation fails with `relation "account_sessions" does not exist`, SQLx cannot see the table created by migration `0003`. Confirm that `DATABASE_URL` points to your development database, then run these commands from the repository root with the SQLx CLI.
+
+```sh
+sqlx migrate info --source crates/storage/migrations
+sqlx migrate run --source crates/storage/migrations
+```
+
+You can also run `SQLX_OFFLINE=true cargo run -p mu-world -- --config config/mu-world.toml` to compile using the committed `.sqlx/` metadata. The running server still needs PostgreSQL.
+
+At startup the world applies pending migrations, announces itself as closed, clears sessions from its previous run and verifies it still owns the world number. Then it opens the game port and updates the listing. It reports changes to the player count and renews its row every `registry.renew_seconds`. A TCP greeting alone counts as zero players.
 
 Run one process per world number. If another process renewed the same number within `registry.takeover_seconds`, the new one waits. A process that loses ownership stops. Keep `takeover_seconds` equal to `mu-login`'s `seen_within_seconds`. A refused announcement stops startup. A failed renewal appears in `status` while the world retries.
 
