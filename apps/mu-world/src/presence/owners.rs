@@ -13,11 +13,21 @@ use tokio_util::sync::CancellationToken;
 
 use super::Cut;
 use super::probe::Probe;
+use super::saves::Progress;
 
 #[derive(Default)]
 pub(super) struct Accounts(Mutex<HashMap<AccountId, Weak<Account>>>);
 
 impl Accounts {
+    pub(super) fn live(&self) -> Vec<Arc<Account>> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter_map(Weak::upgrade)
+            .collect()
+    }
+
     pub(super) fn get(self: &Arc<Self>, id: AccountId) -> Arc<Account> {
         let mut accounts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(account) = accounts.get(&id).and_then(Weak::upgrade) {
@@ -68,6 +78,7 @@ pub(super) enum OwnerState {
 pub(super) struct Played {
     pub(super) player: PlayerId,
     pub(super) character: Arc<StoredCharacter>,
+    pub(super) progress: Arc<Progress>,
     pub(super) last_walk: Option<Instant>,
     pub(super) settings: CachedSettings,
 }
@@ -94,9 +105,13 @@ pub(super) enum Playing {
 
 impl Playing {
     pub(super) fn player(&self) -> PlayerId {
+        self.played().player
+    }
+
+    pub(super) fn played(&self) -> &Arc<Played> {
         match self {
-            Self::Active(played) => played.player,
-            Self::Waiting(detached) => detached.played.player,
+            Self::Active(played) => played,
+            Self::Waiting(detached) => &detached.played,
         }
     }
 }

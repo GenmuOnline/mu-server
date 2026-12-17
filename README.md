@@ -2,7 +2,7 @@
 
 A MU Online server in Rust, for the 1.02i client.
 
-**Stage 2 is in progress.** `mu-login` serves the world list. `mu-world` loads a generation, runs the simulation and accepts TCP connections. Automated clients can log in, create, select and delete characters, enter a map and see each other walk. Verification with two original Windows clients is pending.
+**Stage 3 has started with character position saves.** `mu-login` serves the world list. `mu-world` loads a generation, runs the simulation and accepts TCP connections. Automated clients can log in, create, select and delete characters, enter a map and see each other walk. Verification with two original Windows clients is pending.
 
 - [Documents](docs/specs/README.md) (in Spanish): design, decisions, plan and evidence.
 - [AGENTS.md](AGENTS.md): rules and commands, for people and agents.
@@ -214,4 +214,12 @@ The `[presence]` settings control the two probes sent to the current connection 
 
 A player can return to character selection on the same connection, return to the world list or exit the game. The first request starts the timer. Walking and duplicate requests leave the deadline unchanged. Set `presence.leave_seconds` to change the five-second default and `presence.leave_notice` to change the text displayed each second.
 
-The world stores the selected character's 15 client option bytes when the client sends them. It sends saved options after the inventory on entry and keeps them with the character during the reconnection grace period. Position and inventory persistence are outside this stage.
+The world stores the selected character's 15 client option bytes when the client sends them. It sends saved options after the inventory on entry and keeps them with the character during the reconnection grace period. Inventory persistence is still pending.
+
+### Saving a character's position
+
+Set `save_interval_seconds` under `[presence]` in each world's TOML file. Existing configurations default to 60 seconds. Each character gets a random first deadline between half and one and a half intervals after entry. With the default, that means 30–90 seconds, then every 60 seconds. For example, a first deadline at 42 seconds gives the next two at 102 and 162 seconds. Reconnecting during the grace period keeps that schedule.
+
+A periodic save writes a changed map, cell or facing direction. Walking can continue during the write. On exit the world stops the character on the last reached cell and waits for PostgreSQL to commit the position and the session change together before acknowledging the request. Switching characters, letting a reservation expire and shutting down also save the final position.
+
+If a write fails, the world retries and checks the session and character revision before continuing. A forced stop restores the last confirmed position. The first interval can be up to 90 seconds with the example configuration, plus the time PostgreSQL takes to confirm the write. If the shutdown deadline expires, the process reports characters still in the world and exits with an error.

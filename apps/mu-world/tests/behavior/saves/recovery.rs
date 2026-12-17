@@ -1,0 +1,149 @@
+use std::time::Duration;
+
+use sqlx::PgPool;
+
+use super::{
+    FAR, FIRST_POSITION, NEXT, WALKED_POSITION, playing, position, request_exit, return_after_logout,
+    wait_for_position, walk,
+};
+use crate::login::{log_text, start};
+use crate::program::{Running, assert_left_closed, send_terminate, wait_for_exit};
+use crate::support::{WAIT, cut_database_connections, session_count};
+use crate::world::{Player, seed};
+
+async fn wait_for_disconnect(world: &Running) {
+    tokio::time::timeout(WAIT, async {
+        while !log_text(world).contains("connection closed") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the world must see the disconnect before shutdown");
+}
+
+#[sqlx::test]
+async fn sigterm_saves_both_the_retained_character_and_the_one_still_online(pool: PgPool) {
+    seed(&pool, "Second", "Other", FAR).await;
+    let log = "[log]\nlevel = \"debug\"\ndirectory = \"logs\"";
+    let (mut world, mut first) = playing(&pool, "save-shutdown", log).await;
+    walk(&mut first).await;
+    drop(first);
+    wait_for_disconnect(&world).await;
+
+    let mut second = Player::login(&world, "Second", false).await;
+    second.enter("Other", FAR).await;
+    second.step_east(FAR, false).await;
+    second.sees_move(second.key, [221, 110], 0x70).await;
+    assert_eq!(session_count(&pool).await, 2);
+    send_terminate(&world);
+    assert!(wait_for_exit(&mut world).success());
+    assert_left_closed(&pool).await;
+    assert_eq!(session_count(&pool).await, 0);
+
+    let restarted = start(&pool, "after-save-shutdown", "", |config| config).await;
+    return_after_logout(&restarted).await;
+    let mut returned = Player::login(&restarted, "Second", false).await;
+    returned.enter("Other", [221, 110]).await;
+}
+
+#[sqlx::test]
+async fn a_failed_logout_saves_after_the_database_recovers_without_another_login(pool: PgPool) {
+    let settings = "[registry]\nrenew_seconds = 1";
+    let (_world, mut player) = playing(&pool, "save-outage-exit", settings).await;
+    walk(&mut player).await;
+    let mut outage = cut_database_connections(&pool).await;
+    request_exit(&mut player, 2).await;
+    let notice = player.client.receive().await;
+    outage.reopen().await;
+    assert_eq!(notice.code(), 0x0d);
+    player.client.expect_closed(WAIT).await;
+
+    wait_for_position(&pool, WALKED_POSITION).await;
+    assert_eq!(session_count(&pool).await, 0);
+}
+
+async fn refuse_position_writes(pool: &PgPool) {
+    // A sequence identifies the attempted cell even when the transaction rolls back.
+    sqlx::raw_sql(
+        "CREATE SEQUENCE refused_x;
+         CREATE FUNCTION refuse_position() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             PERFORM setval('refused_x', NEW.position_x);
+             RAISE SQLSTATE '08006';
+         END $$;
+         CREATE TRIGGER refuse_position BEFORE UPDATE OF save_version ON characters
+         FOR EACH ROW EXECUTE FUNCTION refuse_position()",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn wait_for_refusal(pool: &PgPool, x: i64) {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let attempted: i64 = sqlx::query_scalar("SELECT last_value FROM refused_x")
+                .fetch_one(pool)
+                .await
+                .unwrap();
+            if attempted == x {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the database never saw a save at x = {x}"));
+}
+
+#[sqlx::test]
+async fn walking_through_failed_saves_commits_only_the_latest_cell_on_recovery(pool: PgPool) {
+    let settings = "save_interval_seconds = 1\n[registry]\nrenew_seconds = 1";
+    let (_world, mut player) = playing(&pool, "save-outage-walk", settings).await;
+    refuse_position_writes(&pool).await;
+    walk(&mut player).await;
+    wait_for_refusal(&pool, 179).await;
+
+    player.step_east(NEXT, false).await;
+    player.sees_move(player.key, [180, 116], 0x70).await;
+    player.step_east([180, 116], false).await;
+    player.sees_move(player.key, [181, 116], 0x70).await;
+    wait_for_refusal(&pool, 181).await;
+    assert_eq!(position(&pool).await, FIRST_POSITION);
+    sqlx::query("DROP TRIGGER refuse_position ON characters")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    wait_for_position(&pool, (0, 181, 116, 7)).await;
+    assert_version(&pool, 1).await;
+}
+
+#[sqlx::test]
+async fn a_reserved_player_keeps_periodic_saves_across_a_token_change(pool: PgPool) {
+    let settings = "save_interval_seconds = 1\nreconnect_seconds = 30";
+    let (world, mut player) = playing(&pool, "periodic-reconnect", settings).await;
+    walk(&mut player).await;
+    drop(player);
+    wait_for_position(&pool, WALKED_POSITION).await;
+    assert_eq!(session_count(&pool).await, 1);
+    let _returned = walk_after_reconnecting(&world).await;
+    wait_for_position(&pool, (0, 180, 116, 7)).await;
+    assert_version(&pool, 2).await;
+}
+
+async fn walk_after_reconnecting(world: &Running) -> Player {
+    let mut returned = Player::login(world, "Player", false).await;
+    super::reenter(&mut returned).await;
+    returned.step_east(NEXT, false).await;
+    returned.sees_move(returned.key, [180, 116], 0x70).await;
+    returned
+}
+
+async fn assert_version(pool: &PgPool, expected: i64) {
+    let version: i64 = sqlx::query_scalar("SELECT save_version FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(version, expected);
+}

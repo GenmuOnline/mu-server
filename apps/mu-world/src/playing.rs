@@ -71,7 +71,11 @@ impl PlayingService {
         {
             Resume::Resumed(player, character) => return Ok(Playing { player, character }),
             Resume::Unavailable => return Err(Flow::Close(CloseReason::Refused)),
-            Resume::Missing => {}
+            Resume::Missing => {
+                if !presence.release_expired().await {
+                    return Err(Flow::Close(CloseReason::Refused));
+                }
+            }
         }
         let Some(character) = self
             .query(self.database.load_character(presence.account_id(), name))

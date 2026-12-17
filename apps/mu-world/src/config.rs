@@ -368,6 +368,7 @@ fn check_clock_durations(config: &Config) -> Result<(), ConfigProblem> {
             Duration::from_secs(config.presence.leave_seconds.get()),
         ),
         ("presence.safe_zone_seconds", presence.safe_zone_grace),
+        ("presence.save_interval_seconds", presence.save_interval),
         ("login.timeout_seconds", config.login.timeout()),
         ("login.failure_window_seconds", config.login.failure_window()),
         (

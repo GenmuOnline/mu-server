@@ -176,11 +176,8 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
         StopReason::Crash(_) | StopReason::RegistryFailed => program.config.supervision.crash_drain_seconds.get(),
         _ => program.config.shutdown.timeout_seconds.get(),
     });
-    let stopped = tokio::time::timeout(timeout, program.stop(&reason, registry, &shutdown, timeout)).await;
+    let stopped = program.stop_with_deadline(&reason, registry, &shutdown, timeout).await;
     shutdown.cancel();
-    let stopped = stopped
-        .map_err(|_| StartError::ShutdownTimeout(timeout.as_secs()))
-        .flatten();
     if stopped.is_ok() {
         announce_stopped();
     }
@@ -332,6 +329,28 @@ impl Program<'_> {
         }
     }
 
+    async fn stop_with_deadline(
+        self,
+        reason: &StopReason,
+        registry: JoinHandle<Outcome>,
+        shutdown: &CancellationToken,
+        timeout: Duration,
+    ) -> Result<(), StartError> {
+        let world = self.simulation.handle.clone();
+        // Keep the simulation alive until the cached names have been reported.
+        let stop = self.stop(reason, registry, shutdown, timeout);
+        tokio::pin!(stop);
+        match tokio::time::timeout(timeout, &mut stop).await {
+            Ok(result) => result,
+            Err(_) => {
+                for character in world.players() {
+                    tracing::error!(%character, "position still pending at shutdown deadline");
+                }
+                Err(StartError::ShutdownTimeout(timeout.as_secs()))
+            }
+        }
+    }
+
     async fn stop(
         mut self,
         reason: &StopReason,
@@ -342,6 +361,9 @@ impl Program<'_> {
         self.presence.send_replace(Presence::CLOSED);
         let database_failure = self.server.as_ref().map(|server| server.presence.database_failure());
         if let Some(server) = self.server.take() {
+            if matches!(reason, StopReason::Crash(_)) || reason.registry_is_done() {
+                server.presence.stop_reading_simulation();
+            }
             server.stop(timeout).await;
         }
         // A stuck native thread cannot be joined. The process exits after the database drains.

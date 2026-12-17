@@ -19,6 +19,8 @@ mod program;
 #[cfg(test)]
 mod registration;
 #[cfg(test)]
+mod saves;
+#[cfg(test)]
 mod support;
 #[cfg(test)]
 #[path = "../../../../tests/support/terminal.rs"]

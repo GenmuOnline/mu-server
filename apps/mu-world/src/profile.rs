@@ -128,7 +128,7 @@ pub(crate) fn name_fits(name: &str, encoding: TextEncoding) -> bool {
         .is_some_and(|bytes| !bytes.is_empty() && bytes.len() <= MAX_CHARACTER_NAME_BYTES && !bytes.contains(&0))
 }
 
-fn direction_byte(facing: Direction) -> u8 {
+pub(crate) fn direction_byte(facing: Direction) -> u8 {
     match facing {
         Direction::NorthWest => 0,
         Direction::North => 1,
