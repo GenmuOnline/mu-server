@@ -11,9 +11,26 @@ A MU Online server in Rust, for the 1.02i client.
 
 You need [rustup](https://rustup.rs); `rust-toolchain.toml` picks the Rust version.
 
+`cargo build` compiles SQL queries using the committed `.sqlx/` metadata, even when `DATABASE_URL` is set. PostgreSQL is needed when the database tests run and when the servers use the database. To run the full test suite locally, set `POSTGRES_PASSWORD` in `.env` and use the same password in `DATABASE_URL`.
+
 ```sh
+docker compose up -d --wait postgres
+export DATABASE_URL='postgres://postgres:<password>@127.0.0.1:5432/mu'  # replace <password>
 cargo test
 ```
+
+## Refresh SQLx query metadata
+
+After changing a SQLx query or the schema, point `DATABASE_URL` to your development database. From the repository root, use SQLx CLI 0.9.1 to apply migrations and regenerate `.sqlx/`. Commit any metadata changes with the query or migration.
+
+```sh
+sqlx migrate run --source crates/storage/migrations
+cargo sqlx prepare --workspace -- --all-targets
+```
+
+To verify the committed metadata against the migrated database, run `cargo sqlx prepare --check --workspace -- --all-targets`. SQLx CLI runs this check online. Use it after switching databases or changing the live schema, since Cargo can reuse a previous build in those cases.
+
+For an individual build, `SQLX_OFFLINE=false cargo build` checks queries online when compiling them. Cargo rebuilds `storage` when this setting, the migrations or the cached queries change.
 
 ## Test movement and generation data
 
@@ -100,16 +117,14 @@ cp config/mu-world.example.toml config/mu-world.toml
 cargo run -p mu-world -- --config config/mu-world.toml
 ```
 
-If compilation fails with `relation "account_sessions" does not exist`, SQLx cannot see the table created by migration `0003`. Confirm that `DATABASE_URL` points to your development database, then run these commands from the repository root with the SQLx CLI.
+If an online build fails with `relation "account_sessions" does not exist`, SQLx cannot see the table created by migration `0003`. Unset `SQLX_OFFLINE` to restore the default build using the committed `.sqlx/` metadata. To keep checking queries online, confirm that `DATABASE_URL` points to your development database and run these commands from the repository root with the SQLx CLI.
 
 ```sh
 sqlx migrate info --source crates/storage/migrations
 sqlx migrate run --source crates/storage/migrations
 ```
 
-You can also run `SQLX_OFFLINE=true cargo run -p mu-world -- --config config/mu-world.toml` to compile using the committed `.sqlx/` metadata. The running server still needs PostgreSQL.
-
-At startup the world applies pending migrations, announces itself as closed, clears sessions from its previous run and verifies it still owns the world number. Then it opens the game port and updates the listing. It reports changes to the player count and renews its row every `registry.renew_seconds`. A TCP greeting alone counts as zero players.
+The running server requires PostgreSQL. At startup the world applies pending migrations, announces itself as closed, clears sessions from its previous run and verifies it still owns the world number. Then it opens the game port and updates the listing. It reports changes to the player count and renews its row every `registry.renew_seconds`. A TCP greeting alone counts as zero players.
 
 Run one process per world number. If another process renewed the same number within `registry.takeover_seconds`, the new one waits. A process that loses ownership stops. Keep `takeover_seconds` equal to `mu-login`'s `seen_within_seconds`. A refused announcement stops startup. A failed renewal appears in `status` while the world retries.
 
