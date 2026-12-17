@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use mu_world::registry::{Outcome, Presence, Registration, Registry, RegistrySettings};
 use sqlx::PgPool;
-use storage::{Database, StorageError, WorldAnnouncement, WorldId};
+use storage::{Database, NewAccount, Opening, StorageError, WorldAnnouncement, WorldId};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
@@ -23,21 +23,30 @@ struct Running {
 }
 
 fn start(database: &Database, presence: Presence) -> Running {
+    start_with_settings(database, presence, SETTINGS).0
+}
+
+fn start_with_settings(
+    database: &Database,
+    presence: Presence,
+    settings: RegistrySettings,
+) -> (Running, watch::Sender<Presence>) {
     let shutdown = CancellationToken::new();
     let (registration, seen) = watch::channel(Registration::Waiting);
-    let (_, presence) = watch::channel(presence);
+    let (reported, presence) = watch::channel(presence);
     let registry = Registry {
         database: database.clone(),
         world: announcement("Mine"),
-        settings: SETTINGS,
+        settings,
         presence,
         registration,
     };
-    Running {
+    let running = Running {
         task: tokio::spawn(registry.run(shutdown.clone())),
         shutdown,
         registration: seen,
-    }
+    };
+    (running, reported)
 }
 
 async fn wait_for(running: &mut Running, wanted: Registration) {
@@ -45,6 +54,254 @@ async fn wait_for(running: &mut Running, wanted: Registration) {
         .await
         .unwrap_or_else(|_| panic!("the registration never became {wanted:?}"))
         .expect("the registry is alive");
+}
+
+async fn open_session(database: &Database, name: &str, world: WorldId) {
+    let NewAccount::Created(account) = database
+        .create_account(name, "$argon2id$test", "$argon2id$test")
+        .await
+        .expect("create account")
+    else {
+        panic!("an unused account name");
+    };
+    assert!(matches!(
+        database.open_session(account, world).await.expect("open session"),
+        Opening::Opened(_)
+    ));
+}
+
+async fn session_count(pool: &PgPool, world: WorldId) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM account_sessions WHERE world_id = $1")
+        .bind(world.number())
+        .fetch_one(pool)
+        .await
+        .expect("count sessions")
+}
+
+#[sqlx::test]
+async fn registration_waits_for_stale_sessions_to_be_cleared(pool: PgPool) {
+    let database = database_of(&pool).await;
+    let old = live_world(&database, "Old", SETTINGS.takeover_after).await;
+    let other = WorldAnnouncement {
+        id: WorldId::new(1),
+        ..announcement("Other")
+    };
+    database
+        .announce_world(&other, SETTINGS.takeover_after)
+        .await
+        .expect("announce the other world");
+    open_session(&database, "OldPlayer", WORLD).await;
+    open_session(&database, "Other", other.id).await;
+    database.retire_world(WORLD, old).await.expect("old world stops");
+
+    let mut running = start(&database, Presence::CLOSED);
+    wait_for(&mut running, Registration::Registered).await;
+
+    assert_eq!(session_count(&pool, WORLD).await, 0);
+    assert_eq!(session_count(&pool, other.id).await, 1);
+}
+
+#[sqlx::test]
+async fn the_world_stays_closed_when_startup_session_cleanup_fails(pool: PgPool) {
+    let database = database_of(&pool).await;
+    sqlx::query("ALTER TABLE account_sessions RENAME TO unavailable_sessions")
+        .execute(&pool)
+        .await
+        .expect("session cleanup fails");
+
+    let running = start(
+        &database,
+        Presence {
+            player_count: 0,
+            is_accepting_players: true,
+        },
+    );
+    let outcome = tokio::time::timeout(LIMIT, running.task)
+        .await
+        .expect("the registry stops after a cleanup failure")
+        .expect("the registry ends");
+
+    assert!(matches!(outcome, Outcome::Refused(StorageError::Failed(error)) if error.contains("clear_sessions_of")));
+    assert_eq!(*running.registration.borrow(), Registration::Refused);
+    let listed = world_0(&database).await.expect("the world is in the table");
+    assert_eq!((listed.seconds_since_seen, listed.is_accepting_players), (None, false));
+}
+
+#[sqlx::test]
+async fn a_stopping_world_clears_its_open_sessions(pool: PgPool) {
+    let database = database_of(&pool).await;
+    let mut running = start(&database, Presence::CLOSED);
+    wait_for(&mut running, Registration::Registered).await;
+    open_session(&database, "Player", WORLD).await;
+
+    running.shutdown.cancel();
+    assert_eq!(running.task.await.expect("the registry ends"), Outcome::Stopped);
+
+    assert_eq!(session_count(&pool, WORLD).await, 0);
+}
+
+#[sqlx::test]
+async fn a_stopping_world_retires_even_when_session_cleanup_fails(pool: PgPool) {
+    let database = database_of(&pool).await;
+    let mut running = start(&database, Presence::CLOSED);
+    wait_for(&mut running, Registration::Registered).await;
+    open_session(&database, "Player", WORLD).await;
+    sqlx::query("ALTER TABLE account_sessions RENAME TO unavailable_sessions")
+        .execute(&pool)
+        .await
+        .expect("session cleanup fails");
+
+    running.shutdown.cancel();
+    let outcome = running.task.await.expect("the registry ends");
+
+    let listed = world_0(&database).await.expect("the world is in the table");
+    assert_eq!((listed.seconds_since_seen, listed.is_accepting_players), (None, false));
+    assert_eq!(*running.registration.borrow(), Registration::Retired);
+    assert!(
+        matches!(outcome, Outcome::CleanupFailed(StorageError::Failed(error)) if error.contains("clear_sessions_of"))
+    );
+}
+
+#[sqlx::test]
+async fn a_stopping_world_clears_sessions_even_when_retirement_fails(pool: PgPool) {
+    let database = database_of(&pool).await;
+    let mut running = start(&database, Presence::CLOSED);
+    wait_for(&mut running, Registration::Registered).await;
+    open_session(&database, "Player", WORLD).await;
+    sqlx::query("ALTER TABLE worlds ADD CONSTRAINT refuse_retirement CHECK (last_seen_at IS NOT NULL) NOT VALID")
+        .execute(&pool)
+        .await
+        .expect("retirement fails");
+
+    running.shutdown.cancel();
+    let outcome = running.task.await.expect("the registry ends");
+
+    assert_eq!(session_count(&pool, WORLD).await, 0);
+    assert_eq!(*running.registration.borrow(), Registration::Refused);
+    assert!(matches!(outcome, Outcome::CleanupFailed(StorageError::Failed(error)) if error.contains("retire_world")));
+}
+
+#[sqlx::test]
+async fn a_stopping_world_closes_the_listing_before_blocked_session_cleanup(pool: PgPool) {
+    let database = database_of(&pool).await;
+    let settings = RegistrySettings {
+        renew_every: LIMIT * 3,
+        takeover_after: LIMIT * 4,
+    };
+    let (mut running, presence) = start_with_settings(&database, Presence::CLOSED, settings);
+    wait_for(&mut running, Registration::Registered).await;
+    presence.send_replace(Presence {
+        player_count: 1,
+        is_accepting_players: true,
+    });
+    wait_for_presence(&database, 1, true).await;
+    let mut lock = pool.begin().await.expect("start the lock transaction");
+    sqlx::query("LOCK TABLE account_sessions IN SHARE MODE")
+        .execute(&mut *lock)
+        .await
+        .expect("block session cleanup");
+
+    running.shutdown.cancel();
+    wait_for_presence(&database, 0, false).await;
+
+    assert!(!running.task.is_finished());
+    assert!(world_0(&database).await.unwrap().seconds_since_seen.is_some());
+    lock.commit().await.expect("unblock session cleanup");
+    assert_eq!(running.task.await.expect("the registry ends"), Outcome::Stopped);
+}
+
+#[sqlx::test]
+async fn a_world_cancelled_during_preparation_can_still_retire(pool: PgPool) {
+    let database = database_of(&pool).await;
+    sqlx::query(
+        "ALTER TABLE worlds ALTER COLUMN player_count SET DEFAULT 1,
+         ADD CONSTRAINT refuse_renewals CHECK (player_count <> 0 OR last_seen_at IS NULL)",
+    )
+    .execute(&pool)
+    .await
+    .expect("the database refuses renewal while still allowing announcements and retirement");
+    let mut lock = pool.begin().await.expect("start the lock transaction");
+    sqlx::query("LOCK TABLE account_sessions IN SHARE MODE")
+        .execute(&mut *lock)
+        .await
+        .expect("block startup session cleanup");
+    let running = start(&database, Presence::CLOSED);
+    wait_for_presence(&database, 1, false).await;
+
+    running.shutdown.cancel();
+    lock.commit().await.expect("unblock session cleanup");
+    let outcome = running.task.await.expect("the registry ends");
+
+    assert_eq!(outcome, Outcome::Stopped);
+    assert_eq!(*running.registration.borrow(), Registration::Retired);
+}
+
+#[sqlx::test]
+async fn a_stale_world_shutting_down_keeps_its_replacements_sessions(pool: PgPool) {
+    let database = database_of(&pool).await;
+    let settings = RegistrySettings {
+        renew_every: LIMIT * 2,
+        takeover_after: LIMIT * 3,
+    };
+    let (mut running, _presence) = start_with_settings(&database, Presence::CLOSED, settings);
+    wait_for(&mut running, Registration::Registered).await;
+
+    sqlx::query("UPDATE worlds SET last_seen_at = now() - interval '1 hour'")
+        .execute(&pool)
+        .await
+        .expect("the first run's lease expires");
+    let replacement = live_world(&database, "Other", settings.takeover_after).await;
+    open_session(&database, "Player", WORLD).await;
+
+    running.shutdown.cancel();
+    assert_eq!(running.task.await.expect("the registry ends"), Outcome::Replaced);
+    assert_eq!(*running.registration.borrow(), Registration::Replaced);
+
+    assert_eq!(session_count(&pool, WORLD).await, 1);
+    let listed = world_0(&database).await.expect("the world is in the table");
+    assert_eq!(listed.name, "Other");
+    assert!(listed.seconds_since_seen.is_some());
+    assert_eq!(
+        database.renew_world(WORLD, replacement, 1, true).await.expect("renew"),
+        storage::Renewal::Renewed
+    );
+}
+
+#[sqlx::test]
+async fn presence_changes_reach_the_list_before_the_next_scheduled_renewal(pool: PgPool) {
+    let database = database_of(&pool).await;
+    let settings = RegistrySettings {
+        renew_every: LIMIT * 3,
+        takeover_after: LIMIT * 4,
+    };
+    let (mut running, presence) = start_with_settings(&database, Presence::CLOSED, settings);
+    wait_for(&mut running, Registration::Registered).await;
+
+    presence.send_replace(Presence {
+        player_count: 7,
+        is_accepting_players: true,
+    });
+    wait_for_presence(&database, 7, true).await;
+
+    presence.send_replace(Presence {
+        player_count: 7,
+        is_accepting_players: false,
+    });
+    wait_for_presence(&database, 7, false).await;
+}
+
+async fn wait_for_presence(database: &Database, players: u32, accepting: bool) {
+    tokio::time::timeout(LIMIT, async {
+        loop {
+            let listed = world_0(database).await;
+            if listed.is_some_and(|world| (world.player_count, world.is_accepting_players) == (players, accepting)) {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("presence reaches the list before the next scheduled renewal");
 }
 
 #[sqlx::test]

@@ -8,6 +8,7 @@ use tokio::time::{Instant, sleep_until};
 pub struct Countdown {
     longest: Duration,
     deadline: Option<Instant>,
+    last_notice: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -21,6 +22,7 @@ impl Countdown {
         Self {
             longest,
             deadline: None,
+            last_notice: 0,
         }
     }
 
@@ -31,12 +33,30 @@ impl Countdown {
             return Err(too_long);
         }
         self.deadline = Some(Instant::now().checked_add(after).ok_or(too_long)?);
+        self.last_notice = after.as_secs();
         Ok(())
     }
 
     pub fn remaining(&self) -> Option<Duration> {
         self.deadline
             .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+    }
+
+    /// Skip missed seconds when a delayed turn wakes up close to the deadline.
+    pub async fn next_notice(&mut self, final_seconds: u64) -> Option<u64> {
+        let deadline = match self.deadline {
+            Some(deadline) => deadline,
+            None => return std::future::pending().await,
+        };
+        let next = self.last_notice.saturating_sub(1).min(final_seconds);
+        if next == 0 {
+            self.finished().await;
+            return None;
+        }
+        sleep_until(deadline - Duration::from_secs(next)).await;
+        let left = deadline.saturating_duration_since(Instant::now());
+        self.last_notice = left.as_secs() + u64::from(left.subsec_nanos() != 0);
+        (self.last_notice != 0).then_some(self.last_notice)
     }
 
     /// Never returns while no shutdown is waiting.
@@ -51,6 +71,20 @@ impl Countdown {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn the_final_notices_are_spaced_one_second_apart_and_follow_a_replacement() {
+        let mut countdown = Countdown::new(LONGEST);
+        countdown.start(Duration::from_secs(45)).unwrap();
+        let start = Instant::now();
+        assert_eq!(countdown.next_notice(10).await, Some(10));
+        assert_eq!(start.elapsed(), Duration::from_secs(35));
+        assert_eq!(countdown.next_notice(10).await, Some(9));
+        countdown.start(Duration::from_secs(2)).unwrap();
+        assert_eq!(countdown.next_notice(10).await, Some(1));
+        assert_eq!(countdown.next_notice(10).await, None);
+        assert_eq!(start.elapsed(), Duration::from_secs(38));
+    }
 
     const LONGEST: Duration = Duration::from_secs(3600);
 

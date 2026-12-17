@@ -54,6 +54,27 @@ pub async fn serve<S: Session>(
     open: impl Fn(SocketAddr, Outbox) -> S + Send + Sync + 'static,
     shutdown: CancellationToken,
 ) {
+    let connections = accept_until(listener, service, open, shutdown.clone(), shutdown).await;
+    let _ = timeout(SHUTDOWN_GRACE, connections.wait()).await;
+}
+
+/// Sessions still running after the listener has closed.
+pub struct Connections(TaskTracker);
+
+impl Connections {
+    pub async fn wait(self) {
+        self.0.wait().await;
+    }
+}
+
+/// Stop listening at the start of a countdown while existing clients can still receive notices.
+pub async fn accept_until<S: Session>(
+    listener: TcpListener,
+    service: Service,
+    open: impl Fn(SocketAddr, Outbox) -> S + Send + Sync + 'static,
+    stop_accepting: CancellationToken,
+    shutdown: CancellationToken,
+) -> Connections {
     let acceptor = Acceptor {
         tracker: TaskTracker::new(),
         places: Arc::new(Places::default()),
@@ -63,13 +84,14 @@ pub async fn serve<S: Session>(
     };
     loop {
         tokio::select! {
+            biased;
+            () = stop_accepting.cancelled() => break,
             () = acceptor.shutdown.cancelled() => break,
             accepted = listener.accept() => acceptor.accepted(accepted).await,
         }
     }
     acceptor.tracker.close();
-    // Whatever is still open after the grace period is dropped with the runtime.
-    let _ = timeout(SHUTDOWN_GRACE, acceptor.tracker.wait()).await;
+    Connections(acceptor.tracker)
 }
 
 struct Acceptor<F> {

@@ -36,4 +36,3 @@ Bytes sin cifrar, de `tests/fixtures/gameserver/server-char-list-f300.hex`:
 ```text
 C1 29 F3 00 04 00 01 00 54 65 73 74 65 72 00 00 00 00 00 83 01 00 20 10 F0 00 10 FD 03 9F C7 D8 01 00 00 F0 00 0F F0 00 FF
 ```
-

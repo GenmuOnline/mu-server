@@ -47,6 +47,11 @@ pub enum PushRefused {
 }
 
 impl Outbox {
+    /// True once this connection has stopped accepting new packets.
+    pub fn is_closed(&self) -> bool {
+        self.pending.state.load(Ordering::Acquire) & (CLOSED | FULL) != 0
+    }
+
     /// Queues a packet without waiting and closes the connection immediately if the limit is exceeded.
     pub fn push(&self, packet: Packet) -> Result<(), PushRefused> {
         let bytes = packet.as_bytes().len();

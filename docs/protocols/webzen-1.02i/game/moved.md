@@ -29,4 +29,3 @@ Bytes sin cifrar, de `tests/fixtures/gameserver/server-walk-d3.hex`:
 ```text
 C1 08 D3 12 C0 8D 47 10
 ```
-

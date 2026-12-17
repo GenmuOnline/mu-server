@@ -1,4 +1,4 @@
-//! Wires the configuration, the console and the world's registration together.
+//! Starts the game after registration and retires it after the last connection.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -15,6 +15,8 @@ use crate::config::{self, Config, ConfigError};
 use crate::countdown::Countdown;
 use crate::registry::{Outcome, Presence, Registration, Registry};
 use crate::report::{self, WorldState};
+use crate::server::Server;
+use crate::simulation::Simulation;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
@@ -22,6 +24,21 @@ pub enum StartError {
     Config(#[from] ConfigError),
     #[error(transparent)]
     Log(#[from] runtime::LogError),
+    #[error(transparent)]
+    Generation(#[from] config::GenerationError),
+    #[error("cannot listen on {address}: {source}")]
+    Listen {
+        address: std::net::SocketAddr,
+        source: std::io::Error,
+    },
+    #[error("the world thread stopped unexpectedly")]
+    WorldStopped,
+    #[error("the registry stopped unexpectedly")]
+    RegistryStopped,
+    #[error("cannot clean up the world: {0}")]
+    Cleanup(StorageError),
+    #[error("could not finish shutdown within {0} seconds")]
+    ShutdownTimeout(u64),
     #[error("the variable `{variable}` that holds the database address is not set")]
     DatabaseAddressMissing { variable: String },
     #[error("the database is not ready: {0}")]
@@ -32,20 +49,35 @@ pub enum StartError {
 
 const PROGRAM: &str = "mu-world";
 
-struct Program {
+struct Program<'a> {
     config: Config,
-    log: runtime::LogGuard,
+    log: &'a runtime::LogGuard,
     registration: watch::Receiver<Registration>,
-    presence: watch::Receiver<Presence>,
+    presence: watch::Sender<Presence>,
+    simulation: Simulation,
+    server: Option<Server>,
 }
 
 enum Reply {
+    Continue,
     Nothing,
     Answer(String),
     Stop(StopReason),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+impl Reply {
+    fn respond(self, lines: &mut Lines) -> Option<StopReason> {
+        match self {
+            Self::Stop(reason) => return Some(reason),
+            Self::Answer(text) => lines.answer(Some(text)),
+            Self::Nothing => lines.answer(None),
+            Self::Continue => {}
+        }
+        None
+    }
+}
+
+#[derive(Debug)]
 enum StopReason {
     Quit,
     Shutdown,
@@ -53,6 +85,8 @@ enum StopReason {
     Replaced,
     Refused(StorageError),
     RegistryFailed,
+    WorldStopped,
+    Listen(std::net::SocketAddr, std::io::Error),
 }
 
 impl StopReason {
@@ -69,13 +103,17 @@ impl StopReason {
             Self::Replaced => "replaced",
             Self::Refused(_) => "refused",
             Self::RegistryFailed => "registry failed",
+            Self::WorldStopped => "world thread stopped",
+            Self::Listen(_, _) => "cannot listen",
         }
     }
 
-    /// Only a refused world ends with an error: it was never listed, so whoever started it must look.
     fn into_result(self) -> Result<(), StartError> {
         match self {
             Self::Refused(refusal) => Err(StartError::Announcement(refusal)),
+            Self::RegistryFailed => Err(StartError::RegistryStopped),
+            Self::WorldStopped => Err(StartError::WorldStopped),
+            Self::Listen(address, source) => Err(StartError::Listen { address, source }),
             _ => Ok(()),
         }
     }
@@ -84,32 +122,33 @@ impl StopReason {
 /// Runs until it is asked to stop, another `mu-world` takes its number or the database refuses the world.
 pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let config = config::load(&config_path)?;
+    let generation = config.load_generation()?;
     let (console, log) = open_console_and_log(&config)?;
     let database = open_database(&config).await?;
     announce_help();
     let shutdown = CancellationToken::new();
     let (registration, presence, mut registry) = start_registering(&config, database, shutdown.clone());
-    let program = Program {
+    let timeout = config.shutdown.timeout_seconds.get();
+    let mut program = Program {
+        simulation: Simulation::start(&config, generation),
+        server: None,
         config,
-        log,
+        log: &log,
         registration,
         presence,
     };
     let mut lines = console.start();
     let reason = program.wait_for_a_reason(&mut lines, &mut registry).await;
-    stop(&reason, &shutdown, registry).await;
-    lines.close();
-    reason.into_result()
-}
-
-/// The world leaves the table before the program ends.
-async fn stop(reason: &StopReason, shutdown: &CancellationToken, registry: JoinHandle<Outcome>) {
-    announce_stopping(reason);
+    announce_stopping(&reason);
+    let stopped = tokio::time::timeout(Duration::from_secs(timeout), program.stop(&reason, registry, &shutdown)).await;
     shutdown.cancel();
-    if !reason.registry_is_done() {
-        let _ = registry.await;
+    let stopped = stopped.map_err(|_| StartError::ShutdownTimeout(timeout)).flatten();
+    if stopped.is_ok() {
+        announce_stopped();
     }
-    announce_stopped();
+    lines.close();
+    stopped?;
+    reason.into_result()
 }
 
 fn announce_stopping(reason: &StopReason) {
@@ -147,60 +186,156 @@ async fn open_database(config: &Config) -> Result<Database, StartError> {
 
 type Registering = (
     watch::Receiver<Registration>,
-    watch::Receiver<Presence>,
+    watch::Sender<Presence>,
     JoinHandle<Outcome>,
 );
 
 fn start_registering(config: &Config, database: Database, shutdown: CancellationToken) -> Registering {
     let (registration, registration_seen) = watch::channel(Registration::Waiting);
-    // Nothing takes players yet, so the receiver keeps this value after its sender is gone.
-    let (_, presence) = watch::channel(Presence::CLOSED);
+    let (presence, updates) = watch::channel(Presence::CLOSED);
     let registry = Registry {
         database,
         world: config.into(),
         settings: (&config.registry).into(),
-        presence: presence.clone(),
+        presence: updates,
         registration,
     };
     (registration_seen, presence, tokio::spawn(registry.run(shutdown)))
 }
 
-impl Program {
-    async fn wait_for_a_reason(&self, lines: &mut Lines, registry: &mut JoinHandle<Outcome>) -> StopReason {
-        // Listening for the whole loop, so a signal that arrives during a command is not lost.
+impl Program<'_> {
+    async fn wait_for_a_reason(&mut self, lines: &mut Lines, registry: &mut JoinHandle<Outcome>) -> StopReason {
         let termination = runtime::termination_requested();
         tokio::pin!(termination);
         let mut countdown = Countdown::new(self.config.shutdown.longest_countdown());
+        let mut count = self.simulation.handle.subscribe_player_count();
         loop {
-            let line = tokio::select! {
+            let reply = tokio::select! {
                 () = &mut termination => return StopReason::Signal,
                 ended = &mut *registry => return stop_for(ended),
-                () = countdown.finished() => return StopReason::Shutdown,
-                line = lines.next() => line,
+                reply = self.next_reply(lines, &mut countdown, &mut count) => reply,
             };
-            match self.handle(&line, &mut countdown) {
-                Reply::Stop(reason) => return reason,
-                Reply::Answer(text) => lines.answer(Some(text)),
-                Reply::Nothing => lines.answer(None),
+            if let Some(reason) = reply.respond(lines) {
+                return reason;
             }
         }
     }
 
-    fn handle(&self, line: &str, countdown: &mut Countdown) -> Reply {
+    async fn next_reply(
+        &mut self,
+        lines: &mut Lines,
+        countdown: &mut Countdown,
+        count: &mut watch::Receiver<u32>,
+    ) -> Reply {
+        tokio::select! {
+            seconds = countdown.next_notice(self.config.shutdown.notice_last_seconds) => self.notify_or_stop(seconds),
+            changed = count.changed() => self.update_count(changed, count),
+            Ok(()) = self.registration.changed(), if self.server.is_none() && countdown.remaining().is_none() => {
+                self.open_if_registered().await
+            }
+            line = lines.next() => self.handle(&line, countdown).await,
+        }
+    }
+
+    fn update_count(&self, changed: Result<(), watch::error::RecvError>, count: &mut watch::Receiver<u32>) -> Reply {
+        if changed.is_err() {
+            return Reply::Stop(StopReason::WorldStopped);
+        }
+        self.presence
+            .send_modify(|current| current.player_count = *count.borrow_and_update());
+        Reply::Continue
+    }
+
+    fn notify_or_stop(&self, seconds: Option<u64>) -> Reply {
+        let Some(seconds) = seconds else {
+            return Reply::Stop(StopReason::Shutdown);
+        };
+        self.announce_countdown(seconds);
+        Reply::Continue
+    }
+
+    async fn open_if_registered(&mut self) -> Reply {
+        if *self.registration.borrow_and_update() != Registration::Registered {
+            return Reply::Continue;
+        }
+        match Server::start(&self.config).await {
+            Ok(server) => {
+                self.server = Some(server);
+                self.presence.send_modify(|current| current.is_accepting_players = true);
+                Reply::Continue
+            }
+            Err(error) => Reply::Stop(StopReason::Listen(self.config.client.listen, error)),
+        }
+    }
+
+    fn announce_countdown(&self, seconds: u64) {
+        if let Some(server) = &self.server {
+            server.announce(&self.config.shutdown.notice, seconds, self.config.client.text_encoding);
+        }
+    }
+
+    async fn stop(
+        mut self,
+        reason: &StopReason,
+        registry: JoinHandle<Outcome>,
+        shutdown: &CancellationToken,
+    ) -> Result<(), StartError> {
+        self.presence.send_replace(Presence::CLOSED);
+        if let Some(server) = self.server.take() {
+            server.stop().await;
+        }
+        self.simulation.stop().await;
+        shutdown.cancel();
+        if reason.registry_is_done() {
+            return Ok(());
+        }
+        match registry.await {
+            Ok(Outcome::Stopped | Outcome::Replaced) => Ok(()),
+            Ok(Outcome::CleanupFailed(problem)) => Err(StartError::Cleanup(problem)),
+            Ok(Outcome::Refused(problem)) => Err(StartError::Announcement(problem)),
+            Err(_) => Err(StartError::RegistryStopped),
+        }
+    }
+
+    async fn handle(&mut self, line: &str, countdown: &mut Countdown) -> Reply {
         match command::parse_command(line) {
-            Some(Ok(command)) => self.execute(command, countdown),
+            Some(Ok(command)) => self.execute(command, countdown).await,
             Some(Err(problem)) => Reply::Answer(problem.to_string()),
             None => Reply::Nothing,
         }
     }
 
-    fn execute(&self, command: Command, countdown: &mut Countdown) -> Reply {
+    async fn execute(&mut self, command: Command, countdown: &mut Countdown) -> Reply {
         match command {
             Command::Status => Reply::Answer(self.status(countdown)),
+            Command::Players => Reply::Answer(self.players()),
             Command::Shutdown { after: None } | Command::Quit => Reply::Stop(StopReason::Quit),
-            Command::Shutdown { after: Some(after) } => start_countdown(countdown, after),
+            Command::Shutdown { after: Some(after) } => self.start_countdown(countdown, after).await,
             Command::Help => Reply::Answer(runtime::help_text(command::COMMANDS)),
         }
+    }
+
+    fn players(&self) -> String {
+        let names = self.simulation.handle.players();
+        let mut lines = vec![format!("players: {} of {}", names.len(), self.config.world.max_players)];
+        lines.extend(names);
+        lines.join("\n")
+    }
+
+    async fn start_countdown(&mut self, countdown: &mut Countdown, after: Duration) -> Reply {
+        if let Err(too_long) = countdown.start(after) {
+            return Reply::Answer(format!(
+                "{too_long} (shutdown.longest_countdown_seconds); `quit` stops at once"
+            ));
+        }
+        self.presence
+            .send_modify(|current| current.is_accepting_players = false);
+        if let Some(server) = &mut self.server {
+            server.stop_accepting().await;
+            self.announce_countdown(after.as_secs());
+        }
+        info!(seconds = after.as_secs(), "the world stops after the countdown");
+        Reply::Answer(format!("stopping in {} s", after.as_secs()))
     }
 
     fn status(&self, countdown: &Countdown) -> String {
@@ -215,23 +350,11 @@ impl Program {
     }
 }
 
-fn start_countdown(countdown: &mut Countdown, after: Duration) -> Reply {
-    match countdown.start(after) {
-        Ok(()) => {
-            info!(seconds = after.as_secs(), "the world stops after the countdown");
-            Reply::Answer(format!("stopping in {} s", after.as_secs()))
-        }
-        Err(too_long) => Reply::Answer(format!(
-            "{too_long} (shutdown.longest_countdown_seconds); `quit` stops at once"
-        )),
-    }
-}
-
 fn stop_for(ended: Result<Outcome, tokio::task::JoinError>) -> StopReason {
     match ended {
         Ok(Outcome::Replaced) => StopReason::Replaced,
         Ok(Outcome::Refused(refusal)) => StopReason::Refused(refusal),
         // Only a stop request ends it with `Stopped`, and nobody asked yet.
-        Ok(Outcome::Stopped) | Err(_) => StopReason::RegistryFailed,
+        Ok(Outcome::Stopped | Outcome::CleanupFailed(_)) | Err(_) => StopReason::RegistryFailed,
     }
 }

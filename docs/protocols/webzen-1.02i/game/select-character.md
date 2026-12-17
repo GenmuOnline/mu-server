@@ -26,4 +26,3 @@ Bytes sin cifrar, de `tests/fixtures/gameserver/client-enter-f303.hex`:
 ```text
 C1 0E F3 03 54 65 73 74 65 72 00 00 00 00
 ```
-

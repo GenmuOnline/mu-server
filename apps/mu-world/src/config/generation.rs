@@ -1,0 +1,84 @@
+use std::path::{Path, PathBuf};
+
+use content::Generation;
+use protocol::profiles::webzen_1_02i::{MAX_CHARACTER_NAME_BYTES, MAX_CHARACTER_SLOTS, NAME};
+
+use super::Config;
+
+#[derive(Debug, thiserror::Error)]
+pub enum GenerationError {
+    #[error(transparent)]
+    Content(#[from] content::ContentError),
+    #[error("{}: {problem}", path.display())]
+    Incompatible { path: PathBuf, problem: ProfileProblem },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProfileProblem {
+    #[error("protocol {0:?} does not match {NAME}")]
+    Protocol(String),
+    #[error("per_account is {0}, but {NAME} has only {MAX_CHARACTER_SLOTS} character slots")]
+    CharacterSlots(u8),
+    #[error(
+        "name_pattern {pattern:?} must match a whole name encodable in at most {MAX_CHARACTER_NAME_BYTES} bytes in {encoding}"
+    )]
+    CharacterNames {
+        pattern: String,
+        encoding: protocol::TextEncoding,
+    },
+    #[error("class {0:?} has no class number in {NAME}")]
+    Class(String),
+}
+
+impl Config {
+    pub fn load_generation(&self) -> Result<Generation, GenerationError> {
+        let path = &self.world.generation;
+        let generation = match &self.world.content_settings {
+            Some(settings) => content::load_for_server(path, settings)?,
+            None => content::load(path)?,
+        };
+        self.check_generation(&generation, path)?;
+        Ok(generation)
+    }
+
+    fn check_generation(&self, generation: &Generation, path: &Path) -> Result<(), GenerationError> {
+        let invalid = |file: &str, problem| GenerationError::Incompatible {
+            path: path.join(file),
+            problem,
+        };
+        if generation.protocol != NAME {
+            return Err(invalid(
+                "generation.toml",
+                ProfileProblem::Protocol(generation.protocol.clone()),
+            ));
+        }
+        let rules = &generation.characters;
+        if usize::from(rules.per_account) > MAX_CHARACTER_SLOTS {
+            return Err(invalid(
+                "content/characters.toml",
+                ProfileProblem::CharacterSlots(rules.per_account),
+            ));
+        }
+        let encoding = self.client.text_encoding;
+        if !crate::name_pattern::fits(&rules.name_pattern, encoding, MAX_CHARACTER_NAME_BYTES) {
+            return Err(invalid(
+                "content/characters.toml",
+                ProfileProblem::CharacterNames {
+                    pattern: rules.name_pattern.clone(),
+                    encoding,
+                },
+            ));
+        }
+        if let Some(class) = generation
+            .classes
+            .iter()
+            .find(|class| crate::profile::class_byte(&class.key).is_none())
+        {
+            return Err(invalid(
+                "content/classes.toml",
+                ProfileProblem::Class(class.key.0.clone()),
+            ));
+        }
+        Ok(())
+    }
+}

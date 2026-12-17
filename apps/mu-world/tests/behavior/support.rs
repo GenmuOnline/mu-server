@@ -1,9 +1,79 @@
+use std::net::{SocketAddr, TcpListener};
 use std::time::Duration;
 
 use sqlx::PgPool;
-use storage::{Announcement, Database, ListedWorld, PoolLimits, RunId, WorldAnnouncement, WorldId};
+use storage::{
+    Announcement, Database, ListedWorld, NewAccount, Opening, PoolLimits, RunId, WorldAnnouncement, WorldId,
+};
 
 pub(super) const WORLD: WorldId = WorldId::new(0);
+pub(super) const WAIT: Duration = Duration::from_secs(10);
+
+pub(super) fn free_address() -> SocketAddr {
+    TcpListener::bind("127.0.0.1:0")
+        .expect("find an available port")
+        .local_addr()
+        .expect("read the local address")
+}
+
+pub(super) fn config_text(address: SocketAddr) -> String {
+    let generation = concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1");
+    format!(
+        r#"[world]
+id = 0
+name = "Main"
+host = "192.0.2.10"
+max_players = 100
+listed = true
+generation = "{generation}"
+
+[client]
+listen = "{address}"
+obfuscation = false
+version = "10209"
+serial = "MULORDSVERSAO102"
+text_encoding = "windows-1252"
+"#
+    )
+}
+
+pub(super) async fn wait_for_listed(database: &Database, matches: impl Fn(&ListedWorld) -> bool) -> ListedWorld {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(world) = world_0(database).await
+                && world.seconds_since_seen.is_some()
+                && matches(&world)
+            {
+                return world;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the world never reached the expected state in the list")
+}
+
+pub(super) async fn open_session(database: &Database) {
+    let NewAccount::Created(account) = database
+        .create_account("Player", "$argon2id$test", "$argon2id$test")
+        .await
+        .expect("create account")
+    else {
+        panic!("an unused account name");
+    };
+    assert!(matches!(
+        database.open_session(account, WORLD).await.expect("open session"),
+        Opening::Opened(_)
+    ));
+}
+
+pub(super) async fn session_count(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM account_sessions WHERE world_id = $1")
+        .bind(WORLD.number())
+        .fetch_one(pool)
+        .await
+        .expect("count sessions")
+}
 
 /// The address of the database `pool` was made in, which is the one a program of the test must use.
 pub(super) fn url_of(pool: &PgPool) -> String {

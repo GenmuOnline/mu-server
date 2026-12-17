@@ -1,0 +1,141 @@
+use game::{Cell, ClassKey, Direction, Fact, PlayerId, Sighting, World};
+use protocol::profiles::WriteError;
+use protocol::profiles::webzen_1_02i::MAX_CHARACTER_NAME_BYTES;
+use protocol::profiles::webzen_1_02i::game::{
+    Moved, ObjectsDisappear, ObjectsDisappearObject, PlayersAppear, PlayersAppearPlayer,
+};
+use protocol::{Packet, TextEncoding};
+use tracing::warn;
+
+const NEW_PLAYER: u16 = 0x8000;
+const NORMAL_STATE: u8 = 1;
+const NORMAL_PK: u8 = 2;
+const APPEAR_COUNT_LIMIT: usize = 255;
+const DISAPPEAR_COUNT_LIMIT: usize = (255 - 4) / 2;
+
+pub(crate) fn class_byte(class: &ClassKey) -> Option<u8> {
+    match class.0.as_str() {
+        "dark_wizard" => Some(0x00),
+        "dark_knight" => Some(0x20),
+        "fairy_elf" => Some(0x40),
+        "magic_gladiator" => Some(0x60),
+        "dark_lord" => Some(0x80),
+        _ => None,
+    }
+}
+
+pub(crate) fn packets(
+    fact: Fact,
+    index: impl Fn(PlayerId) -> Option<u16>,
+    newcomer: Option<PlayerId>,
+    world: &World,
+    encoding: TextEncoding,
+) -> Vec<Result<Packet, WriteError>> {
+    match fact {
+        Fact::Appeared { who, .. } => {
+            let players = who
+                .into_iter()
+                .filter_map(|sighting| appeared_player(sighting, &index, newcomer, encoding))
+                .collect::<Vec<_>>();
+            players
+                .chunks(APPEAR_COUNT_LIMIT)
+                .map(|group| {
+                    PlayersAppear {
+                        players: group.to_vec(),
+                    }
+                    .write(encoding)
+                })
+                .collect()
+        }
+        Fact::Disappeared { who, .. } => {
+            let objects = who
+                .into_iter()
+                .filter_map(index)
+                .map(|key| ObjectsDisappearObject { key })
+                .collect::<Vec<_>>();
+            objects
+                .chunks(DISAPPEAR_COUNT_LIMIT)
+                .map(|group| {
+                    ObjectsDisappear {
+                        objects: group.to_vec(),
+                    }
+                    .write()
+                })
+                .collect()
+        }
+        Fact::Walking {
+            who, target, facing, ..
+        } => moved(index(who), target, facing).into_iter().collect(),
+        Fact::WalkRefused { player, at } => world
+            .facing(player)
+            .and_then(|facing| moved(index(player), at, facing))
+            .into_iter()
+            .collect(),
+    }
+}
+
+fn moved(key: Option<u16>, target: Cell, facing: Direction) -> Option<Result<Packet, WriteError>> {
+    Some(
+        Moved {
+            key: key?,
+            x: target.x,
+            y: target.y,
+            facing: direction_byte(facing),
+        }
+        .write(),
+    )
+}
+
+fn appeared_player(
+    sighting: Sighting,
+    index: impl Fn(PlayerId) -> Option<u16>,
+    newcomer: Option<PlayerId>,
+    encoding: TextEncoding,
+) -> Option<PlayersAppearPlayer> {
+    let mut key = index(sighting.player)?;
+    if Some(sighting.player) == newcomer {
+        key |= NEW_PLAYER;
+    }
+    let Some(class) = class_byte(&sighting.class) else {
+        warn!(class = %sighting.class.0, "cannot show unsupported player class");
+        return None;
+    };
+    if !name_fits(&sighting.name, encoding) {
+        return None;
+    }
+    Some(PlayersAppearPlayer {
+        key,
+        x: sighting.cell.x,
+        y: sighting.cell.y,
+        class_and_state: class | NORMAL_STATE,
+        equipment: vec![0; 17],
+        effects: 0,
+        name: sighting.name,
+        target_x: sighting.target.x,
+        target_y: sighting.target.y,
+        facing_and_pk: (direction_byte(sighting.facing) << 4) | NORMAL_PK,
+    })
+}
+
+fn name_fits(name: &str, encoding: TextEncoding) -> bool {
+    let reason = match encoding.encode(name) {
+        None => "text is unencodable",
+        Some(bytes) if bytes.len() > MAX_CHARACTER_NAME_BYTES => "encoded text exceeds the name field",
+        Some(_) => return true,
+    };
+    warn!(%encoding, reason, "cannot show player whose name cannot be sent");
+    false
+}
+
+fn direction_byte(facing: Direction) -> u8 {
+    match facing {
+        Direction::NorthWest => 0,
+        Direction::North => 1,
+        Direction::NorthEast => 2,
+        Direction::East => 3,
+        Direction::SouthEast => 4,
+        Direction::South => 5,
+        Direction::SouthWest => 6,
+        Direction::West => 7,
+    }
+}

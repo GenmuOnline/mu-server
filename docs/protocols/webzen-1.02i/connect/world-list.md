@@ -30,4 +30,3 @@ Bytes sin cifrar, de `tests/fixtures/connectserver/server-world-list-client.hex`
 ```text
 C2 00 0B F4 06 00 01 00 00 00 00
 ```
-

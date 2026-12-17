@@ -31,6 +31,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build -p mu-login --no-default-features   # must also build without obfuscation
 cargo test -p mu-login --no-default-features --lib   # and pass its own tests
+cargo test -p mu-world --no-default-features --locked   # exercise the world without obfuscation
 bash crates/storage/tests/builds.sh             # default build and incremental rebuilds in a temporary copy
 sqlx migrate run --source crates/storage/migrations   # before checking queries against the development database
 cargo sqlx prepare --check --workspace -- --all-targets   # verify the committed metadata
@@ -46,7 +47,7 @@ Dependencies point inward: apps wire things together, the inner crates know noth
 | Layer | Where | Knows about | May use |
 |---|---|---|---|
 | Programs | `apps/mu-login` | configuration and wiring | `protocol`, `runtime`, `obfuscation`, `storage`, `config` |
-| Programs | `apps/mu-world` | configuration and wiring | `runtime`, `storage`, `config` |
+| Programs | `apps/mu-world` | configuration and wiring | `runtime`, `storage`, `config`, `content`, `game`, `protocol`, `obfuscation` |
 | Infrastructure | `crates/config` | the sections every program reads: `[log]`, `[console]`, `[database]` | `runtime`, `storage` |
 | Infrastructure | `crates/content` | generation data, terrain files and server settings | `game` |
 | Infrastructure | `crates/runtime` | network, console, log, shutdown | `protocol` |

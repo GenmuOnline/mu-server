@@ -1,0 +1,461 @@
+use std::net::SocketAddr;
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+use std::time::Duration;
+
+use game::{Arrival, Cell, ClassKey, Direction, MapNumber, MapRules, Path, PlayerId, Terrain, World};
+use mu_world::world_thread::{ToWorld, WorldHandle, WorldLimits, spawn_world};
+use protocol::{Packet, Plain, TextEncoding};
+use runtime::{Flow, Limits, Outbox, Service, Session, Stats, Transport};
+use tokio::io::AsyncReadExt;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::oneshot;
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
+
+const WAIT: Duration = Duration::from_secs(3);
+
+#[tokio::test]
+async fn a_player_gets_at_most_its_share_of_messages_per_turn() {
+    let mut server = Server::start().await;
+    let (alice, mut alice_socket) = server.enter("Alice", 1).await;
+    let (bob, _bob_socket) = server.enter("Bobby", 2).await;
+    read_bytes(&mut alice_socket, 49).await;
+
+    server.walk(alice, Direction::East);
+    server.walk(alice, Direction::South);
+    server.walk(bob, Direction::West);
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    let mut first_turn = [
+        read_bytes(&mut alice_socket, 8).await,
+        read_bytes(&mut alice_socket, 8).await,
+    ];
+    first_turn.sort_unstable();
+    assert_eq!(first_turn, [movement(1, 0x30), movement(2, 0x70)]);
+    timeout(WAIT, async {
+        while server.world.turns() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(server.world.turns(), 1);
+    assert!(
+        timeout(Duration::from_millis(100), alice_socket.read_u8())
+            .await
+            .is_err(),
+        "Alice received another byte before the next turn"
+    );
+
+    server.world.send(ToWorld::Time(Duration::from_millis(50))).unwrap();
+    assert_eq!(read_bytes(&mut alice_socket, 8).await, movement(1, 0x50));
+    let world = server.world.clone();
+    server.stop().await;
+    assert_eq!(world.turns(), 2);
+}
+
+#[tokio::test]
+async fn only_the_player_overflowing_the_movement_queue_is_disconnected() {
+    let mut server = Server::start().await;
+    let (alice, _alice_socket) = server.enter("Alice", 1).await;
+    let (bob, mut bob_socket) = server.enter("Bobby", 2).await;
+    read_bytes(&mut bob_socket, 49).await;
+
+    for _ in 0..3 {
+        server.walk(alice, Direction::East);
+    }
+    server.walk(bob, Direction::West);
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    assert_eq!(read_bytes(&mut bob_socket, 6).await, [0xc1, 6, 0x14, 1, 0, 1]);
+    assert_eq!(read_bytes(&mut bob_socket, 8).await, movement(2, 0x70));
+    assert_eq!(server.world.players(), ["Bobby"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn walks_waiting_for_a_busy_world_count_towards_the_players_limit() {
+    let mut server = Server::start().await;
+    let (alice, _alice_socket, outbox) = server.enter_with_outbox("Alice", 1).await;
+    let (bob, _bob_socket) = server.enter("Bobby", 2).await;
+
+    let count = server.world.subscribe_player_count();
+    {
+        // Hold up publication of Bobby's departure until all three walks are waiting.
+        let _pause = count.borrow();
+        server.world.send(ToWorld::Leave { player: bob }).unwrap();
+        for facing in [Direction::East, Direction::South, Direction::West] {
+            server.walk(alice, facing);
+            server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+        }
+        assert!(outbox.is_closed(), "the third pending walk must close the connection");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_turn_frees_only_the_walk_slots_it_uses() {
+    let mut server = Server::start().await;
+    let (alice, mut socket, outbox) = server.enter_with_outbox("Alice", 1).await;
+    server.walk(alice, Direction::East);
+    server.walk(alice, Direction::South);
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    assert_eq!(read_bytes(&mut socket, 8).await, movement(1, 0x30));
+
+    server.walk(alice, Direction::West);
+    assert!(!outbox.is_closed());
+    server.walk(alice, Direction::North);
+    assert!(outbox.is_closed());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn nearby_players_see_the_greeting_index_and_encoded_name() {
+    let mut server = Server::start().await;
+    let (_, mut alice) = server.enter("Alice", 0x12c0).await;
+    let (_, mut andra) = server.enter("Ándra", 0x12c1).await;
+
+    let sight = read_bytes(&mut alice, 49).await;
+    assert_eq!(&sight[..10], &[0xc2, 0, 49, 0x12, 1, 0x92, 0xc1, 141, 74, 0x21]);
+    assert_eq!(&sight[33..43], b"\xC1ndra\0\0\0\0\0");
+    assert_eq!(&sight[43..46], &[141, 74, 0x22]);
+    let other_sight = read_bytes(&mut andra, 49).await;
+    assert_eq!(&other_sight[5..7], &[0x12, 0xc0]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn unrepresentable_names_do_not_hide_other_players() {
+    let mut server = Server::start_with_encoding(TextEncoding::Ascii).await;
+    let (_, _alice) = server.enter("Alice", 1).await;
+    let (_, _andra) = server.enter("Ándra", 2).await;
+    let (_, _long_name) = server.enter("OverlongName", 3).await;
+    let (_, mut bobby) = server.enter("Bobby", 4).await;
+
+    let sighting = read_bytes(&mut bobby, 49).await;
+    assert_eq!(&sighting[..7], &[0xc2, 0, 49, 0x12, 1, 0, 1]);
+    assert_eq!(&sighting[33..38], b"Alice");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn leaving_updates_presence_and_tells_observers_which_player_left() {
+    let mut server = Server::start().await;
+    let (_, mut alice) = server.enter("Alice", 0x12c0).await;
+    let (bob, _bob_socket) = server.enter("Bobby", 0x12c1).await;
+    let mut count = server.world.subscribe_player_count();
+    assert_eq!(*count.borrow(), 2);
+    assert_eq!(server.world.players(), ["Alice", "Bobby"]);
+    read_bytes(&mut alice, 49).await;
+
+    server.world.send(ToWorld::Leave { player: bob }).unwrap();
+    assert_eq!(read_bytes(&mut alice, 6).await, [0xc1, 6, 0x14, 1, 0x12, 0xc1]);
+    timeout(WAIT, count.changed()).await.unwrap().unwrap();
+    assert_eq!(*count.borrow(), 1);
+    assert_eq!(server.world.players(), ["Alice"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn canceled_arrival_never_appears_to_an_observer() {
+    let mut server = Server::start().await;
+    let (alice, mut alice_socket) = server.enter("Alice", 1).await;
+    let (_, outbox) = server.connect().await;
+    let (entered, canceled) = oneshot::channel();
+    drop(canceled);
+    server
+        .world
+        .send(ToWorld::Enter {
+            arrival: arrival("Ghost"),
+            player_index: 2,
+            outbox,
+            entered,
+        })
+        .unwrap();
+    server.walk(alice, Direction::East);
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+
+    assert_eq!(read_bytes(&mut alice_socket, 8).await, movement(1, 0x30));
+    assert_eq!(server.world.players(), ["Alice"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn disconnecting_after_an_unread_arrival_removes_the_player() {
+    let mut server = Server::start().await;
+    let (_, mut alice) = server.enter("Alice", 1).await;
+    let (socket, outbox) = server.connect().await;
+    let (entered, unread) = oneshot::channel();
+    server
+        .world
+        .send(ToWorld::Enter {
+            arrival: arrival("Ghost"),
+            player_index: 2,
+            outbox,
+            entered,
+        })
+        .unwrap();
+    let sighting = read_bytes(&mut alice, 49).await;
+    assert_eq!(&sighting[3..7], &[0x12, 1, 0x80, 2]);
+
+    drop(socket);
+    drop(unread);
+    let clock = tick_until_stopped(server.world.clone());
+    let disappeared = tokio::select! {
+        () = clock => panic!("world stopped before the player disappeared"),
+        packet = read_bytes(&mut alice, 6) => packet,
+    };
+
+    assert_eq!(disappeared, [0xc1, 6, 0x14, 1, 0, 2]);
+    let mut count = server.world.subscribe_player_count();
+    timeout(WAIT, count.wait_for(|count| *count == 1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(server.world.players(), ["Alice"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_reused_index_disappears_before_the_new_player_appears() {
+    let mut server = Server::start().await;
+    let (_, mut alice) = server.enter("Alice", 1).await;
+    let (_old_socket, old_outbox) = server.connect().await;
+    let (entered, old_player) = oneshot::channel();
+    server
+        .world
+        .send(ToWorld::Enter {
+            arrival: arrival("Bobby"),
+            player_index: 2,
+            outbox: old_outbox.clone(),
+            entered,
+        })
+        .unwrap();
+    timeout(WAIT, old_player).await.unwrap().unwrap().unwrap();
+    read_bytes(&mut alice, 49).await;
+
+    old_outbox.close();
+    let (_, _new_socket) = server.enter("Carla", 2).await;
+
+    assert_eq!(read_bytes(&mut alice, 6).await, [0xc1, 6, 0x14, 1, 0, 2]);
+    let sighting = read_bytes(&mut alice, 49).await;
+    assert_eq!(&sighting[3..7], &[0x12, 1, 0x80, 2]);
+    assert_eq!(&sighting[33..38], b"Carla");
+    server.stop().await;
+}
+
+async fn tick_until_stopped(world: WorldHandle) {
+    let start = std::time::Instant::now();
+    let mut ticks = tokio::time::interval(Duration::from_millis(5));
+    loop {
+        ticks.tick().await;
+        if world.send(ToWorld::Time(start.elapsed())).is_err() {
+            return;
+        }
+    }
+}
+
+#[tokio::test]
+async fn rejected_path_echoes_current_cell_and_facing() {
+    let mut server = Server::start().await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    server
+        .world
+        .send(ToWorld::Walk {
+            player: alice,
+            path: Path {
+                from: Cell { x: 141, y: 74 },
+                steps: vec![Direction::North, Direction::West],
+                facing: Direction::West,
+            },
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    assert_eq!(read_bytes(&mut socket, 8).await, [0xc1, 8, 0xd3, 0, 1, 140, 73, 0x70]);
+
+    server
+        .world
+        .send(ToWorld::Walk {
+            player: alice,
+            path: Path {
+                from: Cell { x: 3, y: 4 },
+                steps: vec![Direction::North],
+                facing: Direction::East,
+            },
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::from_millis(300))).unwrap();
+
+    assert_eq!(read_bytes(&mut socket, 8).await, [0xc1, 8, 0xd3, 0, 1, 141, 73, 0x10]);
+    server.stop().await;
+}
+
+struct Server {
+    world: WorldHandle,
+    thread: std::thread::JoinHandle<()>,
+    listener: SocketAddr,
+    outboxes: UnboundedReceiver<Outbox>,
+    shutdown: CancellationToken,
+    service: tokio::task::JoinHandle<()>,
+}
+
+impl Server {
+    async fn start() -> Self {
+        Self::start_with_encoding(TextEncoding::Windows1252).await
+    }
+
+    async fn start_with_encoding(text_encoding: TextEncoding) -> Self {
+        let rules = MapRules {
+            terrain: Terrain::new(Box::new([0; 65_536])),
+            view_cells: 15,
+            step: Duration::from_millis(300),
+            start_tolerance_cells: 1,
+            longest_path_steps: 14,
+        };
+        let (world, thread) = spawn_world(
+            World::new([(MapNumber(0), rules)].into()),
+            WorldLimits {
+                pending_messages_per_player: NonZeroUsize::new(2).unwrap_or_else(|| panic!("positive queue limit")),
+                messages_per_player_per_turn: NonZeroUsize::MIN,
+                text_encoding,
+            },
+        );
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|error| panic!("bind on loopback: {error}"));
+        let address = listener
+            .local_addr()
+            .unwrap_or_else(|error| panic!("get listener address: {error}"));
+        let (send, outboxes) = unbounded_channel();
+        let shutdown = CancellationToken::new();
+        let service = tokio::spawn(runtime::serve(
+            listener,
+            service(),
+            move |_, outbox| {
+                assert!(send.send(outbox).is_ok());
+                IdleSession
+            },
+            shutdown.clone(),
+        ));
+        Self {
+            world,
+            thread,
+            listener: address,
+            outboxes,
+            shutdown,
+            service,
+        }
+    }
+
+    async fn connect(&mut self) -> (TcpStream, Outbox) {
+        let socket = TcpStream::connect(self.listener)
+            .await
+            .unwrap_or_else(|error| panic!("connect to test server: {error}"));
+        let outbox = timeout(WAIT, self.outboxes.recv())
+            .await
+            .unwrap_or_else(|error| panic!("wait for connection outbox: {error}"))
+            .unwrap_or_else(|| panic!("server ended before sending outbox"));
+        (socket, outbox)
+    }
+
+    async fn enter(&mut self, name: &str, player_index: u16) -> (PlayerId, TcpStream) {
+        let (player, socket, _) = self.enter_with_outbox(name, player_index).await;
+        (player, socket)
+    }
+
+    async fn enter_with_outbox(&mut self, name: &str, player_index: u16) -> (PlayerId, TcpStream, Outbox) {
+        let (socket, outbox) = self.connect().await;
+        let (entered, player) = oneshot::channel();
+        self.world
+            .send(ToWorld::Enter {
+                arrival: arrival(name),
+                player_index,
+                outbox: outbox.clone(),
+                entered,
+            })
+            .unwrap_or_else(|error| panic!("send message to world: {error}"));
+        let player = timeout(WAIT, player)
+            .await
+            .unwrap_or_else(|error| panic!("wait for arrival: {error}"))
+            .unwrap_or_else(|error| panic!("world dropped the arrival reply: {error}"))
+            .unwrap_or_else(|error| panic!("world rejected test arrival: {error}"));
+        (player, socket, outbox)
+    }
+
+    fn walk(&self, player: PlayerId, facing: Direction) {
+        self.world
+            .send(ToWorld::Walk {
+                player,
+                path: Path {
+                    from: Cell { x: 141, y: 74 },
+                    steps: vec![],
+                    facing,
+                },
+            })
+            .unwrap_or_else(|error| panic!("send message to world: {error}"));
+    }
+
+    async fn stop(self) {
+        assert_eq!(self.world.send(ToWorld::Stop), Ok(()));
+        assert!(self.world.send(ToWorld::Time(Duration::ZERO)).is_err());
+        let stopped = tokio::task::spawn_blocking(move || self.thread.join()).await;
+        assert!(stopped.is_ok_and(|joined| joined.is_ok()));
+        self.shutdown.cancel();
+        assert!(timeout(WAIT, self.service).await.is_ok_and(|joined| joined.is_ok()));
+    }
+}
+
+fn service() -> Service {
+    Service {
+        transport: Transport {
+            layer: Arc::new(Plain),
+            encrypted: false,
+        },
+        limits: Limits {
+            connections: 8,
+            connections_per_address: 8,
+            request_bytes: 8192,
+            requests_per_second: 50,
+            first_request: WAIT,
+            idle: WAIT,
+            write: WAIT,
+            outbox_bytes: 8192,
+        },
+        stats: Stats::default(),
+    }
+}
+
+struct IdleSession;
+
+impl Session for IdleSession {
+    fn greeting(&mut self) -> Vec<Packet> {
+        vec![]
+    }
+
+    async fn handle(&mut self, _packet: Packet) -> Flow {
+        Flow::Ignore
+    }
+}
+
+fn arrival(name: &str) -> Arrival {
+    Arrival {
+        name: name.to_owned(),
+        class: ClassKey("dark_knight".into()),
+        map: MapNumber(0),
+        cell: Cell { x: 141, y: 74 },
+        facing: Direction::NorthEast,
+    }
+}
+
+async fn read_bytes(socket: &mut TcpStream, len: usize) -> Vec<u8> {
+    let mut bytes = vec![0; len];
+    timeout(WAIT, socket.read_exact(&mut bytes))
+        .await
+        .unwrap_or_else(|error| panic!("wait for {len} packet bytes: {error}"))
+        .unwrap_or_else(|error| panic!("read {len} packet bytes: {error}"));
+    bytes
+}
+
+fn movement(index: u8, facing: u8) -> [u8; 8] {
+    [0xc1, 8, 0xd3, 0, index, 141, 74, facing]
+}

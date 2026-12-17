@@ -948,7 +948,12 @@ name = "mu-world"
 version = "0.1.0"
 dependencies = [
  "config",
+ "content",
+ "game",
+ "obfuscation",
  "portable-pty",
+ "protocol",
+ "regex-syntax",
  "runtime",
  "serde",
  "sqlx",

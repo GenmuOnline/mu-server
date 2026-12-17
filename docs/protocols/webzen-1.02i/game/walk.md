@@ -37,4 +37,3 @@ Bytes sin cifrar, de `A3 of the capture, after the XOR32 and the layer`:
 ```text
 C1 08 D3 B6 73 73 76 70
 ```
-

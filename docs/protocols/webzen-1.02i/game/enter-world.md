@@ -50,4 +50,3 @@ Bytes sin cifrar, de `tests/fixtures/gameserver/server-enter-result-f303.hex`:
 ```text
 C1 34 F3 03 8D 4A 00 00 38 36 8E 26 68 AB 1A 27 DC 59 BD 3E FC 2C 7C 27 12 27 5D 12 9B 79 DB 0F 75 29 A9 22 52 45 00 00 F2 B7 27 00 02 00 46 0C 62 00 00 00
 ```
-

@@ -24,6 +24,7 @@ toml = "1.2.3"
 tracing = "0.1.45"
 
 config = { path = "crates/config" }
+content = { path = "crates/content" }
 game = { path = "crates/game" }
 obfuscation = { path = "crates/obfuscation" }
 protocol = { path = "crates/protocol" }

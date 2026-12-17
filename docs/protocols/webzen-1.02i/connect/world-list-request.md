@@ -25,4 +25,3 @@ Bytes sin cifrar, de `tests/fixtures/connectserver/client-world-list.hex`:
 ```text
 C1 04 F4 02
 ```
-

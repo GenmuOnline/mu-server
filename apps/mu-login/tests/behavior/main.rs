@@ -6,8 +6,6 @@ mod accounts;
 mod console;
 #[cfg(test)]
 mod conversation;
-#[cfg(all(test, feature = "obfuscation"))]
-mod game_transport;
 #[cfg(test)]
 mod limits;
 #[cfg(test)]

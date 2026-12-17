@@ -26,4 +26,3 @@ Bytes sin cifrar, de `tests/fixtures/gameserver/server-login-result-f101.hex`:
 ```text
 C1 05 F1 01 01
 ```
-

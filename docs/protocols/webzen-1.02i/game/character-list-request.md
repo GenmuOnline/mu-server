@@ -25,4 +25,3 @@ Bytes sin cifrar, de `tests/fixtures/gameserver/client-char-list-request-f300.he
 ```text
 C1 04 F3 00
 ```
-

@@ -1,6 +1,6 @@
 //! Keeps the world's row in the database: announces it, renews it while it lives and retires it when it stops.
 
-use std::time::Duration;
+use std::{future::pending, time::Duration};
 
 use storage::{Announcement, Database, Renewal, RunId, StorageError, WorldAnnouncement};
 use tokio::sync::watch;
@@ -53,15 +53,24 @@ impl Registration {
             Self::Retired => "retired",
         }
     }
+
+    fn unavailable(error: &StorageError) -> Self {
+        match error {
+            StorageError::Unavailable(_) => Self::Unreachable,
+            StorageError::Failed(_) => Self::Refused,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// It was asked to stop, and the world is retired.
+    /// It was asked to stop and retired the world if it owned it.
     Stopped,
+    /// The database failed to clear sessions or retire the world when asked to stop.
+    CleanupFailed(StorageError),
     /// Another run announced this world number: this one must stop.
     Replaced,
-    /// The database refused the announcement, so the world was never listed.
+    /// The database refused the announcement or its preparation.
     Refused(StorageError),
 }
 
@@ -74,17 +83,28 @@ pub struct Registry {
 }
 
 impl Registry {
-    pub async fn run(self, shutdown: CancellationToken) -> Outcome {
-        match self.announce(&shutdown).await {
-            Ok(run) => self.renew_until_the_end(run, &shutdown).await,
-            Err(early) => early,
+    pub async fn run(mut self, shutdown: CancellationToken) -> Outcome {
+        let run = match self.announce(&shutdown).await {
+            Ok(run) => run,
+            Err(early) => return early,
+        };
+        if let Err(early) = self.prepare(run, &shutdown).await {
+            return early;
         }
+        if !shutdown.is_cancelled() {
+            self.announce_ready();
+        }
+        self.renew_until_the_end(run, &shutdown).await
     }
 
     /// Ends early with `Stopped` when the stop comes first, or with `Refused` when trying again cannot help.
     async fn announce(&self, shutdown: &CancellationToken) -> Result<RunId, Outcome> {
         loop {
-            let wait = match self.try_to_announce().await {
+            let wait = match self
+                .database
+                .announce_world(&self.world, self.settings.takeover_after)
+                .await
+            {
                 Ok(Announcement::Started(run)) => return Ok(run),
                 Ok(Announcement::Occupied { retry_after }) => {
                     self.registration.send_replace(Registration::Waiting);
@@ -111,57 +131,84 @@ impl Registry {
         Outcome::Refused(refusal)
     }
 
-    async fn try_to_announce(&self) -> Result<Announcement, StorageError> {
-        let result = self
-            .database
-            .announce_world(&self.world, self.settings.takeover_after)
-            .await?;
-        if let Announcement::Started(_) = result {
-            self.registration.send_replace(Registration::Registered);
-            info!(
-                world = self.world.id.number(),
-                name = self.world.name,
-                "world announced"
-            );
-        }
-        Ok(result)
+    async fn prepare(&self, run: RunId, shutdown: &CancellationToken) -> Result<(), Outcome> {
+        let verified = tokio::select! {
+            biased;
+            () = shutdown.cancelled() => return Err(self.stop(run).await),
+            verified = self.verify_clean_ownership(run) => verified,
+        };
+        self.finish_preparation(run, verified).await
     }
 
-    async fn renew_until_the_end(&self, run: RunId, shutdown: &CancellationToken) -> Outcome {
+    async fn finish_preparation(&self, run: RunId, verified: Result<Renewal, StorageError>) -> Result<(), Outcome> {
+        match verified {
+            Ok(Renewal::Renewed) => Ok(()),
+            Ok(Renewal::Replaced) => Err(self.replaced()),
+            Err(refusal) => {
+                let _ = self.retire(run).await;
+                Err(self.refused(refusal))
+            }
+        }
+    }
+
+    async fn verify_clean_ownership(&self, run: RunId) -> Result<Renewal, StorageError> {
+        self.database.clear_sessions_of(self.world.id, run).await?;
+        // Zero cleared sessions also means the run may have lost ownership.
+        self.renew_presence(run, Presence::CLOSED).await
+    }
+
+    fn announce_ready(&self) {
+        self.registration.send_replace(Registration::Registered);
+        info!(
+            world = self.world.id.number(),
+            name = self.world.name,
+            "world announced"
+        );
+    }
+
+    async fn renew_until_the_end(&mut self, run: RunId, shutdown: &CancellationToken) -> Outcome {
         let every = self.settings.renew_every;
         let mut ticks = interval_at(tokio::time::Instant::now() + every, every);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tokio::select! {
+                biased;
                 () = shutdown.cancelled() => break,
-                _ = ticks.tick() => {}
+                _ = ticks.tick() => {},
+                () = presence_changed(&mut self.presence) => {},
             }
             if self.renew(run).await == Some(Renewal::Replaced) {
-                self.registration.send_replace(Registration::Replaced);
-                return Outcome::Replaced;
+                return self.replaced();
             }
         }
-        self.retire(run).await;
-        Outcome::Stopped
+        self.stop(run).await
     }
 
-    /// `None` while the database does not answer.
-    async fn renew(&self, run: RunId) -> Option<Renewal> {
-        let presence = *self.presence.borrow();
-        let renewal = self
-            .database
-            .renew_world(self.world.id, run, presence.player_count, presence.is_accepting_players)
-            .await;
-        match renewal {
-            Ok(renewal) => {
+    async fn renew(&mut self, run: RunId) -> Option<Renewal> {
+        let presence = *self.presence.borrow_and_update();
+        match self.renew_presence(run, presence).await {
+            Ok(Renewal::Renewed) => {
                 self.note_answering();
-                Some(renewal)
+                Some(Renewal::Renewed)
             }
+            Ok(Renewal::Replaced) => Some(Renewal::Replaced),
             Err(error) => {
                 self.note_trouble(&error);
                 None
             }
         }
+    }
+
+    async fn renew_presence(&self, run: RunId, presence: Presence) -> Result<Renewal, StorageError> {
+        self.database
+            .renew_world(self.world.id, run, presence.player_count, presence.is_accepting_players)
+            .await
+    }
+
+    fn replaced(&self) -> Outcome {
+        self.registration.send_replace(Registration::Replaced);
+        warn!(world = self.world.id.number(), "another run took the world");
+        Outcome::Replaced
     }
 
     fn note_answering(&self) {
@@ -175,21 +222,69 @@ impl Registry {
 
     /// Once per change, so a database that stays down or keeps refusing does not fill the log.
     fn note_trouble(&self, error: &StorageError) {
-        let now = match error {
-            StorageError::Unavailable(_) => Registration::Unreachable,
-            StorageError::Failed(_) => Registration::Refused,
-        };
+        let now = Registration::unavailable(error);
         let before = self.registration.send_replace(now);
         if before != now {
             warn!(%error, "cannot renew the world; its row grows older and the login server will show it closed");
         }
     }
 
-    async fn retire(&self, run: RunId) {
-        let retired = self.database.retire_world(self.world.id, run).await;
-        note_retirement(self.world.id.number(), retired.as_ref().err());
-        self.registration.send_replace(Registration::Retired);
+    async fn stop(&self, run: RunId) -> Outcome {
+        match self.renew_presence(run, Presence::CLOSED).await {
+            Ok(Renewal::Renewed) => {}
+            Ok(Renewal::Replaced) => return self.replaced(),
+            Err(error) => note_closing_failure(self.world.id.number(), &error),
+        }
+        self.clear_and_retire(run).await
     }
+
+    async fn clear_and_retire(&self, run: RunId) -> Outcome {
+        let cleared = self.database.clear_sessions_of(self.world.id, run).await;
+        if let Err(error) = &cleared {
+            note_session_cleanup_failure(self.world.id.number(), error);
+        }
+        let retired = self.retire(run).await;
+        self.registration.send_replace(
+            retired
+                .as_ref()
+                .map_or_else(Registration::unavailable, |_| Registration::Retired),
+        );
+        retired
+            .and(cleared)
+            .map_or_else(Outcome::CleanupFailed, |_| Outcome::Stopped)
+    }
+
+    async fn retire(&self, run: RunId) -> Result<(), StorageError> {
+        let result = self.database.retire_world(self.world.id, run).await;
+        note_retirement(self.world.id.number(), result.as_ref());
+        result
+    }
+}
+
+async fn presence_changed(presence: &mut watch::Receiver<Presence>) {
+    if presence.changed().await.is_err() {
+        // A closed watch leaves only the scheduled renewals.
+        pending::<()>().await;
+    }
+}
+
+fn note_session_cleanup_failure(world: i16, error: &StorageError) {
+    warn!(%error, world, "cannot clear the world's sessions");
+}
+
+fn note_closing_failure(world: i16, error: &StorageError) {
+    warn!(%error, world, "cannot mark the world closed before clearing its sessions");
+}
+
+fn note_retirement(world: i16, result: Result<&(), &StorageError>) {
+    match result {
+        Ok(()) => info!(world, "world retired"),
+        Err(error) => note_retirement_failure(world, error),
+    }
+}
+
+fn note_retirement_failure(world: i16, error: &StorageError) {
+    warn!(%error, world, "cannot retire the world; it shows closed when its time runs out");
 }
 
 fn note_answers_again() {
@@ -198,21 +293,6 @@ fn note_answers_again() {
 
 fn note_takes_renewals_again() {
     info!("the database takes the renewals again");
-}
-
-fn note_retirement(world: i16, failure: Option<&StorageError>) {
-    match failure {
-        None => note_retired(world),
-        Some(error) => note_not_retired(error),
-    }
-}
-
-fn note_retired(world: i16) {
-    info!(world, "world retired");
-}
-
-fn note_not_retired(error: &StorageError) {
-    warn!(%error, "cannot retire the world; it shows closed when its time runs out");
 }
 
 fn note_occupied(world: &WorldAnnouncement, retry_after: Duration) {

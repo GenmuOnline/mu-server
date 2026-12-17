@@ -129,6 +129,12 @@ impl World {
         Some((player.map, map.players.get(player.local)?.cell))
     }
 
+    /// Looks up a player's current facing.
+    pub fn facing(&self, player: PlayerId) -> Option<Direction> {
+        let map = self.maps.get(&player.map)?;
+        Some(map.players.get(player.local)?.facing)
+    }
+
     /// Reports whether a player is standing in a safe zone.
     pub fn is_in_a_safe_zone(&self, player: PlayerId) -> bool {
         let Some(map) = self.maps.get(&player.map) else {

@@ -52,6 +52,8 @@ mod tests {
     fn world(listed: bool) -> WorldConfig {
         WorldConfig {
             id: 3,
+            generation: "generations/season-1".into(),
+            content_settings: None,
             name: "Main".into(),
             host: "192.0.2.10".into(),
             max_players: NonZeroU32::new(1000).expect("not zero"),

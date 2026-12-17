@@ -2,7 +2,14 @@
 
 pub mod connect;
 pub mod game;
+mod notice;
 mod profile;
 mod walk;
 
 pub use profile::{HIGHEST_WORLD_CODE, NAME};
+
+/// Character slots that the client can display per account.
+pub const MAX_CHARACTER_SLOTS: usize = 5;
+
+/// Capacity in bytes of a character name in the client.
+pub const MAX_CHARACTER_NAME_BYTES: usize = 10;

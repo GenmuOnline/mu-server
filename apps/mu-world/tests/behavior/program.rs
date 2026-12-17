@@ -1,43 +1,56 @@
-use std::io::{Read, Write};
+use std::fs;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use sqlx::PgPool;
 
-use crate::support::{database_of, url_of, world_0};
+use crate::support::{
+    WAIT, WORLD, config_text, database_of, free_address, live_world, open_session, session_count, url_of,
+    wait_for_listed, world_0,
+};
 
 const DATABASE_VARIABLE: &str = "MU_WORLD_BEHAVIOR_DATABASE_URL";
-const WAIT: Duration = Duration::from_secs(10);
+const REGISTRY: &str = "[registry]\nrenew_seconds = 1\ntakeover_seconds = 3\n";
+const COUNTDOWN: &str = "[registry]\nrenew_seconds = 90\ntakeover_seconds = 120\n\n\
+                         [shutdown]\nnotice = \"Cerrará en {seconds} s\"\n";
 
 struct Running {
     child: Child,
     scratch: PathBuf,
+    address: SocketAddr,
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.scratch);
+        let _ = fs::remove_dir_all(&self.scratch);
     }
 }
 
-fn config_text() -> String {
-    format!(
-        "[world]\nid = 0\nname = \"Main\"\nhost = \"192.0.2.10\"\nmax_players = 100\nlisted = true\n\n\
-         [client]\nlisten = \"127.0.0.1:55901\"\n\n[registry]\nrenew_seconds = 1\ntakeover_seconds = 3\n\n\
-         [database]\nurl_env = \"{DATABASE_VARIABLE}\"\n"
-    )
+fn start(name: &str, database_url: Option<&str>) -> Running {
+    start_with(name, database_url, REGISTRY)
 }
 
-fn start(name: &str, database_url: Option<&str>) -> Running {
+fn start_with(name: &str, database_url: Option<&str>, settings: &str) -> Running {
     let scratch = std::env::temp_dir().join(format!("mu-world-program-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&scratch).expect("temp dir");
+    fs::create_dir_all(&scratch).expect("temp dir");
     let config = scratch.join("mu-world.toml");
-    std::fs::write(&config, config_text()).expect("write config");
+    let address = free_address();
+    fs::write(
+        &config,
+        format!(
+            "{}\n{settings}\n[database]\nurl_env = \"{DATABASE_VARIABLE}\"\n",
+            config_text(address)
+        ),
+    )
+    .expect("write config");
     let mut command = Command::new(env!("CARGO_BIN_EXE_mu-world"));
     command
+        .current_dir(&scratch)
         .arg("--config")
         .arg(&config)
         .env_remove(DATABASE_VARIABLE)
@@ -48,7 +61,11 @@ fn start(name: &str, database_url: Option<&str>) -> Running {
         command.env(DATABASE_VARIABLE, url);
     }
     let child = command.spawn().expect("start mu-world");
-    Running { child, scratch }
+    Running {
+        child,
+        scratch,
+        address,
+    }
 }
 
 fn type_into(running: &mut Running, text: &str) {
@@ -80,16 +97,8 @@ fn read_stderr(running: &mut Running) -> String {
     error
 }
 
-async fn wait_until_listed(pool: &PgPool) {
-    let database = database_of(pool).await;
-    let started = Instant::now();
-    while world_0(&database)
-        .await
-        .is_none_or(|world| world.seconds_since_seen.is_none())
-    {
-        assert!(started.elapsed() < WAIT, "the world never appeared in the table");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+async fn wait_until_open(pool: &PgPool) {
+    wait_for_listed(&database_of(pool).await, |world| world.is_accepting_players).await;
 }
 
 async fn assert_left_closed(pool: &PgPool) {
@@ -119,12 +128,20 @@ fn read_stdout(running: &mut Running) -> String {
 }
 
 #[sqlx::test]
-async fn is_listed_closed_and_empty_once_it_starts(pool: PgPool) {
-    let _running = start("listed", Some(&url_of(&pool)));
+async fn clears_its_sessions_and_only_then_is_listed_open(pool: PgPool) {
+    let database = database_of(&pool).await;
+    let old = live_world(&database, "Old", Duration::from_secs(3)).await;
+    open_session(&database).await;
+    database.retire_world(WORLD, old).await.expect("retire the old run");
 
-    wait_until_listed(&pool).await;
+    let mut cleanup_blocked = pool.begin().await.expect("begin transaction");
+    sqlx::query("LOCK TABLE account_sessions IN SHARE MODE")
+        .execute(&mut *cleanup_blocked)
+        .await
+        .expect("hold startup cleanup until the world is listed");
+    let mut running = start("listed", Some(&url_of(&pool)));
 
-    let listed = world_0(&database_of(&pool).await).await.expect("listed");
+    let listed = wait_for_listed(&database, |world| world.name == "Main").await;
     assert_eq!(
         (
             listed.name.as_str(),
@@ -132,15 +149,23 @@ async fn is_listed_closed_and_empty_once_it_starts(pool: PgPool) {
             listed.port,
             listed.max_players
         ),
-        ("Main", "192.0.2.10", 55901, 100)
+        ("Main", "192.0.2.10", running.address.port(), 100)
     );
     assert_eq!((listed.player_count, listed.is_accepting_players), (0, false));
+    assert_eq!(session_count(&pool).await, 1);
+    assert_refuses_tcp(running.address);
+
+    cleanup_blocked.commit().await.expect("allow startup cleanup");
+    wait_for_listed(&database, |world| world.is_accepting_players).await;
+    assert_eq!(session_count(&pool).await, 0);
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
 }
 
 #[sqlx::test]
 async fn quit_stops_it_and_leaves_the_world_closed(pool: PgPool) {
     let mut running = start("quit", Some(&url_of(&pool)));
-    wait_until_listed(&pool).await;
+    wait_until_open(&pool).await;
 
     type_into(&mut running, "quit\n");
 
@@ -149,8 +174,43 @@ async fn quit_stops_it_and_leaves_the_world_closed(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn shutdown_records_that_the_world_stopped_in_the_log_file(pool: PgPool) {
+    let settings = format!("{REGISTRY}\n[log]\ndirectory = \"logs\"\n");
+    let mut running = start_with("shutdown-log", Some(&url_of(&pool)), &settings);
+    wait_until_open(&pool).await;
+
+    type_into(&mut running, "shutdown\n");
+
+    assert!(wait_for_exit(&mut running).success());
+    let entries = fs::read_dir(running.scratch.join("logs")).expect("the configured log directory");
+    let events: String = entries
+        .map(|entry| fs::read_to_string(entry.expect("log entry").path()).expect("read log file"))
+        .collect();
+    assert!(events.contains(r#""message":"stopped""#), "{events}");
+}
+
+#[sqlx::test]
+async fn shutdown_reports_a_session_cleanup_failure(pool: PgPool) {
+    let mut running = start("shutdown-cleanup-failure", Some(&url_of(&pool)));
+    wait_until_open(&pool).await;
+    sqlx::query("ALTER TABLE account_sessions RENAME TO unavailable_sessions")
+        .execute(&pool)
+        .await
+        .expect("the database refuses session cleanup");
+
+    type_into(&mut running, "shutdown\n");
+
+    assert!(!wait_for_exit(&mut running).success());
+    let error = read_stderr(&mut running);
+    assert!(error.contains("cannot clean up the world"), "{error}");
+    assert!(error.contains("clear_sessions_of"), "{error}");
+    assert_left_closed(&pool).await;
+}
+
+#[sqlx::test]
 async fn piped_help_lists_world_commands_and_passes_input_to_the_parser(pool: PgPool) {
     let mut running = start("piped-help", Some(&url_of(&pool)));
+    wait_until_open(&pool).await;
     type_into(&mut running, "help\ns\nshutdown soon\nshutdown\n");
     assert!(wait_for_exit(&mut running).success());
 
@@ -159,6 +219,7 @@ async fn piped_help_lists_world_commands_and_passes_input_to_the_parser(pool: Pg
         answers.lines().any(|line| line.starts_with("shutdown [seconds]")),
         "{answers}"
     );
+    assert!(answers.lines().any(|line| line.starts_with("players ")), "{answers}");
     assert!(answers.contains("unknown command `s`"), "{answers}");
     assert!(answers.contains("`soon` is not a number of seconds"), "{answers}");
     for absent in ["account", "worlds", "\x1b", "❯", "Tab  Complete"] {
@@ -170,7 +231,7 @@ async fn piped_help_lists_world_commands_and_passes_input_to_the_parser(pool: Pg
 #[sqlx::test]
 async fn a_shutdown_with_seconds_stops_it_after_them(pool: PgPool) {
     let mut running = start("shutdown", Some(&url_of(&pool)));
-    wait_until_listed(&pool).await;
+    wait_until_open(&pool).await;
 
     type_into(&mut running, "shutdown 1\n");
     let asked = Instant::now();
@@ -180,10 +241,80 @@ async fn a_shutdown_with_seconds_stops_it_after_them(pool: PgPool) {
     assert_left_closed(&pool).await;
 }
 
+fn assert_refuses_tcp(address: SocketAddr) {
+    let refused = TcpStream::connect_timeout(&address, WAIT).expect_err("the listener refuses TCP");
+    assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
+}
+
+fn connect_client(address: SocketAddr) -> TcpStream {
+    let mut client = TcpStream::connect_timeout(&address, WAIT).expect("the open world accepts TCP");
+    client.set_read_timeout(Some(WAIT)).expect("bound client reads");
+    let mut greeting = [0; 12];
+    client.read_exact(&mut greeting).expect("receive the connect greeting");
+    assert_eq!(greeting, *b"\xc1\x0c\xf1\x00\x01\x12\xc010209");
+    client
+}
+
+fn read_countdown_notice(client: &mut TcpStream) -> Vec<u8> {
+    let mut header = [0; 4];
+    client.read_exact(&mut header).expect("receive the countdown notice");
+    assert_eq!((header[0], header[2], header[3]), (0xc1, 0x0d, 1));
+    let mut body = vec![0; usize::from(header[1]).checked_sub(4).expect("valid packet length")];
+    client.read_exact(&mut body).expect("receive the complete notice");
+    body[9..].to_vec()
+}
+
+#[sqlx::test]
+async fn a_shutdown_with_a_countdown_refuses_new_connections_at_once(pool: PgPool) {
+    let database = database_of(&pool).await;
+    let mut running = start_with("countdown", Some(&url_of(&pool)), COUNTDOWN);
+    wait_for_listed(&database, |world| world.is_accepting_players).await;
+    let mut client = connect_client(running.address);
+
+    type_into(&mut running, "shutdown 30\n");
+
+    assert_eq!(read_countdown_notice(&mut client), b"Cerrar\xe1 en 30 s\0");
+    assert_refuses_tcp(running.address);
+    wait_for_listed(&database, |world| !world.is_accepting_players).await;
+    assert!(running.child.try_wait().expect("wait").is_none(), "mu-world stopped");
+
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+    client
+        .read_to_end(&mut Vec::new())
+        .expect("the existing connection closes");
+    assert_left_closed(&pool).await;
+}
+
+#[sqlx::test]
+async fn the_final_countdown_reaches_the_connected_client_before_shutdown(pool: PgPool) {
+    let mut running = start_with("last-notice", Some(&url_of(&pool)), COUNTDOWN);
+    wait_until_open(&pool).await;
+    let mut client = connect_client(running.address);
+    type_into(&mut running, "shutdown 2\n");
+
+    assert_eq!(read_countdown_notice(&mut client), b"Cerrar\xe1 en 2 s\0");
+    assert_eq!(read_countdown_notice(&mut client), b"Cerrar\xe1 en 1 s\0");
+    assert!(wait_for_exit(&mut running).success());
+    assert_left_closed(&pool).await;
+}
+
+#[sqlx::test]
+async fn players_reports_the_number_of_players_in_the_world(pool: PgPool) {
+    let mut running = start("players", Some(&url_of(&pool)));
+    wait_until_open(&pool).await;
+
+    type_into(&mut running, "players\nquit\n");
+
+    assert!(wait_for_exit(&mut running).success());
+    let answers = read_stdout(&mut running);
+    assert!(answers.lines().any(|line| line == "players: 0 of 100"), "{answers}");
+}
+
 #[sqlx::test]
 async fn a_shutdown_past_the_longest_countdown_is_refused_and_the_world_keeps_running(pool: PgPool) {
     let mut running = start("far-shutdown", Some(&url_of(&pool)));
-    wait_until_listed(&pool).await;
+    wait_until_open(&pool).await;
 
     type_into(&mut running, "shutdown 3601\nshutdown 18446744073709551615\n");
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -196,14 +327,18 @@ async fn a_shutdown_past_the_longest_countdown_is_refused_and_the_world_keeps_ru
 }
 
 #[sqlx::test]
-async fn the_terminate_signal_leaves_the_world_closed(pool: PgPool) {
+async fn sigterm_leaves_no_session_and_the_world_listed_closed(pool: PgPool) {
     let mut running = start("terminate", Some(&url_of(&pool)));
-    wait_until_listed(&pool).await;
+    wait_until_open(&pool).await;
+
+    open_session(&database_of(&pool).await).await;
+    assert_eq!(session_count(&pool).await, 1);
 
     send_terminate(&running);
 
     assert!(wait_for_exit(&mut running).success());
     assert_left_closed(&pool).await;
+    assert_eq!(session_count(&pool).await, 0);
 }
 
 #[sqlx::test]
@@ -243,15 +378,12 @@ async fn does_not_start_when_another_world_has_its_name_and_says_why(pool: PgPoo
 #[sqlx::test]
 async fn the_world_a_live_one_holds_is_not_taken_by_a_new_program(pool: PgPool) {
     let database = database_of(&pool).await;
-    let first = crate::support::live_world(&database, "First", Duration::from_secs(3)).await;
+    let first = live_world(&database, "First", Duration::from_secs(3)).await;
     let mut second = start("second", Some(&url_of(&pool)));
 
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(2) {
-        database
-            .renew_world(crate::support::WORLD, first, 4, true)
-            .await
-            .expect("renew");
+        database.renew_world(WORLD, first, 4, true).await.expect("renew");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 
@@ -260,8 +392,14 @@ async fn the_world_a_live_one_holds_is_not_taken_by_a_new_program(pool: PgPool) 
         second.child.try_wait().expect("wait").is_none(),
         "the second program stopped"
     );
-    type_into(&mut second, "quit\n");
+    type_into(&mut second, "status\nquit\n");
     assert!(wait_for_exit(&mut second).success());
+    let answers = read_stdout(&mut second);
+    assert!(answers.contains("registration: waiting"), "{answers}");
+    assert!(
+        answers.contains("players: 0 of 100, not accepting players"),
+        "{answers}"
+    );
     assert_eq!(world_0(&database).await.expect("listed").name, "First");
 }
 

@@ -16,6 +16,6 @@ pub use files::open_files_limit;
 pub use limits::Limits;
 pub use logging::{LogError, LogGuard, LogSettings, start_logging};
 pub use outbox::{Outbox, PushRefused};
-pub use serve::{Flow, Service, Session, Transport, serve};
+pub use serve::{Connections, Flow, Service, Session, Transport, accept_until, serve};
 pub use shutdown::termination_requested;
 pub use stats::{CloseReason, Stats};
