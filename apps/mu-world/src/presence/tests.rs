@@ -176,3 +176,33 @@ async fn a_character_cannot_be_resumed_after_its_grace_expires_during_the_databa
     assert_eq!(claim, Ok(()));
     assert!(!grace_is_open(expires));
 }
+
+#[test]
+fn replacing_a_playing_connection_is_counted_once_even_if_its_character_is_resumed() {
+    let cuts = super::Cuts::default();
+    let replaced = super::Cut::Replaced { last_message: None };
+    cuts.count_cut(replaced);
+    cuts.finish_retention(replaced, true);
+    assert_eq!(
+        cuts.counts(),
+        super::CutCounts {
+            replaced: 1,
+            ..super::CutCounts::default()
+        }
+    );
+}
+
+#[test]
+fn expiration_does_not_count_a_replaced_connection_twice() {
+    let cuts = super::Cuts::default();
+    let replaced = super::Cut::Replaced { last_message: None };
+    cuts.count_cut(replaced);
+    cuts.finish_retention(replaced, false);
+    assert_eq!(
+        cuts.counts(),
+        super::CutCounts {
+            replaced: 1,
+            ..super::CutCounts::default()
+        }
+    );
+}

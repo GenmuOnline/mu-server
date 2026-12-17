@@ -244,7 +244,7 @@ impl Session for GameSession {
     }
 
     fn cancel_on_disconnect(&self) -> bool {
-        matches!(self.state, State::Greeted { .. })
+        matches!(self.state, State::Greeted { .. } | State::LoggedIn(_, _, None))
     }
 
     fn disconnected(&mut self, reason: CloseReason) {

@@ -144,6 +144,53 @@ async fn another_accounts_character_cannot_be_entered(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn disconnecting_during_selection_never_shows_a_player_to_neighbors(pool: PgPool) {
+    seed(&pool, "Second", "Watcher", NEAR_CELL).await;
+    let (running, mut player) = one_player(&pool, "disconnect-during-selection", OPEN_CELL, false).await;
+    let mut watcher = Player::login(&running, "Second", false).await;
+    watcher.enter("Watcher", NEAR_CELL).await;
+
+    let mut lock = pool.begin().await.expect("start the row lock transaction");
+    sqlx::query(
+        "SELECT account_sessions.account_id FROM account_sessions
+         JOIN accounts ON accounts.id = account_sessions.account_id
+         WHERE accounts.login_name = 'Player' FOR UPDATE OF account_sessions",
+    )
+    .fetch_one(&mut *lock)
+    .await
+    .expect("lock the entering player's session");
+
+    player.select("Knight").await;
+    wait_for_lock(&pool, "%FOR NO KEY UPDATE OF accounts, account_sessions%").await;
+    drop(player);
+    wait_for_lock(&pool, "DELETE FROM account_sessions WHERE token = $1").await;
+    lock.commit().await.expect("release the session row");
+
+    watcher.client.expect_silence(Duration::from_millis(500)).await;
+}
+
+async fn wait_for_lock(pool: &PgPool, query_pattern: &str) {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1)",
+            )
+            .bind(query_pattern)
+            .fetch_one(pool)
+            .await
+            .expect("check that the world is waiting for the row lock");
+            if blocked {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("query did not wait for the session row: {query_pattern}"));
+}
+
+#[sqlx::test]
 async fn two_players_near_each_other_see_each_other(pool: PgPool) {
     let _neighbors = neighbors(&pool, "nearby-players", OPEN_CELL).await;
 }
@@ -283,4 +330,32 @@ async fn in_a_safe_zone_it_leaves_after_10_seconds(pool: PgPool) {
         departed.elapsed()
     );
     let _signed_in_again = Player::login(&running, "Player", false).await;
+}
+
+#[sqlx::test]
+async fn empty_mana_is_preserved_on_entry(pool: PgPool) {
+    let (_running, mut player) = one_player(&pool, "empty-mana", OPEN_CELL, false).await;
+    sqlx::query("UPDATE characters SET current_mana = 0 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    player.select("Knight").await;
+    let entry = player.client.receive().await;
+    assert_eq!(&entry.as_bytes()[30..34], &[0, 0, 20, 0]);
+}
+
+#[sqlx::test]
+async fn a_replaced_session_cannot_resume_a_retained_player(pool: PgPool) {
+    let (running, mut player) = one_player(&pool, "replaced-while-selecting", OPEN_CELL, false).await;
+    player.enter("Knight", OPEN_CELL).await;
+    drop(player);
+
+    let mut returned = Player::login(&running, "Player", false).await;
+    let replaced = sqlx::query("UPDATE account_sessions SET token = gen_random_uuid()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(replaced.rows_affected(), 1);
+    returned.select("Knight").await;
+    returned.client.expect_closed(WAIT).await;
 }

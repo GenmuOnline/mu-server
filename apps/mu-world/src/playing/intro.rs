@@ -111,7 +111,7 @@ fn entry_packet(character: &StoredCharacter, position: PlayerPosition, class: &C
         energy: character.energy,
         life: resource_word(character.current_health.max(1.0).min(max_life)),
         max_life: resource_word(max_life),
-        mana: resource_word(character.current_mana.max(1.0).min(max_mana)),
+        mana: resource_word(character.current_mana.min(max_mana)),
         max_mana: resource_word(max_mana),
         bp: max_bp / 2,
         max_bp,

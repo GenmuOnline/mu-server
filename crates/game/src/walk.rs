@@ -53,6 +53,9 @@ impl Walk {
                 facing: direction,
             });
         }
+        if let Some(last) = steps.back_mut() {
+            last.facing = path.facing;
+        }
         Some((origin, Self { steps }))
     }
 

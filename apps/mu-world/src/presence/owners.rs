@@ -84,14 +84,16 @@ impl Playing {
 
 pub(super) struct Detached {
     pub(super) played: Arc<Played>,
+    pub(super) cut: Cut,
     pub(super) expires: Instant,
     pub(super) alarm: CancellationToken,
 }
 
 impl Detached {
-    pub(super) fn new(played: Arc<Played>, expires: Instant) -> Self {
+    pub(super) fn new(played: Arc<Played>, cut: Cut, expires: Instant) -> Self {
         Self {
             played,
+            cut,
             expires,
             alarm: CancellationToken::new(),
         }
