@@ -40,6 +40,12 @@ pub(super) enum Phase {
     Inventory,
 }
 
+#[derive(Default)]
+pub(super) struct Handshake {
+    pub(super) connect: Option<Duration>,
+    pub(super) greeting: Option<Duration>,
+}
+
 pub(super) struct Entry {
     pub(super) login: Duration,
     pub(super) enter: Duration,
@@ -52,11 +58,18 @@ pub(super) struct Player {
 }
 
 impl Player {
-    pub(super) async fn enter(address: SocketAddr, character: Character, mode: Mode) -> Result<(Self, Entry), Failure> {
+    pub(super) async fn enter(
+        address: SocketAddr,
+        character: Character,
+        mode: Mode,
+    ) -> (Handshake, Result<(Self, Entry), Failure>) {
         let mut phase = Phase::Connect;
-        timeout(LOGIN_LIMIT, Self::try_enter(address, character, mode, &mut phase))
+        let mut handshake = Handshake::default();
+        let attempt = Self::try_enter(address, character, mode, &mut phase, &mut handshake);
+        let result = timeout(LOGIN_LIMIT, attempt)
             .await
-            .map_err(|_| Failure::Deadline(phase))?
+            .unwrap_or(Err(Failure::Deadline(phase)));
+        (handshake, result)
     }
 
     async fn try_enter(
@@ -64,18 +77,22 @@ impl Player {
         character: Character,
         mode: Mode,
         phase: &mut Phase,
+        handshake: &mut Handshake,
     ) -> Result<(Self, Entry), Failure> {
         assert!(
             address.ip().is_loopback(),
             "load clients use the world fixture's loopback address"
         );
-        let started = Instant::now();
         let buffer = (mode == Mode::Nonreading).then_some(NONREADING_BUFFER);
+        let started = Instant::now();
         let mut wire = Wire::connect(address, true, buffer)
             .await
             .map_err(|_| Failure::Connection)?;
+        let connected = Instant::now();
+        handshake.connect = Some(connected - started);
         *phase = Phase::Greeting;
         let key = greeting_key(&mut wire).await?;
+        handshake.greeting = Some(connected.elapsed());
         *phase = Phase::Login;
         let login_started = Instant::now();
         send(&mut wire, login_packet(&character.name, PASSWORD, b"10209", true))
