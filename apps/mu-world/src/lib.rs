@@ -8,6 +8,7 @@ pub mod program;
 pub mod registry;
 pub mod report;
 
+mod login;
 mod name_pattern;
 mod profile;
 mod server;

@@ -947,6 +947,7 @@ dependencies = [
 name = "mu-world"
 version = "0.1.0"
 dependencies = [
+ "argon2",
  "config",
  "content",
  "game",

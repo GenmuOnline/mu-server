@@ -17,10 +17,10 @@ const REGISTRY: &str = "[registry]\nrenew_seconds = 1\ntakeover_seconds = 3\n";
 const COUNTDOWN: &str = "[registry]\nrenew_seconds = 90\ntakeover_seconds = 120\n\n\
                          [shutdown]\nnotice = \"Cerrará en {seconds} s\"\n";
 
-struct Running {
+pub(super) struct Running {
     child: Child,
-    scratch: PathBuf,
-    address: SocketAddr,
+    pub(super) scratch: PathBuf,
+    pub(super) address: SocketAddr,
 }
 
 impl Drop for Running {
@@ -36,6 +36,12 @@ fn start(name: &str, database_url: Option<&str>) -> Running {
 }
 
 fn start_with(name: &str, database_url: Option<&str>, settings: &str) -> Running {
+    spawn(name, database_url, |address| {
+        format!("{}\n{settings}", config_text(address))
+    })
+}
+
+pub(super) fn spawn(name: &str, database_url: Option<&str>, config_text: impl FnOnce(SocketAddr) -> String) -> Running {
     let scratch = std::env::temp_dir().join(format!("mu-world-program-{}-{name}", std::process::id()));
     fs::create_dir_all(&scratch).expect("temp dir");
     let config = scratch.join("mu-world.toml");
@@ -43,7 +49,7 @@ fn start_with(name: &str, database_url: Option<&str>, settings: &str) -> Running
     fs::write(
         &config,
         format!(
-            "{}\n{settings}\n[database]\nurl_env = \"{DATABASE_VARIABLE}\"\n",
+            "{}\n[database]\nurl_env = \"{DATABASE_VARIABLE}\"\n",
             config_text(address)
         ),
     )
@@ -68,13 +74,13 @@ fn start_with(name: &str, database_url: Option<&str>, settings: &str) -> Running
     }
 }
 
-fn type_into(running: &mut Running, text: &str) {
+pub(super) fn type_into(running: &mut Running, text: &str) {
     let stdin = running.child.stdin.as_mut().expect("piped stdin");
     stdin.write_all(text.as_bytes()).expect("type");
     stdin.flush().expect("flush");
 }
 
-fn wait_for_exit(running: &mut Running) -> std::process::ExitStatus {
+pub(super) fn wait_for_exit(running: &mut Running) -> std::process::ExitStatus {
     let started = Instant::now();
     loop {
         if let Some(status) = running.child.try_wait().expect("wait") {
@@ -115,7 +121,7 @@ fn send_terminate(running: &Running) {
     assert!(status.success());
 }
 
-fn read_stdout(running: &mut Running) -> String {
+pub(super) fn read_stdout(running: &mut Running) -> String {
     let mut answers = String::new();
     running
         .child

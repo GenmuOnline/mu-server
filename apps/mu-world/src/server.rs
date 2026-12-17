@@ -12,7 +12,8 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
 use crate::config::Config;
-use crate::session::Clients;
+use crate::session::{Clients, Services};
+use storage::Database;
 
 pub(super) struct Server {
     clients: Clients,
@@ -24,12 +25,16 @@ pub(super) struct Server {
 }
 
 impl Server {
-    pub(super) async fn start(config: &Config) -> std::io::Result<Self> {
+    pub(super) async fn start(
+        registry: tokio::sync::watch::Sender<crate::registry::Presence>,
+        config: &Config,
+        database: Database,
+    ) -> std::io::Result<Self> {
         let socket = TcpListener::bind(config.client.listen).await?;
         let clients = Clients::new();
         let accepting = CancellationToken::new();
         let shutdown = CancellationToken::new();
-        let version = config.client.version.clone();
+        let services = Arc::new(Services::new(config, registry, database));
         let connected = clients.clone();
         let service = Service {
             transport: Transport {
@@ -42,7 +47,7 @@ impl Server {
         let listener = tokio::spawn(runtime::accept_until(
             socket,
             service,
-            move |_, outbox| connected.connect(outbox, &version),
+            move |address, outbox| connected.connect(address.ip(), outbox, services.clone()),
             accepting.clone(),
             shutdown.clone(),
         ));
@@ -144,7 +149,14 @@ mod tests {
         config.client.obfuscation = false;
         config.shutdown.timeout_seconds = 1.try_into().unwrap();
         config.limits.outbox_bytes = 16 * 1024 * 1024;
-        let server = Server::start(&config).await.unwrap();
+        let database = Database::connect_lazy("postgres://127.0.0.1/mu", (&config.database).into()).unwrap();
+        let server = Server::start(
+            tokio::sync::watch::channel(crate::registry::Presence::CLOSED).0,
+            &config,
+            database,
+        )
+        .await
+        .unwrap();
         let mut client = TcpStream::connect(address).await.unwrap();
         client.read_exact(&mut [0; 12]).await.unwrap();
         let packet = Notice { text: "x".repeat(240) }.write(TextEncoding::Ascii).unwrap();

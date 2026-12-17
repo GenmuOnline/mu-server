@@ -15,9 +15,11 @@ use crate::session::MAX_CONNECTIONS;
 
 mod generation;
 mod limits;
+mod login;
 
 pub use generation::{GenerationError, ProfileProblem};
 pub use limits::LimitsConfig;
+pub use login::LoginConfig;
 
 /// The maximum address length in the world address packet.
 const HOST_BYTES: usize = 15;
@@ -37,6 +39,8 @@ pub struct Config {
     pub shutdown: ShutdownConfig,
     #[serde(default)]
     pub limits: LimitsConfig,
+    #[serde(default)]
+    pub login: LoginConfig,
     #[serde(default)]
     pub log: LogConfig,
     #[serde(default)]
@@ -232,6 +236,12 @@ pub enum ConfigProblem {
     InvalidNotice(#[source] WriteError),
     #[error("limits.connections is {0}: the profile supports at most {MAX_CONNECTIONS} connections")]
     TooManyConnections(usize),
+    #[error("login.concurrent_password_checks is {0}: it exceeds the supported limit")]
+    TooManyPasswordChecks(usize),
+    #[error("login.database_notice is empty")]
+    EmptyDatabaseNotice,
+    #[error("login.database_notice: {0}")]
+    InvalidDatabaseNotice(#[source] WriteError),
     #[error("{field} exceeds the clock's supported duration")]
     ClockDuration { field: &'static str },
 }
@@ -265,6 +275,7 @@ fn check(config: &Config) -> Result<(), ConfigProblem> {
     check_world(&config.world)?;
     check_registry(&config.registry)?;
     config.client.check()?;
+    config.login.check(config.client.text_encoding)?;
     config.shutdown.check_notice(config.client.text_encoding)?;
     let connections = config.limits.connections.get();
     if connections > MAX_CONNECTIONS {
@@ -292,6 +303,12 @@ fn check_clock_durations(config: &Config) -> Result<(), ConfigProblem> {
         (
             "limits.first_request_seconds",
             Duration::from_secs(config.limits.first_request_seconds),
+        ),
+        ("login.timeout_seconds", config.login.timeout()),
+        ("login.failure_window_seconds", config.login.failure_window()),
+        (
+            "database.acquire_seconds",
+            Duration::from_secs(config.database.acquire_seconds.get()),
         ),
         ("limits.idle_seconds", Duration::from_secs(config.limits.idle_seconds)),
         ("limits.write_seconds", Duration::from_secs(config.limits.write_seconds)),
@@ -380,6 +397,7 @@ mod tests {
         assert_eq!(config.world.id, 0);
         assert_eq!(config.world.host, "192.0.2.10");
         assert_eq!(config.client.listen.port(), 55901);
+        assert_eq!(config.login, LoginConfig::default());
         assert_eq!(config.registry, RegistryConfig::default());
         assert_eq!(config.registry.renew_seconds.get(), 10);
         assert_eq!(config.registry.takeover_seconds.get(), 30);
@@ -463,11 +481,26 @@ mod tests {
                        generation = \"../generations/season-1\"\n\n\
                        [client]\nlisten = \"127.0.0.1:55902\"\n";
         let config = parse(minimal).expect("minimal file");
+        assert_eq!(config.login, LoginConfig::default());
         assert_eq!(config.registry, RegistryConfig::default());
         assert_eq!(config.shutdown, ShutdownConfig::default());
         assert_eq!(config.log, LogConfig::default());
         assert_eq!(config.console, ConsoleConfig::default());
         assert_eq!(config.database, DatabaseConfig::default());
+    }
+
+    #[test]
+    fn rejects_a_login_notice_the_client_cannot_read() {
+        let ascii = example_with("text_encoding = \"windows-1252\"", "text_encoding = \"ascii\"");
+        let text = ascii.replace(
+            "The database cannot check your account right now",
+            "Sesión no disponible",
+        );
+        let message = message_of(&text);
+        assert!(
+            message.contains("login.database_notice") && message.contains("ascii"),
+            "{message}"
+        );
     }
 
     #[test]

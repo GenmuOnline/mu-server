@@ -119,3 +119,18 @@ fn a_facing_that_does_not_fit_half_a_byte_is_not_written() {
     };
     assert!(moved.write().is_err());
 }
+
+#[test]
+fn a_keepalive_reports_the_client_tick_and_character_speeds() {
+    use protocol::profiles::webzen_1_02i::game::{self, ClientMessage, Keepalive};
+
+    let packet = packet_of(&[0xC3, 12, 0x0E, 0, 0x6A, 0xCC, 0, 1, 0x28, 3, 0x68, 2]).unwrap();
+    assert_eq!(
+        game::read(&packet, TextEncoding::Ascii).unwrap(),
+        Some(ClientMessage::Keepalive(Keepalive {
+            tick: 0x0100_CC6A,
+            attack_speed: 0x0328,
+            magic_speed: 0x0268,
+        }))
+    );
+}

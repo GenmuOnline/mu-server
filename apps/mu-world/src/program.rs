@@ -51,6 +51,7 @@ const PROGRAM: &str = "mu-world";
 
 struct Program<'a> {
     config: Config,
+    database: Database,
     log: &'a runtime::LogGuard,
     registration: watch::Receiver<Registration>,
     presence: watch::Sender<Presence>,
@@ -127,11 +128,12 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let database = open_database(&config).await?;
     announce_help();
     let shutdown = CancellationToken::new();
-    let (registration, presence, mut registry) = start_registering(&config, database, shutdown.clone());
+    let (registration, presence, mut registry) = start_registering(&config, database.clone(), shutdown.clone());
     let timeout = config.shutdown.timeout_seconds.get();
     let mut program = Program {
         simulation: Simulation::start(&config, generation),
         server: None,
+        database,
         config,
         log: &log,
         registration,
@@ -241,8 +243,8 @@ impl Program<'_> {
         if changed.is_err() {
             return Reply::Stop(StopReason::WorldStopped);
         }
-        self.presence
-            .send_modify(|current| current.player_count = *count.borrow_and_update());
+        // The simulation reports its liveness. Admission also counts players in character selection.
+        count.borrow_and_update();
         Reply::Continue
     }
 
@@ -258,7 +260,7 @@ impl Program<'_> {
         if *self.registration.borrow_and_update() != Registration::Registered {
             return Reply::Continue;
         }
-        match Server::start(&self.config).await {
+        match Server::start(self.presence.clone(), &self.config, self.database.clone()).await {
             Ok(server) => {
                 self.server = Some(server);
                 self.presence.send_modify(|current| current.is_accepting_players = true);

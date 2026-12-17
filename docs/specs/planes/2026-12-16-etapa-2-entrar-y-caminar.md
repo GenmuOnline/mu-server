@@ -840,7 +840,7 @@ fn only_the_player_overflowing_the_movement_queue_is_disconnected()
 - La contraseña se comprueba fuera del hilo del mundo y de las tareas de red (`spawn_blocking`), con un tope de comprobaciones a la vez. Si la cuenta no existe se comprueba igual, contra un hash fijo, para tardar lo mismo.
 - El apoyo de las pruebas (`support.rs`) es un cliente mínimo que cifra con `protocol::cipher::client`.
 
-- [ ] **Paso 1: pruebas que fallan,** con el programa real y la base
+- [x] **Paso 1: pruebas que fallan,** con el programa real y la base
 
 ```rust
 fn greets_with_the_version_of_the_configuration()        // C1 0C F1 00 01 <key:2> "10209"
@@ -862,7 +862,7 @@ fn the_keepalive_renews_the_idle_limit()                 // silent for 61 s: clo
 fn a_flood_of_logins_checks_few_passwords_at_once()      // never more than the limit; the world keeps turning
 ```
 
-- [ ] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa. **Paso 5:** anotar en `docs/differences.md` las cuatro diferencias (misma respuesta, «ya conectada» después de la contraseña, fallos por cuenta y por dirección, base caída); commit `mu-world: log in`.
+- [x] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa. **Paso 5:** anotar en `docs/differences.md` las cuatro diferencias (misma respuesta, «ya conectada» después de la contraseña, fallos por cuenta y por dirección, base caída); commit `mu-world: log in`.
 
 ### Tarea 16: una sesión por cuenta
 
