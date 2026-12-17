@@ -77,7 +77,7 @@ El 17 de diciembre de 2026 se compararon las siguientes revisiones sobre `adf515
 
 En una copia instrumentada de `d90fa3a` en la máquina AMD del método se alternaron ráfagas de 500 clientes. Con la cola de 128 se registraron 73 vencimientos del saludo en 1500 ingresos y hubo desbordes de la cola de aceptación en las tres ráfagas. Con 1024 hubo cero vencimientos y cero desbordes en otras tres. El contador de Linux incluye reintentos de todo el espacio de red. El resultado ayuda a explicar la espera reproducida sin identificar la causa de cada vencimiento histórico.
 
-En #86 con 1024 se completaron los 500 ingresos de cada una de tres nuevas ráfagas. El p99 desde la conexión TCP hasta validar el saludo fue de 324,80, 150,29 y 116,84 ms respectivamente. La primera coincidió con el final de otras pruebas de base de datos. Se mantuvo el plazo total de 35 s. El sistema operativo puede limitar la cola efectiva.
+En #86 con 1024 se completaron los 500 ingresos de cada una de tres nuevas ráfagas. El p99 desde la conexión TCP hasta validar el saludo fue de 324,80, 150,29 y 116,84 ms respectivamente. La primera coincidió con el final de otras pruebas de base de datos. Se mantuvo el plazo total de 35 s. El sistema operativo puede limitar la cola efectiva. En el Xeon de la revisión independiente, con los tres cambios, ingresaron 500 de 500 y el p99 del saludo fue de 64,5 ms.
 
 ### Caminata y saturación
 
