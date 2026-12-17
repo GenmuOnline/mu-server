@@ -10,6 +10,8 @@ use protocol::WorldCode;
 use protocol::profiles::webzen_1_02i::{HIGHEST_WORLD_CODE, MAX_CHARACTER_SLOTS};
 use serde::Deserialize;
 
+use crate::directory::FullWorlds;
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -114,6 +116,18 @@ pub struct WorldsConfig {
     pub refresh_seconds: NonZeroU64,
     /// A world that did not renew for longer than this shows as closed.
     pub seen_within_seconds: NonZeroU64,
+    /// Let players reach a full world to reclaim their reserved places.
+    pub allow_full_world_selection: bool,
+}
+
+impl WorldsConfig {
+    pub(crate) fn full_worlds(self) -> FullWorlds {
+        if self.allow_full_world_selection {
+            FullWorlds::Selectable
+        } else {
+            FullWorlds::Unavailable
+        }
+    }
 }
 
 const REFRESH_SECONDS: NonZeroU64 = match NonZeroU64::new(5) {
@@ -131,6 +145,7 @@ impl Default for WorldsConfig {
         Self {
             refresh_seconds: REFRESH_SECONDS,
             seen_within_seconds: SEEN_WITHIN_SECONDS,
+            allow_full_world_selection: false,
         }
     }
 }
@@ -286,6 +301,17 @@ mod tests {
         );
         assert_eq!(config.worlds, WorldsConfig::default());
         assert_eq!(config.worlds.seen_within_seconds.get(), 30);
+    }
+
+    #[test]
+    fn full_world_selection_is_optional() {
+        let old = example_with("allow_full_world_selection = false", "");
+        let enabled = example_with(
+            "allow_full_world_selection = false",
+            "allow_full_world_selection = true",
+        );
+        assert!(!parse_text(&old).expect("old file").worlds.allow_full_world_selection);
+        assert!(parse_text(&enabled).expect("enabled").worlds.allow_full_world_selection);
     }
 
     #[test]

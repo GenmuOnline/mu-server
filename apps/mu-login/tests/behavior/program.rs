@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use sqlx::PgPool;
 use storage::{Announcement, Database, PoolLimits, RunId, WorldAnnouncement, WorldId};
 
-use crate::support::{LIST_REQUEST, SELECT_WORLD_0};
+use crate::support::{LIST_REQUEST, SELECT_WORLD_0, WORLD_0_ADDRESS};
 
 const ADDRESS_LENGTH: usize = 22;
 pub(super) const DATABASE_VARIABLE: &str = "MU_LOGIN_BEHAVIOR_DATABASE_URL";
@@ -17,6 +17,13 @@ pub(super) struct Running {
     pub(super) child: Child,
     pub(super) address: SocketAddr,
     _scratch: Scratch,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 /// A folder for one run's files, removed when the test ends.
@@ -230,6 +237,67 @@ async fn the_recorded_conversation_gives_the_same_bytes_from_the_database(pool: 
     assert!(wait_for_exit(&mut running).success());
 }
 
+fn full_world_config(address: SocketAddr) -> String {
+    config_text(address).replace("seen_within_seconds = 4", "seen_within_seconds = 30")
+}
+
+#[sqlx::test]
+async fn a_full_world_is_unavailable_by_default(pool: PgPool) {
+    announce_world_0(&pool, 100).await;
+    let mut running = start_on("full-by-default", &url_of(&pool), full_world_config);
+    let list = list_of_world_0(100);
+    wait_for_the_list(running.address, &list);
+    let mut stream = greeted(running.address);
+    stream.write_all(&SELECT_WORLD_0).expect("choose a full world");
+    assert_eq!(ask_on(&mut stream, list.len()), list);
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+}
+
+#[sqlx::test]
+async fn a_full_world_can_be_chosen_when_enabled(pool: PgPool) {
+    announce_world_0(&pool, 100).await;
+    let mut running = start_on("choose-full", &url_of(&pool), |address| {
+        full_world_config(address) + "allow_full_world_selection = true\n"
+    });
+    wait_for_the_list(running.address, &list_of_world_0(99));
+    let mut stream = greeted(running.address);
+    stream
+        .write_all(&SELECT_WORLD_0)
+        .expect("choose without requesting a list");
+    let mut address = [0; ADDRESS_LENGTH];
+    stream.read_exact(&mut address).expect("the address of a full world");
+    assert_eq!(address, WORLD_0_ADDRESS);
+    type_into(&mut running, "worlds\nquit\n");
+    assert!(wait_for_exit(&mut running).success());
+    let mut answers = String::new();
+    running
+        .child
+        .stdout
+        .as_mut()
+        .expect("piped stdout")
+        .read_to_string(&mut answers)
+        .expect("stdout");
+    assert!(answers.contains("Main  192.0.2.10:55901  full"), "{answers}");
+}
+
+#[sqlx::test]
+async fn a_full_world_expires_before_the_next_scheduled_read(pool: PgPool) {
+    announce_world_0(&pool, 100).await;
+    let mut running = start_on("full-expires", &url_of(&pool), |address| {
+        config_text(address).replace("refresh_seconds = 1", "refresh_seconds = 60")
+            + "allow_full_world_selection = true\n"
+    });
+    wait_for_the_list(running.address, &list_of_world_0(99));
+    let mut stream = greeted(running.address);
+    let closed = list_of_world_0(128);
+    wait_for_the_list(running.address, &closed);
+    stream.write_all(&SELECT_WORLD_0).expect("choose the stale world");
+    assert_eq!(ask_on(&mut stream, closed.len()), closed);
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+}
+
 #[sqlx::test]
 async fn a_change_in_the_database_reaches_a_client_that_was_already_connected(pool: PgPool) {
     let (database, run) = announce_world_0(&pool, 1).await;
@@ -269,7 +337,7 @@ async fn keeps_the_last_list_while_the_database_does_not_answer(pool: PgPool) {
 }
 
 /// Holds every read of the worlds table until the transaction ends, as a migration waiting for a lock would.
-async fn block_the_worlds_table(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
+pub(super) async fn block_the_worlds_table(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
     let mut lock = pool.begin().await.expect("begin");
     sqlx::query!("LOCK TABLE worlds IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *lock)

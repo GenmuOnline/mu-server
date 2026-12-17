@@ -1,0 +1,123 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use mu_login::directory::{Directory, FullWorlds, Selection};
+use mu_login::listing::ListingRules;
+use mu_login::refresh::keep_current;
+use mu_login::store::Store;
+use protocol::WorldCode;
+use sqlx::PgPool;
+use tokio::sync::watch;
+use tokio::time::{advance, pause, resume, timeout};
+use tokio_util::sync::CancellationToken;
+
+use super::program::{announce_world_0, block_the_worlds_table, url_of};
+
+const WAIT: Duration = Duration::from_secs(10);
+const EVERY: Duration = Duration::from_secs(60);
+const WORLD: WorldCode = WorldCode::new(0);
+
+async fn wait_for_reader(lock: &mut sqlx::Transaction<'_, sqlx::Postgres>) {
+    timeout(WAIT, async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+            )
+            .fetch_one(&mut **lock)
+            .await
+            .unwrap();
+            if blocked {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the list reader should be waiting for the table");
+}
+
+async fn next_list(receiver: &mut watch::Receiver<Arc<Directory>>, load: u8) -> Arc<Directory> {
+    timeout(
+        WAIT,
+        receiver.wait_for(|directory| directory.entries().first().is_some_and(|entry| entry.load == load)),
+    )
+    .await
+    .expect("the world should have the expected load")
+    .unwrap()
+    .clone()
+}
+
+#[sqlx::test]
+async fn a_delayed_reply_cannot_offer_a_full_world_after_its_heartbeat_expires(pool: PgPool) {
+    let (database, run) = announce_world_0(&pool, 100).await;
+    let store = Arc::new(Store::new(database.clone()));
+    store.ready().await.unwrap();
+    let mut lock = block_the_worlds_table(&pool).await;
+    let (sender, mut receiver) = watch::channel(Arc::new(Directory::new(Vec::new())));
+    let stop = CancellationToken::new();
+    let rules = ListingRules {
+        seen_within: Duration::from_secs(30),
+        highest_code: WORLD,
+        full_worlds: FullWorlds::Selectable,
+    };
+    let reader = tokio::spawn(keep_current(store, EVERY, rules, Arc::new(sender), stop.clone()));
+
+    wait_for_reader(&mut lock).await;
+    pause();
+    advance(Duration::from_secs(31)).await;
+    resume();
+    lock.commit().await.unwrap();
+
+    timeout(WAIT, receiver.changed()).await.unwrap().unwrap();
+    let stale = receiver.borrow_and_update().clone();
+    assert_eq!(stale.entries()[0].load, 128);
+    assert_eq!(stale.select(WORLD), Selection::Unavailable);
+
+    database
+        .renew_world(storage::WorldId::new(0), run, 100, true)
+        .await
+        .unwrap();
+    pause();
+    advance(EVERY).await;
+    resume();
+    let current = next_list(&mut receiver, 99).await;
+    assert!(matches!(current.select(WORLD), Selection::Address { .. }));
+    stop.cancel();
+    reader.await.unwrap();
+}
+
+#[sqlx::test]
+async fn waiting_for_a_free_connection_does_not_age_a_fresh_heartbeat_twice(pool: PgPool) {
+    announce_world_0(&pool, 100).await;
+    let limits = storage::PoolLimits {
+        connections: 1,
+        acquire: Duration::from_secs(120),
+    };
+    let database = storage::Database::connect_lazy(&url_of(&pool), limits).unwrap();
+    let store = Arc::new(Store::new(database.clone()));
+    store.ready().await.unwrap();
+    let mut lock = block_the_worlds_table(&pool).await;
+    let busy = tokio::spawn(async move { database.list_worlds().await });
+    wait_for_reader(&mut lock).await;
+    let (sender, mut receiver) = watch::channel(Arc::new(Directory::new(Vec::new())));
+    let stop = CancellationToken::new();
+    let rules = ListingRules {
+        seen_within: Duration::from_secs(30),
+        highest_code: WORLD,
+        full_worlds: FullWorlds::Selectable,
+    };
+    pause();
+    let reader = tokio::spawn(keep_current(store, EVERY, rules, Arc::new(sender), stop.clone()));
+    // Let the reader queue behind the only connection, then advance just the local clock.
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    advance(Duration::from_secs(31)).await;
+    resume();
+    lock.commit().await.unwrap();
+    busy.await.unwrap().unwrap();
+    timeout(WAIT, receiver.changed()).await.unwrap().unwrap();
+    let current = receiver.borrow_and_update().clone();
+    assert_eq!(current.entries()[0].load, 99);
+    assert!(matches!(current.select(WORLD), Selection::Address { .. }));
+    stop.cancel();
+    reader.await.unwrap();
+}

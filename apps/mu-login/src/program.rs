@@ -178,6 +178,7 @@ fn start_refreshing(program: &Program, shutdown: CancellationToken) -> JoinHandl
     let rules = ListingRules {
         seen_within: Duration::from_secs(worlds.seen_within_seconds.get()),
         highest_code: program.config.highest_world_code(),
+        full_worlds: worlds.full_worlds(),
     };
     let every = Duration::from_secs(worlds.refresh_seconds.get());
     tokio::spawn(refresh::keep_current(

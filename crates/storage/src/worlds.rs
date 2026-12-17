@@ -192,6 +192,17 @@ impl Database {
 
     /// A row that makes no sense is left out and named, so one bad row cannot empty the list.
     pub async fn list_worlds(&self) -> Result<WorldList, StorageError> {
+        self.list_worlds_timed(|| ()).await.map(|(_, list)| list)
+    }
+
+    /// Timestamp the query once connected, since PostgreSQL already includes the pool wait in each heartbeat age.
+    pub async fn list_worlds_timed<T>(&self, now: impl FnOnce() -> T) -> Result<(T, WorldList), StorageError> {
+        let mut connection = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|error| classify("list_worlds", &error))?;
+        let started = now();
         let rows = sqlx::query_as!(
             WorldRow,
             r#"SELECT id, name, address, port, player_count, max_players, is_listed, is_accepting_players,
@@ -202,9 +213,10 @@ impl Database {
                FROM worlds
                ORDER BY id"#
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *connection)
         .await
         .map_err(|error| classify("list_worlds", &error))?;
+        drop(connection);
         let mut list = WorldList::default();
         for row in rows {
             let id = WorldId(row.id);
@@ -213,7 +225,7 @@ impl Database {
                 Err(problem) => list.unreadable.push(UnreadableWorld { id, problem }),
             }
         }
-        Ok(list)
+        Ok((started, list))
     }
 }
 

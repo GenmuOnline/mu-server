@@ -16,6 +16,7 @@ write_seconds = 10
 [worlds]                         # the worlds come from the database: each mu-world announces itself there
 refresh_seconds = 5              # how often the list is read again
 seen_within_seconds = 30         # a world that did not renew for longer than this shows as closed
+allow_full_world_selection = false # true lets anyone try a full world at load 99. mu-world enforces capacity
 
 [log]
 level = "info"                   # "error", "warn", "info", "debug" or "trace"
