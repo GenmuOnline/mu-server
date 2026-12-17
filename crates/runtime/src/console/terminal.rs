@@ -12,6 +12,9 @@ use reedline::{
 };
 use tokio::sync::mpsc;
 
+#[cfg(feature = "screen")]
+use crate::screen::{self, PanelExit, ReadPanel};
+
 use super::commands::CommandSpec;
 use super::editing::{CommandHighlighter, CommandHinter};
 use super::log_sink::LogSink;
@@ -28,6 +31,8 @@ pub(super) struct Terminal {
     prompt: CommandPrompt,
     logs: LogSink,
     break_signal: Arc<AtomicBool>,
+    #[cfg(feature = "screen")]
+    theme: ConsoleTheme,
 }
 
 struct CommandPrompt(DefaultPrompt);
@@ -61,6 +66,8 @@ impl Prompt for CommandPrompt {
 enum Turn {
     Answer(Reply),
     Secret(String),
+    #[cfg(feature = "screen")]
+    Panel(ReadPanel),
 }
 
 /// What the program keeps to answer the editor and to close it.
@@ -68,7 +75,7 @@ pub(super) struct Editing {
     turns: Sender<Turn>,
     secrets: mpsc::Receiver<Option<String>>,
     break_signal: Arc<AtomicBool>,
-    thread: JoinHandle<()>,
+    thread: Option<JoinHandle<()>>,
 }
 
 /// The editor needs a terminal on input and on the error output, where it draws, and a TERM that can move the cursor.
@@ -95,12 +102,19 @@ impl Terminal {
             DefaultPromptSegment::Basic(program.to_owned()),
             DefaultPromptSegment::Empty,
         ));
-        let editor = editor(commands, settings, logs, &break_signal);
+        let theme = if colors_wanted() {
+            settings.theme
+        } else {
+            ConsoleTheme::Mono
+        };
+        let editor = editor(commands, settings, logs, &break_signal, theme);
         Self {
             editor,
             prompt,
             logs: logs.clone(),
             break_signal,
+            #[cfg(feature = "screen")]
+            theme,
         }
     }
 
@@ -123,7 +137,7 @@ impl Terminal {
             turns,
             secrets,
             break_signal,
-            thread,
+            thread: Some(thread),
         }
     }
 }
@@ -133,17 +147,24 @@ impl Editing {
         let _ = self.turns.send(Turn::Answer(reply));
     }
 
+    #[cfg(feature = "screen")]
+    pub(super) fn show_panel(&self, read: ReadPanel) {
+        let _ = self.turns.send(Turn::Panel(read));
+    }
+
     /// `None` when the operator gave up with Ctrl+C or Ctrl+D, or the editor is gone.
     pub(super) async fn ask_secret(&mut self, prompt: &str) -> Option<String> {
         self.turns.send(Turn::Secret(prompt.to_owned())).ok()?;
         self.secrets.recv().await.flatten()
     }
+}
 
-    /// Gives the terminal back as it was, also with the prompt waiting for a key.
-    pub(super) fn close(self) {
+impl Drop for Editing {
+    fn drop(&mut self) {
         self.break_signal.store(true, Ordering::Release);
-        drop(self.turns);
-        let _ = self.thread.join();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -152,12 +173,8 @@ fn editor(
     settings: &ConsoleSettings,
     logs: &LogSink,
     break_signal: &Arc<AtomicBool>,
+    theme: ConsoleTheme,
 ) -> Reedline {
-    let theme = if colors_wanted() {
-        settings.theme
-    } else {
-        ConsoleTheme::Mono
-    };
     let editor = Reedline::create()
         .with_break_signal(Arc::clone(break_signal))
         .with_ansi_colors(theme != ConsoleTheme::Mono)
@@ -221,7 +238,7 @@ fn read_until_the_end(mut terminal: Terminal, channels: &Channels) {
 
 /// Prints what happens meanwhile, so the prompt does not hide the log. False when the program is done with the console.
 fn wait_for_the_answer(terminal: &Terminal, channels: &Channels) -> bool {
-    loop {
+    while !terminal.break_signal.load(Ordering::Acquire) {
         match channels.turns.recv_timeout(POLL) {
             Ok(Turn::Answer(reply)) => {
                 print_all(&terminal.logs.take());
@@ -236,8 +253,26 @@ fn wait_for_the_answer(terminal: &Terminal, channels: &Channels) -> bool {
                     return false;
                 }
             }
+            #[cfg(feature = "screen")]
+            Ok(Turn::Panel(read)) => return show_panel(terminal, &channels.lines, &read),
             Err(RecvTimeoutError::Timeout) => print_all(&terminal.logs.take()),
             Err(RecvTimeoutError::Disconnected) => return false,
+        }
+    }
+    false
+}
+
+#[cfg(feature = "screen")]
+fn show_panel(terminal: &Terminal, lines: &mpsc::Sender<String>, read: &ReadPanel) -> bool {
+    match screen::run(read, &terminal.logs, terminal.theme, &terminal.break_signal) {
+        Ok(PanelExit::Shutdown) => {
+            let _ = lines.blocking_send(EXIT.to_owned());
+            false
+        }
+        Ok(PanelExit::Close) => !terminal.break_signal.load(Ordering::Acquire),
+        Err(error) => {
+            eprintln!("the panel stopped: {error}");
+            true
         }
     }
 }

@@ -1,11 +1,10 @@
 //! Starts the game after registration and retires it after the last connection.
 
-use crate::session::GameServices;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use runtime::{Console, Lines};
+use runtime::{Console, Lines, Stats};
 use storage::{Database, PoolLimits, StorageError};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
@@ -18,8 +17,12 @@ use crate::countdown::Countdown;
 use crate::registry::{Outcome, Presence, Registration, Registry};
 use crate::report::{self, WorldState};
 use crate::server::Server;
+use crate::session::{GameServices, Services};
 use crate::simulation::Simulation;
 use crate::supervision::{Failure, watch_world};
+
+mod panel;
+use panel::WorldPanel;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
@@ -64,12 +67,14 @@ struct Program<'a> {
     presence: watch::Sender<Presence>,
     simulation: Simulation,
     server: Option<Server>,
+    connections: Stats,
 }
 
 enum Reply {
     Continue,
     Nothing,
     Answer(String),
+    Panel(WorldPanel),
     Stop(StopReason),
 }
 
@@ -78,6 +83,7 @@ impl Reply {
         match self {
             Self::Stop(reason) => return Some(reason),
             Self::Answer(text) => lines.answer(Some(text)),
+            Self::Panel(panel) => lines.show_panel(move || panel.read()),
             Self::Nothing => lines.answer(None),
             Self::Continue => {}
         }
@@ -149,6 +155,7 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
         game,
         simulation,
         server: None,
+        connections: Stats::default(),
         owner,
         database,
         config,
@@ -198,7 +205,8 @@ fn open_console_and_log(config: &Config) -> Result<(Console, runtime::LogGuard),
         command::COMMANDS,
         PROGRAM,
         &runtime::ConsoleSettings::from(&config.console),
-    );
+    )
+    .with_panel_history();
     let log = runtime::start_logging(PROGRAM, &runtime::LogSettings::from(&config.log), &console.log_sink())?;
     Ok((console, log))
 }
@@ -292,15 +300,14 @@ impl Program<'_> {
         let Ok(run) = self.owner.try_recv() else {
             return Reply::Stop(StopReason::RegistryFailed);
         };
-        match Server::start(
-            self.presence.clone(),
+        let services = Services::new(
             &self.config,
+            self.presence.clone(),
             self.database.clone(),
             (self.simulation.handle.clone(), run),
             self.game.clone(),
-        )
-        .await
-        {
+        );
+        match Server::start(&self.config, services, self.connections.clone()).await {
             Ok(server) => {
                 self.server = Some(server);
                 self.presence.send_modify(|current| current.is_accepting_players = true);
@@ -358,6 +365,7 @@ impl Program<'_> {
     async fn execute(&mut self, command: Command, countdown: &mut Countdown) -> Reply {
         match command {
             Command::Status => Reply::Answer(self.status(countdown)),
+            Command::Panel => Reply::Panel(WorldPanel::new(self)),
             Command::Players => Reply::Answer(self.players()),
             Command::Shutdown { after: None } | Command::Quit => Reply::Stop(StopReason::Quit),
             Command::Shutdown { after: Some(after) } => self.start_countdown(countdown, after).await,

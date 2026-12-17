@@ -3,7 +3,7 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use game::{Arrival, Cell, Direction, EnterError, Fact, MapNumber, Path, PlayerId, World};
 use protocol::profiles::WriteError;
@@ -133,7 +133,7 @@ pub struct WorldHandle {
     walks: Weak<WalkSlots>,
     stopping: Arc<AtomicBool>,
     turns: Arc<AtomicU64>,
-    completed: watch::Receiver<std::time::Instant>,
+    completed: watch::Receiver<(Instant, Option<Duration>)>,
     last_message: watch::Receiver<&'static str>,
     names: watch::Receiver<Vec<String>>,
     count: watch::Receiver<u32>,
@@ -207,8 +207,12 @@ impl WorldHandle {
         self.turns.load(Ordering::Acquire)
     }
 
-    pub(crate) fn last_turn(&self) -> std::time::Instant {
-        *self.completed.borrow()
+    pub(crate) fn last_turn(&self) -> Instant {
+        self.completed.borrow().0
+    }
+
+    pub(crate) fn last_turn_duration(&self) -> Option<Duration> {
+        self.completed.borrow().1
     }
 
     pub(crate) fn last_message(&self) -> &'static str {
@@ -233,7 +237,7 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, JoinHandl
     let (active_count, count) = watch::channel(0);
     let walks = Arc::new(WalkSlots::default());
     let turns = Arc::new(AtomicU64::new(0));
-    let (completion, completed) = watch::channel(std::time::Instant::now());
+    let (completion, completed) = watch::channel((Instant::now(), None));
     let (handling, last_message) = watch::channel("startup");
     let handle = WorldHandle {
         last_message,
@@ -324,7 +328,7 @@ impl Connection {
 }
 
 struct Simulation {
-    completion: watch::Sender<std::time::Instant>,
+    completion: watch::Sender<(Instant, Option<Duration>)>,
     handling: watch::Sender<&'static str>,
     inbox: mpsc::WeakUnboundedSender<ToWorld>,
     world: World,
@@ -605,6 +609,7 @@ impl Simulation {
     }
 
     fn turn(&mut self, now: Duration) {
+        let started = Instant::now();
         self.prune_disconnected();
         self.now = self.now.max(now);
         let mut facts = Vec::new();
@@ -622,7 +627,8 @@ impl Simulation {
                 self.pending.insert(player, paths);
             }
         }
-        self.completion.send_replace(std::time::Instant::now());
+        let finished = Instant::now();
+        self.completion.send_replace((finished, Some(finished - started)));
         self.turns.fetch_add(1, Ordering::Release);
     }
 

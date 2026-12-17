@@ -1018,29 +1018,13 @@ fn a_panic_in_one_connection_closes_only_that_one()
 
 ### Tarea 21: la pantalla
 
-> **Decidido por el usuario (2026-12-16): `ratatui` a pantalla completa.** El panel de `mu-world` se abre con una orden y pausa el editor de líneas (`reedline`, ya en `mu-login` y `mu-world`) mientras se mira. Lo que sigue de esta tarea (`Viewport::Inline`, el renglón propio para escribir órdenes y la prueba `typing_a_command_and_enter_runs_it`) **ya no vale** y se reescribe al llegar a ella. **Sin definir:** dónde va el registro mientras el panel está abierto y cómo se sale del panel.
+**Decisión del usuario.** La orden `panel` de `mu-world` pausa el editor y abre Ratatui a pantalla completa. Esc o `q` devuelve la consola. Ctrl+C solicita el apagado. Los últimos mensajes del registro aparecen abajo.
 
-**Archivos:** `crates/runtime/{Cargo.toml,src/screen/}`, `apps/mu-world/src/program.rs`, `README.md`
+**Archivos:** `crates/runtime/{Cargo.toml,src/screen/}`, `apps/mu-world/src/program.rs`, `README.md`.
 
-**Deja listo:** la característica `screen` de `runtime`, que prende `mu-world`. Con una terminal en la entrada y en la salida, `mu-world` dibuja en las últimas líneas (`Viewport::Inline`): el mundo y su estado, jugadores, conexiones, cierres por motivo, la base, el tiempo de la última vuelta y el renglón para escribir órdenes. El registro pasa por arriba y queda en la terminal.
-
-- `runtime` no sabe qué muestra: `mu-world` le pasa filas de nombre y valor, y recibe las líneas escritas, como con la consola de líneas.
-- Sin terminal (servicio, contenedor, pruebas) sigue la consola de líneas, sin cambios.
-- Ctrl+C llega como tecla: hace lo mismo que `quit`. Al salir, también por un pánico, la terminal queda como estaba.
-- Antes de escribir, consultar la documentación de `ratatui` y `crossterm` con Context7.
-
-- [ ] **Paso 1: pruebas que fallan,** con `TestBackend`
-
-```rust
-#[test] fn shows_players_connections_and_closes_by_reason()
-#[test] fn a_log_line_goes_above_and_the_panel_stays()
-#[test] fn typing_a_command_and_enter_runs_it()                 // "status"
-#[test] fn ctrl_c_asks_for_the_shutdown()
-#[test] fn says_when_the_database_does_not_answer()
-#[test] fn without_a_terminal_the_program_reads_lines()         // the behavior tests keep passing
-```
-
-- [ ] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa; `cargo build -p mu-login` no trae `ratatui`. **Paso 5:** `README.md`; commit `mu-world: a screen for the console`.
+- [x] **Paso 1.** Probar con el backend de memoria, una pseudoterminal y entrada por cañería. Comprobar las conexiones, los cierres por motivo, los jugadores, el estado de la base, los registros y la salida del panel.
+- [x] **Pasos 2 a 4.** Observar la falla, implementar y comprobar la recuperación de la consola, incluidos los colores y las órdenes existentes. El mundo entrega las filas. La característica `screen` de `runtime` aporta Ratatui y Crossterm solo a la compilación de `mu-world`. Al compilar `mu-login` por separado se conserva el editor sin esas dependencias opcionales del panel.
+- [x] **Paso 5.** Documentar los controles y el funcionamiento sin terminal.
 
 ---
 
