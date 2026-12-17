@@ -3,7 +3,7 @@ use std::time::Duration;
 use sqlx::PgPool;
 
 use super::{
-    FAR, FIRST_POSITION, NEXT, WALKED_POSITION, playing, position, request_exit, return_after_logout,
+    FAR, FIRST_POSITION, NEXT, WALKED_POSITION, assert_version, playing, position, request_exit, return_after_logout,
     wait_for_position, walk,
 };
 use crate::login::{log_text, start};
@@ -62,7 +62,7 @@ async fn a_failed_logout_saves_after_the_database_recovers_without_another_login
     assert_eq!(session_count(&pool).await, 0);
 }
 
-async fn refuse_position_writes(pool: &PgPool) {
+pub(super) async fn refuse_position_writes(pool: &PgPool) {
     // A sequence identifies the attempted cell even when the transaction rolls back.
     sqlx::raw_sql(
         "CREATE SEQUENCE refused_x;
@@ -77,6 +77,26 @@ async fn refuse_position_writes(pool: &PgPool) {
     .execute(pool)
     .await
     .unwrap();
+}
+
+pub(super) async fn lock_recovery(pool: &PgPool) -> (sqlx::Transaction<'static, sqlx::Postgres>, i32) {
+    wait_for_refusal(pool, 178).await;
+    let knight: i64 = sqlx::query_scalar("SELECT id FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let mut lock = pool.begin().await.unwrap();
+    let blocker =
+        sqlx::query_scalar("SELECT pg_backend_pid() FROM account_sessions WHERE character_id = $1 FOR UPDATE")
+            .bind(knight)
+            .fetch_one(&mut *lock)
+            .await
+            .unwrap();
+    sqlx::query("DROP TRIGGER refuse_position ON characters")
+        .execute(pool)
+        .await
+        .unwrap();
+    (lock, blocker)
 }
 
 async fn wait_for_refusal(pool: &PgPool, x: i64) {
@@ -140,10 +160,48 @@ async fn walk_after_reconnecting(world: &Running) -> Player {
     returned
 }
 
-async fn assert_version(pool: &PgPool, expected: i64) {
-    let version: i64 = sqlx::query_scalar("SELECT save_version FROM characters WHERE name = 'Knight'")
-        .fetch_one(pool)
-        .await
-        .unwrap();
-    assert_eq!(version, expected);
+async fn wait_for_failed_save(world: &Running) {
+    tokio::time::timeout(WAIT, async {
+        while !log_text(world).contains("cannot save position, retrying") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the player must still be online when a save fails");
+}
+
+const DURING_OUTAGE: &str = "save_interval_seconds = 1\n[registry]\nrenew_seconds = 1\n[log]\ndirectory = \"logs\"";
+
+#[sqlx::test]
+async fn walking_without_database_connections_recovers_the_latest_cell_once(pool: PgPool) {
+    let (world, mut player) = playing(&pool, "offline-walking", DURING_OUTAGE).await;
+    let mut outage = cut_database_connections(&pool).await;
+    walk(&mut player).await;
+    wait_for_failed_save(&world).await;
+    player.step_east(NEXT, false).await;
+    player.sees_move(player.key, [180, 116], 0x70).await;
+    player.step_east([180, 116], false).await;
+    player.sees_move(player.key, [181, 116], 0x70).await;
+    let now = std::time::Instant::now();
+    outage.reopen().await;
+    wait_for_position(&pool, (0, 181, 116, 7)).await;
+    println!("time from reopening to observed position: {:?}", now.elapsed());
+    assert_version(&pool, 1).await;
+    assert_eq!(session_count(&pool).await, 1);
+}
+
+#[sqlx::test]
+async fn losing_the_world_during_an_outage_preserves_only_the_confirmed_position(pool: PgPool) {
+    let (mut world, mut player) = playing(&pool, "lost-during-outage", DURING_OUTAGE).await;
+    walk(&mut player).await;
+    wait_for_position(&pool, WALKED_POSITION).await;
+    let mut outage = cut_database_connections(&pool).await;
+    player.step_east(NEXT, false).await;
+    player.sees_move(player.key, [180, 116], 0x70).await;
+    wait_for_failed_save(&world).await;
+    world.child.kill().expect("kill the disposable world");
+    assert!(!wait_for_exit(&mut world).success());
+    outage.reopen().await;
+    assert_eq!(position(&pool).await, WALKED_POSITION);
+    assert_version(&pool, 1).await;
 }

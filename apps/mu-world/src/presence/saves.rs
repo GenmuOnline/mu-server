@@ -112,9 +112,11 @@ impl Presence {
         loop {
             let current = self.wait_for_save(&account, &stopped, player, wake).await;
             let Some((token, played)) = current else { return };
+            let started = Instant::now();
             match self.save_position(&played, token, AfterSave::KeepPlaying).await {
                 Ok(_) => {
-                    due = next_save(due, limits.save_interval, Instant::now());
+                    // A deadline crossed during SQL calls for one fresh snapshot as soon as the write finishes.
+                    due = next_save(due, limits.save_interval, started);
                     wake = due;
                     retry = limits.retry_interval.min(limits.save_interval);
                 }
@@ -147,6 +149,10 @@ impl Presence {
         if let Some(attempt) = checkpoint.uncertain
             && !self.recover(token, attempt, &mut checkpoint).await?
         {
+            return Ok(false);
+        }
+        // The player may have finished leaving while recovery waited for the session lock.
+        if periodic && played.progress.stopped.is_cancelled() {
             return Ok(false);
         }
         if periodic && checkpoint.position == position {

@@ -230,35 +230,98 @@ async fn observe_stop(watcher: &mut Player, [high, low]: [u8; 2]) -> u8 {
 
 #[sqlx::test]
 async fn leaving_stops_the_walk_while_an_earlier_periodic_save_is_still_blocked(pool: PgPool) {
-    let nearby = [178, 117];
-    seed(&pool, "Second", "Watcher", nearby).await;
-    let (world, mut player) = playing_with_step(&pool, "stop-before-save", "save_interval_seconds = 1", 500).await;
-    let mut watcher = Player::login(&world, "Second", false).await;
-    watcher.enter("Watcher", nearby).await;
-    assert_eq!(player.client.receive().await.code(), 0x12);
-    assert_eq!(watcher.client.receive().await.code(), 0x12);
-    let (lock, blocker) = lock_character(&pool).await;
+    exit_while_blocked(&pool, "stop-before-save", Blocked::Write).await;
+}
+
+#[sqlx::test]
+async fn exiting_while_recovering_a_failed_save_skips_the_periodic_retry(pool: PgPool) {
+    exit_while_blocked(&pool, "stop-before-retry", Blocked::Recovery).await;
+}
+
+enum Blocked {
+    Write,
+    Recovery,
+}
+
+async fn block_periodic_save(
+    pool: &PgPool,
+    player: &mut Player,
+    watcher: &mut Player,
+    blocked: Blocked,
+) -> (Transaction<'static, Postgres>, i32, i64) {
+    let write = match blocked {
+        Blocked::Write => Some(lock_character(pool).await),
+        Blocked::Recovery => {
+            recovery::refuse_position_writes(pool).await;
+            None
+        }
+    };
     player
         .client
         .send(Packet::short(0xd3, &[178, 116, 0x30]).unwrap())
         .await;
     player.sees_move(player.key, OPEN_CELL, 0x30).await;
     watcher.sees_move(player.key, OPEN_CELL, 0x30).await;
-    wait_for_blocked_save(&pool, blocker).await;
+    if let Some((lock, blocker)) = write {
+        return (lock, blocker, 2);
+    }
+    let (lock, blocker) = recovery::lock_recovery(pool).await;
+    (lock, blocker, 1)
+}
 
+async fn playing_near_a_watcher(pool: &PgPool, label: &str) -> (Running, Player, Player) {
+    let nearby = [178, 117];
+    seed(pool, "Second", "Watcher", nearby).await;
+    let (world, mut player) = playing_with_step(pool, label, "save_interval_seconds = 1", 500).await;
+    let mut watcher = Player::login(&world, "Second", false).await;
+    watcher.enter("Watcher", nearby).await;
+    assert_eq!(player.client.receive().await.code(), 0x12);
+    assert_eq!(watcher.client.receive().await.code(), 0x12);
+    (world, player, watcher)
+}
+
+async fn leave_mid_walk(player: &mut Player, watcher: &mut Player) -> u8 {
     // Fourteen eastward steps take longer than the countdown and SQL timeout combined.
     let path = [178, 116, 0x3e, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33];
     player.client.send(Packet::short(0xd3, &path).unwrap()).await;
     player.sees_move(player.key, [192, 116], 0x30).await;
     watcher.sees_move(player.key, [192, 116], 0x30).await;
     let requested = Instant::now();
-    request_exit(&mut player, 1).await;
-    let stopped_at = observe_stop(&mut watcher, player.key).await;
+    request_exit(player, 1).await;
+    let stopped_at = observe_stop(watcher, player.key).await;
     assert!(requested.elapsed() >= Duration::from_secs(1));
-    assert!(blocked_save(&pool, blocker).await, "the walk waited for SQL");
+    stopped_at
+}
 
-    lock.commit().await.unwrap();
+async fn check_final_position(pool: &PgPool, player: &mut Player, watcher: &mut Player, stopped_at: u8) {
     assert_eq!(player.client.receive().await.as_bytes(), [0xc3, 5, 0xf1, 2, 1]);
     watcher.sees_leave(player.key, WAIT).await;
-    assert_eq!(position(&pool).await, (0, i16::from(stopped_at), 116, 3));
+    assert_eq!(position(pool).await, (0, i16::from(stopped_at), 116, 3));
+}
+
+async fn release_after_two_deadlines(pool: &PgPool, blocker: i32, release_at: tokio::time::Instant) {
+    tokio::time::sleep_until(release_at).await;
+    assert!(blocked_save(pool, blocker).await, "the walk waited for SQL");
+}
+
+async fn exit_while_blocked(pool: &PgPool, label: &str, blocked: Blocked) {
+    let (_world, mut player, mut watcher) = playing_near_a_watcher(pool, label).await;
+    let (lock, blocker, expected) = block_periodic_save(pool, &mut player, &mut watcher, blocked).await;
+    wait_for_blocked_save(pool, blocker).await;
+    // Hold the periodic write across two more deadlines, even if the player exits sooner.
+    let release_at = tokio::time::Instant::now() + Duration::from_secs(2);
+
+    let stopped_at = leave_mid_walk(&mut player, &mut watcher).await;
+    release_after_two_deadlines(pool, blocker, release_at).await;
+    lock.commit().await.unwrap();
+    check_final_position(pool, &mut player, &mut watcher, stopped_at).await;
+    assert_version(pool, expected).await;
+}
+
+async fn assert_version(pool: &PgPool, expected: i64) {
+    let version: i64 = sqlx::query_scalar("SELECT save_version FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(version, expected);
 }

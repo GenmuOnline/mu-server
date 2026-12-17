@@ -29,24 +29,32 @@ async fn create_second(player: &mut Player) {
     assert_eq!(&player.client.receive().await.as_bytes()[..5], &[0xc1, 44, 0xf3, 1, 1]);
 }
 
+async fn choose_invalid(pool: &PgPool, player: &mut Player, location: Option<(i16, [i16; 2])>) {
+    if let Some((map, [x, y])) = location {
+        create_second(player).await;
+        set_location(pool, map, x, y).await;
+    }
+    player.select("Second").await;
+    player.client.expect_closed(WAIT).await;
+}
+
+async fn set_location(pool: &PgPool, map: i16, x: i16, y: i16) {
+    sqlx::query("UPDATE characters SET map_number = $1, position_x = $2, position_y = $3 WHERE name = 'Second'")
+        .bind(map)
+        .bind(x)
+        .bind(y)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 async fn expect_retention(pool: &PgPool, label: &str, location: Option<(i16, [i16; 2])>) {
     let (world, mut player) = playing(pool, label, "").await;
     walk(&mut player).await;
     drop(player);
 
     let mut returned = Player::login(&world, "Player", false).await;
-    if let Some((map, [x, y])) = location {
-        create_second(&mut returned).await;
-        sqlx::query("UPDATE characters SET map_number = $1, position_x = $2, position_y = $3 WHERE name = 'Second'")
-            .bind(map)
-            .bind(x)
-            .bind(y)
-            .execute(pool)
-            .await
-            .unwrap();
-    }
-    returned.select("Second").await;
-    returned.client.expect_closed(WAIT).await;
+    choose_invalid(pool, &mut returned, location).await;
 
     let mut returned = Player::login(&world, "Player", false).await;
     reenter(&mut returned).await;

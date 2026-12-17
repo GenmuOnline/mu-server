@@ -18,6 +18,7 @@ mod credentials;
 #[path = "../../../tests/shared/wire.rs"]
 mod wire;
 
+mod periodic;
 mod reentry;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -133,7 +134,14 @@ async fn start(
     pool: sqlx::PgPool,
     outbox_bytes: usize,
 ) -> Result<(Server, Simulation, SocketAddr, storage::AccountId), Box<dyn std::error::Error>> {
-    let mut config = example()?;
+    start_with_config(pool, outbox_bytes, example()?).await
+}
+
+async fn start_with_config(
+    pool: sqlx::PgPool,
+    outbox_bytes: usize,
+    mut config: super::Config,
+) -> Result<(Server, Simulation, SocketAddr, storage::AccountId), Box<dyn std::error::Error>> {
     config.limits.outbox_bytes = outbox_bytes;
     config.world.max_players = std::num::NonZeroU32::MIN;
     assert!(config.client.obfuscation);
