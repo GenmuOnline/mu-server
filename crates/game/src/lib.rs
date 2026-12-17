@@ -9,6 +9,6 @@ mod world;
 
 pub use cell::{Cell, Direction};
 pub use terrain::Terrain;
-pub use view::{Fact, Sighting};
+pub use view::{Fact, Sighting, VisibilityUpdate};
 pub use walk::Path;
 pub use world::{Arrival, ClassKey, EnterError, MapNumber, MapRules, PlayerId, World};

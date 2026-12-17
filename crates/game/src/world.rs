@@ -6,7 +6,7 @@ use thiserror::Error;
 
 use crate::view::Grid;
 use crate::walk::Walk;
-use crate::{Cell, Direction, Fact, Path, Sighting, Terrain};
+use crate::{Cell, Direction, Fact, Path, Sighting, Terrain, VisibilityUpdate};
 
 /// Identifies a map within the world.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -77,12 +77,17 @@ pub struct World {
 }
 
 impl World {
-    /// Creates a world with empty maps and the supplied rules.
+    /// Creates a world that updates visibility simultaneously for steps with equal deadlines.
     pub fn new(maps: BTreeMap<MapNumber, MapRules>) -> Self {
+        Self::with_visibility(maps, VisibilityUpdate::Simultaneous)
+    }
+
+    /// Creates a world with empty maps and the selected visibility update mode.
+    pub fn with_visibility(maps: BTreeMap<MapNumber, MapRules>, visibility_update: VisibilityUpdate) -> Self {
         Self {
             maps: maps
                 .into_iter()
-                .map(|(number, rules)| (number, Map::new(number, rules)))
+                .map(|(number, rules)| (number, Map::new(number, rules, visibility_update)))
                 .collect(),
         }
     }
@@ -147,16 +152,18 @@ struct Map {
     players: SlotMap<LocalPlayerId, Player>,
     grid: Grid,
     due: BTreeSet<(Duration, LocalPlayerId)>,
+    visibility_update: VisibilityUpdate,
 }
 
 impl Map {
-    fn new(number: MapNumber, rules: MapRules) -> Self {
+    fn new(number: MapNumber, rules: MapRules, visibility_update: VisibilityUpdate) -> Self {
         Self {
             number,
             rules,
             players: SlotMap::with_key(),
             grid: Grid::default(),
             due: BTreeSet::new(),
+            visibility_update,
         }
     }
 
@@ -220,7 +227,10 @@ impl Map {
         let target = walk.target().unwrap_or(origin);
         player.walk = walk;
         player.facing = path.facing;
-        self.move_player(local, cell, origin, facts);
+        if cell != origin {
+            self.relocate(local, cell, origin);
+            self.update_visibility(local, cell, facts);
+        }
         for to in std::iter::once(local).chain(self.visible(local, origin)) {
             facts.push(Fact::Walking {
                 to: self.id(to),
@@ -239,35 +249,74 @@ impl Map {
             if due > now {
                 return;
             }
-            self.due.remove(&(due, local));
-            self.step(local, facts);
+            if self.visibility_update == VisibilityUpdate::Simultaneous {
+                self.advance_together(due, facts);
+                continue;
+            }
+            if let Some(from) = self.step(due, local) {
+                self.update_visibility(local, from, facts);
+            }
         }
     }
 
-    fn step(&mut self, local: LocalPlayerId, facts: &mut Vec<Fact>) {
-        let Some(player) = self.players.get_mut(local) else {
-            return;
-        };
-        let Some(step) = player.walk.take_step() else {
-            return;
-        };
+    fn advance_together(&mut self, deadline: Duration, facts: &mut Vec<Fact>) {
+        let mut moved = BTreeMap::new();
+        while let Some(&(due, local)) = self.due.first().filter(|(due, _)| *due == deadline) {
+            if let Some(from) = self.step(due, local) {
+                moved.entry(local).or_insert(from);
+            }
+        }
+
+        let radius = self.rules.view_cells;
+        let largest_move = moved
+            .iter()
+            .map(|(&local, from)| {
+                let cell = self.players[local].cell;
+                from.x.abs_diff(cell.x).max(from.y.abs_diff(cell.y))
+            })
+            .max()
+            .unwrap_or(0);
+        // A previous neighbor can be farther away in the updated grid.
+        let search_radius = radius.saturating_add(largest_move);
+
+        for (&local, &from) in &moved {
+            let before: BTreeSet<_> = self
+                .grid
+                .candidates(from, search_radius)
+                .filter(|&other| {
+                    let old_cell = moved.get(&other).copied().unwrap_or_else(|| self.players[other].cell);
+                    other != local && from.within(old_cell, radius)
+                })
+                .collect();
+            let after = self.visible(local, self.players[local].cell);
+            // Mutual facts need only one comparison when both players moved.
+            let first_mover = |&other: &LocalPlayerId| local < other || !moved.contains_key(&other);
+            self.disappear(local, before.difference(&after).copied().filter(first_mover), facts);
+            self.appear(local, after.difference(&before).copied().filter(first_mover), facts);
+        }
+    }
+
+    fn step(&mut self, due: Duration, local: LocalPlayerId) -> Option<Cell> {
+        self.due.remove(&(due, local));
+        let player = self.players.get_mut(local)?;
+        let step = player.walk.take_step()?;
         let from = player.cell;
         player.facing = step.facing;
         if let Some(due) = player.walk.due() {
             self.due.insert((due, local));
         }
-        self.move_player(local, from, step.cell, facts);
+        self.relocate(local, from, step.cell);
+        Some(from)
     }
 
-    fn move_player(&mut self, local: LocalPlayerId, from: Cell, next: Cell, facts: &mut Vec<Fact>) {
-        if from == next {
-            return;
-        }
+    fn relocate(&mut self, local: LocalPlayerId, from: Cell, next: Cell) {
         self.players[local].cell = next;
         self.grid.move_player(from, next, local);
+    }
 
+    fn update_visibility(&self, local: LocalPlayerId, from: Cell, facts: &mut Vec<Fact>) {
         let before = self.visible(local, from);
-        let after = self.visible(local, next);
+        let after = self.visible(local, self.players[local].cell);
         self.disappear(local, before.difference(&after).copied(), facts);
         self.appear(local, after.difference(&before).copied(), facts);
     }

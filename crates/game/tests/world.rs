@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use game::{
-    Arrival, Cell, ClassKey, Direction, EnterError, Fact, MapNumber, MapRules, Path, PlayerId, Sighting, Terrain, World,
+    Arrival, Cell, ClassKey, Direction, EnterError, Fact, MapNumber, MapRules, Path, PlayerId, Sighting, Terrain,
+    VisibilityUpdate, World,
 };
 use proptest::prelude::{Just, proptest};
 use proptest::prop_oneof;
@@ -209,6 +210,142 @@ fn walking_into_view_makes_both_appear_and_out_of_it_disappear() {
     assert!(facts.contains(&Fact::Disappeared {
         to: walker,
         who: vec![observer]
+    }));
+}
+
+#[test]
+fn equal_deadline_steps_keep_out_of_view_players_out_regardless_of_entry_order() {
+    for reversed in [false, true] {
+        let mut world = world(1, &[]);
+        let (left, right) = if reversed {
+            let right = enter(&mut world, "Right", cell(12, 10));
+            (enter(&mut world, "Left", cell(10, 10)), right)
+        } else {
+            let left = enter(&mut world, "Left", cell(10, 10));
+            (left, enter(&mut world, "Right", cell(12, 10)))
+        };
+        start_walk(&mut world, left, East, Duration::ZERO);
+        start_walk(&mut world, right, East, Duration::ZERO);
+
+        let mut facts = Vec::new();
+        world.advance(STEP, &mut facts);
+
+        assert_eq!(world.where_is(left), Some((MAP, cell(11, 10))));
+        assert_eq!(world.where_is(right), Some((MAP, cell(13, 10))));
+        assert!(facts.is_empty(), "{facts:?}");
+    }
+}
+
+#[test]
+fn sequential_visibility_reports_a_transient_sighting_between_equal_deadline_steps() {
+    let mut world = World::with_visibility(BTreeMap::from([(MAP, rules(1, &[]))]), VisibilityUpdate::Sequential);
+    let left = enter(&mut world, "Left", cell(10, 10));
+    let right = enter(&mut world, "Right", cell(12, 10));
+    start_walk(&mut world, left, East, Duration::ZERO);
+    start_walk(&mut world, right, East, Duration::ZERO);
+
+    let mut facts = Vec::new();
+    world.advance(STEP, &mut facts);
+
+    assert_transient_eastward_sightings(&facts, left, right);
+}
+
+#[test]
+fn players_who_enter_each_others_view_with_equal_deadlines_appear_once_each() {
+    let mut world = world(1, &[]);
+    let left = enter(&mut world, "Left", cell(10, 10));
+    let right = enter(&mut world, "Right", cell(13, 10));
+    start_walk(&mut world, left, East, Duration::ZERO);
+    start_walk(&mut world, right, West, Duration::ZERO);
+
+    let mut facts = Vec::new();
+    world.advance(STEP, &mut facts);
+
+    assert_eq!(facts.len(), 2);
+    assert!(facts.contains(&Fact::Appeared {
+        to: left,
+        who: vec![Sighting {
+            facing: West,
+            ..sighting(right, "Right", cell(12, 10))
+        }],
+    }));
+    assert!(facts.contains(&Fact::Appeared {
+        to: right,
+        who: vec![Sighting {
+            facing: East,
+            ..sighting(left, "Left", cell(11, 10))
+        }],
+    }));
+}
+
+#[test]
+fn players_who_leave_each_others_view_with_equal_deadlines_disappear_once_each() {
+    let mut world = world(1, &[]);
+    let left = enter(&mut world, "Left", cell(15, 10));
+    let right = enter(&mut world, "Right", cell(16, 10));
+    start_walk(&mut world, left, West, Duration::ZERO);
+    start_walk(&mut world, right, East, Duration::ZERO);
+
+    let mut facts = Vec::new();
+    world.advance(STEP, &mut facts);
+
+    assert_eq!(facts.len(), 2);
+    assert!(facts.contains(&Fact::Disappeared {
+        to: left,
+        who: vec![right]
+    }));
+    assert!(facts.contains(&Fact::Disappeared {
+        to: right,
+        who: vec![left]
+    }));
+}
+
+#[test]
+fn a_late_advance_reports_a_visibility_change_between_distinct_deadlines() {
+    let mut world = world(1, &[]);
+    let left = enter(&mut world, "Left", cell(10, 10));
+    let right = enter(&mut world, "Right", cell(12, 10));
+    start_walk(&mut world, left, East, Duration::ZERO);
+    start_walk(&mut world, right, East, STEP / 2);
+
+    let mut facts = Vec::new();
+    world.advance(STEP * 2, &mut facts);
+
+    assert_transient_eastward_sightings(&facts, left, right);
+}
+
+fn start_walk(world: &mut World, player: PlayerId, direction: Direction, now: Duration) {
+    let Some((_, from)) = world.where_is(player) else {
+        panic!("player missing before walk");
+    };
+    world.walk(player, path(from, [direction], direction), now, &mut Vec::new());
+}
+
+fn assert_transient_eastward_sightings(facts: &[Fact], left: PlayerId, right: PlayerId) {
+    assert_eq!(facts.len(), 4);
+    let (appearances, disappearances) = facts.split_at(2);
+    assert!(appearances.contains(&Fact::Appeared {
+        to: left,
+        who: vec![Sighting {
+            facing: East,
+            target: cell(13, 10),
+            ..sighting(right, "Right", cell(12, 10))
+        }],
+    }));
+    assert!(appearances.contains(&Fact::Appeared {
+        to: right,
+        who: vec![Sighting {
+            facing: East,
+            ..sighting(left, "Left", cell(11, 10))
+        }],
+    }));
+    assert!(disappearances.contains(&Fact::Disappeared {
+        to: left,
+        who: vec![right]
+    }));
+    assert!(disappearances.contains(&Fact::Disappeared {
+        to: right,
+        who: vec![left]
     }));
 }
 

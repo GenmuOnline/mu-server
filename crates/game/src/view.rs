@@ -3,6 +3,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::world::LocalPlayerId;
 use crate::{Cell, ClassKey, Direction, PlayerId};
 
+/// Controls when visibility is updated for scheduled steps with the same deadline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VisibilityUpdate {
+    /// Reports visibility changes once all steps due at the same time have been applied.
+    Simultaneous,
+    /// Reports visibility changes after each step in scheduler order.
+    Sequential,
+}
+
 /// The public state of a player who has come into view.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Sighting {
