@@ -180,3 +180,9 @@ docker compose logs mu-login mu-world
 Use `docker compose attach mu-world` or `docker compose attach mu-login` to open the console. Press Ctrl+P then Ctrl+Q to detach. Both services restart on exit. Use `docker compose stop mu-world` to keep the world stopped. Compose allows 90 seconds for it to shut down.
 
 The ports in `client.listen` must match the published container ports. The world reads `config/` and `generations/` through read-only mounts. Both containers run as UID 65532. On a host with restrictive file permissions, grant that user read access to the files and search access to their directories. To keep log files, mount a writable volume at the configured log directory.
+
+### Game login
+
+The client sends its encrypted login to `mu-world`. Use the same PostgreSQL database as `mu-login` and create the account with the operator console. The client version and serial must match `[client]` in the world configuration.
+
+The `[login]` section in [mu-world.example.toml](config/mu-world.example.toml) sets the absolute login deadline, attempts per connection, failure limits per account and address, and the number of concurrent Argon2 checks. The failure counters belong to one running world. Keepalives renew the idle timer after authentication. They never extend the login deadline. A database outage produces the configured notice and allows a retry.

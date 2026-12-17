@@ -29,6 +29,15 @@ pending_messages_per_player = 50 # exceeding the queue closes only that connecti
 messages_per_player_per_turn = 20
 turn_milliseconds = 50
 
+[login]
+timeout_seconds = 30             # time from connecting to logging in
+attempts_per_connection = 3      # the next login request closes the connection
+failures_per_account = 5
+failures_per_address = 20
+failure_window_seconds = 900
+concurrent_password_checks = 4
+database_notice = "The database cannot check your account right now"
+
 [registry]
 renew_seconds = 10               # how often the world says in the database that it is alive
 takeover_seconds = 30            # another mu-world with this number waits while this one renewed within this time; the same as mu-login's seen_within_seconds
