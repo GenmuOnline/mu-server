@@ -6,6 +6,7 @@ use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 
+// The top bit marks closure, the next marks overflow, and the remaining bits count reserved bytes.
 const CLOSED: usize = 1 << (usize::BITS - 1);
 const FULL: usize = CLOSED >> 1;
 const BYTES: usize = FULL - 1;
@@ -23,6 +24,10 @@ impl Pending {
         self.state.fetch_or(CLOSED, Ordering::AcqRel);
         self.closed.notify_one();
     }
+
+    fn release(&self, bytes: usize) {
+        self.state.fetch_sub(bytes, Ordering::AcqRel);
+    }
 }
 
 /// What the program sends to a connection without a request. Clones share one queue.
@@ -34,12 +39,16 @@ pub struct Outbox {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the connection's outbox is full or closed")]
-pub struct OutboxFull;
+pub enum PushRefused {
+    #[error("the connection's outbox is full")]
+    Full,
+    #[error("the connection's outbox is closed")]
+    Closed,
+}
 
 impl Outbox {
     /// Queues a packet without waiting and closes the connection immediately if the limit is exceeded.
-    pub fn push(&self, packet: Packet) -> Result<(), OutboxFull> {
+    pub fn push(&self, packet: Packet) -> Result<(), PushRefused> {
         let bytes = packet.as_bytes().len();
         let reserve = |state| {
             if state & (CLOSED | FULL) != 0 {
@@ -53,12 +62,16 @@ impl Outbox {
             .state
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, reserve);
         match before {
-            Ok(queued) if queued + bytes <= self.limit => self.sender.send(packet).map_err(|_| OutboxFull),
+            Ok(queued) if queued + bytes <= self.limit => self.sender.send(packet).map_err(|_| {
+                self.pending.release(bytes);
+                PushRefused::Closed
+            }),
             Ok(_) => {
                 self.pending.overflow.cancel();
-                Err(OutboxFull)
+                Err(PushRefused::Full)
             }
-            Err(_) => Err(OutboxFull),
+            Err(state) if state & CLOSED != 0 => Err(PushRefused::Closed),
+            Err(_) => Err(PushRefused::Full),
         }
     }
 
@@ -103,11 +116,24 @@ impl OutboxDrain {
 
     // Keeping the bytes reserved through the write also bounds each batch.
     pub(crate) fn written(&self, bytes: usize) {
-        self.pending.state.fetch_sub(bytes, Ordering::AcqRel);
+        self.pending.release(bytes);
     }
 
     pub(crate) fn has_pending(&self) -> bool {
         self.pending.state.load(Ordering::Acquire) & BYTES != 0
+    }
+
+    pub(crate) async fn queued(&mut self) -> Vec<Packet> {
+        // Fix the queue boundary before waiting for its FIFO prefix.
+        let count = self.receiver.len();
+        let mut packets = Vec::with_capacity(count);
+        while packets.len() < count {
+            let remaining = count - packets.len();
+            if self.receiver.recv_many(&mut packets, remaining).await == 0 {
+                break;
+            }
+        }
+        packets
     }
 
     pub(crate) async fn next(&mut self) -> Ready {

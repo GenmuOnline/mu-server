@@ -2,10 +2,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::{Kind, Packet, Plain};
-use runtime::{CloseReason, Flow, Limits, Outbox, OutboxFull, Service, Session, Stats, Transport};
+use runtime::{CloseReason, Flow, Limits, Outbox, PushRefused, Service, Session, Stats, Transport};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
@@ -190,6 +191,43 @@ async fn what_is_pushed_arrives_in_order_between_the_replies() {
     server.stop().await;
 }
 
+struct AsksTheWorld(UnboundedSender<oneshot::Sender<Packet>>);
+
+impl Session for AsksTheWorld {
+    fn greeting(&mut self) -> Vec<Packet> {
+        Vec::new()
+    }
+
+    async fn handle(&mut self, _: Packet) -> Flow {
+        let (answer, answered) = oneshot::channel();
+        assert!(self.0.send(answer).is_ok());
+        let packet = answered
+            .await
+            .unwrap_or_else(|error| panic!("world reply canceled: {error}"));
+        Flow::Reply(vec![packet])
+    }
+}
+
+#[tokio::test]
+async fn a_cross_thread_push_leaves_before_the_reply_it_preceded() {
+    let (requests, mut world) = unbounded_channel();
+    let mut server = Server::start(move |_| AsksTheWorld(requests.clone()), false, 3).await;
+    let (mut client, outbox) = server.connect().await;
+    for _ in 0..2 {
+        client.write_all(&[0xc1, 3, 0x71]).await.unwrap();
+        let answer = timeout(WAIT, world.recv()).await.unwrap().unwrap();
+
+        let outbox = outbox.clone();
+        let world = std::thread::spawn(move || {
+            assert_eq!(outbox.push(short(0x0d)), Ok(()));
+            assert!(answer.send(short(0x72)).is_ok());
+        });
+        assert!(world.join().is_ok());
+        reads(&mut client, &[0xc1, 3, 0x0d, 0xc1, 3, 0x72]).await;
+    }
+    server.stop().await;
+}
+
 #[tokio::test]
 async fn a_client_that_does_not_read_is_closed_when_its_outbox_fills() {
     let mut server = Server::start(|_| Echo, false, 6).await;
@@ -197,7 +235,7 @@ async fn a_client_that_does_not_read_is_closed_when_its_outbox_fills() {
     let (mut other, _) = server.connect().await;
     assert_eq!(outbox.push(short(0x01)), Ok(()));
     assert_eq!(outbox.push(short(0x02)), Ok(()));
-    assert_eq!(outbox.push(short(0x03)), Err(OutboxFull));
+    assert_eq!(outbox.push(short(0x03)), Err(PushRefused::Full));
     reaches_end(&mut client).await;
     other.write_all(&[0xc1, 3, 0x71]).await.unwrap();
     reads(&mut other, &[0xc1, 3, 0x71]).await;
@@ -211,7 +249,7 @@ async fn a_closed_outbox_ends_the_connection_after_sending_what_was_pending() {
     outbox.push(short(0x0d)).unwrap();
     outbox.push(short(0x14)).unwrap();
     outbox.close();
-    assert_eq!(outbox.push(short(0x15)), Err(OutboxFull));
+    assert_eq!(outbox.push(short(0x15)), Err(PushRefused::Closed));
     reads(&mut client, &[0xc1, 3, 0x0d, 0xc1, 3, 0x14]).await;
     reaches_end(&mut client).await;
     assert_eq!(server.stop().await.closed(CloseReason::Ended), 1);
@@ -240,7 +278,7 @@ impl FillsItsOutbox {
         if self.fill_first {
             assert_eq!(self.outbox.push(short(0x14)), Ok(()));
         }
-        assert_eq!(self.outbox.push(short(0x15)), Err(OutboxFull));
+        assert_eq!(self.outbox.push(short(0x15)), Err(PushRefused::Full));
     }
 }
 
@@ -359,7 +397,7 @@ async fn a_closed_outbox_drains_before_the_next_buffered_request() {
 }
 
 #[tokio::test]
-async fn a_reply_already_in_progress_precedes_the_last_push_when_the_outbox_closes() {
+async fn a_push_made_before_the_reply_leaves_first_when_the_outbox_closes() {
     let mut server = Server::start(
         |outbox| FinalNotice {
             outbox,
@@ -372,7 +410,7 @@ async fn a_reply_already_in_progress_precedes_the_last_push_when_the_outbox_clos
     .await;
     let (mut client, _) = server.connect().await;
     client.write_all(&[0xc1, 3, 0x71, 0xc1, 3, 0x73]).await.unwrap();
-    reads(&mut client, &[0xc1, 3, 0x72, 0xc1, 3, 0x0d]).await;
+    reads(&mut client, &[0xc1, 3, 0x0d, 0xc1, 3, 0x72]).await;
     reaches_end(&mut client).await;
     assert_eq!(server.stop().await.closed(CloseReason::Ended), 1);
 }

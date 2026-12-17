@@ -131,7 +131,8 @@ impl<S: Session> Connection<S> {
         match response {
             Flow::Reply(packets) => {
                 self.inbox.answered();
-                self.output.send(packets, &self.outbox).await
+                let queued = self.outbox.queued().await;
+                self.output.send_with_queued(queued, packets, &self.outbox).await
             }
             Flow::Ignore => Ok(()),
             Flow::Close(CloseReason::Refused) => self.refuse().await,
@@ -251,8 +252,18 @@ impl<W: AsyncWrite + Unpin> Output<W> {
         let Ready::Packets(packets) = ready else {
             return Err(CloseReason::Ended);
         };
-        let pending = packets.iter().map(|packet| packet.as_bytes().len()).sum();
-        self.send(packets, outbox).await?;
+        self.send_with_queued(packets, Vec::new(), outbox).await
+    }
+
+    async fn send_with_queued(
+        &mut self,
+        mut queued: Vec<Packet>,
+        replies: Vec<Packet>,
+        outbox: &OutboxDrain,
+    ) -> Result<(), CloseReason> {
+        let pending = queued.iter().map(|packet| packet.as_bytes().len()).sum();
+        queued.extend(replies);
+        self.send(queued, outbox).await?;
         outbox.written(pending);
         Ok(())
     }

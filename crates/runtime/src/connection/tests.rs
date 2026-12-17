@@ -54,5 +54,8 @@ async fn a_stalled_write_still_counts_against_the_outbox_limit() {
         result = &mut delivery => panic!("write ended while the reader was stalled: {result:?}"),
         read = client.read_exact(&mut first) => assert_eq!(read.unwrap(), 1),
     }
-    assert_eq!(outbox.push(Packet::short(0x14, &[]).unwrap()), Err(crate::OutboxFull));
+    assert_eq!(
+        outbox.push(Packet::short(0x14, &[]).unwrap()),
+        Err(crate::PushRefused::Full)
+    );
 }
