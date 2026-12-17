@@ -1,0 +1,31 @@
+message   = "DeleteCharacter"
+direction = "client-to-server"
+header    = "C1"
+code      = 0xF3
+subcode   = 0x02
+exact_length = true
+status    = "inferred"
+sent_when = "El jugador pide borrar al personaje elegido."
+effect    = "El servidor comprueba el código personal de la cuenta y responde con DeleteCharacterResult."
+evidence  = ["docs/specs/evidencia/gameserver.md", "main.exe 0x643740"]
+
+[[field]]
+at   = 4
+type = "text"
+name = "name"
+length = 10
+charset = "client"
+terminated = false
+
+[[field]]
+at   = 14
+type = "secret"
+name = "personal_code"
+length = 10
+charset = "client"
+plain = true
+
+[[example]]
+source = "tests/fixtures/gameserver/client-char-delete-f302.hex"
+bytes  = "C1 18 F3 02 54 65 73 74 65 72 00 00 00 00 31 31 31 31 31 31 31 00 00 00"
+value  = { name = "Tester", personal_code = "1111111" }

@@ -1,0 +1,28 @@
+message   = "CreateCharacter"
+direction = "client-to-server"
+header    = "C1"
+code      = 0xF3
+subcode   = 0x01
+exact_length = true
+status    = "inferred"
+sent_when = "El jugador pide crear un personaje."
+effect    = "El servidor valida el nombre y la clase y responde con CreateCharacterResult."
+evidence  = ["docs/specs/evidencia/gameserver.md", "main.exe 0x63d990"]
+
+[[field]]
+at   = 4
+type = "text"
+name = "name"
+length = 10
+charset = "client"
+terminated = false
+
+[[field]]
+at   = 14
+type = "nibble-high"
+name = "class"
+
+[[example]]
+source = "tests/fixtures/gameserver/client-char-create-f301.hex"
+bytes  = "C1 0F F3 01 54 65 73 74 65 72 00 00 00 00 10"
+value  = { name = "Tester", class = 1 }

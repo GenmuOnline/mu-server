@@ -132,6 +132,9 @@ fn data_of(field: &Field, value: &Table, label: &str) -> Result<Vec<u8>, String>
         (FieldKind::Secret, Value::String(text)) => {
             let length = field.length.unwrap_or(0);
             let mut data = text_bytes(text, length, length, label)?;
+            if field.plain {
+                return Ok(data);
+            }
             for (byte, key) in data.iter_mut().zip([0xFC_u8, 0xCF, 0xAB].iter().cycle()) {
                 *byte ^= key;
             }

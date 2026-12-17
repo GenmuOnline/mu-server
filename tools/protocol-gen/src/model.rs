@@ -117,6 +117,8 @@ pub struct Field {
     pub length: Option<usize>,
     pub terminated: Option<bool>,
     pub charset: Option<Charset>,
+    #[serde(default)]
+    pub plain: bool,
     pub value: Option<u8>,
     pub count: Option<String>,
     pub stride: Option<usize>,

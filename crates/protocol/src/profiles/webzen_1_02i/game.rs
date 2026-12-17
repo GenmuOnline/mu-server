@@ -119,6 +119,133 @@ fn read_character_list_character(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateCharacterResult {
+    pub result: u8,
+    pub name: String,
+    pub slot: u8,
+    pub level: u16,
+    pub class: u8,
+    pub equipment: Vec<u8>,
+}
+
+impl CreateCharacterResult {
+    pub const NAME_MAX_LENGTH: usize = 10;
+
+    pub fn write(&self, client_encoding: TextEncoding) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("CreateCharacterResult", Kind::C1, 44, 0xf3, Some(0x01));
+        writer.u8(4, self.result);
+        writer.text(5, 10, "name", &writer.encode("name", &self.name, client_encoding)?)?;
+        writer.u8(15, self.slot);
+        writer.u16_le(16, self.level);
+        writer.u8(18, self.class);
+        writer.bytes(19, 24, "equipment", &self.equipment)?;
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet, client_encoding: TextEncoding) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xf3, Some(0x01)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "CreateCharacterResult", 44)?;
+        let result = reader.u8(4);
+        let name = reader.text(5, 10, "name", client_encoding)?;
+        let slot = reader.u8(15);
+        let level = reader.u16_le(16);
+        let class = reader.u8(18);
+        let equipment = reader.bytes(19, 24);
+        Ok(Some(Self {
+            result,
+            name,
+            slot,
+            level,
+            class,
+            equipment,
+        }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateCharacter {
+    pub name: String,
+    pub class: u8,
+}
+
+impl CreateCharacter {
+    pub const NAME_MAX_LENGTH: usize = 10;
+
+    pub fn write(&self, client_encoding: TextEncoding) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("CreateCharacter", Kind::C1, 15, 0xf3, Some(0x01));
+        writer.text(4, 10, "name", &writer.encode("name", &self.name, client_encoding)?)?;
+        writer.high_nibble(14, "class", self.class)?;
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet, client_encoding: TextEncoding) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xf3, Some(0x01)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "CreateCharacter", 15)?;
+        let name = reader.text(4, 10, "name", client_encoding)?;
+        let class = reader.high_nibble(14);
+        Ok(Some(Self { name, class }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteCharacterResult {
+    pub result: u8,
+}
+
+impl DeleteCharacterResult {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("DeleteCharacterResult", Kind::C1, 5, 0xf3, Some(0x02));
+        writer.u8(4, self.result);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xf3, Some(0x02)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "DeleteCharacterResult", 5)?;
+        let result = reader.u8(4);
+        Ok(Some(Self { result }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteCharacter {
+    pub name: String,
+    pub personal_code: Secret,
+}
+
+impl DeleteCharacter {
+    pub const NAME_MAX_LENGTH: usize = 10;
+
+    pub fn write(&self, client_encoding: TextEncoding) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("DeleteCharacter", Kind::C1, 24, 0xf3, Some(0x02));
+        writer.text(4, 10, "name", &writer.encode("name", &self.name, client_encoding)?)?;
+        writer.text(
+            14,
+            10,
+            "personal_code",
+            &writer.encode("personal_code", self.personal_code.expose(), client_encoding)?,
+        )?;
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet, client_encoding: TextEncoding) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xf3, Some(0x02)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "DeleteCharacter", 24)?;
+        let name = reader.text(4, 10, "name", client_encoding)?;
+        let personal_code = reader.plain_secret(14, 10, "personal_code", client_encoding)?;
+        Ok(Some(Self { name, personal_code }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnterWorld {
     pub x: u8,
     pub y: u8,
@@ -629,6 +756,8 @@ pub use super::walk::Walk;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientMessage {
     CharacterListRequest(CharacterListRequest),
+    CreateCharacter(CreateCharacter),
+    DeleteCharacter(DeleteCharacter),
     Keepalive(Keepalive),
     Login(Login),
     PingReply(PingReply),
@@ -638,8 +767,10 @@ pub enum ClientMessage {
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 6] = [
+const CLIENT_READERS: [ClientReader; 8] = [
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
+    |packet, client_encoding| Ok(CreateCharacter::read(packet, client_encoding)?.map(ClientMessage::CreateCharacter)),
+    |packet, client_encoding| Ok(DeleteCharacter::read(packet, client_encoding)?.map(ClientMessage::DeleteCharacter)),
     |packet, _| Ok(Keepalive::read(packet)?.map(ClientMessage::Keepalive)),
     |packet, client_encoding| Ok(Login::read(packet, client_encoding)?.map(ClientMessage::Login)),
     |packet, _| Ok(PingReply::read(packet)?.map(ClientMessage::PingReply)),

@@ -5,9 +5,9 @@ use protocol::Packet;
 use protocol::TextEncoding;
 use protocol::profiles::Secret;
 use protocol::profiles::webzen_1_02i::game::{
-    CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage, EnterWorld, Hello, Keepalive, Login,
-    LoginResult, Moved, ObjectsDisappear, ObjectsDisappearObject, Ping, PingReply, PlayersAppear, PlayersAppearPlayer,
-    SelectCharacter, Walk, read,
+    CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage, CreateCharacter, CreateCharacterResult,
+    DeleteCharacter, DeleteCharacterResult, EnterWorld, Hello, Keepalive, Login, LoginResult, Moved, ObjectsDisappear,
+    ObjectsDisappearObject, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, SelectCharacter, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -81,6 +81,153 @@ fn character_list_example_1_writes_as_its_bytes() {
             0x00, 0x83, 0x01, 0x00, 0x20, 0x10, 0xf0, 0x00, 0x10, 0xfd, 0x03, 0x9f, 0xc7, 0xd8, 0x01, 0x00, 0x00, 0xf0,
             0x00, 0x0f, 0xf0, 0x00, 0xff
         ]
+    );
+}
+
+#[test]
+fn create_character_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc1, 0x2c, 0xf3, 0x01, 0x01, 0x54, 0x65, 0x73, 0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+        0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        CreateCharacterResult::read(&packet, TextEncoding::Ascii),
+        Ok(Some(CreateCharacterResult {
+            result: 1,
+            name: "Tester".to_owned(),
+            slot: 0,
+            level: 1,
+            class: 32,
+            equipment: vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        }))
+    );
+}
+
+#[test]
+fn create_character_result_example_1_writes_as_its_bytes() {
+    let value = CreateCharacterResult {
+        result: 1,
+        name: "Tester".to_owned(),
+        slot: 0,
+        level: 1,
+        class: 32,
+        equipment: vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    };
+    assert_eq!(
+        value.write(TextEncoding::Ascii).unwrap().as_bytes(),
+        [
+            0xc1, 0x2c, 0xf3, 0x01, 0x01, 0x54, 0x65, 0x73, 0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+            0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+        ]
+    );
+}
+
+#[test]
+fn create_character_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc1, 0x0f, 0xf3, 0x01, 0x54, 0x65, 0x73, 0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x10,
+    ])
+    .unwrap();
+    assert_eq!(
+        CreateCharacter::read(&packet, TextEncoding::Ascii),
+        Ok(Some(CreateCharacter {
+            name: "Tester".to_owned(),
+            class: 1
+        }))
+    );
+}
+
+#[test]
+fn create_character_example_1_writes_as_its_bytes() {
+    let value = CreateCharacter {
+        name: "Tester".to_owned(),
+        class: 1,
+    };
+    assert_eq!(
+        value.write(TextEncoding::Ascii).unwrap().as_bytes(),
+        [
+            0xc1, 0x0f, 0xf3, 0x01, 0x54, 0x65, 0x73, 0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x10
+        ]
+    );
+}
+
+#[test]
+fn create_character_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[
+        0xc1, 0x0f, 0xf3, 0x01, 0x54, 0x65, 0x73, 0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x10,
+    ])
+    .unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::CreateCharacter(CreateCharacter {
+            name: "Tester".to_owned(),
+            class: 1
+        })))
+    );
+}
+
+#[test]
+fn delete_character_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0xf3, 0x02, 0x01]).unwrap();
+    assert_eq!(
+        DeleteCharacterResult::read(&packet),
+        Ok(Some(DeleteCharacterResult { result: 1 }))
+    );
+}
+
+#[test]
+fn delete_character_result_example_1_writes_as_its_bytes() {
+    let value = DeleteCharacterResult { result: 1 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0xf3, 0x02, 0x01]);
+}
+
+#[test]
+fn delete_character_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc1, 0x18, 0xf3, 0x02, 0x54, 0x65, 0x73, 0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x31, 0x31, 0x31, 0x31,
+        0x31, 0x31, 0x31, 0x00, 0x00, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        DeleteCharacter::read(&packet, TextEncoding::Ascii),
+        Ok(Some(DeleteCharacter {
+            name: "Tester".to_owned(),
+            personal_code: Secret::new("1111111")
+        }))
+    );
+}
+
+#[test]
+fn delete_character_example_1_writes_as_its_bytes() {
+    let value = DeleteCharacter {
+        name: "Tester".to_owned(),
+        personal_code: Secret::new("1111111"),
+    };
+    assert_eq!(
+        value.write(TextEncoding::Ascii).unwrap().as_bytes(),
+        [
+            0xc1, 0x18, 0xf3, 0x02, 0x54, 0x65, 0x73, 0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x31, 0x31, 0x31, 0x31,
+            0x31, 0x31, 0x31, 0x00, 0x00, 0x00
+        ]
+    );
+}
+
+#[test]
+fn delete_character_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[
+        0xc1, 0x18, 0xf3, 0x02, 0x54, 0x65, 0x73, 0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x31, 0x31, 0x31, 0x31,
+        0x31, 0x31, 0x31, 0x00, 0x00, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::DeleteCharacter(DeleteCharacter {
+            name: "Tester".to_owned(),
+            personal_code: Secret::new("1111111")
+        })))
     );
 }
 

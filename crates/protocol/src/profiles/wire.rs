@@ -205,6 +205,16 @@ impl<'a> Reader<'a> {
         self.decode(field, &clear, encoding).map(Secret)
     }
 
+    pub fn plain_secret(
+        &self,
+        at: usize,
+        length: usize,
+        field: &'static str,
+        encoding: TextEncoding,
+    ) -> Result<Secret, ReadError> {
+        self.text(at, length, field, encoding).map(Secret)
+    }
+
     fn decode(&self, field: &'static str, bytes: &[u8], encoding: TextEncoding) -> Result<String, ReadError> {
         encoding.decode(bytes).ok_or(ReadError::NotText {
             message: self.message,

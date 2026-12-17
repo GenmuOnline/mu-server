@@ -157,3 +157,13 @@ fn a_ping_reply_with_a_body_is_refused() {
     let packet = packet_of(&[0xC1, 4, 0x71, 0]).unwrap();
     assert!(PingReply::read(&packet).is_err());
 }
+
+#[test]
+fn a_delete_request_reads_the_personal_code_without_the_login_xor() {
+    use protocol::profiles::webzen_1_02i::game::DeleteCharacter;
+
+    let packet = packet_of(b"\xC1\x18\xF3\x02Tester\0\0\0\0example987").unwrap();
+    let request = DeleteCharacter::read(&packet, TextEncoding::Ascii).unwrap().unwrap();
+    assert_eq!(request.personal_code.expose(), "example987");
+    assert!(!format!("{request:?}").contains("example987"));
+}
