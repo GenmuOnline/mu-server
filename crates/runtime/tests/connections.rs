@@ -8,7 +8,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
 
 const WAIT: Duration = Duration::from_secs(3);
@@ -166,6 +166,98 @@ async fn reaches_end(client: &mut TcpStream) {
         matches!(timeout(WAIT, client.read(&mut next)).await, Ok(Ok(0))),
         "connection sent bytes or did not close cleanly"
     );
+}
+
+struct TimedSession {
+    outbox: Outbox,
+    deadline: Option<Instant>,
+    delay: Duration,
+    close: bool,
+}
+
+impl Session for TimedSession {
+    fn greeting(&mut self) -> Vec<Packet> {
+        Vec::new()
+    }
+
+    async fn handle(&mut self, packet: Packet) -> Flow {
+        if packet.code() == 0x01 {
+            self.deadline = Some(Instant::now() + self.delay);
+        }
+        Flow::Reply(vec![packet])
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.deadline
+    }
+
+    async fn on_deadline(&mut self) -> Flow {
+        self.deadline = None;
+        if self.close {
+            assert_eq!(self.outbox.push(short(0x71)), Ok(()));
+            self.outbox.close();
+            return Flow::Close(CloseReason::Ended);
+        }
+        Flow::Reply(vec![short(0x71)])
+    }
+}
+
+#[tokio::test]
+async fn a_session_deadline_sends_a_reply_while_the_client_is_idle() {
+    let mut server = Server::start(
+        |outbox| TimedSession {
+            outbox,
+            deadline: None,
+            delay: Duration::from_millis(20),
+            close: false,
+        },
+        false,
+        64,
+    )
+    .await;
+    let (mut client, _) = server.connect().await;
+    client.write_all(&[0xc1, 3, 0x01]).await.unwrap();
+    reads(&mut client, &[0xc1, 3, 0x01, 0xc1, 3, 0x71]).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_due_session_deadline_runs_before_the_next_request() {
+    let mut server = Server::start(
+        |outbox| TimedSession {
+            outbox,
+            deadline: None,
+            delay: Duration::ZERO,
+            close: false,
+        },
+        false,
+        64,
+    )
+    .await;
+    let (mut client, _) = server.connect().await;
+    client.write_all(&[0xc1, 3, 0x01, 0xc1, 3, 0x02]).await.unwrap();
+    reads(&mut client, &[0xc1, 3, 0x01, 0xc1, 3, 0x71, 0xc1, 3, 0x02]).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_session_deadline_drains_its_final_push_before_closing() {
+    let mut server = Server::start(
+        |outbox| TimedSession {
+            outbox,
+            deadline: None,
+            delay: Duration::ZERO,
+            close: true,
+        },
+        false,
+        64,
+    )
+    .await;
+    let (mut client, _) = server.connect().await;
+    client.write_all(&[0xc1, 3, 0x01, 0xc1, 3, 0x02]).await.unwrap();
+    reads(&mut client, &[0xc1, 3, 0x01, 0xc1, 3, 0x71]).await;
+    reaches_end(&mut client).await;
+    assert_eq!(server.stop().await.closed(CloseReason::Ended), 1);
 }
 
 #[tokio::test]
