@@ -427,13 +427,14 @@ impl Database {
     pub async fn announce_world(&self, world: &WorldAnnouncement, takeover_after: Duration) -> Result<Announcement, StorageError>;   // a new run, not accepting yet; it does not take a world renewed within `takeover_after`, and takes at once one that retired
     pub async fn renew_world(&self, id: WorldId, run: RunId, player_count: u32, is_accepting_players: bool) -> Result<Renewal, StorageError>;
     pub async fn retire_world(&self, id: WorldId, run: RunId) -> Result<(), StorageError>;
-    pub async fn list_worlds(&self) -> Result<Vec<ListedWorld>, StorageError>;
+    pub async fn list_worlds(&self) -> Result<WorldList, StorageError>;   // the rows it reads, and the ones it leaves out with why
 }
 ```
 
 - `[[world]]` sale de la configuración de `mu-login`. Entra `[worlds]`, con `refresh_seconds = 5` y `seen_within_seconds = 30`.
 - **Estado de un mundo:** cerrado si no acepta jugadores o hace más de 30 s que no renueva; lleno si no le quedan lugares; si no, abierto, con carga igual al porcentaje de lugares ocupados, nunca más de 99.
 - Si la base no contesta, sigue la última lista, envejecida con el reloj de `mu-login`: a los 30 s todos figuran cerrados.
+- Una fila que no se puede leer (un `last_seen_at` infinito, que solo deja un SQL escrito a mano) queda fuera de la lista y el registro la nombra una vez; los demás mundos se siguen mostrando. Se valida en el código, no con un `CHECK` (decisión de Emanuel, 2026-12-16). `announce_world` toma un mundo con esa fecha como libre.
 
 - [ ] **Paso 1: pruebas que fallan**
 
@@ -448,6 +449,9 @@ impl Database {
 fn the_recorded_conversation_gives_the_same_bytes_from_the_database() // the world of the recording, with load 1
 fn keeps_the_last_list_while_the_database_does_not_answer()
 fn starts_without_a_database_and_lists_no_world()                     // without the layer, C2 00 07 F4 06 00 00
+fn the_log_file_names_a_world_row_it_cannot_read_and_the_others_stay_listed()
+#[sqlx::test] fn a_world_seen_at_an_infinite_time_is_left_out_and_named()   // infinity and -infinity
+#[sqlx::test] fn a_second_run_takes_a_world_seen_at_an_infinite_time()
 ```
 
 - [ ] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa; las demás pruebas de la etapa 1 siguen pasando con el mundo anotado en la base. **Paso 5:** commit `mu-login: the world list comes from the database`.

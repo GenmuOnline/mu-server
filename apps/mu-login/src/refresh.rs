@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use storage::{ListedWorld, StorageError};
+use storage::{ListedWorld, StorageError, UnreadableWorld, WorldList};
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior, interval};
 use tokio_util::sync::CancellationToken;
@@ -30,6 +30,7 @@ pub async fn keep_current(
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut last: Option<LastRead> = None;
     let mut skipped_before = Vec::new();
+    let mut unreadable_before = Vec::new();
     let mut answering = true;
     loop {
         tokio::select! {
@@ -38,10 +39,11 @@ pub async fn keep_current(
         }
         let read = read_worlds(&store).await;
         note_whether_it_answers(&read, &mut answering);
-        if let Ok(worlds) = read {
+        if let Ok(list) = read {
+            note_unreadable(list.unreadable, &mut unreadable_before);
             last = Some(LastRead {
                 at: Instant::now(),
-                worlds,
+                worlds: list.worlds,
             });
         }
         let Some(last) = &last else { continue };
@@ -54,11 +56,11 @@ pub async fn keep_current(
     }
 }
 
-async fn read_worlds(store: &Store) -> Result<Vec<ListedWorld>, StorageError> {
+async fn read_worlds(store: &Store) -> Result<WorldList, StorageError> {
     store.ready().await?.list_worlds().await
 }
 
-fn note_whether_it_answers(read: &Result<Vec<ListedWorld>, StorageError>, answering: &mut bool) {
+fn note_whether_it_answers(read: &Result<WorldList, StorageError>, answering: &mut bool) {
     match (read, *answering) {
         (Err(error), true) => note_silence(error),
         (Ok(_), false) => note_return(),
@@ -73,6 +75,16 @@ fn note_silence(error: &StorageError) {
 
 fn note_return() {
     info!("the database answers again");
+}
+
+/// Once per change, so a row that stays bad does not fill the log.
+fn note_unreadable(unreadable: Vec<UnreadableWorld>, before: &mut Vec<UnreadableWorld>) {
+    if unreadable != *before {
+        for row in &unreadable {
+            warn!(world = row.id.number(), problem = %row.problem, "a world row cannot be read; the list leaves it out");
+        }
+        *before = unreadable;
+    }
 }
 
 fn note_skipped(skipped: &[i16], rules: &ListingRules) {

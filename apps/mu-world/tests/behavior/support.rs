@@ -55,6 +55,7 @@ pub(super) async fn world_0(database: &Database) -> Option<ListedWorld> {
         .list_worlds()
         .await
         .expect("list")
+        .worlds
         .into_iter()
         .find(|world| world.id == WORLD)
 }

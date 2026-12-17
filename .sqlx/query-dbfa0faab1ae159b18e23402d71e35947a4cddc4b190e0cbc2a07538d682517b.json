@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, address, port, player_count, max_players, is_listed, is_accepting_players,\n                      floor(extract(epoch FROM now() - last_seen_at))::bigint AS seconds_since_seen\n               FROM worlds\n               ORDER BY id",
+  "query": "SELECT id, name, address, port, player_count, max_players, is_listed, is_accepting_players,\n                      isfinite(last_seen_at) AS \"seen_at_is_finite?\",\n                      CASE WHEN isfinite(last_seen_at)\n                           THEN floor(extract(epoch FROM now() - last_seen_at))::bigint\n                      END AS \"seconds_since_seen?\"\n               FROM worlds\n               ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -93,7 +93,13 @@
       },
       {
         "ordinal": 8,
-        "name": "seconds_since_seen",
+        "name": "seen_at_is_finite?",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "seconds_since_seen?",
         "type_info": "Int8",
         "origin": "Expression"
       }
@@ -110,8 +116,9 @@
       false,
       false,
       false,
+      null,
       null
     ]
   },
-  "hash": "1ce0d7172888aa0ee1817ef1847fdd684662bcf6064b15dcf74287c7c5a33f8d"
+  "hash": "dbfa0faab1ae159b18e23402d71e35947a4cddc4b190e0cbc2a07538d682517b"
 }
