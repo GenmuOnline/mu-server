@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use bytes::BytesMut;
+use bytes::{BufMut, BytesMut};
 use protocol::cipher::{Inbound, Outbound};
 use protocol::{ClientLayer, Packet, split};
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -70,9 +70,12 @@ impl<S: Session> Connection<S> {
             Err(reason) = self.talk() => reason,
         };
         // A session can overflow its own outbox and finish in the same poll.
-        if self.outbox.overflowed() {
-            return CloseReason::OutboxFull;
-        }
+        let reason = if self.outbox.overflowed() {
+            CloseReason::OutboxFull
+        } else {
+            reason
+        };
+        self.session.disconnected(reason);
         reason
     }
 
@@ -121,10 +124,18 @@ impl<S: Session> Connection<S> {
     }
 
     async fn answer(&mut self, packet: Packet) -> Result<(), CloseReason> {
-        let response = self
-            .output
-            .await_reply(self.session.handle(packet), &mut self.outbox)
-            .await?;
+        let cancel_on_disconnect = self.session.cancel_on_disconnect();
+        let handle = self.session.handle(packet);
+        let response = async {
+            tokio::select! {
+                biased;
+                () = self.inbox.wait_for_disconnect(&mut self.stream), if cancel_on_disconnect => {
+                    Flow::Close(CloseReason::PeerLeft)
+                }
+                flow = handle => flow,
+            }
+        };
+        let response = self.output.await_reply(response, &mut self.outbox).await?;
         if self.outbox.overflowed() {
             return Err(CloseReason::OutboxFull);
         }
@@ -183,6 +194,30 @@ impl Inbox {
                 Err(CloseReason::PeerLeft)
             }
             Ok(Ok(_)) => Ok(()),
+        }
+    }
+
+    async fn wait_for_disconnect(&mut self, stream: &mut OwnedReadHalf) {
+        while self.buffer.len() < self.limits.request_bytes {
+            let remaining = self.limits.request_bytes - self.buffer.len();
+            let mut buffer = (&mut self.buffer).limit(remaining);
+            if !Self::received(stream.read_buf(&mut buffer).await) {
+                return;
+            }
+        }
+        // Keep backpressure without interpreting a full buffer as EOF.
+        if Self::received(stream.peek(&mut [0]).await) {
+            std::future::pending().await
+        }
+    }
+
+    fn received(result: std::io::Result<usize>) -> bool {
+        match result {
+            Ok(count) => count > 0,
+            Err(error) => {
+                debug!(%error, "cannot read");
+                false
+            }
         }
     }
 

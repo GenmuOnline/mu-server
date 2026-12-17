@@ -134,3 +134,26 @@ fn a_keepalive_reports_the_client_tick_and_character_speeds() {
         }))
     );
 }
+
+#[test]
+fn a_ping_reply_is_read_in_clear_with_no_body() {
+    use protocol::profiles::webzen_1_02i::game::{self, ClientMessage, PingReply};
+
+    let captured = [0xC1, 3, 0x71];
+    let packet = protocol::cipher::Inbound::new()
+        .open(packet_of(&captured).unwrap())
+        .unwrap();
+    assert_eq!(packet.as_bytes(), captured);
+    assert_eq!(
+        game::read(&packet, TextEncoding::Ascii).unwrap(),
+        Some(ClientMessage::PingReply(PingReply))
+    );
+}
+
+#[test]
+fn a_ping_reply_with_a_body_is_refused() {
+    use protocol::profiles::webzen_1_02i::game::PingReply;
+
+    let packet = packet_of(&[0xC1, 4, 0x71, 0]).unwrap();
+    assert!(PingReply::read(&packet).is_err());
+}

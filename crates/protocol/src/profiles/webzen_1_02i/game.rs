@@ -469,6 +469,42 @@ fn read_objects_disappear_object(reader: &Reader, base: usize) -> Result<Objects
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PingReply;
+
+impl PingReply {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let writer = Writer::new("PingReply", Kind::C1, 3, 0x71, None);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x71, None) {
+            return Ok(None);
+        }
+        let _reader = Reader::exact(packet, "PingReply", 3)?;
+        Ok(Some(Self))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ping;
+
+impl Ping {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let writer = Writer::new("Ping", Kind::C1, 3, 0x71, None);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x71, None) {
+            return Ok(None);
+        }
+        let _reader = Reader::exact(packet, "Ping", 3)?;
+        Ok(Some(Self))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayersAppear {
     pub players: Vec<PlayersAppearPlayer>,
 }
@@ -595,16 +631,18 @@ pub enum ClientMessage {
     CharacterListRequest(CharacterListRequest),
     Keepalive(Keepalive),
     Login(Login),
+    PingReply(PingReply),
     SelectCharacter(SelectCharacter),
     Walk(Walk),
 }
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 5] = [
+const CLIENT_READERS: [ClientReader; 6] = [
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
     |packet, _| Ok(Keepalive::read(packet)?.map(ClientMessage::Keepalive)),
     |packet, client_encoding| Ok(Login::read(packet, client_encoding)?.map(ClientMessage::Login)),
+    |packet, _| Ok(PingReply::read(packet)?.map(ClientMessage::PingReply)),
     |packet, client_encoding| Ok(SelectCharacter::read(packet, client_encoding)?.map(ClientMessage::SelectCharacter)),
     |packet, _| {
         if wire::is(packet, Kind::C1, 0xd3, None) {

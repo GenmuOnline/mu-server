@@ -33,13 +33,7 @@ async fn a_player_gets_at_most_its_share_of_messages_per_turn() {
     ];
     first_turn.sort_unstable();
     assert_eq!(first_turn, [movement(1, 0x30), movement(2, 0x70)]);
-    timeout(WAIT, async {
-        while server.world.turns() == 0 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_turn(&server.world, 1).await;
     assert_eq!(server.world.turns(), 1);
     assert!(
         timeout(Duration::from_millis(100), alice_socket.read_u8())
@@ -105,6 +99,23 @@ async fn a_turn_frees_only_the_walk_slots_it_uses() {
     server.walk(alice, Direction::West);
     assert!(!outbox.is_closed());
     server.walk(alice, Direction::North);
+    assert!(outbox.is_closed());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_reattached_player_has_a_fresh_movement_queue() {
+    let mut server = Server::start().await;
+    let (alice, _old_socket) = server.enter("Alice", 1).await;
+    server.walk(alice, Direction::North);
+    assert_eq!(server.world.detach(alice).await, Some(false));
+    let (_new_socket, outbox) = server.connect().await;
+    server.world.reattach(alice, 3, outbox.clone()).await.unwrap();
+
+    server.walk(alice, Direction::East);
+    server.walk(alice, Direction::South);
+    assert!(!outbox.is_closed());
+    server.walk(alice, Direction::West);
     assert!(outbox.is_closed());
     server.stop().await;
 }
@@ -242,6 +253,16 @@ async fn a_reused_index_disappears_before_the_new_player_appears() {
     assert_eq!(&sighting[3..7], &[0x12, 1, 0x80, 2]);
     assert_eq!(&sighting[33..38], b"Carla");
     server.stop().await;
+}
+
+async fn wait_for_turn(world: &WorldHandle, turn: u64) {
+    timeout(WAIT, async {
+        while world.turns() < turn {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for turn {turn}"));
 }
 
 async fn tick_until_stopped(world: WorldHandle) {
@@ -458,4 +479,66 @@ async fn read_bytes(socket: &mut TcpStream, len: usize) -> Vec<u8> {
 
 fn movement(index: u8, facing: u8) -> [u8; 8] {
     [0xc1, 8, 0xd3, 0, index, 141, 74, facing]
+}
+
+#[tokio::test]
+async fn a_disconnected_player_stops_walking_and_returns_at_the_last_step() {
+    let mut server = Server::start().await;
+    let count = server.world.subscribe_player_count();
+    let (_, mut observer) = server.enter("Alice", 1).await;
+    let (socket, outbox) = server.connect().await;
+    let (entered, player) = oneshot::channel();
+    server
+        .world
+        .send(ToWorld::Enter {
+            arrival: arrival("Bobby"),
+            player_index: 2,
+            outbox: outbox.clone(),
+            entered,
+        })
+        .unwrap();
+    let player = timeout(WAIT, player).await.unwrap().unwrap().unwrap();
+    read_bytes(&mut observer, 49).await;
+    server
+        .world
+        .send(ToWorld::Walk {
+            player,
+            path: Path {
+                from: Cell { x: 141, y: 74 },
+                steps: vec![Direction::East, Direction::East],
+                facing: Direction::East,
+            },
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    assert_eq!(read_bytes(&mut observer, 8).await, [0xc1, 8, 0xd3, 0, 2, 143, 74, 0x30]);
+    server.world.send(ToWorld::Time(Duration::from_millis(300))).unwrap();
+    wait_for_turn(&server.world, 2).await;
+    outbox.close();
+    drop(socket);
+    assert_eq!(server.world.detach(player).await, Some(false));
+    assert_eq!(*count.borrow(), 2);
+    assert_eq!(read_bytes(&mut observer, 8).await, [0xc1, 8, 0xd3, 0, 2, 142, 74, 0x30]);
+    server.world.send(ToWorld::Time(Duration::from_secs(1))).unwrap();
+
+    let (mut returned, new_outbox) = server.connect().await;
+    let position = server.world.reattach(player, 3, new_outbox).await.unwrap();
+    assert_eq!(*count.borrow(), 2);
+    assert_eq!(position.cell, Cell { x: 142, y: 74 });
+    assert_eq!(&read_bytes(&mut returned, 49).await[3..7], &[0x12, 1, 0, 1]);
+    server
+        .world
+        .send(ToWorld::Walk {
+            player,
+            path: Path {
+                from: position.cell,
+                steps: vec![],
+                facing: Direction::West,
+            },
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::from_secs(1))).unwrap();
+    assert_eq!(read_bytes(&mut observer, 8).await, [0xc1, 8, 0xd3, 0, 2, 142, 74, 0x70]);
+    assert_eq!(read_bytes(&mut returned, 8).await, [0xc1, 8, 0xd3, 0, 3, 142, 74, 0x70]);
+    server.stop().await;
 }

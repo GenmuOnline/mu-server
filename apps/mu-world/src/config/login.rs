@@ -68,7 +68,7 @@ const fn nonzero_count(value: usize) -> NonZeroUsize {
     }
 }
 
-const fn nonzero_seconds(value: u64) -> NonZeroU64 {
+pub(super) const fn nonzero_seconds(value: u64) -> NonZeroU64 {
     match NonZeroU64::new(value) {
         Some(value) => value,
         None => panic!("checked when compiling"),

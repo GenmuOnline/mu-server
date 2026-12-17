@@ -10,6 +10,7 @@ pub mod report;
 
 mod login;
 mod name_pattern;
+mod presence;
 mod profile;
 mod server;
 mod session;

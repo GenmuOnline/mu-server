@@ -6,8 +6,8 @@ use protocol::TextEncoding;
 use protocol::profiles::Secret;
 use protocol::profiles::webzen_1_02i::game::{
     CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage, EnterWorld, Hello, Keepalive, Login,
-    LoginResult, Moved, ObjectsDisappear, ObjectsDisappearObject, PlayersAppear, PlayersAppearPlayer, SelectCharacter,
-    Walk, read,
+    LoginResult, Moved, ObjectsDisappear, ObjectsDisappearObject, Ping, PingReply, PlayersAppear, PlayersAppearPlayer,
+    SelectCharacter, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -379,6 +379,39 @@ fn objects_disappear_example_1_writes_as_its_bytes() {
         objects: vec![ObjectsDisappearObject { key: 750 }],
     };
     assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x06, 0x14, 0x01, 0x02, 0xee]);
+}
+
+#[test]
+fn ping_reply_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x03, 0x71]).unwrap();
+    assert_eq!(PingReply::read(&packet), Ok(Some(PingReply)));
+}
+
+#[test]
+fn ping_reply_example_1_writes_as_its_bytes() {
+    let value = PingReply;
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x03, 0x71]);
+}
+
+#[test]
+fn ping_reply_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc1, 0x03, 0x71]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::PingReply(PingReply)))
+    );
+}
+
+#[test]
+fn ping_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x03, 0x71]).unwrap();
+    assert_eq!(Ping::read(&packet), Ok(Some(Ping)));
+}
+
+#[test]
+fn ping_example_1_writes_as_its_bytes() {
+    let value = Ping;
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x03, 0x71]);
 }
 
 #[test]

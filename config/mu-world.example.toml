@@ -38,6 +38,13 @@ failure_window_seconds = 900
 concurrent_password_checks = 4
 database_notice = "The database cannot check your account right now"
 
+[presence]
+ping_wait_seconds = 3         # two probes before replacing an unresponsive connection
+world_stale_seconds = 120     # observe missing heartbeats with the local database connection healthy
+reconnect_seconds = 60        # keep a disconnected character visible and stationary
+safe_zone_seconds = 10
+duplicate_notice = "Another login to this account was refused"
+
 [registry]
 renew_seconds = 10               # how often the world says in the database that it is alive
 takeover_seconds = 30            # another mu-world with this number waits while this one renewed within this time; the same as mu-login's seen_within_seconds

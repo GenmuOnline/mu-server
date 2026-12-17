@@ -383,3 +383,67 @@ async fn an_old_run_cannot_clear_the_new_runs_sessions(pool: PgPool) {
     select_character(&database, token, None).await;
     assert_eq!(database.clear_sessions_of(world, current_run).await.unwrap(), 1);
 }
+
+#[sqlx::test]
+async fn a_replaced_run_cannot_open_a_session(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (world, old_run) = start_world(&database, 0).await;
+    database.retire_world(world, old_run).await.unwrap();
+    let (_, current_run) = start_world(&database, 0).await;
+
+    assert_eq!(
+        database.open_session_for_run(owner, world, old_run).await.unwrap(),
+        Opening::WorldTaken
+    );
+    assert!(matches!(
+        database.open_session_for_run(owner, world, current_run).await.unwrap(),
+        Opening::Opened(_)
+    ));
+}
+
+#[sqlx::test]
+async fn a_replaced_run_cannot_take_over_a_session(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let first = world(&database, 0).await;
+    let previous = open(&database, owner, first).await;
+    let (second, old_run) = start_world(&database, 1).await;
+    let observed = observe(&database, owner, second).await;
+    database.retire_world(second, old_run).await.unwrap();
+    let (_, current_run) = start_world(&database, 1).await;
+
+    assert_eq!(
+        database
+            .take_over_for_run(owner, (second, old_run), &observed, || false)
+            .await
+            .unwrap(),
+        Takeover::WorldTaken
+    );
+    assert!(observe(&database, owner, second).await.owns(previous));
+    assert!(matches!(
+        database
+            .take_over_for_run(owner, (second, current_run), &observed, || false)
+            .await
+            .unwrap(),
+        Takeover::Replaced(_)
+    ));
+}
+
+#[sqlx::test]
+async fn a_cancelled_takeover_keeps_the_observed_session(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (world, run) = start_world(&database, 0).await;
+    let previous = open(&database, owner, world).await;
+    let observed = observe(&database, owner, world).await;
+
+    assert_eq!(
+        database
+            .take_over_for_run(owner, (world, run), &observed, || true)
+            .await
+            .unwrap(),
+        Takeover::Changed
+    );
+    assert!(observe(&database, owner, world).await.owns(previous));
+}

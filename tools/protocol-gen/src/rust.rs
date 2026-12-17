@@ -283,9 +283,10 @@ fn read_function(message: &Message) -> String {
         kind_of(message),
         message.code
     );
+    let constructor = if message.exact_length { "exact" } else { "new" };
     let _ = writeln!(
         out,
-        "        {reader} = Reader::new(packet, {:?}, {needed})?;",
+        "        {reader} = Reader::{constructor}(packet, {:?}, {needed})?;",
         message.message
     );
     for field in message.field.iter().filter(|field| read_before_struct(message, field)) {

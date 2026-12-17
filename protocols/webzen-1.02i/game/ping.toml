@@ -1,0 +1,14 @@
+message   = "Ping"
+direction = "server-to-client"
+header    = "C1"
+code      = 0x71
+exact_length = true
+status    = "inferred"
+sent_when = "El servidor comprueba que la conexión sigue viva."
+effect    = "El cliente contesta con el mismo paquete, en claro y sin XOR32."
+evidence  = ["docs/specs/evidencia/gameserver.md", "main.exe 0x4e465b"]
+
+[[example]]
+source = "tests/fixtures/gameserver/server-ping-71.hex"
+bytes  = "C1 03 71"
+value  = {}

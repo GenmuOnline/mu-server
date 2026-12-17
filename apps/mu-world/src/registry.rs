@@ -83,7 +83,11 @@ pub struct Registry {
 }
 
 impl Registry {
-    pub async fn run(mut self, shutdown: CancellationToken) -> Outcome {
+    pub async fn run(self, shutdown: CancellationToken) -> Outcome {
+        self.run_with_owner(shutdown, |_| {}).await
+    }
+
+    pub(crate) async fn run_with_owner(mut self, shutdown: CancellationToken, ready: impl FnOnce(RunId)) -> Outcome {
         let run = match self.announce(&shutdown).await {
             Ok(run) => run,
             Err(early) => return early,
@@ -92,6 +96,7 @@ impl Registry {
             return early;
         }
         if !shutdown.is_cancelled() {
+            ready(run);
             self.announce_ready();
         }
         self.renew_until_the_end(run, &shutdown).await

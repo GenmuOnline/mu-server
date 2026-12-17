@@ -21,7 +21,12 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// What one client is told and what it asks, one packet at a time.
 pub trait Session: Send + 'static {
     fn greeting(&mut self) -> Vec<Packet>;
-    /// The future may be dropped when the server shuts down or the outbox closes or overflows.
+    fn disconnected(&mut self, _reason: CloseReason) {}
+    /// Whether to drop the next handler future when the peer's end of input is detected.
+    fn cancel_on_disconnect(&self) -> bool {
+        false
+    }
+    /// The future may be dropped on shutdown, outbox closure or overflow, or a disconnect if enabled.
     fn handle(&mut self, packet: Packet) -> impl Future<Output = Flow> + Send;
 }
 
