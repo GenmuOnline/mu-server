@@ -347,6 +347,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_wrong_version_does_not_count_as_a_verified_greeting() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = burst(listener.local_addr().unwrap(), vec![character()]);
+        let ((entries, _, _), ()) = tokio::join!(client, async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let greeting = [0xc1, 12, 0xf1, 0, 1, 0, 1, b'1', b'0', b'2', b'0', b'8'];
+            stream.write_all(&greeting.map(|byte| byte ^ 0xaa)).await.unwrap();
+        });
+        assert!(entries.greeting.is_empty());
+        assert_eq!(entries.failures.get(&Failure::Greeting), Some(&1));
+    }
+
+    #[tokio::test]
     async fn a_refused_login_keeps_both_tcp_and_greeting_samples() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = burst(listener.local_addr().unwrap(), vec![character()]);
