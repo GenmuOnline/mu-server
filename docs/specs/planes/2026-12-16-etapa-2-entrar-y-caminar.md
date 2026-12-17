@@ -115,7 +115,7 @@ Los que dicen «propuesta» no tienen otra base que el criterio de Claude.
 
 1. **La base se cae o tarda en medio de un ingreso.** El jugador lee que no se pudo comprobar su cuenta, nunca «no existe», y el mundo sigue dando vueltas. (Tareas 7 y 15)
 2. **La misma cuenta ingresa dos veces a la vez,** o un segundo `mu-world` arranca con el mismo número. Queda uno solo. (Tareas 9, 12 y 16)
-3. **Un cliente manda un camino imposible:** empieza lejos de donde está, cruza una pared o dice más pasos de los que trae. No se mueve y nadie más ve nada. (Tareas 6, 10 y 18)
+3. **Un cliente manda un camino imposible:** empieza lejos de donde está, cruza una pared o dice más pasos de los que trae. El recorrido rechazado nunca se anuncia. Se respetan los pasos ya vencidos y, si se cancela una marcha en curso, los observadores reciben la celda de parada. (Tareas 6, 10 y 18)
 4. **Un cliente no lee, o manda miles de pedidos por segundo.** Se lo desconecta a él; su cola tiene tope y el mundo no lo espera. (Tareas 13 y 18)
 5. **Llega un C3 repetido, salteado o cambiado.** Se cierra esa conexión y nada de su contenido se atiende. (Tareas 4 y 13)
 6. **`mu-world` muere con gente adentro.** Vuelve, y cada uno entra sin que lo frene su sesión vieja. (Tareas 14 y 20)
@@ -887,7 +887,7 @@ fn nothing_is_created_or_deleted_while_the_database_does_not_answer()   // and t
 
 - **Al elegir personaje:** se lee de la base, fuera del hilo, y solo si es de la cuenta. Entra al mundo y recibe, en este orden, la entrada (`F3 03`, cifrada) y el inventario (`F3 10`, cifrado y vacío). Al `A0` del cliente se le contesta sin misiones.
 - **`Appeared`** sale como `12` y **`Disappeared`** como `14`. **`Walking`** sale como `D3`, también para el que camina. **`WalkRefused`**, como lo que manda el GameServer en ese caso: el mismo `D3`, con la celda donde estaba el jugador, sin ningún aviso aparte.
-- Al recibir un pedido de movimiento, aplicar el intervalo mínimo de 100 ms entre pedidos descrito en [la evidencia](../evidencia/gameserver.md#lo-que-no-es-paquete). Los pedidos que llegan antes del mínimo se ignoran sin responder.
+- Al recibir un pedido de movimiento, contar el intervalo mínimo configurado desde el último pedido que pasó este control (100 ms en la primera generación), según [la evidencia](../evidencia/gameserver.md#lo-que-no-es-paquete). Los pedidos que llegan antes del mínimo se ignoran sin responder.
 - El número de cada jugador en los paquetes es el que se le dio en el saludo; se reusa. `PlayerId` no viaja.
 - No se manda la comprobación del ejecutable (`03`): se anota en `docs/differences.md`.
 
