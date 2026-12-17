@@ -264,3 +264,5 @@ async fn the_world_a_live_one_holds_is_not_taken_by_a_new_program(pool: PgPool) 
     assert!(wait_for_exit(&mut second).success());
     assert_eq!(world_0(&database).await.expect("listed").name, "First");
 }
+
+mod upgrade;
