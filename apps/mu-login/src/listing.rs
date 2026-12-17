@@ -32,7 +32,9 @@ pub fn listing_of(worlds: &[ListedWorld], extra_age: Duration, rules: &ListingRu
     let mut skipped_for_address = Vec::new();
     for world in worlds {
         match code_of(world, rules) {
-            Some(code) if world.address.is_ascii() => shown.push(world_of(world, code, extra_age, rules)),
+            Some(code) if world.address.bytes().all(|byte| byte.is_ascii_graphic()) => {
+                shown.push(world_of(world, code, extra_age, rules))
+            }
             Some(_) => skipped_for_address.push(world.id.number()),
             None => skipped.push(world.id.number()),
         }
@@ -182,6 +184,22 @@ mod tests {
             listing.directory.select(WorldCode::new(5)),
             crate::directory::Selection::Unavailable
         );
+    }
+
+    #[test]
+    fn a_world_with_space_or_control_in_its_address_is_omitted() {
+        let worlds = ["192.0.2.10 ", "192.0.2.\t10", "192.0.2.\x7f10"]
+            .into_iter()
+            .zip(1..)
+            .map(|(address, id)| ListedWorld {
+                address: address.to_owned(),
+                ..listed(id, 0, 10, Some(1))
+            })
+            .collect::<Vec<_>>();
+        let listing = listing_of(&worlds, Duration::ZERO, &RULES);
+
+        assert!(listing.directory.entries().is_empty());
+        assert_eq!(listing.skipped_for_address, [1, 2, 3]);
     }
 
     #[test]

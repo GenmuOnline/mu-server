@@ -1,7 +1,7 @@
 [world]
 id = 0                           # the number the world list shows; one running mu-world per number
 name = "Main"
-host = "192.0.2.10"              # the address sent to the client, at most 15 ASCII bytes
+host = "192.0.2.10"              # the address sent to the client, 1 to 15 graphic ASCII bytes
 max_players = 1000
 listed = true                    # false: it can be chosen but is not shown
 

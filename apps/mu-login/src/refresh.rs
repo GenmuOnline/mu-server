@@ -130,7 +130,7 @@ impl KeptList {
             if !listing.skipped_for_address.is_empty() {
                 warn!(
                     worlds = ?listing.skipped_for_address,
-                    "worlds with non-ASCII addresses are omitted from the directory"
+                    "worlds with addresses outside graphic ASCII are omitted from the directory"
                 );
             }
             self.skipped_for_address_before = listing.skipped_for_address;
