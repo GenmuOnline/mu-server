@@ -964,10 +964,10 @@ fn the_one_who_leaves_is_seen_to_disappear()                 // a 14 with its ke
 
 **Deja listo:** `Database::save_client_settings(token, character, settings)` y `Database::client_settings(character)`.
 
-- `F1 02` del cliente: 0 cierra el juego, 1 vuelve a la selección, 2 a la lista de mundos. El servidor contesta a los 5 s, cifrado, y recién ahí el personaje sale del mundo.
-- `F3 30`: las teclas y opciones. Se guardan cuando el cliente las manda y se devuelven al entrar. Es lo único que esta etapa guarda de un personaje ya creado.
+- `F1 02` del cliente: 0 cierra el juego, 1 vuelve a la selección, 2 a la lista de mundos. Durante los 5 s de espera manda un aviso `0D` por segundo con los segundos restantes y un texto configurable en `presence.leave_notice`. Al terminar contesta cifrado y el personaje sale del mundo.
+- `F3 30`: las teclas y opciones. Se guardan cuando el cliente las manda y se devuelven al entrar. El plazo de salida limita la espera por un guardado pendiente. Un pedido que ya no tiene tiempo para guardarse se descarta, sin interrumpir la salida. Es lo único que esta etapa guarda de un personaje ya creado.
 
-- [ ] **Paso 1: pruebas que fallan,** con el programa real
+- [x] **Paso 1: pruebas que fallan,** con el programa real
 
 ```rust
 fn back_to_the_selection_answers_after_5_seconds_and_lists_again()   // C3 05 F1 02 01; the others see it leave
@@ -979,7 +979,7 @@ fn settings_longer_than_the_field_are_refused()
 fn the_settings_of_another_accounts_character_cannot_be_written()
 ```
 
-- [ ] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa. **Paso 5:** commit `mu-world: leave, and the client's settings`.
+- [x] **Paso 2:** falla. **Paso 3:** implementar. **Paso 4:** pasa. **Paso 5:** commit `mu-world: leave, and the client's settings`.
 
 ### Tarea 20: caídas: pánico, cuelgue y reinicio
 

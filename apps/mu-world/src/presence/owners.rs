@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use crate::session::Place;
 use game::PlayerId;
+use protocol::Packet;
 use runtime::Outbox;
 use storage::{AccountId, SessionToken, StoredCharacter};
 use tokio::sync::Mutex as AsyncMutex;
@@ -68,6 +69,22 @@ pub(super) struct Played {
     pub(super) player: PlayerId,
     pub(super) character: Arc<StoredCharacter>,
     pub(super) last_walk: Option<Instant>,
+    pub(super) settings: CachedSettings,
+}
+
+#[derive(Clone)]
+pub(super) enum CachedSettings {
+    Known(Option<Packet>),
+    Uncertain,
+}
+
+impl CachedSettings {
+    pub(super) fn packet(&self) -> Option<Packet> {
+        match self {
+            Self::Known(packet) => packet.clone(),
+            Self::Uncertain => None,
+        }
+    }
 }
 
 pub(super) enum Playing {

@@ -9,6 +9,9 @@ pub(crate) enum Cut {
         reason: CloseReason,
         last_message: Option<u8>,
     },
+    Explicit {
+        last_message: Option<u8>,
+    },
     Replaced {
         last_message: Option<u8>,
     },
@@ -25,6 +28,7 @@ impl Cut {
                 };
                 (source, reason.name(), last_message)
             }
+            Self::Explicit { last_message } => ("client", "explicit exit", last_message),
             Self::Replaced { last_message } => ("server", "replaced", last_message),
         };
         info!(player_index, closed_by, reason, ?last_message, "connection cut");
@@ -33,7 +37,7 @@ impl Cut {
     pub(super) fn retains_player(self) -> bool {
         match self {
             Self::Transport { reason, .. } => reason != CloseReason::Shutdown,
-            Self::Replaced { .. } => false,
+            Self::Explicit { .. } | Self::Replaced { .. } => false,
         }
     }
 }

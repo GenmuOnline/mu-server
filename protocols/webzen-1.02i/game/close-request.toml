@@ -1,0 +1,21 @@
+message   = "CloseRequest"
+direction = "client-to-server"
+header    = "C1"
+code      = 0xF1
+subcode   = 0x02
+exact_length = true
+encrypted = true
+status    = "inferred"
+sent_when = "El jugador elige salir del mundo."
+effect    = "El modo 0 cierra el juego, el 1 vuelve a la selección de personajes y el 2 vuelve a la lista de mundos."
+evidence  = ["docs/specs/evidencia/gameserver.md", "main.exe 0x647f60", "ealujan/modern-mu-client-season-1@c77d676 Client/src/game/Protocol/Session/Logout.h:32-34", "Logout.cpp:35-38", "tests/protocol/test_logout.cpp:80-85"]
+
+[[field]]
+at   = 4
+type = "u8"
+name = "mode"
+
+[[example]]
+source = "tests/fixtures/gameserver/client-exit-f102.hex"
+bytes  = "C1 05 F1 02 00"
+value  = { mode = 0 }

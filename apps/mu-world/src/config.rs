@@ -188,19 +188,27 @@ impl ShutdownConfig {
     pub fn longest_countdown(&self) -> Duration {
         Duration::from_secs(self.longest_countdown_seconds.get())
     }
+}
 
-    fn check_notice(&self, encoding: TextEncoding) -> Result<(), ConfigProblem> {
-        if self.notice.matches(COUNTDOWN_PLACEHOLDER).count() != 1 {
-            return Err(ConfigProblem::NoticePlaceholder);
-        }
-        let notice = Notice {
-            text: self
-                .notice
-                .replace(COUNTDOWN_PLACEHOLDER, &self.longest_countdown_seconds.to_string()),
-        };
-        notice.write(encoding).map_err(ConfigProblem::InvalidNotice)?;
-        Ok(())
+pub(crate) fn countdown_notice(template: &str, seconds: u64) -> Notice {
+    Notice {
+        text: template.replace(COUNTDOWN_PLACEHOLDER, &seconds.to_string()),
     }
+}
+
+fn check_notice(
+    field: &'static str,
+    template: &str,
+    seconds: u64,
+    encoding: TextEncoding,
+) -> Result<(), ConfigProblem> {
+    if template.matches(COUNTDOWN_PLACEHOLDER).count() != 1 {
+        return Err(ConfigProblem::NoticePlaceholder(field));
+    }
+    countdown_notice(template, seconds)
+        .write(encoding)
+        .map_err(|source| ConfigProblem::InvalidNotice { field, source })?;
+    Ok(())
 }
 
 /// What is wrong with the configuration, and in which file.
@@ -234,10 +242,14 @@ pub enum ConfigProblem {
     InvalidIdentifier { field: &'static str, bytes: usize },
     #[error("client.obfuscation is on but this build has no obfuscation")]
     ObfuscationNotBuilt,
-    #[error("shutdown.notice must contain exactly one {COUNTDOWN_PLACEHOLDER} placeholder")]
-    NoticePlaceholder,
-    #[error("shutdown.notice: {0}")]
-    InvalidNotice(#[source] WriteError),
+    #[error("{0} must contain exactly one {COUNTDOWN_PLACEHOLDER} placeholder")]
+    NoticePlaceholder(&'static str),
+    #[error("{field}: {source}")]
+    InvalidNotice {
+        field: &'static str,
+        #[source]
+        source: WriteError,
+    },
     #[error("limits.connections is {0}: the profile supports at most {MAX_CONNECTIONS} connections")]
     TooManyConnections(usize),
     #[error("login.concurrent_password_checks is {0}: it exceeds the supported limit")]
@@ -292,7 +304,18 @@ fn check(config: &Config) -> Result<(), ConfigProblem> {
     }
     .write(config.client.text_encoding)
     .map_err(ConfigProblem::InvalidDuplicateNotice)?;
-    config.shutdown.check_notice(config.client.text_encoding)?;
+    check_notice(
+        "shutdown.notice",
+        &config.shutdown.notice,
+        config.shutdown.longest_countdown_seconds.get(),
+        config.client.text_encoding,
+    )?;
+    check_notice(
+        "presence.leave_notice",
+        &config.presence.leave_notice,
+        config.presence.leave_seconds.get(),
+        config.client.text_encoding,
+    )?;
     let connections = config.limits.connections.get();
     if connections > MAX_CONNECTIONS {
         return Err(ConfigProblem::TooManyConnections(connections));
@@ -324,6 +347,10 @@ fn check_clock_durations(config: &Config) -> Result<(), ConfigProblem> {
         ("presence.ping_wait_seconds", presence.ping_wait),
         ("presence.world_stale_seconds", presence.world_stale_after),
         ("presence.reconnect_seconds", presence.reconnect_grace),
+        (
+            "presence.leave_seconds",
+            Duration::from_secs(config.presence.leave_seconds.get()),
+        ),
         ("presence.safe_zone_seconds", presence.safe_zone_grace),
         ("login.timeout_seconds", config.login.timeout()),
         ("login.failure_window_seconds", config.login.failure_window()),

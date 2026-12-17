@@ -136,6 +136,18 @@ impl Client {
         .await;
         assert!(result.is_err(), "the connection closed");
     }
+
+    pub(crate) async fn send_sequence<const COUNT: usize>(&mut self, packets: [Packet; COUNT]) {
+        let mut wire = Vec::new();
+        for packet in packets {
+            let encoded = self.outbound.seal(packet).expect("encode client packet");
+            wire.extend_from_slice(encoded.as_bytes());
+        }
+        timeout(WAIT, self.stream.write_all(&wire))
+            .await
+            .expect("send the sequence before the deadline")
+            .expect("send the sequence to the world");
+    }
 }
 
 type MakePacket = fn(u8, &[u8]) -> Result<Packet, protocol::PacketError>;

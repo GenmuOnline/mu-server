@@ -5,6 +5,8 @@ use crate::database::Database;
 use crate::error::{StorageError, classify};
 use crate::sessions::{SessionToken, lock_session_account};
 
+const MAX_CLIENT_SETTINGS_BYTES: usize = 64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CharacterId(pub(crate) i64);
 
@@ -82,6 +84,50 @@ pub enum Restoration {
 }
 
 impl Database {
+    /// Returns whether the settings were saved by the current session for its selected character.
+    pub async fn save_client_settings(
+        &self,
+        token: SessionToken,
+        character: CharacterId,
+        settings: &[u8],
+    ) -> Result<bool, StorageError> {
+        if settings.len() > MAX_CLIENT_SETTINGS_BYTES {
+            return Err(StorageError::Failed(format!(
+                "save_client_settings: {} bytes exceeds the limit of {MAX_CLIENT_SETTINGS_BYTES}",
+                settings.len(),
+            )));
+        }
+        // Keep the selection valid until the write commits, even during a takeover or deselection.
+        let saved = sqlx::query!(
+            "WITH selected AS (
+                 SELECT account_id FROM account_sessions
+                 WHERE token = $1 AND character_id = $2 FOR UPDATE
+             )
+             UPDATE characters SET client_settings = $3
+             FROM selected
+             WHERE characters.id = $2 AND characters.account_id = selected.account_id AND deleted_at IS NULL",
+            token.0,
+            character.0,
+            settings,
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(|error| classify("save_client_settings", &error))?;
+        Ok(saved.rows_affected() == 1)
+    }
+
+    /// Reads the saved settings of an existing, active character.
+    pub async fn client_settings(&self, character: CharacterId) -> Result<Option<Vec<u8>>, StorageError> {
+        let settings = sqlx::query_scalar!(
+            "SELECT client_settings FROM characters WHERE id = $1 AND deleted_at IS NULL",
+            character.0,
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| classify("client_settings", &error))?;
+        Ok(settings.flatten())
+    }
+
     pub async fn list_characters(&self, account: AccountId) -> Result<Vec<CharacterSummary>, StorageError> {
         sqlx::query_as!(
             SummaryRow,

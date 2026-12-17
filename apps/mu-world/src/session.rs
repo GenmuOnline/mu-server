@@ -20,6 +20,8 @@ use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow, Outbox, Session};
 use tracing::error;
 
+mod exit;
+
 const FIRST_PLAYER: usize = 4800;
 const LAST_PLAYER: usize = 0x7fff;
 pub(crate) const MAX_CONNECTIONS: usize = LAST_PLAYER - FIRST_PLAYER + 1;
@@ -70,6 +72,8 @@ pub(super) struct Services {
     version: String,
     encoding: TextEncoding,
     login_timeout: Duration,
+    leave_delay: Duration,
+    leave_notice: String,
 }
 
 impl Services {
@@ -112,6 +116,8 @@ impl Services {
             version: config.client.version.clone(),
             encoding: config.client.text_encoding,
             login_timeout: config.login.timeout(),
+            leave_delay: Duration::from_secs(config.presence.leave_seconds.get()),
+            leave_notice: config.presence.leave_notice.clone(),
         }
     }
 }
@@ -161,6 +167,7 @@ impl Clients {
             services,
             address,
             last_message: None,
+            exit: exit::Exit::None,
             state: State::Greeted {
                 attempts: LoginAttempts::default(),
                 expires,
@@ -211,6 +218,7 @@ pub(super) struct GameSession {
     services: Arc<Services>,
     last_message: Option<u8>,
     state: State,
+    exit: exit::Exit,
 }
 
 enum State {
@@ -254,6 +262,18 @@ impl Session for GameSession {
         }
     }
 
+    fn next_deadline(&self) -> Option<tokio::time::Instant> {
+        self.exit.deadline()
+    }
+
+    fn pause_idle_timeout(&self) -> bool {
+        self.exit.deadline().is_some()
+    }
+
+    async fn on_deadline(&mut self) -> Flow {
+        self.complete_exit().await
+    }
+
     fn cancel_on_disconnect(&self) -> bool {
         matches!(self.state, State::Greeted { .. } | State::LoggedIn(_, _, None))
     }
@@ -287,7 +307,10 @@ impl Session for GameSession {
             };
             let _request = presence.handling_character_request();
             match (packet.code(), packet.body().first()) {
-                (0xf3, Some(0)) => return characters.list(account.id, &packet).await,
+                (0xf3, Some(0)) => {
+                    self.exit = exit::Exit::None;
+                    return characters.list(account.id, &packet).await;
+                }
                 (0xf3, Some(1)) => return characters.create(&session, &packet).await,
                 (0xf3, Some(2)) => return characters.delete(&session, &self.services.login, &packet).await,
                 _ => {}
@@ -301,8 +324,11 @@ impl GameSession {
     async fn game_message(&mut self, packet: &Packet) -> Flow {
         match game::read(packet, self.services.encoding) {
             Ok(None) => Flow::Ignore,
+            Ok(Some(message)) if self.exit.in_flight(&message) => Flow::Ignore,
             Ok(Some(ClientMessage::Keepalive(_))) => Flow::Reply(Vec::new()),
             Ok(Some(ClientMessage::SelectCharacter(request))) => self.enter(&request.name).await,
+            Ok(Some(ClientMessage::CloseRequest(request))) => self.request_exit(request.mode),
+            Ok(Some(ClientMessage::SaveClientSettings(request))) => self.save_settings(request.settings).await,
             Ok(Some(ClientMessage::Walk(walk))) => {
                 let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
                     return Flow::Close(CloseReason::BadPacket);
@@ -327,10 +353,23 @@ impl GameSession {
         }
     }
 
+    async fn save_settings(&self, settings: Vec<u8>) -> Flow {
+        let State::LoggedIn(presence, _, Some(playing)) = &self.state else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        let _request = presence.handling_character_request();
+        self.services
+            .game
+            .playing
+            .save_settings(presence, playing, settings, self.next_deadline())
+            .await
+    }
+
     async fn enter(&mut self, name: &str) -> Flow {
         let (State::LoggedIn(session, _, playing @ None), Some(slot)) = (&mut self.state, &self.slot) else {
             return Flow::Close(CloseReason::BadPacket);
         };
+        let _request = session.handling_character_request();
         match self
             .services
             .game
@@ -339,6 +378,7 @@ impl GameSession {
             .await
         {
             Ok(player) => {
+                self.exit = exit::Exit::None;
                 *playing = Some(player);
                 Flow::Reply(Vec::new())
             }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use protocol::{ClientLayer, Packet};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::time::{Duration, sleep, timeout};
+use tokio::time::{Duration, Instant, sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tracing::{Instrument, debug, debug_span, warn};
@@ -28,10 +28,22 @@ pub trait Session: Send + 'static {
     }
     /// The future may be dropped on shutdown, outbox closure or overflow, or a disconnect if enabled.
     fn handle(&mut self, packet: Packet) -> impl Future<Output = Flow> + Send;
+    /// The next time this session needs to act between requests.
+    fn next_deadline(&self) -> Option<Instant> {
+        None
+    }
+    /// Pause the idle timeout while a session deadline is pending.
+    fn pause_idle_timeout(&self) -> bool {
+        false
+    }
+    /// Act on the deadline and clear it or schedule a new one.
+    fn on_deadline(&mut self) -> impl Future<Output = Flow> + Send {
+        std::future::ready(Flow::Ignore)
+    }
 }
 
 pub enum Flow {
-    /// Sends the packets and gives the client more time before the idle limit.
+    /// Sends packets and refreshes the idle limit after a client request or when a deadline ends an idle pause.
     Reply(Vec<Packet>),
     Ignore,
     /// Refused drains pending pushes before closing. Other reasons close immediately unless the outbox is already draining.

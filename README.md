@@ -195,3 +195,9 @@ The client sends its encrypted login to `mu-world`. Use the same PostgreSQL data
 The `[login]` section in [mu-world.example.toml](config/mu-world.example.toml) sets the absolute login deadline, attempts per connection, failure limits per account and address, and the number of concurrent Argon2 checks. The failure counters belong to one running world. Keepalives renew the idle timer after authentication. They never extend the login deadline. A database outage produces the configured notice and allows a retry.
 
 The `[presence]` settings control the two probes sent to the current connection when another login succeeds with the same credentials. If the connection replies, it keeps the account. Each world must observe another world's missing renewals for the full `world_stale_seconds` before it can replace that world's session. A database outage restarts this observation period. The `status` command includes disconnect and replacement counts.
+
+### Leaving a world
+
+A player can return to character selection on the same connection, return to the world list or exit the game. The first request starts the timer. Walking and duplicate requests leave the deadline unchanged. Set `presence.leave_seconds` to change the five-second default and `presence.leave_notice` to change the text displayed each second.
+
+The world stores the selected character's 15 client option bytes when the client sends them. It sends saved options after the inventory on entry and keeps them with the character during the reconnection grace period. Position and inventory persistence are outside this stage.

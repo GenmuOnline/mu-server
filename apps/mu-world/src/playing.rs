@@ -14,7 +14,7 @@ use tokio::time::Instant;
 use tracing::{error, warn};
 
 use crate::config::Config;
-use crate::presence::{PresenceSession, Resume};
+use crate::presence::{PresenceSession, Resume, SaveSettings, settings_packet};
 use crate::profile::name_fits;
 use crate::session::PlayerSlot;
 use crate::world_thread::{PlayerPosition, ToWorld, WorldHandle};
@@ -95,12 +95,17 @@ impl PlayingService {
             cell: arrival.cell,
             facing: arrival.facing,
         };
-        let intro = self
+        let mut intro = self
             .intro
             .write(&character, position)
             .ok_or(Flow::Close(CloseReason::Refused))?
             .inspect_err(log_write_failure)
             .map_err(|_| Flow::Close(CloseReason::CannotSend))?;
+        let settings = self
+            .query(self.database.client_settings(character.id))
+            .await?
+            .and_then(|settings| settings_packet(character.id, &settings));
+        intro.extend(settings.iter().cloned());
         if !presence.release_retained().await {
             return Err(Flow::Close(CloseReason::Refused));
         }
@@ -131,11 +136,35 @@ impl PlayingService {
             player: joining.player(),
             character: character.id,
         };
-        if !presence.entered(character, playing.player).await {
+        if !presence.entered(character, playing.player, settings).await {
             return Err(Flow::Close(CloseReason::Refused));
         }
         joining.confirm();
         Ok(playing)
+    }
+
+    pub(crate) async fn save_settings(
+        &self,
+        presence: &PresenceSession,
+        playing: &Playing,
+        settings: Vec<u8>,
+        leave_deadline: Option<Instant>,
+    ) -> Flow {
+        let Some(packet) = settings_packet(playing.character, &settings) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        match presence
+            .save_settings(playing.character, settings, packet, leave_deadline)
+            .await
+        {
+            Ok(SaveSettings::Saved) => Flow::Reply(Vec::new()),
+            Ok(SaveSettings::SessionGone) => Flow::Close(CloseReason::Refused),
+            Ok(SaveSettings::TooLate) => Flow::Ignore,
+            Err(problem) => {
+                warn!(%problem, "cannot save client settings");
+                reply(self.database_notice.write(self.encoding))
+            }
+        }
     }
 
     fn arrival(&self, character: &StoredCharacter) -> Option<Arrival> {
