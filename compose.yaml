@@ -1,6 +1,8 @@
 services:
   mu-login:
-    build: .
+    build:
+      context: .
+      target: mu-login
     command: ["--config", "/etc/mu-login/mu-login.toml"]
     volumes:
       # The folder, not the file, so that `reload` sees a file an editor replaced.
@@ -18,6 +20,38 @@ services:
     tty: true
     restart: unless-stopped
     stop_grace_period: 10s
+    read_only: true
+    cap_drop: [ALL]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  mu-world:
+    build:
+      context: .
+      target: mu-world
+    command: ["--config", "/etc/mu-world/mu-world.toml"]
+    volumes:
+      - type: bind
+        source: ./config
+        target: /etc/mu-world
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./generations
+        target: /etc/generations
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "55901:55901"
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/mu
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+    stop_grace_period: 90s
     read_only: true
     cap_drop: [ALL]
     depends_on:
