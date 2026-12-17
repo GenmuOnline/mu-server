@@ -341,6 +341,7 @@ fn piped_help_lists_login_commands_and_passes_input_to_the_parser() {
         "account password <account>",
         "account ban <account> [days]",
         "account unban <account>",
+        "character restore <name>",
     ] {
         assert!(answers.lines().any(|line| line.starts_with(usage)), "{answers}");
     }

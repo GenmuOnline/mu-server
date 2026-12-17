@@ -86,10 +86,11 @@ It answers the original ConnectServer: the greeting, the world list and the addr
 | `account ban <account> [days]` | bans for that many days, or until it is lifted |
 | `account unban <account>` | lifts the ban |
 | `account show <account>` | when it was created and whether it is banned |
+| `character restore <name>` | restores a deleted character to the first free slot on its account |
 | `help` | the list of commands |
 | `quit` | stops the server (Ctrl+C and SIGTERM do the same) |
 
-The account commands need PostgreSQL. `[database]` names the variable that holds its address (`DATABASE_URL` by default; the address itself never goes in the file). `mu-login` starts without waiting for the database, creates its tables the first time it answers, and says "the database does not answer" while it does not.
+Account and character commands need PostgreSQL. `[database]` names the variable that holds its address (`DATABASE_URL` by default; the address itself never goes in the file). `mu-login` starts without waiting for the database, creates its tables the first time it answers, and says "the database does not answer" while it does not.
 
 ```sh
 docker compose up -d postgres
@@ -100,7 +101,9 @@ An account name has 1 to 10 letters or digits. A password has 1 to 10 ASCII char
 
 The world list comes from the `worlds` table, not from the file: each `mu-world` announces itself there and renews its row every few seconds. A world shows as open, full (no places left) or closed (it does not accept players, or did not renew for `seen_within_seconds`); the load is the share of places taken, never 100. `mu-login` reads the table every `refresh_seconds`; if the database does not answer it keeps the last list, which grows older until every world shows closed. With no worlds, the client receives an empty list. A row it cannot read (a `last_seen_at` of infinity, which only SQL written by hand leaves) is left out of the list and named in the log. A world appears when its `mu-world` runs and renews its row; without a renewal for `seen_within_seconds` it shows as closed.
 
-A new `listen`, `obfuscation`, `launcher_version`, `[limits]`, `[log]`, `[console]`, `[database]` or `[worlds]` needs a restart; `reload` says so. Without standard input (as a service) it keeps running.
+In `[characters]`, set `per_account` to the character limit in the `mu-world` generation (5 by default). `mu-login` purges deleted characters and releases their names at startup and every `purge_interval_seconds` (24 hours by default). It purges entries older than `retention_days` (30 days by default).
+
+A new `listen`, `obfuscation`, `launcher_version`, `[limits]`, `[log]`, `[console]`, `[database]`, `[worlds]` or `[characters]` needs a restart; `reload` says so. Without standard input (as a service) it keeps running.
 
 The log goes to standard error, and with `directory` in `[log]` also to one JSON file a day, ready for Grafana or CloudWatch agents. `level = "debug"` adds each connection, with the client's network but not its address. Details in [registro.md](docs/specs/registro.md).
 

@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::accounts;
+use crate::characters;
 use crate::command::{self, Command};
 use crate::config::{self, ClientConfig, Config, ConfigError};
 use crate::directory::Directory;
@@ -76,10 +77,14 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let shutdown = CancellationToken::new();
     let server = tokio::spawn(start_serving(&program, listener, receiver, shutdown.clone()));
     let refresher = start_refreshing(&program, shutdown.clone());
+    let purger = start_purging(&program, shutdown.clone());
     let mut lines = console.start();
     let reason = program.wait_for_the_end(&mut lines).await;
     stop(reason, &shutdown, server).await;
     let _ = refresher.await;
+    if let Some(purger) = purger {
+        let _ = purger.await;
+    }
     announce_stopped();
     lines.close();
     Ok(())
@@ -127,7 +132,7 @@ fn open_store(config: &Config) -> Result<Option<Arc<Store>>, StartError> {
     if store.is_none() {
         warn!(
             variable = config.database.url_env,
-            "the variable is not set: the account commands do not work and no world is listed"
+            "the variable is not set: account and character commands are unavailable and no world is listed"
         );
     }
     Ok(store)
@@ -182,6 +187,16 @@ fn start_refreshing(program: &Program, shutdown: CancellationToken) -> JoinHandl
         Arc::clone(&program.directory),
         shutdown,
     ))
+}
+
+fn start_purging(program: &Program, shutdown: CancellationToken) -> Option<JoinHandle<()>> {
+    let store = program.store.clone()?;
+    let settings = program.config.characters;
+    Some(tokio::spawn(async move {
+        let _ = shutdown
+            .run_until_cancelled(characters::keep_purging(&store, settings))
+            .await;
+    }))
 }
 
 fn start_serving(
@@ -261,6 +276,9 @@ impl Program {
                 Outcome::Nothing
             }
             Command::Account(account) => Outcome::Answer(accounts::run(self.store.as_deref(), account, lines).await),
+            Command::RestoreCharacter { name } => Outcome::Answer(
+                characters::restore(self.store.as_deref(), &name, self.config.characters.per_account).await,
+            ),
             Command::Help => Outcome::Answer(runtime::help_text(command::COMMANDS)),
             Command::Quit => Outcome::Stop,
         }

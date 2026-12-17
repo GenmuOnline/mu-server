@@ -35,3 +35,25 @@ fn the_login_palette_prompts_for_a_ban_target_and_ranks_lift_first() {
     terminal.send("\x15quit\r");
     terminal.expect_successful_exit();
 }
+
+#[test]
+fn character_restore_completes_and_prompts_for_the_name() {
+    let mut terminal = Terminal::start(
+        "mu-login",
+        env!("CARGO_BIN_EXE_mu-login"),
+        "[client]\nlisten = \"127.0.0.1:0\"\nobfuscation = false\nlauncher_version = \"0.97.02\"\n",
+        None,
+    );
+    terminal.expect_prompt(0, "");
+
+    let typed = terminal.send("character res");
+    terminal.expect_prompt(typed, "character res");
+    let completed = terminal.send("\t");
+    terminal.expect_prompt(completed, "character restore ");
+    let entered = terminal.send("\x7f\r");
+    let menu = terminal.expect_prompt(entered, "character restore");
+    assert!(menu.lines().any(|line| line.trim() == "Missing <name>"), "{menu}");
+
+    terminal.send("\x15quit\r");
+    terminal.expect_successful_exit();
+}
