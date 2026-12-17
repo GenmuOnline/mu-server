@@ -386,6 +386,38 @@ fn a_turn_in_place_replaces_a_walk_and_announces_the_current_cell() {
 }
 
 #[test]
+fn a_turn_reporting_a_blocked_origin_is_refused() {
+    assert_turn_refused(cell(12, 10));
+}
+
+#[test]
+fn a_turn_reporting_an_origin_across_a_wall_is_refused() {
+    assert_turn_refused(cell(11, 10));
+}
+
+fn assert_turn_refused(blocked: Cell) {
+    let from = cell(10, 10);
+    let mut world = world(5, &[(blocked, 4)]);
+    let walker = enter(&mut world, "Walker", from);
+    enter(&mut world, "Observer", cell(9, 10));
+    let mut facts = Vec::new();
+    world.walk(walker, path(from, [South], South), Duration::ZERO, &mut facts);
+    facts.clear();
+
+    world.walk(walker, path(cell(12, 10), [], North), Duration::ZERO, &mut facts);
+    world.advance(STEP, &mut facts);
+
+    assert_eq!(
+        facts,
+        vec![Fact::WalkRefused {
+            player: walker,
+            at: from
+        }]
+    );
+    assert_eq!(world.where_is(walker), Some((MAP, from)));
+}
+
+#[test]
 fn zero_step_time_applies_the_whole_walk_at_the_requested_time() {
     let mut rules = rules(1, &[]);
     rules.step = Duration::ZERO;

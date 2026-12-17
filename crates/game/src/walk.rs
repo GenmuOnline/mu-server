@@ -6,9 +6,9 @@ use crate::{Cell, Direction, MapRules};
 /// A requested walk or, with no steps, a turn in place.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Path {
-    /// Reported starting cell.
+    /// Reported starting cell, which must be within tolerance and reachable along a walkable segment.
     pub from: Cell,
-    /// Directions to take in order.
+    /// Directions from the reported cell, or empty for a turn at the player's current cell.
     pub steps: Vec<Direction>,
     /// Facing to announce for this walk or turn.
     pub facing: Direction,
@@ -24,10 +24,10 @@ impl Walk {
         if !from.within_distance(path.from, rules.start_tolerance_cells) {
             return None;
         }
-        let origin = if path.steps.is_empty() { from } else { path.from };
-        if !from.cells_to(origin).all(|cell| rules.terrain.can_walk(cell)) {
+        if !from.cells_to(path.from).all(|cell| rules.terrain.can_walk(cell)) {
             return None;
         }
+        let origin = if path.steps.is_empty() { from } else { path.from };
 
         let mut steps = VecDeque::new();
         let mut cell = origin;
