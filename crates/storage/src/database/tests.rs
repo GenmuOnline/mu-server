@@ -1,0 +1,35 @@
+use std::fmt::Write;
+
+// SQLx refuses to start an existing installation if a released migration changes.
+const RELEASED: [(i64, &str); 3] = [
+    (
+        1,
+        "2c3cfb59c96bfcd2b79a1a489f61fbf912521cc5afa14689a276e1468223275f6d65338eb3e36ae50bd9cc36c6c62173",
+    ),
+    (
+        2,
+        "23609635072c0d3f938c90e1ac0cb4576bd7a7b521f74f19f6c68f8c73d42f481abe156edc75995026009f327768d79a",
+    ),
+    (
+        3,
+        "858849eb4344d801e833402d5efbe346c0342fd13c497307c1e2bcb53d938066d069eea779631ddc40cfe5a34ac832c0",
+    ),
+];
+
+#[test]
+fn released_migrations_are_never_edited() {
+    let embedded = sqlx::migrate!("./migrations");
+    assert_eq!(
+        embedded.iter().len(),
+        RELEASED.len(),
+        "each migration needs a pinned checksum"
+    );
+    for (migration, (version, checksum)) in embedded.iter().zip(RELEASED) {
+        assert_eq!(migration.version, version);
+        let mut actual = String::new();
+        for byte in migration.checksum.iter() {
+            write!(actual, "{byte:02x}").unwrap();
+        }
+        assert_eq!(actual, checksum, "migration {version} changed after release");
+    }
+}
