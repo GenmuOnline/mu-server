@@ -392,10 +392,10 @@ async fn a_replaced_run_cannot_open_a_session(pool: PgPool) {
     database.retire_world(world, old_run).await.unwrap();
     let (_, current_run) = start_world(&database, 0).await;
 
-    assert!(matches!(
-        database.open_session_for_run(owner, world, old_run).await,
-        Err(crate::StorageError::Failed(_))
-    ));
+    assert_eq!(
+        database.open_session_for_run(owner, world, old_run).await.unwrap(),
+        Opening::WorldTaken
+    );
     assert!(matches!(
         database.open_session_for_run(owner, world, current_run).await.unwrap(),
         Opening::Opened(_)
@@ -413,12 +413,13 @@ async fn a_replaced_run_cannot_take_over_a_session(pool: PgPool) {
     database.retire_world(second, old_run).await.unwrap();
     let (_, current_run) = start_world(&database, 1).await;
 
-    assert!(matches!(
+    assert_eq!(
         database
             .take_over_for_run(owner, (second, old_run), &observed, || false)
-            .await,
-        Err(crate::StorageError::Failed(_))
-    ));
+            .await
+            .unwrap(),
+        Takeover::WorldTaken
+    );
     assert!(observe(&database, owner, second).await.owns(previous));
     assert!(matches!(
         database

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -14,6 +14,9 @@ use tracing::warn;
 
 use crate::profile;
 use crate::session::PlayerSlot;
+
+mod walks;
+use walks::WalkSlots;
 
 pub type ReentryPackets = Box<dyn FnOnce(PlayerPosition) -> Option<Vec<Packet>> + Send>;
 
@@ -106,6 +109,7 @@ pub struct WorldGone;
 #[derive(Clone)]
 pub struct WorldHandle {
     inbox: mpsc::UnboundedSender<ToWorld>,
+    walks: Weak<WalkSlots>,
     stopping: Arc<AtomicBool>,
     turns: Arc<AtomicU64>,
     names: watch::Receiver<Vec<String>>,
@@ -116,6 +120,13 @@ impl WorldHandle {
     pub fn send(&self, message: ToWorld) -> Result<(), WorldGone> {
         if self.stopping.load(Ordering::Acquire) {
             return Err(WorldGone);
+        }
+        if let ToWorld::Walk { player, .. } | ToWorld::WalkFrom { player, .. } = message {
+            return self
+                .walks
+                .upgrade()
+                .ok_or(WorldGone)?
+                .send(&self.inbox, player, message);
         }
         let stop = matches!(message, ToWorld::Stop);
         self.inbox.send(message).map_err(|_| WorldGone)?;
@@ -174,9 +185,11 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, JoinHandl
     let (inbox, receiver) = mpsc::unbounded_channel();
     let (active_names, names) = watch::channel(Vec::new());
     let (active_count, count) = watch::channel(0);
+    let walks = Arc::new(WalkSlots::default());
     let turns = Arc::new(AtomicU64::new(0));
     let handle = WorldHandle {
         inbox,
+        walks: Arc::downgrade(&walks),
         stopping: Arc::default(),
         turns: Arc::clone(&turns),
         names,
@@ -186,6 +199,7 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, JoinHandl
         inbox: handle.inbox.downgrade(),
         world,
         limits,
+        walks,
         clients: BTreeMap::new(),
         pending: BTreeMap::new(),
         now: Duration::ZERO,
@@ -257,6 +271,7 @@ struct Simulation {
     inbox: mpsc::WeakUnboundedSender<ToWorld>,
     world: World,
     limits: WorldLimits,
+    walks: Arc<WalkSlots>,
     clients: BTreeMap<PlayerId, Client>,
     pending: BTreeMap<PlayerId, VecDeque<Path>>,
     now: Duration,
@@ -364,13 +379,7 @@ impl Simulation {
             self.disconnect(player);
             return;
         }
-        let pending = self.pending.entry(player).or_default();
-        if pending.len() >= self.limits.pending_messages_per_player.get() {
-            connection.outbox.close();
-            self.disconnect(player);
-            return;
-        }
-        pending.push_back(path);
+        self.pending.entry(player).or_default().push_back(path);
     }
 
     fn enter<Joined>(
@@ -401,6 +410,12 @@ impl Simulation {
             self.world.leave(player, &mut Vec::new());
             return;
         }
+        self.walks.connect(
+            player,
+            connection.index,
+            &connection.outbox,
+            self.limits.pending_messages_per_player,
+        );
         self.clients.insert(
             player,
             Client {
@@ -412,6 +427,7 @@ impl Simulation {
         self.publish_presence();
         if entered.send(Ok(joined(player))).is_err() {
             self.world.leave(player, &mut Vec::new());
+            self.walks.disconnect(player);
             self.clients.remove(&player);
             self.publish_presence();
             return;
@@ -428,6 +444,7 @@ impl Simulation {
     fn detach(&mut self, player: PlayerId) -> Option<bool> {
         let client = self.clients.get_mut(&player)?;
         client.connection = None;
+        self.walks.disconnect(player);
         self.pending.remove(&player);
         let mut facts = Vec::new();
         self.world.stop_walking(player, &mut facts);
@@ -454,7 +471,17 @@ impl Simulation {
         let Some(intro) = intro(position) else {
             return;
         };
-        if !connection.introduce(intro) || attached.send(position).is_err() {
+        if !connection.introduce(intro) {
+            return;
+        }
+        self.walks.connect(
+            player,
+            connection.index,
+            &connection.outbox,
+            self.limits.pending_messages_per_player,
+        );
+        if attached.send(position).is_err() {
+            self.walks.disconnect(player);
             return;
         }
         client.connection = Some(connection);
@@ -490,6 +517,7 @@ impl Simulation {
         let mut facts = Vec::new();
         self.world.leave(player, &mut facts);
         self.send_facts(facts, None);
+        self.walks.disconnect(player);
         self.clients.remove(&player);
         self.pending.remove(&player);
     }
@@ -513,6 +541,7 @@ impl Simulation {
         self.send_facts(facts, None);
         for (player, mut paths) in std::mem::take(&mut self.pending) {
             let count = paths.len().min(self.limits.messages_per_player_per_turn.get());
+            self.walks.release(player, count);
             for path in paths.drain(..count) {
                 let mut facts = Vec::new();
                 self.world.walk(player, path, self.now, &mut facts);
