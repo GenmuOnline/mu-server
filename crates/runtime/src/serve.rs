@@ -32,6 +32,10 @@ pub trait Session: Send + 'static {
     fn next_deadline(&self) -> Option<Instant> {
         None
     }
+    /// Pause the idle timeout while a session deadline is pending.
+    fn pause_idle_timeout(&self) -> bool {
+        false
+    }
     /// Act on the deadline and clear it or schedule a new one.
     fn on_deadline(&mut self) -> impl Future<Output = Flow> + Send {
         std::future::ready(Flow::Ignore)
@@ -39,7 +43,7 @@ pub trait Session: Send + 'static {
 }
 
 pub enum Flow {
-    /// Sends the packets and refreshes the idle limit if this is a reply to a client request.
+    /// Sends packets and refreshes the idle limit after a client request or when a deadline ends an idle pause.
     Reply(Vec<Packet>),
     Ignore,
     /// Refused drains pending pushes before closing. Other reasons close immediately unless the outbox is already draining.

@@ -87,6 +87,15 @@ impl Server {
         encrypted: bool,
         outbox_bytes: usize,
     ) -> Self {
+        Self::start_with_idle(session, encrypted, outbox_bytes, WAIT).await
+    }
+
+    async fn start_with_idle<S: Session>(
+        session: impl Fn(Outbox) -> S + Send + Sync + 'static,
+        encrypted: bool,
+        outbox_bytes: usize,
+        idle: Duration,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .unwrap_or_else(|error| panic!("bind on loopback: {error}"));
@@ -106,7 +115,7 @@ impl Server {
                 request_bytes: 8192,
                 requests_per_second: 50,
                 first_request: WAIT,
-                idle: WAIT,
+                idle,
                 write: WAIT,
                 outbox_bytes,
             },
@@ -173,6 +182,7 @@ struct TimedSession {
     deadline: Option<Instant>,
     delay: Duration,
     close: bool,
+    pause_idle: bool,
 }
 
 impl Session for TimedSession {
@@ -189,6 +199,10 @@ impl Session for TimedSession {
 
     fn next_deadline(&self) -> Option<Instant> {
         self.deadline
+    }
+
+    fn pause_idle_timeout(&self) -> bool {
+        self.pause_idle && self.deadline.is_some()
     }
 
     async fn on_deadline(&mut self) -> Flow {
@@ -210,6 +224,7 @@ async fn a_session_deadline_sends_a_reply_while_the_client_is_idle() {
             deadline: None,
             delay: Duration::from_millis(20),
             close: false,
+            pause_idle: false,
         },
         false,
         64,
@@ -229,6 +244,7 @@ async fn a_due_session_deadline_runs_before_the_next_request() {
             deadline: None,
             delay: Duration::ZERO,
             close: false,
+            pause_idle: false,
         },
         false,
         64,
@@ -248,6 +264,7 @@ async fn a_session_deadline_drains_its_final_push_before_closing() {
             deadline: None,
             delay: Duration::ZERO,
             close: true,
+            pause_idle: false,
         },
         false,
         64,
@@ -258,6 +275,31 @@ async fn a_session_deadline_drains_its_final_push_before_closing() {
     reads(&mut client, &[0xc1, 3, 0x01, 0xc1, 3, 0x71]).await;
     reaches_end(&mut client).await;
     assert_eq!(server.stop().await.closed(CloseReason::Ended), 1);
+}
+
+#[tokio::test]
+async fn an_explicit_deadline_can_pause_idle_until_its_reply() {
+    let idle = Duration::from_millis(200);
+    let mut server = Server::start_with_idle(
+        move |outbox| TimedSession {
+            outbox,
+            deadline: None,
+            delay: idle * 2,
+            close: false,
+            pause_idle: true,
+        },
+        false,
+        64,
+        idle,
+    )
+    .await;
+    let (mut client, _) = server.connect().await;
+    client.write_all(&[0xc1, 3, 0x01]).await.unwrap();
+    reads(&mut client, &[0xc1, 3, 0x01, 0xc1, 3, 0x71]).await;
+    client.write_all(&[0xc1, 3, 0x02]).await.unwrap();
+    reads(&mut client, &[0xc1, 3, 0x02]).await;
+    reaches_end(&mut client).await;
+    assert_eq!(server.stop().await.closed(CloseReason::Idle), 1);
 }
 
 #[tokio::test]

@@ -115,8 +115,9 @@ impl<S: Session> Connection<S> {
     }
 
     async fn wait_for_work(&mut self, deadline: Option<Instant>) -> Result<(), CloseReason> {
+        let pause_idle = deadline.is_some() && self.session.pause_idle_timeout();
         tokio::select! {
-            read = self.inbox.read(&mut self.stream) => self.after_read(read).await,
+            read = self.inbox.read(&mut self.stream, pause_idle) => self.after_read(read).await,
             ready = self.outbox.next() => self.output.deliver(ready, &self.outbox).await,
             () = async {
                 if let Some(deadline) = deadline {
@@ -154,11 +155,17 @@ impl<S: Session> Connection<S> {
 
     async fn deadline_elapsed(&mut self) -> Result<(), CloseReason> {
         tokio::task::consume_budget().await;
+        let paused_idle = self.session.pause_idle_timeout();
         let response = self
             .output
             .await_reply(self.session.on_deadline(), &mut self.outbox)
             .await?;
-        self.apply_flow(response).await
+        let resume_idle = matches!(response, Flow::Reply(_)) && paused_idle && !self.session.pause_idle_timeout();
+        self.apply_flow(response).await?;
+        if resume_idle {
+            self.inbox.answered();
+        }
+        Ok(())
     }
 
     async fn apply_flow(&mut self, response: Flow) -> Result<(), CloseReason> {
@@ -210,16 +217,14 @@ impl Inbox {
         }
     }
 
-    async fn read(&mut self, stream: &mut OwnedReadHalf) -> Result<(), CloseReason> {
-        match timeout_at(self.deadline, stream.read_buf(&mut self.buffer)).await {
-            Err(_) => Err(self.on_deadline),
-            Ok(Ok(0)) => Err(CloseReason::PeerLeft),
-            Ok(Err(error)) => {
-                debug!(%error, "cannot read");
-                Err(CloseReason::PeerLeft)
-            }
-            Ok(Ok(_)) => Ok(()),
-        }
+    async fn read(&mut self, stream: &mut OwnedReadHalf, pause_idle: bool) -> Result<(), CloseReason> {
+        let read = stream.read_buf(&mut self.buffer);
+        let result = if pause_idle && self.on_deadline == CloseReason::Idle {
+            read.await
+        } else {
+            timeout_at(self.deadline, read).await.map_err(|_| self.on_deadline)?
+        };
+        Self::received(result).then_some(()).ok_or(CloseReason::PeerLeft)
     }
 
     async fn wait_for_disconnect(&mut self, stream: &mut OwnedReadHalf) {
