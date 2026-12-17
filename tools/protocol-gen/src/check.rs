@@ -49,6 +49,7 @@ fn check_name_of(field: &Field) -> Result<(), String> {
             field.kind.name(),
             field.at
         )),
+        Some("client_encoding") => Err("`client_encoding` is reserved for the generated encoding parameter".to_owned()),
         Some(name) if !is_snake_case(name) => Err(format!("`{name}` is not a snake_case field name")),
         None if needs_name => Err(format!("the {} at {} has no name", field.kind.name(), field.at)),
         _ => Ok(()),

@@ -670,7 +670,7 @@ impl CharacterList { pub fn write(&self, encoding: TextEncoding) -> Result<Packe
 
 - **Estricto en los dos sentidos.** Lo que no se puede leer es `NotText`. Lo que no entra en la página es un error nuevo al escribir, que no muestra un secreto. Nunca `U+FFFD`, `?` ni la letra más parecida.
 - **Los largos se miden en bytes ya codificados.**
-- **Un identificador es ASCII al leer y al escribir.** `mu-world` rechaza un `host` que no sea ASCII. Si ya hay una dirección así en la base, `mu-login` avisa y omite ese mundo para que el jugador solo vea direcciones que el cliente puede recibir.
+- **Un identificador es ASCII al leer y al escribir.** Las direcciones de mundo admiten solo ASCII gráfico (bytes `21` a `7E`). `mu-world` rechaza valores de `host` fuera de ese rango. Si la base contiene una dirección fuera de ese rango, `mu-login` avisa y omite el mundo.
 - **No cambia qué se acepta:** la contraseña sigue en ASCII imprimible y el nombre en su patrón. Eso se decide después de la tarea 23.
 - Los caracteres de control los rechaza la regla de cada campo, no esta tarea.
 - `crates/protocol` no lee la configuración: la codificación le llega como dato.

@@ -29,7 +29,7 @@ pub struct CharacterList {
 }
 
 impl CharacterList {
-    pub fn write(&self, _client_encoding: TextEncoding) -> Result<Packet, WriteError> {
+    pub fn write(&self, client_encoding: TextEncoding) -> Result<Packet, WriteError> {
         let mut writer = Writer::new(
             "CharacterList",
             Kind::C1,
@@ -40,12 +40,12 @@ impl CharacterList {
         writer.u16_le(4, self.highest_class);
         writer.u8(6, wire::count("CharacterList", "characters", self.characters.len())?);
         for (index, entry) in self.characters.iter().enumerate() {
-            write_character_list_character(&mut writer, 7 + index * 34, entry, _client_encoding)?;
+            write_character_list_character(&mut writer, 7 + index * 34, entry, client_encoding)?;
         }
         writer.finish()
     }
 
-    pub fn read(packet: &Packet, _client_encoding: TextEncoding) -> Result<Option<Self>, ReadError> {
+    pub fn read(packet: &Packet, client_encoding: TextEncoding) -> Result<Option<Self>, ReadError> {
         if !wire::is(packet, Kind::C1, 0xf3, Some(0x00)) {
             return Ok(None);
         }
@@ -54,7 +54,7 @@ impl CharacterList {
         let count = usize::from(reader.u8(6));
         reader.check_list("characters", count, 7, 34)?;
         let characters = (0..count)
-            .map(|index| read_character_list_character(&reader, 7 + index * 34, _client_encoding))
+            .map(|index| read_character_list_character(&reader, 7 + index * 34, client_encoding))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Some(Self {
             highest_class,
@@ -78,14 +78,14 @@ fn write_character_list_character(
     writer: &mut Writer,
     base: usize,
     entry: &CharacterListCharacter,
-    _client_encoding: TextEncoding,
+    client_encoding: TextEncoding,
 ) -> Result<(), WriteError> {
     writer.u8(base, entry.slot);
     writer.text(
         base + 1,
         10,
         "name",
-        &writer.encode("name", &entry.name, _client_encoding)?,
+        &writer.encode("name", &entry.name, client_encoding)?,
     )?;
     writer.u16_le(base + 12, entry.level);
     writer.u8(base + 14, entry.flags);
@@ -98,10 +98,10 @@ fn write_character_list_character(
 fn read_character_list_character(
     reader: &Reader,
     base: usize,
-    _client_encoding: TextEncoding,
+    client_encoding: TextEncoding,
 ) -> Result<CharacterListCharacter, ReadError> {
     let slot = reader.u8(base);
-    let name = reader.text(base + 1, 10, "name", _client_encoding)?;
+    let name = reader.text(base + 1, 10, "name", client_encoding)?;
     let level = reader.u16_le(base + 12);
     let flags = reader.u8(base + 14);
     let class = reader.u8(base + 15);
@@ -305,7 +305,7 @@ impl Login {
 
     pub const SERIAL_MAX_LENGTH: usize = 16;
 
-    pub fn write(&self, _client_encoding: TextEncoding) -> Result<Packet, WriteError> {
+    pub fn write(&self, client_encoding: TextEncoding) -> Result<Packet, WriteError> {
         let mut writer = Writer::new("Login", Kind::C3, 49, 0xf1, Some(0x01));
         writer.secret(
             4,
@@ -317,7 +317,7 @@ impl Login {
             14,
             10,
             "password",
-            writer.encode("password", self.password.expose(), _client_encoding)?,
+            writer.encode("password", self.password.expose(), client_encoding)?,
         )?;
         writer.u32_le(24, self.tick);
         writer.text(
@@ -335,13 +335,13 @@ impl Login {
         writer.finish()
     }
 
-    pub fn read(packet: &Packet, _client_encoding: TextEncoding) -> Result<Option<Self>, ReadError> {
+    pub fn read(packet: &Packet, client_encoding: TextEncoding) -> Result<Option<Self>, ReadError> {
         if !wire::is(packet, Kind::C3, 0xf1, Some(0x01)) {
             return Ok(None);
         }
         let reader = Reader::new(packet, "Login", 49)?;
         let account = reader.secret(4, 10, "account", TextEncoding::Ascii)?;
-        let password = reader.secret(14, 10, "password", _client_encoding)?;
+        let password = reader.secret(14, 10, "password", client_encoding)?;
         let tick = reader.u32_le(24);
         let version = reader.text(28, 5, "version", TextEncoding::Ascii)?;
         let serial = reader.text(33, 16, "serial", TextEncoding::Ascii)?;
@@ -394,18 +394,18 @@ pub struct SelectCharacter {
 impl SelectCharacter {
     pub const NAME_MAX_LENGTH: usize = 10;
 
-    pub fn write(&self, _client_encoding: TextEncoding) -> Result<Packet, WriteError> {
+    pub fn write(&self, client_encoding: TextEncoding) -> Result<Packet, WriteError> {
         let mut writer = Writer::new("SelectCharacter", Kind::C1, 14, 0xf3, Some(0x03));
-        writer.text(4, 10, "name", &writer.encode("name", &self.name, _client_encoding)?)?;
+        writer.text(4, 10, "name", &writer.encode("name", &self.name, client_encoding)?)?;
         writer.finish()
     }
 
-    pub fn read(packet: &Packet, _client_encoding: TextEncoding) -> Result<Option<Self>, ReadError> {
+    pub fn read(packet: &Packet, client_encoding: TextEncoding) -> Result<Option<Self>, ReadError> {
         if !wire::is(packet, Kind::C1, 0xf3, Some(0x03)) {
             return Ok(None);
         }
         let reader = Reader::new(packet, "SelectCharacter", 14)?;
-        let name = reader.text(4, 10, "name", _client_encoding)?;
+        let name = reader.text(4, 10, "name", client_encoding)?;
         Ok(Some(Self { name }))
     }
 }
@@ -424,8 +424,8 @@ type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, R
 
 const CLIENT_READERS: [ClientReader; 4] = [
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
-    |packet, _client_encoding| Ok(Login::read(packet, _client_encoding)?.map(ClientMessage::Login)),
-    |packet, _client_encoding| Ok(SelectCharacter::read(packet, _client_encoding)?.map(ClientMessage::SelectCharacter)),
+    |packet, client_encoding| Ok(Login::read(packet, client_encoding)?.map(ClientMessage::Login)),
+    |packet, client_encoding| Ok(SelectCharacter::read(packet, client_encoding)?.map(ClientMessage::SelectCharacter)),
     |packet, _| {
         if wire::is(packet, Kind::C1, 0xd3, None) {
             return Ok(Some(ClientMessage::Walk(Walk::read(packet)?)));
@@ -435,9 +435,9 @@ const CLIENT_READERS: [ClientReader; 4] = [
 ];
 
 /// `None`: a code this profile does not describe.
-pub fn read(packet: &Packet, _client_encoding: TextEncoding) -> Result<Option<ClientMessage>, ReadError> {
+pub fn read(packet: &Packet, client_encoding: TextEncoding) -> Result<Option<ClientMessage>, ReadError> {
     for reader in CLIENT_READERS {
-        if let Some(message) = reader(packet, _client_encoding)? {
+        if let Some(message) = reader(packet, client_encoding)? {
             return Ok(Some(message));
         }
     }

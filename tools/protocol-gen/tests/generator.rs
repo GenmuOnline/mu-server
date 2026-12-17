@@ -179,7 +179,47 @@ fn a_field_named_encoding_keeps_its_own_value() {
 
     assert!(generated.contains("let encoding = reader.u8(3);"));
     assert!(
-        generated.contains("reader.text(4, 3, \"name\", _client_encoding)?"),
+        generated.contains("reader.text(4, 3, \"name\", client_encoding)?"),
         "{generated}"
     );
+}
+
+#[test]
+fn rejects_a_message_field_named_client_encoding() {
+    let tree = Tree::new("reserved-encoding-field").unwrap();
+    let body = field(3, "u8", "client_encoding") + &field(4, "text", "name") + "length = 3\ncharset = \"client\"\n";
+    tree.message("one.toml", &message("One", 1, &body)).unwrap();
+
+    let error = failure(&tree);
+    assert!(error.contains("`client_encoding` is reserved"), "{error}");
+}
+
+#[test]
+fn rejects_a_list_entry_field_named_client_encoding() {
+    let tree = Tree::new("reserved-encoding-entry").unwrap();
+    let body = field(3, "u8", "count")
+        + r#"
+[[field]]
+at = 4
+type = "list"
+name = "entries"
+count = "count"
+stride = 4
+
+[[field.each]]
+at = 0
+type = "u8"
+name = "client_encoding"
+
+[[field.each]]
+at = 1
+type = "text"
+name = "name"
+length = 3
+charset = "client"
+"#;
+    tree.message("one.toml", &message("One", 1, &body)).unwrap();
+
+    let error = failure(&tree);
+    assert!(error.contains("`client_encoding` is reserved"), "{error}");
 }

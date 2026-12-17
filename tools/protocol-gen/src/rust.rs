@@ -217,16 +217,16 @@ fn write_text(field: &Field, at: &str, owner: &str) -> String {
 }
 
 fn encoding_parameter(needed: bool) -> &'static str {
-    if needed { ", _client_encoding: TextEncoding" } else { "" }
+    if needed { ", client_encoding: TextEncoding" } else { "" }
 }
 
 fn encoding_argument(needed: bool) -> &'static str {
-    if needed { ", _client_encoding" } else { "" }
+    if needed { ", client_encoding" } else { "" }
 }
 
 fn field_encoding(field: &Field) -> &'static str {
     if field.charset.is_some() {
-        "_client_encoding"
+        "client_encoding"
     } else {
         "TextEncoding::Ascii"
     }
@@ -412,7 +412,7 @@ fn dispatch_line(message: &Message, dispatcher_uses_encoding: bool) -> String {
     let name = &message.message;
     let argument = encoding_argument(message.uses_client_encoding());
     let closure_parameter = match (dispatcher_uses_encoding, message.uses_client_encoding()) {
-        (true, true) => ", _client_encoding",
+        (true, true) => ", client_encoding",
         (true, false) => ", _",
         _ => "",
     };

@@ -215,4 +215,43 @@ proptest! {
             let _ = encoding.decode(&bytes);
         }
     }
+
+    #[test]
+    fn selecting_a_character_never_panics(
+        name in prop_oneof![
+            prop::collection::vec(any::<u8>(), 0..64),
+            prop::collection::vec(any::<u8>(), 10),
+        ],
+    ) {
+        let mut body = vec![0x03];
+        body.extend(name);
+        let packet = Packet::short(0xF3, &body)?;
+        for encoding in [TextEncoding::Ascii, TextEncoding::Windows1252, TextEncoding::Utf8] {
+            prop_assert!(!matches!(read(&packet, encoding), Ok(None)));
+        }
+    }
+
+    #[test]
+    fn reading_login_text_never_panics(
+        fields in prop_oneof![
+            prop::collection::vec(any::<u8>(), 0..64),
+            prop::collection::vec(any::<u8>(), 45),
+        ],
+    ) {
+        let mut body = vec![0x01];
+        body.extend(fields);
+        let arbitrary_login = Packet::encrypted_short(0xF1, &body)?;
+        let valid_login = login("test", "").write(TextEncoding::Ascii)?;
+        if let Some(account) = body.get_mut(1..11) {
+            // Let the reader reach the arbitrary password even in ASCII.
+            account.copy_from_slice(&valid_login.body()[1..11]);
+        }
+        let readable_account = Packet::encrypted_short(0xF1, &body)?;
+
+        for encoding in [TextEncoding::Ascii, TextEncoding::Windows1252, TextEncoding::Utf8] {
+            prop_assert!(!matches!(read(&arbitrary_login, encoding), Ok(None)));
+            prop_assert!(!matches!(read(&readable_account, encoding), Ok(None)));
+        }
+    }
+
 }
