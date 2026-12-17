@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use protocol::Packet;
 use sqlx::PgPool;
@@ -116,6 +117,23 @@ async fn the_list_has_one_record_per_character_in_the_order_of_their_places(pool
 }
 
 #[sqlx::test]
+async fn a_name_that_the_client_cannot_read_does_not_hide_other_characters(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "unencodable-list-entry", "", |config| config).await;
+    let mut client = signed_in(&running).await;
+    create(&mut client, b"Alba", 0, 1).await;
+    create(&mut client, b"Hidden", 0, 1).await;
+    sqlx::query("UPDATE characters SET name = '雪花' WHERE name = 'Hidden'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let reply = list(&mut client).await;
+    assert_eq!(reply.as_bytes()[6], 1);
+    expect_record(&reply.as_bytes()[7..], 0, b"Alba", 1, 0);
+}
+
+#[sqlx::test]
 async fn a_created_character_is_in_the_next_list(pool: PgPool) {
     account(&pool, "Player").await;
     let running = start(&pool, "character-creation", "", |config| config).await;
@@ -225,6 +243,27 @@ async fn deleting_with_the_wrong_code_deletes_nothing(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn too_many_wrong_personal_codes_block_deletion_while_login_still_works(pool: PgPool) {
+    account(&pool, "Player").await;
+    account(&pool, "Other").await;
+    let rules = "[login]\nfailures_per_account = 2\nfailures_per_address = 2";
+    let running = start(&pool, "personal-code-limit", rules, |config| config).await;
+    let mut client = signed_in(&running).await;
+    create(&mut client, b"Tester", 0, 1).await;
+
+    for code in [b"7654321", b"1234568", b"1234567"] {
+        delete(&mut client, b"Tester", code, 2).await;
+    }
+    assert_eq!(list(&mut client).await.as_bytes()[6], 1);
+
+    let mut other = greet(&running).await;
+    other.login("Other", PASSWORD, VERSION, true).await;
+    other.expect_login_result(1).await;
+    create(&mut other, b"Sample", 0, 1).await;
+    delete(&mut other, b"Sample", b"1234567", 2).await;
+}
+
+#[sqlx::test]
 async fn a_deleted_character_leaves_the_list_and_its_name_stays_taken(pool: PgPool) {
     account(&pool, "Player").await;
     let running = start(&pool, "soft-delete", "", |config| config).await;
@@ -251,7 +290,7 @@ async fn nothing_is_created_or_deleted_while_the_database_does_not_answer(pool: 
     creation_result(&mut client, 0).await;
     delete_character(&mut client, b"Tester", b"1234567").await;
     assert_eq!(client.receive().await.code(), 0x0d);
-    assert_eq!(client.receive().await.as_bytes(), &[0xc1, 5, 0xf3, 2, 0]);
+    client.expect_silence(Duration::from_millis(100)).await;
     outage.reopen().await;
 
     let reply = list(&mut client).await;

@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::net::IpAddr;
 use std::time::Duration;
 
 use content::Generation;
@@ -9,7 +10,7 @@ use protocol::profiles::webzen_1_02i::game::{
 use protocol::profiles::{ReadError, WriteError};
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow};
-use storage::{AccountForLogin, AccountId, Creation, Database, Deletion, StorageError};
+use storage::{AccountForLogin, AccountId, Creation, Database, Deletion, SessionToken, StorageError};
 use tracing::error;
 
 use crate::config::Config;
@@ -31,6 +32,12 @@ pub(crate) struct CharacterService {
     encoding: TextEncoding,
     database_timeout: Duration,
     database_notice: Notice,
+}
+
+pub(crate) struct CharacterSession<'a> {
+    pub(crate) account: &'a AccountForLogin,
+    pub(crate) token: SessionToken,
+    pub(crate) address: IpAddr,
 }
 
 impl CharacterService {
@@ -59,7 +66,7 @@ impl CharacterService {
         reply(list_packet(characters, highest, self.encoding))
     }
 
-    pub(crate) async fn create(&self, account: AccountId, packet: &Packet) -> Flow {
+    pub(crate) async fn create(&self, session: &CharacterSession<'_>, packet: &Packet) -> Flow {
         let request = match CreateCharacter::read(packet, self.encoding) {
             Ok(Some(request)) => request,
             Err(ReadError::NotText { .. }) => {
@@ -72,13 +79,18 @@ impl CharacterService {
             return reply(CreationReply::Refused.write(String::new(), 0, self.encoding));
         }
         let appearance = self.classes.find(request.class).map_or(0, |class| class.appearance());
-        match self.create_named(account, &name, request.class).await {
+        match self.create_named(session, &name, request.class).await {
             Ok(result) => reply(result.write(name, appearance, self.encoding)),
             Err(Unavailable) => self.unavailable_with(CreationReply::Refused.write(name, appearance, self.encoding)),
         }
     }
 
-    async fn create_named(&self, account: AccountId, name: &str, class: u8) -> Result<CreationReply, Unavailable> {
+    async fn create_named(
+        &self,
+        session: &CharacterSession<'_>,
+        name: &str,
+        class: u8,
+    ) -> Result<CreationReply, Unavailable> {
         let Some(class) = self.classes.find(class) else {
             return Ok(CreationReply::Refused);
         };
@@ -86,14 +98,17 @@ impl CharacterService {
             return Ok(CreationReply::Refused);
         }
         if class.requires_existing_character() {
-            let characters = self.query(self.database.list_characters(account)).await?;
+            let characters = self.query(self.database.list_characters(session.account.id)).await?;
             if !class.allowed_for(&characters) {
                 return Ok(CreationReply::Refused);
             }
         }
         let character = class.new_character(name);
         let result = self
-            .query(self.database.create_character(account, &character, self.slots))
+            .query(
+                self.database
+                    .create_character_in_session(session.token, session.account.id, &character, self.slots),
+            )
             .await?;
         Ok(match result {
             Creation::Created(character) => CreationReply::Created {
@@ -106,12 +121,15 @@ impl CharacterService {
         })
     }
 
-    pub(crate) async fn delete(&self, account: &AccountForLogin, login: &LoginService, packet: &Packet) -> Flow {
+    pub(crate) async fn delete(&self, session: &CharacterSession<'_>, login: &LoginService, packet: &Packet) -> Flow {
         let request = match DeleteCharacter::read(packet, self.encoding) {
             Ok(Some(request)) => request,
             Err(ReadError::NotText {
                 field: "personal_code", ..
-            }) => return deletion_reply(2),
+            }) => {
+                let _ = login.verify_personal_code(None, session.account, session.address).await;
+                return deletion_reply(2);
+            }
             Err(ReadError::NotText { field: "name", .. }) => return deletion_reply(0),
             _ => return Flow::Close(CloseReason::BadPacket),
         };
@@ -119,20 +137,23 @@ impl CharacterService {
             return deletion_reply(0);
         }
         match login
-            .verify_personal_code(request.personal_code, account.personal_code_hash.as_deref())
+            .verify_personal_code(Some(request.personal_code), session.account, session.address)
             .await
         {
             Ok(true) => {}
             Ok(false) => return deletion_reply(2),
-            Err(_) => return self.unavailable_with(DeleteCharacterResult { result: 0 }.write()),
+            Err(_) => return self.unavailable(),
         }
         match self
-            .query(self.database.delete_character(account.id, &request.name))
+            .query(
+                self.database
+                    .delete_character_in_session(session.token, session.account.id, &request.name),
+            )
             .await
         {
             Ok(Deletion::Deleted) => deletion_reply(1),
             Ok(Deletion::NotFound | Deletion::InUse) => deletion_reply(0),
-            Err(Unavailable) => self.unavailable_with(DeleteCharacterResult { result: 0 }.write()),
+            Err(Unavailable) => self.unavailable(),
         }
     }
 

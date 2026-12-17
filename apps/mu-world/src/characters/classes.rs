@@ -3,8 +3,6 @@ use storage::{CharacterSummary, NewCharacter};
 
 use crate::profile::class_byte;
 
-const HIGHEST_BASE_CLASS: u8 = 2;
-
 pub(super) struct Classes(Vec<CreationClass>);
 
 impl From<&Generation> for Classes {
@@ -35,7 +33,8 @@ impl Classes {
             .iter()
             .filter(|class| class.allowed_for(characters))
             .map(CreationClass::number)
-            .fold(HIGHEST_BASE_CLASS, u8::max);
+            .max()
+            .unwrap_or_default();
         u16::from(highest)
     }
 }

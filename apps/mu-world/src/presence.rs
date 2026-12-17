@@ -502,6 +502,10 @@ pub(crate) struct PresenceSession {
 }
 
 impl PresenceSession {
+    pub(crate) fn token(&self) -> SessionToken {
+        self.token
+    }
+
     pub(crate) fn pong(&self) {
         self.link.probe.reply();
     }

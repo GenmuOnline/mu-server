@@ -3,6 +3,7 @@ use sqlx::PgConnection;
 use crate::accounts::{AccountId, lock_account};
 use crate::database::Database;
 use crate::error::{StorageError, classify};
+use crate::sessions::{SessionToken, lock_session_account};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CharacterId(pub(crate) i64);
@@ -102,12 +103,35 @@ impl Database {
         character: &NewCharacter,
         slots: u8,
     ) -> Result<Creation, StorageError> {
+        self.create_character_with_session(None, account, character, slots)
+            .await
+    }
+
+    /// Creates a character while the token owns the account.
+    pub async fn create_character_in_session(
+        &self,
+        token: SessionToken,
+        account: AccountId,
+        character: &NewCharacter,
+        slots: u8,
+    ) -> Result<Creation, StorageError> {
+        self.create_character_with_session(Some(token), account, character, slots)
+            .await
+    }
+
+    async fn create_character_with_session(
+        &self,
+        token: Option<SessionToken>,
+        account: AccountId,
+        character: &NewCharacter,
+        slots: u8,
+    ) -> Result<Creation, StorageError> {
         let mut transaction = self
             .pool
             .begin()
             .await
             .map_err(|error| classify("create_character", &error))?;
-        lock_account(&mut transaction, account).await?;
+        lock_character_account(&mut transaction, token, account, "create_character").await?;
         let Some(slot) = free_slot(&mut transaction, account, slots).await? else {
             return Ok(Creation::NoFreeSlot);
         };
@@ -146,12 +170,31 @@ impl Database {
     }
 
     pub async fn delete_character(&self, account: AccountId, name: &str) -> Result<Deletion, StorageError> {
+        self.delete_character_with_session(None, account, name).await
+    }
+
+    /// Deletes a character while the token owns the account.
+    pub async fn delete_character_in_session(
+        &self,
+        token: SessionToken,
+        account: AccountId,
+        name: &str,
+    ) -> Result<Deletion, StorageError> {
+        self.delete_character_with_session(Some(token), account, name).await
+    }
+
+    async fn delete_character_with_session(
+        &self,
+        token: Option<SessionToken>,
+        account: AccountId,
+        name: &str,
+    ) -> Result<Deletion, StorageError> {
         let mut transaction = self
             .pool
             .begin()
             .await
             .map_err(|error| classify("delete_character", &error))?;
-        lock_account(&mut transaction, account).await?;
+        lock_character_account(&mut transaction, token, account, "delete_character").await?;
         let target = sqlx::query!(
             r#"SELECT id, EXISTS (
                    SELECT 1 FROM account_sessions WHERE character_id = characters.id
@@ -248,6 +291,24 @@ impl Database {
         .map_err(|error| classify("purge_deleted_characters", &error))?;
         Ok(purged.rows_affected())
     }
+}
+
+async fn lock_character_account(
+    connection: &mut PgConnection,
+    token: Option<SessionToken>,
+    account: AccountId,
+    operation: &str,
+) -> Result<(), StorageError> {
+    let Some(token) = token else {
+        return lock_account(connection, account).await;
+    };
+    if lock_session_account(connection, token, operation).await? != Some(account) {
+        return Err(StorageError::Failed(format!(
+            "{operation}: the session no longer owns account {}",
+            account.0,
+        )));
+    }
+    Ok(())
 }
 
 #[expect(

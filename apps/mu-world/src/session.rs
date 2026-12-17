@@ -1,5 +1,6 @@
 //! The hello index belongs to a connection until it leaves, including during a countdown.
 
+use crate::characters::CharacterSession;
 use crate::config::Config;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
 use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession};
@@ -243,12 +244,17 @@ impl Session for GameSession {
         if LoginService::is_request(&packet) {
             return self.log_in(&packet).await;
         }
-        if let State::LoggedIn(_, account) = &self.state {
+        if let State::LoggedIn(presence, account) = &self.state {
             let characters = &self.services.characters;
+            let session = CharacterSession {
+                account,
+                token: presence.token(),
+                address: self.address,
+            };
             match (packet.code(), packet.body().first()) {
                 (0xf3, Some(0)) => return characters.list(account.id, &packet).await,
-                (0xf3, Some(1)) => return characters.create(account.id, &packet).await,
-                (0xf3, Some(2)) => return characters.delete(account, &self.services.login, &packet).await,
+                (0xf3, Some(1)) => return characters.create(&session, &packet).await,
+                (0xf3, Some(2)) => return characters.delete(&session, &self.services.login, &packet).await,
                 _ => {}
             }
         }

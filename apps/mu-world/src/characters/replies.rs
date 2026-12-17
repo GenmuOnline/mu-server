@@ -7,6 +7,8 @@ use tracing::warn;
 
 use crate::profile::class_byte;
 
+use super::name_fits;
+
 const EMPTY_LIST_EQUIPMENT: [u8; 17] = [
     0xFF, 0xF0, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0xF8, 0x00, 0x00, 0xF0, 0xFF, 0xFF, 0xFF, 0xF0, 0x00,
 ];
@@ -20,12 +22,20 @@ pub(super) fn list_packet(
 ) -> Result<Packet, WriteError> {
     CharacterList {
         highest_class,
-        characters: characters.into_iter().filter_map(list_entry).collect(),
+        characters: characters
+            .into_iter()
+            .filter_map(|character| list_entry(character, encoding))
+            .collect(),
     }
     .write(encoding)
 }
 
-fn list_entry(character: CharacterSummary) -> Option<CharacterListCharacter> {
+fn list_entry(character: CharacterSummary, encoding: TextEncoding) -> Option<CharacterListCharacter> {
+    if !name_fits(&character.name, encoding) {
+        warn!(?character.id, %encoding, "cannot list a character whose name cannot be sent");
+        return None;
+    }
+
     let key = ClassKey(character.class);
     let Some(class) = class_byte(&key) else {
         warn!(class = %key.0, "cannot list an unsupported character class");
