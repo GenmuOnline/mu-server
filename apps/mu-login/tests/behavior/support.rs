@@ -66,11 +66,14 @@ impl TestServer {
         let (directory, receiver) = watch::channel(Arc::new(Directory::new(worlds)));
         let (stats, shutdown) = (Stats::default(), CancellationToken::new());
         let service = Service {
-            layer,
+            transport: runtime::Transport {
+                layer,
+                encrypted: false,
+            },
             limits,
             stats: stats.clone(),
         };
-        let open = move |_| {
+        let open = move |_, _| {
             let _keep_sender_alive = &directory;
             LoginSession::new(receiver.clone(), launcher())
         };

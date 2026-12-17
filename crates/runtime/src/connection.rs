@@ -1,21 +1,23 @@
+use std::future::Future;
 use std::sync::Arc;
 
 use bytes::BytesMut;
+use protocol::cipher::{Inbound, Outbound};
 use protocol::{ClientLayer, Packet, split};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::time::error::Elapsed;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::time::{Duration, Instant, timeout, timeout_at};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
 use crate::limits::Limits;
-use crate::serve::{Flow, Session};
+use crate::outbox::{OutboxDrain, Ready};
+use crate::serve::{Flow, Session, Transport};
 use crate::stats::CloseReason;
 
 const RATE_WINDOW: Duration = Duration::from_secs(1);
 
-/// Counts the requests of the current second.
 struct RateWindow {
     started: Instant,
     count: u32,
@@ -27,14 +29,128 @@ impl RateWindow {
             self.started = now;
             self.count = 0;
         }
-        self.count += 1;
+        self.count = self.count.saturating_add(1);
         self.count <= per_second
     }
 }
 
 pub(crate) struct Connection<S> {
-    stream: TcpStream,
+    stream: OwnedReadHalf,
+    output: Output<OwnedWriteHalf>,
     session: S,
+    inbox: Inbox,
+    outbox: OutboxDrain,
+}
+
+impl<S: Session> Connection<S> {
+    pub(crate) fn new(
+        stream: TcpStream,
+        session: S,
+        transport: Transport,
+        limits: Limits,
+        outbox: OutboxDrain,
+    ) -> Self {
+        let (stream, output) = stream.into_split();
+        let inbox = Inbox::new(&transport, limits);
+        Self {
+            stream,
+            output: Output::new(output, transport, limits.write),
+            session,
+            inbox,
+            outbox,
+        }
+    }
+
+    pub(crate) async fn run(mut self, shutdown: &CancellationToken) -> CloseReason {
+        let overflow = self.outbox.overflow();
+        let reason = tokio::select! {
+            biased;
+            () = overflow.cancelled() => CloseReason::OutboxFull,
+            () = shutdown.cancelled() => CloseReason::Shutdown,
+            Err(reason) = self.talk() => reason,
+        };
+        // A session can overflow its own outbox and finish in the same poll.
+        if self.outbox.overflowed() {
+            return CloseReason::OutboxFull;
+        }
+        reason
+    }
+
+    async fn talk(&mut self) -> Result<std::convert::Infallible, CloseReason> {
+        self.output.send(self.session.greeting(), &self.outbox).await?;
+        loop {
+            self.flush_pending().await?;
+            if let Some(packet) = self.inbox.next_packet()? {
+                self.answer(packet).await?;
+                continue;
+            }
+            self.read_or_flush().await?;
+        }
+    }
+
+    async fn flush_pending(&mut self) -> Result<(), CloseReason> {
+        if self.outbox.overflowed() {
+            return Err(CloseReason::OutboxFull);
+        }
+        if self.outbox.has_pending() {
+            self.flush_next().await?;
+        }
+        while self.outbox.closing() {
+            self.flush_next().await?;
+        }
+        Ok(())
+    }
+
+    async fn flush_next(&mut self) -> Result<(), CloseReason> {
+        let ready = self.outbox.next().await;
+        self.output.deliver(ready, &self.outbox).await
+    }
+
+    async fn read_or_flush(&mut self) -> Result<(), CloseReason> {
+        tokio::select! {
+            read = self.inbox.read(&mut self.stream) => self.after_read(read).await,
+            ready = self.outbox.next() => self.output.deliver(ready, &self.outbox).await,
+        }
+    }
+
+    async fn after_read(&mut self, read: Result<(), CloseReason>) -> Result<(), CloseReason> {
+        if self.outbox.closing() {
+            self.flush_pending().await?;
+        }
+        read
+    }
+
+    async fn answer(&mut self, packet: Packet) -> Result<(), CloseReason> {
+        let response = self
+            .output
+            .await_reply(self.session.handle(packet), &mut self.outbox)
+            .await?;
+        if self.outbox.overflowed() {
+            return Err(CloseReason::OutboxFull);
+        }
+        match response {
+            Flow::Reply(packets) => {
+                self.inbox.answered();
+                self.output.send(packets, &self.outbox).await
+            }
+            Flow::Ignore => Ok(()),
+            Flow::Close(CloseReason::Refused) => self.refuse().await,
+            Flow::Close(_) if self.outbox.closing() => Ok(()),
+            Flow::Close(reason) => Err(reason),
+        }
+    }
+
+    async fn refuse(&mut self) -> Result<(), CloseReason> {
+        self.outbox.close();
+        match self.flush_pending().await {
+            Err(reason) if reason != CloseReason::Ended => Err(reason),
+            _ => Err(CloseReason::Refused),
+        }
+    }
+}
+
+struct Inbox {
+    cipher: Option<Inbound>,
     layer: Arc<dyn ClientLayer>,
     limits: Limits,
     buffer: BytesMut,
@@ -43,13 +159,12 @@ pub(crate) struct Connection<S> {
     rate: RateWindow,
 }
 
-impl<S: Session> Connection<S> {
-    pub(crate) fn new(stream: TcpStream, session: S, layer: Arc<dyn ClientLayer>, limits: Limits) -> Self {
+impl Inbox {
+    fn new(transport: &Transport, limits: Limits) -> Self {
         let now = Instant::now();
         Self {
-            stream,
-            session,
-            layer,
+            cipher: transport.encrypted.then(Inbound::new),
+            layer: Arc::clone(&transport.layer),
             limits,
             buffer: BytesMut::with_capacity(limits.request_bytes),
             deadline: now + limits.first_request,
@@ -58,39 +173,8 @@ impl<S: Session> Connection<S> {
         }
     }
 
-    /// Serves until something closes the connection, and says what.
-    pub(crate) async fn run(mut self, shutdown: &CancellationToken) -> CloseReason {
-        let reason = self.talk(shutdown).await;
-        // The client may be gone already, and the reason is counted either way.
-        let _ = timeout(self.limits.write, self.stream.shutdown()).await;
-        reason
-    }
-
-    async fn talk(&mut self, shutdown: &CancellationToken) -> CloseReason {
-        let greeting = self.session.greeting();
-        if let Err(reason) = self.send(greeting).await {
-            return reason;
-        }
-        loop {
-            if let Err(reason) = self.read_more(shutdown).await {
-                return reason;
-            }
-            if let Some(reason) = self.answer_buffered().await {
-                return reason;
-            }
-        }
-    }
-
-    async fn read_more(&mut self, shutdown: &CancellationToken) -> Result<(), CloseReason> {
-        let read = timeout_at(self.deadline, self.stream.read_buf(&mut self.buffer));
-        tokio::select! {
-            () = shutdown.cancelled() => Err(CloseReason::Shutdown),
-            read = read => self.after_read(read),
-        }
-    }
-
-    fn after_read(&self, read: Result<std::io::Result<usize>, Elapsed>) -> Result<(), CloseReason> {
-        match read {
+    async fn read(&mut self, stream: &mut OwnedReadHalf) -> Result<(), CloseReason> {
+        match timeout_at(self.deadline, stream.read_buf(&mut self.buffer)).await {
             Err(_) => Err(self.on_deadline),
             Ok(Ok(0)) => Err(CloseReason::PeerLeft),
             Ok(Err(error)) => {
@@ -101,59 +185,119 @@ impl<S: Session> Connection<S> {
         }
     }
 
-    async fn answer_buffered(&mut self) -> Option<CloseReason> {
-        loop {
-            let packet = match split(&mut self.buffer, self.limits.request_bytes) {
-                Ok(Some(packet)) => packet,
-                Ok(None) => return None,
-                Err(error) => {
-                    debug!(%error, "bad packet");
-                    return Some(CloseReason::BadPacket);
-                }
-            };
-            if let Some(reason) = self.answer(packet).await {
-                return Some(reason);
-            }
-        }
+    fn next_packet(&mut self) -> Result<Option<Packet>, CloseReason> {
+        let packet = split(&mut self.buffer, self.limits.request_bytes).map_err(|error| {
+            debug!(%error, "bad packet");
+            CloseReason::BadPacket
+        })?;
+        packet.map(|packet| self.open(packet)).transpose()
     }
 
-    async fn answer(&mut self, packet: Packet) -> Option<CloseReason> {
+    fn open(&mut self, mut packet: Packet) -> Result<Packet, CloseReason> {
         if !self.rate.allows(Instant::now(), self.limits.requests_per_second) {
-            return Some(CloseReason::TooManyRequests);
+            return Err(CloseReason::TooManyRequests);
         }
-        let packet = match self.layer.inbound(packet) {
-            Ok(packet) => packet,
-            Err(error) => {
-                debug!(%error, "bad packet");
-                return Some(CloseReason::BadPacket);
-            }
-        };
-        match self.session.handle(packet).await {
-            Flow::Reply(packets) => {
-                self.deadline = Instant::now() + self.limits.idle;
-                self.on_deadline = CloseReason::Idle;
-                self.send(packets).await.err()
-            }
-            Flow::Ignore => None,
-            Flow::Close(reason) => Some(reason),
+        if let Some(cipher) = &mut self.cipher {
+            packet = cipher.open(packet).map_err(|error| {
+                debug!(%error, "cannot open packet");
+                CloseReason::BadCipher
+            })?;
         }
+        self.layer.inbound(packet).map_err(|error| {
+            debug!(%error, "bad packet");
+            CloseReason::BadPacket
+        })
     }
 
-    async fn send(&mut self, packets: Vec<Packet>) -> Result<(), CloseReason> {
-        for packet in packets {
-            let packet = self.layer.outbound(packet).map_err(|error| {
-                warn!(%error, "cannot send a reply");
-                CloseReason::CannotSend
-            })?;
-            match timeout(self.limits.write, self.stream.write_all(packet.as_bytes())).await {
-                Err(_) => return Err(CloseReason::WriteTimeout),
-                Ok(Err(error)) => {
-                    debug!(%error, "cannot write");
-                    return Err(CloseReason::PeerLeft);
-                }
-                Ok(Ok(())) => {}
-            }
-        }
-        Ok(())
+    fn answered(&mut self) {
+        self.deadline = Instant::now() + self.limits.idle;
+        self.on_deadline = CloseReason::Idle;
     }
 }
+
+struct Output<W> {
+    stream: W,
+    cipher: Option<Outbound>,
+    layer: Arc<dyn ClientLayer>,
+    write_timeout: Duration,
+}
+
+impl<W: AsyncWrite + Unpin> Output<W> {
+    fn new(stream: W, transport: Transport, write_timeout: Duration) -> Self {
+        Self {
+            stream,
+            cipher: transport.encrypted.then(Outbound::new),
+            layer: transport.layer,
+            write_timeout,
+        }
+    }
+
+    async fn await_reply(
+        &mut self,
+        response: impl Future<Output = Flow>,
+        outbox: &mut OutboxDrain,
+    ) -> Result<Flow, CloseReason> {
+        tokio::pin!(response);
+        loop {
+            tokio::select! {
+                biased;
+                flow = &mut response => return Ok(flow),
+                ready = outbox.next() => self.deliver(ready, outbox).await?,
+            }
+        }
+    }
+
+    async fn deliver(&mut self, ready: Ready, outbox: &OutboxDrain) -> Result<(), CloseReason> {
+        let Ready::Packets(packets) = ready else {
+            return Err(CloseReason::Ended);
+        };
+        let pending = packets.iter().map(|packet| packet.as_bytes().len()).sum();
+        self.send(packets, outbox).await?;
+        outbox.written(pending);
+        Ok(())
+    }
+
+    async fn send(&mut self, packets: Vec<Packet>, outbox: &OutboxDrain) -> Result<(), CloseReason> {
+        if outbox.overflowed() {
+            return Err(CloseReason::OutboxFull);
+        }
+        if packets.is_empty() {
+            return Ok(());
+        }
+        let mut bytes = Vec::new();
+        for packet in packets {
+            let packet = self.seal(packet)?;
+            let start = bytes.len();
+            bytes.extend_from_slice(packet.as_bytes());
+            self.layer.wire(&mut bytes[start..]);
+        }
+        if outbox.overflowed() {
+            return Err(CloseReason::OutboxFull);
+        }
+        match timeout(self.write_timeout, self.stream.write_all(&bytes)).await {
+            Err(_) => Err(CloseReason::WriteTimeout),
+            Ok(Err(error)) => {
+                debug!(%error, "cannot write");
+                Err(CloseReason::PeerLeft)
+            }
+            Ok(Ok(())) => Ok(()),
+        }
+    }
+
+    fn seal(&mut self, packet: Packet) -> Result<Packet, CloseReason> {
+        let packet = self.layer.outbound(packet).map_err(|error| {
+            warn!(%error, "cannot send a reply");
+            CloseReason::CannotSend
+        })?;
+        match &mut self.cipher {
+            Some(cipher) => cipher.seal(packet).map_err(|error| {
+                warn!(%error, "cannot seal a reply");
+                CloseReason::CannotSend
+            }),
+            None => Ok(packet),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

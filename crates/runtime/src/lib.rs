@@ -6,6 +6,7 @@ mod console;
 mod files;
 mod limits;
 mod logging;
+mod outbox;
 mod serve;
 mod shutdown;
 mod stats;
@@ -14,6 +15,7 @@ pub use console::{CommandSpec, Console, ConsoleSettings, ConsoleTheme, Lines, Lo
 pub use files::open_files_limit;
 pub use limits::Limits;
 pub use logging::{LogError, LogGuard, LogSettings, start_logging};
-pub use serve::{Flow, Service, Session, serve};
+pub use outbox::{Outbox, OutboxFull};
+pub use serve::{Flow, Service, Session, Transport, serve};
 pub use shutdown::termination_requested;
 pub use stats::{CloseReason, Stats};

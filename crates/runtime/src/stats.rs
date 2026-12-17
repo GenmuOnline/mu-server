@@ -13,10 +13,13 @@ pub enum CloseReason {
     TooManyConnections,
     Refused,
     Shutdown,
+    BadCipher,
+    OutboxFull,
+    Ended,
 }
 
 impl CloseReason {
-    pub const ALL: [CloseReason; 10] = [
+    pub const ALL: [CloseReason; 13] = [
         Self::PeerLeft,
         Self::BadPacket,
         Self::TooManyRequests,
@@ -27,6 +30,9 @@ impl CloseReason {
         Self::TooManyConnections,
         Self::Refused,
         Self::Shutdown,
+        Self::BadCipher,
+        Self::OutboxFull,
+        Self::Ended,
     ];
 
     pub fn name(self) -> &'static str {
@@ -41,6 +47,9 @@ impl CloseReason {
             Self::TooManyConnections => "too many connections",
             Self::Refused => "refused",
             Self::Shutdown => "shutdown",
+            Self::BadCipher => "bad cipher",
+            Self::OutboxFull => "outbox full",
+            Self::Ended => "ended",
         }
     }
 }
@@ -57,6 +66,9 @@ struct ClosedByReason {
     too_many_connections: AtomicU64,
     refused: AtomicU64,
     shutdown: AtomicU64,
+    bad_cipher: AtomicU64,
+    outbox_full: AtomicU64,
+    ended: AtomicU64,
 }
 
 impl ClosedByReason {
@@ -72,6 +84,9 @@ impl ClosedByReason {
             CloseReason::TooManyConnections => &self.too_many_connections,
             CloseReason::Refused => &self.refused,
             CloseReason::Shutdown => &self.shutdown,
+            CloseReason::BadCipher => &self.bad_cipher,
+            CloseReason::OutboxFull => &self.outbox_full,
+            CloseReason::Ended => &self.ended,
         }
     }
 }
@@ -127,6 +142,9 @@ mod tests {
             CloseReason::TooManyConnections => 7,
             CloseReason::Refused => 8,
             CloseReason::Shutdown => 9,
+            CloseReason::BadCipher => 10,
+            CloseReason::OutboxFull => 11,
+            CloseReason::Ended => 12,
         }
     }
 

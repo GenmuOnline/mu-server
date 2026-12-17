@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::{ClientLayer, Plain};
-use runtime::{Console, Limits, Lines, Service, Stats};
+use runtime::{Console, Limits, Lines, Service, Stats, Transport};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -191,7 +191,10 @@ fn start_serving(
     shutdown: CancellationToken,
 ) -> impl Future<Output = ()> + Send + 'static {
     let service = Service {
-        layer: layer_for(&program.config.client),
+        transport: Transport {
+            layer: layer_for(&program.config.client),
+            encrypted: false,
+        },
         limits: Limits::from(&program.config.limits),
         stats: program.stats.clone(),
     };
@@ -199,7 +202,7 @@ fn start_serving(
     runtime::serve(
         listener,
         service,
-        move |_| LoginSession::new(directory.clone(), launcher),
+        move |_, _| LoginSession::new(directory.clone(), launcher),
         shutdown,
     )
 }

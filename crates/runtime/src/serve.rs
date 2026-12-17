@@ -12,6 +12,7 @@ use tracing::{Instrument, debug, debug_span, warn};
 use crate::client_network::ClientNetwork;
 use crate::connection::Connection;
 use crate::limits::{Limits, Place, Places};
+use crate::outbox::{Outbox, OutboxDrain};
 use crate::stats::{CloseReason, Stats};
 
 const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
@@ -20,6 +21,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// What one client is told and what it asks, one packet at a time.
 pub trait Session: Send + 'static {
     fn greeting(&mut self) -> Vec<Packet>;
+    /// The future may be dropped when the server shuts down or the outbox closes or overflows.
     fn handle(&mut self, packet: Packet) -> impl Future<Output = Flow> + Send;
 }
 
@@ -27,12 +29,20 @@ pub enum Flow {
     /// Sends the packets and gives the client more time before the idle limit.
     Reply(Vec<Packet>),
     Ignore,
+    /// Refused drains pending pushes before closing. Other reasons close immediately unless the outbox is already draining.
     Close(CloseReason),
+}
+
+/// Which wire transformations each connection uses.
+#[derive(Clone)]
+pub struct Transport {
+    pub layer: Arc<dyn ClientLayer>,
+    pub encrypted: bool,
 }
 
 /// What `serve` needs besides the listener and the way to open a session.
 pub struct Service {
-    pub layer: Arc<dyn ClientLayer>,
+    pub transport: Transport,
     pub limits: Limits,
     pub stats: Stats,
 }
@@ -41,7 +51,7 @@ pub struct Service {
 pub async fn serve<S: Session>(
     listener: TcpListener,
     service: Service,
-    open: impl Fn(SocketAddr) -> S + Send + Sync + 'static,
+    open: impl Fn(SocketAddr, Outbox) -> S + Send + Sync + 'static,
     shutdown: CancellationToken,
 ) {
     let acceptor = Acceptor {
@@ -70,7 +80,7 @@ struct Acceptor<F> {
     open: F,
 }
 
-impl<S: Session, F: Fn(SocketAddr) -> S> Acceptor<F> {
+impl<S: Session, F: Fn(SocketAddr, Outbox) -> S> Acceptor<F> {
     async fn accepted(&self, accepted: std::io::Result<(TcpStream, SocketAddr)>) {
         match accepted {
             Ok((stream, address)) => self.admit(stream, address),
@@ -102,9 +112,10 @@ impl<S: Session, F: Fn(SocketAddr) -> S> Acceptor<F> {
             debug!(%client, %error, "connection closed before the greeting");
             return;
         }
-        let session = (self.open)(address);
-        let layer = Arc::clone(&self.service.layer);
-        let connection = Connection::new(stream, session, layer, self.service.limits);
+        let limits = self.service.limits;
+        let (outbox, drain) = OutboxDrain::channel(limits.outbox_bytes);
+        let session = (self.open)(address, outbox);
+        let connection = Connection::new(stream, session, self.service.transport.clone(), limits, drain);
         let (stats, shutdown) = (self.service.stats.clone(), self.shutdown.clone());
         let served = async move {
             let reason = connection.run(&shutdown).await;

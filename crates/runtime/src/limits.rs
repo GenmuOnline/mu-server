@@ -10,6 +10,8 @@ pub struct Limits {
     pub connections: usize,
     pub connections_per_address: usize,
     pub request_bytes: usize,
+    /// Logical bytes queued by the program, including the batch currently being written.
+    pub outbox_bytes: usize,
     pub requests_per_second: u32,
     pub first_request: Duration,
     pub idle: Duration,
