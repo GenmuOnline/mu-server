@@ -101,6 +101,7 @@ Los que dicen «propuesta» no tienen otra base que el criterio de Claude.
 | Personaje sin conexión | 60 s; 10 s en zona segura | [`reconexion.md`](../reconexion.md) |
 | Cuenta para salir | 5 s | GameServer, `gObjCloseSet` |
 | El mundo renueva su fila; sin renovar, figura cerrado | Cada 10 s; a los 30 s | Propuesta |
+| Un `mu-world` nuevo no toma un número que otro renovó hace | 30 s o menos (`[registry] takeover_seconds`, igual a `seen_within_seconds` de `mu-login`); si el viejo se retiró, entra de una | Emanuel, 2026-12-16 |
 | Sesiones de un mundo que no renueva | Dejan de bloquear a los 2 min | [`caidas-y-respaldos.md`](../caidas-y-respaldos.md), punto 9 |
 | Vigilante; límite del apagado; `stop_grace_period`; terminar lo pedido tras una caída | 60 s; 60 s; 90 s; 15 s | El mismo punto 9 |
 | Personajes por cuenta; nivel para el Magic Gladiator | 5; 220 | DataServer, `0x409070` y `0x40b776` |
@@ -134,7 +135,7 @@ mu-server/
   crates/game/src/{lib,cell,terrain,view,walk,world}.rs
   crates/content/src/{lib,generation,maps,classes}.rs
   generations/season-1/{generation.toml,content/{maps,classes,characters}.toml,content/maps/*.cells}
-  apps/mu-world/src/{main,lib,args,config,program,command,world_thread,registry,supervision,session,login,presence,characters,profile}.rs
+  apps/mu-world/src/{main,lib,args,config,program,command,countdown,report,registry,world_thread,supervision,session,login,presence,characters,profile}.rs
   apps/mu-world/tests/{behavior/,load.rs}
   config/mu-world.example.toml
   tests/fixtures/gameserver/*.hex
@@ -420,9 +421,10 @@ pub struct RunId(Uuid);
 pub struct WorldAnnouncement { pub id: WorldId, pub name: String, pub address: String, pub port: u16, pub max_players: u32, pub is_listed: bool }
 pub struct ListedWorld { pub id: WorldId, pub name: String, pub address: String, pub port: u16, pub player_count: u32, pub max_players: u32,
                          pub is_listed: bool, pub is_accepting_players: bool, pub seconds_since_seen: Option<u32> }
+pub enum Announcement { Started(RunId), Occupied { retry_after: Duration } }   // Occupied: another run renewed it within `takeover_after`
 pub enum Renewal { Renewed, Replaced }                  // Replaced: another run announced this world
 impl Database {
-    pub async fn announce_world(&self, world: &WorldAnnouncement) -> Result<RunId, StorageError>;   // a new run, not accepting yet
+    pub async fn announce_world(&self, world: &WorldAnnouncement, takeover_after: Duration) -> Result<Announcement, StorageError>;   // a new run, not accepting yet; it does not take a world renewed within `takeover_after`, and takes at once one that retired
     pub async fn renew_world(&self, id: WorldId, run: RunId, player_count: u32, is_accepting_players: bool) -> Result<Renewal, StorageError>;
     pub async fn retire_world(&self, id: WorldId, run: RunId) -> Result<(), StorageError>;
     pub async fn list_worlds(&self) -> Result<Vec<ListedWorld>, StorageError>;
@@ -674,11 +676,13 @@ proptest! { fn reading_text_never_panics(bytes in vec(any::<u8>(), 0..64)) }
 
 - [ ] **Paso 2:** falla. **Paso 3:** implementar y regenerar; `cargo run -p protocol-gen -- --check` pasa. **Paso 4:** pasa; las pruebas de `mu-login` no cambian. **Paso 5:** anotar en `docs/differences.md` que el original no interpreta el texto y el nuevo rechaza lo que no es de la codificación declarada; commit `feat(protocol): read and write text in the encoding of the server`.
 
-### Tarea 14: `mu-world`, el programa y el hilo del mundo
+### Tarea 14: `mu-world`, el programa y su registro en la base
 
-**Archivos:** `apps/mu-world/{Cargo.toml,src/{main,lib,args,config,program,command,world_thread,registry}.rs,tests/behavior/}`, `config/mu-world.example.toml`, `Dockerfile`, `compose.yaml`, `tests/architecture/tests/dependencies.rs`, `AGENTS.md`, `README.md`
+**Estado: hecha** (adelantada por pedido de Emanuel, 2026-12-16, sobre el PR de la tarea 9). El programa no tiene hilo del mundo ni juego: eso es la tarea 14b.
 
-**Usa:** `game::World`, `content::load`, `storage::Database`, `runtime::{serve, Outbox}`. **Deja listo:** `mu-world [--config RUTA]`, con las órdenes `status`, `players`, `shutdown [segundos]`, `help` y `quit`.
+**Archivos:** `apps/mu-world/{Cargo.toml,src/{main,lib,args,config,program,command,countdown,registry,report}.rs,tests/behavior/}`, `config/mu-world.example.toml`, `crates/storage/src/worlds.rs`, `tests/architecture/tests/dependencies.rs`, `AGENTS.md`, `README.md`
+
+**Deja listo:** `mu-world [--config RUTA]`, con las órdenes `status`, `shutdown [segundos]`, `help` y `quit`.
 
 ```toml
 [world]
@@ -687,15 +691,41 @@ name = "Principal"
 host = "192.0.2.10"              # what the client is told: 15 bytes at most
 max_players = 1000
 listed = true
-generation = "generations/season-1"
 
 [client]
-listen = "0.0.0.0:55901"
-obfuscation = true
-version = "1.02.09"
-serial = "MULORDSVERSAO102"
-text_encoding = "windows-1252"   # how the players of this server write text: "ascii", "windows-1252" or "utf-8"
+listen = "0.0.0.0:55901"         # its port is the one announced
+
+[registry]
+renew_seconds = 10
+takeover_seconds = 30            # must be longer than renew_seconds
 ```
+
+- Las secciones `[log]`, `[console]` y `[database]` son las de `mu-login`. Por ahora están repetidas en `config.rs`; cuando haya un tercer programa se mueven a un lugar común.
+- **Al arrancar:** leer la configuración, abrir la consola y el registro, conectarse a la base **sin esperarla** (si falta la variable o no contesta, no arranca y dice por qué), aplicar las migraciones y anunciarse. `Registry` (`registry.rs`) lo hace en su propia tarea: lee de un `watch` cuántos jugadores tiene y si acepta, y hoy son siempre 0 y no.
+- **Regla «no pisa un mundo vivo»:** si otro `mu-world` renovó ese número hace `takeover_seconds` o menos, el nuevo espera (`Waiting`, se ve en `status`) hasta que venza; si el viejo se retiró, entra de una. Reemplaza la prueba `a_second_mu_world_with_the_same_number_makes_the_first_stop`. Si la renovación contesta `Replaced` (otro tomó el número), el mundo se apaga.
+- **Renueva** cada `renew_seconds`. Si la base no contesta lo anota una vez, sigue intentando y la fila envejece hasta figurar cerrada.
+- **Al apagar** (`quit`, `shutdown`, Ctrl+C o `SIGTERM`): retira la fila y recién entonces termina. `shutdown N` espera N segundos; sin número, para de una.
+- Sin `Dockerfile` ni `compose.yaml` todavía: el servicio `mu-world` entra con la 14b, cuando escuche.
+
+- [x] **Pruebas** (en `crates/storage/src/worlds/tests.rs` y `apps/mu-world/tests/behavior/`)
+
+```rust
+fn a_second_run_does_not_take_a_world_that_just_renewed()
+fn a_second_run_takes_a_world_that_stopped_renewing()
+fn a_second_run_takes_at_once_a_world_that_retired()
+fn a_second_world_waits_for_the_live_one_and_does_not_stop_it()
+fn a_world_that_another_one_took_stops()
+fn a_world_that_stops_leaves_the_table_closed_at_once()
+fn the_terminate_signal_leaves_the_world_closed()
+fn does_not_start_without_the_database_and_says_why()
+fn the_world_a_live_one_holds_is_not_taken_by_a_new_program()
+```
+
+### Tarea 14b: `mu-world`, el hilo del mundo y el juego
+
+**Archivos:** `apps/mu-world/src/{world_thread,…}.rs`, `config/mu-world.example.toml`, `Dockerfile`, `compose.yaml`, `README.md`
+
+**Usa:** `game::World`, `content::load`, `runtime::{serve, Outbox}`, y el `Registry` de la tarea 14. **Suma:** la sección `[world] generation`, `[client] obfuscation`, `version`, `serial` y `text_encoding = "windows-1252"`, y la orden `players`.
 
 ```rust
 pub enum ToWorld { Enter { arrival: Arrival, outbox: Outbox, entered: oneshot::Sender<Result<PlayerId, EnterError>> },
@@ -704,18 +734,15 @@ pub struct WorldHandle;     impl WorldHandle { pub fn send(&self, message: ToWor
 pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, std::thread::JoinHandle<()>);
 ```
 
-- El registro se arma como en `mu-login`: `runtime::start_logging` y la sección `[log]` ([`registro.md`](../registro.md)).
 - El hilo es un `std::thread` que lee con `blocking_recv`. Una tarea le manda `Time`. Cada hecho se pasa a paquetes (`profile.rs`) y va al `Outbox` de quien lo tiene que ver.
-- **Al arrancar:** leer la configuración y la generación, aplicar las migraciones, anunciar el mundo, borrar las sesiones propias, y recién entonces aceptar jugadores. Renueva su fila cada 10 s. Si la renovación contesta `Replaced`, se apaga.
-- **Al apagar** (`shutdown`, `quit`, Ctrl+C o `SIGTERM`): deja de aceptar, avisa la cuenta regresiva con un `0D`, cierra las conexiones, borra sus sesiones y retira el mundo. Con 60 s de límite.
+- **Al arrancar:** además de lo de la tarea 14, leer la generación y borrar las sesiones propias, y recién entonces aceptar jugadores: el mundo le pasa al `Registry` que acepta (y cuántos tiene) por el `watch` de `Presence`.
+- **Al apagar** (`shutdown`, `quit`, Ctrl+C o `SIGTERM`): deja de aceptar, avisa la cuenta regresiva con un `0D`, cierra las conexiones, borra sus sesiones y retira el mundo (lo último ya lo hace la tarea 14). Con 60 s de límite.
 - **El texto que escribe el servidor** (los avisos) se convierte con `text_encoding` al arrancar. Si alguno no entra en esa codificación, el programa no arranca y dice cuál.
 - `compose.yaml`: el servicio `mu-world`, con `stop_grace_period: 90s` y `restart: unless-stopped`.
 
 - [ ] **Paso 1: pruebas que fallan**
 
 ```rust
-#[test] fn reads_the_example()                                      // config
-#[test] fn rejects_a_host_the_client_cannot_read()                  // 16 bytes
 #[test] fn rejects_a_text_encoding_it_does_not_know()               // "latin1"
 #[test] fn rejects_a_notice_its_text_encoding_cannot_write()        // "sesión" with ascii; the error names the notice
 #[test] fn rejects_obfuscation_in_a_build_without_it()
@@ -724,11 +751,9 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, std::thre
 fn clears_its_sessions_and_only_then_is_listed_open()
 fn sigterm_leaves_no_session_and_the_world_listed_closed()
 fn a_shutdown_with_a_countdown_refuses_new_connections_at_once()
-fn a_second_mu_world_with_the_same_number_makes_the_first_stop()
-fn does_not_start_without_the_database_and_says_why()
 ```
 
-- [ ] **Paso 2:** falla. **Paso 3:** implementar; `main` solo arma las piezas. **Paso 4:** pasa, con y sin `obfuscation`. **Paso 5:** `README.md`; commit `mu-world: program, world thread and registration`.
+- [ ] **Paso 2:** falla. **Paso 3:** implementar; `main` solo arma las piezas. **Paso 4:** pasa, con y sin `obfuscation`. **Paso 5:** `README.md`; commit `mu-world: world thread and game connections`.
 
 ### Tarea 15: entrar con cuenta y contraseña
 

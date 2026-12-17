@@ -2,7 +2,7 @@
 
 A MU Online server in Rust, for the 1.02i client.
 
-**Status:** design approved, stage 1 (the world list) in progress. `mu-login` already serves the list; what is left is trying it with the original client.
+**Status:** design approved, stage 1 (the world list) in progress. `mu-login` already serves the list; what is left is trying it with the original client. `mu-world` only registers itself so far: it has no game yet.
 
 - [Documents](docs/specs/README.md) (in Spanish): design, decisions, plan and evidence.
 - [AGENTS.md](AGENTS.md): rules and commands, for people and agents.
@@ -57,6 +57,17 @@ The log goes to standard error, and with `directory` in `[log]` also to one JSON
 To try it without a client, ask for the list with `printf '\xc1\x04\xf4\x02' | nc 127.0.0.1 44405 | xxd`.
 
 `cargo build -p mu-login --no-default-features` builds it without the obfuscation layer; then `obfuscation` must be `false` in the configuration.
+
+## Run `mu-world`
+
+```sh
+cp config/mu-world.example.toml config/mu-world.toml   # set `[world]` and `listen`
+DATABASE_URL=postgres://postgres:<password>@127.0.0.1:5432/mu cargo run -p mu-world -- --config config/mu-world.toml
+```
+
+It does not play yet: it announces itself in the `worlds` table, renews its row every `renew_seconds`, and shows closed with no players until the game exists. It needs the database from the start and says which variable is missing when it is not there. The console has `status`, `shutdown [seconds]`, `help` and `quit`; `quit`, `shutdown`, Ctrl+C and the terminate signal retire the world at once, so `mu-login` shows it closed without waiting.
+
+One `mu-world` runs per world number. A new one does not take a number that another renewed within `takeover_seconds`: it waits until that time runs out, or starts at once if the old one retired. If another `mu-world` takes the number later, this one stops. Keep `takeover_seconds` equal to `seen_within_seconds` of `mu-login`.
 
 ## Run it with Docker
 

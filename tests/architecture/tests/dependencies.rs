@@ -18,6 +18,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("storage", &[]),
     ("protocol-gen", &[]),
     ("mu-login", &["protocol", "runtime", "obfuscation", "storage"]),
+    ("mu-world", &["runtime", "storage"]),
 ];
 
 #[derive(Deserialize)]
