@@ -14,18 +14,58 @@ async fn selecting_another_character_saves_the_one_held_for_reconnection(pool: P
     drop(player);
 
     let mut returned = Player::login(&world, "Player", false).await;
-    let create = Packet::short(0xf3, b"\x01Second\0\0\0\0\x10").unwrap();
-    returned.client.send(create).await;
-    assert_eq!(
-        &returned.client.receive().await.as_bytes()[..5],
-        &[0xc1, 44, 0xf3, 1, 1]
-    );
+    create_second(&mut returned).await;
     assert_eq!(position(&pool).await, FIRST_POSITION);
     returned.enter("Second", [133, 127]).await;
     assert_eq!(position(&pool).await, WALKED_POSITION);
 
     leave(&mut returned, 1).await;
     reenter(&mut returned).await;
+}
+
+async fn create_second(player: &mut Player) {
+    let create = Packet::short(0xf3, b"\x01Second\0\0\0\0\x10").unwrap();
+    player.client.send(create).await;
+    assert_eq!(&player.client.receive().await.as_bytes()[..5], &[0xc1, 44, 0xf3, 1, 1]);
+}
+
+async fn expect_retention(pool: &PgPool, label: &str, location: Option<(i16, [i16; 2])>) {
+    let (world, mut player) = playing(pool, label, "").await;
+    walk(&mut player).await;
+    drop(player);
+
+    let mut returned = Player::login(&world, "Player", false).await;
+    if let Some((map, [x, y])) = location {
+        create_second(&mut returned).await;
+        sqlx::query("UPDATE characters SET map_number = $1, position_x = $2, position_y = $3 WHERE name = 'Second'")
+            .bind(map)
+            .bind(x)
+            .bind(y)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    returned.select("Second").await;
+    returned.client.expect_closed(WAIT).await;
+
+    let mut returned = Player::login(&world, "Player", false).await;
+    reenter(&mut returned).await;
+    assert_eq!(position(pool).await, FIRST_POSITION);
+}
+
+#[sqlx::test]
+async fn selecting_a_missing_character_keeps_the_one_held_for_reconnection(pool: PgPool) {
+    expect_retention(&pool, "retain-on-missing-character", None).await;
+}
+
+#[sqlx::test]
+async fn selecting_a_character_with_a_blocked_cell_keeps_the_one_held_for_reconnection(pool: PgPool) {
+    expect_retention(&pool, "retain-on-blocked-cell", Some((0, [174, 116]))).await;
+}
+
+#[sqlx::test]
+async fn selecting_a_character_with_a_missing_map_keeps_the_one_held_for_reconnection(pool: PgPool) {
+    expect_retention(&pool, "retain-on-missing-map", Some((255, [178, 116]))).await;
 }
 
 async fn expect_refusal(pool: &PgPool, label: &str, reason: &str) {

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use content::Generation;
-use game::{Arrival, Cell, ClassKey, Direction, MapNumber, Path, PlayerId};
+use game::{Arrival, Cell, ClassKey, Direction, EnterError, MapNumber, Path, PlayerId};
 use protocol::profiles::WriteError;
 use protocol::profiles::webzen_1_02i::game::{Notice, QuestState, Walk};
 use protocol::{Packet, TextEncoding};
@@ -14,7 +14,7 @@ use tokio::time::Instant;
 use tracing::{error, warn};
 
 use crate::config::Config;
-use crate::presence::{PresenceSession, Resume, SaveSettings, settings_packet};
+use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, settings_packet};
 use crate::profile::name_fits;
 use crate::session::PlayerSlot;
 use crate::world_thread::{PlayerPosition, ToWorld, WorldHandle};
@@ -71,11 +71,11 @@ impl PlayingService {
         {
             Resume::Resumed(player, character) => return Ok(Playing { player, character }),
             Resume::Unavailable => return Err(Flow::Close(CloseReason::Refused)),
-            Resume::Missing => {
-                if !presence.release_expired().await {
-                    return Err(Flow::Close(CloseReason::Refused));
-                }
-            }
+            Resume::Missing => {}
+        }
+        let retained = presence.release_expired().await;
+        if retained == RetainedSelection::ReleaseFailed {
+            return Err(Flow::Close(CloseReason::Refused));
         }
         let Some(character) = self
             .query(self.database.load_character(presence.account_id(), name))
@@ -83,7 +83,15 @@ impl PlayingService {
         else {
             return Err(Flow::Close(CloseReason::Refused));
         };
-        self.join(presence, slot, outbox, character).await
+        let arrival = self.arrival(&character).ok_or(Flow::Close(CloseReason::Refused))?;
+        if retained == RetainedSelection::Waiting {
+            self.world
+                .validate_arrival(arrival.map, arrival.cell)
+                .await
+                .map_err(|_| Flow::Close(CloseReason::Shutdown))?
+                .map_err(refuse_arrival)?;
+        }
+        self.join(presence, slot, outbox, (character, arrival)).await
     }
 
     async fn join(
@@ -91,9 +99,8 @@ impl PlayingService {
         presence: &PresenceSession,
         slot: PlayerSlot,
         outbox: Outbox,
-        character: StoredCharacter,
+        (character, arrival): (StoredCharacter, Arrival),
     ) -> Result<Playing, Flow> {
-        let arrival = self.arrival(&character).ok_or(Flow::Close(CloseReason::Refused))?;
         let position = PlayerPosition {
             map: arrival.map,
             cell: arrival.cell,
@@ -134,10 +141,7 @@ impl PlayingService {
         let player = joining
             .await
             .map_err(|_| Flow::Close(CloseReason::Shutdown))?
-            .map_err(|problem| {
-                warn!(%problem, "cannot place character in the world");
-                Flow::Close(CloseReason::Refused)
-            })?;
+            .map_err(refuse_arrival)?;
         Ok(Playing {
             player,
             character: character_id,
@@ -229,6 +233,11 @@ fn reply(packet: Result<Packet, WriteError>) -> Flow {
 
 fn log_write_failure(problem: &WriteError) {
     error!(%problem, "cannot write playing packet");
+}
+
+fn refuse_arrival(problem: EnterError) -> Flow {
+    warn!(%problem, "cannot place character in the world");
+    Flow::Close(CloseReason::Refused)
 }
 
 fn walk_path(walk: Walk) -> Option<Path> {

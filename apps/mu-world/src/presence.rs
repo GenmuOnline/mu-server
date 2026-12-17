@@ -468,7 +468,7 @@ impl Presence {
     }
 
     async fn check_online_selection(&self, link: Arc<Link>, token: SessionToken, current: &mut Option<Owner>) {
-        if !self.expire_while_online(&link, token).await {
+        if self.expire_while_online(&link, token).await == RetainedSelection::ReleaseFailed {
             if let Some(Playing::Waiting(detached)) = link.playing.lock().await.take() {
                 self.expire_retained(&detached);
             }
@@ -528,19 +528,19 @@ impl Presence {
         detached.in_grace().then_some(detached)
     }
 
-    async fn expire_while_online(&self, link: &Link, token: SessionToken) -> bool {
+    async fn expire_while_online(&self, link: &Link, token: SessionToken) -> RetainedSelection {
         let mut playing = link.playing.lock().await;
         let Some(Playing::Waiting(detached)) = playing.as_ref() else {
-            return true;
+            return RetainedSelection::Absent;
         };
         if detached.in_grace() {
-            return true;
+            return RetainedSelection::Waiting;
         }
         if !self.release_selection(link, token, detached).await {
-            return false;
+            return RetainedSelection::ReleaseFailed;
         }
         *playing = None;
-        true
+        RetainedSelection::Absent
     }
 
     fn expire_retained(&self, detached: &Detached) {
@@ -696,6 +696,13 @@ pub(crate) enum Resume {
     Unavailable,
 }
 
+#[derive(PartialEq)]
+pub(crate) enum RetainedSelection {
+    Absent,
+    Waiting,
+    ReleaseFailed,
+}
+
 impl PresenceSession {
     pub(crate) fn account_id(&self) -> AccountId {
         self.account.id
@@ -806,7 +813,7 @@ impl PresenceSession {
         !self.link.gone.is_cancelled()
     }
 
-    pub(crate) async fn release_expired(&self) -> bool {
+    pub(crate) async fn release_expired(&self) -> RetainedSelection {
         self.presence.expire_while_online(&self.link, self.token).await
     }
 
