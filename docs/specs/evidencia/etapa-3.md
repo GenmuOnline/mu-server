@@ -84,24 +84,23 @@ Fuentes consultadas en GitHub el 2026-12-17. Se revisó código y configuración
 
 ### Calendario elegido para cada `mu-world`
 
-El usuario eligió el sorteo de WoW el 2026-12-17. Con el intervalo de 60 s del ejemplo, el primer guardado se programa entre 30 y 90 s del ingreso confirmado. Cada guardado posterior vence a los 60 s. Esto admite que el primer tramo sin guardar dure hasta 90 s, más la demora de confirmación.
+El usuario eligió el sorteo de WoW el 2026-12-17. El intervalo por defecto de `[presence]` es `save_interval_seconds = 60`. Cada personaje tiene su primer vencimiento entre 30 y 90 s del ingreso confirmado y los siguientes cada 60 s. Al cambiar el intervalo en un mundo se sortea el primero entre medio intervalo y uno y medio. La espera hasta la confirmación se suma al tiempo de progreso que se puede perder.
 
-Criterios propuestos para implementarlo y medirlo
+La rama local `feat/world-position-saves` en `3bc6307` implementa el calendario. El plan se publica antes de integrar ese código.
 
-1. Configurar el intervalo por mundo. Conservar el calendario del personaje durante una desconexión breve. Si el primero vence a los 42 s, los siguientes vencen a los 102 y 162 s. Reconectar a los 55 s mantiene el vencimiento de los 102 s.
-2. En cada vencimiento conservar el último estado modificado. Si la escritura anterior sigue en curso, juntar los cambios pendientes y atender primero los más atrasados. Omitir escrituras sin cambios. La salida pide un guardado final y espera su confirmación aunque falte tiempo para el periódico.
-3. Medir por separado la demora desde el vencimiento hasta la confirmación y la antigüedad del primer cambio aún sin confirmar. Si un personaje no se movió en una hora, la edad de su última escritura por sí sola exagera la pérdida posible.
-4. Comparar los vencimientos programados con el instante en que la base responde, incluido el primero. Un período de 60 s puede dejar más de 60 s sin confirmar. La prueba de carga del mundo completo debe informar ambas cifras. Se conserva la política de [base caída](../caidas-y-respaldos.md#6-base-caída). Ítems, zen y salidas tienen su propio compromiso de confirmación inmediata.
+- La tarea periódica sigue activa durante la reserva. Si el primer vencimiento es a los 42 s, los siguientes son a los 102 y 162 s. Reconectar a los 55 s debe conservar el vencimiento de los 102 s. Falta comprobar ese instante en la prueba de reconexión.
+- La tarea toma una copia y omite la escritura si coincide con la posición confirmada. Espera el resultado antes de volver a tomar una copia periódica. Tras una escritura lenta, `next_save` salta los vencimientos pasados y respeta el calendario original. Si la escritura falla, el reintento toma la posición actual. La salida detiene la marcha al terminar la cuenta regresiva y espera la confirmación del guardado final antes de responder.
+- Sigue pendiente probar dos vencimientos durante una escritura bloqueada y evaluar la propuesta de conservar solo la copia pendiente más reciente y atender primero a los más atrasados.
+
+La prueba de carga del mundo completo debe medir por separado la demora desde cada vencimiento hasta la confirmación y la antigüedad del primer cambio aún sin confirmar. Si un personaje no se movió en una hora, la edad de su última escritura por sí sola exagera la pérdida posible. Se conserva la política de [base caída](../caidas-y-respaldos.md#6-base-caída). Las transferencias de ítems y zen y la salida requieren confirmación sin esperar al próximo vencimiento.
 
 ### Prueba aislada de la operación de guardado
 
-Las mediciones y las pruebas siguientes corresponden al trabajo local de `feat/world-position-saves` en `3bc6307`. El plan se publica antes de integrar ese código.
+Las mediciones y las pruebas siguientes corresponden al código local de `3bc6307`. El 2026-12-17 se midió `Database::save_position` en Codex Cloud con cuatro CPU de cuota, Rust 1.97.1 en modo de prueba y PostgreSQL 18.7 local en Docker. Se usó una base descartable independiente, con `fsync` y `synchronous_commit` activados. Se ejecutaban a la vez las pruebas del proyecto en otras bases del mismo contenedor. Es una comparación exploratoria. Falta la prueba de la tarea 18 con jugadores, simulación y red.
 
-El 2026-12-17 se midió `Database::save_position` en Codex Cloud con cuatro CPU de cuota, Rust 1.97.1 en modo de prueba y PostgreSQL 18.7 local en Docker. Se usó una base descartable independiente, con `fsync` y `synchronous_commit` activados. Se ejecutaban a la vez las pruebas del proyecto en otras bases del mismo contenedor. Es una comparación exploratoria. Para elegir los tiempos definitivos falta la prueba de la tarea 18 con jugadores, simulación y red.
+Se crearon 3000 cuentas sintéticas con un personaje seleccionado por cuenta en el mismo mundo. Había cinco conexiones disponibles. Las cinco rondas usaron la misma sesión de cada jugador y cambiaron la coordenada X en cada escritura. Cada respuesta suministró la versión esperada para la siguiente ronda. Tras los 15.000 guardados se volvieron a leer los 3000 personajes. En todos se verificó que X valía 187 y que la versión coincidía con la devuelta por la última escritura.
 
-Se crearon 3000 cuentas sintéticas con un personaje seleccionado por cuenta en el mismo mundo. Cinco conexiones disponibles. Las cinco rondas usaron la misma sesión de cada jugador y cambiaron la celda en cada escritura. Cada respuesta suministró la versión esperada para la siguiente ronda. Al final se leyeron de nuevo los 3000 personajes. Todos quedaron en (187, 128) con versión 5, después de 15.000 guardados.
-
-La demora se cuenta desde el vencimiento previsto de cada personaje hasta recibir la respuesta de la transacción. Incluye cualquier espera antes de pedir la conexión. Cada tarea procesa su parte de los jugadores en serie y las tareas se ejecutan en paralelo. Cuando vencen juntos, todos tienen el mismo instante de partida. La ronda repartida fija el vencimiento del jugador de índice `i`, a partir de cero, en `inicio + i × 20 ms`. Se tomó el valor número 2970 al ordenar las 3000 demoras de menor a mayor para el percentil 99.
+La demora se cuenta desde el vencimiento previsto de cada personaje hasta recibir la respuesta de la transacción. Incluye cualquier espera antes de pedir la conexión. En ambos bancos de prueba Tokio ejecutó las tareas concurrentes en un solo hilo. En este primero cada tarea procesa su parte de los jugadores en serie. Cuando vencen juntos, todos tienen el mismo instante de partida. La ronda repartida fija el vencimiento del jugador de índice `i`, a partir de cero, en `inicio + i × 20 ms`. En ambos bancos se ordenaron las 3000 demoras de menor a mayor y se tomaron los valores en los puestos 1500 y 2970 para la mediana y el percentil 99.
 
 | Orden | Vencimientos | Tareas | Ronda completa | Demora mediana | Percentil 99 | Máximo |
 |---|---|---:|---:|---:|---:|---:|
@@ -111,15 +110,15 @@ La demora se cuenta desde el vencimiento previsto de cada personaje hasta recibi
 | 4 | Juntos | 5 | 2,982 s | 1671 ms | 2952 ms | 2982 ms |
 | 5 | Juntos | 1 | 9,804 s | 4818 ms | 9713 ms | 9804 ms |
 
-La ronda repartida duró un minuto por diseño. Lo relevante es cuánto esperó cada personaje a partir de su propio vencimiento. En esta prueba la base atendió 50 escrituras por segundo con una demora máxima de 143,1 ms. Ese espaciado uniforme permite comparar la cola. El sorteo individual elegido puede agrupar más vencimientos y necesita su propia medición. Los casos simultáneos sirven también para dimensionar el vaciado al apagar. No se ejecutó el código de los otros servidores para obtener estos tiempos.
+La ronda repartida duró un minuto por diseño. Lo relevante es cuánto esperó cada personaje a partir de su propio vencimiento. En esta prueba la base atendió 50 escrituras por segundo en promedio con una demora máxima de 143,1 ms. El sorteo individual puede agrupar más vencimientos y se midió por separado. Los casos simultáneos dan una referencia para el apagado. Todos usaron `AfterSave::KeepPlaying`, sin cerrar sesiones. No se ejecutó el código de los otros servidores para obtener estos tiempos.
 
 ### Prueba del sorteo con 3000 personajes
 
 El 2026-12-17 se repitió la medición en una base nueva del mismo PostgreSQL de laboratorio. Se usaron los identificadores de 3000 personajes creados en un mapa de prueba de `game`, un mismo instante de ingreso para todos, el código de calendario de `apps/mu-world/src/presence/schedule.rs` y una tarea de Tokio por personaje. Las tareas compartieron cinco conexiones. Al mismo tiempo se ejecutaban pruebas del proyecto en otras bases del contenedor.
 
-Cada tarea tomó el primer vencimiento con `first_save`, esperó hasta ese instante, escribió la posición con `save_position` y usó la versión recibida para la segunda escritura. Se comprobó que `next_save` fijara el segundo vencimiento exactamente 60 s después del primero. Se contaron los vencimientos por segundo desde el ingreso y se midió el tiempo desde cada vencimiento hasta la respuesta de PostgreSQL.
+Se calculó el primer vencimiento de cada personaje con `first_save`. Cada tarea esperó hasta ese instante, escribió la posición con `save_position` y usó la versión recibida para la segunda escritura. Se comprobó en segundos enteros que `next_save` fijara el segundo vencimiento 60 s después del primero. Se contaron los primeros vencimientos por segundo desde el ingreso y se midió el tiempo desde cada vencimiento hasta la respuesta de PostgreSQL.
 
-Los primeros vencimientos estuvieron entre 30,013 y 89,995 s. El segundo más concurrido tuvo 64 vencimientos. Tras las 6000 escrituras se volvieron a leer los 3000 personajes. Coincidieron las posiciones finales y las versiones.
+Los primeros vencimientos estuvieron entre 30,013 y 89,995 s. El segundo más concurrido tuvo 64 vencimientos. Tras las 6000 escrituras se volvieron a leer los 3000 personajes. En todos se verificó que X valía 184 y que la versión coincidía con la devuelta por la segunda escritura. En ambos bancos la lectura final comprobó solo X y la versión. El mapa, la coordenada Y y la orientación se verificaron en pruebas funcionales separadas.
 
 | Ronda | Mediana | Percentil 99 | Máximo |
 |---|---:|---:|---:|
@@ -130,10 +129,10 @@ Es una corrida con posiciones sintéticas. Mide el calendario, la espera por una
 
 ### Pruebas de posición, salida y recuperación
 
-Las pruebas de guardado por TCP en `apps/mu-world/tests/behavior/saves.rs` usan procesos de `mu-world` y bases descartables. En los casos rápidos se configura un intervalo de un segundo. Los extremos de 30 y 90 s se comprueban con el reloj y los sorteos controlados en las pruebas de calendario.
+Las pruebas de guardado por TCP en `apps/mu-world/tests/behavior/saves.rs` y sus módulos usan procesos de `mu-world` y bases descartables. En los casos rápidos se configura un intervalo de un segundo. Las pruebas de calendario en `presence/schedule.rs` comprueban los extremos de 30 y 90 s con sorteos controlados.
 
 - Con la escritura periódica bloqueada en PostgreSQL, un vecino ve la corrección de la caminata al terminar la cuenta regresiva. Al liberar el bloqueo, la celda guardada coincide con la de esa corrección.
-- Una sesión retenida sigue guardando. La reconexión conserva el reloj y la revisión del personaje. Cuando vuelve con otro token, el siguiente paso se guarda bajo ese token.
-- Los tres modos de salida, el cambio de personaje y el vencimiento de la reserva conservan la posición. Una celda bloqueada o un mapa inexistente impiden entrar y quedan registrados sin cambiar la posición guardada.
+- El primer paso se guarda con el personaje en reserva. Tras reconectar con otro token, se guarda el siguiente paso y la versión llega a 2. Esto comprueba la continuidad de las escrituras sin medir el instante del siguiente vencimiento.
+- Los tres modos de salida, el cambio de personaje y el vencimiento de la reserva conservan la posición. En pruebas sin una reserva previa, una celda bloqueada o un mapa inexistente impiden entrar y quedan registrados sin cambiar la posición guardada.
 - Un corte de conexiones durante la salida impide confirmar el cierre al cliente. Cuando vuelve la base, el mundo termina la escritura. Si fallan varias escrituras mientras el jugador camina, se guarda la última celda. En las pruebas de `crates/storage/src/sessions/tests/position.rs` la recuperación espera la transacción anterior y rechaza una revisión incompatible.
 - `SIGTERM` guarda a un personaje conectado y otro en reserva. Si vence el límite mientras la fila sigue bloqueada, el proceso identifica al personaje y termina con error. Con `SIGKILL` antes del primer guardado vuelve la posición de ingreso. Después de un guardado periódico se recuperan la celda y la orientación confirmadas.

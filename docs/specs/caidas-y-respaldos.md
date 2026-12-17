@@ -11,7 +11,7 @@ Que una caída no le cueste al jugador nada que le importe, y que al operador le
 
 | Si pasa esto | Tiene que cumplirse |
 |---|---|
-| Se cae `mu-world` | Ningún ítem ni zen de un personaje o de un baúl se pierde o se duplica. Lo que estaba en el piso se pierde (decisión 6). El primer tramo de experiencia y posición puede durar hasta 90 s. Después, 60 s por tramo. Se suma la demora de confirmación |
+| Se cae `mu-world` | Ningún ítem ni zen de un personaje o de un baúl se pierde o se duplica. Lo que estaba en el piso se pierde (decisión 6). Para experiencia y posición, por defecto el primer vencimiento cae entre 30 y 90 s del ingreso y los siguientes cada 60 s. La pérdida posible incluye además la espera hasta la confirmación |
 | Se cae PostgreSQL o la red | Nada confirmado se pierde, y el que sale mientras tanto conserva su progreso, con la excepción del punto 6 |
 | Se rompe el disco, o un error arruina los datos | Se puede volver al minuto anterior al daño |
 | Después de cualquiera de las tres | El servidor vuelve solo, limpio, y deja anotado qué pasó |
@@ -59,7 +59,7 @@ Leído en el código, sin ejecutar ninguno. La comparación de intervalos y de c
 
 | | Enfoque | Gana | Cuesta |
 |---|---|---|---|
-| **A** | **La base tiene siempre lo valioso.** Ítems y zen en el momento, progreso cada minuto, y al caerse no se guarda nada | Cubre también un `kill -9` o un corte de luz, donde no corre ningún código. Nunca escribe un estado roto | Más escrituras. En el primer tramo se pueden perder hasta 90 s de experiencia más la demora del guardado |
+| **A** | **La base tiene siempre lo valioso.** Ítems y zen en el momento, progreso periódico, y al caerse no se guarda nada | Cubre también un `kill -9` o un corte de luz, donde no corre ningún código. Nunca escribe un estado roto | Más escrituras. Con los valores por defecto se arriesgan hasta 90 s de experiencia en el primer tramo y 60 s en los siguientes, más la demora del guardado |
 | B | **Guardar al morir,** como rAthena | Pierde menos experiencia en un pánico | No cubre las caídas sin aviso. Puede guardar un estado a medio cambiar |
 | C | **Un diario propio en disco:** cada cambio se anota antes de aplicarlo y se repite al arrancar | No pierde ni la experiencia | Es un segundo sistema de durabilidad para escribir y probar, cuando PostgreSQL ya trae el suyo. Ninguno de los proyectos leídos lo hace |
 
@@ -74,14 +74,14 @@ Leído en el código, sin ejecutar ninguno. La comparación de intervalos y de c
 | Ítems y zen: comercio, mezcla, compra, baúl, tirar, levantar | En el momento, en una transacción | Sí (ya decidido) |
 | Lo que cobra o entrega ítems o zen aunque no lo parezca: un reset, aprender una habilidad con su ítem, el premio de una misión | En el momento, en la misma transacción que el cobro | Sí: es la regla de los ítems (ya decidido en [`resets.md`](resets.md) y [`base-de-datos.md`](base-de-datos.md)) |
 | Hitos sin ítems ni zen: subir de nivel, repartir puntos, avanzar una misión sin premio | En el momento | No: se pide y el juego sigue |
-| Experiencia, posición, vida y maná | El primero se sortea entre 30 y 90 s. Después, cada 60 s con la configuración de ejemplo | No |
+| Experiencia, posición, vida y maná | Por defecto se sortea el primer vencimiento de cada personaje entre 30 y 90 s del ingreso. Después vence cada 60 s. Solo se escriben los cambios | No |
 | Todo lo pendiente | Al salir, al cambiar de subservidor y al apagar | Sí |
 
 - Los hitos siguen la regla que ya se tomó para la pareja, el mando y el castillo: se guardan cuando cambian ([`errores-del-1.02i.md`](errores-del-1.02i.md), 7 y 8).
 - Todo pasa por la fila única de cada personaje, en orden (ya decidido).
-- Después de una caída puede quedar un ítem recién levantado sin la experiencia de ese minuto. No duplica nada.
-- **Sin clasificar todavía:** lo que se gana o se gasta de a poco contra el juego. Pociones y flechas, durabilidad, y zen en montos chicos: lo que cae de un monstruo, reparar, viajar, morir. Se propone este criterio, a cerrar en las etapas 3 y 4: lo que pasa de un jugador a otro, crea un ítem o le cambia el nivel o las opciones va en el momento; lo demás puede ir con el guardado periódico. Una caída devolvería o quitaría como mucho un minuto de eso, y un comercio guarda antes lo pendiente de los dos (ya decidido), así que no se duplica.
-- Con 3000 jugadores son unas 50 escrituras chicas por segundo. **Es una cuenta, no una medición:** se mide con una prueba de carga cuando el guardado exista.
+- Después de una caída puede quedar un ítem recién levantado sin la experiencia posterior al último guardado confirmado. No duplica nada.
+- **Queda por clasificar** lo que se gana o se gasta de a poco contra el juego, como pociones, flechas, durabilidad y montos chicos de zen al matar un monstruo, reparar, viajar o morir. Para las etapas 3 y 4 se propone guardar en el momento lo que pasa de un jugador a otro, crea un ítem o le cambia el nivel o las opciones. Lo demás podría seguir el calendario del progreso, con el mismo riesgo de perder o recuperar cambios desde la última confirmación. Antes de un comercio se guarda lo pendiente de los dos, como ya se decidió.
+- Con 3000 personajes que cambian en cada intervalo de 60 s se estiman unas 50 escrituras por segundo en promedio. Hay [mediciones aisladas](evidencia/etapa-3.md#prueba-del-sorteo-con-3000-personajes). Falta medir el mundo completo.
 
 ### 2. Apagado pedido
 Ya decidido: cuenta regresiva, no entra nadie, se guarda lo pendiente y se borran las sesiones ([`subservidores.md`](subservidores.md)). Se agrega:
@@ -233,7 +233,7 @@ Nada se programa antes de su etapa.
 
 | | Decisión | Opciones, con lo que gana y cuesta cada una | Decidió el usuario |
 |---|---|---|---|
-| 1 | Cuánta experiencia se puede perder en una caída | **1 minuto** (OpenMU): más escrituras. **5 minutos** (rAthena): menos escrituras. **10 minutos** (el original): casi gratis, pero el jugador lo nota | 1 minuto, más los hitos en el momento. Primer vencimiento entre 30 y 90 s por decisión del 2026-12-17 |
+| 1 | Cuánta experiencia se puede perder en una caída | **1 minuto** (OpenMU): más escrituras. **5 minutos** (rAthena): menos escrituras. **10 minutos** (el original): casi gratis, pero el jugador lo nota | Hitos en el momento. Desde el 2026-12-17, primer vencimiento entre 30 y 90 s y luego cada 60 s por defecto. Se suma la demora de confirmación |
 | 2 | Qué hace el mundo ante un pánico | **Caerse y reiniciar** (WoW): simple y seguro, pero se desconectan todos. **Guardar todo antes de morir** (rAthena): pierde menos experiencia, pero puede guardar un estado roto. **Anotar el error y seguir** (OpenMU): nadie más lo nota, pero el mundo sigue con un estado dudoso | Caerse y reiniciar |
 | 3 | Qué se hace si la base sigue caída | **Seguir sin ítems hasta que vuelva** (diseño de hoy): un corte corto no se nota, pero se junta progreso sin guardar. **Apagarse solo** tras unos intentos (WoW): no se junta nada, pero un corte corto tira el mundo | Seguir, cerrar la entrada pasado un tiempo, y que apague el operador. **Por ahora: se reevalúa** (punto 6) |
 | 4 | Respaldos | Las opciones A, B y C del punto 7 | A desde que entre gente; B antes de abrir. Se conserva lo que propuso Claude, con 7 días hacia atrás, y el destino se elige entre interno y un proveedor (punto 7) |
@@ -246,7 +246,7 @@ Nada se programa antes de su etapa.
 - **Diseño:** hecho. «Guardado» y «Conexiones» enlazan acá, y la etapa 6 nombra el ensayo de restauración.
 - **`sql/schema_draft.sql`:** el ítem en el piso con su mundo y su arranque, el historial de ítems y el borrado suave. Son cambios de esquema: se preguntan antes, cada uno en su etapa.
 - **`compose.yaml`:** el `stop_grace_period` de `mu-world`, cuando exista.
-- **[`differences.md`](../differences.md):** cada diferencia con el 1.02i (guardar cada minuto en lugar de cada 10, y los hitos), con su prueba, cuando se programe.
+- **[`differences.md`](../differences.md)** debe registrar el cambio del período de 10 minutos del 1.02i al calendario elegido y el guardado de hitos, cada uno con su prueba cuando se programe.
 
 ## Qué se verificó y qué no
 - **Leído en el código:** OpenMU `7dd03ea`, AzerothCore `557c5d4`, TrinityCore `d5316bc`, rAthena `1c33058` y Forgotten Server `2beaf08`. No se ejecutó ninguno ni se provocó una caída.
