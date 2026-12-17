@@ -51,27 +51,63 @@ const ACCOUNT_USAGE: &str = "  account create <account>\n  account password <acc
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "worlds",
-        summary: "the worlds and their state",
+        arguments: "",
+        summary: "List the worlds and their state.",
+        example: "worlds",
     },
     CommandSpec {
         name: "status",
-        summary: "connections, how many were closed for each reason, and log lines lost",
+        arguments: "",
+        summary: "Show connections, closure reasons and lost log lines.",
+        example: "status",
     },
     CommandSpec {
         name: "reload",
-        summary: "read the configuration file again",
+        arguments: "",
+        summary: "Read the configuration file again.",
+        example: "reload",
     },
     CommandSpec {
-        name: "account",
-        summary: "create, password, ban, unban or show an account (the password is asked on the next line)",
+        name: "account create",
+        arguments: "<account>",
+        summary: "Create an account. The password and personal code are prompted for privately.",
+        example: "account create Nora",
+    },
+    CommandSpec {
+        name: "account show",
+        arguments: "<account>",
+        summary: "Show an account and its ban status.",
+        example: "account show Nora",
+    },
+    CommandSpec {
+        name: "account password",
+        arguments: "<account>",
+        summary: "Change an account password. The new password is prompted for privately.",
+        example: "account password Nora",
+    },
+    CommandSpec {
+        name: "account ban",
+        arguments: "<account> [days]",
+        summary: "Omit days to ban until lifted.",
+        example: "account ban Nora 7",
+    },
+    CommandSpec {
+        name: "account unban",
+        arguments: "<account>",
+        summary: "Lift an account ban.",
+        example: "account unban Nora",
     },
     CommandSpec {
         name: "help",
-        summary: "this list",
+        arguments: "",
+        summary: "List commands and their usage.",
+        example: "help",
     },
     CommandSpec {
         name: "quit",
-        summary: "stop the server",
+        arguments: "",
+        summary: "Stop the server.",
+        example: "quit",
     },
 ];
 
@@ -214,16 +250,26 @@ mod tests {
     }
 
     #[test]
-    fn the_list_names_every_command() {
+    fn help_lists_its_own_command_usages() {
+        let help = runtime::help_text(COMMANDS);
+        assert!(help.contains("account create <account>"), "{help}");
+        assert!(help.contains("account show <account>"), "{help}");
+        assert!(help.contains("account password <account>"), "{help}");
+        assert!(help.contains("account ban <account> [days]"), "{help}");
+        assert!(help.contains("account unban <account>"), "{help}");
+        assert!(!help.contains("shutdown"), "{help}");
+    }
+
+    #[test]
+    fn the_catalog_examples_are_valid_commands() {
         for command in COMMANDS {
-            let line = if command.name == "account" {
-                "account show a"
-            } else {
-                command.name
-            };
-            assert!(matches!(parse_command(line), Some(Ok(_))), "{}", command.name);
+            assert!(
+                matches!(parse_command(command.example), Some(Ok(_))),
+                "{}",
+                command.example
+            );
         }
-        assert_eq!(COMMANDS.len(), 6);
+        assert_eq!(COMMANDS.len(), 10);
     }
 
     #[test]

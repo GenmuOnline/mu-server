@@ -4,6 +4,7 @@ mod commands;
 mod editing;
 mod lines;
 mod log_sink;
+mod palette;
 mod secret;
 mod terminal;
 

@@ -1,7 +1,8 @@
 use nu_ansi_term::{Color, Style};
 use reedline::{Highlighter, Hinter, History, StyledText};
 
-use super::commands::{CommandSpec, command_starting_with, is_command};
+use super::palette::{prefix, search::search};
+use super::{CommandSpec, ConsoleTheme};
 
 /// Suggests the rest of the command being typed; the right arrow accepts it.
 pub(super) struct CommandHinter {
@@ -22,15 +23,16 @@ impl Hinter for CommandHinter {
     fn handle(
         &mut self,
         line: &str,
-        _pos: usize,
+        pos: usize,
         _history: &dyn History,
         use_ansi_coloring: bool,
         _cwd: &str,
     ) -> String {
-        self.hint = command_starting_with(self.commands, line)
-            .and_then(|command| command.name.get(line.len()..))
-            .unwrap_or_default()
-            .to_owned();
+        self.hint = if pos == line.len() {
+            prefix(self.commands, line).unwrap_or_default().to_owned()
+        } else {
+            String::new()
+        };
         if use_ansi_coloring {
             Style::new().fg(Color::DarkGray).paint(&self.hint).to_string()
         } else {
@@ -47,37 +49,68 @@ impl Hinter for CommandHinter {
     }
 }
 
-/// Paints the first word green when it is a command and red when it is not.
+/// Highlights the command path and leaves argument text plain.
 pub(super) struct CommandHighlighter {
     commands: &'static [CommandSpec],
+    theme: ConsoleTheme,
 }
 
 impl CommandHighlighter {
-    pub(super) fn new(commands: &'static [CommandSpec]) -> Self {
-        Self { commands }
+    pub(super) fn new(commands: &'static [CommandSpec], theme: ConsoleTheme) -> Self {
+        Self { commands, theme }
     }
 
-    fn style_of(&self, word: &str) -> Style {
-        if word.is_empty() {
-            Style::new()
-        } else if is_command(self.commands, word) {
-            Style::new().fg(Color::Green).bold()
-        } else {
-            Style::new().fg(Color::Red)
-        }
+    fn is_family(&self, word: &str) -> bool {
+        self.commands.iter().any(|command| {
+            command
+                .name
+                .split_once(' ')
+                .is_some_and(|(family, _)| family.eq_ignore_ascii_case(word))
+        })
+    }
+
+    fn style_of(&self, command: bool) -> Style {
+        let accent = match self.theme {
+            ConsoleTheme::Jade => Color::Green,
+            ConsoleTheme::Violet => Color::Purple,
+            ConsoleTheme::Amber => Color::Yellow,
+            ConsoleTheme::Mono => return Style::new(),
+        };
+        if command { accent.bold() } else { Color::Red.normal() }
     }
 }
 
 impl Highlighter for CommandHighlighter {
     fn highlight(&self, line: &str, _cursor: usize) -> StyledText {
-        let (indent, rest) = line.split_at(line.len() - line.trim_start().len());
-        let (word, arguments) = rest.split_at(rest.find(char::is_whitespace).unwrap_or(rest.len()));
+        let result = search(self.commands, line, line.len());
+        let rest = line.trim_start();
+        let indent = line.len() - rest.len();
+        let exact = result.exact.is_some();
+        let path_length = if exact {
+            result.replace.end - indent
+        } else {
+            first_word_length(rest)
+        };
+        let (path, mut tail) = rest.split_at(path_length);
+        let family = !exact && self.is_family(path);
+
         let mut styled = StyledText::new();
-        styled.push((Style::new(), indent.to_owned()));
-        styled.push((self.style_of(word), word.to_owned()));
-        styled.push((Style::new(), arguments.to_owned()));
+        styled.push((Style::new(), line[..indent].to_owned()));
+        styled.push((self.style_of(exact || family), path.to_owned()));
+        if family {
+            let words = tail.trim_start();
+            let (action, arguments) = words.split_at(first_word_length(words));
+            styled.push((Style::new(), tail[..tail.len() - words.len()].to_owned()));
+            styled.push((self.style_of(false), action.to_owned()));
+            tail = arguments;
+        }
+        styled.push((Style::new(), tail.to_owned()));
         styled
     }
+}
+
+fn first_word_length(line: &str) -> usize {
+    line.find(char::is_whitespace).unwrap_or(line.len())
 }
 
 #[cfg(test)]
@@ -86,10 +119,20 @@ mod tests {
 
     use super::*;
 
-    const COMMANDS: &[CommandSpec] = &[CommandSpec {
-        name: "worlds",
-        summary: "the worlds",
-    }];
+    const COMMANDS: &[CommandSpec] = &[
+        CommandSpec {
+            name: "worlds",
+            arguments: "",
+            summary: "the worlds",
+            example: "worlds",
+        },
+        CommandSpec {
+            name: "account ban",
+            arguments: "<account> [days]",
+            summary: "Omit days to ban until lifted.",
+            example: "account ban Nora 7",
+        },
+    ];
 
     fn hint_for(line: &str) -> String {
         let history = FileBackedHistory::default();
@@ -99,8 +142,11 @@ mod tests {
     #[test]
     fn hints_the_rest_of_the_command() {
         assert_eq!(hint_for("wo"), "rlds");
+        assert_eq!(hint_for("WO"), "rlds");
         assert_eq!(hint_for("worlds"), "");
+        assert_eq!(hint_for("worlds "), "");
         assert_eq!(hint_for("zzz"), "");
+        assert_eq!(hint_for(""), "");
     }
 
     #[test]
@@ -112,7 +158,7 @@ mod tests {
     }
 
     fn colored(line: &str) -> Vec<(Option<Color>, String)> {
-        let highlighter = CommandHighlighter::new(COMMANDS);
+        let highlighter = CommandHighlighter::new(COMMANDS, ConsoleTheme::Jade);
         let styled = highlighter.highlight(line, 0);
         styled
             .buffer
@@ -135,7 +181,30 @@ mod tests {
     }
 
     #[test]
+    fn a_recognized_family_stays_green_while_the_action_is_partial() {
+        assert_eq!(
+            colored("ACcount b Nora"),
+            [
+                (Some(Color::Green), "ACcount".to_owned()),
+                (None, " ".to_owned()),
+                (Some(Color::Red), "b".to_owned()),
+                (None, " Nora".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_partial_family_stays_red() {
+        assert_eq!(colored("acc"), [(Some(Color::Red), "acc".to_owned())]);
+    }
+
+    #[test]
     fn an_unknown_command_is_red() {
         assert_eq!(colored("reboot"), [(Some(Color::Red), "reboot".to_owned())]);
+    }
+
+    #[test]
+    fn a_partial_command_is_red_until_completed() {
+        assert_eq!(colored("Wor"), [(Some(Color::Red), "Wor".to_owned())]);
     }
 }

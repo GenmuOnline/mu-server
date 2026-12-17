@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::io::IsTerminal;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -6,26 +7,54 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use reedline::{
-    ColumnarMenu, DefaultCompleter, DefaultPrompt, DefaultPromptSegment, Emacs, FileBackedHistory, KeyCode,
-    KeyModifiers, MenuBuilder, Reedline, ReedlineEvent, ReedlineMenu, Signal, default_emacs_keybindings,
+    DefaultPrompt, DefaultPromptSegment, FileBackedHistory, Prompt, PromptEditMode, PromptHistorySearch, Reedline,
+    ReedlineMenu, Signal,
 };
 use tokio::sync::mpsc;
 
 use super::commands::CommandSpec;
 use super::editing::{CommandHighlighter, CommandHinter};
 use super::log_sink::LogSink;
+use super::palette::{Palette, PaletteKeys};
 use super::secret::Mask;
-use super::{ConsoleSettings, Reply};
+use super::{ConsoleSettings, ConsoleTheme, Reply};
 
-const MENU: &str = "completion_menu";
+const COMMAND_INDICATOR: &str = " ❯ ";
 const EXIT: &str = "quit";
 const POLL: Duration = Duration::from_millis(50);
 
 pub(super) struct Terminal {
     editor: Reedline,
-    prompt: DefaultPrompt,
+    prompt: CommandPrompt,
     logs: LogSink,
     break_signal: Arc<AtomicBool>,
+}
+
+struct CommandPrompt(DefaultPrompt);
+
+impl Prompt for CommandPrompt {
+    fn render_prompt_left(&self) -> Cow<'_, str> {
+        self.0.render_prompt_left()
+    }
+
+    fn render_prompt_right(&self) -> Cow<'_, str> {
+        self.0.render_prompt_right()
+    }
+
+    fn render_prompt_indicator(&self, mode: PromptEditMode) -> Cow<'_, str> {
+        match mode {
+            PromptEditMode::Default | PromptEditMode::Emacs => Cow::Borrowed(COMMAND_INDICATOR),
+            _ => self.0.render_prompt_indicator(mode),
+        }
+    }
+
+    fn render_prompt_multiline_indicator(&self) -> Cow<'_, str> {
+        self.0.render_prompt_multiline_indicator()
+    }
+
+    fn render_prompt_history_search_indicator(&self, search: PromptHistorySearch) -> Cow<'_, str> {
+        self.0.render_prompt_history_search_indicator(search)
+    }
 }
 
 /// What the program tells the editor after a line: the answer, or that it needs a secret.
@@ -62,10 +91,10 @@ impl Terminal {
         logs: &LogSink,
     ) -> Self {
         let break_signal = Arc::new(AtomicBool::new(false));
-        let prompt = DefaultPrompt::new(
+        let prompt = CommandPrompt(DefaultPrompt::new(
             DefaultPromptSegment::Basic(program.to_owned()),
             DefaultPromptSegment::Empty,
-        );
+        ));
         let editor = editor(commands, settings, logs, &break_signal);
         Self {
             editor,
@@ -124,23 +153,24 @@ fn editor(
     logs: &LogSink,
     break_signal: &Arc<AtomicBool>,
 ) -> Reedline {
-    let names = commands.iter().map(|command| command.name.to_owned()).collect();
-    let mut keybindings = default_emacs_keybindings();
-    keybindings.add_binding(
-        KeyModifiers::NONE,
-        KeyCode::Tab,
-        ReedlineEvent::UntilFound(vec![ReedlineEvent::Menu(MENU.to_owned()), ReedlineEvent::MenuNext]),
-    );
+    let theme = if colors_wanted() {
+        settings.theme
+    } else {
+        ConsoleTheme::Mono
+    };
     let editor = Reedline::create()
         .with_break_signal(Arc::clone(break_signal))
-        .with_ansi_colors(colors_wanted())
-        .with_completer(Box::new(DefaultCompleter::new_with_wordlen(names, 1)))
-        .with_menu(ReedlineMenu::EngineCompleter(Box::new(
-            ColumnarMenu::default().with_name(MENU),
-        )))
-        .with_edit_mode(Box::new(Emacs::new(keybindings)))
+        .with_ansi_colors(theme != ConsoleTheme::Mono)
+        .with_partial_completions(true)
+        .with_persistent_menus(true)
+        .with_menu(ReedlineMenu::EngineCompleter(Box::new(Palette::new(
+            commands,
+            theme,
+            COMMAND_INDICATOR,
+        ))))
+        .with_edit_mode(Box::new(PaletteKeys::new()))
         .with_hinter(Box::new(CommandHinter::new(commands)))
-        .with_highlighter(Box::new(CommandHighlighter::new(commands)));
+        .with_highlighter(Box::new(CommandHighlighter::new(commands, theme)));
     let editor = match logs.for_the_editor() {
         Some(output) => editor.with_external_printer(output),
         None => editor,

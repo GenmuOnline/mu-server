@@ -30,19 +30,27 @@ const SHUTDOWN_USAGE: &str = "shutdown [seconds]";
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "status",
-        summary: "the world, whether it is listed, and its players",
+        arguments: "",
+        summary: "Show the world, whether it is listed, and its players.",
+        example: "status",
     },
     CommandSpec {
         name: "shutdown",
-        summary: "stop after the seconds given, or at once without them",
+        arguments: "[seconds]",
+        summary: "Stop after the given seconds. Omit seconds to stop immediately.",
+        example: "shutdown 30",
     },
     CommandSpec {
         name: "help",
-        summary: "this list",
+        arguments: "",
+        summary: "List commands and their usage.",
+        example: "help",
     },
     CommandSpec {
         name: "quit",
-        summary: "stop at once",
+        arguments: "",
+        summary: "Stop at once.",
+        example: "quit",
     },
 ];
 
@@ -125,9 +133,20 @@ mod tests {
     }
 
     #[test]
-    fn the_list_names_every_command() {
+    fn help_lists_its_own_command_usages() {
+        let help = runtime::help_text(COMMANDS);
+        assert!(help.contains("shutdown [seconds]"), "{help}");
+        assert!(!help.contains("account"), "{help}");
+    }
+
+    #[test]
+    fn the_catalog_examples_are_valid_commands() {
         for command in COMMANDS {
-            assert!(matches!(parse_command(command.name), Some(Ok(_))), "{}", command.name);
+            assert!(
+                matches!(parse_command(command.example), Some(Ok(_))),
+                "{}",
+                command.example
+            );
         }
         assert_eq!(COMMANDS.len(), 4);
     }
