@@ -14,6 +14,7 @@ const SIDE: usize = 256;
 #[serde(deny_unknown_fields)]
 struct MapFile {
     step_milliseconds: Spanned<u64>,
+    walk_receive_milliseconds: u64,
     max_step_milliseconds: u64,
     view_cells: u8,
     start_tolerance_cells: u8,
@@ -59,6 +60,7 @@ pub(crate) struct MapContent {
     pub maps: BTreeMap<MapNumber, MapRules>,
     pub visibility_update: VisibilityUpdate,
     pub max_step_milliseconds: u64,
+    pub walk_receive_interval: Duration,
 }
 
 #[derive(Deserialize)]
@@ -98,6 +100,7 @@ pub(crate) fn load(content: &Path) -> Result<MapContent, ContentError> {
         maps,
         visibility_update: file.visibility_update.into(),
         max_step_milliseconds: file.max_step_milliseconds,
+        walk_receive_interval: Duration::from_millis(file.walk_receive_milliseconds),
     })
 }
 

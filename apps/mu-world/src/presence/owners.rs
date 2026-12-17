@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use crate::session::Place;
 use game::PlayerId;
 use runtime::Outbox;
-use storage::{AccountId, SessionToken};
+use storage::{AccountId, SessionToken, StoredCharacter};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -63,13 +63,49 @@ pub(super) enum OwnerState {
     Detached(Detached),
 }
 
-pub(super) struct Detached {
+#[derive(Clone)]
+pub(super) struct Played {
     pub(super) player: PlayerId,
+    pub(super) character: Arc<StoredCharacter>,
+    pub(super) last_walk: Option<Instant>,
+}
+
+pub(super) enum Playing {
+    Active(Arc<Played>),
+    Waiting(Detached),
+}
+
+impl Playing {
+    pub(super) fn player(&self) -> PlayerId {
+        match self {
+            Self::Active(played) => played.player,
+            Self::Waiting(detached) => detached.played.player,
+        }
+    }
+}
+
+pub(super) struct Detached {
+    pub(super) played: Arc<Played>,
+    pub(super) cut: Cut,
     pub(super) expires: Instant,
     pub(super) alarm: CancellationToken,
 }
 
 impl Detached {
+    pub(super) fn new(played: Arc<Played>, cut: Cut, expires: Instant) -> Self {
+        Self {
+            played,
+            cut,
+            expires,
+            alarm: CancellationToken::new(),
+        }
+    }
+
+    pub(super) fn restart_alarm(&mut self) {
+        self.alarm.cancel();
+        self.alarm = CancellationToken::new();
+    }
+
     pub(super) fn in_grace(&self) -> bool {
         grace_is_open(self.expires)
     }
@@ -88,7 +124,7 @@ impl Drop for Detached {
 pub(super) struct Link {
     pub(super) outbox: Outbox,
     pub(super) player_index: u16,
-    pub(super) player: Option<PlayerId>,
+    pub(super) playing: AsyncMutex<Option<Playing>>,
     pub(super) probe: Probe,
     pub(super) gone: CancellationToken,
     last_message: AtomicU16,
@@ -96,11 +132,11 @@ pub(super) struct Link {
 }
 
 impl Link {
-    pub(super) fn new(outbox: Outbox, player_index: u16, player: Option<PlayerId>) -> Self {
+    pub(super) fn new(outbox: Outbox, player_index: u16, retained: Option<Detached>) -> Self {
         Self {
             outbox,
             player_index,
-            player,
+            playing: AsyncMutex::new(retained.map(Playing::Waiting)),
             probe: Probe::default(),
             gone: CancellationToken::new(),
             last_message: AtomicU16::new(u16::MAX),

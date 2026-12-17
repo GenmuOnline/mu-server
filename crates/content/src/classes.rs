@@ -7,7 +7,7 @@ use toml::Spanned;
 
 use crate::{ContentError, Source};
 
-/// Starting character data and creation requirements for a class.
+/// Starting character data, resource growth and creation requirements for a class.
 #[derive(Debug, Clone)]
 pub struct ClassData {
     /// Class identifier.
@@ -26,6 +26,16 @@ pub struct ClassData {
     pub health: f32,
     /// Starting mana.
     pub mana: f32,
+    /// Maximum health gained per level.
+    pub health_per_level: f32,
+    /// Maximum mana gained per level.
+    pub mana_per_level: f32,
+    /// Maximum health gained per extra point of vitality.
+    pub health_per_vitality: f32,
+    /// Maximum mana gained per extra point of energy.
+    pub mana_per_energy: f32,
+    /// BP percentages for strength, agility, vitality, energy and command, in that order.
+    pub bp_weights: [u32; 5],
     /// The initial map.
     pub start_map: MapNumber,
     /// The initial cell on that map.
@@ -52,6 +62,11 @@ struct ClassRecord {
     command: u16,
     health: Spanned<f32>,
     mana: Spanned<f32>,
+    health_per_level: Spanned<f32>,
+    mana_per_level: Spanned<f32>,
+    health_per_vitality: Spanned<f32>,
+    mana_per_energy: Spanned<f32>,
+    bp_weights: [u32; 5],
     start_map: Spanned<u8>,
     start_cell: Spanned<CellRecord>,
     needs_a_character_of_level: Option<u16>,
@@ -102,7 +117,7 @@ impl ClassRecord {
         key: ClassKey,
     ) -> Result<ClassData, ContentError> {
         let health = health_value(source, &self.health)?;
-        let mana = mana_value(source, &self.mana)?;
+        let mana = nonnegative(source, "mana", &self.mana)?;
         let (start_map, start_cell) = spawn(source, maps, &self.start_map, &self.start_cell)?;
 
         Ok(ClassData {
@@ -114,6 +129,11 @@ impl ClassRecord {
             command: self.command,
             health,
             mana,
+            health_per_level: nonnegative(source, "health_per_level", &self.health_per_level)?,
+            mana_per_level: nonnegative(source, "mana_per_level", &self.mana_per_level)?,
+            health_per_vitality: nonnegative(source, "health_per_vitality", &self.health_per_vitality)?,
+            mana_per_energy: nonnegative(source, "mana_per_energy", &self.mana_per_energy)?,
+            bp_weights: self.bp_weights,
             start_map,
             start_cell,
             needs_a_character_of_level: self.needs_a_character_of_level.filter(|&level| level != 0),
@@ -161,7 +181,7 @@ impl ClassOverride {
             class.health = health_value(source, health)?;
         }
         if let Some(mana) = &self.mana {
-            class.mana = mana_value(source, mana)?;
+            class.mana = nonnegative(source, "mana", mana)?;
         }
         Ok(())
     }
@@ -175,12 +195,12 @@ fn health_value(source: &Source, health: &Spanned<f32>) -> Result<f32, ContentEr
     Err(source.wrong(health, "health must be finite and positive"))
 }
 
-fn mana_value(source: &Source, mana: &Spanned<f32>) -> Result<f32, ContentError> {
-    let value = *mana.get_ref();
+fn nonnegative(source: &Source, field: &str, number: &Spanned<f32>) -> Result<f32, ContentError> {
+    let value = *number.get_ref();
     if value.is_finite() && value >= 0.0 {
         return Ok(value);
     }
-    Err(source.wrong(mana, "mana must be finite and nonnegative"))
+    Err(source.wrong(number, format!("{field} must be finite and nonnegative")))
 }
 
 fn check_key<'a>(

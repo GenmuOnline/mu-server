@@ -9,6 +9,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::{ToWorld, WorldGone};
 
 struct Available {
+    index: u16,
     outbox: Outbox,
     slots: usize,
 }
@@ -22,10 +23,11 @@ impl WalkSlots {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn connect(&self, player: PlayerId, outbox: &Outbox, limit: NonZeroUsize) {
+    pub(super) fn connect(&self, player: PlayerId, index: u16, outbox: &Outbox, limit: NonZeroUsize) {
         self.players().insert(
             player,
             Available {
+                index,
                 outbox: outbox.clone(),
                 slots: limit.get(),
             },
@@ -46,6 +48,9 @@ impl WalkSlots {
         let Some(available) = players.get_mut(&player) else {
             return Ok(());
         };
+        if matches!(message, ToWorld::WalkFrom { player_index, .. } if player_index != available.index) {
+            return Ok(());
+        }
         if available.slots == 0 {
             available.outbox.close();
             return Ok(());

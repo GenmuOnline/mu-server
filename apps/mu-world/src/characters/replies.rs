@@ -5,9 +5,7 @@ use protocol::{Packet, TextEncoding};
 use storage::CharacterSummary;
 use tracing::warn;
 
-use crate::profile::class_byte;
-
-use super::name_fits;
+use crate::profile::{class_byte, name_fits};
 
 const EMPTY_LIST_EQUIPMENT: [u8; 17] = [
     0xFF, 0xF0, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0xF8, 0x00, 0x00, 0xF0, 0xFF, 0xFF, 0xFF, 0xF0, 0x00,

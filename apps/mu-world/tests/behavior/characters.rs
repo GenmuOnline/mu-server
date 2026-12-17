@@ -297,7 +297,7 @@ async fn nothing_is_created_or_deleted_while_the_database_does_not_answer(pool: 
     expect_record(&reply.as_bytes()[7..], 0, b"Tester", 1, 0);
 }
 
-struct Generation(PathBuf);
+pub(super) struct Generation(PathBuf);
 
 impl Generation {
     fn with_two_letter_names() -> Self {
@@ -310,7 +310,7 @@ impl Generation {
         generation
     }
 
-    fn copy(label: &str) -> Self {
+    pub(super) fn copy(label: &str) -> Self {
         let generation = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1"));
         let scratch = std::env::temp_dir().join(format!("mu-world-{label}-{}", std::process::id()));
         fs::create_dir_all(scratch.join("content/maps")).unwrap();
@@ -333,7 +333,11 @@ impl Generation {
         fs::write(classes, format!("{original}\n{rule}")).unwrap();
     }
 
-    fn apply(&self, config: String) -> String {
+    pub(super) fn write(&self, file: &str, text: &str) {
+        fs::write(self.0.join(file), text).unwrap();
+    }
+
+    pub(super) fn apply(&self, config: String) -> String {
         config.replace(
             concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1"),
             self.0.to_str().unwrap(),

@@ -11,6 +11,7 @@ pub mod report;
 mod characters;
 mod login;
 mod name_pattern;
+mod playing;
 mod presence;
 mod profile;
 mod server;

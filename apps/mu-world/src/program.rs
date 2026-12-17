@@ -1,6 +1,6 @@
 //! Starts the game after registration and retires it after the last connection.
 
-use crate::characters::CharacterService;
+use crate::session::GameServices;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -56,7 +56,7 @@ const PROGRAM: &str = "mu-world";
 struct Program<'a> {
     config: Config,
     database: Database,
-    characters: Arc<CharacterService>,
+    game: Arc<GameServices>,
     log: &'a runtime::LogGuard,
     registration: watch::Receiver<Registration>,
     owner: oneshot::Receiver<storage::RunId>,
@@ -129,17 +129,23 @@ impl StopReason {
 /// Runs until it is asked to stop, another `mu-world` takes its number or the database refuses the world.
 pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let config = config::load(&config_path)?;
-    let generation = config.load_generation()?;
+    let mut generation = config.load_generation()?;
     let (console, log) = open_console_and_log(&config)?;
     let database = open_database(&config).await?;
-    let characters = Arc::new(CharacterService::new(database.clone(), &generation, &config)?);
+    let simulation = Simulation::start(&config, &mut generation);
+    let game = Arc::new(GameServices::new(
+        &config,
+        &generation,
+        database.clone(),
+        simulation.handle.clone(),
+    )?);
     announce_help();
     let shutdown = CancellationToken::new();
     let (registration, owner, presence, mut registry) = start_registering(&config, database.clone(), shutdown.clone());
     let timeout = config.shutdown.timeout_seconds.get();
     let mut program = Program {
-        characters,
-        simulation: Simulation::start(&config, generation),
+        game,
+        simulation,
         server: None,
         owner,
         database,
@@ -282,7 +288,7 @@ impl Program<'_> {
             &self.config,
             self.database.clone(),
             (self.simulation.handle.clone(), run),
-            self.characters.clone(),
+            self.game.clone(),
         )
         .await
         {

@@ -842,3 +842,19 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn the_last_step_keeps_the_facing_announced_to_other_players() {
+    let mut world = world(1, &[]);
+    let walker = enter(&mut world, "Walker", cell(14, 10));
+    world.walk(
+        walker,
+        path(cell(14, 10), [East, East], West),
+        Duration::ZERO,
+        &mut Vec::new(),
+    );
+    world.advance(STEP, &mut Vec::new());
+    assert_eq!(world.facing(walker), Some(East));
+    world.advance(STEP * 2, &mut Vec::new());
+    assert_eq!(world.facing(walker), Some(West));
+}

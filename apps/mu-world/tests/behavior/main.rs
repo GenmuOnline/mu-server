@@ -19,3 +19,5 @@ mod support;
 #[cfg(test)]
 #[path = "../../../../tests/support/terminal.rs"]
 mod terminal;
+#[cfg(test)]
+mod world;

@@ -8,6 +8,7 @@ fn reads_the_generation() {
     let generation = load_season();
     assert_eq!(generation.name, "season-1");
     assert_eq!(generation.protocol, "webzen-1.02i");
+    assert_eq!(generation.walk_receive_interval, std::time::Duration::from_millis(100));
     assert_eq!(generation.characters.per_account, 5);
     assert_eq!(generation.characters.name_pattern, "^[A-Za-z0-9]{3,10}$");
 }
@@ -113,4 +114,17 @@ fn the_dark_lords_health_and_mana_match_the_gameserver_example() {
         .find(|class| class.key.0 == "dark_lord")
         .unwrap();
     assert_eq!([class.health, class.mana], [110.0, 60.0]);
+}
+
+#[test]
+fn the_dark_lord_grows_with_its_own_rates_and_uses_command_for_bp() {
+    let generation = load_season();
+    let class = generation
+        .classes
+        .iter()
+        .find(|class| class.key.0 == "dark_lord")
+        .unwrap();
+    assert_eq!([class.health_per_level, class.mana_per_level], [1.5, 1.0]);
+    assert_eq!([class.health_per_vitality, class.mana_per_energy], [2.0, 1.5]);
+    assert_eq!(class.bp_weights, [30, 20, 10, 15, 30]);
 }

@@ -9,7 +9,17 @@ use tokio_util::sync::CancellationToken;
 use super::jobs::{Jobs, database_deadline, retry_close};
 use super::owners::grace_is_open;
 use super::probe::{Answer, Probe};
-use super::{PresenceLimits, stale_world};
+use super::{PresenceLimits, admit_walk, stale_world};
+
+#[test]
+fn ignored_walks_do_not_postpone_the_next_accepted_request() {
+    let first = Instant::now();
+    let interval = Duration::from_millis(100);
+    let mut last = None;
+    assert!(admit_walk(&mut last, first, interval));
+    assert!(!admit_walk(&mut last, first + Duration::from_millis(99), interval));
+    assert!(admit_walk(&mut last, first + interval, interval));
+}
 
 #[tokio::test(start_paused = true)]
 async fn a_silent_connection_has_two_chances_over_six_seconds() {
@@ -175,4 +185,34 @@ async fn a_character_cannot_be_resumed_after_its_grace_expires_during_the_databa
     .await;
     assert_eq!(claim, Ok(()));
     assert!(!grace_is_open(expires));
+}
+
+#[test]
+fn replacing_a_playing_connection_is_counted_once_even_if_its_character_is_resumed() {
+    let cuts = super::Cuts::default();
+    let replaced = super::Cut::Replaced { last_message: None };
+    cuts.count_cut(replaced);
+    cuts.finish_retention(replaced, true);
+    assert_eq!(
+        cuts.counts(),
+        super::CutCounts {
+            replaced: 1,
+            ..super::CutCounts::default()
+        }
+    );
+}
+
+#[test]
+fn expiration_does_not_count_a_replaced_connection_twice() {
+    let cuts = super::Cuts::default();
+    let replaced = super::Cut::Replaced { last_message: None };
+    cuts.count_cut(replaced);
+    cuts.finish_retention(replaced, false);
+    assert_eq!(
+        cuts.counts(),
+        super::CutCounts {
+            replaced: 1,
+            ..super::CutCounts::default()
+        }
+    );
 }

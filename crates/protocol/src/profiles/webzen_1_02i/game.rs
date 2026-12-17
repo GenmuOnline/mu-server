@@ -397,6 +397,53 @@ impl Hello {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inventory {
+    pub items: Vec<InventoryItem>,
+}
+
+impl Inventory {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("Inventory", Kind::C4, 6 + self.items.len() * 8, 0xf3, Some(0x10));
+        writer.u8(5, wire::count("Inventory", "items", self.items.len())?);
+        for (index, entry) in self.items.iter().enumerate() {
+            write_inventory_item(&mut writer, 6 + index * 8, entry)?;
+        }
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C4, 0xf3, Some(0x10)) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "Inventory", 6)?;
+        let count = usize::from(reader.u8(5));
+        reader.check_list("items", count, 6, 8)?;
+        let items = (0..count)
+            .map(|index| read_inventory_item(&reader, 6 + index * 8))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(Self { items }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InventoryItem {
+    pub slot: u8,
+    pub item: Vec<u8>,
+}
+
+fn write_inventory_item(writer: &mut Writer, base: usize, entry: &InventoryItem) -> Result<(), WriteError> {
+    writer.u8(base, entry.slot);
+    writer.bytes(base + 1, 7, "item", &entry.item)?;
+    Ok(())
+}
+
+fn read_inventory_item(reader: &Reader, base: usize) -> Result<InventoryItem, ReadError> {
+    let slot = reader.u8(base);
+    let item = reader.bytes(base + 1, 7);
+    Ok(InventoryItem { slot, item })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keepalive {
     pub tick: u32,
     pub attack_speed: u16,
@@ -728,6 +775,46 @@ fn read_players_appear_player(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestStateRequest;
+
+impl QuestStateRequest {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let writer = Writer::new("QuestStateRequest", Kind::C3, 3, 0xa0, None);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0xa0, None) {
+            return Ok(None);
+        }
+        let _reader = Reader::exact(packet, "QuestStateRequest", 3)?;
+        Ok(Some(Self))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestState {
+    pub count: u8,
+}
+
+impl QuestState {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("QuestState", Kind::C1, 4, 0xa0, None);
+        writer.u8(3, self.count);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xa0, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "QuestState", 4)?;
+        let count = reader.u8(3);
+        Ok(Some(Self { count }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectCharacter {
     pub name: String,
 }
@@ -761,19 +848,21 @@ pub enum ClientMessage {
     Keepalive(Keepalive),
     Login(Login),
     PingReply(PingReply),
+    QuestStateRequest(QuestStateRequest),
     SelectCharacter(SelectCharacter),
     Walk(Walk),
 }
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 8] = [
+const CLIENT_READERS: [ClientReader; 9] = [
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
     |packet, client_encoding| Ok(CreateCharacter::read(packet, client_encoding)?.map(ClientMessage::CreateCharacter)),
     |packet, client_encoding| Ok(DeleteCharacter::read(packet, client_encoding)?.map(ClientMessage::DeleteCharacter)),
     |packet, _| Ok(Keepalive::read(packet)?.map(ClientMessage::Keepalive)),
     |packet, client_encoding| Ok(Login::read(packet, client_encoding)?.map(ClientMessage::Login)),
     |packet, _| Ok(PingReply::read(packet)?.map(ClientMessage::PingReply)),
+    |packet, _| Ok(QuestStateRequest::read(packet)?.map(ClientMessage::QuestStateRequest)),
     |packet, client_encoding| Ok(SelectCharacter::read(packet, client_encoding)?.map(ClientMessage::SelectCharacter)),
     |packet, _| {
         if wire::is(packet, Kind::C1, 0xd3, None) {
