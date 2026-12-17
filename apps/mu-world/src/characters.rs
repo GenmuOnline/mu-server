@@ -80,7 +80,8 @@ impl CharacterService {
         }
         let appearance = self.classes.find(request.class).map_or(0, |class| class.appearance());
         match self.create_named(session, &name, request.class).await {
-            Ok(result) => reply(result.write(name, appearance, self.encoding)),
+            Ok(Some(result)) => reply(result.write(name, appearance, self.encoding)),
+            Ok(None) => Flow::Close(CloseReason::Refused),
             Err(Unavailable) => self.unavailable_with(CreationReply::Refused.write(name, appearance, self.encoding)),
         }
     }
@@ -90,17 +91,17 @@ impl CharacterService {
         session: &CharacterSession<'_>,
         name: &str,
         class: u8,
-    ) -> Result<CreationReply, Unavailable> {
+    ) -> Result<Option<CreationReply>, Unavailable> {
         let Some(class) = self.classes.find(class) else {
-            return Ok(CreationReply::Refused);
+            return Ok(Some(CreationReply::Refused));
         };
-        if !self.name_pattern.is_match(name) || name.is_empty() {
-            return Ok(CreationReply::Refused);
+        if !self.name_pattern.is_match(name) || name.is_empty() || name.trim_matches(' ') != name {
+            return Ok(Some(CreationReply::Refused));
         }
         if class.requires_existing_character() {
             let characters = self.query(self.database.list_characters(session.account.id)).await?;
             if !class.allowed_for(&characters) {
-                return Ok(CreationReply::Refused);
+                return Ok(Some(CreationReply::Refused));
             }
         }
         let character = class.new_character(name);
@@ -110,7 +111,7 @@ impl CharacterService {
                     .create_character_in_session(session.token, session.account.id, &character, self.slots),
             )
             .await?;
-        Ok(match result {
+        Ok(Some(match result {
             Creation::Created(character) => CreationReply::Created {
                 slot: character.slot,
                 level: character.level,
@@ -118,7 +119,8 @@ impl CharacterService {
             },
             Creation::NameTaken => CreationReply::Refused,
             Creation::NoFreeSlot => CreationReply::NoFreeSlot,
-        })
+            Creation::SessionGone => return Ok(None),
+        }))
     }
 
     pub(crate) async fn delete(&self, session: &CharacterSession<'_>, login: &LoginService, packet: &Packet) -> Flow {
@@ -152,6 +154,7 @@ impl CharacterService {
             .await
         {
             Ok(Deletion::Deleted) => deletion_reply(1),
+            Ok(Deletion::SessionGone) => Flow::Close(CloseReason::Refused),
             Ok(Deletion::NotFound | Deletion::InUse) => deletion_reply(0),
             Err(Unavailable) => self.unavailable(),
         }
