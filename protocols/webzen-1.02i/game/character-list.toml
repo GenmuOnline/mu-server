@@ -34,6 +34,7 @@ stride = 34
   at         = 1
   type       = "text"
   name       = "name"
+  charset    = "client"
   length     = 10
   terminated = false
 

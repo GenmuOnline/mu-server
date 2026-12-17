@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::{Kind, Packet, PacketError};
+use crate::{Kind, Packet, PacketError, TextEncoding};
 
 /// Each byte of an account or a password travels with this XOR, restarted at every field.
 const SECRET_XOR: [u8; 3] = [0xFC, 0xCF, 0xAB];
@@ -56,6 +56,12 @@ pub enum ReadError {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WriteError {
+    #[error("{field} of {message} cannot be encoded as {encoding}")]
+    UnencodableText {
+        message: &'static str,
+        field: &'static str,
+        encoding: TextEncoding,
+    },
     #[error("{field} of {message} is {length} bytes long and only {max} fit")]
     TextTooLong {
         message: &'static str,
@@ -149,35 +155,40 @@ impl<'a> Reader<'a> {
     }
 
     /// Up to the first zero of the field.
-    pub fn text(&self, at: usize, length: usize, field: &'static str) -> Result<String, ReadError> {
+    pub fn text(
+        &self,
+        at: usize,
+        length: usize,
+        field: &'static str,
+        encoding: TextEncoding,
+    ) -> Result<String, ReadError> {
         let slot = &self.bytes[at..at + length];
         let end = slot.iter().position(|byte| *byte == 0).unwrap_or(length);
-        let text = &slot[..end];
-        if text.is_ascii() {
-            Ok(String::from_utf8_lossy(text).into_owned())
-        } else {
-            Err(ReadError::NotText {
-                message: self.message,
-                field,
-            })
-        }
+        self.decode(field, &slot[..end], encoding)
     }
 
     /// Text that goes through the XOR of the secrets, up to the first zero.
-    pub fn secret(&self, at: usize, length: usize, field: &'static str) -> Result<Secret, ReadError> {
+    pub fn secret(
+        &self,
+        at: usize,
+        length: usize,
+        field: &'static str,
+        encoding: TextEncoding,
+    ) -> Result<Secret, ReadError> {
         let clear: Vec<u8> = self.bytes[at..at + length]
             .iter()
             .zip(SECRET_XOR.iter().cycle())
             .map(|(byte, key)| byte ^ key)
             .take_while(|byte| *byte != 0)
             .collect();
-        if !clear.is_ascii() {
-            return Err(ReadError::NotText {
-                message: self.message,
-                field,
-            });
-        }
-        Ok(Secret(String::from_utf8_lossy(&clear).into_owned()))
+        self.decode(field, &clear, encoding).map(Secret)
+    }
+
+    fn decode(&self, field: &'static str, bytes: &[u8], encoding: TextEncoding) -> Result<String, ReadError> {
+        encoding.decode(bytes).ok_or(ReadError::NotText {
+            message: self.message,
+            field,
+        })
     }
 
     /// The packet ends exactly where `count` entries of `stride` bytes, from `start`, end.
@@ -254,61 +265,51 @@ impl Writer {
         Ok(())
     }
 
-    /// Text that fills the field if it must, with no zero after it.
-    pub fn text_to_the_end(
+    pub fn encode(&self, field: &'static str, text: &str, encoding: TextEncoding) -> Result<Vec<u8>, WriteError> {
+        encoding.encode(text).ok_or(WriteError::UnencodableText {
+            message: self.message,
+            field,
+            encoding,
+        })
+    }
+
+    /// Writes encoded text with a maximum that accounts for any terminating zero.
+    pub fn text(&mut self, at: usize, max: usize, field: &'static str, bytes: &[u8]) -> Result<(), WriteError> {
+        self.check_text_length(field, bytes.len(), max)?;
+        put(&mut self.bytes, at, bytes);
+        Ok(())
+    }
+
+    pub fn secret(
         &mut self,
         at: usize,
         length: usize,
         field: &'static str,
-        text: &str,
+        mut bytes: Vec<u8>,
     ) -> Result<(), WriteError> {
-        if text.len() > length {
-            return Err(WriteError::TextTooLong {
-                message: self.message,
-                field,
-                length: text.len(),
-                max: length,
-            });
+        self.check_text_length(field, bytes.len(), length)?;
+        bytes.resize(length, 0);
+        for (byte, key) in bytes.iter_mut().zip(SECRET_XOR.iter().cycle()) {
+            *byte ^= key;
         }
-        put(&mut self.bytes, at, text.as_bytes());
+        put(&mut self.bytes, at, &bytes);
         Ok(())
     }
 
-    pub fn secret(&mut self, at: usize, length: usize, field: &'static str, secret: &Secret) -> Result<(), WriteError> {
-        let text = secret.expose();
-        if text.len() > length {
+    fn check_text_length(&self, field: &'static str, length: usize, max: usize) -> Result<(), WriteError> {
+        if length > max {
             return Err(WriteError::TextTooLong {
                 message: self.message,
                 field,
-                length: text.len(),
-                max: length,
+                length,
+                max,
             });
         }
-        let mut field_bytes = text.as_bytes().to_vec();
-        field_bytes.resize(length, 0);
-        for (byte, key) in field_bytes.iter_mut().zip(SECRET_XOR.iter().cycle()) {
-            *byte ^= key;
-        }
-        put(&mut self.bytes, at, &field_bytes);
         Ok(())
     }
 
     pub fn u16_be(&mut self, at: usize, value: u16) {
         put(&mut self.bytes, at, &value.to_be_bytes());
-    }
-
-    /// The field keeps its last byte for the terminating zero.
-    pub fn text(&mut self, at: usize, length: usize, field: &'static str, text: &str) -> Result<(), WriteError> {
-        if text.len() >= length {
-            return Err(WriteError::TextTooLong {
-                message: self.message,
-                field,
-                length: text.len(),
-                max: length - 1,
-            });
-        }
-        put(&mut self.bytes, at, text.as_bytes());
-        Ok(())
     }
 
     pub fn finish(self) -> Result<Packet, WriteError> {

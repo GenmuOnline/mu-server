@@ -12,6 +12,7 @@ evidence  = ["docs/specs/evidencia/gameserver.md", "main.exe 0x636290"]
 at         = 4
 type       = "text"
 name       = "name"
+charset    = "client"
 length     = 10
 terminated = false
 

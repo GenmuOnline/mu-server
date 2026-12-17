@@ -18,11 +18,11 @@ La posición cuenta desde el primer byte del paquete.
 
 | Posición | Tipo | Nombre | Detalle |
 |---|---|---|---|
-| 4 | secret | `account` | 10 bytes con XOR `FC CF AB` desde el primero; el texto nunca se escribe |
-| 14 | secret | `password` | 10 bytes con XOR `FC CF AB` desde el primero; el texto nunca se escribe |
+| 4 | secret | `account` | 10 bytes con XOR `FC CF AB` desde el primero; el texto nunca se escribe, ASCII |
+| 14 | secret | `password` | 10 bytes con XOR `FC CF AB` desde el primero; el texto nunca se escribe, codificación del servidor |
 | 24 | u32-le | `tick` |  |
-| 28 | text | `version` | 5 bytes, con ceros hasta completar |
-| 33 | text | `serial` | 16 bytes, con ceros hasta completar |
+| 28 | text | `version` | 5 bytes, con ceros hasta completar, ASCII |
+| 33 | text | `serial` | 16 bytes, con ceros hasta completar, ASCII |
 
 ## Ejemplo 1
 

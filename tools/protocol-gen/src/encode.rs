@@ -165,6 +165,9 @@ fn data_of(field: &Field, value: &Table, label: &str) -> Result<Vec<u8>, String>
 }
 
 fn text_bytes(text: &str, length: usize, room: usize, label: &str) -> Result<Vec<u8>, String> {
+    if !text.is_ascii() {
+        return Err(format!("the example for `{label}` must use ASCII"));
+    }
     if text.len() > room {
         return Err(format!(
             "`{label}` is {} bytes and the field leaves room for {room}",

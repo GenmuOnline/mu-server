@@ -16,10 +16,11 @@ name   = "account"
 length = 10
 
 [[field]]
-at     = 14
-type   = "secret"
-name   = "password"
-length = 10
+at      = 14
+type    = "secret"
+name    = "password"
+charset = "client"
+length  = 10
 
 [[field]]
 at   = 24

@@ -135,3 +135,51 @@ fn check_fails_after_a_generated_file_is_edited_by_hand() {
     fs::write(&generated, "// edited\n").unwrap();
     assert_eq!(run(&tree.root, Mode::Check).unwrap().len(), 1);
 }
+
+#[test]
+fn rejects_a_client_charset_on_a_number() {
+    let tree = Tree::new("number-charset").unwrap();
+    let body = field(3, "u8", "number") + "charset = \"client\"\n";
+    tree.message("one.toml", &message("One", 1, &body)).unwrap();
+    let error = failure(&tree);
+    assert!(
+        error.contains("only text and secret fields can declare `charset`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn rejects_a_non_ascii_client_text_example() {
+    let tree = Tree::new("example-charset").unwrap();
+    let body = field(3, "text", "name")
+        + "length = 3\ncharset = \"client\"\n\n[[example]]\nsource = \"example\"\nbytes = \"C1 06 01 C3 A9 00\"\nvalue = { name = \"é\" }\n";
+    tree.message("one.toml", &message("One", 1, &body)).unwrap();
+    let error = failure(&tree);
+    assert!(error.contains("the example for `name` must use ASCII"), "{error}");
+}
+
+#[test]
+fn rejects_a_non_ascii_manual_text_example() {
+    let tree = Tree::new("manual-charset").unwrap();
+    let body = "manual = true\n".to_owned()
+        + &field(3, "text", "name")
+        + "length = 3\ncharset = \"client\"\n\n[[example]]\nsource = \"example\"\nbytes = \"C1 06 01 C3 A9 00\"\nvalue = { name = \"é\" }\n";
+    tree.message("one.toml", &message("One", 1, &body)).unwrap();
+    let error = failure(&tree);
+    assert!(error.contains("the example for `name` must use ASCII"), "{error}");
+}
+
+#[test]
+fn a_field_named_encoding_keeps_its_own_value() {
+    let tree = Tree::new("encoding-field").unwrap();
+    let body = field(3, "u8", "encoding") + &field(4, "text", "name") + "length = 3\ncharset = \"client\"\n";
+    tree.message("one.toml", &message("One", 1, &body)).unwrap();
+    run(&tree.root, Mode::Write).unwrap();
+    let generated = fs::read_to_string(tree.root.join("crates/protocol/src/profiles/test_profile/connect.rs")).unwrap();
+
+    assert!(generated.contains("let encoding = reader.u8(3);"));
+    assert!(
+        generated.contains("reader.text(4, 3, \"name\", _client_encoding)?"),
+        "{generated}"
+    );
+}

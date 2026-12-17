@@ -19,7 +19,7 @@ La posición cuenta desde el primer byte del paquete.
 |---|---|---|---|
 | 4 | u8 | `result` |  |
 | 5 | u16-be | `player_index` |  |
-| 7 | text | `version` | 5 bytes, con ceros hasta completar |
+| 7 | text | `version` | 5 bytes, con ceros hasta completar, ASCII |
 
 ## Ejemplo 1
 

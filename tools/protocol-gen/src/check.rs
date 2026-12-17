@@ -88,6 +88,12 @@ fn check_fields(message: &Message, first_free: usize) -> Result<(), String> {
 }
 
 fn check_shape(field: &Field) -> Result<(), String> {
+    if field.charset.is_some() && !matches!(field.kind, FieldKind::Text | FieldKind::Secret) {
+        return Err(format!(
+            "only text and secret fields can declare `charset`, found `{}`",
+            field.label()
+        ));
+    }
     let missing = |what: &str| Err(format!("{} at {} needs `{what}`", field.kind.name(), field.at));
     match field.kind {
         FieldKind::Text | FieldKind::Bytes | FieldKind::Secret if field.length.is_none_or(|length| length == 0) => {
