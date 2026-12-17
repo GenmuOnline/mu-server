@@ -21,7 +21,8 @@ pub(super) struct Server {
     shutdown: CancellationToken,
     listener: Option<JoinHandle<Connections>>,
     draining: Option<Connections>,
-    drain_timeout: Duration,
+    write_timeout: Duration,
+    database_timeout: Duration,
 }
 
 impl Server {
@@ -55,11 +56,6 @@ impl Server {
             shutdown.clone(),
         ));
         info!(address = %config.client.listen, "listening for game clients");
-        let before_cleanup = config
-            .shutdown
-            .timeout_seconds
-            .get()
-            .saturating_sub(config.database.acquire_seconds.get());
         Ok(Self {
             clients,
             presence,
@@ -67,7 +63,8 @@ impl Server {
             shutdown,
             listener: Some(listener),
             draining: None,
-            drain_timeout: Duration::from_secs(before_cleanup.min(config.limits.write_seconds)),
+            write_timeout: Duration::from_secs(config.limits.write_seconds),
+            database_timeout: Duration::from_secs(config.database.acquire_seconds.get()),
         })
     }
 
@@ -92,7 +89,7 @@ impl Server {
         }
     }
 
-    pub(super) async fn stop(mut self) {
+    pub(super) async fn stop(mut self, timeout: Duration) {
         self.stop_accepting().await;
         for outbox in self.clients.outboxes() {
             outbox.close();
@@ -100,7 +97,11 @@ impl Server {
         if let Some(connections) = self.draining.take() {
             let drained = connections.wait();
             tokio::pin!(drained);
-            if tokio::time::timeout(self.drain_timeout, &mut drained).await.is_err() {
+            let before_cleanup = timeout.saturating_sub(self.database_timeout);
+            if tokio::time::timeout(before_cleanup.min(self.write_timeout), &mut drained)
+                .await
+                .is_err()
+            {
                 self.shutdown.cancel();
                 drained.await;
             }
@@ -141,15 +142,30 @@ mod tests {
 
     #[sqlx::test]
     async fn a_blocked_writer_leaves_time_for_the_registry_to_clean_up(pool: sqlx::PgPool) {
+        let mut config = example();
+        config.shutdown.timeout_seconds = 1.try_into().unwrap();
+        check_cleanup_time(pool, config.shutdown.timeout_seconds.get(), config).await;
+    }
+
+    #[sqlx::test]
+    async fn a_blocked_writer_leaves_time_for_cleanup_with_a_shorter_crash_deadline(pool: sqlx::PgPool) {
+        let mut config = example();
+        config.supervision.crash_drain_seconds = 1.try_into().unwrap();
+        check_cleanup_time(pool, config.supervision.crash_drain_seconds.get(), config).await;
+    }
+
+    fn example() -> Config {
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mu-world.example.toml");
-        let mut config = config::load(&file).unwrap();
+        config::load(&file).unwrap()
+    }
+
+    async fn check_cleanup_time(pool: sqlx::PgPool, seconds: u64, mut config: Config) {
         let address = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
             .unwrap();
         config.client.listen = address;
         config.client.obfuscation = false;
-        config.shutdown.timeout_seconds = 1.try_into().unwrap();
         config.limits.outbox_bytes = 16 * 1024 * 1024;
         let base = std::env::var("DATABASE_URL").unwrap();
         let (server, _) = base.rsplit_once('/').unwrap();
@@ -164,7 +180,7 @@ mod tests {
             panic!("a fresh world must be announced");
         };
         let mut generation = config.load_generation().unwrap();
-        let simulation = crate::simulation::Simulation::start(&config, &mut generation);
+        let simulation = crate::simulation::Simulation::start(&config, &mut generation).unwrap();
         let game = Arc::new(
             crate::session::GameServices::new(&config, &generation, database.clone(), simulation.handle.clone())
                 .unwrap(),
@@ -187,7 +203,7 @@ mod tests {
         for _ in 0..40_000 {
             outbox.push(packet.clone()).unwrap();
         }
-        let stopped = tokio::time::timeout(Duration::from_millis(500), server.stop()).await;
+        let stopped = tokio::time::timeout(Duration::from_millis(500), server.stop(Duration::from_secs(seconds))).await;
         assert!(
             stopped.is_ok(),
             "a pending write used the time reserved for the database"
