@@ -27,6 +27,8 @@ Anda con el cliente original, sin tocar nada.
    - no contesta: entra el nuevo, y retoma el personaje;
    - contesta: gana el viejo. Al nuevo se lo rechaza y al viejo se le avisa.
 4. **Vale entre todos los subservidores,** por la sesión única en la base. Un guardado atrasado de la sesión vieja no entra.
+5. **El personaje conserva su lugar durante la espera.** Si ocupaba el último, el mundo sigue lleno. Mientras esté lleno, `mu-login` muestra una carga de 100 y no entrega la dirección a nadie, incluso a quien se desconectó. Si el jugador vuelve directamente a `mu-world` a tiempo, retoma ese mismo lugar. Si vence el plazo sin que vuelva, se libera el lugar.
+6. **Al anunciar el apagado se cierran los ingresos.** Tampoco se puede tomar el lugar de otra conexión. Si el anuncio llega mientras se espera una respuesta o un bloqueo de la base, se conserva la sesión anterior y el nuevo ingreso recibe 4.
 
 | Mientras está sin conexión | |
 |---|---|

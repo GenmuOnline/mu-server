@@ -169,6 +169,9 @@ impl Presence {
             if cancelled.is_cancelled() {
                 return Ok(OpenPresence::Cancelled);
             }
+            if transfer_closed(current.as_ref()) {
+                return Ok(OpenPresence::Full);
+            }
             let attempt = Attempt {
                 candidate: &candidate,
                 cancelled,
@@ -266,6 +269,9 @@ impl Presence {
         if cancelled.is_cancelled() {
             return Ok(Claim::Refused(OpenPresence::Cancelled));
         }
+        if transfer_closed(current.as_ref()) {
+            return Ok(Claim::Refused(OpenPresence::Full));
+        }
         let permit = if current.is_none() {
             let Some(permit) = (candidate.admit)() else {
                 return Ok(Claim::Refused(OpenPresence::Full));
@@ -280,7 +286,7 @@ impl Presence {
             self.0
                 .database
                 .take_over_for_run(account.id, (self.0.world_id, self.0.run), observation, || {
-                    cancelled.is_cancelled()
+                    cancelled.is_cancelled() || transfer_closed(current.as_ref())
                 }),
         )
         .await?;
@@ -747,4 +753,9 @@ impl Drop for PresenceSession {
 
 fn stale_world(seconds_since_seen: Option<u32>, stale_after: Duration) -> bool {
     seconds_since_seen.is_none_or(|seconds| Duration::from_secs(u64::from(seconds)) >= stale_after)
+}
+
+// A replacement uses the current place without going through admission again.
+fn transfer_closed(current: Option<&Owner>) -> bool {
+    current.is_some_and(|owner| !owner.permit.can_transfer())
 }

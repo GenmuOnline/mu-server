@@ -491,6 +491,7 @@ fn movement(index: u8, facing: u8) -> [u8; 8] {
 #[tokio::test]
 async fn a_disconnected_player_stops_walking_and_returns_at_the_last_step() {
     let mut server = Server::start().await;
+    let count = server.world.subscribe_player_count();
     let (_, mut observer) = server.enter("Alice", 1).await;
     let (socket, outbox) = server.connect().await;
     let (entered, player) = oneshot::channel();
@@ -523,6 +524,7 @@ async fn a_disconnected_player_stops_walking_and_returns_at_the_last_step() {
     outbox.close();
     drop(socket);
     assert_eq!(server.world.detach(player).await, Some(false));
+    assert_eq!(*count.borrow(), 2);
     assert_eq!(read_bytes(&mut observer, 8).await, [0xc1, 8, 0xd3, 0, 2, 142, 74, 0x30]);
     server.world.send(ToWorld::Time(Duration::from_secs(1))).unwrap();
 
@@ -532,6 +534,7 @@ async fn a_disconnected_player_stops_walking_and_returns_at_the_last_step() {
         .reattach(player, 3, new_outbox, |_| Some(Vec::new()))
         .await
         .unwrap();
+    assert_eq!(*count.borrow(), 2);
     assert_eq!(position.cell, Cell { x: 142, y: 74 });
     assert_eq!(&read_bytes(&mut returned, 49).await[3..7], &[0x12, 1, 0, 1]);
     return_walk(&server.world, player, 2, position.cell, Direction::North);

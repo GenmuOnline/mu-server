@@ -875,6 +875,8 @@ fn a_flood_of_logins_checks_few_passwords_at_once()      // never more than the 
 - **Con la contraseña correcta y la cuenta adentro de este mundo,** se le pregunta a la conexión vieja con `71`, dos veces. Si contesta, gana: el nuevo recibe 3 y el viejo un aviso. Si no, entra el nuevo y la vieja se cierra.
 - **Si la sesión es de otro mundo:** vivo, el nuevo recibe 3; sin renovar su fila hace 2 minutos, entra.
 - **Si se corta la conexión de alguien que está jugando,** el personaje queda 60 s en el mundo, quieto; 10 s en zona segura. Si vuelve a entrar en ese tiempo, lo retoma donde está, sin leerlo de la base. Si no, sale del mundo y se cierra la sesión.
+- El personaje sin conexión ocupa su lugar hasta que vuelva o venza el plazo. Si era el último, el mundo sigue lleno y `mu-login` no entrega la dirección. Volver directamente a `mu-world` reutiliza el lugar.
+- Desde el anuncio de apagado, tampoco se admite reemplazar una conexión. Si la transferencia sigue esperando un bloqueo en la base, el nuevo ingreso recibe 4 y la sesión anterior sigue abierta.
 - Cada corte se anota: quién cerró, cómo y cuál fue el último mensaje. `status` los cuenta por motivo: salió, se cortó y volvió, se cortó y no volvió, la reemplazó otro ingreso.
 
 - [x] **Paso 1: pruebas que fallan,** con el programa real
