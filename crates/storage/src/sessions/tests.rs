@@ -446,3 +446,120 @@ async fn a_cancelled_takeover_keeps_the_observed_session(pool: PgPool) {
     );
     assert!(observe(&database, owner, world).await.owns(previous));
 }
+
+#[sqlx::test]
+async fn client_settings_survive_returning_to_character_selection(pool: PgPool) {
+    let database = Database { pool };
+    let (_, token, character) = playing_character(&database).await;
+    let settings = [0xa5; 64];
+
+    assert_eq!(database.client_settings(character).await.unwrap(), None);
+    assert!(
+        database
+            .save_client_settings(token, character, &settings)
+            .await
+            .unwrap()
+    );
+    assert_eq!(database.stop_playing(token).await.unwrap(), Selection::Selected);
+    select_character(&database, token, Some(character)).await;
+
+    assert_eq!(
+        database.client_settings(character).await.unwrap().as_deref(),
+        Some(settings.as_slice())
+    );
+}
+
+#[sqlx::test]
+async fn client_settings_longer_than_the_field_are_refused(pool: PgPool) {
+    let database = Database { pool };
+    let (_, token, character) = playing_character(&database).await;
+
+    assert!(database.save_client_settings(token, character, &[0; 65]).await.is_err());
+    assert_eq!(database.client_settings(character).await.unwrap(), None);
+}
+
+#[sqlx::test]
+async fn client_settings_cannot_be_written_by_another_account(pool: PgPool) {
+    let database = Database { pool };
+    let (_, _, character) = playing_character(&database).await;
+    let other = account(&database, "other").await;
+    let other_character = create(&database, other, "Betsy", 5).await.id;
+    let token = open(&database, other, WorldId::new(0)).await;
+    select_character(&database, token, Some(other_character)).await;
+
+    assert!(!database.save_client_settings(token, character, &[1]).await.unwrap());
+    assert_eq!(database.client_settings(character).await.unwrap(), None);
+}
+
+#[sqlx::test]
+async fn a_replaced_session_cannot_write_client_settings_or_deselect_the_character(pool: PgPool) {
+    let database = Database { pool };
+    let (owner, previous, character) = playing_character(&database).await;
+    let world = WorldId::new(0);
+    let observed = observe(&database, owner, world).await;
+    let Takeover::Replaced(current) = database.take_over_session(owner, world, &observed).await.unwrap() else {
+        panic!("the observed session changed")
+    };
+
+    assert_eq!(database.stop_playing(previous).await.unwrap(), Selection::SessionGone);
+    assert!(database.save_client_settings(current, character, &[1]).await.unwrap());
+    assert!(!database.save_client_settings(previous, character, &[2]).await.unwrap());
+    assert_eq!(database.client_settings(character).await.unwrap(), Some(vec![1]));
+}
+
+#[sqlx::test]
+async fn client_settings_cannot_be_written_after_deselecting_the_character(pool: PgPool) {
+    let database = Database { pool };
+    let (_, token, character) = playing_character(&database).await;
+
+    assert_eq!(database.stop_playing(token).await.unwrap(), Selection::Selected);
+    assert!(!database.save_client_settings(token, character, &[1]).await.unwrap());
+    assert_eq!(database.client_settings(character).await.unwrap(), None);
+}
+
+async fn playing_character(database: &Database) -> (AccountId, SessionToken, CharacterId) {
+    let owner = account(database, "tester").await;
+    let character = create(database, owner, "Anna", 5).await.id;
+    let world = world(database, 0).await;
+    let token = open(database, owner, world).await;
+    select_character(database, token, Some(character)).await;
+    (owner, token, character)
+}
+
+#[sqlx::test]
+async fn a_pending_deselection_wins_over_a_late_client_settings_save(pool: PgPool) {
+    let database = Database { pool };
+    let (_, token, character) = playing_character(&database).await;
+    let mut deselection = database.pool.begin().await.unwrap();
+    let backend: i32 = sqlx::query_scalar(
+        "UPDATE account_sessions SET character_id = NULL WHERE character_id = $1 RETURNING pg_backend_pid()",
+    )
+    .bind(character.0)
+    .fetch_one(&mut *deselection)
+    .await
+    .unwrap();
+
+    let save = database.save_client_settings(token, character, &[1]);
+    tokio::pin!(save);
+    tokio::select! {
+        result = &mut save => panic!("save finished before deselection committed: {result:?}"),
+        waiting = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let blocked: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND $1 = ANY(pg_blocking_pids(pid)))",
+                )
+                .bind(backend)
+                .fetch_one(&mut *deselection)
+                .await
+                .unwrap();
+                if blocked {
+                    break;
+                }
+            }
+        }) => waiting.unwrap(),
+    }
+    deselection.commit().await.unwrap();
+
+    assert!(!save.await.unwrap());
+    assert_eq!(database.client_settings(character).await.unwrap(), None);
+}

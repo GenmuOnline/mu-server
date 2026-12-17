@@ -10,7 +10,7 @@ use crate::error::{StorageError, classify};
 use crate::worlds::{RunId, WorldId, seconds};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct SessionToken(Uuid);
+pub struct SessionToken(pub(crate) Uuid);
 
 impl fmt::Debug for SessionToken {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -201,6 +201,11 @@ impl Database {
             .await
             .map_err(|error| classify("play_character", &error))?;
         Ok(Selection::Selected)
+    }
+
+    /// Returns the current session to character selection.
+    pub async fn stop_playing(&self, token: SessionToken) -> Result<Selection, StorageError> {
+        self.play_character(token, None).await
     }
 
     pub async fn close_session(&self, token: SessionToken) -> Result<(), StorageError> {

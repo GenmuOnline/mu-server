@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH selected AS (\n                 SELECT account_id FROM account_sessions\n                 WHERE token = $1 AND character_id = $2 FOR UPDATE\n             )\n             UPDATE characters SET client_settings = $3\n             FROM selected\n             WHERE characters.id = $2 AND characters.account_id = selected.account_id AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9d254552bcabd22dea95ceab39fbb42cc29a04de788b2c359267850327cd6a88"
+}
