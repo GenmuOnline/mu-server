@@ -1,0 +1,15 @@
+message   = "QuestStateRequest"
+direction = "client-to-server"
+header    = "C1"
+code      = 0xA0
+exact_length = true
+encrypted = true
+status    = "verified"
+sent_when = "El cliente pide el estado de sus misiones al entrar al mundo."
+effect    = "El servidor contesta con QuestState."
+evidence  = ["docs/specs/evidencia/gameserver.md"]
+
+[[example]]
+source = "tests/fixtures/gameserver/client-quest-request-a0.hex"
+bytes  = "C1 03 A0"
+value  = {}

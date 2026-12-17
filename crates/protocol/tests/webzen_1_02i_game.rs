@@ -6,8 +6,9 @@ use protocol::TextEncoding;
 use protocol::profiles::Secret;
 use protocol::profiles::webzen_1_02i::game::{
     CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage, CreateCharacter, CreateCharacterResult,
-    DeleteCharacter, DeleteCharacterResult, EnterWorld, Hello, Keepalive, Login, LoginResult, Moved, ObjectsDisappear,
-    ObjectsDisappearObject, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, SelectCharacter, Walk, read,
+    DeleteCharacter, DeleteCharacterResult, EnterWorld, Hello, Inventory, InventoryItem, Keepalive, Login, LoginResult,
+    Moved, ObjectsDisappear, ObjectsDisappearObject, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState,
+    QuestStateRequest, SelectCharacter, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -339,6 +340,51 @@ fn hello_example_1_writes_as_its_bytes() {
 }
 
 #[test]
+fn inventory_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc4, 0x00, 0x06, 0xf3, 0x10, 0x00]).unwrap();
+    assert_eq!(Inventory::read(&packet), Ok(Some(Inventory { items: vec![] })));
+}
+
+#[test]
+fn inventory_example_1_writes_as_its_bytes() {
+    let value = Inventory { items: vec![] };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc4, 0x00, 0x06, 0xf3, 0x10, 0x00]);
+}
+
+#[test]
+fn inventory_example_2_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc4, 0x00, 0x0e, 0xf3, 0x10, 0x01, 0x00, 0x10, 0xef, 0x73, 0x40, 0x00, 0x00, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        Inventory::read(&packet),
+        Ok(Some(Inventory {
+            items: vec![InventoryItem {
+                slot: 0,
+                item: vec![16, 239, 115, 64, 0, 0, 0]
+            }]
+        }))
+    );
+}
+
+#[test]
+fn inventory_example_2_writes_as_its_bytes() {
+    let value = Inventory {
+        items: vec![InventoryItem {
+            slot: 0,
+            item: vec![16, 239, 115, 64, 0, 0, 0],
+        }],
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [
+            0xc4, 0x00, 0x0e, 0xf3, 0x10, 0x01, 0x00, 0x10, 0xef, 0x73, 0x40, 0x00, 0x00, 0x00
+        ]
+    );
+}
+
+#[test]
 fn keepalive_example_1_reads_as_its_value() {
     let packet = packet_of(&[0xc3, 0x0c, 0x0e, 0x00, 0x6a, 0xcc, 0x00, 0x01, 0x28, 0x03, 0x68, 0x02]).unwrap();
     assert_eq!(
@@ -618,6 +664,51 @@ fn players_appear_example_1_writes_as_its_bytes() {
             0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x8d, 0x4a, 0x10, 0x00, 0x00, 0x00
         ]
     );
+}
+
+#[test]
+fn quest_state_request_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x03, 0xa0]).unwrap();
+    assert_eq!(QuestStateRequest::read(&packet), Ok(Some(QuestStateRequest)));
+}
+
+#[test]
+fn quest_state_request_example_1_writes_as_its_bytes() {
+    let value = QuestStateRequest;
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x03, 0xa0]);
+}
+
+#[test]
+fn quest_state_request_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x03, 0xa0]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::QuestStateRequest(QuestStateRequest)))
+    );
+}
+
+#[test]
+fn quest_state_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x04, 0xa0, 0x03]).unwrap();
+    assert_eq!(QuestState::read(&packet), Ok(Some(QuestState { count: 3 })));
+}
+
+#[test]
+fn quest_state_example_1_writes_as_its_bytes() {
+    let value = QuestState { count: 3 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x04, 0xa0, 0x03]);
+}
+
+#[test]
+fn quest_state_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x04, 0xa0, 0x00]).unwrap();
+    assert_eq!(QuestState::read(&packet), Ok(Some(QuestState { count: 0 })));
+}
+
+#[test]
+fn quest_state_example_2_writes_as_its_bytes() {
+    let value = QuestState { count: 0 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x04, 0xa0, 0x00]);
 }
 
 #[test]

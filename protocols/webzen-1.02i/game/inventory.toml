@@ -1,0 +1,43 @@
+message   = "Inventory"
+direction = "server-to-client"
+header    = "C2"
+code      = 0xF3
+subcode   = 0x10
+encrypted = true
+status    = "verified"
+sent_when = "El personaje entra al mundo."
+effect    = "El cliente muestra los objetos del inventario y el equipo. Hasta un inventario vacío viaja cifrado como C4."
+evidence  = ["docs/specs/evidencia/gameserver.md", "tests/fixtures/gameserver/server-inventory-f310.hex", "main.exe 0x4c55a0"]
+
+[[field]]
+at   = 5
+type = "u8"
+name = "count"
+
+[[field]]
+at   = 6
+type = "list"
+name = "items"
+count = "count"
+stride = 8
+
+  [[field.each]]
+  at   = 0
+  type = "u8"
+  name = "slot"
+
+  [[field.each]]
+  at   = 1
+  type = "bytes"
+  name = "item"
+  length = 7
+
+[[example]]
+source = "Inventario vacío al entrar al mundo en esta etapa"
+bytes  = "C2 00 06 F3 10 00"
+value  = { items = [] }
+
+[[example]]
+source = "Ejemplo armado con el primer objeto de la captura"
+bytes  = "C2 00 0E F3 10 01 00 10 EF 73 40 00 00 00"
+value  = { items = [{ slot = 0, item = [16, 239, 115, 64, 0, 0, 0] }] }

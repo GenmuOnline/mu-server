@@ -155,3 +155,26 @@ fn character_creation_writes_the_mydll_layout_with_empty_equipment() {
     let fixture = include_str!("../../../tests/fixtures/gameserver/server-char-create-result-f301.hex");
     assert_eq!(packet.as_bytes(), fixture_bytes(fixture).unwrap());
 }
+
+#[test]
+fn the_inventory_keeps_the_long_encrypted_header_when_empty() {
+    use protocol::profiles::webzen_1_02i::game::Inventory;
+
+    let empty = Inventory { items: vec![] }.write().unwrap();
+    assert_eq!(empty.as_bytes(), [0xC4, 0, 6, 0xF3, 0x10, 0]);
+}
+
+#[test]
+fn the_inventory_reads_the_item_slots_from_the_capture() {
+    use protocol::profiles::webzen_1_02i::game::Inventory;
+
+    let fixture = include_str!("../../../tests/fixtures/gameserver/server-inventory-f310.hex");
+    let captured = fixture_bytes(fixture).unwrap();
+    let packet = Packet::encrypted_long(0xF3, &captured[4..]).unwrap();
+    let inventory = Inventory::read(&packet).unwrap().unwrap();
+
+    assert_eq!(inventory.items.len(), 37);
+    assert_eq!(inventory.items[0].slot, 0);
+    assert_eq!(inventory.items[0].item, [0x10, 0xEF, 0x73, 0x40, 0, 0, 0]);
+    assert_eq!(inventory.items[36].slot, 0x3A);
+}
