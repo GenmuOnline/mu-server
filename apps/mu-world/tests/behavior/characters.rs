@@ -408,7 +408,7 @@ async fn wait_for_table_lock(pool: &PgPool, table: &str) {
             .bind(table)
             .fetch_one(pool)
             .await
-            .unwrap()
+            .unwrap_or_else(|error| panic!("read lock waiters for {table}: {error}"))
         {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
