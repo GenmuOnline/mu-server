@@ -216,3 +216,15 @@ fn expiration_does_not_count_a_replaced_connection_twice() {
         }
     );
 }
+
+#[cfg(feature = "obfuscation")]
+impl super::Presence {
+    pub(crate) async fn reservation(&self, id: storage::AccountId) -> Option<(game::PlayerId, Instant)> {
+        let account = self.0.accounts.get(id);
+        let owner = account.owner.lock().await;
+        let super::OwnerState::Detached(detached) = &owner.as_ref()?.state else {
+            return None;
+        };
+        Some((detached.played.player, detached.expires))
+    }
+}

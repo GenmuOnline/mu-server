@@ -18,11 +18,13 @@ mod credentials;
 #[path = "../../../tests/shared/wire.rs"]
 mod wire;
 
+mod reentry;
+
 const WAIT: Duration = Duration::from_secs(10);
 
 #[sqlx::test]
 async fn losing_the_connection_after_the_entry_packet_keeps_the_last_place(pool: sqlx::PgPool) {
-    let (server, simulation, address) = start(pool, 65_536).await.unwrap();
+    let (server, simulation, address, _) = start(pool, 65_536).await.unwrap();
     let mut client = login(address, "Player", 1).await;
     let create = Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10").unwrap();
     send(&mut client, create).await;
@@ -65,7 +67,7 @@ async fn losing_the_connection_after_the_entry_packet_keeps_the_last_place(pool:
 #[sqlx::test]
 async fn an_entry_without_room_for_the_inventory_does_not_keep_the_place(pool: sqlx::PgPool) {
     // The entry alone fits in 52 bytes, but the inventory needs another six.
-    let (server, simulation, address) = start(pool.clone(), 52).await.unwrap();
+    let (server, simulation, address, _) = start(pool.clone(), 52).await.unwrap();
     let mut client = login(address, "Player", 1).await;
     send(&mut client, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10").unwrap()).await;
     assert_eq!(&receive(&mut client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
@@ -117,7 +119,7 @@ async fn receive(client: &mut wire::Wire) -> Packet {
 }
 
 async fn login(address: SocketAddr, name: &str, result: u8) -> wire::Wire {
-    let mut client = wire::Wire::connect(address, false, None)
+    let mut client = wire::Wire::connect(address, true, None)
         .await
         .unwrap_or_else(|e| panic!("connection failed: {e}"));
     assert_eq!(receive(&mut client).await.code(), 0xf1);
@@ -130,18 +132,22 @@ async fn login(address: SocketAddr, name: &str, result: u8) -> wire::Wire {
 async fn start(
     pool: sqlx::PgPool,
     outbox_bytes: usize,
-) -> Result<(Server, Simulation, SocketAddr), Box<dyn std::error::Error>> {
+) -> Result<(Server, Simulation, SocketAddr, storage::AccountId), Box<dyn std::error::Error>> {
     let mut config = example()?;
     config.limits.outbox_bytes = outbox_bytes;
     config.world.max_players = std::num::NonZeroU32::MIN;
-    config.client.obfuscation = false;
+    assert!(config.client.obfuscation);
     config.client.listen = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
     let (database, run) = announced_world(&pool, &config).await?;
-    for name in ["Player", "Other"] {
-        database
-            .create_account(name, credentials::PASSWORD_HASH, credentials::PERSONAL_CODE_HASH)
-            .await?;
-    }
+    let storage::NewAccount::Created(account) = database
+        .create_account("Player", credentials::PASSWORD_HASH, credentials::PERSONAL_CODE_HASH)
+        .await?
+    else {
+        return Err("expected a new player account".into());
+    };
+    database
+        .create_account("Other", credentials::PASSWORD_HASH, credentials::PERSONAL_CODE_HASH)
+        .await?;
     let mut generation = config.load_generation()?;
     let simulation = Simulation::start(&config, &mut generation)?;
     let world = simulation.handle.clone();
@@ -153,5 +159,5 @@ async fn start(
     .0;
     let services = Services::new(&config, registry, database, (world, run), Arc::new(game));
     let server = Server::start(&config, services, Stats::default())?;
-    Ok((server, simulation, config.client.listen))
+    Ok((server, simulation, config.client.listen, account))
 }

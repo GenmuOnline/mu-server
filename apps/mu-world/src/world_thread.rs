@@ -176,21 +176,8 @@ impl WorldHandle {
         detached.await.ok()
     }
 
-    /// Reattaches a connection at the player's authoritative position.
+    /// The introduction must publish the whole entry before accepting the returning connection.
     pub async fn reattach(
-        &self,
-        player: PlayerId,
-        player_index: u16,
-        outbox: Outbox,
-        intro: impl FnOnce(PlayerPosition) -> Option<Vec<Packet>> + Send + 'static,
-    ) -> Option<PlayerPosition> {
-        self.reattach_with(player, player_index, outbox, move |position, output| {
-            intro(position).is_some_and(|packets| output.push_batch(packets).is_ok())
-        })
-        .await
-    }
-
-    pub(crate) async fn reattach_with(
         &self,
         player: PlayerId,
         player_index: u16,

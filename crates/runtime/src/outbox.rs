@@ -66,7 +66,7 @@ impl Outbox {
     }
 
     /// Admits the whole group in order or queues none of it.
-    pub fn push_batch(&self, packets: Vec<Packet>) -> Result<(), PushRefused> {
+    pub fn push_all(&self, packets: Vec<Packet>) -> Result<(), PushRefused> {
         if packets.is_empty() {
             return Ok(());
         }
@@ -138,7 +138,7 @@ impl OutboxBatch<'_> {
     pub fn push(&mut self, packet: Packet) -> Result<(), PushRefused> {
         let bytes = packet.as_bytes().len();
         self.outbox.reserve(bytes)?;
-        self.bytes += bytes;
+        self.bytes = self.bytes.saturating_add(bytes);
         self.packets.push(packet);
         Ok(())
     }

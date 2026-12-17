@@ -156,7 +156,7 @@ async fn a_group_that_does_not_fit_never_sends_its_first_packet() {
     let entry = Packet::short(0xf3, &[3]).unwrap();
     let inventory = Packet::short(0xf3, &[0x10]).unwrap();
 
-    assert_eq!(outbox.push_batch(vec![entry, inventory]), Err(crate::PushRefused::Full));
+    assert_eq!(outbox.push_all(vec![entry, inventory]), Err(crate::PushRefused::Full));
     assert_eq!(waiting.queued().await, [previous]);
     assert!(waiting.overflowed());
 }

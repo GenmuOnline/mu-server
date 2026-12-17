@@ -719,12 +719,14 @@ impl PresenceSession {
         let played = detached.played.clone();
         let resumed = Resume::Resumed(played.player, played.character.id);
         let cuts = self.presence.0.cuts.clone();
-        let gone = self.link.gone.clone();
+        // A cancelled request can still be preparing packets on the simulation thread.
+        let cancelled = self.link.gone.child_token();
+        let _cancel_on_drop = cancelled.clone().drop_guard();
         let position = self
             .presence
             .0
             .world
-            .reattach_with(
+            .reattach(
                 played.player,
                 self.link.player_index,
                 self.link.outbox.clone(),
@@ -733,7 +735,7 @@ impl PresenceSession {
                         return false;
                     };
                     packets.extend(played.settings.packet());
-                    if gone.is_cancelled() || !matches!(&*playing, Some(Playing::Waiting(old)) if old.in_grace()) {
+                    if cancelled.is_cancelled() || !matches!(&*playing, Some(Playing::Waiting(old)) if old.in_grace()) {
                         return false;
                     }
                     let confirmed = publish_entry(&mut playing, played, outbox, packets);
@@ -912,7 +914,7 @@ impl PresenceSession {
 
 fn publish_entry(playing: &mut Option<Playing>, played: Arc<Played>, outbox: &Outbox, packets: Vec<Packet>) -> bool {
     let previous = playing.replace(Playing::Active(played));
-    if outbox.push_batch(packets).is_err() {
+    if outbox.push_all(packets).is_err() {
         *playing = previous;
         return false;
     }

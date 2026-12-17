@@ -321,7 +321,7 @@ async fn someone_who_comes_back_in_time_is_where_it_walked_to(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_second_cut_during_reentry_keeps_the_character_visible_to_neighbors(pool: PgPool) {
+async fn a_second_cut_after_the_entry_packet_keeps_the_character_visible_to_neighbors(pool: PgPool) {
     let (running, first, mut watcher) = neighbors(&pool, "cut-during-reentry", OPEN_CELL).await;
     let original = first.key;
     drop(first);
