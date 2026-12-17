@@ -12,6 +12,7 @@ default = ["obfuscation"]
 obfuscation = ["dep:obfuscation"]
 
 [dependencies]
+config.workspace = true
 argon2 = "0.6.0"
 protocol.workspace = true
 runtime.workspace = true

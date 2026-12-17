@@ -1,10 +1,11 @@
 //! The configuration file: read, checked as a whole, and turned into the world directory.
 
 use std::net::SocketAddr;
-use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use config::{ConsoleConfig, DatabaseConfig, LogConfig};
 use protocol::WorldCode;
 use protocol::profiles::webzen_1_02i::HIGHEST_WORLD_CODE;
 use serde::Deserialize;
@@ -97,134 +98,6 @@ impl From<&LimitsConfig> for runtime::Limits {
             first_request: Duration::from_secs(config.first_request_seconds),
             idle: Duration::from_secs(config.idle_seconds),
             write: Duration::from_secs(config.write_seconds),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct LogConfig {
-    pub level: LogLevel,
-    pub directory: Option<PathBuf>,
-    pub files_kept: usize,
-    pub waiting_lines: NonZeroUsize,
-}
-
-// The default of tracing-appender; past it, lines are dropped rather than slowing a player down.
-const WAITING_LINES: NonZeroUsize = match NonZeroUsize::new(128_000) {
-    Some(lines) => lines,
-    None => panic!("checked when compiling"),
-};
-
-impl Default for LogConfig {
-    fn default() -> Self {
-        Self {
-            level: LogLevel::Info,
-            directory: None,
-            files_kept: 14,
-            waiting_lines: WAITING_LINES,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ConsoleConfig {
-    pub interactive: bool,
-    pub history_file: Option<PathBuf>,
-    pub history_lines: NonZeroUsize,
-    pub waiting_lines: NonZeroUsize,
-}
-
-const HISTORY_LINES: NonZeroUsize = match NonZeroUsize::new(1_000) {
-    Some(lines) => lines,
-    None => panic!("checked when compiling"),
-};
-
-impl Default for ConsoleConfig {
-    fn default() -> Self {
-        Self {
-            interactive: true,
-            history_file: None,
-            history_lines: HISTORY_LINES,
-            waiting_lines: HISTORY_LINES,
-        }
-    }
-}
-
-impl From<&ConsoleConfig> for runtime::ConsoleSettings {
-    fn from(config: &ConsoleConfig) -> Self {
-        Self {
-            interactive: config.interactive,
-            history_file: config.history_file.clone(),
-            history_lines: config.history_lines,
-            waiting_lines: config.waiting_lines,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct DatabaseConfig {
-    /// The name of the variable that holds the address; the address itself never goes in the file.
-    pub url_env: String,
-    pub connections: NonZeroU32,
-    pub acquire_seconds: NonZeroU64,
-}
-
-const DATABASE_CONNECTIONS: NonZeroU32 = match NonZeroU32::new(5) {
-    Some(connections) => connections,
-    None => panic!("checked when compiling"),
-};
-
-const DATABASE_ACQUIRE_SECONDS: NonZeroU64 = match NonZeroU64::new(5) {
-    Some(seconds) => seconds,
-    None => panic!("checked when compiling"),
-};
-
-impl Default for DatabaseConfig {
-    fn default() -> Self {
-        Self {
-            url_env: "DATABASE_URL".to_owned(),
-            connections: DATABASE_CONNECTIONS,
-            acquire_seconds: DATABASE_ACQUIRE_SECONDS,
-        }
-    }
-}
-
-impl From<&DatabaseConfig> for storage::PoolLimits {
-    fn from(config: &DatabaseConfig) -> Self {
-        Self {
-            connections: config.connections.get(),
-            acquire: Duration::from_secs(config.acquire_seconds.get()),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum LogLevel {
-    Error,
-    Warn,
-    Info,
-    Debug,
-    Trace,
-}
-
-impl From<&LogConfig> for runtime::LogSettings {
-    fn from(config: &LogConfig) -> Self {
-        let level = match config.level {
-            LogLevel::Error => tracing::Level::ERROR,
-            LogLevel::Warn => tracing::Level::WARN,
-            LogLevel::Info => tracing::Level::INFO,
-            LogLevel::Debug => tracing::Level::DEBUG,
-            LogLevel::Trace => tracing::Level::TRACE,
-        };
-        Self {
-            level,
-            directory: config.directory.clone(),
-            files_kept: config.files_kept,
-            waiting_lines: config.waiting_lines,
         }
     }
 }
@@ -389,13 +262,8 @@ mod tests {
     fn logs_to_the_console_only_by_default() {
         let minimal = "[client]\nlisten = \"127.0.0.1:44405\"\nobfuscation = false\nlauncher_version = \"0.97.02\"\n";
         let config = parse_text(minimal).expect("minimal file");
-        let expected = LogConfig {
-            level: LogLevel::Info,
-            directory: None,
-            files_kept: 14,
-            waiting_lines: NonZeroUsize::new(128_000).expect("not zero"),
-        };
-        assert_eq!(config.log, expected);
+        assert_eq!(config.log, LogConfig::default());
+        assert!(config.log.directory.is_none());
     }
 
     #[test]

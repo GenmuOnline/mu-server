@@ -700,7 +700,7 @@ renew_seconds = 10
 takeover_seconds = 30            # must be longer than renew_seconds
 ```
 
-- Las secciones `[log]`, `[console]` y `[database]` son las de `mu-login`. Por ahora están repetidas en `config.rs`; cuando haya un tercer programa se mueven a un lugar común.
+- Las secciones `[log]`, `[console]` y `[database]` son las de `mu-login`, y las dos las leen de la crate `crates/config` (decisión de Emanuel, 2026-12-16: no esperar al tercer programa).
 - **Al arrancar:** leer la configuración, abrir la consola y el registro, conectarse a la base **sin esperarla** (si falta la variable o no contesta, no arranca y dice por qué), aplicar las migraciones y anunciarse. `Registry` (`registry.rs`) lo hace en su propia tarea: lee de un `watch` cuántos jugadores tiene y si acepta, y hoy son siempre 0 y no.
 - **Regla «no pisa un mundo vivo»:** si otro `mu-world` renovó ese número hace `takeover_seconds` o menos, el nuevo espera (`Waiting`, se ve en `status`) hasta que venza; si el viejo se retiró, entra de una. Reemplaza la prueba `a_second_mu_world_with_the_same_number_makes_the_first_stop`. Si la renovación contesta `Replaced` (otro tomó el número), el mundo se apaga.
 - **Renueva** cada `renew_seconds`. Si la base no contesta lo anota una vez, sigue intentando y la fila envejece hasta figurar cerrada.

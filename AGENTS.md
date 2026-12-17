@@ -43,8 +43,9 @@ Dependencies point inward: apps wire things together, the inner crates know noth
 
 | Layer | Where | Knows about | May use |
 |---|---|---|---|
-| Programs | `apps/mu-login` | configuration and wiring | `protocol`, `runtime`, `obfuscation`, `storage` |
-| Programs | `apps/mu-world` | configuration and wiring | `runtime`, `storage` |
+| Programs | `apps/mu-login` | configuration and wiring | `protocol`, `runtime`, `obfuscation`, `storage`, `config` |
+| Programs | `apps/mu-world` | configuration and wiring | `runtime`, `storage`, `config` |
+| Infrastructure | `crates/config` | the sections every program reads: `[log]`, `[console]`, `[database]` | `runtime`, `storage` |
 | Infrastructure | `crates/runtime` | network, console, log, shutdown | `protocol` |
 | Infrastructure | `crates/storage` | PostgreSQL: every query and the migrations | nothing of ours |
 | Adapter | `crates/obfuscation` | what the current client adds to the protocol, optional | `protocol` |
