@@ -8,8 +8,8 @@
 | Cabecera y código | `C1 F3 01` |
 | Estado | deducido |
 | Se manda cuando | El servidor evaluó el pedido de crear un personaje. |
-| Qué provoca | Con 1 el cliente dibuja al personaje. Con 0 muestra un rechazo y con 2 avisa que no hay lugar. MyDll inserta nivel y clase antes de los 24 bytes del equipo y deja un cero al final. |
-| Evidencia | `docs/specs/evidencia/gameserver.md`, `main.exe 0x4c2290`, `EmaNLJN/MyDLL-Research@56a39acd clean-mydll/src/game/account/character_packets.cpp:94-108,125-143`, `static/original/asm/0x100096df.asm:49-103`, `static/original/asm/0x10005778.asm:24-52` |
+| Qué provoca | Con 1 el cliente dibuja al personaje. Con 0 muestra un rechazo y con 2 avisa que no hay lugar. MyDLL pone nivel 1 y la clase antes de los 24 bytes de equipo y deja un cero al final. Para un personaje nuevo el equipo lleva 24 bytes FF. |
+| Evidencia | `docs/specs/evidencia/gameserver.md`, `main.exe 0x4c2290`, `EmaNLJN/mu-server-repack-research-102i@7253ea15 gameserver/src/reconstructed/win32-vc6/DSProtocol.cpp:583-629`, `EmaNLJN/MyDLL-Research@56a39acd static/original/asm/0x100096df.asm:44-106`, `static/original/asm/0x1000bedb.asm:336-356`, `EmaNLJN/mu-server-repack-research-102i@7253ea15 dataserver/src/reconstructed/mfc-vc6/ds_handlers.cpp:854-886` |
 
 ## Campos
 
@@ -27,8 +27,8 @@ La posición cuenta desde el primer byte del paquete.
 
 ## Ejemplo 1
 
-Bytes sin cifrar, de `Ejemplo armado con la forma de MyDll, deducido`:
+Bytes sin cifrar, de `tests/fixtures/gameserver/server-char-create-result-f301.hex`:
 
 ```text
-C1 2C F3 01 01 54 65 73 74 65 72 00 00 00 00 00 01 00 20 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+C1 2C F3 01 01 54 65 73 74 65 72 00 00 00 00 00 01 00 20 FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF 00
 ```

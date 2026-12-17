@@ -207,9 +207,13 @@ Registro de `0x22` bytes (cable el largo y las posiciones de nombre, nivel y cla
 
 ### `F3 01`, crear un personaje — leído
 - **Cliente a servidor:** `C1 0F F3 01 <nombre:10> <clase y piel>`. Nombre hasta su primer cero y con ceros hasta 10; el último byte es la clase por 16 más la piel (la piel no la escribe nadie: 0). `main.exe`: `0x63d990`. Antes de mandarlo, el cliente rechaza solo: un nombre de menos de 4 bytes (texto 390), con palabras de `FilterName.bmd` o `Filter.bmd` (texto 1715) y con símbolos (texto 391, aunque en este binario la comprobación está anulada). El tope de la ventana es de 10 bytes, así que un nombre más largo no sale del cliente.
-- **Servidor a cliente:** `C1 28 F3 01 <resultado> <nombre:10> <lugar> …`. `main.exe`: `0x4c2290`. Con 1 el cliente dibuja al nuevo con el nombre, el lugar (byte 15), el nivel (bytes 16 y 17) y la clase (byte 18). Con 0 o con 2 muestra un aviso (abajo) y deja abierta la ventana de crear.
+- **Servidor a cliente:** `C1 2C F3 01 <resultado> <nombre:10> <lugar> <nivel:2> <clase> <equipo:24> 00`, 44 bytes antes del XOR `0xAA`. Con 1 el cliente dibuja al nuevo con el nombre, el lugar (byte 15), el nivel little endian (bytes 16 y 17) y la clase (byte 18). Con 0 o con 2 muestra un aviso y deja abierta la ventana de crear (`main.exe`, `0x4c2290`).
 
-**Hay un desacuerdo sin cerrar con la forma del GameServer.** `PMSG_CREATECHARRESULT` del GameServer (`0x28` bytes) tiene el equipo en 24 bytes desde el 16; el cliente lee desde ahí el nivel y la clase. Algo (MyDll) los cambia, pero no se vio ninguna creación real: el laboratorio nunca creó un personaje con el cliente (la prueba A02 de la sesión quedó sin hacer). Los dos ejemplos son armados, no vistos: [`client-char-create-f301.hex`](../../../tests/fixtures/gameserver/client-char-create-f301.hex) y [`server-char-create-result-f301.hex`](../../../tests/fixtures/gameserver/server-char-create-result-f301.hex).
+El GameServer arma un `PMSG_CREATECHARRESULT` de 40 bytes con el equipo desde el byte 16. MyDLL lo amplía del lado del servidor a 44 bytes. Pone nivel 1 y la clase incluso si falló la creación, copia los 24 bytes del equipo desde el byte 19 y escribe un cero en el byte 43. El llamador recarga el puntero y el tamaño resultantes y envía ese paquete. [GameServer, `DSProtocol.cpp:583-629`](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15/gameserver/src/reconstructed/win32-vc6/DSProtocol.cpp#L583-L629) · [MyDLL, reescritura](https://github.com/EmaNLJN/MyDLL-Research/blob/56a39acd/static/original/asm/0x100096df.asm#L44-L106) · [MyDLL, llamada y envío](https://github.com/EmaNLJN/MyDLL-Research/blob/56a39acd/static/original/asm/0x1000bedb.asm#L336-L356)
+
+El DataServer inicializa el equipo de un personaje nuevo con 24 bytes `FF`. Para un rechazo el servidor nuevo usa el mismo relleno, una decisión de reconstrucción ante la falta de un valor definido. [DataServer, `ds_handlers.cpp:854-886`](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15/dataserver/src/reconstructed/mfc-vc6/ds_handlers.cpp#L854-L886)
+
+Los ejemplos se armaron a partir de esas lecturas. La captura de una creación real sigue pendiente en la tarea 23. [Pedido](../../../tests/fixtures/gameserver/client-char-create-f301.hex) · [Respuesta](../../../tests/fixtures/gameserver/server-char-create-result-f301.hex)
 
 ### `F3 02`, borrar un personaje — leído
 - **Cliente a servidor:** `C1 18 F3 02 <nombre:10> <código personal:10>`. `main.exe`: `0x643740`. El nombre es el del elegido; los otros 10 bytes son lo que escribió el jugador en la ventana, tal cual. Es un código personal de la cuenta, **igual que una contraseña: no se escribe nunca**.
@@ -423,7 +427,7 @@ La lista de mundos llega como `F4 06` (ya cubierta en la etapa 1). El cliente (`
 
 **Falta ver en el cable** (la tarea 23 con el cliente original, o una captura nueva con dos jugadores):
 1. **El `12` y el `45`:** qué registro de qué largo manda el GameServer con MyDll, y si el cliente lo lee bien. La investigación del cliente tiene 44 bytes (y 28 para el `45`); el GameServer y una captura del laboratorio, 32 (y 22).
-2. **Crear un personaje (`F3 01`) y su respuesta:** no hay ninguna creación grabada. La respuesta (`0x28` bytes, nivel y clase en los bytes 16 a 18) es lo que lee el cliente, no lo que se vio.
+2. **Crear un personaje (`F3 01`) y su respuesta:** no hay ninguna creación grabada. El largo de 44 bytes y la posición del nivel y la clase salen de la reescritura de MyDLL. Falta confirmarlos en el cable.
 3. **Borrar (`F3 02`), el resultado 2 y el código personal:** leído en el GameServer; no grabado.
 4. **Salir (`F1 02`):** la captura se cortó antes. El tiempo de 5 s es del código.
 5. **El `71`:** no apareció en 3,5 minutos.

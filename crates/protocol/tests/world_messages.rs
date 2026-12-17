@@ -138,3 +138,20 @@ fn fixture_bytes(fixture: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         .map(|pair| Ok(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?))
         .collect()
 }
+
+#[test]
+fn character_creation_writes_the_mydll_layout_with_empty_equipment() {
+    use protocol::profiles::webzen_1_02i::game::CreateCharacterResult;
+
+    let created = CreateCharacterResult {
+        result: 1,
+        name: "Tester".to_owned(),
+        slot: 0,
+        level: 1,
+        class: 0x20,
+        equipment: vec![0xFF; 24],
+    };
+    let packet = created.write(TextEncoding::Ascii).unwrap();
+    let fixture = include_str!("../../../tests/fixtures/gameserver/server-char-create-result-f301.hex");
+    assert_eq!(packet.as_bytes(), fixture_bytes(fixture).unwrap());
+}
