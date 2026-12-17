@@ -85,8 +85,6 @@ The world list comes from the `worlds` table, not from the file: each `mu-world`
 
 A new `listen`, `obfuscation`, `launcher_version`, `[limits]`, `[log]`, `[console]`, `[database]` or `[worlds]` needs a restart; `reload` says so. Without standard input (as a service) it keeps running.
 
-In a terminal the console is a line editor: arrows for the history, Tab to complete and list the commands, the rest of the command in gray (right arrow takes it), green for a command and red for a word that is not one. Without a terminal, or with `interactive = false` in `[console]`, it reads plain lines. `history_file` in `[console]` keeps the history between runs; `NO_COLOR` turns the colors off. Details in [registro.md](docs/specs/registro.md#la-consola).
-
 The log goes to standard error, and with `directory` in `[log]` also to one JSON file a day, ready for Grafana or CloudWatch agents. `level = "debug"` adds each connection, with the client's network but not its address. Details in [registro.md](docs/specs/registro.md).
 
 To try it without a client, ask for the list with `printf '\xc1\x04\xf4\x02' | nc 127.0.0.1 44405 | xxd`.
@@ -105,6 +103,24 @@ It does not play yet: it announces itself in the `worlds` table, renews its row 
 One `mu-world` runs per world number. A new one does not take a number that another renewed within `takeover_seconds`: it waits until that time runs out, or starts at once if the old one retired. If another `mu-world` takes the number later, this one stops. Keep `takeover_seconds` equal to `seen_within_seconds` of `mu-login`.
 
 `shutdown [seconds]` waits `longest_countdown_seconds` of `[shutdown]` at most; a longer wait is refused and the world keeps running.
+
+## Interactive console
+
+Both programs list their commands and arguments with `help`. In a terminal, press **Tab** on an empty line to browse, or type part of a command, action or description. In `mu-login`, try `account ` to see all five actions or `ban` to find `account ban <account> [days]`. In `mu-world`, type `s` to choose between `status` and `shutdown`.
+
+| Key | Action |
+|---|---|
+| ↑ / ↓ | Select a match. With the menu closed, browse history. |
+| Tab | Complete the selected command. Supply your own arguments. |
+| → | Finish a matching prefix at the end of the line. The footer shows the match when space allows. |
+| Esc | Close the menu and keep the line. |
+| Enter | Complete a command prefix, an action or its prefix, a one-letter correction to the command family, or a choice selected with ↑ / ↓. Otherwise submit the line as typed. A missing required argument keeps the line open. |
+
+Matches found only in a description or by letters in order require Tab or an explicit selection. For example, typing `stop` and pressing Enter reports an unknown command. In `mu-login`, `lift` highlights `account unban` first.
+
+Examples are for reference only. Check optional arguments before pressing Enter. A bare `shutdown` stops the world immediately and `account ban Nora` keeps the ban until you lift it. Enter passwords and personal codes only at their private prompts.
+
+In `[console]`, set `theme` to `"jade"` (default), `"violet"`, `"amber"` or `"mono"`. `NO_COLOR` disables colors. Set `history_file` to keep history between runs. Restart after changing these settings. Pipes and `interactive = false` use plain lines and require the full command. See [console details](docs/specs/registro.md#la-consola).
 
 ## Run it with Docker
 

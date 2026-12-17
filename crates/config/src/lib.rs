@@ -4,6 +4,7 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use runtime::ConsoleTheme;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -36,9 +37,20 @@ impl Default for LogConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct ConsoleConfig {
     pub interactive: bool,
+    #[serde(with = "ConsoleThemeDef")]
+    pub theme: ConsoleTheme,
     pub history_file: Option<PathBuf>,
     pub history_lines: NonZeroUsize,
     pub waiting_lines: NonZeroUsize,
+}
+
+#[derive(Deserialize)]
+#[serde(remote = "ConsoleTheme", rename_all = "lowercase")]
+enum ConsoleThemeDef {
+    Jade,
+    Violet,
+    Amber,
+    Mono,
 }
 
 const HISTORY_LINES: NonZeroUsize = match NonZeroUsize::new(1_000) {
@@ -50,6 +62,7 @@ impl Default for ConsoleConfig {
     fn default() -> Self {
         Self {
             interactive: true,
+            theme: ConsoleTheme::default(),
             history_file: None,
             history_lines: HISTORY_LINES,
             waiting_lines: HISTORY_LINES,
@@ -61,6 +74,7 @@ impl From<&ConsoleConfig> for runtime::ConsoleSettings {
     fn from(config: &ConsoleConfig) -> Self {
         Self {
             interactive: config.interactive,
+            theme: config.theme,
             history_file: config.history_file.clone(),
             history_lines: config.history_lines,
             waiting_lines: config.waiting_lines,

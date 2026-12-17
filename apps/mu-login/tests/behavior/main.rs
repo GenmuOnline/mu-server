@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod accounts;
 #[cfg(test)]
+mod console;
+#[cfg(test)]
 mod conversation;
 #[cfg(test)]
 mod limits;
@@ -10,3 +12,6 @@ mod limits;
 mod program;
 #[cfg(test)]
 mod support;
+#[cfg(test)]
+#[path = "../../../../tests/support/terminal.rs"]
+mod terminal;

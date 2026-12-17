@@ -21,5 +21,6 @@ tracing.workspace = true
 workspace = true
 
 [dev-dependencies]
+portable-pty.workspace = true
 sqlx = { workspace = true, features = ["postgres", "migrate", "macros", "runtime-tokio"] }
 tokio = { workspace = true, features = ["time", "io-util", "rt", "macros", "test-util"] }

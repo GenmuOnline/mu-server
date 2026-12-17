@@ -1,0 +1,196 @@
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use portable_pty::{Child, CommandBuilder, PtySize, native_pty_system};
+
+const WAIT: Duration = Duration::from_secs(10);
+const CURSOR_QUERY: &str = "\x1b[6n";
+const PAINT_START: &str = "\x1b[?2026h";
+const PAINT_END: &str = "\x1b[?2026l";
+const DATABASE_VARIABLE: &str = "MU_TERMINAL_TEST_DATABASE_URL";
+
+pub(super) struct Terminal {
+    child: Box<dyn Child + Send + Sync>,
+    input: Box<dyn Write + Send>,
+    output: Receiver<Vec<u8>>,
+    transcript: Vec<u8>,
+    prompt: String,
+    _scratch: Scratch,
+}
+
+impl Terminal {
+    pub(super) fn start(app: &str, binary: &str, config: &str, database_url: Option<&str>) -> Self {
+        let scratch = Scratch::new(app);
+        let config_path = scratch.0.join("server.toml");
+        std::fs::write(
+            &config_path,
+            format!("{config}\n[log]\nlevel = \"error\"\n[database]\nurl_env = \"{DATABASE_VARIABLE}\"\n"),
+        )
+        .expect("write terminal test config");
+
+        let mut command = CommandBuilder::new(binary);
+        command.arg("--config");
+        command.arg(config_path);
+        command.cwd(&scratch.0);
+        command.env("TERM", "xterm-256color");
+        command.env("NO_COLOR", "1");
+        command.env_remove("DATABASE_URL");
+        command.env_remove(DATABASE_VARIABLE);
+        if let Some(url) = database_url {
+            command.env(DATABASE_VARIABLE, url);
+        }
+
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: 29,
+                cols: 105,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("open pseudo-terminal");
+        let input = pair.master.take_writer().expect("open terminal input");
+        let output = read_terminal(pair.master.try_clone_reader().expect("open terminal output"));
+        let child = pair.slave.spawn_command(command).expect("start on terminal");
+        Self {
+            child,
+            input,
+            output,
+            transcript: Vec::new(),
+            prompt: format!("{app} ❯ "),
+            _scratch: scratch,
+        }
+    }
+
+    pub(super) fn send(&mut self, keys: &str) -> usize {
+        let since = self.transcript.len();
+        self.write(keys);
+        since
+    }
+
+    pub(super) fn expect_prompt(&mut self, since: usize, command: &str) -> String {
+        let expected = format!("{}{command}", self.prompt);
+        let screen = self.wait_for(since, &format!("prompt {expected:?}"), |output| {
+            let (complete, _) = output.rsplit_once(PAINT_END)?;
+            let (_, repaint) = complete.rsplit_once(PAINT_START)?;
+            let mut visible = repaint.split('\x1b').filter_map(printable_text);
+            visible.find(|line| *line == expected)?;
+            Some(visible.collect())
+        });
+        self.assert_running();
+        screen
+    }
+
+    pub(super) fn wait_for<T>(
+        &mut self,
+        since: usize,
+        description: &str,
+        mut find: impl FnMut(&str) -> Option<T>,
+    ) -> T {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let output = String::from_utf8_lossy(&self.transcript[since..]);
+            if let Some(result) = find(&output) {
+                return result;
+            }
+            assert!(
+                self.read_output(deadline.saturating_duration_since(Instant::now()))
+                    .is_ok(),
+                "expected {description} on the terminal"
+            );
+            assert!(Instant::now() < deadline, "timed out waiting for {description}");
+        }
+    }
+
+    pub(super) fn assert_running(&mut self) {
+        assert!(
+            self.child.try_wait().expect("check process status").is_none(),
+            "server stopped"
+        );
+    }
+
+    pub(super) fn expect_successful_exit(&mut self) {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if let Some(status) = self.child.try_wait().expect("check exit status") {
+                assert!(status.success(), "server exited with {status}");
+                return;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            assert!(!remaining.is_zero(), "server did not quit");
+            let poll = remaining.min(Duration::from_millis(10));
+            if self.read_output(poll) == Err(RecvTimeoutError::Disconnected) {
+                thread::sleep(poll);
+            }
+        }
+    }
+
+    fn write(&mut self, keys: &str) {
+        self.input.write_all(keys.as_bytes()).expect("write terminal input");
+        self.input.flush().expect("flush terminal input");
+    }
+
+    fn read_output(&mut self, timeout: Duration) -> Result<(), RecvTimeoutError> {
+        let start = self.transcript.len().saturating_sub(CURSOR_QUERY.len() - 1);
+        self.transcript.extend(self.output.recv_timeout(timeout)?);
+        let queries = self.transcript[start..]
+            .windows(CURSOR_QUERY.len())
+            .filter(|part| *part == CURSOR_QUERY.as_bytes())
+            .count();
+        for _ in 0..queries {
+            // Each interaction fits in the window, so the editor can start painting from its first row.
+            self.write("\x1b[1;1R");
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn read_terminal(mut reader: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = [0; 4096];
+        while let Ok(length @ 1..) = reader.read(&mut bytes) {
+            if sender.send(bytes[..length].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    receiver
+}
+
+fn printable_text(escape: &str) -> Option<&str> {
+    let text = if let Some(csi) = escape.strip_prefix('[') {
+        let (_, text) = csi.split_once(|character| ('@'..='~').contains(&character))?;
+        text
+    } else {
+        escape.get(1..)?
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(app: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("{app}-terminal-{}", std::process::id()));
+        std::fs::create_dir_all(&path).expect("create terminal test directory");
+        Self(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
