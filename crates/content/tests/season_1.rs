@@ -115,3 +115,16 @@ fn the_dark_lords_health_and_mana_match_the_gameserver_example() {
         .unwrap();
     assert_eq!([class.health, class.mana], [110.0, 60.0]);
 }
+
+#[test]
+fn the_dark_lord_grows_with_its_own_rates_and_uses_command_for_bp() {
+    let generation = load_season();
+    let class = generation
+        .classes
+        .iter()
+        .find(|class| class.key.0 == "dark_lord")
+        .unwrap();
+    assert_eq!([class.health_per_level, class.mana_per_level], [1.5, 1.0]);
+    assert_eq!([class.health_per_vitality, class.mana_per_energy], [2.0, 1.5]);
+    assert_eq!(class.bp_weights, [30, 20, 10, 15, 30]);
+}

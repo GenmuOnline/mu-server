@@ -56,6 +56,9 @@ let world = game::World::with_visibility(generation.maps, generation.visibility_
 | `visibility_update` | Generation, server | `simultaneous` (default) checks visibility after all steps due at the same time. `sequential` checks after each step |
 | `needs_a_character_of_level` | Class | Minimum level on the account. Set to 0 in the generation or server settings to allow creation without an existing character |
 | `health`, `mana` | Class | Starting values. The Dark Lord defaults to 110 health and 60 mana |
+| `health_per_level`, `mana_per_level` | Generation, per class | Required finite, nonnegative increases in maximum health and mana per level |
+| `health_per_vitality`, `mana_per_energy` | Generation, per class | Required finite, nonnegative increases per extra point of vitality and energy |
+| `bp_weights` | Generation, per class | Five required nonnegative integer percentages applied to strength, agility, vitality, energy and command, in that order |
 | `start_map`, `start_cell` | Class | Set both together. The cell must be walkable on that map |
 
 Two players walking in parallel just outside each other's view keep their distance. With `simultaneous` they stay out of view. With `sequential` they can briefly see each other if the trailing player moves first. Both modes process different step times separately.

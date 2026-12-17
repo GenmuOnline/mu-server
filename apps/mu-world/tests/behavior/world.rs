@@ -4,6 +4,7 @@ use protocol::Packet;
 use sqlx::PgPool;
 use storage::{Creation, NewCharacter};
 
+use crate::characters::Generation;
 use crate::login::{VERSION, start};
 use crate::program::Running;
 use crate::support::{Client, PASSWORD, WAIT, account, database_of};
@@ -343,6 +344,41 @@ async fn empty_mana_enters_as_one_point(pool: PgPool) {
     let entry = player.client.receive().await;
     // gObjSetCharacter raises empty mana to one on entry (user.cpp:1348–1351).
     assert_eq!(&entry.as_bytes()[30..34], &[1, 0, 20, 0]);
+}
+
+#[sqlx::test]
+async fn entry_uses_the_generations_growth_and_bp_weights(pool: PgPool) {
+    let generation = Generation::copy("resource-growth");
+    generation.write(
+        "content/classes.toml",
+        r#"[[class]]
+key = "dark_knight"
+strength = 28
+agility = 20
+vitality = 25
+energy = 10
+command = 0
+health = 110.0
+mana = 20.0
+start_map = 0
+start_cell = { x = 133, y = 127 }
+health_per_level = 5.0
+mana_per_level = 3.0
+health_per_vitality = 4.0
+mana_per_energy = 5.0
+bp_weights = [0, 100, 0, 0, 0]
+"#,
+    );
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("UPDATE characters SET level = 3, vitality = 29, energy = 12 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let running = start(&pool, "resource-growth", "", |config| generation.apply(config)).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.select("Knight").await;
+    let entry = player.client.receive().await;
+    assert_eq!(&entry.as_bytes()[26..38], &[110, 0, 136, 0, 20, 0, 36, 0, 10, 0, 20, 0]);
 }
 
 #[sqlx::test]
