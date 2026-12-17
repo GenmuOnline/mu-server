@@ -1037,7 +1037,7 @@ fn a_panic_in_one_connection_closes_only_that_one()
 - [x] **Paso 1:** un cliente de carga, con el apoyo de las pruebas: ingresa, entra y camina un paso cada 400 ms, como la [prueba de diciembre](../evidencia/prueba-de-carga/LEEME.md).
 - [x] **Paso 2:** correr con 800 y con 3000 jugadores en Lorencia, con cifrado y con la capa; 20 que no leen; 20 que mandan basura. Y 500 ingresos a la vez.
 - [x] **Paso 3:** anotar, con fecha y máquina: el 99 % del tiempo de respuesta, cuánto ocupa el hilo del mundo, la memoria, y cuánto tardan los ingresos. Compararlo con diciembre.
-- [x] **Paso 4:** se conservaron los tres topes del ejemplo. Reducir los mensajes por vuelta no mejoró el resultado y los cierres no indicaron saturación de la cola de salida ni exceso de pedidos por segundo.
+- [x] **Paso 4:** se conservaron los tres topes del ejemplo. Reducir los mensajes por vuelta no mejoró el resultado. Las [pruebas posteriores](../evidencia/etapa-2.md#pruebas-posteriores) aislaron desbordes en la cola TCP y cierres por caminatas pendientes. La variante de #86 agrega `listen_backlog` y la de #87 distingue esos cierres como `inbox full`.
 
 Los [resultados y límites de la medición](../evidencia/etapa-2.md) incluyen también las desconexiones. No tiene meta: cuántos jugadores tiene que aguantar un mundo lo dice el usuario.
 
