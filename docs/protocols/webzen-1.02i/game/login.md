@@ -31,4 +31,3 @@ Bytes sin cifrar, de `tests/fixtures/gameserver/client-login-f101.hex`:
 ```text
 C1 31 F1 01 88 AA D8 88 CF AB FC CF AB FC 88 AA D8 88 CF AB FC CF AB FC 81 60 00 01 31 30 32 30 39 4D 55 4C 4F 52 44 53 56 45 52 53 41 4F 31 30 32
 ```
-

@@ -34,4 +34,3 @@ Bytes sin cifrar, de `tests/fixtures/connectserver/client-select-world-99.hex`:
 ```text
 C1 06 F4 03 63 00
 ```
-

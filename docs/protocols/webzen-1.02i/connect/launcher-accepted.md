@@ -26,4 +26,3 @@ Bytes sin cifrar, de `tests/fixtures/connectserver/server-launcher-accepted.hex`
 ```text
 C1 04 02 00
 ```
-

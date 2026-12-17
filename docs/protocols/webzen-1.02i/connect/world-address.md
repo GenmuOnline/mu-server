@@ -27,4 +27,3 @@ Bytes sin cifrar, de `tests/fixtures/connectserver/server-world-address.hex`:
 ```text
 C1 16 F4 03 31 39 32 2E 30 2E 32 2E 31 30 00 00 00 00 00 00 5D DA
 ```
-

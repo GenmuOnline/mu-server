@@ -65,7 +65,6 @@ fn fields_table(message: &Message) -> String {
             out.push_str(&field_row(entry, "cada entrada, "));
         }
     }
-    out.push('\n');
     out
 }
 
@@ -111,10 +110,10 @@ fn field_row(field: &Field, prefix: &str) -> String {
 fn examples(message: &Message) -> String {
     let mut out = String::new();
     for (index, example) in message.example.iter().enumerate() {
-        let _ = writeln!(out, "## Ejemplo {}\n", index + 1);
+        let _ = writeln!(out, "\n## Ejemplo {}\n", index + 1);
         let _ = writeln!(
             out,
-            "Bytes sin cifrar, de `{}`:\n\n```text\n{}\n```\n",
+            "Bytes sin cifrar, de `{}`:\n\n```text\n{}\n```",
             example.source,
             example.bytes.trim()
         );

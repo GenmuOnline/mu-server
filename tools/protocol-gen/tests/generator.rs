@@ -126,6 +126,15 @@ fn writes_nothing_when_one_file_is_wrong() {
 }
 
 #[test]
+fn a_new_message_page_ends_without_an_extra_blank_line() {
+    let tree = Tree::new("page-ending").unwrap();
+    tree.message("good.toml", &message("Good", 1, "")).unwrap();
+    run(&tree.root, Mode::Write).unwrap();
+    let page = fs::read_to_string(tree.root.join("docs/protocols/test-profile/connect/good.md")).unwrap();
+    assert!(page.ends_with("|\n"), "{page:?}");
+}
+
+#[test]
 fn check_fails_after_a_generated_file_is_edited_by_hand() {
     let tree = Tree::new("check").unwrap();
     tree.message("good.toml", &message("Good", 1, "")).unwrap();

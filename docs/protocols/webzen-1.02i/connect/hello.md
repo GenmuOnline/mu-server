@@ -26,4 +26,3 @@ Bytes sin cifrar, de `tests/fixtures/connectserver/server-hello.hex`:
 ```text
 C1 04 00 01
 ```
-

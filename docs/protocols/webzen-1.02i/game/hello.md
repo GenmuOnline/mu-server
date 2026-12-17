@@ -28,4 +28,3 @@ Bytes sin cifrar, de `tests/fixtures/gameserver/server-hello-f100.hex`:
 ```text
 C1 0C F1 00 01 12 C0 31 30 32 30 39
 ```
-

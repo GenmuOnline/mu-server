@@ -28,4 +28,3 @@ Bytes sin cifrar, de `tests/fixtures/connectserver/client-launcher-0.97.02.hex`:
 ```text
 C1 06 05 00 61 02
 ```
-
