@@ -146,6 +146,8 @@ pub struct Message {
     pub evidence: Vec<String>,
     pub length: Option<usize>,
     #[serde(default)]
+    pub exact_length: bool,
+    #[serde(default)]
     pub encrypted: bool,
     #[serde(default)]
     pub manual: bool,

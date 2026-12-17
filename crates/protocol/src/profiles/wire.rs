@@ -36,6 +36,12 @@ pub enum ReadError {
         needed: usize,
         found: usize,
     },
+    #[error("{message} needs exactly {expected} bytes but has {found}")]
+    WrongLength {
+        message: &'static str,
+        expected: usize,
+        found: usize,
+    },
     #[error("{message} says {count} entries in {field} but carries {bytes} bytes of them")]
     WrongCount {
         message: &'static str,
@@ -125,6 +131,19 @@ impl<'a> Reader<'a> {
             });
         }
         Ok(Reader { message, bytes })
+    }
+
+    pub fn exact(packet: &'a Packet, message: &'static str, expected: usize) -> Result<Reader<'a>, ReadError> {
+        let reader = Self::new(packet, message, expected)?;
+        let found = reader.bytes.len();
+        if found != expected {
+            return Err(ReadError::WrongLength {
+                message,
+                expected,
+                found,
+            });
+        }
+        Ok(reader)
     }
 
     pub fn u8(&self, at: usize) -> u8 {
