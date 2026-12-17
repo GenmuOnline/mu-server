@@ -1,0 +1,257 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, name, class, level, experience, unspent_stat_points, strength, agility, vitality, energy,\n                    command, current_health, current_mana, zen, map_number, position_x, position_y, facing_direction,\n                    reputation, is_blocked\n             FROM characters\n             WHERE account_id = $1 AND lower(name) = lower($2) AND deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "class",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "class"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "level",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "level"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "experience",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "experience"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "unspent_stat_points",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "unspent_stat_points"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "strength",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "strength"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "agility",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "agility"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "vitality",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "vitality"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "energy",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "energy"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "command",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "command"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "current_health",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "current_health"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "current_mana",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "current_mana"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "zen",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "zen"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "map_number",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "map_number"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "position_x",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "position_x"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "position_y",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "position_y"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "facing_direction",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "facing_direction"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "reputation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "reputation"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "is_blocked",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "is_blocked"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2183eb4dd96b39413c3ff1606ec6993c523dc6c83c7a63cfb9d58f0cefe50724"
+}

@@ -2,7 +2,7 @@ use crate::database::Database;
 use crate::error::{StorageError, classify};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AccountId(i64);
+pub struct AccountId(pub(crate) i64);
 
 /// What the login needs to decide; the hashes are never printed.
 #[derive(Clone, PartialEq, Eq)]

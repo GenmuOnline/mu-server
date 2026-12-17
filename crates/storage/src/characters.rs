@@ -1,0 +1,398 @@
+use sqlx::PgConnection;
+
+use crate::accounts::AccountId;
+use crate::database::Database;
+use crate::error::{StorageError, classify};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CharacterId(pub(crate) i64);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharacterSummary {
+    pub id: CharacterId,
+    pub slot: u8,
+    pub name: String,
+    pub class: String,
+    pub level: u16,
+    pub is_blocked: bool,
+}
+
+#[derive(Debug)]
+pub struct NewCharacter {
+    pub name: String,
+    pub class: String,
+    pub strength: u16,
+    pub agility: u16,
+    pub vitality: u16,
+    pub energy: u16,
+    pub command: u16,
+    pub current_health: f32,
+    pub current_mana: f32,
+    pub map_number: u8,
+    pub position_x: u8,
+    pub position_y: u8,
+}
+
+#[derive(Debug)]
+pub struct StoredCharacter {
+    pub id: CharacterId,
+    pub name: String,
+    pub class: String,
+    pub level: u16,
+    pub experience: u64,
+    pub unspent_stat_points: u16,
+    pub strength: u16,
+    pub agility: u16,
+    pub vitality: u16,
+    pub energy: u16,
+    pub command: u16,
+    pub current_health: f32,
+    pub current_mana: f32,
+    pub zen: u64,
+    pub map_number: u8,
+    pub position_x: u8,
+    pub position_y: u8,
+    pub facing_direction: u8,
+    pub reputation: String,
+    pub is_blocked: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Creation {
+    Created(CharacterSummary),
+    NameTaken,
+    NoFreeSlot,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Deletion {
+    Deleted,
+    NotFound,
+    InUse,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Restoration {
+    Restored(CharacterSummary),
+    NotFound,
+    NoFreeSlot,
+}
+
+impl Database {
+    pub async fn list_characters(&self, account: AccountId) -> Result<Vec<CharacterSummary>, StorageError> {
+        sqlx::query_as!(
+            SummaryRow,
+            r#"SELECT id, slot AS "slot!", name, class, level, is_blocked
+               FROM characters
+               WHERE account_id = $1 AND deleted_at IS NULL
+               ORDER BY slot"#,
+            account.0,
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| classify("list_characters", &error))?
+        .into_iter()
+        .map(SummaryRow::read)
+        .collect()
+    }
+
+    pub async fn create_character(
+        &self,
+        account: AccountId,
+        character: &NewCharacter,
+        slots: u8,
+    ) -> Result<Creation, StorageError> {
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|error| classify("create_character", &error))?;
+        lock_account(&mut transaction, account).await?;
+        let Some(slot) = free_slot(&mut transaction, account, slots).await? else {
+            return Ok(Creation::NoFreeSlot);
+        };
+        let created = insert_character(&mut transaction, account, slot, character).await?;
+        let result = created
+            .map(SummaryRow::read)
+            .transpose()?
+            .map_or(Creation::NameTaken, Creation::Created);
+        transaction
+            .commit()
+            .await
+            .map_err(|error| classify("create_character", &error))?;
+        Ok(result)
+    }
+
+    pub async fn load_character(
+        &self,
+        account: AccountId,
+        name: &str,
+    ) -> Result<Option<StoredCharacter>, StorageError> {
+        sqlx::query_as!(
+            CharacterRow,
+            "SELECT id, name, class, level, experience, unspent_stat_points, strength, agility, vitality, energy,
+                    command, current_health, current_mana, zen, map_number, position_x, position_y, facing_direction,
+                    reputation, is_blocked
+             FROM characters
+             WHERE account_id = $1 AND lower(name) = lower($2) AND deleted_at IS NULL",
+            account.0,
+            name,
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| classify("load_character", &error))?
+        .map(CharacterRow::read)
+        .transpose()
+    }
+
+    pub async fn delete_character(&self, account: AccountId, name: &str) -> Result<Deletion, StorageError> {
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|error| classify("delete_character", &error))?;
+        lock_account(&mut transaction, account).await?;
+        let target = sqlx::query!(
+            r#"SELECT id, EXISTS (
+                   SELECT 1 FROM account_sessions WHERE character_id = characters.id
+               ) AS "in_use!"
+               FROM characters
+               WHERE account_id = $1 AND lower(name) = lower($2) AND deleted_at IS NULL"#,
+            account.0,
+            name,
+        )
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|error| classify("delete_character", &error))?;
+        let Some(target) = target else {
+            return Ok(Deletion::NotFound);
+        };
+        if target.in_use {
+            return Ok(Deletion::InUse);
+        }
+        sqlx::query!(
+            "UPDATE characters SET slot = NULL, deleted_at = statement_timestamp() WHERE id = $1",
+            target.id,
+        )
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| classify("delete_character", &error))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| classify("delete_character", &error))?;
+        Ok(Deletion::Deleted)
+    }
+
+    pub async fn restore_character(&self, name: &str, slots: u8) -> Result<Restoration, StorageError> {
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|error| classify("restore_character", &error))?;
+        let target = sqlx::query!(
+            "SELECT characters.id, characters.account_id
+             FROM characters
+             JOIN accounts ON accounts.id = characters.account_id
+             WHERE lower(characters.name) = lower($1) AND characters.deleted_at IS NOT NULL
+             FOR NO KEY UPDATE OF accounts",
+            name,
+        )
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|error| classify("restore_character", &error))?;
+        let Some(target) = target else {
+            return Ok(Restoration::NotFound);
+        };
+        if !lock_deleted_character(&mut transaction, target.id).await? {
+            return Ok(Restoration::NotFound);
+        }
+        let Some(slot) = free_slot(&mut transaction, AccountId(target.account_id), slots).await? else {
+            return Ok(Restoration::NoFreeSlot);
+        };
+        let restored = sqlx::query_as!(
+            SummaryRow,
+            r#"UPDATE characters SET slot = $2, deleted_at = NULL
+               WHERE id = $1
+               RETURNING id, slot AS "slot!", name, class, level, is_blocked"#,
+            target.id,
+            slot,
+        )
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(|error| classify("restore_character", &error))?
+        .read()?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| classify("restore_character", &error))?;
+        Ok(Restoration::Restored(restored))
+    }
+
+    pub async fn purge_deleted_characters(&self, older_than_days: u32) -> Result<u64, StorageError> {
+        let purged = sqlx::query!(
+            "DELETE FROM characters
+             WHERE deleted_at IS NOT NULL
+               AND extract(epoch FROM now()) - extract(epoch FROM deleted_at) > $1::bigint",
+            i64::from(older_than_days) * 86_400,
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(|error| classify("purge_deleted_characters", &error))?;
+        Ok(purged.rows_affected())
+    }
+}
+
+// Allocate and release slots while holding the same account lock, even when it has no characters.
+async fn lock_account(connection: &mut PgConnection, account: AccountId) -> Result<(), StorageError> {
+    sqlx::query_scalar!("SELECT id FROM accounts WHERE id = $1 FOR NO KEY UPDATE", account.0)
+        .fetch_optional(connection)
+        .await
+        .map_err(|error| classify("lock_account", &error))?;
+    Ok(())
+}
+
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "sqlx 0.9.1 generates one type-checking branch per bind in this 14-column insert"
+)]
+async fn insert_character(
+    connection: &mut PgConnection,
+    account: AccountId,
+    slot: i16,
+    character: &NewCharacter,
+) -> Result<Option<SummaryRow>, StorageError> {
+    sqlx::query_as!(
+        SummaryRow,
+        r#"INSERT INTO characters (account_id, slot, name, class, strength, agility, vitality, energy,
+                                    command, current_health, current_mana, map_number, position_x, position_y)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+           ON CONFLICT (lower(name)) DO NOTHING
+           RETURNING id, slot AS "slot!", name, class, level, is_blocked"#,
+        account.0,
+        slot,
+        character.name,
+        character.class,
+        i32::from(character.strength),
+        i32::from(character.agility),
+        i32::from(character.vitality),
+        i32::from(character.energy),
+        i32::from(character.command),
+        character.current_health,
+        character.current_mana,
+        i16::from(character.map_number),
+        i16::from(character.position_x),
+        i16::from(character.position_y),
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(|error| classify("create_character", &error))
+}
+
+async fn lock_deleted_character(connection: &mut PgConnection, id: i64) -> Result<bool, StorageError> {
+    let locked = sqlx::query_scalar!(
+        "SELECT id FROM characters WHERE id = $1 AND deleted_at IS NOT NULL FOR NO KEY UPDATE",
+        id,
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(|error| classify("restore_character", &error))?;
+    Ok(locked.is_some())
+}
+
+async fn free_slot(connection: &mut PgConnection, account: AccountId, slots: u8) -> Result<Option<i16>, StorageError> {
+    sqlx::query_scalar!(
+        r#"SELECT candidate::smallint AS "slot!"
+           FROM generate_series(0, $2::integer - 1) AS candidate
+           WHERE NOT EXISTS (
+               SELECT 1 FROM characters WHERE account_id = $1 AND slot = candidate
+           )
+           ORDER BY candidate
+           LIMIT 1"#,
+        account.0,
+        i32::from(slots),
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(|error| classify("free_character_slot", &error))
+}
+
+struct SummaryRow {
+    id: i64,
+    slot: i16,
+    name: String,
+    class: String,
+    level: i32,
+    is_blocked: bool,
+}
+
+impl SummaryRow {
+    fn read(self) -> Result<CharacterSummary, StorageError> {
+        Ok(CharacterSummary {
+            id: CharacterId(self.id),
+            slot: read_integer("slot", self.slot)?,
+            name: self.name,
+            class: self.class,
+            level: read_integer("level", self.level)?,
+            is_blocked: self.is_blocked,
+        })
+    }
+}
+
+struct CharacterRow {
+    id: i64,
+    name: String,
+    class: String,
+    level: i32,
+    experience: i64,
+    unspent_stat_points: i32,
+    strength: i32,
+    agility: i32,
+    vitality: i32,
+    energy: i32,
+    command: i32,
+    current_health: f32,
+    current_mana: f32,
+    zen: i64,
+    map_number: i16,
+    position_x: i16,
+    position_y: i16,
+    facing_direction: i16,
+    reputation: String,
+    is_blocked: bool,
+}
+
+impl CharacterRow {
+    fn read(self) -> Result<StoredCharacter, StorageError> {
+        Ok(StoredCharacter {
+            id: CharacterId(self.id),
+            name: self.name,
+            class: self.class,
+            level: read_integer("level", self.level)?,
+            experience: read_integer("experience", self.experience)?,
+            unspent_stat_points: read_integer("unspent_stat_points", self.unspent_stat_points)?,
+            strength: read_integer("strength", self.strength)?,
+            agility: read_integer("agility", self.agility)?,
+            vitality: read_integer("vitality", self.vitality)?,
+            energy: read_integer("energy", self.energy)?,
+            command: read_integer("command", self.command)?,
+            current_health: self.current_health,
+            current_mana: self.current_mana,
+            zen: read_integer("zen", self.zen)?,
+            map_number: read_integer("map_number", self.map_number)?,
+            position_x: read_integer("position_x", self.position_x)?,
+            position_y: read_integer("position_y", self.position_y)?,
+            facing_direction: read_integer("facing_direction", self.facing_direction)?,
+            reputation: self.reputation,
+            is_blocked: self.is_blocked,
+        })
+    }
+}
+
+fn read_integer<T: TryFrom<N>, N: Copy + std::fmt::Display>(column: &str, value: N) -> Result<T, StorageError> {
+    T::try_from(value)
+        .map_err(|_| StorageError::Failed(format!("characters.{column} holds {value}, which is out of range")))
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

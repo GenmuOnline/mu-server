@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE account_sessions\n             SET character_id = $2\n             WHERE token = $1 AND ($2::bigint IS NULL OR EXISTS (\n                 SELECT 1 FROM characters\n                 WHERE id = $2 AND account_id = account_sessions.account_id AND deleted_at IS NULL\n             ))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b412de11cf83ec5e70d3064f8b8860bad134056fae4d0ac881c3795f1690c4b0"
+}

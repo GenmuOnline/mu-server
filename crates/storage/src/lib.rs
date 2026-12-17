@@ -1,13 +1,17 @@
-//! The PostgreSQL database: connection, migrations and the queries about accounts and worlds.
+//! The PostgreSQL database: connection, migrations and the queries about accounts, worlds, characters and sessions.
 
 mod accounts;
+mod characters;
 mod database;
 mod error;
+mod sessions;
 mod worlds;
 
 pub use accounts::{AccountForLogin, AccountId, AccountSummary, Ban, NewAccount};
+pub use characters::{CharacterId, CharacterSummary, Creation, Deletion, NewCharacter, Restoration, StoredCharacter};
 pub use database::{Database, PoolLimits};
 pub use error::StorageError;
+pub use sessions::{Opening, SessionObservation, SessionToken, Takeover};
 pub use worlds::{
     Announcement, ListedWorld, Renewal, RowProblem, RunId, UnreadableWorld, WorldAnnouncement, WorldId, WorldList,
 };

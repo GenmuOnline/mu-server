@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE characters SET deleted_at = now() - CASE name\n                 WHEN 'Anna' THEN interval '31 days' ELSE interval '29 days' END WHERE deleted_at IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "ce2df81f9dcd6197b6e1fa2d13a5d51438d3249b0c60398c28aca438c6ece669"
+}
