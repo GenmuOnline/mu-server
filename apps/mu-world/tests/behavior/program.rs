@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -261,6 +261,33 @@ fn connect_client(address: SocketAddr) -> TcpStream {
     client.read_exact(&mut greeting).expect("receive the connect greeting");
     assert_eq!(greeting, *b"\xc1\x0c\xf1\x00\x01\x12\xc010209");
     client
+}
+
+#[sqlx::test]
+async fn a_configured_listen_backlog_keeps_ipv4_and_ipv6_greetings(pool: PgPool) {
+    for loopback in ["127.0.0.1:0", "[::1]:0"] {
+        let address = TcpListener::bind(loopback).unwrap().local_addr().unwrap();
+        let mut running = spawn("backlog", Some(&url_of(&pool)), |_| {
+            format!("{}\n[limits]\nlisten_backlog = 17\n", config_text(address))
+        });
+        wait_until_open(&pool).await;
+        drop(connect_client(address));
+        type_into(&mut running, "quit\n");
+        assert!(wait_for_exit(&mut running).success());
+    }
+}
+
+#[sqlx::test]
+async fn an_occupied_listener_port_leaves_the_world_closed(pool: PgPool) {
+    let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = occupied.local_addr().unwrap();
+    let mut running = spawn("busy-port", Some(&url_of(&pool)), |_| {
+        format!("{}\n[limits]\nlisten_backlog = 17\n", config_text(address))
+    });
+    assert!(!wait_for_exit(&mut running).success());
+    let error = read_stderr(&mut running);
+    assert!(error.contains(&format!("cannot listen on {address}")), "{error}");
+    assert_left_closed(&pool).await;
 }
 
 fn read_countdown_notice(client: &mut TcpStream) -> Vec<u8> {

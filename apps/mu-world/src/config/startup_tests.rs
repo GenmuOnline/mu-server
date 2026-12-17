@@ -73,6 +73,39 @@ fn rejects_obfuscation_in_a_build_without_it() {
 }
 
 #[test]
+fn existing_worlds_need_no_listen_backlog_setting() {
+    let example = without_obfuscation();
+    let original = example.replace("listen_backlog = 1024", "");
+    let previous = parse(&original).expect("valid previous configuration");
+    assert_eq!(previous.limits.listen_backlog.get(), 1024);
+    assert_eq!(previous.limits, parse(&example).expect("valid example").limits);
+}
+
+#[test]
+fn the_world_can_choose_its_listen_backlog_without_changing_admission() {
+    let example = without_obfuscation();
+    let default = parse(&example).expect("valid example");
+    for size in [1, 128, 2_147_483_647] {
+        let changed = example.replace("listen_backlog = 1024", &format!("listen_backlog = {size}"));
+        let world = parse(&changed).expect("supported listen backlog");
+        assert_eq!(world.limits.listen_backlog.get(), size);
+        assert_eq!(world.limits.connections, default.limits.connections);
+        assert_eq!(
+            world.limits.connections_per_address,
+            default.limits.connections_per_address
+        );
+    }
+}
+
+#[test]
+fn refuses_an_invalid_listen_backlog() {
+    for size in ["0", "-1", "2147483648"] {
+        let error = rejected_change("listen_backlog = 1024", &format!("listen_backlog = {size}"));
+        assert!(error.contains("listen_backlog") && error.contains(size), "{error}");
+    }
+}
+
+#[test]
 fn refuses_more_connections_than_the_profile_has_keys() {
     let error = rejected_change("connections = 10000", "connections = 27969");
     assert!(error.contains("limits.connections") && error.contains("27968"));

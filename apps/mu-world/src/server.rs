@@ -1,17 +1,20 @@
 //! The listening socket closes before the countdown. Connected players stay until it ends.
 
+use std::net::SocketAddr;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::{ClientLayer, Plain, TextEncoding};
 use runtime::{Connections, Limits, Service, Stats, Transport};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
 use crate::config::{Config, countdown_notice};
 use crate::session::{Clients, Services};
+
 pub(super) struct Server {
     clients: Clients,
     pub(super) presence: crate::presence::Presence,
@@ -22,9 +25,21 @@ pub(super) struct Server {
     drain_timeout: Duration,
 }
 
+fn listen(address: SocketAddr, backlog: NonZeroU32) -> std::io::Result<TcpListener> {
+    let socket = match address {
+        SocketAddr::V4(_) => TcpSocket::new_v4()?,
+        SocketAddr::V6(_) => TcpSocket::new_v6()?,
+    };
+    // On Windows SO_REUSEADDR can also take over an active listener.
+    #[cfg(not(windows))]
+    socket.set_reuseaddr(true)?;
+    socket.bind(address)?;
+    socket.listen(backlog.get())
+}
+
 impl Server {
-    pub(super) async fn start(config: &Config, services: Services, stats: Stats) -> std::io::Result<Self> {
-        let socket = TcpListener::bind(config.client.listen).await?;
+    pub(super) fn start(config: &Config, services: Services, stats: Stats) -> std::io::Result<Self> {
+        let socket = listen(config.client.listen, config.limits.listen_backlog)?;
         let clients = Clients::new();
         let accepting = CancellationToken::new();
         let shutdown = CancellationToken::new();
@@ -46,7 +61,11 @@ impl Server {
             accepting.clone(),
             shutdown.clone(),
         ));
-        info!(address = %config.client.listen, "listening for game clients");
+        info!(
+            address = %config.client.listen,
+            requested_backlog = config.limits.listen_backlog.get(),
+            "listening for game clients"
+        );
         let before_cleanup = config
             .shutdown
             .timeout_seconds
@@ -169,7 +188,7 @@ mod tests {
             (simulation.handle.clone(), run),
             game,
         );
-        let server = Server::start(&config, services, Stats::default()).await.unwrap();
+        let server = Server::start(&config, services, Stats::default()).unwrap();
         let mut client = TcpStream::connect(address).await.unwrap();
         client.read_exact(&mut [0; 12]).await.unwrap();
         let packet = protocol::profiles::webzen_1_02i::game::Notice { text: "x".repeat(240) }

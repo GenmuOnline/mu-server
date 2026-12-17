@@ -252,6 +252,8 @@ pub enum ConfigProblem {
         #[source]
         source: WriteError,
     },
+    #[error("limits.listen_backlog is {0}: listen accepts at most {max} pending connections", max = i32::MAX)]
+    ListenBacklogTooLarge(u32),
     #[error("limits.connections is {0}: the profile supports at most {MAX_CONNECTIONS} connections")]
     TooManyConnections(usize),
     #[error("login.concurrent_password_checks is {0}: it exceeds the supported limit")]
@@ -318,6 +320,10 @@ fn check(config: &Config) -> Result<(), ConfigProblem> {
         config.presence.leave_seconds.get(),
         config.client.text_encoding,
     )?;
+    let backlog = config.limits.listen_backlog.get();
+    if i32::try_from(backlog).is_err() {
+        return Err(ConfigProblem::ListenBacklogTooLarge(backlog));
+    }
     let connections = config.limits.connections.get();
     if connections > MAX_CONNECTIONS {
         return Err(ConfigProblem::TooManyConnections(connections));
