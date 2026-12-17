@@ -1,0 +1,18 @@
+# Only the values set here change for this server.
+step_milliseconds = 400
+visibility_update = "sequential"
+
+[[class]]
+key = "magic_gladiator"
+needs_a_character_of_level = 0   # no previous character required
+
+[[class]]
+key = "dark_lord"
+needs_a_character_of_level = 300
+health = 110.0
+mana = 60.0
+
+[[class]]
+key = "fairy_elf"
+start_map = 0
+start_cell = { x = 133, y = 127 }

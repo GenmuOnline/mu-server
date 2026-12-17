@@ -1,0 +1,14 @@
+step_milliseconds = 333
+max_step_milliseconds = 5000
+visibility_update = "simultaneous"
+view_cells = 15
+start_tolerance_cells = 3
+longest_path_steps = 14
+
+[[map]]
+number = 0
+terrain = "lorencia.cells"
+
+[[map]]
+number = 3
+terrain = "noria.cells"

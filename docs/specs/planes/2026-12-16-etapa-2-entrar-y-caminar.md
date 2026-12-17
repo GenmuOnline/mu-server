@@ -472,6 +472,7 @@ pub enum Direction { /* 0 to 7, numbered as the client does */ }
 pub struct Terrain;     impl Terrain { pub fn new(cells: Box<[u8; 65536]>) -> Terrain; pub fn can_walk(&self, cell: Cell) -> bool; pub fn is_safe(&self, cell: Cell) -> bool; }
 pub struct MapNumber(pub u8);
 pub struct ClassKey(pub String);
+pub enum VisibilityUpdate { Simultaneous, Sequential }
 pub struct MapRules { pub terrain: Terrain, pub view_cells: u8, pub step: Duration, pub start_tolerance_cells: u8, pub longest_path_steps: u8 }
 pub struct PlayerId;    // slot and use number: a late answer never reaches whoever took the slot
 pub struct Arrival { pub name: String, pub class: ClassKey, pub map: MapNumber, pub cell: Cell, pub facing: Direction }
@@ -485,6 +486,7 @@ pub enum Fact {
 }
 impl World {
     pub fn new(maps: BTreeMap<MapNumber, MapRules>) -> World;
+    pub fn with_visibility(maps: BTreeMap<MapNumber, MapRules>, visibility_update: VisibilityUpdate) -> World;
     pub fn enter(&mut self, arrival: Arrival, facts: &mut Vec<Fact>) -> Result<PlayerId, EnterError>;
     pub fn walk(&mut self, player: PlayerId, path: Path, now: Duration, facts: &mut Vec<Fact>);
     pub fn advance(&mut self, now: Duration, facts: &mut Vec<Fact>);   // the steps that are due
@@ -496,6 +498,7 @@ impl World {
 
 - Las direcciones son las del cliente: 0 (−1, −1), 1 (0, −1), 2 (1, −1), 3 (1, 0), 4 (1, 1), 5 (0, 1), 6 (−1, 1) y 7 (−1, 0).
 - Cada mapa es dueño de sus jugadores y de su grilla. El personaje avanza una celda por cada tiempo de paso; `Walking` avisa una vez, con la celda final.
+- `World::new` actualiza la vista después de aplicar todos los pasos del mapa que vencen en el mismo instante. `World::with_visibility` permite elegir además la actualización después de cada paso. Si vencieron pasos de distintos instantes, se procesan en orden y se conservan los cambios de vista entre ellos.
 - Al recibir un camino de un jugador vigente, se aplican primero todos los pasos con plazo cumplido de su mapa según el modo de visibilidad. El camino nuevo se valida desde la posición resultante.
 - Se rechaza todo camino que supere `longest_path_steps` antes de planificarlo. La primera generación admite hasta 14 pasos por pedido.
 - `WalkRefused` corrige al que hizo el pedido. Si el rechazo cancela una marcha en curso, los observadores que aún lo ven reciben `Walking` con la celda y la dirección actuales.
@@ -527,20 +530,25 @@ proptest! { fn whatever_the_paths_nobody_stands_on_a_blocked_cell(..) }
 
 **Archivos:** `crates/content/src/{lib,generation,maps,classes}.rs`, `crates/content/examples/import_terrain.rs`, `generations/season-1/generation.toml`, `generations/season-1/content/{maps,classes,characters}.toml`, `generations/season-1/content/maps/{lorencia,noria}.cells`
 
-**Usa:** `game::{MapNumber, MapRules, Terrain, ClassKey, Cell}`. **Deja listo:**
+**Usa:** `game::{MapNumber, MapRules, Terrain, ClassKey, Cell, VisibilityUpdate}`. **Deja listo:**
 
 ```rust
-pub struct Generation { pub name: String, pub protocol: String, pub maps: BTreeMap<MapNumber, MapRules>, pub classes: Vec<ClassData>, pub characters: CharacterRules }
+pub struct Generation { pub name: String, pub protocol: String, pub maps: BTreeMap<MapNumber, MapRules>, pub visibility_update: VisibilityUpdate, pub classes: Vec<ClassData>, pub characters: CharacterRules }
 pub struct ClassData { pub key: ClassKey, pub strength: u16, pub agility: u16, pub vitality: u16, pub energy: u16, pub command: u16,
                        pub health: f32, pub mana: f32, pub start_map: MapNumber, pub start_cell: Cell, pub needs_a_character_of_level: Option<u16> }
 pub struct CharacterRules { pub per_account: u8, pub name_pattern: String }
-pub fn load(folder: &Path) -> Result<Generation, ContentError>;     // the error says file, line and reason
+pub fn load(folder: &Path) -> Result<Generation, ContentError>;
+pub fn load_for_server(folder: &Path, settings: &Path) -> Result<Generation, ContentError>;
 ```
 
 - Un `.cells` son 256 líneas de 256 dígitos hexadecimales: los bits de cada celda de `Terrain<N>.att` que lee el servidor. `import_terrain` lo escribe a partir del original, que no se sube.
-- El Dark Lord nace con los números oficiales (error 28). Lo que cada clase pide para crearse es lo que muestra hoy el repack, según la tarea 1.
+- El Dark Lord tiene los cinco atributos del error 28. El usuario eligió 110 de vida y 60 de maná de la tabla del GameServer. Ambos valores se pueden ajustar por servidor.
+- `load` carga la generación. `load_for_server` aplica además un [archivo de ajustes](../../../config/content.example.toml) a esa instancia. Una referencia desconocida o un dato inválido da archivo, línea y motivo. Un fallo al leer un archivo da la ruta y el motivo. Los límites de creación se configuran por clase. El ejemplo base pide nivel 220 para Magic Gladiator y no exige otro personaje para Dark Lord. El nivel 0 elimina el requisito en la generación y en los ajustes del servidor.
+- La generación usa 333 ms por celda, redondeando el paso recto del cliente de 3 celdas por segundo. Cada servidor puede cambiar el intervalo. El intervalo base y los ajustes admiten desde 0 ms (movimiento inmediato) hasta el `max_step_milliseconds` que fija la generación (5000 ms en season-1). `longest_path_steps` limita la cantidad de pasos por pedido (14 en season-1). La elfa comienza en Noria (175, 112) y las demás clases en Lorencia (133, 127). Son celdas transitables dentro de las áreas de ingreso, elegidas para el ejemplo. Cada servidor puede indicar otro mapa y otra celda por clase.
+- `visibility_update` admite `"simultaneous"` (predeterminado) y `"sequential"`. La generación define el criterio en `content/maps.toml` y cada servidor puede cambiarlo en su archivo de ajustes. Al crear el mundo se pasa `generation.visibility_update` a `World::with_visibility`.
+- El lector y la simulación funcionan en memoria. La tarea 14b conectará los archivos con `mu-world`.
 
-- [ ] **Paso 1: pruebas que fallan**
+- [x] **Paso 1: pruebas que fallan**
 
 ```rust
 #[test] fn reads_the_generation()                                  // name "season-1", protocol "webzen-1.02i"
@@ -553,7 +561,7 @@ pub fn load(folder: &Path) -> Result<Generation, ContentError>;     // the error
 #[test] fn a_magic_gladiator_needs_a_character_of_level_220()
 ```
 
-- [ ] **Paso 2:** falla. **Paso 3:** implementar y convertir los dos mapas. **Paso 4:** pasa. **Paso 5:** anotar el Dark Lord en `docs/differences.md`; commit `content: the data of season 1`.
+- [x] **Paso 2:** falla. **Paso 3:** implementar y convertir los dos mapas. **Paso 4:** pasa. **Paso 5:** anotar el Dark Lord en `docs/differences.md`; commit `content: the data of season 1`.
 
 ### Tarea 12: `storage`, personajes y sesiones
 
@@ -744,7 +752,7 @@ fn does_not_start_when_another_world_has_its_name_and_says_why()
 
 **Archivos:** `apps/mu-world/src/{world_thread,…}.rs`, `config/mu-world.example.toml`, `Dockerfile`, `compose.yaml`, `README.md`
 
-**Usa:** `game::World`, `content::load`, `runtime::{serve, Outbox}`, y el `Registry` de la tarea 14. **Suma:** la sección `[world] generation`, `[client] obfuscation`, `version`, `serial` y `text_encoding = "windows-1252"`, y la orden `players`.
+**Usa:** `game::World`, `content::{load, load_for_server}`, `runtime::{serve, Outbox}`, y el `Registry` de la tarea 14. **Suma:** la sección `[world] generation`, `[client] obfuscation`, `version`, `serial` y `text_encoding = "windows-1252"`, y la orden `players`.
 
 ```rust
 pub enum ToWorld { Enter { arrival: Arrival, outbox: Outbox, entered: oneshot::Sender<Result<PlayerId, EnterError>> },
@@ -754,7 +762,9 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, std::thre
 ```
 
 - El hilo es un `std::thread` que lee con `blocking_recv`. Una tarea le manda `Time`. Cada hecho se pasa a paquetes (`profile.rs`) y va al `Outbox` de quien lo tiene que ver.
-- **Al arrancar:** además de lo de la tarea 14, leer la generación y borrar las sesiones propias, y recién entonces aceptar jugadores: el mundo le pasa al `Registry` que acepta (y cuántos tiene) por el `watch` de `Presence`.
+- **Al arrancar:** además de lo de la tarea 14, leer la generación, validarla contra el perfil de protocolo y borrar las sesiones propias, y recién entonces aceptar jugadores: el mundo le pasa al `Registry` que acepta (y cuántos tiene) por el `watch` de `Presence`.
+- Si hay una ruta de ajustes en `[world] content_settings`, aplicar ese archivo a la generación con `load_for_server`. Si la ruta falta, usar `load`. Una ruta configurada que no se puede leer impide el arranque. Pasar el modo de visibilidad efectivo a `World::with_visibility`.
+- **Capacidad del perfil:** `mu-world` rechaza al arrancar una generación cuyo `per_account` supere las plazas del perfil o cuyo `name_pattern` pueda admitir un nombre que exceda el campo en la codificación del servidor. Para `webzen-1.02i` son cinco plazas y un campo de nombre de diez bytes. El perfil aporta ambos límites.
 - **Al apagar** (`shutdown`, `quit`, Ctrl+C o `SIGTERM`): deja de aceptar, avisa la cuenta regresiva con un `0D`, cierra las conexiones, borra sus sesiones y retira el mundo (lo último ya lo hace la tarea 14). Con 60 s de límite.
 - **El texto que escribe el servidor** (los avisos) se convierte con `text_encoding` al arrancar. Si alguno no entra en esa codificación, el programa no arranca y dice cuál.
 - `compose.yaml`: el servicio `mu-world`, con `stop_grace_period: 90s` y `restart: unless-stopped`.
@@ -765,6 +775,8 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> (WorldHandle, std::thre
 #[test] fn rejects_a_text_encoding_it_does_not_know()               // "latin1"
 #[test] fn rejects_a_notice_its_text_encoding_cannot_write()        // "sesión" with ascii; the error names the notice
 #[test] fn rejects_obfuscation_in_a_build_without_it()
+#[test] fn applies_the_selected_servers_content_settings_on_startup()
+#[test] fn refuses_a_generation_the_protocol_cannot_carry()       // webzen-1.02i: 6 slots or a pattern allowing an 11-byte name
 #[test] fn a_player_gets_at_most_its_share_of_messages_per_turn()   // world_thread: the rest wait for the next turn
 // with the real program and the database
 fn clears_its_sessions_and_only_then_is_listed_open()
@@ -855,7 +867,7 @@ fn every_cut_is_logged_with_who_closed_and_the_last_message()
 **Usa:** `content::{ClassData, CharacterRules}`, `storage::{list_characters, create_character, delete_character, restore_character, purge_deleted_characters}`.
 
 - **Lista:** un registro de `0x22` bytes por personaje. Sin ítems todavía, el equipo va vacío. El byte 4 dice hasta qué clase se puede crear.
-- **Crear:** el nombre se lee con la codificación del servidor (tarea 13b) y cumple el patrón (`regex`); la clase existe y la cuenta cumple lo que pide; va al primer lugar libre. Resultados: 1 creado, 0 rechazado, 2 sin lugar.
+- **Crear:** el nombre se lee con la codificación del servidor (tarea 13b) y cumple el patrón (`regex`); antes de guardar, se comprueba que el nombre codificado con esa misma codificación quepa en el campo del perfil (10 bytes en `webzen-1.02i`); la clase existe y la cuenta cumple lo que pide; va al primer lugar libre. Resultados: 1 creado, 0 rechazado, 2 sin lugar.
 - **Borrar:** pide el código personal, comprobado como la contraseña. Es un borrado suave. Resultados: 1 borrado; código equivocado, el 2, que es lo que manda el GameServer (el cliente muestra lo mismo para cualquier otro número que no sea 0, 1 ni 3).
 - En `mu-login`: la orden `character restore <nombre>`, y una limpieza por día de lo borrado hace más de 30.
 
@@ -868,6 +880,7 @@ fn a_created_character_is_in_the_next_list()             // result 1, with its n
 fn the_sixth_character_has_no_place()                    // 2
 fn a_name_already_taken_or_outside_the_pattern_is_refused()   // 0: "tester" against "Tester"; two letters; a space
 fn webzen_and_gm_are_common_names()                      // "Webzen", "webzen1" and "GM" are created
+fn a_name_that_exceeds_the_encoded_field_is_not_saved()  // 0, measured in bytes in the server encoding
 fn a_name_with_an_accent_is_refused_by_the_pattern()     // 0: "José" in windows-1252; the connection stays
 fn a_magic_gladiator_needs_its_level_220_character()
 fn a_dark_lord_is_born_with_25_of_command()

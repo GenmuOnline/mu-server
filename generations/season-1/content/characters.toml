@@ -1,0 +1,2 @@
+per_account = 5
+name_pattern = "^[A-Za-z0-9]{3,10}$"

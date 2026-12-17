@@ -342,7 +342,8 @@ El servidor solo manda el número. **El texto sale del `Text.bmd` del cliente** 
 
 ### Dónde nace cada clase
 - **Todas, en el mismo lugar.** El DataServer crea cada personaje en el mapa 0 (Lorencia), celda (182, 128), dirección 0, sea cual sea la clase (leído, `ds_handlers.cpp`, `MX_CreateCharacter(… 0, 182, 128, 0)`). Esa celda es caminable y fuera de zona segura en `Terrain1.att` (valor 0).
-- **El Fairy Elf, en Noria.** Un Elf de menos de nivel 10 que no está en el mapa 3 (Noria) es mandado a la puerta 27 de `gate.txt`: mapa 3, entre las celdas (171,108) y (177,117) (leído, `gObjCheckXYMapTile`, `Seam_460da0`). Esa comprobación corre **en cada pedido de caminar**, no al entrar. Así, un Elf nuevo aparece en Lorencia y se lo manda a Noria en cuanto se mueve.
+- **Al entrar por primera vez**, el GameServer vuelve a elegir la posición para todo personaje de nivel menor que 6. La elfa va a Noria (mapa 3, X de 174 a 186, Y de 101 a 124). Las demás clases van a Lorencia (mapa 0, X de 130 a 150, Y de 116 a 136). Prueba hasta 50 veces con una celda al azar hasta encontrar una caminable. Se leyó en el repack `7253ea15`, `user.cpp:1232–1244` y `MapClass.cpp:22–25,72–99,143–174`. `DSProtocol.cpp:703,722–725` envía al cliente esa posición después de la selección.
+- **Al caminar**, una elfa de nivel inferior a 10 que esté fuera de Noria pasa por la puerta 27 hacia esa ciudad (X de 171 a 177, Y de 108 a 117). Es una comprobación aparte, en `gObjCheckXYMapTile` y `gate.txt`.
 - **Todos, a la puerta 17 si la celda no es válida.** Si el nivel no alcanza para el mapa (`MapMinUserLevel`), o la celda es pared u hueco (bits 4 u 8) y las cuatro celdas a 2 pasos también, el personaje va a la puerta 17: mapa 0, entre (133,118) y (151,135).
 
 ### Los números con que nace cada clase
@@ -355,18 +356,18 @@ Del GameServer (`DefaultClassInfo.cpp`, `Init`; leído). Son la vida y el maná 
 | Fairy Elf (2) | 22 | 25 | 20 | 15 | 80 | 30 |
 | Magic Gladiator (3) | 26 | 26 | 26 | 26 | 110 | 60 |
 
-**Hay un desacuerdo.** Con lo que el DataServer escribe en la base al crear (`ds_classdata.h`, recuperado de la memoria viva del DataServer del laboratorio), las fuerzas, agilidades, vitalidades y energías son las mismas, pero el maná de las últimas tres clases sale igual que la vida (110, 80 y 110). Es probable que sea un campo mal leído de esa memoria, pero no se resolvió cuál llega a la base.
+**El maná coincide en las cuatro clases.** La lectura anterior tomaba la vida máxima por el maná. La tabla corregida del DataServer en `dataserver/src/reconstructed/mfc-vc6/ds_classdata.h:12–14,27–31` distingue los campos y confirma los cuatro valores de arriba.
 
-**El Dark Lord no tiene números propios.** El DataServer saca la clase del byte del cliente (la clase por 16) y, si es mayor que 3, **la deja en 1**: el Dark Lord nace con los números y el equipo del Dark Knight, y queda un aviso «Class over value» en el registro (leído, `0x40ba4d`). El GameServer escribe una quinta clase con los mismos números que el Magic Gladiator en un vector de 4 lugares, así que escribe fuera de él. Es el error 28 del plan: el servidor nuevo nace con los números oficiales.
+**El Dark Lord no tiene números propios.** El DataServer saca la clase del byte del cliente (la clase por 16) y, si es mayor que 3, **la deja en 1**: el Dark Lord nace con los números y el equipo del Dark Knight, y queda un aviso «Class over value» en el registro (leído, `0x40ba4d`). El GameServer escribe una quinta clase con los mismos números que el Magic Gladiator en un vector de 4 lugares. El [error 28](../errores-del-1.02i.md) fija los cinco atributos propios del Dark Lord. Para la generación inicial el usuario eligió 110 de vida y 60 de maná de la tabla del GameServer. Son ajustes por servidor.
 
-**Lo que se pide para crear, y qué muestra hoy el repack:**
+**Lo que muestra el cliente.** MyDLL compara el nivel más alto de los personajes con los umbrales de `mx_config.ini`. Una cuenta vacía tiene máximo 0. Con un umbral de 1 hace falta al menos un personaje (`MyDLL-Research` en `56a39acd`, `clean-mydll/src/game/account/character_packets.cpp:49–57,79–90`).
 
 | Clase | El binario (`mx_config.ini` sin tocar) | El `mx_config.ini` del repack |
 |---|---|---|
-| Magic Gladiator (`Lv01`) | 220: el personaje de más nivel de la cuenta debe llegar a 220 | **1**: se puede crear siempre |
+| Magic Gladiator (`Lv01`) | 220 | **1** |
 | Dark Lord (`Lv02`) | 300 | **1** |
 
-El DataServer arma además un indicador de «alguna nivel ≥ 220» (`ds_handlers.cpp`), que es lo que cuenta el plan como «nivel para el Magic Gladiator: 220». **Personajes por cuenta: 5** (el DataServer da error 2 al sexto). El kit inicial: Dark Wizard nada; Dark Knight un Small Axe; Fairy Elf un Short Bow y flechas; Magic Gladiator una Short Sword y un Small Shield.
+**Lo que exige el servidor.** El DataServer calcula si la cuenta tiene un personaje de nivel 220 o superior y el GameServer lo exige para Magic Gladiator. Para Dark Lord no hay ese control ([creación de personajes](../servidores/dataserver.md)). Hay cinco lugares por cuenta. El DataServer da error 2 al sexto.
 
 ### El alcance de la vista de un jugador
 Un jugador ve a otro (jugador, monstruo, ítem) si (leído, `gObjCheckViewport`, `user.cpp`):
@@ -375,18 +376,26 @@ Un jugador ve a otro (jugador, monstruo, ítem) si (leído, `gObjCheckViewport`,
 
 La lista de vecinos de un jugador tiene 75 lugares y la de un monstruo, 20 (`VpPlayer2`). **No se midió en el cable** (con un jugador solo no hay con quién). El plan puede empezar con la caja de 15 y dejar el cuadrilátero para la tarea 23.
 
+**Cuándo cambia la lista de vecinos.** El repack `7253ea15` revisa el movimiento cada 300 ms y la vista cada 1000 ms, con temporizadores separados. Primero quita y agrega vecinos según las posiciones actuales y después envía los avisos. Se lee en `gameserver/src/reconstructed/win32-vc6/GameServer.cpp:134,141,370–383` y `user.cpp:278–324,8897–8917,9037–9050,9216–9238`. La versión integrada conserva esos temporizadores y pasadas (`integrated/win32-vc6/GameServer.cpp:139,146,375–388`).
+
+OpenMU `83d04c2` actualiza los sectores de interés según el destino antes de iniciar los pasos del personaje. El caminante actualiza después sus coordenadas y su orientación. Se lee en `src/GameLogic/PlayerMovement.cs:190–192`, `BucketAreaOfInterestManager.cs:84–121,138–143,170–198` y `Walker.cs:456–478`.
+
+**Deducción para dos jugadores que avanzan en paralelo.** Si ambos dan un paso en la misma pasada de movimiento del repack, la siguiente revisión de vista encuentra la misma distancia. Esto no se midió con dos clientes. En este proyecto, `simultaneous` agrupa los pasos que vencen juntos en cada mapa. Con `sequential` se revisa la vista tras cada paso y el orden puede producir apariciones breves. Ambos son criterios propios de la simulación.
+
 ### El tiempo por paso y el pedido más largo
-- **El GameServer controla dos tiempos distintos.** Al recibir, ignora sin contestar un pedido a menos de 100 ms del anterior (leído en `protocol.cpp:6262–6271`). En el cable hubo intervalos de 2 y 92 ms entre pedidos.
+- **El GameServer controla dos tiempos distintos.** Al recibir, ignora sin contestar un pedido a menos de 100 ms del último que superó ese control (leído en `protocol.cpp:6262–6271`). En el cable hubo intervalos de 2 y 92 ms entre pedidos.
 - **Avance del personaje.** En el repack `7253ea15`, `gameserver/src/reconstructed/win32-vc6/GameServer.cpp:141,370–371` programa una revisión cada 300 ms. En `user.cpp:278–317` avanza como máximo una celda cuando el tiempo desde el último avance supera 400 ms en línea recta o 520 ms en diagonal, sin efectos. Son umbrales leídos en el código. El intervalo efectivo entre pasos no se midió en el cliente.
 - **Desfase al comenzar.** OpenMU `83d04c2`, `src/GameLogic/PlayerMovement.cs:512–562`, mide la distancia euclídea al origen informado y puede adoptar esa celda si es transitable. Su tolerancia admite ajustes por demora y por redondeo. En este proyecto el límite lo fija el mapa. Para un recorrido con pasos se comprueban las celdas intermedias hasta el origen y todo el recorrido antes de cambiar la posición.
 - **El paso en el cliente.** MuRet `c77d676`, `Client/docs/research/06-render-escenas-y-ui.md:11664–11697`, calcula 3 celdas por segundo caminando en línea recta y 3,75 corriendo. Para caminar, OpenMU `83d04c2`, `PlayerMovement.cs:623–648`, da el mismo valor al dividir 100 unidades por 12 y multiplicar por 40 ms.
 - **El ritmo de los pedidos del cliente:** mediana de 0,35 s entre dos pedidos seguidos de un mismo recorrido (44 pares). No es un tiempo por paso: el cliente manda un camino por cada clic.
-- **El pedido más largo:** el cliente manda hasta 14 pasos (13 bytes con la cabecera). El GameServer acepta un nibble de hasta 15 pasos y lo cuenta una vez de más: con 15 llena un arreglo de 15 con 16 celdas (leído; *deducido* que es un desborde). El servidor nuevo corta en 14.
+- **El pedido más largo:** el cliente manda hasta 14 pasos (13 bytes con la cabecera). El GameServer acepta un nibble de hasta 15 pasos y lo cuenta una vez de más: con 15 llena un arreglo de 15 con 16 celdas (leído; *deducido* que es un desborde). La generación inicial fija 14 pasos en `longest_path_steps`. El lector interpreta el contador y comprueba que estén los bytes. `game` aplica el límite del mapa antes de aceptar el camino.
 
 ### Qué manda el GameServer cuando rechaza un camino
 **Lo mismo que cuando lo acepta, pero con la celda actual.** Si el fin del camino (`TX`, `TY`) está a 15 celdas o más del fin del camino anterior en X o en Y (`gObjPositionCheck`, `Seam_461800`), el GameServer vacía el camino y manda `D3` (el eco) **con la celda donde estaba**: el cliente vuelve a esa celda. No manda un aviso aparte. Hace lo mismo con un jugador en una zona que el camino no deja pasar (`m_SkillHarden`) y con el Blood Castle (manda además un `18` con la acción `0x66`). Si el pedido llega antes de 100 ms, o con el jugador revivendo (`RegenOk`), o teletransportándose, **no contesta nada**.
 
-**Lo que no revisa el GameServer:** que las celdas del camino sean caminables (paredes, huecos). Mira solo la celda de partida y las cuatro vecinas a 2 pasos (arriba). El servidor nuevo, según el plan, rechaza el camino que cruza una pared: es una diferencia con el 1.02i y va a [`differences.md`](../differences.md) cuando se implemente.
+En `protocol.cpp:6441–6467`, cuando falla la comprobación de distancia, también se envía la posición corregida a quienes observan al personaje. En este proyecto, el rechazo (`WalkRefused`) se envía al jugador. Si el rechazo interrumpe una caminata activa ya anunciada, cada observador actual recibe un `Walking` con la celda de parada y la orientación actual.
+
+**Lo que no revisa el GameServer:** que las celdas del camino sean caminables (paredes, huecos). Mira solo la celda de partida y las cuatro vecinas a 2 pasos (arriba). El servidor nuevo, según el plan, rechaza el camino que cruza una pared: la diferencia con el 1.02i se documenta en [`differences.md`](../../differences.md).
 
 ### Los bits de `Terrain<N>.att`
 El servidor lee 3 bytes de cabecera (`00 FF FF` en Lorencia: el primero no se usa y los otros dos son el ancho y el alto, 255 y 255, así que la columna 255 y la fila 255 cuentan como fuera del mapa) y 65 536 celdas de un byte, **por fila** (`celda = Y · 256 + X`), de `Terrain1.att` (65 539 bytes, SHA-256 `1cfcb78d…`). Lo que cuenta cada bit (leído, `MapClass.cpp`):
@@ -399,6 +408,13 @@ El servidor lee 3 bytes de cabecera (`00 FF FF` en Lorencia: el primero no se us
 | `0x08` | hueco o agua: no se camina | ninguna |
 
 Se camina si ni el 4 ni el 8 están prendidos (el 2, la ocupada, se tiene en cuenta aparte). Fuera del mapa (X o Y negativos, o mayores que el ancho o alto), la celda vale 4. Las otras 46 053 celdas valen 0.
+
+**Archivos de esta generación.** Los terrenos de Lorencia y Noria se convirtieron desde el original `data.rar`. En los dos casos, los bytes de cada archivo coinciden con los de `Terrains.zip` y las huellas coinciden con `Client/assets/ServerData.sha256` de MuRet `c77d676`. La huella de Lorencia es distinta de la del laboratorio usada para los recuentos anteriores. La relación entre archivo y número de mapa se lee en `GameMain.cpp:324–333`. La fila y la columna 255 son paredes en ambos archivos. En Lorencia, la celda (0, 0) es una pared: el primer byte después de la cabecera vale `0x04`.
+
+| Terreno | Mapa | SHA-256 del archivo recibido |
+|---|---|---|
+| `Terrain1.att` | Lorencia (0) | `89527d3955caf0484aef15d7d4139387436f436b26324cf78600fe6d4623c42c` |
+| `Terrain4.att` | Noria (3) | `362c93e110f92dcac7e0bb34269bf015f70c5441b12039058c50c2f47ee493a9` |
 
 ### Qué códigos de mundo sabe mostrar el `main.exe`
 La lista de mundos llega como `F4 06` (ya cubierta en la etapa 1). El cliente (`0x4c1860`) agrupa por `código / 20`: **25 grupos, de 0 a 24**, y los muestra por lugar en una tabla fija. **Solo se ve el grupo 20 y los que le siguen sin saltos** en el orden 20, 16, 15, 14, 13, 11, 19, 18, 17, 10, 9 a 0, 12; una lista sin el grupo 20 no muestra ningún botón. Los códigos del `main.exe` van de 400 a 419 para el grupo 20: **el mundo 0 del ConnectServer llega como 400** porque FoxAnti le suma 400 (los de 0 a 9 llevan 400; el delta depende de `(código + 1) / 11`). El nombre del grupo es el texto `540 + grupo` (el 559 para el 12, el 552 para el 19, el 1829 para el 20), y cada servidor se nombra con su número, `código % 20 + 1`. Un código de 500 o más lee la tabla fuera de la pila (Q-C62): el servidor nuevo no manda más de 499.
@@ -414,7 +430,7 @@ La lista de mundos llega como `F4 06` (ya cubierta en la etapa 1). El cliente (`
 6. **Lo que el cliente necesita al entrar:** el GameServer manda `F3 11` ×2, `26`, `27`, `03`, `A0` y `F3 30` junto con `F3 03` y `F3 10`. Si faltan algunos, el cliente quizá entre igual; **nunca se probó**. El plan de la tarea 6 solo nombra `F3 03`, `F3 10`, `F3 30`, `A0`, `12`, `14` y `D3`: conviene decidir con la tarea 18 qué más hay que mandar (por lo pronto, `26` y `27` para que el cliente tenga vida y maná).
 7. **Cuántos pasos por pedido y cuánta distancia caben antes de que el servidor lo rechace:** la regla de 15 celdas es del código; en el cable no hay ningún pedido rechazado.
 8. **El alcance de la vista:** el cuadrilátero sale de una cuenta hecha sobre constantes leídas.
-9. **Las vidas y manás de la tabla de clases:** el GameServer y el DataServer reconstruidos difieren en el maná del Dark Knight, el Elf y el Magic Gladiator.
+9. **El Dark Lord.** El DataServer le da 110 de vida y 20 de maná como al Dark Knight. En la tabla del GameServer figuran 110 y 60 (`DefaultClassInfo.cpp:24`). En OpenMU `83d04c2`, `ClassDarkLord.cs:37–43`, figuran 90 y 40. Ninguno de esos pares se confirmó con una creación en el cliente original.
 10. **Qué cambia MyDll en los demás paquetes** (`kShortPackets`, `kLongPackets`): el archivo `net/protocol_send.cpp` que cita `paquetes.md` no está en los repositorios del proyecto.
 11. **Que OpenMU coincida con las claves y la tabla XOR32:** lo afirma `paquetes.md`; acá no se repitió.
 12. **El Text.bmd de otros clientes:** los textos de arriba son los de este laboratorio.
