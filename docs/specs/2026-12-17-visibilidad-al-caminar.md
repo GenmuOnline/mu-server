@@ -30,3 +30,27 @@ y esperas reales. Los tiempos dependen de la máquina y quedan fuera de los
 criterios automáticos de aprobación.
 
 [Plan de trabajo y resultados](planes/2026-12-17-visibilidad-al-caminar.md)
+
+## Qué celdas revisar
+
+La grilla mantiene una lista ordenada por columna e identificador para cada
+fila ocupada. Para anunciar un camino busca el intervalo visible en cada fila
+y ordena los destinatarios por identificador. Un jugador ocupa una sola
+entrada. La inserción o el borrado puede desplazar al resto de su fila.
+Mientras quede alguien en ella, la lista conserva la memoria reservada. Al
+vaciarse la fila, la grilla la elimina.
+
+Al aplicar pasos con el mismo vencimiento, llamamos `R` al radio y `D` al
+mayor desplazamiento en cualquiera de los dos ejes. Para comparar dos
+jugadores A y B se mide la distancia por el eje de mayor diferencia, desde el
+origen de A hasta la posición **final** de B. Tanto la distancia inicial como
+la final de la pareja difieren de esa medida a lo sumo en `D`. Por eso sólo
+pueden cambiar las parejas cuya medida es mayor que `R − D` y menor o igual
+que `R + D`.
+
+La búsqueda descarta el cuadrado interior por fila y corta el exterior en el
+borde del mapa. Si `D` supera a `R` se incluye el centro. Con radio 15 y un
+paso de una celda, en el centro del mapa se consultan como máximo los
+ocupantes de 33² − 29² = 248 celdas. Sólo para esos candidatos se compara la
+vista exacta de antes y después. El orden de los vencimientos permite
+conservar el primer origen de cada caminante si el paso dura cero.
