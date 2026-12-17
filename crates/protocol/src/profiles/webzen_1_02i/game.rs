@@ -270,6 +270,38 @@ impl Hello {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keepalive {
+    pub tick: u32,
+    pub attack_speed: u16,
+    pub magic_speed: u16,
+}
+
+impl Keepalive {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("Keepalive", Kind::C3, 12, 0x0e, None);
+        writer.u32_le(4, self.tick);
+        writer.u16_le(8, self.attack_speed);
+        writer.u16_le(10, self.magic_speed);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x0e, None) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "Keepalive", 12)?;
+        let tick = reader.u32_le(4);
+        let attack_speed = reader.u16_le(8);
+        let magic_speed = reader.u16_le(10);
+        Ok(Some(Self {
+            tick,
+            attack_speed,
+            magic_speed,
+        }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginResult {
     pub result: u8,
 }
@@ -561,6 +593,7 @@ pub use super::walk::Walk;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientMessage {
     CharacterListRequest(CharacterListRequest),
+    Keepalive(Keepalive),
     Login(Login),
     SelectCharacter(SelectCharacter),
     Walk(Walk),
@@ -568,8 +601,9 @@ pub enum ClientMessage {
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 4] = [
+const CLIENT_READERS: [ClientReader; 5] = [
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
+    |packet, _| Ok(Keepalive::read(packet)?.map(ClientMessage::Keepalive)),
     |packet, client_encoding| Ok(Login::read(packet, client_encoding)?.map(ClientMessage::Login)),
     |packet, client_encoding| Ok(SelectCharacter::read(packet, client_encoding)?.map(ClientMessage::SelectCharacter)),
     |packet, _| {

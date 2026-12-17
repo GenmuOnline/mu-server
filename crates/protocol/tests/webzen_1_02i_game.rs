@@ -5,8 +5,9 @@ use protocol::Packet;
 use protocol::TextEncoding;
 use protocol::profiles::Secret;
 use protocol::profiles::webzen_1_02i::game::{
-    CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage, EnterWorld, Hello, Login, LoginResult,
-    Moved, ObjectsDisappear, ObjectsDisappearObject, PlayersAppear, PlayersAppearPlayer, SelectCharacter, Walk, read,
+    CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage, EnterWorld, Hello, Keepalive, Login,
+    LoginResult, Moved, ObjectsDisappear, ObjectsDisappearObject, PlayersAppear, PlayersAppearPlayer, SelectCharacter,
+    Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -181,6 +182,84 @@ fn hello_example_1_writes_as_its_bytes() {
     assert_eq!(
         value.write().unwrap().as_bytes(),
         [0xc1, 0x0c, 0xf1, 0x00, 0x01, 0x12, 0xc0, 0x31, 0x30, 0x32, 0x30, 0x39]
+    );
+}
+
+#[test]
+fn keepalive_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x0c, 0x0e, 0x00, 0x6a, 0xcc, 0x00, 0x01, 0x28, 0x03, 0x68, 0x02]).unwrap();
+    assert_eq!(
+        Keepalive::read(&packet),
+        Ok(Some(Keepalive {
+            tick: 16829546,
+            attack_speed: 808,
+            magic_speed: 616
+        }))
+    );
+}
+
+#[test]
+fn keepalive_example_1_writes_as_its_bytes() {
+    let value = Keepalive {
+        tick: 16829546,
+        attack_speed: 808,
+        magic_speed: 616,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x0c, 0x0e, 0x00, 0x6a, 0xcc, 0x00, 0x01, 0x28, 0x03, 0x68, 0x02]
+    );
+}
+
+#[test]
+fn keepalive_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x0c, 0x0e, 0x00, 0x6a, 0xcc, 0x00, 0x01, 0x28, 0x03, 0x68, 0x02]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::Keepalive(Keepalive {
+            tick: 16829546,
+            attack_speed: 808,
+            magic_speed: 616
+        })))
+    );
+}
+
+#[test]
+fn keepalive_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x0c, 0x0e, 0x00, 0x3d, 0x61, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00]).unwrap();
+    assert_eq!(
+        Keepalive::read(&packet),
+        Ok(Some(Keepalive {
+            tick: 16802109,
+            attack_speed: 0,
+            magic_speed: 0
+        }))
+    );
+}
+
+#[test]
+fn keepalive_example_2_writes_as_its_bytes() {
+    let value = Keepalive {
+        tick: 16802109,
+        attack_speed: 0,
+        magic_speed: 0,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x0c, 0x0e, 0x00, 0x3d, 0x61, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00]
+    );
+}
+
+#[test]
+fn keepalive_example_2_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x0c, 0x0e, 0x00, 0x3d, 0x61, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::Keepalive(Keepalive {
+            tick: 16802109,
+            attack_speed: 0,
+            magic_speed: 0
+        })))
     );
 }
 

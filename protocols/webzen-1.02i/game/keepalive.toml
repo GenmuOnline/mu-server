@@ -1,0 +1,38 @@
+message   = "Keepalive"
+direction = "client-to-server"
+header    = "C1"
+code      = 0x0E
+encrypted = true
+status    = "verified"
+sent_when = "El cliente sigue conectado al mundo, haya ingresado o no."
+effect    = "El servidor renueva el plazo de inactividad. Las velocidades son cero mientras no hay personaje."
+evidence  = ["docs/specs/evidencia/gameserver.md", "main.exe 0x4bee60", "main.exe 0x4af4e0"]
+
+[[field]]
+at   = 3
+type = "hole"
+
+[[field]]
+at   = 4
+type = "u32-le"
+name = "tick"
+
+[[field]]
+at   = 8
+type = "u16-le"
+name = "attack_speed"
+
+[[field]]
+at   = 10
+type = "u16-le"
+name = "magic_speed"
+
+[[example]]
+source = "tests/fixtures/gameserver/client-keepalive-0e.hex"
+bytes  = "C1 0C 0E 00 6A CC 00 01 28 03 68 02"
+value  = { tick = 0x0100CC6A, attack_speed = 0x0328, magic_speed = 0x0268 }
+
+[[example]]
+source = "tests/fixtures/gameserver/client-keepalive-0e-first.hex"
+bytes  = "C1 0C 0E 00 3D 61 00 01 00 00 00 00"
+value  = { tick = 0x0100613D, attack_speed = 0, magic_speed = 0 }
