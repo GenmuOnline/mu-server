@@ -313,7 +313,9 @@ impl Presence {
             self.0
                 .database
                 .take_over_for_run(account.id, (self.0.world_id, self.0.run), observation, || {
-                    cancelled.is_cancelled() || transfer_closed(current.as_ref())
+                    cancelled.is_cancelled()
+                        || transfer_closed(current.as_ref())
+                        || permit.as_ref().is_some_and(|place| !place.can_transfer())
                 }),
         )
         .await?;

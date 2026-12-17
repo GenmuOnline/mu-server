@@ -18,7 +18,9 @@ mod credentials;
 #[path = "../../../tests/shared/wire.rs"]
 mod wire;
 
+mod admission;
 mod periodic;
+mod reconcile;
 mod reentry;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -142,8 +144,22 @@ async fn start_with_config(
     outbox_bytes: usize,
     mut config: super::Config,
 ) -> Result<(Server, Simulation, SocketAddr, storage::AccountId), Box<dyn std::error::Error>> {
-    config.limits.outbox_bytes = outbox_bytes;
     config.world.max_players = std::num::NonZeroU32::MIN;
+    let registry = watch::channel(Presence {
+        player_count: 0,
+        is_accepting_players: true,
+    })
+    .0;
+    start_with_admission(pool, outbox_bytes, config, registry).await
+}
+
+async fn start_with_admission(
+    pool: sqlx::PgPool,
+    outbox_bytes: usize,
+    mut config: super::Config,
+    registry: watch::Sender<Presence>,
+) -> Result<(Server, Simulation, SocketAddr, storage::AccountId), Box<dyn std::error::Error>> {
+    config.limits.outbox_bytes = outbox_bytes;
     assert!(config.client.obfuscation);
     config.client.listen = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
     let (database, run) = announced_world(&pool, &config).await?;
@@ -164,11 +180,6 @@ async fn start_with_config(
     let simulation = Simulation::start(&config, &mut generation)?;
     let world = simulation.handle.clone();
     let game = GameServices::new(&config, &generation, database.clone(), world.clone())?;
-    let registry = watch::channel(Presence {
-        player_count: 0,
-        is_accepting_players: true,
-    })
-    .0;
     let services = Services::new(&config, registry, database, (world, run), Arc::new(game));
     let server = Server::start(&config, services, Stats::default())?;
     Ok((server, simulation, config.client.listen, account))

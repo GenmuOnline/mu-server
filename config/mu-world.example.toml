@@ -51,6 +51,7 @@ duplicate_notice = "Another login to this account was refused"
 
 [registry]
 renew_seconds = 10               # how often the world says in the database that it is alive
+close_after_seconds = 30         # pause new admissions after this long without a confirmed renewal
 takeover_seconds = 30            # another mu-world with this number waits while this one renewed within this time; the same as mu-login's seen_within_seconds
 
 [supervision]
