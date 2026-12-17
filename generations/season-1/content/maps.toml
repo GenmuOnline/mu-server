@@ -1,0 +1,12 @@
+step_milliseconds = 333
+visibility_update = "simultaneous"
+view_cells = 15
+start_tolerance_cells = 3
+
+[[map]]
+number = 0
+terrain = "lorencia.cells"
+
+[[map]]
+number = 3
+terrain = "noria.cells"

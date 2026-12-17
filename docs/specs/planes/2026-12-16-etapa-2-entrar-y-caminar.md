@@ -472,6 +472,7 @@ pub enum Direction { /* 0 to 7, numbered as the client does */ }
 pub struct Terrain;     impl Terrain { pub fn new(cells: Box<[u8; 65536]>) -> Terrain; pub fn can_walk(&self, cell: Cell) -> bool; pub fn is_safe(&self, cell: Cell) -> bool; }
 pub struct MapNumber(pub u8);
 pub struct ClassKey(pub String);
+pub enum VisibilityUpdate { Simultaneous, Sequential }
 pub struct MapRules { pub terrain: Terrain, pub view_cells: u8, pub step: Duration, pub start_tolerance_cells: u8 }
 pub struct PlayerId;    // slot and use number: a late answer never reaches whoever took the slot
 pub struct Arrival { pub name: String, pub class: ClassKey, pub map: MapNumber, pub cell: Cell, pub facing: Direction }
@@ -485,6 +486,7 @@ pub enum Fact {
 }
 impl World {
     pub fn new(maps: BTreeMap<MapNumber, MapRules>) -> World;
+    pub fn with_visibility(maps: BTreeMap<MapNumber, MapRules>, visibility_update: VisibilityUpdate) -> World;
     pub fn enter(&mut self, arrival: Arrival, facts: &mut Vec<Fact>) -> Result<PlayerId, EnterError>;
     pub fn walk(&mut self, player: PlayerId, path: Path, now: Duration, facts: &mut Vec<Fact>);
     pub fn advance(&mut self, now: Duration, facts: &mut Vec<Fact>);   // the steps that are due
@@ -496,6 +498,7 @@ impl World {
 
 - Las direcciones son las del cliente: 0 (−1, −1), 1 (0, −1), 2 (1, −1), 3 (1, 0), 4 (1, 1), 5 (0, 1), 6 (−1, 1) y 7 (−1, 0).
 - Cada mapa es dueño de sus jugadores y de su grilla. El personaje avanza una celda por cada tiempo de paso; `Walking` avisa una vez, con la celda final.
+- `World::new` actualiza la vista después de aplicar todos los pasos del mapa que vencen en el mismo instante. `World::with_visibility` permite elegir además la actualización después de cada paso. Si vencieron pasos de distintos instantes, se procesan en orden y se conservan los cambios de vista entre ellos.
 
 - [x] **Paso 1: pruebas que fallan**
 
@@ -520,20 +523,25 @@ proptest! { fn whatever_the_paths_nobody_stands_on_a_blocked_cell(..) }
 
 **Archivos:** `crates/content/src/{lib,generation,maps,classes}.rs`, `crates/content/examples/import_terrain.rs`, `generations/season-1/generation.toml`, `generations/season-1/content/{maps,classes,characters}.toml`, `generations/season-1/content/maps/{lorencia,noria}.cells`
 
-**Usa:** `game::{MapNumber, MapRules, Terrain, ClassKey, Cell}`. **Deja listo:**
+**Usa:** `game::{MapNumber, MapRules, Terrain, ClassKey, Cell, VisibilityUpdate}`. **Deja listo:**
 
 ```rust
-pub struct Generation { pub name: String, pub protocol: String, pub maps: BTreeMap<MapNumber, MapRules>, pub classes: Vec<ClassData>, pub characters: CharacterRules }
+pub struct Generation { pub name: String, pub protocol: String, pub maps: BTreeMap<MapNumber, MapRules>, pub visibility_update: VisibilityUpdate, pub classes: Vec<ClassData>, pub characters: CharacterRules }
 pub struct ClassData { pub key: ClassKey, pub strength: u16, pub agility: u16, pub vitality: u16, pub energy: u16, pub command: u16,
                        pub health: f32, pub mana: f32, pub start_map: MapNumber, pub start_cell: Cell, pub needs_a_character_of_level: Option<u16> }
 pub struct CharacterRules { pub per_account: u8, pub name_pattern: String }
-pub fn load(folder: &Path) -> Result<Generation, ContentError>;     // the error says file, line and reason
+pub fn load(folder: &Path) -> Result<Generation, ContentError>;
+pub fn load_for_server(folder: &Path, settings: &Path) -> Result<Generation, ContentError>;
 ```
 
 - Un `.cells` son 256 líneas de 256 dígitos hexadecimales: los bits de cada celda de `Terrain<N>.att` que lee el servidor. `import_terrain` lo escribe a partir del original, que no se sube.
-- El Dark Lord nace con los números oficiales (error 28). Lo que cada clase pide para crearse es lo que muestra hoy el repack, según la tarea 1.
+- El Dark Lord tiene los cinco atributos del error 28. El usuario eligió 110 de vida y 60 de maná de la tabla del GameServer. Ambos valores se pueden ajustar por servidor.
+- `load` carga la generación. `load_for_server` aplica además un [archivo de ajustes](../../../config/content.example.toml) a esa instancia. Una referencia desconocida o un dato inválido da archivo, línea y motivo. Los límites de creación se configuran por clase. El ejemplo base pide nivel 220 para Magic Gladiator y no exige otro personaje para Dark Lord. Un ajuste de nivel 0 elimina el requisito.
+- La generación usa 333 ms por celda, redondeando el paso recto del cliente de 3 celdas por segundo. Cada servidor puede cambiar el intervalo. La elfa comienza en Noria (175, 112) y las demás clases en Lorencia (133, 127). Son celdas transitables dentro de las áreas de ingreso, elegidas para el ejemplo. Cada servidor puede indicar otro mapa y otra celda por clase.
+- `visibility_update` admite `"simultaneous"` (predeterminado) y `"sequential"`. La generación define el criterio en `content/maps.toml` y cada servidor puede cambiarlo en su archivo de ajustes. Al crear el mundo se pasa `generation.visibility_update` a `World::with_visibility`.
+- El lector y la simulación funcionan en memoria. La tarea 14b conectará los archivos con `mu-world`.
 
-- [ ] **Paso 1: pruebas que fallan**
+- [x] **Paso 1: pruebas que fallan**
 
 ```rust
 #[test] fn reads_the_generation()                                  // name "season-1", protocol "webzen-1.02i"
@@ -546,7 +554,7 @@ pub fn load(folder: &Path) -> Result<Generation, ContentError>;     // the error
 #[test] fn a_magic_gladiator_needs_a_character_of_level_220()
 ```
 
-- [ ] **Paso 2:** falla. **Paso 3:** implementar y convertir los dos mapas. **Paso 4:** pasa. **Paso 5:** anotar el Dark Lord en `docs/differences.md`; commit `content: the data of season 1`.
+- [x] **Paso 2:** falla. **Paso 3:** implementar y convertir los dos mapas. **Paso 4:** pasa. **Paso 5:** anotar el Dark Lord en `docs/differences.md`; commit `content: the data of season 1`.
 
 ### Tarea 12: `storage`, personajes y sesiones
 

@@ -15,6 +15,39 @@ You need [rustup](https://rustup.rs); `rust-toolchain.toml` picks the Rust versi
 cargo test
 ```
 
+## Test movement and generation data
+
+```sh
+cargo test --locked -p game -p content --all-targets
+```
+
+`game` runs movement and visibility in memory. The caller supplies elapsed time through `World::advance`. Each map has its own terrain, players and view grid. The tests run without a database or client.
+
+`content::load` reads [season-1](generations/season-1/) from a directory. The generation defines its protocol, maps, character rules and starting values. To share terrain files across servers, pass the same generation directory and a separate TOML path to `content::load_for_server`. See [the server example](config/content.example.toml). Each call applies the supplied settings to a fresh generation. An explicit settings path must exist. Pass both fields to the world so it uses the selected visibility rule.
+
+```rust
+let generation = content::load_for_server(folder, settings)?;
+let world = game::World::with_visibility(generation.maps, generation.visibility_update);
+```
+
+| Setting | Scope | Meaning |
+|---|---|---|
+| `step_milliseconds` | Server | Time per cell on all maps. Zero applies the whole walk immediately |
+| `visibility_update` | Server | `simultaneous` (default) checks visibility after all steps due at the same time. `sequential` checks after each step |
+| `needs_a_character_of_level` | Class | Minimum level on the account. Set to 0 to remove a requirement |
+| `health`, `mana` | Class | Starting values. The Dark Lord defaults to 110 health and 60 mana |
+| `start_map`, `start_cell` | Class | Set both together. The cell must be walkable on that map |
+
+Two players walking in parallel just outside each other's view keep their distance. With `simultaneous` they stay out of view. With `sequential` they can briefly see each other if the trailing player moves first. Both modes process different step times separately.
+
+The current `mu-world` program only registers the world. The libraries can be tested independently until the game loop is connected.
+
+To convert a terrain file you supply, run the importer with an input path and a new output path. The importer writes a temporary file and creates a hard link to the completed terrain. Choose a directory on a filesystem that supports hard links. An interrupted import can leave a `.part` file. You can retry the import without overwriting an existing terrain. The output contains 256 rows of 256 hexadecimal digits. Keep the original file outside the repository.
+
+```sh
+cargo run --locked -p content --example import_terrain -- /path/to/Terrain1.att /path/to/lorencia.cells
+```
+
 ## Run `mu-login`
 
 ```sh

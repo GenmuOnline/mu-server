@@ -1,0 +1,71 @@
+//! Generation data and server content settings.
+#![deny(missing_docs)]
+
+mod classes;
+mod generation;
+mod maps;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::de::DeserializeOwned;
+use thiserror::Error;
+use toml::Spanned;
+
+pub use classes::ClassData;
+pub use generation::{CharacterRules, Generation, load, load_for_server};
+
+/// A generation or settings file could not be read or contained invalid data.
+#[derive(Debug, Error)]
+#[error("{}:{line}: {reason}", path.display())]
+pub struct ContentError {
+    path: PathBuf,
+    line: usize,
+    reason: String,
+}
+
+impl ContentError {
+    fn new(path: &Path, line: usize, reason: impl Into<String>) -> Self {
+        Self {
+            path: path.to_owned(),
+            line,
+            reason: reason.into(),
+        }
+    }
+}
+
+struct Source {
+    path: PathBuf,
+    text: String,
+}
+
+impl Source {
+    fn open(path: PathBuf) -> Result<Self, ContentError> {
+        let bytes = fs::read(&path).map_err(|error| ContentError::new(&path, 1, error.to_string()))?;
+        let text = String::from_utf8(bytes).map_err(|error| {
+            let offset = error.utf8_error().valid_up_to();
+            let line = line_at(error.as_bytes(), offset);
+            ContentError::new(&path, line, format!("invalid UTF-8 at byte offset {offset}"))
+        })?;
+        Ok(Self { path, text })
+    }
+
+    fn parse<T: DeserializeOwned>(&self) -> Result<T, ContentError> {
+        toml::from_str(&self.text).map_err(|error| {
+            let start = error.span().map_or(0, |span| span.start);
+            self.error_at(start, error.message())
+        })
+    }
+
+    fn wrong<T>(&self, value: &Spanned<T>, reason: impl Into<String>) -> ContentError {
+        self.error_at(value.span().start, reason)
+    }
+
+    fn error_at(&self, offset: usize, reason: impl Into<String>) -> ContentError {
+        ContentError::new(&self.path, line_at(self.text.as_bytes(), offset), reason)
+    }
+}
+
+fn line_at(bytes: &[u8], offset: usize) -> usize {
+    bytes.iter().take(offset).filter(|&&byte| byte == b'\n').count() + 1
+}

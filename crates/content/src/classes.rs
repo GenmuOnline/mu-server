@@ -1,0 +1,224 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU16;
+use std::path::Path;
+
+use game::{Cell, ClassKey, MapNumber, MapRules};
+use serde::Deserialize;
+use toml::Spanned;
+
+use crate::{ContentError, Source};
+
+/// Starting character data and creation requirements for a class.
+#[derive(Debug)]
+pub struct ClassData {
+    /// Class identifier.
+    pub key: ClassKey,
+    /// Starting strength.
+    pub strength: u16,
+    /// Starting agility.
+    pub agility: u16,
+    /// Starting vitality.
+    pub vitality: u16,
+    /// Starting energy.
+    pub energy: u16,
+    /// Starting command.
+    pub command: u16,
+    /// Starting health.
+    pub health: f32,
+    /// Starting mana.
+    pub mana: f32,
+    /// The initial map.
+    pub start_map: MapNumber,
+    /// The initial cell on that map.
+    pub start_cell: Cell,
+    /// Minimum level of an existing character required to create this class.
+    pub needs_a_character_of_level: Option<u16>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClassFile {
+    #[serde(rename = "class")]
+    classes: Vec<ClassRecord>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClassRecord {
+    key: Spanned<String>,
+    strength: u16,
+    agility: u16,
+    vitality: u16,
+    energy: u16,
+    command: u16,
+    health: Spanned<f32>,
+    mana: Spanned<f32>,
+    start_map: Spanned<u8>,
+    start_cell: Spanned<CellRecord>,
+    needs_a_character_of_level: Option<NonZeroU16>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CellRecord {
+    x: u8,
+    y: u8,
+}
+
+impl From<CellRecord> for Cell {
+    fn from(cell: CellRecord) -> Self {
+        Self { x: cell.x, y: cell.y }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ClassOverride {
+    key: Spanned<String>,
+    health: Option<Spanned<f32>>,
+    mana: Option<Spanned<f32>>,
+    needs_a_character_of_level: Option<u16>,
+    start_map: Option<Spanned<u8>>,
+    start_cell: Option<Spanned<CellRecord>>,
+}
+
+pub(crate) fn load(content: &Path, maps: &BTreeMap<MapNumber, MapRules>) -> Result<Vec<ClassData>, ContentError> {
+    let source = Source::open(content.join("classes.toml"))?;
+    let file: ClassFile = source.parse()?;
+    let mut seen = BTreeSet::new();
+    file.classes
+        .iter()
+        .map(|class| {
+            let key = check_key(&source, &class.key, &mut seen)?;
+            class.to_data(&source, maps, key)
+        })
+        .collect()
+}
+
+impl ClassRecord {
+    fn to_data(
+        &self,
+        source: &Source,
+        maps: &BTreeMap<MapNumber, MapRules>,
+        key: ClassKey,
+    ) -> Result<ClassData, ContentError> {
+        let health = health_value(source, &self.health)?;
+        let mana = mana_value(source, &self.mana)?;
+        let (start_map, start_cell) = spawn(source, maps, &self.start_map, &self.start_cell)?;
+
+        Ok(ClassData {
+            key,
+            strength: self.strength,
+            agility: self.agility,
+            vitality: self.vitality,
+            energy: self.energy,
+            command: self.command,
+            health,
+            mana,
+            start_map,
+            start_cell,
+            needs_a_character_of_level: self.needs_a_character_of_level.map(NonZeroU16::get),
+        })
+    }
+}
+
+pub(crate) fn apply_overrides(
+    source: &Source,
+    classes: &mut [ClassData],
+    maps: &BTreeMap<MapNumber, MapRules>,
+    overrides: Vec<ClassOverride>,
+) -> Result<(), ContentError> {
+    let mut seen = BTreeSet::new();
+    for record in &overrides {
+        let key = check_key(source, &record.key, &mut seen)?;
+        let class = classes
+            .iter_mut()
+            .find(|class| class.key == key)
+            .ok_or_else(|| source.wrong(&record.key, format!("class {} is absent from this generation", key.0)))?;
+        record.apply(source, maps, class)?;
+    }
+    Ok(())
+}
+
+impl ClassOverride {
+    fn apply(
+        &self,
+        source: &Source,
+        maps: &BTreeMap<MapNumber, MapRules>,
+        class: &mut ClassData,
+    ) -> Result<(), ContentError> {
+        match (&self.start_map, &self.start_cell) {
+            (Some(map), Some(cell)) => {
+                (class.start_map, class.start_cell) = spawn(source, maps, map, cell)?;
+            }
+            (Some(map), None) => return Err(source.wrong(map, "start_map requires start_cell")),
+            (None, Some(cell)) => return Err(source.wrong(cell, "start_cell requires start_map")),
+            (None, None) => {}
+        }
+        if let Some(level) = self.needs_a_character_of_level {
+            class.needs_a_character_of_level = (level != 0).then_some(level);
+        }
+        if let Some(health) = &self.health {
+            class.health = health_value(source, health)?;
+        }
+        if let Some(mana) = &self.mana {
+            class.mana = mana_value(source, mana)?;
+        }
+        Ok(())
+    }
+}
+
+fn health_value(source: &Source, health: &Spanned<f32>) -> Result<f32, ContentError> {
+    let value = *health.get_ref();
+    if value.is_finite() && value > 0.0 {
+        return Ok(value);
+    }
+    Err(source.wrong(health, "health must be finite and positive"))
+}
+
+fn mana_value(source: &Source, mana: &Spanned<f32>) -> Result<f32, ContentError> {
+    let value = *mana.get_ref();
+    if value.is_finite() && value >= 0.0 {
+        return Ok(value);
+    }
+    Err(source.wrong(mana, "mana must be finite and nonnegative"))
+}
+
+fn check_key<'a>(
+    source: &Source,
+    key: &'a Spanned<String>,
+    seen: &mut BTreeSet<&'a str>,
+) -> Result<ClassKey, ContentError> {
+    let name = key.get_ref().as_str();
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+    {
+        return Err(source.wrong(key, format!("invalid class key {name:?}")));
+    }
+    if !seen.insert(name) {
+        return Err(source.wrong(key, format!("duplicate class {name}")));
+    }
+    Ok(ClassKey(name.to_owned()))
+}
+
+fn spawn(
+    source: &Source,
+    maps: &BTreeMap<MapNumber, MapRules>,
+    start_map: &Spanned<u8>,
+    start_cell: &Spanned<CellRecord>,
+) -> Result<(MapNumber, Cell), ContentError> {
+    let map = MapNumber(*start_map.get_ref());
+    let cell = Cell::from(*start_cell.get_ref());
+    let rules = maps
+        .get(&map)
+        .ok_or_else(|| source.wrong(start_map, format!("unknown start_map {}", map.0)))?;
+    if !rules.terrain.can_walk(cell) {
+        return Err(source.wrong(
+            start_cell,
+            format!("blocked start_cell ({}, {}) on map {}", cell.x, cell.y, map.0),
+        ));
+    }
+    Ok((map, cell))
+}
