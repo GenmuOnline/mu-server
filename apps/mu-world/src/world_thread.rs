@@ -6,16 +6,15 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use game::{Arrival, Cell, Direction, EnterError, Fact, MapNumber, Path, PlayerId, World};
-use protocol::profiles::WriteError;
 use protocol::{Packet, TextEncoding};
 use runtime::Outbox;
 use tokio::sync::{mpsc, oneshot, watch};
-use tracing::warn;
 
-use crate::profile;
 use crate::session::PlayerSlot;
 
+mod delivery;
 mod walks;
+use delivery::Deliveries;
 use walks::WalkSlots;
 
 pub type ReentryPackets = Box<dyn FnOnce(PlayerPosition) -> Option<Vec<Packet>> + Send>;
@@ -309,21 +308,6 @@ impl Connection {
     fn introduce(&self, packets: Vec<Packet>) -> bool {
         packets.into_iter().all(|packet| self.outbox.push(packet).is_ok())
     }
-
-    fn deliver(&self, packets: Vec<Result<Packet, WriteError>>) {
-        for packet in packets {
-            let packet = match packet {
-                Ok(packet) => packet,
-                Err(error) => {
-                    warn!(%error, "cannot write world packet");
-                    continue;
-                }
-            };
-            if self.outbox.push(packet).is_err() {
-                break;
-            }
-        }
-    }
 }
 
 struct Simulation {
@@ -612,20 +596,22 @@ impl Simulation {
         self.prune_disconnected();
         self.now = self.now.max(now);
         let mut facts = Vec::new();
+        let mut deliveries = Deliveries::new(&self.clients, self.limits.text_encoding);
         self.world.advance(self.now, &mut facts);
-        self.send_facts(facts, None);
+        deliveries.queue(&self.world, facts, None);
         for (player, mut paths) in std::mem::take(&mut self.pending) {
             let count = paths.len().min(self.limits.messages_per_player_per_turn.get());
             self.walks.release(player, count);
             for path in paths.drain(..count) {
                 let mut facts = Vec::new();
                 self.world.walk(player, path, self.now, &mut facts);
-                self.send_facts(facts, None);
+                deliveries.queue(&self.world, facts, None);
             }
             if !paths.is_empty() {
                 self.pending.insert(player, paths);
             }
         }
+        drop(deliveries);
         let finished = Instant::now();
         self.completion.send_replace((finished, Some(finished - started)));
         self.turns.fetch_add(1, Ordering::Release);
@@ -644,30 +630,6 @@ impl Simulation {
     }
 
     fn send_facts(&self, facts: Vec<Fact>, newcomer: Option<PlayerId>) {
-        for fact in facts {
-            let recipient = match &fact {
-                Fact::Appeared { to, .. } | Fact::Disappeared { to, .. } | Fact::Walking { to, .. } => *to,
-                Fact::WalkRefused { player, .. } => *player,
-            };
-            let Some(connection) = self
-                .clients
-                .get(&recipient)
-                .and_then(|client| client.connection.as_ref())
-            else {
-                continue;
-            };
-            let index = |player| {
-                (player == recipient)
-                    .then_some(connection.index)
-                    .or_else(|| self.clients.get(&player).map(|client| client.index.number()))
-            };
-            connection.deliver(profile::packets(
-                fact,
-                index,
-                newcomer,
-                &self.world,
-                self.limits.text_encoding,
-            ));
-        }
+        Deliveries::new(&self.clients, self.limits.text_encoding).queue(&self.world, facts, newcomer);
     }
 }

@@ -100,7 +100,7 @@ impl<S: Session> Connection<S> {
         if self.outbox.overflowed() {
             return Err(CloseReason::OutboxFull);
         }
-        if self.outbox.has_pending() {
+        if self.outbox.has_queued_packets() {
             self.flush_next().await?;
         }
         while self.outbox.closing() {
@@ -305,19 +305,25 @@ impl<W: AsyncWrite + Unpin> Output<W> {
     ) -> Result<Flow, CloseReason> {
         tokio::pin!(response);
         loop {
-            tokio::select! {
+            let ready = tokio::select! {
                 biased;
                 flow = &mut response => return Ok(flow),
-                ready = outbox.next() => self.deliver(ready, outbox).await?,
+                ready = outbox.next() => ready,
+            };
+            // The pending handler may own the last batch that must drain.
+            if matches!(ready, Ready::Closing) {
+                return Ok(Flow::Ignore);
             }
+            self.deliver(ready, outbox).await?;
         }
     }
 
     async fn deliver(&mut self, ready: Ready, outbox: &OutboxDrain) -> Result<(), CloseReason> {
-        let Ready::Packets(packets) = ready else {
-            return Err(CloseReason::Ended);
-        };
-        self.send_with_queued(packets, Vec::new(), outbox).await
+        match ready {
+            Ready::Packets(packets) => self.send_with_queued(packets, Vec::new(), outbox).await,
+            Ready::Closing => Ok(()),
+            Ready::Ended(reason) => Err(reason),
+        }
     }
 
     async fn send_with_queued(

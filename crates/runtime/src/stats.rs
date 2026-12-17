@@ -15,11 +15,12 @@ pub enum CloseReason {
     Shutdown,
     BadCipher,
     OutboxFull,
+    InboxFull,
     Ended,
 }
 
 impl CloseReason {
-    pub const ALL: [CloseReason; 13] = [
+    pub const ALL: [CloseReason; 14] = [
         Self::PeerLeft,
         Self::BadPacket,
         Self::TooManyRequests,
@@ -32,6 +33,7 @@ impl CloseReason {
         Self::Shutdown,
         Self::BadCipher,
         Self::OutboxFull,
+        Self::InboxFull,
         Self::Ended,
     ];
 
@@ -49,6 +51,7 @@ impl CloseReason {
             Self::Shutdown => "shutdown",
             Self::BadCipher => "bad cipher",
             Self::OutboxFull => "outbox full",
+            Self::InboxFull => "inbox full",
             Self::Ended => "ended",
         }
     }
@@ -68,6 +71,7 @@ struct ClosedByReason {
     shutdown: AtomicU64,
     bad_cipher: AtomicU64,
     outbox_full: AtomicU64,
+    inbox_full: AtomicU64,
     ended: AtomicU64,
 }
 
@@ -86,6 +90,7 @@ impl ClosedByReason {
             CloseReason::Shutdown => &self.shutdown,
             CloseReason::BadCipher => &self.bad_cipher,
             CloseReason::OutboxFull => &self.outbox_full,
+            CloseReason::InboxFull => &self.inbox_full,
             CloseReason::Ended => &self.ended,
         }
     }
@@ -144,7 +149,8 @@ mod tests {
             CloseReason::Shutdown => 9,
             CloseReason::BadCipher => 10,
             CloseReason::OutboxFull => 11,
-            CloseReason::Ended => 12,
+            CloseReason::InboxFull => 12,
+            CloseReason::Ended => 13,
         }
     }
 

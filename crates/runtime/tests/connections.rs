@@ -164,7 +164,7 @@ async fn reads(client: &mut TcpStream, expected: &[u8]) {
     let mut received = vec![0; expected.len()];
     assert!(
         matches!(timeout(WAIT, client.read_exact(&mut received)).await, Ok(Ok(_))),
-        "expected bytes did not arrive"
+        "expected bytes {expected:02x?} did not arrive"
     );
     assert_eq!(received, expected);
 }
@@ -394,6 +394,81 @@ async fn a_closed_outbox_ends_the_connection_after_sending_what_was_pending() {
     reads(&mut client, &[0xc1, 3, 0x0d, 0xc1, 3, 0x14]).await;
     reaches_end(&mut client).await;
     assert_eq!(server.stop().await.closed(CloseReason::Ended), 1);
+}
+
+#[tokio::test]
+async fn an_unpublished_batch_does_not_pause_incoming_requests() {
+    let mut server = Server::start(|_| Echo, false, 64).await;
+    let (mut client, outbox) = server.connect().await;
+    {
+        let mut batch = outbox.batch();
+        batch.push(short(0x0d)).unwrap();
+        client.write_all(&[0xc1, 3, 0x71]).await.unwrap();
+        reads(&mut client, &[0xc1, 3, 0x71]).await;
+    }
+    reads(&mut client, &[0xc1, 3, 0x0d]).await;
+    server.stop().await;
+}
+
+struct HoldsBatch(Outbox);
+
+impl Session for HoldsBatch {
+    fn greeting(&mut self) -> Vec<Packet> {
+        Vec::new()
+    }
+
+    async fn handle(&mut self, _: Packet) -> Flow {
+        let mut batch = self.0.batch();
+        assert_eq!(batch.push(short(0x0d)), Ok(()));
+        assert_eq!(self.0.push(short(0x71)), Ok(()));
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn closing_drains_a_batch_held_by_a_pending_handler() {
+    let mut server = Server::start(HoldsBatch, false, 6).await;
+    let (mut client, outbox) = server.connect().await;
+    client.write_all(&[0xc1, 3, 0x01]).await.unwrap();
+    reads(&mut client, &[0xc1, 3, 0x71]).await;
+    outbox.close_for_full_inbox();
+    reads(&mut client, &[0xc1, 3, 0x0d]).await;
+    reaches_end(&mut client).await;
+    assert_eq!(server.stop().await.closed(CloseReason::InboxFull), 1);
+}
+
+#[tokio::test]
+async fn a_full_inbox_drains_pending_pushes_and_keeps_its_reason() {
+    let mut server = Server::start(|_| Echo, false, 64).await;
+    let (mut client, outbox) = server.connect().await;
+    outbox.push(short(0x0d)).unwrap();
+    outbox.close_for_full_inbox();
+    outbox.close();
+    assert_eq!(outbox.push(short(0x14)), Err(PushRefused::Closed));
+    reads(&mut client, &[0xc1, 3, 0x0d]).await;
+    reaches_end(&mut client).await;
+    assert_eq!(server.stop().await.closed(CloseReason::InboxFull), 1);
+}
+
+#[tokio::test]
+async fn a_full_inbox_does_not_replace_an_earlier_normal_close() {
+    let mut server = Server::start(|_| Echo, false, 64).await;
+    let (mut client, outbox) = server.connect().await;
+    outbox.close();
+    outbox.close_for_full_inbox();
+    reaches_end(&mut client).await;
+    assert_eq!(server.stop().await.closed(CloseReason::Ended), 1);
+}
+
+#[tokio::test]
+async fn an_outbox_overflow_takes_priority_over_a_full_inbox() {
+    let mut server = Server::start(|_| Echo, false, 3).await;
+    let (mut client, outbox) = server.connect().await;
+    outbox.push(short(0x0d)).unwrap();
+    assert_eq!(outbox.push(short(0x14)), Err(PushRefused::Full));
+    outbox.close_for_full_inbox();
+    reaches_end(&mut client).await;
+    assert_eq!(server.stop().await.closed(CloseReason::OutboxFull), 1);
 }
 
 #[tokio::test]
