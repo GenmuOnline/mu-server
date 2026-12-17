@@ -46,7 +46,7 @@ pub enum Opening {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Takeover {
     Replaced(SessionToken),
-    /// The session closed or was replaced, or its other world renewed. Observe again before retrying.
+    /// The transfer was cancelled or its observed session or world changed. Observe again before retrying.
     Changed,
 }
 
@@ -61,11 +61,31 @@ pub enum Selection {
 
 impl Database {
     pub async fn open_session(&self, account: AccountId, world: WorldId) -> Result<Opening, StorageError> {
+        self.open_session_with_run(account, world, None).await
+    }
+
+    /// Opens a session while the given run owns the world.
+    pub async fn open_session_for_run(
+        &self,
+        account: AccountId,
+        world: WorldId,
+        run: RunId,
+    ) -> Result<Opening, StorageError> {
+        self.open_session_with_run(account, world, Some(run)).await
+    }
+
+    async fn open_session_with_run(
+        &self,
+        account: AccountId,
+        world: WorldId,
+        run: Option<RunId>,
+    ) -> Result<Opening, StorageError> {
         let mut transaction = self
             .pool
             .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
             .await
             .map_err(|error| classify("open_session", &error))?;
+        require_world_run(&mut transaction, world, run, "open_session").await?;
         lock_account(&mut transaction, account).await?;
         let opening = match opened_session(&mut transaction, account).await? {
             Some(opening) => opening,
@@ -85,11 +105,37 @@ impl Database {
         world: WorldId,
         observed: &SessionObservation,
     ) -> Result<Takeover, StorageError> {
+        self.take_over_session_with_run(account, (world, None), observed, || false)
+            .await
+    }
+
+    /// Replaces the session while the target run owns the world, unless cancelled before commit.
+    pub async fn take_over_for_run(
+        &self,
+        account: AccountId,
+        target: (WorldId, RunId),
+        observed: &SessionObservation,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Takeover, StorageError> {
+        let (world, run) = target;
+        self.take_over_session_with_run(account, (world, Some(run)), observed, cancelled)
+            .await
+    }
+
+    async fn take_over_session_with_run(
+        &self,
+        account: AccountId,
+        target: (WorldId, Option<RunId>),
+        observed: &SessionObservation,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Takeover, StorageError> {
+        let (world, run) = target;
         let mut transaction = self
             .pool
             .begin()
             .await
             .map_err(|error| classify("take_over_session", &error))?;
+        require_world_run(&mut transaction, world, run, "take_over_session").await?;
         if world != observed.world && !observed_world_unchanged(&mut transaction, observed).await? {
             return Ok(Takeover::Changed);
         }
@@ -107,6 +153,9 @@ impl Database {
         .fetch_optional(&mut *transaction)
         .await
         .map_err(|error| classify("take_over_session", &error))?;
+        if cancelled() {
+            return Ok(Takeover::Changed);
+        }
         transaction
             .commit()
             .await
@@ -177,18 +226,10 @@ impl Database {
             .begin()
             .await
             .map_err(|error| classify("clear_sessions_of", &error))?;
-        let owned = sqlx::query_scalar!(
-            "SELECT id FROM worlds WHERE id = $1 AND run_id = $2 FOR SHARE",
-            world.number(),
-            run.0,
-        )
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(|error| classify("clear_sessions_of", &error))?;
-        let Some(world) = owned else {
+        if !lock_world_run(&mut transaction, world, run, "clear_sessions_of").await? {
             return Ok(0);
-        };
-        let cleared = sqlx::query!("DELETE FROM account_sessions WHERE world_id = $1", world)
+        }
+        let cleared = sqlx::query!("DELETE FROM account_sessions WHERE world_id = $1", world.number())
             .execute(&mut *transaction)
             .await
             .map_err(|error| classify("clear_sessions_of", &error))?;
@@ -198,6 +239,40 @@ impl Database {
             .map_err(|error| classify("clear_sessions_of", &error))?;
         Ok(cleared.rows_affected())
     }
+}
+
+async fn require_world_run(
+    connection: &mut PgConnection,
+    world: WorldId,
+    run: Option<RunId>,
+    operation: &str,
+) -> Result<(), StorageError> {
+    if let Some(run) = run
+        && !lock_world_run(connection, world, run, operation).await?
+    {
+        return Err(StorageError::Failed(format!(
+            "{operation}: the run no longer owns world {}",
+            world.number(),
+        )));
+    }
+    Ok(())
+}
+
+async fn lock_world_run(
+    connection: &mut PgConnection,
+    world: WorldId,
+    run: RunId,
+    operation: &str,
+) -> Result<bool, StorageError> {
+    let owned = sqlx::query_scalar!(
+        "SELECT id FROM worlds WHERE id = $1 AND run_id = $2 FOR SHARE",
+        world.number(),
+        run.0,
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(|error| classify(operation, &error))?;
+    Ok(owned.is_some())
 }
 
 async fn opened_session(connection: &mut PgConnection, account: AccountId) -> Result<Option<Opening>, StorageError> {

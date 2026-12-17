@@ -60,15 +60,16 @@ impl Services {
         config: &Config,
         registry: watch::Sender<RegistryPresence>,
         database: Database,
-        world: WorldHandle,
+        (world, run): (WorldHandle, storage::RunId),
     ) -> Self {
         Self {
             registry,
             presence: Presence::new(
                 database.clone(),
                 storage::WorldId::new(config.world.id),
+                run,
                 world,
-                (&config.presence).into(),
+                config.into(),
             ),
             duplicate_notice: Notice {
                 text: config.presence.duplicate_notice.clone(),
@@ -213,6 +214,10 @@ impl Session for GameSession {
                 Vec::new()
             }
         }
+    }
+
+    fn cancel_on_disconnect(&self) -> bool {
+        matches!(self.state, State::Greeted { .. })
     }
 
     fn disconnected(&mut self, reason: CloseReason) {

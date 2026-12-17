@@ -30,7 +30,7 @@ impl Server {
         registry: tokio::sync::watch::Sender<crate::registry::Presence>,
         config: &Config,
         database: Database,
-        world: crate::world_thread::WorldHandle,
+        world: (crate::world_thread::WorldHandle, storage::RunId),
     ) -> std::io::Result<Self> {
         let socket = TcpListener::bind(config.client.listen).await?;
         let clients = Clients::new();
@@ -108,6 +108,7 @@ impl Server {
                 drained.await;
             }
         }
+        self.presence.shutdown().await;
     }
 }
 
@@ -141,8 +142,8 @@ mod tests {
     use super::*;
     use crate::config;
 
-    #[tokio::test]
-    async fn a_blocked_writer_leaves_time_for_the_registry_to_clean_up() {
+    #[sqlx::test]
+    async fn a_blocked_writer_leaves_time_for_the_registry_to_clean_up(pool: sqlx::PgPool) {
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mu-world.example.toml");
         let mut config = config::load(&file).unwrap();
         let address = std::net::TcpListener::bind("127.0.0.1:0")
@@ -153,13 +154,24 @@ mod tests {
         config.client.obfuscation = false;
         config.shutdown.timeout_seconds = 1.try_into().unwrap();
         config.limits.outbox_bytes = 16 * 1024 * 1024;
-        let database = Database::connect_lazy("postgres://127.0.0.1/mu", (&config.database).into()).unwrap();
+        let base = std::env::var("DATABASE_URL").unwrap();
+        let (server, _) = base.rsplit_once('/').unwrap();
+        let url = format!("{server}/{}", pool.connect_options().get_database().unwrap());
+        let database = Database::connect(&url, (&config.database).into()).await.unwrap();
+        database.migrate().await.unwrap();
+        let storage::Announcement::Started(run) = database
+            .announce_world(&(&config).into(), Duration::from_secs(30))
+            .await
+            .unwrap()
+        else {
+            panic!("a fresh world must be announced");
+        };
         let simulation = crate::simulation::Simulation::start(&config, config.load_generation().unwrap());
         let server = Server::start(
             tokio::sync::watch::channel(crate::registry::Presence::CLOSED).0,
             &config,
             database,
-            simulation.handle.clone(),
+            (simulation.handle.clone(), run),
         )
         .await
         .unwrap();

@@ -136,3 +136,21 @@ async fn every_cut_is_logged_with_who_closed_and_the_last_message(pool: PgPool) 
         "{log}"
     );
 }
+
+#[sqlx::test]
+async fn a_challenger_that_disconnects_cannot_displace_the_first_player(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "abandoned-challenge", "", |config| config).await;
+    let mut first = greet(&running).await;
+    request_login(&mut first).await;
+    first.expect_login_result(1).await;
+
+    let mut second = greet(&running).await;
+    request_login(&mut second).await;
+    expect_ping(&mut first).await;
+    drop(second);
+
+    first.expect_silence(Duration::from_secs(7)).await;
+    first.keepalive(0).await;
+    assert_eq!(session_count(&pool).await, 1);
+}

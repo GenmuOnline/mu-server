@@ -53,15 +53,22 @@ impl Session for Echo {
     }
 }
 
-struct HoldsReply(Outbox);
+struct HoldsReply {
+    outbox: Outbox,
+    cancel_on_disconnect: bool,
+}
 
 impl Session for HoldsReply {
     fn greeting(&mut self) -> Vec<Packet> {
         Vec::new()
     }
 
+    fn cancel_on_disconnect(&self) -> bool {
+        self.cancel_on_disconnect
+    }
+
     async fn handle(&mut self, _: Packet) -> Flow {
-        assert_eq!(self.0.push(short(0x71)), Ok(()));
+        assert_eq!(self.outbox.push(short(0x71)), Ok(()));
         std::future::pending().await
     }
 }
@@ -257,13 +264,41 @@ async fn a_closed_outbox_ends_the_connection_after_sending_what_was_pending() {
 
 #[tokio::test]
 async fn a_push_leaves_while_the_session_is_waiting_to_reply() {
-    let mut server = Server::start(HoldsReply, false, 64).await;
+    let mut server = Server::start(
+        |outbox| HoldsReply {
+            outbox,
+            cancel_on_disconnect: false,
+        },
+        false,
+        64,
+    )
+    .await;
     let (mut client, outbox) = server.connect().await;
     client.write_all(&[0xc1, 3, 0x01]).await.unwrap();
     reads(&mut client, &[0xc1, 3, 0x71]).await;
     outbox.close();
     reaches_end(&mut client).await;
     assert_eq!(server.stop().await.closed(CloseReason::Ended), 1);
+}
+
+#[tokio::test]
+async fn peer_eof_cancels_a_pending_handler_when_the_session_opts_in() {
+    let mut server = Server::start(
+        |outbox| HoldsReply {
+            outbox,
+            cancel_on_disconnect: true,
+        },
+        false,
+        64,
+    )
+    .await;
+    let (mut client, _) = server.connect().await;
+    client.write_all(&[0xc1, 3, 0x01]).await.unwrap();
+    reads(&mut client, &[0xc1, 3, 0x71]).await;
+    client.write_all(&[0xc1, 3, 0x02]).await.unwrap();
+    client.shutdown().await.unwrap();
+    reaches_end(&mut client).await;
+    assert_eq!(server.stop().await.closed(CloseReason::PeerLeft), 1);
 }
 
 struct FillsItsOutbox {

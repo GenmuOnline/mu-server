@@ -1,4 +1,5 @@
 mod cuts;
+mod jobs;
 mod owners;
 mod probe;
 
@@ -14,7 +15,7 @@ use game::PlayerId;
 use protocol::Packet;
 use protocol::profiles::webzen_1_02i::game::Ping;
 use runtime::{CloseReason, Outbox};
-use storage::{AccountId, Database, Opening, SessionObservation, SessionToken, StorageError, Takeover, WorldId};
+use storage::{AccountId, Database, Opening, RunId, SessionObservation, SessionToken, StorageError, Takeover, WorldId};
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
@@ -23,6 +24,7 @@ use crate::world_thread::{ToWorld, WorldHandle};
 
 use self::cuts::Cuts;
 pub(crate) use self::cuts::{Cut, CutCounts};
+use self::jobs::{Jobs, database_deadline, retry_close};
 use self::owners::{Account, Accounts, Detached, Link, Owner, OwnerState};
 use self::probe::Answer;
 
@@ -32,6 +34,8 @@ pub(crate) struct PresenceLimits {
     pub(crate) world_stale_after: Duration,
     pub(crate) reconnect_grace: Duration,
     pub(crate) safe_zone_grace: Duration,
+    pub(crate) database_timeout: Duration,
+    pub(crate) retry_interval: Duration,
 }
 
 impl PresenceLimits {
@@ -76,29 +80,43 @@ struct Attempt<'a> {
 struct WorldPresence {
     database: Database,
     world_id: WorldId,
+    run: RunId,
     world: WorldHandle,
     limits: PresenceLimits,
     accounts: Arc<Accounts>,
     cuts: Cuts,
+    jobs: Jobs,
 }
 
 #[derive(Clone)]
 pub(crate) struct Presence(Arc<WorldPresence>);
 
 impl Presence {
-    pub(crate) fn new(database: Database, world_id: WorldId, world: WorldHandle, limits: PresenceLimits) -> Self {
+    pub(crate) fn new(
+        database: Database,
+        world_id: WorldId,
+        run: RunId,
+        world: WorldHandle,
+        limits: PresenceLimits,
+    ) -> Self {
         Self(Arc::new(WorldPresence {
             database,
             world_id,
+            run,
             world,
             limits,
             accounts: Arc::default(),
             cuts: Cuts::default(),
+            jobs: Jobs::default(),
         }))
     }
 
     pub(crate) fn counts(&self) -> CutCounts {
         self.0.cuts.counts()
+    }
+
+    pub(crate) async fn shutdown(&self) {
+        self.0.jobs.drain().await;
     }
 
     pub(crate) async fn open(
@@ -107,11 +125,25 @@ impl Presence {
         candidate: Candidate,
         cancelled: &CancellationToken,
     ) -> Result<OpenPresence, StorageError> {
-        let cancelled = cancelled.child_token();
-        let _cancel_when_dropped = cancelled.clone().drop_guard();
+        if cancelled.is_cancelled() {
+            return Ok(OpenPresence::Cancelled);
+        }
+        let active = self.0.jobs.shutdown.child_token();
+        let _cancel_when_dropped = active.clone().drop_guard();
         let presence = self.clone();
-        // Let a transaction that has reached commit finish and release its lease if the caller leaves.
-        let opened = tokio::spawn(async move { presence.open_account(account, candidate, &cancelled).await }).await;
+        // The tracked task can finish settling a transaction after the transport drops this future.
+        let Some(opened) = self
+            .0
+            .jobs
+            .spawn(async move { presence.open_account(account, candidate, &active).await })
+        else {
+            return Ok(OpenPresence::Cancelled);
+        };
+        let opened = tokio::select! {
+            biased;
+            () = cancelled.cancelled() => return Ok(OpenPresence::Cancelled),
+            opened = opened => opened,
+        };
         match opened {
             Ok(result) => result,
             Err(error) => {
@@ -152,7 +184,7 @@ impl Presence {
                 Claim::Refused(result) => return Ok(result),
                 Claim::Changed => continue,
             };
-            let (permit, player) = self.replace(previous, permit).await;
+            let (permit, player) = self.replace(previous, permit, token).await;
             let Some(permit) = permit else {
                 self.close(token).await;
                 return Ok(OpenPresence::Full);
@@ -182,7 +214,15 @@ impl Presence {
         current: &mut Option<Owner>,
         attempt: Attempt<'_>,
     ) -> Result<Claim, StorageError> {
-        match self.0.database.open_session(account.id, self.0.world_id).await? {
+        let opening = database_deadline(
+            self.0.limits.database_timeout,
+            "open_session",
+            self.0
+                .database
+                .open_session_for_run(account.id, self.0.world_id, self.0.run),
+        )
+        .await?;
+        match opening {
             Opening::Opened(token) => {
                 self.discard(current.take());
                 let permit = (attempt.candidate.admit)();
@@ -232,11 +272,16 @@ impl Presence {
         } else {
             None
         };
-        let takeover = self
-            .0
-            .database
-            .take_over_session(account.id, self.0.world_id, observation)
-            .await?;
+        let takeover = database_deadline(
+            self.0.limits.database_timeout,
+            "take_over_session",
+            self.0
+                .database
+                .take_over_for_run(account.id, (self.0.world_id, self.0.run), observation, || {
+                    cancelled.is_cancelled()
+                }),
+        )
+        .await?;
         Ok(match takeover {
             Takeover::Changed => Claim::Changed,
             Takeover::Replaced(token) => Claim::Owned {
@@ -291,7 +336,12 @@ impl Presence {
         answer
     }
 
-    async fn replace(&self, previous: Option<Owner>, permit: Option<Place>) -> (Option<Place>, Option<PlayerId>) {
+    async fn replace(
+        &self,
+        previous: Option<Owner>,
+        permit: Option<Place>,
+        token: SessionToken,
+    ) -> (Option<Place>, Option<PlayerId>) {
         let Some(previous) = previous else {
             return (permit, None);
         };
@@ -308,9 +358,12 @@ impl Presence {
                     self.player_after_cut(&link).await
                 }
             }
+            OwnerState::Detached(detached) if detached.in_grace() => Some(detached.player),
             OwnerState::Detached(detached) => {
-                self.0.cuts.reconnected.fetch_add(1, Ordering::Relaxed);
-                Some(detached.player)
+                self.remove_player(Some(detached.player));
+                self.clear_character(token).await;
+                self.0.cuts.expired.fetch_add(1, Ordering::Relaxed);
+                None
             }
         };
         (Some(previous.permit), player)
@@ -319,7 +372,6 @@ impl Presence {
     async fn player_after_cut(&self, link: &Link) -> Option<PlayerId> {
         let (cut, cut_at) = link.cut()?;
         if let Some((player, _)) = self.during_grace(link, cut, cut_at).await {
-            self.0.cuts.reconnected.fetch_add(1, Ordering::Relaxed);
             return Some(player);
         }
         self.remove_player(link.player);
@@ -347,7 +399,7 @@ impl Presence {
                 *current = None;
                 self.count_cut(cut);
             }
-            OwnerState::Detached(detached) if detached.expires <= Instant::now() => {
+            OwnerState::Detached(detached) if !detached.in_grace() => {
                 self.remove_player(Some(detached.player));
                 self.close(owner.token).await;
                 *current = None;
@@ -382,9 +434,11 @@ impl Presence {
 
     fn arm(&self, account: Arc<Account>, token: SessionToken, expires: Instant, alarm: CancellationToken) {
         let presence = self.clone();
-        tokio::spawn(async move {
+        let shutdown = self.0.jobs.shutdown.clone();
+        let _ = self.0.jobs.spawn(async move {
             tokio::select! {
                 biased;
+                () = shutdown.cancelled() => return,
                 () = alarm.cancelled() => return,
                 () = sleep_until(expires) => {}
             }
@@ -406,10 +460,37 @@ impl Presence {
         }
     }
 
-    async fn close(&self, token: SessionToken) {
-        if let Err(error) = self.0.database.close_session(token).await {
-            warn!(%error, "cannot close account session");
+    async fn clear_character(&self, token: SessionToken) {
+        let cleared = database_deadline(
+            self.0.limits.database_timeout,
+            "play_character",
+            self.0.database.play_character(token, None),
+        )
+        .await;
+        if let Err(error) = cleared {
+            warn!(%error, "cannot clear account session's character");
         }
+    }
+
+    async fn close(&self, token: SessionToken) {
+        if let Err(error) = self.delete_token(token).await {
+            warn!(%error, "cannot close account session");
+            let presence = self.clone();
+            let shutdown = self.0.jobs.shutdown.clone();
+            let interval = self.0.limits.retry_interval;
+            let _ = self.0.jobs.spawn(async move {
+                retry_close(interval, &shutdown, || presence.delete_token(token)).await;
+            });
+        }
+    }
+
+    async fn delete_token(&self, token: SessionToken) -> Result<(), StorageError> {
+        database_deadline(
+            self.0.limits.database_timeout,
+            "close_session",
+            self.0.database.close_session(token),
+        )
+        .await
     }
 }
 
@@ -443,7 +524,11 @@ impl Drop for PresenceSession {
         let presence = self.presence.clone();
         let account = self.account.clone();
         let token = self.token;
-        tokio::spawn(async move { presence.finish(account, token).await });
+        let _ = self
+            .presence
+            .0
+            .jobs
+            .spawn(async move { presence.finish(account, token).await });
     }
 }
 

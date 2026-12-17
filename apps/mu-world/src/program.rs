@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use runtime::{Console, Lines};
 use storage::{Database, PoolLimits, StorageError};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
@@ -54,6 +54,7 @@ struct Program<'a> {
     database: Database,
     log: &'a runtime::LogGuard,
     registration: watch::Receiver<Registration>,
+    owner: oneshot::Receiver<storage::RunId>,
     presence: watch::Sender<Presence>,
     simulation: Simulation,
     server: Option<Server>,
@@ -128,11 +129,12 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let database = open_database(&config).await?;
     announce_help();
     let shutdown = CancellationToken::new();
-    let (registration, presence, mut registry) = start_registering(&config, database.clone(), shutdown.clone());
+    let (registration, owner, presence, mut registry) = start_registering(&config, database.clone(), shutdown.clone());
     let timeout = config.shutdown.timeout_seconds.get();
     let mut program = Program {
         simulation: Simulation::start(&config, generation),
         server: None,
+        owner,
         database,
         config,
         log: &log,
@@ -188,6 +190,7 @@ async fn open_database(config: &Config) -> Result<Database, StartError> {
 
 type Registering = (
     watch::Receiver<Registration>,
+    oneshot::Receiver<storage::RunId>,
     watch::Sender<Presence>,
     JoinHandle<Outcome>,
 );
@@ -202,7 +205,11 @@ fn start_registering(config: &Config, database: Database, shutdown: Cancellation
         presence: updates,
         registration,
     };
-    (registration_seen, presence, tokio::spawn(registry.run(shutdown)))
+    let (ready, owner) = oneshot::channel();
+    let task = tokio::spawn(registry.run_with_owner(shutdown, move |run| {
+        let _ = ready.send(run);
+    }));
+    (registration_seen, owner, presence, task)
 }
 
 impl Program<'_> {
@@ -260,11 +267,14 @@ impl Program<'_> {
         if *self.registration.borrow_and_update() != Registration::Registered {
             return Reply::Continue;
         }
+        let Ok(run) = self.owner.try_recv() else {
+            return Reply::Stop(StopReason::RegistryFailed);
+        };
         match Server::start(
             self.presence.clone(),
             &self.config,
             self.database.clone(),
-            self.simulation.handle.clone(),
+            (self.simulation.handle.clone(), run),
         )
         .await
         {

@@ -303,7 +303,7 @@ fn check(config: &Config) -> Result<(), ConfigProblem> {
 
 fn check_clock_durations(config: &Config) -> Result<(), ConfigProblem> {
     let now = Instant::now();
-    let presence = crate::presence::PresenceLimits::from(&config.presence);
+    let presence = crate::presence::PresenceLimits::from(config);
     for (field, duration) in [
         (
             "registry.renew_seconds",

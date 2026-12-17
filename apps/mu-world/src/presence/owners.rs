@@ -69,6 +69,16 @@ pub(super) struct Detached {
     pub(super) alarm: CancellationToken,
 }
 
+impl Detached {
+    pub(super) fn in_grace(&self) -> bool {
+        grace_is_open(self.expires)
+    }
+}
+
+pub(super) fn grace_is_open(expires: Instant) -> bool {
+    expires > Instant::now()
+}
+
 impl Drop for Detached {
     fn drop(&mut self) {
         self.alarm.cancel();
