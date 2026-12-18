@@ -1,3 +1,7 @@
+mod position;
+
+pub use position::{AfterSave, CharacterPosition, PositionSave, Recovery, SaveResult};
+
 use std::fmt;
 
 use sqlx::PgConnection;

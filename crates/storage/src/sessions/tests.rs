@@ -8,6 +8,8 @@ use crate::{
     SessionToken, Takeover, WorldAnnouncement, WorldId,
 };
 
+mod position;
+
 async fn world(database: &Database, number: i16) -> WorldId {
     start_world(database, number).await.0
 }
@@ -544,23 +546,29 @@ async fn a_pending_deselection_wins_over_a_late_client_settings_save(pool: PgPoo
     tokio::pin!(save);
     tokio::select! {
         result = &mut save => panic!("save finished before deselection committed: {result:?}"),
-        waiting = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let blocked: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND $1 = ANY(pg_blocking_pids(pid)))",
-                )
-                .bind(backend)
-                .fetch_one(&mut *deselection)
-                .await
-                .unwrap();
-                if blocked {
-                    break;
-                }
-            }
-        }) => waiting.unwrap(),
+        () = wait_for_blocked_query(&mut deselection, backend) => {}
     }
     deselection.commit().await.unwrap();
 
     assert!(!save.await.unwrap());
     assert_eq!(database.client_settings(character).await.unwrap(), None);
+}
+
+async fn wait_for_blocked_query(connection: &mut sqlx::PgConnection, backend: i32) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND $1 = ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(backend)
+            .fetch_one(&mut *connection)
+            .await
+            .unwrap();
+            if blocked {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
 }
