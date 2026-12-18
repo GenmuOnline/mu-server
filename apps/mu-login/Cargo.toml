@@ -7,7 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
-default = ["obfuscation"]
+default = ["obfuscation", "panel"]
+panel = ["runtime/screen"]
 # The current 1.02i client needs it.
 obfuscation = ["dep:obfuscation"]
 

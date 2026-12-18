@@ -89,6 +89,7 @@ It answers the original ConnectServer: the greeting, the world list and the addr
 | Command | What it does |
 |---|---|
 | `worlds` | the worlds the database lists and their state |
+| `panel` | live list requests and selections in an interactive terminal (default `panel` feature) |
 | `status` | connections, how many were closed for each reason, and log lines lost |
 | `reload` | checks the file again and says which changes need a restart; if it is wrong, the error names the line |
 | `account create <account>` | creates an account; the password and the personal code are asked on the next lines, hidden, and never reach the history, the log or the screen |
@@ -99,6 +100,8 @@ It answers the original ConnectServer: the greeting, the world list and the addr
 | `character restore <name>` | restores a deleted character to the first free slot on its account |
 | `help` | the list of commands |
 | `quit` | stops the server (Ctrl+C and SIGTERM do the same) |
+
+Run `just login` and type `panel` to see the latest eight requests while the panel is open, even at the normal log level. A row such as `F4 02  #7/2 0=128` means the second list on connection 7 showed world 0 closed. `F4 03` shows a selected world and whether an address was available. The panel skips older events if it falls behind. It retains no packet bytes or addresses. Press Esc, q or Ctrl+C to return to the prompt. Another Ctrl+C stops the login server. With obfuscation disabled, build with `--no-default-features --features panel` to include the panel.
 
 On PostgreSQL 18, opening or closing admissions, crossing the capacity limit, announcing a world or retiring it wakes `mu-login` through `LISTEN` and `NOTIFY`. The listener uses one extra database connection outside the query pool. The notification carries no player data. The login server reads the rows on subscription and reconnection, and still polls every `worlds.refresh_seconds` for missed events and ordinary changes in population. Clients receive the cached list on request.
 

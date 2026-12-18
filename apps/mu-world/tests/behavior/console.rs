@@ -4,6 +4,7 @@ use tokio::{io::AsyncReadExt, net::TcpStream};
 use crate::support::{config_text, database_of, free_address, url_of, wait_for_listed};
 use crate::terminal::Terminal;
 
+#[path = "../../../../tests/support/screen.rs"]
 mod screen;
 use screen::panel_text;
 

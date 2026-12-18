@@ -8,9 +8,13 @@ use runtime::CommandSpec;
 pub enum Command {
     Worlds,
     Status,
+    #[cfg(feature = "panel")]
+    Panel,
     Reload,
     Account(AccountCommand),
-    RestoreCharacter { name: String },
+    RestoreCharacter {
+        name: String,
+    },
     Help,
     Quit,
 }
@@ -42,6 +46,9 @@ pub enum CommandError {
     Unknown(String),
     #[error("usage:\n{}", account_usages())]
     AccountUsage,
+    #[cfg(feature = "panel")]
+    #[error("usage: panel")]
+    PanelUsage,
     #[error("usage: {}", CHARACTER_RESTORE.usage())]
     CharacterUsage,
     #[error("`{typed}` is not a number of days, 1 or more; usage: {}", ACCOUNT_BAN.usage())]
@@ -74,6 +81,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         arguments: "",
         summary: "Show connections, closure reasons and lost log lines.",
         example: "status",
+    },
+    #[cfg(feature = "panel")]
+    CommandSpec {
+        name: "panel",
+        arguments: "",
+        summary: "Watch live world list requests and selections.",
+        example: "panel",
     },
     CommandSpec {
         name: "reload",
@@ -139,6 +153,10 @@ pub fn parse_command(line: &str) -> Option<Result<Command, CommandError>> {
     Some(match word.to_ascii_lowercase().as_str() {
         "worlds" => Ok(Command::Worlds),
         "status" => Ok(Command::Status),
+        #[cfg(feature = "panel")]
+        "panel" if arguments.is_empty() => Ok(Command::Panel),
+        #[cfg(feature = "panel")]
+        "panel" => Err(CommandError::PanelUsage),
         "reload" => Ok(Command::Reload),
         "account" => parse_account(arguments).map(Command::Account),
         "character" => parse_character(arguments),

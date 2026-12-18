@@ -22,6 +22,9 @@ struct Loads<'a>(&'a [WorldListWorld]);
 
 impl fmt::Display for Loads<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_empty() {
+            return f.write_str("empty");
+        }
         for (index, world) in self.0.iter().enumerate() {
             if index > 0 {
                 f.write_str(", ")?;
@@ -36,6 +39,8 @@ pub struct LoginSession {
     connection_id: u64,
     requests: u64,
     startup: Option<CancellationToken>,
+    #[cfg(feature = "panel")]
+    traffic: Option<crate::panel::Traffic>,
     directory: watch::Receiver<Arc<Directory>>,
     launcher: LauncherVersion,
 }
@@ -47,9 +52,17 @@ impl LoginSession {
             connection_id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             requests: 0,
             startup: None,
+            #[cfg(feature = "panel")]
+            traffic: None,
             directory,
             launcher,
         }
+    }
+
+    #[cfg(feature = "panel")]
+    pub(crate) fn with_traffic(mut self, traffic: crate::panel::Traffic) -> Self {
+        self.traffic = Some(traffic);
+        self
     }
 
     pub(crate) fn with_startup(mut self, ready: Option<CancellationToken>) -> Self {
@@ -91,11 +104,27 @@ impl LoginSession {
             loads = %Loads(&worlds),
             "world list requested"
         );
+        #[cfg(feature = "panel")]
+        if let Some(traffic) = &self.traffic {
+            traffic.record("F4 02", || {
+                format!("#{}/{} {}", self.connection_id, self.requests, Loads(&worlds))
+            });
+        }
         reply(WorldList { worlds }.write())
     }
 
     fn select_world(&self, choice: &SelectWorld) -> Flow {
         let selection = self.directory.borrow().select(choice.code);
+        #[cfg(feature = "panel")]
+        if let Some(traffic) = &self.traffic {
+            traffic.record("F4 03", || {
+                let result = match selection {
+                    Selection::Address { .. } => "ready",
+                    Selection::Unavailable => "unavailable",
+                };
+                format!("#{} {} {result}", self.connection_id, choice.code.number())
+            });
+        }
         answer_selection(self.connection_id, choice.code, selection)
     }
 }
