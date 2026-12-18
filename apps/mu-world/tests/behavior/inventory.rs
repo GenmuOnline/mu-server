@@ -321,3 +321,18 @@ async fn a_conflicting_external_move_resumes_from_the_confirmed_inventory(pool: 
     moved(&mut returned.client, 0).await;
     assert_eq!(moves_committed(&pool).await, 1);
 }
+
+#[sqlx::test]
+async fn a_new_item_inside_the_proposed_footprint_prevents_overlap(pool: PgPool) {
+    let (_world, mut player) = with_axe(&pool, "stale-backpack").await;
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'inventory', 8, 'box_of_luck', 0, 1 FROM characters",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    request(&mut player.client, 0, 12, AXE).await;
+    player.client.expect_closed(crate::support::WAIT).await;
+    assert_eq!(moves_committed(&pool).await, 0);
+}
