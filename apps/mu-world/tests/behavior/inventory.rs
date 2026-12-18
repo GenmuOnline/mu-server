@@ -180,21 +180,7 @@ async fn an_occupied_destination_preserves_both_identical_axes(pool: PgPool) {
 #[sqlx::test]
 async fn dropping_the_transport_during_a_write_does_not_revert_the_move(pool: PgPool) {
     let (world, mut player) = with_axe(&pool, "move-disconnect").await;
-    let mut lock = pool.begin().await.unwrap();
-    sqlx::query("LOCK TABLE items IN SHARE MODE")
-        .execute(&mut *lock)
-        .await
-        .unwrap();
-    request(&mut player.client, 0, 12, AXE).await;
-    tokio::time::timeout(crate::support::WAIT, async {
-        let query = "SELECT EXISTS (SELECT FROM pg_locks WHERE database = (SELECT oid FROM pg_database
-            WHERE datname = current_database()) AND relation = 'items'::regclass AND NOT granted)";
-        while !sqlx::query_scalar::<_, bool>(query).fetch_one(&pool).await.unwrap() {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("item update should be waiting for the lock");
+    let (lock, _) = block_move(&pool, &mut player).await;
     drop(player);
     lock.commit().await.unwrap();
     let mut returned = Player::login(&world, "Player", false).await;
@@ -335,4 +321,67 @@ async fn a_new_item_inside_the_proposed_footprint_prevents_overlap(pool: PgPool)
     request(&mut player.client, 0, 12, AXE).await;
     player.client.expect_closed(crate::support::WAIT).await;
     assert_eq!(moves_committed(&pool).await, 0);
+}
+
+async fn block_move(pool: &PgPool, player: &mut Player) -> (sqlx::Transaction<'static, sqlx::Postgres>, i32) {
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE items IN SHARE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    request(&mut player.client, 0, 12, AXE).await;
+    let writer = tokio::time::timeout(crate::support::WAIT, async {
+        let query = "SELECT pid FROM pg_locks WHERE database = (SELECT oid FROM pg_database
+            WHERE datname = current_database()) AND relation = 'items'::regclass AND NOT granted";
+        loop {
+            if let Some(pid) = sqlx::query_scalar(query).fetch_optional(pool).await.unwrap() {
+                break pid;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("item update should be waiting for the lock");
+    (lock, writer)
+}
+
+#[sqlx::test]
+async fn losing_the_database_connection_during_an_update_keeps_the_weapon_equipped(pool: PgPool) {
+    let (_world, mut player) = with_axe(&pool, "move-rollback").await;
+    let (lock, writer) = block_move(&pool, &mut player).await;
+    let terminated: bool = sqlx::query_scalar(
+        "SELECT pg_terminate_backend(pid, 1000) FROM pg_stat_activity WHERE pid = $1 AND datname = current_database()",
+    )
+    .bind(writer)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(terminated);
+    lock.commit().await.unwrap();
+    refused(&mut player.client).await;
+    assert_eq!(moves_committed(&pool).await, 0);
+    request(&mut player.client, 0, 12, AXE).await;
+    moved(&mut player.client, 12).await;
+    assert_eq!(moves_committed(&pool).await, 1);
+}
+
+#[cfg(feature = "obfuscation")]
+#[sqlx::test]
+async fn obfuscation_keeps_the_encrypted_move_result_and_slot(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'equipment', 0, 'small_axe', 0, 18 FROM characters",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let world = start(&pool, "move-obfuscated", "", |config| {
+        config.replace("obfuscation = false", "obfuscation = true")
+    })
+    .await;
+    let mut player = Player::login(&world, "Player", true).await;
+    expect_axe(&mut player, 0).await;
+    request(&mut player.client, 0, 12, AXE).await;
+    moved(&mut player.client, 12).await;
 }

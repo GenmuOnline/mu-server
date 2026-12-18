@@ -58,9 +58,7 @@ pub enum MoveError {
     Equipment(#[from] EquipmentError),
 }
 
-/// Prepares a move while leaving the supplied backpack unchanged.
-///
-/// The lookup uses the authoritative item at each slot. It must return items at their anchor cells only.
+/// Plans a move using authoritative anchor cells and leaves the original backpack unchanged.
 pub fn plan_item_move<'a, I: Copy + Eq + Hash>(
     backpack: &Inventory<I>,
     wearer: &Wearer<'_>,
