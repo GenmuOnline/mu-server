@@ -97,7 +97,7 @@ async fn a_stalled_return_cannot_keep_the_database_drain_waiting_for_the_entry_p
     let (mut client, session) = returning_session(&server, address, account).await.unwrap();
     let (started, ready) = oneshot::channel();
     let (release, paused) = std::sync::mpsc::channel();
-    let mut request = Box::pin(session.resume("Knight", move |_, _| {
+    let mut request = Box::pin(session.resume("Knight", move |_, _, _| {
         started.send(()).ok()?;
         paused.recv_timeout(WAIT * 2).ok()?;
         None
@@ -189,7 +189,7 @@ async fn interrupt_return(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (started, ready) = oneshot::channel();
     let (release, paused) = std::sync::mpsc::channel();
-    let mut request = Box::pin(session.resume("Knight", move |_, _| {
+    let mut request = Box::pin(session.resume("Knight", move |_, _, _| {
         started.send(()).ok()?;
         paused.recv_timeout(WAIT).ok()?;
         Some(packets)

@@ -7,14 +7,11 @@ use tracing::warn;
 
 use crate::profile::{class_byte, name_fits};
 
-const EMPTY_LIST_EQUIPMENT: [u8; 17] = [
-    0xFF, 0xF0, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0xF8, 0x00, 0x00, 0xF0, 0xFF, 0xFF, 0xFF, 0xF0, 0x00,
-];
 const NO_GUILD: u8 = 0xFF;
 const CREATION_EQUIPMENT_BYTES: usize = 24;
 
 pub(super) fn list_packet(
-    characters: Vec<CharacterSummary>,
+    characters: Vec<(CharacterSummary, [u8; 17])>,
     highest_class: u16,
     encoding: TextEncoding,
 ) -> Result<Packet, WriteError> {
@@ -22,13 +19,17 @@ pub(super) fn list_packet(
         highest_class,
         characters: characters
             .into_iter()
-            .filter_map(|character| list_entry(character, encoding))
+            .filter_map(|(character, equipment)| list_entry(character, equipment, encoding))
             .collect(),
     }
     .write(encoding)
 }
 
-fn list_entry(character: CharacterSummary, encoding: TextEncoding) -> Option<CharacterListCharacter> {
+fn list_entry(
+    character: CharacterSummary,
+    equipment: [u8; 17],
+    encoding: TextEncoding,
+) -> Option<CharacterListCharacter> {
     if !name_fits(&character.name, encoding) {
         warn!(?character.id, %encoding, "cannot list a character whose name cannot be sent");
         return None;
@@ -41,7 +42,7 @@ fn list_entry(character: CharacterSummary, encoding: TextEncoding) -> Option<Cha
         level: character.level,
         flags: u8::from(character.is_blocked),
         class,
-        equipment: EMPTY_LIST_EQUIPMENT.to_vec(),
+        equipment: equipment.to_vec(),
         guild_status: NO_GUILD,
     })
 }
@@ -56,16 +57,27 @@ fn listed_class(key: ClassKey) -> Option<u8> {
 
 pub(super) enum CreationReply {
     Refused,
-    Created { slot: u8, level: u16, class: u8 },
+    Created {
+        slot: u8,
+        level: u16,
+        class: u8,
+        equipment: [u8; 24],
+    },
     NoFreeSlot,
 }
 
 impl CreationReply {
     pub(super) fn write(self, name: String, requested_class: u8, encoding: TextEncoding) -> Result<Packet, WriteError> {
-        let (result, slot, level, class) = match self {
-            Self::Refused => (0, 0, 1, requested_class),
-            Self::Created { slot, level, class } => (1, slot, level, class),
-            Self::NoFreeSlot => (2, 0xff, 1, requested_class),
+        let empty = [0xff; CREATION_EQUIPMENT_BYTES];
+        let (result, slot, level, class, equipment) = match self {
+            Self::Refused => (0, 0, 1, requested_class, empty),
+            Self::Created {
+                slot,
+                level,
+                class,
+                equipment,
+            } => (1, slot, level, class, equipment),
+            Self::NoFreeSlot => (2, 0xff, 1, requested_class, empty),
         };
         CreateCharacterResult {
             result,
@@ -73,7 +85,7 @@ impl CreationReply {
             slot,
             level,
             class,
-            equipment: vec![0xff; CREATION_EQUIPMENT_BYTES],
+            equipment: equipment.to_vec(),
         }
         .write(encoding)
     }

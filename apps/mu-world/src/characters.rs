@@ -1,17 +1,22 @@
 use std::future::Future;
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use content::Generation;
+use game::items::ItemCatalog;
 use protocol::profiles::webzen_1_02i::game::{
     CharacterListRequest, CreateCharacter, DeleteCharacter, DeleteCharacterResult, Notice,
 };
 use protocol::profiles::{ReadError, WriteError};
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow};
-use storage::{AccountForLogin, AccountId, Creation, Database, Deletion, StorageError};
+use storage::{
+    AccountForLogin, AccountId, Creation, Database, Deletion, NewCharacterWithItems, StorageError, StoredInventory,
+};
 use tracing::error;
 
+use crate::character_inventory::{CharacterInventory, InventoryLoadError};
 use crate::config::Config;
 use crate::login::LoginService;
 use crate::profile::name_fits;
@@ -27,6 +32,7 @@ mod tests;
 pub(crate) struct CharacterService {
     database: Database,
     classes: Classes,
+    catalog: Arc<ItemCatalog>,
     slots: u8,
     name_pattern: regex::Regex,
     encoding: TextEncoding,
@@ -45,6 +51,7 @@ impl CharacterService {
         Ok(Self {
             database,
             classes: Classes::from(generation),
+            catalog: Arc::new(generation.items.clone()),
             slots: generation.characters.per_account,
             name_pattern: regex::Regex::new(&generation.characters.name_pattern)?,
             encoding: config.client.text_encoding,
@@ -63,7 +70,32 @@ impl CharacterService {
             return self.unavailable();
         };
         let highest = self.classes.highest_available(&characters);
+        let ids = characters.iter().map(|character| character.id).collect::<Vec<_>>();
+        let Ok(mut inventories) = self.query(self.database.load_inventories(&ids)).await else {
+            return self.unavailable();
+        };
+        let characters = characters
+            .into_iter()
+            .filter_map(|character| {
+                let position = inventories
+                    .iter()
+                    .position(|inventory| inventory.character == character.id)?;
+                let inventory = inventories.swap_remove(position);
+                Some((character, self.list_equipment(inventory)?))
+            })
+            .collect();
         reply(list_packet(characters, highest, self.encoding))
+    }
+
+    fn list_equipment(&self, stored: StoredInventory) -> Option<[u8; 17]> {
+        let character = stored.character;
+        let equipment = (|| {
+            let inventory = CharacterInventory::load(self.catalog.clone(), stored)?;
+            Ok::<_, InventoryLoadError>(crate::profile::items::list_equipment(&inventory.equipment()?)?)
+        })();
+        equipment
+            .inspect_err(|error| error!(?character, %error, "cannot list character equipment"))
+            .ok()
     }
 
     pub(crate) async fn create(&self, session: &CharacterSession<'_>, packet: &Packet) -> Flow {
@@ -105,13 +137,25 @@ impl CharacterService {
             }
         }
         let character = class.new_character(name);
+        let (items, equipment) = class.starter_items(&self.catalog).map_err(|error| {
+            error!(%error, "cannot prepare starting items");
+            Unavailable
+        })?;
         let database = self.database.clone();
         let (token, account, slots) = (session.presence.token(), session.account.id, self.slots);
         let result = session
             .presence
             .write_character(async move {
                 database
-                    .create_character_in_session(token, account, &character, slots)
+                    .create_character_with_items_in_session(
+                        token,
+                        account,
+                        NewCharacterWithItems {
+                            character: &character,
+                            slots,
+                            items: &items,
+                        },
+                    )
                     .await
             })
             .await
@@ -121,6 +165,7 @@ impl CharacterService {
                 slot: character.slot,
                 level: character.level,
                 class: class.appearance(),
+                equipment,
             },
             Creation::NameTaken => CreationReply::Refused,
             Creation::NoFreeSlot => CreationReply::NoFreeSlot,

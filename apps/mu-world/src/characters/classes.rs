@@ -1,7 +1,10 @@
 use content::{ClassData, Generation};
-use storage::{CharacterSummary, NewCharacter};
+use game::items::ItemCatalog;
+use storage::{CharacterSummary, ItemSlot, NewCharacter, NewItem, StoredItemOption};
 
+use crate::character_inventory::equipment;
 use crate::profile::class_byte;
+use crate::profile::items::{ItemWireError, creation_equipment};
 
 pub(super) struct Classes(Vec<CreationClass>);
 
@@ -79,5 +82,38 @@ impl CreationClass {
             position_x: data.start_cell.x,
             position_y: data.start_cell.y,
         }
+    }
+
+    pub(super) fn starter_items(&self, catalog: &ItemCatalog) -> Result<(Vec<NewItem>, [u8; 24]), ItemWireError> {
+        let configured = &self.data.starter_items;
+        let preview = creation_equipment(&equipment(
+            catalog,
+            configured.iter().map(|(&slot, item)| (slot, item)),
+        )?)?;
+        let items = configured
+            .iter()
+            .map(|(&slot, item)| {
+                let slot = match slot {
+                    0..=11 => ItemSlot::Equipment(slot),
+                    cell => ItemSlot::Inventory(cell - 12),
+                };
+                let options = item
+                    .options
+                    .iter()
+                    .map(|(kind, &rank)| StoredItemOption {
+                        definition: kind.key().to_owned(),
+                        rank,
+                    })
+                    .collect();
+                NewItem {
+                    slot,
+                    definition: item.definition.0.clone(),
+                    level: item.level,
+                    durability: u16::from(item.durability),
+                    options,
+                }
+            })
+            .collect();
+        Ok((items, preview))
     }
 }

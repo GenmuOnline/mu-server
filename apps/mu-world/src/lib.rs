@@ -9,6 +9,7 @@ pub mod registry;
 pub mod report;
 pub mod supervision;
 
+mod character_inventory;
 mod characters;
 mod login;
 mod name_pattern;

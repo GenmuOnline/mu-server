@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 use super::Cut;
 use super::probe::Probe;
 use super::saves::Progress;
+use crate::character_inventory::SharedInventory;
 
 #[derive(Default)]
 pub(super) struct Accounts(Mutex<HashMap<AccountId, Weak<Account>>>);
@@ -78,6 +79,7 @@ pub(super) enum OwnerState {
 pub(super) struct Played {
     pub(super) player: PlayerId,
     pub(super) character: Arc<StoredCharacter>,
+    pub(super) inventory: SharedInventory,
     pub(super) progress: Arc<Progress>,
     pub(super) last_walk: Option<Instant>,
     pub(super) settings: CachedSettings,

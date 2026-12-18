@@ -14,7 +14,6 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Once};
 use std::time::Duration;
 
-use crate::session::Place;
 use game::PlayerId;
 use protocol::Packet;
 use protocol::profiles::webzen_1_02i::game::{ClientSettings, Ping};
@@ -28,6 +27,8 @@ use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
+use crate::character_inventory::SharedInventory;
+use crate::session::Place;
 use crate::world_thread::{Introduction, PlayerPosition, ToWorld, WorldHandle, pending_introduction};
 
 use self::cuts::Cuts;
@@ -716,7 +717,7 @@ pub(crate) struct PresenceSession {
 }
 
 pub(crate) enum Resume {
-    Resumed(PlayerId, CharacterId),
+    Resumed(PlayerId, SharedInventory),
     Missing,
     Unavailable,
 }
@@ -726,6 +727,23 @@ pub(crate) enum RetainedSelection {
     Absent,
     Waiting,
     ReleaseFailed,
+}
+
+fn resume_inventory(inventory: &SharedInventory) -> Option<(Packet, u64)> {
+    let state = inventory
+        .state
+        .lock()
+        .inspect_err(|error| {
+            warn!(character = ?inventory.character, %error, "cannot lock inventory for reconnection");
+        })
+        .ok()?;
+    let packet = state
+        .packet()
+        .inspect_err(|error| {
+            warn!(character = ?inventory.character, %error, "cannot send inventory on reconnection");
+        })
+        .ok()?;
+    Some((packet, state.zen))
 }
 
 impl PresenceSession {
@@ -763,7 +781,7 @@ impl PresenceSession {
     pub(crate) async fn resume(
         &self,
         name: &str,
-        intro: impl FnOnce(&StoredCharacter, PlayerPosition) -> Option<Vec<Packet>> + Send + 'static,
+        intro: impl FnOnce(&StoredCharacter, PlayerPosition, (Packet, u64)) -> Option<Vec<Packet>> + Send + 'static,
     ) -> Resume {
         let mut playing = self.link.playing.clone().lock_owned().await;
         let Some(Playing::Waiting(detached)) = playing.as_mut() else {
@@ -783,7 +801,10 @@ impl PresenceSession {
         }
         let cut = detached.cut;
         let played = detached.played.clone();
-        let resumed = Resume::Resumed(played.player, played.character.id);
+        let Some(inventory_packet) = resume_inventory(&played.inventory) else {
+            return Resume::Unavailable;
+        };
+        let resumed = Resume::Resumed(played.player, played.inventory.clone());
         let cuts = self.presence.0.cuts.clone();
         // A cancelled request can still be preparing packets on the simulation thread.
         let cancelled = self.link.gone.child_token();
@@ -797,7 +818,7 @@ impl PresenceSession {
                 self.link.player_index,
                 self.link.outbox.clone(),
                 move |position, outbox| {
-                    let Some(mut packets) = intro(&played.character, position) else {
+                    let Some(mut packets) = intro(&played.character, position, inventory_packet) else {
                         return false;
                     };
                     packets.extend(played.settings.packet());
@@ -859,6 +880,7 @@ impl PresenceSession {
     pub(crate) async fn prepare_entry(
         &self,
         character: StoredCharacter,
+        inventory: SharedInventory,
         settings: Option<Packet>,
         packets: Vec<Packet>,
     ) -> (impl Drop + use<>, Introduction<PlayerId>) {
@@ -874,6 +896,7 @@ impl PresenceSession {
                 progress,
                 player,
                 character: Arc::new(character),
+                inventory,
                 last_walk: None,
                 settings: CachedSettings::Known(settings),
             });

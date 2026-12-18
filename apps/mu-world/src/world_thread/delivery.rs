@@ -81,12 +81,16 @@ impl<'a> Deliveries<'a> {
                 continue;
             }
 
-            let index = |player| {
-                (player == to)
-                    .then_some(recipient.index)
-                    .or_else(|| clients.get(&player).map(|client| client.index.number()))
+            let appearance = |player| {
+                let client = clients.get(&player)?;
+                let index = if player == to {
+                    recipient.index
+                } else {
+                    client.index.number()
+                };
+                Some((index, client.equipment))
             };
-            let packets = profile::packets(fact, index, newcomer, world, encoding);
+            let packets = profile::packets(fact, appearance, newcomer, world, encoding);
             if let (Some(movement), [Ok(packet)]) = (movement, packets.as_slice()) {
                 previous = Some((movement, packet.clone()));
             }

@@ -1,20 +1,23 @@
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use content::Generation;
+use game::items::ItemCatalog;
 use game::{Arrival, Cell, ClassKey, EnterError, MapNumber, Path, PlayerId};
 use protocol::profiles::WriteError;
 use protocol::profiles::webzen_1_02i::game::{Notice, QuestState, Walk};
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow, Outbox};
-use storage::{CharacterId, Database, Selection, StorageError, StoredCharacter};
+use storage::{Database, Selection, StorageError, StoredCharacter};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 use tracing::{error, warn};
 
+use crate::character_inventory::{CharacterInventory, InventoryLoadError, SharedInventory};
 use crate::config::Config;
 use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, settings_packet};
+use crate::profile::items::appearance_equipment;
 use crate::profile::{direction, name_fits};
 use crate::session::PlayerSlot;
 use crate::world_thread::{PlayerPosition, ToWorld, WorldHandle};
@@ -29,6 +32,7 @@ pub(crate) struct PlayingService {
     database: Database,
     world: WorldHandle,
     intro: Arc<EntryPackets>,
+    catalog: Arc<ItemCatalog>,
     walk_receive_interval: Duration,
     database_timeout: Duration,
     database_notice: Notice,
@@ -37,7 +41,7 @@ pub(crate) struct PlayingService {
 
 pub(crate) struct Playing {
     pub(crate) player: PlayerId,
-    character: CharacterId,
+    pub(crate) inventory: SharedInventory,
 }
 
 impl PlayingService {
@@ -46,6 +50,7 @@ impl PlayingService {
             database,
             world,
             intro: Arc::new(EntryPackets::new(generation)),
+            catalog: Arc::new(generation.items.clone()),
             walk_receive_interval: generation.walk_receive_interval,
             database_timeout: Duration::from_secs(config.database.acquire_seconds.get()),
             database_notice: Notice {
@@ -64,12 +69,15 @@ impl PlayingService {
     ) -> Result<Playing, Flow> {
         let intro = self.intro.clone();
         match presence
-            .resume(name, move |character, position| {
-                intro.write(character, position)?.inspect_err(log_write_failure).ok()
+            .resume(name, move |character, position, inventory| {
+                intro
+                    .write(character, position, inventory)?
+                    .inspect_err(log_write_failure)
+                    .ok()
             })
             .await
         {
-            Resume::Resumed(player, character) => return Ok(Playing { player, character }),
+            Resume::Resumed(player, inventory) => return Ok(Playing { player, inventory }),
             Resume::Unavailable => return Err(Flow::Close(CloseReason::Refused)),
             Resume::Missing => {}
         }
@@ -106,9 +114,10 @@ impl PlayingService {
             cell: arrival.cell,
             facing: arrival.facing,
         };
+        let (inventory, packet, equipment) = self.load_inventory(&character).await?;
         let mut intro = self
             .intro
-            .write(&character, position)
+            .write(&character, position, packet)
             .ok_or(Flow::Close(CloseReason::Refused))?
             .inspect_err(log_write_failure)
             .map_err(|_| Flow::Close(CloseReason::CannotSend))?;
@@ -126,14 +135,16 @@ impl PlayingService {
         if selection != Selection::Selected {
             return Err(Flow::Close(CloseReason::Refused));
         }
-        let character_id = character.id;
-        let (_request, introduce) = presence.prepare_entry(character, settings, intro).await;
+        let (_request, introduce) = presence
+            .prepare_entry(character, inventory.clone(), settings, intro)
+            .await;
         let (entered, joining) = oneshot::channel();
         self.world
             .send(ToWorld::Join {
                 arrival,
                 slot,
                 outbox,
+                equipment,
                 introduce,
                 entered,
             })
@@ -142,9 +153,31 @@ impl PlayingService {
             .await
             .map_err(|_| Flow::Close(CloseReason::Shutdown))?
             .map_err(refuse_arrival)?;
-        Ok(Playing {
-            player,
-            character: character_id,
+        Ok(Playing { player, inventory })
+    }
+
+    async fn load_inventory(
+        &self,
+        character: &StoredCharacter,
+    ) -> Result<(SharedInventory, (Packet, u64), [u8; 17]), Flow> {
+        let stored = self
+            .query(self.database.load_inventory(character.id))
+            .await?
+            .ok_or(Flow::Close(CloseReason::Refused))?;
+        let inventory = (|| {
+            let state = CharacterInventory::load(self.catalog.clone(), stored)?;
+            let packet = state.packet()?;
+            let equipment = appearance_equipment(&state.equipment()?)?;
+            let zen = state.zen;
+            let inventory = SharedInventory {
+                character: character.id,
+                state: Arc::new(Mutex::new(state)),
+            };
+            Ok::<_, InventoryLoadError>((inventory, (packet, zen), equipment))
+        })();
+        inventory.map_err(|error| {
+            error!(character = ?character.id, %error, "cannot load character inventory");
+            Flow::Close(CloseReason::Refused)
         })
     }
 
@@ -155,11 +188,12 @@ impl PlayingService {
         settings: Vec<u8>,
         leave_deadline: Option<Instant>,
     ) -> Flow {
-        let Some(packet) = settings_packet(playing.character, &settings) else {
+        let character = playing.inventory.character;
+        let Some(packet) = settings_packet(character, &settings) else {
             return Flow::Close(CloseReason::BadPacket);
         };
         match presence
-            .save_settings(playing.character, settings, packet, leave_deadline)
+            .save_settings(character, settings, packet, leave_deadline)
             .await
         {
             Ok(SaveSettings::Saved) => Flow::Reply(Vec::new()),
@@ -189,7 +223,7 @@ impl PlayingService {
     }
 
     pub(crate) async fn walk(&self, presence: &PresenceSession, playing: &Playing, index: u16, walk: Walk) -> Flow {
-        tracing::trace!(character = ?playing.character, player_index = index, "received walk request");
+        tracing::trace!(character = ?playing.inventory.character, player_index = index, "received walk request");
         if !presence.admit_walk(Instant::now(), self.walk_receive_interval).await {
             return Flow::Ignore;
         }

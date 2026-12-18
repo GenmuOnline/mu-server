@@ -16,6 +16,9 @@ const NORMAL_STATE: u8 = 1;
 const NORMAL_PK: u8 = 2;
 const APPEAR_COUNT_LIMIT: usize = 255;
 const DISAPPEAR_COUNT_LIMIT: usize = (255 - 4) / 2;
+pub(crate) const EMPTY_APPEARANCE: [u8; 17] = [
+    0xff, 0xf0, 0xff, 0xff, 0xff, 0, 0, 0, 0xf8, 0, 0, 0xf0, 0xff, 0xff, 0xff, 0xf0, 0,
+];
 
 pub(crate) fn class_byte(class: &ClassKey) -> Option<u8> {
     match class.0.as_str() {
@@ -30,7 +33,7 @@ pub(crate) fn class_byte(class: &ClassKey) -> Option<u8> {
 
 pub(crate) fn packets(
     fact: Fact,
-    index: impl Fn(PlayerId) -> Option<u16>,
+    appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
     newcomer: Option<PlayerId>,
     world: &World,
     encoding: TextEncoding,
@@ -39,7 +42,7 @@ pub(crate) fn packets(
         Fact::Appeared { who, .. } => {
             let players = who
                 .into_iter()
-                .filter_map(|sighting| appeared_player(sighting, &index, newcomer, encoding))
+                .filter_map(|sighting| appeared_player(sighting, &appearance, newcomer, encoding))
                 .collect::<Vec<_>>();
             players
                 .chunks(APPEAR_COUNT_LIMIT)
@@ -54,7 +57,7 @@ pub(crate) fn packets(
         Fact::Disappeared { who, .. } => {
             let objects = who
                 .into_iter()
-                .filter_map(index)
+                .filter_map(|player| appearance(player).map(|(index, _)| index))
                 .map(|key| ObjectsDisappearObject { key })
                 .collect::<Vec<_>>();
             objects
@@ -69,10 +72,12 @@ pub(crate) fn packets(
         }
         Fact::Walking {
             who, target, facing, ..
-        } => moved(index(who), target, facing).into_iter().collect(),
+        } => moved(appearance(who).map(|(index, _)| index), target, facing)
+            .into_iter()
+            .collect(),
         Fact::WalkRefused { player, at } => world
             .facing(player)
-            .and_then(|facing| moved(index(player), at, facing))
+            .and_then(|facing| moved(appearance(player).map(|(index, _)| index), at, facing))
             .into_iter()
             .collect(),
     }
@@ -92,11 +97,11 @@ fn moved(key: Option<u16>, target: Cell, facing: Direction) -> Option<Result<Pac
 
 fn appeared_player(
     sighting: Sighting,
-    index: impl Fn(PlayerId) -> Option<u16>,
+    appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
     newcomer: Option<PlayerId>,
     encoding: TextEncoding,
 ) -> Option<PlayersAppearPlayer> {
-    let mut key = index(sighting.player)?;
+    let (mut key, equipment) = appearance(sighting.player)?;
     if Some(sighting.player) == newcomer {
         key |= NEW_PLAYER;
     }
@@ -109,7 +114,7 @@ fn appeared_player(
         x: sighting.cell.x,
         y: sighting.cell.y,
         class_and_state: class | NORMAL_STATE,
-        equipment: vec![0; 17],
+        equipment: equipment.to_vec(),
         effects: 0,
         name: visible_name(sighting.player, sighting.name, encoding)?,
         target_x: sighting.target.x,
