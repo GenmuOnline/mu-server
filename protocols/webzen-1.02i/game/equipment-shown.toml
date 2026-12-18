@@ -1,0 +1,24 @@
+message   = "EquipmentShown"
+direction = "server-to-client"
+header    = "C1"
+code      = 0x25
+status    = "verified"
+sent_when = "Cambió un lugar de equipo de un personaje que está a la vista."
+effect    = "Actualiza esa pieza en la apariencia del personaje. El byte 1 del ítem lleva el lugar en el nibble alto y el nivel comprimido en el bajo."
+evidence  = ["docs/specs/evidencia/movimiento-de-items.md", "main.exe 0x4c8380", "GameServer 0x41b3e0", "MyDLL 0x1000a537"]
+
+[[field]]
+at   = 3
+type = "u16-be"
+name = "key"
+
+[[field]]
+at     = 5
+type   = "bytes"
+name   = "item"
+length = 7
+
+[[example]]
+source = "Ejemplo de la mano izquierda vacía, con una clave ficticia"
+bytes  = "C1 0C 25 12 34 FF 10 00 FF 00 FF 00"
+value  = { key = 0x1234, item = [0xFF, 0x10, 0, 0xFF, 0, 0xFF, 0] }

@@ -6,10 +6,10 @@ use protocol::TextEncoding;
 use protocol::profiles::Secret;
 use protocol::profiles::webzen_1_02i::game::{
     CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage, ClientSettings, CloseRequest,
-    CloseResult, CreateCharacter, CreateCharacterResult, DeleteCharacter, DeleteCharacterResult, EnterWorld, Hello,
-    Inventory, InventoryItem, Keepalive, Login, LoginResult, Moved, ObjectsDisappear, ObjectsDisappearObject, Ping,
-    PingReply, PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings, SelectCharacter,
-    Walk, read,
+    CloseResult, CreateCharacter, CreateCharacterResult, DeleteCharacter, DeleteCharacterResult, EnterWorld,
+    EquipmentShown, Hello, Inventory, InventoryItem, Keepalive, Login, LoginResult, MoveItem, MoveItemResult, Moved,
+    ObjectsDisappear, ObjectsDisappearObject, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState,
+    QuestStateRequest, SaveClientSettings, SelectCharacter, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -377,6 +377,30 @@ fn enter_world_example_1_writes_as_its_bytes() {
 }
 
 #[test]
+fn equipment_shown_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x0c, 0x25, 0x12, 0x34, 0xff, 0x10, 0x00, 0xff, 0x00, 0xff, 0x00]).unwrap();
+    assert_eq!(
+        EquipmentShown::read(&packet),
+        Ok(Some(EquipmentShown {
+            key: 4660,
+            item: vec![255, 16, 0, 255, 0, 255, 0]
+        }))
+    );
+}
+
+#[test]
+fn equipment_shown_example_1_writes_as_its_bytes() {
+    let value = EquipmentShown {
+        key: 4660,
+        item: vec![255, 16, 0, 255, 0, 255, 0],
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x0c, 0x25, 0x12, 0x34, 0xff, 0x10, 0x00, 0xff, 0x00, 0xff, 0x00]
+    );
+}
+
+#[test]
 fn hello_example_1_reads_as_its_value() {
     let packet = packet_of(&[0xc1, 0x0c, 0xf1, 0x00, 0x01, 0x12, 0xc0, 0x31, 0x30, 0x32, 0x30, 0x39]).unwrap();
     assert_eq!(
@@ -592,6 +616,111 @@ fn login_example_1_is_found_by_its_code() {
             tick: 16801921,
             version: "10209".to_owned(),
             serial: "MULORDSVERSAO102".to_owned()
+        })))
+    );
+}
+
+#[test]
+fn move_item_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x0c, 0x24, 0x00, 0x03, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00]).unwrap();
+    assert_eq!(
+        MoveItemResult::read(&packet),
+        Ok(Some(MoveItemResult {
+            result: 0,
+            slot: 3,
+            item: vec![33, 11, 44, 0, 0, 112, 0]
+        }))
+    );
+}
+
+#[test]
+fn move_item_result_example_1_writes_as_its_bytes() {
+    let value = MoveItemResult {
+        result: 0,
+        slot: 3,
+        item: vec![33, 11, 44, 0, 0, 112, 0],
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x0c, 0x24, 0x00, 0x03, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00]
+    );
+}
+
+#[test]
+fn move_item_result_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x0c, 0x24, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]).unwrap();
+    assert_eq!(
+        MoveItemResult::read(&packet),
+        Ok(Some(MoveItemResult {
+            result: 255,
+            slot: 0,
+            item: vec![0, 0, 0, 0, 0, 0, 0]
+        }))
+    );
+}
+
+#[test]
+fn move_item_result_example_2_writes_as_its_bytes() {
+    let value = MoveItemResult {
+        result: 255,
+        slot: 0,
+        item: vec![0, 0, 0, 0, 0, 0, 0],
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x0c, 0x24, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+    );
+}
+
+#[test]
+fn move_item_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc3, 0x0e, 0x24, 0x00, 0x15, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00, 0x00, 0x03,
+    ])
+    .unwrap();
+    assert_eq!(
+        MoveItem::read(&packet),
+        Ok(Some(MoveItem {
+            source_container: 0,
+            source_slot: 21,
+            item: vec![33, 11, 44, 0, 0, 112, 0],
+            target_container: 0,
+            target_slot: 3
+        }))
+    );
+}
+
+#[test]
+fn move_item_example_1_writes_as_its_bytes() {
+    let value = MoveItem {
+        source_container: 0,
+        source_slot: 21,
+        item: vec![33, 11, 44, 0, 0, 112, 0],
+        target_container: 0,
+        target_slot: 3,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [
+            0xc3, 0x0e, 0x24, 0x00, 0x15, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00, 0x00, 0x03
+        ]
+    );
+}
+
+#[test]
+fn move_item_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[
+        0xc3, 0x0e, 0x24, 0x00, 0x15, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00, 0x00, 0x03,
+    ])
+    .unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::MoveItem(MoveItem {
+            source_container: 0,
+            source_slot: 21,
+            item: vec![33, 11, 44, 0, 0, 112, 0],
+            target_container: 0,
+            target_slot: 3
         })))
     );
 }
