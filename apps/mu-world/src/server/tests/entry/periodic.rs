@@ -11,7 +11,7 @@ use super::{Server, Simulation, WAIT, example, login, receive, send, start_with_
 
 mod crash;
 
-async fn jump(seconds: u64) {
+pub(super) async fn jump(seconds: u64) {
     pause();
     advance(Duration::from_secs(seconds)).await;
     resume();

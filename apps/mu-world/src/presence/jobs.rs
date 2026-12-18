@@ -44,13 +44,14 @@ impl Jobs {
         }))
     }
 
-    pub(super) async fn drain(&self) {
+    // Close the gate immediately so final saves can start while earlier requests drain.
+    pub(super) fn drain(&self) -> impl Future<Output = ()> {
         {
             let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
             self.tracker.close();
         }
         self.shutdown.cancel();
-        self.tracker.wait().await;
+        self.tracker.wait()
     }
 }
 

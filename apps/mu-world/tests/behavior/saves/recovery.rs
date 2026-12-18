@@ -21,6 +21,48 @@ async fn wait_for_disconnect(world: &Running) {
     .expect("the world must see the disconnect before shutdown");
 }
 
+async fn walk_second_player(world: &Running) -> Player {
+    let mut second = Player::login(world, "Second", false).await;
+    second.enter("Other", FAR).await;
+    second.step_east(FAR, false).await;
+    second.sees_move(second.key, [221, 110], 0x70).await;
+    second
+}
+
+#[sqlx::test]
+async fn a_retrying_exit_does_not_prevent_saving_other_reservations_at_shutdown(pool: PgPool) {
+    seed(&pool, "Second", "Other", FAR).await;
+    let settings =
+        "safe_zone_seconds = 60\n[shutdown]\ntimeout_seconds = 2\n[log]\nlevel = \"debug\"\ndirectory = \"logs\"";
+    let (mut world, mut first) = playing(&pool, "shutdown-retrying-exit", settings).await;
+    walk(&mut first).await;
+    drop(walk_second_player(&world).await);
+    wait_for_disconnect(&world).await;
+
+    sqlx::query("ALTER TABLE characters ADD CONSTRAINT refuse_knight CHECK (name <> 'Knight' OR save_version = 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    request_exit(&mut first, 2).await;
+    tokio::time::timeout(WAIT, async {
+        while !log_text(&world).contains("cannot save final position") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Knight must be retrying before shutdown");
+    send_terminate(&world);
+    assert!(!wait_for_exit(&mut world).success());
+    assert_eq!(position(&pool).await, FIRST_POSITION);
+    let saved: (i16, i16, i16, i64) = sqlx::query_as(
+        "SELECT position_x, position_y, facing_direction, save_version FROM characters WHERE name = 'Other'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(saved, (221, 110, 7, 1));
+}
+
 #[sqlx::test]
 async fn sigterm_saves_both_the_retained_character_and_the_one_still_online(pool: PgPool) {
     seed(&pool, "Second", "Other", FAR).await;
@@ -30,10 +72,7 @@ async fn sigterm_saves_both_the_retained_character_and_the_one_still_online(pool
     drop(first);
     wait_for_disconnect(&world).await;
 
-    let mut second = Player::login(&world, "Second", false).await;
-    second.enter("Other", FAR).await;
-    second.step_east(FAR, false).await;
-    second.sees_move(second.key, [221, 110], 0x70).await;
+    let _second = walk_second_player(&world).await;
     assert_eq!(session_count(&pool).await, 2);
     send_terminate(&world);
     assert!(wait_for_exit(&mut world).success());

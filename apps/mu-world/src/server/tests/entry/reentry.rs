@@ -88,6 +88,37 @@ async fn returning_session(
     Ok((client, session))
 }
 
+#[sqlx::test]
+async fn a_stalled_return_cannot_keep_the_database_drain_waiting_for_the_entry_packets(pool: sqlx::PgPool) {
+    let (server, simulation, address, account) = start(pool, 65_536).await.unwrap();
+    let (first, _) = enter(address).await.unwrap();
+    drop(first);
+    reservation(&server, account).await;
+    let (mut client, session) = returning_session(&server, address, account).await.unwrap();
+    let (started, ready) = oneshot::channel();
+    let (release, paused) = std::sync::mpsc::channel();
+    let mut request = Box::pin(session.resume("Knight", move |_, _| {
+        started.send(()).ok()?;
+        paused.recv_timeout(WAIT * 2).ok()?;
+        None
+    }));
+    tokio::select! {
+        result = timeout(WAIT, ready) => result.unwrap().unwrap(),
+        _ = &mut request => panic!("return ended before preparing the entry"),
+    }
+    drop(request);
+    drop(session);
+    tokio::task::yield_now().await;
+
+    server.presence.stop_reading_simulation();
+    timeout(WAIT, server.stop(WAIT))
+        .await
+        .expect("the database must drain even when the world still holds the entry");
+    assert!(client.next().await.unwrap().is_none());
+    release.send(()).unwrap();
+    assert!(simulation.stop().await);
+}
+
 enum Interrupt {
     BeforeEntry,
     AfterEntry,

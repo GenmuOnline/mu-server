@@ -9,6 +9,7 @@ mod schedule;
 #[cfg(test)]
 mod tests;
 
+use std::num::NonZeroU32;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Once};
 use std::time::Duration;
@@ -22,6 +23,7 @@ use storage::{
     AccountId, AfterSave, CharacterId, Database, Opening, RunId, Selection, SessionObservation, SessionToken,
     StorageError, StoredCharacter, Takeover, WorldId,
 };
+use tokio::sync::Semaphore;
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
@@ -42,6 +44,7 @@ pub(crate) struct PresenceLimits {
     pub(crate) world_stale_after: Duration,
     pub(crate) reconnect_grace: Duration,
     pub(crate) safe_zone_grace: Duration,
+    pub(crate) database_connections: NonZeroU32,
     pub(crate) database_timeout: Duration,
     pub(crate) retry_interval: Duration,
 }
@@ -101,6 +104,7 @@ struct WorldPresence {
     accounts: Arc<Accounts>,
     cuts: Arc<Cuts>,
     jobs: Jobs,
+    shutdown_writes: Semaphore,
     heartbeats: Heartbeats,
     world_taken: Once,
     simulation_lost: CancellationToken,
@@ -118,6 +122,9 @@ impl Presence {
         limits: PresenceLimits,
     ) -> Self {
         let jobs = Jobs::default();
+        let connections = usize::try_from(limits.database_connections.get())
+            .unwrap_or(Semaphore::MAX_PERMITS)
+            .min(Semaphore::MAX_PERMITS);
         Self(Arc::new(WorldPresence {
             heartbeats: Heartbeats::watch(database.clone(), limits, &jobs),
             database,
@@ -128,6 +135,7 @@ impl Presence {
             accounts: Arc::default(),
             cuts: Arc::default(),
             jobs,
+            shutdown_writes: Semaphore::new(connections),
             world_taken: Once::new(),
             simulation_lost: CancellationToken::new(),
         }))
@@ -148,10 +156,12 @@ impl Presence {
     pub(crate) async fn shutdown(&self) {
         // Keep detached accounts alive when the grace timers are cancelled.
         let accounts = self.0.accounts.live();
-        self.0.jobs.drain().await;
-        if !self.0.simulation_lost.is_cancelled() {
-            self.flush_accounts(accounts).await;
+        let draining = self.0.jobs.drain();
+        if self.0.simulation_lost.is_cancelled() {
+            return draining.await;
         }
+        // A retrying exit owns just its own account, so other characters can finish now.
+        tokio::join!(draining, self.flush_accounts(accounts));
     }
 
     pub(crate) async fn open(&self, account: AccountId, candidate: Candidate) -> Result<OpenPresence, StorageError> {
@@ -452,7 +462,9 @@ impl Presence {
                     owner.state = OwnerState::Detached(detached);
                     return;
                 }
-                self.close(owner.token).await;
+                if !self.0.simulation_lost.is_cancelled() {
+                    self.close(owner.token).await;
+                }
                 *current = None;
             }
             OwnerState::Detached(detached) if !detached.in_grace() => {
@@ -486,7 +498,14 @@ impl Presence {
         cut_at: Instant,
         exit: (SessionToken, AfterSave),
     ) -> Option<Detached> {
-        let Some(playing) = link.playing.lock().await.take() else {
+        // A stalled entry may be holding this guard on the simulation thread.
+        let Some(playing) = self
+            .0
+            .simulation_lost
+            .run_until_cancelled(link.playing.lock())
+            .await?
+            .take()
+        else {
             self.0.cuts.count_cut(cut);
             return None;
         };
@@ -531,7 +550,9 @@ impl Presence {
     }
 
     async fn expire_while_online(&self, link: &Link, token: SessionToken) -> RetainedSelection {
-        let mut playing = link.playing.lock().await;
+        let Some(mut playing) = self.0.simulation_lost.run_until_cancelled(link.playing.lock()).await else {
+            return RetainedSelection::Absent;
+        };
         let Some(Playing::Waiting(detached)) = playing.as_ref() else {
             return RetainedSelection::Absent;
         };

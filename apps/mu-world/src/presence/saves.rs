@@ -177,6 +177,18 @@ impl Presence {
         let Some((position, mut checkpoint)) = self.capture_position(played, periodic).await else {
             return Ok(None);
         };
+        // Queue outside the database deadline and release the slot before any retry delay.
+        let _slot = if self.0.jobs.shutdown.is_cancelled() {
+            Some(
+                self.0
+                    .shutdown_writes
+                    .acquire()
+                    .await
+                    .map_err(|_| StorageError::Unavailable("shutdown position queue closed".into()))?,
+            )
+        } else {
+            None
+        };
         if periodic && played.progress.stopped.is_cancelled() {
             return Ok(None);
         }

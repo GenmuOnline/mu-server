@@ -60,8 +60,11 @@ async fn a_failed_final_save_prevents_a_successful_shutdown_and_names_the_pendin
     assert!(!wait_for_exit(&mut world).success());
     let log = log_text(&world);
     assert!(
-        log.lines()
-            .any(|line| line.contains("position still pending") && line.contains("Knight")),
+        log.lines().any(
+            |line| line.contains("character still in the world at shutdown deadline")
+                && line.contains("Knight")
+                && line.contains("signal")
+        ),
         "{log}"
     );
     lock.rollback().await.unwrap();

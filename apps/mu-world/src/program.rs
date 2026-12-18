@@ -353,7 +353,7 @@ impl Program<'_> {
             Ok(result) => result,
             Err(_) => {
                 for character in world.players() {
-                    tracing::error!(%character, "position still pending at shutdown deadline");
+                    tracing::error!(%character, reason = reason.name(), "character still in the world at shutdown deadline");
                 }
                 Err(StartError::ShutdownTimeout(timeout.as_secs()))
             }
