@@ -1,4 +1,6 @@
-use super::{Item, ItemWireError, legacy_item_bytes};
+use game::inventory::CharacterSlot;
+
+use super::{Item, ItemWireError, inventory_bytes, legacy_item_bytes};
 
 /// The twelve worn slots, in client slot order.
 pub type Equipment<'a> = [Option<Item<'a>>; 12];
@@ -33,6 +35,21 @@ pub fn list_equipment(equipment: &Equipment<'_>) -> Result<[u8; 17], ItemWireErr
 /// Encode live equipment for the appearance of a neighboring player.
 pub fn appearance_equipment(equipment: &Equipment<'_>) -> Result<[u8; 17], ItemWireError> {
     preview(equipment)
+}
+
+/// Encode one equipment slot for the neighboring players who can see its wearer.
+pub fn shown_equipment(slot: u8, item: Option<Item<'_>>) -> Result<[u8; 7], ItemWireError> {
+    if !matches!(CharacterSlot::from_index(slot), Some(CharacterSlot::Equipment(_))) {
+        return Err(ItemWireError::EquipmentSlot(slot));
+    }
+    let slot_nibble = slot << 4;
+    let Some(item) = item else {
+        return Ok([0xFF, slot_nibble, 0, 0xFF, 0, 0xFF, 0]);
+    };
+    let mut bytes = inventory_bytes(item)?;
+    let level = (bytes[1] >> 3) & 0x0F;
+    bytes[1] = slot_nibble | visible_level(level);
+    Ok(bytes)
 }
 
 fn preview(equipment: &Equipment<'_>) -> Result<[u8; 17], ItemWireError> {

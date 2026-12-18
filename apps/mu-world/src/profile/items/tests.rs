@@ -1,5 +1,5 @@
 use super::{Equipment, LiveItemFlags, appearance_equipment, creation_equipment, expand_inventory, list_equipment};
-use super::{Item, inventory_bytes};
+use super::{Item, ItemWireError, inventory_bytes, shown_equipment};
 use game::items::{ClientItem, ItemDefinition, ItemInstance, ItemKey, OptionKind, Requirements};
 
 #[test]
@@ -193,4 +193,38 @@ fn a_dark_lords_left_hand_uses_the_clients_compact_raven_code() {
         assert_eq!([bytes[1], bytes[12], bytes[15]], [0x05, 0xaf, 0x00]);
     }
     assert_eq!(inventory_bytes(item).unwrap(), [0x05, 0, 1, 0, 0, 0xd0, 0]);
+}
+
+#[test]
+fn a_neighbor_sees_a_compact_level_and_equipment_slot() {
+    let definition = example_definition(8, 16);
+    let instance = example_instance(
+        &definition,
+        9,
+        115,
+        &[(OptionKind::Luck, 1), (OptionKind::Additional, 7)],
+    );
+    let item = Item {
+        definition: &definition,
+        instance: &instance,
+    };
+
+    let shown = shown_equipment(1, Some(item)).unwrap();
+
+    assert_eq!(shown, [0x10, 0x15, 0x73, 0x40, 0, 0x80, 0]);
+}
+
+#[test]
+fn a_neighbor_sees_the_equipment_slot_empty_after_removal() {
+    let shown = shown_equipment(1, None).unwrap();
+
+    assert_eq!(shown, [0xFF, 0x10, 0, 0xFF, 0, 0xFF, 0]);
+}
+
+#[test]
+fn a_backpack_slot_cannot_be_shown_as_equipment() {
+    assert!(matches!(
+        shown_equipment(12, None),
+        Err(ItemWireError::EquipmentSlot(12))
+    ));
 }

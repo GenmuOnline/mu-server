@@ -4,7 +4,7 @@ mod equipment;
 #[cfg(test)]
 mod tests;
 
-pub use equipment::{Equipment, appearance_equipment, creation_equipment, list_equipment};
+pub use equipment::{Equipment, appearance_equipment, creation_equipment, list_equipment, shown_equipment};
 use game::items::{CatalogError, ItemDefinition, ItemInstance, OptionKind};
 
 /// An instance and the definition used by the current generation.
@@ -28,6 +28,9 @@ pub enum ItemWireError {
     /// The creation preview has no high type bit.
     #[error("item {group}:{number} in slot {slot} does not fit the two-byte creation preview")]
     Creation { group: u8, number: u8, slot: usize },
+    /// The slot is outside the worn equipment range.
+    #[error("slot {0} cannot be shown as equipment")]
+    EquipmentSlot(u8),
 }
 
 /// Encode the seven bytes following the slot in an inventory entry.
