@@ -25,3 +25,9 @@ El GameServer envía `25` a la vista por cada lugar de equipo que afectó el mov
 El lector de `F3 13` en `0x4e316e` consume un juego de equipo de 17 bytes. El GameServer emplea `25` para los cambios de lugar descritos aquí. [Lector de `F3 13`](https://github.com/ealujan/modern-mu-client-season-1/blob/c77d67685a08d25aa81f528038be4cc948518fd8/Client/src/game/Protocol/Items/Inventory.cpp#L50-L59)
 
 Los ejemplos de protocolo se armaron a partir de esas lecturas. El pedido y la respuesta de éxito usan los bytes de prueba del cliente. La retirada de la mano izquierda usa la traducción de MyDLL sobre una ranura vacía. [Pruebas de MuRet](https://github.com/ealujan/modern-mu-client-season-1/blob/c77d67685a08d25aa81f528038be4cc948518fd8/Client/tests/protocol/test_inventory_moves.cpp#L29-L64)
+
+## Alcance de esta etapa
+
+El destino ocupado se rechaza y ambos ejemplares conservan su lugar. Cuando ambas posiciones están en la mochila, la huella nueva puede cubrir celdas que el mismo ejemplar está por liberar. Queda pendiente el apilado de consumibles y munición. La vista recibe los cambios de equipo después de confirmar la transacción.
+
+En los ítems de ejemplo, el arco ocupa la mano izquierda y la flecha la derecha. Dark Wizard, Fairy Elf y Dark Lord llevan armas de una mano en la derecha. Dark Raven va en la izquierda y necesita vida para equiparse. Se comprueban clase, promoción y todos los requisitos calculados a partir del ejemplar. [Manos y requisitos del cliente](https://github.com/ealujan/modern-mu-client-season-1/blob/c77d67685a08d25aa81f528038be4cc948518fd8/Client/src/game/Items/InventoryMoves.cpp#L683-L758) · [Munición y arco](https://github.com/ealujan/modern-mu-client-season-1/blob/c77d67685a08d25aa81f528038be4cc948518fd8/Client/src/game/Items/InventoryMoves.cpp#L1376-L1392) · [Dark Raven](https://github.com/EmaNLJN/MyDLL-Research/blob/56a39acdceb32eec4c9a479a68c2eca780399b37/clean-mydll/src/game/items/item_rules.cpp#L56-L99)
