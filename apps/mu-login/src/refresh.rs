@@ -131,7 +131,7 @@ impl KeptList {
     /// The last list, aged by the time since it was read; `None` before the first read.
     fn directory(&mut self) -> Option<(Directory, Option<Instant>)> {
         let last = self.last.as_ref()?;
-        let listing = listing_of(&last.worlds, last.at.elapsed(), &self.rules);
+        let listing = listing_of(&last.worlds, last.at, Instant::now(), &self.rules);
         if listing.skipped != self.skipped_before {
             note_skipped(&listing.skipped, &self.rules);
             self.skipped_before = listing.skipped;

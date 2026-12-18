@@ -2,6 +2,7 @@
 
 use protocol::WorldCode;
 use protocol::profiles::webzen_1_02i::connect::WorldListWorld;
+use tokio::time::Instant;
 
 const FULL_LOAD: u8 = 100;
 const CLOSED_LOAD: u8 = 128;
@@ -40,16 +41,30 @@ pub enum FullWorlds {
 pub struct Directory {
     worlds: Vec<World>,
     full_worlds: FullWorlds,
+    read_at: Option<Instant>,
 }
 
 impl Directory {
     pub fn new(worlds: Vec<World>) -> Self {
-        Self::with_full_world_selection(worlds, FullWorlds::Unavailable)
+        Self::with_full_world_selection(worlds, FullWorlds::Unavailable, None)
     }
 
-    pub(crate) fn with_full_world_selection(mut worlds: Vec<World>, full_worlds: FullWorlds) -> Self {
+    pub(crate) fn with_full_world_selection(
+        mut worlds: Vec<World>,
+        full_worlds: FullWorlds,
+        read_at: Option<Instant>,
+    ) -> Self {
         worlds.sort_by_key(|world| world.code);
-        Self { worlds, full_worlds }
+        Self {
+            worlds,
+            full_worlds,
+            read_at,
+        }
+    }
+
+    pub(crate) fn age_ms(&self) -> Option<u64> {
+        self.read_at
+            .map(|at| u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX))
     }
 
     pub fn worlds(&self) -> &[World] {

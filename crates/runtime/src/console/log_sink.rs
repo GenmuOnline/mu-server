@@ -58,6 +58,10 @@ impl LogSink {
             .map_or(0, |queue| queue.dropped.load(Ordering::Relaxed))
     }
 
+    pub(crate) fn has_editor(&self) -> bool {
+        self.queue.is_some()
+    }
+
     pub fn writer(&self) -> LogWriter {
         LogWriter(self.clone())
     }
