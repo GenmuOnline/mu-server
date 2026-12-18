@@ -106,11 +106,13 @@ pub(crate) async fn read_inventories(
 ) -> Result<Vec<StoredInventory>, StorageError> {
     let rows = sqlx::query_as!(
         InventoryRow,
-        r#"SELECT characters.id AS character_id, characters.zen, characters.has_items_locked,
+        r#"SELECT characters.id AS character_id, characters.zen,
+                  characters.has_items_locked OR accounts.has_items_locked AS "has_items_locked!",
                   items.id AS "item_id?", items.location AS "location?", items.slot AS "slot?",
                   items.definition AS "definition?", items.level AS "level?", items.durability AS "durability?",
                   item_options.definition AS "option_definition?", item_options.rank AS "option_rank?"
            FROM characters
+           JOIN accounts ON accounts.id = characters.account_id
            LEFT JOIN items ON items.character_id = characters.id
            LEFT JOIN item_options ON item_options.item_id = items.id
            WHERE characters.id = ANY($1) AND characters.deleted_at IS NULL

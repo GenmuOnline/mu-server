@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT accounts.id FROM accounts WHERE EXISTS (\n             SELECT 1 FROM characters WHERE characters.id = ANY($1) AND characters.account_id = accounts.id\n         ) ORDER BY accounts.id FOR SHARE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "41f6a6b10e5cb03e3a479732332f6e2c4877fca804b1eda09e83d60d094d3443"
+}

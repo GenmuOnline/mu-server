@@ -14,8 +14,9 @@ pub(super) async fn lock(
     if selections.characters != owners {
         return Ok(false);
     }
-    // Lock each resource kind in order so two trades and a session takeover cannot deadlock.
+    // Session changes also lock the world or account before locking the session.
     selections.worlds = lock_worlds(connection, &selections).await?;
+    lock_accounts(connection, owners).await?;
     if lock_sessions(connection, &selections).await? != owners.len() {
         return Ok(false);
     }
@@ -68,6 +69,19 @@ async fn lock_worlds(connection: &mut PgConnection, selections: &Selections) -> 
     .fetch_all(connection)
     .await
     .map_err(|error| classify("lock_inventory_worlds", &error))
+}
+
+async fn lock_accounts(connection: &mut PgConnection, owners: &[i64]) -> Result<(), StorageError> {
+    sqlx::query!(
+        "SELECT accounts.id FROM accounts WHERE EXISTS (
+             SELECT 1 FROM characters WHERE characters.id = ANY($1) AND characters.account_id = accounts.id
+         ) ORDER BY accounts.id FOR SHARE",
+        owners,
+    )
+    .fetch_all(connection)
+    .await
+    .map_err(|error| classify("lock_inventory_accounts", &error))?;
+    Ok(())
 }
 
 async fn lock_sessions(connection: &mut PgConnection, selections: &Selections) -> Result<usize, StorageError> {

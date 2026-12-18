@@ -217,11 +217,13 @@ impl Database {
     ) -> Result<Option<StoredCharacter>, StorageError> {
         sqlx::query_as!(
             CharacterRow,
-            "SELECT id, save_version, name, class, level, experience, unspent_stat_points, strength, agility, vitality, energy,
-                    command, current_health, current_mana, zen, map_number, position_x, position_y, facing_direction,
-                    reputation, is_blocked, has_items_locked
-             FROM characters
-             WHERE account_id = $1 AND lower(name) = lower($2) AND deleted_at IS NULL",
+            r#"SELECT characters.id, save_version, name, class, level, experience, unspent_stat_points,
+                      strength, agility, vitality, energy, command, current_health, current_mana, zen,
+                      map_number, position_x, position_y, facing_direction, reputation, is_blocked,
+                      characters.has_items_locked OR accounts.has_items_locked AS "has_items_locked!"
+               FROM characters
+               JOIN accounts ON accounts.id = characters.account_id
+               WHERE account_id = $1 AND lower(name) = lower($2) AND deleted_at IS NULL"#,
             account.0,
             name,
         )

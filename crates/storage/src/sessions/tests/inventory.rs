@@ -348,3 +348,67 @@ async fn a_trade_checks_all_owners_and_loads_the_same_item_in_the_new_world(pool
         InventoryRecovery::IdConflict
     );
 }
+
+#[sqlx::test]
+async fn a_trade_waits_for_a_pending_lock_on_the_recipients_account(pool: PgPool) {
+    let database = Database { pool };
+    let sender = playing(&database).await;
+    let recipient = account(&database, "other").await;
+    let character = create(&database, recipient, "Betty", 5).await.id;
+    let (world, run) = super::start_world(&database, 1).await;
+    let token = super::open(&database, recipient, world).await;
+    let receiver = InventoryParticipant { character, run, token };
+    super::select_character(&database, receiver.token, Some(receiver.character)).await;
+    let operation = trade_to_bag(&database, sender, receiver).await;
+
+    let mut pending_lock = database.pool.begin().await.unwrap();
+    let backend =
+        sqlx::query_scalar("UPDATE accounts SET has_items_locked = true WHERE id = $1 RETURNING pg_backend_pid()")
+            .bind(recipient.0)
+            .fetch_one(&mut *pending_lock)
+            .await
+            .unwrap();
+    let participants = [sender, receiver];
+    let pending = database.apply_inventory_operation(&operation, &participants);
+    tokio::pin!(pending);
+    tokio::select! {
+        result = &mut pending => panic!("the trade ran before the account lock committed: {result:?}"),
+        () = super::wait_for_blocked_query(&mut pending_lock, backend) => {}
+    }
+    pending_lock.commit().await.unwrap();
+
+    assert_eq!(
+        pending.await.unwrap(),
+        InventoryResult::Resolved(InventoryOutcome::Rejected(InventoryRejection::ItemsLocked))
+    );
+    let inventory = database.load_inventory(character).await.unwrap().unwrap();
+    assert!(inventory.has_items_locked);
+    assert!(inventory.items.is_empty());
+    assert!(
+        database
+            .load_character(recipient, "Betty")
+            .await
+            .unwrap()
+            .unwrap()
+            .has_items_locked
+    );
+}
+
+async fn trade_to_bag(database: &Database, from: InventoryParticipant, to: InventoryParticipant) -> InventoryOperation {
+    let inventory = database.load_inventory(from.character).await.unwrap().unwrap();
+    let item = inventory.items.iter().find(|item| item.slot == BAG).unwrap();
+    InventoryOperation {
+        id: database.new_operation_id().await.unwrap(),
+        changes: vec![InventoryChange::Move(ItemMove {
+            id: item.id,
+            from: ItemPosition {
+                character: from.character,
+                slot: BAG,
+            },
+            to: ItemPosition {
+                character: to.character,
+                slot: BAG,
+            },
+        })],
+    }
+}
