@@ -278,3 +278,46 @@ async fn late_arrivals_see_the_current_equipment(pool: PgPool) {
     assert_eq!(appeared.code(), 0x12);
     assert_eq!(appeared.as_bytes()[10], 0xff);
 }
+
+#[sqlx::test]
+async fn unlocking_a_character_who_entered_locked_allows_moving_the_weapon(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("UPDATE characters SET has_items_locked = true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'equipment', 0, 'small_axe', 0, 18 FROM characters",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let world = start(&pool, "unlock-items", "", |config| config).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    expect_axe(&mut player, 0).await;
+    request(&mut player.client, 0, 12, AXE).await;
+    refused(&mut player.client).await;
+    sqlx::query("UPDATE characters SET has_items_locked = false")
+        .execute(&pool)
+        .await
+        .unwrap();
+    request(&mut player.client, 0, 12, AXE).await;
+    moved(&mut player.client, 12).await;
+}
+
+#[sqlx::test]
+async fn a_conflicting_external_move_resumes_from_the_confirmed_inventory(pool: PgPool) {
+    let (world, mut player) = with_axe(&pool, "move-state-changed").await;
+    sqlx::query("UPDATE items SET location = 'inventory', slot = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    request(&mut player.client, 0, 12, AXE).await;
+    player.client.expect_closed(crate::support::WAIT).await;
+    let mut returned = Player::login(&world, "Player", false).await;
+    expect_axe(&mut returned, 13).await;
+    request(&mut returned.client, 13, 0, AXE).await;
+    moved(&mut returned.client, 0).await;
+    assert_eq!(moves_committed(&pool).await, 1);
+}
