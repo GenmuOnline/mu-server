@@ -70,6 +70,7 @@ pub struct StoredCharacter {
     pub facing_direction: u8,
     pub reputation: String,
     pub is_blocked: bool,
+    pub has_items_locked: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -218,7 +219,7 @@ impl Database {
             CharacterRow,
             "SELECT id, save_version, name, class, level, experience, unspent_stat_points, strength, agility, vitality, energy,
                     command, current_health, current_mana, zen, map_number, position_x, position_y, facing_direction,
-                    reputation, is_blocked
+                    reputation, is_blocked, has_items_locked
              FROM characters
              WHERE account_id = $1 AND lower(name) = lower($2) AND deleted_at IS NULL",
             account.0,
@@ -479,6 +480,7 @@ struct CharacterRow {
     facing_direction: i16,
     reputation: String,
     is_blocked: bool,
+    has_items_locked: bool,
 }
 
 impl CharacterRow {
@@ -505,6 +507,7 @@ impl CharacterRow {
             facing_direction: read_integer("facing_direction", self.facing_direction)?,
             reputation: self.reputation,
             is_blocked: self.is_blocked,
+            has_items_locked: self.has_items_locked,
         })
     }
 }

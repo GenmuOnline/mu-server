@@ -8,6 +8,7 @@ use crate::{
     SessionToken, Takeover, WorldAnnouncement, WorldId,
 };
 
+mod inventory;
 mod position;
 
 async fn world(database: &Database, number: i16) -> WorldId {

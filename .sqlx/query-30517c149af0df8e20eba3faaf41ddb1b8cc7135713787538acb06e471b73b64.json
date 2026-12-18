@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT kind, command, outcome, created_items FROM applied_operations WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applied_operations",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "command",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "applied_operations",
+            "name": "command"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "outcome",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applied_operations",
+            "name": "outcome"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "created_items",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "applied_operations",
+            "name": "created_items"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "30517c149af0df8e20eba3faaf41ddb1b8cc7135713787538acb06e471b73b64"
+}

@@ -1,0 +1,114 @@
+use super::{InventoryChange, InventoryOperation, ItemPosition};
+use crate::{ItemSlot, StorageError, StoredItemOption};
+
+pub(super) fn owners(operation: &InventoryOperation) -> Vec<i64> {
+    let mut owners = Vec::new();
+    for change in &operation.changes {
+        match change {
+            InventoryChange::Move(movement) => owners.extend([movement.from.character.0, movement.to.character.0]),
+            InventoryChange::Create { character, .. } => owners.push(character.0),
+            InventoryChange::Destroy { at, .. } => owners.push(at.character.0),
+            InventoryChange::Modify(modification) => owners.push(modification.at.character.0),
+            InventoryChange::SetZen(balance) => owners.push(balance.character.0),
+        }
+    }
+    owners.sort_unstable();
+    owners.dedup();
+    owners
+}
+
+pub(super) fn encode(operation: &InventoryOperation) -> Result<Vec<u8>, StorageError> {
+    if operation.id.0.get_version_num() != 7 || operation.changes.is_empty() {
+        return Err(StorageError::Failed(
+            "inventory_operation: requires an operation UUIDv7 and at least one change".into(),
+        ));
+    }
+    let mut command = vec![1]; // The persisted format must survive retries after an upgrade.
+    count(&mut command, operation.changes.len())?;
+    for change in &operation.changes {
+        encode_change(&mut command, change)?;
+    }
+    Ok(command)
+}
+
+fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), StorageError> {
+    match change {
+        InventoryChange::Move(movement) => {
+            command.push(0);
+            command.extend(movement.id.0.as_bytes());
+            position(command, movement.from);
+            position(command, movement.to);
+        }
+        InventoryChange::Create { character, item } => {
+            command.push(1);
+            position(
+                command,
+                ItemPosition {
+                    character: *character,
+                    slot: item.slot,
+                },
+            );
+            string(command, &item.definition)?;
+            attributes(command, item.level, item.durability, &item.options)?;
+        }
+        InventoryChange::Destroy { id, at } => {
+            command.push(2);
+            command.extend(id.0.as_bytes());
+            position(command, *at);
+        }
+        InventoryChange::Modify(modification) => {
+            command.push(3);
+            command.extend(modification.id.0.as_bytes());
+            position(command, modification.at);
+            for item in [&modification.expected, &modification.attributes] {
+                attributes(command, item.level, item.durability, &item.options)?;
+            }
+        }
+        InventoryChange::SetZen(balance) => {
+            command.push(4);
+            command.extend(balance.character.0.to_be_bytes());
+            command.extend(balance.expected.to_be_bytes());
+            command.extend(balance.balance.to_be_bytes());
+        }
+    }
+    Ok(())
+}
+
+fn position(command: &mut Vec<u8>, position: ItemPosition) {
+    command.extend(position.character.0.to_be_bytes());
+    match position.slot {
+        ItemSlot::Equipment(slot) => command.extend([0, slot]),
+        ItemSlot::Inventory(slot) => command.extend([1, slot]),
+    }
+}
+
+fn attributes(
+    command: &mut Vec<u8>,
+    level: u8,
+    durability: u16,
+    options: &[StoredItemOption],
+) -> Result<(), StorageError> {
+    command.push(level);
+    command.extend(durability.to_be_bytes());
+    count(command, options.len())?;
+    let mut options: Vec<_> = options.iter().collect();
+    options.sort_unstable_by_key(|option| (&option.definition, option.rank));
+    for option in options {
+        string(command, &option.definition)?;
+        command.push(option.rank);
+    }
+    Ok(())
+}
+
+fn count(command: &mut Vec<u8>, value: usize) -> Result<(), StorageError> {
+    let value =
+        u32::try_from(value).map_err(|_| StorageError::Failed("inventory_operation: command is too large".into()))?;
+    command.extend(value.to_be_bytes());
+    Ok(())
+}
+
+fn string(command: &mut Vec<u8>, value: &str) -> Result<(), StorageError> {
+    count(command, value.len())?;
+    command.extend(value.as_bytes());
+    Ok(())
+}

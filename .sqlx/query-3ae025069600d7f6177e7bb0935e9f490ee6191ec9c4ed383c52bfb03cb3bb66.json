@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH destroyed AS (DELETE FROM items WHERE id = $2 RETURNING *)\n         INSERT INTO item_history_entries (operation_id, item_id, kind, definition, from_character_id, from_location, from_slot)\n         SELECT $1, id, 'destroyed', definition, character_id, location, slot FROM destroyed RETURNING item_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "item_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "item_history_entries",
+            "name": "item_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3ae025069600d7f6177e7bb0935e9f490ee6191ec9c4ed383c52bfb03cb3bb66"
+}

@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH moved AS (\n             UPDATE items SET character_id = $3, location = $4, slot = $5 WHERE id = $2\n             RETURNING id, definition, old.character_id AS from_character_id, old.location AS from_location,\n                       old.slot AS from_slot, new.character_id, new.location, new.slot\n         )\n         INSERT INTO item_history_entries (operation_id, item_id, kind, definition, from_character_id, from_location, from_slot,\n                                   to_character_id, to_location, to_slot)\n         SELECT $1, id, 'moved', definition, from_character_id, from_location, from_slot, character_id, location, slot\n         FROM moved RETURNING item_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "item_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "item_history_entries",
+            "name": "item_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Text",
+        "Int2"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "af97b6b6d10a98bb0f7a7a9bccf67163c11fea18fbf74e84364b924ebc492f05"
+}

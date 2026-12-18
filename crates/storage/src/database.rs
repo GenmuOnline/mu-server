@@ -1,8 +1,8 @@
 use std::time::Duration;
 
-use sqlx::PgPool;
 use sqlx::migrate::MigrateError;
 use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::error::{StorageError, classify};
 
@@ -19,6 +19,25 @@ pub struct Database {
 }
 
 impl Database {
+    pub(crate) async fn lock_transaction(
+        &self,
+        operation: &str,
+    ) -> Result<Transaction<'static, Postgres>, StorageError> {
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await
+            .map_err(|error| classify(operation, &error))?;
+        // A cancelled query can still hold the world lock and stall the heartbeat in PostgreSQL.
+        let wait = self.pool.options().get_acquire_timeout();
+        let milliseconds = i32::try_from(wait.as_millis()).unwrap_or(i32::MAX).max(1);
+        sqlx::query!("SELECT set_config('lock_timeout', $1, true)", milliseconds.to_string())
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(|error| classify(operation, &error))?;
+        Ok(transaction)
+    }
+
     pub async fn connect(url: &str, limits: PoolLimits) -> Result<Database, StorageError> {
         let pool = PgPoolOptions::new()
             .max_connections(limits.connections)

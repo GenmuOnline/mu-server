@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 // SQLx refuses to start an existing installation if a released migration changes.
-const RELEASED: [(i64, &str); 3] = [
+const RELEASED: [(i64, &str); 4] = [
     (
         1,
         "2c3cfb59c96bfcd2b79a1a489f61fbf912521cc5afa14689a276e1468223275f6d65338eb3e36ae50bd9cc36c6c62173",
@@ -13,6 +13,10 @@ const RELEASED: [(i64, &str); 3] = [
     (
         3,
         "858849eb4344d801e833402d5efbe346c0342fd13c497307c1e2bcb53d938066d069eea779631ddc40cfe5a34ac832c0",
+    ),
+    (
+        4,
+        "4887a5ff7cbfa28237e9fdf46d7d516a3b86ebd9e9534d8fd0feb8d4e4bc974864cff30ddf442c8f265fd511abe7c00e",
     ),
 ];
 

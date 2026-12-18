@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT sessions.account_id\n         FROM unnest($1::uuid[], $2::uuid[], $3::bigint[]) AS wanted(token, run_id, character_id)\n         JOIN account_sessions sessions USING (token, character_id)\n         JOIN worlds ON worlds.id = sessions.world_id AND worlds.run_id = wanted.run_id\n         WHERE worlds.id = ANY($4) AND worlds.last_seen_at IS NOT NULL\n         ORDER BY sessions.account_id FOR UPDATE OF sessions",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "account_sessions",
+            "name": "account_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "UuidArray",
+        "Int8Array",
+        "Int2Array"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a0f21e45f106fa6fc46fb26f7ac54ad58004cb67539f66e81ff1c42206e7d081"
+}
