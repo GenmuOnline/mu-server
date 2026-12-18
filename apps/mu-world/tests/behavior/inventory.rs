@@ -1,11 +1,14 @@
 use protocol::Packet;
 use sqlx::PgPool;
 
+use crate::characters::Generation;
 use crate::login::start;
+use crate::program::{read_stderr, type_into, wait_for_exit};
 use crate::support::Client;
 use crate::world::{OPEN_CELL, Player, seed};
 
 const AXE: [u8; 7] = [0, 0, 18, 0, 0, 0x10, 0];
+const KRIS: [u8; 7] = [0, 0, 20, 0, 0, 0, 0];
 
 async fn request(client: &mut Client, source: u8, target: u8, item: [u8; 7]) {
     let mut body = vec![0, source];
@@ -54,9 +57,13 @@ async fn expect_axe(player: &mut Player, slot: u8) {
 }
 
 async fn moved(client: &mut Client, target: u8) {
+    expect_item_move(client, target, AXE).await;
+}
+
+async fn expect_item_move(client: &mut Client, target: u8, item: [u8; 7]) {
     let packet = client.receive().await;
     assert_eq!(&packet.as_bytes()[..5], &[0xc3, 12, 0x24, 0, target]);
-    assert_eq!(&packet.as_bytes()[5..], &AXE);
+    assert_eq!(&packet.as_bytes()[5..], &item);
 }
 
 async fn moves_committed(pool: &PgPool) -> i64 {
@@ -64,6 +71,92 @@ async fn moves_committed(pool: &PgPool) -> i64 {
         .fetch_one(pool)
         .await
         .unwrap()
+}
+
+#[sqlx::test]
+async fn a_raised_agility_requirement_applies_when_the_kris_is_equipped_again(pool: PgPool) {
+    keeps_kris_until_unequipped(&pool, "raise-kris-agility", "strength = 39, agility = 39").await;
+}
+
+#[sqlx::test]
+async fn a_raised_level_requirement_applies_when_the_kris_is_equipped_again(pool: PgPool) {
+    keeps_kris_until_unequipped(&pool, "raise-kris-level", "strength = 39, level = 2").await;
+}
+
+async fn keeps_kris_until_unequipped(pool: &PgPool, label: &str, raised_requirements: &str) {
+    let id = seed_kris(pool).await;
+    let generation = Generation::copy(label);
+    equip_kris_before_restart(pool, label, &generation).await;
+
+    set_kris_requirements(&generation, raised_requirements);
+    let new_world = start(pool, &format!("{label}-after"), "", |config| generation.apply(config)).await;
+    let mut returned = Player::login(&new_world, "Player", false).await;
+    expect_kris(&mut returned, 0).await;
+    unequip_kris_and_retry(&mut returned.client).await;
+    assert_kris_in_backpack(pool, id).await;
+}
+
+async fn seed_kris(pool: &PgPool) -> String {
+    seed(pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query_scalar(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters RETURNING id::text",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+fn set_kris_requirements(generation: &Generation, requirements: &str) {
+    let items = include_str!("../../../../generations/season-1/content/items.toml");
+    generation.write(
+        "content/items.toml",
+        &items.replacen(
+            "requirements = { strength = 39, agility = 39 }",
+            &format!("requirements = {{ {requirements} }}"),
+            1,
+        ),
+    );
+}
+
+async fn equip_kris_before_restart(pool: &PgPool, label: &str, generation: &Generation) {
+    set_kris_requirements(generation, "strength = 39");
+    let mut old_world = start(pool, &format!("{label}-before"), "", |config| generation.apply(config)).await;
+    let mut player = Player::login(&old_world, "Player", false).await;
+    expect_kris(&mut player, 12).await;
+    request(&mut player.client, 12, 0, KRIS).await;
+    expect_item_move(&mut player.client, 0, KRIS).await;
+    type_into(&mut old_world, "quit\n");
+    assert!(
+        wait_for_exit(&mut old_world).success(),
+        "{}",
+        read_stderr(&mut old_world)
+    );
+}
+
+async fn unequip_kris_and_retry(client: &mut Client) {
+    request(client, 0, 12, KRIS).await;
+    expect_item_move(client, 12, KRIS).await;
+    request(client, 12, 0, KRIS).await;
+    refused(client).await;
+}
+
+async fn assert_kris_in_backpack(pool: &PgPool, id: String) {
+    assert_eq!(moves_committed(pool).await, 2);
+    let stored =
+        sqlx::query_as::<_, (String, String, i16, i32)>("SELECT id::text, location, slot, durability FROM items")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, (id, "inventory".into(), 0, 20));
+}
+
+async fn expect_kris(player: &mut Player, slot: u8) {
+    player.select("Knight").await;
+    assert_eq!(&player.client.receive().await.as_bytes()[..4], &[0xc3, 52, 0xf3, 3]);
+    let packet = player.client.receive().await;
+    assert_eq!(&packet.as_bytes()[..7], &[0xc4, 0, 14, 0xf3, 0x10, 1, slot]);
+    assert_eq!(&packet.as_bytes()[7..], &KRIS);
 }
 
 #[sqlx::test]
