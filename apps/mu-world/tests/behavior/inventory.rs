@@ -213,3 +213,68 @@ async fn a_database_outage_refuses_the_drop_but_still_allows_walking(pool: PgPoo
     outage.reopen().await;
     assert_eq!(moves_committed(&pool).await, 0);
 }
+
+#[sqlx::test]
+async fn a_lock_on_the_account_applies_to_an_already_playing_character(pool: PgPool) {
+    let (_world, mut player) = with_axe(&pool, "account-item-lock").await;
+    sqlx::query("UPDATE accounts SET has_items_locked = true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    request(&mut player.client, 0, 12, AXE).await;
+    refused(&mut player.client).await;
+    assert_eq!(moves_committed(&pool).await, 0);
+}
+
+#[sqlx::test]
+async fn a_full_backpack_keeps_the_weapon_equipped(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'equipment', 0, 'small_axe', 0, 18 FROM characters WHERE name = 'Knight'
+         UNION ALL SELECT id, 'inventory', cell, 'box_of_luck', 0, 1 FROM characters
+         CROSS JOIN generate_series(0,63) AS cells(cell) WHERE name = 'Knight'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let world = start(&pool, "full-backpack", "", |config| config).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    player.select("Knight").await;
+    assert_eq!(player.client.receive().await.code(), 0xf3);
+    let packet = player.client.receive().await;
+    assert_eq!(packet.as_bytes()[5], 65);
+    for slot in [12, 67, 75] {
+        request(&mut player.client, 0, slot, AXE).await;
+        refused(&mut player.client).await;
+    }
+    assert_eq!(moves_committed(&pool).await, 0);
+    let equipped = sqlx::query_scalar::<_, String>("SELECT definition FROM items WHERE location = 'equipment'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(equipped, "small_axe");
+}
+
+#[sqlx::test]
+async fn the_cursor_does_not_override_the_stored_durability_or_options(pool: PgPool) {
+    let (_world, mut player) = with_axe(&pool, "cursor-attributes").await;
+    let mut cursor = AXE;
+    cursor[2] = 0xff;
+    cursor[3] = 0x3f;
+    request(&mut player.client, 0, 12, cursor).await;
+    moved(&mut player.client, 12).await;
+}
+
+#[sqlx::test]
+async fn late_arrivals_see_the_current_equipment(pool: PgPool) {
+    seed(&pool, "Second", "Watcher", [178, 117]).await;
+    let (world, mut player) = with_axe(&pool, "move-before-neighbor").await;
+    request(&mut player.client, 0, 12, AXE).await;
+    moved(&mut player.client, 12).await;
+    let mut watcher = Player::login(&world, "Second", false).await;
+    watcher.enter("Watcher", [178, 117]).await;
+    let appeared = watcher.client.receive().await;
+    assert_eq!(appeared.code(), 0x12);
+    assert_eq!(appeared.as_bytes()[10], 0xff);
+}
