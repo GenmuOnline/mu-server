@@ -168,4 +168,6 @@ async fn the_first_world_to_recover_from_a_shared_outage_respects_the_other_sess
     assert_version(&pool, 1).await;
     assert_eq!(session_count(&pool).await, 1);
     second.expect_busy().await;
+    player.step_east(super::NEXT, false).await;
+    player.sees_move(player.key, [180, 116], 0x70).await;
 }
