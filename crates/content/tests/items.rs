@@ -136,6 +136,52 @@ fn invalid_reload_preserves_the_active_catalog() {
 }
 
 #[test]
+fn a_catalog_reload_recomputes_only_default_starter_durability() {
+    let folder = TestDirectory::new().unwrap();
+    let settings = folder.path().join("world.toml");
+    fs::write(
+        &settings,
+        "[[class]]\nkey = 'dark_knight'\nstarter_items = [{ slot = 0, item = 'small_axe' }, { slot = 12, item = 'small_axe', durability = 7 }]\n",
+    )
+    .unwrap();
+    let mut generation = content::load_for_server(&season(), &settings).unwrap();
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let file = catalog_file(&folder, &seed.replacen("durability = 18", "durability = 19", 1)).unwrap();
+
+    generation.reload_items(&file).unwrap();
+
+    let knight = generation
+        .classes
+        .iter()
+        .find(|class| class.key.0 == "dark_knight")
+        .unwrap();
+    assert_eq!(knight.starter_items[&0].durability, 19);
+    assert_eq!(knight.starter_items[&12].durability, 7);
+}
+
+#[test]
+fn a_catalog_reload_cannot_make_the_server_starter_kit_unwearable() {
+    let folder = TestDirectory::new().unwrap();
+    let settings = folder.path().join("world.toml");
+    fs::write(
+        &settings,
+        "[[class]]\nkey = 'dark_knight'\nstarter_items = [{ slot = 0, item = 'small_axe' }]\n",
+    )
+    .unwrap();
+    let mut generation = content::load_for_server(&season(), &settings).unwrap();
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let file = catalog_file(&folder, &seed.replacen("strength = 33", "strength = 500", 1)).unwrap();
+
+    let error = generation.reload_items(&file).unwrap_err().to_string();
+
+    assert!(
+        error.contains("world.toml:3:") && error.contains("does not meet the requirements"),
+        "{error}"
+    );
+    assert_eq!(generation.items.get("small_axe").unwrap().requirements.strength, 33);
+}
+
+#[test]
 fn shared_vault_requires_both_worlds_to_understand_its_items() {
     let folder = TestDirectory::new().unwrap();
     let first = folder.path().join("first.toml");

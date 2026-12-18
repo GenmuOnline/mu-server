@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use game::inventory::equipment::{EquipmentItem, Wearer, validate_equipment};
 use game::inventory::{CharacterSlot, Grid, Inventory, Size};
@@ -9,7 +10,7 @@ use toml::Spanned;
 use super::ClassData;
 use crate::{ContentError, Source};
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct StarterRecord {
     slot: u8,
@@ -21,18 +22,31 @@ pub(super) struct StarterRecord {
     options: BTreeMap<String, u8>,
 }
 
+pub(super) type StarterRecords = Spanned<Vec<Spanned<StarterRecord>>>;
+
+#[derive(Debug, Clone)]
+pub(super) struct StarterKit {
+    source: Arc<Source>,
+    records: StarterRecords,
+}
+
+impl StarterKit {
+    pub(super) fn new(source: &Arc<Source>, records: &StarterRecords) -> Self {
+        Self {
+            source: source.clone(),
+            records: records.clone(),
+        }
+    }
+}
+
 pub(crate) struct StarterItems<'a> {
     pub(crate) catalog: &'a ItemCatalog,
     pub(crate) durability: &'a DurabilityRules,
 }
 
 impl StarterItems<'_> {
-    pub(super) fn load(
-        &self,
-        source: &Source,
-        class: &ClassData,
-        records: &Spanned<Vec<Spanned<StarterRecord>>>,
-    ) -> Result<BTreeMap<u8, ItemInstance>, ContentError> {
+    pub(super) fn load(&self, class: &ClassData, kit: &StarterKit) -> Result<BTreeMap<u8, ItemInstance>, ContentError> {
+        let StarterKit { source, records } = kit;
         let mut items = BTreeMap::new();
         let grid = Grid::backpack();
         let mut backpack = Inventory::new(grid);
