@@ -1,8 +1,11 @@
+mod equipment;
+
 use sqlx::PgConnection;
 
 use crate::accounts::{AccountId, lock_account};
 use crate::database::Database;
 use crate::error::{StorageError, classify};
+use crate::items::NewItem;
 use crate::sessions::{SessionToken, lock_session_account};
 
 const MAX_CLIENT_SETTINGS_BYTES: usize = 64;
@@ -45,6 +48,13 @@ pub struct NewCharacter {
     pub map_number: u8,
     pub position_x: u8,
     pub position_y: u8,
+}
+
+#[derive(Debug)]
+pub struct NewCharacterWithItems<'a> {
+    pub character: &'a NewCharacter,
+    pub slots: u8,
+    pub items: &'a [NewItem],
 }
 
 #[derive(Debug)]
@@ -164,8 +174,16 @@ impl Database {
         character: &NewCharacter,
         slots: u8,
     ) -> Result<Creation, StorageError> {
-        self.create_character_with_session(None, account, character, slots)
-            .await
+        self.create_character_with_session(
+            None,
+            account,
+            NewCharacterWithItems {
+                character,
+                slots,
+                items: &[],
+            },
+        )
+        .await
     }
 
     /// Creates a character while the token owns the account.
@@ -176,16 +194,33 @@ impl Database {
         character: &NewCharacter,
         slots: u8,
     ) -> Result<Creation, StorageError> {
-        self.create_character_with_session(Some(token), account, character, slots)
-            .await
+        self.create_character_with_items_in_session(
+            token,
+            account,
+            NewCharacterWithItems {
+                character,
+                slots,
+                items: &[],
+            },
+        )
+        .await
+    }
+
+    /// Creates a character and grants its starting items while the token owns the account.
+    pub async fn create_character_with_items_in_session(
+        &self,
+        token: SessionToken,
+        account: AccountId,
+        draft: NewCharacterWithItems<'_>,
+    ) -> Result<Creation, StorageError> {
+        self.create_character_with_session(Some(token), account, draft).await
     }
 
     async fn create_character_with_session(
         &self,
         token: Option<SessionToken>,
         account: AccountId,
-        character: &NewCharacter,
-        slots: u8,
+        draft: NewCharacterWithItems<'_>,
     ) -> Result<Creation, StorageError> {
         let mut transaction = self
             .pool
@@ -195,19 +230,19 @@ impl Database {
         if !lock_character_account(&mut transaction, token, account, "create_character").await? {
             return Ok(Creation::SessionGone);
         }
-        let Some(slot) = free_slot(&mut transaction, account, slots).await? else {
+        let Some(slot) = free_slot(&mut transaction, account, draft.slots).await? else {
             return Ok(Creation::NoFreeSlot);
         };
-        let created = insert_character(&mut transaction, account, slot, character).await?;
-        let result = created
-            .map(SummaryRow::read)
-            .transpose()?
-            .map_or(Creation::NameTaken, Creation::Created);
+        let Some(created) = insert_character(&mut transaction, account, slot, draft.character).await? else {
+            return Ok(Creation::NameTaken);
+        };
+        let created = created.read()?;
+        equipment::grant_starter_items(&mut transaction, created.id, draft.items).await?;
         transaction
             .commit()
             .await
             .map_err(|error| classify("create_character", &error))?;
-        Ok(result)
+        Ok(Creation::Created(created))
     }
 
     pub async fn load_character(
@@ -340,24 +375,41 @@ impl Database {
     }
 
     pub async fn purge_deleted_characters(&self, older_than_days: u32) -> Result<u64, StorageError> {
-        // Clamp at PostgreSQL's earliest finite timestamp without shortening the retention period.
-        let purged = sqlx::query!(
-            "WITH clock AS (SELECT now() AT TIME ZONE 'UTC' AS utc_now)
-             DELETE FROM characters USING clock
-             WHERE deleted_at < CASE
-                 WHEN $1::bigint > utc_now::date - DATE '4714-11-24 BC'
-                 THEN TIMESTAMPTZ '4714-11-24 00:00:00+00 BC'
-                 ELSE (utc_now - make_interval(
-                     days => LEAST($1::bigint, utc_now::date - DATE '4714-11-24 BC')::integer
-                 )) AT TIME ZONE 'UTC'
-             END",
-            i64::from(older_than_days),
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(|error| classify("purge_deleted_characters", &error))?;
+        let mut transaction = self.lock_transaction("purge_deleted_characters").await?;
+        let candidates = lock_purge_candidates(&mut transaction, older_than_days).await?;
+        if candidates.is_empty() {
+            return Ok(0);
+        }
+        equipment::purge_items(&mut transaction, &candidates).await?;
+        let purged = sqlx::query!("DELETE FROM characters WHERE id = ANY($1)", &candidates)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| classify("purge_deleted_characters", &error))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| classify("purge_deleted_characters", &error))?;
         Ok(purged.rows_affected())
     }
+}
+
+async fn lock_purge_candidates(connection: &mut PgConnection, older_than_days: u32) -> Result<Vec<i64>, StorageError> {
+    // Clamp at PostgreSQL's earliest finite timestamp without shortening the retention period.
+    sqlx::query_scalar!(
+        "WITH clock AS (SELECT now() AT TIME ZONE 'UTC' AS utc_now)
+         SELECT id FROM characters, clock
+         WHERE deleted_at < CASE
+             WHEN $1::bigint > utc_now::date - DATE '4714-11-24 BC'
+             THEN TIMESTAMPTZ '4714-11-24 00:00:00+00 BC'
+             ELSE (utc_now - make_interval(
+                 days => LEAST($1::bigint, utc_now::date - DATE '4714-11-24 BC')::integer
+             )) AT TIME ZONE 'UTC'
+         END ORDER BY id FOR UPDATE OF characters",
+        i64::from(older_than_days),
+    )
+    .fetch_all(connection)
+    .await
+    .map_err(|error| classify("lock_purge_candidates", &error))
 }
 
 async fn lock_character_account(

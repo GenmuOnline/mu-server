@@ -12,7 +12,8 @@ mod worlds;
 
 pub use accounts::{AccountForLogin, AccountId, AccountSummary, Ban, NewAccount};
 pub use characters::{
-    CharacterId, CharacterSummary, Creation, Deletion, NewCharacter, Restoration, SaveVersion, StoredCharacter,
+    CharacterId, CharacterSummary, Creation, Deletion, NewCharacter, NewCharacterWithItems, Restoration, SaveVersion,
+    StoredCharacter,
 };
 pub use database::{Database, PoolLimits};
 pub use error::StorageError;

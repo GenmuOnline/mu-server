@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH purged AS (\n             DELETE FROM items WHERE character_id = ANY($1)\n             RETURNING id, definition, character_id, location, slot\n         ), operations AS (\n             INSERT INTO applied_operations (kind, character_ids, command, outcome)\n             SELECT 'character_purge', ARRAY[character_id], '', 'applied' FROM purged GROUP BY character_id\n             RETURNING id, character_ids[1] AS character_id\n         )\n         INSERT INTO item_history_entries\n             (operation_id, item_id, kind, definition, from_character_id, from_location, from_slot)\n         SELECT operations.id, purged.id, 'purged', purged.definition, purged.character_id, purged.location, purged.slot\n         FROM purged JOIN operations USING (character_id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "24983f970e58975088825938cd33c03c97e6e27b6f11f7724a376d47eecee7c5"
+}
