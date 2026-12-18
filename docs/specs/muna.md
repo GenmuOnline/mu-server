@@ -1,0 +1,294 @@
+# MUna · Reglas en Luau para MU Server
+
+**Borrador para revisión.** El dueño eligió diseñar `GenmuOnline/MUna` como repositorio separado, con el motor y los contratos en Rust y un adaptador en `mu-server`. La API, las órdenes y los límites de este documento son propuestas. El [prototipo aislado](evidencia/muna.md) comprueba una parte. Falta integrar el motor al servidor.
+
+La primera regla prepara el equipo de los personajes nuevos. El administrador escribe qué agregar, a qué clases y en qué mundos. **Puede ver cómo queda cada mochila antes de activar el cambio.** El mundo calcula los kits al cargar las reglas y vuelve a usarlos en cada alta. Así se puede cambiar una campaña en caliente sin ejecutar Luau por jugador.
+
+[Uso y alcance](#cómo-se-configura) · [Objetos disponibles](#qué-puede-hacer-el-script) · [Recarga](#cómo-se-publica-una-revisión) · [Propiedades y retiro](#cómo-crece-el-catálogo) · [Plan de implementación](planes/2026-12-18-muna.md)
+
+## Cómo se configura
+
+El dueño quiere sumar dos anillos al Dark Lord en un mundo. El personaje conserva su espada y su escudo. En `generations/season-1/scripts/welcome.luau` escribiría lo siguiente.
+
+```lua
+MUna.on_starter(function(kit, items, classes)
+    if kit.class == classes.dark_lord then
+        kit:add(items.ring_of_warrior_40)
+        kit:add(items.ring_of_warrior_80)
+    end
+end)
+```
+
+Para incluir también a la elfa, cambiá la condición por `kit.class == classes.dark_lord or kit.class == classes.fairy_elf`.
+
+Para todas las clases se omite la condición. Un segundo archivo, `festival.luau`, podría sumar dos cajas a cada personaje.
+
+```lua
+MUna.on_starter(function(kit, items)
+    kit:add(items.box_of_luck, { count = 2 })
+end)
+```
+
+El administrador elige qué módulos usar en el archivo que ya indica `world.content_settings`. Los límites del ejemplo sirven para ensayar. Los valores de operación quedan sujetos a medición.
+
+```toml
+[muna]
+api = 1
+modules = ["welcome"]
+
+[muna.limits]
+modules = 8
+source_bytes = 65536
+memory_bytes = 4194304
+timeout_ms = 500
+additions_per_class = 64
+```
+
+Con los [kits de la generación](../../generations/season-1/content/classes.toml), sin otras entregas activas y con la primera versión de `welcome`, estos son los cambios esperados.
+
+| Lista en el mundo | Dark Lord | Las otras cuatro clases |
+|---|---|---|
+| `[]` | Short Sword y Small Shield | Conservan su kit |
+| `["welcome"]` | Suma los anillos en 12 y 13 | Conservan su kit |
+| `["welcome", "festival"]` | Suma los anillos en 12 y 13 y las cajas en 14 y 15 | Suman las cajas en 12 y 13 |
+| `["festival"]` | Suma las cajas en 12 y 13 | Suman las cajas en 12 y 13 |
+
+Para terminar la bienvenida, quitá `"welcome"` de la lista y publicá la revisión. Para retirar solo el segundo anillo, quitá esa línea del módulo. En ambos casos, quienes ya lo recibieron conservan sus ejemplares. Borrar un archivo que sigue seleccionado provoca un error de carga.
+
+### Dónde rige cada cambio
+
+| Alcance | Cómo se elige | Qué comparte |
+|---|---|---|
+| Generación | `world.generation` | Definiciones, clases, reglas de cálculo, perfil y fuentes disponibles en `scripts/` |
+| Mundo | `world.content_settings` | Ajustes y lista ordenada de módulos de ese mundo |
+| Módulo | Una entrada como `"welcome"` | Una regla independiente que puede habilitarse o retirarse completa |
+| Clase | `kit.class == classes.dark_lord` | Todas las altas de esa clase mientras rija la revisión |
+| Ejemplar | Una llamada a `kit:add` con sus propiedades | Valores iniciales de las copias pedidas en esa llamada |
+
+Dos mundos pueden apuntar a la misma generación y seleccionar módulos distintos. Editar una fuente compartida afecta a cada mundo que la vuelva a cargar o arranque con ella. Para mantener dos variantes simultáneas, dales nombres distintos y seleccioná una en cada mundo. La consola actúa únicamente sobre el proceso en el que se ejecuta.
+
+La ausencia de `[muna]` al arrancar mantiene la configuración actual. Con la sección presente, `modules = []` permite habilitar la primera campaña más adelante. La versión, la lista y los límites son explícitos. Un binario sin soporte para MUna rechaza la sección con instrucciones para compilarlo. El archivo de ajustes y la consola del mundo son las únicas entradas administrativas de esta primera entrega.
+
+### Qué conviene escribir en cada lugar
+
+Para dar siempre los mismos objetos ya existe [`[[starter_grant]]`](items.md#entregas-adicionales-al-crear-un-personaje) en el PR #115. Es la forma más corta para una entrega fija y también funciona sin el motor. El ejemplo de los anillos permite comprobar que ambos caminos dan el mismo resultado. Activarlos a la vez suma ambas entregas.
+
+Luau permite expresar una regla una sola vez y reutilizarla en varios mundos. Este módulo alternativo personaliza una Kris y usa una consulta real al juego para verificar el requisito que espera el autor.
+
+```lua
+MUna.on_starter(function(kit, items, classes)
+    if kit.class == classes.dark_knight then
+        assert(items.kris:required_strength(3) == 35)
+        kit:add(items.kris, {
+            level = 3,
+            durability = 9,
+            options = { luck = 1 },
+        })
+    end
+end)
+```
+
+El Dark Knight conserva su hacha y recibe la Kris en la mochila. El requisito de fuerza se aplica al equiparla. Si una generación cambia la fórmula y deja de cumplirse la expectativa, la aserción detiene la publicación. Omití esa comprobación si el regalo debe adaptarse a la fórmula de cada generación.
+
+### Cómo leer los nombres del juego
+
+La **clase** agrupa personajes del mismo tipo. La **definición** describe un tipo de ítem. El **ejemplar** es la pieza concreta que conserva el jugador. Por ejemplo, dos anillos 80 comparten definición y tienen identidades distintas. Una **casilla** identifica dónde está hoy cada pieza. Al moverla conserva su identidad.
+
+El **kit** incluye lo equipado y la mochila inicial. Una **entrega** propone qué agregar al kit. La **revisión** identifica el conjunto preparado para un mundo. Un **módulo** reúne reglas que el administrador puede activar o retirar de ese mundo por nombre.
+
+## Qué puede hacer el script
+
+`MUna.on_starter` registra una función que prepara el kit de una clase. Cada módulo registra exactamente una durante su carga. Una función que termina sin llamar a `add` aporta cero objetos. Puede omitir argumentos finales que no use. El registro y la función terminan sin devolver valores. Registrar otra función durante la ejecución, registrar dos veces o devolver una decisión de otro contrato es un error.
+
+| Nombre en el editor | Significado |
+|---|---|
+| `kit.class` | Clase cuyo kit se está preparando. Es el mismo objeto que la entrada correspondiente en `classes` |
+| `classes.dark_lord` | Clase de la generación, comparable por igualdad. `.key` permite consultar su nombre estable |
+| `items.kris` | Definición de la Kris en el catálogo de esa generación |
+| `items.kris.key` | Nombre estable de la definición |
+| `items.kris.durability` | Valor base de catálogo, previo a las bonificaciones del ejemplar |
+| `items.kris:required_strength(3)` | Fuerza requerida por una Kris +3 sin opciones. Usa `ItemDefinition::requirements` de Rust |
+| `kit:add(item)` | Pide un ejemplar con los valores normales de la definición |
+| `kit:add(item, settings)` | Pide uno o más ejemplares con los valores de esta llamada |
+
+`classes` e `items` tienen solo los nombres de la generación cargada. Al leer `classes.dark_lrod` o `items.kriss`, la revisión falla con el nombre desconocido y una sugerencia si existe. Comparar una clase con una cadena de texto puede dar falso en Luau sin producir un error. El editor debe poder advertirlo y la vista previa muestra los módulos que no aportaron nada. La comprobación al cargar cubre los accesos ejecutados, incluso los que ocurren solo con una clase.
+
+Las definiciones, las clases, las vistas y la API se exponen en modo de solo lectura. Para `kit:add` se exige el kit de la llamada y una definición prestada por ese mismo catálogo. Una cadena, una tabla con el campo `key` o una referencia vencida son inválidas. El único efecto permitido es sumar pedidos a una lista temporal de Rust.
+
+### Propiedades de la entrega
+
+| Campo opcional | Al omitirlo | Validación |
+|---|---|---|
+| `level` | Mejora 0 | Desde 0 hasta la mejora máxima de la definición |
+| `durability` | Máximo calculado para la mejora y las opciones | Valor inicial aceptado por el constructor del kit. El perfil interpreta este campo como cantidad para flechas y vida para Dark Raven |
+| `options` | Sin opciones | Tabla de nombres y grados permitidos por la definición y por `OptionKind` |
+| `count` | Un ejemplar | Entero positivo que cabe en el campo de cantidad, sujeto al límite del mundo y al espacio real |
+| `slot` | Primer espacio de mochila donde cabe | En 1.02i, equipo de 0 a 11 o mochila de 12 a 75. Una posición explícita exige una sola copia |
+
+`count = 2` crea dos ejemplares con identidades distintas. Cada llamada copia los valores en ese momento. Modificar la tabla de opciones después de llamar a `add` no modifica lo ya pedido.
+
+Los anillos `ring_of_warrior_40` y `ring_of_warrior_80` son definiciones distintas. Los números 40 y 80 identifican las variantes. Se entregan con mejora 0. El nivel fijo que viaja al cliente lo resuelve el perfil. Intentar crearlos con mejora 1 o equiparlos en el lugar 10 de un personaje de nivel 1 falla con el [catálogo actual](../../generations/season-1/content/items.toml).
+
+El adaptador comprueba cantidad de argumentos, tipos y campos antes de convertir. Rechaza claves desconocidas, enteros fuera de rango, texto numérico, fracciones, infinitos, valores indefinidos, tablas con metatabla y referencias cíclicas. Un campo ausente en Luau incluye el caso `nil`. Se inspeccionan los valores originales porque las conversiones normales de `mlua` admiten algunas coerciones. Un error descarta la propuesta completa de ese mundo.
+
+### Ayuda en el editor
+
+La orden propuesta `mu-world --config config/mu-world.toml --muna-types > muna.d.luau` genera declaraciones de Luau sin abrir una conexión, ejecutar las reglas ni iniciar el mundo. Combina las firmas de la API con las clases y los ítems del catálogo validado. Un editor compatible con declaraciones de Luau podrá completar `classes.`, `items.` y los campos de `kit:add`. Al cambiar la generación o la versión de la API se vuelve a generar el archivo. El servidor valida la configuración aunque el editor esté desactualizado.
+
+## Diseño del motor
+
+### Qué se toma de otros proyectos
+
+| Referencia | Idea que se adopta | Aplicación en MUna |
+|---|---|---|
+| Eluna en TrinityCore y MaNGOS | Funciones registradas por evento, objetos del juego con métodos y referencias de vida controlada | El autor opera con una clase y una definición reales. Rust delimita qué puede pedir en cada evento |
+| ALE en AzerothCore | Posibilidad de probar scripts sin reiniciar todo el servidor | El administrador revisa el resultado antes de activar el cambio en su mundo |
+| Neovim | Un espacio de nombres reconocible, módulos pequeños y firmas documentadas y versionadas | `MUna`, nombres explícitos y ayuda de editor propia de la generación |
+| Módulos de NixOS | Declaraciones con tipo, reglas de composición y diagnóstico de conflictos | Se distingue entre reemplazar el kit base y sumar entregas. Cada contribución conserva su origen |
+| Factorio | Separación entre preparar datos y actuar durante la partida | Los kits quedan resueltos antes de admitir altas. Las reglas que necesitan al jugador tendrán otro contrato |
+
+El [anexo de evidencia](evidencia/muna.md) identifica las fuentes consultadas y los ensayos. La implementación sería propia. La inspiración en otros motores no implica compatibilidad con sus scripts o licencias de código.
+
+### Rust, C++ y el lenguaje de los módulos
+
+| Alternativa | Ventaja | Costo para este servidor |
+|---|---|---|
+| Motor y contratos en Rust con `mlua` y Luau | Préstamos acotados de datos reales, tipos para el editor, interrupción y límite de memoria de la máquina virtual | Luau requiere compilador de C++ al construir. Hay que comprobar el aislamiento y las compilaciones en los sistemas admitidos |
+| Rust con `mlua` y Lua estándar | Facilita reutilizar conocimiento y bibliotecas de la versión de Lua elegida | Cambia el control de ejecución y aislamiento. Habría que rehacer y ensayar esas protecciones y resolver aparte la experiencia de tipos |
+| Motor y adaptador de eventos en C++ | Integración directa con la API nativa de Luau y con un servidor que ya tuviera objetos en C++ | En MU Server hay que traducir objetos, errores y vidas entre Rust y C++. El proyecto prohíbe `unsafe` en código propio y habría que mantener otra frontera de compilación y pruebas |
+
+La elección del motor en Rust permite conservar las fórmulas y los tipos actuales. Recomiendo empezar con la combinación probada en el [estudio del motor](motor-de-lua.md) y el prototipo, `mlua 0.12.3` con `luau`. La propuesta adelanta el primer uso de Luau a un caso de contenido de la etapa 3. El diseño original lo esperaba en la etapa 4. No hay mediciones comparativas que justifiquen una elección por velocidad.
+
+### Dos repositorios y un solo juego
+
+```text
+GenmuOnline/MUna
+    muna ──► mlua ──► Luau
+
+mu-server
+    mu-world ──► muna      con la característica opcional muna
+        ├──────► content ──► game
+        └──────────────────► game
+```
+
+| Responsable | Qué le pertenece |
+|---|---|
+| `GenmuOnline/MUna` | Versión del contrato, firmas de Luau, registro de `on_starter`, compilación, entorno permitido, límites, duración de cada llamada y errores del motor |
+| `apps/mu-world` | Adaptador local a los objetos del juego, elección del mundo, lectura de módulos, comprobación del perfil del cliente, consola y publicación |
+| `crates/content` | Ajustes y orígenes, catálogo, composición de propuestas tipadas con TOML y construcción de kits |
+| `crates/game` | Tipos y reglas puras del ítem, la grilla y el equipo. Para enumerar el catálogo se propone únicamente una vista inmutable y ordenada, `ItemCatalog::definitions()` |
+| `crates/storage` | Alta transaccional, identidad, historial y recuperación existentes |
+
+Separar el repositorio permite probar el contrato y publicar versiones del motor por separado. Cuesta coordinar dos revisiones, sus pruebas y el acceso del servidor y de CI al código. Una implementación local habría permitido modificar ambas partes con un solo cambio. Para mantener el costo bajo, el repositorio separado empieza con una biblioteca. El programa, el adaptador y los módulos de cada generación siguen en MU Server.
+
+La biblioteca recibe el código fuente y una función Rust del adaptador que construye los argumentos de la llamada. Se propone `Module::compile` para compilar una fuente y `Module::run` para ejecutarla en un entorno nuevo con ese adaptador. El motor conoce los nombres y el contrato del evento. El adaptador conoce cómo obtener una definición del catálogo y convertir un pedido en `content::StarterAddition`. Las pruebas entre ambos deben detectar si un campo documentado cambia de tipo, desaparece o acepta valores inválidos.
+
+Para la primera integración, el adaptador usa `muna::mlua`, reexportado por la biblioteca. Así trabaja con el mismo tipo de máquina virtual. Esto vincula la interfaz Rust del adaptador con la versión de `mlua` y obliga a probar sus actualizaciones juntas. MUna carece de dependencias de `mu-server`. Una segunda copia de `game` obtenida por Git tendría tipos distintos de los del espacio de trabajo y complicaría esos préstamos.
+
+`mu-world` habilitaría `muna` de forma explícita e independiente de `obfuscation`. Se fijaría la revisión completa de Git en Cargo y se conservaría `Cargo.lock`. La regla actual de `deny.toml` rechaza orígenes Git desconocidos. Haría falta aprobar la URL concreta, revisar licencias y comprobar que CI y los desarrolladores pueden resolverla incluso al preparar la compilación sin esa característica. La versión del contrato de scripts, `api = 1`, es independiente de la revisión de la biblioteca y del protocolo de la generación.
+
+### Vida de los objetos
+
+1. El mundo elige cada módulo declarado una sola vez y compila el texto. Para cada par de módulo y clase, MUna crea una máquina virtual nueva, ejecuta el registro y llama a la función. Con dos módulos y las cinco clases actuales se obtienen diez ejecuciones al preparar una revisión y cero al crear personajes.
+2. El adaptador registra los campos y métodos permitidos con `Lua::register_userdata_type`. Dentro de `Lua::scope` presta las referencias a `game::ClassKey` e `ItemDefinition` mediante `create_any_userdata_ref`. Reutiliza la misma referencia de clase en `kit.class` y en `classes` para que la igualdad sea natural. Las tablas de acceso están protegidas contra escritura y fallan al consultar un nombre ausente.
+3. `kit:add` es una función de Rust ligada a esa llamada. Comprueba el receptor y obtiene la definición mediante `borrow_scoped`. El resultado contiene claves propias, campos tipados y el origen del pedido, con módulo, clase, archivo y línea de la llamada. La lista queda privada hasta que la función termina sin errores.
+4. Al salir del ámbito se invalidan las funciones y referencias prestadas, incluso si el script las guardó. Se descarta la máquina virtual. Hacia el resto del servidor solo salen valores de Rust. Ningún préstamo cruza una espera asíncrona, una transacción o un cambio de revisión.
+
+Esta separación evita que una clase herede el estado de la anterior, un problema observado en el [ensayo de resets](evidencia/contrato-de-resets.md). El costo de preparar entornos crece con el número de clases y módulos. Se mide al cargar antes de considerar reutilizarlos.
+
+### Entorno y presupuestos
+
+Los scripts son código de operadores de confianza. El aislamiento reduce errores y el acceso accidental a recursos. Ejecutar código hostil de terceros requeriría evaluar aislamiento de proceso y límites del sistema operativo.
+
+- El mundo resuelve una clave de módulo simple, como `welcome`, a un único archivo UTF-8 bajo `scripts/` de la generación. Rechaza duplicados, rutas arbitrarias, archivos ausentes y enlaces que escapen del directorio. El orden es el de `modules`. Solo se compila texto. El programa nunca acepta bytecode externo.
+- El entorno inicial permite `MUna`, `assert`, `error` e `ipairs`. Se excluyen reloj, azar, E/S, red, base, depuración, carga dinámica, acceso al entorno global, corrutinas y captura de errores por el módulo. `mlua` instala por defecto `require` con acceso al sistema de archivos y `loadstring` para Luau. Además de `sandbox(true)` se debe construir un entorno cerrado sin acceso indirecto a esos nombres.
+- Se validan límites positivos antes de cargar. `modules` acota la cantidad de fuentes, `source_bytes` su tamaño total y `additions_per_class` la suma de copias pedidas por todos los módulos para cada clase. Se comprueba antes de reservar o expandir la lista. Los límites de cantidad y geometría del juego siguen vigentes.
+- `memory_bytes` limita la memoria de **cada máquina virtual** mediante `set_memory_limit`. El compilador, los archivos leídos y las estructuras de Rust consumen memoria adicional. Se propone ejecutar los pares en serie y medir también el máximo del proceso.
+- `timeout_ms` es el presupuesto total para preparar una revisión. El motor usa `set_interrupt` y el anfitrión verifica el plazo antes y después de cada trabajo, incluida la compilación. Una operación nativa puede devolver el control después del plazo. Un resultado tardío pierde la posibilidad de publicarse.
+
+El autor debe usar listas ordenadas para decidir el orden de los regalos. El recorrido de un diccionario en Luau no garantiza un orden estable. Las pruebas de ejemplo comparan dos preparaciones independientes. La publicación usa exactamente el resultado revisado.
+
+## Cómo se publica una revisión
+
+### La misma construcción para TOML y Luau
+
+Hoy [`Generation::reload_items`](../../crates/content/src/generation.rs) comprueba el catálogo y reconstruye los kits en memoria. [`CharacterService`](../../apps/mu-world/src/characters.rs) toma sus propias copias al arrancar. Cambiar la primera estructura por sí sola dejaría al servicio de altas con los kits anteriores. La recarga de MUna tiene que publicar donde se leen las altas.
+
+1. Al arrancar, `content::load_server_content` lee los ajustes una vez y devuelve `ServerContent` con la generación y los ajustes opcionales de MUna como datos tipados. `content::load_for_server` se conserva para los consumidores anteriores y rechaza una sección que no podría ejecutar. `mu-world` valida la versión y prepara las reglas antes de anunciar el mundo. Un error de arranque identifica el problema e impide abrir con premios incompletos.
+2. El adaptador convierte cada llamada aceptada en `StarterAddition` con su clase, definición, mejora, durabilidad opcional, opciones, cantidad, posición opcional y origen. `Generation::starter_classes` recibe la lista en memoria y recompone todas las clases desde las fuentes de base. Conserva la diferencia entre una durabilidad indicada y una calculada. El TOML temporal del prototipo queda fuera de esta integración.
+3. Se valida la lista original de la generación. Si el mundo omite `starter_items`, la hereda. Una lista presente la reemplaza, incluso `[]`. Luego se concatenan los bloques `[[starter_grant]]` activos de la clase en orden de archivo y los aportes de los módulos en orden de lista y de llamada. Nunca se parte del kit producido por la revisión anterior. Reaplicar una regla determinista produce el mismo kit sin acumular entregas.
+4. El [constructor común](../../crates/content/src/classes/items.rs) reserva **todas** las posiciones explícitas antes de ubicar los objetos automáticos, incluidas las posiciones que pide el último módulo. Busca el primer rectángulo libre de izquierda a derecha y de arriba abajo en la mochila. Un conflicto entre dos posiciones fijas se informa con ambos orígenes. No se descarta un regalo para hacer lugar a otro.
+5. `content` y `game` validan cada ejemplar, sus opciones y durabilidad, la geometría y los requisitos del equipo de la clase al nacer. [`mu-world`](../../apps/mu-world/src/config/generation.rs) comprueba la representación de cada pieza en el inventario y la vista de equipo de creación contra el perfil del cliente. Cualquier error en una sola clase invalida todas las propuestas de esa revisión.
+
+Por ejemplo, si el primer módulo pide dos anillos sin lugar fijo y el último reserva la casilla 12 para una caja, la caja queda en 12 y los anillos en 13 y 14. Si ambos reservan 12, la publicación falla. Si ambos piden la misma caja sin lugar fijo, el personaje recibe dos cajas. La vista previa permite distinguir quién pidió cada una.
+
+### En caliente y por mundo
+
+La primera recarga cubre **la selección de módulos y su código**. El catálogo, las clases, los kits TOML, los límites y el perfil permanecen fijados al arranque. Esta decisión acota el cambio a los kits de altas futuras. Para extender la recarga al catálogo habrá que coordinar también las vistas del inventario, el ingreso y los jugadores conectados.
+
+| Orden propuesta | Resultado |
+|---|---|
+| `muna check` | Prepara una revisión y muestra qué suma, mueve o retira por clase, las posiciones y propiedades finales, los módulos sin aportes y un identificador para aplicarla |
+| `muna apply <revision>` | Activa el resultado preparado si todavía pertenece a este mundo, este arranque y esta versión de base |
+
+La consola de `mu-world` admite una sola preparación a la vez. Al iniciar otra se descarta la vista previa anterior. `MunaSettings::reread_modules` vuelve a leer el archivo de ajustes y rechaza cambios semánticos fuera de la lista, incluida la eliminación de la sección. Para vaciarla se escribe `modules = []`. Los archivos de la generación ajenos a los módulos quedan fuera de esta lectura.
+
+El trabajo pesado corre fuera del hilo de simulación, de las transacciones y del ciclo que atiende admisión y apagado. Se lee una vez cada fuente elegida para esta preparación. Se recompone el conjunto entero porque dos módulos pueden competir por una misma casilla. Si falla una lectura, compilación, ejecución, comprobación del perfil o límite, se descarta el candidato y el mundo sigue con la revisión vigente. La consola identifica mundo, clase, módulo, archivo, línea cuando se dispone de ella y motivo.
+
+El identificador del candidato combina mundo, arranque y un número creciente. El candidato conserva además la revisión de la cual partió. Se rechaza un identificador vencido, ajeno o ya aplicado. Al comenzar el apagado se descartan las preparaciones pendientes y sus resultados tardíos.
+
+`apply` consume el candidato y sustituye en un paso la referencia compartida a los kits de todas las clases. Las altas solo necesitan copiar una referencia inmutable, por ejemplo `Arc`, sin conservar bloqueos durante esperas. Una edición hecha en disco después de `check` queda para el próximo ensayo. El servidor vuelve a leer los archivos al reiniciar. Conviene conservar en control de versiones las fuentes activadas para poder reproducir el arranque.
+
+### Qué pasa con un alta en curso
+
+| Momento | Resultado visible |
+|---|---|
+| Se acepta un pedido de creación bajo la revisión A | `CharacterService::create` fija A antes de su primera espera, incluso si debe consultar los requisitos de la cuenta |
+| Se publica B mientras la consulta está pendiente | El pedido sigue con A para los objetos y la vista de creación. Las altas siguientes toman B |
+| PostgreSQL confirma | Personaje, objetos e historial quedan juntos. Se responde con el equipo correspondiente a la misma revisión |
+| Se pierde la respuesta a la confirmación | El mundo [consulta el comprobante original](../../apps/mu-world/src/presence/creation.rs) con su propio plazo. Si persiste la incertidumbre, cierra la conexión y permite verificar el alta al volver a listar |
+| Se recibe otro paquete `F3 01` | Es un nuevo pedido. El cliente 1.02i carece del identificador interno de la operación anterior |
+| Se reconecta, reingresa o restaura un personaje | Conserva sus objetos e identificadores. No vuelve a recibir el kit |
+
+Un reintento interno conserva el resultado preparado y el comprobante de la operación. La recarga jamás vuelve a ejecutar un premio a raíz de una confirmación incierta. Si se retira una campaña, todavía puede terminar un alta que ya había tomado la revisión anterior.
+
+Para volver atrás, restaurá las fuentes y la lista deseadas y repetí `muna check` y `muna apply`. Se vuelven a validar sobre la base vigente. Las entregas confirmadas quedan firmes. Los identificadores de revisión son locales al arranque y el primer alcance no requiere un historial persistente de scripts.
+
+## Cómo crece el catálogo
+
+El [contrato de ítems del PR #114](https://github.com/GenmuOnline/mu-server/blob/f2e643e43f80a131b88ce69cc539de5f9ece1212/docs/specs/contratos-lua-items.md) distingue definiciones, plantillas, políticas y estado de cada pieza. Esta propuesta concreta primero los kits que pueden resolverse **antes** de conocer al jugador. El mismo criterio sirve para distinguir qué tiene que editar el dueño al agregar o retirar un objeto.
+
+| Intención | Cambio para el dueño | Alcance y condición |
+|---|---|---|
+| Una Kris +3 con suerte para los nuevos | `kit:add(items.kris, { level = 3, options = { luck = 1 } })` | Disponible en la API propuesta. La pieza sigue siendo una Kris con los valores guardados |
+| Reutilizar la misma variante en varias reglas | Una plantilla con clave propia como `welcome_kris` | Extensión del contrato anterior. Se resuelve al cargar y se valida como cualquier pedido. Retirarla deja los ejemplares entregados |
+| Una espada distinta | Una entrada `[[item]]` con clave estable y representación propia en el TOML de la generación | El catálogo ya acepta definiciones del modelo conocido. Después de validarla y desplegarla se podrá usar desde `items` y completar su nombre en el editor |
+| Cambiar una restricción para todas las Kris de un mundo | Declarar una propiedad como `min_trade_level` y el permiso que la consume | Extensión futura por mundo e ítem. Se aplica también a las Kris existentes cuando se evalúa el permiso en ese mundo |
+| Ligar una pieza a una cuenta | Rasgo persistente del ejemplar | Exige guardar el vínculo y comprobar todos los caminos de transferencia, incluidos mundos compartidos y restauración |
+| Dar un efecto nuevo a una espada | Definir el significado del efecto en Rust y los valores configurables en datos | Requiere un consumidor y compatibilidad con el cliente. Los atributos calculados se obtienen de la definición y el ejemplar |
+
+### Agregar, personalizar y retirar con seguridad
+
+Para una nueva identidad se conserva el [diseño de ítems](items.md). Una variante del cliente con nivel fijo necesita una clave distinta cuando el nivel cambia la identidad. El catálogo valida claves únicas, geometría, representación, clases, opciones y límites. Un número que cabe en el paquete todavía requiere verificar recursos, nombre, aspecto y comportamiento en el cliente. Una definición hipotética como `frost_kris` no tiene una representación verificada en el 1.02i actual.
+
+Si se añade herencia de definiciones, propongo una sola base, cambios explícitos y resolución previa de las bases. Una lista omitida se hereda y una lista presente reemplaza la anterior. La clave y la representación de una identidad nueva deben declararse. Una referencia inexistente, un ciclo o una representación ambigua bloquean la publicación. Un generador Lua de plantillas podría producir los mismos registros tipados que TOML, con una única fuente por clave.
+
+Una propiedad privada de una regla necesitará nombre, tipo, alcance, rango, valor inicial y consumidor registrado. Por ejemplo, una política de comercio puede consultar el nivel mínimo del receptor para cada objeto ofrecido en ambos sentidos. Rust mantiene las comprobaciones de dueño, permisos, saldo, espacio y aceptación. Si la restricción debe acompañar al ejemplar entre mundos, hay que acordarla entre todos o persistirla en la pieza.
+
+Para retirar un regalo de futuras altas alcanza con quitar su aportación de todos los módulos o bloques que lo entregan. Para retirar **todas** las emisiones de una definición habrá que controlar también premios, tiendas, recetas y entregas administrativas al incorporar esos sistemas. Una futura política `issuance = "retired"` bloquearía las nuevas emisiones y conservaría la definición legible. Ninguna de esas operaciones revoca un ejemplar concreto.
+
+Cuando varios mundos comparten objetos, primero se instala la definición con la entrega desactivada en cada consumidor. Se verifica `check_compatible_with` en cada sentido que corresponda y luego se habilitan las entregas. Una vuelta atrás conserva toda clave necesaria para leer ejemplares ya emitidos. La recarga del catálogo protege las claves publicadas, la geometría, la representación, las opciones, las mejoras admitidas y los máximos de durabilidad. Borrar una definición exige una migración coordinada que incluya personajes recuperables y todos los contenedores. Un error al consultar existencias impide dar por seguro el retiro.
+
+### Cuándo haría falta una decisión por jugador
+
+El `select_starter` del contrato anterior responde a datos que pueden cambiar para cada pedido. Si un premio depende de una condición de cuenta, se podría probar esa función aparte con una vista mínima de datos autorizados y una lista acotada de suplementos ya validados. Rust aplicaría la elección dentro de sus reglas de sesión, estado y persistencia. Un premio único por cuenta entre mundos requiere además una garantía persistente contra entregas concurrentes.
+
+Para los demás sistemas se mantiene la división del [diseño del servidor](2026-12-15-servidor-rust-design.md#datos-y-reglas-en-caliente). Una fórmula devuelve un valor acotado, un permiso puede restringir, un aviso ocurre tras confirmar y un pedido expresa una intención que Rust valida. Cada sistema define su entrada, salida y política de fallos cuando se incorpora. Exponer una operación sobre el inventario vivo, editar piezas como administrador o decidir una fórmula por golpe requieren diseños y pruebas propios.
+
+## Qué falta validar y decidir
+
+- **Comprobado en forma aislada.** El [anexo](evidencia/muna.md) distingue el alcance del prototipo de las pruebas de los kits TOML. El ensayo usó referencias a tipos de Rust, comparó clases, consultó la fórmula de la Kris y verificó el vencimiento de referencias y la conservación del resultado anterior ante errores.
+- **Criterio de aceptación de la integración.** Igualdad del equipo, posiciones, opciones, historial y respuesta de creación frente al TOML equivalente. Probar dos mundos, una revisión inválida para una sola clase, una preparación que excede límites, una recarga durante un alta y la recuperación tras perder una confirmación. Verificar que un mundo sin MUna mantenga el comportamiento existente.
+- **Decisiones pendientes.** Aprobar la API y la recarga limitada a los módulos, el uso de `mlua` con Luau, las dependencias y su procedencia, la visibilidad y licencia de `GenmuOnline/MUna` y la secuencia de integración. Medir en Linux y Windows el tiempo de preparación, consumo de memoria y efecto sobre las altas para elegir los límites. Una recarga coordinada del catálogo completo y las reglas por jugador quedan abiertas para requisitos concretos.
+
+El [plan por repositorio](planes/2026-12-18-muna.md) separa la prueba del motor, el constructor común, la integración opcional y la recarga.
