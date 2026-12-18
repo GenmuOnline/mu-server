@@ -100,7 +100,12 @@ pub(super) async fn announce_world_0(pool: &PgPool, player_count: u32) -> (Datab
         Announcement::Occupied { .. } => panic!("world 0 is taken"),
     };
     database
-        .renew_world(world.id, run, player_count, true)
+        .renew_world(
+            world.id,
+            run,
+            storage::Presence::new(player_count, true),
+            Duration::from_secs(30),
+        )
         .await
         .expect("renew");
     (database, run)
@@ -109,7 +114,12 @@ pub(super) async fn announce_world_0(pool: &PgPool, player_count: u32) -> (Datab
 /// Keeps world 0 seen while a test runs for longer than the time it can go unseen.
 pub(super) async fn renew_world_0(database: &Database, run: RunId, accepting: bool) {
     database
-        .renew_world(WorldId::new(0), run, 1, accepting)
+        .renew_world(
+            WorldId::new(0),
+            run,
+            storage::Presence::new(1, accepting),
+            Duration::from_secs(30),
+        )
         .await
         .expect("renew");
 }
@@ -635,6 +645,11 @@ async fn periodic_reads_still_find_changes_without_a_notification(pool: PgPool) 
         .await
         .unwrap();
     wait_for_the_list(running.address, &list_of_world_0(42));
+    sqlx::query("UPDATE worlds SET player_count = 43 WHERE id = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    wait_for_the_list(running.address, &list_of_world_0(43));
     type_into(&mut running, "quit\n");
     assert!(wait_for_exit(&mut running).success());
 }

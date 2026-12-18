@@ -27,7 +27,10 @@ async fn a_world_that_renews_is_listed_with_its_players(pool: PgPool) {
     let database = Database { pool };
     let run = start(&database, &announcement(0, 200)).await;
 
-    let renewal = database.renew_world(WorldId::new(0), run, 50, true).await.unwrap();
+    let renewal = database
+        .renew_world(WorldId::new(0), run, Presence::new(50, true), TAKEOVER_AFTER)
+        .await
+        .unwrap();
     let listed = database.list_worlds().await.unwrap().worlds;
 
     assert_eq!(renewal, Renewal::Renewed);
@@ -57,7 +60,10 @@ async fn a_world_that_has_just_announced_does_not_accept_players_yet(pool: PgPoo
 async fn a_second_run_does_not_take_a_world_that_just_renewed(pool: PgPool) {
     let database = Database { pool };
     let first = start(&database, &announcement(0, 200)).await;
-    database.renew_world(WorldId::new(0), first, 7, true).await.unwrap();
+    database
+        .renew_world(WorldId::new(0), first, Presence::new(7, true), TAKEOVER_AFTER)
+        .await
+        .unwrap();
 
     let second = database
         .announce_world(&announcement(0, 300), TAKEOVER_AFTER)
@@ -72,7 +78,10 @@ async fn a_second_run_does_not_take_a_world_that_just_renewed(pool: PgPool) {
         "{retry_after:?}"
     );
     assert_eq!(
-        database.renew_world(WorldId::new(0), first, 8, true).await.unwrap(),
+        database
+            .renew_world(WorldId::new(0), first, Presence::new(8, true), TAKEOVER_AFTER)
+            .await
+            .unwrap(),
         Renewal::Renewed
     );
     let listed = database.list_worlds().await.unwrap().worlds;
@@ -90,8 +99,14 @@ async fn a_second_run_takes_a_world_that_stopped_renewing(pool: PgPool) {
 
     let second = start(&database, &announcement(0, 300)).await;
 
-    let old = database.renew_world(WorldId::new(0), first, 1, true).await.unwrap();
-    let current = database.renew_world(WorldId::new(0), second, 2, true).await.unwrap();
+    let old = database
+        .renew_world(WorldId::new(0), first, Presence::new(1, true), TAKEOVER_AFTER)
+        .await
+        .unwrap();
+    let current = database
+        .renew_world(WorldId::new(0), second, Presence::new(2, true), TAKEOVER_AFTER)
+        .await
+        .unwrap();
     assert_eq!((old, current), (Renewal::Replaced, Renewal::Renewed));
     let listed = database.list_worlds().await.unwrap().worlds;
     assert_eq!((listed[0].player_count, listed[0].max_players), (2, 300));
@@ -106,7 +121,10 @@ async fn a_second_run_takes_at_once_a_world_that_retired(pool: PgPool) {
     let second = start(&database, &announcement(0, 300)).await;
 
     assert_eq!(
-        database.renew_world(WorldId::new(0), second, 0, false).await.unwrap(),
+        database
+            .renew_world(WorldId::new(0), second, Presence::new(0, false), TAKEOVER_AFTER)
+            .await
+            .unwrap(),
         Renewal::Renewed
     );
 }
@@ -154,7 +172,10 @@ async fn a_world_that_does_not_renew_shows_how_long_ago(pool: PgPool) {
 async fn a_world_that_leaves_is_not_seen_and_accepts_nobody(pool: PgPool) {
     let database = Database { pool };
     let run = start(&database, &announcement(0, 200)).await;
-    database.renew_world(WorldId::new(0), run, 10, true).await.unwrap();
+    database
+        .renew_world(WorldId::new(0), run, Presence::new(10, true), TAKEOVER_AFTER)
+        .await
+        .unwrap();
 
     database.retire_world(WorldId::new(0), run).await.unwrap();
 
@@ -178,7 +199,10 @@ async fn an_old_run_cannot_retire_the_world_of_the_new_one(pool: PgPool) {
         .await
         .unwrap();
     let second = start(&database, &announcement(0, 200)).await;
-    database.renew_world(WorldId::new(0), second, 5, true).await.unwrap();
+    database
+        .renew_world(WorldId::new(0), second, Presence::new(5, true), TAKEOVER_AFTER)
+        .await
+        .unwrap();
 
     database.retire_world(WorldId::new(0), first).await.unwrap();
 
