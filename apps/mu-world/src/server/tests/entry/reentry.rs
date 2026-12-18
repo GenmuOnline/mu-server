@@ -212,8 +212,8 @@ async fn interrupt_return(
 
 #[sqlx::test]
 async fn a_rejected_return_keeps_the_original_deadline_and_sends_no_partial_entry(pool: sqlx::PgPool) {
-    // Entry and inventory fit in 58 bytes, but the saved options require another 19.
-    let (server, simulation, address, account) = start(pool.clone(), 58).await.unwrap();
+    // The entry and the knight's inventory fit in 66 bytes, but the saved options require another 19.
+    let (server, simulation, address, account) = start(pool.clone(), 66).await.unwrap();
     let (mut first, _) = enter(address).await.unwrap();
     save_options(&mut first, &pool).await.unwrap();
     drop(first);
