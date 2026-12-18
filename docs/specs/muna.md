@@ -4,7 +4,7 @@
 
 La primera regla prepara el equipo de los personajes nuevos. El administrador escribe qué agregar, a qué clases y en qué mundos. **Puede ver cómo queda cada mochila antes de activar el cambio.** El mundo calcula los kits al cargar las reglas y vuelve a usarlos en cada alta. Así se puede cambiar una campaña en caliente sin ejecutar Luau por jugador.
 
-[Uso y alcance](#cómo-se-configura) · [Modelo de objetos](#modelo-de-objetos-de-muna) · [Objetos disponibles](#qué-puede-hacer-el-script) · [Recarga](#cómo-se-publica-una-revisión) · [Propiedades y retiro](#cómo-crece-el-catálogo) · [Eventos y premios](#eventos-y-premios-en-muna) · [Plan de implementación](planes/2026-12-18-muna.md)
+[Uso y alcance](#cómo-se-configura) · [Modelo de objetos](#modelo-de-objetos-de-muna) · [Objetos disponibles](#qué-puede-hacer-el-script) · [Recarga](#cómo-se-publica-una-revisión) · [Propiedades y retiro](#cómo-crece-el-catálogo) · [Eventos y premios](#eventos-y-premios-en-muna) · [Cajas por servidor](#probabilidades-de-las-cajas-por-servidor) · [Plan de implementación](planes/2026-12-18-muna.md)
 
 ## Cómo se configura
 
@@ -443,11 +443,112 @@ Antes de acreditar una pieza, Rust debe dejar registrado un único resultado de 
 
 El [plan de objetos y eventos](planes/2026-12-18-muna.md#objetos-y-eventos-después-de-los-kits) separa estos contratos de los kits iniciales.
 
+## Probabilidades de las cajas por servidor
+
+**Decisión.** Cada mundo puede configurar dos modelos de apertura. El modelo B, `grouped`, es el predeterminado para las cajas. En el modelo A, `absolute`, los porcentajes se refieren a todas las aperturas. Cada caja produce un único resultado. La probabilidad de que un monstruo deje caer la caja se configura por separado.
+
+Los ejemplos son ajustes futuros del archivo que selecciona `world.content_settings`. Dos mundos pueden compartir generación y usar archivos distintos. Se resuelve primero `mode` de la caja, después `boxes.default_mode` del mundo y, si faltan ambos, `grouped`. Omitir `[boxes]` conserva el comportamiento previo. Elegir un modo predeterminado no activa cajas nuevas ni cambia otros sorteos.
+
+La [Box of Kundun +1](items.md#catálogo-de-102i-y-despliegue-en-varios-mundos) se identifica por `box_of_kundun_1`. Los valores de ejemplo ilustran el cálculo. La [referencia de OpenMU y TrinityCore](evidencia/muna.md#tablas-de-cajas-y-contenedores) distingue los datos observados de nuestra propuesta.
+
+### Modelo B · Porcentajes dentro del grupo
+
+En el primer mundo se omiten los dos selectores de modo. `item_chance_percent` decide si sale una pieza. Dentro del grupo, `chance_percent` reparte esa probabilidad entre las piezas.
+
+```toml
+[boxes.box_of_kundun_1]
+item_chance_percent = 20
+fallback_zen = 50_000
+items = [
+    { item = "kris",        chance_percent = 70 },
+    { item = "short_sword", chance_percent = 25 },
+    { item = "dark_raven",  chance_percent = 5 },
+]
+```
+
+La probabilidad final de Dark Raven es `20 × 5 / 100 = 1 %`. Al subir solo la tasa del grupo al 40 %, pasa al 2 % y el Zen baja al 60 %. Dentro del grupo también se pueden usar pesos positivos en todas las entradas. Los pesos 14, 5 y 1 dan el mismo reparto que 70 %, 25 % y 5 %. El peso de una pieza se divide por la suma de los pesos.
+
+### Modelo A · Porcentajes por apertura
+
+El segundo mundo elige `absolute`. Cada `chance_percent` indica la probabilidad final de obtener esa pieza al abrir la caja. Una sola tirada decide entre resultados excluyentes. La parte restante corresponde al Zen.
+
+```toml
+[boxes]
+default_mode = "absolute"
+
+[boxes.box_of_kundun_1]
+fallback_zen = 50_000
+items = [
+    { item = "kris",        chance_percent = 10 },
+    { item = "short_sword", chance_percent = 5 },
+    { item = "dark_raven",  chance_percent = 1 },
+]
+```
+
+Para que una caja concreta de este segundo mundo use B, se escribe `mode = "grouped"` en su tabla y se define el reparto completo de B. Cambiar el modo obliga a validar de nuevo todas las tablas afectadas. No hay conversión automática entre porcentajes absolutos e internos.
+
+| Resultado | Mundo B dentro del grupo | Mundo B por caja | Mundo A por caja |
+|---|---:|---:|---:|
+| Kris | 70 % | 14 % | 10 % |
+| Short Sword | 25 % | 5 % | 5 % |
+| Dark Raven | 5 % | 1 % | 1 % |
+| 50.000 Zen | Fuera del grupo | 80 % | 84 % |
+
+### Validación y vista previa
+
+- Rust comprueba el modo, las claves de la generación, la compatibilidad de los premios y que cada tabla tenga entradas sin claves repetidas. Los porcentajes son valores finitos de 0 a 100. Se conserva la precisión decimal al calcular. El redondeo de pantalla nunca modifica el sorteo.
+- En B se exige `item_chance_percent`. Los porcentajes internos deben sumar 100 o bien todas las entradas deben usar `weight`. En A se rechazan tanto `weight` como `item_chance_percent` y la suma puede alcanzar 100. Nunca se mezclan pesos y porcentajes en la misma lista.
+- Si queda probabilidad de Zen se exige un `fallback_zen` positivo válido para el mundo. Con un 100 % de piezas nunca se elige Zen. Una configuración inválida identifica mundo, caja, archivo, campo y causa. La recarga conserva la revisión activa.
+- La consola muestra el mundo, la caja, el origen del modo y las probabilidades **finales por apertura**, incluido el Zen. En B muestra además la tasa del grupo y el reparto interno. Con una regla condicional, la vista distingue la base de cada escenario evaluado e indica sus condiciones. Una vista previa nunca consume una caja ni sortea un premio.
+
+### Cómo conviven TOML y MUna
+
+**Recomendación.** La tabla TOML funciona por sí sola. Para dar más libertad al administrador, proponemos un módulo opcional por caja. En `MUna.on_box_open`, `box` describe el ejemplar del jugador, `items` expone el catálogo y `context` contiene solo datos autorizados por el evento. `loot` permite preparar el reparto de esa apertura. El script puede conservar la base, ajustar un valor o elegir otra tabla completa de esa caja.
+
+En el mundo B, agregá `module = "kundun_event"` dentro de `[boxes.box_of_kundun_1]` y definí una variante independiente.
+
+```toml
+[boxes.box_of_kundun_1.tables.festival]
+item_chance_percent = 40
+fallback_zen = 50_000
+items = [
+    { item = "kris",        chance_percent = 50 },
+    { item = "short_sword", chance_percent = 30 },
+    { item = "dark_raven",  chance_percent = 20 },
+]
+```
+
+En `scripts/kundun_event.luau`, el módulo elige la tabla del festival y aplica después el beneficio VIP. Las condiciones y cifras son ejemplos editables.
+
+```lua
+MUna.on_box_open(function(box, loot, items, context)
+    if context.events.festival.active then
+        loot:use_table(loot.tables.festival)
+    end
+    if context.is_vip then
+        loot:multiply_item_chance(1.5)
+    end
+end)
+```
+
+| Escenario | Tabla | Probabilidad de pieza | Dark Raven por caja | Zen por caja |
+|---|---|---:|---:|---:|
+| Normal | Base | 20 % | 1 % | 80 % |
+| VIP | Base | 30 % | 1,5 % | 70 % |
+| Festival | Festival | 40 % | 8 % | 60 % |
+| Festival y VIP | Festival | 60 % | 12 % | 40 % |
+
+La variante comparte el modo de la caja. `use_table` puede seleccionar una variante antes de los ajustes. Una segunda selección o una selección posterior a un ajuste da error. Las entradas de la base y de la variante se mantienen separadas. Para modificar solo una pieza se propone `loot:set_chance_percent(items.kris, value)` en listas porcentuales y `loot:set_weight(items.kris, value)` en listas por peso. El primer método conserva el significado de `chance_percent` según el modo. En B hay que compensar los cambios porcentuales para terminar con 100 % interno. `multiply_item_chance` modifica únicamente la tasa del grupo en B.
+
+Rust valida el resultado completo antes de sortear. Un módulo ausente cuando fue solicitado, una referencia incompatible o un valor final inválido son errores. Si la regla falla durante la apertura, se descartan los ajustes y se conserva la caja. Quitar el módulo de la configuración devuelve a la tabla base las aperturas siguientes. Los ajustes nunca modifican otra apertura, otro mundo ni una tabla compartida.
+
+La apertura fija la revisión y la identidad persistente de la caja. El consumo y el registro del único resultado deben confirmarse juntos. Tras un reintento se recupera el resultado confirmado aunque haya terminado el festival. La regla no crea piezas, entrega Zen ni realiza sorteos adicionales. El [plan de cajas](planes/2026-12-18-muna.md#cajas-por-servidor) deja esta integración fuera del primer contrato de kits.
+
 ## Qué falta validar y decidir
 
 - **Comprobado en forma aislada.** El [anexo](evidencia/muna.md) distingue el alcance del prototipo de las pruebas de los kits TOML. El ensayo usó referencias a tipos de Rust, comparó clases, consultó la fórmula de la Kris y verificó el vencimiento de referencias y la conservación del resultado anterior ante errores.
 - **Criterio de aceptación de la integración.** Igualdad del equipo, posiciones, opciones, historial y respuesta de creación frente al TOML equivalente. Probar dos mundos, una revisión inválida para una sola clase, una preparación que excede límites, una recarga durante un alta y la recuperación tras perder una confirmación. Verificar que un mundo sin MUna mantenga el comportamiento existente.
-- **Decisiones pendientes.** El modelo de objetos por composición orienta el diseño. Queda por aprobar la API concreta y la recarga limitada a los módulos, el uso de `mlua` con Luau, las dependencias y su procedencia, la visibilidad y licencia de `GenmuOnline/MUna` y la secuencia de integración. Medir en Linux y Windows el tiempo de preparación, consumo de memoria y efecto sobre las altas para elegir los límites. Una recarga coordinada del catálogo completo y las reglas por jugador quedan abiertas para requisitos concretos.
+- **Decisiones de M1.** Se aprobó crear `GenmuOnline/MUna` privado, sin licencia pública por ahora, y usar Rust con `mlua 0.12.3` y Luau para el contrato inicial de kits. En S2 Cargo apuntaría a una revisión fija del repositorio. Quedan por revisar la integración del adaptador y la recarga limitada a los módulos. Medir en Linux y Windows el tiempo de preparación, consumo de memoria y efecto sobre las altas para elegir los límites. Una recarga coordinada del catálogo completo y las reglas por jugador quedan abiertas para requisitos concretos.
 
 Los nombres de la API de eventos, los límites de los pedidos y la política de premios pendientes son propuestas para el primer caso de juego.
 
