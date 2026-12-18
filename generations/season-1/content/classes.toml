@@ -17,6 +17,7 @@ start_cell = { x = 133, y = 127 }
 
 [[class]]
 key = "dark_knight"
+starter_items = [{ slot = 0, item = "small_axe" }]
 strength = 28
 agility = 20
 vitality = 25
@@ -34,6 +35,7 @@ start_cell = { x = 133, y = 127 }
 
 [[class]]
 key = "fairy_elf"
+starter_items = [{ slot = 0, item = "arrow" }, { slot = 1, item = "short_bow" }]
 strength = 22
 agility = 25
 vitality = 20
@@ -51,6 +53,7 @@ start_cell = { x = 175, y = 112 }
 
 [[class]]
 key = "magic_gladiator"
+starter_items = [{ slot = 0, item = "short_sword" }, { slot = 1, item = "small_shield" }]
 strength = 26
 agility = 26
 vitality = 26
@@ -69,6 +72,7 @@ needs_a_character_of_level = 220
 
 [[class]]
 key = "dark_lord"
+starter_items = [{ slot = 0, item = "short_sword" }, { slot = 1, item = "small_shield" }]
 strength = 26
 agility = 20
 vitality = 20

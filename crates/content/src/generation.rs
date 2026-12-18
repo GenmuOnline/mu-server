@@ -9,7 +9,8 @@ use regex::Regex;
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::classes::{self, ClassData, ClassOverride};
+use crate::classes::items::StarterItems;
+use crate::classes::{self, ClassContent, ClassData, ClassOverride};
 use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
 use crate::{ContentError, Source};
@@ -90,8 +91,16 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
         walk_receive_interval,
         max_step_milliseconds,
     } = maps::load(&content)?;
-    let classes = classes::load(&content, &maps)?;
+    let class_content = ClassContent::load(&content)?;
+    let mut classes = class_content.data(&maps)?;
     let items = items::load(&content.join("items.toml"), &classes, None)?;
+    class_content.apply_starter_items(
+        &mut classes,
+        StarterItems {
+            catalog: &items,
+            durability: items.durability_rules(),
+        },
+    )?;
     let mut generation = Generation {
         name,
         protocol,
@@ -117,7 +126,16 @@ impl Generation {
 
     fn apply_settings(&mut self, source: &Source, max_step_milliseconds: u64) -> Result<(), ContentError> {
         let settings: ServerSettings = source.parse()?;
-        classes::apply_overrides(source, &mut self.classes, &self.maps, settings.classes)?;
+        classes::apply_overrides(
+            source,
+            &mut self.classes,
+            &self.maps,
+            StarterItems {
+                catalog: &self.items,
+                durability: self.items.durability_rules(),
+            },
+            settings.classes,
+        )?;
         if let Some(step) = settings.step_milliseconds {
             let step = maps::step_time(source, &step, max_step_milliseconds)?;
             for rules in self.maps.values_mut() {

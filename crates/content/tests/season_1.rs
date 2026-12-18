@@ -1,7 +1,9 @@
 use std::path::Path;
 
-use content::{Generation, load};
+use content::{Generation, load, load_for_server};
 use game::{Cell, MapNumber};
+
+mod support;
 
 #[test]
 fn reads_the_generation() {
@@ -63,6 +65,94 @@ fn the_classes_are_born_with_the_original_numbers() {
             "{key}"
         );
         assert_eq!([class.health, class.mana], [health, mana], "{key}");
+    }
+}
+
+#[test]
+fn the_base_classes_keep_their_items_in_the_original_equipment_slots() {
+    let generation = load_season();
+    for (key, expected) in [
+        ("dark_wizard", &[][..]),
+        ("dark_knight", &[(0, "small_axe")][..]),
+        ("fairy_elf", &[(0, "arrow"), (1, "short_bow")][..]),
+        ("magic_gladiator", &[(0, "short_sword"), (1, "small_shield")][..]),
+        ("dark_lord", &[(0, "short_sword"), (1, "small_shield")][..]),
+    ] {
+        let class = generation.classes.iter().find(|class| class.key.0 == key).unwrap();
+        let actual = class
+            .starter_items
+            .iter()
+            .map(|(slot, instance)| (*slot, instance.definition.0.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected, "{key}");
+    }
+}
+
+#[test]
+fn one_server_can_remove_a_starter_kit_without_changing_another_servers_kit() {
+    let directory = support::TestDirectory::new().unwrap();
+    let first = directory.path().join("first.toml");
+    let second = directory.path().join("second.toml");
+    std::fs::write(&first, "[[class]]\nkey = 'dark_knight'\nstarter_items = []\n").unwrap();
+    std::fs::write(&second, "[[class]]\nkey = 'dark_knight'\nhealth = 120.0\n").unwrap();
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    let knight = |settings: &Path| {
+        let generation = load_for_server(&folder, settings).unwrap();
+        generation
+            .classes
+            .into_iter()
+            .find(|class| class.key.0 == "dark_knight")
+            .unwrap()
+    };
+    assert!(knight(&first).starter_items.is_empty());
+    assert_eq!(knight(&second).starter_items[&0].definition.0, "small_axe");
+}
+
+#[test]
+fn a_server_can_put_an_item_in_the_backpack_with_its_own_level_and_durability() {
+    let directory = support::TestDirectory::new().unwrap();
+    let settings = directory.path().join("world.toml");
+    std::fs::write(
+        &settings,
+        "[[class]]\nkey = 'dark_wizard'\nstarter_items = [{ slot = 12, item = 'kris', level = 3, durability = 9, options = { luck = 1 } }]\n",
+    ).unwrap();
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    let generation = load_for_server(&folder, &settings).unwrap();
+    let wizard = generation
+        .classes
+        .iter()
+        .find(|class| class.key.0 == "dark_wizard")
+        .unwrap();
+    let item = &wizard.starter_items[&12];
+    assert_eq!(item.definition.0, "kris");
+    assert_eq!([item.level, item.durability], [3, 9]);
+    assert_eq!(item.options[&game::items::OptionKind::Luck], 1);
+}
+
+#[test]
+fn a_server_cannot_configure_invalid_starter_slots() {
+    let directory = support::TestDirectory::new().unwrap();
+    let settings = directory.path().join("world.toml");
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    for (items, reason) in [
+        ("{ slot = 76, item = 'kris' }", "invalid starter slot 76"),
+        ("{ slot = 68, item = 'kris' }", "outside the grid"),
+        (
+            "{ slot = 67, item = 'kris' }, { slot = 75, item = 'box_of_luck' }",
+            "overlaps",
+        ),
+        (
+            "{ slot = 0, item = 'small_axe' }, { slot = 0, item = 'small_axe' }",
+            "duplicate starter slot 0",
+        ),
+    ] {
+        std::fs::write(
+            &settings,
+            format!("[[class]]\nkey = 'dark_knight'\nstarter_items = [{items}]\n"),
+        )
+        .unwrap();
+        let error = load_for_server(&folder, &settings).unwrap_err().to_string();
+        assert!(error.contains("world.toml:3:") && error.contains(reason), "{error}");
     }
 }
 
