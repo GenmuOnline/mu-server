@@ -17,6 +17,22 @@ use tracing::{debug, warn};
 use crate::config::LauncherVersion;
 use crate::directory::{Directory, Selection};
 
+#[derive(Clone, Copy)]
+struct ConnectionId(u64);
+
+impl ConnectionId {
+    fn next() -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT_ID.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl fmt::Display for ConnectionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 struct Loads<'a>(&'a [WorldListWorld]);
 
 impl fmt::Display for Loads<'_> {
@@ -32,7 +48,7 @@ impl fmt::Display for Loads<'_> {
 }
 
 pub struct LoginSession {
-    connection_id: u64,
+    connection_id: ConnectionId,
     requests: u64,
     directory: watch::Receiver<Arc<Directory>>,
     launcher: LauncherVersion,
@@ -40,9 +56,8 @@ pub struct LoginSession {
 
 impl LoginSession {
     pub fn new(directory: watch::Receiver<Arc<Directory>>, launcher: LauncherVersion) -> Self {
-        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         Self {
-            connection_id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            connection_id: ConnectionId::next(),
             requests: 0,
             directory,
             launcher,
@@ -72,9 +87,9 @@ impl LoginSession {
         let directory = Arc::clone(&self.directory.borrow());
         let worlds = directory.entries();
         debug!(
-            connection_id = self.connection_id,
+            connection_id = self.connection_id.0,
             request = self.requests,
-            age_ms = directory.read_at.map(|at| u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX)),
+            age_ms = directory.age_ms(),
             loads = %Loads(&worlds),
             "world list requested"
         );
@@ -87,20 +102,28 @@ impl LoginSession {
     }
 }
 
-fn answer_selection(connection_id: u64, code: WorldCode, selection: Selection) -> Flow {
+fn answer_selection(connection_id: ConnectionId, code: WorldCode, selection: Selection) -> Flow {
     match selection {
         Selection::Address { host, port } => give_address(connection_id, code, host, port),
         Selection::Unavailable => ignore_unavailable(connection_id, code),
     }
 }
 
-fn give_address(connection_id: u64, code: WorldCode, host: String, port: u16) -> Flow {
-    debug!(connection_id, world = code.number(), "gave the address of the world");
+fn give_address(connection_id: ConnectionId, code: WorldCode, host: String, port: u16) -> Flow {
+    debug!(
+        connection_id = connection_id.0,
+        world = code.number(),
+        "gave the address of the world"
+    );
     reply(WorldAddress { host, port }.write())
 }
 
-fn ignore_unavailable(connection_id: u64, code: WorldCode) -> Flow {
-    debug!(connection_id, world = code.number(), "the world cannot be chosen");
+fn ignore_unavailable(connection_id: ConnectionId, code: WorldCode) -> Flow {
+    debug!(
+        connection_id = connection_id.0,
+        world = code.number(),
+        "the world cannot be chosen"
+    );
     Flow::Ignore
 }
 
