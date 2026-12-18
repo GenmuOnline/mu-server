@@ -74,6 +74,14 @@ pub enum ToWorld {
         player_index: u16,
         path: Path,
     },
+    Position {
+        player: PlayerId,
+        reply: oneshot::Sender<PlayerPosition>,
+    },
+    StopForExit {
+        player: PlayerId,
+        reply: oneshot::Sender<PlayerPosition>,
+    },
     Leave {
         player: PlayerId,
     },
@@ -95,6 +103,8 @@ impl ToWorld {
             Self::Detach { .. } => "detach",
             Self::Reattach { .. } => "reattach",
             Self::Walk { .. } | Self::WalkFrom { .. } => "walk",
+            Self::Position { .. } => "position",
+            Self::StopForExit { .. } => "stop for exit",
             Self::Leave { .. } => "leave",
             Self::FinishExit { .. } => "finish exit",
             Self::Time(_) => "turn",
@@ -152,6 +162,20 @@ impl WorldHandle {
             self.stopping.store(true, Ordering::Release);
         }
         Ok(())
+    }
+
+    /// Reads the last cell reached without interrupting movement.
+    pub async fn position(&self, player: PlayerId) -> Option<PlayerPosition> {
+        let (reply, position) = oneshot::channel();
+        self.send(ToWorld::Position { player, reply }).ok()?;
+        position.await.ok()
+    }
+
+    /// Freezes movement for the final save, retaining the player and any exit response channel.
+    pub async fn stop_for_exit(&self, player: PlayerId) -> Option<PlayerPosition> {
+        let (reply, position) = oneshot::channel();
+        self.send(ToWorld::StopForExit { player, reply }).ok()?;
+        position.await.ok()
     }
 
     pub(crate) async fn finish_exit(&self, player: PlayerId, response: Packet) -> bool {
@@ -285,7 +309,34 @@ impl VisibleIndex {
 struct Client {
     name: String,
     index: VisibleIndex,
-    connection: Option<Connection>,
+    attachment: Attachment,
+}
+
+enum Attachment {
+    Online(Connection),
+    Detached,
+    Leaving(Option<Connection>),
+}
+
+impl Client {
+    fn connection(&self) -> Option<&Connection> {
+        match &self.attachment {
+            Attachment::Online(connection) => Some(connection),
+            Attachment::Detached => None,
+            Attachment::Leaving(connection) => connection.as_ref(),
+        }
+    }
+
+    fn take_connection(&mut self) -> Option<Connection> {
+        match std::mem::replace(&mut self.attachment, Attachment::Detached) {
+            Attachment::Online(connection) => Some(connection),
+            Attachment::Detached => None,
+            Attachment::Leaving(connection) => {
+                self.attachment = Attachment::Leaving(None);
+                connection
+            }
+        }
+    }
 }
 
 struct JoiningOutput {
@@ -311,6 +362,12 @@ struct Simulation {
     turns: Arc<AtomicU64>,
     active_names: watch::Sender<Vec<String>>,
     active_count: watch::Sender<u32>,
+}
+
+fn reply_if_present<T>(reply: oneshot::Sender<T>, value: Option<T>) {
+    if let Some(value) = value {
+        let _ = reply.send(value);
+    }
 }
 
 impl Simulation {
@@ -353,9 +410,7 @@ impl Simulation {
                 };
                 self.enter(arrival, output, entered, introduce);
             }
-            ToWorld::Detach { player, safe } => {
-                let _ = self.detach(player).map(|in_safe_zone| safe.send(in_safe_zone));
-            }
+            ToWorld::Detach { player, safe } => reply_if_present(safe, self.detach(player)),
             ToWorld::Reattach {
                 player,
                 player_index: index,
@@ -371,6 +426,8 @@ impl Simulation {
                 player_index,
                 path,
             } => self.queue_walk(player, path, Some(player_index)),
+            ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
+            ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Leave { player } => self.leave(player),
             ToWorld::FinishExit {
                 player,
@@ -386,7 +443,7 @@ impl Simulation {
         let Some(client) = self.clients.get(&player) else {
             return;
         };
-        let Some(connection) = &client.connection else {
+        let Attachment::Online(connection) = &client.attachment else {
             return;
         };
         if index.is_some_and(|index| index != connection.index) {
@@ -439,7 +496,7 @@ impl Simulation {
             Client {
                 name,
                 index,
-                connection: Some(connection),
+                attachment: Attachment::Online(connection),
             },
         );
         self.publish_presence();
@@ -461,14 +518,24 @@ impl Simulation {
     }
 
     fn detach(&mut self, player: PlayerId) -> Option<bool> {
+        self.clients.get_mut(&player)?.take_connection();
+        self.stop_walking(player);
+        Some(self.world.is_in_a_safe_zone(player))
+    }
+
+    fn stop_for_exit(&mut self, player: PlayerId) -> Option<PlayerPosition> {
         let client = self.clients.get_mut(&player)?;
-        client.connection = None;
+        client.attachment = Attachment::Leaving(client.take_connection());
+        self.stop_walking(player);
+        self.position(player)
+    }
+
+    fn stop_walking(&mut self, player: PlayerId) {
         self.walks.disconnect(player);
         self.pending.remove(&player);
         let mut facts = Vec::new();
         self.world.stop_walking(player, &mut facts);
         self.send_facts(facts, None);
-        Some(self.world.is_in_a_safe_zone(player))
     }
 
     fn reattach(
@@ -484,7 +551,7 @@ impl Simulation {
         let Some(client) = self.clients.get_mut(&player) else {
             return;
         };
-        if client.connection.is_some() || connection.outbox.is_closed() || attached.is_closed() {
+        if !matches!(client.attachment, Attachment::Detached) || connection.outbox.is_closed() || attached.is_closed() {
             return;
         }
         if !introduce(position, &connection.outbox) {
@@ -500,7 +567,7 @@ impl Simulation {
             self.walks.disconnect(player);
             return;
         }
-        client.connection = Some(connection);
+        client.attachment = Attachment::Online(connection);
         self.send_facts(
             vec![Fact::Appeared {
                 to: player,
@@ -523,10 +590,7 @@ impl Simulation {
     }
 
     fn finish_exit(&mut self, player: PlayerId, response: Packet, ended: oneshot::Sender<bool>) {
-        let connection = self
-            .clients
-            .get_mut(&player)
-            .and_then(|client| client.connection.take());
+        let connection = self.clients.get_mut(&player).and_then(Client::take_connection);
         // The connection receives its exit result before observers see it leave.
         let sent = connection.is_some_and(|connection| connection.outbox.push(response).is_ok());
         self.leave(player);
@@ -553,7 +617,7 @@ impl Simulation {
         let disconnected: Vec<_> = self
             .clients
             .iter()
-            .filter_map(|(&player, client)| client.connection.as_ref()?.outbox.is_closed().then_some(player))
+            .filter_map(|(&player, client)| client.connection()?.outbox.is_closed().then_some(player))
             .collect();
         for player in disconnected {
             self.disconnect(player);

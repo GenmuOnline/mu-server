@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use game::{Arrival, Cell, ClassKey, Direction, MapNumber, MapRules, Path, PlayerId, Terrain, World};
-use mu_world::world_thread::{ToWorld, WorldHandle, WorldLimits, spawn_world};
+use mu_world::world_thread::{PlayerPosition, ToWorld, WorldHandle, WorldLimits, spawn_world};
 use protocol::{Packet, Plain, TextEncoding};
 use runtime::{CloseReason, Flow, Limits, Outbox, Service, Session, Stats, Transport};
 use tokio::io::AsyncReadExt;
@@ -446,6 +446,22 @@ impl Server {
             .unwrap_or_else(|error| panic!("send message to world: {error}"));
     }
 
+    async fn finish_exit(&self, player: PlayerId) -> bool {
+        let (ended, sent) = oneshot::channel();
+        let response = Packet::short(0xf1, &[0x02, 1]).unwrap_or_else(|error| panic!("build exit response: {error}"));
+        self.world
+            .send(ToWorld::FinishExit {
+                player,
+                response,
+                ended,
+            })
+            .unwrap_or_else(|error| panic!("send exit to world: {error}"));
+        timeout(WAIT, sent)
+            .await
+            .unwrap_or_else(|error| panic!("wait for exit: {error}"))
+            .unwrap_or_else(|error| panic!("world dropped the exit reply: {error}"))
+    }
+
     async fn stop(self) -> Stats {
         assert_eq!(self.world.send(ToWorld::Stop), Ok(()));
         assert!(self.world.send(ToWorld::Time(Duration::ZERO)).is_err());
@@ -510,6 +526,124 @@ async fn read_bytes(socket: &mut TcpStream, len: usize) -> Vec<u8> {
 
 fn movement(index: u8, facing: u8) -> [u8; 8] {
     [0xc1, 8, 0xd3, 0, index, 141, 74, facing]
+}
+
+fn begin_three_steps(world: &WorldHandle, player: PlayerId) {
+    let path = Path {
+        from: Cell { x: 141, y: 74 },
+        steps: vec![Direction::East; 3],
+        facing: Direction::North,
+    };
+    assert!(world.send(ToWorld::Walk { player, path }).is_ok());
+    assert!(world.send(ToWorld::Time(Duration::ZERO)).is_ok());
+    assert!(world.send(ToWorld::Time(Duration::from_millis(300))).is_ok());
+}
+
+const FIRST_STEP: PlayerPosition = PlayerPosition {
+    map: MapNumber(0),
+    cell: Cell { x: 142, y: 74 },
+    facing: Direction::East,
+};
+
+#[tokio::test]
+async fn reading_the_current_position_lets_the_walk_finish() {
+    let mut server = Server::start().await;
+    let (player, _socket) = server.enter("Alice", 1).await;
+    begin_three_steps(&server.world, player);
+    assert_eq!(server.world.position(player).await, Some(FIRST_STEP));
+
+    server.world.send(ToWorld::Time(Duration::from_millis(900))).unwrap();
+    assert_eq!(
+        server.world.position(player).await,
+        Some(PlayerPosition {
+            map: MapNumber(0),
+            cell: Cell { x: 144, y: 74 },
+            facing: Direction::North,
+        })
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn an_exit_stops_at_the_reached_cell_until_the_save_finishes() {
+    let mut server = Server::start().await;
+    let (_, mut observer) = server.enter("Alice", 1).await;
+    let (player, mut socket) = server.enter("Bobby", 2).await;
+    read_bytes(&mut observer, 49).await;
+    read_bytes(&mut socket, 49).await;
+    begin_three_steps(&server.world, player);
+    let announced = [0xc1, 8, 0xd3, 0, 2, 144, 74, 0x10];
+    assert_eq!(read_bytes(&mut socket, 8).await, announced);
+    assert_eq!(read_bytes(&mut observer, 8).await, announced);
+    return_walk(&server.world, player, 2, FIRST_STEP.cell, Direction::North);
+
+    assert_eq!(server.world.stop_for_exit(player).await, Some(FIRST_STEP));
+    assert_eq!(read_bytes(&mut observer, 8).await, [0xc1, 8, 0xd3, 0, 2, 142, 74, 0x30]);
+    for _ in 0..3 {
+        return_walk(&server.world, player, 2, FIRST_STEP.cell, Direction::South);
+    }
+    server.world.send(ToWorld::Time(Duration::from_secs(1))).unwrap();
+    assert_eq!(server.world.position(player).await, Some(FIRST_STEP));
+    assert_eq!(server.world.stop_for_exit(player).await, Some(FIRST_STEP));
+    assert_eq!(server.world.players(), ["Alice", "Bobby"]);
+
+    assert!(server.finish_exit(player).await);
+    assert_eq!(read_bytes(&mut socket, 5).await, [0xc1, 5, 0xf1, 0x02, 1]);
+    assert_eq!(read_bytes(&mut observer, 6).await, [0xc1, 6, 0x14, 1, 0, 2]);
+    assert_eq!(server.world.position(player).await, None);
+    assert_eq!(server.world.stop_for_exit(player).await, None);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_walk_already_in_the_inbox_behind_an_exit_cannot_change_the_final_position() {
+    let mut server = Server::start().await;
+    let (player, _socket) = server.enter("Alice", 1).await;
+    let (other, _other_socket) = server.enter("Bobby", 2).await;
+    let count = server.world.subscribe_player_count();
+    let (reply, stopped) = oneshot::channel();
+    {
+        // Hold up Bobby's departure so the walk is accepted before Alice's stop is processed.
+        let _pause = count.borrow();
+        server.world.send(ToWorld::Leave { player: other }).unwrap();
+        server.world.send(ToWorld::StopForExit { player, reply }).unwrap();
+        server.walk(player, Direction::South);
+        server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    }
+    let position = stopped.await.unwrap();
+    assert_eq!(position.facing, Direction::NorthEast);
+    assert_eq!(server.world.position(player).await, Some(position));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_detached_player_cannot_reconnect_during_the_final_save() {
+    let mut server = Server::start().await;
+    let (player, _socket) = server.enter("Alice", 1).await;
+    assert_eq!(server.world.detach(player).await, Some(false));
+    let position = server.world.stop_for_exit(player).await.unwrap();
+    let (_returned, outbox) = server.connect().await;
+    assert_eq!(server.world.reattach(player, 2, outbox, |_, _| true).await, None);
+    assert_eq!(server.world.stop_for_exit(player).await, Some(position));
+    server.world.send(ToWorld::Leave { player }).unwrap();
+    assert_eq!(server.world.position(player).await, None);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn disconnecting_during_the_final_save_does_not_reopen_the_character() {
+    let mut server = Server::start().await;
+    let (player, _socket) = server.enter("Alice", 1).await;
+    begin_three_steps(&server.world, player);
+    assert_eq!(server.world.stop_for_exit(player).await, Some(FIRST_STEP));
+    assert_eq!(server.world.detach(player).await, Some(false));
+    let (_returned, outbox) = server.connect().await;
+    assert_eq!(server.world.reattach(player, 2, outbox, |_, _| true).await, None);
+    assert_eq!(server.world.position(player).await, Some(FIRST_STEP));
+
+    assert!(!server.finish_exit(player).await);
+    assert_eq!(server.world.position(player).await, None);
+    server.stop().await;
 }
 
 #[tokio::test]
