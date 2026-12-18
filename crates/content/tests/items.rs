@@ -165,9 +165,27 @@ fn a_catalog_reload_cannot_make_the_server_starter_kit_unwearable() {
     let settings = folder.path().join("world.toml");
     fs::write(
         &settings,
-        "[[class]]\nkey = 'dark_knight'\nstarter_items = [{ slot = 0, item = 'small_axe' }]\n",
+        "[[class]]\nkey = 'dark_knight'\nstarter_items = [{ slot = 0, item = 'short_sword' }]\n",
     )
     .unwrap();
+    let mut generation = content::load_for_server(&season(), &settings).unwrap();
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let file = catalog_file(&folder, &seed.replacen("strength = 56", "strength = 500", 1)).unwrap();
+
+    let error = generation.reload_items(&file).unwrap_err().to_string();
+
+    assert!(
+        error.contains("world.toml:3:") && error.contains("does not meet the requirements"),
+        "{error}"
+    );
+    assert_eq!(generation.items.get("short_sword").unwrap().requirements.strength, 56);
+}
+
+#[test]
+fn a_server_override_does_not_hide_an_invalid_generation_kit_during_reload() {
+    let folder = TestDirectory::new().unwrap();
+    let settings = folder.path().join("world.toml");
+    fs::write(&settings, "[[class]]\nkey = 'dark_knight'\nstarter_items = []\n").unwrap();
     let mut generation = content::load_for_server(&season(), &settings).unwrap();
     let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
     let file = catalog_file(&folder, &seed.replacen("strength = 33", "strength = 500", 1)).unwrap();
@@ -175,7 +193,7 @@ fn a_catalog_reload_cannot_make_the_server_starter_kit_unwearable() {
     let error = generation.reload_items(&file).unwrap_err().to_string();
 
     assert!(
-        error.contains("world.toml:3:") && error.contains("does not meet the requirements"),
+        error.contains("classes.toml:") && error.contains("does not meet the requirements"),
         "{error}"
     );
     assert_eq!(generation.items.get("small_axe").unwrap().requirements.strength, 33);

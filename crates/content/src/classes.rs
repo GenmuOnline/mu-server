@@ -50,6 +50,7 @@ pub struct ClassData {
     /// Starting items keyed by absolute character slot, including the backpack.
     pub starter_items: BTreeMap<u8, ItemInstance>,
     starter_kit: Option<StarterKit>,
+    starter_override: Option<StarterKit>,
 }
 
 impl ClassData {
@@ -57,10 +58,16 @@ impl ClassData {
         &self,
         items: &StarterItems<'_>,
     ) -> Result<BTreeMap<u8, ItemInstance>, ContentError> {
-        let Some(kit) = &self.starter_kit else {
-            return Ok(BTreeMap::new());
-        };
-        items.load(self, kit)
+        let base = self
+            .starter_kit
+            .as_ref()
+            .map(|kit| items.load(self, kit))
+            .transpose()?
+            .unwrap_or_default();
+        match &self.starter_override {
+            Some(kit) => items.load(self, kit),
+            None => Ok(base),
+        }
     }
 }
 
@@ -176,6 +183,7 @@ impl ClassRecord {
                 .starter_items
                 .as_ref()
                 .map(|records| StarterKit::new(source, records)),
+            starter_override: None,
         })
     }
 }
@@ -196,8 +204,9 @@ pub(crate) fn apply_overrides(
             .ok_or_else(|| source.wrong(&record.key, format!("class {} is absent from this generation", key.0)))?;
         record.apply(source, maps, class)?;
         if let Some(records) = &record.starter_items {
-            class.starter_kit = Some(StarterKit::new(source, records));
-            class.starter_items = class.build_starter_items(&items)?;
+            let kit = StarterKit::new(source, records);
+            class.starter_items = items.load(class, &kit)?;
+            class.starter_override = Some(kit);
         }
     }
     Ok(())
