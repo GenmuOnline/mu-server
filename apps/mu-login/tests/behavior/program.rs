@@ -632,3 +632,80 @@ async fn periodic_reads_still_find_changes_without_a_notification(pool: PgPool) 
     type_into(&mut running, "quit\n");
     assert!(wait_for_exit(&mut running).success());
 }
+
+fn start_together(name: &str, pool: &PgPool, target: u16, seconds: u32) -> (Running, Scratch) {
+    let scratch = Scratch::new(&format!("{name}-local"));
+    let file = scratch.path.join("mu-world.toml");
+    std::fs::write(
+        &file,
+        format!("[world]\nid = {target}\nname = 'Local'\n[client]\nport = 55901\n"),
+    )
+    .unwrap();
+    let running = start_with_env(
+        name,
+        &[
+            (DATABASE_VARIABLE, &url_of(pool)),
+            ("MU_LOGIN_WAIT_FOR_WORLD", file.to_str().unwrap()),
+        ],
+        |address| format!("{}startup_wait_seconds = {seconds}\n", config_text(address)),
+    );
+    (running, scratch)
+}
+
+#[sqlx::test]
+async fn joint_start_greets_at_once_but_waits_for_the_local_world_before_answering(pool: PgPool) {
+    let (database, run) = announce_world_0(&pool, 1).await;
+    renew_world_0(&database, run, false).await;
+    let (mut running, _local) = start_together("joint-start", &pool, 0, 5);
+    let mut stream = greeted(running.address);
+    stream.write_all(&LIST_REQUEST).unwrap();
+    expect_no_reply_yet(&mut stream);
+    renew_world_0(&database, run, true).await;
+    let expected = list_of_world_0(1);
+    let mut answer = vec![0; expected.len()];
+    stream.read_exact(&mut answer).unwrap();
+    assert_eq!(answer, expected);
+    renew_world_0(&database, run, false).await;
+    wait_for_the_list(running.address, &list_of_world_0(128));
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+}
+
+fn expect_no_reply_yet(stream: &mut TcpStream) {
+    stream.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    let error = stream.peek(&mut [0]).expect_err("premature list");
+    assert!(matches!(
+        error.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    ));
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+}
+
+#[sqlx::test]
+async fn joint_start_has_one_deadline_even_when_another_world_is_open(pool: PgPool) {
+    announce_world_0(&pool, 1).await;
+    let (mut running, _local) = start_together("joint-other", &pool, 7, 2);
+    let mut stream = greeted(running.address);
+    stream.write_all(&LIST_REQUEST).unwrap();
+    expect_no_reply_yet(&mut stream);
+    let expected = list_of_world_0(1);
+    let mut answer = vec![0; expected.len()];
+    stream.read_exact(&mut answer).unwrap();
+    assert_eq!(answer, expected);
+    let mut second = greeted(running.address);
+    second.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    assert_eq!(ask_on(&mut second, expected.len()), expected);
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+}
+
+#[sqlx::test]
+async fn joint_start_stops_while_the_first_list_is_pending(pool: PgPool) {
+    announce_world_0(&pool, 1).await;
+    let (mut running, _local) = start_together("joint-quit", &pool, 7, 60);
+    let mut stream = greeted(running.address);
+    stream.write_all(&LIST_REQUEST).unwrap();
+    expect_no_reply_yet(&mut stream);
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+}

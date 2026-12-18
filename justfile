@@ -86,7 +86,7 @@ up: database build
     #!/usr/bin/env bash
     set -uo pipefail
     binaries="${CARGO_TARGET_DIR:-target}/debug"
-    "$binaries/mu-login" --config config/mu-login.toml < /dev/null &
+    MU_LOGIN_WAIT_FOR_WORLD=config/mu-world.toml "$binaries/mu-login" --config config/mu-login.toml < /dev/null &
     login=$!
     "$binaries/mu-world" --config config/mu-world.toml < /dev/null &
     world=$!

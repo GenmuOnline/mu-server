@@ -23,7 +23,7 @@ With [`just`](https://github.com/casey/just) 1.52 or newer, run `just` to list t
 
 For local PostgreSQL, set `POSTGRES_PASSWORD` in `.env` and leave `DATABASE_URL` unset. Both `just check` and `just up` start PostgreSQL through Docker Compose and build the connection URL for you. If you already have a running development database, export `DATABASE_URL` to use it and skip Compose.
 
-Before running the servers, prepare the configuration files for [mu-login](#run-mu-login) and [mu-world](#run-mu-world). With Bash 5.1 or newer on your `PATH`, `just up` runs both servers without consoles until Ctrl+C. PostgreSQL stays running. Use `just login` or `just world` to run one server with its console.
+Before running the servers, prepare the configuration files for [mu-login](#run-mu-login) and [mu-world](#run-mu-world). With Bash 5.1 or newer on your `PATH`, `just up` runs both servers without consoles until Ctrl+C. PostgreSQL stays running. The recipe sets `MU_LOGIN_WAIT_FOR_WORLD` only for the login process, pointing at the local world file. The greeting is immediate. List requests wait for that world number to open or for one shared startup deadline (`worlds.startup_wait_seconds`, default 5, zero disables waiting). After the deadline the login server serves the available list even if the local world is still closed. Use `just login` or `just world` to run one server with its console.
 
 ## Refresh SQLx query metadata
 

@@ -22,6 +22,7 @@ use crate::refresh;
 use crate::reload;
 use crate::report;
 use crate::session::LoginSession;
+use crate::startup::Startup;
 use crate::store::{Store, StoreError};
 
 #[derive(Debug, thiserror::Error)]
@@ -215,12 +216,25 @@ fn start_serving(
         stats: program.stats.clone(),
     };
     let launcher = program.config.client.launcher_version;
-    runtime::serve(
+    let startup = program
+        .store
+        .as_ref()
+        .and_then(|_| Startup::configured(program.config.worlds.startup_wait_seconds));
+    let ready = startup.as_ref().map(Startup::ready);
+    let current = directory.clone();
+    let server = runtime::serve(
         listener,
         service,
-        move |_, _| LoginSession::new(directory.clone(), launcher),
-        shutdown,
-    )
+        move |_, _| LoginSession::new(directory.clone(), launcher).with_startup(ready.clone()),
+        shutdown.clone(),
+    );
+    async move {
+        if let Some(startup) = startup {
+            tokio::join!(server, startup.wait(current, shutdown));
+        } else {
+            server.await;
+        }
+    }
 }
 
 #[cfg(feature = "obfuscation")]

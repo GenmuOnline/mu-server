@@ -12,6 +12,7 @@ use protocol::profiles::webzen_1_02i::connect::{
 use protocol::{Packet, WorldCode};
 use runtime::{CloseReason, Flow, Session};
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
 use crate::config::LauncherVersion;
@@ -34,6 +35,7 @@ impl fmt::Display for Loads<'_> {
 pub struct LoginSession {
     connection_id: u64,
     requests: u64,
+    startup: Option<CancellationToken>,
     directory: watch::Receiver<Arc<Directory>>,
     launcher: LauncherVersion,
 }
@@ -44,15 +46,26 @@ impl LoginSession {
         Self {
             connection_id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             requests: 0,
+            startup: None,
             directory,
             launcher,
         }
     }
 
-    fn answer(&mut self, request: ClientMessage) -> Flow {
+    pub(crate) fn with_startup(mut self, ready: Option<CancellationToken>) -> Self {
+        self.startup = ready;
+        self
+    }
+
+    async fn answer(&mut self, request: ClientMessage) -> Flow {
         match request {
             ClientMessage::LauncherVersion(offered) => self.check_launcher(&offered),
-            ClientMessage::WorldListRequest(_) => self.list_worlds(),
+            ClientMessage::WorldListRequest(_) => {
+                if let Some(ready) = self.startup.take() {
+                    ready.cancelled().await;
+                }
+                self.list_worlds()
+            }
             ClientMessage::SelectWorld(choice) => self.select_world(&choice),
         }
     }
@@ -122,7 +135,7 @@ impl Session for LoginSession {
 
     async fn handle(&mut self, packet: Packet) -> Flow {
         match read(&packet) {
-            Ok(Some(request)) => self.answer(request),
+            Ok(Some(request)) => self.answer(request).await,
             Ok(None) => Flow::Ignore,
             Err(error) => {
                 debug!(%error, "bad packet");

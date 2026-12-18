@@ -112,6 +112,8 @@ impl From<&LimitsConfig> for runtime::Limits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WorldsConfig {
+    /// Time allowed for the local world when both programs start together.
+    pub startup_wait_seconds: u32,
     /// How often the list is read again from the database.
     pub refresh_seconds: NonZeroU64,
     /// A world that did not renew for longer than this shows as closed.
@@ -143,6 +145,7 @@ const SEEN_WITHIN_SECONDS: NonZeroU64 = match NonZeroU64::new(30) {
 impl Default for WorldsConfig {
     fn default() -> Self {
         Self {
+            startup_wait_seconds: 5,
             refresh_seconds: REFRESH_SECONDS,
             seen_within_seconds: SEEN_WITHIN_SECONDS,
             allow_full_world_selection: false,
