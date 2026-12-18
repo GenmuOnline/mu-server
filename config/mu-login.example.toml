@@ -14,6 +14,7 @@ idle_seconds = 180               # 3 minutes, like the original
 write_seconds = 10
 
 [worlds]                         # the worlds come from the database: each mu-world announces itself there
+startup_wait_seconds = 5         # just up sets MU_LOGIN_WAIT_FOR_WORLD to the world file, 0 skips waiting
 refresh_seconds = 5              # how often the list is read again
 seen_within_seconds = 30         # a world that did not renew for longer than this shows as closed
 allow_full_world_selection = false # true lets anyone try a full world at load 99. mu-world enforces capacity

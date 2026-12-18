@@ -100,7 +100,11 @@ fn note_subscribed() {
 }
 
 async fn read_worlds(store: Arc<Store>) -> Read {
-    store.ready().await?.list_worlds_timed(Instant::now).await
+    let (at, mut list) = store.ready().await?.list_worlds_timed(Instant::now).await?;
+    if let Some(startup) = store.startup() {
+        startup.check_owner(&mut list.worlds).await;
+    }
+    Ok((at, list))
 }
 
 async fn expire_at(deadline: Option<Instant>) {

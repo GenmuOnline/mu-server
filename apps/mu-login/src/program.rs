@@ -22,6 +22,7 @@ use crate::refresh;
 use crate::reload;
 use crate::report;
 use crate::session::LoginSession;
+use crate::startup::Startup;
 use crate::store::{Store, StoreError};
 
 #[derive(Debug, thiserror::Error)]
@@ -128,7 +129,8 @@ fn announce_listening(config: &Config) {
 }
 
 fn open_store(config: &Config) -> Result<Option<Arc<Store>>, StartError> {
-    let store = Store::open(&config.database)?.map(Arc::new);
+    let store =
+        Store::open(&config.database)?.map(|store| Arc::new(store.with_startup(config.worlds.startup_wait_seconds)));
     if store.is_none() {
         warn!(
             variable = config.database.url_env,
@@ -215,12 +217,22 @@ fn start_serving(
         stats: program.stats.clone(),
     };
     let launcher = program.config.client.launcher_version;
-    runtime::serve(
+    let startup = program.store.as_ref().and_then(|store| store.startup()).cloned();
+    let ready = startup.as_deref().map(Startup::ready);
+    let current = directory.clone();
+    let server = runtime::serve(
         listener,
         service,
-        move |_, _| LoginSession::new(directory.clone(), launcher),
-        shutdown,
-    )
+        move |_, _| LoginSession::new(directory.clone(), launcher).with_startup(ready.clone()),
+        shutdown.clone(),
+    );
+    async move {
+        if let Some(startup) = startup {
+            tokio::join!(server, startup.wait(current, shutdown));
+        } else {
+            server.await;
+        }
+    }
 }
 
 #[cfg(feature = "obfuscation")]

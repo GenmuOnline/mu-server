@@ -12,6 +12,7 @@ use protocol::profiles::webzen_1_02i::connect::{
 use protocol::{Packet, WorldCode};
 use runtime::{CloseReason, Flow, Session};
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
 use crate::config::LauncherVersion;
@@ -50,6 +51,7 @@ impl fmt::Display for Loads<'_> {
 pub struct LoginSession {
     connection_id: ConnectionId,
     requests: u64,
+    startup: Option<CancellationToken>,
     directory: watch::Receiver<Arc<Directory>>,
     launcher: LauncherVersion,
 }
@@ -59,15 +61,28 @@ impl LoginSession {
         Self {
             connection_id: ConnectionId::next(),
             requests: 0,
+            startup: None,
             directory,
             launcher,
         }
     }
 
-    fn answer(&mut self, request: ClientMessage) -> Flow {
+    pub(crate) fn with_startup(mut self, ready: Option<CancellationToken>) -> Self {
+        self.startup = ready;
+        self
+    }
+
+    async fn answer(&mut self, request: ClientMessage) -> Flow {
         match request {
             ClientMessage::LauncherVersion(offered) => self.check_launcher(&offered),
-            ClientMessage::WorldListRequest(_) => self.list_worlds(),
+            ClientMessage::WorldListRequest(_) => {
+                self.requests = self.requests.saturating_add(1);
+                if let Some(ready) = self.startup.take().filter(|ready| !ready.is_cancelled()) {
+                    self.note_pending();
+                    ready.cancelled().await;
+                }
+                self.list_worlds()
+            }
             ClientMessage::SelectWorld(choice) => self.select_world(&choice),
         }
     }
@@ -82,8 +97,15 @@ impl LoginSession {
         }
     }
 
-    fn list_worlds(&mut self) -> Flow {
-        self.requests = self.requests.saturating_add(1);
+    fn note_pending(&self) {
+        debug!(
+            connection_id = self.connection_id.0,
+            request = self.requests,
+            "world list pending"
+        );
+    }
+
+    fn list_worlds(&self) -> Flow {
         let directory = Arc::clone(&self.directory.borrow());
         let worlds = directory.entries();
         debug!(
@@ -139,13 +161,17 @@ fn reply(written: Result<Packet, WriteError>) -> Flow {
 }
 
 impl Session for LoginSession {
+    fn cancel_on_disconnect(&self) -> bool {
+        self.startup.as_ref().is_some_and(|ready| !ready.is_cancelled())
+    }
+
     fn greeting(&mut self) -> Vec<Packet> {
         Hello.write().into_iter().collect()
     }
 
     async fn handle(&mut self, packet: Packet) -> Flow {
         match read(&packet) {
-            Ok(Some(request)) => self.answer(request),
+            Ok(Some(request)) => self.answer(request).await,
             Ok(None) => Flow::Ignore,
             Err(error) => {
                 debug!(%error, "bad packet");

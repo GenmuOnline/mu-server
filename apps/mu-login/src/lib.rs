@@ -12,4 +12,5 @@ pub mod refresh;
 pub mod reload;
 pub mod report;
 pub mod session;
+mod startup;
 pub mod store;

@@ -22,6 +22,12 @@ impl WorldId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunId(pub(crate) Uuid);
 
+impl std::fmt::Display for RunId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorldAnnouncement {
     pub id: WorldId,
@@ -34,6 +40,7 @@ pub struct WorldAnnouncement {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedWorld {
+    pub run: Option<RunId>,
     pub id: WorldId,
     pub name: String,
     pub address: String,
@@ -249,7 +256,7 @@ impl Database {
         let started = now();
         let rows = sqlx::query_as!(
             WorldRow,
-            r#"SELECT id, name, address, port, player_count, max_players, is_listed, is_accepting_players,
+            r#"SELECT id, run_id, name, address, port, player_count, max_players, is_listed, is_accepting_players,
                       isfinite(last_seen_at) AS "seen_at_is_finite?",
                       CASE WHEN isfinite(last_seen_at)
                            THEN floor(extract(epoch FROM now() - last_seen_at))::bigint
@@ -279,6 +286,7 @@ async fn notify_login(connection: &mut sqlx::PgConnection) {
 }
 
 struct WorldRow {
+    run_id: Option<Uuid>,
     id: i16,
     name: String,
     address: String,
@@ -298,6 +306,7 @@ impl WorldRow {
             return Err(RowProblem::SeenAtNotFinite);
         }
         Ok(ListedWorld {
+            run: self.run_id.map(RunId),
             id: WorldId(self.id),
             name: self.name,
             address: self.address,
