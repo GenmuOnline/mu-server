@@ -15,7 +15,7 @@
 ## Prioridades
 
 - **Trabajo inmediato · [MUna](https://github.com/GenmuOnline/mu-server/pull/116).** Empezar por [S1](https://github.com/GenmuOnline/mu-server/blob/6050171ca1990987aa18d0c0d4944ba0816155f7/docs/specs/planes/2026-12-18-muna.md#s1--resolver-en-memoria-los-premios-de-todas-las-clases), la validación de entregas en memoria en `mu-server`. El motor y su repositorio quedan para un paso posterior.
-- **[Backlog de generaciones](backlog.md).** Temporadas originales de Webzen y mundos personalizados que combinan contenido de distintas temporadas.
+- **[Backlog de generaciones](backlog.md).** Temporadas originales de Webzen y mundos personalizados que combinan contenido de distintas temporadas, con [extensiones para un cliente propio](backlog.md#cliente-propio-con-extensiones-dentro-de-una-generación).
 
 ## Por tema
 
