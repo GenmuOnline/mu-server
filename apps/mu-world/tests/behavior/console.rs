@@ -250,3 +250,95 @@ async fn the_world_palette_completes_before_enter_runs_a_command(pool: PgPool) {
     terminal.send("quit\r");
     terminal.expect_successful_exit();
 }
+
+async fn open_before_renewal(pool: &PgPool) -> Terminal {
+    let config = format!(
+        "{}\n[registry]\nrenew_seconds = 60\ntakeover_seconds = 120\n",
+        config_text(free_address())
+    );
+    let mut terminal = Terminal::start("mu-world", PROGRAM, &config, Some(&url_of(pool)));
+    terminal.expect_prompt(0, "");
+    wait_for_listed(&database_of(pool).await, |world| world.is_accepting_players).await;
+    terminal
+}
+
+fn expect_warning(terminal: &mut Terminal, request: &str) {
+    let sent = terminal.send(request);
+    terminal.wait_for(sent, "warning before shutdown", |output| {
+        (output.contains("unsaved progress") && output.contains("confirm")).then_some(())
+    });
+    terminal.expect_prompt(sent, "");
+}
+
+#[sqlx::test]
+async fn cancelling_a_shutdown_after_a_fresh_database_cut_leaves_the_world_open(pool: PgPool) {
+    let mut terminal = open_before_renewal(&pool).await;
+    let mut outage = crate::support::cut_database_connections(&pool).await;
+    expect_warning(&mut terminal, "shutdown 10\r");
+    let cancelled = terminal.send("cancel\r");
+    terminal.wait_for(cancelled, "shutdown cancelled", |text| {
+        text.contains("shutdown cancelled").then_some(())
+    });
+    terminal.expect_prompt(cancelled, "");
+    let stale = terminal.send("confirm\r");
+    terminal.wait_for(stale, "expired confirmation", |text| {
+        text.contains("unknown command `confirm`").then_some(())
+    });
+    terminal.expect_prompt(stale, "");
+    let status = terminal.send("status\r");
+    terminal.wait_for(status, "admissions still open", |text| {
+        text.contains("players: 0 of 100, accepting players").then_some(())
+    });
+    terminal.expect_prompt(status, "");
+    outage.reopen().await;
+    terminal.send("quit\r");
+    terminal.expect_successful_exit();
+}
+
+#[sqlx::test]
+async fn confirmation_starts_the_requested_countdown_only_once(pool: PgPool) {
+    let mut terminal = open_before_renewal(&pool).await;
+    let mut outage = crate::support::cut_database_connections(&pool).await;
+    expect_warning(&mut terminal, "shutdown 3\r");
+    let confirmed = terminal.send("confirm\r");
+    terminal.wait_for(confirmed, "countdown started", |text| {
+        text.contains("stopping in 3 s").then_some(())
+    });
+    outage.reopen().await;
+    terminal.expect_successful_exit();
+    crate::program::assert_left_closed(&pool).await;
+}
+
+#[sqlx::test]
+async fn ctrl_c_and_quit_require_confirmation_when_the_database_is_down(pool: PgPool) {
+    let mut terminal = open_before_renewal(&pool).await;
+    let mut outage = crate::support::cut_database_connections(&pool).await;
+    expect_warning(&mut terminal, "\x03");
+    let cancelled = terminal.send("cancel\r");
+    terminal.expect_prompt(cancelled, "");
+    expect_warning(&mut terminal, "quit\r");
+    outage.reopen().await;
+    terminal.send("confirm\r");
+    terminal.expect_successful_exit();
+    crate::program::assert_left_closed(&pool).await;
+}
+
+#[sqlx::test]
+async fn a_cut_during_an_accepted_countdown_does_not_pause_it_for_confirmation(pool: PgPool) {
+    let config = format!(
+        "{}\n[registry]\nrenew_seconds = 1\ntakeover_seconds = 5\n[shutdown]\ntimeout_seconds = 2\n",
+        config_text(free_address())
+    );
+    let mut terminal = Terminal::start("mu-world", PROGRAM, &config, Some(&url_of(&pool)));
+    terminal.expect_prompt(0, "");
+    wait_for_listed(&database_of(&pool).await, |world| world.is_accepting_players).await;
+    let sent = terminal.send("shutdown 4\r");
+    terminal.wait_for(sent, "countdown started", |text| {
+        text.contains("stopping in 4 s").then_some(())
+    });
+    let mut outage = crate::support::cut_database_connections(&pool).await;
+    terminal.wait_for(sent, "bounded shutdown", |text| {
+        (text.contains("could not finish shutdown") || text.contains("cannot clean up the world")).then_some(())
+    });
+    outage.reopen().await;
+}
