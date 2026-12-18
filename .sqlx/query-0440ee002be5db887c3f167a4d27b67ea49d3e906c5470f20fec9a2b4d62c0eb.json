@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "NOTIFY mu_worlds",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "0440ee002be5db887c3f167a4d27b67ea49d3e906c5470f20fec9a2b4d62c0eb"
+}

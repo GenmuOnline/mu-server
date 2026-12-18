@@ -1,5 +1,6 @@
 //! Keeps the directory current by reading the worlds from the database, and keeps the last list while it does not answer.
 
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -36,7 +37,7 @@ pub async fn keep_current(
         tokio::select! {
             () = shutdown.cancelled() => break,
             () = expire_at(expires) => {},
-            () = &mut listener => break,
+            never = &mut listener => match never {},
             () = changes.notified(), if reading.is_empty() => {
                 ticks.reset();
                 reading.spawn(read_worlds(Arc::clone(&store)));
@@ -51,14 +52,21 @@ pub async fn keep_current(
 }
 
 // One pending refresh covers every notice received while a read is running.
-async fn listen(store: &Store, changes: &Notify, retry: Duration) {
+async fn listen(store: &Store, changes: &Notify, retry: Duration) -> Infallible {
     let mut reported = false;
+    let mut last_retry = None;
     loop {
-        if let Err(error) = receive_changes(store, changes, &mut reported).await
-            && !reported
-        {
-            warn!(%error, "world notifications unavailable; periodic reads continue");
-            reported = true;
+        match receive_changes(store, changes, &mut reported).await {
+            Ok(()) if last_retry.is_none_or(|at: Instant| at.elapsed() >= retry) => {
+                last_retry = Some(Instant::now());
+                continue;
+            }
+            Ok(()) => note_disconnect(),
+            Err(error) if !reported => {
+                note_unavailable(&error);
+                reported = true;
+            }
+            Err(_) => {}
         }
         sleep(retry).await;
     }
@@ -67,14 +75,28 @@ async fn listen(store: &Store, changes: &Notify, retry: Duration) {
 async fn receive_changes(store: &Store, changes: &Notify, reported: &mut bool) -> Result<(), StorageError> {
     let mut listener = store.ready().await?.listen_for_world_changes().await?;
     if *reported {
-        info!("world notifications available again");
+        note_subscribed();
         *reported = false;
     }
     // Read after LISTEN commits to cover changes that happened before the subscription.
-    loop {
+    changes.notify_one();
+    while listener.next_change().await?.is_some() {
         changes.notify_one();
-        listener.changed().await?;
+        tokio::task::consume_budget().await;
     }
+    Ok(())
+}
+
+fn note_disconnect() {
+    warn!("world listener disconnected again, delaying reconnection");
+}
+
+fn note_unavailable(error: &StorageError) {
+    warn!(%error, "world notifications unavailable; periodic reads continue");
+}
+
+fn note_subscribed() {
+    info!("world notifications available again");
 }
 
 async fn read_worlds(store: Arc<Store>) -> Read {
@@ -156,8 +178,7 @@ impl KeptList {
     /// The last list, aged by the time since it was read; `None` before the first read.
     fn publish(&mut self, directory: &watch::Sender<Arc<Directory>>) -> Option<Instant> {
         let last = self.last.as_ref()?;
-        let mut listing = listing_of(&last.worlds, last.at.elapsed(), &self.rules);
-        listing.directory.read_at = Some(last.at);
+        let listing = listing_of(&last.worlds, last.at, Instant::now(), &self.rules);
         if listing.skipped != self.skipped_before {
             note_skipped(&listing.skipped, &self.rules);
             self.skipped_before = listing.skipped;

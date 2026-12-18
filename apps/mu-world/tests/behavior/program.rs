@@ -442,7 +442,10 @@ async fn the_world_a_live_one_holds_is_not_taken_by_a_new_program(pool: PgPool) 
 
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(2) {
-        database.renew_world(WORLD, first, 4, true).await.expect("renew");
+        database
+            .renew_world(WORLD, first, storage::Presence::new(4, true), Duration::from_secs(3))
+            .await
+            .expect("renew");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 
