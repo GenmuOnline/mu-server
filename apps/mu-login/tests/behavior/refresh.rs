@@ -74,7 +74,12 @@ async fn a_delayed_reply_cannot_offer_a_full_world_after_its_heartbeat_expires(p
     assert_eq!(stale.select(WORLD), Selection::Unavailable);
 
     database
-        .renew_world(storage::WorldId::new(0), run, 100, true)
+        .renew_world(
+            storage::WorldId::new(0),
+            run,
+            storage::Presence::new(100, true),
+            Duration::from_secs(30),
+        )
         .await
         .unwrap();
     pause();
@@ -120,4 +125,190 @@ async fn waiting_for_a_free_connection_does_not_age_a_fresh_heartbeat_twice(pool
     assert!(matches!(current.select(WORLD), Selection::Address { .. }));
     stop.cancel();
     reader.await.unwrap();
+}
+
+#[sqlx::test]
+async fn changes_to_admission_reach_the_list_before_the_next_poll(pool: PgPool) {
+    let (writer, run) = announce_world_0(&pool, 1).await;
+    let limits = storage::PoolLimits {
+        connections: 1,
+        acquire: WAIT,
+    };
+    let store = Arc::new(Store::new(
+        storage::Database::connect_lazy(&url_of(&pool), limits).unwrap(),
+    ));
+    let (sender, mut receiver) = watch::channel(Arc::new(Directory::new(Vec::new())));
+    let stop = CancellationToken::new();
+    let rules = ListingRules {
+        seen_within: EVERY,
+        highest_code: WORLD,
+        full_worlds: FullWorlds::Unavailable,
+    };
+    let reader = tokio::spawn(keep_current(store, EVERY, rules, Arc::new(sender), stop.clone()));
+    next_list(&mut receiver, 1).await;
+    let id = storage::WorldId::new(0);
+    for (count, accepting, expected) in [(1, false, 128), (2, true, 2), (100, true, 100), (99, true, 99)] {
+        writer
+            .renew_world(
+                id,
+                run,
+                storage::Presence::new(count, accepting),
+                Duration::from_secs(30),
+            )
+            .await
+            .unwrap();
+        next_list(&mut receiver, expected).await;
+    }
+    writer.retire_world(id, run).await.unwrap();
+    next_list(&mut receiver, 128).await;
+    stop.cancel();
+    timeout(WAIT, reader).await.unwrap().unwrap();
+}
+
+async fn listener_pid(pool: &PgPool) -> i32 {
+    timeout(WAIT, async {
+        loop {
+            let listener = sqlx::query_scalar(
+                "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'LISTEN %mu_worlds%' AND state = 'idle'"
+            ).fetch_optional(pool).await.unwrap();
+            if let Some(pid) = listener {
+                break pid;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("a dedicated listener")
+}
+
+#[sqlx::test]
+async fn subscribing_again_reads_changes_missed_by_the_listener(pool: PgPool) {
+    let (database, run) = announce_world_0(&pool, 1).await;
+    let (sender, mut receiver) = watch::channel(Arc::new(Directory::new(Vec::new())));
+    let stop = CancellationToken::new();
+    let rules = ListingRules {
+        seen_within: EVERY,
+        highest_code: WORLD,
+        full_worlds: FullWorlds::Unavailable,
+    };
+    let reader = tokio::spawn(keep_current(
+        Arc::new(Store::new(database.clone())),
+        EVERY,
+        rules,
+        Arc::new(sender),
+        stop.clone(),
+    ));
+    next_list(&mut receiver, 1).await;
+    database
+        .renew_world(
+            storage::WorldId::new(0),
+            run,
+            storage::Presence::new(100, true),
+            Duration::from_secs(30),
+        )
+        .await
+        .unwrap();
+    next_list(&mut receiver, 100).await;
+    let pid = listener_pid(&pool).await;
+    sqlx::query("UPDATE worlds SET player_count = 37 WHERE id = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let stopped: bool = sqlx::query_scalar("SELECT pg_terminate_backend($1, 1000)")
+        .bind(pid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(stopped);
+    next_list(&mut receiver, 37).await;
+    assert_ne!(listener_pid(&pool).await, pid);
+    super::program::renew_world_0(&database, run, false).await;
+    next_list(&mut receiver, 128).await;
+    stop.cancel();
+    reader.await.unwrap();
+}
+
+#[sqlx::test]
+async fn a_notice_starts_a_fresh_poll_interval_for_a_busy_reader(pool: PgPool) {
+    let (database, run) = announce_world_0(&pool, 1).await;
+    let (sender, mut receiver) = watch::channel(Arc::new(Directory::new(Vec::new())));
+    let stop = CancellationToken::new();
+    let rules = ListingRules {
+        seen_within: EVERY * 2,
+        highest_code: WORLD,
+        full_worlds: FullWorlds::Unavailable,
+    };
+    let store = Arc::new(Store::new(database.clone()));
+    let reader = tokio::spawn(keep_current(store, EVERY, rules, Arc::new(sender), stop.clone()));
+    next_list(&mut receiver, 1).await;
+    database
+        .renew_world(
+            storage::WorldId::new(0),
+            run,
+            storage::Presence::new(100, true),
+            Duration::from_secs(30),
+        )
+        .await
+        .unwrap();
+    next_list(&mut receiver, 100).await;
+    pause();
+    advance(Duration::from_secs(50)).await;
+    resume();
+    let mut lock = block_the_worlds_table(&pool).await;
+    sqlx::query("NOTIFY mu_worlds").execute(&pool).await.unwrap();
+    wait_for_reader(&mut lock).await;
+    receiver.borrow_and_update();
+    pause();
+    advance(Duration::from_secs(12)).await;
+    resume();
+    assert!(timeout(Duration::from_millis(100), receiver.changed()).await.is_err());
+    stop.cancel();
+    reader.await.unwrap();
+}
+
+#[sqlx::test]
+async fn renewing_an_expired_heartbeat_reopens_the_list_before_the_next_poll(pool: PgPool) {
+    let (database, run) = announce_world_0(&pool, 1).await;
+    let (sender, mut receiver) = watch::channel(Arc::new(Directory::new(Vec::new())));
+    let stop = CancellationToken::new();
+    let rules = ListingRules {
+        seen_within: Duration::from_secs(30),
+        highest_code: WORLD,
+        full_worlds: FullWorlds::Unavailable,
+    };
+    let reader = tokio::spawn(keep_current(
+        Arc::new(Store::new(database.clone())),
+        EVERY,
+        rules,
+        Arc::new(sender),
+        stop.clone(),
+    ));
+    next_list(&mut receiver, 1).await;
+    super::program::renew_world_0(&database, run, false).await;
+    next_list(&mut receiver, 128).await;
+    super::program::renew_world_0(&database, run, true).await;
+    next_list(&mut receiver, 1).await;
+    sqlx::query("UPDATE worlds SET last_seen_at = now() - interval '31 seconds' WHERE id = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("NOTIFY mu_worlds").execute(&pool).await.unwrap();
+    next_list(&mut receiver, 128).await;
+    super::program::renew_world_0(&database, run, true).await;
+    let current = next_list(&mut receiver, 1).await;
+    assert!(matches!(current.select(WORLD), Selection::Address { .. }));
+    stop.cancel();
+    reader.await.unwrap();
+}
+
+#[sqlx::test]
+async fn population_changes_without_a_capacity_crossing_wait_for_the_poll(pool: PgPool) {
+    let (database, run) = announce_world_0(&pool, 2).await;
+    let mut listener = database.listen_for_world_changes().await.unwrap();
+    super::program::renew_world_0(&database, run, true).await;
+    assert!(
+        timeout(Duration::from_millis(100), listener.next_change())
+            .await
+            .is_err()
+    );
+    super::program::renew_world_0(&database, run, false).await;
+    assert!(timeout(WAIT, listener.next_change()).await.unwrap().unwrap().is_some());
 }

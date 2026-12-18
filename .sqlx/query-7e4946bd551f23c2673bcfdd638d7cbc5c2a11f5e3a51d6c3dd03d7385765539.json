@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE worlds\n               SET player_count = $3, is_accepting_players = $4, last_seen_at = now()\n               WHERE id = $1 AND run_id = $2\n               RETURNING (old.last_seen_at IS NULL OR NOT isfinite(old.last_seen_at)\n                                OR old.last_seen_at <= now() - make_interval(secs => $5)\n                                OR old.is_accepting_players <> new.is_accepting_players\n                                OR (old.player_count >= old.max_players) <> (new.player_count >= new.max_players)\n                         ) AS \"changed!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "changed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int2",
+        "Uuid",
+        "Int4",
+        "Bool",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7e4946bd551f23c2673bcfdd638d7cbc5c2a11f5e3a51d6c3dd03d7385765539"
+}

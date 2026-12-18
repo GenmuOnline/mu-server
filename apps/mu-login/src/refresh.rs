@@ -1,12 +1,13 @@
 //! Keeps the directory current by reading the worlds from the database, and keeps the last list while it does not answer.
 
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
 use storage::{ListedWorld, StorageError, UnreadableWorld, WorldList};
-use tokio::sync::watch;
-use tokio::task::JoinHandle;
-use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
+use tokio::sync::{Notify, watch};
+use tokio::task::JoinSet;
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
@@ -24,32 +25,78 @@ pub async fn keep_current(
     directory: Arc<watch::Sender<Arc<Directory>>>,
     shutdown: CancellationToken,
 ) {
+    let changes = Notify::new();
+    let listener = listen(&store, &changes, every);
+    tokio::pin!(listener);
     let mut ticks = interval(every);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut kept = KeptList::new(rules);
-    let mut reading: Option<JoinHandle<Read>> = None;
+    let mut reading = JoinSet::new();
     let mut expires = None;
     loop {
         tokio::select! {
             () = shutdown.cancelled() => break,
             () = expire_at(expires) => {},
-            _ = ticks.tick() => match &reading {
-                Some(_) => kept.note_still_reading(),
-                None => reading = Some(tokio::spawn(read_worlds(Arc::clone(&store)))),
-            },
-            read = finished(&mut reading) => {
-                reading = None;
-                kept.take(read);
+            never = &mut listener => match never {},
+            () = changes.notified(), if reading.is_empty() => {
+                ticks.reset();
+                reading.spawn(read_worlds(Arc::clone(&store)));
+                continue;
             }
+            _ = ticks.tick() => kept.poll(&mut reading, &store),
+            Some(read) = reading.join_next() => kept.take(read),
         }
-        if let Some((current, deadline)) = kept.directory() {
-            expires = deadline;
-            directory.send_replace(Arc::new(current));
+        expires = kept.publish(&directory);
+    }
+    reading.shutdown().await;
+}
+
+// One pending refresh covers every notice received while a read is running.
+async fn listen(store: &Store, changes: &Notify, retry: Duration) -> Infallible {
+    let mut reported = false;
+    let mut last_retry = None;
+    loop {
+        match receive_changes(store, changes, &mut reported).await {
+            Ok(()) if last_retry.is_none_or(|at: Instant| at.elapsed() >= retry) => {
+                last_retry = Some(Instant::now());
+                continue;
+            }
+            Ok(()) => note_disconnect(),
+            Err(error) if !reported => {
+                note_unavailable(&error);
+                reported = true;
+            }
+            Err(_) => {}
         }
+        sleep(retry).await;
     }
-    if let Some(read) = reading {
-        read.abort();
+}
+
+async fn receive_changes(store: &Store, changes: &Notify, reported: &mut bool) -> Result<(), StorageError> {
+    let mut listener = store.ready().await?.listen_for_world_changes().await?;
+    if *reported {
+        note_subscribed();
+        *reported = false;
     }
+    // Read after LISTEN commits to cover changes that happened before the subscription.
+    changes.notify_one();
+    while listener.next_change().await?.is_some() {
+        changes.notify_one();
+        tokio::task::consume_budget().await;
+    }
+    Ok(())
+}
+
+fn note_disconnect() {
+    warn!("world listener disconnected again, delaying reconnection");
+}
+
+fn note_unavailable(error: &StorageError) {
+    warn!(%error, "world notifications unavailable; periodic reads continue");
+}
+
+fn note_subscribed() {
+    info!("world notifications available again");
 }
 
 async fn read_worlds(store: Arc<Store>) -> Read {
@@ -59,16 +106,6 @@ async fn read_worlds(store: Arc<Store>) -> Read {
 async fn expire_at(deadline: Option<Instant>) {
     match deadline {
         Some(when) => sleep_until(when).await,
-        None => std::future::pending().await,
-    }
-}
-
-/// Never ends while nothing is being read.
-async fn finished(reading: &mut Option<JoinHandle<Read>>) -> Read {
-    match reading {
-        Some(read) => read
-            .await
-            .unwrap_or_else(|error| Err(StorageError::Failed(format!("the read of the worlds stopped: {error}")))),
         None => std::future::pending().await,
     }
 }
@@ -100,7 +137,17 @@ impl KeptList {
         }
     }
 
-    fn take(&mut self, read: Read) {
+    fn poll(&mut self, reading: &mut JoinSet<Read>, store: &Arc<Store>) {
+        if reading.is_empty() {
+            reading.spawn(read_worlds(Arc::clone(store)));
+        } else {
+            self.note_still_reading();
+        }
+    }
+
+    fn take(&mut self, result: Result<Read, tokio::task::JoinError>) {
+        let read = result
+            .unwrap_or_else(|error| Err(StorageError::Failed(format!("the read of the worlds stopped: {error}"))));
         match read {
             Ok((started, list)) => {
                 if !self.answering {
@@ -129,7 +176,7 @@ impl KeptList {
     }
 
     /// The last list, aged by the time since it was read; `None` before the first read.
-    fn directory(&mut self) -> Option<(Directory, Option<Instant>)> {
+    fn publish(&mut self, directory: &watch::Sender<Arc<Directory>>) -> Option<Instant> {
         let last = self.last.as_ref()?;
         let listing = listing_of(&last.worlds, last.at, Instant::now(), &self.rules);
         if listing.skipped != self.skipped_before {
@@ -150,7 +197,8 @@ impl KeptList {
             .valid_through
             .and_then(|age| age.checked_add(Duration::from_nanos(1)))
             .and_then(|age| last.at.checked_add(age));
-        Some((listing.directory, expires))
+        directory.send_replace(Arc::new(listing.directory));
+        expires
     }
 }
 

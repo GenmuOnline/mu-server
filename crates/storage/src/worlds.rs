@@ -67,6 +67,27 @@ pub enum RowProblem {
     OutOfRange { column: &'static str, value: i32 },
 }
 
+/// What the world tells the login server about itself on each renewal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Presence {
+    pub player_count: u32,
+    pub is_accepting_players: bool,
+}
+
+impl Presence {
+    pub const fn new(player_count: u32, is_accepting_players: bool) -> Self {
+        Self {
+            player_count,
+            is_accepting_players,
+        }
+    }
+
+    pub const CLOSED: Presence = Presence {
+        player_count: 0,
+        is_accepting_players: false,
+    };
+}
+
 /// What happened to a request to start a world.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Announcement {
@@ -90,16 +111,19 @@ impl Database {
         world: &WorldAnnouncement,
         takeover_after: Duration,
     ) -> Result<Announcement, StorageError> {
-        match self.start_world_if_free(world, takeover_after).await? {
-            Some(run) => Ok(Announcement::Started(run)),
-            None => Ok(Announcement::Occupied {
-                retry_after: self.time_until_free(world.id, takeover_after).await?,
-            }),
+        let mut connection = self.world_writer().await?;
+        if let Some(run) = Self::start_world_if_free(&mut connection, world, takeover_after).await? {
+            notify_login(&mut connection).await;
+            return Ok(Announcement::Started(run));
         }
+        drop(connection);
+        Ok(Announcement::Occupied {
+            retry_after: self.time_until_free(world.id, takeover_after).await?,
+        })
     }
 
     async fn start_world_if_free(
-        &self,
+        connection: &mut sqlx::PgConnection,
         world: &WorldAnnouncement,
         takeover_after: Duration,
     ) -> Result<Option<RunId>, StorageError> {
@@ -123,7 +147,7 @@ impl Database {
             world.is_listed,
             takeover_after.as_secs_f64(),
         )
-        .fetch_optional(&self.pool)
+        .fetch_optional(connection)
         .await
         .map_err(|error| classify("announce_world", &error))?;
         Ok(started.map(RunId))
@@ -153,41 +177,61 @@ impl Database {
         &self,
         id: WorldId,
         run: RunId,
-        player_count: u32,
-        is_accepting_players: bool,
+        presence: Presence,
+        takeover_after: Duration,
     ) -> Result<Renewal, StorageError> {
-        let renewed = sqlx::query!(
-            "UPDATE worlds
-             SET player_count = $3, is_accepting_players = $4, last_seen_at = now()
-             WHERE id = $1 AND run_id = $2",
+        let mut connection = self.world_writer().await?;
+        let changed = sqlx::query_scalar!(
+            r#"UPDATE worlds
+               SET player_count = $3, is_accepting_players = $4, last_seen_at = now()
+               WHERE id = $1 AND run_id = $2
+               RETURNING (old.last_seen_at IS NULL OR NOT isfinite(old.last_seen_at)
+                                OR old.last_seen_at <= now() - make_interval(secs => $5)
+                                OR old.is_accepting_players <> new.is_accepting_players
+                                OR (old.player_count >= old.max_players) <> (new.player_count >= new.max_players)
+                         ) AS "changed!""#,
             id.0,
             run.0,
-            to_count("player_count", player_count)?,
-            is_accepting_players,
+            to_count("player_count", presence.player_count)?,
+            presence.is_accepting_players,
+            takeover_after.as_secs_f64(),
         )
-        .execute(&self.pool)
+        .fetch_optional(&mut *connection)
         .await
         .map_err(|error| classify("renew_world", &error))?;
-        Ok(if renewed.rows_affected() == 1 {
-            Renewal::Renewed
-        } else {
-            Renewal::Replaced
-        })
+        let Some(changed) = changed else {
+            return Ok(Renewal::Replaced);
+        };
+        if changed {
+            notify_login(&mut connection).await;
+        }
+        Ok(Renewal::Renewed)
     }
 
     /// A world that leaves on purpose shows as closed at once, without waiting for its time to run out.
     pub async fn retire_world(&self, id: WorldId, run: RunId) -> Result<(), StorageError> {
-        sqlx::query!(
-            "UPDATE worlds
-             SET player_count = 0, is_accepting_players = false, last_seen_at = NULL
-             WHERE id = $1 AND run_id = $2",
+        let mut connection = self.world_writer().await?;
+        let retired = sqlx::query!(
+            r#"UPDATE worlds
+               SET player_count = 0, is_accepting_players = false, last_seen_at = NULL
+               WHERE id = $1 AND run_id = $2"#,
             id.0,
             run.0,
         )
-        .execute(&self.pool)
+        .execute(&mut *connection)
         .await
         .map_err(|error| classify("retire_world", &error))?;
+        if retired.rows_affected() == 1 {
+            notify_login(&mut connection).await;
+        }
         Ok(())
+    }
+
+    async fn world_writer(&self) -> Result<sqlx::pool::PoolConnection<sqlx::Postgres>, StorageError> {
+        self.pool
+            .acquire()
+            .await
+            .map_err(|error| classify("write world", &error))
     }
 
     /// A row that makes no sense is left out and named, so one bad row cannot empty the list.
@@ -227,6 +271,11 @@ impl Database {
         }
         Ok((started, list))
     }
+}
+
+// A full notification queue must not roll back a heartbeat. Polling covers a missed notice.
+async fn notify_login(connection: &mut sqlx::PgConnection) {
+    let _ = sqlx::query!("NOTIFY mu_worlds").execute(connection).await;
 }
 
 struct WorldRow {

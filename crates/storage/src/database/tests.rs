@@ -33,3 +33,12 @@ fn released_migrations_are_never_edited() {
         assert_eq!(actual, checksum, "migration {version} changed after release");
     }
 }
+
+#[test]
+fn an_unsupported_server_names_both_postgresql_versions_before_migrations() {
+    let error = super::require_supported_version(Some(170_009)).unwrap_err().to_string();
+    assert!(error.contains("PostgreSQL 18") && error.contains("17.9"), "{error}");
+    assert!(super::require_supported_version(Some(180_000)).is_ok());
+    assert!(super::require_supported_version(Some(190_001)).is_ok());
+    assert!(super::require_supported_version(None).is_err());
+}

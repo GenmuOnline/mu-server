@@ -5,6 +5,7 @@ mod characters;
 mod database;
 mod error;
 mod sessions;
+mod world_changes;
 mod worlds;
 
 pub use accounts::{AccountForLogin, AccountId, AccountSummary, Ban, NewAccount};
@@ -17,6 +18,8 @@ pub use sessions::{
     AfterSave, CharacterPosition, Opening, PositionSave, Recovery, SaveResult, Selection, SessionObservation,
     SessionToken, Takeover,
 };
+pub use world_changes::WorldChanges;
 pub use worlds::{
-    Announcement, ListedWorld, Renewal, RowProblem, RunId, UnreadableWorld, WorldAnnouncement, WorldId, WorldList,
+    Announcement, ListedWorld, Presence, Renewal, RowProblem, RunId, UnreadableWorld, WorldAnnouncement, WorldId,
+    WorldList,
 };

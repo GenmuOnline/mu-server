@@ -262,7 +262,10 @@ async fn a_stale_world_shutting_down_keeps_its_replacements_sessions(pool: PgPoo
     assert_eq!(listed.name, "Other");
     assert!(listed.seconds_since_seen.is_some());
     assert_eq!(
-        database.renew_world(WORLD, replacement, 1, true).await.expect("renew"),
+        database
+            .renew_world(WORLD, replacement, Presence::new(1, true), SETTINGS.takeover_after)
+            .await
+            .expect("renew"),
         storage::Renewal::Renewed
     );
 }
@@ -361,7 +364,10 @@ async fn a_second_world_waits_for_the_live_one_and_does_not_stop_it(pool: PgPool
     // The first renews like a live world, for longer than the second would wait.
     let started = Instant::now();
     while started.elapsed() < SETTINGS.takeover_after * 2 {
-        database.renew_world(WORLD, first, 3, true).await.expect("renew");
+        database
+            .renew_world(WORLD, first, Presence::new(3, true), SETTINGS.takeover_after)
+            .await
+            .expect("renew");
         sleep(SETTINGS.renew_every).await;
     }
 
@@ -380,7 +386,10 @@ async fn a_second_world_takes_the_number_when_the_first_goes_quiet(pool: PgPool)
 
     let listed = world_0(&database).await.expect("the world is in the table");
     assert_eq!(listed.name, "Mine");
-    let old = database.renew_world(WORLD, first, 1, true).await.expect("renew");
+    let old = database
+        .renew_world(WORLD, first, Presence::new(1, true), SETTINGS.takeover_after)
+        .await
+        .expect("renew");
     assert_eq!(old, storage::Renewal::Replaced);
 }
 
@@ -428,7 +437,10 @@ async fn stopping_while_it_waits_does_not_touch_the_live_world(pool: PgPool) {
 
     assert_eq!(outcome, Outcome::Stopped);
     assert_eq!(
-        database.renew_world(WORLD, first, 0, false).await.expect("renew"),
+        database
+            .renew_world(WORLD, first, Presence::new(0, false), SETTINGS.takeover_after)
+            .await
+            .expect("renew"),
         storage::Renewal::Renewed
     );
 }

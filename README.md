@@ -11,7 +11,7 @@ A MU Online server in Rust, for the 1.02i client.
 
 You need [rustup](https://rustup.rs); `rust-toolchain.toml` picks the Rust version.
 
-`cargo build` compiles SQL queries using the committed `.sqlx/` metadata, even when `DATABASE_URL` is set. PostgreSQL is needed when the database tests run and when the servers use the database. To run the full test suite locally, set `POSTGRES_PASSWORD` in `.env` and URL-encode that password in `DATABASE_URL`.
+`cargo build` compiles SQL queries using the committed `.sqlx/` metadata, even when `DATABASE_URL` is set. PostgreSQL 18 or newer is required when the database tests run and when the servers use the database. To run the full test suite locally, set `POSTGRES_PASSWORD` in `.env` and URL-encode that password in `DATABASE_URL`.
 
 ```sh
 docker compose up -d --wait postgres
@@ -99,6 +99,8 @@ It answers the original ConnectServer: the greeting, the world list and the addr
 | `character restore <name>` | restores a deleted character to the first free slot on its account |
 | `help` | the list of commands |
 | `quit` | stops the server (Ctrl+C and SIGTERM do the same) |
+
+Opening or closing admissions, crossing the capacity limit, renewing an expired heartbeat, announcing a world or retiring it wakes `mu-login` through `LISTEN` and `NOTIFY`. The listener uses one extra database connection outside the query pool. The notification carries no player data. It runs after commit so a missing notice cannot roll back a renewal. The login server reads the rows on subscription and reconnection, and still polls every `worlds.refresh_seconds` for missed events and ordinary changes in population. Clients receive the cached list on request.
 
 Set `level = "debug"` under `[log]` to follow repeated world list requests. Each `world list requested` event includes a process-local connection ID, the request number, the age of the database read in milliseconds when known, and each visible world as `code=load`. The selection log uses the same ID. A repeat request does not identify a particular button.
 

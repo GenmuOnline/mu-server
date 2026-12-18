@@ -41,13 +41,29 @@ impl Database {
 
     /// Safe to run on every start: what already ran is skipped.
     pub async fn migrate(&self) -> Result<(), StorageError> {
+        let mut connection = self.pool.acquire().await.map_err(|error| classify("migrate", &error))?;
+        require_supported_version(connection.server_version_num())?;
         sqlx::migrate!("./migrations")
-            .run(&self.pool)
+            .run_direct(None, &mut *connection, false)
             .await
             .map_err(|error| match error {
                 MigrateError::Execute(cause) => classify("migrate", &cause),
                 other => StorageError::Failed(format!("migrate: {other}")),
             })
+    }
+}
+
+fn require_supported_version(version: Option<u32>) -> Result<(), StorageError> {
+    match version {
+        Some(180_000..) => Ok(()),
+        Some(number) => Err(StorageError::Failed(format!(
+            "PostgreSQL 18 or newer is required, found {}.{}",
+            number / 10_000,
+            number % 10_000
+        ))),
+        None => Err(StorageError::Failed(
+            "PostgreSQL 18 or newer is required, server version unknown".into(),
+        )),
     }
 }
 
