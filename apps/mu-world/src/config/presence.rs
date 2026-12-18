@@ -43,6 +43,7 @@ impl From<&super::Config> for PresenceLimits {
     fn from(settings: &super::Config) -> Self {
         let config = &settings.presence;
         Self {
+            database_connections: settings.database.connections,
             database_timeout: Duration::from_secs(settings.database.acquire_seconds.get()),
             retry_interval: Duration::from_secs(settings.registry.renew_seconds.get()),
             ping_wait: Duration::from_secs(config.ping_wait_seconds.get()),

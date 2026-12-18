@@ -6,7 +6,11 @@ use tokio::sync::watch;
 use tokio::time::timeout;
 
 use super::reentry::{enter, reservation, select_knight, walk_east};
-use super::{Presence, WAIT, example, login, receive, send, start, start_with_admission, start_with_config};
+use super::wire::Wire;
+use super::{
+    Presence, Server, Simulation, WAIT, example, login, receive, send, start, start_with_admission, start_with_config,
+};
+use crate::config::Config;
 
 async fn checkpoint(pool: &PgPool) -> Result<(i16, i64), sqlx::Error> {
     sqlx::query_as("SELECT position_x, save_version FROM characters WHERE name = 'Knight'")
@@ -49,28 +53,69 @@ pub(super) async fn wait_for_session_lock(pool: &PgPool, blocker: i32) {
     .unwrap_or_else(|_| panic!("the position check never waited for the selected session"));
 }
 
-#[sqlx::test]
-async fn an_exit_that_started_after_its_check_keeps_admission_closed(pool: PgPool) {
-    let mut config = example().unwrap();
-    config.world.max_players = 2.try_into().unwrap();
-    config.presence.reconnect_seconds = 1.try_into().unwrap();
-    config.presence.safe_zone_seconds = 1.try_into().unwrap();
-    config.database.acquire_seconds = 30.try_into().unwrap();
+async fn enter_pair(
+    pool: &PgPool,
+    mut config: Config,
+) -> Result<(Server, Simulation, Wire, Wire), Box<dyn std::error::Error>> {
+    config.world.max_players = 2.try_into()?;
     let registry = watch::channel(Presence {
         player_count: 0,
         is_accepting_players: true,
     })
     .0;
-    let (server, simulation, address, _) = start_with_admission(pool.clone(), 65_536, config, registry)
-        .await
-        .unwrap();
-    let (first, _) = enter(address).await.unwrap();
+    let (server, simulation, address, _) = start_with_admission(pool.clone(), 65_536, config, registry).await?;
+    let (first, _) = enter(address).await?;
+    let second = enter_second(address).await?;
+    Ok((server, simulation, first, second))
+}
+
+async fn enter_second(address: std::net::SocketAddr) -> Result<Wire, protocol::PacketError> {
     let mut second = login(address, "Other", 1).await;
-    send(&mut second, Packet::short(0xf3, b"\x01Second\0\0\0\0\x10").unwrap()).await;
+    send(&mut second, Packet::short(0xf3, b"\x01Second\0\0\0\0\x10")?).await;
     assert_eq!(&receive(&mut second).await.as_bytes()[2..5], &[0xf3, 1, 1]);
-    send(&mut second, Packet::short(0xf3, b"\x03Second\0\0\0\0").unwrap()).await;
+    send(&mut second, Packet::short(0xf3, b"\x03Second\0\0\0\0")?).await;
     assert_eq!(&receive(&mut second).await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&receive(&mut second).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    Ok(second)
+}
+
+#[sqlx::test]
+async fn queued_final_saves_get_their_own_database_deadline(pool: PgPool) {
+    let mut config = example().unwrap();
+    config.database.connections = 1.try_into().unwrap();
+    config.database.acquire_seconds = 30.try_into().unwrap();
+    let (server, simulation, _first, _second) = enter_pair(&pool, config).await.unwrap();
+    let mut first = lock_session(&pool, "Knight").await.unwrap();
+    let mut second = lock_session(&pool, "Second").await.unwrap();
+    let stopped = server.stop(Duration::from_secs(60));
+    let (result, ()) = tokio::join!(timeout(Duration::from_secs(41), stopped), async {
+        tokio::select! {
+            () = wait_for_session_lock(&pool, first.1) => {},
+            () = wait_for_session_lock(&pool, second.1) => std::mem::swap(&mut first, &mut second),
+        }
+        // Each query needs less than 30 seconds, but together they take longer.
+        super::periodic::jump(18).await;
+        first.0.commit().await.unwrap();
+        wait_for_session_lock(&pool, second.1).await;
+        super::periodic::jump(18).await;
+        second.0.commit().await.unwrap();
+    });
+    result.expect("waiting behind another save must not cause a retry");
+    let versions: Vec<i64> = sqlx::query_scalar("SELECT save_version FROM characters")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(versions, [1, 1]);
+    assert!(simulation.stop().await);
+}
+
+#[sqlx::test]
+async fn an_exit_that_started_after_its_check_keeps_admission_closed(pool: PgPool) {
+    let mut config = example().unwrap();
+    config.presence.reconnect_seconds = 1.try_into().unwrap();
+    config.presence.safe_zone_seconds = 1.try_into().unwrap();
+    config.database.acquire_seconds = 30.try_into().unwrap();
+    let (server, simulation, first, second) = enter_pair(&pool, config).await.unwrap();
     let (first_lock, first_blocker) = lock_session(&pool, "Knight").await.unwrap();
     let (second_lock, second_blocker) = lock_session(&pool, "Second").await.unwrap();
     let mut exiting = (first, "Knight", first_lock, first_blocker);

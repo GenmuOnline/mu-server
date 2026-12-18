@@ -9,7 +9,9 @@ use super::reentry::{enter, reservation, select_knight, walk_east};
 use super::wire::Wire;
 use super::{Server, Simulation, WAIT, example, login, receive, send, start_with_config};
 
-async fn jump(seconds: u64) {
+mod crash;
+
+pub(super) async fn jump(seconds: u64) {
     pause();
     advance(Duration::from_secs(seconds)).await;
     resume();

@@ -97,6 +97,7 @@ fn safe_zones_have_a_shorter_grace() {
         world_stale_after: Duration::from_secs(120),
         reconnect_grace: Duration::from_secs(60),
         safe_zone_grace: Duration::from_secs(10),
+        database_connections: std::num::NonZeroU32::MIN,
         database_timeout: Duration::from_secs(5),
         retry_interval: Duration::from_secs(2),
     };
