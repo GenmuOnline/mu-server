@@ -170,6 +170,37 @@ async fn a_created_character_is_in_the_next_list(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_server_kit_can_start_a_knight_with_the_axe_in_the_backpack(pool: PgPool) {
+    account(&pool, "Player").await;
+    let generation = Generation::copy("starter-axe-in-backpack");
+    generation.write(
+        "starter-kit.toml",
+        "[[class]]\nkey = 'dark_knight'\nstarter_items = [{ slot = 24, item = 'small_axe' }]\n",
+    );
+    let settings = generation.0.join("starter-kit.toml");
+    let running = start(&pool, "starter-axe-in-backpack", "", |config| {
+        config.replace(
+            "[world]\n",
+            &format!("[world]\ncontent_settings = '{}'\n", settings.display()),
+        )
+    })
+    .await;
+    let mut knight = Player::login(&running, "Player", false).await;
+    create_character(&mut knight.client, b"Tester", 1).await;
+    assert_eq!(
+        creation_result(&mut knight.client, 1).await.as_bytes()[19..43],
+        [0xff; 24]
+    );
+
+    knight.select("Tester").await;
+    assert_eq!(&knight.client.receive().await.as_bytes()[..4], &[0xc3, 52, 0xf3, 3]);
+    assert_eq!(
+        knight.client.receive().await.as_bytes(),
+        [0xc4, 0, 14, 0xf3, 0x10, 1, 24, 0, 0, 18, 0, 0, 0x10, 0]
+    );
+}
+
+#[sqlx::test]
 async fn a_new_knight_equips_the_same_axe_on_entry_and_reconnection(pool: PgPool) {
     account(&pool, "Player").await;
     let running = start(&pool, "reenter-with-starter-axe", "", |config| config).await;
