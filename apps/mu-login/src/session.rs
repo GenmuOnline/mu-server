@@ -1,11 +1,13 @@
 //! What `mu-login` answers to each request of one client.
 
+use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use protocol::profiles::WriteError;
 use protocol::profiles::webzen_1_02i::connect::{
     ClientMessage, Hello, LauncherAccepted, LauncherVersion as OfferedLauncher, SelectWorld, WorldAddress, WorldList,
-    read,
+    WorldListWorld, read,
 };
 use protocol::{Packet, WorldCode};
 use runtime::{CloseReason, Flow, Session};
@@ -15,17 +17,39 @@ use tracing::{debug, warn};
 use crate::config::LauncherVersion;
 use crate::directory::{Directory, Selection};
 
+struct Loads<'a>(&'a [WorldListWorld]);
+
+impl fmt::Display for Loads<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, world) in self.0.iter().enumerate() {
+            if index > 0 {
+                f.write_str(", ")?;
+            }
+            write!(f, "{}={}", world.code.number(), world.load)?;
+        }
+        Ok(())
+    }
+}
+
 pub struct LoginSession {
+    connection_id: u64,
+    requests: u64,
     directory: watch::Receiver<Arc<Directory>>,
     launcher: LauncherVersion,
 }
 
 impl LoginSession {
     pub fn new(directory: watch::Receiver<Arc<Directory>>, launcher: LauncherVersion) -> Self {
-        Self { directory, launcher }
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        Self {
+            connection_id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            requests: 0,
+            directory,
+            launcher,
+        }
     }
 
-    fn answer(&self, request: ClientMessage) -> Flow {
+    fn answer(&mut self, request: ClientMessage) -> Flow {
         match request {
             ClientMessage::LauncherVersion(offered) => self.check_launcher(&offered),
             ClientMessage::WorldListRequest(_) => self.list_worlds(),
@@ -43,31 +67,40 @@ impl LoginSession {
         }
     }
 
-    fn list_worlds(&self) -> Flow {
-        let worlds = self.directory.borrow().entries();
+    fn list_worlds(&mut self) -> Flow {
+        self.requests = self.requests.saturating_add(1);
+        let directory = Arc::clone(&self.directory.borrow());
+        let worlds = directory.entries();
+        debug!(
+            connection_id = self.connection_id,
+            request = self.requests,
+            age_ms = directory.read_at.map(|at| u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX)),
+            loads = %Loads(&worlds),
+            "world list requested"
+        );
         reply(WorldList { worlds }.write())
     }
 
     fn select_world(&self, choice: &SelectWorld) -> Flow {
         let selection = self.directory.borrow().select(choice.code);
-        answer_selection(choice.code, selection)
+        answer_selection(self.connection_id, choice.code, selection)
     }
 }
 
-fn answer_selection(code: WorldCode, selection: Selection) -> Flow {
+fn answer_selection(connection_id: u64, code: WorldCode, selection: Selection) -> Flow {
     match selection {
-        Selection::Address { host, port } => give_address(code, host, port),
-        Selection::Unavailable => ignore_unavailable(code),
+        Selection::Address { host, port } => give_address(connection_id, code, host, port),
+        Selection::Unavailable => ignore_unavailable(connection_id, code),
     }
 }
 
-fn give_address(code: WorldCode, host: String, port: u16) -> Flow {
-    debug!(world = code.number(), "gave the address of the world");
+fn give_address(connection_id: u64, code: WorldCode, host: String, port: u16) -> Flow {
+    debug!(connection_id, world = code.number(), "gave the address of the world");
     reply(WorldAddress { host, port }.write())
 }
 
-fn ignore_unavailable(code: WorldCode) -> Flow {
-    debug!(world = code.number(), "the world cannot be chosen");
+fn ignore_unavailable(connection_id: u64, code: WorldCode) -> Flow {
+    debug!(connection_id, world = code.number(), "the world cannot be chosen");
     Flow::Ignore
 }
 
