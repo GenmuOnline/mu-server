@@ -6,6 +6,8 @@
 
 En el [ejemplo de chat de Eluna](https://github.com/ElunaLuaEngine/Scripts/blob/fe808b329b94fba11d23cf58d592ef6e0795f86e/Example%20Scripts/example_player_chat_command.lua#L1-L9) el autor registra una función y recibe un jugador con métodos. En [Transmogrifier](https://github.com/ElunaLuaEngine/Scripts/blob/fe808b329b94fba11d23cf58d592ef6e0795f86e/Custom/Transmogrifier.lua#L349-L365) la función consulta el objeto que ocupa una casilla del personaje. Los dos muestran por qué resulta cómodo recibir objetos con nombres del juego.
 
+En el adaptador de TrinityCore, [`Player` hereda los métodos de `Unit`](https://github.com/ElunaLuaEngine/Eluna/blob/f7fa5d8a026da767ed960098ed7ab3df91b6b228/methods/TrinityCore/PlayerMethods.h#L17-L20). [`GetClass()`](https://github.com/ElunaLuaEngine/Eluna/blob/f7fa5d8a026da767ed960098ed7ab3df91b6b228/methods/TrinityCore/UnitMethods.h#L932-L941) devuelve el identificador de la clase. En MU, [el jugador del mundo](../../../crates/game/src/world.rs) también lleva una clave de clase. Su identificador de jugador dura hasta que sale del mundo. La [propuesta de nombres](../muna.md#una-clase-y-dos-momentos-del-juego) usa la clase de la generación para evitar que los módulos dependan del número que viaja al cliente.
+
 El primer caso de MU tiene una diferencia de tiempo importante. Al preparar el equipo inicial todavía no existen el personaje ni sus objetos persistidos. El administrador trabaja con definiciones y una propuesta de entrega. Este es el ejemplo que se probó.
 
 ```luau

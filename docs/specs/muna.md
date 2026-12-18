@@ -96,6 +96,21 @@ La **clase** agrupa personajes del mismo tipo. La **definición** describe un ti
 
 El **kit** incluye lo equipado y la mochila inicial. Una **entrega** propone qué agregar al kit. La **revisión** identifica el conjunto preparado para un mundo. Un **módulo** reúne reglas que el administrador puede activar o retirar de ese mundo por nombre.
 
+### Una clase y dos momentos del juego
+
+Un administrador quiere dar dos anillos a cada Dark Lord nuevo. Al cargar la revisión, `kit.class == classes.dark_lord` selecciona el kit que va a cambiar. Esa condición se evalúa una vez para la clase aunque mañana se creen cien personajes. En ese momento aún no hay un jugador conectado al que consultar.
+
+Para futuros eventos en el mundo se propone reservar `Player` para el personaje que está jugando. Si un evento recibe un jugador, la misma condición se leería `player.class == classes.dark_lord`. La referencia al jugador vencería al terminar la función. La primera entrega solo prepara kits.
+
+| Nombre propuesto | Qué representa | Cuándo tiene sentido |
+|---|---|---|
+| `CharacterClass` | Una definición de la generación, como `classes.dark_lord` | Al comparar la clase de un kit o de un jugador |
+| `Player` | El personaje presente en el mundo | Durante un evento de juego que lo entregue |
+| `Character` | El personaje persistente, incluso desconectado | Si una regla futura necesita ese dato |
+| `Account` | La cuenta que puede tener varios personajes | Si una regla futura requiere un dato autorizado de la cuenta |
+
+El nombre `User` dejaría abierta la distinción entre cuenta y personaje. Una subclase de `Player` por cada clase jugable también obligaría a cambiar la API al ampliar el catálogo. Con una entrada en `classes`, cada generación puede nombrar sus clases y ofrecerlas en el autocompletado. Para incorporar otra clase jugable también deben admitirla las reglas, el perfil y el cliente. El [estudio de Eluna](evidencia/muna.md#de-un-ejemplo-de-wow-a-un-kit-de-mu) muestra cómo consultar la clase desde un objeto de juego.
+
 ## Qué puede hacer el script
 
 `MUna.on_starter` registra una función que prepara el kit de una clase. Cada módulo registra exactamente una durante su carga. Una función que termina sin llamar a `add` aporta cero objetos. Puede omitir argumentos finales que no use. El registro y la función terminan sin devolver valores. Registrar otra función durante la ejecución, registrar dos veces o devolver una decisión de otro contrato es un error.
