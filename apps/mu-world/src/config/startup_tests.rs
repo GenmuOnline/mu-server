@@ -280,8 +280,7 @@ starter_items = [{ slot = 1, item = "dark_raven" }]
     config.world.content_settings = Some(scratch.0.join("world-settings.toml"));
     let result = config.load_generation();
     let error = result
-        .err()
-        .expect("a high group cannot fit the creation preview")
+        .expect_err("a high group cannot fit the creation preview")
         .to_string();
     assert!(
         error.contains("dark_lord") && error.contains("slot 1") && error.contains("13:5"),
