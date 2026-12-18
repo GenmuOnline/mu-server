@@ -175,3 +175,22 @@ fn fixture(data: &str) -> Vec<u8> {
         .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect()
 }
+
+#[test]
+fn a_dark_lords_left_hand_uses_the_clients_compact_raven_code() {
+    let raven = example_definition(13, 5);
+    let instance = example_instance(&raven, 0, 1, &[]);
+    let item = Item {
+        definition: &raven,
+        instance: &instance,
+    };
+    let mut equipment = [None; 12];
+    equipment[1] = Some(item);
+    for bytes in [
+        list_equipment(&equipment).unwrap(),
+        appearance_equipment(&equipment).unwrap(),
+    ] {
+        assert_eq!([bytes[1], bytes[12], bytes[15]], [0x05, 0xaf, 0x00]);
+    }
+    assert_eq!(inventory_bytes(item).unwrap(), [0x05, 0, 1, 0, 0, 0xd0, 0]);
+}
