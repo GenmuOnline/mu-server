@@ -230,4 +230,6 @@ Set `save_interval_seconds` under `[presence]` in each world's TOML file. Existi
 
 A periodic save writes a changed map, cell or facing direction. Walking can continue during the write. On exit the world stops the character on the last reached cell and waits for PostgreSQL to commit the position and the session change together before acknowledging the request. Switching characters or letting a reservation expire also saves the final position.
 
+If another writer changes the stored revision, the next save or recovery check disconnects the affected player and discards the local copy. Logging in again loads the stored position. A session taken over by another world keeps its new token.
+
 If a write fails, the world retries and checks the session and character revision before continuing. Multiple missed deadlines trigger a single fresh snapshot. Pending movement stays in memory until saved and can be lost if the process dies or another world takes the session. A forced stop restores the last confirmed position. The first interval can be up to 90 seconds with the example configuration, plus the time PostgreSQL takes to confirm the write.

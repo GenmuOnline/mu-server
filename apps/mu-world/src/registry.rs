@@ -229,7 +229,7 @@ impl Registry {
 
     async fn renew(&mut self, run: RunId, renewals: Option<&Renewals>) -> Option<Renewal> {
         let presence = *self.presence.borrow_and_update();
-        // An abandoned UPDATE could still commit after a newer announcement.
+        // Wait for the UPDATE because a timed-out write could still commit after a newer announcement.
         match self.renew_presence(run, presence).await {
             Ok(Renewal::Renewed) => {
                 self.note_answering();

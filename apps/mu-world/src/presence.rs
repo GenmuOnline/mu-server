@@ -638,7 +638,9 @@ impl Presence {
             let presence = self.clone();
             let shutdown = self.0.jobs.shutdown.clone();
             let interval = self.0.limits.retry_interval;
+            let pending = self.0.jobs.closing.token();
             let _ = self.0.jobs.spawn(async move {
+                let _pending = pending;
                 retry_close(interval, &shutdown, || presence.delete_token(token)).await;
             });
         }

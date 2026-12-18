@@ -87,6 +87,12 @@ enum IdlePosition {
     Verify,
 }
 
+impl IdlePosition {
+    fn after_check(resolved: bool) -> Self {
+        if resolved { Self::Skip } else { Self::Verify }
+    }
+}
+
 impl Presence {
     async fn wait_for_save(
         &self,
@@ -116,18 +122,22 @@ impl Presence {
         let limits = self.0.limits;
         let mut retry = limits.retry_interval.min(limits.save_interval);
         let mut wake = due;
+        let mut idle = IdlePosition::Skip;
         loop {
             let current = self.wait_for_save(&account, &stopped, player, wake).await;
             let Some((token, played)) = current else { return };
             let started = Instant::now();
-            match self.save_position(&played, token, AfterSave::KeepPlaying).await {
-                Ok(_) => {
+            match self.periodic_save(&account, token, played, idle).await {
+                Ok(resolved) => {
+                    // A busy session may return to its original cell before we can check it again.
+                    idle = IdlePosition::after_check(resolved);
                     // A deadline crossed during SQL calls for one fresh snapshot as soon as the write finishes.
                     due = next_save(due, limits.save_interval, started);
                     wake = due;
                     retry = limits.retry_interval.min(limits.save_interval);
                 }
                 Err(error) => {
+                    idle = IdlePosition::Verify;
                     warn!(?player, %error, "cannot save position, retrying");
                     wake = Instant::now() + retry;
                     retry = retry.saturating_mul(2).min(limits.save_interval);
@@ -143,6 +153,9 @@ impl Presence {
         after: AfterSave,
     ) -> Result<bool, StorageError> {
         let outcome = self.save_checkpoint(played, token, after, IdlePosition::Skip).await?;
+        if matches!(outcome, Some(SaveResult::Stale)) {
+            warn!(character = %played.character.name, "discarded local position because the stored revision changed");
+        }
         Ok(matches!(outcome, Some(SaveResult::Saved(_))))
     }
 
@@ -246,8 +259,6 @@ impl Presence {
         if let SaveResult::Saved(version) = result {
             checkpoint.version = version;
             checkpoint.position = save.position;
-        } else {
-            warn!(character = ?save.character, ?result, "position no longer belongs to this session or version");
         }
         Ok(result)
     }
@@ -269,7 +280,6 @@ impl Presence {
     ) -> Result<SaveResult, StorageError> {
         let outcome = self.read_position(token, attempt).await?;
         let SaveResult::Saved(version) = outcome else {
-            warn!(character = ?attempt.character, ?outcome, "cannot confirm ownership of pending position");
             return Ok(outcome);
         };
         if version != attempt.expected {
