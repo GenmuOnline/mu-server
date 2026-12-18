@@ -16,6 +16,11 @@ struct Recipient<'a> {
 }
 
 impl Recipient<'_> {
+    fn appearance(&self, client: &Client, is_self: bool) -> (u16, [u8; 17]) {
+        let index = if is_self { self.index } else { client.index.number() };
+        (index, client.equipment)
+    }
+
     fn queue(&mut self, packets: Vec<Result<Packet, WriteError>>) {
         for packet in packets {
             let packet = match packet {
@@ -82,13 +87,9 @@ impl<'a> Deliveries<'a> {
             }
 
             let appearance = |player| {
-                let client = clients.get(&player)?;
-                let index = if player == to {
-                    recipient.index
-                } else {
-                    client.index.number()
-                };
-                Some((index, client.equipment))
+                clients
+                    .get(&player)
+                    .map(|client| recipient.appearance(client, player == to))
             };
             let packets = profile::packets(fact, appearance, newcomer, world, encoding);
             if let (Some(movement), [Ok(packet)]) = (movement, packets.as_slice()) {

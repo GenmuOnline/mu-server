@@ -145,7 +145,7 @@ fn item_instance(item: StoredItem) -> Result<ItemInstance, InventoryLoadError> {
     for option in item.options {
         let name = option.definition;
         let key = OptionKind::from_key(&name).filter(|key| !options.contains_key(key));
-        let key = key.ok_or_else(|| InventoryLoadError::Option {
+        let key = key.ok_or(InventoryLoadError::Option {
             item: item.id,
             option: name,
         })?;
