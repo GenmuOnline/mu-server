@@ -2,21 +2,15 @@ use sqlx::PgConnection;
 
 use crate::error::classify;
 use crate::items::insert_item;
-use crate::{CharacterId, NewItem, OperationId, StorageError};
+use crate::operations::lock_operation;
+use crate::{CharacterId, Database, NewItem, OperationId, StorageError};
 
 pub(super) async fn grant_starter_items(
     connection: &mut PgConnection,
+    operation: OperationId,
     character: CharacterId,
     items: &[NewItem],
 ) -> Result<(), StorageError> {
-    if items.is_empty() {
-        return Ok(());
-    }
-    let operation = sqlx::query_scalar!(r#"SELECT uuidv7() AS "id!""#)
-        .fetch_one(&mut *connection)
-        .await
-        .map(OperationId)
-        .map_err(|error| classify("grant_starter_items", &error))?;
     let mut created = Vec::with_capacity(items.len());
     for item in items {
         created.push(insert_item(connection, operation, character, item).await?.0);
@@ -32,6 +26,27 @@ pub(super) async fn grant_starter_items(
     .await
     .map_err(|error| classify("record_starter_items", &error))?;
     Ok(())
+}
+
+pub(super) async fn creation_committed(
+    database: &Database,
+    operation: OperationId,
+    character: CharacterId,
+) -> Result<bool, StorageError> {
+    let mut transaction = database.lock_transaction("recover_character_creation").await?;
+    lock_operation(&mut transaction, operation).await?;
+    let committed = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM applied_operations
+               WHERE id = $1 AND kind = 'starter_items' AND character_ids = ARRAY[$2::bigint] AND outcome = 'applied'
+           ) AS "committed!""#,
+        operation.0,
+        character.0,
+    )
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(|error| classify("recover_character_creation", &error))?;
+    Ok(committed)
 }
 
 pub(super) async fn purge_items(connection: &mut PgConnection, characters: &[i64]) -> Result<(), StorageError> {

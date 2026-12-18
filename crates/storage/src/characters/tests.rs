@@ -558,3 +558,53 @@ async fn restoration_keeps_the_same_item_and_purge_records_its_last_location(poo
     .unwrap();
     assert_eq!(destination, (character.id.0, "equipment".into(), 1));
 }
+
+#[sqlx::test]
+async fn a_lost_starter_commit_acknowledgment_uses_the_exact_recorded_grant(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (run, _, token) = replaced_session(&database, owner).await;
+    let items = [starting_item(crate::ItemSlot::Equipment(1))];
+    let Creation::Created(character) = create_with_items(&database, owner, (run, token), "Anna", &items)
+        .await
+        .unwrap()
+    else {
+        panic!("the character should receive its item");
+    };
+    let operation: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM applied_operations WHERE kind = 'starter_items' AND character_ids = ARRAY[$1::bigint]",
+    )
+    .bind(character.id.0)
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+
+    let lost_acknowledgment = || Err(crate::StorageError::Unavailable("connection lost after COMMIT".into()));
+    let uncommitted = database.new_operation_id().await.unwrap();
+    assert_eq!(
+        database
+            .complete_character_creation(Some(uncommitted), character.clone(), lost_acknowledgment())
+            .await,
+        Err(crate::StorageError::Unavailable("connection lost after COMMIT".into()))
+    );
+    assert_eq!(
+        database
+            .complete_character_creation(
+                Some(crate::OperationId(operation)),
+                character.clone(),
+                lost_acknowledgment()
+            )
+            .await,
+        Ok(Creation::Created(character.clone()))
+    );
+    assert_eq!(
+        database
+            .load_inventory(character.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+}

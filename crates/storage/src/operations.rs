@@ -194,18 +194,23 @@ impl Database {
     }
 }
 
+pub(crate) async fn lock_operation(connection: &mut PgConnection, id: OperationId) -> Result<(), StorageError> {
+    sqlx::query!(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))",
+        id.0
+    )
+    .execute(connection)
+    .await
+    .map_err(|error| classify("lock_item_operation", &error))?;
+    Ok(())
+}
+
 async fn resolve(
     connection: &mut PgConnection,
     id: OperationId,
     command: &[u8],
 ) -> Result<InventoryRecovery, StorageError> {
-    sqlx::query!(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))",
-        id.0
-    )
-    .execute(&mut *connection)
-    .await
-    .map_err(|error| classify("lock_inventory_operation", &error))?;
+    lock_operation(connection, id).await?;
     let stored = sqlx::query!(
         "SELECT kind, command, outcome, created_items FROM applied_operations WHERE id = $1",
         id.0

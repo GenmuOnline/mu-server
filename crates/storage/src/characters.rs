@@ -6,6 +6,7 @@ use crate::accounts::{AccountId, lock_account};
 use crate::database::Database;
 use crate::error::{StorageError, classify};
 use crate::items::NewItem;
+use crate::operations::{OperationId, lock_operation};
 use crate::sessions::{SessionToken, lock_session_account, lock_session_account_for_run};
 use crate::worlds::RunId;
 
@@ -225,7 +226,15 @@ impl Database {
         account: AccountId,
         draft: NewCharacterWithItems<'_>,
     ) -> Result<Creation, StorageError> {
+        let operation = if matches!(authority, CreationAuthority::World { .. }) {
+            Some(self.new_operation_id().await?)
+        } else {
+            None
+        };
         let mut transaction = self.lock_transaction("create_character").await?;
+        if let Some(operation) = operation {
+            lock_operation(&mut transaction, operation).await?;
+        }
         if !authority.lock(&mut transaction, account).await? {
             return Ok(Creation::SessionGone);
         }
@@ -236,12 +245,31 @@ impl Database {
             return Ok(Creation::NameTaken);
         };
         let created = created.read()?;
-        equipment::grant_starter_items(&mut transaction, created.id, draft.items).await?;
-        transaction
+        if let Some(operation) = operation {
+            equipment::grant_starter_items(&mut transaction, operation, created.id, draft.items).await?;
+        }
+        let commit = transaction
             .commit()
             .await
-            .map_err(|error| classify("create_character", &error))?;
-        Ok(Creation::Created(created))
+            .map_err(|error| classify("create_character", &error));
+        self.complete_character_creation(operation, created, commit).await
+    }
+
+    async fn complete_character_creation(
+        &self,
+        operation: Option<OperationId>,
+        created: CharacterSummary,
+        commit: Result<(), StorageError>,
+    ) -> Result<Creation, StorageError> {
+        let Err(error) = commit else {
+            return Ok(Creation::Created(created));
+        };
+        if let (Some(operation), StorageError::Unavailable(_)) = (operation, &error)
+            && equipment::creation_committed(self, operation, created.id).await?
+        {
+            return Ok(Creation::Created(created));
+        }
+        Err(error)
     }
 
     pub async fn load_character(
