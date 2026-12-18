@@ -3,8 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use content::Generation;
-use game::inventory::equipment::{EquipmentItem, Wearer, validate_equipment};
-use game::items::{ItemCatalog, Requirements};
+use game::items::ItemCatalog;
 use game::{Arrival, Cell, ClassKey, EnterError, MapNumber, Path, PlayerId};
 use protocol::profiles::WriteError;
 use protocol::profiles::webzen_1_02i::game::{Notice, QuestState, Walk};
@@ -167,27 +166,7 @@ impl PlayingService {
             .ok_or(Flow::Close(CloseReason::Refused))?;
         let inventory = (|| {
             let state = CharacterInventory::load(self.catalog.clone(), stored)?;
-            let equipped = state.equipment()?;
-            validate_equipment(
-                &equipped.map(|item| {
-                    item.map(|item| EquipmentItem {
-                        definition: item.definition,
-                        instance: item.instance,
-                    })
-                }),
-                &Wearer {
-                    class: &ClassKey(character.class.clone()),
-                    promoted: false,
-                    stats: Requirements {
-                        level: character.level,
-                        strength: character.strength,
-                        agility: character.agility,
-                        vitality: character.vitality,
-                        energy: character.energy,
-                        command: character.command,
-                    },
-                },
-            )?;
+            let equipped = state.checked_equipment(character)?;
             let packet = state.packet()?;
             let equipment = appearance_equipment(&equipped)?;
             let zen = state.zen;

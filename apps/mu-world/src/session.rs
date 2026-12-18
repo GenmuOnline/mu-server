@@ -335,6 +335,14 @@ impl GameSession {
             Ok(Some(ClientMessage::SelectCharacter(request))) => self.enter(&request.name).await,
             Ok(Some(ClientMessage::CloseRequest(request))) => self.request_exit(request.mode),
             Ok(Some(ClientMessage::SaveClientSettings(request))) => self.save_settings(request.settings).await,
+            Ok(Some(ClientMessage::MoveItem(request))) => {
+                let State::LoggedIn(presence, _, Some(_)) = &self.state else {
+                    return Flow::Close(CloseReason::BadPacket);
+                };
+                let _request = presence.handling_character_request();
+                let open = self.services.registry.borrow().is_accepting_players && self.exit.deadline().is_none();
+                presence.move_item(request, open).await
+            }
             Ok(Some(ClientMessage::Walk(walk))) => {
                 let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
                     return Flow::Close(CloseReason::BadPacket);

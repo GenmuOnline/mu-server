@@ -1,0 +1,249 @@
+use game::ClassKey;
+use game::inventory::equipment::EquipmentItem;
+use game::inventory::movement::{ItemMove, PositionedItem, plan_item_move};
+use game::inventory::{CharacterSlot, Inventory};
+use protocol::profiles::webzen_1_02i::game::{MoveItem, MoveItemResult};
+use runtime::{CloseReason, Flow};
+use storage::{
+    InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,
+    InventoryResult, ItemId, ItemPosition, ItemSlot, SessionToken,
+};
+use tracing::warn;
+
+use super::{Played, Playing, Presence, PresenceSession, ToWorld, database_deadline};
+use crate::character_inventory::{CharacterInventory, wearer};
+use crate::profile::items::{Item, appearance_equipment, inventory_bytes, shown_equipment};
+
+struct DropPlan {
+    change: storage::ItemMove,
+    backpack: Inventory<ItemId>,
+    response: MoveItemResult,
+    source: u8,
+}
+
+fn reply(result: MoveItemResult) -> Flow {
+    match result.write() {
+        Ok(packet) => Flow::Reply(vec![packet]),
+        Err(_) => Flow::Close(CloseReason::CannotSend),
+    }
+}
+
+fn refused() -> Flow {
+    reply(MoveItemResult {
+        result: 0xff,
+        slot: 0,
+        item: vec![0; 7],
+    })
+}
+
+impl PresenceSession {
+    pub(crate) async fn move_item(&self, request: MoveItem, open: bool) -> Flow {
+        if !open || request.source_container != 0 || request.target_container != 0 {
+            return refused();
+        }
+        let wait = self.presence.0.limits.database_timeout;
+        let Ok(session) = tokio::time::timeout(wait, self.link.playing.clone().lock_owned()).await else {
+            return refused();
+        };
+        let presence = self.presence.clone();
+        let token = self.token;
+        // Keep the same owner until the write settles, even if the socket disappears.
+        let task = self.presence.0.jobs.spawn(async move {
+            let Some(Playing::Active(played)) = session.as_ref() else {
+                return Flow::Close(CloseReason::Refused);
+            };
+            presence.commit_drop(played, token, request).await
+        });
+        match task {
+            Some(task) => task.await.unwrap_or(Flow::Close(CloseReason::Refused)),
+            None => refused(),
+        }
+    }
+}
+
+impl Presence {
+    async fn commit_drop(&self, played: &Played, token: SessionToken, request: MoveItem) -> Flow {
+        let Some(plan) = prepare(played, &request) else {
+            return refused();
+        };
+        let database = &self.0.database;
+        let wait = self.0.limits.database_timeout;
+        let id = match database_deadline(wait, "inventory operation id", database.new_operation_id()).await {
+            Ok(id) => id,
+            Err(error) => {
+                warn!(%error, "cannot start item move");
+                return refused();
+            }
+        };
+        let operation = InventoryOperation {
+            id,
+            changes: vec![InventoryChange::Move(plan.change)],
+        };
+        let owners = [InventoryParticipant {
+            character: played.character.id,
+            run: self.0.run,
+            token,
+        }];
+        let result = database_deadline(
+            wait,
+            "move item",
+            database.apply_inventory_operation(&operation, &owners),
+        )
+        .await;
+        match result {
+            Ok(InventoryResult::Resolved(InventoryOutcome::Applied { .. })) => self.publish_move(played, plan),
+            Ok(InventoryResult::Resolved(InventoryOutcome::Rejected(_))) => refused(),
+            Ok(InventoryResult::NotPlaying | InventoryResult::IdConflict) => Flow::Close(CloseReason::Refused),
+            Err(error) => {
+                warn!(%error, ?id, "checking uncertain item move");
+                if let Ok(mut state) = played.inventory.state.lock() {
+                    state.pending = Some(operation);
+                }
+                match self.reconcile_inventory(played).await {
+                    Some(true) => reply(plan.response),
+                    Some(false) => refused(),
+                    None => Flow::Close(CloseReason::Refused),
+                }
+            }
+        }
+    }
+
+    fn publish_move(&self, played: &Played, plan: DropPlan) -> Flow {
+        let Ok(mut state) = played.inventory.state.lock() else {
+            return Flow::Close(CloseReason::Refused);
+        };
+        let Some(item) = state.slots.remove(&plan.source) else {
+            return Flow::Close(CloseReason::Refused);
+        };
+        state.slots.insert(plan.response.slot, item);
+        state.backpack = plan.backpack;
+        if self.show_changes(played, &state, plan.change).is_none() {
+            return Flow::Close(CloseReason::CannotSend);
+        }
+        reply(plan.response)
+    }
+
+    pub(super) async fn reconcile_inventory(&self, played: &Played) -> Option<bool> {
+        let Some(operation) = played.inventory.state.lock().ok()?.pending.clone() else {
+            return Some(false);
+        };
+        let query = self.0.database.reconcile_inventory_operation(&operation);
+        let resolved = database_deadline(self.0.limits.database_timeout, "recover inventory", query)
+            .await
+            .inspect_err(|error| warn!(%error, "cannot resolve item move"))
+            .ok()?;
+        let mut state = played.inventory.state.lock().ok()?;
+        match resolved {
+            InventoryReconciliation::NotCommitted => {
+                state.pending = None;
+                Some(false)
+            }
+            InventoryReconciliation::IdConflict => None,
+            InventoryReconciliation::Resolved { outcome, inventories } => {
+                let stored = inventories.into_iter().find(|i| i.character == played.character.id)?;
+                let InventoryChange::Move(change) = operation.changes.first()? else {
+                    return None;
+                };
+                let latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
+                latest.checked_equipment(&played.character).ok()?;
+                let applied = matches!(outcome, InventoryOutcome::Applied { .. });
+                if applied {
+                    self.show_changes(played, &latest, *change)?;
+                }
+                *state = latest;
+                Some(applied)
+            }
+        }
+    }
+
+    fn show_changes(&self, played: &Played, state: &CharacterInventory, change: storage::ItemMove) -> Option<()> {
+        let mut changes = Vec::new();
+        let equipped = state.equipment().ok()?;
+        for slot in [change.from.slot, change.to.slot] {
+            if let ItemSlot::Equipment(index) = slot {
+                changes.push(shown_equipment(index, equipped[usize::from(index)]).ok()?);
+            }
+        }
+        if !changes.is_empty() {
+            let equipment = appearance_equipment(&equipped).ok()?;
+            self.0
+                .world
+                .send(ToWorld::EquipmentChanged {
+                    player: played.player,
+                    equipment,
+                    changes,
+                })
+                .ok()?;
+        }
+        Some(())
+    }
+}
+
+fn prepare(played: &Played, request: &MoveItem) -> Option<DropPlan> {
+    let state = played.inventory.state.lock().ok()?;
+    let from = CharacterSlot::from_index(request.source_slot)?;
+    let to = CharacterSlot::from_index(request.target_slot)?;
+    let source = lookup(&state, from)?.item;
+    let bytes = inventory_bytes(Item {
+        definition: source.definition,
+        instance: source.instance,
+    })
+    .ok()?;
+    if !matches_cursor(&request.item, &bytes) || state.pending.is_some() {
+        return None;
+    }
+    let character = &played.character;
+    let class = ClassKey(character.class.clone());
+    let plan = plan_item_move(
+        &state.backpack,
+        &wearer(character, &class),
+        state.locked,
+        ItemMove { from, to },
+        |slot| lookup(&state, slot),
+    )
+    .ok()?;
+    let position = |slot| ItemPosition {
+        character: character.id,
+        slot: match slot {
+            CharacterSlot::Equipment(slot) => ItemSlot::Equipment(slot),
+            CharacterSlot::Backpack(cell) => ItemSlot::Inventory(cell),
+        },
+    };
+    Some(DropPlan {
+        change: storage::ItemMove {
+            id: plan.moved,
+            from: position(from),
+            to: position(to),
+        },
+        backpack: plan.backpack,
+        source: request.source_slot,
+        response: MoveItemResult {
+            result: 0,
+            slot: request.target_slot,
+            item: bytes.to_vec(),
+        },
+    })
+}
+
+fn lookup(state: &CharacterInventory, slot: CharacterSlot) -> Option<PositionedItem<'_, ItemId>> {
+    let index = match slot {
+        CharacterSlot::Equipment(index) => index,
+        CharacterSlot::Backpack(index) => index + 12,
+    };
+    let item = state.slots.get(&index)?;
+    let definition = state.catalog.validate_instance(&item.instance).ok()?;
+    Some(PositionedItem {
+        id: item.id,
+        item: EquipmentItem {
+            definition,
+            instance: &item.instance,
+        },
+    })
+}
+
+fn matches_cursor(cursor: &[u8], actual: &[u8; 7]) -> bool {
+    cursor.len() == 7
+        && cursor[..2] == actual[..2]
+        && cursor[3] & 0x40 == actual[3] & 0x40
+        && cursor[5] >> 4 == actual[5] >> 4
+}
