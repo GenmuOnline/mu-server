@@ -146,3 +146,70 @@ async fn nearby_players_see_the_piece_only_after_commit(pool: PgPool) {
     assert_eq!(&packet.as_bytes()[..5], &[0xc1, 12, 0x25, high, low]);
     assert_eq!(&packet.as_bytes()[5..], &AXE);
 }
+
+#[sqlx::test]
+async fn an_occupied_destination_preserves_both_identical_axes(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, place, 0, 'small_axe', 0, 18 FROM characters
+         CROSS JOIN (VALUES ('equipment'), ('inventory')) AS places(place) WHERE name = 'Knight'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let identities =
+        || sqlx::query_scalar::<_, String>("SELECT id::text FROM items ORDER BY location").fetch_all(&pool);
+    let before = identities().await.unwrap();
+    let world = start(&pool, "occupied-drop", "", |config| config).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    player.select("Knight").await;
+    assert_eq!(player.client.receive().await.code(), 0xf3);
+    let packet = player.client.receive().await;
+    assert_eq!(packet.as_bytes()[5], 2);
+    for _ in 0..2 {
+        request(&mut player.client, 0, 12, AXE).await;
+        refused(&mut player.client).await;
+    }
+    assert_eq!(moves_committed(&pool).await, 0);
+    assert_eq!(identities().await.unwrap(), before);
+    request(&mut player.client, 0, 13, AXE).await;
+    moved(&mut player.client, 13).await;
+}
+
+#[sqlx::test]
+async fn dropping_the_transport_during_a_write_does_not_revert_the_move(pool: PgPool) {
+    let (world, mut player) = with_axe(&pool, "move-disconnect").await;
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE items IN SHARE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    request(&mut player.client, 0, 12, AXE).await;
+    tokio::time::timeout(crate::support::WAIT, async {
+        let query = "SELECT EXISTS (SELECT FROM pg_locks WHERE database = (SELECT oid FROM pg_database
+            WHERE datname = current_database()) AND relation = 'items'::regclass AND NOT granted)";
+        while !sqlx::query_scalar::<_, bool>(query).fetch_one(&pool).await.unwrap() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("item update should be waiting for the lock");
+    drop(player);
+    lock.commit().await.unwrap();
+    let mut returned = Player::login(&world, "Player", false).await;
+    expect_axe(&mut returned, 12).await;
+    assert_eq!(moves_committed(&pool).await, 1);
+}
+
+#[sqlx::test]
+async fn a_database_outage_refuses_the_drop_but_still_allows_walking(pool: PgPool) {
+    let (_world, mut player) = with_axe(&pool, "move-outage").await;
+    let mut outage = crate::support::cut_database_connections(&pool).await;
+    request(&mut player.client, 0, 12, AXE).await;
+    refused(&mut player.client).await;
+    player.step_east(OPEN_CELL, false).await;
+    player.sees_move(player.key, [179, 116], 0x70).await;
+    outage.reopen().await;
+    assert_eq!(moves_committed(&pool).await, 0);
+}
