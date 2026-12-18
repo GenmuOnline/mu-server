@@ -1,7 +1,31 @@
 use protocol::profiles::WriteError;
 use protocol::profiles::webzen_1_02i::MAX_CHARACTER_NAME_BYTES;
-use protocol::profiles::webzen_1_02i::game::{CharacterList, CharacterListCharacter, Notice, PlayersAppear};
+use protocol::profiles::webzen_1_02i::game::{
+    CharacterList, CharacterListCharacter, Chat, ClientMessage, Notice, PlayersAppear, ZenBalance, read,
+};
 use protocol::{Packet, TextEncoding};
+
+#[test]
+fn writes_the_client_facing_zen_balance() {
+    let fixture = include_str!("../../../tests/fixtures/gameserver/server-zen-balance-22-fe.hex");
+    let balance = ZenBalance { zen: 19_088_743 };
+    assert_eq!(balance.write().unwrap().as_bytes(), fixture_bytes(fixture).unwrap());
+}
+
+#[test]
+fn receives_the_chat_command_from_its_reconstructed_frame() {
+    let fixture = include_str!("../../../tests/fixtures/gameserver/client-chat-00.hex");
+    let bytes = fixture_bytes(fixture).unwrap();
+    let packet = protocol::split(&mut bytes::BytesMut::from(bytes.as_slice()), 255)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::Chat(Chat {
+            text: "/move Tester 3 120 130".to_owned(),
+        })))
+    );
+}
 
 #[test]
 fn writes_a_notice_in_the_captured_chat_format() {

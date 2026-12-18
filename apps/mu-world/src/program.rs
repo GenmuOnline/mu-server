@@ -38,6 +38,8 @@ pub enum StartError {
     Log(#[from] runtime::LogError),
     #[error(transparent)]
     Generation(#[from] config::GenerationError),
+    #[error("cannot configure /move: {0}")]
+    MoveRules(String),
     #[error("cannot start the world thread: {0}")]
     WorldThread(#[source] std::io::Error),
     #[error("cannot start the watchdog: {0}")]
@@ -149,6 +151,7 @@ impl StopReason {
 pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let config = config::load(&config_path)?;
     let mut generation = config.load_generation()?;
+    let moves = GameServices::prepare_moves(&config, &generation).map_err(StartError::MoveRules)?;
     let (console, log) = open_console_and_log(&config)?;
     let database = open_database(&config).await?;
     let simulation = Simulation::start(&config, &mut generation).map_err(StartError::WorldThread)?;
@@ -159,6 +162,7 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
         &generation,
         database.clone(),
         simulation.handle.clone(),
+        moves,
     )?);
     announce_help();
     let shutdown = CancellationToken::new();

@@ -1,3 +1,7 @@
+mod travel;
+
+pub use travel::{PaidTravel, TravelRecovery, TravelResult};
+
 use sqlx::PgConnection;
 
 use crate::error::classify;

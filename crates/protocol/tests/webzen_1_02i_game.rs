@@ -7,9 +7,9 @@ use protocol::profiles::Secret;
 use protocol::profiles::webzen_1_02i::game::{
     CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage, ClientSettings, CloseRequest,
     CloseResult, CreateCharacter, CreateCharacterResult, DeleteCharacter, DeleteCharacterResult, EnterWorld,
-    EquipmentShown, Hello, Inventory, InventoryItem, Keepalive, Login, LoginResult, MoveItem, MoveItemResult, Moved,
-    ObjectsDisappear, ObjectsDisappearObject, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState,
-    QuestStateRequest, SaveClientSettings, SelectCharacter, Walk, read,
+    EquipmentShown, Hello, Inventory, InventoryItem, Keepalive, Login, LoginResult, MapChange, MoveItem,
+    MoveItemResult, Moved, ObjectsDisappear, ObjectsDisappearObject, Ping, PingReply, PlayersAppear,
+    PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings, SelectCharacter, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -617,6 +617,36 @@ fn login_example_1_is_found_by_its_code() {
             version: "10209".to_owned(),
             serial: "MULORDSVERSAO102".to_owned()
         })))
+    );
+}
+
+#[test]
+fn map_change_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x08, 0x1c, 0x01, 0x03, 0x78, 0x82, 0x07]).unwrap();
+    assert_eq!(
+        MapChange::read(&packet),
+        Ok(Some(MapChange {
+            gate: 1,
+            map: 3,
+            x: 120,
+            y: 130,
+            facing: 7
+        }))
+    );
+}
+
+#[test]
+fn map_change_example_1_writes_as_its_bytes() {
+    let value = MapChange {
+        gate: 1,
+        map: 3,
+        x: 120,
+        y: 130,
+        facing: 7,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x08, 0x1c, 0x01, 0x03, 0x78, 0x82, 0x07]
     );
 }
 

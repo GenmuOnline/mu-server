@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ARRAY(\n                   SELECT DISTINCT role FROM account_roles\n                   WHERE account_id = account_sessions.account_id\n                     AND (world_id IS NULL OR world_id = account_sessions.world_id)\n                   ORDER BY role\n               ) AS \"roles!\"\n               FROM account_sessions\n               JOIN worlds ON worlds.id = account_sessions.world_id\n               WHERE account_sessions.account_id = $1 AND account_sessions.world_id = $2\n                 AND worlds.run_id = $3 AND worlds.last_seen_at IS NOT NULL AND account_sessions.token = $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "roles!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int2",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ce9c19a1cbcca7d7fae7ed799e1b18b5690c731408916ad62c7e9e2f86d10a15"
+}

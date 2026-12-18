@@ -30,7 +30,7 @@ mod tests;
 
 pub(crate) struct PlayingService {
     database: Database,
-    world: WorldHandle,
+    pub(crate) world: WorldHandle,
     intro: Arc<EntryPackets>,
     catalog: Arc<ItemCatalog>,
     walk_receive_interval: Duration,
@@ -42,6 +42,7 @@ pub(crate) struct PlayingService {
 pub(crate) struct Playing {
     pub(crate) player: PlayerId,
     pub(crate) inventory: SharedInventory,
+    pub(crate) gm_active: bool,
 }
 
 impl PlayingService {
@@ -77,7 +78,13 @@ impl PlayingService {
             })
             .await
         {
-            Resume::Resumed(player, inventory) => return Ok(Playing { player, inventory }),
+            Resume::Resumed(player, inventory) => {
+                return Ok(Playing {
+                    player,
+                    inventory,
+                    gm_active: false,
+                });
+            }
             Resume::Unavailable => return Err(Flow::Close(CloseReason::Refused)),
             Resume::Missing => {}
         }
@@ -153,7 +160,11 @@ impl PlayingService {
             .await
             .map_err(|_| Flow::Close(CloseReason::Shutdown))?
             .map_err(refuse_arrival)?;
-        Ok(Playing { player, inventory })
+        Ok(Playing {
+            player,
+            inventory,
+            gm_active: false,
+        })
     }
 
     async fn load_inventory(

@@ -6,6 +6,7 @@ mod jobs;
 mod owners;
 mod probe;
 mod saves;
+pub(crate) use saves::{TravelDestination, TravelError};
 mod schedule;
 
 #[cfg(test)]
@@ -773,6 +774,18 @@ impl PresenceSession {
 
     pub(crate) fn run_id(&self) -> RunId {
         self.presence.0.run
+    }
+
+    pub(crate) async fn move_roles(&self) -> Result<Option<Vec<storage::AccountRole>>, StorageError> {
+        let world = &self.presence.0;
+        database_deadline(
+            world.limits.database_timeout,
+            "read move permissions",
+            world
+                .database
+                .active_session_roles(self.account_id(), world.world_id, world.run, self.token),
+        )
+        .await
     }
 
     pub(crate) async fn write_character<T: Send + 'static>(

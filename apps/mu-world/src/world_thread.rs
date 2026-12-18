@@ -8,13 +8,15 @@ use std::time::{Duration, Instant};
 use game::{Arrival, Cell, Direction, EnterError, Fact, MapNumber, Path, PlayerId, World};
 use protocol::{Packet, TextEncoding};
 use runtime::Outbox;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 use crate::session::PlayerSlot;
 
 mod delivery;
+mod relocation;
 mod walks;
 use delivery::Deliveries;
+pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 use walks::WalkSlots;
 
 /// Commits the player's presence before publishing their initial packets.
@@ -93,6 +95,7 @@ pub enum ToWorld {
         player: PlayerId,
         reply: oneshot::Sender<PlayerPosition>,
     },
+    Relocation(RelocationRequest),
     Leave {
         player: PlayerId,
     },
@@ -118,6 +121,7 @@ impl ToWorld {
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Position { .. } => "position",
             Self::StopForExit { .. } => "stop for exit",
+            Self::Relocation(_) => "relocation",
             Self::Leave { .. } => "leave",
             Self::FinishExit { .. } => "finish exit",
             Self::Time(_) => "turn",
@@ -372,6 +376,17 @@ struct JoiningOutput {
 struct Connection {
     index: u16,
     outbox: Outbox,
+    relocation: Arc<Mutex<()>>,
+}
+
+impl Connection {
+    fn new(index: u16, outbox: Outbox) -> Self {
+        Self {
+            index,
+            outbox,
+            relocation: Arc::default(),
+        }
+    }
 }
 
 struct Simulation {
@@ -488,7 +503,7 @@ impl Simulation {
                 introduce,
                 attached,
             } => {
-                self.reattach(player, Connection { index, outbox }, introduce, attached);
+                self.reattach(player, Connection::new(index, outbox), introduce, attached);
             }
             ToWorld::Walk { player, path } => self.queue_walk(player, path, None),
             ToWorld::WalkFrom {
@@ -503,6 +518,7 @@ impl Simulation {
             } => self.show_equipment(player, equipment, changes),
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
+            ToWorld::Relocation(request) => self.handle_relocation(request),
             ToWorld::Leave { player } => self.leave(player),
             ToWorld::FinishExit {
                 player,
@@ -555,10 +571,7 @@ impl Simulation {
                 return;
             }
         };
-        let connection = Connection {
-            index: index.number(),
-            outbox,
-        };
+        let connection = Connection::new(index.number(), outbox);
         let retained = index.retains_player();
         if entered.is_closed() || !introduce(player, &connection.outbox) {
             self.world.leave(player, &mut Vec::new());

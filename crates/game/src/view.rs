@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use crate::world::LocalPlayerId;
 use crate::{Cell, ClassKey, Direction, PlayerId};
 
 /// Controls when visibility is updated for scheduled steps with the same deadline.
@@ -69,18 +68,18 @@ pub enum Fact {
 
 #[derive(Default)]
 pub(crate) struct Grid {
-    rows: BTreeMap<u8, Vec<(u8, LocalPlayerId)>>,
+    rows: BTreeMap<u8, Vec<(u8, PlayerId)>>,
 }
 
 impl Grid {
-    pub(crate) fn insert(&mut self, cell: Cell, player: LocalPlayerId) {
+    pub(crate) fn insert(&mut self, cell: Cell, player: PlayerId) {
         let row = self.rows.entry(cell.y).or_default();
         let entry = (cell.x, player);
         let index = row.partition_point(|&other| other < entry);
         row.insert(index, entry);
     }
 
-    pub(crate) fn remove(&mut self, cell: Cell, player: LocalPlayerId) {
+    pub(crate) fn remove(&mut self, cell: Cell, player: PlayerId) {
         if let Some(row) = self.rows.get_mut(&cell.y)
             && let Ok(index) = row.binary_search(&(cell.x, player))
         {
@@ -91,8 +90,8 @@ impl Grid {
         }
     }
 
-    pub(crate) fn in_view(&self, center: Cell, radius: u8) -> impl Iterator<Item = LocalPlayerId> {
-        self.candidates(center, radius, None)
+    pub(crate) fn in_view(&self, center: Cell, radius: u8) -> impl Iterator<Item = PlayerId> {
+        self.candidates(center, radius, None).map(|(player, _)| player)
     }
 
     pub(crate) fn near_boundary(
@@ -100,7 +99,7 @@ impl Grid {
         center: Cell,
         radius: u8,
         displacement: u8,
-    ) -> impl Iterator<Item = LocalPlayerId> {
+    ) -> impl Iterator<Item = (PlayerId, Cell)> {
         self.candidates(
             center,
             radius.saturating_add(displacement),
@@ -108,7 +107,7 @@ impl Grid {
         )
     }
 
-    fn candidates(&self, center: Cell, outer: u8, inner: Option<u8>) -> impl Iterator<Item = LocalPlayerId> {
+    fn candidates(&self, center: Cell, outer: u8, inner: Option<u8>) -> impl Iterator<Item = (PlayerId, Cell)> {
         self.rows
             .range(center.y.saturating_sub(outer)..=center.y.saturating_add(outer))
             .flat_map(move |(&y, row)| {
@@ -116,13 +115,15 @@ impl Grid {
                 let skip = inner
                     .filter(|&radius| center.y.abs_diff(y) <= radius)
                     .map_or(0..0, |radius| columns(slice, center.x, radius));
-                slice[..skip.start].iter().chain(&slice[skip.end..])
+                slice[..skip.start]
+                    .iter()
+                    .chain(&slice[skip.end..])
+                    .map(move |&(x, player)| (player, Cell { x, y }))
             })
-            .map(|&(_, player)| player)
     }
 }
 
-fn columns(row: &[(u8, LocalPlayerId)], center: u8, radius: u8) -> Range<usize> {
+fn columns(row: &[(u8, PlayerId)], center: u8, radius: u8) -> Range<usize> {
     let first = row.partition_point(|&(x, _)| x < center.saturating_sub(radius));
     let end = row.partition_point(|&(x, _)| x <= center.saturating_add(radius));
     first..end

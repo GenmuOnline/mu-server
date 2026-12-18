@@ -58,6 +58,7 @@ impl From<VisibilitySetting> for VisibilityUpdate {
 
 pub(crate) struct MapContent {
     pub maps: BTreeMap<MapNumber, MapRules>,
+    pub map_keys: BTreeMap<String, MapNumber>,
     pub visibility_update: VisibilityUpdate,
     pub max_step_milliseconds: u64,
     pub walk_receive_interval: Duration,
@@ -68,6 +69,7 @@ pub(crate) struct MapContent {
 struct MapRecord {
     number: Spanned<u8>,
     terrain: Spanned<String>,
+    key: Option<Spanned<String>>,
 }
 
 pub(crate) fn load(content: &Path) -> Result<MapContent, ContentError> {
@@ -76,10 +78,14 @@ pub(crate) fn load(content: &Path) -> Result<MapContent, ContentError> {
     let step = step_time(&source, &file.step_milliseconds, file.max_step_milliseconds)?;
     let directory = content.join("maps");
     let mut maps = BTreeMap::new();
+    let mut map_keys = BTreeMap::new();
     for map in file.maps {
         let number = MapNumber(*map.number.get_ref());
         if maps.contains_key(&number) {
             return Err(source.wrong(&map.number, format!("duplicate map {}", number.0)));
+        }
+        if let Some(key) = map.key {
+            register_key(&source, &mut map_keys, &key, number)?;
         }
         let filename = map.terrain.get_ref();
         if !is_terrain_filename(filename) {
@@ -98,10 +104,30 @@ pub(crate) fn load(content: &Path) -> Result<MapContent, ContentError> {
     }
     Ok(MapContent {
         maps,
+        map_keys,
         visibility_update: file.visibility_update.into(),
         max_step_milliseconds: file.max_step_milliseconds,
         walk_receive_interval: Duration::from_millis(file.walk_receive_milliseconds),
     })
+}
+
+fn register_key(
+    source: &Source,
+    keys: &mut BTreeMap<String, MapNumber>,
+    key: &Spanned<String>,
+    number: MapNumber,
+) -> Result<(), ContentError> {
+    let name = key.get_ref();
+    let mut bytes = name.bytes();
+    if !bytes.next().is_some_and(|byte| byte.is_ascii_lowercase())
+        || !bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-'))
+    {
+        return Err(source.wrong(key, "expected a lowercase map key starting with a letter"));
+    }
+    if keys.insert(name.clone(), number).is_some() {
+        return Err(source.wrong(key, format!("duplicate map key {name:?}")));
+    }
+    Ok(())
 }
 
 pub(crate) fn step_time(source: &Source, value: &Spanned<u64>, maximum: u64) -> Result<Duration, ContentError> {

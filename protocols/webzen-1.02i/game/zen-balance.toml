@@ -1,0 +1,24 @@
+message      = "ZenBalance"
+direction    = "server-to-client"
+header       = "C1"
+code         = 0x22
+subcode      = 0xFE
+encrypted    = true
+length       = 9
+exact_length = true
+manual       = true
+status       = "verified"
+sent_when    = "El servidor actualiza el saldo de Zen del personaje."
+effect       = "El cliente reemplaza su saldo con el entero de 32 bits con el byte mayor primero. El resultado `FE` identifica el saldo. La forma enviada al cliente añade un cero final. El ejemplo reconstruido se guarda en `tests/fixtures/gameserver/server-zen-balance-22-fe.hex`."
+evidence     = ["main.exe 0x4d0d9b..0x4d0dc7", "MuRet Client/src/game/Protocol/Items/FloorItems.cpp:35-40,125-137 y Client/src/game/Items/In/FloorItemPackets.cpp:483-490", "GameServer protocol.cpp:1846-1863", "MyDll game/items/ground_items.cpp:94-105,159-166, wire/packet_layout.h:144-146 y net/protocol_send.cpp:46-53,139-150"]
+
+[[field]]
+at     = 4
+type   = "bytes"
+name   = "zen"
+length = 4
+
+[[field]]
+at    = 8
+type  = "const"
+value = 0

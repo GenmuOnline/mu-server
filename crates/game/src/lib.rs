@@ -14,4 +14,4 @@ pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Si
 pub use terrain::Terrain;
 pub use view::{Fact, Sighting, VisibilityUpdate};
 pub use walk::Path;
-pub use world::{Arrival, ClassKey, EnterError, MapNumber, MapRules, PlayerId, World};
+pub use world::{Arrival, ClassKey, EnterError, Location, MapNumber, MapRules, PlayerId, RelocateError, World};

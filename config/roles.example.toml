@@ -1,0 +1,10 @@
+# Grant player.move only to accounts whose roles should be able to relocate other players.
+[moderator]
+may = []
+
+[game_master]
+inherits = "moderator"
+may = ["player.move"]
+
+[administrator]
+inherits = "game_master"

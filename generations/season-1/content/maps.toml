@@ -8,8 +8,10 @@ longest_path_steps = 14
 
 [[map]]
 number = 0
+key = "lorencia"
 terrain = "lorencia.cells"
 
 [[map]]
 number = 3
+key = "noria"
 terrain = "noria.cells"

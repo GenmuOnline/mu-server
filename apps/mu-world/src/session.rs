@@ -3,9 +3,10 @@
 use crate::characters::CharacterSession;
 use crate::config::Config;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
+use crate::move_command::{ChatCommand, MoveService};
 use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession};
 use crate::registry::Presence as RegistryPresence;
-use crate::world_thread::WorldHandle;
+use crate::world_thread::{ConnectionIdentity, WorldHandle};
 use protocol::profiles::webzen_1_02i::game::Notice;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -47,18 +48,32 @@ impl Drop for Place {
 pub(super) struct GameServices {
     characters: crate::characters::CharacterService,
     playing: crate::playing::PlayingService,
+    moves: Option<MoveService>,
 }
 
 impl GameServices {
+    pub(super) fn prepare_moves(
+        config: &Config,
+        generation: &content::Generation,
+    ) -> Result<Option<MoveService>, String> {
+        let Some(rules) = config.commands.movement.as_ref() else {
+            return Ok(None);
+        };
+        let world_id = u16::try_from(config.world.id).map_err(|_| "commands.move requires a nonnegative world id")?;
+        MoveService::prepare(rules, generation, world_id)
+    }
+
     pub(super) fn new(
         config: &Config,
         generation: &content::Generation,
         database: Database,
         world: WorldHandle,
+        moves: Option<MoveService>,
     ) -> Result<Self, regex::Error> {
         Ok(Self {
             characters: crate::characters::CharacterService::new(database.clone(), generation, config)?,
             playing: crate::playing::PlayingService::new(database, generation, config, world),
+            moves,
         })
     }
 }
@@ -343,6 +358,7 @@ impl GameSession {
                 let open = self.services.registry.borrow().is_accepting_players && self.exit.deadline().is_none();
                 presence.move_item(request, open).await
             }
+            Ok(Some(ClientMessage::Chat(chat))) => self.chat(&chat.text).await,
             Ok(Some(ClientMessage::Walk(walk))) => {
                 let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
                     return Flow::Close(CloseReason::BadPacket);
@@ -365,6 +381,34 @@ impl GameSession {
             },
             _ => Flow::Close(CloseReason::BadPacket),
         }
+    }
+
+    async fn chat(&mut self, text: &str) -> Flow {
+        if self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
+        let game = &self.services.game;
+        let Some(moves) = game.moves.as_ref() else {
+            return Flow::Ignore;
+        };
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&mut self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        moves
+            .chat(
+                &game.playing.world,
+                presence,
+                ChatCommand {
+                    actor: ConnectionIdentity {
+                        player: playing.player,
+                        index: slot.index(),
+                    },
+                    gm_active: &mut playing.gm_active,
+                    text,
+                    encoding: self.services.encoding,
+                },
+            )
+            .await
     }
 
     async fn save_settings(&self, settings: Vec<u8>) -> Flow {

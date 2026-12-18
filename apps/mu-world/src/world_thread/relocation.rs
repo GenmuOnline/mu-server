@@ -1,0 +1,209 @@
+use std::sync::Arc;
+
+use game::{Cell, Direction, Location, MapNumber, PlayerId};
+use protocol::Packet;
+use protocol::profiles::webzen_1_02i::game::{MapChange, ZenBalance};
+use tokio::sync::{Mutex, OwnedMutexGuard, oneshot};
+use tokio_util::sync::CancellationToken;
+
+use super::{Attachment, Client, Connection, Simulation, ToWorld, WorldGone, WorldHandle};
+use crate::profile::direction_byte;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectionIdentity {
+    pub player: PlayerId,
+    pub index: u16,
+}
+
+#[derive(Debug)]
+pub struct OnlineTarget {
+    pub name: String,
+    pub facing: Direction,
+    actor: BoundConnection,
+    target: BoundConnection,
+    cancelled: Option<CancellationToken>,
+    _reserved: OwnedMutexGuard<()>,
+}
+
+impl OnlineTarget {
+    pub(crate) fn cancel_with(&mut self, cancelled: CancellationToken) {
+        self.cancelled = Some(cancelled);
+    }
+}
+
+#[derive(Debug)]
+struct BoundConnection {
+    identity: ConnectionIdentity,
+    attachment: Arc<Mutex<()>>,
+}
+
+pub enum RelocationRequest {
+    Lookup {
+        actor: ConnectionIdentity,
+        target: Option<String>,
+        reply: oneshot::Sender<Option<OnlineTarget>>,
+    },
+    Commit {
+        target: OnlineTarget,
+        map: MapNumber,
+        cell: Cell,
+        zen: Option<u32>,
+        reply: oneshot::Sender<bool>,
+    },
+}
+
+impl WorldHandle {
+    /// Resolves and reserves the target of a move while the requesting connection is still active.
+    pub async fn online_target(
+        &self,
+        actor: ConnectionIdentity,
+        target: Option<&str>,
+    ) -> Result<Option<OnlineTarget>, WorldGone> {
+        let (reply, result) = oneshot::channel();
+        self.send(ToWorld::Relocation(RelocationRequest::Lookup {
+            actor,
+            target: target.map(str::to_owned),
+            reply,
+        }))?;
+        result.await.map_err(|_| WorldGone)
+    }
+
+    /// Moves the target if both of the original connections and the destination remain valid.
+    pub async fn relocate(
+        &self,
+        target: OnlineTarget,
+        map: MapNumber,
+        cell: Cell,
+        zen: Option<u32>,
+    ) -> Result<bool, WorldGone> {
+        let (reply, result) = oneshot::channel();
+        self.send(ToWorld::Relocation(RelocationRequest::Commit {
+            target,
+            map,
+            cell,
+            zen,
+            reply,
+        }))?;
+        result.await.map_err(|_| WorldGone)
+    }
+}
+
+impl Client {
+    fn online_connection(&self) -> Option<&Connection> {
+        match &self.attachment {
+            Attachment::Online(connection) if !connection.outbox.is_closed() => Some(connection),
+            _ => None,
+        }
+    }
+}
+
+impl Simulation {
+    pub(super) fn handle_relocation(&mut self, request: RelocationRequest) {
+        match request {
+            RelocationRequest::Lookup { actor, target, reply } => {
+                if !reply.is_closed() {
+                    let _ = reply.send(self.online_target(actor, target.as_deref()));
+                }
+            }
+            RelocationRequest::Commit {
+                target,
+                map,
+                cell,
+                zen,
+                reply,
+            } => {
+                if !reply.is_closed() {
+                    let _ = reply.send(self.relocate(target, map, cell, zen).is_some());
+                }
+            }
+        }
+    }
+
+    fn active_connection(&self, identity: ConnectionIdentity) -> Option<&Connection> {
+        let connection = self.clients.get(&identity.player)?.online_connection()?;
+        (connection.index == identity.index).then_some(connection)
+    }
+
+    fn online_target(&self, actor: ConnectionIdentity, target: Option<&str>) -> Option<OnlineTarget> {
+        let actor_connection = self.active_connection(actor)?;
+        let (player, client) = match target {
+            None => (actor.player, self.clients.get(&actor.player)?),
+            Some(name) => {
+                let name = name.to_lowercase();
+                self.clients.iter().find_map(|(&player, client)| {
+                    client.online_connection()?;
+                    (client.name.to_lowercase() == name).then_some((player, client))
+                })?
+            }
+        };
+        let target = client.online_connection()?;
+        Some(OnlineTarget {
+            name: client.name.clone(),
+            facing: self.world.facing(player)?,
+            actor: actor_connection.bind(actor.player),
+            target: target.bind(player),
+            cancelled: None,
+            _reserved: Arc::clone(&target.relocation).try_lock_owned().ok()?,
+        })
+    }
+
+    fn bound_connection(&self, bound: &BoundConnection) -> Option<&Connection> {
+        let connection = self.active_connection(bound.identity)?;
+        Arc::ptr_eq(&bound.attachment, &connection.relocation).then_some(connection)
+    }
+
+    fn relocate(&mut self, snapshot: OnlineTarget, map: MapNumber, cell: Cell, zen: Option<u32>) -> Option<()> {
+        self.bound_connection(&snapshot.actor)?;
+        let connection = self.bound_connection(&snapshot.target)?;
+        self.world.validate_arrival(map, cell).ok()?;
+        let player = snapshot.target.identity.player;
+        self.world.facing(player)?;
+        let destination = Location {
+            map,
+            cell,
+            facing: snapshot.facing,
+        };
+        let packets = transition_packets(destination, zen)?;
+        if snapshot.cancelled.as_ref().is_some_and(CancellationToken::is_cancelled) {
+            return None;
+        }
+        // A refused transition leaves the traveler at their original position.
+        connection.outbox.push_all(packets).ok()?;
+        let mut facts = Vec::new();
+        self.world.relocate(player, destination, &mut facts).ok()?;
+        if let Some(paths) = self.pending.remove(&player) {
+            self.walks.release(player, paths.len());
+        }
+        self.send_facts(facts, None);
+        Some(())
+    }
+}
+
+impl Connection {
+    fn bind(&self, player: PlayerId) -> BoundConnection {
+        BoundConnection {
+            identity: ConnectionIdentity {
+                player,
+                index: self.index,
+            },
+            attachment: Arc::clone(&self.relocation),
+        }
+    }
+}
+
+fn transition_packets(destination: Location, zen: Option<u32>) -> Option<Vec<Packet>> {
+    let map_change = MapChange {
+        gate: 1,
+        map: destination.map.0,
+        x: destination.cell.x,
+        y: destination.cell.y,
+        facing: direction_byte(destination.facing) + 1,
+    }
+    .write()
+    .ok()?;
+    let mut packets = vec![map_change];
+    if let Some(zen) = zen {
+        packets.push(ZenBalance { zen }.write().ok()?);
+    }
+    Some(packets)
+}
