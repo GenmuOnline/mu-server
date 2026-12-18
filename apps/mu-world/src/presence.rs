@@ -755,6 +755,10 @@ impl PresenceSession {
         self.token
     }
 
+    pub(crate) fn run_id(&self) -> RunId {
+        self.presence.0.run
+    }
+
     pub(crate) async fn write_character<T: Send + 'static>(
         &self,
         write: impl Future<Output = Result<T, StorageError>> + Send + 'static,

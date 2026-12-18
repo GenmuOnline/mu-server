@@ -142,12 +142,14 @@ impl CharacterService {
             Unavailable
         })?;
         let database = self.database.clone();
+        let run = session.presence.run_id();
         let (token, account, slots) = (session.presence.token(), session.account.id, self.slots);
         let result = session
             .presence
             .write_character(async move {
                 database
                     .create_character_with_items_in_session(
+                        run,
                         token,
                         account,
                         NewCharacterWithItems {
