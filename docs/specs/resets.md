@@ -23,7 +23,7 @@ El resultado de Lua controla dos decisiones independientes.
 | `back_to_selection` | `go_to_town` | Qué ve el jugador |
 |---|---|---|
 | `false` | `false` | Continúa jugando en su celda, si sigue siendo válida. |
-| `false` | `true` | Sigue en el mundo y aparece en el pueblo de su generación. Es la combinación predeterminada del contrato. |
+| `false` | `true` | Sigue en el mundo y aparece en el pueblo de su generación. Es el valor predeterminado del diseño anterior por tablas. En M2 se solicita con `reset:move_to_town()`. |
 | `true` | Cualquiera | Solo si el administrador eligió expresamente la selección. La ubicación guardada para la próxima entrada depende de `go_to_town`. |
 
 Antes de cobrar, el servidor comprueba que el perfil admita los cambios y que el destino sea válido. Tras confirmar el reset actualiza la misma presencia, comunica los cambios y deja que el jugador siga moviéndose, reparta puntos y gane experiencia. Un traslado al pueblo actualiza también la visibilidad de los jugadores cercanos. Se descarta la ruta de movimiento anterior al traslado.
@@ -79,6 +79,9 @@ Consecuencia: ese Dark Knight ve la barra llena hasta que le quedan 65.535, un t
 **El tope por atributo:** en OpenMU es un dato de cada atributo, y el botón y el comando pasan por el mismo lugar (`IncreaseStatsAction`). Acá igual, con 64.000.
 
 ## El contrato
+
+**Actualización para MUna.** El [listener `MUna.on_reset`](muna.md#un-reset-con-una-sola-regla) es la interfaz elegida para M2. Tanto `/reset` como sus alias y el NPC usan la misma política. En ese listener omitir el traslado conserva la celda. Las tablas y ejemplos siguientes documentan el diseño anterior y las pruebas de sus fórmulas. Sus valores por omisión corresponden a aquella versión. El servidor valida y confirma los cambios una sola vez.
+
 Cada mundo elige una regla de Luau, por ejemplo `scripts/reset.lua`. El archivo devuelve dos funciones. Ambas leen al personaje y responden con datos. Rust aplica los cambios confirmados.
 
 El dueño del mundo puede reemplazar la fórmula por un algoritmo propio dentro de `reset.requirements(character)` y `reset.result(character)`. Por ejemplo, puede combinar tramos de resets con un descuento VIP y un reparto de puntos distinto por clase. Mientras use los datos y resultados de este contrato y respete los límites del mundo, alcanza con editar Lua. Si necesita un dato o efecto nuevo hay que ampliar el contrato y validarlo en Rust. La misma regla se aplica a `/reset`, sus [alias configurados](muna.md#alias-por-comando) y el NPC.

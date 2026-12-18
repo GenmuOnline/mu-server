@@ -106,6 +106,16 @@ Se ejecutaron los [registros con alias](../muna.md#alias-por-comando) en Luau co
 
 El simulador mantuvo la revisión anterior ante diez configuraciones inválidas. Para ensayar colisiones usó minúsculas ASCII. También simuló un permiso denegado, un reset pendiente y un límite compartido entre `/global` y `/post`. Esas comprobaciones describen la propuesta de MUna. Queda pendiente [verificarlas en el servidor](../planes/2026-12-18-muna.md#registro-de-funciones-y-comandos) con los permisos, la recarga y los cobros reales.
 
+### Bindings y listeners de M2
+
+El 18 de diciembre se verificó la revisión local `46004be` de `feat/scoped-bindings` en una copia limpia del historial exportado de MUna. Se ejecutaron 32 pruebas con Rust 1.97.1 y `mlua 0.12.3`. Pasaron formato, Clippy en todos los objetivos, rustdoc con advertencias como errores y el control de dependencias. El analizador de Luau aceptó por separado las declaraciones de kits, comandos y reset. Queda pendiente la comprobación dentro de un editor.
+
+- Las 19 pruebas anteriores siguen pasando. Tres nuevas pruebas de catálogo verifican el préstamo de clases, la consulta de fuerza delegada al anfitrión de prueba, los ajustes de cada pedido, los límites y la línea de origen incluso dentro de una función auxiliar.
+- Seis pruebas ejercitan el registro de comandos, los alias efectivos en dos mundos, los nombres reservados, las decisiones de un solo uso y los plazos. La revisión independiente detectó copias evitables al expandir alias y una ruta nativa que omitía el plazo. M2 comprueba el presupuesto durante la lectura y comparte el nombre original. También rechaza nombres desconocidos al desactivar comandos.
+- Cuatro pruebas de reset ejecutan los [dos ejemplos](../muna.md#un-reset-con-una-sola-regla), validan el tratamiento del mando, el rechazo y el traslado, e interrumpen una función que excede su plazo. Un error posterior a un pedido nunca entrega un borrador parcial.
+
+`cargo run --locked --example listeners` utiliza el registro real de la biblioteca. `/lvl` informa nivel 400 y `/rr ahora` se rechaza. `/rr` propone nivel 1, atributos de clase, 3.300 puntos libres y 5.000.000 Zen de costo. El saldo de 8.000.000 sigue intacto. Sigue pendiente la autorización de la sesión en `mu-world`, la interacción con el NPC, el guardado, la recarga y el cliente. La integración de GitHub devolvió 403 al intentar crear el repositorio privado. Se conserva el historial local en un archivo Git.
+
 ## Configuración modular
 
 - **Neovim.** [`vim.opt`](https://github.com/neovim/neovim/blob/692c6f8ffc29e80e5a5fed88bbfc42f2e97a0037/runtime/lua/vim/_core/options.lua#L357-L370) traduce una lectura o escritura a llamadas de su API. La [caché de módulos](https://github.com/neovim/neovim/blob/692c6f8ffc29e80e5a5fed88bbfc42f2e97a0037/runtime/doc/lua.txt#L204-L221) explica por qué releer el archivo principal puede reutilizar código anterior. En MU, `items.kris` consulta la definición vigente durante la evaluación. Un candidato se prepara sin la caché de la revisión anterior.
