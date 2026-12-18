@@ -148,6 +148,8 @@ La transacción de alta conserva el personaje, sus objetos y la entrega en el hi
 
 Cada mundo puede sumar objetos al equipo inicial con bloques `[[starter_grant]]` en su archivo de ajustes. Se usa el archivo indicado por `world.content_settings`. La lista `starter_items` de cada clase sigue eligiendo el equipo base. Las entregas se agregan a esa lista, incluso si se reemplazó por una lista vacía. Solo se ejecutan al crear el personaje.
 
+Las claves de las entregas se resuelven en el catálogo de la generación elegida por el mundo. El perfil de protocolo define cómo se envían al cliente. Hoy se admite 1.02i. Otra generación puede tener sus propias definiciones y debe verificar la compatibilidad antes de compartir objetos persistidos.
+
 El ejemplo del repositorio deja desactivados los dos anillos. Para dárselos al Dark Lord y a la elfa en un mundo, conservar sus armas y escudos y agregar dos cajas a todas las clases de ese mismo mundo, se puede escribir lo siguiente.
 
 ```toml
