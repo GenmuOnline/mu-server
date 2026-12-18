@@ -265,3 +265,26 @@ impl Drop for Scratch {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+#[test]
+fn rejects_a_starter_the_creation_preview_cannot_show() {
+    let scratch = Scratch::new("unsupported-starter");
+    let mut config = example_config();
+    scratch.write(
+        "world-settings.toml",
+        r#"[[class]]
+key = "dark_lord"
+starter_items = [{ slot = 1, item = "dark_raven" }]
+"#,
+    );
+    config.world.content_settings = Some(scratch.0.join("world-settings.toml"));
+    let result = config.load_generation();
+    let error = result
+        .err()
+        .expect("a high group cannot fit the creation preview")
+        .to_string();
+    assert!(
+        error.contains("dark_lord") && error.contains("slot 1") && error.contains("13:5"),
+        "{error}"
+    );
+}
