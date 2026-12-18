@@ -1,6 +1,8 @@
 //! Terrain, movement and visibility driven by caller-provided time.
 #![deny(missing_docs)]
 
+mod inventory;
+pub use inventory::{Grid, Inventory, InventoryError, Position, Size};
 mod cell;
 pub mod items;
 mod terrain;
