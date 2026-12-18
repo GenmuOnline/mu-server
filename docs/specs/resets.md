@@ -10,6 +10,8 @@
 5. **Todo el reset se define en Lua:** nivel, costo, máximo, y si se conservan los puntos o se dan de nuevo. El servidor pone el contrato; el dueño, las reglas.
 6. Velocidad de ataque: **200 como mucho**, como OpenMU, configurable.
 
+El [registro de MUna](muna.md#comandos-de-jugador) propone cómo atender `/reset` sin duplicar la regla del NPC. La [prueba con cuatro mundos](evidencia/resets-mundos-rapidos.md) separa las garantías ya decididas del diseño de persistencia propuesto.
+
 ## Cuánto tarda en llenarse
 Con los puntos por nivel del 1.02i y sin borrar los puntos en cada reset:
 
@@ -122,10 +124,12 @@ end
 return reset
 ```
 
+**Límite pendiente para 1.02i.** El segundo ejemplo genera 66.000 puntos disponibles en el reset 44. El campo del ingreso actual admite 65.535. Antes de habilitar esa fórmula hay que resolver los excedentes y validar el equipo que quedará después de bajar nivel o atributos. [Casos por resolver](evidencia/resets-mundos-rapidos.md#antes-de-habilitarlo).
+
 ### El script decide; el servidor hace
 1. Pregunta los requisitos y los comprueba. Si falta algo, le dice al jugador qué.
 2. Pregunta el resultado y lo revisa.
-3. **Cobra y aplica todo junto, o nada.** Ni un error ni un corte pueden cobrar sin dar el reset. En OpenMU sí puede pasar: [revisión de Astra](consultas/revision-de-openmu-astra.md).
+3. **Cobra y aplica todo junto, o nada.** Ni un error ni un corte pueden cobrar sin dar el reset. La [revisión de Astra](consultas/revision-de-openmu-astra.md#5-resets) identifica en OpenMU un riesgo por el orden de las mutaciones. No se reprodujo una pérdida.
 4. `/reset` y el NPC pasan por el mismo lugar.
 
 **Lo que el servidor rechaza, diga lo que diga el script:** un campo con un nombre que no existe, números negativos o con decimales, un nivel fuera de rango, un ítem que no existe, y pasar los 64.000 por atributo. Un script así no se carga, y sigue el anterior. Si falla con un jugador, ese reset no se hace, no se cobra, y la consola dice por qué.

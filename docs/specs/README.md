@@ -28,7 +28,7 @@
 | Protocolos por versión: un perfil por cliente, y el código sale de sus archivos | [protocolos-por-version.md](protocolos-por-version.md) |
 | Codificación del texto: qué manda el cliente, UTF-8 y una página por servidor | [codificacion-del-texto.md](codificacion-del-texto.md) |
 | Motor de Lua | [motor-de-lua.md](motor-de-lua.md) |
-| MUna · Propuesta de módulos por mundo | [Diseño](muna.md) · [Plan por PR](planes/2026-12-18-muna.md) · [Fuentes y pruebas](evidencia/muna.md) |
+| MUna · Reglas por mundo | [Decisiones y estado](muna.md#decisiones-y-estado) · [Diseño](muna.md) · [Plan por PR](planes/2026-12-18-muna.md) · [Fuentes y pruebas](evidencia/muna.md) · [Resets en varios mundos](evidencia/resets-mundos-rapidos.md) |
 | Librerías que ahorran trabajo, por etapa | [librerias.md](librerias.md) |
 | Administradores y GM | [administradores.md](administradores.md) |
 | Ítems | [items.md](items.md) |

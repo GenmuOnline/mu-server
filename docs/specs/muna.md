@@ -1,10 +1,27 @@
 # MUna · Reglas en Luau para MU Server
 
-**Borrador para revisión.** El dueño eligió diseñar `GenmuOnline/MUna` como repositorio separado, con el motor y los contratos en Rust y un adaptador en `mu-server`. El [primer contrato de kits](planes/2026-12-18-muna.md#m1--ejecutar-un-módulo-con-un-único-contrato) se probó en una biblioteca independiente. El adaptador, la recarga, los eventos y el chat son propuestas pendientes de integración.
+**Borrador para revisión.** El dueño eligió diseñar `GenmuOnline/MUna` como repositorio separado, con el motor y los contratos en Rust y un adaptador en `mu-server`. El [primer contrato de kits](planes/2026-12-18-muna.md#m1--ejecutar-un-módulo-con-un-único-contrato) se probó en una biblioteca independiente. El adaptador, la recarga, los eventos, los comandos y el chat son propuestas pendientes de integración.
 
 La primera regla prepara el equipo de los personajes nuevos. El administrador escribe qué agregar, a qué clases y en qué mundos. **Puede ver cómo queda cada mochila antes de activar el cambio.** El mundo calcula los kits al cargar las reglas y vuelve a usarlos en cada alta. Así se puede cambiar una campaña en caliente sin ejecutar Luau por jugador.
 
-[Uso y alcance](#cómo-se-configura) · [Modelo de objetos](#modelo-de-objetos-de-muna) · [Objetos disponibles](#qué-puede-hacer-el-script) · [Recarga](#cómo-se-publica-una-revisión) · [Propiedades y retiro](#cómo-crece-el-catálogo) · [Eventos y premios](#eventos-y-premios-en-muna) · [Cajas por servidor](#probabilidades-de-las-cajas-por-servidor) · [Chat](#colores-del-chat-por-generación) · [Precio de /post](#nivel-y-costo-de-post) · [Plan de implementación](planes/2026-12-18-muna.md)
+[Decisiones y estado](#decisiones-y-estado) · [Uso y alcance](#cómo-se-configura) · [Modelo de objetos](#modelo-de-objetos-de-muna) · [Objetos disponibles](#qué-puede-hacer-el-script) · [Recarga](#cómo-se-publica-una-revisión) · [Propiedades y retiro](#cómo-crece-el-catálogo) · [Eventos y premios](#eventos-y-premios-en-muna) · [Cajas por servidor](#probabilidades-de-las-cajas-por-servidor) · [Comandos](#comandos-de-jugador) · [Chat](#colores-del-chat-por-generación) · [Precio de /post](#nivel-y-costo-de-post) · [Plan de implementación](planes/2026-12-18-muna.md)
+
+## Decisiones y estado
+
+Actualización del 18 de diciembre de 2026. La columna central reúne las elecciones de diseño. La última distingue el trabajo comprobado de las entregas y decisiones pendientes. Los valores de ejemplo pertenecen a cada mundo.
+
+| Tema | Qué se acordó | Estado y referencia |
+|---|---|---|
+| Proyecto | `GenmuOnline/MUna` privado, sin licencia pública por ahora. Rust con Luau mediante `mlua 0.12.3`. Adaptador en `mu-world` y revisión fija en Cargo. | M1 pasó 19 pruebas locales. Faltan publicación y CI del motor. S1 está en [#119](https://github.com/GenmuOnline/mu-server/pull/119). El adaptador S2 y la recarga S3 siguen en el [plan](planes/2026-12-18-muna.md). |
+| Objetos y acceso | Objetos con nombres del juego, propiedades para leer y métodos para pedir acciones. Referencias prestadas como en Eluna, sin punteros ni FFI para el autor de scripts. | El primer contrato ofrece clase, definición y kit. [Jugador, ganador y otros objetos](#modelo-de-objetos-de-muna) se incorporan con cada sistema. |
+| Catálogo y kits | Catálogo por generación. Equipo y mochila por mundo y clase. Los dos anillos son opcionales y quedan apagados por defecto. El Dark Lord usa Short Sword y Small Shield en el ejemplo. | [Base TOML de #115](https://github.com/GenmuOnline/mu-server/pull/115). MUna propone entregas al preparar la revisión. [Nuevos tipos y propiedades](#cómo-crece-el-catálogo) requieren soporte de las reglas y del cliente cuando corresponda. |
+| Configuración | TOML para datos, Luau para condiciones y fórmulas. Módulos pequeños, nombres semánticos, declaraciones de editor por generación y recarga revisada por mundo. | Generación de tipos probada aisladamente. Faltan el editor real y [la activación en el servidor](#cómo-se-publica-una-revisión). |
+| Funciones | Admitir funciones locales con nombre y funciones anónimas con el mismo registro. Reutilizar una función en eventos compatibles. | [Ambos estilos](#funciones-y-comandos-de-jugador) funcionan en M1 con `on_starter`. El cargador restringido de archivos es una propuesta posterior. |
+| Eventos y cajas | Reglas de premio editables. Rust valida y registra el resultado. Modelos A por apertura y B dentro del grupo, con B por defecto para cajas. | [Premios](#eventos-y-premios-en-muna) y [cajas](#probabilidades-de-las-cajas-por-servidor) en diseño. La combinación Ancient y Excellent depende del perfil. |
+| Chat y GM | Cada canal elige su color desde Lua sobre la paleta disponible. Sin comando de color. Nombre y mundo provienen del servidor. La marca de GM exige el permiso del mundo y el modo activo. | [Reglas de presentación](#colores-del-chat-por-generación) probadas con objetos de ejemplo. Verificar estilos y encabezado en cada cliente. |
+| `/post` | Nivel mínimo y precio por servidor, fijo o calculado mediante una fórmula editable. Ante rechazo, aviso privado azul donde aparece `Leaving in…`, con el motivo y sin cobro. | [Configuración y fórmula](#nivel-y-costo-de-post) probadas fuera del juego. Faltan difusión, confirmación económica y ensayo en el cliente. |
+| `/reset` | Registro por nombre con `MUna.on_command`. La operación del comando y del NPC comparte requisitos y resultado. Cobro y cambios se confirman juntos. | [Contrato](#comandos-de-jugador) propuesto y [medición de PostgreSQL](evidencia/resets-mundos-rapidos.md) aislada. Quedan abiertas las reglas para puntos excedentes y equipo incompatible. |
+| Clientes | Conservar los objetivos de ediciones originales de Webzen, mundos que mezclan temporadas y extensiones negociadas para un cliente propio dentro de su generación. | [Backlog de #117](https://github.com/GenmuOnline/mu-server/blob/4ea81b0a1ab79330e4c49ae728c83744f007cba2/docs/specs/backlog.md). Cada perfil documenta la disposición y los bytes reservados de sus mensajes. La compatibilidad se prueba por cliente. |
 
 ## Cómo se configura
 
@@ -216,7 +233,7 @@ mu-server
 
 Separar el repositorio permite probar el contrato y publicar versiones del motor por separado. Cuesta coordinar dos revisiones, sus pruebas y el acceso del servidor y de CI al código. Una implementación local habría permitido modificar ambas partes con un solo cambio. Para mantener el costo bajo, el repositorio separado empieza con una biblioteca. El programa, el adaptador y los módulos de cada generación siguen en MU Server.
 
-La biblioteca recibe el código fuente y una función Rust del adaptador que construye los argumentos de la llamada. Se propone `Module::compile` para compilar una fuente y `Module::run` para ejecutarla en un entorno nuevo con ese adaptador. El motor conoce los nombres y el contrato del evento. El adaptador conoce cómo obtener una definición del catálogo y convertir un pedido en `content::StarterAddition`. Las pruebas entre ambos deben detectar si un campo documentado cambia de tipo, desaparece o acepta valores inválidos.
+La biblioteca recibe el código fuente y una función Rust del adaptador que construye los argumentos de la llamada. La biblioteca de M1 usa `Module::compile` para compilar una fuente y `Module::run` para ejecutarla en un entorno nuevo con ese adaptador. El motor conoce los nombres y el contrato del evento. El adaptador conoce cómo obtener una definición del catálogo y convertir un pedido en `content::StarterAddition`. Las pruebas entre ambos deben detectar si un campo documentado cambia de tipo, desaparece o acepta valores inválidos.
 
 Para la primera integración, el adaptador usa `muna::mlua`, reexportado por la biblioteca. Así trabaja con el mismo tipo de máquina virtual. Esto vincula la interfaz Rust del adaptador con la versión de `mlua` y obliga a probar sus actualizaciones juntas. MUna carece de dependencias de `mu-server`. Una segunda copia de `game` obtenida por Git tendría tipos distintos de los del espacio de trabajo y complicaría esos préstamos.
 
@@ -544,6 +561,96 @@ Rust valida el resultado completo antes de sortear. Un módulo ausente cuando fu
 
 La apertura fija la revisión y la identidad persistente de la caja. El consumo y el registro del único resultado deben confirmarse juntos. Tras un reintento se recupera el resultado confirmado aunque haya terminado el festival. La regla no crea piezas, entrega Zen ni realiza sorteos adicionales. El [plan de cajas](planes/2026-12-18-muna.md#cajas-por-servidor) deja esta integración fuera del primer contrato de kits.
 
+## Funciones y comandos de jugador
+
+La misma función puede escribirse dentro del registro o declararse antes con `local function`. La primera forma resulta cómoda para una regla breve. La segunda permite ponerle nombre, probarla por separado o usarla en varios registros compatibles. En ambos casos MUna recibe una función. Pasar `handle_reset` registra la función. Escribir `handle_reset()` la ejecutaría durante la carga.
+
+### Un mismo registro con dos estilos
+
+El [ejemplo de bienvenida](#cómo-se-configura) de M1 también puede escribirse así.
+
+```luau
+local function welcome(kit, items, classes)
+    if kit.class == classes.dark_lord then
+        kit:add(items.ring_of_warrior_40)
+        kit:add(items.ring_of_warrior_80)
+    end
+end
+
+MUna.on_starter(welcome)
+```
+
+Se elige una de las dos formas. Registrar ambas en el mismo módulo sigue siendo un error. En las futuras reglas de chat se podrá reutilizar una función en distintos canales. Cada canal conserva su propio estilo según [la paleta de la generación](#paleta-y-objetos).
+
+```luau
+local function group_style(message)
+    if message.sender.gm_active then
+        message:show_gm_badge()
+    end
+end
+
+MUna.on_chat(Chat.Channel.Guild, group_style)
+MUna.on_chat(Chat.Channel.Alliance, group_style)
+```
+
+El ejemplo conserva el color nativo de cada canal. Se usaría en lugar de los dos registros correspondientes del [ejemplo de chat](#una-regla-por-canal).
+
+### Comandos de jugador
+
+La propuesta `MUna.on_command(nombre, función)` permite asociar una regla a un comando del juego. El jugador escribe `/reset` y el módulo registra `"reset"` sin la barra. El servidor separa el nombre de los argumentos y comprueba la sesión y los permisos antes de invocar la regla. En este ejemplo el administrador pide que el jugador escriba el comando sin argumentos.
+
+```luau
+MUna.on_command("reset", function(player, command)
+    if command.arguments ~= "" then
+        return command:deny("Usá /reset sin argumentos.")
+    end
+    return command:allow()
+end)
+```
+
+La versión con nombre tiene el mismo efecto. El editor puede usar las anotaciones de Luau para mostrar los miembros de los objetos dentro de una función declarada por separado.
+
+```luau
+local function handle_reset(player: Player, command: PlayerCommand)
+    if command.arguments ~= "" then
+        return command:deny("Usá /reset sin argumentos.")
+    end
+    return command:allow()
+end
+
+MUna.on_command("reset", handle_reset)
+```
+
+El administrador también puede definir un comando de consulta propio. En este ejemplo, `/nivel` responde al personaje que lo escribió.
+
+```luau
+MUna.on_command("nivel", function(player, command)
+    return command:reply("Tu nivel es " .. player.level .. ".")
+end)
+```
+
+| Miembro propuesto | Efecto |
+|---|---|
+| `player.level` | Lee el nivel actual del personaje de la sesión. La vista de jugador es de solo lectura y vence al salir de la función. |
+| `command.arguments` | Texto posterior al nombre, sin espacios exteriores. Es la cadena vacía si faltan argumentos. |
+| `return command:allow()` | Pide continuar con la operación asociada al comando por el servidor. Solo se admite si hay una operación habilitada para ese nombre. |
+| `return command:deny(motivo)` | Rechaza la solicitud. Rust envía una sola vez al autor el mismo aviso superior de `Leaving in…` con el motivo. |
+| `return command:reply(texto)` | Responde al autor y termina la consulta. No inicia una operación de juego. |
+
+Los métodos construyen decisiones que Rust valida al terminar la función. Se exige un solo resultado de la llamada actual. Un error, una decisión ausente, fabricada, repetida o vencida y un exceso de tiempo cancelan el pedido sin ejecutar la acción. El servidor comprueba los límites y la codificación del mensaje. Una consulta personalizada como `nivel` solo puede responder o rechazar. El texto de respuesta nunca se interpreta como otro comando.
+
+**El reset tiene una sola regla de juego.** Una vez autorizado el comando, el servidor usa el mismo [contrato de reset](resets.md#el-contrato) que el NPC. `reset.requirements(character)` establece nivel, costo, ítems y máximo. `reset.result(character)` propone el nuevo estado. Rust verifica sesión, requisitos, versión y topes, y aplica el cobro y los cambios juntos. Un `allow()` por sí solo nunca cobra ni garantiza que el personaje cumpla los requisitos. Las condiciones que deben regir para ambos accesos pertenecen al contrato compartido.
+
+La [comparación con OpenMU y la prueba de cuatro mundos](evidencia/resets-mundos-rapidos.md) detallan cómo validar en memoria, responder después de la confirmación y evitar que la espera frene el mundo.
+
+### Alcance y recarga de los registros
+
+- Cada mundo prepara su propio registro. Se comprueba el nombre completo del comando con el mismo criterio que usa el servidor para resolverlo. `/resetear` no activa `/reset`. Un nombre duplicado después de normalizarlo invalida la revisión e identifica ambas fuentes.
+- El servidor declara qué operaciones admiten personalización. Los comandos de consola y de [administración](administradores.md) están reservados. Un registro no concede permisos. Un comando especializado como [`/post`](#nivel-y-costo-de-post) conserva una sola ruta de autorización y cobro. El registro genérico `on_command("post", …)` se rechaza para evitar una segunda ejecución.
+- Cada función se registra durante la carga de su módulo. Un registro tardío falla. En una recarga se valida el conjunto completo antes de sustituir el anterior. Los pedidos en curso siguen con su revisión y los nuevos toman la siguiente. Quitar `nivel` elimina la consulta. Quitar la regla opcional de `reset` conserva el comportamiento base del servidor. Un fallo al cargar deja intacta la revisión activa.
+- El editor debe declarar las mismas firmas y objetos para ambas formas de registro. Las referencias de una llamada vencen aunque otra use la misma función. El registro guarda la asociación entre módulo y evento. Cada evaluación empieza limpia para evitar que una función recuerde datos de otro jugador.
+- Para compartir archivos se estudiará un `require` restringido a los módulos declarados de la generación, con detección de ciclos y una sola revisión por carga. M1 conserva su entorno sin `require`. La [entrega de comandos](planes/2026-12-18-muna.md#registro-de-funciones-y-comandos) se puede probar con funciones locales.
+
 ## Colores del chat por generación
 
 El administrador elige un color por canal en Luau. La generación declara la paleta en TOML y cada mundo elige su módulo. El jugador escribe como siempre. El diseño queda fuera del primer contrato de kits.
@@ -667,11 +774,13 @@ end)
 5. Un rechazo envía un único **aviso azul en la parte superior del juego, justo donde aparece `Leaving in…`**, solo a quien intentó publicar. Se usa el mismo [`Notice` de tipo 1](evidencia/muna.md#remitente-y-estilos-del-chat) que en [la cuenta regresiva de salida](../../apps/mu-world/src/session/exit.rs), con el motivo del rechazo y sin cuenta regresiva. Para un personaje de nivel 35 en el ejemplo dirá «Necesitás nivel 50 para usar /post. Tenés nivel 35». El aviso no entra al canal Post ni dispara de nuevo la fórmula. Validar plantillas, codificación y longitud al preparar la revisión.
 6. Validar el archivo y la fórmula en una revisión candidata antes de publicarlos. La siguiente solicitud toma la nueva revisión. Ante un error de preparación sigue activa la anterior. El plan deja pendiente definir el alcance de difusión de `/post` y la persistencia de la ventana durante un reinicio.
 
+**Alternativa de API en estudio.** Un registro especializado `MUna.on_post(function(player, post) … end)` podría reunir las condiciones y responder con `post:deny(motivo)` o `post:allow()`. También se sugirieron `post:set_price` y `post:set_color`. Antes de incorporar esos métodos hay que decidir qué regla es dueña de cada valor. Los ejemplos de este diseño mantienen una sola fórmula de precio en `on_post_price` y una presentación en `on_chat`. En cualquier modelo, Rust conserva el cobro y la entrega única. Los futuros registros `on_trade` y `on_warp` se evaluarán cuando haya un caso concreto.
+
 ## Qué falta validar y decidir
 
 - **Comprobado en forma aislada.** El [anexo](evidencia/muna.md) distingue el alcance del prototipo de las pruebas de los kits TOML. El ensayo usó referencias a tipos de Rust, comparó clases, consultó la fórmula de la Kris y verificó el vencimiento de referencias y la conservación del resultado anterior ante errores.
 - **Criterio de aceptación de la integración.** Igualdad del equipo, posiciones, opciones, historial y respuesta de creación frente al TOML equivalente. Probar dos mundos, una revisión inválida para una sola clase, una preparación que excede límites, una recarga durante un alta y la recuperación tras perder una confirmación. Verificar que un mundo sin MUna mantenga el comportamiento existente.
-- **Decisiones de M1.** Se aprobó crear `GenmuOnline/MUna` privado, sin licencia pública por ahora, y usar Rust con `mlua 0.12.3` y Luau para el contrato inicial de kits. En S2 Cargo apuntaría a una revisión fija del repositorio. Quedan por revisar la integración del adaptador y la recarga limitada a los módulos. Medir en Linux y Windows el tiempo de preparación, consumo de memoria y efecto sobre las altas para elegir los límites. Una recarga coordinada del catálogo completo y las reglas por jugador quedan abiertas para requisitos concretos.
+- **Decisiones de M1.** Se aprobó crear `GenmuOnline/MUna` privado, sin licencia pública por ahora, y usar Rust con `mlua 0.12.3` y Luau para el contrato inicial de kits. En S2 Cargo apuntaría a una revisión fija del repositorio. Quedan por revisar la integración del adaptador y la recarga limitada a los módulos. Medir en Linux y Windows el tiempo de preparación, consumo de memoria y efecto sobre las altas para elegir los límites. Una recarga coordinada del catálogo completo y las reglas de creación por jugador quedan abiertas para requisitos concretos.
 
 Los nombres de la API de eventos, los límites de los pedidos y la política de premios pendientes son propuestas para el primer caso de juego.
 
