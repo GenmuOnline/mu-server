@@ -14,6 +14,17 @@ A MU Online server in Rust. It is a **recreation** based on what was recovered f
 Small commits. Everything reaches `main` through a pull request, documents included.
 Merge only when every check that started is green. Only the repository owner may skip this.
 
+### Model selection
+
+| Task | Model | Reasoning effort |
+|---|---|---|
+| Code implementation | The Codex model closest to Claude Sonnet | — |
+| Code review | GPT-6.2 Sol | `high` for focused changes, `xhigh` for complex changes |
+| Adversarial review | Claude Opus 5.5 | `high` for focused changes, `xhigh` for complex changes |
+| Research and deep analysis | Astra 6.3 | `xhigh` by default, `max` for unusually deep analysis or work that requires fine detail |
+
+Reserve Claude for adversarial reviews and use Opus 5.5 for that stage.
+
 ### Branches and pull requests
 - **One problem, one branch, one pull request.** A branch never mixes two problems.
 - **Stacked branches** only for a project split into milestones or tasks: each branch starts from the previous one, and its pull request targets that branch. Merge in order; after each merge, retarget the next pull request to `main`. A single problem is never stacked.
