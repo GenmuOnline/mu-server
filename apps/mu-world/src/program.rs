@@ -342,6 +342,9 @@ impl Program<'_> {
         self.presence.send_replace(Presence::CLOSED);
         let database_failure = self.server.as_ref().map(|server| server.presence.database_failure());
         if let Some(server) = self.server.take() {
+            if matches!(reason, StopReason::Crash(_)) || reason.registry_is_done() {
+                server.presence.stop_reading_simulation();
+            }
             server.stop(timeout).await;
         }
         // A stuck native thread cannot be joined. The process exits after the database drains.

@@ -2,7 +2,7 @@
 
 A MU Online server in Rust, for the 1.02i client.
 
-**Stage 2 is in progress.** `mu-login` serves the world list. `mu-world` loads a generation, runs the simulation and accepts TCP connections. Automated clients can log in, create, select and delete characters, enter a map and see each other walk. Verification with two original Windows clients is pending.
+**Stage 3 has started with character position saves.** `mu-login` serves the world list. `mu-world` loads a generation, runs the simulation and accepts TCP connections. Automated clients can log in, create, select and delete characters, enter a map and see each other walk. Verification with two original Windows clients is pending.
 
 - [Documents](docs/specs/README.md) (in Spanish): design, decisions, plan and evidence.
 - [AGENTS.md](AGENTS.md): rules and commands, for people and agents.
@@ -214,4 +214,12 @@ The `[presence]` settings control the two probes sent to the current connection 
 
 A player can return to character selection on the same connection, return to the world list or exit the game. The first request starts the timer. Walking and duplicate requests leave the deadline unchanged. Set `presence.leave_seconds` to change the five-second default and `presence.leave_notice` to change the text displayed each second.
 
-The world stores the selected character's 15 client option bytes when the client sends them. It sends saved options after the inventory on entry and keeps them with the character during the reconnection grace period. Position and inventory persistence are outside this stage.
+The world stores the selected character's 15 client option bytes when the client sends them. It sends saved options after the inventory on entry and keeps them with the character during the reconnection grace period. Inventory persistence is still pending.
+
+### Saving a character's position
+
+On exit the world stops the character on the last reached cell and waits for PostgreSQL to commit the position and the session change together before acknowledging the request. Switching characters and letting a reservation expire also save the final position.
+
+If the world cannot confirm an exit, it closes the connection without sending the `F1 02` reply. A database error also triggers the configured notice. The world retries pending writes and checks the session and character revision before continuing. The retry delay starts at `registry.renew_seconds` and doubles after each failure. The `presence.save_interval_seconds` setting caps every delay, including the first. It defaults to 60 seconds.
+
+If another write changed the stored revision, the world logs the character name and discards its local position. The next login uses the position in PostgreSQL. A replacement session keeps its selection.

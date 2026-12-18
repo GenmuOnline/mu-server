@@ -11,6 +11,14 @@ use super::owners::grace_is_open;
 use super::probe::{Answer, Probe};
 use super::{PresenceLimits, admit_walk, stale_world};
 
+#[tokio::test]
+async fn an_exit_task_panic_refuses_the_exit_without_reporting_a_database_error() {
+    let jobs = Jobs::default();
+    let task = jobs.spawn(async { panic!("simulated exit failure") }).unwrap();
+    assert!(matches!(super::exit_result(task).await, Ok(false)));
+    assert!(jobs.failed.is_cancelled());
+}
+
 #[test]
 fn ignored_walks_do_not_postpone_the_next_accepted_request() {
     let first = Instant::now();
@@ -84,6 +92,7 @@ fn a_world_stops_blocking_logins_when_its_renewal_expires() {
 #[test]
 fn safe_zones_have_a_shorter_grace() {
     let limits = PresenceLimits {
+        save_interval: Duration::from_secs(60),
         ping_wait: Duration::from_secs(3),
         world_stale_after: Duration::from_secs(120),
         reconnect_grace: Duration::from_secs(60),

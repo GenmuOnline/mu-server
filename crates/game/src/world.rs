@@ -94,6 +94,14 @@ impl World {
         }
     }
 
+    /// Checks whether the map and cell allow arrival without changing the world.
+    pub fn validate_arrival(&self, map: MapNumber, cell: Cell) -> Result<(), EnterError> {
+        self.maps
+            .get(&map)
+            .ok_or(EnterError::UnknownMap(map))?
+            .validate_arrival(cell)
+    }
+
     /// Adds a player and appends mutual sightings with players in view.
     pub fn enter(&mut self, arrival: Arrival, facts: &mut Vec<Fact>) -> Result<PlayerId, EnterError> {
         self.maps
@@ -203,11 +211,17 @@ impl Map {
         }
     }
 
+    fn validate_arrival(&self, cell: Cell) -> Result<(), EnterError> {
+        if self.rules.terrain.can_walk(cell) {
+            Ok(())
+        } else {
+            Err(EnterError::BlockedCell { map: self.number, cell })
+        }
+    }
+
     fn enter(&mut self, arrival: Arrival, facts: &mut Vec<Fact>) -> Result<PlayerId, EnterError> {
         let cell = arrival.cell;
-        if !self.rules.terrain.can_walk(cell) {
-            return Err(EnterError::BlockedCell { map: self.number, cell });
-        }
+        self.validate_arrival(cell)?;
         let local = self.players.insert(Player {
             name: arrival.name,
             class: arrival.class,
