@@ -10,6 +10,7 @@ use regex::Regex;
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::classes::grants::StarterGrant;
 use crate::classes::items::StarterItems;
 use crate::classes::{self, ClassContent, ClassData, ClassOverride};
 use crate::items;
@@ -68,6 +69,8 @@ struct ServerSettings {
     visibility_update: Option<VisibilitySetting>,
     #[serde(default, rename = "class")]
     classes: Vec<ClassOverride>,
+    #[serde(default, rename = "starter_grant")]
+    starter_grants: Vec<StarterGrant>,
 }
 
 /// Loads generation content or reports the file and any relevant line of an error.
@@ -93,15 +96,8 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
         max_step_milliseconds,
     } = maps::load(&content)?;
     let class_content = ClassContent::load(&content)?;
-    let mut classes = class_content.data(&maps)?;
+    let classes = class_content.data(&maps)?;
     let items = items::load(&content.join("items.toml"), &classes, None)?;
-    let starter = StarterItems {
-        catalog: &items,
-        durability: items.durability_rules(),
-    };
-    for class in &mut classes {
-        class.starter_items = class.build_starter_items(&starter)?;
-    }
     let mut generation = Generation {
         name,
         protocol,
@@ -115,6 +111,13 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
     if let Some(settings) = settings {
         let source = Arc::new(Source::open(settings.to_owned())?);
         generation.apply_settings(&source, max_step_milliseconds)?;
+    }
+    let starter = StarterItems {
+        catalog: &generation.items,
+        durability: generation.items.durability_rules(),
+    };
+    for class in &mut generation.classes {
+        class.starter_items = class.build_starter_items(&starter)?;
     }
     Ok(generation)
 }
@@ -141,16 +144,10 @@ impl Generation {
 
     fn apply_settings(&mut self, source: &Arc<Source>, max_step_milliseconds: u64) -> Result<(), ContentError> {
         let settings: ServerSettings = source.parse()?;
-        classes::apply_overrides(
-            source,
-            &mut self.classes,
-            &self.maps,
-            StarterItems {
-                catalog: &self.items,
-                durability: self.items.durability_rules(),
-            },
-            settings.classes,
-        )?;
+        classes::apply_overrides(source, &mut self.classes, &self.maps, settings.classes)?;
+        for grant in settings.starter_grants {
+            grant.apply(source, &mut self.classes)?;
+        }
         if let Some(step) = settings.step_milliseconds {
             let step = maps::step_time(source, &step, max_step_milliseconds)?;
             for rules in self.maps.values_mut() {

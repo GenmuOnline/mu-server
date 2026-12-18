@@ -3,7 +3,7 @@ mod support;
 use std::fs;
 use std::path::Path;
 
-use content::{ClassData, ContentError, Generation, load_for_server};
+use content::{ClassData, Generation, load_for_server};
 use game::inventory::equipment::{EquipmentItem, Wearer, validate_equipment};
 use game::items::{ItemInstance, ItemKey, OptionKind, Requirements};
 use support::TestDirectory;
@@ -11,15 +11,15 @@ use support::TestDirectory;
 const SEASON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1");
 const EXAMPLE: &str = include_str!("../../../config/content.example.toml");
 
-fn world(settings: &str) -> Result<Generation, ContentError> {
-    let root = TestDirectory::new().unwrap();
+fn world(settings: &str) -> Result<Generation, Box<dyn std::error::Error>> {
+    let root = TestDirectory::new()?;
     let path = root.path().join("rewards.toml");
-    fs::write(&path, settings).unwrap();
-    load_for_server(Path::new(SEASON), &path)
+    fs::write(&path, settings)?;
+    Ok(load_for_server(Path::new(SEASON), &path)?)
 }
 
-fn class<'a>(world: &'a Generation, name: &str) -> &'a ClassData {
-    world.classes.iter().find(|c| c.key.0 == name).unwrap()
+fn class<'a>(world: &'a Generation, name: &str) -> Option<&'a ClassData> {
+    world.classes.iter().find(|c| c.key.0 == name)
 }
 
 #[test]
@@ -29,8 +29,8 @@ fn the_example_grants_no_extra_items_until_enabled() {
     let enabled = world(&EXAMPLE.replacen("enabled = false", "enabled = true", 1)).unwrap();
     for base in &normal.classes {
         let key = &base.key.0;
-        assert_eq!(class(&example, key).starter_items, base.starter_items);
-        let items = &class(&enabled, key).starter_items;
+        assert_eq!(class(&example, key).unwrap().starter_items, base.starter_items);
+        let items = &class(&enabled, key).unwrap().starter_items;
         if matches!(key.as_str(), "dark_lord" | "fairy_elf") {
             assert_eq!(items.len(), base.starter_items.len() + 2);
             assert_eq!(items[&12].definition.0, "ring_of_warrior_40");
@@ -65,7 +65,7 @@ fn the_fixed_ring_level_selects_the_name_but_both_fingers_require_level_94() {
         });
         gear[11] = gear[10];
         let mut wearer = Wearer {
-            class: &class(&world, "dark_lord").key,
+            class: &class(&world, "dark_lord").unwrap().key,
             promoted: false,
             stats: Requirements {
                 level: 93,
@@ -112,7 +112,7 @@ starter_items = [{ slot = 12, item = "small_shield" }]
             );
         }
     }
-    let knight = &class(&world, "dark_knight").starter_items;
+    let knight = &class(&world, "dark_knight").unwrap().starter_items;
     assert_eq!(knight.len(), 4);
     assert_eq!(knight[&12].definition.0, "small_shield");
     assert_eq!(knight[&22].definition.0, "box_of_luck");
@@ -145,12 +145,26 @@ fn invalid_grants_never_publish_a_partial_kit() {
 
 #[test]
 fn a_catalog_reload_checks_the_grants_before_replacing_any_kits() {
-    let mut world = world("[[starter_grant]]\nenabled = true\nitems = [{ item = 'kris', slot = 0 }]\nclasses=['magic_gladiator']\n[[class]]\nkey = 'magic_gladiator'\nstarter_items = []\n").unwrap();
+    let mut world = world(
+        r#"
+[[starter_grant]]
+enabled = true
+items = [{ item = "kris", slot = 0 }]
+classes = ["magic_gladiator"]
+[[class]]
+key = "magic_gladiator"
+starter_items = []
+"#,
+    )
+    .unwrap();
     let root = TestDirectory::new().unwrap();
     let path = root.path().join("items.toml");
     let catalog = fs::read_to_string(Path::new(SEASON).join("content/items.toml")).unwrap();
     fs::write(&path, catalog.replacen("strength = 39", "strength = 999", 1)).unwrap();
     assert!(world.reload_items(&path).is_err());
-    assert_eq!(class(&world, "magic_gladiator").starter_items[&0].definition.0, "kris");
+    assert_eq!(
+        class(&world, "magic_gladiator").unwrap().starter_items[&0].definition.0,
+        "kris"
+    );
     assert_eq!(world.items.get("kris").unwrap().requirements.strength, 39);
 }

@@ -19,3 +19,22 @@ starter_items = [{ slot = 0, item = "short_sword" }, { slot = 1, item = "small_s
 key = "fairy_elf"
 start_map = 0
 start_cell = { x = 133, y = 127 }
+
+# Starter grants add to a class's equipment only when a new character is created.
+# Enable this block for the listed classes, or omit classes to include everyone.
+# A missing slot selects the first free backpack rectangle. Fixed slots go first.
+[[starter_grant]]
+enabled = false
+classes = ["dark_lord", "fairy_elf"]
+items = [
+    { item = "ring_of_warrior_40" },
+    { item = "ring_of_warrior_80" },
+]
+
+# Add more blocks for other rewards. Each copy gets its own item identity.
+# [[starter_grant]]
+# enabled = true
+# items = [
+#     { item = "box_of_luck", count = 2 },
+#     { item = "kris", slot = 24, level = 3, durability = 9, options = { luck = 1 } },
+# ]
