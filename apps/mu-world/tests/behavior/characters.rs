@@ -305,6 +305,27 @@ async fn a_worn_item_in_the_wrong_slot_prevents_entry(pool: PgPool) {
     knight.client.expect_closed(crate::support::WAIT).await;
 }
 
+#[sqlx::test]
+async fn a_failed_inventory_read_prevents_entry_until_it_can_be_retried(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "unavailable-starter-axe", "", |config| config).await;
+    let mut knight = Player::login(&running, "Player", false).await;
+    create(&mut knight.client, b"Tester", 1, 1).await;
+    sqlx::query("ALTER TABLE items RENAME TO unavailable_items")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    knight.select("Tester").await;
+    assert_eq!(knight.client.receive().await.code(), 0x0d);
+    knight.client.expect_silence(Duration::from_millis(100)).await;
+    sqlx::query("ALTER TABLE unavailable_items RENAME TO items")
+        .execute(&pool)
+        .await
+        .unwrap();
+    enter_with_axe(&mut knight).await;
+}
+
 async fn item_ids(pool: &PgPool) -> Vec<String> {
     sqlx::query_scalar("SELECT id::text FROM items ORDER BY id")
         .fetch_all(pool)
