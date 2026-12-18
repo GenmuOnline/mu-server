@@ -136,9 +136,9 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 
 **Archivos.** `crates/game/src/items/`, `apps/mu-world/src/profile.rs`, `apps/mu-world/src/profile/items.rs`, `crates/protocol/tests/world_messages.rs` y ejemplos en `tests/fixtures/gameserver/`.
 
-- [ ] Fijar para la generación los coeficientes y la durabilidad elegidos tras comparar el cliente, GameServer y repack. Probar redondeos, niveles, excelente, suerte y opciones con resultados independientes. Comparar las 32.768 combinaciones de durabilidad del banco de referencia y clasificar las diferencias.
-- [ ] Traducir la representación de la generación a los siete bytes del cliente. Probar la transformación de las opciones que MyDLL obtiene del ejemplar y la variante de una caja. Contrastar los registros con la captura. Los campos calculados se recomputan a partir de la definición.
-- [ ] Mantener separado el equipo de creación, selección y aparición. Verificar cada formato con datos de su propio mensaje. Repetir `cargo test --locked -p protocol --features client` y las pruebas de `game` y `mu-world`.
+- [x] Fijar para la generación los coeficientes y la durabilidad elegidos tras comparar el cliente, GameServer y repack. Probar redondeos, niveles, excelente, suerte y opciones con resultados independientes. Comparar las 32.768 combinaciones de durabilidad del banco de referencia y clasificar las diferencias.
+- [x] Traducir la representación de la generación a los siete bytes del cliente. Probar la transformación de las opciones que MyDLL obtiene del ejemplar y la variante de una caja. Contrastar los registros con la captura. Los campos calculados se recomputan a partir de la definición.
+- [x] Mantener separado el equipo de creación, selección y aparición. Verificar cada formato con datos de su propio mensaje. Repetir `cargo test --locked -p protocol --features client` y las pruebas de `game` y `mu-world`.
 
 ## C. Guardar la propiedad y mostrar el equipo
 
@@ -211,7 +211,6 @@ Cada tarea incluye los mensajes de `protocols/webzen-1.02i/game/`, el registro e
 
 | Antes de | Punto por resolver |
 |---|---|
-| 7 y 9 | Acordar los valores de ejemplo cuando cliente y repack difieren, en especial los coeficientes de Kris y la durabilidad +12 y +13. |
 | 10 | Aprobar las migraciones concretas y verificar cómo se resolverá una operación cuyo resultado quedó incierto. |
 | 11 | Elegir el equipo inicial editable del Dark Lord. El programa viejo le daba el del Dark Knight por error. |
 | Primer consumo o reparación | Definir la frecuencia de persistencia de consumibles, durabilidad y gastos pequeños contra el juego. Las transferencias y la creación de ítems siguen siendo inmediatas. |
