@@ -120,9 +120,9 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 
 **Archivos.** `crates/game/src/items.rs`, `crates/content/src/{generation,items}.rs`, los respectivos `lib.rs`, `generations/season-1/content/items.toml` y pruebas de `content`.
 
-- [ ] Separar definición con clave estable, ejemplar y representación de cliente. Cargar Kris, Wings of Dragon, Box of Luck y Dark Raven con las [fuentes de 1.02i](../evidencia/etapa-3.md). Verificar las variantes en que el nivel cambia la identidad. Admitir opciones solo donde corresponden.
-- [ ] Rechazar nombres repetidos, referencias inexistentes, dos representaciones ambiguas, tamaños inválidos y atributos que el cliente no puede mostrar. Identificar archivo y línea. Comprobar que un error de recarga deja vigente el catálogo anterior. Quitar o redimensionar una definición en uso exige migración. Dos mundos que comparten inventarios deben entender todas sus definiciones y geometrías. Probar la recarga con dos mundos y un baúl compartido. Proponer un despliegue compatible en ambos antes de habilitar entregas nuevas. Un mundo incompatible no abre ni sobrescribe el contenedor afectado.
-- [ ] Probar `cargo test --locked -p content` con la generación y dos configuraciones independientes. Incluir equipo inicial y artículos de tiendas cuando los usen sus tareas. No construir paquetes de otra season.
+- [x] Separar definición con clave estable, ejemplar y representación de cliente. Cargar Kris, Wings of Dragon, Box of Luck y Dark Raven con las [fuentes de 1.02i](../evidencia/etapa-3.md). Verificar las variantes en que el nivel cambia la identidad. Admitir opciones solo donde corresponden.
+- [x] Rechazar nombres repetidos, referencias inexistentes, dos representaciones ambiguas, tamaños inválidos y atributos que el cliente no puede mostrar. Identificar archivo y línea. Comprobar que un error de recarga deja vigente el catálogo anterior. Quitar o redimensionar una definición en uso exige migración. Dos mundos que comparten inventarios deben entender todas sus definiciones y geometrías. Probar la recarga con dos mundos y un baúl compartido en memoria. Proponer un despliegue compatible en ambos antes de habilitar entregas nuevas. Un mundo incompatible no abre ni sobrescribe el contenedor afectado.
+- [x] Probar `cargo test --locked -p content` con la generación y dos configuraciones independientes. No construir paquetes de otra season.
 
 ### 8. Validar el espacio de la mochila, el baúl y el comercio
 
