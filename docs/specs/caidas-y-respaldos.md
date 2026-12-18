@@ -81,7 +81,7 @@ Leído en el código, sin ejecutar ninguno. La comparación de intervalos y de c
 - Todo pasa por la fila única de cada personaje, en orden (ya decidido).
 - Después de una caída puede quedar un ítem recién levantado sin la experiencia posterior al último guardado confirmado. No duplica nada.
 - **Queda por clasificar** lo que se gana o se gasta de a poco contra el juego, como pociones, flechas, durabilidad y montos chicos de zen al matar un monstruo, reparar, viajar o morir. Para las etapas 3 y 4 se propone guardar en el momento lo que pasa de un jugador a otro, crea un ítem o le cambia el nivel o las opciones. Lo demás podría seguir el calendario del progreso, con el mismo riesgo de perder o recuperar cambios desde la última confirmación. Antes de un comercio se guarda lo pendiente de los dos, como ya se decidió.
-- Con 3000 personajes que cambian en cada intervalo de 60 s se estiman unas 50 escrituras por segundo en promedio. Hay [mediciones aisladas](evidencia/etapa-3.md#prueba-del-sorteo-con-3000-personajes). Falta medir el mundo completo.
+- Con 3000 personajes que cambian en cada intervalo de 60 s se estiman unas 50 escrituras por segundo en promedio. Se midieron [la operación aislada](evidencia/etapa-3.md#prueba-del-sorteo-con-3000-personajes) y [el mundo completo](evidencia/etapa-3.md#espera-del-guardado-periódico-en-el-mundo-completo).
 
 ### 2. Apagado pedido
 Ya decidido: cuenta regresiva, no entra nadie, se guarda lo pendiente y se borran las sesiones ([`subservidores.md`](subservidores.md)). Se agrega:

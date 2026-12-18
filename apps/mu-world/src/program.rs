@@ -83,6 +83,7 @@ enum Reply {
     Continue,
     Nothing,
     Answer(String),
+    Prompt(String),
     Panel(WorldPanel),
     Stop(StopReason),
 }
@@ -92,6 +93,7 @@ impl Reply {
         match self {
             Self::Stop(reason) => return Some(reason),
             Self::Answer(text) => lines.answer(Some(text)),
+            Self::Prompt(question) => lines.prompt(question),
             Self::Panel(panel) => lines.show_panel(move || panel.read()),
             Self::Nothing => lines.answer(None),
             Self::Continue => {}

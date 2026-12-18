@@ -46,6 +46,16 @@ impl Terminal {
         database_url: Option<&str>,
         (level, columns): (&str, u16),
     ) -> Self {
+        Self::start_command(app, CommandBuilder::new(binary), config, database_url, (level, columns))
+    }
+
+    pub(super) fn start_command(
+        app: &str,
+        mut command: CommandBuilder,
+        config: &str,
+        database_url: Option<&str>,
+        (level, columns): (&str, u16),
+    ) -> Self {
         let scratch = Scratch::new(app);
         let config_path = scratch.0.join("server.toml");
         std::fs::write(
@@ -54,7 +64,6 @@ impl Terminal {
         )
         .expect("write terminal test config");
 
-        let mut command = CommandBuilder::new(binary);
         command.arg("--config");
         command.arg(config_path);
         command.cwd(&scratch.0);

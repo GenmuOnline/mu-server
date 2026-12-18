@@ -342,3 +342,24 @@ async fn a_cut_during_an_accepted_countdown_does_not_pause_it_for_confirmation(p
     });
     outage.reopen().await;
 }
+
+#[cfg(unix)]
+#[sqlx::test]
+async fn the_operator_sees_the_warning_even_when_answers_go_to_a_file(pool: PgPool) {
+    let mut command = portable_pty::CommandBuilder::new("sh");
+    command.args(["-c", r#"exec "$@" >answers.txt"#, "sh", PROGRAM]);
+    let mut terminal = Terminal::start_command(
+        "mu-world",
+        command,
+        &config_text(free_address()),
+        Some(&url_of(&pool)),
+        ("error", crate::terminal::COLUMNS),
+    );
+    terminal.expect_prompt(0, "");
+    wait_for_listed(&database_of(&pool).await, |world| world.is_accepting_players).await;
+    let mut outage = crate::support::cut_database_connections(&pool).await;
+    expect_warning(&mut terminal, "shutdown\r");
+    outage.reopen().await;
+    terminal.send("confirm\r");
+    terminal.expect_successful_exit();
+}

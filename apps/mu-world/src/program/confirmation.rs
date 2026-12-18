@@ -59,7 +59,7 @@ impl Confirmation {
             return Request::Execute(command);
         }
         *self = Self::Waiting(command);
-        Request::Respond(Reply::Answer(
+        Request::Respond(Reply::Prompt(
             "Cannot verify database access. Shutting down may lose unsaved progress.\n\
              Type `confirm` to proceed. Any other input cancels shutdown."
                 .into(),
