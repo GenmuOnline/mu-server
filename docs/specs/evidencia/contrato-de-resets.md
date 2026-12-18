@@ -30,3 +30,16 @@
 2. Con un solo motor para todos, el script podía acordarse del jugador anterior y cobrarle distinto al siguiente. Ahora es uno nuevo por reset.
 
 **Tiempos:** 14 a 17 µs reusando el motor, 163 µs con uno nuevo por reset. El ensayo completo, hasta 1,6 s. Una corrida, en la máquina de desarrollo.
+
+## Reglas combinables y continuidad de sesión
+
+El 18 de diciembre de 2026 se ejecutaron con `mlua 0.12.3` y Luau las [reglas del contrato](../resets.md#el-contrato) en un anfitrión aislado. Se probaron cuatro variantes, cinco clases, con y sin VIP y doce contadores previos por combinación. Los contadores fueron 0, 1, 9, 10, 11, 42, 43, 49, 50, 51, 99 y 100. Las 480 evaluaciones de requisitos y resultados de ejemplo pasaron. Ante el tope del ejemplo se comprobó el límite sin aplicar el resultado.
+
+| Variante | Resultado comprobado |
+|---|---|
+| Precio creciente | Mantiene atributos y puntos libres, regresa al pueblo y el precio crece con el número siguiente. |
+| Redistribución | Desde 42 completados propone 64.500 puntos para el número 43. El ejemplo no permite pedir el 44. Con VIP el costo queda en cero. |
+| Progresivo y acumulativo | Desde 9, 10, 49 y 50 completados propone respectivamente 300, 500, 500 y 800 puntos adicionales. Desde 10, con 120 disponibles, la suma da 620 y el destino es la celda actual. |
+| Atributos personalizados | El fragmento reemplazó `reset.result` en la variante anterior. Redujo 601 a 300 y, solo en el Dark Lord, 301 de mando a 150. |
+
+Se comprobó que las cuatro reglas permiten seguir en el mundo según los valores devueltos o los valores por defecto. Las pruebas se limitaron a evaluar las fórmulas. La validación de una operación real, el cobro único, la persistencia y [la presentación en el cliente](resets-mundos-rapidos.md#qué-puede-refrescar-el-cliente-en-el-juego) siguen pendientes.
