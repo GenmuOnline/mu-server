@@ -25,7 +25,6 @@ pub(crate) struct CharacterInventory {
     pub(crate) slots: BTreeMap<u8, CharacterItem>,
     pub(crate) backpack: Inventory<ItemId>,
     pub(crate) zen: u64,
-    pub(crate) locked: bool,
     pub(crate) pending: Option<InventoryOperation>,
 }
 
@@ -87,7 +86,6 @@ impl CharacterInventory {
             slots,
             backpack,
             zen: stored.zen,
-            locked: stored.has_items_locked,
             pending: None,
         })
     }
@@ -97,6 +95,17 @@ impl CharacterInventory {
             &self.catalog,
             self.slots.iter().map(|(&slot, item)| (slot, &item.instance)),
         )
+    }
+
+    pub(crate) fn matches(&self, stored: &StoredInventory) -> bool {
+        self.zen == stored.zen
+            && self.slots.len() == stored.items.len()
+            && stored.items.iter().all(|row| {
+                let Some(item) = wire_slot(row.slot).ok().and_then(|slot| self.slots.get(&slot)) else {
+                    return false;
+                };
+                row.id == item.id && item_instance(row.clone()).is_ok_and(|actual| actual == item.instance)
+            })
     }
 
     pub(crate) fn checked_equipment(&self, character: &StoredCharacter) -> Result<Equipment<'_>, InventoryLoadError> {

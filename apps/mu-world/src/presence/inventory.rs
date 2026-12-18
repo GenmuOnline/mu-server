@@ -6,7 +6,7 @@ use protocol::profiles::webzen_1_02i::game::{MoveItem, MoveItemResult};
 use runtime::{CloseReason, Flow};
 use storage::{
     InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,
-    InventoryResult, ItemId, ItemPosition, ItemSlot, SessionToken,
+    InventoryRejection, InventoryResult, ItemId, ItemPosition, ItemSlot, SessionToken,
 };
 use tracing::warn;
 
@@ -38,7 +38,7 @@ fn refused() -> Flow {
 
 impl PresenceSession {
     pub(crate) async fn move_item(&self, request: MoveItem, open: bool) -> Flow {
-        if !open || request.source_container != 0 || request.target_container != 0 {
+        if request.source_container != 0 || request.target_container != 0 {
             return refused();
         }
         let wait = self.presence.0.limits.database_timeout;
@@ -52,7 +52,10 @@ impl PresenceSession {
             let Some(Playing::Active(played)) = session.as_ref() else {
                 return Flow::Close(CloseReason::Refused);
             };
-            presence.commit_drop(played, token, request).await
+            let Some(plan) = prepare(played, &request, !open) else {
+                return refused();
+            };
+            presence.commit_drop(played, token, plan).await
         });
         match task {
             Some(task) => task.await.unwrap_or(Flow::Close(CloseReason::Refused)),
@@ -62,10 +65,7 @@ impl PresenceSession {
 }
 
 impl Presence {
-    async fn commit_drop(&self, played: &Played, token: SessionToken, request: MoveItem) -> Flow {
-        let Some(plan) = prepare(played, &request) else {
-            return refused();
-        };
+    async fn commit_drop(&self, played: &Played, token: SessionToken, plan: DropPlan) -> Flow {
         let database = &self.0.database;
         let wait = self.0.limits.database_timeout;
         let id = match database_deadline(wait, "inventory operation id", database.new_operation_id()).await {
@@ -87,24 +87,34 @@ impl Presence {
         let result = database_deadline(
             wait,
             "move item",
-            database.apply_inventory_operation(&operation, &owners),
+            database.apply_checked_inventory_operation(&operation, &owners, |inventories| {
+                let [stored] = inventories else { return false };
+                played.inventory.state.lock().is_ok_and(|state| state.matches(stored))
+            }),
         )
         .await;
         match result {
             Ok(InventoryResult::Resolved(InventoryOutcome::Applied { .. })) => self.publish_move(played, plan),
+            Ok(InventoryResult::Resolved(InventoryOutcome::Rejected(
+                InventoryRejection::StateChanged | InventoryRejection::SlotOccupied,
+            ))) => self.resolve_drop(played, operation, plan).await,
             Ok(InventoryResult::Resolved(InventoryOutcome::Rejected(_))) => refused(),
             Ok(InventoryResult::NotPlaying | InventoryResult::IdConflict) => Flow::Close(CloseReason::Refused),
             Err(error) => {
                 warn!(%error, ?id, "checking uncertain item move");
-                if let Ok(mut state) = played.inventory.state.lock() {
-                    state.pending = Some(operation);
-                }
-                match self.reconcile_inventory(played).await {
-                    Some(true) => reply(plan.response),
-                    Some(false) => refused(),
-                    None => Flow::Close(CloseReason::Refused),
-                }
+                self.resolve_drop(played, operation, plan).await
             }
+        }
+    }
+
+    async fn resolve_drop(&self, played: &Played, operation: InventoryOperation, plan: DropPlan) -> Flow {
+        if let Ok(mut state) = played.inventory.state.lock() {
+            state.pending = Some(operation);
+        }
+        match self.reconcile_inventory(played).await {
+            Some(Resolution::Applied) => reply(plan.response),
+            Some(Resolution::Unchanged) => refused(),
+            Some(Resolution::Reloaded) | None => Flow::Close(CloseReason::Refused),
         }
     }
 
@@ -123,9 +133,9 @@ impl Presence {
         reply(plan.response)
     }
 
-    pub(super) async fn reconcile_inventory(&self, played: &Played) -> Option<bool> {
+    pub(super) async fn reconcile_inventory(&self, played: &Played) -> Option<Resolution> {
         let Some(operation) = played.inventory.state.lock().ok()?.pending.clone() else {
-            return Some(false);
+            return Some(Resolution::Unchanged);
         };
         let query = self.0.database.reconcile_inventory_operation(&operation);
         let resolved = database_deadline(self.0.limits.database_timeout, "recover inventory", query)
@@ -136,24 +146,41 @@ impl Presence {
         match resolved {
             InventoryReconciliation::NotCommitted => {
                 state.pending = None;
-                Some(false)
+                Some(Resolution::Unchanged)
             }
             InventoryReconciliation::IdConflict => None,
             InventoryReconciliation::Resolved { outcome, inventories } => {
                 let stored = inventories.into_iter().find(|i| i.character == played.character.id)?;
-                let InventoryChange::Move(change) = operation.changes.first()? else {
-                    return None;
-                };
+                let unchanged = state.matches(&stored);
                 let latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
                 latest.checked_equipment(&played.character).ok()?;
-                let applied = matches!(outcome, InventoryOutcome::Applied { .. });
-                if applied {
-                    self.show_changes(played, &latest, *change)?;
-                }
+                self.refresh_equipment(played, &state, &latest)?;
                 *state = latest;
-                Some(applied)
+                Some(match outcome {
+                    InventoryOutcome::Applied { .. } => Resolution::Applied,
+                    InventoryOutcome::Rejected(_) if unchanged => Resolution::Unchanged,
+                    InventoryOutcome::Rejected(_) => Resolution::Reloaded,
+                })
             }
         }
+    }
+
+    fn refresh_equipment(
+        &self,
+        played: &Played,
+        previous: &CharacterInventory,
+        latest: &CharacterInventory,
+    ) -> Option<()> {
+        let before = previous.equipment().ok()?;
+        let after = latest.equipment().ok()?;
+        let mut changes = Vec::new();
+        for (slot, (old, new)) in (0..12).zip(before.into_iter().zip(after)) {
+            let piece = shown_equipment(slot, new).ok()?;
+            if shown_equipment(slot, old).ok()? != piece {
+                changes.push(piece);
+            }
+        }
+        self.show_pieces(played, &after, changes)
     }
 
     fn show_changes(&self, played: &Played, state: &CharacterInventory, change: storage::ItemMove) -> Option<()> {
@@ -164,8 +191,17 @@ impl Presence {
                 changes.push(shown_equipment(index, equipped[usize::from(index)]).ok()?);
             }
         }
+        self.show_pieces(played, &equipped, changes)
+    }
+
+    fn show_pieces(
+        &self,
+        played: &Played,
+        equipped: &crate::profile::items::Equipment<'_>,
+        changes: Vec<[u8; 7]>,
+    ) -> Option<()> {
         if !changes.is_empty() {
-            let equipment = appearance_equipment(&equipped).ok()?;
+            let equipment = appearance_equipment(equipped).ok()?;
             self.0
                 .world
                 .send(ToWorld::EquipmentChanged {
@@ -179,7 +215,13 @@ impl Presence {
     }
 }
 
-fn prepare(played: &Played, request: &MoveItem) -> Option<DropPlan> {
+pub(super) enum Resolution {
+    Applied,
+    Unchanged,
+    Reloaded,
+}
+
+fn prepare(played: &Played, request: &MoveItem, locked: bool) -> Option<DropPlan> {
     let state = played.inventory.state.lock().ok()?;
     let from = CharacterSlot::from_index(request.source_slot)?;
     let to = CharacterSlot::from_index(request.target_slot)?;
@@ -197,7 +239,7 @@ fn prepare(played: &Played, request: &MoveItem) -> Option<DropPlan> {
     let plan = plan_item_move(
         &state.backpack,
         &wearer(character, &class),
-        state.locked,
+        locked,
         ItemMove { from, to },
         |slot| lookup(&state, slot),
     )

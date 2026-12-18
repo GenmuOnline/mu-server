@@ -439,6 +439,21 @@ impl Simulation {
         }
     }
 
+    fn enter_unmanaged(
+        &mut self,
+        arrival: Arrival,
+        player_index: u16,
+        outbox: Outbox,
+        entered: oneshot::Sender<Result<PlayerId, EnterError>>,
+    ) {
+        let output = JoiningOutput {
+            index: VisibleIndex::Unmanaged(player_index),
+            outbox,
+            equipment: crate::profile::EMPTY_APPEARANCE,
+        };
+        self.enter(arrival, output, entered, |_, _| true);
+    }
+
     fn handle(&mut self, message: ToWorld) {
         match message {
             ToWorld::Enter {
@@ -446,14 +461,7 @@ impl Simulation {
                 player_index,
                 outbox,
                 entered,
-            } => {
-                let output = JoiningOutput {
-                    index: VisibleIndex::Unmanaged(player_index),
-                    outbox,
-                    equipment: crate::profile::EMPTY_APPEARANCE,
-                };
-                self.enter(arrival, output, entered, |_, _| true);
-            }
+            } => self.enter_unmanaged(arrival, player_index, outbox, entered),
             ToWorld::Join {
                 arrival,
                 slot,
