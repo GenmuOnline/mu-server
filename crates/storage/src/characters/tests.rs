@@ -451,6 +451,7 @@ async fn create_with_items(
             session.1,
             owner,
             crate::NewCharacterWithItems {
+                receipt: database.new_character_creation_receipt().await?,
                 character: &starter(name),
                 slots: 1,
                 items,
@@ -583,7 +584,7 @@ async fn a_lost_starter_commit_acknowledgment_uses_the_exact_recorded_grant(pool
     let uncommitted = database.new_operation_id().await.unwrap();
     assert_eq!(
         database
-            .complete_character_creation(Some(uncommitted), character.clone(), lost_acknowledgment())
+            .complete_character_creation(Some(uncommitted), owner, character.clone(), lost_acknowledgment())
             .await,
         Err(crate::StorageError::Unavailable("connection lost after COMMIT".into()))
     );
@@ -591,6 +592,7 @@ async fn a_lost_starter_commit_acknowledgment_uses_the_exact_recorded_grant(pool
         database
             .complete_character_creation(
                 Some(crate::OperationId(operation)),
+                owner,
                 character.clone(),
                 lost_acknowledgment()
             )
@@ -607,4 +609,71 @@ async fn a_lost_starter_commit_acknowledgment_uses_the_exact_recorded_grant(pool
             .len(),
         1
     );
+}
+
+#[sqlx::test]
+async fn a_creation_receipt_survives_the_loss_of_the_write_future(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (run, _, token) = replaced_session(&database, owner).await;
+    let receipt = database.new_character_creation_receipt().await.unwrap();
+    assert_eq!(
+        database.recover_character_creation(receipt, owner).await.unwrap(),
+        crate::CharacterCreationRecovery::NotCommitted
+    );
+    let (confirmed, abandoned) = tokio::sync::oneshot::channel();
+    let write = async {
+        create_without_reply(&database, (owner, run, token), receipt).await;
+        confirmed.send(()).unwrap();
+        std::future::pending::<()>().await;
+    };
+    tokio::select! {
+        () = write => panic!("the write result should be lost"),
+        abandoned = abandoned => abandoned.unwrap(),
+    }
+
+    let recovered = database.recover_character_creation(receipt, owner).await.unwrap();
+    let crate::CharacterCreationRecovery::Created(character) = recovered else {
+        panic!("the receipt should recover the confirmed creation");
+    };
+    assert_eq!(
+        (character.name.as_str(), character.slot, character.level),
+        ("Anna", 0, 1)
+    );
+    sqlx::query("UPDATE characters SET slot = 2, level = 5 WHERE id = $1")
+        .bind(character.id.0)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        database.recover_character_creation(receipt, owner).await.unwrap(),
+        crate::CharacterCreationRecovery::Created(character)
+    );
+    database.delete_character(owner, "Anna").await.unwrap();
+    assert_eq!(database.purge_deleted_characters(0).await.unwrap(), 1);
+    assert_eq!(
+        database.recover_character_creation(receipt, owner).await.unwrap(),
+        crate::CharacterCreationRecovery::Unknown
+    );
+}
+
+async fn create_without_reply(
+    database: &Database,
+    (owner, run, token): (AccountId, crate::RunId, crate::SessionToken),
+    receipt: crate::CharacterCreationReceipt,
+) {
+    database
+        .create_character_with_items_in_session(
+            run,
+            token,
+            owner,
+            crate::NewCharacterWithItems {
+                receipt,
+                character: &starter("Anna"),
+                slots: 5,
+                items: &[starting_item(crate::ItemSlot::Equipment(1))],
+            },
+        )
+        .await
+        .unwrap();
 }

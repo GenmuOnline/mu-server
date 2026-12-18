@@ -1,9 +1,9 @@
 use sqlx::PgConnection;
 
+use super::{CharacterCreationRecovery, SummaryRow};
 use crate::error::classify;
 use crate::items::insert_item;
-use crate::operations::lock_operation;
-use crate::{CharacterId, Database, NewItem, OperationId, StorageError};
+use crate::{AccountId, CharacterId, NewItem, OperationId, StorageError};
 
 pub(super) async fn grant_starter_items(
     connection: &mut PgConnection,
@@ -17,7 +17,10 @@ pub(super) async fn grant_starter_items(
     }
     sqlx::query!(
         "INSERT INTO applied_operations (id, kind, character_ids, command, outcome, created_items)
-         VALUES ($1, 'starter_items', ARRAY[$2::bigint], '', 'applied', $3)",
+         SELECT $1, 'starter_items', ARRAY[id],
+                convert_to(jsonb_build_object('slot', slot, 'class', class, 'level', level, 'is_blocked', is_blocked)::text, 'UTF8'),
+                'applied', $3
+         FROM characters WHERE id = $2",
         operation.0,
         character.0,
         &created,
@@ -28,25 +31,49 @@ pub(super) async fn grant_starter_items(
     Ok(())
 }
 
-pub(super) async fn creation_committed(
-    database: &Database,
+pub(super) async fn recover_creation(
+    connection: &mut PgConnection,
     operation: OperationId,
-    character: CharacterId,
-) -> Result<bool, StorageError> {
-    let mut transaction = database.lock_transaction("recover_character_creation").await?;
-    lock_operation(&mut transaction, operation).await?;
-    let committed = sqlx::query_scalar!(
-        r#"SELECT EXISTS (
-               SELECT 1 FROM applied_operations
-               WHERE id = $1 AND kind = 'starter_items' AND character_ids = ARRAY[$2::bigint] AND outcome = 'applied'
-           ) AS "committed!""#,
+    account: AccountId,
+) -> Result<CharacterCreationRecovery, StorageError> {
+    let recorded = sqlx::query!(
+        r#"SELECT characters.id AS "id?", characters.name AS "name?", original.slot AS "slot?",
+                  original.class AS "class?", original.level AS "level?", original.is_blocked AS "is_blocked?"
+           FROM applied_operations AS operations
+           LEFT JOIN characters ON characters.id = operations.character_ids[1]
+              AND characters.account_id = $2 AND characters.deleted_at IS NULL
+           LEFT JOIN LATERAL jsonb_to_record(NULLIF(convert_from(operations.command, 'UTF8'), '')::jsonb)
+               AS original(slot smallint, class text, level integer, is_blocked boolean) ON true
+           WHERE operations.id = $1 AND operations.kind = 'starter_items' AND operations.outcome = 'applied'"#,
         operation.0,
-        character.0,
+        account.0,
     )
-    .fetch_one(&mut *transaction)
+    .fetch_optional(connection)
     .await
     .map_err(|error| classify("recover_character_creation", &error))?;
-    Ok(committed)
+    let Some(recorded) = recorded else {
+        return Ok(CharacterCreationRecovery::NotCommitted);
+    };
+    let (Some(id), Some(name), Some(slot), Some(class), Some(level), Some(is_blocked)) = (
+        recorded.id,
+        recorded.name,
+        recorded.slot,
+        recorded.class,
+        recorded.level,
+        recorded.is_blocked,
+    ) else {
+        return Ok(CharacterCreationRecovery::Unknown);
+    };
+    SummaryRow {
+        id,
+        name,
+        slot,
+        class,
+        level,
+        is_blocked,
+    }
+    .read()
+    .map(CharacterCreationRecovery::Created)
 }
 
 pub(super) async fn purge_items(connection: &mut PgConnection, characters: &[i64]) -> Result<(), StorageError> {

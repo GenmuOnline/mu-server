@@ -495,6 +495,7 @@ async fn grant_starter_item(
             token,
             owner,
             crate::NewCharacterWithItems {
+                receipt: database.new_character_creation_receipt().await?,
                 character: &crate::characters::tests::starter("Anna"),
                 slots: 5,
                 items: &[kris(HAND)],

@@ -52,8 +52,13 @@ pub struct NewCharacter {
     pub position_y: u8,
 }
 
+/// Identifies a single request to create a character and grant starting items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CharacterCreationReceipt(OperationId);
+
 #[derive(Debug)]
 pub struct NewCharacterWithItems<'a> {
+    pub receipt: CharacterCreationReceipt,
     pub character: &'a NewCharacter,
     pub slots: u8,
     pub items: &'a [NewItem],
@@ -91,6 +96,14 @@ pub enum Creation {
     NameTaken,
     NoFreeSlot,
     SessionGone,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CharacterCreationRecovery {
+    Created(CharacterSummary),
+    NotCommitted,
+    /// A receipt exists and its character summary is unavailable to this account.
+    Unknown,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -176,16 +189,8 @@ impl Database {
         character: &NewCharacter,
         slots: u8,
     ) -> Result<Creation, StorageError> {
-        self.create_character_with_authority(
-            CreationAuthority::Account,
-            account,
-            NewCharacterWithItems {
-                character,
-                slots,
-                items: &[],
-            },
-        )
-        .await
+        self.create_character_with_authority((account, CreationAuthority::Account), character, slots, &[])
+            .await
     }
 
     /// Creates a character while the token owns the account.
@@ -196,16 +201,24 @@ impl Database {
         character: &NewCharacter,
         slots: u8,
     ) -> Result<Creation, StorageError> {
-        self.create_character_with_authority(
-            CreationAuthority::Session(token),
-            account,
-            NewCharacterWithItems {
-                character,
-                slots,
-                items: &[],
-            },
-        )
-        .await
+        self.create_character_with_authority((account, CreationAuthority::Session(token)), character, slots, &[])
+            .await
+    }
+
+    /// Allocates a receipt before starting the transaction that creates the character.
+    pub async fn new_character_creation_receipt(&self) -> Result<CharacterCreationReceipt, StorageError> {
+        self.new_operation_id().await.map(CharacterCreationReceipt)
+    }
+
+    /// Resolves a receipt after the creation attempt returns or is cancelled.
+    pub async fn recover_character_creation(
+        &self,
+        receipt: CharacterCreationReceipt,
+        account: AccountId,
+    ) -> Result<CharacterCreationRecovery, StorageError> {
+        let mut transaction = self.lock_transaction("recover_character_creation").await?;
+        lock_operation(&mut transaction, receipt.0).await?;
+        equipment::recover_creation(&mut transaction, receipt.0, account).await
     }
 
     /// Creates a character and grants its starting items in the current world run.
@@ -216,42 +229,49 @@ impl Database {
         account: AccountId,
         draft: NewCharacterWithItems<'_>,
     ) -> Result<Creation, StorageError> {
-        let operation = self.new_operation_id().await?;
-        self.create_character_with_authority(CreationAuthority::World { run, token, operation }, account, draft)
+        let authority = CreationAuthority::World {
+            run,
+            token,
+            operation: draft.receipt.0,
+        };
+        self.create_character_with_authority((account, authority), draft.character, draft.slots, draft.items)
             .await
     }
 
     async fn create_character_with_authority(
         &self,
-        authority: CreationAuthority,
-        account: AccountId,
-        draft: NewCharacterWithItems<'_>,
+        (account, authority): (AccountId, CreationAuthority),
+        character: &NewCharacter,
+        slots: u8,
+        items: &[NewItem],
     ) -> Result<Creation, StorageError> {
         let operation = authority.operation();
         let mut transaction = self.lock_transaction("create_character").await?;
         if !authority.lock(&mut transaction, account).await? {
             return Ok(Creation::SessionGone);
         }
-        let Some(slot) = free_slot(&mut transaction, account, draft.slots).await? else {
+        let Some(slot) = free_slot(&mut transaction, account, slots).await? else {
             return Ok(Creation::NoFreeSlot);
         };
-        let Some(created) = insert_character(&mut transaction, account, slot, draft.character).await? else {
+        let Some(created) = insert_character(&mut transaction, account, slot, character).await? else {
             return Ok(Creation::NameTaken);
         };
         let created = created.read()?;
         if let Some(operation) = operation {
-            equipment::grant_starter_items(&mut transaction, operation, created.id, draft.items).await?;
+            equipment::grant_starter_items(&mut transaction, operation, created.id, items).await?;
         }
         let commit = transaction
             .commit()
             .await
             .map_err(|error| classify("create_character", &error));
-        self.complete_character_creation(operation, created, commit).await
+        self.complete_character_creation(operation, account, created, commit)
+            .await
     }
 
     async fn complete_character_creation(
         &self,
         operation: Option<OperationId>,
+        account: AccountId,
         created: CharacterSummary,
         commit: Result<(), StorageError>,
     ) -> Result<Creation, StorageError> {
@@ -259,7 +279,10 @@ impl Database {
             return Ok(Creation::Created(created));
         };
         if let (Some(operation), StorageError::Unavailable(_)) = (operation, &error)
-            && equipment::creation_committed(self, operation, created.id).await?
+            && let CharacterCreationRecovery::Created(recovered) = self
+                .recover_character_creation(CharacterCreationReceipt(operation), account)
+                .await?
+            && recovered.id == created.id
         {
             return Ok(Creation::Created(created));
         }

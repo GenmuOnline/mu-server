@@ -1,0 +1,69 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT characters.id AS \"id?\", characters.name AS \"name?\", original.slot AS \"slot?\",\n                  original.class AS \"class?\", original.level AS \"level?\", original.is_blocked AS \"is_blocked?\"\n           FROM applied_operations AS operations\n           LEFT JOIN characters ON characters.id = operations.character_ids[1]\n              AND characters.account_id = $2 AND characters.deleted_at IS NULL\n           LEFT JOIN LATERAL jsonb_to_record(NULLIF(convert_from(operations.command, 'UTF8'), '')::jsonb)\n               AS original(slot smallint, class text, level integer, is_blocked boolean) ON true\n           WHERE operations.id = $1 AND operations.kind = 'starter_items' AND operations.outcome = 'applied'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "slot?",
+        "type_info": "Int2",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "class?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "level?",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "is_blocked?",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "92897b07619a1cf72bf7a107d3431e9783d694a6271cb8df74b5761c0447cd57"
+}
