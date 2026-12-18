@@ -1,134 +1,165 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::path::PathBuf;
 
-use game::inventory::equipment::{EquipmentItem, Wearer, validate_equipment};
+use game::inventory::equipment::{EquipmentError, EquipmentItem, Wearer, validate_equipment};
 use game::inventory::{CharacterSlot, Grid, Inventory, Size};
-use game::items::{DurabilityRules, ItemCatalog, ItemInstance, ItemKey, OptionKind, Requirements};
-use serde::Deserialize;
-use toml::Spanned;
+use game::items::{ItemCatalog, ItemInstance, Requirements};
 
 use super::ClassData;
-use crate::{ContentError, Source};
+use crate::{ContentError, StarterAddition};
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct StarterRecord {
-    slot: Option<u8>,
-    count: Option<u8>,
-    item: String,
-    #[serde(default)]
-    level: u8,
-    durability: Option<u8>,
-    #[serde(default)]
-    options: BTreeMap<String, u8>,
-}
-
-pub(super) type StarterRecords = Spanned<Vec<Spanned<StarterRecord>>>;
-
-#[derive(Debug, Clone)]
-pub(super) struct StarterKit {
-    source: Arc<Source>,
-    records: StarterRecords,
-}
-
-impl StarterKit {
-    pub(super) fn new(source: &Arc<Source>, records: &StarterRecords) -> Self {
-        Self {
-            source: source.clone(),
-            records: records.clone(),
-        }
-    }
-}
-
-pub(crate) struct StarterItems<'a> {
-    pub(crate) catalog: &'a ItemCatalog,
-    pub(crate) durability: &'a DurabilityRules,
-}
-
-impl StarterItems<'_> {
-    pub(super) fn load<'a>(
-        &self,
-        class: &ClassData,
-        kits: impl Iterator<Item = &'a StarterKit> + Clone,
-    ) -> Result<BTreeMap<u8, ItemInstance>, ContentError> {
-        let entries = kits.flat_map(|kit| kit.records.get_ref().iter().map(move |record| (kit, record)));
-        let fixed = entries.clone().filter(|(_, r)| r.get_ref().slot.is_some());
-        let automatic = entries.filter(|(_, r)| r.get_ref().slot.is_none());
-        let mut placed = KitPlacement::new();
-        let mut worn = None;
-        for (kit, record) in fixed.chain(automatic) {
-            let error = |reason| kit.source.wrong(record, reason);
-            let configured = record.get_ref();
-            let (item, size) = self.instance(configured).map_err(error)?;
-            let count = configured
-                .quantity()
-                .map_err(|reason| kit.source.wrong(record, reason))?;
-            let Some(slot) = configured.slot else {
-                placed.pack(&item, size, count).map_err(error)?;
-                continue;
-            };
-            if let CharacterSlot::Equipment(_) = placed.at(slot, item, size).map_err(error)? {
-                worn = Some(kit);
-            }
-        }
-        if let Some(kit) = worn {
-            self.check_equipment(class, kit, &placed.items)?;
-        }
-        Ok(placed.items)
+impl StarterAddition {
+    fn error(&self, reason: impl std::fmt::Display) -> ContentError {
+        ContentError::new(
+            &self.file,
+            self.line,
+            format!("{} starter item {}: {reason}", self.class.0, self.item.0),
+        )
     }
 
-    fn check_equipment(
-        &self,
-        class: &ClassData,
-        kit: &StarterKit,
-        items: &BTreeMap<u8, ItemInstance>,
-    ) -> Result<(), ContentError> {
-        let equipment = std::array::from_fn(|slot| {
-            let instance = items.get(&u8::try_from(slot).ok()?)?;
-            let definition = self.catalog.get(&instance.definition.0)?;
-            Some(EquipmentItem { definition, instance })
-        });
-        validate_equipment(&equipment, &wearer(class)).map_err(|error| {
-            kit.source
-                .wrong(&kit.records, format!("{} starter equipment: {error}", class.key.0))
-        })
-    }
-
-    fn instance(&self, record: &StarterRecord) -> Result<(ItemInstance, Size), String> {
-        let options = record
-            .options
-            .iter()
-            .map(|(key, &rank)| {
-                let kind = OptionKind::from_key(key).ok_or_else(|| format!("unknown item option {key:?}"))?;
-                Ok::<_, String>((kind, rank))
-            })
-            .collect::<Result<_, _>>()?;
+    fn instance(&self, catalog: &ItemCatalog) -> Result<(ItemInstance, Size), ContentError> {
         let mut item = ItemInstance {
-            definition: ItemKey(record.item.clone()),
-            level: record.level,
-            durability: record.durability.unwrap_or_default(),
-            options,
+            definition: self.item.clone(),
+            level: self.level,
+            durability: self.durability.unwrap_or_default(),
+            options: self.options.clone(),
         };
-        let definition = self
-            .catalog
-            .validate_instance(&item)
-            .map_err(|error| error.to_string())?;
+        let definition = catalog.validate_instance(&item).map_err(|e| self.error(e))?;
         let attributes = definition
-            .attributes(&item, self.durability)
-            .map_err(|error| error.to_string())?;
-        if let Some(durability) = record.durability {
+            .attributes(&item, catalog.durability_rules())
+            .map_err(|e| self.error(e))?;
+        if let Some(durability) = self.durability {
             if u16::from(durability) > attributes.max_durability {
-                return Err(format!(
+                return Err(self.error(format!(
                     "durability {durability} exceeds the maximum for {}",
-                    record.item
-                ));
+                    self.item.0
+                )));
             }
         } else {
-            item.durability = u8::try_from(attributes.max_durability)
-                .map_err(|_| format!("maximum durability of {} exceeds the client range", record.item))?;
+            item.durability = u8::try_from(attributes.max_durability).map_err(|_| {
+                self.error(format!(
+                    "maximum durability of {} exceeds the client range",
+                    self.item.0
+                ))
+            })?;
         }
         let [width, height] = definition.size;
         Ok((item, Size { width, height }))
+    }
+}
+
+pub(super) struct KitPlacement {
+    pub(super) items: BTreeMap<u8, ItemInstance>,
+    pub(super) origins: BTreeMap<u8, (PathBuf, usize)>,
+    backpack: Inventory<u8>,
+}
+
+impl KitPlacement {
+    pub(super) fn build<'a>(
+        class: &ClassData,
+        catalog: &ItemCatalog,
+        entries: impl Iterator<Item = &'a StarterAddition> + Clone,
+    ) -> Result<Self, ContentError> {
+        let mut placed = Self {
+            items: BTreeMap::new(),
+            origins: BTreeMap::new(),
+            backpack: Inventory::new(Grid::backpack()),
+        };
+        let fixed = entries.clone().filter(|entry| entry.slot.is_some());
+        let automatic = entries.filter(|entry| entry.slot.is_none());
+        for entry in fixed.chain(automatic) {
+            let (item, size) = entry.instance(catalog)?;
+            if let Some(slot) = entry.slot {
+                placed.reserve(entry, slot, size)?;
+                placed.insert(slot, item, entry);
+            } else {
+                placed.pack(entry, item, size)?;
+            }
+        }
+        placed.check_equipment(class, catalog)?;
+        Ok(placed)
+    }
+
+    fn insert(&mut self, slot: u8, item: ItemInstance, entry: &StarterAddition) {
+        self.items.insert(slot, item);
+        self.origins.insert(slot, (entry.file.clone(), entry.line));
+    }
+
+    fn reserve(&mut self, entry: &StarterAddition, slot: u8, size: Size) -> Result<(), ContentError> {
+        if entry.count.get() > 1 {
+            return Err(entry.error("omit slot when count exceeds one"));
+        }
+        if let Some((file, line)) = self.origins.get(&slot) {
+            return Err(entry.error(format!(
+                "duplicate starter slot {slot}, first set at {}:{line}",
+                file.display()
+            )));
+        }
+        let location =
+            CharacterSlot::from_index(slot).ok_or_else(|| entry.error(format!("invalid starter slot {slot}")))?;
+        if let CharacterSlot::Backpack(cell) = location {
+            let position = Grid::backpack().position(cell).map_err(|e| entry.error(e))?;
+            let error = |e| entry.error(format!("starter slot {slot}: {e}"));
+            let blocked = self.backpack.overlapping(position, size).map_err(error)?.min();
+            if let Some((file, line)) = blocked.and_then(|id| self.origins.get(&id)) {
+                return Err(entry.error(format!(
+                    "starter slot {slot} overlaps item at {}:{line}",
+                    file.display()
+                )));
+            }
+            self.backpack.place(slot, position, size).map_err(error)?;
+        }
+        Ok(())
+    }
+
+    fn pack(&mut self, entry: &StarterAddition, item: ItemInstance, size: Size) -> Result<(), ContentError> {
+        let grid = Grid::backpack();
+        let mut count = entry.count.get();
+        for slot in 12..=75 {
+            let position = grid.position(slot - 12).map_err(|e| entry.error(e))?;
+            if self.backpack.place(slot, position, size).is_err() {
+                continue;
+            }
+            self.insert(slot, item.clone(), entry);
+            count -= 1;
+            if count == 0 {
+                return Ok(());
+            }
+        }
+        Err(entry.error(format!("not enough backpack space for {}", item.definition.0)))
+    }
+
+    fn check_equipment(&self, class: &ClassData, catalog: &ItemCatalog) -> Result<(), ContentError> {
+        let Some((_, first)) = self.origins.first_key_value() else {
+            return Ok(());
+        };
+        let equipment = std::array::from_fn(|slot| {
+            let instance = self.items.get(&u8::try_from(slot).ok()?)?;
+            let definition = catalog.get(&instance.definition.0)?;
+            Some(EquipmentItem { definition, instance })
+        });
+        validate_equipment(&equipment, &wearer(class)).map_err(|error| {
+            let slot = match &error {
+                EquipmentError::WrongSlot(slot)
+                | EquipmentError::UnmetRequirements(slot)
+                | EquipmentError::CompanionWithoutLife(slot)
+                | EquipmentError::WrongClass(slot) => *slot,
+                EquipmentError::IncompatibleHands => 1,
+                EquipmentError::InvalidItem(cause) => self
+                    .items
+                    .iter()
+                    .find(|(_, item)| item.definition == cause.key)
+                    .map_or(0, |(&index, _)| index),
+            };
+            let (file, line) = self.origins.get(&slot).unwrap_or(first);
+            let mut message = format!("{} starter equipment: {error}", class.key.0);
+            if matches!(error, EquipmentError::IncompatibleHands)
+                && let Some((other, row)) = self.origins.get(&0)
+            {
+                message.push_str(&format!(" (other hand at {}:{row})", other.display()));
+            }
+            ContentError::new(file, *line, message)
+        })
     }
 }
 
@@ -144,60 +175,5 @@ fn wearer(class: &ClassData) -> Wearer<'_> {
             energy: class.energy,
             command: class.command,
         },
-    }
-}
-
-impl StarterRecord {
-    fn quantity(&self) -> Result<u8, &'static str> {
-        match (self.slot, self.count.unwrap_or(1)) {
-            (_, 0) => Err("starter count cannot be zero"),
-            (Some(_), 2..) => Err("omit slot when count exceeds one"),
-            (_, count) => Ok(count),
-        }
-    }
-}
-
-struct KitPlacement {
-    items: BTreeMap<u8, ItemInstance>,
-    backpack: Inventory<u8>,
-}
-
-impl KitPlacement {
-    fn new() -> Self {
-        Self {
-            items: BTreeMap::new(),
-            backpack: Inventory::new(Grid::backpack()),
-        }
-    }
-
-    fn at(&mut self, slot: u8, item: ItemInstance, size: Size) -> Result<CharacterSlot, String> {
-        if self.items.contains_key(&slot) {
-            return Err(format!("duplicate starter slot {slot}"));
-        }
-        let location = CharacterSlot::from_index(slot).ok_or_else(|| format!("invalid starter slot {slot}"))?;
-        if let CharacterSlot::Backpack(cell) = location {
-            let position = Grid::backpack().position(cell).map_err(|e| e.to_string())?;
-            self.backpack
-                .place(slot, position, size)
-                .map_err(|e| format!("starter slot {slot}: {e}"))?;
-        }
-        self.items.insert(slot, item);
-        Ok(location)
-    }
-
-    fn pack(&mut self, item: &ItemInstance, size: Size, mut count: u8) -> Result<(), String> {
-        let grid = Grid::backpack();
-        for slot in 12..=75 {
-            let position = grid.position(slot - 12).map_err(|e| e.to_string())?;
-            if self.backpack.place(slot, position, size).is_err() {
-                continue;
-            }
-            self.items.insert(slot, item.clone());
-            count -= 1;
-            if count == 0 {
-                return Ok(());
-            }
-        }
-        Err(format!("not enough backpack space for {}", item.definition.0))
     }
 }

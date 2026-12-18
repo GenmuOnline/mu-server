@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU8;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
 use game::items::ItemCatalog;
@@ -11,11 +10,10 @@ use serde::Deserialize;
 use toml::Spanned;
 
 use crate::classes::grants::StarterGrant;
-use crate::classes::items::StarterItems;
 use crate::classes::{self, ClassContent, ClassData, ClassOverride};
 use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
-use crate::{ContentError, Source};
+use crate::{ContentError, Source, StarterAddition};
 
 /// Rules and starting data for one generation of the game.
 #[derive(Debug)]
@@ -109,40 +107,51 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
         characters: load_characters(&content)?,
     };
     if let Some(settings) = settings {
-        let source = Arc::new(Source::open(settings.to_owned())?);
+        let source = Source::open(settings.to_owned())?;
         generation.apply_settings(&source, max_step_milliseconds)?;
     }
-    let starter = StarterItems {
-        catalog: &generation.items,
-        durability: generation.items.durability_rules(),
-    };
-    for class in &mut generation.classes {
-        class.starter_items = class.build_starter_items(&starter)?;
-    }
+    rebuild_kits(&mut generation.classes, &generation.items)?;
     Ok(generation)
 }
 
+fn rebuild_kits(classes: &mut [ClassData], catalog: &ItemCatalog) -> Result<(), ContentError> {
+    for class in classes {
+        class.rebuild_starter_items(catalog)?;
+    }
+    Ok(())
+}
+
 impl Generation {
+    /// Prepares every class using the configured kits and only the supplied additions.
+    pub fn starter_classes(&self, additions: &[StarterAddition]) -> Result<Vec<ClassData>, ContentError> {
+        let mut classes = self.classes.clone();
+        for class in &mut classes {
+            class.starter_additions.clear();
+        }
+        for entry in additions {
+            let class = classes
+                .iter_mut()
+                .find(|class| class.key == entry.class)
+                .ok_or_else(|| {
+                    ContentError::new(&entry.file, entry.line, format!("unknown class {:?}", entry.class.0))
+                })?;
+            class.starter_additions.push(entry.clone());
+        }
+        rebuild_kits(&mut classes, &self.items)?;
+        Ok(classes)
+    }
+
     /// Reloads the catalog and rebuilds starter kits after verifying them against the changes.
     pub fn reload_items(&mut self, file: &Path) -> Result<(), ContentError> {
         let items = items::load(file, &self.classes, Some(&self.items))?;
-        let starter = StarterItems {
-            catalog: &items,
-            durability: items.durability_rules(),
-        };
-        let kits = self
-            .classes
-            .iter()
-            .map(|class| class.build_starter_items(&starter))
-            .collect::<Result<Vec<_>, _>>()?;
-        for (class, kit) in self.classes.iter_mut().zip(kits) {
-            class.starter_items = kit;
-        }
+        let mut classes = self.classes.clone();
+        rebuild_kits(&mut classes, &items)?;
+        self.classes = classes;
         self.items = items;
         Ok(())
     }
 
-    fn apply_settings(&mut self, source: &Arc<Source>, max_step_milliseconds: u64) -> Result<(), ContentError> {
+    fn apply_settings(&mut self, source: &Source, max_step_milliseconds: u64) -> Result<(), ContentError> {
         let settings: ServerSettings = source.parse()?;
         classes::apply_overrides(source, &mut self.classes, &self.maps, settings.classes)?;
         for grant in settings.starter_grants {

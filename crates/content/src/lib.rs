@@ -14,6 +14,7 @@ use thiserror::Error;
 use toml::Spanned;
 
 pub use classes::ClassData;
+pub use classes::grants::StarterAddition;
 pub use generation::{CharacterRules, Generation, load, load_for_server};
 
 /// A generation or settings file could not be read or contained invalid data.

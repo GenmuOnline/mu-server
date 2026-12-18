@@ -239,6 +239,15 @@ fn later_fixed_items_keep_their_places() {
     let (source, line) = lord.starter_origin(13).unwrap();
     assert!(source.ends_with("rewards.toml"));
     assert_eq!(line, 6);
+}
+
+#[test]
+fn removing_additions_restores_the_configured_kit_and_its_origins() {
+    let mut base = world("[[class]]\nkey = 'dark_lord'\nstarter_items = [{item = 'box_of_luck'}]").unwrap();
+    let ring = addition("dark_lord", "ring_of_warrior_40", None);
+    base.classes = base.starter_classes(std::slice::from_ref(&ring)).unwrap();
+    base.classes = base.starter_classes(&[ring]).unwrap();
+    assert_eq!(class(&base, "dark_lord").unwrap().starter_items.len(), 2);
     base.classes = base.starter_classes(&[]).unwrap();
     let restored = class(&base, "dark_lord").unwrap();
     assert_eq!(restored.starter_items.len(), 1);
@@ -337,4 +346,21 @@ fn catalog_reloads_recheck_additions_and_keep_explicit_durability() {
     );
     assert_eq!(base.items.get("kris").unwrap().requirements.strength, 39);
     assert_eq!(class(&base, "magic_gladiator").unwrap().starter_items, active);
+}
+
+#[test]
+fn a_conflicting_weapon_names_both_the_module_and_the_configured_bow() {
+    let mut base = world("[[class]]\nkey = 'fairy_elf'\nstarter_items = [{item = 'short_bow', slot = 1}]").unwrap();
+    let elf = base.classes.iter_mut().find(|c| c.key.0 == "fairy_elf").unwrap();
+    elf.strength = 40;
+    elf.agility = 40;
+    let error = base
+        .starter_classes(&[addition("fairy_elf", "kris", Some(0))])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("rewards.toml:3") && error.contains("welcome.luau:7"),
+        "{error}"
+    );
+    assert!(error.contains("bow"), "{error}");
 }
