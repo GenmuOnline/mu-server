@@ -10,7 +10,7 @@
 
 **Diseño aprobado.** [Servidor](../2026-12-15-servidor-rust-design.md) · [Ítems](../items.md) · [Base de datos](../base-de-datos.md) · [Caídas y pruebas](../caidas-y-respaldos.md) · [Reconexión](../reconexion.md) · [Errores 1 a 3 y 6](../errores-del-1.02i.md) · [Paquetes](../paquetes.md).
 
-**Estado.** Los PR #94 a #98 integraron en `main` el guardado de posición, la salida, la reconexión y la recuperación. Se comprobaron [el traspaso entre mundos y un minuto sin base con 3000 personajes](../evidencia/etapa-3.md#dos-mundos-y-una-misma-cuenta). Quedan el aviso de apagado interactivo, la medición desde cada vencimiento y el trabajo con ítems. Sigue abierta la [prueba de Windows de la etapa 2](../evidencia/etapa-2-windows.md).
+**Estado.** Los PR #94 a #98 integraron en `main` el guardado de posición, la salida, la reconexión y la recuperación. Se comprobaron [el traspaso entre mundos y un minuto sin base con 3000 personajes](../evidencia/etapa-3.md#dos-mundos-y-una-misma-cuenta). Se probó la confirmación de apagado y se midieron los dos primeros vencimientos. Quedan los cambios de atributos, los bienes y el comercio. El siguiente bloque empieza con el catálogo de la tarea 7. Sigue abierta la [prueba de Windows de la etapa 2](../evidencia/etapa-2-windows.md).
 
 ## Orden y alcance
 
@@ -104,14 +104,15 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 
 ### 6. Apagar sin perder a quien está caminando o en reserva
 
-**Archivos.** `apps/mu-world/src/{server.rs,program.rs,supervision.rs,registry.rs,presence.rs,presence/jobs.rs,presence/saves.rs}` y `apps/mu-world/tests/behavior/{crashes,saves/recovery,saves/shutdown}.rs`.
+**Archivos.** `apps/mu-world/src/{server.rs,program.rs,program/confirmation.rs,supervision.rs,registry.rs,presence.rs,presence/jobs.rs,presence/saves.rs}`, `crates/runtime/src/console.rs`, `crates/storage/src/database.rs` y `apps/mu-world/tests/behavior/{console,crashes,saves/recovery,saves/shutdown}.rs`.
 
 - [x] En un apagado pedido, cerrar ingresos, detener acciones, tomar copias finales y vaciar los guardados antes de limpiar sesiones y retirar el mundo. Mantener vivos los trabajos de los desconectados aunque se cancelen sus alarmas. Conservar el límite de apagado y avisar qué personajes quedan pendientes.
 - [x] Acotar el apagado tras una señal externa. Comprobar por separado que el vigilante detecta un bloqueo y que los trabajos de base ya iniciados pueden terminar al apagar.
 - [x] Probar un pánico o bloqueo con un guardado de posición en curso. Verificar que solo se termina lo ya solicitado, sin volver a leer la simulación dañada.
-- [ ] Con PostgreSQL caído, advertir y pedir confirmación al operador en el apagado interactivo. Cuando haya comercio, cancelar intercambios sin confirmar.
+- [x] Con PostgreSQL caído, advertir y pedir confirmación al operador solo al iniciar el apagado interactivo. Una cuenta regresiva aceptada llega al final aunque se corte la conexión.
+- [ ] Cuando haya comercio, cancelar intercambios sin confirmar.
 - [x] Probar `SIGTERM` con un jugador activo y otro en reserva, reiniciar y verificar cada celda. Con `SIGKILL` y base sana cortar antes del primer guardado y justo después de uno periódico. Verificar la última copia confirmada en ambos casos. Documentar el cambio de frecuencia frente al original.
-- [ ] Medir en el mundo completo la espera desde cada vencimiento hasta la confirmación, incluido el primero. Las mediciones aisladas figuran en [la evidencia](../evidencia/etapa-3.md#prueba-aislada-de-la-operación-de-guardado).
+- [x] [Medir en el mundo completo la espera desde cada vencimiento hasta la confirmación](../evidencia/etapa-3.md#espera-del-guardado-periódico-en-el-mundo-completo), incluido el primero. Se midieron los dos primeros con 3000 personajes.
 
 ## B. Qué es un objeto y dónde cabe
 
