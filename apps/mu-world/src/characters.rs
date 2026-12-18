@@ -11,14 +11,13 @@ use protocol::profiles::webzen_1_02i::game::{
 use protocol::profiles::{ReadError, WriteError};
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow};
-use storage::{
-    AccountForLogin, AccountId, Creation, Database, Deletion, NewCharacterWithItems, StorageError, StoredInventory,
-};
+use storage::{AccountForLogin, AccountId, Creation, Database, Deletion, StorageError, StoredInventory};
 use tracing::error;
 
 use crate::character_inventory::{CharacterInventory, InventoryLoadError};
 use crate::config::Config;
 use crate::login::LoginService;
+use crate::presence::CreationFailure;
 use crate::profile::name_fits;
 
 use self::classes::Classes;
@@ -114,7 +113,10 @@ impl CharacterService {
         match self.create_named(session, &name, request.class).await {
             Ok(Some(result)) => reply(result.write(name, appearance, self.encoding)),
             Ok(None) => Flow::Close(CloseReason::Refused),
-            Err(Unavailable) => self.unavailable_with(CreationReply::Refused.write(name, appearance, self.encoding)),
+            Err(CreationProblem::Unavailable) => {
+                self.unavailable_with(CreationReply::Refused.write(name, appearance, self.encoding))
+            }
+            Err(CreationProblem::Unknown) => Flow::Close(CloseReason::Ended),
         }
     }
 
@@ -123,7 +125,7 @@ impl CharacterService {
         session: &CharacterSession<'_>,
         name: &str,
         class: u8,
-    ) -> Result<Option<CreationReply>, Unavailable> {
+    ) -> Result<Option<CreationReply>, CreationProblem> {
         let Some(class) = self.classes.find(class) else {
             return Ok(Some(CreationReply::Refused));
         };
@@ -131,7 +133,10 @@ impl CharacterService {
             return Ok(Some(CreationReply::Refused));
         }
         if class.requires_existing_character() {
-            let characters = self.query(self.database.list_characters(session.account.id)).await?;
+            let characters = self
+                .query(self.database.list_characters(session.account.id))
+                .await
+                .map_err(|Unavailable| CreationProblem::Unavailable)?;
             if !class.allowed_for(&characters) {
                 return Ok(Some(CreationReply::Refused));
             }
@@ -139,29 +144,19 @@ impl CharacterService {
         let character = class.new_character(name);
         let (items, equipment) = class.starter_items(&self.catalog).map_err(|error| {
             error!(%error, "cannot prepare starting items");
-            Unavailable
+            CreationProblem::Unavailable
         })?;
-        let database = self.database.clone();
-        let run = session.presence.run_id();
-        let (token, account, slots) = (session.presence.token(), session.account.id, self.slots);
         let result = session
             .presence
-            .write_character(async move {
-                database
-                    .create_character_with_items_in_session(
-                        run,
-                        token,
-                        account,
-                        NewCharacterWithItems {
-                            character: &character,
-                            slots,
-                            items: &items,
-                        },
-                    )
-                    .await
-            })
+            .create_character(character, self.slots, items)
             .await
-            .map_err(report_failure)?;
+            .map_err(|failure| match failure {
+                CreationFailure::NotCommitted(error) => {
+                    report_failure(error);
+                    CreationProblem::Unavailable
+                }
+                CreationFailure::Unknown => CreationProblem::Unknown,
+            })?;
         Ok(Some(match result {
             Creation::Created(character) => CreationReply::Created {
                 slot: character.slot,
@@ -243,6 +238,11 @@ impl CharacterService {
 }
 
 struct Unavailable;
+
+enum CreationProblem {
+    Unavailable,
+    Unknown,
+}
 
 fn report_failure(error: StorageError) -> Unavailable {
     error!(%error, "character operation failed");

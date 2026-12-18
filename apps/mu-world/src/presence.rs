@@ -1,3 +1,4 @@
+mod creation;
 mod cuts;
 mod heartbeats;
 mod jobs;
@@ -31,6 +32,7 @@ use crate::character_inventory::SharedInventory;
 use crate::session::Place;
 use crate::world_thread::{Introduction, PlayerPosition, ToWorld, WorldHandle, pending_introduction};
 
+pub(crate) use self::creation::CreationFailure;
 use self::cuts::Cuts;
 pub(crate) use self::cuts::{Cut, CutCounts};
 use self::heartbeats::Heartbeats;
@@ -746,6 +748,19 @@ fn resume_inventory(inventory: &SharedInventory) -> Option<(Packet, u64)> {
     Some((packet, state.zen))
 }
 
+enum CharacterJobError {
+    BeforeStart(StorageError),
+    Interrupted(StorageError),
+}
+
+impl CharacterJobError {
+    fn into_storage_error(self) -> StorageError {
+        match self {
+            Self::BeforeStart(error) | Self::Interrupted(error) => error,
+        }
+    }
+}
+
 impl PresenceSession {
     pub(crate) fn account_id(&self) -> AccountId {
         self.account.id
@@ -763,23 +778,41 @@ impl PresenceSession {
         &self,
         write: impl Future<Output = Result<T, StorageError>> + Send + 'static,
     ) -> Result<T, StorageError> {
+        self.character_job(move |deadline| async move {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            database_deadline(remaining, "write character", write).await
+        })
+        .await
+        .map_err(CharacterJobError::into_storage_error)?
+    }
+
+    async fn character_job<T, Work>(
+        &self,
+        work: impl FnOnce(Instant) -> Work + Send + 'static,
+    ) -> Result<T, CharacterJobError>
+    where
+        T: Send + 'static,
+        Work: Future<Output = T> + Send + 'static,
+    {
         let deadline = Instant::now() + self.presence.0.limits.database_timeout;
         // Unplug must not delete the session before the queued write can lock its account.
         let session = tokio::time::timeout_at(deadline, self.link.playing.clone().lock_owned())
             .await
-            .map_err(|_| StorageError::Unavailable("lock character session: timed out".into()))?;
+            .map_err(|_| {
+                CharacterJobError::BeforeStart(StorageError::Unavailable("lock character session: timed out".into()))
+            })?;
         let task = self
             .presence
             .0
             .jobs
             .spawn(async move {
                 let _session = session;
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                database_deadline(remaining, "write character", write).await
+                work(deadline).await
             })
-            .ok_or_else(|| StorageError::Unavailable("the world is stopping".into()))?;
-        task.await
-            .map_err(|error| StorageError::Unavailable(format!("character task stopped: {error}")))?
+            .ok_or_else(|| CharacterJobError::BeforeStart(StorageError::Unavailable("the world is stopping".into())))?;
+        task.await.map_err(|error| {
+            CharacterJobError::Interrupted(StorageError::Unavailable(format!("character task stopped: {error}")))
+        })
     }
 
     pub(crate) async fn resume(
