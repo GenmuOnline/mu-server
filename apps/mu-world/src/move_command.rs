@@ -110,7 +110,17 @@ impl MoveService {
         };
         let request = match MoveRequest::parse(route.arguments()) {
             Ok(request) => request,
-            Err(reason) => return notice(reason.to_owned(), command.encoding),
+            Err(reason) => {
+                info!(
+                    world = self.world_id,
+                    account = ?actor.presence.account_id(),
+                    player = ?actor.connection.player,
+                    arguments = ?route.arguments(),
+                    outcome = reason,
+                    "invalid move command"
+                );
+                return notice(reason.to_owned(), command.encoding);
+            }
         };
         let mut audit = match request {
             MoveRequest::Travel { .. } => None,
