@@ -36,7 +36,7 @@ Cambiar `[log]` pide reinicio, y `reload` lo avisa. Un error que no deja arranca
 | info | escucha, en qué dirección y con cuántos mundos; `reload`, con cuántos mundos y qué pide reinicio; se apaga y por qué (`quit` o una señal); terminó |
 | debug | cada conexión que se cierra, con el motivo; antes, si hubo un error, qué falló (`bad packet`, `cannot read`, `cannot write`); una conexión rechazada por los límites; cada pedido de lista y cada selección de mundo, incluida la que no tiene dirección disponible |
 
-En `mu-login`, `world list requested` y la selección comparten un `connection_id` numérico local al proceso. Cada lista incluye `request` desde 1 por conexión y `loads` con los pares públicos de código y carga enviados al cliente, incluido el 99 si se habilitó el reintento. La antigüedad de la lectura en milisegundos (`age_ms`) se omite hasta la primera lectura.
+En `mu-login`, `world list requested` y la selección comparten un `connection_id` numérico local al proceso. Cada lista incluye `request` desde 1 por conexión y `loads` con los pares públicos de código y carga enviados al cliente, incluido el 99 si se habilitó el reintento. Durante el arranque conjunto, `world list pending` identifica el pedido antes de esperar, incluso si el jugador se desconecta y no hay respuesta. La antigüedad de la lectura en milisegundos (`age_ms`) se omite hasta la primera lectura.
 
 Los eventos de una conexión llevan la red del cliente, para seguir a uno sin mirar a los demás.
 

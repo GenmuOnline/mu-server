@@ -1,11 +1,16 @@
 //! The database as `mu-login` uses it: opened without waiting for it, and migrated the first time it answers.
 
+use std::sync::Arc;
+
 use storage::{Database, PoolLimits, StorageError};
 use tokio::sync::OnceCell;
 
 use config::DatabaseConfig;
 
+use crate::startup::Startup;
+
 pub struct Store {
+    startup: Option<Arc<Startup>>,
     database: Database,
     migrated: OnceCell<()>,
 }
@@ -32,9 +37,19 @@ impl Store {
 
     pub fn new(database: Database) -> Store {
         Store {
+            startup: None,
             database,
             migrated: OnceCell::new(),
         }
+    }
+
+    pub(crate) fn with_startup(mut self, seconds: u32) -> Self {
+        self.startup = Startup::configured(seconds).map(Arc::new);
+        self
+    }
+
+    pub(crate) fn startup(&self) -> Option<&Arc<Startup>> {
+        self.startup.as_ref()
     }
 
     /// The database, once its tables are there; fails while it does not answer, and tries again next time.

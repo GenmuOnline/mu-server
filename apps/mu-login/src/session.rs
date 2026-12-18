@@ -76,7 +76,9 @@ impl LoginSession {
         match request {
             ClientMessage::LauncherVersion(offered) => self.check_launcher(&offered),
             ClientMessage::WorldListRequest(_) => {
-                if let Some(ready) = self.startup.take() {
+                self.requests = self.requests.saturating_add(1);
+                if let Some(ready) = self.startup.take().filter(|ready| !ready.is_cancelled()) {
+                    self.note_pending();
                     ready.cancelled().await;
                 }
                 self.list_worlds()
@@ -95,8 +97,15 @@ impl LoginSession {
         }
     }
 
-    fn list_worlds(&mut self) -> Flow {
-        self.requests = self.requests.saturating_add(1);
+    fn note_pending(&self) {
+        debug!(
+            connection_id = self.connection_id.0,
+            request = self.requests,
+            "world list pending"
+        );
+    }
+
+    fn list_worlds(&self) -> Flow {
         let directory = Arc::clone(&self.directory.borrow());
         let worlds = directory.entries();
         debug!(

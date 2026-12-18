@@ -240,6 +240,17 @@ type Registering = (
     JoinHandle<Outcome>,
 );
 
+fn publish_local_run(run: storage::RunId) {
+    use std::io::Write;
+
+    let Some(path) = std::env::var_os("MU_JOINT_RUN_FILE").map(PathBuf::from) else {
+        return;
+    };
+    if let Err(error) = std::fs::File::create_new(&path).and_then(|mut file| write!(file, "{run}")) {
+        tracing::warn!(path = %path.display(), %error, "cannot identify this run to mu-login");
+    }
+}
+
 fn start_registering(config: &Config, database: Database, shutdown: CancellationToken) -> Registering {
     let (registration, registration_seen) = watch::channel(Registration::Waiting);
     let (presence, updates) = watch::channel(Presence::CLOSED);
@@ -324,6 +335,7 @@ impl Program<'_> {
         );
         match Server::start(&self.config, services, self.connections.clone()) {
             Ok(server) => {
+                publish_local_run(run);
                 self.server = Some(server);
                 self.presence.send_modify(|current| current.is_accepting_players = true);
                 Reply::Continue

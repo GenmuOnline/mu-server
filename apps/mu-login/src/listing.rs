@@ -118,6 +118,7 @@ mod tests {
 
     fn listed(number: i16, player_count: u32, max_players: u32, seconds: Option<u32>) -> ListedWorld {
         ListedWorld {
+            run: None,
             id: WorldId::new(number),
             name: format!("World {number}"),
             address: "192.0.2.10".to_owned(),
