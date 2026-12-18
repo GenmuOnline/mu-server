@@ -87,6 +87,7 @@ enum EquipRecord {
     Shield,
     Wings,
     Raven,
+    Ring,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -273,6 +274,7 @@ impl From<EquipRecord> for EquipKind {
             EquipRecord::Shield => Self::Shield,
             EquipRecord::Wings => Self::Wings,
             EquipRecord::Raven => Self::Raven,
+            EquipRecord::Ring => Self::Ring,
         }
     }
 }

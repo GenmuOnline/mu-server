@@ -85,7 +85,8 @@ fn fits_slot(slot: u8, kind: Option<EquipKind>, class: &ClassKey) -> bool {
     match (slot, kind) {
         (0, Some(EquipKind::OneHand | EquipKind::Arrow))
         | (1, Some(EquipKind::Bow | EquipKind::Shield | EquipKind::Raven))
-        | (7, Some(EquipKind::Wings)) => true,
+        | (7, Some(EquipKind::Wings))
+        | (10 | 11, Some(EquipKind::Ring)) => true,
         (1, Some(EquipKind::OneHand)) => matches!(class.0.as_str(), "dark_knight" | "magic_gladiator"),
         _ => false,
     }

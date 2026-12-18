@@ -112,3 +112,33 @@ defense = 1
 blocking = 3
 max_level = 13
 options = ["luck", "additional", "excellent"]
+
+[[item]]
+key = "wizard_ring"
+client = { group = 13, number = 20, level = 0 }
+size = [1, 1]
+durability = 30
+base_level = 0
+requirements = { level = 94 }
+equip = "ring"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+
+[[item]]
+key = "ring_of_warrior_40"
+client = { group = 13, number = 20, level = 1 }
+size = [1, 1]
+durability = 31
+base_level = 0
+requirements = { level = 94 }
+equip = "ring"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+
+[[item]]
+key = "ring_of_warrior_80"
+client = { group = 13, number = 20, level = 2 }
+size = [1, 1]
+durability = 32
+base_level = 0
+requirements = { level = 94 }
+equip = "ring"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
