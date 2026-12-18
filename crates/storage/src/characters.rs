@@ -6,7 +6,8 @@ use crate::accounts::{AccountId, lock_account};
 use crate::database::Database;
 use crate::error::{StorageError, classify};
 use crate::items::NewItem;
-use crate::sessions::{SessionToken, lock_session_account};
+use crate::sessions::{SessionToken, lock_session_account, lock_session_account_for_run};
+use crate::worlds::RunId;
 
 const MAX_CLIENT_SETTINGS_BYTES: usize = 64;
 
@@ -174,8 +175,8 @@ impl Database {
         character: &NewCharacter,
         slots: u8,
     ) -> Result<Creation, StorageError> {
-        self.create_character_with_session(
-            None,
+        self.create_character_with_authority(
+            CreationAuthority::Account,
             account,
             NewCharacterWithItems {
                 character,
@@ -194,8 +195,8 @@ impl Database {
         character: &NewCharacter,
         slots: u8,
     ) -> Result<Creation, StorageError> {
-        self.create_character_with_items_in_session(
-            token,
+        self.create_character_with_authority(
+            CreationAuthority::Session(token),
             account,
             NewCharacterWithItems {
                 character,
@@ -206,28 +207,26 @@ impl Database {
         .await
     }
 
-    /// Creates a character and grants its starting items while the token owns the account.
+    /// Creates a character and grants its starting items in the current world run.
     pub async fn create_character_with_items_in_session(
         &self,
+        run: RunId,
         token: SessionToken,
         account: AccountId,
         draft: NewCharacterWithItems<'_>,
     ) -> Result<Creation, StorageError> {
-        self.create_character_with_session(Some(token), account, draft).await
+        self.create_character_with_authority(CreationAuthority::World { run, token }, account, draft)
+            .await
     }
 
-    async fn create_character_with_session(
+    async fn create_character_with_authority(
         &self,
-        token: Option<SessionToken>,
+        authority: CreationAuthority,
         account: AccountId,
         draft: NewCharacterWithItems<'_>,
     ) -> Result<Creation, StorageError> {
-        let mut transaction = self
-            .pool
-            .begin()
-            .await
-            .map_err(|error| classify("create_character", &error))?;
-        if !lock_character_account(&mut transaction, token, account, "create_character").await? {
+        let mut transaction = self.lock_transaction("create_character").await?;
+        if !authority.lock(&mut transaction, account).await? {
             return Ok(Creation::SessionGone);
         }
         let Some(slot) = free_slot(&mut transaction, account, draft.slots).await? else {
@@ -410,6 +409,25 @@ async fn lock_purge_candidates(connection: &mut PgConnection, older_than_days: u
     .fetch_all(connection)
     .await
     .map_err(|error| classify("lock_purge_candidates", &error))
+}
+
+enum CreationAuthority {
+    Account,
+    Session(SessionToken),
+    World { run: RunId, token: SessionToken },
+}
+
+impl CreationAuthority {
+    async fn lock(self, connection: &mut PgConnection, account: AccountId) -> Result<bool, StorageError> {
+        let operation = "create_character";
+        match self {
+            Self::Account => lock_character_account(connection, None, account, operation).await,
+            Self::Session(token) => lock_character_account(connection, Some(token), account, operation).await,
+            Self::World { run, token } => {
+                Ok(lock_session_account_for_run(connection, run, token, operation).await? == Some(account))
+            }
+        }
+    }
 }
 
 async fn lock_character_account(

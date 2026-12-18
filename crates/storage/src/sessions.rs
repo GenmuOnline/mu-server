@@ -292,6 +292,33 @@ pub(crate) async fn lock_session_account(
     Ok(owner.map(AccountId))
 }
 
+pub(crate) async fn lock_session_account_for_run(
+    connection: &mut PgConnection,
+    run: RunId,
+    token: SessionToken,
+    operation: &str,
+) -> Result<Option<AccountId>, StorageError> {
+    // A replacement run can own the world before it has cleared the previous run's sessions.
+    let owner = sqlx::query_scalar!(
+        "WITH running AS (
+             SELECT id FROM worlds
+             WHERE id = (SELECT world_id FROM account_sessions WHERE token = $1)
+               AND run_id = $2 AND last_seen_at IS NOT NULL
+             FOR SHARE
+         )
+         SELECT accounts.id FROM accounts
+         JOIN account_sessions ON account_sessions.account_id = accounts.id
+         WHERE token = $1 AND world_id = (SELECT id FROM running)
+         FOR NO KEY UPDATE OF accounts, account_sessions",
+        token.0,
+        run.0,
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(|error| classify(operation, &error))?;
+    Ok(owner.map(AccountId))
+}
+
 async fn lock_world_run(
     connection: &mut PgConnection,
     world: WorldId,

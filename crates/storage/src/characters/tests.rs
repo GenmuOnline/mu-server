@@ -317,7 +317,7 @@ async fn creation_and_restoration_cannot_both_take_the_last_place(pool: PgPool) 
 async fn a_replaced_session_cannot_create_a_character(pool: PgPool) {
     let database = Database { pool };
     let owner = account(&database, "tester").await;
-    let (previous, current) = replaced_session(&database, owner).await;
+    let (_, previous, current) = replaced_session(&database, owner).await;
 
     assert_eq!(
         database
@@ -340,7 +340,7 @@ async fn a_replaced_session_cannot_delete_a_character(pool: PgPool) {
     let database = Database { pool };
     let owner = account(&database, "tester").await;
     create(&database, owner, "Anna", 1).await;
-    let (previous, current) = replaced_session(&database, owner).await;
+    let (_, previous, current) = replaced_session(&database, owner).await;
 
     assert_eq!(
         database
@@ -364,7 +364,7 @@ async fn a_session_cannot_edit_another_accounts_characters(pool: PgPool) {
     let owner = account(&database, "tester").await;
     let other = account(&database, "other").await;
     let anna = create(&database, other, "Anna", 5).await;
-    let (_, token) = replaced_session(&database, owner).await;
+    let (_, _, token) = replaced_session(&database, owner).await;
 
     assert_eq!(
         database
@@ -383,7 +383,10 @@ async fn a_session_cannot_edit_another_accounts_characters(pool: PgPool) {
     assert_eq!(database.list_characters(other).await.unwrap(), [anna]);
 }
 
-async fn replaced_session(database: &Database, account: AccountId) -> (crate::SessionToken, crate::SessionToken) {
+async fn replaced_session(
+    database: &Database,
+    account: AccountId,
+) -> (crate::RunId, crate::SessionToken, crate::SessionToken) {
     use crate::{Announcement, Opening, Takeover, WorldAnnouncement, WorldId};
     use std::time::Duration;
 
@@ -419,7 +422,7 @@ async fn replaced_session(database: &Database, account: AccountId) -> (crate::Se
     else {
         panic!("the observed session should be replaced")
     };
-    (previous, current)
+    (run, previous, current)
 }
 
 fn starting_item(slot: crate::ItemSlot) -> crate::NewItem {
@@ -438,13 +441,14 @@ fn starting_item(slot: crate::ItemSlot) -> crate::NewItem {
 async fn create_with_items(
     database: &Database,
     owner: AccountId,
-    token: crate::SessionToken,
+    session: (crate::RunId, crate::SessionToken),
     name: &str,
     items: &[crate::NewItem],
 ) -> Result<Creation, crate::StorageError> {
     database
         .create_character_with_items_in_session(
-            token,
+            session.0,
+            session.1,
             owner,
             crate::NewCharacterWithItems {
                 character: &starter(name),
@@ -459,7 +463,7 @@ async fn create_with_items(
 async fn a_failed_item_grant_leaves_no_character_and_the_same_name_can_be_retried(pool: PgPool) {
     let database = Database { pool };
     let owner = account(&database, "tester").await;
-    let (_, token) = replaced_session(&database, owner).await;
+    let (run, _, token) = replaced_session(&database, owner).await;
     let mut items = [
         starting_item(crate::ItemSlot::Equipment(1)),
         starting_item(crate::ItemSlot::Inventory(0)),
@@ -467,7 +471,7 @@ async fn a_failed_item_grant_leaves_no_character_and_the_same_name_can_be_retrie
     let other = account(&database, "other").await;
     create(&database, other, "Betsy", 1).await;
     assert_eq!(
-        create_with_items(&database, owner, token, "Betsy", &items)
+        create_with_items(&database, owner, (run, token), "Betsy", &items)
             .await
             .unwrap(),
         Creation::NameTaken
@@ -475,14 +479,14 @@ async fn a_failed_item_grant_leaves_no_character_and_the_same_name_can_be_retrie
 
     items[1].options[0].rank = 0;
     assert!(
-        create_with_items(&database, owner, token, "Anna", &items)
+        create_with_items(&database, owner, (run, token), "Anna", &items)
             .await
             .is_err()
     );
     assert!(database.list_characters(owner).await.unwrap().is_empty());
 
     items[1].options[0].rank = 1;
-    let Creation::Created(character) = create_with_items(&database, owner, token, "Anna", &items)
+    let Creation::Created(character) = create_with_items(&database, owner, (run, token), "Anna", &items)
         .await
         .unwrap()
     else {
@@ -494,7 +498,7 @@ async fn a_failed_item_grant_leaves_no_character_and_the_same_name_can_be_retrie
     assert_eq!(inventory.items[1].slot, crate::ItemSlot::Inventory(0));
     assert_eq!(inventory.items[0].options, items[0].options);
     assert_eq!(
-        create_with_items(&database, owner, token, "Betsy", &items)
+        create_with_items(&database, owner, (run, token), "Betsy", &items)
             .await
             .unwrap(),
         Creation::NoFreeSlot
@@ -512,9 +516,9 @@ async fn a_failed_item_grant_leaves_no_character_and_the_same_name_can_be_retrie
 async fn restoration_keeps_the_same_item_and_purge_records_its_last_location(pool: PgPool) {
     let database = Database { pool };
     let owner = account(&database, "tester").await;
-    let (_, token) = replaced_session(&database, owner).await;
+    let (run, _, token) = replaced_session(&database, owner).await;
     let items = [starting_item(crate::ItemSlot::Equipment(1))];
-    let Creation::Created(character) = create_with_items(&database, owner, token, "Anna", &items)
+    let Creation::Created(character) = create_with_items(&database, owner, (run, token), "Anna", &items)
         .await
         .unwrap()
     else {
