@@ -195,3 +195,7 @@ Este paso de [MUna](https://github.com/GenmuOnline/mu-server/pull/116) solamente
 | `ring_of_warrior_80` | 2 | 32 | 80 |
 
 El nombre de la variante ya indica qué se entrega. El nivel de mejora del ejemplar queda en cero. La regla de MyDLL para equipar el tipo en los lugares 10 y 11 exige nivel 94. Es independiente del control al tirarlo. [Evidencia y referencias](evidencia/etapa-3.md#anillos-del-guerrero). Las recompensas al tirar un anillo quedan pendientes.
+
+## Equipo al volver a entrar
+
+Si suben los requisitos de nivel o atributos, el personaje conserva el ejemplar equipado en su ranura al entrar o recuperar el inventario desde la base, incluso con la mochila llena. La restauración comprueba el catálogo, la ranura, la clase, la vida del compañero y la combinación de las manos. Equipar un ítem aplica los requisitos vigentes, incluso si el mismo personaje lo llevaba puesto antes. El alta de personajes valida sus equipos iniciales con esos mismos requisitos.

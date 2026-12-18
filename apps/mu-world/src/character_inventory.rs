@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use game::ClassKey;
-use game::inventory::equipment::{EquipmentError, EquipmentItem, Wearer, validate_equipment};
+use game::inventory::equipment::{EquipmentError, EquipmentItem, Wearer, validate_saved_equipment};
 use game::inventory::{CharacterSlot, Grid, Inventory, InventoryError, Size};
 use game::items::Requirements;
 use game::items::{CatalogError, ItemCatalog, ItemInstance, ItemKey, OptionKind};
@@ -108,7 +108,7 @@ impl CharacterInventory {
             })
     }
 
-    pub(crate) fn checked_equipment(&self, character: &StoredCharacter) -> Result<Equipment<'_>, InventoryLoadError> {
+    pub(crate) fn restored_equipment(&self, character: &StoredCharacter) -> Result<Equipment<'_>, InventoryLoadError> {
         let equipped = self.equipment()?;
         let pieces = equipped.map(|item| {
             item.map(|item| EquipmentItem {
@@ -116,7 +116,7 @@ impl CharacterInventory {
                 instance: item.instance,
             })
         });
-        validate_equipment(&pieces, &wearer(character, &ClassKey(character.class.clone())))?;
+        validate_saved_equipment(&pieces, &wearer(character, &ClassKey(character.class.clone())))?;
         Ok(equipped)
     }
 
