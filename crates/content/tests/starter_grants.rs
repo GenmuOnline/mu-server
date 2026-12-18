@@ -274,6 +274,7 @@ fn fixed_slots_report_both_sources_even_for_partial_overlap() {
 #[test]
 fn failed_additions_preserve_every_class() {
     let mut base = world("").unwrap();
+    let configured = base.classes.clone();
     let first = addition("dark_wizard", "ring_of_warrior_80", None);
     let current = addition("dark_lord", "box_of_luck", None);
     base.classes = base.starter_classes(&[current]).unwrap();
@@ -314,9 +315,8 @@ fn failed_additions_preserve_every_class() {
         let invalid = StarterAddition { line: 41, ..invalid };
         let error = base.starter_classes(&[first.clone(), invalid]).unwrap_err().to_string();
         assert!(error.contains("welcome.luau:41:") && error.contains(reason), "{error}");
-        for (active, original) in base.classes.iter().zip(&before) {
-            assert_eq!(active.starter_items, original.starter_items);
-        }
+        assert_kits_match(&base.classes, &before);
+        assert_kits_match(&base.starter_classes(&[]).unwrap(), &configured);
     }
 }
 
@@ -363,4 +363,25 @@ fn a_conflicting_weapon_names_both_the_module_and_the_configured_bow() {
         "{error}"
     );
     assert!(error.contains("bow"), "{error}");
+}
+
+#[track_caller]
+fn assert_kits_match(classes: &[ClassData], expected: &[ClassData]) {
+    assert_eq!(classes.len(), expected.len());
+    for (active, original) in classes.iter().zip(expected) {
+        assert_eq!(active.key, original.key);
+        assert_eq!(active.starter_items, original.starter_items);
+        for slot in 0..=75 {
+            assert_eq!(active.starter_origin(slot), original.starter_origin(slot));
+        }
+    }
+}
+
+#[test]
+fn a_full_kit_identifies_the_module_that_reserved_the_missing_space() {
+    let base = world("[[starter_grant]]\nenabled = true\nitems = [{item = 'box_of_luck', count = 64}]").unwrap();
+    let ring = addition("dark_lord", "ring_of_warrior_40", Some(12));
+    let error = base.starter_classes(&[ring]).unwrap_err().to_string();
+    assert!(error.contains("rewards.toml:3") && error.contains("space"), "{error}");
+    assert!(error.contains("12") && error.contains("welcome.luau:7"), "{error}");
 }

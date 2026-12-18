@@ -65,16 +65,15 @@ impl KitPlacement {
             origins: BTreeMap::new(),
             backpack: Inventory::new(Grid::backpack()),
         };
-        let fixed = entries.clone().filter(|entry| entry.slot.is_some());
-        let automatic = entries.filter(|entry| entry.slot.is_none());
-        for entry in fixed.chain(automatic) {
+        let fixed = entries.clone().filter_map(|entry| entry.slot.map(|slot| (entry, slot)));
+        for (entry, slot) in fixed.clone() {
             let (item, size) = entry.instance(catalog)?;
-            if let Some(slot) = entry.slot {
-                placed.reserve(entry, slot, size)?;
-                placed.insert(slot, item, entry);
-            } else {
-                placed.pack(entry, item, size)?;
-            }
+            placed.reserve(entry, slot, size)?;
+            placed.insert(slot, item, entry);
+        }
+        for entry in entries.filter(|entry| entry.slot.is_none()) {
+            let (item, size) = entry.instance(catalog)?;
+            placed.pack(entry, item, size, fixed.clone())?;
         }
         placed.check_equipment(class, catalog)?;
         Ok(placed)
@@ -112,7 +111,13 @@ impl KitPlacement {
         Ok(())
     }
 
-    fn pack(&mut self, entry: &StarterAddition, item: ItemInstance, size: Size) -> Result<(), ContentError> {
+    fn pack<'a>(
+        &mut self,
+        entry: &StarterAddition,
+        item: ItemInstance,
+        size: Size,
+        fixed: impl Iterator<Item = (&'a StarterAddition, u8)>,
+    ) -> Result<(), ContentError> {
         let grid = Grid::backpack();
         let mut count = entry.count.get();
         for slot in 12..=75 {
@@ -126,7 +131,17 @@ impl KitPlacement {
                 return Ok(());
             }
         }
-        Err(entry.error(format!("not enough backpack space for {}", item.definition.0)))
+        let reservations = fixed
+            .filter(|(_, slot)| matches!(CharacterSlot::from_index(*slot), Some(CharacterSlot::Backpack(_))))
+            .map(|(source, slot)| format!("{slot} at {}:{}", source.file.display(), source.line))
+            .collect::<Vec<_>>();
+        if reservations.is_empty() {
+            return Err(entry.error("not enough backpack space"));
+        }
+        Err(entry.error(format!(
+            "not enough backpack space, fixed slots: {}",
+            reservations.join(", ")
+        )))
     }
 
     fn check_equipment(&self, class: &ClassData, catalog: &ItemCatalog) -> Result<(), ContentError> {
