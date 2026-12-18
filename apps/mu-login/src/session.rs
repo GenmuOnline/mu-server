@@ -129,6 +129,10 @@ fn reply(written: Result<Packet, WriteError>) -> Flow {
 }
 
 impl Session for LoginSession {
+    fn cancel_on_disconnect(&self) -> bool {
+        self.startup.as_ref().is_some_and(|ready| !ready.is_cancelled())
+    }
+
     fn greeting(&mut self) -> Vec<Packet> {
         Hello.write().into_iter().collect()
     }

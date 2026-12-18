@@ -709,3 +709,17 @@ async fn joint_start_stops_while_the_first_list_is_pending(pool: PgPool) {
     type_into(&mut running, "quit\n");
     assert!(wait_for_exit(&mut running).success());
 }
+
+#[sqlx::test]
+async fn disconnect_during_joint_start_releases_the_connection_before_the_deadline(pool: PgPool) {
+    announce_world_0(&pool, 1).await;
+    let (mut running, _local) = start_together("joint-disconnect", &pool, 7, 60);
+    let mut stream = greeted(running.address);
+    stream.write_all(&LIST_REQUEST).unwrap();
+    expect_no_reply_yet(&mut stream);
+    stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    hang_up(stream);
+    let _retry = greeted(running.address);
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+}
