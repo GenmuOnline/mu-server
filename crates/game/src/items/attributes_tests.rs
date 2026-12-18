@@ -149,11 +149,7 @@ fn corrects_the_reconstructed_zero_durability_at_the_four_highest_levels() {
             for excellent in [false, true] {
                 let expected_index = usize::from(level) * 2 + usize::from(excellent);
                 let expected = row[expected_index];
-                let calculated = if class == "fixed" {
-                    128
-                } else {
-                    durability_with_bonus(&REPACK, base, level, excellent && class != "wings").unwrap()
-                };
+                let calculated = calculated_durability(class, base, level, excellent);
                 assert_eq!(
                     calculated, expected,
                     "item {index}, level {level}, excellent {excellent}"
@@ -168,6 +164,13 @@ fn corrects_the_reconstructed_zero_durability_at_the_four_highest_levels() {
     );
     assert_eq!(differences[1], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8]);
     assert_eq!(differences[2], [0; 16]);
+}
+
+fn calculated_durability(class: &str, base: u8, level: u8, excellent: bool) -> u16 {
+    if class == "fixed" {
+        return 128;
+    }
+    durability_with_bonus(&REPACK, base, level, excellent && class != "wings").unwrap()
 }
 
 fn parse_durability_matrix() -> BTreeMap<(&'static str, u8), Vec<u16>> {
