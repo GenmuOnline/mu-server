@@ -3,18 +3,25 @@ set default-list
 set dotenv-load
 set lazy
 
-# An address already exported wins; otherwise .env names the password.
-export DATABASE_URL := if env_var_or_default("DATABASE_URL", "") != "" { env_var("DATABASE_URL") } else { "postgres://postgres:" + env_var("POSTGRES_PASSWORD") + "@127.0.0.1:5432/mu" }
+# Only recipes that use PostgreSQL should need credentials.
+[private]
+configured_url := env("DATABASE_URL", "")
+[private]
+password := env("POSTGRES_PASSWORD", "")
+[private]
+local_url := "postgres://postgres:" + encode_uri_component(password) + "@127.0.0.1:5432/mu"
+[private]
+database_url := if configured_url != "" { configured_url } else if password != "" { local_url } else { error("Export DATABASE_URL or set POSTGRES_PASSWORD in .env") }
 
-# Start PostgreSQL for the tests and the servers
+# Start local PostgreSQL unless DATABASE_URL is already set
 database:
-    docker compose up -d --wait postgres
+    @if [ -z "${DATABASE_URL:-}" ]; then docker compose up -d --wait postgres; fi
 
 # Compile both servers
 build:
-    cargo build -p mu-login -p mu-world
+    cargo build -p mu-login -p mu-world --target-dir "${CARGO_TARGET_DIR:-target}"
 
-# Run every check before pushing: style, lints and tests, with and without obfuscation
+# Check formatting and lints, then test with and without obfuscation
 check: database format-check lint test test-without-obfuscation
 
 # Apply the code style
@@ -30,11 +37,13 @@ lint:
     cargo clippy --all-targets -- -D warnings
 
 # Run the whole test suite against PostgreSQL
-test: database-address
+[env("DATABASE_URL", database_url)]
+test:
     cargo test
 
 # Build and test mu-login and mu-world without the obfuscation feature
-test-without-obfuscation: database-address
+[env("DATABASE_URL", database_url)]
+test-without-obfuscation:
     cargo build -p mu-login --no-default-features
     cargo test -p mu-login --no-default-features --lib
     cargo test -p mu-world --no-default-features --locked
@@ -44,11 +53,13 @@ storage-builds:
     bash crates/storage/tests/builds.sh
 
 # Apply the pending migrations to the development database
-migrate: database-address
+[env("DATABASE_URL", database_url)]
+migrate:
     sqlx migrate run --source crates/storage/migrations
 
 # Check that the committed .sqlx metadata matches the queries (needs SQLx CLI 0.9.1)
-queries-check: database-address
+[env("DATABASE_URL", database_url)]
+queries-check:
     cargo sqlx prepare --check --workspace -- --all-targets
 
 # Check the licenses of the dependencies (needs cargo-deny)
@@ -60,20 +71,24 @@ schema-check:
     docs/specs/sql/check_schema.sh
 
 # Run mu-login with its configuration and the address of the database
-login: database-address
+[env("DATABASE_URL", database_url)]
+login:
     cargo run -p mu-login -- --config config/mu-login.toml
 
 # Run mu-world with its configuration and the address of the database
-world: database-address
+[env("DATABASE_URL", database_url)]
+world:
     cargo run -p mu-world -- --config config/mu-world.toml
 
-# Start PostgreSQL and both servers together until Ctrl+C, without their consoles
-up: database build database-address
+# Run both servers without their consoles until Ctrl+C (needs Bash 5.1 or newer)
+[env("DATABASE_URL", database_url)]
+up: database build
     #!/usr/bin/env bash
     set -uo pipefail
-    ./target/debug/mu-login --config config/mu-login.toml < /dev/null &
+    binaries="${CARGO_TARGET_DIR:-target}/debug"
+    "$binaries/mu-login" --config config/mu-login.toml < /dev/null &
     login=$!
-    ./target/debug/mu-world --config config/mu-world.toml < /dev/null &
+    "$binaries/mu-world" --config config/mu-world.toml < /dev/null &
     world=$!
     stop() { kill "$login" "$world" 2>/dev/null; }
     trap 'stop; wait' EXIT
@@ -82,8 +97,3 @@ up: database build database-address
     status=0
     wait -n "$login" "$world" || status=$?
     exit "$status"
-
-# Stop at once when the password is not set, instead of failing on the database
-[private]
-database-address:
-    @test -n "$DATABASE_URL"
