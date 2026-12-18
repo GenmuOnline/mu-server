@@ -1,9 +1,10 @@
 # Where the skills come from
 
-Third-party copies under the MIT license. Each one has its license in its folder. To update one, replace the whole folder and read it again before committing.
+Third-party copies under the MIT license, except `just`, which is under CC0-1.0. Each one has its license in its folder. To update one, replace the whole folder and read it again before committing.
 
 | Skill | Origin | Changes |
 |---|---|---|
+| `just` | [casey/just](https://github.com/casey/just/tree/master/skills/just) | none |
 | `rust-best-practices` | [apollographql/skills](https://github.com/apollographql/skills) | removed the `allowed-tools` line, which granted permissions |
 | `rust-async-patterns` | [wshobson/agents](https://github.com/wshobson/agents) | none |
 | `rust-testing` | [affaan-m/ecc](https://github.com/affaan-m/ecc) | none |

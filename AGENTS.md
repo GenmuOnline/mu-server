@@ -24,7 +24,7 @@ Merge only when every check that started is green. Only the repository owner may
 
 ```sh
 docker compose up -d --wait postgres
-export DATABASE_URL='postgres://postgres:<password>@127.0.0.1:5432/mu'   # replace <password> with the password in .env
+export DATABASE_URL='postgres://postgres:<password>@127.0.0.1:5432/mu'   # URL-encode the password from .env
 cargo test -p storage                           # example for a single crate
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
@@ -38,6 +38,8 @@ cargo sqlx prepare --check --workspace -- --all-targets   # verify the committed
 cargo deny check                                # licenses; requires cargo-deny
 docs/specs/sql/check_schema.sh                  # schema; requires Docker and Node
 ```
+
+`just` lists the recipes. `just check` runs formatting checks, Clippy and tests with and without obfuscation. Run `just storage-builds`, `just migrate`, `just queries-check`, `just licenses` and `just schema-check` separately. Keep the `justfile` and the commands above in sync.
 
 CI runs the checks related to the files that changed; documents alone only run `changes`. The rules of `main` are in `.github/rulesets/main.json`. Run them all before pushing code. Never silence a lint to get it green: fix the code, or ask.
 
@@ -134,5 +136,6 @@ In `.agents/skills/`, linked from `.claude/skills/`; licenses in [`ORIGINS.md`](
 | Async code with tokio | `rust-async-patterns` |
 | Tests | `rust-testing` |
 | Tables, queries or migrations | `postgresql-table-design`, `supabase-postgres-best-practices` |
+| Writing or running recipes | `just` |
 
 Design and planning use the Superpowers plugin, which is not copied here.

@@ -11,13 +11,19 @@ A MU Online server in Rust, for the 1.02i client.
 
 You need [rustup](https://rustup.rs); `rust-toolchain.toml` picks the Rust version.
 
-`cargo build` compiles SQL queries using the committed `.sqlx/` metadata, even when `DATABASE_URL` is set. PostgreSQL is needed when the database tests run and when the servers use the database. To run the full test suite locally, set `POSTGRES_PASSWORD` in `.env` and use the same password in `DATABASE_URL`.
+`cargo build` compiles SQL queries using the committed `.sqlx/` metadata, even when `DATABASE_URL` is set. PostgreSQL is needed when the database tests run and when the servers use the database. To run the full test suite locally, set `POSTGRES_PASSWORD` in `.env` and URL-encode that password in `DATABASE_URL`.
 
 ```sh
 docker compose up -d --wait postgres
 export DATABASE_URL='postgres://postgres:<password>@127.0.0.1:5432/mu'  # replace <password>
 cargo test
 ```
+
+With [`just`](https://github.com/casey/just) 1.52 or newer, run `just` to list the recipes. `just build`, `just format-check` and `just lint` work without database credentials. `just check` checks formatting and lints, then runs tests with and without obfuscation. See [AGENTS.md](AGENTS.md#commands) for the other checks to run before pushing.
+
+For local PostgreSQL, set `POSTGRES_PASSWORD` in `.env` and leave `DATABASE_URL` unset. Both `just check` and `just up` start PostgreSQL through Docker Compose and build the connection URL for you. If you already have a running development database, export `DATABASE_URL` to use it and skip Compose.
+
+Before running the servers, prepare the configuration files for [mu-login](#run-mu-login) and [mu-world](#run-mu-world). With Bash 5.1 or newer on your `PATH`, `just up` runs both servers without consoles until Ctrl+C. PostgreSQL stays running. Use `just login` or `just world` to run one server with its console.
 
 ## Refresh SQLx query metadata
 
