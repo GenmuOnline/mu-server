@@ -172,6 +172,16 @@ items = [{ item = "box_of_luck", count = 2 }]
 - Si el conjunto no cabe, hay un solapamiento o el objeto es inválido, se rechaza la configuración antes de aceptar altas. Al recargar el catálogo se comprueban de nuevo las entregas y se conserva la versión anterior ante un fallo.
 - Se guardan el personaje y todos los objetos en la misma transacción. No se repite la entrega al volver a entrar, reconectar o restaurar.
 
+### Preparar las entregas en memoria
+
+`Generation::starter_classes` recibe una lista de `StarterAddition` y devuelve una propuesta completa de clases. Cada pedido identifica clase, definición, cantidad, propiedades, casilla opcional, archivo y línea. Los datos en memoria se validan junto con el equipo y las entregas TOML del mundo. El constructor usa la ubicación para informar errores sin abrir ese archivo.
+
+Por ejemplo, si el mundo entrega una caja sin lugar fijo y un pedido reserva la casilla 12 para un anillo, la propuesta deja el anillo en 12 y la caja en 13. `ClassData::starter_origin` permite consultar de dónde salió cada ejemplar por su casilla inicial. Si dos objetos se superponen, el diagnóstico señala ambas ubicaciones.
+
+Preparar una propuesta deja intactas las clases activas. Una nueva lista reemplaza los pedidos anteriores. La lista vacía recupera los kits configurados en TOML. Al recargar el catálogo con las clases elegidas, se vuelven a validar las entregas y se recalculan las durabilidades omitidas. Un error conserva el catálogo y todas las clases anteriores.
+
+Este paso de [MUna](https://github.com/GenmuOnline/mu-server/pull/116) solamente prepara datos. La ejecución de módulos, la activación desde la consola y la integración de la recarga con las altas pertenecen a entregas posteriores.
+
 ### Anillos del grupo 13, número 20
 
 | Clave | Nivel fijo del cliente | Durabilidad máxima de ejemplo | Nivel al intentar tirarlo en 1.02i |
