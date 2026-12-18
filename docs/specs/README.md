@@ -1,6 +1,6 @@
 # Documentos del servidor
 
-**Etapa 3 en curso.** El primer bloque del plan cubre mapa, celda y dirección al caminar y salir. El código de guardado se integra por separado. Sigue pendiente la [prueba con dos clientes originales de la etapa 2](evidencia/etapa-2-windows.md).
+**Etapa 3 en curso.** Se probaron el guardado de posición, el equipo inicial y los movimientos de inventario con clientes TCP de prueba. El próximo bloque empieza con los objetos del piso. Sigue pendiente la [prueba con dos clientes originales de la etapa 2](evidencia/etapa-2-windows.md).
 
 ## Empezar por acá
 1. [Diseño](2026-12-15-servidor-rust-design.md): qué se hace y cómo. Dice quién decidió cada cosa.
