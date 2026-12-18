@@ -1,6 +1,9 @@
 use game::inventory::CharacterSlot;
+use game::items::OptionKind;
 
 use super::{Item, ItemWireError, inventory_bytes, legacy_item_bytes};
+
+const EXCELLENT_FLAGS: [u8; 7] = [0x04, 0x02, 0x80, 0x40, 0x20, 0x10, 0x08];
 
 /// The twelve worn slots, in client slot order.
 pub type Equipment<'a> = [Option<Item<'a>>; 12];
@@ -35,7 +38,13 @@ pub fn list_equipment(equipment: &Equipment<'_>) -> Result<[u8; 17], ItemWireErr
 
 /// Encode live equipment for the appearance of a neighboring player.
 pub fn appearance_equipment(equipment: &Equipment<'_>) -> Result<[u8; 17], ItemWireError> {
-    preview(equipment)
+    let mut result = preview(equipment)?;
+    for (item, flag) in equipment.iter().zip(EXCELLENT_FLAGS) {
+        if item.is_some_and(|item| item.instance.options.contains_key(&OptionKind::Excellent)) {
+            result[9] |= flag;
+        }
+    }
+    Ok(result)
 }
 
 /// Encode one equipment slot for the neighboring players who can see its wearer.
