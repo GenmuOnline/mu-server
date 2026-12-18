@@ -10,6 +10,7 @@ Decisiones del 16 de diciembre de 2026. Actualización del 18 de diciembre para 
 5. **El administrador define en Lua** el nivel, el costo, el máximo y la forma de conservar o repartir los puntos. El servidor valida y aplica el resultado.
 6. El máximo de velocidad de ataque es **200**, como en OpenMU, y es configurable.
 7. El reset debe poder completarse **dentro del juego**, sin volver a selección, cerrar el cliente ni iniciar otra sesión. Cada servidor puede combinar reglas progresivas, acumulativas y fórmulas propias en Lua.
+8. La [regla principal en Lua](#regla-principal-en-lua-para-volver-a-repartir) quita los puntos asignados, restaura los atributos iniciales de la clase y entrega puntos libres para que el jugador los reparta.
 
 El [registro de MUna](muna.md#comandos-de-jugador) propone cómo atender `/reset` sin duplicar la regla del NPC. La [prueba con cuatro mundos](evidencia/resets-mundos-rapidos.md) separa las garantías ya decididas del diseño de persistencia propuesto.
 
@@ -102,6 +103,8 @@ Cada mundo elige una regla de Luau, por ejemplo `scripts/reset.lua`. El archivo 
 
 **Resultado de `reset.result(character)`**
 
+La columna final describe los campos omitidos por una regla. La [regla principal](#regla-principal-en-lua-para-volver-a-repartir) elige explícitamente cómo restaurar los atributos y calcular el saldo.
+
 | Campo | Qué es | Si no está |
 |---|---|---|
 | `level` | con qué nivel queda | 1 |
@@ -110,6 +113,43 @@ Cada mundo elige una regla de Luau, por ejemplo `scripts/reset.lua`. El archivo 
 | `points_mode` | `"add"` los suma a los que tenía; `"replace"` los reemplaza | `"add"` |
 | `go_to_town` | lo manda al pueblo | `true` |
 | `back_to_selection` | vuelve a la selección de personajes | `false` |
+
+### Regla principal en Lua para volver a repartir
+
+La misma regla sirve para `/reset` y para el NPC. En este ejemplo el jugador permanece en su celda. El dueño del mundo puede editar el nivel, el costo, la cantidad de resets y la fórmula de puntos en `scripts/reset.lua`. Los números son ilustrativos.
+
+```luau
+local reset = {}
+
+function reset.requirements(character)
+    return {
+        level = 400,
+        zen = 5_000_000,
+        maximum_resets = 100,
+    }
+end
+
+function reset.result(character)
+    local next_reset = character.resets + 1
+
+    return {
+        level = 1,
+        stats = "reset",
+        points = 300 * next_reset,
+        points_mode = "replace",
+        go_to_town = false,
+        back_to_selection = false,
+    }
+end
+
+return reset
+```
+
+`stats = "reset"` retira lo que el jugador repartió y restaura los valores de su clase en la [generación activa](../../generations/season-1/content/classes.toml). El Dark Knight del ejemplo vuelve a 28 de fuerza, 20 de agilidad, 25 de vitalidad y 10 de energía. El Dark Lord vuelve a 26, 20, 20 y 15, con 25 de mando. El jugador elige cómo repartir sus nuevos puntos.
+
+`points_mode = "replace"` interpreta `points` como el **total nuevo**. Si un personaje ya hizo 10 resets, al completar el número 11 recibe 3.300 puntos para repartir. El resultado es el mismo si antes le quedaban 0 o 120 libres. El saldo anterior queda reemplazado. Los puntos que ya se invirtieron tampoco se vuelven a sumar. Para conservar los puntos libres, otra regla puede usar `"add"` con el premio de esa vuelta.
+
+El servidor lee las bases de la clase, valida el equipo y los límites, y confirma cobro y nuevo estado juntos. Los dos campos `stats` y `points_mode` se indican explícitamente en la regla principal. Se mantienen las otras variantes para mundos que las elijan. [Pruebas de redistribución](evidencia/contrato-de-resets.md#redistribución-configurada-en-lua).
 
 ### Precio creciente y atributos conservados
 
@@ -159,7 +199,7 @@ end
 return reset
 ```
 
-**Límite pendiente para 1.02i.** La fórmula del segundo ejemplo daría 66.000 puntos disponibles si se permitiera el reset 44. El campo del ingreso actual admite 65.535. Antes de ampliar ese tramo hay que resolver los excedentes y validar el equipo que quedará después de bajar nivel o atributos. [Casos por resolver](evidencia/resets-mundos-rapidos.md#antes-de-habilitarlo).
+**Límite pendiente para 1.02i.** La fórmula de la variante con descuento VIP daría 66.000 puntos disponibles si se permitiera el reset 44. El campo del ingreso actual admite 65.535. Antes de ampliar ese tramo hay que resolver los excedentes y validar el equipo que quedará después de bajar nivel o atributos. [Casos por resolver](evidencia/resets-mundos-rapidos.md#antes-de-habilitarlo).
 
 ### Validación y guardado del resultado
 1. Pregunta los requisitos y los comprueba. Si falta algo, le dice al jugador qué.
@@ -173,7 +213,7 @@ return reset
 
 ### Progresivo y acumulativo en la misma regla
 
-Ejemplo completo para un mundo que sube los requisitos por tramos, conserva los atributos y agrega puntos libres. Los valores son ilustrativos. Se puede cambiar de tramo, fórmula o destino sin modificar el comando ni el NPC.
+Ejemplo alternativo para un mundo que sube los requisitos por tramos, conserva los atributos y agrega puntos libres. Los valores son ilustrativos. Se puede cambiar de tramo, fórmula o destino sin modificar el comando ni el NPC.
 
 ```luau
 local reset = {}

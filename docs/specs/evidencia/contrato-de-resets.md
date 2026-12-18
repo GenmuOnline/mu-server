@@ -43,3 +43,16 @@ El 18 de diciembre de 2026 se ejecutaron con `mlua 0.12.3` y Luau las [reglas de
 | Atributos personalizados | El fragmento reemplazó `reset.result` en la variante anterior. Redujo 601 a 300 y, solo en el Dark Lord, 301 de mando a 150. |
 
 Se comprobó que las cuatro reglas permiten seguir en el mundo según los valores devueltos o los valores por defecto. Las pruebas se limitaron a evaluar las fórmulas. La validación de una operación real, el cobro único, la persistencia y [la presentación en el cliente](resets-mundos-rapidos.md#qué-puede-refrescar-el-cliente-en-el-juego) siguen pendientes.
+
+## Redistribución configurada en Lua
+
+El 18 de diciembre de 2026 se evaluó la [regla principal](../resets.md#regla-principal-en-lua-para-volver-a-repartir) con Luau mediante `mlua 0.12.3`. Se leyeron las bases de las cinco clases de la [generación de ejemplo](../../../generations/season-1/content/classes.toml). Se comprobó que los valores de inicio correspondieran a las clases, con mando para el Dark Lord. Los personajes de prueba tenían atributos ya repartidos y 0 o 120 puntos libres.
+
+| Fórmula de Lua | Reset 1 | Reset 11 | Reset 100 |
+|---|---:|---:|---:|
+| `300 * next_reset` | 300 | 3.300 | 30.000 |
+| `500 * next_reset` | 500 | 5.500 | 50.000 |
+
+Se ejecutaron 1.000 resultados por fórmula, correspondientes a cinco clases, dos saldos previos y los primeros cien resets. Al cambiar solo el multiplicador en Lua cambió la cantidad de puntos. En ambos casos se verificaron `stats = "reset"`, `points_mode = "replace"`, nivel 1, permanencia en la celda y continuidad en el juego. Se comprobó además el máximo devuelto por la regla para los diez personajes que ya habían completado cien resets en cada variante.
+
+El ensayo comprueba las instrucciones devueltas por Lua y los datos de la generación. La restauración efectiva de los atributos, la escritura del saldo y el reparto posterior en el cliente requieren la [integración en el mundo](../planes/2026-12-18-muna.md#guardado-de-resets-en-varios-mundos).
