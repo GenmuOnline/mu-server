@@ -10,6 +10,7 @@
 5. [Etapa 1: la lista de mundos](planes/2026-12-15-etapa-1-lista-de-mundos.md): el plan paso a paso.
 6. [Etapa 2: entrar y caminar](planes/2026-12-16-etapa-2-entrar-y-caminar.md): plan aprobado el 2026-12-16.
 7. [Etapa 3 · Ítems y guardado](planes/2026-12-17-etapa-3-items-y-guardado.md) y [primeras referencias de 1.02i](evidencia/etapa-3.md).
+8. [Actualización y diagnóstico del listado](planes/2026-12-18-listado.md).
 
 ## Por tema
 

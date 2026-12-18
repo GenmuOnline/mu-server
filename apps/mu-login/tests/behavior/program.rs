@@ -591,6 +591,7 @@ async fn list_requests_in_the_log_can_be_followed_per_connection(pool: PgPool) {
         for _ in 0..2 {
             assert_eq!(ask_on(&mut stream, expected.len()), expected);
         }
+        stream.write_all(&crate::support::SELECT_WORLD_1).unwrap();
         stream.write_all(&SELECT_WORLD_0).unwrap();
         let mut reply = [0; ADDRESS_LENGTH];
         stream.read_exact(&mut reply).unwrap();
@@ -600,6 +601,10 @@ async fn list_requests_in_the_log_can_be_followed_per_connection(pool: PgPool) {
     .await;
     let selected = &find(&events, "gave the address of the world")["fields"];
     assert!(selected["connection_id"].is_u64());
+    let unavailable = &find(&events, "the world cannot be chosen")["fields"];
+    assert_eq!(unavailable["connection_id"], selected["connection_id"]);
+    assert_eq!(unavailable["world"], 1);
+    assert!(!events.iter().any(|event| event.to_string().contains("192.0.2.10")));
     let lists: Vec<_> = events
         .iter()
         .map(|event| &event["fields"])
@@ -615,6 +620,7 @@ async fn list_requests_in_the_log_can_be_followed_per_connection(pool: PgPool) {
     assert_eq!(same[1]["loads"], "0=0");
     assert!(same[1]["age_ms"].is_u64());
     let next = lists.last().unwrap();
+    assert!(next["connection_id"].is_u64());
     assert_ne!(next["connection_id"], selected["connection_id"]);
     assert_eq!(next["request"], 1);
 }
@@ -631,4 +637,21 @@ async fn periodic_reads_still_find_changes_without_a_notification(pool: PgPool) 
     wait_for_the_list(running.address, &list_of_world_0(42));
     type_into(&mut running, "quit\n");
     assert!(wait_for_exit(&mut running).success());
+}
+
+#[test]
+fn a_stalled_debug_log_pipe_does_not_block_the_list() {
+    let mut running = start_with_env("stalled-log", &[("TOKIO_WORKER_THREADS", "1")], |address| {
+        config_text(address).replace("obfuscation = true", "obfuscation = false")
+            + "\n[limits]\nrequests_per_second = 5000\n[log]\nlevel = \"debug\"\nwaiting_lines = 8\n"
+    });
+    let mut stream = greeted(running.address);
+    for _ in 0..2048 {
+        assert_eq!(ask_on(&mut stream, 7), [0xC2, 0, 7, 0xF4, 6, 0, 0]);
+    }
+    type_into(&mut running, "status\nquit\n");
+    let mut log = String::new();
+    running.child.stderr.take().unwrap().read_to_string(&mut log).unwrap();
+    assert!(wait_for_exit(&mut running).success());
+    assert!(log.contains("world list requested"));
 }
