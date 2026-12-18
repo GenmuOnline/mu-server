@@ -216,7 +216,8 @@ impl Database {
         account: AccountId,
         draft: NewCharacterWithItems<'_>,
     ) -> Result<Creation, StorageError> {
-        self.create_character_with_authority(CreationAuthority::World { run, token }, account, draft)
+        let operation = self.new_operation_id().await?;
+        self.create_character_with_authority(CreationAuthority::World { run, token, operation }, account, draft)
             .await
     }
 
@@ -226,15 +227,8 @@ impl Database {
         account: AccountId,
         draft: NewCharacterWithItems<'_>,
     ) -> Result<Creation, StorageError> {
-        let operation = if matches!(authority, CreationAuthority::World { .. }) {
-            Some(self.new_operation_id().await?)
-        } else {
-            None
-        };
+        let operation = authority.operation();
         let mut transaction = self.lock_transaction("create_character").await?;
-        if let Some(operation) = operation {
-            lock_operation(&mut transaction, operation).await?;
-        }
         if !authority.lock(&mut transaction, account).await? {
             return Ok(Creation::SessionGone);
         }
@@ -442,16 +436,32 @@ async fn lock_purge_candidates(connection: &mut PgConnection, older_than_days: u
 enum CreationAuthority {
     Account,
     Session(SessionToken),
-    World { run: RunId, token: SessionToken },
+    World {
+        run: RunId,
+        token: SessionToken,
+        operation: OperationId,
+    },
 }
 
 impl CreationAuthority {
+    fn operation(&self) -> Option<OperationId> {
+        match self {
+            Self::World { operation, .. } => Some(*operation),
+            Self::Account | Self::Session(_) => None,
+        }
+    }
+
     async fn lock(self, connection: &mut PgConnection, account: AccountId) -> Result<bool, StorageError> {
         let operation = "create_character";
         match self {
             Self::Account => lock_character_account(connection, None, account, operation).await,
             Self::Session(token) => lock_character_account(connection, Some(token), account, operation).await,
-            Self::World { run, token } => {
+            Self::World {
+                run,
+                token,
+                operation: id,
+            } => {
+                lock_operation(connection, id).await?;
                 Ok(lock_session_account_for_run(connection, run, token, operation).await? == Some(account))
             }
         }
