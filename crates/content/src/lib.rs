@@ -3,6 +3,7 @@
 
 mod classes;
 mod generation;
+mod items;
 mod maps;
 
 use std::path::{Path, PathBuf};

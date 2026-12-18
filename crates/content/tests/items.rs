@@ -1,0 +1,184 @@
+use std::path::{Path, PathBuf};
+
+use game::items::EquipKind;
+
+fn season() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1")
+}
+
+#[test]
+fn loads_reference_definitions_and_starter_gear() {
+    let season = content::load(&season()).unwrap();
+    for (key, group, number, size, durability, equip) in [
+        ("kris", 0, 0, [1, 2], 20, Some(EquipKind::OneHand)),
+        ("wings_of_dragon", 12, 5, [3, 3], 210, Some(EquipKind::Wings)),
+        ("box_of_luck", 14, 11, [1, 1], 1, None),
+        ("dark_raven", 13, 5, [1, 1], 255, Some(EquipKind::Raven)),
+        ("small_axe", 1, 0, [1, 3], 18, Some(EquipKind::OneHand)),
+        ("arrow", 4, 15, [1, 1], 255, Some(EquipKind::Arrow)),
+        ("short_bow", 4, 0, [2, 3], 20, Some(EquipKind::Bow)),
+        ("short_sword", 0, 1, [1, 3], 22, Some(EquipKind::OneHand)),
+        ("small_shield", 6, 0, [2, 2], 22, Some(EquipKind::Shield)),
+    ] {
+        let item = season.items.get(key).unwrap_or_else(|| panic!("missing {key}"));
+        assert_eq!(
+            (
+                item.client.group,
+                item.client.number,
+                item.size,
+                item.durability,
+                item.equip
+            ),
+            (group, number, size, durability, equip),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn box_level_selects_a_distinct_definition() {
+    let season = content::load(&season()).unwrap();
+    assert_eq!(season.items.from_client(14, 11, 0).unwrap().key.0, "box_of_luck");
+    assert_eq!(season.items.from_client(14, 11, 8).unwrap().key.0, "box_of_kundun_1");
+}
+
+mod support;
+
+use std::fs;
+
+use game::items::{ItemInstance, ItemKey, OptionKind};
+use support::TestDirectory;
+
+const KRIS: &str = "
+[[item]]
+key = 'kris'
+client = { group = 0, number = 0 }
+size = [1, 2]
+base_level = 6
+durability = 20
+equip = 'one_hand'
+classes = [{ key = 'dark_knight' }]
+weapon = { damage = [6, 11], attack_speed = 50 }
+max_level = 13
+options = ['luck']
+";
+
+fn catalog_file(folder: &TestDirectory, source: &str) -> std::io::Result<PathBuf> {
+    let path = folder.path().join("items.toml");
+    let rules =
+        "[durability]\nnormal_bonus = [0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 17, 21, 26, 32, 38, 44]\nexcellent_bonus = 15";
+    let text = if source.contains("[durability]") {
+        source.to_owned()
+    } else {
+        format!("{source}\n{rules}")
+    };
+    fs::write(&path, text)?;
+    Ok(path)
+}
+
+#[test]
+fn invalid_catalog_records_identify_the_file_and_line() {
+    let folder = TestDirectory::new().unwrap();
+    for (data, line, reason) in [
+        (format!("{KRIS}{KRIS}"), 15, "duplicate item"),
+        (
+            format!("{KRIS}{}", KRIS.replace("'kris'", "'knife'")),
+            16,
+            "ambiguous client",
+        ),
+        (KRIS.replace("[1, 2]", "[0, 2]"), 5, "size"),
+        (KRIS.replace("'dark_knight'", "'missing'"), 9, "unknown class"),
+        (KRIS.replace("'luck'", "'sockets'"), 12, "sockets"),
+        (KRIS.replace("group = 0", "group = 16"), 4, "client"),
+        (KRIS.replace("'luck'", "'wing_special'"), 12, "option"),
+    ] {
+        let file = catalog_file(&folder, &data).unwrap();
+        let error = content::load(&season())
+            .unwrap()
+            .reload_items(&file)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(&format!("items.toml:{line}:")) && error.contains(reason),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn validates_options_on_an_instance_against_its_definition() {
+    let generation = content::load(&season()).unwrap();
+    let mut item = ItemInstance {
+        definition: ItemKey("kris".into()),
+        level: 3,
+        durability: 20,
+        options: [(OptionKind::Luck, 1)].into(),
+    };
+    assert!(generation.items.validate_instance(&item).is_ok());
+    item.options.insert(OptionKind::WingSpecial, 1);
+    assert!(generation.items.validate_instance(&item).is_err());
+}
+
+#[test]
+fn invalid_reload_preserves_the_active_catalog() {
+    let folder = TestDirectory::new().unwrap();
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let file = catalog_file(&folder, &seed.replacen("[1, 2]", "[1, 3]", 1)).unwrap();
+    let mut generation = content::load(&season()).unwrap();
+    let error = generation.reload_items(&file).unwrap_err().to_string();
+    assert!(
+        error.contains("items.toml:8:") && error.contains("size changed") && error.contains("migration"),
+        "{error}"
+    );
+    assert_eq!(generation.items.get("kris").unwrap().size, [1, 2]);
+}
+
+#[test]
+fn shared_vault_requires_both_worlds_to_understand_its_items() {
+    let folder = TestDirectory::new().unwrap();
+    let first = folder.path().join("first.toml");
+    let second = folder.path().join("second.toml");
+    fs::write(&first, "step_milliseconds = 100").unwrap();
+    fs::write(&second, "step_milliseconds = 200").unwrap();
+    let mut first = content::load_for_server(&season(), &first).unwrap();
+    let mut second = content::load_for_server(&season(), &second).unwrap();
+
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let tagged = KRIS
+        .replace("'kris'", "'new_knife'")
+        .replace("number = 0", "number = 16");
+    let file = catalog_file(&folder, &format!("{seed}{tagged}")).unwrap();
+    first.reload_items(&file).unwrap();
+    let existing = ItemInstance {
+        definition: ItemKey("kris".into()),
+        level: 0,
+        durability: 20,
+        options: Default::default(),
+    };
+    let new = ItemInstance {
+        definition: ItemKey("new_knife".into()),
+        ..existing.clone()
+    };
+    assert!(
+        second
+            .items
+            .validate_shared_container(&first.items, [&existing])
+            .is_ok()
+    );
+    assert!(
+        second
+            .items
+            .validate_shared_container(&first.items, [&existing, &new])
+            .is_err()
+    );
+    assert!(second.items.check_compatible_with(&first.items).is_err());
+
+    second.reload_items(&file).unwrap();
+    assert!(second.items.check_compatible_with(&first.items).is_ok());
+    assert!(
+        second
+            .items
+            .validate_shared_container(&first.items, [&existing, &new])
+            .is_ok()
+    );
+}

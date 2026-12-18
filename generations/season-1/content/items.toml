@@ -1,0 +1,114 @@
+[durability]
+normal_bonus = [0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 17, 21, 26, 32, 38, 44]
+excellent_bonus = 15
+
+[[item]]
+key = "kris"
+client = { group = 0, number = 0 }
+size = [1, 2]
+durability = 20
+base_level = 6
+requirements = { strength = 39, agility = 39 }
+equip = "one_hand"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [6, 11], attack_speed = 50 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+
+[[item]]
+key = "wings_of_dragon"
+client = { group = 12, number = 5 }
+size = [3, 3]
+durability = 210
+base_level = 150
+requirements = { level = 215 }
+equip = "wings"
+classes = [{ key = "dark_knight", promoted = true }, { key = "dark_lord" }]
+defense = 30
+max_level = 13
+options = ["luck", "additional", "wing_special"]
+
+[[item]]
+key = "box_of_luck"
+client = { group = 14, number = 11, level = 0 }
+size = [1, 1]
+durability = 1
+base_level = 0
+
+[[item]]
+key = "box_of_kundun_1"
+client = { group = 14, number = 11, level = 8 }
+size = [1, 1]
+durability = 1
+base_level = 0
+
+[[item]]
+key = "dark_raven"
+client = { group = 13, number = 5 }
+size = [1, 1]
+durability = 255
+base_level = 50
+equip = "raven"
+classes = [{ key = "dark_lord" }]
+
+[[item]]
+key = "small_axe"
+client = { group = 1, number = 0 }
+size = [1, 3]
+durability = 18
+base_level = 1
+requirements = { strength = 33 }
+equip = "one_hand"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [1, 6], attack_speed = 20 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+
+[[item]]
+key = "arrow"
+client = { group = 4, number = 15 }
+size = [1, 1]
+durability = 255
+base_level = 0
+equip = "arrow"
+classes = [{ key = "fairy_elf" }]
+
+[[item]]
+key = "short_bow"
+client = { group = 4, number = 0 }
+size = [2, 3]
+durability = 20
+base_level = 2
+requirements = { strength = 17, agility = 67 }
+equip = "bow"
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [3, 5], attack_speed = 30 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+
+[[item]]
+key = "short_sword"
+client = { group = 0, number = 1 }
+size = [1, 3]
+durability = 22
+base_level = 3
+requirements = { strength = 56 }
+equip = "one_hand"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [3, 7], attack_speed = 20 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+
+[[item]]
+key = "small_shield"
+client = { group = 6, number = 0 }
+size = [2, 2]
+durability = 22
+base_level = 3
+requirements = { strength = 67 }
+equip = "shield"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 1
+blocking = 3
+max_level = 13
+options = ["luck", "additional", "excellent"]

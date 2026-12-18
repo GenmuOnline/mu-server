@@ -435,6 +435,7 @@ async fn entry_uses_the_generations_growth_and_bp_weights(pool: PgPool) {
     let generation = Generation::copy("resource-growth");
     generation.write(
         "content/classes.toml",
+        "content/items.toml",
         r#"[[class]]
 key = "dark_knight"
 strength = 28
