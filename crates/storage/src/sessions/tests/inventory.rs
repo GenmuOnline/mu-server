@@ -112,6 +112,91 @@ async fn simultaneous_retries_swap_the_original_item_rows_once(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn replay_requires_each_owner_exactly_once(pool: PgPool) {
+    let database = Database { pool };
+    let player = playing(&database).await;
+    let other_account = account(&database, "other").await;
+    let other = InventoryParticipant {
+        character: create(&database, other_account, "Betty", 5).await.id,
+        ..player
+    };
+    let operation = swap(&database, player.character).await;
+    let original = database.apply_inventory_operation(&operation, &[player]).await.unwrap();
+
+    for participants in [&[][..], &[other][..], &[player, player][..]] {
+        assert_eq!(
+            database
+                .apply_inventory_operation(&operation, participants)
+                .await
+                .unwrap(),
+            InventoryResult::NotPlaying
+        );
+    }
+    assert_eq!(
+        database.apply_inventory_operation(&operation, &[player]).await.unwrap(),
+        original
+    );
+}
+
+#[sqlx::test]
+async fn item_creation_rejects_slots_beyond_either_container(pool: PgPool) {
+    let database = Database { pool };
+    let player = playing(&database).await;
+    let before = database.load_inventory(player.character).await.unwrap().unwrap();
+    for slot in [ItemSlot::Equipment(12), ItemSlot::Inventory(64)] {
+        let operation = InventoryOperation {
+            id: database.new_operation_id().await.unwrap(),
+            changes: vec![InventoryChange::Create {
+                character: player.character,
+                item: kris(slot),
+            }],
+        };
+        assert_invalid_slot_rejection(&database, player, &operation).await;
+    }
+    assert_eq!(
+        database.load_inventory(player.character).await.unwrap().unwrap(),
+        before
+    );
+}
+
+#[sqlx::test]
+async fn item_movement_rejects_destinations_beyond_either_container(pool: PgPool) {
+    let database = Database { pool };
+    let player = playing(&database).await;
+    let before = database.load_inventory(player.character).await.unwrap().unwrap();
+    let mut operation = swap(&database, player.character).await;
+    operation.changes.truncate(1);
+    for slot in [ItemSlot::Equipment(12), ItemSlot::Inventory(64)] {
+        operation.id = database.new_operation_id().await.unwrap();
+        let InventoryChange::Move(movement) = &mut operation.changes[0] else {
+            panic!("expected an item move");
+        };
+        movement.to.slot = slot;
+        assert_invalid_slot_rejection(&database, player, &operation).await;
+    }
+    assert_eq!(
+        database.load_inventory(player.character).await.unwrap().unwrap(),
+        before
+    );
+}
+
+async fn assert_invalid_slot_rejection(
+    database: &Database,
+    player: InventoryParticipant,
+    operation: &InventoryOperation,
+) {
+    let rejected = InventoryOutcome::Rejected(InventoryRejection::InvalidChange);
+    assert_eq!(
+        database.apply_inventory_operation(operation, &[player]).await.unwrap(),
+        InventoryResult::Resolved(rejected.clone()),
+    );
+    assert_eq!(
+        database.recover_inventory_operation(operation).await.unwrap(),
+        InventoryRecovery::Resolved(rejected),
+    );
+}
+
+#[sqlx::test]
 async fn an_occupied_destination_rolls_back_the_balance_and_keeps_its_rejection(pool: PgPool) {
     let database = Database { pool };
     let player = playing(&database).await;
@@ -436,6 +521,35 @@ async fn starter_items_cannot_be_granted_after_a_world_takeover_wins(pool: PgPoo
 
     assert_eq!(pending.await.unwrap(), crate::Creation::SessionGone);
     assert!(database.list_characters(owner).await.unwrap().is_empty());
+}
+
+#[sqlx::test]
+async fn invalid_starter_slot_rolls_back_character_creation(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (world, run) = super::start_world(&database, 0).await;
+    let token = super::open(&database, owner, world).await;
+    let receipt = database.new_character_creation_receipt().await.unwrap();
+    let creation = database
+        .create_character_with_items_in_session(
+            run,
+            token,
+            owner,
+            crate::NewCharacterWithItems {
+                receipt,
+                character: &crate::characters::tests::starter("Anna"),
+                slots: 5,
+                items: &[kris(ItemSlot::Equipment(11)), kris(ItemSlot::Inventory(64))],
+            },
+        )
+        .await;
+
+    assert!(matches!(creation, Err(StorageError::Failed(_))));
+    assert!(database.list_characters(owner).await.unwrap().is_empty());
+    assert_eq!(
+        database.recover_character_creation(receipt, owner).await.unwrap(),
+        crate::CharacterCreationRecovery::NotCommitted,
+    );
 }
 
 #[sqlx::test]

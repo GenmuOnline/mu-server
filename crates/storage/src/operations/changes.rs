@@ -40,12 +40,15 @@ impl InventoryChange {
 fn validate_change(change: &InventoryChange, inventories: &[StoredInventory]) -> Result<(), InventoryRejection> {
     match change {
         InventoryChange::Move(movement) => {
+            if !movement.to.slot.is_in_bounds() {
+                return Err(InventoryRejection::InvalidChange);
+            }
             item_at(inventories, movement.from, movement.id)?;
             unlocked(inventories, movement.to.character)?;
         }
         InventoryChange::Create { character, item } => {
             unlocked(inventories, *character)?;
-            if !has_valid_name(&item.definition) || !has_valid_options(&item.options) {
+            if !item.slot.is_in_bounds() || !has_valid_name(&item.definition) || !has_valid_options(&item.options) {
                 return Err(InventoryRejection::InvalidChange);
             }
         }
