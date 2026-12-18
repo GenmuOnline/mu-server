@@ -52,7 +52,7 @@ impl<'a> Deliveries<'a> {
         match self.recipients.entry(to) {
             Entry::Occupied(entry) => Some(entry.into_mut()),
             Entry::Vacant(entry) => {
-                let connection = self.clients.get(&to)?.connection.as_ref()?;
+                let connection = self.clients.get(&to)?.connection()?;
                 Some(entry.insert(Recipient {
                     index: connection.index,
                     batch: connection.outbox.batch(),
