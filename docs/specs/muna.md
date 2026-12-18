@@ -1,10 +1,10 @@
 # MUna · Reglas en Luau para MU Server
 
-**Borrador para revisión.** El dueño eligió diseñar `GenmuOnline/MUna` como repositorio separado, con el motor y los contratos en Rust y un adaptador en `mu-server`. La API, las órdenes y los límites de este documento son propuestas. El [prototipo aislado](evidencia/muna.md) comprueba una parte. Falta integrar el motor al servidor.
+**Borrador para revisión.** El dueño eligió diseñar `GenmuOnline/MUna` como repositorio separado, con el motor y los contratos en Rust y un adaptador en `mu-server`. El [primer contrato de kits](planes/2026-12-18-muna.md#m1--ejecutar-un-módulo-con-un-único-contrato) se probó en una biblioteca independiente. El adaptador, la recarga, los eventos y el chat son propuestas pendientes de integración.
 
 La primera regla prepara el equipo de los personajes nuevos. El administrador escribe qué agregar, a qué clases y en qué mundos. **Puede ver cómo queda cada mochila antes de activar el cambio.** El mundo calcula los kits al cargar las reglas y vuelve a usarlos en cada alta. Así se puede cambiar una campaña en caliente sin ejecutar Luau por jugador.
 
-[Uso y alcance](#cómo-se-configura) · [Modelo de objetos](#modelo-de-objetos-de-muna) · [Objetos disponibles](#qué-puede-hacer-el-script) · [Recarga](#cómo-se-publica-una-revisión) · [Propiedades y retiro](#cómo-crece-el-catálogo) · [Eventos y premios](#eventos-y-premios-en-muna) · [Cajas por servidor](#probabilidades-de-las-cajas-por-servidor) · [Plan de implementación](planes/2026-12-18-muna.md)
+[Uso y alcance](#cómo-se-configura) · [Modelo de objetos](#modelo-de-objetos-de-muna) · [Objetos disponibles](#qué-puede-hacer-el-script) · [Recarga](#cómo-se-publica-una-revisión) · [Propiedades y retiro](#cómo-crece-el-catálogo) · [Eventos y premios](#eventos-y-premios-en-muna) · [Cajas por servidor](#probabilidades-de-las-cajas-por-servidor) · [Chat](#colores-del-chat-por-generación) · [Precio de /post](#nivel-y-costo-de-post) · [Plan de implementación](planes/2026-12-18-muna.md)
 
 ## Cómo se configura
 
@@ -543,6 +543,129 @@ La variante comparte el modo de la caja. `use_table` puede seleccionar una varia
 Rust valida el resultado completo antes de sortear. Un módulo ausente cuando fue solicitado, una referencia incompatible o un valor final inválido son errores. Si la regla falla durante la apertura, se descartan los ajustes y se conserva la caja. Quitar el módulo de la configuración devuelve a la tabla base las aperturas siguientes. Los ajustes nunca modifican otra apertura, otro mundo ni una tabla compartida.
 
 La apertura fija la revisión y la identidad persistente de la caja. El consumo y el registro del único resultado deben confirmarse juntos. Tras un reintento se recupera el resultado confirmado aunque haya terminado el festival. La regla no crea piezas, entrega Zen ni realiza sorteos adicionales. El [plan de cajas](planes/2026-12-18-muna.md#cajas-por-servidor) deja esta integración fuera del primer contrato de kits.
+
+## Colores del chat por generación
+
+El administrador elige un color por canal en Luau. La generación declara la paleta en TOML y cada mundo elige su módulo. El jugador escribe como siempre. El diseño queda fuera del primer contrato de kits.
+
+### Paleta y objetos
+
+En `generations/<generación>/content/chat.toml`, cada nombre de `chat.colors` da lugar a un objeto `ChatColor` de solo lectura en `Chat.Color`. Los identificadores de estilo pertenecen al perfil de protocolo. Este ejemplo corresponde a un **cliente personalizado de prueba** que admite estos estilos en los canales elegidos.
+
+```toml
+[chat.colors]
+Default = "native"
+White = "white"
+Cyan = "cyan"
+Blue = "blue"
+Green = "green"
+Violet = "violet"
+Gold = "gold"
+Orange = "orange"
+```
+
+En 1.02i original se propone comenzar por `Default`, que conserva el estilo nativo de **cada canal**. El [análisis del cliente](evidencia/muna.md#remitente-y-estilos-del-chat) encontró colores asociados a tipos de mensaje. Queda por verificar cuáles se pueden elegir sin cambiar de canal. Convertir una conversación en un aviso para colorearla puede cambiar su destino, su historial o sus filtros.
+
+Rust valida nombres únicos y aptos para Luau, exige `Default` y comprueba los estilos contra el perfil. Un mundo puede restringir la paleta en `world.content_settings`, conservando `Default`. El editor y la regla ven los mismos colores y canales disponibles. La revisión rechaza nombres desconocidos e identifica la generación y el canal incompatibles.
+
+### Una regla por canal
+
+Dentro de un módulo de chat, `Chat.Channel` y `Chat.Color` están disponibles al registrar las funciones. `MUna.on_chat(canal, función)` asocia una regla de presentación a cada canal elegido. Para destacar los privados en cian alcanza con esta regla.
+
+```luau
+MUna.on_chat(Chat.Channel.Whisper, function(message)
+    message:set_color(Chat.Color.Cyan)
+end)
+```
+
+Para configurar todos los canales se puede usar este módulo en su lugar. Solo hay que cambiar el color de la línea correspondiente. El ejemplo muestra el servidor en el chat público y en los posts. La marca de GM es independiente del color de cada canal.
+
+```luau
+local function style(color, show_world)
+    return function(message)
+        message:set_color(color)
+        if show_world then
+            message:show_world()
+        end
+        if message.sender.gm_active then
+            message:show_gm_badge()
+        end
+    end
+end
+
+MUna.on_chat(Chat.Channel.Public,   style(Chat.Color.White, true))
+MUna.on_chat(Chat.Channel.Whisper,  style(Chat.Color.Cyan))
+MUna.on_chat(Chat.Channel.Party,    style(Chat.Color.Blue))
+MUna.on_chat(Chat.Channel.Guild,    style(Chat.Color.Green))
+MUna.on_chat(Chat.Channel.Alliance, style(Chat.Color.Violet))
+MUna.on_chat(Chat.Channel.Post,     style(Chat.Color.Gold, true))
+MUna.on_chat(Chat.Channel.Trade,    style(Chat.Color.Orange))
+```
+
+El ejemplo asigna colores ilustrativos. Cada canal admite una regla por revisión. Dos registros para el mismo canal fallan durante la preparación. Omitir una regla o la llamada a `set_color` conserva el estilo nativo. Los colores se eligen desde Lua, sin un comando de jugador.
+
+- **Datos prestados.** La función recibe una vista del mensaje sin texto, destinatario ni lista de miembros. `message:set_color` acepta un objeto de la paleta actual compatible con el canal. Rechaza cadenas, números, tablas inventadas y referencias vencidas. La función termina sin devolver valores.
+- **Identidad.** Rust toma el nombre y el mundo de la sesión. `gm_active` exige permiso vigente en ese mundo y `/gm on`, según [Administradores y GM](administradores.md). Rust vuelve a comprobarlo antes de aplicar la marca. Escribir `[GM]` en el cuerpo no concede la marca oficial ni permisos.
+- **Formato.** Un perfil con encabezado independiente podría mostrar `[GM] Aster(Servidor 1): Hola`. Para el chat clásico se conserva el nombre de diez bytes y se propone decorar el cuerpo, por ejemplo `Aster: [GM] (Servidor 1) Hola`. Si el prefijo excede el límite del perfil, se conserva el texto válido original. La presentación exacta se debe verificar en el cliente.
+- **Alcance.** Rust decide canal, destinatarios, silencios y frecuencia. Según [subservidores](subservidores.md#qué-cruza-de-uno-a-otro), privados, gremio y alianza pueden cruzar mundos. Público, grupo y comercio conservan el alcance local. La regla de presentación del origen se aplica una sola vez. Si el perfil receptor carece del estilo seleccionado, conserva el estilo nativo del canal. Un privado sigue llegando solo a quienes corresponde.
+- **Errores.** La regla solo solicita cambios visuales. Una decisión tardía o inválida se descarta y se registra el motivo sin texto privado. Se conserva el estilo nativo para un mensaje ya autorizado. Una denegación sigue vigente.
+- **Recarga.** Cada mensaje conserva la revisión que tomó al ingresar. Las referencias del mensaje caducan al terminar la llamada. Antes de activar una paleta más corta se prueba cada regla con un GM activo y un jugador común. Una revisión inválida conserva la anterior.
+
+La [secuencia de pruebas](planes/2026-12-18-muna.md#presentación-del-chat) separa las capacidades del cliente y las reglas de presentación.
+
+### Nivel y costo de /post
+
+Cada mundo define el nivel mínimo y el precio en `world.content_settings`. La primera opción es un importe fijo. Este ejemplo usa nivel 50 y 10 000 Zen para ilustrar la configuración. Los valores se eligen por servidor.
+
+```toml
+[chat.post]
+minimum_level = 50
+
+[chat.post.price]
+mode = "fixed"
+zen = 10000
+
+[chat.post.notices]
+level = "Necesitás nivel {minimum_level} para usar /post. Tenés nivel {level}."
+balance = "Necesitás {price_zen} Zen para usar /post. Tenés {balance_zen} Zen."
+unavailable = "No se pudo publicar. Intentá de nuevo."
+```
+
+Para calcular el precio en Lua, el administrador reemplaza únicamente `[chat.post.price]` por esta sección. El nivel mínimo y los avisos siguen en el mismo archivo.
+
+```toml
+[chat.post.price]
+mode = "formula"
+module = "post_price"
+max_zen = 50000
+window_seconds = 60
+```
+
+En `scripts/post_price.luau` se registra una función que devuelve el precio total en Zen. Este ejemplo suma 2 000 por publicación previa dentro de la ventana y aplica un descuento desde el nivel 200. El administrador puede cambiar la fórmula completa.
+
+```luau
+MUna.on_post_price(function(post)
+    local price = 10000 + 2000 * post.recent_posts
+    if post.sender.level >= 200 then
+        price -= 5000
+    end
+    if price > post.max_zen then
+        return post.max_zen
+    end
+    return price
+end)
+```
+
+`post.recent_posts` cuenta solo publicaciones aceptadas del personaje en ese mundo durante los segundos anteriores a la solicitud. En el ejemplo, un personaje de nivel 80 paga 10 000, luego 12 000 y después 14 000 si los tres envíos caen dentro del minuto. Uno de nivel 200 empieza en 5 000. La ventana es un dato disponible para la fórmula. Un servidor puede cobrar solo según el nivel o usar otra relación entre los datos. El precio fijo se resuelve sin ejecutar Lua.
+
+**Responsabilidades del servidor**
+
+1. Comprobar canal habilitado, sesión, permisos, silencios, frecuencia, texto válido y nivel mínimo antes de calcular el precio. El nivel requerido se valida contra la generación. Si falta nivel se avisa solo al remitente.
+2. Fijar la revisión de la solicitud. La fórmula recibe datos de solo lectura y devuelve un único entero entre cero y el máximo configurado, dentro del rango de Zen de la generación. Cero permite un servicio gratuito explícito. Un importe negativo, fraccionario, infinito, fuera del límite o de otro tipo, un error o un vencimiento impiden el envío y el cobro. Se rechazan configuraciones que mezclen ambos modos.
+3. Rust verifica el saldo vigente y coordina el descuento con la aceptación de una única publicación. Si falta Zen, el autor recibe el importe requerido y el disponible. El rechazo no altera el saldo ni el contador. Una fórmula nunca debita, cambia el nivel o difunde texto.
+4. `MUna.on_chat(Chat.Channel.Post, …)` solo decide cómo se presenta el mensaje aceptado. El costo se calcula una vez por solicitud aceptada, independientemente de la cantidad de lectores. La presentación no puede autorizar un envío rechazado ni repetir el cobro.
+5. Un rechazo envía un único **aviso azul en la parte superior del juego, justo donde aparece `Leaving in…`**, solo a quien intentó publicar. Se usa el mismo [`Notice` de tipo 1](evidencia/muna.md#remitente-y-estilos-del-chat) que en [la cuenta regresiva de salida](../../apps/mu-world/src/session/exit.rs), con el motivo del rechazo y sin cuenta regresiva. Para un personaje de nivel 35 en el ejemplo dirá «Necesitás nivel 50 para usar /post. Tenés nivel 35». El aviso no entra al canal Post ni dispara de nuevo la fórmula. Validar plantillas, codificación y longitud al preparar la revisión.
+6. Validar el archivo y la fórmula en una revisión candidata antes de publicarlos. La siguiente solicitud toma la nueva revisión. Ante un error de preparación sigue activa la anterior. El plan deja pendiente definir el alcance de difusión de `/post` y la persistencia de la ventana durante un reinicio.
 
 ## Qué falta validar y decidir
 
