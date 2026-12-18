@@ -36,6 +36,16 @@ impl Terminal {
         database_url: Option<&str>,
         level: &str,
     ) -> Self {
+        Self::start_with_display(app, binary, config, database_url, (level, COLUMNS))
+    }
+
+    pub(super) fn start_with_display(
+        app: &str,
+        binary: &str,
+        config: &str,
+        database_url: Option<&str>,
+        (level, columns): (&str, u16),
+    ) -> Self {
         let scratch = Scratch::new(app);
         let config_path = scratch.0.join("server.toml");
         std::fs::write(
@@ -59,7 +69,7 @@ impl Terminal {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: ROWS,
-                cols: COLUMNS,
+                cols: columns,
                 pixel_width: 0,
                 pixel_height: 0,
             })

@@ -7,6 +7,8 @@ pub mod command;
 pub mod config;
 pub mod directory;
 pub mod listing;
+#[cfg(feature = "panel")]
+mod panel;
 pub mod program;
 pub mod refresh;
 pub mod reload;

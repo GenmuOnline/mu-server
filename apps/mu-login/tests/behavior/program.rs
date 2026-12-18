@@ -184,14 +184,14 @@ fn connect(address: SocketAddr) -> TcpStream {
     }
 }
 
-fn greeted(address: SocketAddr) -> TcpStream {
+pub(super) fn greeted(address: SocketAddr) -> TcpStream {
     let mut stream = connect(address);
     let mut hello = [0; 4];
     stream.read_exact(&mut hello).expect("hello");
     stream
 }
 
-fn ask_on(stream: &mut TcpStream, answer_length: usize) -> Vec<u8> {
+pub(super) fn ask_on(stream: &mut TcpStream, answer_length: usize) -> Vec<u8> {
     stream.write_all(&LIST_REQUEST).expect("ask");
     let mut list = vec![0; answer_length];
     stream.read_exact(&mut list).expect("the list");
@@ -203,7 +203,7 @@ pub(super) fn ask_for_the_list(address: SocketAddr, answer_length: usize) -> Vec
 }
 
 /// Asks again until the list is `expected`; a shorter or different answer just means the list is not there yet.
-fn wait_for_the_list(address: SocketAddr, expected: &[u8]) {
+pub(super) fn wait_for_the_list(address: SocketAddr, expected: &[u8]) {
     let started = Instant::now();
     while read_list(address) != expected {
         assert!(started.elapsed() < WAIT, "the list never became {expected:02X?}");

@@ -112,6 +112,7 @@ impl From<&LimitsConfig> for runtime::Limits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WorldsConfig {
+    pub panel_request_rows: NonZeroU8,
     /// Time allowed for the local world when both programs start together.
     pub startup_wait_seconds: u32,
     /// How often the list is read again from the database.
@@ -132,6 +133,11 @@ impl WorldsConfig {
     }
 }
 
+const PANEL_REQUEST_ROWS: NonZeroU8 = match NonZeroU8::new(8) {
+    Some(rows) => rows,
+    None => panic!("checked when compiling"),
+};
+
 const REFRESH_SECONDS: NonZeroU64 = match NonZeroU64::new(5) {
     Some(seconds) => seconds,
     None => panic!("checked when compiling"),
@@ -145,6 +151,7 @@ const SEEN_WITHIN_SECONDS: NonZeroU64 = match NonZeroU64::new(30) {
 impl Default for WorldsConfig {
     fn default() -> Self {
         Self {
+            panel_request_rows: PANEL_REQUEST_ROWS,
             startup_wait_seconds: 5,
             refresh_seconds: REFRESH_SECONDS,
             seen_within_seconds: SEEN_WITHIN_SECONDS,
@@ -448,5 +455,12 @@ mod tests {
             message.starts_with("missing/mu-login.toml: cannot read it"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn operators_can_choose_a_nonempty_request_history() {
+        let configured = example_with("panel_request_rows = 8", "panel_request_rows = 3");
+        assert_eq!(parse_text(&configured).unwrap().worlds.panel_request_rows.get(), 3);
+        assert!(parse_text(&example_with("panel_request_rows = 8", "panel_request_rows = 0")).is_err());
     }
 }

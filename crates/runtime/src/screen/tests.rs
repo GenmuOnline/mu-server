@@ -133,3 +133,59 @@ fn a_48_column_panel_keeps_each_count_beside_its_close_reason() {
         assert_eq!(value, Some(count.as_str()), "{reason}\n{screen}");
     }
 }
+
+#[test]
+fn eight_long_requests_stay_on_screen_at_both_terminal_widths() {
+    let mut panel = panel();
+    panel.details_title = "Live requests";
+    panel.details = (1..=8)
+        .map(|n| ("F4 02", format!("#7/{n} 0=42, 1=42, 2=42, 3=42, 4=42, 5=42")))
+        .collect();
+    for width in [105, 56] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 29)).unwrap();
+        terminal
+            .draw(|frame| render(frame, &panel, &RecentLogs::new(8), ConsoleTheme::Mono))
+            .unwrap();
+        let screen = terminal.backend().to_string();
+        for (_, request) in &panel.details {
+            assert!(screen.contains(request), "{screen}");
+        }
+    }
+}
+
+#[test]
+fn the_panel_marks_clipped_values_and_requests_below_the_fold() {
+    let mut terminal = Terminal::new(TestBackend::new(56, 24)).unwrap();
+    let mut panel = panel();
+    panel.details_title = "Live requests";
+    panel.details = (1..=10)
+        .map(|n| {
+            (
+                "F4 02",
+                format!("#7/{n} 0=42, 1=42, 2=42, 3=42, 4=42, 5=42, 6=42, 7=42, 8=42, 9=42"),
+            )
+        })
+        .collect();
+    terminal
+        .draw(|frame| render(frame, &panel, &RecentLogs::new(8), ConsoleTheme::Mono))
+        .unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(screen.contains("Live requests (+3)"), "{screen}");
+    assert_eq!(screen.matches('…').count(), 7, "{screen}");
+}
+
+#[test]
+fn a_short_two_column_panel_keeps_the_newest_requests_together() {
+    let mut terminal = Terminal::new(TestBackend::new(56, 24)).unwrap();
+    let mut panel = panel();
+    panel.details_title = "Live requests";
+    panel.details = (1..=16).rev().map(|n| ("F4 02", format!("#7/{n} 0=42"))).collect();
+    terminal
+        .draw(|frame| render(frame, &panel, &RecentLogs::new(8), ConsoleTheme::Mono))
+        .unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(screen.contains("Live requests (+2)"), "{screen}");
+    for n in 3..=16 {
+        assert!(screen.contains(&format!("#7/{n} 0=42")), "{screen}");
+    }
+}

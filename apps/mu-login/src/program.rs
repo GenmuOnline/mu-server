@@ -47,11 +47,15 @@ struct Program {
     config: Config,
     directory: Arc<watch::Sender<Arc<Directory>>>,
     stats: Stats,
+    #[cfg(feature = "panel")]
+    traffic: crate::panel::Traffic,
     log: runtime::LogGuard,
     store: Option<Arc<Store>>,
 }
 
 enum Outcome {
+    #[cfg(feature = "panel")]
+    Panel,
     Nothing,
     Answer(String),
     Stop,
@@ -115,9 +119,11 @@ async fn prepare(config_path: PathBuf) -> Result<Prepared, StartError> {
     let directory = Arc::new(directory);
     let program = Program {
         config_path,
-        config,
         directory,
         stats: Stats::default(),
+        #[cfg(feature = "panel")]
+        traffic: crate::panel::Traffic::new(config.worlds.panel_request_rows),
+        config,
         log,
         store,
     };
@@ -150,6 +156,8 @@ fn open_console_and_log(config: &Config) -> Result<(Console, runtime::LogGuard),
         PROGRAM,
         &runtime::ConsoleSettings::from(&config.console),
     );
+    #[cfg(feature = "panel")]
+    let console = console.with_panel_history();
     let log = runtime::start_logging(PROGRAM, &runtime::LogSettings::from(&config.log), &console.log_sink())?;
     Ok((console, log))
 }
@@ -220,10 +228,17 @@ fn start_serving(
     let startup = program.store.as_ref().and_then(|store| store.startup()).cloned();
     let ready = startup.as_deref().map(Startup::ready);
     let current = directory.clone();
+    #[cfg(feature = "panel")]
+    let traffic = program.traffic.clone();
     let server = runtime::serve(
         listener,
         service,
-        move |_, _| LoginSession::new(directory.clone(), launcher).with_startup(ready.clone()),
+        move |_, _| {
+            let session = LoginSession::new(directory.clone(), launcher).with_startup(ready.clone());
+            #[cfg(feature = "panel")]
+            let session = session.with_traffic(traffic.clone());
+            session
+        },
         shutdown.clone(),
     );
     async move {
@@ -265,6 +280,8 @@ impl Program {
                 outcome = self.handle(&line, lines) => outcome,
             };
             match outcome {
+                #[cfg(feature = "panel")]
+                Outcome::Panel => lines.show_panel(self.traffic.panel(self.directory.subscribe(), self.stats.clone())),
                 Outcome::Stop => return StopReason::Quit,
                 Outcome::Answer(text) => lines.answer(Some(text)),
                 Outcome::Nothing => lines.answer(None),
@@ -284,6 +301,8 @@ impl Program {
         match command {
             Command::Worlds => Outcome::Answer(report::describe_worlds(&self.directory.borrow())),
             Command::Status => Outcome::Answer(report::describe_status(&self.stats, self.log.lost_lines())),
+            #[cfg(feature = "panel")]
+            Command::Panel => Outcome::Panel,
             Command::Reload => {
                 self.reload();
                 Outcome::Nothing
