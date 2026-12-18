@@ -116,7 +116,7 @@ Paquetes de otra season, engarces, armonía, vencimiento, un editor en la base y
 
 La generación carga [items.toml](../../generations/season-1/content/items.toml). La clave de definición identifica el tipo de objeto. Cada ejemplar conserva la clave, el nivel de mejora, la durabilidad actual y sus opciones. El grupo y número del cliente se consultan al traducir paquetes. En una caja con variante fija el nivel del cliente distingue la definición. Por ejemplo, el nivel 8 del grupo 14, número 11 corresponde a la primera Box of Kundun. El ejemplar se guarda con mejora 0.
 
-La recarga de contenido con `Generation::reload_items` prepara un catálogo y sus bonos de durabilidad juntos. Si falla, siguen vigentes ambos anteriores. Por precaución se protege cada clave ya publicada. Reducir opciones o niveles admitidos, quitar una clave o cambiar su geometría o representación requiere una migración coordinada. La API de contenido se prueba sin abrir una consola de administración.
+La recarga de contenido con `Generation::reload_items` prepara un catálogo y sus bonos de durabilidad juntos. Si falla, siguen vigentes ambos anteriores. Por precaución se protege cada clave ya publicada. Reducir opciones o niveles admitidos, quitar una clave, cambiar su geometría o representación o reducir la durabilidad máxima en un nivel u opción ya admitidos requiere una migración coordinada. Al cargar equipo reparable, el catálogo comprueba su durabilidad actual contra el máximo calculado del ejemplar. Las flechas usan el byte como cantidad y Dark Raven como vida. La API de contenido se prueba sin abrir una consola de administración.
 
 Para agregar una definición en mundos con contenedores compartidos se sigue este orden.
 

@@ -147,8 +147,9 @@ pub struct ItemInstance {
 }
 
 /// Validated item definitions and their client representations.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct ItemCatalog {
+    durability: DurabilityRules,
     definitions: BTreeMap<String, ItemDefinition>,
     client: BTreeMap<[u8; 3], ItemKey>,
 }
@@ -181,6 +182,29 @@ pub enum ItemProblem {
     /// The upgrade level is invalid for the definition.
     #[error("invalid upgrade level")]
     InvalidLevel,
+    /// The current condition of equipment exceeds its fully repaired condition.
+    #[error("current durability {current} exceeds maximum {maximum}")]
+    InvalidDurability {
+        /// Persisted condition.
+        current: u8,
+        /// Fully repaired condition under the catalog rules.
+        maximum: u16,
+    },
+    /// An allowed level or option can produce a maximum beyond the client byte.
+    #[error("maximum durability {0} exceeds the client limit 255")]
+    DurabilityOutOfRange(u16),
+    /// A previously accepted durability no longer fits the replacement definition or rules.
+    #[error("maximum durability at level {level} with excellent={excellent} fell from {previous} to {maximum}")]
+    ChangedDurability {
+        /// Affected upgrade level.
+        level: u8,
+        /// Whether an excellent option is present.
+        excellent: bool,
+        /// Former maximum.
+        previous: u16,
+        /// Replacement maximum.
+        maximum: u16,
+    },
     /// The option or its grade is invalid for the definition.
     #[error("invalid option {0:?}")]
     InvalidOption(OptionKind),
@@ -267,6 +291,20 @@ impl OptionKind {
 }
 
 impl ItemCatalog {
+    /// Creates an empty catalog with the generation's durability rules.
+    pub fn new(durability: DurabilityRules) -> Self {
+        Self {
+            durability,
+            definitions: BTreeMap::new(),
+            client: BTreeMap::new(),
+        }
+    }
+
+    /// Returns the bonuses used to validate and calculate instance durability.
+    pub fn durability_rules(&self) -> &DurabilityRules {
+        &self.durability
+    }
+
     /// Registers an item if its key can be persisted and its identity is unambiguous.
     pub fn insert(&mut self, item: ItemDefinition) -> Result<(), CatalogError> {
         let mut key = item.key.0.bytes();
@@ -280,6 +318,13 @@ impl ItemCatalog {
         }
         if item.client.level.is_some() && item.max_level != 0 {
             return Err(item.error(ItemProblem::InvalidLevel));
+        }
+        let excellent = item.options.contains(&OptionKind::Excellent);
+        for level in 0..=item.max_level {
+            let maximum = item.maximum_durability(&self.durability, level, excellent)?;
+            if maximum > u16::from(u8::MAX) {
+                return Err(item.error(ItemProblem::DurabilityOutOfRange(maximum)));
+            }
         }
         let levels = item.client.level.map_or(0..=item.max_level, |fixed| fixed..=fixed);
         let keys = levels.map(|level| [item.client.group, item.client.number, level]);
@@ -304,10 +349,18 @@ impl ItemCatalog {
         self.get(&key.0)
     }
 
-    /// Looks up and validates an instance's definition, upgrade and options.
+    /// Looks up and validates an instance's definition, upgrade, options and repair durability.
     pub fn validate_instance(&self, item: &ItemInstance) -> Result<&ItemDefinition, CatalogError> {
         let definition = self.require(&item.definition)?;
         definition.validate_instance(item)?;
+        let excellent = item.options.contains_key(&OptionKind::Excellent);
+        let maximum = definition.durability_limit(&self.durability, item.level, excellent)?;
+        if u16::from(item.durability) > maximum {
+            return Err(definition.error(ItemProblem::InvalidDurability {
+                current: item.durability,
+                maximum,
+            }));
+        }
         Ok(definition)
     }
 
@@ -319,6 +372,7 @@ impl ItemCatalog {
             if new.max_level < old.max_level || !new.options.is_superset(&old.options) {
                 return Err(new.error(ItemProblem::ChangedInstanceRules));
             }
+            self.check_durability_compatibility(new, previous, old)?;
         }
         Ok(())
     }
@@ -333,6 +387,30 @@ impl ItemCatalog {
             let old = previous.validate_instance(item)?;
             let current = self.validate_instance(item)?;
             current.check_geometry(old)?;
+        }
+        Ok(())
+    }
+
+    fn check_durability_compatibility(
+        &self,
+        new: &ItemDefinition,
+        previous: &Self,
+        old: &ItemDefinition,
+    ) -> Result<(), CatalogError> {
+        let excellent_allowed = old.options.contains(&OptionKind::Excellent);
+        for (level, excellent) in (0..=old.max_level)
+            .flat_map(|level| std::iter::once((level, false)).chain(excellent_allowed.then_some((level, true))))
+        {
+            let previous_limit = old.durability_limit(&previous.durability, level, excellent)?;
+            let maximum = new.durability_limit(&self.durability, level, excellent)?;
+            if maximum < previous_limit {
+                return Err(new.error(ItemProblem::ChangedDurability {
+                    level,
+                    excellent,
+                    previous: previous_limit,
+                    maximum,
+                }));
+            }
         }
         Ok(())
     }

@@ -43,15 +43,9 @@ impl ItemDefinition {
     ) -> Result<ItemAttributes, CatalogError> {
         self.validate_instance(instance)?;
         let excellent = instance.options.contains_key(&OptionKind::Excellent);
-        let wings = self.equip == Some(EquipKind::Wings);
         let upgrade = u32::from(instance.level);
         let base_level = u32::from(self.base_level);
-        let max_durability = if self.durability == 0 {
-            0
-        } else {
-            durability_with_bonus(durability, self.durability, instance.level, excellent && !wings)
-                .ok_or_else(|| self.error(ItemProblem::InvalidLevel))?
-        };
+        let max_durability = self.maximum_durability(durability, instance.level, excellent)?;
         Ok(ItemAttributes {
             requirements: self.requirements_at_level(instance, excellent),
             max_durability,
@@ -70,6 +64,36 @@ impl ItemDefinition {
             ),
             attack_speed: self.weapon.as_ref().map(|weapon| weapon.attack_speed),
         })
+    }
+
+    pub(super) fn maximum_durability(
+        &self,
+        rules: &DurabilityRules,
+        level: u8,
+        excellent: bool,
+    ) -> Result<u16, CatalogError> {
+        if self.durability == 0 {
+            return Ok(0);
+        }
+        durability_with_bonus(
+            rules,
+            self.durability,
+            level,
+            excellent && self.equip != Some(EquipKind::Wings),
+        )
+        .ok_or_else(|| self.error(ItemProblem::InvalidLevel))
+    }
+
+    pub(super) fn durability_limit(
+        &self,
+        rules: &DurabilityRules,
+        level: u8,
+        excellent: bool,
+    ) -> Result<u16, CatalogError> {
+        if self.durability == 0 || matches!(self.equip, None | Some(EquipKind::Arrow | EquipKind::Raven)) {
+            return Ok(u16::from(u8::MAX));
+        }
+        self.maximum_durability(rules, level, excellent)
     }
 
     /// Calculate only the current equip requirements.
