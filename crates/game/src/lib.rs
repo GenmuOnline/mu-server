@@ -1,9 +1,8 @@
-//! Terrain, movement and visibility driven by caller-provided time.
+//! Terrain, movement, visibility and item placement without I/O.
 #![deny(missing_docs)]
 
-mod inventory;
-pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 mod cell;
+pub mod inventory;
 pub mod items;
 mod terrain;
 mod view;
@@ -11,6 +10,7 @@ mod walk;
 mod world;
 
 pub use cell::{Cell, Direction};
+pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 pub use terrain::Terrain;
 pub use view::{Fact, Sighting, VisibilityUpdate};
 pub use walk::Path;
