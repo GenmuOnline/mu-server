@@ -1,6 +1,7 @@
 //! PostgreSQL connections, migrations and queries for the server.
 
 mod accounts;
+mod catalog;
 mod characters;
 mod database;
 mod error;
@@ -12,6 +13,7 @@ mod world_changes;
 mod worlds;
 
 pub use accounts::{AccountForLogin, AccountId, AccountSummary, Ban, NewAccount};
+pub use catalog::{InventoryCatalogError, InventoryCatalogLayout};
 pub use characters::{
     CharacterCreationReceipt, CharacterCreationRecovery, CharacterId, CharacterSummary, Creation, Deletion,
     NewCharacter, NewCharacterWithItems, Restoration, SaveVersion, StoredCharacter,

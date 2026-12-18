@@ -340,6 +340,11 @@ impl ItemCatalog {
         Ok(())
     }
 
+    /// Iterates over the definitions in stable key order.
+    pub fn definitions(&self) -> impl Iterator<Item = &ItemDefinition> {
+        self.definitions.values()
+    }
+
     /// Finds a definition by stable name.
     pub fn get(&self, name: &str) -> Option<&ItemDefinition> {
         self.definitions.get(name)
