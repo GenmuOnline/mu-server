@@ -109,7 +109,7 @@ pub(crate) fn load(
         let item = record.definition(&source, classes)?;
         check_durability(&source, record, &item, &file.durability)?;
         catalog.insert(item).map_err(|error| match error.problem {
-            ItemProblem::Duplicate => source.wrong(&record.key, error.to_string()),
+            ItemProblem::Duplicate | ItemProblem::InvalidKey => source.wrong(&record.key, error.to_string()),
             ItemProblem::AmbiguousClient => source.wrong(&record.client, error.to_string()),
             _ => source.wrong(entry, error.to_string()),
         })?;
@@ -187,13 +187,6 @@ fn check_replacement(
 impl ItemRecord {
     fn definition(&self, source: &Source, classes: &[ClassData]) -> Result<ItemDefinition, ContentError> {
         let name = self.key.get_ref();
-        if name.is_empty()
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        {
-            return Err(source.wrong(&self.key, format!("invalid item key {name:?}")));
-        }
         let size = *self.size.get_ref();
         if size.into_iter().any(|edge| edge == 0 || edge > INVENTORY_EDGE) {
             return Err(source.wrong(&self.size, format!("item size {size:?} cannot fit the inventory")));

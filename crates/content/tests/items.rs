@@ -80,6 +80,8 @@ fn catalog_file(folder: &TestDirectory, source: &str) -> std::io::Result<PathBuf
 fn invalid_catalog_records_identify_the_file_and_line() {
     let folder = TestDirectory::new().unwrap();
     for (data, line, reason) in [
+        (KRIS.replace("'kris'", "'_knife'"), 3, "invalid item key"),
+        (KRIS.replace("'kris'", "'1knife'"), 3, "invalid item key"),
         (format!("{KRIS}{KRIS}"), 15, "duplicate item"),
         (
             format!("{KRIS}{}", KRIS.replace("'kris'", "'knife'")),

@@ -161,6 +161,9 @@ pub struct CatalogError {
 /// Reason an item was rejected in a catalog operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ItemProblem {
+    /// A key cannot be stored as an item definition name.
+    #[error("invalid item key")]
+    InvalidKey,
     /// A definition name was repeated.
     #[error("duplicate item")]
     Duplicate,
@@ -259,8 +262,14 @@ impl OptionKind {
 }
 
 impl ItemCatalog {
-    /// Registers an item if its stable name and client representation are unambiguous.
+    /// Registers an item if its key can be persisted and its identity is unambiguous.
     pub fn insert(&mut self, item: ItemDefinition) -> Result<(), CatalogError> {
+        let mut key = item.key.0.bytes();
+        if !key.next().is_some_and(|first| first.is_ascii_lowercase())
+            || !key.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+        {
+            return Err(item.error(ItemProblem::InvalidKey));
+        }
         if self.definitions.contains_key(&item.key.0) {
             return Err(item.error(ItemProblem::Duplicate));
         }
