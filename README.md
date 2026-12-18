@@ -100,6 +100,8 @@ It answers the original ConnectServer: the greeting, the world list and the addr
 | `help` | the list of commands |
 | `quit` | stops the server (Ctrl+C and SIGTERM do the same) |
 
+On PostgreSQL 18, opening or closing admissions, crossing the capacity limit, announcing a world or retiring it wakes `mu-login` through `LISTEN` and `NOTIFY`. The listener uses one extra database connection outside the query pool. The notification carries no player data. The login server reads the rows on subscription and reconnection, and still polls every `worlds.refresh_seconds` for missed events and ordinary changes in population. Clients receive the cached list on request.
+
 Set `level = "debug"` under `[log]` to follow repeated world list requests. Each `world list requested` event includes a process-local connection ID, the request number, the age of the database read in milliseconds when known, and each visible world as `code=load`. The selection log uses the same ID. A repeat request does not identify a particular button.
 
 Account and character commands need PostgreSQL. `[database]` names the variable that holds its address (`DATABASE_URL` by default; the address itself never goes in the file). `mu-login` starts without waiting for the database, creates its tables the first time it answers, and says "the database does not answer" while it does not.

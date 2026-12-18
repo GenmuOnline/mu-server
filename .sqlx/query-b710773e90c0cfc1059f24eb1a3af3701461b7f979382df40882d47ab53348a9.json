@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO worlds (id, name, address, port, max_players, is_listed, run_id, last_seen_at)\n               VALUES ($1, $2, $3, $4, $5, $6, gen_random_uuid(), now())\n               ON CONFLICT (id) DO UPDATE\n               SET name = excluded.name, address = excluded.address, port = excluded.port,\n                   max_players = excluded.max_players, is_listed = excluded.is_listed,\n                   player_count = 0, is_accepting_players = false,\n                   run_id = excluded.run_id, last_seen_at = excluded.last_seen_at\n               WHERE worlds.last_seen_at IS NULL\n                  OR NOT isfinite(worlds.last_seen_at)\n                  OR worlds.last_seen_at <= now() - make_interval(secs => $7)\n               RETURNING run_id AS \"run_id!\", pg_notify('mu_worlds', '') AS \"notice!: ()\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "run_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "worlds",
+            "name": "run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "notice!: ()",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int2",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4",
+        "Bool",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      true,
+      null
+    ]
+  },
+  "hash": "b710773e90c0cfc1059f24eb1a3af3701461b7f979382df40882d47ab53348a9"
+}

@@ -121,3 +121,33 @@ async fn waiting_for_a_free_connection_does_not_age_a_fresh_heartbeat_twice(pool
     stop.cancel();
     reader.await.unwrap();
 }
+
+#[sqlx::test]
+async fn changes_to_admission_reach_the_list_before_the_next_poll(pool: PgPool) {
+    let (writer, run) = announce_world_0(&pool, 1).await;
+    let limits = storage::PoolLimits {
+        connections: 1,
+        acquire: WAIT,
+    };
+    let store = Arc::new(Store::new(
+        storage::Database::connect_lazy(&url_of(&pool), limits).unwrap(),
+    ));
+    let (sender, mut receiver) = watch::channel(Arc::new(Directory::new(Vec::new())));
+    let stop = CancellationToken::new();
+    let rules = ListingRules {
+        seen_within: EVERY,
+        highest_code: WORLD,
+        full_worlds: FullWorlds::Unavailable,
+    };
+    let reader = tokio::spawn(keep_current(store, EVERY, rules, Arc::new(sender), stop.clone()));
+    next_list(&mut receiver, 1).await;
+    let id = storage::WorldId::new(0);
+    for (count, accepting, expected) in [(1, false, 128), (2, true, 2), (100, true, 100), (99, true, 99)] {
+        writer.renew_world(id, run, count, accepting).await.unwrap();
+        next_list(&mut receiver, expected).await;
+    }
+    writer.retire_world(id, run).await.unwrap();
+    next_list(&mut receiver, 128).await;
+    stop.cancel();
+    timeout(WAIT, reader).await.unwrap().unwrap();
+}

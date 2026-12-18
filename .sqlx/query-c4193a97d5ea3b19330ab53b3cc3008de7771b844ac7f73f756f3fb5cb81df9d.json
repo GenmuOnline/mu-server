@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE worlds\n               SET player_count = $3, is_accepting_players = $4, last_seen_at = now()\n               WHERE id = $1 AND run_id = $2\n               RETURNING CASE WHEN old.is_accepting_players <> new.is_accepting_players\n                                OR (old.player_count >= old.max_players) <> (new.player_count >= new.max_players)\n                              THEN pg_notify('mu_worlds', '') END AS \"notice: ()\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "notice: ()",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int2",
+        "Uuid",
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c4193a97d5ea3b19330ab53b3cc3008de7771b844ac7f73f756f3fb5cb81df9d"
+}

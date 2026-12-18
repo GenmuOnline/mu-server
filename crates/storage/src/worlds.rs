@@ -103,7 +103,7 @@ impl Database {
         world: &WorldAnnouncement,
         takeover_after: Duration,
     ) -> Result<Option<RunId>, StorageError> {
-        let started = sqlx::query_scalar!(
+        let started = sqlx::query!(
             r#"INSERT INTO worlds (id, name, address, port, max_players, is_listed, run_id, last_seen_at)
                VALUES ($1, $2, $3, $4, $5, $6, gen_random_uuid(), now())
                ON CONFLICT (id) DO UPDATE
@@ -114,7 +114,7 @@ impl Database {
                WHERE worlds.last_seen_at IS NULL
                   OR NOT isfinite(worlds.last_seen_at)
                   OR worlds.last_seen_at <= now() - make_interval(secs => $7)
-               RETURNING run_id AS "run_id!""#,
+               RETURNING run_id AS "run_id!", pg_notify('mu_worlds', '') AS "notice!: ()""#,
             world.id.0,
             world.name,
             world.address,
@@ -126,7 +126,7 @@ impl Database {
         .fetch_optional(&self.pool)
         .await
         .map_err(|error| classify("announce_world", &error))?;
-        Ok(started.map(RunId))
+        Ok(started.map(|row| RunId(row.run_id)))
     }
 
     /// Zero when the world is free by now, as it can be if the other run retired since the refusal.
@@ -157,9 +157,12 @@ impl Database {
         is_accepting_players: bool,
     ) -> Result<Renewal, StorageError> {
         let renewed = sqlx::query!(
-            "UPDATE worlds
-             SET player_count = $3, is_accepting_players = $4, last_seen_at = now()
-             WHERE id = $1 AND run_id = $2",
+            r#"UPDATE worlds
+               SET player_count = $3, is_accepting_players = $4, last_seen_at = now()
+               WHERE id = $1 AND run_id = $2
+               RETURNING CASE WHEN old.is_accepting_players <> new.is_accepting_players
+                                OR (old.player_count >= old.max_players) <> (new.player_count >= new.max_players)
+                              THEN pg_notify('mu_worlds', '') END AS "notice: ()""#,
             id.0,
             run.0,
             to_count("player_count", player_count)?,
@@ -178,9 +181,10 @@ impl Database {
     /// A world that leaves on purpose shows as closed at once, without waiting for its time to run out.
     pub async fn retire_world(&self, id: WorldId, run: RunId) -> Result<(), StorageError> {
         sqlx::query!(
-            "UPDATE worlds
-             SET player_count = 0, is_accepting_players = false, last_seen_at = NULL
-             WHERE id = $1 AND run_id = $2",
+            r#"UPDATE worlds
+               SET player_count = 0, is_accepting_players = false, last_seen_at = NULL
+               WHERE id = $1 AND run_id = $2
+               RETURNING pg_notify('mu_worlds', '') AS "notice!: ()""#,
             id.0,
             run.0,
         )

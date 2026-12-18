@@ -618,3 +618,17 @@ async fn list_requests_in_the_log_can_be_followed_per_connection(pool: PgPool) {
     assert_ne!(next["connection_id"], selected["connection_id"]);
     assert_eq!(next["request"], 1);
 }
+
+#[sqlx::test]
+async fn periodic_reads_still_find_changes_without_a_notification(pool: PgPool) {
+    announce_world_0(&pool, 1).await;
+    let mut running = start_on("without-notice", &url_of(&pool), config_text);
+    wait_for_the_list(running.address, &list_of_world_0(1));
+    sqlx::query("UPDATE worlds SET player_count = 42 WHERE id = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    wait_for_the_list(running.address, &list_of_world_0(42));
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+}
