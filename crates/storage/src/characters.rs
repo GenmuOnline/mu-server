@@ -516,14 +516,3 @@ fn read_integer<T: TryFrom<N>, N: Copy + std::fmt::Display>(column: &str, value:
 
 #[cfg(test)]
 pub(crate) mod tests;
-
-#[test]
-fn only_the_next_save_version_immediately_follows_the_previous_one() {
-    assert!(SaveVersion(1).immediately_follows(SaveVersion(0)));
-    assert!(!SaveVersion(1).immediately_follows(SaveVersion(1)));
-    assert!(!SaveVersion(3).immediately_follows(SaveVersion(1)));
-    assert!(!SaveVersion(0).immediately_follows(SaveVersion(1)));
-    assert!(SaveVersion(i64::MAX).immediately_follows(SaveVersion(i64::MAX - 1)));
-    assert!(!SaveVersion(i64::MAX).immediately_follows(SaveVersion(i64::MAX)));
-    assert!(!SaveVersion(i64::MIN).immediately_follows(SaveVersion(i64::MAX)));
-}

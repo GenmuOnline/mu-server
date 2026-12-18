@@ -1,7 +1,15 @@
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
-use crate::{AccountId, CharacterSummary, Creation, Database, Deletion, NewAccount, NewCharacter, Restoration};
+use crate::{
+    AccountId, CharacterSummary, Creation, Database, Deletion, NewAccount, NewCharacter, Restoration, SaveVersion,
+};
+
+#[test]
+fn an_exhausted_save_version_cannot_wrap_to_a_negative_revision() {
+    // The database rejects negative revisions, so this boundary cannot be staged in PostgreSQL.
+    assert!(!SaveVersion(i64::MIN).immediately_follows(SaveVersion(i64::MAX)));
+}
 
 pub(crate) async fn account(database: &Database, name: &str) -> AccountId {
     let NewAccount::Created(id) = database
