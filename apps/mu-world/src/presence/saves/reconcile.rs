@@ -46,6 +46,16 @@ impl Session {
         }))
     }
 
+    async fn lock_after_check<'a, T>(&self, lock: &'a Mutex<T>, ownership: &Ownership) -> Option<MutexGuard<'a, T>> {
+        // An options write can hold this lock when we discover a conflict. Only the final exit can take over cleanup.
+        if matches!(ownership, Ownership::Lost)
+            && let Some(played) = &self.played
+        {
+            return played.progress.stopped.run_until_cancelled(lock.lock()).await;
+        }
+        available(lock).await
+    }
+
     fn matches(&self, now: Option<&Arc<Played>>) -> bool {
         match (&self.played, now) {
             (None, None) => true,
@@ -69,7 +79,6 @@ impl Session {
 enum Ownership {
     Current,
     Lost,
-    Stale,
     Unresolved,
 }
 
@@ -77,8 +86,7 @@ impl From<Option<SaveResult>> for Ownership {
     fn from(outcome: Option<SaveResult>) -> Self {
         match outcome {
             Some(SaveResult::Saved(_)) => Self::Current,
-            Some(SaveResult::NotPlaying) => Self::Lost,
-            Some(SaveResult::Stale) => Self::Stale,
+            Some(SaveResult::NotPlaying | SaveResult::Stale) => Self::Lost,
             None => Self::Unresolved,
         }
     }
@@ -144,7 +152,7 @@ impl Presence {
     }
 
     async fn apply_ownership(&self, account: &Account, session: &Session, ownership: Ownership) -> bool {
-        let Some(mut current) = available(&account.owner).await else {
+        let Some(mut current) = session.lock_after_check(&account.owner, &ownership).await else {
             return false;
         };
         let Some(owner) = current.as_ref().filter(|owner| owner.token == session.token) else {
@@ -152,7 +160,7 @@ impl Presence {
         };
         let guard = match &owner.state {
             OwnerState::Online(link) => {
-                let Some(playing) = available(&link.playing).await else {
+                let Some(playing) = session.lock_after_check(&link.playing, &ownership).await else {
                     return false;
                 };
                 if !session.matches(playing.as_ref().map(Playing::played)) {
@@ -166,7 +174,7 @@ impl Presence {
         match ownership {
             Ownership::Current => return true,
             Ownership::Unresolved => return false,
-            Ownership::Stale | Ownership::Lost => {}
+            Ownership::Lost => {}
         }
         // Losing the selection can leave this token in the database. A replacement has a different token.
         self.close(session.token).await;

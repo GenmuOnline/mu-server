@@ -135,3 +135,39 @@ async fn reconnecting_keeps_the_next_deadline_and_an_idle_interval_does_not_bump
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
 }
+
+#[sqlx::test]
+async fn a_conflict_during_an_options_write_disconnects_before_the_next_interval(pool: PgPool) {
+    let (server, simulation, address, _) = start(&pool).await.unwrap();
+    let (mut player, _) = enter(address).await.unwrap();
+    walk_east(&mut player).await.unwrap();
+
+    let mut lock = block_first_save(&pool).await.unwrap();
+    let saving: i32 = sqlx::query_scalar(
+        "SELECT pid FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))",
+    )
+    .fetch_one(&mut *lock)
+    .await
+    .unwrap();
+    let mut body = [0; 25];
+    body[0] = 0x30;
+    send(&mut player, Packet::short(0xf3, &body).unwrap()).await;
+    // The options write holds the local player lock while the position write owns the session row.
+    super::reconcile::wait_for_session_lock(&pool, saving).await;
+    sqlx::query("UPDATE characters SET save_version = save_version + 1 WHERE name = 'Knight'")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    lock.commit().await.unwrap();
+
+    assert!(timeout(WAIT, player.next()).await.unwrap().unwrap().is_none());
+    let result: (i16, i64, bool) = sqlx::query_as(
+        "SELECT position_x, save_version, client_settings IS NOT NULL FROM characters WHERE name = 'Knight'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(result, (133, 1, true));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}

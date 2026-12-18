@@ -36,7 +36,7 @@ async fn lock_session(pool: &PgPool, name: &str) -> Result<(Transaction<'static,
     Ok((lock, blocker))
 }
 
-async fn wait_for_session_lock(pool: &PgPool, blocker: i32) {
+pub(super) async fn wait_for_session_lock(pool: &PgPool, blocker: i32) {
     timeout(WAIT, async {
         while !sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND $1 = ANY(pg_blocking_pids(pid)))",
