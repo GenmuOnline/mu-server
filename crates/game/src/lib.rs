@@ -2,7 +2,7 @@
 #![deny(missing_docs)]
 
 mod inventory;
-pub use inventory::{Grid, Inventory, InventoryError, Position, Size};
+pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 mod cell;
 pub mod items;
 mod terrain;
