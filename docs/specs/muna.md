@@ -160,7 +160,10 @@ La orden propuesta `mu-world --config config/mu-world.toml --muna-types > muna.d
 | ALE en AzerothCore | Posibilidad de probar scripts sin reiniciar todo el servidor | El administrador revisa el resultado antes de activar el cambio en su mundo |
 | Neovim | Un espacio de nombres reconocible, módulos pequeños y firmas documentadas y versionadas | `MUna`, nombres explícitos y ayuda de editor propia de la generación |
 | Módulos de NixOS | Declaraciones con tipo, reglas de composición y diagnóstico de conflictos | Se distingue entre reemplazar el kit base y sumar entregas. Cada contribución conserva su origen |
+| Rust | Errores que ayudan a corregir la causa | El diagnóstico ubica los dos pedidos en conflicto, propone una corrección y explica qué sigue activo |
 | Factorio | Separación entre preparar datos y actuar durante la partida | Los kits quedan resueltos antes de admitir altas. Las reglas que necesitan al jugador tendrán otro contrato |
+
+La [experiencia de las comunidades](evidencia/muna.md#qué-valoran-los-usuarios-y-qué-adaptar) orienta el diseño. El primer ejemplo cabe en un archivo y cada campaña adicional se puede activar por separado. Los autores eligen clases e ítems por nombre, consultan propiedades con `kit.class` y piden acciones con métodos como `kit:add`. Cada operación tiene una única forma documentada.
 
 El [anexo de evidencia](evidencia/muna.md) identifica las fuentes consultadas y los ensayos. La implementación sería propia. La inspiración en otros motores no implica compatibilidad con sus scripts o licencias de código.
 
@@ -259,6 +262,30 @@ El trabajo pesado corre fuera del hilo de simulación, de las transacciones y de
 El identificador del candidato combina mundo, arranque y un número creciente. El candidato conserva además la revisión de la cual partió. Se rechaza un identificador vencido, ajeno o ya aplicado. Al comenzar el apagado se descartan las preparaciones pendientes y sus resultados tardíos.
 
 `apply` consume el candidato y sustituye en un paso la referencia compartida a los kits de todas las clases. Las altas solo necesitan copiar una referencia inmutable, por ejemplo `Arc`, sin conservar bloqueos durante esperas. Una edición hecha en disco después de `check` queda para el próximo ensayo. El servidor vuelve a leer los archivos al reiniciar. Conviene conservar en control de versiones las fuentes activadas para poder reproducir el arranque.
+
+### Cómo corregir una entrega antes de activarla
+
+Para empezar, basta con el [módulo de bienvenida](#cómo-se-configura). Cuando llegue una campaña, agregá `festival` a la lista de ese mundo. Así se pueden retirar las cajas al finalizar el evento sin editar la regla de los anillos. Para una entrega fija también se puede usar solo TOML.
+
+En el ejemplo del Dark Lord, cambiá las dos líneas siguientes en sus respectivos archivos y mantené el segundo anillo en posición automática.
+
+| Archivo | Línea | Pedido de prueba |
+|---|---|---|
+| `welcome.luau` | 3 | `kit:add(items.ring_of_warrior_40, { slot = 12 })` |
+| `festival.luau` | 2 | `kit:add(items.box_of_luck, { slot = 12 })` |
+
+Con ambos módulos seleccionados en ese orden, esta sería una salida de `muna check`.
+
+```text
+Mundo 1 · Dark Lord · dos objetos reservan la casilla 12
+  welcome.luau, línea 3    Ring of Warrior 40
+  festival.luau, línea 2   Box of Luck
+
+Para conservar el anillo en 12, quitá slot de la caja y volvé a ejecutar muna check.
+La revisión activa sigue vigente.
+```
+
+La consola muestra una posible corrección. El administrador decide qué objeto mover. Si se deja `kit:add(items.box_of_luck)`, sin otras entregas, la vista previa del Dark Lord debe atribuir los anillos en 12 y 13 a `welcome` y la caja en 14 a `festival`. Se activa con `muna apply <revision>`. Para retirar la campaña se vuelve a `modules = ["welcome"]`, se revisa el resultado y se aplica. Quienes ya recibieron una caja la conservan.
 
 ### Qué pasa con un alta en curso
 
