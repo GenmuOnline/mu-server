@@ -43,7 +43,7 @@ database_notice = "The database cannot check your account right now"
 ping_wait_seconds = 3         # two probes before replacing an unresponsive connection
 world_stale_seconds = 120     # observe missing heartbeats with the local database connection healthy
 reconnect_seconds = 60        # keep a disconnected character visible and stationary
-save_interval_seconds = 60    # maximum delay between retries of a final position save
+save_interval_seconds = 60    # first position save after 0.5 to 1.5 intervals, then once per interval
 safe_zone_seconds = 10
 leave_seconds = 5             # delay before an explicit exit
 leave_notice = "Leaving in {seconds} s"
@@ -51,6 +51,7 @@ duplicate_notice = "Another login to this account was refused"
 
 [registry]
 renew_seconds = 10               # how often the world says in the database that it is alive
+close_after_seconds = 30         # pause new admissions after this long without a confirmed renewal
 takeover_seconds = 30            # another mu-world with this number waits while this one renewed within this time; the same as mu-login's seen_within_seconds
 
 [supervision]

@@ -123,6 +123,9 @@ fn check_identifier(field: &'static str, identifier: &str, bytes: usize) -> Resu
 pub struct RegistryConfig {
     /// How often the world says in the database that it is alive.
     pub renew_seconds: NonZeroU64,
+    /// Pause admissions after this long without a confirmed renewal.
+    #[serde(default)]
+    pub close_after_seconds: Option<NonZeroU64>,
     /// Another `mu-world` with the same number waits while this one renewed within this time.
     pub takeover_seconds: NonZeroU64,
 }
@@ -131,6 +134,23 @@ const RENEW_SECONDS: NonZeroU64 = match NonZeroU64::new(10) {
     Some(seconds) => seconds,
     None => panic!("checked when compiling"),
 };
+
+const CLOSE_AFTER_SECONDS: NonZeroU64 = match NonZeroU64::new(30) {
+    Some(seconds) => seconds,
+    None => panic!("checked when compiling"),
+};
+
+impl RegistryConfig {
+    pub(crate) fn close_after(self) -> Duration {
+        // Older files can renew less often than the new default permits.
+        let fallback = if self.renew_seconds >= CLOSE_AFTER_SECONDS {
+            self.takeover_seconds
+        } else {
+            CLOSE_AFTER_SECONDS
+        };
+        Duration::from_secs(self.close_after_seconds.unwrap_or(fallback).get())
+    }
+}
 
 const TAKEOVER_SECONDS: NonZeroU64 = match NonZeroU64::new(30) {
     Some(seconds) => seconds,
@@ -141,6 +161,7 @@ impl Default for RegistryConfig {
     fn default() -> Self {
         Self {
             renew_seconds: RENEW_SECONDS,
+            close_after_seconds: Some(CLOSE_AFTER_SECONDS),
             takeover_seconds: TAKEOVER_SECONDS,
         }
     }
@@ -240,6 +261,8 @@ pub enum ConfigProblem {
          or a world that is alive could be taken between two renewals"
     )]
     TakeoverTooShort { takeover: u64, renew: u64 },
+    #[error("registry.close_after_seconds must be longer than registry.renew_seconds")]
+    AdmissionTooShort,
     #[error("{field} must be exactly {bytes} printable ASCII bytes")]
     InvalidIdentifier { field: &'static str, bytes: usize },
     #[error("client.obfuscation is on but this build has no obfuscation")]
@@ -348,6 +371,7 @@ fn check_clock_durations(config: &Config) -> Result<(), ConfigProblem> {
             "registry.renew_seconds",
             Duration::from_secs(config.registry.renew_seconds.get()),
         ),
+        ("registry.close_after_seconds", config.registry.close_after()),
         (
             "shutdown.timeout_seconds",
             Duration::from_secs(config.shutdown.timeout_seconds.get()),
@@ -412,6 +436,9 @@ fn check_registry(registry: &RegistryConfig) -> Result<(), ConfigProblem> {
             renew: registry.renew_seconds.get(),
         });
     }
+    if registry.close_after().as_secs() <= registry.renew_seconds.get() {
+        return Err(ConfigProblem::AdmissionTooShort);
+    }
     Ok(())
 }
 
@@ -454,6 +481,37 @@ mod tests {
 
     fn message_of(text: &str) -> String {
         parse_example(text).expect_err("the file must be rejected").to_string()
+    }
+
+    #[test]
+    fn admission_waits_longer_than_the_renewal_interval() {
+        let short = example_with("close_after_seconds = 30", "close_after_seconds = 10");
+        let rejected = message_of(&short);
+        assert!(
+            rejected.contains("registry.close_after_seconds") && rejected.contains("registry.renew_seconds"),
+            "{rejected}"
+        );
+    }
+
+    #[test]
+    fn the_example_and_older_files_close_after_thirty_seconds() {
+        for settings in [EXAMPLE.to_owned(), example_with("close_after_seconds = 30", "")] {
+            assert_eq!(
+                parse_example(&settings).unwrap().registry.close_after(),
+                Duration::from_secs(30)
+            );
+        }
+    }
+
+    #[test]
+    fn an_old_world_with_slow_renewals_does_not_close_between_heartbeats() {
+        let settings = example_with("close_after_seconds = 30", "")
+            .replace("renew_seconds = 10", "renew_seconds = 60")
+            .replace("takeover_seconds = 30", "takeover_seconds = 120");
+        assert_eq!(
+            parse_example(&settings).unwrap().registry.close_after(),
+            Duration::from_secs(120)
+        );
     }
 
     #[test]

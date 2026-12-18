@@ -19,6 +19,15 @@ use super::saves::Progress;
 pub(super) struct Accounts(Mutex<HashMap<AccountId, Weak<Account>>>);
 
 impl Accounts {
+    pub(super) fn live(&self) -> Vec<Arc<Account>> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter_map(Weak::upgrade)
+            .collect()
+    }
+
     pub(super) fn get(self: &Arc<Self>, id: AccountId) -> Arc<Account> {
         let mut accounts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(account) = accounts.get(&id).and_then(Weak::upgrade) {
@@ -130,7 +139,7 @@ impl Detached {
     }
 
     pub(super) fn in_grace(&self) -> bool {
-        grace_is_open(self.expires)
+        !self.played.progress.stale.is_completed() && grace_is_open(self.expires)
     }
 }
 

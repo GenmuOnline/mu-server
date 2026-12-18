@@ -572,3 +572,21 @@ async fn wait_for_blocked_query(connection: &mut sqlx::PgConnection, backend: i3
     .await
     .unwrap();
 }
+
+#[sqlx::test]
+async fn checking_ownership_never_reopens_a_missing_session(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (world, run) = start_world(&database, 0).await;
+    let (_, other) = start_world(&database, 1).await;
+    let first = open(&database, owner, world).await;
+
+    assert!(database.owns_session(owner, run, first).await.unwrap());
+    assert!(!database.owns_session(owner, other, first).await.unwrap());
+    database.close_session(first).await.unwrap();
+    assert!(!database.owns_session(owner, run, first).await.unwrap());
+
+    let second = open(&database, owner, world).await;
+    assert!(!database.owns_session(owner, run, first).await.unwrap());
+    assert!(database.owns_session(owner, run, second).await.unwrap());
+}

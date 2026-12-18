@@ -64,6 +64,7 @@ impl GameServices {
 }
 
 pub(super) struct Services {
+    pub(super) accepting: tokio_util::sync::CancellationToken,
     registry: watch::Sender<RegistryPresence>,
     login: Arc<LoginService>,
     game: Arc<GameServices>,
@@ -77,6 +78,10 @@ pub(super) struct Services {
 }
 
 impl Services {
+    fn waiting_for_database(&self) -> bool {
+        !self.accepting.is_cancelled() && !self.registry.borrow().is_accepting_players
+    }
+
     fn try_admit(&self) -> Option<Place> {
         let permit = self.login.try_admit()?;
         let admitted = self.registry.send_if_modified(|row| {
@@ -100,6 +105,7 @@ impl Services {
         game: Arc<GameServices>,
     ) -> Self {
         Self {
+            accepting: tokio_util::sync::CancellationToken::new(),
             registry,
             game,
             presence: Presence::new(
@@ -390,12 +396,16 @@ impl GameSession {
         let State::Greeted { attempts, expires, .. } = &mut self.state else {
             return Flow::Close(CloseReason::BadPacket);
         };
+        if self.services.waiting_for_database() {
+            return self.refuse_login(LoginRefusal::DatabaseUnavailable);
+        }
         let service = &self.services.login;
         let result = service.authenticate(packet, self.address, attempts).await;
         if tokio::time::Instant::now() >= *expires || self.outbox.is_closed() {
             return Flow::Close(CloseReason::NeverAsked);
         }
         match result {
+            Ok(_) if self.services.waiting_for_database() => self.refuse_login(LoginRefusal::DatabaseUnavailable),
             Ok(authenticated) => self.open_session(authenticated.account).await,
             Err(reason) => self.refuse_login(reason),
         }
@@ -416,23 +426,37 @@ impl GameSession {
             admit: Box::new(move || services.try_admit()),
         };
         match self.services.presence.open(account.id, candidate).await {
-            Ok(OpenPresence::Opened(session)) => {
-                if self.outbox.is_closed()
-                    || matches!(&self.state, State::Greeted {expires, ..} if tokio::time::Instant::now() >= *expires)
-                {
-                    return Flow::Close(CloseReason::NeverAsked);
-                }
-                session.received(0xf1);
-                self.state = State::LoggedIn(session, account, None);
-                login_result(1)
-            }
+            Ok(OpenPresence::Opened(session)) => self.finish_login(session, account),
             Ok(OpenPresence::AlreadyOpen) => login_result(3),
-            Ok(OpenPresence::Full) => login_result(4),
+            Ok(OpenPresence::Full) => self.admission_refusal(),
             Ok(OpenPresence::WorldTaken | OpenPresence::Cancelled) => Flow::Close(CloseReason::Refused),
             Err(problem) => {
                 error!(%problem, "cannot open account session");
                 self.refuse_login(LoginRefusal::DatabaseUnavailable)
             }
+        }
+    }
+
+    fn finish_login(&mut self, session: PresenceSession, account: storage::AccountForLogin) -> Flow {
+        if self.outbox.is_closed()
+            || matches!(&self.state, State::Greeted {expires, ..} if tokio::time::Instant::now() >= *expires)
+        {
+            return Flow::Close(CloseReason::NeverAsked);
+        }
+        // A transfer may have waited for the previous character to leave.
+        if !self.services.registry.borrow().is_accepting_players {
+            return self.admission_refusal();
+        }
+        session.received(0xf1);
+        self.state = State::LoggedIn(session, account, None);
+        login_result(1)
+    }
+
+    fn admission_refusal(&self) -> Flow {
+        if self.services.waiting_for_database() {
+            self.refuse_login(LoginRefusal::DatabaseUnavailable)
+        } else {
+            login_result(4)
         }
     }
 

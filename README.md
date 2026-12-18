@@ -137,6 +137,14 @@ The running server requires PostgreSQL. At startup the world applies pending mig
 
 Run one process per world number. If another process renewed the same number within `registry.takeover_seconds`, the new one waits. A process that loses ownership stops. Keep `takeover_seconds` equal to `mu-login`'s `seen_within_seconds`. A refused announcement stops startup. A failed renewal appears in `status` while the world retries.
 
+### When PostgreSQL stops answering
+
+Each world pauses new logins after `registry.close_after_seconds` without a confirmed renewal. The example uses 30 seconds. Set it above `registry.renew_seconds`. If an older file omits it, the default is 30 seconds. For older files with renewals 30 seconds apart or slower, the fallback is that world's `registry.takeover_seconds` to avoid closing between renewals.
+
+The timer runs even while PostgreSQL is still processing a renewal. Authentication can already fail before the deadline if it needs the database. During the pause, a client can connect and receives the database notice and login result 7 on a login attempt. Players in the world can keep walking. Once PostgreSQL confirms that this process still owns the closed world, the server checks each session and saves pending positions. It resumes logins only after these checks succeed and renewals remain current. A shutdown keeps admissions closed.
+
+The login server's list still uses `seen_within_seconds`. Another world's right to take a session still depends on `presence.world_stale_seconds` (120 seconds in the example).
+
 ### Recovery after a crash
 
 A separate thread checks completed turns. If the simulation stops making progress for `supervision.watchdog_seconds` (60 by default), the server reports the last message type. A stalled or panicked simulation and a panic in a tracked database task stop the process with a failure code. The server gives pending work up to `supervision.crash_drain_seconds` (15 by default) to finish. It never saves a snapshot of a failed simulation. A panic in a connection only affects that client.
@@ -218,8 +226,12 @@ The world stores the selected character's 15 client option bytes when the client
 
 ### Saving a character's position
 
-On exit the world stops the character on the last reached cell and waits for PostgreSQL to commit the position and the session change together before acknowledging the request. Switching characters and letting a reservation expire also save the final position.
+Set `save_interval_seconds` under `[presence]` in each world's TOML file. Existing configurations default to 60 seconds. Each character gets a random first deadline between half and one and a half intervals after entry. With the default, that means 30–90 seconds, then every 60 seconds. For example, a first deadline at 42 seconds gives the next two at 102 and 162 seconds. Reconnecting during the grace period keeps that schedule.
+
+A periodic save writes a changed map, cell or facing direction. Walking can continue during the write. On exit the world stops the character on the last reached cell and waits for PostgreSQL to commit the position and the session change together before acknowledging the request. Switching characters or letting a reservation expire also saves the final position.
 
 If the world cannot confirm an exit, it closes the connection without sending the `F1 02` reply. A database error also triggers the configured notice. The world retries pending writes and checks the session and character revision before continuing. The retry delay starts at `registry.renew_seconds` and doubles after each failure. The `presence.save_interval_seconds` setting caps every delay, including the first. It defaults to 60 seconds.
 
-If another write changed the stored revision, the world logs the character name and discards its local position. The next login uses the position in PostgreSQL. A replacement session keeps its selection.
+If another writer changes the stored revision, the next save or recovery check disconnects the affected player and logs the character name before discarding the local copy. Logging in again loads the stored position. A session taken over by another world keeps its new token.
+
+Multiple missed deadlines trigger a single fresh snapshot. Pending movement stays in memory until saved and can be lost if the process dies or another world takes the session. A forced stop restores the last confirmed position. The first interval can be up to 90 seconds with the example configuration, plus the time PostgreSQL takes to confirm the write.

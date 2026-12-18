@@ -13,6 +13,7 @@ use tracing::warn;
 pub(super) struct Jobs {
     gate: Mutex<()>,
     tracker: TaskTracker,
+    pub(super) closing: TaskTracker,
     pub(super) shutdown: CancellationToken,
     pub(super) failed: CancellationToken,
 }

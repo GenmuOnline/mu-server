@@ -136,3 +136,43 @@ Las pruebas de guardado por TCP en `apps/mu-world/tests/behavior/saves.rs` y sus
 - Los tres modos de salida, el cambio de personaje y el vencimiento de la reserva conservan la posición. En pruebas sin una reserva previa, una celda bloqueada o un mapa inexistente impiden entrar y quedan registrados sin cambiar la posición guardada.
 - Un corte de conexiones durante la salida impide confirmar el cierre al cliente. Cuando vuelve la base, el mundo termina la escritura. Si fallan varias escrituras mientras el jugador camina, se guarda la última celda. En las pruebas de `crates/storage/src/sessions/tests/position.rs` la recuperación espera la transacción anterior y rechaza una revisión incompatible.
 - `SIGTERM` guarda a un personaje conectado y otro en reserva. Si vence el límite mientras la fila sigue bloqueada, el proceso identifica al personaje y termina con error. Con `SIGKILL` antes del primer guardado vuelve la posición de ingreso. Después de un guardado periódico se recuperan la celda y la orientación confirmadas.
+
+## Cómo responden otros servidores
+
+Revisión del código público del 2026-12-17. Los proyectos usan señales y bases distintas. Ninguno de estos casos fija un plazo universal para cerrar ingresos.
+
+| Proyecto | Qué se comprobó |
+|---|---|
+| OpenMU | Si falla la consulta de [ingreso](https://github.com/MUnique/OpenMU/blob/52148fc5377bf86b517d0bb6c9fd38a715d6b626/src/GameLogic/PlayerActions/LoginAction.cs#L154-L172), responde con un error de conexión. El [guardado periódico](https://github.com/MUnique/OpenMU/blob/52148fc5377bf86b517d0bb6c9fd38a715d6b626/src/GameLogic/PlugIns/PeriodicSaveProgressPlugIn.cs#L28-L61) registra errores y sigue. Al [salir](https://github.com/MUnique/OpenMU/blob/52148fc5377bf86b517d0bb6c9fd38a715d6b626/src/GameLogic/Player.cs#L1497-L1504) se puede perder progreso. Las [comprobaciones de Kubernetes](https://github.com/MUnique/OpenMU/blob/52148fc5377bf86b517d0bb6c9fd38a715d6b626/deploy/kubernetes/openmu/templates/_helpers.tpl#L73-L85) son de infraestructura. No demuestran una regla de 30 s dentro del juego. |
+| [TrinityCore 3.3.5](https://github.com/TrinityCore/TrinityCore/blob/41e42a9a5ad63d17bcae82ed60138f0354720aa6/src/server/database/Database/MySQLConnection.cpp#L531-L590) y [AzerothCore](https://github.com/azerothcore/azerothcore-wotlk/blob/56736473266c6b9b86064e9f6d16348a188e055d/src/server/database/Database/MySQLConnection.cpp#L618-L687) | Ante ciertos errores de MySQL reintentan la conexión hasta cinco veces, con pausas de 3 s entre intentos. Agotarlos puede terminar el proceso. Es una política de conexión a MySQL. |
+| rAthena | La [configuración](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/conf/inter_athena.conf#L79-L85) admite [reintentos](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/src/common/sql.cpp#L960-L973) limitados o ilimitados. En otro nivel, el servidor de mapas [rechaza la autenticación](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/src/map/chrif.cpp#L627-L633) si perdió al servidor de personajes. |
+
+**Decisión para mu-server.** En el ejemplo de `mu-world`, la sección `[registry]` indica `close_after_seconds = 30`. Son 30 s desde la última renovación confirmada, incluso si otra sigue bloqueada. Se exige un valor mayor que `renew_seconds`. Al omitirlo se usan 30 s, salvo en archivos antiguos con `renew_seconds` de 30 s o más. Para que esos mundos no cierren entre renovaciones se usa su `takeover_seconds`. El operador puede fijar los tres valores por separado.
+
+El valor de ejemplo coincide con los 30 s de vigencia de la lista de `mu-login`. Cada proceso usa su propio reloj. La lista se basa en la antigüedad de la fila en PostgreSQL. El cierre local se basa en la confirmación recibida por el mundo. El reemplazo del mismo número de mundo usa `takeover_seconds`. Desplazar la sesión de otro mundo requiere observarlo sin renovaciones durante `presence.world_stale_seconds` (120 s), con la conexión local sana.
+
+### Pruebas de corte y retorno
+
+- En `cargo test --locked -p mu-world --test behavior admission::` se bloquea la renovación antes de que tome la fila. Con renovaciones cada segundo y cierre a los 3 s, tanto el cliente que vio el formulario antes del corte como el que conecta después reciben aviso y resultado 7 al intentar entrar. Otro jugador puede caminar. Tras la renovación y la comprobación de posiciones se permite entrar. Durante la cuenta regresiva de apagado la renovación deja el mundo cerrado.
+- En `cargo test --locked -p mu-world --lib server::tests::entry` se bloquea el cambio de sesión hasta después del cierre. Se comprueban el aviso y la liberación del cupo. Se cubren el jugador inmóvil, la reserva, la cuenta en selección, la pérdida de titularidad, un conflicto de versión y el inicio de una salida mientras se comprueba otra cuenta. Un cambio externo de versión prevalece en la recuperación y en el guardado periódico. Se verifica que el siguiente ingreso lea la celda guardada, que el token reemplazante se conserve y que se descarte la reserva aun si falla el primer borrado de la sesión anterior. Con el reloj de Tokio se comprueba el siguiente vencimiento tras reconectar y que dos vencimientos durante una escritura dejan una sola copia actualizada.
+- En `cargo test --locked -p mu-world --test behavior saves::recovery` se desconecta la base de prueba y se impiden nuevas conexiones. Con un intervalo de guardado de 1 s se camina hasta (181, 116) y se confirma una vez al volver. Si también muere el mundo tras caminar de X = 179 a 180, queda X = 179, versión 1.
+
+**Pausa completa de PostgreSQL 18.** Prueba manual con un contenedor descartable con `docker-init` y un proceso real de `mu-world`. Se fijaron renovaciones cada 10 s y cierre a los 30 s. Tras entrar con un jugador se esperó que la fila indicara uno. Se suspendieron solo los procesos de PostgreSQL del contenedor con `SIGSTOP` y se verificó su estado detenido en `/proc` (15 procesos). El cierre se observó 29,55 s después de verificar la pausa. El plazo ya corría desde la confirmación anterior. Un segundo cliente recibió el aviso y el resultado 7. El jugador avanzó de (178, 116) a (179, 116) mientras la base seguía suspendida.
+
+Se envió `SIGCONT` a los procesos. Desde el pedido de reanudación hasta observar la reapertura en el registro pasaron 476 ms en esta corrida. Al leer el personaje figuraban mapa 0, (179, 116), dirección 7 y versión 1. Se comprobó otro ingreso por TCP. La prueba usó un jugador en movimiento y una cuenta adicional. El tiempo incluye la coordinación del contenedor y la espera por el registro.
+
+### Memoria y posiciones pendientes
+
+La simulación ya conserva la celda actual. Por personaje se sigue la última posición confirmada, su versión y como máximo un intento de resultado incierto. Un movimiento reemplaza la posición en el juego sin agregar otra escritura a una cola. Si el proceso muere durante el corte, se pierde lo que PostgreSQL no alcanzó a confirmar.
+
+Con `std::mem::size_of` en x86-64 se midieron 4 bytes para `CharacterPosition`, 8 para `SaveVersion`, 24 para `PositionSave` y 32 para `Option<PositionSave>`. El conjunto `Checkpoint` ocupa 48 bytes. `Progress` incluye ese conjunto y ocupa 96 bytes. Para 3000 personajes son 288 000 bytes (unos 281 KiB) ya reservados en funcionamiento normal. Quedan fuera las asignaciones de `Arc`, las tareas, las conexiones, las estructuras de la simulación y el costo de los reintentos. Esta cuenta no estima la memoria total del proceso.
+
+**Prueba aislada de 3000 posiciones.** En una base descartable con PostgreSQL 18.7 se prepararon 3000 cuentas con personaje seleccionado y un grupo de cinco conexiones con 5 s de espera. Se lanzaron 3000 tareas concurrentes. Cada una llamó a `recover_position` con la versión aún vigente y a `save_position` con la nueva posición y `AfterSave::KeepPlaying`. Se cronometró desde el comienzo de la ronda hasta la respuesta de cada escritura. Fuera del tiempo medido se verificaron mapa, X, Y, dirección y versión de los 3000 personajes después de cada ronda.
+
+| Ronda | Mediana | Percentil 95 | Percentil 99 | Última confirmación |
+|---|---:|---:|---:|---:|
+| 1 | 2953 ms | 3752 ms | 3824 ms | 3841 ms |
+| 2 | 2704 ms | 3521 ms | 3592 ms | 3606 ms |
+| 3 | 2734 ms | 3637 ms | 3714 ms | 3734 ms |
+
+Este ensayo mide las operaciones de `storage` con conexiones sanas y demanda simultánea. El recorrido de cuentas de `mu-world` comprueba una por vez y convive con los guardados periódicos. Falta medir la reapertura de un mundo completo con 3000 clientes tras una caída real.
