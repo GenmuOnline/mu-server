@@ -69,6 +69,7 @@ jobs:
       - run: cargo build -p mu-login --no-default-features --locked
       - run: cargo test -p mu-login --no-default-features --lib --locked
       - run: cargo test -p mu-login --no-default-features --locked --test behavior -- program::a_full_world_ 'refresh::'
+      - run: cargo test -p mu-login --no-default-features --features panel --locked --test behavior -- console::
       - run: cargo test -p mu-world --no-default-features --locked
 
   licenses:

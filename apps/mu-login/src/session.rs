@@ -116,22 +116,27 @@ impl LoginSession {
             request = self.requests,
             "world list pending"
         );
+        #[cfg(feature = "panel")]
+        if let Some(traffic) = &self.traffic {
+            traffic.record("F4 02", || format!("#{}/{} pending", self.connection_id, self.requests));
+        }
     }
 
     fn list_worlds(&self) -> Flow {
         let directory = Arc::clone(&self.directory.borrow());
         let worlds = directory.entries();
+        let loads = std::cell::LazyCell::new(|| Loads(&worlds).to_string());
         debug!(
             connection_id = self.connection_id.0,
             request = self.requests,
             age_ms = directory.age_ms(),
-            loads = %Loads(&worlds),
+            loads = %*loads,
             "world list requested"
         );
         #[cfg(feature = "panel")]
         if let Some(traffic) = &self.traffic {
             traffic.record("F4 02", || {
-                format!("#{}/{} {}", self.connection_id, self.requests, Loads(&worlds))
+                format!("#{}/{} {}", self.connection_id, self.requests, *loads)
             });
         }
         reply(WorldList { worlds }.write())

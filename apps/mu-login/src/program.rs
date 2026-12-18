@@ -119,11 +119,11 @@ async fn prepare(config_path: PathBuf) -> Result<Prepared, StartError> {
     let directory = Arc::new(directory);
     let program = Program {
         config_path,
-        config,
         directory,
         stats: Stats::default(),
         #[cfg(feature = "panel")]
-        traffic: crate::panel::Traffic::new(),
+        traffic: crate::panel::Traffic::new(config.worlds.panel_request_rows),
+        config,
         log,
         store,
     };

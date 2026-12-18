@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::num::NonZeroU8;
 use std::sync::Arc;
 
 use runtime::{Panel, Stats};
@@ -9,19 +10,24 @@ use tokio::sync::{broadcast, watch};
 
 use crate::directory::Directory;
 
-const ROWS: usize = 8;
-
 #[derive(Clone)]
-pub(crate) struct Traffic(broadcast::Sender<(&'static str, String)>);
+pub(crate) struct Traffic {
+    sender: broadcast::Sender<(&'static str, String)>,
+    limit: usize,
+}
 
 impl Traffic {
-    pub(crate) fn new() -> Self {
-        Self(broadcast::channel(ROWS).0)
+    pub(crate) fn new(rows: NonZeroU8) -> Self {
+        let limit = usize::from(rows.get());
+        Self {
+            sender: broadcast::channel(limit).0,
+            limit,
+        }
     }
 
     pub(crate) fn record(&self, packet: &'static str, describe: impl FnOnce() -> String) {
-        if self.0.receiver_count() != 0 {
-            let _ = self.0.send((packet, describe()));
+        if self.sender.receiver_count() != 0 {
+            let _ = self.sender.send((packet, describe()));
         }
     }
 
@@ -31,8 +37,9 @@ impl Traffic {
         stats: Stats,
     ) -> impl Fn() -> Panel + Send + 'static {
         let screen = RefCell::new(Screen {
-            traffic: self.0.subscribe(),
-            rows: VecDeque::with_capacity(ROWS),
+            traffic: self.sender.subscribe(),
+            rows: VecDeque::with_capacity(self.limit),
+            limit: self.limit,
             skipped: 0,
         });
         move || screen.borrow_mut().read(&directory.borrow(), &stats)
@@ -42,16 +49,20 @@ impl Traffic {
 struct Screen {
     traffic: broadcast::Receiver<(&'static str, String)>,
     rows: VecDeque<(&'static str, String)>,
+    limit: usize,
     skipped: u64,
 }
 
 impl Screen {
     fn update(&mut self) {
         // A busy connection must not keep the console from reading keys.
-        for _ in 0..=ROWS {
+        let mut received = 0;
+        for _ in 0..=self.limit.next_power_of_two() {
             match self.traffic.try_recv() {
                 Ok(row) => {
-                    self.rows.truncate(ROWS - 1);
+                    received += 1;
+                    self.skipped = self.skipped.saturating_add(u64::from(received > self.limit));
+                    self.rows.truncate(self.limit - 1);
                     self.rows.push_front(row);
                 }
                 Err(broadcast::error::TryRecvError::Lagged(count)) => self.skipped = self.skipped.saturating_add(count),
@@ -96,7 +107,7 @@ mod tests {
 
     #[test]
     fn the_panel_follows_only_live_requests_and_keeps_the_newest_when_it_falls_behind() {
-        let traffic = Traffic::new();
+        let traffic = Traffic::new(NonZeroU8::new(8).unwrap());
         let (_sender, directory) = watch::channel(Arc::new(Directory::new(Vec::new())));
         traffic.record("F4 02", || "before opening".into());
         let first = traffic.panel(directory.clone(), Stats::default());
@@ -112,5 +123,20 @@ mod tests {
         drop(first);
         let reopened = traffic.panel(directory, Stats::default());
         assert!(reopened().details.is_empty());
+    }
+
+    #[test]
+    fn an_odd_history_size_keeps_exactly_the_last_three_events() {
+        let traffic = Traffic::new(NonZeroU8::new(3).unwrap());
+        let (_sender, directory) = watch::channel(Arc::new(Directory::new(Vec::new())));
+        let screen = traffic.panel(directory, Stats::default());
+        for id in 1..=7 {
+            traffic.record("F4 02", || format!("#{id}/1 0=42"));
+        }
+        let panel = screen();
+        assert_eq!(panel.details.len(), 3);
+        assert_eq!(panel.details[0].1, "#7/1 0=42");
+        assert_eq!(panel.details[2].1, "#5/1 0=42");
+        assert!(panel.status.contains(&("Skipped", "4".into())));
     }
 }
