@@ -17,6 +17,7 @@ impl Database {
         let mut listener = PgListener::connect_with(&pool)
             .await
             .map_err(|error| classify("world listener", &error))?;
+        listener.eager_reconnect(false);
         listener
             .listen("mu_worlds")
             .await
@@ -26,12 +27,12 @@ impl Database {
 }
 
 impl WorldChanges {
-    /// SQLx also returns on reconnect. Changes made during the gap need a fresh read.
-    pub async fn changed(&mut self) -> Result<(), StorageError> {
+    /// `None` ends this subscription. The caller controls the delay between connection attempts.
+    pub async fn next_change(&mut self) -> Result<Option<()>, StorageError> {
         self.0
             .try_recv()
             .await
-            .map(|_| ())
+            .map(|notice| notice.map(|_| ()))
             .map_err(|error| classify("world changes", &error))
     }
 }

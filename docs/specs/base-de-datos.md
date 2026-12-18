@@ -2,6 +2,8 @@
 
 Pedido del 2026-12-15: base nueva, con nombres claros en lugar de los de MU Online, y procedimientos almacenados solo si hacen falta. Las [migraciones](../../crates/storage/migrations/) definen las cuentas, los mundos, los personajes y las sesiones. El [borrador](sql/schema_draft.sql) completa el esquema para probarlo en PostgreSQL 18.
 
+Se requiere PostgreSQL 18 o posterior. Antes de migrar se comprueba la versión. En `renew_world`, `RETURNING old` y `new` permiten comparar el estado anterior con el nuevo en la misma escritura. Si cambia la admisión, se cruza el cupo o se recupera un latido vencido, se avisa a `mu-login` después de confirmar la escritura. El vencimiento usa `takeover_seconds`, que debe coincidir con `seen_within_seconds`. Si falla el aviso, la lectura periódica recupera la fila confirmada.
+
 ## Cómo es la de hoy (leída de una copia)
 - 71 tablas, 45 vacías, varias son copias de respaldo hechas a mano (en octubre eran 62: `database/docs/00_EVIDENCE_PACK.md`). **Ninguna clave foránea.**
 - 72 procedimientos; 31 (`dt_*`) son restos de una herramienta de Visual Studio.

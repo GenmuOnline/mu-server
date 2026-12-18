@@ -11,7 +11,7 @@ A MU Online server in Rust, for the 1.02i client.
 
 You need [rustup](https://rustup.rs); `rust-toolchain.toml` picks the Rust version.
 
-`cargo build` compiles SQL queries using the committed `.sqlx/` metadata, even when `DATABASE_URL` is set. PostgreSQL is needed when the database tests run and when the servers use the database. To run the full test suite locally, set `POSTGRES_PASSWORD` in `.env` and URL-encode that password in `DATABASE_URL`.
+`cargo build` compiles SQL queries using the committed `.sqlx/` metadata, even when `DATABASE_URL` is set. PostgreSQL 18 or newer is required when the database tests run and when the servers use the database. To run the full test suite locally, set `POSTGRES_PASSWORD` in `.env` and URL-encode that password in `DATABASE_URL`.
 
 ```sh
 docker compose up -d --wait postgres
@@ -23,7 +23,7 @@ With [`just`](https://github.com/casey/just) 1.52 or newer, run `just` to list t
 
 For local PostgreSQL, set `POSTGRES_PASSWORD` in `.env` and leave `DATABASE_URL` unset. Both `just check` and `just up` start PostgreSQL through Docker Compose and build the connection URL for you. If you already have a running development database, export `DATABASE_URL` to use it and skip Compose.
 
-Before running the servers, prepare the configuration files for [mu-login](#run-mu-login) and [mu-world](#run-mu-world). With Bash 5.1 or newer on your `PATH`, `just up` runs both servers without consoles until Ctrl+C. PostgreSQL stays running. The recipe sets `MU_LOGIN_WAIT_FOR_WORLD` only for the login process, pointing at the local world file. The greeting is immediate. List requests wait for that world number to open or for one shared startup deadline (`worlds.startup_wait_seconds`, default 5, zero disables waiting). After the deadline the login server serves the available list even if the local world is still closed. Use `just login` or `just world` to run one server with its console.
+Before running the servers, prepare the configuration files for [mu-login](#run-mu-login) and [mu-world](#run-mu-world). With Bash 5.1 or newer on your `PATH`, `just up` runs both servers without consoles until Ctrl+C. PostgreSQL stays running. The recipe sets `MU_LOGIN_WAIT_FOR_WORLD` only for the login process, pointing at the local world file. The recipe also gives both processes a private temporary path in `MU_JOINT_RUN_FILE`. After binding its port, the world writes the run ID assigned by PostgreSQL. The login server keeps any other run of that local world closed, including after a crash. The greeting is immediate. List requests wait for that world number to open or for one shared startup deadline (`worlds.startup_wait_seconds`, default 5, zero disables waiting). After the deadline the login server serves the available list even if the local world is still closed. Use `just login` or `just world` to run one server with its console.
 
 ## Refresh SQLx query metadata
 
@@ -103,7 +103,7 @@ It answers the original ConnectServer: the greeting, the world list and the addr
 
 Run `just login` and type `panel` to see the latest eight requests while the panel is open, even at the normal log level. A row such as `F4 02  #7/2 0=128` means the second list on connection 7 showed world 0 closed. `F4 03` shows a selected world and whether an address was available. The panel skips older events if it falls behind. It retains no packet bytes or addresses. Press Esc, q or Ctrl+C to return to the prompt. Another Ctrl+C stops the login server. With obfuscation disabled, build with `--no-default-features --features panel` to include the panel.
 
-On PostgreSQL 18, opening or closing admissions, crossing the capacity limit, announcing a world or retiring it wakes `mu-login` through `LISTEN` and `NOTIFY`. The listener uses one extra database connection outside the query pool. The notification carries no player data. The login server reads the rows on subscription and reconnection, and still polls every `worlds.refresh_seconds` for missed events and ordinary changes in population. Clients receive the cached list on request.
+Opening or closing admissions, crossing the capacity limit, renewing an expired heartbeat, announcing a world or retiring it wakes `mu-login` through `LISTEN` and `NOTIFY`. The listener uses one extra database connection outside the query pool. The notification carries no player data. It runs after commit so a missing notice cannot roll back a renewal. The login server reads the rows on subscription and reconnection, and still polls every `worlds.refresh_seconds` for missed events and ordinary changes in population. Clients receive the cached list on request.
 
 Set `level = "debug"` under `[log]` to follow repeated world list requests. Each `world list requested` event includes a process-local connection ID, the request number, the age of the database read in milliseconds when known, and each visible world as `code=load`. The selection log uses the same ID. A repeat request does not identify a particular button.
 

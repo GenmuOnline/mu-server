@@ -86,14 +86,29 @@ up: database build
     #!/usr/bin/env bash
     set -uo pipefail
     binaries="${CARGO_TARGET_DIR:-target}/debug"
+    startup=$(mktemp -d) || exit 1
+    export MU_JOINT_RUN_FILE="$startup/owner"
+    trap 'rm -f -- "$MU_JOINT_RUN_FILE"; rmdir -- "$startup"' EXIT
+    # Only the supervisor gets terminal signals. Both servers receive one termination request.
+    set -m
+    stopping=0
+    trap 'stopping=1' INT TERM
     MU_LOGIN_WAIT_FOR_WORLD=config/mu-world.toml "$binaries/mu-login" --config config/mu-login.toml < /dev/null &
     login=$!
     "$binaries/mu-world" --config config/mu-world.toml < /dev/null &
     world=$!
-    stop() { kill "$login" "$world" 2>/dev/null; }
-    trap 'stop; wait' EXIT
-    # Ctrl+C already reached both servers: let them finish, without a second signal
-    trap 'wait; exit 0' INT
     status=0
-    wait -n "$login" "$world" || status=$?
+    if (( !stopping )); then
+        wait -n -p finished "$login" "$world" || status=$?
+    fi
+    trap '' INT TERM
+    if [[ -z "${finished:-}" && $stopping == 1 ]]; then status=0; fi
+    for child in "$login" "$world"; do
+        if [[ $child != "${finished:-}" ]]; then kill -TERM "$child" 2>/dev/null || true; fi
+    done
+    for child in "$login" "$world"; do
+        if [[ $child != "${finished:-}" ]]; then
+            wait "$child" || { failure=$?; if (( status == 0 )); then status=$failure; fi; }
+        fi
+    done
     exit "$status"

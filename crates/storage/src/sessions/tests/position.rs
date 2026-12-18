@@ -386,7 +386,12 @@ async fn a_cancelled_position_save_cannot_hold_the_world_heartbeat(
     }
     let renewal = tokio::time::timeout(
         Duration::from_secs(4),
-        database.renew_world(WorldId::new(0), run, 1, true),
+        database.renew_world(
+            WorldId::new(0),
+            run,
+            crate::Presence::new(1, true),
+            Duration::from_secs(30),
+        ),
     )
     .await;
     blocked.rollback().await.unwrap();

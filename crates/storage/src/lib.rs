@@ -20,5 +20,6 @@ pub use sessions::{
 };
 pub use world_changes::WorldChanges;
 pub use worlds::{
-    Announcement, ListedWorld, Renewal, RowProblem, RunId, UnreadableWorld, WorldAnnouncement, WorldId, WorldList,
+    Announcement, ListedWorld, Presence, Renewal, RowProblem, RunId, UnreadableWorld, WorldAnnouncement, WorldId,
+    WorldList,
 };

@@ -63,8 +63,8 @@ impl Screen {
     fn read(&mut self, directory: &Directory, stats: &Stats) -> Panel {
         self.update();
         let age = directory
-            .read_at
-            .map_or_else(|| "pending".to_owned(), |at| format!("{} ms", at.elapsed().as_millis()));
+            .age_ms()
+            .map_or_else(|| "pending".to_owned(), |age| format!("{age} ms"));
         Panel {
             title: "mu-login",
             status: vec![

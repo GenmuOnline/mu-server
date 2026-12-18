@@ -34,7 +34,9 @@ Cambiar `[log]` pide reinicio, y `reload` lo avisa. Un error que no deja arranca
 |---|---|
 | warn | el sistema deja abrir menos archivos que `connections`; `reload` falló y sigue la lista anterior; no se pudo aceptar una conexión; el servidor no pudo armar o mandar una respuesta (es un error suyo o de la configuración, no del cliente) |
 | info | escucha, en qué dirección y con cuántos mundos; `reload`, con cuántos mundos y qué pide reinicio; se apaga y por qué (`quit` o una señal); terminó |
-| debug | cada conexión que se cierra, con el motivo; antes, si hubo un error, qué falló (`bad packet`, `cannot read`, `cannot write`); una conexión rechazada por los límites; el mundo que eligió el cliente y si recibió la dirección |
+| debug | cada conexión que se cierra, con el motivo; antes, si hubo un error, qué falló (`bad packet`, `cannot read`, `cannot write`); una conexión rechazada por los límites; cada pedido de lista y cada selección de mundo, incluida la que no tiene dirección disponible |
+
+En `mu-login`, `world list requested` y la selección comparten un `connection_id` numérico local al proceso. Cada lista incluye `request` desde 1 por conexión y `loads` con los pares públicos de código y carga enviados al cliente, incluido el 99 si se habilitó el reintento. Durante el arranque conjunto, `world list pending` identifica el pedido antes de esperar, incluso si el jugador se desconecta y no hay respuesta. La antigüedad de la lectura en milisegundos (`age_ms`) se omite hasta la primera lectura.
 
 Los eventos de una conexión llevan la red del cliente, para seguir a uno sin mirar a los demás.
 
@@ -45,12 +47,12 @@ Lo que no pudo mandar el servidor se cuenta aparte en `status` (`cannot send`), 
 - **El contenido de los paquetes.** De un paquete malo se anota el error: el encabezado, el código o los largos, nunca el resto.
 
 ## Lo que no frena al servidor
-Los archivos los escribe otro hilo. Si el disco se atrasa, hasta `waiting_lines` líneas esperan en memoria (128.000 por defecto, el valor de la librería) y las que siguen se pierden antes que demorar a un jugador. `status` dice cuántas se perdieron.
+Los archivos y la salida de errores sin editor tienen cada uno su propio hilo y su propia cola de `[log] waiting_lines`. Si el disco se atrasa, hasta `waiting_lines` líneas esperan en memoria (128.000 por defecto, el valor de la librería) y las que siguen se pierden antes que demorar a un jugador. `status` dice cuántas se perdieron.
 
 Ese tope es de memoria, no de disco. Lo que ocupa el disco lo limita `files_kept`.
 
 ## Cuánto ocupa
-Medido el 2026-12-16 con 5.000 clientes que piden la lista y eligen un mundo, en debug: 2 líneas por cliente, 252 bytes por línea, unos 500 bytes por cliente. Con gzip, el archivo quedó 52 veces más chico; todos venían de la misma red, así que con jugadores reales seguramente comprime menos (no medido). En info solo se anotan arranques, recargas y apagados.
+Medido antes de agregar una línea por pedido de lista, el 2026-12-16 con 5.000 clientes que piden la lista y eligen un mundo, en debug: 2 líneas por cliente, 252 bytes por línea, unos 500 bytes por cliente. Con gzip, el archivo quedó 52 veces más chico; todos venían de la misma red, así que con jugadores reales seguramente comprime menos (no medido). En info solo se anotan arranques, recargas y apagados.
 
 ## Cómo lo hacen otros
 

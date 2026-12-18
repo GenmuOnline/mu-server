@@ -15,19 +15,7 @@ pub struct RegistrySettings {
     pub takeover_after: Duration,
 }
 
-/// What the world tells the login server about itself on each renewal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Presence {
-    pub player_count: u32,
-    pub is_accepting_players: bool,
-}
-
-impl Presence {
-    pub const CLOSED: Presence = Presence {
-        player_count: 0,
-        is_accepting_players: false,
-    };
-}
+pub use storage::Presence;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Registration {
@@ -248,7 +236,7 @@ impl Registry {
 
     async fn renew_presence(&self, run: RunId, presence: Presence) -> Result<Renewal, StorageError> {
         self.database
-            .renew_world(self.world.id, run, presence.player_count, presence.is_accepting_players)
+            .renew_world(self.world.id, run, presence, self.settings.takeover_after)
             .await
     }
 

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use protocol::WorldCode;
 use storage::ListedWorld;
+use tokio::time::Instant;
 
 use crate::directory::{Directory, FullWorlds, World, WorldState};
 
@@ -28,8 +29,9 @@ pub struct Listing {
     pub(crate) valid_through: Option<Duration>,
 }
 
-/// `extra_age` includes the time spent waiting for the database to answer.
-pub fn listing_of(worlds: &[ListedWorld], extra_age: Duration, rules: &ListingRules) -> Listing {
+/// The age includes the time spent waiting for the database to answer.
+pub fn listing_of(worlds: &[ListedWorld], read_at: Instant, now: Instant, rules: &ListingRules) -> Listing {
+    let extra_age = now.duration_since(read_at);
     let mut shown = Vec::new();
     let mut skipped = Vec::new();
     let mut skipped_for_address = Vec::new();
@@ -53,7 +55,7 @@ pub fn listing_of(worlds: &[ListedWorld], extra_age: Duration, rules: &ListingRu
         shown.push(world_of(world, code, state));
     }
     Listing {
-        directory: Directory::with_full_world_selection(shown, rules.full_worlds),
+        directory: Directory::with_full_world_selection(shown, rules.full_worlds, Some(read_at)),
         skipped,
         skipped_for_address,
         valid_through,
@@ -109,8 +111,14 @@ mod tests {
         full_worlds: FullWorlds::Unavailable,
     };
 
+    fn listing_after(worlds: &[ListedWorld], age: Duration, rules: &ListingRules) -> Listing {
+        let read_at = Instant::now();
+        listing_of(worlds, read_at, read_at + age, rules)
+    }
+
     fn listed(number: i16, player_count: u32, max_players: u32, seconds: Option<u32>) -> ListedWorld {
         ListedWorld {
+            run: None,
             id: WorldId::new(number),
             name: format!("World {number}"),
             address: "192.0.2.10".to_owned(),
@@ -124,7 +132,7 @@ mod tests {
     }
 
     fn state_after(world: ListedWorld, extra_age: Duration) -> WorldState {
-        let listing = listing_of(&[world], extra_age, &RULES);
+        let listing = listing_after(&[world], extra_age, &RULES);
         listing.directory.worlds()[0].state
     }
 
@@ -173,7 +181,7 @@ mod tests {
             (first + step, Some(second), [128, 25]),
             (second + step, None, [128, 128]),
         ] {
-            let listing = listing_of(&worlds, age, &ALLOW_FULL);
+            let listing = listing_after(&worlds, age, &ALLOW_FULL);
             assert_eq!(listing.valid_through, valid_through);
             let entries = listing.directory.entries();
             assert_eq!(entries.iter().map(|entry| entry.load).collect::<Vec<_>>(), loads);
@@ -204,7 +212,7 @@ mod tests {
             (RULES, [100, 25, 100, 128], default),
             (ALLOW_FULL, [99, 25, 99, 128], enabled),
         ] {
-            let directory = listing_of(&worlds, Duration::ZERO, &rules).directory;
+            let directory = listing_after(&worlds, Duration::ZERO, &rules).directory;
             let entries = directory.entries();
             assert_eq!(entries.iter().map(|entry| entry.load).collect::<Vec<_>>(), loads);
             assert_eq!(
@@ -220,7 +228,7 @@ mod tests {
             is_listed: false,
             ..listed(5, 10, 10, Some(1))
         };
-        let listing = listing_of(&[hidden], Duration::ZERO, &ALLOW_FULL);
+        let listing = listing_after(&[hidden], Duration::ZERO, &ALLOW_FULL);
         assert!(listing.directory.entries().is_empty());
         assert!(matches!(
             listing.directory.select(WorldCode::new(5)),
@@ -235,7 +243,7 @@ mod tests {
             ..listed(0, 10, 10, Some(1))
         };
         let stale = listed(1, 10, 10, Some(30));
-        let listing = listing_of(&[closed, stale], Duration::from_secs(1), &ALLOW_FULL);
+        let listing = listing_after(&[closed, stale], Duration::from_secs(1), &ALLOW_FULL);
         let entries = listing.directory.entries();
         assert_eq!(entries.len(), 2);
         for entry in entries {
@@ -266,7 +274,7 @@ mod tests {
 
     #[test]
     fn a_world_the_client_cannot_choose_is_left_out_and_named() {
-        let listing = listing_of(
+        let listing = listing_after(
             &[listed(0, 0, 10, Some(1)), listed(21, 0, 10, Some(1))],
             Duration::ZERO,
             &RULES,
@@ -281,7 +289,7 @@ mod tests {
             address: "mú.example".to_owned(),
             ..listed(5, 0, 10, Some(1))
         };
-        let listing = listing_of(&[listed(0, 0, 10, Some(1)), world], Duration::ZERO, &RULES);
+        let listing = listing_after(&[listed(0, 0, 10, Some(1)), world], Duration::ZERO, &RULES);
         assert_eq!(listing.directory.entries().len(), 1);
         assert_eq!(listing.skipped_for_address, [5]);
         assert_eq!(
@@ -300,7 +308,7 @@ mod tests {
                 ..listed(id, 0, 10, Some(1))
             })
             .collect::<Vec<_>>();
-        let listing = listing_of(&worlds, Duration::ZERO, &RULES);
+        let listing = listing_after(&worlds, Duration::ZERO, &RULES);
 
         assert!(listing.directory.entries().is_empty());
         assert_eq!(listing.skipped_for_address, [1, 2, 3]);
@@ -312,7 +320,7 @@ mod tests {
             is_listed: false,
             ..listed(5, 0, 10, Some(1))
         };
-        let listing = listing_of(&[world], Duration::ZERO, &RULES);
+        let listing = listing_after(&[world], Duration::ZERO, &RULES);
         assert!(listing.directory.entries().is_empty());
         assert!(matches!(
             listing.directory.select(WorldCode::new(5)),

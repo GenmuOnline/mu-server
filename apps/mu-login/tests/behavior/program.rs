@@ -100,7 +100,12 @@ pub(super) async fn announce_world_0(pool: &PgPool, player_count: u32) -> (Datab
         Announcement::Occupied { .. } => panic!("world 0 is taken"),
     };
     database
-        .renew_world(world.id, run, player_count, true)
+        .renew_world(
+            world.id,
+            run,
+            storage::Presence::new(player_count, true),
+            Duration::from_secs(30),
+        )
         .await
         .expect("renew");
     (database, run)
@@ -109,7 +114,12 @@ pub(super) async fn announce_world_0(pool: &PgPool, player_count: u32) -> (Datab
 /// Keeps world 0 seen while a test runs for longer than the time it can go unseen.
 pub(super) async fn renew_world_0(database: &Database, run: RunId, accepting: bool) {
     database
-        .renew_world(WorldId::new(0), run, 1, accepting)
+        .renew_world(
+            WorldId::new(0),
+            run,
+            storage::Presence::new(1, accepting),
+            Duration::from_secs(30),
+        )
         .await
         .expect("renew");
 }
@@ -591,6 +601,7 @@ async fn list_requests_in_the_log_can_be_followed_per_connection(pool: PgPool) {
         for _ in 0..2 {
             assert_eq!(ask_on(&mut stream, expected.len()), expected);
         }
+        stream.write_all(&crate::support::SELECT_WORLD_1).unwrap();
         stream.write_all(&SELECT_WORLD_0).unwrap();
         let mut reply = [0; ADDRESS_LENGTH];
         stream.read_exact(&mut reply).unwrap();
@@ -600,6 +611,10 @@ async fn list_requests_in_the_log_can_be_followed_per_connection(pool: PgPool) {
     .await;
     let selected = &find(&events, "gave the address of the world")["fields"];
     assert!(selected["connection_id"].is_u64());
+    let unavailable = &find(&events, "the world cannot be chosen")["fields"];
+    assert_eq!(unavailable["connection_id"], selected["connection_id"]);
+    assert_eq!(unavailable["world"], 1);
+    assert!(!events.iter().any(|event| event.to_string().contains("192.0.2.10")));
     let lists: Vec<_> = events
         .iter()
         .map(|event| &event["fields"])
@@ -615,6 +630,7 @@ async fn list_requests_in_the_log_can_be_followed_per_connection(pool: PgPool) {
     assert_eq!(same[1]["loads"], "0=0");
     assert!(same[1]["age_ms"].is_u64());
     let next = lists.last().unwrap();
+    assert!(next["connection_id"].is_u64());
     assert_ne!(next["connection_id"], selected["connection_id"]);
     assert_eq!(next["request"], 1);
 }
@@ -629,6 +645,11 @@ async fn periodic_reads_still_find_changes_without_a_notification(pool: PgPool) 
         .await
         .unwrap();
     wait_for_the_list(running.address, &list_of_world_0(42));
+    sqlx::query("UPDATE worlds SET player_count = 43 WHERE id = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    wait_for_the_list(running.address, &list_of_world_0(43));
     type_into(&mut running, "quit\n");
     assert!(wait_for_exit(&mut running).success());
 }
@@ -647,7 +668,12 @@ fn start_together(name: &str, pool: &PgPool, target: u16, seconds: u32) -> (Runn
             (DATABASE_VARIABLE, &url_of(pool)),
             ("MU_LOGIN_WAIT_FOR_WORLD", file.to_str().unwrap()),
         ],
-        |address| format!("{}startup_wait_seconds = {seconds}\n", config_text(address)),
+        |address| {
+            format!(
+                "{}startup_wait_seconds = {seconds}\n[log]\nlevel = 'debug'\n",
+                config_text(address).replace("refresh_seconds = 1", "refresh_seconds = 60")
+            )
+        },
     );
     (running, scratch)
 }
@@ -656,7 +682,7 @@ fn start_together(name: &str, pool: &PgPool, target: u16, seconds: u32) -> (Runn
 async fn joint_start_greets_at_once_but_waits_for_the_local_world_before_answering(pool: PgPool) {
     let (database, run) = announce_world_0(&pool, 1).await;
     renew_world_0(&database, run, false).await;
-    let (mut running, _local) = start_together("joint-start", &pool, 0, 5);
+    let (mut running, _local) = start_together("joint-start", &pool, 0, 60);
     let mut stream = greeted(running.address);
     stream.write_all(&LIST_REQUEST).unwrap();
     expect_no_reply_yet(&mut stream);
@@ -721,5 +747,97 @@ async fn disconnect_during_joint_start_releases_the_connection_before_the_deadli
     hang_up(stream);
     let _retry = greeted(running.address);
     type_into(&mut running, "quit\n");
+    let mut log = String::new();
+    running.child.stderr.take().unwrap().read_to_string(&mut log).unwrap();
     assert!(wait_for_exit(&mut running).success());
+    assert!(log.contains("world list pending"), "{log}");
+    assert!(!log.contains("world list requested"), "{log}");
+}
+
+#[test]
+fn a_stalled_debug_log_pipe_does_not_block_the_list() {
+    let mut running = start_with_env("stalled-log", &[("TOKIO_WORKER_THREADS", "1")], |address| {
+        config_text(address).replace("obfuscation = true", "obfuscation = false")
+            + "\n[limits]\nrequests_per_second = 5000\n[log]\nlevel = \"debug\"\nwaiting_lines = 8\n"
+    });
+    let mut stream = greeted(running.address);
+    for _ in 0..2048 {
+        assert_eq!(ask_on(&mut stream, 7), [0xC2, 0, 7, 0xF4, 6, 0, 0]);
+    }
+    type_into(&mut running, "status\nquit\n");
+    let mut log = String::new();
+    running.child.stderr.take().unwrap().read_to_string(&mut log).unwrap();
+    assert!(wait_for_exit(&mut running).success());
+    assert!(log.contains("world list requested"));
+}
+
+#[sqlx::test]
+async fn joint_start_never_offers_the_previous_runs_address(pool: PgPool) {
+    let (database, run) = announce_world_0(&pool, 1).await;
+    let local = Scratch::new("joint-crash-local");
+    let file = local.path.join("world.toml");
+    let marker = local.path.join("owner");
+    std::fs::write(&marker, "another run").unwrap();
+    std::fs::write(&file, "[world]\nid = 0\n").unwrap();
+    let mut running = start_with_env(
+        "joint-crash",
+        &[
+            (DATABASE_VARIABLE, &url_of(&pool)),
+            ("MU_LOGIN_WAIT_FOR_WORLD", file.to_str().unwrap()),
+            ("MU_JOINT_RUN_FILE", marker.to_str().unwrap()),
+        ],
+        |address| config_text(address) + "startup_wait_seconds = 1\n",
+    );
+    let mut stream = greeted(running.address);
+    stream.write_all(&LIST_REQUEST).unwrap();
+    expect_no_reply_yet(&mut stream);
+    let closed = list_of_world_0(128);
+    let mut answer = vec![0; closed.len()];
+    stream.read_exact(&mut answer).unwrap();
+    assert_eq!(answer, closed);
+    stream.write_all(&SELECT_WORLD_0).unwrap();
+    assert_eq!(ask_on(&mut stream, closed.len()), closed);
+    database.retire_world(WorldId::new(0), run).await.unwrap();
+    let (database, next) = announce_world_0(&pool, 2).await;
+    renew_world_0(&database, next, false).await;
+    let owner: String = sqlx::query_scalar("SELECT run_id::text FROM worlds WHERE id=0")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    std::fs::write(marker, owner).unwrap();
+    renew_world_0(&database, next, true).await;
+    wait_for_the_list(running.address, &list_of_world_0(1));
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+}
+
+#[sqlx::test]
+async fn joint_start_reports_the_bad_key_and_path_without_world_file_contents(pool: PgPool) {
+    let local = Scratch::new("bad-joint-config");
+    let file = local.path.join("misconfigured-world.toml");
+    std::fs::write(&file, "[world]\nid = 'sensitive-example'\n").unwrap();
+    let mut running = start_with_env(
+        "bad-joint",
+        &[
+            (DATABASE_VARIABLE, &url_of(&pool)),
+            ("MU_LOGIN_WAIT_FOR_WORLD", file.to_str().unwrap()),
+        ],
+        config_text,
+    );
+    let _client = greeted(running.address);
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+    let mut errors = String::new();
+    running
+        .child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut errors)
+        .unwrap();
+    assert!(
+        errors.contains("misconfigured-world.toml") && errors.contains("world.id"),
+        "{errors}"
+    );
+    assert!(!errors.contains("sensitive-example"));
 }
