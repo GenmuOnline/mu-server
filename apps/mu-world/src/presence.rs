@@ -943,6 +943,8 @@ impl PresenceSession {
                     last_message: link.last_message(),
                 });
             }
+            // Publish the committed selection change before the simulation sends the exit reply.
+            drop(playing);
             Ok(presence
                 .0
                 .simulation_lost
