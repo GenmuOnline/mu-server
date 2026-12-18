@@ -664,7 +664,9 @@ impl Presence {
             let presence = self.clone();
             let shutdown = self.0.jobs.shutdown.clone();
             let interval = self.0.limits.retry_interval;
+            let pending = self.0.jobs.closing.token();
             let _ = self.0.jobs.spawn(async move {
+                let _pending = pending;
                 retry_close(interval, &shutdown, || presence.delete_token(token)).await;
             });
         }
@@ -958,7 +960,7 @@ impl PresenceSession {
             };
             let saved = presence.save_position(played, token, after).await?;
             if !saved {
-                // Leave the frozen player for the new owner if a takeover changed the token.
+                // An unconfirmed exit leaves cleanup to the disconnect or the new owner.
                 return Ok(false);
             }
             *playing = None;
@@ -976,8 +978,7 @@ impl PresenceSession {
         }) else {
             return Ok(false);
         };
-        task.await
-            .map_err(|error| StorageError::Failed(format!("exit task stopped: {error}")))?
+        exit_result(task).await
     }
 
     pub(crate) async fn admit_walk(&self, now: Instant, interval: Duration) -> bool {
@@ -1002,6 +1003,16 @@ impl PresenceSession {
 
     pub(crate) fn disconnect(self, cut: Cut) {
         self.link.disconnect(cut);
+    }
+}
+
+async fn exit_result(task: tokio::task::JoinHandle<Result<bool, StorageError>>) -> Result<bool, StorageError> {
+    match task.await {
+        Ok(result) => result,
+        Err(error) => {
+            warn!(%error, "exit task stopped before reporting its result");
+            Ok(false)
+        }
     }
 }
 

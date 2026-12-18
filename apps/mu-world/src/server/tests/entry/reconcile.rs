@@ -5,7 +5,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
-use super::reentry::{enter, reservation, walk_east};
+use super::reentry::{enter, reservation, select_knight, walk_east};
 use super::wire::Wire;
 use super::{
     Presence, Server, Simulation, WAIT, example, login, receive, send, start, start_with_admission, start_with_config,
@@ -14,6 +14,12 @@ use crate::config::Config;
 
 async fn checkpoint(pool: &PgPool) -> Result<(i16, i64), sqlx::Error> {
     sqlx::query_as("SELECT position_x, save_version FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+}
+
+async fn session_count(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM account_sessions")
         .fetch_one(pool)
         .await
 }
@@ -209,11 +215,7 @@ async fn recovery_never_recreates_a_session_that_was_closed_at_character_selecti
 
     assert!(server.presence.reconcile_positions().await);
     assert!(timeout(WAIT, client.next()).await.unwrap().unwrap().is_none());
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM account_sessions")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(count, 0);
+    assert_eq!(session_count(&pool).await.unwrap(), 0);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
 }
@@ -245,19 +247,135 @@ async fn recovery_removes_even_a_stationary_player_whose_token_was_replaced(pool
 }
 
 #[sqlx::test]
-async fn a_conflicting_revision_keeps_recovery_pending_without_evicting_the_session(pool: PgPool) {
+async fn recovery_discards_the_stale_copy_and_reads_the_stored_position_on_reentry(pool: PgPool) {
     let (server, simulation, address, _) = start(pool.clone(), 65_536).await.unwrap();
     let (mut client, _) = enter(address).await.unwrap();
+    // Even if the stored position matches ours, the revision did not come from this world.
     sqlx::query("UPDATE characters SET save_version = save_version + 1 WHERE name = 'Knight'")
         .execute(&pool)
         .await
         .unwrap();
 
-    assert!(!server.presence.reconcile_positions().await);
-    walk_east(&mut client).await.unwrap();
-    assert!(!server.presence.reconcile_positions().await);
+    assert!(server.presence.reconcile_positions().await);
+    assert!(timeout(WAIT, client.next()).await.unwrap().unwrap().is_none());
     assert_eq!(checkpoint(&pool).await.unwrap(), (133, 1));
+    assert_eq!(session_count(&pool).await.unwrap(), 0);
+    let mut next = login(address, "Player", 1).await;
+    assert!(simulation.handle.players().is_empty());
+    let packets = select_knight(&mut next).await.unwrap();
+    assert_eq!(&packets[0].as_bytes()[4..8], &[133, 127, 0, 0]);
+    drop(next);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}
+
+#[sqlx::test]
+async fn periodic_save_discards_a_stale_player_without_waiting_for_an_outage(pool: PgPool) {
+    let mut config = example().unwrap();
+    config.presence.save_interval_seconds = 1.try_into().unwrap();
+    let (server, simulation, address, _) = start_with_config(pool.clone(), 65_536, config).await.unwrap();
+    let (mut client, _) = enter(address).await.unwrap();
+    sqlx::query("UPDATE characters SET position_x = 135, save_version = save_version + 1 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    walk_east(&mut client).await.unwrap();
+
+    assert!(timeout(WAIT, client.next()).await.unwrap().unwrap().is_none());
+    assert_eq!(checkpoint(&pool).await.unwrap(), (135, 1));
+    assert_eq!(session_count(&pool).await.unwrap(), 0);
+    let mut next = login(address, "Player", 1).await;
+    assert!(simulation.handle.players().is_empty());
+    let packets = select_knight(&mut next).await.unwrap();
+    assert_eq!(&packets[0].as_bytes()[4..8], &[135, 127, 0, 0]);
+    drop(next);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}
+
+#[sqlx::test]
+async fn periodic_save_releases_a_replaced_player_without_deleting_the_new_token(pool: PgPool) {
+    let mut config = example().unwrap();
+    config.presence.save_interval_seconds = 1.try_into().unwrap();
+    let (server, simulation, address, _) = start_with_config(pool.clone(), 65_536, config).await.unwrap();
+    let (mut client, _) = enter(address).await.unwrap();
+    let next: String =
+        sqlx::query_scalar("UPDATE account_sessions SET token = gen_random_uuid() RETURNING token::text")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    walk_east(&mut client).await.unwrap();
+
+    assert!(timeout(WAIT, client.next()).await.unwrap().unwrap().is_none());
+    assert_eq!(checkpoint(&pool).await.unwrap(), (133, 0));
+    let current: String = sqlx::query_scalar("SELECT token::text FROM account_sessions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(current, next);
+    drop(login(address, "Other", 1).await);
+    assert!(simulation.handle.players().is_empty());
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}
+
+#[sqlx::test]
+async fn losing_only_the_selection_closes_the_same_session(pool: PgPool) {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await.unwrap();
+    let (mut client, _) = enter(address).await.unwrap();
+    sqlx::query("UPDATE account_sessions SET character_id = NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(server.presence.reconcile_positions().await);
+    assert!(timeout(WAIT, client.next()).await.unwrap().unwrap().is_none());
+    assert_eq!(session_count(&pool).await.unwrap(), 0);
+    assert_eq!(checkpoint(&pool).await.unwrap(), (133, 0));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}
+
+#[sqlx::test]
+async fn a_reserved_conflict_retries_cleanup_before_reopening(pool: PgPool) {
+    let mut config = example().unwrap();
+    config.registry.renew_seconds = 1.try_into().unwrap();
+    let (server, simulation, address, account) = start_with_config(pool.clone(), 65_536, config).await.unwrap();
+    let (mut client, _) = enter(address).await.unwrap();
+    walk_east(&mut client).await.unwrap();
     drop(client);
+    reservation(&server, account).await;
+    sqlx::query("UPDATE characters SET save_version = save_version + 1 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_close() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'cannot close'; END $$;
+         CREATE TRIGGER refuse_close BEFORE DELETE ON account_sessions FOR EACH ROW EXECUTE FUNCTION refuse_close()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    assert!(!server.presence.reconcile_positions().await);
+    assert!(server.presence.reservation(account).await.is_none());
+    assert_eq!(session_count(&pool).await.unwrap(), 1);
+    assert!(!server.presence.reconcile_positions().await);
+    sqlx::query("DROP TRIGGER refuse_close ON account_sessions")
+        .execute(&pool)
+        .await
+        .unwrap();
+    timeout(WAIT, async {
+        while !server.presence.reconcile_positions().await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(session_count(&pool).await.unwrap(), 0);
+    assert_eq!(checkpoint(&pool).await.unwrap(), (133, 1));
+    drop(login(address, "Player", 1).await);
+    assert!(simulation.handle.players().is_empty());
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
 }

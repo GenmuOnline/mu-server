@@ -1,8 +1,9 @@
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Once, Weak};
 
 use game::PlayerId;
 use storage::{
-    AfterSave, CharacterPosition, PositionSave, SaveResult, SaveVersion, SessionToken, StorageError, StoredCharacter,
+    AfterSave, CharacterPosition, PositionSave, Recovery, SaveResult, SaveVersion, SessionToken, StorageError,
+    StoredCharacter,
 };
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::{Instant, sleep_until, timeout};
@@ -19,6 +20,7 @@ mod reconcile;
 pub(super) struct Progress {
     checkpoint: Mutex<Checkpoint>,
     pub(super) stopped: CancellationToken,
+    pub(super) stale: Once,
 }
 
 impl Drop for Progress {
@@ -42,6 +44,26 @@ fn stored_position(character: &StoredCharacter) -> CharacterPosition {
     }
 }
 
+impl Played {
+    fn position_saved(&self, outcome: Option<SaveResult>) -> bool {
+        let reason = match outcome {
+            Some(SaveResult::Saved(_)) => return true,
+            Some(SaveResult::Stale) => return false,
+            Some(SaveResult::NotPlaying) => "cannot confirm ownership of the selected character",
+            None => "no final position available from the simulation",
+        };
+        warn!(character = %self.character.name, "{reason}");
+        false
+    }
+
+    fn stale_position(&self) -> SaveResult {
+        self.progress.stale.call_once(|| {
+            warn!(character = %self.character.name, "discarding local position because the stored revision changed");
+        });
+        SaveResult::Stale
+    }
+}
+
 impl PresenceSession {
     pub(super) fn prepare_position(
         &self,
@@ -55,6 +77,7 @@ impl PresenceSession {
                 uncertain: None,
             }),
             stopped: stopped.clone(),
+            stale: Once::new(),
         });
         let account = Arc::downgrade(&self.account);
         let presence = self.presence.clone();
@@ -87,6 +110,12 @@ enum IdlePosition {
     Verify,
 }
 
+impl IdlePosition {
+    fn after_check(resolved: bool) -> Self {
+        if resolved { Self::Skip } else { Self::Verify }
+    }
+}
+
 impl Presence {
     async fn wait_for_save(
         &self,
@@ -116,18 +145,22 @@ impl Presence {
         let limits = self.0.limits;
         let mut retry = limits.retry_interval.min(limits.save_interval);
         let mut wake = due;
+        let mut idle = IdlePosition::Skip;
         loop {
             let current = self.wait_for_save(&account, &stopped, player, wake).await;
             let Some((token, played)) = current else { return };
             let started = Instant::now();
-            match self.save_position(&played, token, AfterSave::KeepPlaying).await {
-                Ok(_) => {
+            match self.periodic_save(&account, token, played, idle).await {
+                Ok(resolved) => {
+                    // A busy session may return to its original cell before we can check it again.
+                    idle = IdlePosition::after_check(resolved);
                     // A deadline crossed during SQL calls for one fresh snapshot as soon as the write finishes.
                     due = next_save(due, limits.save_interval, started);
                     wake = due;
                     retry = limits.retry_interval.min(limits.save_interval);
                 }
                 Err(error) => {
+                    idle = IdlePosition::Verify;
                     warn!(?player, %error, "cannot save position, retrying");
                     wake = Instant::now() + retry;
                     retry = retry.saturating_mul(2).min(limits.save_interval);
@@ -142,8 +175,12 @@ impl Presence {
         token: SessionToken,
         after: AfterSave,
     ) -> Result<bool, StorageError> {
+        if played.progress.stale.is_completed() {
+            played.progress.stopped.cancel();
+            return Ok(false);
+        }
         let outcome = self.save_checkpoint(played, token, after, IdlePosition::Skip).await?;
-        Ok(matches!(outcome, Some(SaveResult::Saved(_))))
+        Ok(played.position_saved(outcome))
     }
 
     async fn capture_position<'a>(
@@ -177,6 +214,10 @@ impl Presence {
         let Some((position, mut checkpoint)) = self.capture_position(played, periodic).await else {
             return Ok(None);
         };
+        // A final save may have waited behind a periodic write that discovered a conflict.
+        if played.progress.stale.is_completed() {
+            return Ok(Some(SaveResult::Stale));
+        }
         // Queue outside the database deadline and release the slot before any retry delay.
         let _slot = if self.0.jobs.shutdown.is_cancelled() {
             Some(
@@ -194,10 +235,16 @@ impl Presence {
         }
         let pending = checkpoint.uncertain;
         if let Some(attempt) = pending {
-            let result = self.recover(token, attempt, &mut checkpoint).await?;
-            if !matches!(result, SaveResult::Saved(_)) {
-                return Ok(Some(result));
+            match self.read_position(token, attempt).await? {
+                Recovery::NotCommitted => {}
+                Recovery::Committed(version) => {
+                    checkpoint.position = attempt.position;
+                    checkpoint.version = version;
+                }
+                Recovery::Stale => return Ok(Some(played.stale_position())),
+                Recovery::NotPlaying => return Ok(Some(SaveResult::NotPlaying)),
             }
+            checkpoint.uncertain = None;
         }
         // The player may have finished leaving while recovery waited for the session lock.
         if periodic && played.progress.stopped.is_cancelled() {
@@ -208,13 +255,18 @@ impl Presence {
             expected: checkpoint.version,
             position,
         };
-        if periodic && checkpoint.position == position {
-            if pending.is_none() && matches!(idle, IdlePosition::Verify) {
-                return self.verify_idle_position(token, save).await.map(Some);
+        let result = if periodic && checkpoint.position == position {
+            if pending.is_some() || matches!(idle, IdlePosition::Skip) {
+                return Ok(Some(SaveResult::Saved(checkpoint.version)));
             }
-            return Ok(Some(SaveResult::Saved(checkpoint.version)));
+            self.verify_idle_position(token, save).await?
+        } else {
+            self.write_position(token, save, after, &mut checkpoint).await?
+        };
+        if result == SaveResult::Stale {
+            played.stale_position();
         }
-        self.write_position(token, save, after, &mut checkpoint).await.map(Some)
+        Ok(Some(result))
     }
 
     async fn snapshot(&self, played: &Played, periodic: bool) -> Option<CharacterPosition> {
@@ -258,13 +310,11 @@ impl Presence {
         if let SaveResult::Saved(version) = result {
             checkpoint.version = version;
             checkpoint.position = save.position;
-        } else {
-            warn!(character = ?save.character, ?result, "position no longer belongs to this session or version");
         }
         Ok(result)
     }
 
-    async fn read_position(&self, token: SessionToken, attempt: PositionSave) -> Result<SaveResult, StorageError> {
+    async fn read_position(&self, token: SessionToken, attempt: PositionSave) -> Result<Recovery, StorageError> {
         database_deadline(
             self.0.limits.database_timeout,
             "recover_position",
@@ -273,27 +323,8 @@ impl Presence {
         .await
     }
 
-    async fn recover(
-        &self,
-        token: SessionToken,
-        attempt: PositionSave,
-        checkpoint: &mut Checkpoint,
-    ) -> Result<SaveResult, StorageError> {
-        let outcome = self.read_position(token, attempt).await?;
-        let SaveResult::Saved(version) = outcome else {
-            warn!(character = ?attempt.character, ?outcome, "cannot confirm ownership of pending position");
-            return Ok(outcome);
-        };
-        if version != attempt.expected {
-            checkpoint.position = attempt.position;
-            checkpoint.version = version;
-        }
-        checkpoint.uncertain = None;
-        Ok(outcome)
-    }
-
     pub(super) async fn finish_position(&self, played: &Played, token: SessionToken, after: AfterSave) -> bool {
-        let mut delay = self.0.limits.retry_interval;
+        let mut delay = self.0.limits.retry_interval.min(self.0.limits.save_interval);
         loop {
             match self.save_position(played, token, after).await {
                 Ok(saved) => return saved,

@@ -5,7 +5,12 @@ use game::PlayerId;
 use tokio::time::Instant;
 
 pub(super) fn first_save(start: Instant, interval: Duration, player: PlayerId) -> Instant {
-    first_deadline(start, interval, RandomState::new().hash_one(player))
+    first_deadline(start, interval, random_draw(player))
+}
+
+fn random_draw(player: PlayerId) -> u64 {
+    // Fresh random keys give each entry a new draw, even for a reused player ID.
+    RandomState::new().hash_one(player)
 }
 
 fn first_deadline(start: Instant, interval: Duration, draw: u64) -> Instant {

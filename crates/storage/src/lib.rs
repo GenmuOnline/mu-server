@@ -14,8 +14,8 @@ pub use characters::{
 pub use database::{Database, PoolLimits};
 pub use error::StorageError;
 pub use sessions::{
-    AfterSave, CharacterPosition, Opening, PositionSave, SaveResult, Selection, SessionObservation, SessionToken,
-    Takeover,
+    AfterSave, CharacterPosition, Opening, PositionSave, Recovery, SaveResult, Selection, SessionObservation,
+    SessionToken, Takeover,
 };
 pub use worlds::{
     Announcement, ListedWorld, Renewal, RowProblem, RunId, UnreadableWorld, WorldAnnouncement, WorldId, WorldList,

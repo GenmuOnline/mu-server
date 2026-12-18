@@ -9,6 +9,7 @@ use crate::program::Running;
 use crate::support::{WAIT, session_count};
 use crate::world::{OPEN_CELL, Player, seed};
 
+mod failures;
 mod recovery;
 mod selection;
 mod shutdown;

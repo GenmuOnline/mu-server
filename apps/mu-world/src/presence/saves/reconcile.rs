@@ -1,11 +1,22 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
-use storage::{AccountId, AfterSave, PositionSave, SaveResult, SessionToken, StorageError};
-use tokio::sync::TryLockError;
+use storage::{AccountId, AfterSave, PositionSave, Recovery, SaveResult, SessionToken, StorageError};
+use tokio::sync::{Mutex, MutexGuard};
 use tracing::warn;
 
 use super::{Account, IdlePosition, OwnerState, Played, Presence, database_deadline};
-use crate::presence::Owner;
+use crate::presence::Playing;
+
+// Give a walk one turn to release its guard without waiting behind an exit doing SQL.
+async fn available<T>(lock: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    if let Ok(guard) = lock.try_lock() {
+        return Some(guard);
+    }
+    tokio::task::yield_now().await;
+    lock.try_lock().ok()
+}
+
+struct Busy;
 
 struct Session {
     token: SessionToken,
@@ -13,31 +24,30 @@ struct Session {
 }
 
 impl Session {
-    fn selected(account: &Account) -> Result<Option<Self>, TryLockError> {
-        account.owner.try_lock()?.as_ref().map(Self::read).transpose()
-    }
-
-    fn read(owner: &Owner) -> Result<Self, TryLockError> {
+    async fn selected(account: &Account) -> Result<Option<Self>, Busy> {
+        let current = available(&account.owner).await.ok_or(Busy)?;
+        let Some(owner) = current.as_ref() else { return Ok(None) };
         let played = match &owner.state {
-            OwnerState::Online(link) => link
-                .playing
-                .try_lock()?
-                .as_ref()
-                .map(|playing| playing.played().clone()),
+            OwnerState::Online(link) => {
+                if link.gone.is_cancelled() {
+                    return Err(Busy);
+                }
+                available(&link.playing)
+                    .await
+                    .ok_or(Busy)?
+                    .as_ref()
+                    .map(|playing| playing.played().clone())
+            }
             OwnerState::Detached(detached) => Some(detached.played.clone()),
         };
-        Ok(Self {
+        Ok(Some(Self {
             token: owner.token,
             played,
-        })
+        }))
     }
 
-    fn still_current(&self, owner: &Owner) -> bool {
-        if owner.token != self.token {
-            return false;
-        }
-        let Ok(current) = Self::read(owner) else { return false };
-        match (&self.played, &current.played) {
+    fn matches(&self, now: Option<&Arc<Played>>) -> bool {
+        match (&self.played, now) {
             (None, None) => true,
             (Some(before), Some(now)) => {
                 Arc::ptr_eq(&before.progress, &now.progress) && !before.progress.stopped.is_cancelled()
@@ -46,25 +56,32 @@ impl Session {
         }
     }
 
-    fn ready(account: &Account) -> bool {
-        let Ok(current) = account.owner.try_lock() else {
+    async fn ready(account: &Account) -> bool {
+        let Ok(session) = Self::selected(account).await else {
             return false;
         };
-        let Some(owner) = current.as_ref() else { return true };
-        if matches!(&owner.state, OwnerState::Online(link) if link.gone.is_cancelled()) {
-            return false;
-        }
-        let Ok(session) = Self::read(owner) else { return false };
         session
-            .played
-            .is_none_or(|played| !played.progress.stopped.is_cancelled())
+            .and_then(|session| session.played)
+            .is_none_or(|played| !played.progress.stopped.is_cancelled() && !played.progress.stale.is_completed())
     }
 }
 
 enum Ownership {
     Current,
     Lost,
+    Stale,
     Unresolved,
+}
+
+impl From<Option<SaveResult>> for Ownership {
+    fn from(outcome: Option<SaveResult>) -> Self {
+        match outcome {
+            Some(SaveResult::Saved(_)) => Self::Current,
+            Some(SaveResult::NotPlaying) => Self::Lost,
+            Some(SaveResult::Stale) => Self::Stale,
+            None => Self::Unresolved,
+        }
+    }
 }
 
 impl Presence {
@@ -80,31 +97,82 @@ impl Presence {
                 }
             }
         }
+        ready && self.ready_to_reopen(&accounts).await
+    }
+
+    async fn ready_to_reopen(&self, accounts: &[Arc<Account>]) -> bool {
         // A player checked early may have started leaving while another account waited for SQL.
-        ready && accounts.iter().all(|account| Session::ready(account))
+        for account in accounts {
+            if !Session::ready(account).await {
+                return false;
+            }
+        }
+        self.0.jobs.closing.is_empty()
     }
 
     async fn reconcile_account(&self, account: &Account) -> Result<bool, StorageError> {
-        // An exit can own either lock while it retries its final write.
-        let Ok(session) = Session::selected(account) else {
+        let Ok(session) = Session::selected(account).await else {
             return Ok(false);
         };
         let Some(session) = session else { return Ok(true) };
         let ownership = self.reconcile_session(account.id, &session).await?;
-        let Ok(mut current) = account.owner.try_lock() else {
-            return Ok(false);
+        Ok(self.apply_ownership(account, &session, ownership).await)
+    }
+
+    pub(super) async fn periodic_save(
+        &self,
+        account: &Weak<Account>,
+        token: SessionToken,
+        played: Arc<Played>,
+        idle: IdlePosition,
+    ) -> Result<bool, StorageError> {
+        let outcome = self
+            .save_checkpoint(&played, token, AfterSave::KeepPlaying, idle)
+            .await?;
+        let ownership = Ownership::from(outcome);
+        if matches!(ownership, Ownership::Current | Ownership::Unresolved) {
+            return Ok(true);
+        }
+        let Some(account) = account.upgrade() else {
+            return Ok(true);
         };
-        if !current.as_ref().is_some_and(|owner| session.still_current(owner)) {
-            return Ok(false);
-        }
-        match ownership {
-            Ownership::Current => Ok(true),
-            Ownership::Lost => {
-                self.discard(current.take()).await;
-                Ok(true)
+        let session = Session {
+            token,
+            played: Some(played),
+        };
+        Ok(self.apply_ownership(&account, &session, ownership).await)
+    }
+
+    async fn apply_ownership(&self, account: &Account, session: &Session, ownership: Ownership) -> bool {
+        let Some(mut current) = available(&account.owner).await else {
+            return false;
+        };
+        let Some(owner) = current.as_ref().filter(|owner| owner.token == session.token) else {
+            return false;
+        };
+        let guard = match &owner.state {
+            OwnerState::Online(link) => {
+                let Some(playing) = available(&link.playing).await else {
+                    return false;
+                };
+                if !session.matches(playing.as_ref().map(Playing::played)) {
+                    return false;
+                }
+                Some(playing)
             }
-            Ownership::Unresolved => Ok(false),
+            OwnerState::Detached(detached) if session.matches(Some(&detached.played)) => None,
+            OwnerState::Detached(_) => return false,
+        };
+        match ownership {
+            Ownership::Current => return true,
+            Ownership::Unresolved => return false,
+            Ownership::Stale | Ownership::Lost => {}
         }
+        // Losing the selection can leave this token in the database. A replacement has a different token.
+        self.close(session.token).await;
+        drop(guard);
+        self.discard(current.take()).await;
+        true
     }
 
     async fn reconcile_session(&self, account: AccountId, session: &Session) -> Result<Ownership, StorageError> {
@@ -120,11 +188,7 @@ impl Presence {
         let outcome = self
             .save_checkpoint(played, session.token, AfterSave::KeepPlaying, IdlePosition::Verify)
             .await?;
-        Ok(match outcome {
-            Some(SaveResult::Saved(_)) => Ownership::Current,
-            Some(SaveResult::NotPlaying) => Ownership::Lost,
-            Some(SaveResult::Stale) | None => Ownership::Unresolved,
-        })
+        Ok(outcome.into())
     }
 
     pub(super) async fn verify_idle_position(
@@ -132,12 +196,11 @@ impl Presence {
         token: SessionToken,
         save: PositionSave,
     ) -> Result<SaveResult, StorageError> {
-        let result = self.read_position(token, save).await?;
-        // With no unconfirmed attempt, even a matching next revision is someone else's write.
-        if result != SaveResult::NotPlaying && result != SaveResult::Saved(save.expected) {
-            warn!(character = ?save.character, "the stored position revision changed during the outage");
-            return Ok(SaveResult::Stale);
-        }
-        Ok(result)
+        // Without an unconfirmed attempt, even a matching next revision is someone else's write.
+        Ok(match self.read_position(token, save).await? {
+            Recovery::NotCommitted => SaveResult::Saved(save.expected),
+            Recovery::NotPlaying => SaveResult::NotPlaying,
+            Recovery::Committed(_) | Recovery::Stale => SaveResult::Stale,
+        })
     }
 }

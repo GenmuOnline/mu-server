@@ -1,7 +1,12 @@
+use std::time::Duration;
+
 use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
 use super::{account, create, open, select_character, start_world};
-use crate::{AfterSave, CharacterPosition, Database, PositionSave, SaveResult, SaveVersion};
+use crate::{
+    AfterSave, CharacterPosition, Database, PositionSave, Recovery, Renewal, SaveResult, SaveVersion, WorldId,
+};
 
 const EAST: CharacterPosition = CharacterPosition {
     map_number: 0,
@@ -33,6 +38,10 @@ async fn position_survives_a_fresh_login(pool: PgPool) {
         .unwrap();
 
     assert_eq!(result, SaveResult::Saved(SaveVersion(1)));
+    assert_eq!(
+        database.recover_position(run, token, save).await.unwrap(),
+        Recovery::NotPlaying
+    );
     let next = open(&database, owner, world).await;
     assert_ne!(next, token);
     let after = database.load_character(owner, "Anna").await.unwrap().unwrap();
@@ -94,6 +103,10 @@ async fn position_is_saved_before_returning_to_selection(pool: PgPool) {
         .unwrap();
 
     assert_eq!(result, SaveResult::Saved(SaveVersion(2)));
+    assert_eq!(
+        database.recover_position(run, token, next).await.unwrap(),
+        Recovery::NotPlaying
+    );
     let after = database.load_character(owner, "Anna").await.unwrap().unwrap();
     assert_eq!(
         (
@@ -250,6 +263,10 @@ async fn position_is_rolled_back_when_session_close_fails(pool: PgPool) {
             .is_err()
     );
 
+    assert_eq!(
+        database.recover_position(run, token, save).await.unwrap(),
+        Recovery::NotCommitted
+    );
     assert_initial_position(&database, owner).await;
     assert!(
         database
@@ -345,6 +362,115 @@ async fn assert_initial_position(database: &Database, owner: crate::AccountId) {
 }
 
 #[sqlx::test]
+async fn a_cancelled_position_save_cannot_hold_the_world_heartbeat(
+    options: PgPoolOptions,
+    connection: PgConnectOptions,
+) {
+    let pool = options
+        .acquire_timeout(Duration::from_secs(1))
+        .connect_with(connection)
+        .await
+        .unwrap();
+    let database = Database { pool };
+    let (owner, run, token, save) = playing(&database).await;
+    let mut blocked = database.pool.begin().await.unwrap();
+    let backend = sqlx::query_scalar("SELECT pg_backend_pid() FROM characters WHERE id = $1 FOR UPDATE")
+        .bind(save.character.0)
+        .fetch_one(&mut *blocked)
+        .await
+        .unwrap();
+
+    tokio::select! {
+        result = database.save_position(run, token, save, AfterSave::CloseSession) => panic!("early save: {result:?}"),
+        () = super::wait_for_blocked_query(&mut blocked, backend) => {}
+    }
+    let renewal = tokio::time::timeout(
+        Duration::from_secs(4),
+        database.renew_world(WorldId::new(0), run, 1, true),
+    )
+    .await;
+    blocked.rollback().await.unwrap();
+    assert_eq!(
+        renewal.expect("a cancelled save held the world heartbeat").unwrap(),
+        Renewal::Renewed
+    );
+    assert_initial_position(&database, owner).await;
+    assert_eq!(
+        database
+            .save_position(run, token, save, AfterSave::CloseSession)
+            .await
+            .unwrap(),
+        SaveResult::Saved(SaveVersion(1))
+    );
+}
+
+#[sqlx::test]
+async fn position_recovery_times_out_while_the_session_is_locked(options: PgPoolOptions, connection: PgConnectOptions) {
+    let pool = options
+        .acquire_timeout(Duration::from_secs(1))
+        .connect_with(connection)
+        .await
+        .unwrap();
+    let database = Database { pool };
+    let (owner, run, token, save) = playing(&database).await;
+    let mut blocked = database.pool.begin().await.unwrap();
+    sqlx::query("SELECT account_id FROM account_sessions WHERE token = $1 FOR UPDATE")
+        .bind(token.0)
+        .execute(&mut *blocked)
+        .await
+        .unwrap();
+
+    let recovery = tokio::time::timeout(Duration::from_secs(4), database.recover_position(run, token, save)).await;
+    blocked.rollback().await.unwrap();
+    assert!(recovery.expect("recovery waited indefinitely for the session").is_err());
+    assert_initial_position(&database, owner).await;
+    assert_eq!(
+        database.recover_position(run, token, save).await.unwrap(),
+        Recovery::NotCommitted
+    );
+}
+
+#[sqlx::test]
+async fn position_save_reports_a_conflict_even_with_repeatable_read_by_default(
+    options: PgPoolOptions,
+    connection: PgConnectOptions,
+) {
+    let pool = options
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                sqlx::query("SET default_transaction_isolation = 'repeatable read'")
+                    .execute(connection)
+                    .await?;
+                Ok(())
+            })
+        })
+        .connect_with(connection)
+        .await
+        .unwrap();
+    let database = Database { pool };
+    let (owner, run, token, save) = playing(&database).await;
+    let mut winner = database.pool.begin().await.unwrap();
+    let backend = sqlx::query_scalar(
+        "UPDATE characters SET position_x = 181, save_version = 1 WHERE id = $1 RETURNING pg_backend_pid()",
+    )
+    .bind(save.character.0)
+    .fetch_one(&mut *winner)
+    .await
+    .unwrap();
+
+    let pending = database.save_position(run, token, save, AfterSave::CloseSession);
+    tokio::pin!(pending);
+    tokio::select! {
+        result = &mut pending => panic!("save completed before the winner committed: {result:?}"),
+        () = super::wait_for_blocked_query(&mut winner, backend) => {}
+    }
+    winner.commit().await.unwrap();
+    assert_eq!(pending.await.unwrap(), SaveResult::Stale);
+    let after = database.load_character(owner, "Anna").await.unwrap().unwrap();
+    assert_eq!((after.position_x, after.save_version), (181, SaveVersion(1)));
+}
+
+#[sqlx::test]
 async fn position_saves_of_the_same_version_cannot_both_win(pool: PgPool) {
     let database = Database { pool };
     let (owner, run, token, east) = playing(&database).await;
@@ -375,13 +501,13 @@ async fn position_saves_of_the_same_version_cannot_both_win(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn position_recovery_returns_the_unchanged_version_without_writing(pool: PgPool) {
+async fn position_recovery_reports_an_uncommitted_save_without_writing(pool: PgPool) {
     let database = Database { pool };
     let (owner, run, token, save) = playing(&database).await;
 
     assert_eq!(
         database.recover_position(run, token, save).await.unwrap(),
-        SaveResult::Saved(save.expected)
+        Recovery::NotCommitted
     );
     assert_initial_position(&database, owner).await;
     assert_eq!(
@@ -417,7 +543,7 @@ async fn position_recovery_waits_for_a_pending_save_to_commit(pool: PgPool) {
     }
     change.commit().await.unwrap();
 
-    assert_eq!(pending.await.unwrap(), SaveResult::Saved(SaveVersion(1)));
+    assert_eq!(pending.await.unwrap(), Recovery::Committed(SaveVersion(1)));
     let after = database.load_character(owner, "Anna").await.unwrap().unwrap();
     assert_eq!((after.position_x, after.save_version), (183, SaveVersion(1)));
 }
@@ -442,7 +568,7 @@ async fn position_recovery_rejects_a_different_position_or_a_later_save(pool: Pg
         let attempted = PositionSave { position, ..save };
         assert_eq!(
             database.recover_position(run, token, attempted).await.unwrap(),
-            SaveResult::Stale
+            Recovery::Stale
         );
     }
     let next = PositionSave {
@@ -458,7 +584,7 @@ async fn position_recovery_rejects_a_different_position_or_a_later_save(pool: Pg
     );
     assert_eq!(
         database.recover_position(run, token, save).await.unwrap(),
-        SaveResult::Stale
+        Recovery::Stale
     );
 }
 
@@ -469,12 +595,59 @@ async fn position_recovery_requires_the_current_selection_and_run(pool: PgPool) 
     let (_, other) = start_world(&database, 1).await;
     assert_eq!(
         database.recover_position(other, token, save).await.unwrap(),
-        SaveResult::NotPlaying
+        Recovery::NotPlaying
     );
 
     select_character(&database, token, None).await;
     assert_eq!(
         database.recover_position(run, token, save).await.unwrap(),
-        SaveResult::NotPlaying
+        Recovery::NotPlaying
     );
+}
+
+#[sqlx::test]
+async fn position_recovery_confirms_the_last_revision_but_never_wraps(pool: PgPool) {
+    let database = Database { pool };
+    let (owner, run, token, save) = playing(&database).await;
+    let exhausted = PositionSave {
+        expected: SaveVersion(i64::MAX),
+        ..save
+    };
+    assert_eq!(
+        database.recover_position(run, token, exhausted).await.unwrap(),
+        Recovery::Stale
+    );
+    sqlx::query("UPDATE characters SET save_version = $2 WHERE id = $1")
+        .bind(save.character.0)
+        .bind(i64::MAX - 1)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let last = PositionSave {
+        expected: SaveVersion(i64::MAX - 1),
+        ..save
+    };
+    assert_eq!(
+        database
+            .save_position(run, token, last, AfterSave::KeepPlaying)
+            .await
+            .unwrap(),
+        SaveResult::Saved(SaveVersion(i64::MAX))
+    );
+    assert_eq!(
+        database.recover_position(run, token, last).await.unwrap(),
+        Recovery::Committed(SaveVersion(i64::MAX))
+    );
+    assert!(
+        database
+            .save_position(run, token, exhausted, AfterSave::CloseSession)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        database.recover_position(run, token, exhausted).await.unwrap(),
+        Recovery::NotCommitted
+    );
+    let after = database.load_character(owner, "Anna").await.unwrap().unwrap();
+    assert_eq!((after.position_x, after.save_version), (183, SaveVersion(i64::MAX)));
 }
