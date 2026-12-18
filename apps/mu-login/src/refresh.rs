@@ -38,6 +38,7 @@ pub async fn keep_current(
             () = expire_at(expires) => {},
             () = &mut listener => break,
             () = changes.notified(), if reading.is_empty() => {
+                ticks.reset();
                 reading.spawn(read_worlds(Arc::clone(&store)));
                 continue;
             }

@@ -151,3 +151,85 @@ async fn changes_to_admission_reach_the_list_before_the_next_poll(pool: PgPool) 
     stop.cancel();
     timeout(WAIT, reader).await.unwrap().unwrap();
 }
+
+#[sqlx::test]
+async fn subscribing_again_reads_changes_missed_by_the_listener(pool: PgPool) {
+    let (database, run) = announce_world_0(&pool, 1).await;
+    let (sender, mut receiver) = watch::channel(Arc::new(Directory::new(Vec::new())));
+    let stop = CancellationToken::new();
+    let rules = ListingRules {
+        seen_within: EVERY,
+        highest_code: WORLD,
+        full_worlds: FullWorlds::Unavailable,
+    };
+    let reader = tokio::spawn(keep_current(
+        Arc::new(Store::new(database.clone())),
+        EVERY,
+        rules,
+        Arc::new(sender),
+        stop.clone(),
+    ));
+    next_list(&mut receiver, 1).await;
+    database
+        .renew_world(storage::WorldId::new(0), run, 100, true)
+        .await
+        .unwrap();
+    next_list(&mut receiver, 100).await;
+    let pid: i32 = timeout(WAIT, async {
+        loop {
+            let listener = sqlx::query_scalar(
+                "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'LISTEN %mu_worlds%' AND state = 'idle'"
+            ).fetch_optional(&pool).await.unwrap();
+            if let Some(pid) = listener {
+                break pid;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("a dedicated listener");
+    sqlx::query("UPDATE worlds SET player_count = 37 WHERE id = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let stopped: bool = sqlx::query_scalar("SELECT pg_terminate_backend($1, 1000)")
+        .bind(pid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(stopped);
+    next_list(&mut receiver, 37).await;
+    stop.cancel();
+    reader.await.unwrap();
+}
+
+#[sqlx::test]
+async fn a_notice_starts_a_fresh_poll_interval_for_a_busy_reader(pool: PgPool) {
+    let (database, run) = announce_world_0(&pool, 1).await;
+    let (sender, mut receiver) = watch::channel(Arc::new(Directory::new(Vec::new())));
+    let stop = CancellationToken::new();
+    let rules = ListingRules {
+        seen_within: EVERY * 2,
+        highest_code: WORLD,
+        full_worlds: FullWorlds::Unavailable,
+    };
+    let store = Arc::new(Store::new(database.clone()));
+    let reader = tokio::spawn(keep_current(store, EVERY, rules, Arc::new(sender), stop.clone()));
+    next_list(&mut receiver, 1).await;
+    database
+        .renew_world(storage::WorldId::new(0), run, 100, true)
+        .await
+        .unwrap();
+    next_list(&mut receiver, 100).await;
+    pause();
+    advance(Duration::from_secs(50)).await;
+    resume();
+    let mut lock = block_the_worlds_table(&pool).await;
+    sqlx::query("NOTIFY mu_worlds").execute(&pool).await.unwrap();
+    wait_for_reader(&mut lock).await;
+    receiver.borrow_and_update();
+    pause();
+    advance(Duration::from_secs(12)).await;
+    resume();
+    assert!(timeout(Duration::from_millis(100), receiver.changed()).await.is_err());
+    stop.cancel();
+    reader.await.unwrap();
+}
