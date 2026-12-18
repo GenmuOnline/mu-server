@@ -273,7 +273,7 @@ impl WorldPresence {
                 tracing::warn!(%problem, "cannot lock movement permissions");
                 TravelError::Unavailable
             })?
-            .ok_or(TravelError::Forbidden)?;
+            .ok_or(TravelError::NotPlaying)?;
         if !permits(grants.roles()) {
             return Err(TravelError::Forbidden);
         }
@@ -282,13 +282,15 @@ impl WorldPresence {
         if moved { Ok(()) } else { Err(TravelError::NotPlaying) }
     }
 
-    async fn publish_travel(&self, destination: TravelDestination, zen: Option<u32>) -> bool {
+    async fn publish_travel(&self, mut destination: TravelDestination, zen: Option<u32>) -> bool {
+        let deadline = tokio::time::Instant::now() + self.limits.database_timeout;
+        destination.target.finish_before(deadline.into_std());
         let relocation = self
             .world
             .relocate(destination.target, destination.map, destination.cell, zen);
         matches!(
-            self.simulation_lost.run_until_cancelled(relocation).await,
-            Some(Ok(true))
+            tokio::time::timeout_at(deadline, self.simulation_lost.run_until_cancelled(relocation)).await,
+            Ok(Some(Ok(true)))
         )
     }
 }

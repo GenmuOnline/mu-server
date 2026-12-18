@@ -25,10 +25,12 @@ impl Chat {
                 highest: TEXT_AT + MAX_TEXT_LENGTH,
             });
         }
-        let text = wire_text
-            .strip_suffix(&[0])
-            .or_else(|| (wire_text.len() == max_text_length).then_some(wire_text))
-            .filter(|text| !text.contains(&0))
+        let terminated = match wire_text.iter().position(|&byte| byte == 0) {
+            Some(end) if wire_text[end..].iter().all(|&byte| byte == 0) => Some(&wire_text[..end]),
+            None if wire_text.len() == max_text_length => Some(wire_text),
+            _ => None,
+        };
+        let text = terminated
             .and_then(|text| encoding.decode(text))
             .ok_or(ReadError::NotText {
                 message: MESSAGE,

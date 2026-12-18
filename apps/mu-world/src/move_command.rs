@@ -108,19 +108,9 @@ impl MoveService {
         else {
             return Flow::Ignore;
         };
-        let request = match MoveRequest::parse(route.arguments()) {
+        let request = match self.parse_request(&actor, route.arguments()) {
             Ok(request) => request,
-            Err(reason) => {
-                info!(
-                    world = self.world_id,
-                    account = ?actor.presence.account_id(),
-                    player = ?actor.connection.player,
-                    arguments = ?route.arguments(),
-                    outcome = reason,
-                    "invalid move command"
-                );
-                return notice(reason.to_owned(), command.encoding);
-            }
+            Err(reason) => return notice(reason.to_owned(), command.encoding),
         };
         let mut audit = match request {
             MoveRequest::Travel { .. } => None,
@@ -140,6 +130,19 @@ impl MoveService {
             Ok(Outcome::Denied(text) | Outcome::Reply(text)) => notice(text, command.encoding),
             Err(reason) => notice(reason.to_owned(), command.encoding),
         }
+    }
+
+    fn parse_request<'a>(&self, actor: &MoveActor<'_>, arguments: &'a str) -> Result<MoveRequest<'a>, &'static str> {
+        MoveRequest::parse(arguments).inspect_err(|reason| {
+            info!(
+                world = self.world_id,
+                account = ?actor.presence.account_id(),
+                player = ?actor.connection.player,
+                ?arguments,
+                outcome = reason,
+                "invalid move command"
+            );
+        })
     }
 
     async fn gm_command(&self, actor: &mut MoveActor<'_>, argument: &str) -> Result<&'static str, &'static str> {

@@ -143,7 +143,7 @@ impl World {
         Ok(id)
     }
 
-    /// Relocates a player without changing their identity, cancels walking and rebuilds the viewport.
+    /// Relocates without changing identity and emits sightings for clients after a viewport reset.
     pub fn relocate(
         &mut self,
         player: PlayerId,

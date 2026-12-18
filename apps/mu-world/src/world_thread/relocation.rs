@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Instant;
 
 use game::{Cell, Direction, Location, MapNumber, PlayerId};
 use protocol::Packet;
@@ -22,12 +23,22 @@ pub struct OnlineTarget {
     actor: BoundConnection,
     target: BoundConnection,
     cancelled: Option<CancellationToken>,
+    deadline: Option<Instant>,
     _reserved: OwnedMutexGuard<()>,
 }
 
 impl OnlineTarget {
     pub(crate) fn cancel_with(&mut self, cancelled: CancellationToken) {
         self.cancelled = Some(cancelled);
+    }
+
+    pub(crate) fn finish_before(&mut self, deadline: Instant) {
+        self.deadline = Some(deadline);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.as_ref().is_some_and(CancellationToken::is_cancelled)
+            || self.deadline.is_some_and(|deadline| Instant::now() >= deadline)
     }
 }
 
@@ -143,6 +154,7 @@ impl Simulation {
             actor: actor_connection.bind(actor.player),
             target: target.bind(player),
             cancelled: None,
+            deadline: None,
             _reserved: Arc::clone(&target.relocation).try_lock_owned().ok()?,
         })
     }
@@ -164,13 +176,20 @@ impl Simulation {
             facing: snapshot.facing,
         };
         let packets = transition_packets(destination, zen)?;
-        if snapshot.cancelled.as_ref().is_some_and(CancellationToken::is_cancelled) {
+        if snapshot.is_cancelled() {
             return None;
         }
         // A refused transition leaves the traveler at their original position.
-        connection.outbox.push_all(packets).ok()?;
+        let outbox = connection.outbox.clone();
+        outbox.push_all(packets).ok()?;
         let mut facts = Vec::new();
-        self.world.relocate(player, destination, &mut facts).ok()?;
+        self.world
+            .relocate(player, destination, &mut facts)
+            .inspect_err(|problem| {
+                tracing::error!(?player, %problem, "validated move could not be applied");
+                outbox.close();
+            })
+            .ok()?;
         if let Some(paths) = self.pending.remove(&player) {
             self.walks.release(player, paths.len());
         }
