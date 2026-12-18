@@ -182,3 +182,19 @@ fn shared_vault_requires_both_worlds_to_understand_its_items() {
             .is_ok()
     );
 }
+
+#[test]
+fn rejects_durability_that_would_overflow_the_client() {
+    let folder = TestDirectory::new().unwrap();
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let file = catalog_file(&folder, &seed.replacen("normal_bonus = [0,", "normal_bonus = [1,", 1)).unwrap();
+    let mut generation = content::load(&season()).unwrap();
+
+    let error = generation.reload_items(&file).unwrap_err().to_string();
+
+    assert!(
+        error.contains("items.toml:49:") && error.contains("durability") && error.contains("255"),
+        "{error}"
+    );
+    assert_eq!(generation.item_durability.normal_bonus[0], 0);
+}

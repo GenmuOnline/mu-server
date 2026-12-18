@@ -36,7 +36,7 @@ struct ItemRecord {
     key: Spanned<String>,
     client: Spanned<ClientRecord>,
     size: Spanned<[u8; 2]>,
-    durability: u8,
+    durability: Spanned<u8>,
     base_level: u16,
     requirements: Option<RequirementRecord>,
     #[serde(default)]
@@ -107,6 +107,7 @@ pub(crate) fn load(
     for entry in &file.items {
         let record = entry.get_ref();
         let item = record.definition(&source, classes)?;
+        check_durability(&source, record, &item, &file.durability)?;
         catalog.insert(item).map_err(|error| match error.problem {
             ItemProblem::Duplicate => source.wrong(&record.key, error.to_string()),
             ItemProblem::AmbiguousClient => source.wrong(&record.client, error.to_string()),
@@ -123,6 +124,42 @@ pub(crate) fn load(
             excellent_bonus: file.durability.excellent_bonus,
         },
     ))
+}
+
+fn check_durability(
+    source: &Source,
+    record: &ItemRecord,
+    item: &ItemDefinition,
+    rules: &DurabilityRecord,
+) -> Result<(), ContentError> {
+    if item.durability == 0 {
+        return Ok(());
+    }
+
+    let maximum_bonus = rules
+        .normal_bonus
+        .iter()
+        .take(usize::from(item.max_level) + 1)
+        .copied()
+        .max()
+        .unwrap_or_default();
+    let excellent_bonus = if item.options.contains(&OptionKind::Excellent) {
+        rules.excellent_bonus
+    } else {
+        0
+    };
+    let maximum = u16::from(item.durability) + u16::from(maximum_bonus) + u16::from(excellent_bonus);
+    if maximum > u16::from(u8::MAX) {
+        return Err(source.wrong(
+            &record.durability,
+            format!(
+                "item {:?} can exceed the client durability limit {}",
+                item.key.0,
+                u8::MAX
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn check_replacement(
@@ -167,7 +204,7 @@ impl ItemRecord {
             key: ItemKey(name.clone()),
             client,
             size,
-            durability: self.durability,
+            durability: *self.durability.get_ref(),
             base_level: self.base_level,
             requirements: self.requirements.unwrap_or_default().into(),
             classes: self.classes(source, classes)?,
