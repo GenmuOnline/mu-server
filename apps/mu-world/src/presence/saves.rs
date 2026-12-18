@@ -1,6 +1,8 @@
 use std::sync::Once;
 
-use storage::{AfterSave, CharacterPosition, PositionSave, SaveResult, SaveVersion, SessionToken, StorageError};
+use storage::{
+    AfterSave, CharacterPosition, PositionSave, Recovery, SaveResult, SaveVersion, SessionToken, StorageError,
+};
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
@@ -67,10 +69,13 @@ impl Presence {
         };
         let mut checkpoint = played.progress.checkpoint.lock().await;
         if let Some(attempt) = checkpoint.uncertain {
-            let result = self.recover(token, attempt, &mut checkpoint).await?;
-            if !played.position_saved(result) {
-                return Ok(false);
+            match self.read_position(token, attempt).await? {
+                Recovery::NotCommitted => {}
+                Recovery::Committed(version) => checkpoint.version = version,
+                Recovery::Stale => return Ok(played.position_saved(SaveResult::Stale)),
+                Recovery::NotPlaying => return Ok(played.position_saved(SaveResult::NotPlaying)),
             }
+            checkpoint.uncertain = None;
         }
         let save = PositionSave {
             character: played.character.id,
@@ -118,28 +123,13 @@ impl Presence {
         Ok(result)
     }
 
-    async fn read_position(&self, token: SessionToken, attempt: PositionSave) -> Result<SaveResult, StorageError> {
+    async fn read_position(&self, token: SessionToken, attempt: PositionSave) -> Result<Recovery, StorageError> {
         database_deadline(
             self.0.limits.database_timeout,
             "recover_position",
             self.0.database.recover_position(self.0.run, token, attempt),
         )
         .await
-    }
-
-    async fn recover(
-        &self,
-        token: SessionToken,
-        attempt: PositionSave,
-        checkpoint: &mut Checkpoint,
-    ) -> Result<SaveResult, StorageError> {
-        let outcome = self.read_position(token, attempt).await?;
-        let SaveResult::Saved(version) = outcome else {
-            return Ok(outcome);
-        };
-        checkpoint.version = version;
-        checkpoint.uncertain = None;
-        Ok(outcome)
     }
 
     pub(super) async fn finish_position(&self, played: &Played, token: SessionToken, after: AfterSave) -> bool {
