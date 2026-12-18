@@ -79,20 +79,41 @@ impl Presence {
             id,
             changes: vec![InventoryChange::Move(plan.change)],
         };
+        let result = self.write_drop(played, token, &operation).await;
+        self.finish_drop(played, plan, operation, result).await
+    }
+
+    async fn write_drop(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        operation: &InventoryOperation,
+    ) -> Result<InventoryResult, storage::StorageError> {
         let owners = [InventoryParticipant {
             character: played.character.id,
             run: self.0.run,
             token,
         }];
-        let result = database_deadline(
-            wait,
+        database_deadline(
+            self.0.limits.database_timeout,
             "move item",
-            database.apply_checked_inventory_operation(&operation, &owners, |inventories| {
-                let [stored] = inventories else { return false };
-                played.inventory.state.lock().is_ok_and(|state| state.matches(stored))
-            }),
+            self.0
+                .database
+                .apply_checked_inventory_operation(operation, &owners, |inventories| {
+                    let [stored] = inventories else { return false };
+                    played.inventory.state.lock().is_ok_and(|state| state.matches(stored))
+                }),
         )
-        .await;
+        .await
+    }
+
+    async fn finish_drop(
+        &self,
+        played: &Played,
+        plan: DropPlan,
+        operation: InventoryOperation,
+        result: Result<InventoryResult, storage::StorageError>,
+    ) -> Flow {
         match result {
             Ok(InventoryResult::Resolved(InventoryOutcome::Applied { .. })) => self.publish_move(played, plan),
             Ok(InventoryResult::Resolved(InventoryOutcome::Rejected(
@@ -101,7 +122,7 @@ impl Presence {
             Ok(InventoryResult::Resolved(InventoryOutcome::Rejected(_))) => refused(),
             Ok(InventoryResult::NotPlaying | InventoryResult::IdConflict) => Flow::Close(CloseReason::Refused),
             Err(error) => {
-                warn!(%error, ?id, "checking uncertain item move");
+                warn!(%error, id = ?operation.id, "checking uncertain item move");
                 self.resolve_drop(played, operation, plan).await
             }
         }
