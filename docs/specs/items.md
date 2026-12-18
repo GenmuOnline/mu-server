@@ -123,3 +123,23 @@ Para agregar una definición en mundos con contenedores compartidos se sigue est
 1. Mantener deshabilitada la entrega del ítem. Instalar la ampliación en cada mundo que pueda abrir el contenedor.
 2. Comprobar con `check_compatible_with` que cada consumidor entienda todas las claves, variantes, dimensiones y opciones que puede entregar el emisor. Repetir en sentido inverso si ambos entregan objetos.
 3. Habilitar la entrega cuando todos los consumidores sean compatibles. Antes de abrir o reemplazar un contenedor compartido, validar las filas con `validate_shared_container` contra el catálogo de referencia. Rechazar la operación entera si falla alguna. La prueba de dos generaciones usa un baúl en memoria. La conexión de esa verificación con un baúl persistente corresponde a la tarea 16.
+
+## Equipo al crear un personaje
+
+La lista `starter_items` de cada clase aparece en [classes.toml](../../generations/season-1/content/classes.toml). En el [archivo de ajustes del mundo](../../config/content.example.toml), omitir la lista hereda la de la generación. Escribir `starter_items = []` la vacía. Una lista con elementos reemplaza la lista completa de esa clase. Solo se aplica a personajes nuevos.
+
+Este ejemplo equipa al Dark Lord y guarda una Kris en la primera casilla de la mochila.
+
+```toml
+[[class]]
+key = "dark_lord"
+starter_items = [
+    { slot = 0, item = "short_sword" },
+    { slot = 1, item = "small_shield" },
+    { slot = 12, item = "kris", level = 3, durability = 9, options = { luck = 1 } },
+]
+```
+
+Los lugares 0–11 son de equipo y los lugares 12–75 son de mochila. Una pieza en la mochila puede tener requisitos superiores a los de un personaje recién creado. Si se omite la durabilidad, se calcula el máximo del ejemplar. Antes de publicar un catálogo nuevo, se reconstruyen las listas con los ajustes de ese mundo y se validan de nuevo. Un error conserva el catálogo y las listas anteriores.
+
+La transacción de alta conserva el personaje, sus objetos y la entrega en el historial. Un borrado suave permite restaurar los mismos identificadores. La purga elimina los objetos y anota su última ubicación. Con una confirmación incierta de PostgreSQL se consulta el identificador de la entrega bajo el mismo bloqueo. Si la base sigue inaccesible, el resultado puede seguir siendo incierto para el cliente. Volver a la lista permite comprobar el alta sin volver a entregar el equipo.

@@ -10,7 +10,7 @@
 
 **Diseño aprobado.** [Servidor](../2026-12-15-servidor-rust-design.md) · [Ítems](../items.md) · [Base de datos](../base-de-datos.md) · [Caídas y pruebas](../caidas-y-respaldos.md) · [Reconexión](../reconexion.md) · [Errores 1 a 3 y 6](../errores-del-1.02i.md) · [Paquetes](../paquetes.md).
 
-**Estado.** Los PR #94 a #98 integraron en `main` el guardado de posición, la salida, la reconexión y la recuperación. Se comprobaron [el traspaso entre mundos y un minuto sin base con 3000 personajes](../evidencia/etapa-3.md#dos-mundos-y-una-misma-cuenta). Se probó la confirmación de apagado y se midieron los dos primeros vencimientos. Quedan los cambios de atributos, los bienes y el comercio. El siguiente bloque empieza con el catálogo de la tarea 7. Sigue abierta la [prueba de Windows de la etapa 2](../evidencia/etapa-2-windows.md).
+**Estado.** Los PR #94 a #98 integraron en `main` el guardado de posición, la salida, la reconexión y la recuperación. Se comprobaron [el traspaso entre mundos y un minuto sin base con 3000 personajes](../evidencia/etapa-3.md#dos-mundos-y-una-misma-cuenta). Se probó la confirmación de apagado y se midieron los dos primeros vencimientos. Se incorporaron el catálogo, las transacciones y el equipo por clase y mundo. Sigue el movimiento de inventario. Sigue abierta la [prueba de Windows de la etapa 2](../evidencia/etapa-2-windows.md).
 
 ## Orden y alcance
 
@@ -155,9 +155,9 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 
 **Archivos.** `generations/season-1/content/classes.toml`, `crates/content/src/classes.rs`, `crates/storage/src/characters.rs`, `apps/mu-world/src/{characters.rs,characters/replies.rs,playing/intro.rs,profile.rs}` y pruebas de personajes y entrada.
 
-- [ ] Validar por clase el equipo de generación y sus ajustes por servidor. Usar la tabla de la tarea 1 y resolver el equipo del Dark Lord antes de fijar el ejemplo. Crear personaje y objetos en una sola transacción. Un nombre ocupado, un lugar agotado o un ítem fallido deja cero entregas parciales.
-- [ ] Reconstruir y validar el inventario al cargar. Enviar `F3 01`, `F3 00`, `F3 03` y `F3 10` en sus respectivos momentos. Volver a entrar y reconectar sin volver a entregar el equipo. Si falta la definición o la lectura falla, impedir el ingreso con una copia vacía.
-- [ ] Comprobar borrado suave, restauración y purga. El dueño conserva su equipo al restaurar y el historial permite explicar el destino de cada objeto al purgar. Comparar la apariencia con un segundo cliente.
+- [x] Validar por clase el equipo de generación y sus ajustes por servidor. Usar la tabla de la tarea 1 y resolver el equipo del Dark Lord antes de fijar el ejemplo. Crear personaje y objetos en una sola transacción. Un nombre ocupado, un lugar agotado o un ítem fallido deja cero entregas parciales.
+- [x] Reconstruir y validar el inventario al cargar. Enviar `F3 01`, `F3 00`, `F3 03` y `F3 10` en sus respectivos momentos. Volver a entrar y reconectar sin volver a entregar el equipo. Si falta la definición o la lectura falla, impedir el ingreso con una copia vacía.
+- [x] Comprobar borrado suave, restauración y purga. El dueño conserva su equipo al restaurar y el historial permite explicar el destino de cada objeto al purgar. Comparar la apariencia con un segundo cliente.
 
 ### 12. Mover, equipar y desequipar
 
@@ -211,6 +211,5 @@ Cada tarea incluye los mensajes de `protocols/webzen-1.02i/game/`, el registro e
 
 | Antes de | Punto por resolver |
 |---|---|
-| 11 | Elegir el equipo inicial editable del Dark Lord. El programa viejo le daba el del Dark Knight por error. |
 | Primer consumo o reparación | Definir la frecuencia de persistencia de consumibles, durabilidad y gastos pequeños contra el juego. Las transferencias y la creación de ítems siguen siendo inmediatas. |
 | 18 | Fijar los días de historial y revisar la política de base caída con mediciones reales. |
