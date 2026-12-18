@@ -1,8 +1,196 @@
-# Reglas de ítems en Lua · Propuesta v1
+# Personalización de ítems por servidor · Propuesta v1
 
-**Para discutir.** Hoy se puede personalizar el equipo por clase y por servidor en TOML. Este documento propone cómo agregar decisiones condicionales. Los nombres nuevos son ejemplos de una API futura. Los archivos de configuración actuales rechazan esas claves.
+**Propuesta, sin cambios en el servidor.** El objetivo es que el dueño pueda agregar, personalizar, probar y retirar ítems sin recompilar cada vez. Hoy funcionan el [catálogo TOML](../../generations/season-1/content/items.toml) y los [kits por clase y mundo](items.md#equipo-al-crear-un-personaje). Las estructuras, funciones y órdenes que siguen son ejemplos para discutir. Los archivos actuales rechazan las claves nuevas.
 
-## Primer caso que habilitaría Lua
+Podés ir directamente a [cómo agregar un ítem](#un-ítem-nuevo-que-hereda-propiedades), [definir una propiedad](#qué-significa-agregar-una-propiedad), [retirar contenido](#publicar-retirar-y-volver-atrás) o [editar un ejemplar](#dar-editar-o-quitar-un-ejemplar-durante-el-juego).
+
+## Qué cambiaría en cada caso
+
+| Quiero… | Qué editaría | Qué conservaría el jugador |
+|---|---|---|
+| Entregar una Kris +3 con suerte en un evento | Una plantilla de entrega que referencia `kris` | Una Kris normal con esos valores, incluso después del evento |
+| Darle una regla a **todas** las Kris de ese mundo | Una propiedad del mundo para `kris` | La misma identidad. La regla cambia también para los ejemplares existentes |
+| Crear una espada distinta con propiedades propias | Una definición con clave propia que hereda de otra y declara su representación | La identidad de la espada nueva incluso si después se retira de las entregas |
+| Distinguir solo el ejemplar que ganó alguien | Un rasgo guardado en ese ejemplar, por ejemplo su vínculo con la cuenta | El rasgo al reconectar, mover o cambiar de mundo |
+| Sacarla de circulación | Retirar la plantilla o deshabilitar nuevas entregas de la definición | Lo que ya tenía, con sus opciones y ubicación |
+
+Empezaría por un editor de texto con ejemplos mínimos y diagnósticos con archivo y línea. Propongo que una consola con autocompletado permita inspeccionar y probar los mismos cambios. El formato de datos del [diseño aprobado](items.md) sigue siendo TOML. Para quien prefiera escribir Lua propongo un módulo opcional que **genere esos mismos datos al cargar**. Ambos caminos usan el mismo validador. Una clave tiene una sola fuente. Así se evita ejecutar Lua por golpe o cada vez que se abre un inventario.
+
+### Una variante con los campos conocidos del cliente
+
+El administrador podría escribir este archivo en el mundo del evento. `template` define cómo nace el ejemplar. Una plantilla por sí sola no genera entregas. Puede usarse por nombre en un kit, una tienda o una tabla de premios.
+
+```toml
+[[template]]
+key = "welcome_kris"
+item = "kris"
+level = 3
+options = { luck = 1 }
+```
+
+La representación usa los campos conocidos de la Kris. La durabilidad se calcula con el perfil de la generación. Retirar la plantilla deja intactas las Kris entregadas. Otra Kris con los mismos valores es indistinguible. Si mañana hay que prohibir el comercio **solo** de las de bienvenida, hará falta haber guardado ese rasgo desde el alta. El historial permite auditar una entrega, pero no reemplaza ese dato.
+
+### Muchas variantes sin repetir bloques
+
+Un módulo en Lua podría definir tres premios de una vez. Cada clave resultante debe ser única entre todas las fuentes. El módulo se evalúa una vez al preparar la versión de contenido, con límites de tiempo, memoria y cantidad de definiciones. Recibe únicamente datos declarados y devuelve tablas simples.
+
+```lua
+local templates = {}
+for _, level in ipairs({ 3, 5, 7 }) do
+    templates[#templates + 1] = {
+        key = "event_kris_" .. level,
+        item = "kris",
+        level = level,
+        options = { luck = 1 },
+    }
+end
+return { api = 1, templates = templates }
+```
+
+El resultado se normaliza, ordena y valida antes de publicarlo. Si un premio tiene un nivel inválido se rechaza la versión completa. El operador ve cuál de las tres claves falló. El código del módulo nunca se guarda dentro del ejemplar.
+
+### Un ítem nuevo que hereda propiedades
+
+Para evitar copiar toda la definición propondría una base y cambios explícitos. En este ejemplo **ficticio** el perfil necesita una entrada propia para `frost_kris`. El 1.02i actual carece de esa entrada en nuestro catálogo. La vista previa debe explicar qué falta y bloquear la publicación.
+
+```toml
+[[definition]]
+key = "frost_kris"
+extends = "kris"
+client_ref = "frost_kris"
+weapon = { damage = [8, 13], attack_speed = 50 }
+tags = ["winter"]
+
+[[definition.effects]]
+attribute = "attack_speed"
+operation = "add"
+value = 5
+condition = "winter_active"
+```
+
+Una sola base por definición. Se resuelven las bases antes de las hijas y se rechazan ciclos o claves ausentes. Los campos omitidos heredan. Un bloque o lista presente reemplaza el bloque o lista entero. La clave y la representación se declaran siempre en el ítem nuevo para evitar colisiones. Un cambio en la base muestra también todas las hijas afectadas. El efecto requiere un atributo registrado y un sistema que lo consuma. La condición se evaluaría al equipar y al cambiar el evento. Al terminar, se recalcula desde la base para evitar que el bono se acumule. El ejemplo ilustra el contrato futuro de combate.
+
+## Qué significa agregar una propiedad
+
+```text
+CatalogPatchV1
+  api            1
+  templates      List<GrantTemplateV1>
+  definitions    List<DerivedDefinitionV1>
+  policies       List<WorldPolicyV1>
+
+GrantTemplateV1
+  key            TemplateKey
+  item           ItemKey
+  level          Integer
+  options        Record<OptionKey, Integer>
+
+DerivedDefinitionV1
+  key            ItemKey
+  extends        ItemKey
+  client_ref     ClientItemKey
+  overrides      Campos de definición presentes, validados como en el catálogo
+  tags           List<TagKey>
+  effects        List<EffectV1>
+
+EffectV1
+  attribute      AttributeKey
+  operation      OperationKey
+  value          Integer
+  condition      ConditionKey opcional
+
+WorldPolicyV1
+  item           ItemKey
+  issuance       active | retired
+  properties     Record<PropertyKey, TypedValue>
+```
+
+Las listas omitidas en la raíz del resultado del módulo equivalen a listas vacías. En TOML se usa un bloque en singular por entrada, por ejemplo `[[template]]` para un elemento de `templates`. En la definición derivada se distingue una lista omitida de una explícitamente vacía durante la herencia. Los campos de definición como `weapon` se escriben directamente en el bloque y el cargador los agrupa en `overrides`.
+
+| Tipo de propiedad | Ejemplo | Qué hace falta para que tenga efecto |
+|---|---|---|
+| Etiqueta de contenido | `winter` | Declararla y usarla en una regla. Una etiqueta sola no otorga beneficios |
+| Valor de una regla de mundo | `min_trade_level = 50` | Declarar entero, rango, valor por defecto y consumidor. El permiso de comercio puede leerlo en Lua |
+| Efecto conocido | Sumar 5 a velocidad de ataque durante el evento | Registrar el atributo, unidades, operaciones, límites y orden de acumulación en Rust. Luego se reutiliza con datos |
+| Estado por ejemplar | Ligado a una cuenta, cargas o vencimiento | Identidad, persistencia tipada y reglas de transferencia, restauración y migración. Puede requerir cambios de esquema |
+| Mecánica nueva | Un efecto de congelación que el combate todavía no entiende | Implementar quién lo aplica, duración y fin en el servidor. Revisar qué puede representar el cliente |
+
+Propongo admitir propiedades privadas de Lua **declaradas** por cada módulo. Por ejemplo, se podría cambiar el requisito de comercio sin añadir otro campo a una estructura de Rust por cada evento.
+
+```toml
+[[property]]
+key = "min_trade_level"
+scope = "world_item"
+type = "integer"
+min = 1
+max = 400
+default = 1
+consumer = "can_trade"
+
+[[policy]]
+item = "kris"
+issuance = "active"
+properties = { min_trade_level = 50 }
+```
+
+Los números son ilustrativos. El validador comprueba que el consumidor existe y que solo recibe sus propiedades. Una clave desconocida, un valor fuera de rango o un campo sin consumidor impiden activar el cambio. Un permiso puede restringir una transferencia. La propiedad no puede levantar bloqueos ni omitir validaciones de propiedad, sesión o saldo. Con un baúl compartido, una restricción que deba seguir al objeto en todos los mundos requiere una regla compartida o un rasgo persistente. Una política local solo rige en el mundo que la cargó.
+
+En este ejemplo se comprueba el nivel **del receptor** para cada pieza en ambos sentidos. El mundo construye `ctx.transfers` desde la oferta que ambos aceptan. Cada entrada contiene la vista del objeto, sus propiedades resueltas para ese consumidor y los datos permitidos del receptor. El motivo se declara en los mensajes del mundo.
+
+```lua
+local function can_trade(ctx)
+    for _, transfer in ipairs(ctx.transfers) do
+        if transfer.receiver.level < transfer.item.properties.min_trade_level then
+            return { kind = "deny", reason = "recipient_level_too_low" }
+        end
+    end
+    return { kind = "allow" }
+end
+
+return { can_trade = can_trade }
+```
+
+Esto limita ese camino de transferencia. Una regla que deba impedir también que el personaje reciba el ítem desde el piso, el baúl o una tienda necesita un permiso común de recepción para esos caminos.
+
+## Límite del cliente
+
+| Cambio | Comprobación antes de habilitar |
+|---|---|
+| Premios, condiciones de entrega, restricciones o descuentos | Se pueden decidir en el servidor si la acción, la respuesta y el precio que se muestra ya tienen representación |
+| Nivel, suerte y opciones conocidas | Verificar rangos y formatos de inventario, movimiento, selección y equipo visible donde corresponda |
+| Otro nombre, icono, modelo, tamaño, requisito o estadística visible | Contrastar recursos y tablas del cliente. Un número válido en el paquete no garantiza que el cliente lo muestre bien |
+| Nuevo campo visible sin espacio en el paquete | Requiere un perfil y cliente que lo entiendan. Bloquearlo en un perfil incompatible |
+
+Una plantilla puede reutilizar la imagen de la Kris porque sigue siendo una Kris. No asignaría a dos definiciones indistinguibles la misma representación. La vista previa debe marcar las divergencias de texto, apariencia o cálculo. Solo permitiría una propiedad invisible cuando se declara como tal y no contradice lo que ve el jugador.
+
+## Publicar, retirar y volver atrás
+
+1. `items inspect kris` mostraría la definición resuelta, sus fuentes, mundos, plantillas y referencias. `items preview event_kris_3` simularía el resultado sin entregar nada. La consola completaría claves válidas según el mundo.
+2. `items check` mostraría altas, cambios heredados, entregas afectadas, incompatibilidades y ejemplares existentes. Prepararía una revisión identificada por el contenido. Un fallo de lectura deja el estado como desconocido y bloquea un retiro definitivo.
+3. `items apply <revision>` publicaría exactamente lo revisado. Cada mundo que comparte objetos debe poder leer primero la nueva versión. Una operación en curso conserva su revisión. Si una nueva regla invalida equipo en uso, se exige un plan explícito antes de activar el cambio.
+4. Para dejar de entregar un ítem, cambiar `issuance` a `retired` y retirar sus referencias de kits, premios, tiendas y recetas en la misma revisión. La restricción se aplica también a entregas administrativas. Esperar a que terminen los pedidos anteriores antes de declarar completo el retiro. El objeto existente sigue siendo legible, movible y restaurable.
+5. Eliminar la definición requiere comprobar todas las ubicaciones, incluidos personajes borrados recuperables, baúles y objetos en el piso cuando existan. Con referencias vivas se bloquea la eliminación. Una conversión o retiro de ejemplares necesita una operación explícita, comprobación previa y registro por identidad. Nunca se deduce de borrar un archivo.
+6. Volver a la revisión anterior también pasa por el control de compatibilidad. Si ya se entregó un objeto nuevo, se detienen futuras entregas y se conserva la definición necesaria para leerlo. La vuelta atrás no revierte transacciones confirmadas.
+
+**Orden que propongo.** Primero plantillas, vista previa y retiro seguro. Después propiedades declaradas y módulos Lua que generan datos. Luego funciones para condiciones que cambian en juego. Dejaría el estado persistente adicional para el primer caso que lo requiera. Las órdenes de esta sección todavía no existen.
+
+## Dar, editar o quitar un ejemplar durante el juego
+
+Cambiar el catálogo y operar sobre una mochila son acciones distintas. Para un operador autorizado propondría una vista previa obligatoria para modificaciones manuales. Los nombres y referencias son de ejemplo.
+
+```text
+items grant Mira event_kris_3
+items list Mira
+items edit Mira <item-id> level=5
+items revoke Mira <item-id>
+items confirm <preview-id> <reason>
+```
+
+La entrega muestra el lugar que ocupará. La lista permite elegir entre dos espadas idénticas por ubicación e identidad. La edición muestra los valores antes y después, incluidos requisitos y durabilidad máxima. Si un cambio invalida la posición actual, el operador debe resolver el destino explícitamente. La revocación afecta solo al ejemplar elegido. Los tres pedidos de escritura generan una vista previa que caduca. Únicamente la confirmación intenta escribir.
+
+El servidor comprueba permisos separados, operador, mundo, dueño, revisión del contenido y versión del inventario. Si el objeto se movió, cambió de dueño o participa en una operación pendiente, se invalida la vista previa. La transacción registra motivo, operador, identidad, cambio y resultado. Repetir la misma confirmación devuelve el resultado anterior. El mundo actualiza al personaje y sus vecinos una vez que PostgreSQL confirma la transacción. Haría falta diseñar los permisos y la auditoría antes de implementar estas órdenes. Los scripts de eventos nunca reciben este acceso administrativo.
+
+## Ejemplo de Lua al crear un personaje
 
 Un servidor quiere dejar la espada y el escudo habituales del Dark Lord. Durante un evento de bienvenida quiere agregar una Box of Luck a la mochila de los personajes de esa clase que nazcan en ese mundo. Al terminar el evento, los nuevos vuelven a recibir el equipo normal.
 
@@ -75,6 +263,7 @@ ItemViewV1
   definition     ItemKey
   level          Integer
   options        Record<OptionKey, Integer>
+  properties     Record<PropertyKey, TypedValue> del consumidor
   condition      { kind: "durability" | "quantity" | "life", current: Integer }
                  | { kind: "none" }
 
@@ -132,7 +321,7 @@ Ese tope es ilustrativo. Si el único cambio frecuente es el número, lo declara
 
 ## Qué se comprobó
 
-Se ejecutaron por separado los dos ejemplos con Lua 5.3. Se comprobó la elección del suplemento con la bienvenida activa e inactiva, otra clase, el límite de torneo en +9 y +10 y la ausencia de la restricción fuera del torneo. También se leyó el TOML de muestra y se contrastaron sus claves y lugares con la generación. Falta ejecutar el contrato dentro del servidor, comprobar el aislamiento de Luau y medir el costo.
+Se ejecutaron por separado el generador de tres plantillas y las tres funciones de decisión con Lua 5.3. La función de permiso se probó con ofertas sintéticas en ambos sentidos y receptores por debajo del mínimo y en el nivel justo. Se comprobó la elección del suplemento con la bienvenida activa e inactiva, otra clase, el límite de torneo en +9 y +10 y la ausencia de la restricción fuera del torneo. También se leyó el TOML de muestra y se contrastaron sus claves y lugares con la generación. Falta ejecutar el contrato dentro del servidor, comprobar el aislamiento de Luau y medir el costo.
 
 ## Cómo evaluaría la propuesta
 
@@ -142,4 +331,4 @@ Se ejecutaron por separado los dos ejemplos con Lua 5.3. Se comprobó la elecci�
 - Cortar la respuesta al confirmar, recargar las reglas y reintentar internamente con el mismo identificador. Comprobar una sola entrega con el resultado original. Comprobar que un aviso fallido no repita el premio.
 - Medir latencia, memoria y cola bajo carga antes de definir límites por servidor. La prueba de [resets](evidencia/contrato-de-resets.md) sirve de antecedente. Para inventario todavía falta medir.
 
-El primer prototipo que propongo se limita a `select_starter` con dos mundos y una campaña. Compararía el resultado con la misma entrega configurada íntegramente en TOML. [Diseño de ítems](items.md) · [Motor de Lua propuesto](motor-de-lua.md) · [Decisiones del servidor](2026-12-15-servidor-rust-design.md#datos-y-reglas-en-caliente).
+El primer prototipo de una decisión durante el juego se limita a `select_starter` con dos mundos y una campaña. Compararía el resultado con la misma entrega configurada íntegramente en TOML. [Diseño de ítems](items.md) · [Motor de Lua propuesto](motor-de-lua.md) · [Decisiones del servidor](2026-12-15-servidor-rust-design.md#datos-y-reglas-en-caliente).
