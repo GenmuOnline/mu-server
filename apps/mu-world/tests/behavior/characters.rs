@@ -201,6 +201,45 @@ async fn a_server_kit_can_start_a_knight_with_the_axe_in_the_backpack(pool: PgPo
 }
 
 #[sqlx::test]
+async fn a_knight_keeps_both_warrior_rings_on_reentry(pool: PgPool) {
+    account(&pool, "Player").await;
+    let generation = Generation::copy("warrior-rings");
+    generation.write(
+        "rings.toml",
+        "[[starter_grant]]\nenabled = true\nclasses = ['dark_knight']\n\
+         items = [{ item = 'ring_of_warrior_40' }, { item = 'ring_of_warrior_80' }]\n",
+    );
+    let settings = generation.0.join("rings.toml");
+    let running = start(&pool, "warrior-rings", "", |config| {
+        config.replace(
+            "[world]\n",
+            &format!("[world]\ncontent_settings = '{}'\n", settings.display()),
+        )
+    })
+    .await;
+    let mut knight = Player::login(&running, "Player", false).await;
+    create(&mut knight.client, b"Tester", 1, 1).await;
+    let initial = item_ids(&pool).await;
+    assert_eq!(initial.len(), 3);
+    enter_with_rings(&mut knight).await;
+    drop(knight);
+    let mut returning = Player::login(&running, "Player", false).await;
+    enter_with_rings(&mut returning).await;
+    assert_eq!(item_ids(&pool).await, initial);
+}
+
+async fn enter_with_rings(knight: &mut Player) {
+    knight.select("Tester").await;
+    assert_eq!(&knight.client.receive().await.as_bytes()[..4], &[0xc3, 52, 0xf3, 3]);
+    let packet = knight.client.receive().await;
+    let inventory = packet.as_bytes();
+    assert_eq!(inventory[..6], [0xc4, 0, 30, 0xf3, 0x10, 3]);
+    assert_eq!(inventory[6..14], [0, 0, 0, 18, 0, 0, 0x10, 0]);
+    assert_eq!(inventory[14..22], [12, 20, 8, 31, 0, 0, 0xd0, 0]);
+    assert_eq!(inventory[22..], [13, 20, 16, 32, 0, 0, 0xd0, 0]);
+}
+
+#[sqlx::test]
 async fn a_new_knight_equips_the_same_axe_on_entry_and_reconnection(pool: PgPool) {
     account(&pool, "Player").await;
     let running = start(&pool, "reenter-with-starter-axe", "", |config| config).await;
