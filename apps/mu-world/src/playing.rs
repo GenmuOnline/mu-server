@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use content::Generation;
-use game::{Arrival, Cell, ClassKey, Direction, EnterError, MapNumber, Path, PlayerId};
+use game::{Arrival, Cell, ClassKey, EnterError, MapNumber, Path, PlayerId};
 use protocol::profiles::WriteError;
 use protocol::profiles::webzen_1_02i::game::{Notice, QuestState, Walk};
 use protocol::{Packet, TextEncoding};
@@ -15,7 +15,7 @@ use tracing::{error, warn};
 
 use crate::config::Config;
 use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, settings_packet};
-use crate::profile::name_fits;
+use crate::profile::{direction, name_fits};
 use crate::session::PlayerSlot;
 use crate::world_thread::{PlayerPosition, ToWorld, WorldHandle};
 
@@ -249,18 +249,4 @@ fn walk_path(walk: Walk) -> Option<Path> {
         facing: direction(walk.facing)?,
         steps: walk.steps.into_iter().map(direction).collect::<Option<_>>()?,
     })
-}
-
-fn direction(value: u8) -> Option<Direction> {
-    match value {
-        0 => Some(Direction::NorthWest),
-        1 => Some(Direction::North),
-        2 => Some(Direction::NorthEast),
-        3 => Some(Direction::East),
-        4 => Some(Direction::SouthEast),
-        5 => Some(Direction::South),
-        6 => Some(Direction::SouthWest),
-        7 => Some(Direction::West),
-        _ => None,
-    }
 }

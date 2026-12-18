@@ -1,3 +1,5 @@
+use std::sync::Once;
+
 use storage::{AfterSave, CharacterPosition, PositionSave, SaveResult, SaveVersion, SessionToken, StorageError};
 use tokio::sync::Mutex;
 use tokio::time::timeout;
@@ -11,6 +13,7 @@ use crate::profile::direction_byte;
 pub(super) struct Progress {
     checkpoint: Mutex<Checkpoint>,
     pub(super) stopped: CancellationToken,
+    stale: Once,
 }
 
 impl Progress {
@@ -21,6 +24,7 @@ impl Progress {
                 uncertain: None,
             }),
             stopped: CancellationToken::new(),
+            stale: Once::new(),
         }
     }
 }
@@ -28,6 +32,21 @@ impl Progress {
 struct Checkpoint {
     version: SaveVersion,
     uncertain: Option<PositionSave>,
+}
+
+impl Played {
+    fn position_saved(&self, result: SaveResult) -> bool {
+        match result {
+            SaveResult::Saved(_) => return true,
+            SaveResult::Stale => self.progress.stale.call_once(|| {
+                warn!(character = %self.character.name, "discarding local position because the stored revision changed");
+            }),
+            SaveResult::NotPlaying => {
+                warn!(character = %self.character.name, "cannot confirm ownership of the selected character");
+            }
+        }
+        false
+    }
 }
 
 impl Presence {
@@ -38,13 +57,18 @@ impl Presence {
         after: AfterSave,
     ) -> Result<bool, StorageError> {
         played.progress.stopped.cancel();
+        // Disconnect cleanup must not retry a save after a known revision conflict.
+        if played.progress.stale.is_completed() {
+            return Ok(false);
+        }
         let Some(position) = self.snapshot(played).await else {
+            warn!(character = %played.character.name, "no final position available from the simulation");
             return Ok(false);
         };
         let mut checkpoint = played.progress.checkpoint.lock().await;
         if let Some(attempt) = checkpoint.uncertain {
             let result = self.recover(token, attempt, &mut checkpoint).await?;
-            if !matches!(result, SaveResult::Saved(_)) {
+            if !played.position_saved(result) {
                 return Ok(false);
             }
         }
@@ -54,7 +78,7 @@ impl Presence {
             position,
         };
         let result = self.write_position(token, save, after, &mut checkpoint).await?;
-        Ok(matches!(result, SaveResult::Saved(_)))
+        Ok(played.position_saved(result))
     }
 
     async fn snapshot(&self, played: &Played) -> Option<CharacterPosition> {
@@ -90,8 +114,6 @@ impl Presence {
         checkpoint.uncertain = None;
         if let SaveResult::Saved(version) = result {
             checkpoint.version = version;
-        } else {
-            warn!(character = ?save.character, ?result, "position no longer belongs to this session or version");
         }
         Ok(result)
     }
@@ -113,7 +135,6 @@ impl Presence {
     ) -> Result<SaveResult, StorageError> {
         let outcome = self.read_position(token, attempt).await?;
         let SaveResult::Saved(version) = outcome else {
-            warn!(character = ?attempt.character, ?outcome, "cannot confirm ownership of pending position");
             return Ok(outcome);
         };
         checkpoint.version = version;
@@ -122,7 +143,7 @@ impl Presence {
     }
 
     pub(super) async fn finish_position(&self, played: &Played, token: SessionToken, after: AfterSave) -> bool {
-        let mut delay = self.0.limits.retry_interval;
+        let mut delay = self.0.limits.retry_interval.min(self.0.limits.save_interval);
         loop {
             match self.save_position(played, token, after).await {
                 Ok(saved) => return saved,

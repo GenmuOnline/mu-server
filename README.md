@@ -220,4 +220,6 @@ The world stores the selected character's 15 client option bytes when the client
 
 On exit the world stops the character on the last reached cell and waits for PostgreSQL to commit the position and the session change together before acknowledging the request. Switching characters and letting a reservation expire also save the final position.
 
-If a write fails, the world retries and checks the session and character revision before continuing. The first retry waits for `registry.renew_seconds`. Set `save_interval_seconds` under `[presence]` to cap the delay between subsequent retries. The cap defaults to 60 seconds.
+If the world cannot confirm an exit, it closes the connection without sending the `F1 02` reply. A database error also triggers the configured notice. The world retries pending writes and checks the session and character revision before continuing. The retry delay starts at `registry.renew_seconds` and doubles after each failure. The `presence.save_interval_seconds` setting caps every delay, including the first. It defaults to 60 seconds.
+
+If another write changed the stored revision, the world logs the character name and discards its local position. The next login uses the position in PostgreSQL. A replacement session keeps its selection.
