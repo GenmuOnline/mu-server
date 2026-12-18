@@ -187,6 +187,12 @@ Para la primera integración, el adaptador usa `muna::mlua`, reexportado por la 
 
 `mu-world` habilitaría `muna` de forma explícita e independiente de `obfuscation`. Se fijaría la revisión completa de Git en Cargo y se conservaría `Cargo.lock`. La regla actual de `deny.toml` rechaza orígenes Git desconocidos. Haría falta aprobar la URL concreta, revisar licencias y comprobar que CI y los desarrolladores pueden resolverla incluso al preparar la compilación sin esa característica. La versión del contrato de scripts, `api = 1`, es independiente de la revisión de la biblioteca y del protocolo de la generación.
 
+### Qué ve el autor de una regla
+
+MUna define la API que usan los módulos. La biblioteca externa `mlua` conecta Rust con la máquina virtual de Luau mediante una interfaz nativa interna (FFI). El adaptador puede prestar un objeto real del juego como `userdata` y publicar únicamente las operaciones permitidas para esa llamada. Por ejemplo, `items.kris:required_strength(3)` consulta la fórmula existente y `kit:add(items.kris)` propone una entrega. La primera operación lee datos y la segunda agrega un pedido que aún debe validar el servidor.
+
+Los módulos no reciben direcciones de memoria, punteros utilizables, acceso genérico a FFI ni carga de bibliotecas nativas. Un método que necesite modificar el juego deberá tener un contrato específico del evento y pasar por las reglas del servidor. Una interfaz binaria para plugins nativos de terceros requeriría una decisión aparte. La [comparación con Eluna y Neovim](evidencia/muna.md#objetos-prestados-y-acceso-nativo) explica el motivo.
+
 ### Vida de los objetos
 
 1. El mundo elige cada módulo declarado una sola vez y compila el texto. Para cada par de módulo y clase, MUna crea una máquina virtual nueva, ejecuta el registro y llama a la función. Con dos módulos y las cinco clases actuales se obtienen diez ejecuciones al preparar una revisión y cero al crear personajes.
