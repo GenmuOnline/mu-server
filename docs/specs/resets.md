@@ -81,6 +81,8 @@ Consecuencia: ese Dark Knight ve la barra llena hasta que le quedan 65.535, un t
 ## El contrato
 Cada mundo elige una regla de Luau, por ejemplo `scripts/reset.lua`. El archivo devuelve dos funciones. Ambas leen al personaje y responden con datos. Rust aplica los cambios confirmados.
 
+El dueño del mundo puede reemplazar la fórmula por un algoritmo propio dentro de `reset.requirements(character)` y `reset.result(character)`. Por ejemplo, puede combinar tramos de resets con un descuento VIP y un reparto de puntos distinto por clase. Mientras use los datos y resultados de este contrato y respete los límites del mundo, alcanza con editar Lua. Si necesita un dato o efecto nuevo hay que ampliar el contrato y validarlo en Rust. La misma regla se aplica a `/reset`, sus [alias configurados](muna.md#alias-por-comando) y el NPC.
+
 **Lo que el script puede mirar**
 
 | | |

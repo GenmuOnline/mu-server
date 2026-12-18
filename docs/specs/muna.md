@@ -4,7 +4,7 @@
 
 La primera regla prepara el equipo de los personajes nuevos. El administrador escribe qué agregar, a qué clases y en qué mundos. **Puede ver cómo queda cada mochila antes de activar el cambio.** El mundo calcula los kits al cargar las reglas y vuelve a usarlos en cada alta. Así se puede cambiar una campaña en caliente sin ejecutar Luau por jugador.
 
-[Decisiones y estado](#decisiones-y-estado) · [Uso y alcance](#cómo-se-configura) · [Modelo de objetos](#modelo-de-objetos-de-muna) · [Objetos disponibles](#qué-puede-hacer-el-script) · [Recarga](#cómo-se-publica-una-revisión) · [Propiedades y retiro](#cómo-crece-el-catálogo) · [Eventos y premios](#eventos-y-premios-en-muna) · [Cajas por servidor](#probabilidades-de-las-cajas-por-servidor) · [Comandos](#comandos-de-jugador) · [Chat](#colores-del-chat-por-generación) · [Precio de /post](#nivel-y-costo-de-post) · [Plan de implementación](planes/2026-12-18-muna.md)
+[Decisiones y estado](#decisiones-y-estado) · [Uso y alcance](#cómo-se-configura) · [Modelo de objetos](#modelo-de-objetos-de-muna) · [Objetos disponibles](#qué-puede-hacer-el-script) · [Recarga](#cómo-se-publica-una-revisión) · [Propiedades y retiro](#cómo-crece-el-catálogo) · [Eventos y premios](#eventos-y-premios-en-muna) · [Cajas por servidor](#probabilidades-de-las-cajas-por-servidor) · [Comandos](#comandos-de-jugador) · [Alias](#alias-por-comando) · [Chat](#colores-del-chat-por-generación) · [Precio de /post](#nivel-y-costo-de-post) · [Plan de implementación](planes/2026-12-18-muna.md)
 
 ## Decisiones y estado
 
@@ -20,6 +20,7 @@ Actualización del 18 de diciembre de 2026. La columna central reúne las elecci
 | Eventos y cajas | Reglas de premio editables. Rust valida y registra el resultado. Modelos A por apertura y B dentro del grupo, con B por defecto para cajas. | [Premios](#eventos-y-premios-en-muna) y [cajas](#probabilidades-de-las-cajas-por-servidor) en diseño. La combinación Ancient y Excellent depende del perfil. |
 | Chat y GM | Cada canal elige su color desde Lua sobre la paleta disponible. Sin comando de color. Nombre y mundo provienen del servidor. La marca de GM exige el permiso del mundo y el modo activo. | [Reglas de presentación](#colores-del-chat-por-generación) probadas con objetos de ejemplo. Verificar estilos y encabezado en cada cliente. |
 | `/post` | Nivel mínimo y precio por servidor, fijo o calculado mediante una fórmula editable. Ante rechazo, aviso privado azul donde aparece `Leaving in…`, con el motivo y sin cobro. | [Configuración y fórmula](#nivel-y-costo-de-post) probadas fuera del juego. Faltan difusión, confirmación económica y ensayo en el cliente. |
+| Alias | Cada comando de jugador puede tener varios nombres. Todos comparten la función, los permisos y los límites del comando original. | [Sintaxis y configuración por mundo](#alias-por-comando) propuestas para el contrato de comandos. |
 | `/reset` | Registro por nombre con `MUna.on_command`. El comando y el NPC comparten la regla de Lua. La [regla principal](resets.md#regla-principal-en-lua-para-volver-a-repartir) restaura los atributos iniciales de la clase y entrega puntos para repartir sin salir del juego. Cada mundo define su fórmula. Cobro y cambios se confirman juntos. | [Contrato](#comandos-de-jugador) propuesto y [medición de PostgreSQL](evidencia/resets-mundos-rapidos.md) aislada. Quedan abiertas las reglas para puntos excedentes y equipo incompatible. |
 | Clientes | Conservar los objetivos de ediciones originales de Webzen, mundos que mezclan temporadas y extensiones negociadas para un cliente propio dentro de su generación. | [Backlog de #117](https://github.com/GenmuOnline/mu-server/blob/4ea81b0a1ab79330e4c49ae728c83744f007cba2/docs/specs/backlog.md). Cada perfil documenta la disposición y los bytes reservados de sus mensajes. La compatibilidad se prueba por cliente. |
 
@@ -654,6 +655,41 @@ La [comparación con OpenMU y la prueba de cuatro mundos](evidencia/resets-mundo
 - Cada función se registra durante la carga de su módulo. Un registro tardío falla. En una recarga se valida el conjunto completo antes de sustituir el anterior. Los pedidos en curso siguen con su revisión y los nuevos toman la siguiente. Quitar `nivel` elimina la consulta. Quitar la regla opcional de `reset` conserva el comportamiento base del servidor. Un fallo al cargar deja intacta la revisión activa.
 - El editor debe declarar las mismas firmas y objetos para ambas formas de registro. Las referencias de una llamada vencen aunque otra use la misma función. El registro guarda la asociación entre módulo y evento. Cada evaluación empieza limpia para evitar que una función recuerde datos de otro jugador.
 - Para compartir archivos se estudiará un `require` restringido a los módulos declarados de la generación, con detección de ciclos y una sola revisión por carga. M1 conserva su entorno sin `require`. La [entrega de comandos](planes/2026-12-18-muna.md#registro-de-funciones-y-comandos) se puede probar con funciones locales.
+
+### Alias por comando
+
+El dueño de un mundo quiere que `/rr` y `/renacer` hagan lo mismo que `/reset`. Se propone agregar una lista opcional de alias antes de la función. En el [ejemplo de `handle_reset`](#comandos-de-jugador) basta con reemplazar la última línea por esta.
+
+```luau
+MUna.on_command("reset", { aliases = { "rr", "renacer" } }, handle_reset)
+```
+
+También se puede escribir la función en el registro. Con esta versión de la consulta, `/nivel` y `/lvl` dan la misma respuesta.
+
+```luau
+MUna.on_command("nivel", { aliases = { "lvl" } }, function(player, command)
+    return command:reply("Tu nivel es " .. player.level .. ".")
+end)
+```
+
+**Configuración por mundo.** La forma corta `MUna.on_command("reset", handle_reset)` sigue siendo válida y deja la lista inicial vacía. Un mundo puede heredar los alias del módulo omitiendo `aliases`, reemplazar la lista completa en su TOML o vaciarla con `[]`. El nombre original sigue disponible mientras el comando esté habilitado. Estos nombres son ejemplos.
+
+```toml
+[commands.reset]
+aliases = ["rr"]
+
+[commands.nivel]
+aliases = []
+
+[commands.post]
+aliases = ["global"]
+```
+
+En ese mundo sirven `/reset` y `/rr`. Se retiran `/renacer` y `/lvl`. Si `/post` está habilitado, `/global Hola MU` pasa el texto `Hola MU` al mismo [canal de post](#nivel-y-costo-de-post), con los mismos requisitos, precio, límite de frecuencia y aviso de rechazo. El alias de un comando especializado se configura en TOML y conserva su ruta propia.
+
+**Una sola ejecución por pedido.** Rust resuelve el nombre completo antes de verificar permisos y llamar a la función. Solo normaliza el nombre con el criterio del servidor. Conserva los argumentos según `command.arguments`. Así, `/rr ahora` recibe el mismo rechazo que `/reset ahora`. El servidor usa el nombre original para verificar permisos y límites, registrar la operación y controlar el cobro. Mientras haya un reset pendiente para el personaje, ni otro alias ni el NPC pueden iniciar un segundo reset. Un alias tampoco habilita un comando desactivado.
+
+**Al cargar o recargar.** Cada alias es un nombre sin barra, espacios ni argumentos. Se asocia directamente al comando original. Se rechazan los nombres vacíos, los reservados, los destinos desconocidos y los alias de otros alias. Se validan todas las listas efectivas del mundo contra los nombres originales y entre sí. Una repetición o colisión después de normalizar, incluso dentro de una lista, señala las dos declaraciones y deja vigente la revisión anterior. Una recarga válida retira los alias eliminados para los pedidos nuevos.
 
 ## Colores del chat por generación
 

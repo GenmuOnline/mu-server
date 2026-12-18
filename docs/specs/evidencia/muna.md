@@ -100,6 +100,12 @@ La propuesta [`MUna.on_command`](../muna.md#comandos-de-jugador) toma el registr
 
 **Comprobación del 18 de diciembre.** Con la biblioteca M1 se ejecutaron las [dos bienvenidas](../muna.md#un-mismo-registro-con-dos-estilos). En cada caso se pidieron los dos anillos para el Dark Lord y ninguno para la elfa. La doble inscripción en un módulo produjo un error y M1 rechazó el registro de comandos. Por separado, con un anfitrión de prueba, se ejecutaron los dos ejemplos de `/reset` con y sin argumentos, la respuesta de `/nivel` y la misma función en dos canales con la marca de GM activa e inactiva. Ese ensayo comprueba los ejemplos de Luau. El servidor aún debe implementar el enrutamiento, la validación y el guardado.
 
+### Ensayo de alias por mundo
+
+Se ejecutaron los [registros con alias](../muna.md#alias-por-comando) en Luau con un anfitrión de prueba y la [regla de redistribución](../resets.md#regla-principal-en-lua-para-volver-a-repartir). En un mundo, `/reset`, `/rr` y `/renacer` devolvieron el mismo precio y los mismos puntos para el reset 11. Los tres rechazaron el argumento `ahora`. `/nivel` y `/lvl` respondieron con el mismo nivel. Al aplicar el TOML del segundo mundo desaparecieron `/renacer` y `/lvl` y se conservó `/rr`.
+
+El simulador mantuvo la revisión anterior ante diez configuraciones inválidas. Para ensayar colisiones usó minúsculas ASCII. También simuló un permiso denegado, un reset pendiente y un límite compartido entre `/global` y `/post`. Esas comprobaciones describen la propuesta de MUna. Queda pendiente [verificarlas en el servidor](../planes/2026-12-18-muna.md#registro-de-funciones-y-comandos) con los permisos, la recarga y los cobros reales.
+
 ## Configuración modular
 
 - **Neovim.** [`vim.opt`](https://github.com/neovim/neovim/blob/692c6f8ffc29e80e5a5fed88bbfc42f2e97a0037/runtime/lua/vim/_core/options.lua#L357-L370) traduce una lectura o escritura a llamadas de su API. La [caché de módulos](https://github.com/neovim/neovim/blob/692c6f8ffc29e80e5a5fed88bbfc42f2e97a0037/runtime/doc/lua.txt#L204-L221) explica por qué releer el archivo principal puede reutilizar código anterior. En MU, `items.kris` consulta la definición vigente durante la evaluación. Un candidato se prepara sin la caché de la revisión anterior.
