@@ -1,5 +1,10 @@
 //! Item definitions, instances and compatibility checks for shared inventories.
 
+mod attributes;
+#[cfg(test)]
+mod attributes_tests;
+
+pub use attributes::{ItemAttributes, ItemRequirements};
 use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
