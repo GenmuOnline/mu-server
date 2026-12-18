@@ -446,6 +446,22 @@ impl Server {
             .unwrap_or_else(|error| panic!("send message to world: {error}"));
     }
 
+    async fn finish_exit(&self, player: PlayerId) -> bool {
+        let (ended, sent) = oneshot::channel();
+        let response = Packet::short(0xf1, &[0x02, 1]).unwrap_or_else(|error| panic!("build exit response: {error}"));
+        self.world
+            .send(ToWorld::FinishExit {
+                player,
+                response,
+                ended,
+            })
+            .unwrap_or_else(|error| panic!("send exit to world: {error}"));
+        timeout(WAIT, sent)
+            .await
+            .unwrap_or_else(|error| panic!("wait for exit: {error}"))
+            .unwrap_or_else(|error| panic!("world dropped the exit reply: {error}"))
+    }
+
     async fn stop(self) -> Stats {
         assert_eq!(self.world.send(ToWorld::Stop), Ok(()));
         assert!(self.world.send(ToWorld::Time(Duration::ZERO)).is_err());
@@ -516,7 +532,7 @@ fn begin_three_steps(world: &WorldHandle, player: PlayerId) {
     let path = Path {
         from: Cell { x: 141, y: 74 },
         steps: vec![Direction::East; 3],
-        facing: Direction::East,
+        facing: Direction::North,
     };
     assert!(world.send(ToWorld::Walk { player, path }).is_ok());
     assert!(world.send(ToWorld::Time(Duration::ZERO)).is_ok());
@@ -538,8 +554,12 @@ async fn reading_the_current_position_lets_the_walk_finish() {
 
     server.world.send(ToWorld::Time(Duration::from_millis(900))).unwrap();
     assert_eq!(
-        server.world.position(player).await.unwrap().cell,
-        Cell { x: 144, y: 74 }
+        server.world.position(player).await,
+        Some(PlayerPosition {
+            map: MapNumber(0),
+            cell: Cell { x: 144, y: 74 },
+            facing: Direction::North,
+        })
     );
     server.stop().await;
 }
@@ -552,7 +572,7 @@ async fn an_exit_stops_at_the_reached_cell_until_the_save_finishes() {
     read_bytes(&mut observer, 49).await;
     read_bytes(&mut socket, 49).await;
     begin_three_steps(&server.world, player);
-    let announced = [0xc1, 8, 0xd3, 0, 2, 144, 74, 0x30];
+    let announced = [0xc1, 8, 0xd3, 0, 2, 144, 74, 0x10];
     assert_eq!(read_bytes(&mut socket, 8).await, announced);
     assert_eq!(read_bytes(&mut observer, 8).await, announced);
     return_walk(&server.world, player, 2, FIRST_STEP.cell, Direction::North);
@@ -567,16 +587,7 @@ async fn an_exit_stops_at_the_reached_cell_until_the_save_finishes() {
     assert_eq!(server.world.stop_for_exit(player).await, Some(FIRST_STEP));
     assert_eq!(server.world.players(), ["Alice", "Bobby"]);
 
-    let (ended, sent) = oneshot::channel();
-    server
-        .world
-        .send(ToWorld::FinishExit {
-            player,
-            response: Packet::short(0xf1, &[0x02, 1]).unwrap(),
-            ended,
-        })
-        .unwrap();
-    assert!(sent.await.unwrap());
+    assert!(server.finish_exit(player).await);
     assert_eq!(read_bytes(&mut socket, 5).await, [0xc1, 5, 0xf1, 0x02, 1]);
     assert_eq!(read_bytes(&mut observer, 6).await, [0xc1, 6, 0x14, 1, 0, 2]);
     assert_eq!(server.world.position(player).await, None);
@@ -615,6 +626,22 @@ async fn a_detached_player_cannot_reconnect_during_the_final_save() {
     assert_eq!(server.world.reattach(player, 2, outbox, |_, _| true).await, None);
     assert_eq!(server.world.stop_for_exit(player).await, Some(position));
     server.world.send(ToWorld::Leave { player }).unwrap();
+    assert_eq!(server.world.position(player).await, None);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn disconnecting_during_the_final_save_does_not_reopen_the_character() {
+    let mut server = Server::start().await;
+    let (player, _socket) = server.enter("Alice", 1).await;
+    begin_three_steps(&server.world, player);
+    assert_eq!(server.world.stop_for_exit(player).await, Some(FIRST_STEP));
+    assert_eq!(server.world.detach(player).await, Some(false));
+    let (_returned, outbox) = server.connect().await;
+    assert_eq!(server.world.reattach(player, 2, outbox, |_, _| true).await, None);
+    assert_eq!(server.world.position(player).await, Some(FIRST_STEP));
+
+    assert!(!server.finish_exit(player).await);
     assert_eq!(server.world.position(player).await, None);
     server.stop().await;
 }

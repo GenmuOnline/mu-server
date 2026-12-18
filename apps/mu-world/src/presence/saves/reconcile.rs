@@ -1,6 +1,6 @@
 use std::sync::{Arc, Weak};
 
-use storage::{AccountId, AfterSave, PositionSave, SaveResult, SessionToken, StorageError};
+use storage::{AccountId, AfterSave, PositionSave, Recovery, SaveResult, SessionToken, StorageError};
 use tokio::sync::{Mutex, MutexGuard};
 use tracing::warn;
 
@@ -46,12 +46,6 @@ impl Session {
         }))
     }
 
-    fn warn_stale(&self) {
-        if let Some(played) = &self.played {
-            warn!(character = %played.character.name, "discarded local position because the stored revision changed");
-        }
-    }
-
     fn matches(&self, now: Option<&Arc<Played>>) -> bool {
         match (&self.played, now) {
             (None, None) => true,
@@ -68,7 +62,7 @@ impl Session {
         };
         session
             .and_then(|session| session.played)
-            .is_none_or(|played| !played.progress.stopped.is_cancelled())
+            .is_none_or(|played| !played.progress.stopped.is_cancelled() && !played.progress.stale.is_completed())
     }
 }
 
@@ -172,8 +166,7 @@ impl Presence {
         match ownership {
             Ownership::Current => return true,
             Ownership::Unresolved => return false,
-            Ownership::Stale => session.warn_stale(),
-            Ownership::Lost => {}
+            Ownership::Stale | Ownership::Lost => {}
         }
         // Losing the selection can leave this token in the database. A replacement has a different token.
         self.close(session.token).await;
@@ -203,11 +196,11 @@ impl Presence {
         token: SessionToken,
         save: PositionSave,
     ) -> Result<SaveResult, StorageError> {
-        let result = self.read_position(token, save).await?;
-        // With no unconfirmed attempt, even a matching next revision is someone else's write.
-        if result != SaveResult::NotPlaying && result != SaveResult::Saved(save.expected) {
-            return Ok(SaveResult::Stale);
-        }
-        Ok(result)
+        // Without an unconfirmed attempt, even a matching next revision is someone else's write.
+        Ok(match self.read_position(token, save).await? {
+            Recovery::NotCommitted => SaveResult::Saved(save.expected),
+            Recovery::NotPlaying => SaveResult::NotPlaying,
+            Recovery::Committed(_) | Recovery::Stale => SaveResult::Stale,
+        })
     }
 }

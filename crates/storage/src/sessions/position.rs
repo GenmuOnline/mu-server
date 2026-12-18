@@ -1,4 +1,4 @@
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 
 use crate::error::classify;
 use crate::{AccountId, CharacterId, Database, RunId, SaveVersion, SessionToken, StorageError};
@@ -27,15 +27,42 @@ pub enum AfterSave {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveResult {
-    /// During recovery, the expected revision means no commit and a matching next revision confirms it.
     Saved(SaveVersion),
-    /// The stored position or revision conflicts with this request.
+    /// The stored revision conflicts with this request.
     Stale,
     /// The world, the session or the selected character changed.
     NotPlaying,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recovery {
+    /// The expected revision is still current, so the caller can retry.
+    NotCommitted,
+    /// The next revision contains the attempted position.
+    Committed(SaveVersion),
+    /// The revision or the position conflicts with this attempt.
+    Stale,
+    /// Losing the selection alone cannot confirm a requested exit.
+    NotPlaying,
+}
+
 impl Database {
+    async fn position_transaction(&self, operation: &str) -> Result<Transaction<'static, Postgres>, StorageError> {
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await
+            .map_err(|error| classify(operation, &error))?;
+        // A cancelled query can still hold the world lock and stall the heartbeat in PostgreSQL.
+        let wait = self.pool.options().get_acquire_timeout();
+        let milliseconds = i32::try_from(wait.as_millis()).unwrap_or(i32::MAX).max(1);
+        sqlx::query!("SELECT set_config('lock_timeout', $1, true)", milliseconds.to_string())
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(|error| classify(operation, &error))?;
+        Ok(transaction)
+    }
+
     /// Commits the position and the requested session change together.
     pub async fn save_position(
         &self,
@@ -44,11 +71,7 @@ impl Database {
         save: PositionSave,
         after: AfterSave,
     ) -> Result<SaveResult, StorageError> {
-        let mut transaction = self
-            .pool
-            .begin()
-            .await
-            .map_err(|error| classify("save_position", &error))?;
+        let mut transaction = self.position_transaction("save_position").await?;
         let Some(owner) = lock_selection(&mut transaction, run, token, save.character, "save_position").await? else {
             return Ok(SaveResult::NotPlaying);
         };
@@ -69,15 +92,11 @@ impl Database {
         run: RunId,
         token: SessionToken,
         attempted: PositionSave,
-    ) -> Result<SaveResult, StorageError> {
-        let mut transaction = self
-            .pool
-            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
-            .await
-            .map_err(|error| classify("recover_position", &error))?;
+    ) -> Result<Recovery, StorageError> {
+        let mut transaction = self.position_transaction("recover_position").await?;
         let Some(owner) = lock_selection(&mut transaction, run, token, attempted.character, "recover_position").await?
         else {
-            return Ok(SaveResult::NotPlaying);
+            return Ok(Recovery::NotPlaying);
         };
         // A separate statement sees the commit that released the selection lock.
         let stored = sqlx::query!(
@@ -95,18 +114,21 @@ impl Database {
             .await
             .map_err(|error| classify("recover_position", &error))?;
         let Some(stored) = stored else {
-            return Ok(SaveResult::NotPlaying);
+            return Ok(Recovery::NotPlaying);
         };
         let actual = SaveVersion(stored.save_version);
+        if actual == attempted.expected {
+            return Ok(Recovery::NotCommitted);
+        }
         let position = attempted.position;
         let matches = stored.map_number == i16::from(position.map_number)
             && stored.position_x == i16::from(position.x)
             && stored.position_y == i16::from(position.y)
             && stored.facing_direction == i16::from(position.facing_direction);
-        if actual == attempted.expected || (actual.immediately_follows(attempted.expected) && matches) {
-            Ok(SaveResult::Saved(actual))
+        if actual.immediately_follows(attempted.expected) && matches {
+            Ok(Recovery::Committed(actual))
         } else {
-            Ok(SaveResult::Stale)
+            Ok(Recovery::Stale)
         }
     }
 }
