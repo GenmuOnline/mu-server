@@ -4,7 +4,7 @@
 
 La primera regla prepara el equipo de los personajes nuevos. El administrador escribe qué agregar, a qué clases y en qué mundos. **Puede ver cómo queda cada mochila antes de activar el cambio.** El mundo calcula los kits al cargar las reglas y vuelve a usarlos en cada alta. Así se puede cambiar una campaña en caliente sin ejecutar Luau por jugador.
 
-[Uso y alcance](#cómo-se-configura) · [Objetos disponibles](#qué-puede-hacer-el-script) · [Recarga](#cómo-se-publica-una-revisión) · [Propiedades y retiro](#cómo-crece-el-catálogo) · [Plan de implementación](planes/2026-12-18-muna.md)
+[Uso y alcance](#cómo-se-configura) · [Modelo de objetos](#modelo-de-objetos-de-muna) · [Objetos disponibles](#qué-puede-hacer-el-script) · [Recarga](#cómo-se-publica-una-revisión) · [Propiedades y retiro](#cómo-crece-el-catálogo) · [Eventos y premios](#eventos-y-premios-en-muna) · [Plan de implementación](planes/2026-12-18-muna.md)
 
 ## Cómo se configura
 
@@ -96,24 +96,41 @@ La **clase** agrupa personajes del mismo tipo. La **definición** describe un ti
 
 El **kit** incluye lo equipado y la mochila inicial. Una **entrega** propone qué agregar al kit. La **revisión** identifica el conjunto preparado para un mundo. Un **módulo** reúne reglas que el administrador puede activar o retirar de ese mundo por nombre.
 
+## Modelo de objetos de MUna
+
+Tomamos de [Eluna](evidencia/muna.md#objetos-y-eventos-en-trinitycore-con-eluna) la posibilidad de recibir un objeto del juego y trabajar con sus propiedades y métodos. En Rust componemos cada vista con los datos y las operaciones que necesita la llamada. El adaptador de `mu-world` elige qué presta. MUna publica el contrato, limita su duración y describe los tipos al editor.
+
 ### Una clase y dos momentos del juego
 
-Un administrador quiere dar dos anillos a cada Dark Lord nuevo. Al cargar la revisión, `kit.class == classes.dark_lord` selecciona el kit que va a cambiar. Esa condición se evalúa una vez para la clase aunque mañana se creen cien personajes. En ese momento aún no hay un jugador conectado al que consultar.
+En `on_starter` se prepara un `StarterKit` por clase, antes de que exista el personaje. `kit.class == classes.dark_lord` selecciona al Dark Lord aunque mañana se creen cien. `items.kris` es una `ItemDefinition`. Dos pedidos de esa definición generan dos ejemplares distintos al confirmar el alta.
 
-Para futuros eventos en el mundo se propone reservar `Player` para el personaje que está jugando. Si un evento recibe un jugador, la misma condición se leería `player.class == classes.dark_lord`. La referencia al jugador vencería al terminar la función. La primera entrega solo prepara kits.
+En un futuro evento que reciba un `Player`, la condición equivalente sería `player.class == classes.dark_lord`. `CharacterClass` representa la clase de esa generación. Agregar una clase al catálogo conserva el tipo `Player` y requiere que las reglas, el perfil y el cliente la admitan. Así evitamos una subclase Rust por cada combinación de clase y temporada.
 
-| Nombre propuesto | Qué representa | Cuándo tiene sentido |
+### Qué objetos existen en cada ámbito
+
+| Ámbito | Objetos del contrato | Identidad y alcance |
 |---|---|---|
-| `CharacterClass` | Una definición de la generación, como `classes.dark_lord` | Al comparar la clase de un kit o de un jugador |
-| `Player` | El personaje presente en el mundo | Durante un evento de juego que lo entregue |
-| `Character` | El personaje persistente, incluso desconectado | Si una regla futura necesita ese dato |
-| `Account` | La cuenta que puede tener varios personajes | Si una regla futura requiere un dato autorizado de la cuenta |
+| Primer contrato de kits | `StarterKit`, `CharacterClass`, `ItemDefinition` | `kit` reúne la clase y el método `add`. `classes` e `items` son vistas de las definiciones de la generación seleccionada. El módulo solo propone entregas. |
+| Cuenta y personaje | `Account`, `Character`, `Player` | Una cuenta puede tener varios personajes guardados. `Player` representa la presencia de uno de ellos en el mundo. Al salir termina esa presencia. Un ingreso nuevo requiere otra referencia. |
+| Entidades del mundo | `WorldObject`, `Unit`, `Player`, `Monster`, `NPC`, `GroundItem` | `WorldObject` describe lo situado en un mapa. Las unidades comparten consultas del juego cuando corresponda. Una pieza en el suelo tiene posición, aunque carece de vida y de movimiento propio. |
+| Pertenencias | `Inventory`, `Equipment`, `Item` | Las dos primeras vistas describen ubicaciones. La pieza conserva su identidad al cambiar de casilla. Dos piezas de la misma definición pueden tener durabilidad distinta. |
+| Grupos y entorno | `Party`, `Guild`, `Map`, `World` | Cada evento delimita las consultas permitidas sobre participantes, mapa y mundo. Conocer al jugador no concede acceso a toda su cuenta o gremio. |
+| Partida | `Event`, `Winner` | `Event` identifica una edición concreta de la actividad. `Winner` permite proponer un premio para el ganador confirmado de esa edición. |
+| Catálogo futuro | `MonsterDefinition`, `SkillDefinition`, `MapDefinition` | Describen tipos de monstruo, habilidad y mapa. La definición de un monstruo puede corresponder a muchas apariciones independientes. |
 
-El nombre `User` dejaría abierta la distinción entre cuenta y personaje. Una subclase de `Player` por cada clase jugable también obligaría a cambiar la API al ampliar el catálogo. Con una entrada en `classes`, cada generación puede nombrar sus clases y ofrecerlas en el autocompletado. Para incorporar otra clase jugable también deben admitirla las reglas, el perfil y el cliente. El [estudio de Eluna](evidencia/muna.md#de-un-ejemplo-de-wow-a-un-kit-de-mu) muestra cómo consultar la clase desde un objeto de juego.
+Solo la primera fila forma parte de `MUna.on_starter`. Las demás orientan entregas futuras. Cada objeto se incorpora con su primer caso real y sus pruebas. El editor ofrece los mismos miembros que la llamada admite.
+
+### Composición en Rust
+
+Evitamos el nombre `User` porque deja abierta la distinción entre cuenta y personaje. La [identidad del jugador](../../crates/game/src/world.rs) dura hasta su salida. El [personaje](../../crates/storage/src/characters.rs) y la [cuenta](../../crates/storage/src/accounts.rs) tienen identificadores persistentes distintos. También se separan los [atributos de una pieza](../../crates/game/src/items.rs) de su [identidad guardada](../../crates/storage/src/items.rs). La vida de una referencia de Luau se limita a la función. Vence al terminar la llamada, incluso si la regla falla.
+
+Un jugador y un monstruo pueden compartir una consulta de posición. Para compartirla en Rust se puede extraer un método común o un `trait` pequeño cuando existan ambos consumidores. Consultar la posición, recibir daño, moverse, equipar y poseer un inventario son capacidades independientes. Un monstruo que comparte la consulta de posición con el jugador no adquiere por ello métodos de equipo. `WorldObject` y `Unit` expresan esas coincidencias en el diseño. No obligan a crear una jerarquía de estructuras ni un registro global de objetos.
+
+Una propiedad como `kit.class` lee un dato. Un método como `items.kris:required_strength(3)` expresa un cálculo. Una acción como `kit:add` produce un pedido que Rust valida. Se conserva una sola forma por operación para que los ejemplos, el autocompletado y los errores coincidan. El ámbito de la llamada limita tanto el objeto como los métodos que se extraigan de él.
 
 ## Qué puede hacer el script
 
-`MUna.on_starter` registra una función que prepara el kit de una clase. Cada módulo registra exactamente una durante su carga. Una función que termina sin llamar a `add` aporta cero objetos. Puede omitir argumentos finales que no use. El registro y la función terminan sin devolver valores. Registrar otra función durante la ejecución, registrar dos veces o devolver una decisión de otro contrato es un error.
+`MUna.on_starter` registra una función que prepara el kit de una clase. Cada módulo de kits registra exactamente una durante su carga. Una función que termina sin llamar a `add` aporta cero objetos. Puede omitir argumentos finales que no use. El registro y la función terminan sin devolver valores. Registrar otra función durante la ejecución, registrar dos veces o devolver una decisión de otro contrato es un error.
 
 | Nombre en el editor | Significado |
 |---|---|
@@ -333,10 +350,105 @@ El `select_starter` del contrato anterior responde a datos que pueden cambiar pa
 
 Para los demás sistemas se mantiene la división del [diseño del servidor](2026-12-15-servidor-rust-design.md#datos-y-reglas-en-caliente). Una fórmula devuelve un valor acotado, un permiso puede restringir, un aviso ocurre tras confirmar y un pedido expresa una intención que Rust valida. Cada sistema define su entrada, salida y política de fallos cuando se incorpora. Exponer una operación sobre el inventario vivo, editar piezas como administrador o decidir una fórmula por golpe requieren diseños y pruebas propios.
 
+## Eventos y premios en MUna
+
+**Propuesta para la etapa de sistemas y eventos.** El administrador define la variante del evento en MUna y sus datos en la configuración del mundo. Rust ejecuta cada partida y protege el estado compartido. Esta sección describe un contrato futuro. El primer contrato sigue limitado a `on_starter`. Los ejemplos de `on_win` muestran la API recomendada para una versión posterior.
+
+### Premiar al ganador
+
+Un mundo asocia un módulo de premios a un evento concreto. Rust determina quién ganó a partir del resultado confirmado. El módulo recibe al ganador de esa partida, así que el autor puede escribir la entrega directamente.
+
+```lua
+MUna.on_win(function(winner, rewards)
+    winner:give_random(rewards.ancient)
+end)
+```
+
+Para un arma +7 con tres opciones Excellent aleatorias, el autor agrega una tabla de ajustes al mismo pedido.
+
+```lua
+MUna.on_win(function(winner, rewards)
+    winner:give_random(rewards.weapons, {
+        level = 7,
+        excellent_count = 3,
+    })
+end)
+```
+
+Son variantes independientes. Los grupos y valores son ilustrativos. Para una pieza fija, la función puede recibir el catálogo como tercer argumento y pedirla por nombre.
+
+```lua
+MUna.on_win(function(winner, _, items)
+    winner:give(items.kris)
+end)
+```
+
+**Criterio de API.** Recomendamos `give` para una definición y `give_random` para un grupo. Ambos aceptan una tabla opcional con los ajustes de esa entrega. Evaluamos también `winner:give(rewards.weapons:random())`. El resultado intermedio sugiere que el autor ya puede inspeccionar el arma, aunque Rust aún debe resolver el sorteo. Con un verbo por acción se evita esa ambigüedad y el encadenamiento de métodos. La tabla se copia al pedir el premio y el grupo queda intacto.
+
+| Expresión | Significado propuesto |
+|---|---|
+| `winner` | Vista limitada al destinatario confirmado. El script no puede sustituirlo por otro personaje ni escribir en el inventario. |
+| `rewards.weapons` | Grupo con nombre, entradas y pesos del mundo, validado contra el catálogo y perfil de su generación. El editor completa los grupos disponibles para ese evento. |
+| `winner:give(item, settings)` | Solicita una pieza de la definición elegida. La tabla de ajustes es opcional en los dos métodos. |
+| `winner:give_random(group, settings)` | Solicita una pieza del grupo. El pedido queda pendiente de resolución en Rust. La regla no recibe una pieza creada ni acceso al generador de azar. |
+| `level = 7` | Nivel final +7. Omitir el campo conserva el nivel configurado para la entrada. |
+| `excellent_count = 3` | Solicita exactamente tres opciones Excellent distintas y compatibles para esa pieza. El número expresa cantidad. Rust traduce la selección al formato del perfil. |
+
+Para elegir **un Ancient u otro premio** se configura un grupo mixto con pesos explícitos y se pide `winner:give_random(rewards.festival)`. En Luau, `or` se quedaría con el primer valor verdadero. Los pesos y los grupos dependen del mundo. Si una combinación de propiedades es imposible para alguna entrada de peso positivo, la propuesta es rechazar esa regla e identificar la entrada. Descartar piezas en silencio cambiaría las probabilidades. Se valida al preparar lo que se conozca de antemano y al recibir cada pedido lo que dependa del resultado.
+
+**Límite de 1.02i.** Los ejemplos no presuponen que una pieza Ancient admita opciones Excellent. La [evidencia del perfil](evidencia/muna.md#qué-sabemos-de-ancient-y-excellent) distingue representación, generación y uso en el juego. Habilitar un grupo Ancient requiere soporte de catálogo, reglas de set, persistencia y cliente. La configuración de ejemplo actual carece de ese grupo. La cantidad exacta es una propuesta para premios personalizados. Para reproducir un sorteo original hay que comprobar su algoritmo por separado.
+
+### Botín del suelo y premio directo
+
+En el [recorrido de WoW con Eluna](evidencia/muna.md#de-dónde-sale-un-ítem-épico-con-atributos-aleatorios), una plantilla épica puede tener atributos fijos o una variante aleatoria. Para MU tomamos la separación entre **qué pieza sale**, **qué propiedades recibe** y **cuándo cambia de dueño**.
+
+| Momento | Qué queda decidido | Qué puede pedir el módulo |
+|---|---|---|
+| Al generar botín | La regla de caída determina si aparece algo. Si aparece, Rust elige la pieza y fija sus propiedades antes de mostrarla. | Proponer una tabla de botín para el hecho confirmado |
+| Al recoger | Se comprueban identidad, derecho de recogida y espacio. La pieza conserva los valores que ya tenía. | Reaccionar a la recogida confirmada. Este aviso no otorga de nuevo la pieza |
+| Al ganar una partida | El resultado identifica al destinatario. La solicitud de premio usa el mismo cálculo de propiedades sin crear un objeto en el suelo. | Seleccionar un grupo y, opcionalmente, ajustar esa entrega |
+
+El catálogo describe las propiedades que admite cada definición. El ejemplar conserva las que efectivamente obtuvo. Una consulta sobre la pieza debe devolver sus valores resueltos aunque cambien los pesos de la tabla para las próximas partidas.
+
+### Cómo expresar rareza
+
+El administrador puede querer que un arma salga pocas veces, que una combinación sea rara en esa arma o ambas cosas. Se propone resolver los sorteos en este orden.
+
+1. **Caída.** Para botín opcional se decide si aparece algo. Un premio garantizado omite este paso.
+2. **Pieza.** Se elige una entrada por su peso dentro del grupo. La probabilidad del arma se mantiene aunque se agreguen más combinaciones de opciones para ella.
+3. **Propiedades.** Se sortea entre las combinaciones válidas de esa entrada según sus propios pesos. `excellent_count` fija la cantidad final de opciones distintas. Para una entrada con opciones fijas, la propuesta es rechazar un ajuste que intente volver a sortearlas. Una combinación imposible produce un diagnóstico y nunca se reemplaza silenciosamente por otra.
+
+**Ejemplo de probabilidades.** Si hay un 20 % de caída y dos piezas con pesos 1 y 9, la primera sale en el 2 % de las derrotas. Si dentro de esa pieza la combinación deseada tiene un 5 % de probabilidad, aparece en el 0,1 % de las derrotas. Como premio garantizado del mismo grupo, esa combinación sale en el 0,5 % de las victorias. Son números de prueba, sin otros modificadores.
+
+### Quién controla la partida
+
+Un **evento de juego** comprende inscripción, inicio, objetivos y cierre. Un **aviso** informa de un hecho, como la muerte de un monstruo. Un **temporizador** hace que el servidor revise un vencimiento. La muerte de un monstruo por sí sola no otorga la victoria. El [ejemplo de TrinityCore con Eluna](evidencia/muna.md#objetos-y-eventos-en-trinitycore-con-eluna) permite distinguir los tres casos.
+
+| Responsabilidad | Dónde se define | Qué comprueba el servidor |
+|---|---|---|
+| Horario, duración, niveles, grupos y premios | Datos de la generación y del mundo | Tipos, referencias, compatibilidad y límites antes de activar |
+| Admisión, variantes de objetivos, condiciones de transición y selección del premio | Reglas de MUna que consultan vistas acotadas y devuelven decisiones o pedidos | Permisos, participantes, fase y resultado vigente. Las reglas pueden restringir la entrada dentro de los límites del mundo |
+| Reloj, inscripción efectiva, participantes, puntuación, transiciones y cierre | Rust | Orden de los hechos, vencimientos, identidad de la partida y transición válida una sola vez |
+| Sorteo, espacio, propiedad, historial y confirmación de la entrega | Rust y PostgreSQL | Destinatario, opciones válidas y aplicación única de cada premio |
+
+Por ejemplo, la invasión normal y la de un festival pueden compartir objetivos y fases. La variante cambia la tabla de premios o una función de decisión. Se reutilizan datos y funciones con entradas explícitas. El reloj y el registro de participantes siguen siendo los de la misma implementación en Rust. Un evento nuevo que requiera una operación del mundo todavía inexistente necesita incorporar esa capacidad al servidor.
+
+### Recarga y reintentos
+
+Cada partida conserva la revisión de reglas y datos con la que empezó. Una recarga válida rige para las partidas siguientes. Los temporizadores pertenecen a la partida y llevan su identidad y fase. Rust descarta un vencimiento tardío de una fase cerrada. Las decisiones se piden en momentos concretos del juego, sin ejecutar Luau por cada paso del reloj. Los datos que viajan a la evaluación son propios e inmutables. Al volver, Rust vuelve a verificar la fase antes de aceptar la respuesta.
+
+`on_win` propone el premio después de confirmar el resultado. Tanto `winner:give` como `winner:give_random` acumulan una solicitud en memoria. Si la función falla o excede el presupuesto, se descartan sus solicitudes y se informa el fallo sin anular la victoria. Para el primer caso se propone un solo pedido de premio por ganador. Si la regla presenta un segundo pedido se descartan los dos. Hace falta identificar de forma estable la partida, el personaje ganador y el premio, independientemente de la conexión o del intento.
+
+Antes de acreditar una pieza, Rust debe dejar registrado un único resultado de sorteo para esa identidad, con la definición y todas las propiedades elegidas. Un reintento o una respuesta perdida recuperan ese resultado. La entrega y su historial se confirman juntos. Si falta espacio o falla la persistencia, la entrega sigue sin confirmar y el servidor no anuncia éxito ni sortea otra pieza. La recuperación de partidas tras reiniciar, la gestión de premios pendientes y los empates requieren decisiones específicas al diseñar el primer evento.
+
+El [plan de objetos y eventos](planes/2026-12-18-muna.md#objetos-y-eventos-después-de-los-kits) separa estos contratos de los kits iniciales.
+
 ## Qué falta validar y decidir
 
 - **Comprobado en forma aislada.** El [anexo](evidencia/muna.md) distingue el alcance del prototipo de las pruebas de los kits TOML. El ensayo usó referencias a tipos de Rust, comparó clases, consultó la fórmula de la Kris y verificó el vencimiento de referencias y la conservación del resultado anterior ante errores.
 - **Criterio de aceptación de la integración.** Igualdad del equipo, posiciones, opciones, historial y respuesta de creación frente al TOML equivalente. Probar dos mundos, una revisión inválida para una sola clase, una preparación que excede límites, una recarga durante un alta y la recuperación tras perder una confirmación. Verificar que un mundo sin MUna mantenga el comportamiento existente.
-- **Decisiones pendientes.** Aprobar la API y la recarga limitada a los módulos, el uso de `mlua` con Luau, las dependencias y su procedencia, la visibilidad y licencia de `GenmuOnline/MUna` y la secuencia de integración. Medir en Linux y Windows el tiempo de preparación, consumo de memoria y efecto sobre las altas para elegir los límites. Una recarga coordinada del catálogo completo y las reglas por jugador quedan abiertas para requisitos concretos.
+- **Decisiones pendientes.** El modelo de objetos por composición orienta el diseño. Queda por aprobar la API concreta y la recarga limitada a los módulos, el uso de `mlua` con Luau, las dependencias y su procedencia, la visibilidad y licencia de `GenmuOnline/MUna` y la secuencia de integración. Medir en Linux y Windows el tiempo de preparación, consumo de memoria y efecto sobre las altas para elegir los límites. Una recarga coordinada del catálogo completo y las reglas por jugador quedan abiertas para requisitos concretos.
+
+Los nombres de la API de eventos, los límites de los pedidos y la política de premios pendientes son propuestas para el primer caso de juego.
 
 El [plan por repositorio](planes/2026-12-18-muna.md) separa la prueba del motor, el constructor común, la integración opcional y la recarga.
