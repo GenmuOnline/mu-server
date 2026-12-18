@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+use game::inventory::equipment::EquipmentError;
 use game::inventory::{CharacterSlot, Grid, Inventory, InventoryError, Size};
 use game::items::{CatalogError, ItemCatalog, ItemInstance, ItemKey, OptionKind};
 use protocol::Packet;
@@ -35,6 +36,8 @@ pub(crate) enum InventoryLoadError {
     Catalog(#[from] CatalogError),
     #[error(transparent)]
     Grid(#[from] InventoryError),
+    #[error(transparent)]
+    Equipment(#[from] EquipmentError),
     #[error(transparent)]
     ItemWire(#[from] ItemWireError),
     #[error(transparent)]

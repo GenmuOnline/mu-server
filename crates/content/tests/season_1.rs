@@ -69,7 +69,7 @@ fn the_classes_are_born_with_the_original_numbers() {
 }
 
 #[test]
-fn the_base_classes_keep_their_items_in_the_original_equipment_slots() {
+fn the_example_starts_each_class_with_its_configured_equipment() {
     let generation = load_season();
     for (key, expected) in [
         ("dark_wizard", &[][..]),
@@ -144,6 +144,12 @@ fn a_server_cannot_configure_invalid_starter_slots() {
         (
             "{ slot = 0, item = 'small_axe' }, { slot = 0, item = 'small_axe' }",
             "duplicate starter slot 0",
+        ),
+        ("{ slot = 2, item = 'small_axe' }", "does not fit equipment slot 2"),
+        ("{ slot = 1, item = 'short_bow' }", "class cannot wear the item"),
+        (
+            "{ slot = 0, item = 'kris', level = 3 }",
+            "does not meet the requirements",
         ),
     ] {
         std::fs::write(
