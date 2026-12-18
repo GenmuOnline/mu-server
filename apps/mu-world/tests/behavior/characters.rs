@@ -8,7 +8,7 @@ use sqlx::PgPool;
 use crate::login::{VERSION, greet, start};
 use crate::program::Running;
 use crate::support::{Client, PASSWORD, account, database_of};
-use crate::world::{Player, seed};
+use crate::world::Player;
 
 const EMPTY_EQUIPMENT: [u8; 17] = [
     0xff, 0xf0, 0xff, 0xff, 0xff, 0, 0, 0, 0xf8, 0, 0, 0xf0, 0xff, 0xff, 0xff, 0xf0, 0,
@@ -229,25 +229,6 @@ async fn enter_with_axe(knight: &mut Player) {
 }
 
 #[sqlx::test]
-async fn a_neighbor_sees_the_new_knights_axe(pool: PgPool) {
-    account(&pool, "Player").await;
-    seed(&pool, "Second", "Watcher", [134, 127]).await;
-    let running = start(&pool, "see-starter-axe", "", |config| config).await;
-    let mut knight = Player::login(&running, "Player", false).await;
-    let mut neighbor = Player::login(&running, "Second", false).await;
-    create(&mut knight.client, b"Tester", 1, 1).await;
-    neighbor.enter("Watcher", [134, 127]).await;
-
-    knight.select("Tester").await;
-    let packet = neighbor.client.receive().await;
-    let bytes = packet.as_bytes();
-    assert_eq!(bytes[..5], [0xc2, 0, 49, 0x12, 1]);
-    assert_eq!([bytes[5] & 0x7f, bytes[6]], knight.key);
-    assert_eq!(bytes[10..27], SMALL_AXE_EQUIPMENT);
-    assert_eq!(bytes[33..43], name_field(b"Tester"));
-}
-
-#[sqlx::test]
 async fn a_restored_knight_keeps_the_same_equipped_axe(pool: PgPool) {
     account(&pool, "Player").await;
     let running = start(&pool, "restore-starter-axe", "", |config| config).await;
@@ -347,9 +328,11 @@ async fn other_players_see_the_knights_equipped_axe(pool: PgPool) {
     assert_eq!(&knight.client.receive().await.as_bytes()[3..6], &[0xf3, 0x10, 1]);
 
     let appears = watcher.client.receive().await;
-    assert_eq!(&appears.as_bytes()[..5], &[0xc2, 0, 49, 0x12, 1]);
-    assert_eq!(&appears.as_bytes()[10..27], &SMALL_AXE_EQUIPMENT);
-    assert_eq!(&appears.as_bytes()[33..43], &name_field(b"Tester"));
+    let bytes = appears.as_bytes();
+    assert_eq!(bytes[..5], [0xc2, 0, 49, 0x12, 1]);
+    assert_eq!([bytes[5] & 0x7f, bytes[6]], knight.key);
+    assert_eq!(bytes[10..27], SMALL_AXE_EQUIPMENT);
+    assert_eq!(bytes[33..43], name_field(b"Tester"));
 }
 
 #[sqlx::test]
