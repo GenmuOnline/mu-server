@@ -7,9 +7,11 @@ use protocol::profiles::Secret;
 use protocol::profiles::webzen_1_02i::game::{
     ActionRequest, ActionShown, CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage,
     ClientSettings, CloseRequest, CloseResult, CreateCharacter, CreateCharacterResult, DeleteCharacter,
-    DeleteCharacterResult, EnterWorld, EquipmentShown, Hello, Inventory, InventoryItem, Keepalive, Login, LoginResult,
-    MapChange, MoveItem, MoveItemResult, Moved, ObjectsDisappear, ObjectsDisappearObject, Ping, PingReply,
-    PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings, SelectCharacter, Walk, read,
+    DeleteCharacterResult, DropItem, DropItemResult, EnterWorld, EquipmentShown, GroundItemsAppear,
+    GroundItemsAppearItem, GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory, InventoryItem, Keepalive,
+    Login, LoginResult, MapChange, MoveItem, MoveItemResult, Moved, ObjectsDisappear, ObjectsDisappearObject,
+    PickUpItem, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings,
+    SelectCharacter, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -355,6 +357,57 @@ fn delete_character_example_1_is_found_by_its_code() {
 }
 
 #[test]
+fn drop_item_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0x23, 0x01, 0x0c]).unwrap();
+    assert_eq!(
+        DropItemResult::read(&packet),
+        Ok(Some(DropItemResult { result: 1, slot: 12 }))
+    );
+}
+
+#[test]
+fn drop_item_result_example_1_writes_as_its_bytes() {
+    let value = DropItemResult { result: 1, slot: 12 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0x23, 0x01, 0x0c]);
+}
+
+#[test]
+fn drop_item_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x06, 0x23, 0x8d, 0x49, 0x0c]).unwrap();
+    assert_eq!(
+        DropItem::read(&packet),
+        Ok(Some(DropItem {
+            x: 141,
+            y: 73,
+            slot: 12
+        }))
+    );
+}
+
+#[test]
+fn drop_item_example_1_writes_as_its_bytes() {
+    let value = DropItem {
+        x: 141,
+        y: 73,
+        slot: 12,
+    };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x06, 0x23, 0x8d, 0x49, 0x0c]);
+}
+
+#[test]
+fn drop_item_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x06, 0x23, 0x8d, 0x49, 0x0c]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::DropItem(DropItem {
+            x: 141,
+            y: 73,
+            slot: 12
+        })))
+    );
+}
+
+#[test]
 fn enter_world_example_1_reads_as_its_value() {
     let packet = packet_of(&[
         0xc3, 0x34, 0xf3, 0x03, 0x8d, 0x4a, 0x00, 0x00, 0x38, 0x36, 0x8e, 0x26, 0x68, 0xab, 0x1a, 0x27, 0xdc, 0x59,
@@ -450,6 +503,65 @@ fn equipment_shown_example_1_writes_as_its_bytes() {
     assert_eq!(
         value.write().unwrap().as_bytes(),
         [0xc1, 0x0c, 0x25, 0x12, 0x34, 0xff, 0x10, 0x00, 0xff, 0x00, 0xff, 0x00]
+    );
+}
+
+#[test]
+fn ground_items_appear_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc2, 0x00, 0x10, 0x20, 0x01, 0x01, 0x23, 0x8d, 0x49, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        GroundItemsAppear::read(&packet),
+        Ok(Some(GroundItemsAppear {
+            items: vec![GroundItemsAppearItem {
+                key: 291,
+                x: 141,
+                y: 73,
+                item: vec![33, 11, 44, 0, 0, 112, 0]
+            }]
+        }))
+    );
+}
+
+#[test]
+fn ground_items_appear_example_1_writes_as_its_bytes() {
+    let value = GroundItemsAppear {
+        items: vec![GroundItemsAppearItem {
+            key: 291,
+            x: 141,
+            y: 73,
+            item: vec![33, 11, 44, 0, 0, 112, 0],
+        }],
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [
+            0xc2, 0x00, 0x10, 0x20, 0x01, 0x01, 0x23, 0x8d, 0x49, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00
+        ]
+    );
+}
+
+#[test]
+fn ground_items_disappear_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc2, 0x00, 0x07, 0x21, 0x01, 0x01, 0x23]).unwrap();
+    assert_eq!(
+        GroundItemsDisappear::read(&packet),
+        Ok(Some(GroundItemsDisappear {
+            items: vec![GroundItemsDisappearItem { key: 291 }]
+        }))
+    );
+}
+
+#[test]
+fn ground_items_disappear_example_1_writes_as_its_bytes() {
+    let value = GroundItemsDisappear {
+        items: vec![GroundItemsDisappearItem { key: 291 }],
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc2, 0x00, 0x07, 0x21, 0x01, 0x01, 0x23]
     );
 }
 
@@ -853,6 +965,27 @@ fn objects_disappear_example_1_writes_as_its_bytes() {
         objects: vec![ObjectsDisappearObject { key: 750 }],
     };
     assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x06, 0x14, 0x01, 0x02, 0xee]);
+}
+
+#[test]
+fn pick_up_item_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x05, 0x22, 0x01, 0x23]).unwrap();
+    assert_eq!(PickUpItem::read(&packet), Ok(Some(PickUpItem { index: 291 })));
+}
+
+#[test]
+fn pick_up_item_example_1_writes_as_its_bytes() {
+    let value = PickUpItem { index: 291 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x05, 0x22, 0x01, 0x23]);
+}
+
+#[test]
+fn pick_up_item_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x05, 0x22, 0x01, 0x23]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::PickUpItem(PickUpItem { index: 291 })))
+    );
 }
 
 #[test]
