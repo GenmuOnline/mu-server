@@ -174,6 +174,7 @@ Cada tarea incluye los mensajes de `protocols/custom-1.02.09/game/`, el registro
 
 - [ ] En `crates/game/src/ground.rs`, `crates/storage/src/items.rs`, `apps/mu-world/src/world_thread.rs` y `registry.rs` guardar ubicación, mundo y arranque. Probar que solo se ve y se puede levantar lo confirmado. Dos jugadores que alcanzan el mismo objeto dejan un único dueño.
 - [ ] Al arrancar, retirar con historial los restos de la ejecución anterior de ese mundo antes de anunciarlo. Probar dos subservidores sobre la misma base y una limpieza atrasada del dueño anterior. Lo confirmado en el piso se pierde en ese reinicio, los objetos ya levantados sobreviven.
+- [ ] Vencer los ítems tirados por jugadores según `[world].ground_item_lifetime_seconds`. Usar 120 segundos en el ejemplo y para configuraciones anteriores, como un [ítem común del repack 1.02i](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/reconstructed/win32-vc6/MapItem.cpp#L109-L139). Contar desde que se publica la caída confirmada. Si una recogida ya reservó la caída, esperar su resultado. Confirmar el retiro y su historial antes de avisar que desapareció. Probar que un vencimiento atrasado no alcanza el mismo UUID si se vuelve a tirar.
 
 ### 14. Interactuar con los NPC necesarios
 
