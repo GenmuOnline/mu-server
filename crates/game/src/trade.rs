@@ -25,6 +25,12 @@ pub struct Offer<I, S> {
 /// Identity unique within the lifetime of its trade book.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TradeId(u64);
+impl TradeId {
+    /// Nonzero key usable for a reservation, if representable.
+    pub fn reservation_key(self) -> Option<u64> {
+        self.0.checked_add(1)
+    }
+}
 
 /// An immutable proposal handed to the settlement caller once.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +118,10 @@ impl<P: Copy + Eq, I: Copy + Eq + Hash, S: Clone> TradeBook<P, I, S> {
             .iter()
             .position(|entry| entry.players.contains(&player))
             .ok_or(TradeError::Missing)
+    }
+    /// Returns the unique identity of the player's invitation or trade.
+    pub fn trade_id(&self, player: P) -> Option<TradeId> {
+        self.index(player).ok().map(|index| self.entries[index].id)
     }
     /// Returns the participants reserved by an invitation or trade.
     pub fn participants(&self, player: P) -> Option<[P; 2]> {

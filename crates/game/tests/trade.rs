@@ -139,3 +139,13 @@ fn old_completion_cannot_release_a_new_submitted_trade() {
     book.finish(2, current.id).unwrap();
     book.invite(1, 3, 30).unwrap();
 }
+
+#[test]
+fn replacing_an_invitation_changes_its_identity() {
+    let mut book = TradeBook::<u8, u8, ()>::new();
+    book.invite(1, 2, 10).unwrap();
+    let first = book.trade_id(1).unwrap();
+    book.cancel(1).unwrap();
+    book.invite(1, 2, 20).unwrap();
+    assert_ne!(book.trade_id(1), Some(first));
+}
