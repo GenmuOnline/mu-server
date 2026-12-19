@@ -546,3 +546,49 @@ async fn ground_cut_before_pickup_protected(pool: PgPool) {
 async fn ground_cut_after_pickup_protected(pool: PgPool) {
     ground_after_pickup(pool, true).await;
 }
+
+async fn wait_for_shop_receipt_insert(pool: &PgPool) {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO applied_operations%')").fetch_one(pool).await.unwrap();
+            if waiting { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("purchase applied its changes and is waiting to record its receipt");
+}
+
+async fn block_after_shop_writes<'a>(pool: &'a PgPool, player: &mut Player) -> sqlx::Transaction<'a, sqlx::Postgres> {
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE applied_operations IN SHARE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    player
+        .client
+        .send(protocol::Packet::encrypted_short(0x32, &[0]).unwrap())
+        .await;
+    wait_for_shop_receipt_insert(pool).await;
+    lock
+}
+
+async fn shop_cut_after_writes_before_commit(pool: PgPool, protected: bool) {
+    let (mut running, mut player) = shop_player(&pool, "shop-after-writes", protected).await;
+    let lock = block_after_shop_writes(&pool, &mut player).await;
+    kill_shop(&mut running);
+    lock.commit().await.unwrap();
+    assert_shop_unchanged(&pool).await;
+    let next = start_test_shop(&pool, "shop-after-writes-restart", protected).await;
+    wait_for_reentry(&pool, &next, protected).await;
+    assert_shop_unchanged(&pool).await;
+}
+
+#[sqlx::test]
+async fn shop_process_cut_after_writes_before_commit_rolls_back(pool: PgPool) {
+    shop_cut_after_writes_before_commit(pool, false).await;
+}
+
+#[cfg(feature = "obfuscation")]
+#[sqlx::test]
+async fn shop_process_cut_after_writes_before_commit_rolls_back_with_obfuscation(pool: PgPool) {
+    shop_cut_after_writes_before_commit(pool, true).await;
+}
