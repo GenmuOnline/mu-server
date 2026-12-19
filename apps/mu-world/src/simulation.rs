@@ -39,6 +39,7 @@ impl Simulation {
             pending_messages_per_player: config.limits.pending_messages_per_player,
             messages_per_player_per_turn: config.limits.messages_per_player_per_turn,
             text_encoding: config.client.text_encoding,
+            trade_invite_duration: Duration::from_secs(config.limits.trade_invite_seconds.get()),
         };
         let shops = shop_packets(generation)?;
         let (handle, thread) = spawn_world_with_shops(world, limits, shops)?;

@@ -250,6 +250,7 @@ impl Simulation {
             return false;
         };
         connection.index == index && !connection.outbox.is_closed() && !self.ground_holds.contains_key(&player)
+            && self.trades.participants(player).is_none()
     }
 
     pub(super) fn release_ground_hold(&mut self, player: PlayerId, ticket: u64) {

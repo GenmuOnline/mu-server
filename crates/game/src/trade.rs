@@ -113,6 +113,10 @@ impl<P: Copy + Eq, I: Copy + Eq + Hash, S: Clone> TradeBook<P, I, S> {
             .position(|entry| entry.players.contains(&player))
             .ok_or(TradeError::Missing)
     }
+    /// Returns the participants reserved by an invitation or trade.
+    pub fn participants(&self, player: P) -> Option<[P; 2]> {
+        self.index(player).ok().map(|index| self.entries[index].players)
+    }
     /// Reserves both players until the supplied exclusive deadline.
     pub fn invite(&mut self, from: P, to: P, deadline: u64) -> Result<(), TradeError> {
         if from == to {

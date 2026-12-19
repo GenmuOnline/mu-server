@@ -18,6 +18,7 @@ pub struct LimitsConfig {
     pub pending_messages_per_player: NonZeroUsize,
     pub messages_per_player_per_turn: NonZeroUsize,
     pub turn_milliseconds: NonZeroU64,
+    pub trade_invite_seconds: NonZeroU64,
     #[serde(deserialize_with = "ground_capacity")]
     pub ground_items_per_map: u16,
 }
@@ -62,6 +63,7 @@ impl Default for LimitsConfig {
                     None => panic!("checked when compiling"),
                 }
             },
+            trade_invite_seconds: NonZeroU64::new(5).unwrap_or(NonZeroU64::MIN),
             ground_items_per_map: 300,
         }
     }

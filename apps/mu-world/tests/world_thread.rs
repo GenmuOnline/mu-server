@@ -20,6 +20,79 @@ use tokio_util::sync::CancellationToken;
 const WAIT: Duration = Duration::from_secs(3);
 
 #[tokio::test]
+async fn trade_reserves_both_players_until_expiry_or_disconnect() {
+    let mut server = Server::start().await;
+    let (alice, _alice_socket) = server.enter("Alice", 1).await;
+    let (bob, _bob_socket) = server.enter("Bobby", 2).await;
+    assert!(!server.world.invite_trade(alice, 99, bob, 2).await);
+    assert!(server.world.invite_trade(alice, 1, bob, 2).await);
+    assert!(!server.world.invite_trade(bob, 2, alice, 1).await);
+    assert!(
+        server
+            .world
+            .reserve_ground_drop(bob, 2, 42, Cell { x: 141, y: 74 })
+            .await
+            .is_none()
+    );
+    server.world.send(ToWorld::Time(Duration::from_secs(5))).unwrap();
+    assert!(server.world.invite_trade(bob, 2, alice, 1).await);
+    assert!(server.world.detach(bob).await.is_some());
+    assert!(!server.world.accept_trade(alice, 1).await);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ground_reservation_prevents_a_trade_invitation() {
+    let mut server = Server::start().await;
+    let (alice, _alice_socket) = server.enter("Alice", 1).await;
+    let (bob, _bob_socket) = server.enter("Bobby", 2).await;
+    let held = server
+        .world
+        .reserve_ground_drop(bob, 2, 42, Cell { x: 141, y: 74 })
+        .await
+        .unwrap();
+    assert!(!server.world.invite_trade(alice, 1, bob, 2).await);
+    server.world.release_ground_movement(bob, held.movement).unwrap();
+    assert!(server.world.finish_ground_drop(held.reservation, None).await);
+    assert!(server.world.invite_trade(alice, 1, bob, 2).await);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn accepted_trade_blocks_movement_until_cancelled() {
+    let mut server = Server::start().await;
+    let (alice, _alice_socket) = server.enter("Alice", 1).await;
+    let (bob, _bob_socket) = server.enter("Bobby", 2).await;
+    assert!(server.world.invite_trade(alice, 1, bob, 2).await);
+    assert!(!server.world.accept_trade(alice, 1).await);
+    assert!(!server.world.accept_trade(bob, 3).await);
+    assert!(server.world.accept_trade(bob, 2).await);
+    server
+        .world
+        .send(ToWorld::TurnFrom {
+            player: alice,
+            player_index: 1,
+            facing: Direction::South,
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    assert_eq!(server.world.position(alice).await.unwrap().facing, Direction::NorthEast);
+    assert!(!server.world.cancel_trade(alice, 3).await);
+    assert!(server.world.cancel_trade(alice, 1).await);
+    server
+        .world
+        .send(ToWorld::TurnFrom {
+            player: alice,
+            player_index: 1,
+            facing: Direction::South,
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::from_millis(50))).unwrap();
+    assert_eq!(server.world.position(alice).await.unwrap().facing, Direction::South);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn a_ground_reservation_holds_only_its_players_movement_until_released() {
     let mut server = Server::start().await;
     let (alice, _alice_socket) = server.enter("Alice", 1).await;
@@ -790,6 +863,7 @@ impl Server {
                 pending_messages_per_player: NonZeroUsize::new(2).unwrap_or_else(|| panic!("positive queue limit")),
                 messages_per_player_per_turn: NonZeroUsize::MIN,
                 text_encoding,
+                trade_invite_duration: Duration::from_secs(5),
             },
         )
         .unwrap_or_else(|error| panic!("cannot start the world thread: {error}"));
