@@ -53,6 +53,11 @@ pub enum PushRefused {
 }
 
 impl Outbox {
+    /// Whether both handles send to the same connection.
+    pub fn same_connection(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.pending, &other.pending)
+    }
+
     /// True once this connection has stopped accepting new packets.
     pub fn is_closed(&self) -> bool {
         self.pending.state.load(Ordering::Acquire) & (CLOSED | FULL) != 0

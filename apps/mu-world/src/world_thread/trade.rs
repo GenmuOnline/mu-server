@@ -1,26 +1,29 @@
 use std::time::Duration;
 
 use game::PlayerId;
+use runtime::Outbox;
 use tokio::sync::oneshot;
 
 use super::{Attachment, Simulation, ToWorld, WorldHandle};
 
 pub enum TradeCommand {
-    Invite {
-        from: PlayerId,
-        from_index: u16,
-        to: PlayerId,
-        to_index: u16,
-        reply: oneshot::Sender<bool>,
-    },
-    Accept {
+    InviteBound {
         player: PlayerId,
         index: u16,
+        outbox: Outbox,
+        target: u16,
         reply: oneshot::Sender<bool>,
     },
-    Cancel {
+    AcceptBound {
         player: PlayerId,
         index: u16,
+        outbox: Outbox,
+        reply: oneshot::Sender<bool>,
+    },
+    CancelBound {
+        player: PlayerId,
+        index: u16,
+        outbox: Outbox,
         reply: oneshot::Sender<bool>,
     },
 }
@@ -30,14 +33,14 @@ pub(super) fn ticks(time: Duration) -> u64 {
 }
 
 impl WorldHandle {
-    pub async fn invite_trade(&self, from: PlayerId, from_index: u16, to: PlayerId, to_index: u16) -> bool {
+    pub async fn invite_trade_bound(&self, player: PlayerId, index: u16, outbox: Outbox, target: u16) -> bool {
         let (reply, result) = oneshot::channel();
         if self
-            .send(ToWorld::Trade(TradeCommand::Invite {
-                from,
-                from_index,
-                to,
-                to_index,
+            .send(ToWorld::Trade(TradeCommand::InviteBound {
+                player,
+                index,
+                outbox,
+                target,
                 reply,
             }))
             .is_err()
@@ -46,21 +49,30 @@ impl WorldHandle {
         }
         result.await.unwrap_or(false)
     }
-
-    pub async fn accept_trade(&self, player: PlayerId, index: u16) -> bool {
+    pub async fn accept_trade_bound(&self, player: PlayerId, index: u16, outbox: Outbox) -> bool {
         let (reply, result) = oneshot::channel();
         if self
-            .send(ToWorld::Trade(TradeCommand::Accept { player, index, reply }))
+            .send(ToWorld::Trade(TradeCommand::AcceptBound {
+                player,
+                index,
+                outbox,
+                reply,
+            }))
             .is_err()
         {
             return false;
         }
         result.await.unwrap_or(false)
     }
-    pub async fn cancel_trade(&self, player: PlayerId, index: u16) -> bool {
+    pub async fn cancel_trade_bound(&self, player: PlayerId, index: u16, outbox: Outbox) -> bool {
         let (reply, result) = oneshot::channel();
         if self
-            .send(ToWorld::Trade(TradeCommand::Cancel { player, index, reply }))
+            .send(ToWorld::Trade(TradeCommand::CancelBound {
+                player,
+                index,
+                outbox,
+                reply,
+            }))
             .is_err()
         {
             return false;
@@ -72,35 +84,58 @@ impl WorldHandle {
 impl Simulation {
     pub(super) fn handle_trade(&mut self, command: TradeCommand) {
         match command {
-            TradeCommand::Invite {
-                from,
-                from_index,
-                to,
-                to_index,
+            TradeCommand::InviteBound {
+                player,
+                index,
+                outbox,
+                target,
                 reply,
             } => {
                 if reply.is_closed() {
                     return;
                 }
-                let invited = self.invite_trade(from, from_index, to, to_index);
+                let peer = self.clients.iter().find_map(|(&id, client)| match &client.attachment {
+                    Attachment::Online(connection) if connection.index == target && !connection.outbox.is_closed() => {
+                        Some(id)
+                    }
+                    _ => None,
+                });
+                let invited = self.bound(player, index, &outbox)
+                    && peer.is_some_and(|peer| self.invite_trade(player, index, peer, target));
                 if reply.send(invited).is_err() && invited {
-                    let _ = self.trades.cancel(from);
+                    let _ = self.trades.cancel(player);
                 }
             }
-            TradeCommand::Accept { player, index, reply } => {
+            TradeCommand::AcceptBound {
+                player,
+                index,
+                outbox,
+                reply,
+            } => {
                 if reply.is_closed() {
                     return;
                 }
-                let accepted = self.accept_trade(player, index);
+                let accepted = self.bound(player, index, &outbox) && self.accept_trade(player, index);
                 if reply.send(accepted).is_err() && accepted {
                     let _ = self.trades.cancel(player);
                 }
             }
-            TradeCommand::Cancel { player, index, reply } => {
-                let cancelled = self.available_for_trade(player, index) && self.trades.cancel(player).is_ok();
+            TradeCommand::CancelBound {
+                player,
+                index,
+                outbox,
+                reply,
+            } => {
+                let cancelled = self.bound(player, index, &outbox) && self.trades.cancel(player).is_ok();
                 let _ = reply.send(cancelled);
             }
         }
+    }
+
+    fn bound(&self, player: PlayerId, index: u16, outbox: &Outbox) -> bool {
+        self.available_for_trade(player, index) && self.clients.get(&player).is_some_and(|client| {
+            matches!(&client.attachment, Attachment::Online(connection) if connection.outbox.same_connection(outbox))
+        })
     }
 
     fn available_for_trade(&self, player: PlayerId, index: u16) -> bool {
