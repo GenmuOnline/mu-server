@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use super::{Link, Played, Playing, Presence, PresenceSession, SessionToken, database_deadline};
-use crate::character_inventory::{CharacterInventory, item_instance};
+use crate::character_inventory::{CharacterInventory, GroundRequestKind, item_instance};
 use crate::profile::items::{Item, inventory_bytes};
 use crate::world_thread::{GroundDropLease, GroundPickupLease};
 
@@ -64,6 +64,12 @@ enum GroundStart {
 }
 
 impl Request {
+    fn kind(&self) -> GroundRequestKind {
+        match self {
+            Self::Drop(_) => GroundRequestKind::Drop,
+            Self::PickUp(_) => GroundRequestKind::PickUp,
+        }
+    }
     fn response(&self, slot: u8, bytes: [u8; 7], applied: bool) -> Flow {
         let packet = match self {
             Self::Drop(request) => DropItemResult {
@@ -103,7 +109,7 @@ impl PresenceSession {
             return Flow::Close(CloseReason::Refused);
         };
         let played = played.clone();
-        match mark_pending(&played, open) {
+        match mark_pending(&played, open, request.kind()) {
             GroundStart::Started => {}
             GroundStart::Pending => return Flow::Ignore,
             GroundStart::Refused => return request.refused(),
@@ -146,23 +152,27 @@ impl PresenceSession {
     }
 }
 
-fn mark_pending(played: &Played, open: bool) -> GroundStart {
+fn mark_pending(played: &Played, open: bool, kind: GroundRequestKind) -> GroundStart {
     let Ok(mut state) = played.inventory.state.lock() else {
         return GroundStart::Unavailable;
     };
-    if state.ground_pending {
-        return GroundStart::Pending;
+    if let Some(pending) = state.ground_pending {
+        return if pending == kind {
+            GroundStart::Pending
+        } else {
+            GroundStart::Refused
+        };
     }
     if !open || played.progress.stale.is_completed() || state.pending.is_some() {
         return GroundStart::Refused;
     }
-    state.ground_pending = true;
+    state.ground_pending = Some(kind);
     GroundStart::Started
 }
 
 fn clear_pending(played: &Played) {
     if let Ok(mut state) = played.inventory.state.lock() {
-        state.ground_pending = false;
+        state.ground_pending = None;
     }
 }
 
@@ -425,7 +435,7 @@ impl Presence {
         let mut latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
         latest.restored_equipment(&played.character).ok()?;
         self.refresh_equipment(played, &state, &latest)?;
-        latest.ground_pending = true;
+        latest.ground_pending = state.ground_pending;
         *state = latest;
         Some(unchanged)
     }

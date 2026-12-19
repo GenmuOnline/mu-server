@@ -6,54 +6,65 @@ use crate::world::{OPEN_CELL, Player, seed};
 
 #[sqlx::test]
 async fn a_player_drops_and_picks_up_the_same_item(pool: PgPool) {
-    seed(&pool, "Player", "Knight", OPEN_CELL).await;
-    let id: String = sqlx::query_scalar(
-        "INSERT INTO items (character_id, location, slot, definition, level, durability)
-         SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name = 'Knight' RETURNING id::text",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    let world = start(&pool, "ground-roundtrip", "", |config| config).await;
-    let mut player = Player::login(&world, "Player", false).await;
-    player.select("Knight").await;
-    assert_eq!(player.client.receive().await.code(), 0xf3);
-    assert_eq!(player.client.receive().await.code(), 0xf3);
-    player
-        .client
-        .send(Packet::encrypted_short(0x23, &[OPEN_CELL[0], OPEN_CELL[1], 12]).unwrap())
-        .await;
-    let first = player.client.receive().await;
-    let second = player.client.receive().await;
-    let (appearance, result) = if first.code() == 0x20 {
-        (first, second)
-    } else {
-        (second, first)
-    };
-    assert_eq!(result.as_bytes(), [0xc1, 5, 0x23, 1, 12]);
-    assert_eq!(appearance.code(), 0x20);
-    let bytes = appearance.as_bytes();
-    let key = u16::from_be_bytes([bytes[5] & 0x7f, bytes[6]]);
-    let stored: (String, String) = sqlx::query_as("SELECT id::text, location FROM items")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(stored, (id.clone(), "ground".into()));
+    ground_roundtrip(pool, false).await;
+}
+
+#[cfg(feature = "obfuscation")]
+#[sqlx::test]
+async fn an_obfuscated_player_drops_and_picks_up_the_same_item(pool: PgPool) {
+    ground_roundtrip(pool, true).await;
+}
+
+async fn ground_roundtrip(pool: PgPool, obfuscated: bool) {
+    let id = seed_roundtrip(&pool).await;
+    let (_world, mut player) = roundtrip_player(&pool, obfuscated).await;
+    let key = drop_from_slot(&mut player, 12).await;
+    assert_ground_item(&pool, &id).await;
     player
         .client
         .send(Packet::encrypted_short(0x22, &key.to_be_bytes()).unwrap())
         .await;
-    let first = player.client.receive().await;
-    let second = player.client.receive().await;
-    let (disappearance, result) = if first.code() == 0x21 {
-        (first, second)
-    } else {
-        (second, first)
-    };
+    assert_pickup_roundtrip(&pool, &mut player, id).await;
+}
+
+async fn roundtrip_player(pool: &PgPool, obfuscated: bool) -> (crate::program::Running, Player) {
+    let world = start(pool, "ground-roundtrip", "", |config| {
+        if obfuscated {
+            config.replace("obfuscation = false", "obfuscation = true")
+        } else {
+            config
+        }
+    })
+    .await;
+    let mut player = Player::login(&world, "Player", obfuscated).await;
+    player.select("Knight").await;
+    assert_eq!(player.client.receive().await.code(), 0xf3);
+    assert_eq!(player.client.receive().await.code(), 0xf3);
+    (world, player)
+}
+
+async fn seed_roundtrip(pool: &PgPool) -> String {
+    seed(pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query_scalar("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name='Knight' RETURNING id::text")
+        .fetch_one(pool).await.unwrap()
+}
+
+async fn assert_ground_item(pool: &PgPool, id: &str) {
+    let stored: (String, String) = sqlx::query_as("SELECT id::text, location FROM items")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, (id.into(), "ground".into()));
+}
+
+async fn assert_pickup_roundtrip(pool: &PgPool, player: &mut Player, id: String) {
+    let a = player.client.receive().await;
+    let b = player.client.receive().await;
+    let (disappearance, result) = if a.code() == 0x21 { (a, b) } else { (b, a) };
     assert_eq!(disappearance.code(), 0x21);
     assert_eq!(&result.as_bytes()[..4], &[0xc3, 11, 0x22, 12]);
     let stored: (String, String, i16) = sqlx::query_as("SELECT id::text, location, slot FROM items")
-        .fetch_one(&pool)
+        .fetch_one(pool)
         .await
         .unwrap();
     assert_eq!(stored, (id, "inventory".into(), 0));
@@ -492,6 +503,11 @@ async fn a_committed_drop_waits_for_its_receipt_without_sending_failure(pool: Pg
         .client
         .expect_silence(std::time::Duration::from_millis(300))
         .await;
+    player
+        .client
+        .send(Packet::encrypted_short(0x22, &[0, 0]).unwrap())
+        .await;
+    assert_eq!(&player.client.receive().await.as_bytes()[..4], &[0xc3, 11, 0x22, 0xff]);
     player
         .client
         .send(Packet::short(0x00, b"Knight\0\0\0\0/move noria\0").unwrap())
