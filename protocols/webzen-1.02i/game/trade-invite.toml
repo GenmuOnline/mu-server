@@ -1,0 +1,20 @@
+message = "TradeInvite"
+direction = "client-to-server"
+header = "C1"
+code = 0x36
+exact_length = true
+encrypted = true
+status = "inferred"
+sent_when = "Durante una interacción de comercio entre jugadores."
+effect = "El jugador invita al índice indicado."
+evidence = ["https://github.com/ealujan/modern-mu-client-season-1/blob/c77d67685a08d25aa81f528038be4cc948518fd8/Client/src/game/Protocol/Social/Trade.cpp"]
+
+[[field]]
+at = 3
+type = "u16-be"
+name = "target"
+
+[[example]]
+source = "Ejemplo construido a partir de https://github.com/ealujan/modern-mu-client-season-1/blob/c77d67685a08d25aa81f528038be4cc948518fd8/Client/src/game/Protocol/Social/Trade.cpp; no es una captura."
+bytes = "C1 05 36 12 34"
+value = { target = 4660 }

@@ -1618,6 +1618,305 @@ impl TalkToNpc {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeAnswerResult {
+    pub result: u8,
+    pub name: String,
+    pub level: u16,
+    pub guild: u32,
+}
+
+impl TradeAnswerResult {
+    pub const NAME_MAX_LENGTH: usize = 10;
+
+    pub fn write(&self, client_encoding: TextEncoding) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("TradeAnswerResult", Kind::C1, 20, 0x37, None);
+        writer.u8(3, self.result);
+        writer.text(4, 10, "name", &writer.encode("name", &self.name, client_encoding)?)?;
+        writer.u16_le(14, self.level);
+        writer.u32_le(16, self.guild);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet, client_encoding: TextEncoding) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x37, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "TradeAnswerResult", 20)?;
+        let result = reader.u8(3);
+        let name = reader.text(4, 10, "name", client_encoding)?;
+        let level = reader.u16_le(14);
+        let guild = reader.u32_le(16);
+        Ok(Some(Self {
+            result,
+            name,
+            level,
+            guild,
+        }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeAnswer {
+    pub answer: u8,
+}
+
+impl TradeAnswer {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("TradeAnswer", Kind::C1, 4, 0x37, None);
+        writer.u8(3, self.answer);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x37, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "TradeAnswer", 4)?;
+        let answer = reader.u8(3);
+        Ok(Some(Self { answer }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeCancel;
+
+impl TradeCancel {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let writer = Writer::new("TradeCancel", Kind::C3, 3, 0x3d, None);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x3d, None) {
+            return Ok(None);
+        }
+        let _reader = Reader::exact(packet, "TradeCancel", 3)?;
+        Ok(Some(Self))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeConfirm {
+    pub confirmed: u8,
+}
+
+impl TradeConfirm {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("TradeConfirm", Kind::C3, 4, 0x3c, None);
+        writer.u8(3, self.confirmed);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x3c, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "TradeConfirm", 4)?;
+        let confirmed = reader.u8(3);
+        Ok(Some(Self { confirmed }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeConfirmation {
+    pub state: u8,
+}
+
+impl TradeConfirmation {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("TradeConfirmation", Kind::C1, 4, 0x3c, None);
+        writer.u8(3, self.state);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x3c, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "TradeConfirmation", 4)?;
+        let state = reader.u8(3);
+        Ok(Some(Self { state }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeInvitation {
+    pub name: String,
+}
+
+impl TradeInvitation {
+    pub const NAME_MAX_LENGTH: usize = 10;
+
+    pub fn write(&self, client_encoding: TextEncoding) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("TradeInvitation", Kind::C3, 13, 0x36, None);
+        writer.text(3, 10, "name", &writer.encode("name", &self.name, client_encoding)?)?;
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet, client_encoding: TextEncoding) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x36, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "TradeInvitation", 13)?;
+        let name = reader.text(3, 10, "name", client_encoding)?;
+        Ok(Some(Self { name }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeInvite {
+    pub target: u16,
+}
+
+impl TradeInvite {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("TradeInvite", Kind::C3, 5, 0x36, None);
+        writer.u16_be(3, self.target);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x36, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "TradeInvite", 5)?;
+        let target = reader.u16_be(3);
+        Ok(Some(Self { target }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeItemAdd {
+    pub slot: u8,
+    pub item: Vec<u8>,
+}
+
+impl TradeItemAdd {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("TradeItemAdd", Kind::C1, 11, 0x39, None);
+        writer.u8(3, self.slot);
+        writer.bytes(4, 7, "item", &self.item)?;
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x39, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "TradeItemAdd", 11)?;
+        let slot = reader.u8(3);
+        let item = reader.bytes(4, 7);
+        Ok(Some(Self { slot, item }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeItemRemove {
+    pub slot: u8,
+}
+
+impl TradeItemRemove {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("TradeItemRemove", Kind::C1, 4, 0x38, None);
+        writer.u8(3, self.slot);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x38, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "TradeItemRemove", 4)?;
+        let slot = reader.u8(3);
+        Ok(Some(Self { slot }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradePeerZen {
+    pub zen: u32,
+}
+
+impl TradePeerZen {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("TradePeerZen", Kind::C1, 8, 0x3b, Some(0x00));
+        writer.u32_le(4, self.zen);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x3b, Some(0x00)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "TradePeerZen", 8)?;
+        let zen = reader.u32_le(4);
+        Ok(Some(Self { zen }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeResult {
+    pub result: u8,
+}
+
+impl TradeResult {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("TradeResult", Kind::C1, 4, 0x3d, None);
+        writer.u8(3, self.result);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x3d, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "TradeResult", 4)?;
+        let result = reader.u8(3);
+        Ok(Some(Self { result }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeZenOffer {
+    pub zen: u32,
+}
+
+impl TradeZenOffer {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("TradeZenOffer", Kind::C1, 8, 0x3a, Some(0x00));
+        writer.u32_le(4, self.zen);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x3a, Some(0x00)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "TradeZenOffer", 8)?;
+        let zen = reader.u32_le(4);
+        Ok(Some(Self { zen }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeZenResult;
+
+impl TradeZenResult {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let writer = Writer::new("TradeZenResult", Kind::C1, 4, 0x3a, Some(0x01));
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x3a, Some(0x01)) {
+            return Ok(None);
+        }
+        let _reader = Reader::exact(packet, "TradeZenResult", 4)?;
+        Ok(Some(Self))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VaultClosed;
 
 impl VaultClosed {
@@ -1742,6 +2041,11 @@ pub enum ClientMessage {
     SelectCharacter(SelectCharacter),
     SellItem(SellItem),
     TalkToNpc(TalkToNpc),
+    TradeAnswer(TradeAnswer),
+    TradeCancel(TradeCancel),
+    TradeConfirm(TradeConfirm),
+    TradeInvite(TradeInvite),
+    TradeZenOffer(TradeZenOffer),
     VaultPinAction(VaultPinAction),
     VaultZenRequest(VaultZenRequest),
     Walk(Walk),
@@ -1749,7 +2053,7 @@ pub enum ClientMessage {
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 23] = [
+const CLIENT_READERS: [ClientReader; 28] = [
     |packet, _| Ok(ActionRequest::read(packet)?.map(ClientMessage::ActionRequest)),
     |packet, _| Ok(BuyItem::read(packet)?.map(ClientMessage::BuyItem)),
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
@@ -1775,6 +2079,11 @@ const CLIENT_READERS: [ClientReader; 23] = [
     |packet, client_encoding| Ok(SelectCharacter::read(packet, client_encoding)?.map(ClientMessage::SelectCharacter)),
     |packet, _| Ok(SellItem::read(packet)?.map(ClientMessage::SellItem)),
     |packet, _| Ok(TalkToNpc::read(packet)?.map(ClientMessage::TalkToNpc)),
+    |packet, _| Ok(TradeAnswer::read(packet)?.map(ClientMessage::TradeAnswer)),
+    |packet, _| Ok(TradeCancel::read(packet)?.map(ClientMessage::TradeCancel)),
+    |packet, _| Ok(TradeConfirm::read(packet)?.map(ClientMessage::TradeConfirm)),
+    |packet, _| Ok(TradeInvite::read(packet)?.map(ClientMessage::TradeInvite)),
+    |packet, _| Ok(TradeZenOffer::read(packet)?.map(ClientMessage::TradeZenOffer)),
     |packet, _| {
         if wire::is(packet, Kind::C3, 0x83, None) {
             return Ok(Some(ClientMessage::VaultPinAction(VaultPinAction::read(packet)?)));
