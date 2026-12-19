@@ -266,6 +266,16 @@ Se repitió la carga espaciada en la misma línea de base para medir el apagado.
 
 Con 800, la suma de revisiones pasó de 2073 justo antes de pedir el cierre a 2873 después. Con 3000 pasó de 8079 a 11.091. Esas diferencias pueden incluir escrituras periódicas que terminan durante el apagado. Queda repetir las mediciones de carga y vaciado con las interacciones nuevas y completar los cortes de la matriz de fallas. [Tarea 18 de la etapa 3](../planes/2026-12-17-etapa-3-items-y-guardado.md#18-medir-las-caídas-y-el-costo)
 
+Con `DATABASE_URL` apuntando a PostgreSQL descartable, ejecutar cada carga por separado. La prueba de dos lectores comprueba los ecos y el guardado final en una corrida corta.
+
+```sh
+cargo test --release --locked -p mu-world --test load sparse_save_and_drain_smoke -- --exact --nocapture
+cargo test --release --locked -p mu-world --test load encrypted_800_periodic_save_baseline -- --ignored --exact --nocapture
+cargo test --release --locked -p mu-world --test load encrypted_3000_periodic_save_baseline -- --ignored --exact --nocapture
+```
+
+El diagnóstico de guardado periódico mide cuánto pasó desde el vencimiento hasta que se recibió la confirmación de una escritura, incluidos los reintentos. El máximo observado cubre las escrituras confirmadas durante la corrida. La suma de revisiones en PostgreSQL y los registros de demora se recogen en ventanas independientes.
+
 ### Anillos del guerrero
 
 La tabla base identifica el ítem 13,20 como Wizard’s Ring. El [nombre que muestra el cliente](https://github.com/EmaNLJN/mu-online-reverse-lab/blob/9f83b4c7/analysis/mainexe/functions/ghidra/handlers/005b1c70_FUN_005b1c70.c#L130-L145) cambia con el nivel. El servidor codifica 436 y el cliente 6676. Las entradas 922 y 928 de Text.bmd dicen «Anel de Guerreiro». Se verificaron [los textos y los umbrales](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15/client-research/mainexe-vmxp-c32bbd5f/decompiled/functions/005b2aa0_FUN_005b2aa0.asm#L2488-L2545) y [el intento de tirar](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15/client-research/mainexe-vmxp-c32bbd5f/decompiled/functions/005d8d50_FUN_005d8d50.asm#L7237-L7336) en las dos imágenes de main.exe. Los niveles fijos 1 y 2 corresponden a 40 y 80 respectivamente. La [regla de equipamiento](https://github.com/EmaNLJN/MyDLL-Research/blob/56a39acd/clean-mydll/src/game/items/item_rules.cpp#L63-L91) fija 94 para ambos dedos.
