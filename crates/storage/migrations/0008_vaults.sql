@@ -53,13 +53,15 @@ ALTER TABLE item_history_entries
         (kind = 'created' AND num_nonnulls(from_character_id, from_location, from_slot, from_vault_id,
             from_ground_world_id, from_ground_run_id, from_ground_map, from_ground_x, from_ground_y) = 0)
         OR (kind <> 'created' AND (
-            (num_nonnulls(from_character_id, from_location, from_slot) = 3 AND from_vault_id IS NULL
+            (num_nonnulls(from_character_id, from_location, from_slot) = 3
+             AND from_location IN ('equipment', 'inventory') AND from_vault_id IS NULL
              AND num_nonnulls(from_ground_world_id, from_ground_run_id, from_ground_map, from_ground_x, from_ground_y) = 0)
             OR (num_nonnulls(from_character_id, from_location, from_slot) = 0 AND from_vault_id IS NULL
              AND num_nonnulls(from_ground_world_id, from_ground_run_id, from_ground_map, from_ground_x, from_ground_y) = 5
              AND from_ground_map BETWEEN 0 AND 255 AND from_ground_x BETWEEN 0 AND 255
              AND from_ground_y BETWEEN 0 AND 255)
-            OR (from_character_id IS NULL AND from_location = 'vault' AND from_slot IS NOT NULL
+            OR (from_character_id IS NULL AND from_location IS NOT NULL AND from_location = 'vault'
+             AND from_slot IS NOT NULL
              AND from_slot BETWEEN 0 AND 119
              AND from_vault_id IS NOT NULL
              AND num_nonnulls(from_ground_world_id, from_ground_run_id, from_ground_map, from_ground_x, from_ground_y) = 0)
@@ -69,12 +71,14 @@ ALTER TABLE item_history_entries
         (kind IN ('destroyed', 'purged') AND num_nonnulls(to_character_id, to_location, to_slot, to_vault_id,
             to_ground_world_id, to_ground_run_id, to_ground_map, to_ground_x, to_ground_y) = 0)
         OR (kind NOT IN ('destroyed', 'purged') AND (
-            (num_nonnulls(to_character_id, to_location, to_slot) = 3 AND to_vault_id IS NULL
+            (num_nonnulls(to_character_id, to_location, to_slot) = 3
+             AND to_location IN ('equipment', 'inventory') AND to_vault_id IS NULL
              AND num_nonnulls(to_ground_world_id, to_ground_run_id, to_ground_map, to_ground_x, to_ground_y) = 0)
             OR (num_nonnulls(to_character_id, to_location, to_slot) = 0 AND to_vault_id IS NULL
              AND num_nonnulls(to_ground_world_id, to_ground_run_id, to_ground_map, to_ground_x, to_ground_y) = 5
              AND to_ground_map BETWEEN 0 AND 255 AND to_ground_x BETWEEN 0 AND 255 AND to_ground_y BETWEEN 0 AND 255)
-            OR (to_character_id IS NULL AND to_location = 'vault' AND to_slot IS NOT NULL
+            OR (to_character_id IS NULL AND to_location IS NOT NULL AND to_location = 'vault'
+             AND to_slot IS NOT NULL
              AND to_slot BETWEEN 0 AND 119
              AND to_vault_id IS NOT NULL
              AND num_nonnulls(to_ground_world_id, to_ground_run_id, to_ground_map, to_ground_x, to_ground_y) = 0)
