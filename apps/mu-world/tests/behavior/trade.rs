@@ -512,3 +512,48 @@ async fn open_vault_and_accepted_trade_are_exclusive(pool: PgPool) {
         [0xc3, 8, 0x30, 2, 0, 0, 0, 0]
     );
 }
+
+#[sqlx::test]
+async fn busy_trade_replies_identify_the_target_and_which_side_is_busy(pool: PgPool) {
+    use crate::login::start;
+    use crate::world::{Player, seed};
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    seed(&pool, "Second", "Watcher", [178, 117]).await;
+    seed(&pool, "Third", "Visitor", [179, 116]).await;
+    let running = start(&pool, "trade-busy-results", "", |config| config).await;
+    let mut first = Player::login(&running, "Player", false).await;
+    let mut second = Player::login(&running, "Second", false).await;
+    let mut third = Player::login(&running, "Third", false).await;
+    first.enter("Knight", OPEN_CELL).await;
+    second.enter("Watcher", [178, 117]).await;
+    third.enter("Visitor", [179, 116]).await;
+    first
+        .client
+        .send(Packet::encrypted_short(0x36, &second.key).unwrap())
+        .await;
+    next_code(&mut second.client, 0x36).await;
+    third
+        .client
+        .send(Packet::encrypted_short(0x36, &second.key).unwrap())
+        .await;
+    let busy_target = next_code(&mut third.client, 0x37).await;
+    assert_eq!(
+        busy_target.as_bytes(),
+        [
+            0xc1, 20, 0x37, 2, b'W', b'a', b't', b'c', b'h', b'e', b'r', 0, 0, 0, 0, 0, 0, 0, 0, 0
+        ]
+    );
+    first
+        .client
+        .send(Packet::encrypted_short(0x36, &third.key).unwrap())
+        .await;
+    let busy_self = next_code(&mut first.client, 0x37).await;
+    assert_eq!(
+        busy_self.as_bytes(),
+        [
+            0xc1, 20, 0x37, 3, b'V', b'i', b's', b'i', b't', b'o', b'r', 0, 0, 0, 0, 0, 0, 0, 0, 0
+        ]
+    );
+    second.client.send(Packet::short(0x37, &[0]).unwrap()).await;
+    assert_eq!(next_code(&mut first.client, 0x37).await.as_bytes()[3], 0);
+}

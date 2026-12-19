@@ -457,11 +457,59 @@ impl Simulation {
             Attachment::Online(connection) if connection.index == target && !connection.outbox.is_closed() => Some(id),
             _ => None,
         });
+        if let Some(peer) = peer
+            && self.trade_connection_matches(player, index, &outbox)
+            && peer != player
+            && self.nearby(player, peer)
+            && self.reply_trade_busy(player, peer, &outbox)
+        {
+            let _ = reply.send(false);
+            return;
+        }
         let invited = self.bound(player, index, &outbox)
             && peer.is_some_and(|peer| self.invite_trade(player, index, peer, target));
         if reply.send(invited).is_err() && invited {
             self.cancel_trade(player);
         }
+    }
+
+    fn trade_connection_matches(&self, player: PlayerId, index: u16, outbox: &Outbox) -> bool {
+        self.clients.get(&player).is_some_and(|client| {
+            matches!(&client.attachment, Attachment::Online(connection)
+                if connection.index == index && !connection.outbox.is_closed()
+                    && connection.outbox.same_connection(outbox))
+        })
+    }
+
+    fn trade_busy(&self, player: PlayerId) -> bool {
+        self.trades.participants(player).is_some()
+            || self.clients.get(&player).is_some_and(|client| {
+                matches!(&client.attachment, Attachment::Online(connection) if connection.interaction.is_some())
+            })
+    }
+
+    fn reply_trade_busy(&self, player: PlayerId, peer: PlayerId, outbox: &Outbox) -> bool {
+        let result = if self.trade_busy(player) {
+            3
+        } else if self.trade_busy(peer) {
+            2
+        } else {
+            return false;
+        };
+        let Some(target) = self.clients.get(&peer) else {
+            return false;
+        };
+        if let Ok(packet) = (protocol::profiles::webzen_1_02i::game::TradeAnswerResult {
+            result,
+            name: target.name.clone(),
+            level: 0,
+            guild: 0,
+        })
+        .write(self.limits.text_encoding)
+        {
+            let _ = outbox.push(packet);
+        }
+        true
     }
 
     fn unmanaged_trade(&self, player: PlayerId) -> bool {
