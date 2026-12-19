@@ -4,7 +4,7 @@ use storage::{AccountId, AfterSave, PositionSave, Recovery, SaveResult, SessionT
 use tokio::sync::{Mutex, MutexGuard};
 use tracing::warn;
 
-use super::{Account, IdlePosition, OwnerState, Played, Presence, database_deadline};
+use super::{Account, IdlePosition, OwnerState, Played, Presence, SaveTiming, database_deadline};
 use crate::presence::Playing;
 
 // Give a walk one turn to release its guard without waiting behind an exit doing SQL.
@@ -132,11 +132,10 @@ impl Presence {
         account: &Weak<Account>,
         token: SessionToken,
         played: Arc<Played>,
-        idle: IdlePosition,
-        deadline: tokio::time::Instant,
+        timing: SaveTiming,
     ) -> Result<bool, StorageError> {
         let outcome = self
-            .save_checkpoint(&played, token, AfterSave::KeepPlaying, idle, Some(deadline))
+            .save_checkpoint(&played, token, AfterSave::KeepPlaying, timing)
             .await?;
         let ownership = Ownership::from(outcome);
         if matches!(ownership, Ownership::Current | Ownership::Unresolved) {
@@ -199,8 +198,10 @@ impl Presence {
                 played,
                 session.token,
                 AfterSave::KeepPlaying,
-                IdlePosition::Verify,
-                None,
+                SaveTiming {
+                    idle: IdlePosition::Verify,
+                    deadline: None,
+                },
             )
             .await?;
         Ok(outcome.into())

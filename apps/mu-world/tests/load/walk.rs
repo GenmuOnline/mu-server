@@ -40,17 +40,22 @@ impl Walks {
     }
 }
 
-pub(super) async fn walking(
-    mut player: Player,
-    start: watch::Receiver<Option<Instant>>,
-    mode: Mode,
-    index: usize,
-    steps: u32,
-    sparse: bool,
-    name: String,
-    stopping: Arc<AtomicBool>,
-    ready: Option<mpsc::UnboundedSender<(usize, usize)>>,
-) -> Walks {
+#[derive(Clone)]
+pub(super) struct WalkControl {
+    pub(super) sparse: bool,
+    pub(super) stopping: Arc<AtomicBool>,
+    pub(super) ready: Option<mpsc::UnboundedSender<(usize, usize)>>,
+}
+
+pub(super) struct WalkPlan {
+    pub(super) mode: Mode,
+    pub(super) index: usize,
+    pub(super) steps: u32,
+    pub(super) name: String,
+    pub(super) control: WalkControl,
+}
+
+pub(super) async fn walking(mut player: Player, start: watch::Receiver<Option<Instant>>, plan: WalkPlan) -> Walks {
     let mut walks = Walks {
         entered: 1,
         ..Walks::default()
@@ -59,13 +64,13 @@ pub(super) async fn walking(
         walks.disconnected = 1;
         return walks;
     };
-    let step = if sparse { SPARSE_STEP } else { STEP };
-    let mut ticks = time::interval_at(start + stagger(index, step), step);
+    let step = if plan.control.sparse { SPARSE_STEP } else { STEP };
+    let mut ticks = time::interval_at(start + stagger(plan.index, step), step);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let end = start + step * steps;
-    match mode {
-        Mode::Reading => read_while_walking(player, ticks, steps, end, walks, sparse, name, stopping, ready).await,
-        Mode::Nonreading => walk_without_reading(player, ticks, steps, end, walks).await,
+    let end = start + step * plan.steps;
+    match plan.mode {
+        Mode::Reading => read_while_walking(player, ticks, end, walks, plan).await,
+        Mode::Nonreading => walk_without_reading(player, ticks, plan.steps, end, walks).await,
     }
 }
 
@@ -102,24 +107,19 @@ async fn warmup(
 async fn read_while_walking(
     mut player: Player,
     mut ticks: Interval,
-    steps: u32,
     end: Instant,
     mut walks: Walks,
-    sparse: bool,
-    name: String,
-    stopping: Arc<AtomicBool>,
-    ready: Option<mpsc::UnboundedSender<(usize, usize)>>,
+    mut plan: WalkPlan,
 ) -> Walks {
-    let mut ready = ready;
     let mut outstanding = VecDeque::new();
     let mut ordinal = 0;
     loop {
         tokio::select! {
-            () = time::sleep_until(end + GRACE), if sparse && ready.is_some() => {
-                ready.take().unwrap().send((walks.sent, walks.echoes.len())).expect("report pre-drain echoes");
+            () = time::sleep_until(end + GRACE), if plan.control.sparse && plan.control.ready.is_some() => {
+                plan.control.ready.take().unwrap().send((walks.sent, walks.echoes.len())).expect("report pre-drain echoes");
             }
-            () = time::sleep_until(end + GRACE), if !sparse => return walks,
-            _ = ticks.tick(), if ordinal < usize::try_from(steps).unwrap() && Instant::now() < end => {
+            () = time::sleep_until(end + GRACE), if !plan.control.sparse => return walks,
+            _ = ticks.tick(), if ordinal < usize::try_from(plan.steps).unwrap() && Instant::now() < end => {
                 if Instant::now() >= end { continue; }
                 let Ok(expected) = player.walk(ordinal).await else { break };
                 outstanding.push_back(expected);
@@ -132,8 +132,8 @@ async fn read_while_walking(
             }
         }
     }
-    walks.disconnected = usize::from(!stopping.load(Ordering::SeqCst));
-    walks.final_cells.push((name, player.cell.x, player.cell.y));
+    walks.disconnected = usize::from(!plan.control.stopping.load(Ordering::SeqCst));
+    walks.final_cells.push((plan.name, player.cell.x, player.cell.y));
     walks
 }
 
@@ -198,13 +198,17 @@ async fn a_nonreader_waking_after_the_walking_window_does_not_send_a_late_step()
     let walks = walking(
         player,
         start,
-        Mode::Nonreading,
-        0,
-        1,
-        false,
-        String::new(),
-        Arc::new(AtomicBool::new(false)),
-        None,
+        WalkPlan {
+            mode: Mode::Nonreading,
+            index: 0,
+            steps: 1,
+            name: String::new(),
+            control: WalkControl {
+                sparse: false,
+                stopping: Arc::new(AtomicBool::new(false)),
+                ready: None,
+            },
+        },
     )
     .await;
     assert_eq!(walks.sent, 0);
