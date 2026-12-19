@@ -3,14 +3,13 @@ use protocol::profiles::webzen_1_02i::game::{MoveItem, MoveItemResult, VaultZenR
 use runtime::{CloseReason, Flow};
 use storage::{
     VaultBalanceChange, VaultChange, VaultFeeSource, VaultItemExpectation, VaultItemLocation, VaultItemMove,
-    VaultOperation, VaultOperationOutcome, VaultOperationResult,
+    VaultOperation, VaultOperationOutcome,
 };
 
 use super::{Playing, PlayingService, clear_vault_pending, vault_item_instance};
 use crate::character_inventory::CharacterItem;
 use crate::presence::PresenceSession;
 use crate::profile::items::{Item, inventory_bytes};
-use tracing::error;
 
 struct PlannedItem {
     id: storage::ItemId,
@@ -56,7 +55,8 @@ impl PlayingService {
             zen: u64::from(snapshot.vault_zen),
             has_pin: lease.has_pin,
         };
-        if self.vault_packets(playing, summary, snapshot.clone()).is_none()
+        if snapshot.has_pin != lease.has_pin
+            || self.vault_packets(playing, summary, &snapshot).is_none()
             || !lease.is_current()
             || snapshot.items_locked
         {
@@ -65,7 +65,7 @@ impl PlayingService {
         let Some(item) = plan_item(self, &snapshot, &request) else {
             return rejected_move();
         };
-        let Some((balances, fee, fee_source)) = item_fee(playing, &snapshot, withdrawing, lease.has_pin) else {
+        let Some((balances, fee, fee_source)) = item_fee(playing, &snapshot, withdrawing) else {
             return rejected_move();
         };
         let id = match self.query(self.database.new_operation_id()).await {
@@ -74,10 +74,14 @@ impl PlayingService {
         };
         let operation = move_operation(id, &snapshot, &item, balances, fee, fee_source);
         let operation_id = operation.id;
-        let outcome = match apply_item_operation(presence, playing, &lease, snapshot.clone(), operation).await {
-            Ok(outcome) => outcome,
-            Err(flow) => return flow,
-        };
+        let outcome =
+            match PlayingService::apply_guarded_vault_operation(presence, playing, &lease, snapshot.clone(), operation)
+                .await
+            {
+                Ok(Some(outcome)) => outcome,
+                Ok(None) => return rejected_move(),
+                Err(flow) => return flow,
+            };
         if outcome != VaultOperationOutcome::Applied {
             clear_vault_pending(playing, operation_id);
             return rejected_move();
@@ -96,7 +100,13 @@ impl PlayingService {
         ) {
             return Flow::Close(CloseReason::Refused);
         }
-        send_item_result(request.target_slot, item.bytes, balances, snapshot.vault_zen)
+        send_item_result(
+            request.target_slot,
+            if withdrawing { 0 } else { 2 },
+            item.bytes,
+            balances,
+            snapshot.vault_zen,
+        )
     }
 }
 
@@ -147,7 +157,6 @@ fn item_fee(
     playing: &Playing,
     snapshot: &storage::VaultOperationSnapshot,
     withdrawing: bool,
-    has_pin: bool,
 ) -> Option<(VaultBalanceChange, u32, Option<VaultFeeSource>)> {
     let unchanged = VaultBalanceChange {
         expected_carried: snapshot.carried_zen,
@@ -158,7 +167,7 @@ fn item_fee(
     if !withdrawing {
         return Some((unchanged, 0, None));
     }
-    let fee = game::VaultFee::withdrawal(playing.level, true, has_pin);
+    let fee = game::VaultFee::withdrawal(playing.level, true, snapshot.has_pin);
     let transfer = game::VaultTransfer::withdraw_item(snapshot.carried_zen, snapshot.vault_zen, fee).ok()?;
     let source = match transfer.fee_source() {
         game::VaultFeeSource::Carried => VaultFeeSource::Carried,
@@ -174,55 +183,6 @@ fn item_fee(
         fee.amount(),
         Some(source),
     ))
-}
-
-async fn apply_item_operation(
-    presence: &PresenceSession,
-    playing: &Playing,
-    lease: &crate::world_thread::VaultWindowLease,
-    snapshot: storage::VaultOperationSnapshot,
-    operation: VaultOperation,
-) -> Result<VaultOperationOutcome, Flow> {
-    let operation_id = operation.id;
-    let pending_operation = operation.clone();
-    {
-        let mut state = playing
-            .inventory
-            .state
-            .lock()
-            .map_err(|_| Flow::Close(CloseReason::Refused))?;
-        if state.vault_pending.is_some() || state.zen != u64::from(snapshot.carried_zen) {
-            return Err(Flow::Close(CloseReason::Refused));
-        }
-        state.vault_pending = Some(operation.clone());
-    }
-    let guard = lease.guard();
-    let expected = snapshot;
-    let applied = presence
-        .apply_vault_operation(operation, move |current| {
-            guard.load(std::sync::atomic::Ordering::Acquire) && current == &expected
-        })
-        .await;
-    match applied {
-        Ok(VaultOperationResult::Resolved(outcome)) => Ok(outcome),
-        Ok(VaultOperationResult::NotPlaying | VaultOperationResult::VaultNotSelected) => {
-            clear_vault_pending(playing, operation_id);
-            Err(Flow::Close(CloseReason::Refused))
-        }
-        Ok(VaultOperationResult::IdConflict) => Err(Flow::Close(CloseReason::Refused)),
-        Err(problem) => {
-            error!(%problem, "vault item operation failed; resolving receipt");
-            match presence.recover_vault_operation(&pending_operation).await {
-                Ok(storage::VaultOperationRecovery::Resolved(outcome)) => Ok(outcome),
-                Ok(storage::VaultOperationRecovery::NoReceipt) if lease.is_current() => {
-                    clear_vault_pending(playing, operation_id);
-                    Err(rejected_move())
-                }
-                Ok(storage::VaultOperationRecovery::NoReceipt) => Err(Flow::Close(CloseReason::Refused)),
-                Ok(storage::VaultOperationRecovery::IdConflict) | Err(_) => Err(Flow::Close(CloseReason::Refused)),
-            }
-        }
-    }
 }
 
 fn install_item(
@@ -278,9 +238,9 @@ fn install_item(
     true
 }
 
-fn send_item_result(slot: u8, bytes: [u8; 7], balances: VaultBalanceChange, prior_vault: u32) -> Flow {
+fn send_item_result(slot: u8, result: u8, bytes: [u8; 7], balances: VaultBalanceChange, prior_vault: u32) -> Flow {
     let Ok(item_result) = (MoveItemResult {
-        result: 0,
+        result,
         slot,
         item: bytes.to_vec(),
     })
@@ -302,9 +262,9 @@ fn send_item_result(slot: u8, bytes: [u8; 7], balances: VaultBalanceChange, prio
     Flow::Reply(packets)
 }
 
-fn plan_item<'a>(
+fn plan_item(
     service: &PlayingService,
-    snapshot: &'a storage::VaultOperationSnapshot,
+    snapshot: &storage::VaultOperationSnapshot,
     request: &MoveItem,
 ) -> Option<PlannedItem> {
     let (source, target) = match (request.source_container, request.target_container) {

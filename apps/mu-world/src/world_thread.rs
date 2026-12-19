@@ -302,14 +302,18 @@ impl WorldHandle {
         result.await.ok().flatten()
     }
 
-    pub(crate) async fn set_vault_unlocked(&self, player: PlayerId, player_index: u16, unlocked: bool) -> bool {
-        self.vault_control(player, player_index, VaultControl::SetUnlocked { unlocked })
-            .await
-    }
-
-    pub(crate) async fn check_vault_open(&self, player: PlayerId, player_index: u16, require_unlocked: bool) -> bool {
-        self.vault_control(player, player_index, VaultControl::CheckOpen { require_unlocked })
-            .await
+    pub(crate) async fn set_vault_state(&self, lease: &VaultWindowLease, unlocked: bool, has_pin: bool) -> bool {
+        self.vault_control(
+            lease.player,
+            lease.player_index,
+            VaultControl::SetState {
+                position: lease.position,
+                valid: Arc::clone(&lease.valid),
+                unlocked,
+                has_pin,
+            },
+        )
+        .await
     }
 
     pub(crate) async fn cancel_vault_open(&self, player: PlayerId, player_index: u16, npc_index: u16) {
@@ -567,11 +571,11 @@ pub enum VaultControl {
         unlocked: bool,
         has_pin: bool,
     },
-    SetUnlocked {
+    SetState {
+        position: VaultPosition,
+        valid: Arc<AtomicBool>,
         unlocked: bool,
-    },
-    CheckOpen {
-        require_unlocked: bool,
+        has_pin: bool,
     },
     CancelOpen {
         npc_index: u16,
@@ -601,6 +605,7 @@ impl Drop for ActiveVault {
 pub struct VaultWindowLease {
     movement: u64,
     player: PlayerId,
+    player_index: u16,
     world: WorldHandle,
     valid: Arc<AtomicBool>,
     pub(crate) position: VaultPosition,
@@ -1001,18 +1006,23 @@ impl Simulation {
                     false
                 }
             }
-            VaultControl::SetUnlocked { unlocked } => {
+            VaultControl::SetState {
+                position,
+                valid,
+                unlocked,
+                has_pin,
+            } => {
                 if let Some(NpcInteraction::VaultOpen(vault)) = &mut connection.interaction {
+                    if vault.position != position || !Arc::ptr_eq(&vault.valid, &valid) {
+                        return false;
+                    }
                     vault.unlocked = unlocked;
+                    vault.has_pin = has_pin;
                     true
                 } else {
                     false
                 }
             }
-            VaultControl::CheckOpen { require_unlocked } => match &connection.interaction {
-                Some(NpcInteraction::VaultOpen(vault)) => !require_unlocked || vault.unlocked,
-                _ => false,
-            },
         }
     }
 
@@ -1047,6 +1057,7 @@ impl Simulation {
         Some(VaultWindowLease {
             movement,
             player,
+            player_index: index,
             world,
             valid,
             position,

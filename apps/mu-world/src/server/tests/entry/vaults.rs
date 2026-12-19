@@ -196,6 +196,21 @@ async fn vault_pin_actions_unlock_and_set_pin_with_verified_personal_code(pool: 
         .fetch_one(&pool)
         .await?;
     assert_eq!(pin, Some(4321));
+    send(
+        &mut traveler,
+        VaultPinAction {
+            action: 2,
+            pin: 0,
+            personal_code: b"1234567\0\0\0".to_vec(),
+        }
+        .write()?,
+    )
+    .await;
+    assert_pin_reply(&mut traveler, 0).await?;
+    let pin: Option<i16> = sqlx::query_scalar("SELECT pin FROM vaults JOIN accounts ON accounts.id = vaults.account_id WHERE accounts.login_name = 'Player' AND position = 0")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(pin, None);
 
     drop(traveler);
     server.stop(WAIT).await;
@@ -272,7 +287,64 @@ async fn vault_item_withdrawal_keeps_the_uuid_validates_layout_and_charges_the_f
             .bind(&item_id)
             .fetch_one(&pool)
             .await?;
-    assert_eq!(item, (item_id, Some(character_id), Some(0), None, 18));
+    assert_eq!(item, (item_id.clone(), Some(character_id), Some(0), None, 18));
+
+    send(
+        &mut traveler,
+        MoveItem {
+            source_container: 0,
+            source_slot: 12,
+            item: item_bytes.clone(),
+            target_container: 2,
+            target_slot: 1,
+        }
+        .write()?,
+    )
+    .await;
+    let deposited = MoveItemResult::read(&receive_stage(&mut traveler, "vault item deposit").await)?
+        .ok_or("expected vault item deposit result")?;
+    assert_eq!((deposited.result, deposited.slot, deposited.item), (2, 1, item_bytes.clone()));
+    assert!(timeout(Duration::from_millis(150), traveler.next()).await.is_err());
+    let item: (Option<i64>, Option<i16>, Option<i64>, i32) =
+        sqlx::query_as("SELECT character_id, slot, vault_id, durability FROM items WHERE id = $1::uuid")
+            .bind(&item_id)
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(item, (None, Some(1), Some(vault_id), 18));
+
+    send(
+        &mut traveler,
+        VaultPinAction {
+            action: 1,
+            pin: 4321,
+            personal_code: b"1234567\0\0\0".to_vec(),
+        }
+        .write()?,
+    )
+    .await;
+    assert_pin_reply(&mut traveler, 0x0c).await?;
+    send(
+        &mut traveler,
+        MoveItem {
+            source_container: 2,
+            source_slot: 1,
+            item: item_bytes.clone(),
+            target_container: 0,
+            target_slot: 13,
+        }
+        .write()?,
+    )
+    .await;
+    let withdrawn_again = MoveItemResult::read(&receive_stage(&mut traveler, "vault item move with PIN").await)?
+        .ok_or("expected item move result")?;
+    assert_eq!((withdrawn_again.result, withdrawn_again.slot), (0, 13));
+    assert_eq!(withdrawn_again.item, item_bytes);
+    assert_zen_reply(&mut traveler, 1, 72, 0).await?;
+    let vault_state: (i64, Option<i16>) = sqlx::query_as("SELECT zen, pin FROM vaults WHERE id = $1")
+        .bind(vault_id)
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(vault_state, (72, Some(4321)));
 
     drop(traveler);
     server.stop(WAIT).await;

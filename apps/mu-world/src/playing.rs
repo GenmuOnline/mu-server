@@ -16,10 +16,10 @@ use protocol::profiles::webzen_1_02i::game::{
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow, Outbox};
 use storage::{
-    Database, Selection, StorageError, StoredCharacter, VaultBalanceChange, VaultChange, VaultContentsLoad,
-    VaultFeeSource, VaultItemLocation, VaultOpen, VaultOperation, VaultOperationOutcome, VaultOperationResult,
-    VaultPinChange, VaultPinChangeResult, VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition,
-    VaultSelection,
+    Database, GuardedVaultPinCheck, GuardedVaultPinRequest, Selection, StorageError, StoredCharacter,
+    VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource, VaultItemLocation, VaultOpen, VaultOperation,
+    VaultOperationOutcome, VaultOperationRecovery, VaultOperationResult, VaultPinChange, VaultPinChangeResult,
+    VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition, VaultSelection,
 };
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -28,10 +28,16 @@ use tracing::{error, warn};
 use crate::character_inventory::{CharacterInventory, InventoryLoadError, SharedInventory};
 use crate::config::Config;
 use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, settings_packet};
-use crate::profile::items::appearance_equipment;
+use crate::profile::items::{Item, appearance_equipment, inventory_bytes};
 use crate::profile::{direction, name_fits};
 
 mod vault_transfer;
+
+pub(crate) struct VerifiedVaultPinAction {
+    pub(crate) action: protocol::profiles::webzen_1_02i::game::VaultPinAction,
+    pub(crate) personal_code_verified: bool,
+}
+
 use crate::session::PlayerSlot;
 use crate::world_thread::{PlayerPosition, ToWorld, WorldHandle};
 
@@ -324,7 +330,7 @@ impl PlayingService {
                 return flow;
             }
         };
-        let packets = match self.vault_packets(playing, summary, contents) {
+        let packets = match self.vault_packets(playing, summary, &contents) {
             Some(packets) => packets,
             None => {
                 self.world.cancel_vault_open(playing.player, index, npc_index).await;
@@ -332,7 +338,8 @@ impl PlayingService {
                 return Flow::Ignore;
             }
         };
-        self.world
+        let published = self
+            .world
             .publish_vault(
                 playing.player,
                 index,
@@ -343,6 +350,9 @@ impl PlayingService {
                 summary.has_pin,
             )
             .await;
+        if !published {
+            self.world.cancel_vault_open(playing.player, index, npc_index).await;
+        }
         Flow::Ignore
     }
 
@@ -350,86 +360,102 @@ impl PlayingService {
         &self,
         presence: &PresenceSession,
         playing: &Playing,
-        player_index: u16,
-        action: protocol::profiles::webzen_1_02i::game::VaultPinAction,
-        personal_code_verified: bool,
+        lease: &crate::world_thread::VaultWindowLease,
+        verified: VerifiedVaultPinAction,
     ) -> Flow {
-        let Some(lease) = self
-            .world
-            .reserve_vault_action(playing.player, player_index, false)
-            .await
-        else {
-            return Flow::Ignore;
+        let result = match verified.action.action {
+            0 => match self
+                .check_vault_pin(presence, playing, lease, verified.action.pin)
+                .await
+            {
+                Ok(result) => result,
+                Err(flow) => return flow,
+            },
+            1 | 2 => match self.change_vault_pin(presence, playing, lease, verified).await {
+                Ok(result) => result,
+                Err(flow) => return flow,
+            },
+            _ => 0x0b,
         };
-        let summary = match self.query(presence.open_selected_vault(self.vault_extra_count)).await {
-            Ok(VaultOpen::Opened(summary)) if summary.position == lease.position => summary,
-            Ok(VaultOpen::Opened(_)) => return Flow::Ignore,
-            Ok(VaultOpen::SessionGone | VaultOpen::PositionUnavailable) => return Flow::Ignore,
-            Err(flow) => return flow,
-        };
-        let mut result = 0x0b;
-        match action.action {
-            0 => {
-                let check = VaultPinCheck {
-                    position: summary.position,
-                    extra_count: self.vault_extra_count,
-                    pin: action.pin,
-                };
-                match self.query(presence.check_vault_pin(check)).await {
-                    Ok(VaultPinCheckResult::NoPin) => {
-                        if lease.is_current() && self.world.set_vault_unlocked(playing.player, player_index, true).await
-                        {
-                            result = 0x00;
-                        }
-                    }
-                    Ok(VaultPinCheckResult::Unlocked) => {
-                        if lease.is_current() && self.world.set_vault_unlocked(playing.player, player_index, true).await
-                        {
-                            result = 0x0c;
-                        }
-                    }
-                    Ok(VaultPinCheckResult::WrongPin | VaultPinCheckResult::InvalidPin) => result = 0x0a,
-                    Ok(_) => return Flow::Ignore,
-                    Err(flow) => return flow,
-                }
-            }
-            1 | 2 => {
-                if !lease.unlocked || !lease.is_current() {
-                    result = 0x0b;
-                } else {
-                    let change = if action.action == 1 {
-                        if !valid_vault_pin(action.pin) {
-                            return reply(VaultPinResult { result: 0x0b }.write());
-                        }
-                        VaultPinChange::Set(action.pin)
-                    } else {
-                        VaultPinChange::Remove
-                    };
-                    match self
-                        .query(presence.update_vault_pin(VaultPinRequest {
-                            position: summary.position,
-                            extra_count: self.vault_extra_count,
-                            change,
-                            personal_code_verified,
-                            vault_unlocked: true,
-                        }))
-                        .await
-                    {
-                        Ok(VaultPinChangeResult::Changed) => result = 0x0c,
-                        Ok(VaultPinChangeResult::Unauthorized) => result = 0x0d,
-                        Ok(VaultPinChangeResult::Locked) => result = 0x0b,
-                        Ok(VaultPinChangeResult::InvalidPin) => result = 0x0b,
-                        Ok(_) => return Flow::Ignore,
-                        Err(flow) => return flow,
-                    }
-                }
-            }
-            _ => result = 0x0b,
-        }
         if !lease.is_current() {
             return Flow::Ignore;
         }
         reply(VaultPinResult { result }.write())
+    }
+
+    async fn check_vault_pin(
+        &self,
+        presence: &PresenceSession,
+        playing: &Playing,
+        lease: &crate::world_thread::VaultWindowLease,
+        pin: u16,
+    ) -> Result<u8, Flow> {
+        let authorization = GuardedVaultPinCheck {
+            character: playing.inventory.character,
+            check: VaultPinCheck {
+                position: lease.position,
+                extra_count: self.vault_extra_count,
+                pin,
+            },
+        };
+        let guard = lease.guard();
+        match self
+            .query(presence.check_vault_pin_guarded(authorization, move || guard.load(Ordering::Acquire)))
+            .await?
+        {
+            VaultPinCheckResult::NoPin | VaultPinCheckResult::Unlocked => {
+                if !lease.is_current() || !self.world.set_vault_state(lease, true, lease.has_pin).await {
+                    return Err(Flow::Ignore);
+                }
+                Ok(if lease.has_pin { 0x0c } else { 0 })
+            }
+            VaultPinCheckResult::WrongPin | VaultPinCheckResult::InvalidPin => Ok(0x0a),
+            _ => Err(Flow::Ignore),
+        }
+    }
+
+    async fn change_vault_pin(
+        &self,
+        presence: &PresenceSession,
+        playing: &Playing,
+        lease: &crate::world_thread::VaultWindowLease,
+        verified: VerifiedVaultPinAction,
+    ) -> Result<u8, Flow> {
+        if !lease.unlocked || !lease.is_current() {
+            return Ok(0x0b);
+        }
+        let change = match verified.action.action {
+            1 if valid_vault_pin(verified.action.pin) => VaultPinChange::Set(verified.action.pin),
+            1 => return Ok(0x0b),
+            2 => VaultPinChange::Remove,
+            _ => return Ok(0x0b),
+        };
+        let has_pin = verified.action.action == 1;
+        let authorization = GuardedVaultPinRequest {
+            character: playing.inventory.character,
+            request: VaultPinRequest {
+                position: lease.position,
+                extra_count: self.vault_extra_count,
+                change,
+                personal_code_verified: verified.personal_code_verified,
+                vault_unlocked: true,
+            },
+        };
+        let guard = lease.guard();
+        let result = self
+            .query(presence.update_vault_pin_guarded(authorization, move || guard.load(Ordering::Acquire)))
+            .await?;
+        match result {
+            VaultPinChangeResult::Changed => {
+                if !lease.is_current() || !self.world.set_vault_state(lease, true, has_pin).await {
+                    return Err(Flow::Ignore);
+                }
+                Ok(if has_pin { 0x0c } else { 0 })
+            }
+            VaultPinChangeResult::Unauthorized => Ok(0x0d),
+            VaultPinChangeResult::Locked | VaultPinChangeResult::InvalidPin => Ok(0x0b),
+            _ => Err(Flow::Ignore),
+        }
     }
 
     pub(crate) async fn vault_zen_transfer(
@@ -466,10 +492,13 @@ impl PlayingService {
             zen: u64::from(snapshot.vault_zen),
             has_pin: lease.has_pin,
         };
-        if self.vault_packets(playing, summary, snapshot.clone()).is_none() || !lease.is_current() {
+        if snapshot.has_pin != lease.has_pin
+            || self.vault_packets(playing, summary, &snapshot).is_none()
+            || !lease.is_current()
+        {
             return vault_zen_reply(0, 0, 0);
         }
-        let fee = VaultFee::withdrawal(playing.level, true, lease.has_pin);
+        let fee = VaultFee::withdrawal(playing.level, true, snapshot.has_pin);
         let transfer = if withdrawing {
             VaultTransfer::withdraw(snapshot.carried_zen, snapshot.vault_zen, request.amount, fee)
         } else {
@@ -514,40 +543,14 @@ impl PlayingService {
             },
             change,
         };
-        {
-            let Ok(mut state) = playing.inventory.state.lock() else {
-                return Flow::Close(CloseReason::Refused);
+        let outcome =
+            match Self::apply_guarded_vault_operation(presence, playing, &lease, snapshot.clone(), operation).await {
+                Ok(Some(outcome)) => outcome,
+                Ok(None) => return vault_zen_reply(0, 0, 0),
+                Err(flow) => return flow,
             };
-            if state.vault_pending.is_some() || state.zen != u64::from(snapshot.carried_zen) {
-                return Flow::Close(CloseReason::Refused);
-            }
-            state.vault_pending = Some(operation.clone());
-        }
-        let pending_id = operation.id;
-        let guard = lease.guard();
-        let expected = snapshot.clone();
-        let outcome = match presence
-            .apply_vault_operation(operation, move |current| {
-                guard.load(Ordering::Acquire)
-                    && current.character == expected.character
-                    && current.vault_position == expected.vault_position
-                    && current == &expected
-            })
-            .await
-        {
-            Ok(VaultOperationResult::Resolved(outcome)) => outcome,
-            Ok(VaultOperationResult::NotPlaying | VaultOperationResult::VaultNotSelected) => {
-                clear_vault_pending(playing, pending_id);
-                return Flow::Close(CloseReason::Refused);
-            }
-            Ok(VaultOperationResult::IdConflict) => return Flow::Close(CloseReason::Refused),
-            Err(problem) => {
-                error!(%problem, "vault Zen operation failed");
-                return Flow::Close(CloseReason::Refused);
-            }
-        };
         if outcome != VaultOperationOutcome::Applied {
-            clear_vault_pending(playing, pending_id);
+            clear_vault_pending(playing, operation_id);
             return vault_zen_reply(0, 0, 0);
         }
         if !lease.is_current() {
@@ -560,13 +563,63 @@ impl PlayingService {
             || state
                 .vault_pending
                 .as_ref()
-                .is_none_or(|pending| pending.id != pending_id)
+                .is_none_or(|pending| pending.id != operation_id)
         {
             return Flow::Close(CloseReason::Refused);
         }
         state.zen = u64::from(transfer.carried_zen());
         state.vault_pending = None;
         vault_zen_reply(1, transfer.vault_zen(), transfer.carried_zen())
+    }
+
+    pub(super) async fn apply_guarded_vault_operation(
+        presence: &PresenceSession,
+        playing: &Playing,
+        lease: &crate::world_thread::VaultWindowLease,
+        snapshot: storage::VaultOperationSnapshot,
+        operation: VaultOperation,
+    ) -> Result<Option<VaultOperationOutcome>, Flow> {
+        let operation_id = operation.id;
+        {
+            let mut state = playing
+                .inventory
+                .state
+                .lock()
+                .map_err(|_| Flow::Close(CloseReason::Refused))?;
+            if state.economic_operation_is_pending() || state.zen != u64::from(snapshot.carried_zen) {
+                return Err(Flow::Close(CloseReason::Refused));
+            }
+            state.vault_pending = Some(operation.clone());
+        }
+        let pending_operation = operation.clone();
+        let guard = lease.guard();
+        let expected = snapshot;
+        match presence
+            .apply_vault_operation(operation, move |current| {
+                guard.load(Ordering::Acquire) && current == &expected
+            })
+            .await
+        {
+            Ok(VaultOperationResult::Resolved(outcome)) => Ok(Some(outcome)),
+            Ok(VaultOperationResult::NotPlaying | VaultOperationResult::VaultNotSelected) => {
+                clear_vault_pending(playing, operation_id);
+                Err(Flow::Close(CloseReason::Refused))
+            }
+            Ok(VaultOperationResult::IdConflict) => Err(Flow::Close(CloseReason::Refused)),
+            Err(problem) => {
+                error!(%problem, "vault operation failed; resolving receipt");
+                match presence.recover_vault_operation(&pending_operation).await {
+                    Ok(VaultOperationRecovery::Resolved(outcome)) => Ok(Some(outcome)),
+                    Ok(VaultOperationRecovery::NoReceipt) if lease.is_current() => {
+                        clear_vault_pending(playing, operation_id);
+                        Ok(None)
+                    }
+                    Ok(VaultOperationRecovery::NoReceipt) | Ok(VaultOperationRecovery::IdConflict) | Err(_) => {
+                        Err(Flow::Close(CloseReason::Refused))
+                    }
+                }
+            }
+        }
     }
 
     fn vault_selection_response(&self, selected: Result<VaultSelection, StorageError>, position: u16) -> Flow {
@@ -606,97 +659,40 @@ impl PlayingService {
         &self,
         playing: &Playing,
         summary: storage::VaultSummary,
-        contents: storage::VaultOperationSnapshot,
+        contents: &storage::VaultOperationSnapshot,
     ) -> Option<Vec<Packet>> {
-        if contents.character != playing.inventory.character || contents.vault_position != summary.position {
+        if contents.character != playing.inventory.character
+            || contents.vault_position != summary.position
+            || contents.has_pin != summary.has_pin
+        {
             return None;
         }
         let state = playing.inventory.state.lock().ok()?;
-        if state.pending.is_some() || state.ground_pending.is_some() || state.vault_pending.is_some() {
+        if state.pending.is_some() || state.economic_operation_is_pending() {
             return None;
         }
-        let carried_zen = u32::try_from(contents.carried_zen).ok()?;
-        let vault_zen = u32::try_from(contents.vault_zen).ok()?;
+        let carried_zen = contents.carried_zen;
+        let vault_zen = contents.vault_zen;
         if state.zen != u64::from(carried_zen) || u64::from(vault_zen) != summary.zen {
             return None;
         }
-        let mut seen = HashSet::new();
-        let mut backpack_rows = Vec::new();
-        let mut vault_rows = Vec::new();
-        let mut items = Vec::new();
-        let mut character_item_count = 0;
+        let mut rows = VaultViewRows::default();
         for stored in &contents.items {
-            if !seen.insert(stored.id) {
-                return None;
-            }
-            let instance = vault_item_instance(stored)?;
-            let definition = self.catalog.validate_instance(&instance).ok()?;
-            if definition.size != stored.size
-                || definition.client.group != stored.client_group
-                || definition.client.number != stored.client_number
-                || definition.client.level != stored.client_level
-            {
-                return None;
-            }
-            match stored.location {
-                VaultItemLocation::Character(storage::ItemSlot::Inventory(slot)) if slot < 64 => {
-                    character_item_count += 1;
-                    let Some(current) = state.slots.get(&(slot + 12)) else {
-                        return None;
-                    };
-                    if current.id != stored.id || current.instance != instance {
-                        return None;
-                    }
-                    let origin = Grid::backpack().position(slot).ok()?;
-                    backpack_rows.push((
-                        stored.id,
-                        origin,
-                        Size {
-                            width: stored.size[0],
-                            height: stored.size[1],
-                        },
-                    ));
-                }
-                VaultItemLocation::Character(storage::ItemSlot::Equipment(slot)) if slot < 12 => {
-                    character_item_count += 1;
-                    let Some(current) = state.slots.get(&slot) else {
-                        return None;
-                    };
-                    if current.id != stored.id || current.instance != instance {
-                        return None;
-                    }
-                }
-                VaultItemLocation::Vault(slot) if slot < 120 => {
-                    let origin = Grid::vault().position(slot).ok()?;
-                    vault_rows.push((
-                        stored.id,
-                        origin,
-                        Size {
-                            width: stored.size[0],
-                            height: stored.size[1],
-                        },
-                    ));
-                    let item = crate::profile::items::inventory_bytes(crate::profile::items::Item {
-                        definition,
-                        instance: &instance,
-                    })
-                    .ok()?;
-                    items.push(protocol::profiles::webzen_1_02i::game::ContainerItemsItem {
-                        slot,
-                        item: item.to_vec(),
-                    });
-                }
-                _ => return None,
-            }
+            let entry = validate_vault_view_item(&self.catalog, &state, stored)?;
+            rows.add(stored.id, entry)?;
         }
-        if character_item_count != state.slots.len() {
+        if rows.character_items != state.slots.len() {
             return None;
         }
-        Inventory::<storage::ItemId>::from_rows(Grid::backpack(), backpack_rows).ok()?;
-        Inventory::<storage::ItemId>::from_rows(Grid::vault(), vault_rows).ok()?;
-        items.sort_by_key(|item| item.slot);
+        let mut vault_items = rows.validate_layout()?;
+        vault_items.sort_by_key(|item| item.slot);
         let window = (NpcWindow { window: 2 }).write().ok()?;
-        let items = (ContainerItems { grid: 0, items }).write().ok()?;
+        let items = (ContainerItems {
+            grid: 0,
+            items: vault_items,
+        })
+        .write()
+        .ok()?;
         let zen = (VaultZenResult {
             result: 1,
             vault_zen,
@@ -755,6 +751,109 @@ fn vault_item_instance(item: &storage::VaultItemState) -> Option<ItemInstance> {
         durability: u8::try_from(item.durability).ok()?,
         options,
     })
+}
+
+#[derive(Default)]
+struct VaultViewRows {
+    seen: HashSet<storage::ItemId>,
+    backpack: Vec<(storage::ItemId, game::inventory::Position, Size)>,
+    vault: Vec<(storage::ItemId, game::inventory::Position, Size)>,
+    vault_items: Vec<protocol::profiles::webzen_1_02i::game::ContainerItemsItem>,
+    character_items: usize,
+}
+
+enum VaultViewEntry {
+    Backpack(storage::ItemId, game::inventory::Position, Size),
+    Equipment,
+    Vault(
+        storage::ItemId,
+        game::inventory::Position,
+        Size,
+        protocol::profiles::webzen_1_02i::game::ContainerItemsItem,
+    ),
+}
+
+impl VaultViewRows {
+    fn add(&mut self, id: storage::ItemId, entry: VaultViewEntry) -> Option<()> {
+        if !self.seen.insert(id) {
+            return None;
+        }
+        match entry {
+            VaultViewEntry::Backpack(id, position, size) => {
+                self.backpack.push((id, position, size));
+                self.character_items += 1;
+            }
+            VaultViewEntry::Equipment => self.character_items += 1,
+            VaultViewEntry::Vault(id, position, size, packet) => {
+                self.vault.push((id, position, size));
+                self.vault_items.push(packet);
+            }
+        }
+        Some(())
+    }
+
+    fn validate_layout(&self) -> Option<Vec<protocol::profiles::webzen_1_02i::game::ContainerItemsItem>> {
+        Inventory::<storage::ItemId>::from_rows(Grid::backpack(), self.backpack.clone()).ok()?;
+        Inventory::<storage::ItemId>::from_rows(Grid::vault(), self.vault.clone()).ok()?;
+        Some(self.vault_items.clone())
+    }
+}
+
+fn validate_vault_view_item(
+    catalog: &ItemCatalog,
+    state: &CharacterInventory,
+    stored: &storage::VaultItemState,
+) -> Option<VaultViewEntry> {
+    let instance = vault_item_instance(stored)?;
+    let definition = catalog.validate_instance(&instance).ok()?;
+    if definition.size != stored.size
+        || definition.client.group != stored.client_group
+        || definition.client.number != stored.client_number
+        || definition.client.level != stored.client_level
+    {
+        return None;
+    }
+    let size = Size {
+        width: stored.size[0],
+        height: stored.size[1],
+    };
+    match stored.location {
+        VaultItemLocation::Character(storage::ItemSlot::Inventory(slot)) if slot < 64 => {
+            let wire = crate::character_inventory::wire_slot(storage::ItemSlot::Inventory(slot)).ok()?;
+            let current = state.slots.get(&wire)?;
+            if current.id != stored.id || current.instance != instance {
+                return None;
+            }
+            Some(VaultViewEntry::Backpack(
+                stored.id,
+                Grid::backpack().position(slot).ok()?,
+                size,
+            ))
+        }
+        VaultItemLocation::Character(storage::ItemSlot::Equipment(slot)) if slot < 12 => {
+            let wire = crate::character_inventory::wire_slot(storage::ItemSlot::Equipment(slot)).ok()?;
+            let current = state.slots.get(&wire)?;
+            (current.id == stored.id && current.instance == instance).then_some(VaultViewEntry::Equipment)
+        }
+        VaultItemLocation::Vault(slot) if slot < 120 => {
+            let bytes = inventory_bytes(Item {
+                definition,
+                instance: &instance,
+            })
+            .ok()?;
+            let packet = protocol::profiles::webzen_1_02i::game::ContainerItemsItem {
+                slot,
+                item: bytes.to_vec(),
+            };
+            Some(VaultViewEntry::Vault(
+                stored.id,
+                Grid::vault().position(slot).ok()?,
+                size,
+                packet,
+            ))
+        }
+        _ => None,
+    }
 }
 
 fn valid_vault_pin(pin: u16) -> bool {
