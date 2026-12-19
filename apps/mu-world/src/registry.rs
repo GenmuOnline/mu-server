@@ -179,6 +179,9 @@ impl Registry {
 
     async fn verify_clean_ownership(&self, run: RunId) -> Result<Renewal, StorageError> {
         self.database.clear_sessions_of(self.world.id, run).await?;
+        if self.database.clear_ground_of(self.world.id, run).await? == Renewal::Replaced {
+            return Ok(Renewal::Replaced);
+        }
         // Zero cleared sessions also means the run may have lost ownership.
         self.renew_presence(run, Presence::CLOSED).await
     }

@@ -102,6 +102,50 @@ async fn registration_waits_for_stale_sessions_to_be_cleared(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn registration_waits_for_ground_cleanup(pool: PgPool) {
+    let database = database_of(&pool).await;
+    let mut lock = pool.begin().await.expect("start lock");
+    sqlx::query("LOCK TABLE items IN SHARE MODE")
+        .execute(&mut *lock)
+        .await
+        .expect("block ground cleanup");
+    let mut running = start(&database, Presence::CLOSED);
+    wait_for_presence(&database, 0, false).await;
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(300),
+            running
+                .registration
+                .wait_for(|state| { *state == Registration::Registered })
+        )
+        .await
+        .is_err()
+    );
+    lock.commit().await.expect("unblock ground cleanup");
+    wait_for(&mut running, Registration::Registered).await;
+    running.shutdown.cancel();
+    assert_eq!(running.task.await.unwrap(), Outcome::Stopped);
+}
+
+#[sqlx::test]
+async fn the_world_stays_closed_when_ground_cleanup_fails(pool: PgPool) {
+    let database = database_of(&pool).await;
+    sqlx::query("ALTER TABLE items RENAME TO unavailable_items")
+        .execute(&pool)
+        .await
+        .expect("ground cleanup fails");
+    let running = start(&database, Presence::new(0, true));
+    let outcome = tokio::time::timeout(LIMIT, running.task)
+        .await
+        .expect("the registry stops")
+        .expect("the registry ends");
+    assert!(matches!(outcome, Outcome::Refused(StorageError::Failed(error)) if error.contains("clear_ground_of")));
+    assert_eq!(*running.registration.borrow(), Registration::Refused);
+    let listed = world_0(&database).await.expect("world row");
+    assert_eq!((listed.seconds_since_seen, listed.is_accepting_players), (None, false));
+}
+
+#[sqlx::test]
 async fn the_world_stays_closed_when_startup_session_cleanup_fails(pool: PgPool) {
     let database = database_of(&pool).await;
     sqlx::query("ALTER TABLE account_sessions RENAME TO unavailable_sessions")
