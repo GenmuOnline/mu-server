@@ -217,3 +217,73 @@ fn settlement_rejects_a_duplicate_item_across_offers() {
     }
     assert_eq!(pack([&left, &right], [&[10], &[10]]), Err(PackingError::Duplicate));
 }
+
+#[test]
+fn settlement_plans_both_balances_and_original_item_positions() {
+    use game::trade::settlement::plan;
+    use game::trade::{Offer, OfferedItem};
+    use game::{Grid, Inventory, Position, Size};
+    let mut left = Inventory::new(Grid::backpack());
+    let right = Inventory::new(Grid::backpack());
+    let size = Size { width: 2, height: 2 };
+    left.place(10_u8, Position { x: 3, y: 2 }, size).unwrap();
+    let first = Offer {
+        items: vec![OfferedItem {
+            id: 10,
+            state: (),
+            position: Position { x: 0, y: 0 },
+            size,
+        }],
+        zen: 10,
+    };
+    let second = Offer { items: vec![], zen: 3 };
+    let result = plan([&left, &right], [&first, &second], [100, 50], 2_000_000_000).unwrap();
+    assert_eq!(result.balances, [93, 57]);
+    assert_eq!(result.transfers[0].id, 10);
+    assert_eq!((result.transfers[0].from, result.transfers[0].to), (19, 0));
+    assert_eq!((result.transfers[0].sender, result.transfers[0].recipient), (0, 1));
+}
+
+#[test]
+fn settlement_rejects_insufficient_or_excessive_zen() {
+    use game::trade::Offer;
+    use game::trade::settlement::{SettlementError, plan};
+    use game::{Grid, Inventory};
+    let left = Inventory::<u8>::new(Grid::backpack());
+    let right = Inventory::<u8>::new(Grid::backpack());
+    let first = Offer::<u8, ()> { items: vec![], zen: 11 };
+    let second = Offer::<u8, ()> { items: vec![], zen: 0 };
+    assert_eq!(
+        plan([&left, &right], [&first, &second], [10, 10], 100),
+        Err(SettlementError::Insufficient { side: 0 })
+    );
+    assert_eq!(
+        plan([&left, &right], [&first, &second], [11, 95], 100),
+        Err(SettlementError::BalanceLimit { side: 1 })
+    );
+}
+
+#[test]
+fn settlement_rejects_an_offered_source_outside_the_backpack() {
+    use game::trade::settlement::{SettlementError, plan};
+    use game::trade::{Offer, OfferedItem};
+    use game::{Grid, Inventory, Position, Size};
+    let mut left = Inventory::new(Grid::new(8, 20).unwrap());
+    let right = Inventory::new(Grid::backpack());
+    let size = Size { width: 1, height: 1 };
+    left.place(10_u8, Position { x: 0, y: 10 }, size).unwrap();
+    let first = Offer {
+        items: vec![OfferedItem {
+            id: 10,
+            state: (),
+            position: Position { x: 0, y: 0 },
+            size,
+        }],
+        zen: 0,
+    };
+    let second = Offer { items: vec![], zen: 0 };
+    assert_eq!(
+        plan([&left, &right], [&first, &second], [0, 0], 100),
+        Err(SettlementError::SourceOutsideBackpack)
+    );
+}
