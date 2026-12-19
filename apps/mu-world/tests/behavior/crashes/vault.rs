@@ -26,52 +26,43 @@ impl Operation {
     fn is_item(self) -> bool {
         matches!(self, Self::ItemDeposit | Self::ItemWithdrawal)
     }
-
-    fn is_withdrawal(self) -> bool {
-        matches!(self, Self::ItemWithdrawal | Self::ZenWithdrawal)
-    }
 }
 
 async fn process_cut_before_commit(pool: PgPool, protected: bool, operation: Operation) {
     let seed = seed_fixture(&pool, operation).await;
-    let mut running = start_vault_world(&pool, "before", protected).await;
-    let (mut player, inventory_item) = enter_vault_player(&running, protected).await;
-    let vault_item = open_selected_vault(&mut player).await;
-    let cursor = item_cursor(operation, inventory_item, vault_item);
+    let (mut running, mut player, inventory_item) = start_vault_player(&pool, "before", protected).await;
+    let cursor = selected_cursor(&mut player, operation, inventory_item).await;
     let blocker = block_vault_operation(&pool, &mut player, operation, cursor).await;
 
     kill_world(&mut running);
     drop(player);
     blocker.commit().await.unwrap();
-    assert_eq!(vault_item_row(&pool, &seed.changed_item).await, seed.before_item);
-    assert_eq!(item_set(&pool).await, seed.before_items);
-    assert_eq!(item_options_set(&pool).await, seed.before_options);
-    assert_balances(&pool, seed.character_id, seed.extra_vault, 1_000, 200).await;
-    assert_main_isolated(&pool, &seed).await;
-    assert_eq!(receipt_rows(&pool).await, 0);
-    assert_eq!(item_history_rows(&pool, &seed.changed_item).await, 0);
-    assert_eq!(selected_position(&pool).await, 1);
+    assert_uncommitted(&pool, &seed).await;
 
-    let replacement = start_vault_world(&pool, "before-restart", protected).await;
-    wait_for_old_session_cleanup(&pool).await;
-    wait_for_listener(&replacement).await;
-    let _returned = enter_vault_player(&replacement, protected).await;
-    assert_eq!(vault_item_row(&pool, &seed.changed_item).await, seed.before_item);
-    assert_eq!(item_set(&pool).await, seed.before_items);
-    assert_eq!(item_options_set(&pool).await, seed.before_options);
-    assert_balances(&pool, seed.character_id, seed.extra_vault, 1_000, 200).await;
-    assert_main_isolated(&pool, &seed).await;
-    assert_eq!(receipt_rows(&pool).await, 0);
-    assert_eq!(item_history_rows(&pool, &seed.changed_item).await, 0);
+    let (replacement, _returned) = restart_vault_world(&pool, "before-restart", protected).await;
+    assert_uncommitted(&pool, &seed).await;
     stop_world(replacement).await;
+}
+
+async fn assert_uncommitted(pool: &PgPool, seed: &FixtureSeed) {
+    assert_eq!(vault_item_row(pool, &seed.changed_item).await, seed.before_item);
+    assert_eq!(item_set(pool).await, seed.before_items);
+    assert_eq!(item_options_set(pool).await, seed.before_options);
+    assert_uncommitted_metadata(pool, seed).await;
+}
+
+async fn assert_uncommitted_metadata(pool: &PgPool, seed: &FixtureSeed) {
+    assert_balances(pool, seed.character_id, seed.extra_vault, 1_000, 200).await;
+    assert_main_isolated(pool, seed).await;
+    assert_eq!(receipt_rows(pool).await, 0);
+    assert_eq!(item_history_rows(pool, &seed.changed_item).await, 0);
+    assert_eq!(selected_position(pool).await, 1);
 }
 
 async fn process_cut_after_commit(pool: PgPool, protected: bool, operation: Operation) {
     let seed = seed_fixture(&pool, operation).await;
-    let mut running = start_vault_world(&pool, "after", protected).await;
-    let (mut player, inventory_item) = enter_vault_player(&running, protected).await;
-    let vault_item = open_selected_vault(&mut player).await;
-    let cursor = item_cursor(operation, inventory_item, vault_item);
+    let (mut running, mut player, inventory_item) = start_vault_player(&pool, "after", protected).await;
+    let cursor = selected_cursor(&mut player, operation, inventory_item).await;
     submit_vault_operation(&mut player, operation, cursor).await;
     let receipt = wait_for_vault_commit(&pool, operation, &seed).await;
 
@@ -80,12 +71,23 @@ async fn process_cut_after_commit(pool: PgPool, protected: bool, operation: Oper
     drop(player);
     assert_committed_operation(&pool, operation, &seed, &receipt).await;
 
-    let replacement = start_vault_world(&pool, "after-restart", protected).await;
-    wait_for_old_session_cleanup(&pool).await;
-    wait_for_listener(&replacement).await;
-    let _returned = enter_vault_player(&replacement, protected).await;
+    let (replacement, _returned) = restart_vault_world(&pool, "after-restart", protected).await;
     assert_committed_operation(&pool, operation, &seed, &receipt).await;
     stop_world(replacement).await;
+}
+
+async fn start_vault_player(pool: &PgPool, label: &str, protected: bool) -> (Running, Player, Option<[u8; 7]>) {
+    let running = start_vault_world(pool, label, protected).await;
+    let (player, item) = enter_vault_player(&running, protected).await;
+    (running, player, item)
+}
+
+async fn restart_vault_world(pool: &PgPool, label: &str, protected: bool) -> (Running, Player) {
+    let replacement = start_vault_world(pool, label, protected).await;
+    wait_for_old_session_cleanup(pool).await;
+    wait_for_listener(&replacement).await;
+    let (player, _) = enter_vault_player(&replacement, protected).await;
+    (replacement, player)
 }
 
 struct FixtureSeed {
@@ -114,6 +116,42 @@ type HistoryRow = (
 );
 
 async fn seed_fixture(pool: &PgPool, operation: Operation) -> FixtureSeed {
+    let (character_id, main_vault, extra_vault) = seed_vaults(pool).await;
+    let main_item = insert_vault_item(pool, main_vault, 5, false).await;
+    let changed_item = seed_changed_item(pool, operation, character_id, extra_vault).await;
+    let before_item = vault_item_row(pool, &changed_item).await;
+    let before_items = item_set(pool).await;
+    let before_options = item_options_set(pool).await;
+    let fixture = FixtureSeed {
+        character_id,
+        main_vault,
+        extra_vault,
+        main_item,
+        changed_item,
+        before_item,
+        before_items,
+        before_options,
+    };
+    assert_seed_fixture(pool, &fixture).await;
+    fixture
+}
+
+async fn assert_seed_fixture(pool: &PgPool, seed: &FixtureSeed) {
+    assert_eq!(seed.before_options, [(seed.changed_item.clone(), "luck".into(), 1)]);
+    assert_eq!(seed.before_items.len(), 2);
+    assert_eq!(selected_position(pool).await, 1);
+    assert_balances(pool, seed.character_id, seed.extra_vault, 1_000, 200).await;
+}
+
+async fn seed_changed_item(pool: &PgPool, operation: Operation, character_id: i64, extra_vault: i64) -> String {
+    if matches!(operation, Operation::ItemWithdrawal) {
+        insert_vault_item(pool, extra_vault, 0, true).await
+    } else {
+        insert_character_item(pool, character_id, true).await
+    }
+}
+
+async fn seed_vaults(pool: &PgPool) -> (i64, i64, i64) {
     seed(pool, "Player", "Knight", VAULT_CELL).await;
     let (account_id, character_id): (i64, i64) = sqlx::query_as(
         "SELECT accounts.id, characters.id FROM accounts JOIN characters ON characters.account_id = accounts.id
@@ -144,31 +182,7 @@ async fn seed_fixture(pool: &PgPool, operation: Operation) -> FixtureSeed {
             .fetch_one(pool)
             .await
             .unwrap();
-    let main_item = insert_vault_item(pool, main_vault, 5, false).await;
-    let changed_item = if matches!(operation, Operation::ItemDeposit) {
-        insert_character_item(pool, character_id, true).await
-    } else if matches!(operation, Operation::ItemWithdrawal) {
-        insert_vault_item(pool, extra_vault, 0, true).await
-    } else {
-        insert_character_item(pool, character_id, true).await
-    };
-    let before_item = vault_item_row(pool, &changed_item).await;
-    let before_items = item_set(pool).await;
-    let before_options = item_options_set(pool).await;
-    assert_eq!(before_options, [(changed_item.clone(), "luck".into(), 1)]);
-    assert_eq!(before_items.len(), 2);
-    assert_eq!(selected_position(pool).await, 1);
-    assert_balances(pool, character_id, extra_vault, 1_000, 200).await;
-    FixtureSeed {
-        character_id,
-        main_vault,
-        extra_vault,
-        main_item,
-        changed_item,
-        before_item,
-        before_items,
-        before_options,
-    }
+    (character_id, main_vault, extra_vault)
 }
 
 async fn insert_character_item(pool: &PgPool, character: i64, with_option: bool) -> String {
@@ -235,6 +249,12 @@ async fn enter_vault_player(running: &Running, protected: bool) -> (Player, Opti
     let inventory = player.client.receive().await;
     assert_eq!(inventory.code(), 0xf3);
     let inventory_bytes = inventory.as_bytes();
+    let item = inventory_item(inventory_bytes);
+    assert_eq!(player.client.receive().await.code(), 0x13);
+    (player, item)
+}
+
+fn inventory_item(inventory_bytes: &[u8]) -> Option<[u8; 7]> {
     let mut item = None;
     for index in 0..usize::from(inventory_bytes[5]) {
         let base = 6 + index * 8;
@@ -242,8 +262,12 @@ async fn enter_vault_player(running: &Running, protected: bool) -> (Player, Opti
             item = Some(inventory_bytes[base + 1..base + 8].try_into().unwrap());
         }
     }
-    assert_eq!(player.client.receive().await.code(), 0x13);
-    (player, item)
+    item
+}
+
+async fn selected_cursor(player: &mut Player, operation: Operation, inventory_item: Option<[u8; 7]>) -> [u8; 7] {
+    let vault_item = open_selected_vault(player).await;
+    item_cursor(operation, inventory_item, vault_item)
 }
 
 async fn open_selected_vault(player: &mut Player) -> Option<[u8; 7]> {
@@ -378,22 +402,10 @@ async fn wait_for_vault_commit(pool: &PgPool, operation: Operation, seed: &Fixtu
             .fetch_optional(pool)
             .await
             .unwrap();
-            if let Some(receipt) = receipt {
-                if operation.is_item() {
-                    let moved: bool = sqlx::query_scalar(
-                        "SELECT EXISTS (SELECT 1 FROM item_history_entries WHERE operation_id = $1::uuid AND item_id = $2::uuid AND kind = 'moved')",
-                    )
-                    .bind(&receipt)
-                    .bind(&seed.changed_item)
-                    .fetch_one(pool)
-                    .await
-                    .unwrap();
-                    if moved {
-                        break receipt;
-                    }
-                } else {
-                    break receipt;
-                }
+            if let Some(receipt) = receipt
+                && receipt_has_effect(pool, operation, seed, &receipt).await
+            {
+                break receipt;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -402,10 +414,30 @@ async fn wait_for_vault_commit(pool: &PgPool, operation: Operation, seed: &Fixtu
     .expect("vault transaction and receipt committed before the network result is read")
 }
 
+async fn receipt_has_effect(pool: &PgPool, operation: Operation, seed: &FixtureSeed, receipt: &str) -> bool {
+    if !operation.is_item() {
+        return true;
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM item_history_entries WHERE operation_id = $1::uuid AND item_id = $2::uuid AND kind = 'moved')",
+    )
+    .bind(receipt)
+    .bind(&seed.changed_item)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
 async fn assert_committed_operation(pool: &PgPool, operation: Operation, seed: &FixtureSeed, receipt: &str) {
     assert_eq!(receipt_rows(pool).await, 1);
     assert_eq!(selected_position(pool).await, 1);
     assert_main_isolated(pool, seed).await;
+    assert_committed_items(pool, operation, seed).await;
+    assert_vault_receipt(pool, seed, receipt).await;
+    assert_committed_effect(pool, operation, seed, receipt).await;
+}
+
+async fn assert_committed_items(pool: &PgPool, operation: Operation, seed: &FixtureSeed) {
     let mut expected_items = seed.before_items.clone();
     if matches!(operation, Operation::ItemWithdrawal) {
         let item = expected_items
@@ -423,6 +455,9 @@ async fn assert_committed_operation(pool: &PgPool, operation: Operation, seed: &
     expected_items.sort_by(|left, right| left.0.cmp(&right.0));
     assert_eq!(item_set(pool).await, expected_items);
     assert_eq!(item_options_set(pool).await, seed.before_options);
+}
+
+async fn assert_vault_receipt(pool: &PgPool, seed: &FixtureSeed, receipt: &str) {
     let row: (String, String, Vec<i64>, String, bool) = sqlx::query_as(
         "SELECT id::text, kind, character_ids, outcome, COALESCE(cardinality(created_items), 0) = 0 FROM applied_operations WHERE id = $1::uuid",
     )
@@ -435,80 +470,109 @@ async fn assert_committed_operation(pool: &PgPool, operation: Operation, seed: &
     assert_eq!(row.2, [seed.character_id]);
     assert_eq!(row.3, "applied");
     assert!(row.4);
-    if operation.is_item() {
-        let after = vault_item_row(pool, &seed.changed_item).await;
-        assert_eq!(after.0, seed.changed_item);
-        if operation.is_withdrawal() {
-            assert_eq!(after.1, Some(seed.character_id));
-            assert_eq!(after.2, "inventory");
-            assert_eq!(after.3, Some(0));
-            assert_eq!(after.4, None);
-            assert_eq!((after.5, after.6), (0, 18));
-            assert_eq!(item_options(pool, &seed.changed_item).await, [("luck".into(), 1)]);
-            assert_balances(pool, seed.character_id, seed.extra_vault, 999, 200).await;
-            let history: HistoryRow = sqlx::query_as(
-                "SELECT item_id::text, from_character_id, from_location, from_slot, from_vault_id,
-                        to_character_id, to_location, to_slot, to_vault_id
-                 FROM item_history_entries WHERE operation_id = $1::uuid",
-            )
-            .bind(receipt)
-            .fetch_one(pool)
-            .await
-            .unwrap();
-            assert_eq!(
-                history,
-                (
-                    seed.changed_item.clone(),
-                    None,
-                    Some("vault".into()),
-                    Some(0),
-                    Some(seed.extra_vault),
-                    Some(seed.character_id),
-                    Some("inventory".into()),
-                    Some(0),
-                    None
-                )
-            );
-        } else {
-            assert_eq!(after.1, None);
-            assert_eq!(after.2, "vault");
-            assert_eq!(after.3, Some(0));
-            assert_eq!(after.4, Some(seed.extra_vault));
-            assert_eq!((after.5, after.6), (0, 18));
-            assert_eq!(item_options(pool, &seed.changed_item).await, [("luck".into(), 1)]);
-            assert_balances(pool, seed.character_id, seed.extra_vault, 1_000, 200).await;
-            let history: HistoryRow = sqlx::query_as(
-                "SELECT item_id::text, from_character_id, from_location, from_slot, from_vault_id,
-                        to_character_id, to_location, to_slot, to_vault_id
-                 FROM item_history_entries WHERE operation_id = $1::uuid",
-            )
-            .bind(receipt)
-            .fetch_one(pool)
-            .await
-            .unwrap();
-            assert_eq!(
-                history,
-                (
-                    seed.changed_item.clone(),
-                    Some(seed.character_id),
-                    Some("inventory".into()),
-                    Some(0),
-                    None,
-                    None,
-                    Some("vault".into()),
-                    Some(0),
-                    Some(seed.extra_vault)
-                )
-            );
-        }
-        assert_eq!(item_history_rows(pool, &seed.changed_item).await, 1);
-    } else if operation.is_withdrawal() {
-        assert_balances(pool, seed.character_id, seed.extra_vault, 1_049, 150).await;
-        assert_eq!(item_history_rows(pool, &seed.changed_item).await, 0);
-    } else {
-        assert_balances(pool, seed.character_id, seed.extra_vault, 950, 250).await;
-        assert_eq!(item_history_rows(pool, &seed.changed_item).await, 0);
+}
+
+async fn assert_committed_effect(pool: &PgPool, operation: Operation, seed: &FixtureSeed, receipt: &str) {
+    match operation {
+        Operation::ItemWithdrawal => assert_item_withdrawal(pool, seed, receipt).await,
+        Operation::ItemDeposit => assert_item_deposit(pool, seed, receipt).await,
+        Operation::ZenWithdrawal => assert_balances(pool, seed.character_id, seed.extra_vault, 1_049, 150).await,
+        Operation::ZenDeposit => assert_balances(pool, seed.character_id, seed.extra_vault, 950, 250).await,
     }
+    assert_eq!(
+        item_history_rows(pool, &seed.changed_item).await,
+        i64::from(operation.is_item())
+    );
+}
+
+async fn assert_item_withdrawal(pool: &PgPool, seed: &FixtureSeed, receipt: &str) {
+    let after = vault_item_row(pool, &seed.changed_item).await;
+    assert_eq!(
+        after,
+        (
+            seed.changed_item.clone(),
+            Some(seed.character_id),
+            "inventory".into(),
+            Some(0),
+            None,
+            0,
+            18
+        )
+    );
+    assert_eq!(item_options(pool, &seed.changed_item).await, [("luck".into(), 1)]);
+    assert_balances(pool, seed.character_id, seed.extra_vault, 999, 200).await;
+    assert_withdrawal_history(pool, seed, receipt).await;
+}
+
+async fn assert_item_deposit(pool: &PgPool, seed: &FixtureSeed, receipt: &str) {
+    let after = vault_item_row(pool, &seed.changed_item).await;
+    assert_eq!(
+        after,
+        (
+            seed.changed_item.clone(),
+            None,
+            "vault".into(),
+            Some(0),
+            Some(seed.extra_vault),
+            0,
+            18
+        )
+    );
+    assert_eq!(item_options(pool, &seed.changed_item).await, [("luck".into(), 1)]);
+    assert_balances(pool, seed.character_id, seed.extra_vault, 1_000, 200).await;
+    assert_deposit_history(pool, seed, receipt).await;
+}
+
+async fn assert_withdrawal_history(pool: &PgPool, seed: &FixtureSeed, receipt: &str) {
+    let history: HistoryRow = sqlx::query_as(
+        "SELECT item_id::text, from_character_id, from_location, from_slot, from_vault_id,
+                to_character_id, to_location, to_slot, to_vault_id
+         FROM item_history_entries WHERE operation_id = $1::uuid",
+    )
+    .bind(receipt)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        history,
+        (
+            seed.changed_item.clone(),
+            None,
+            Some("vault".into()),
+            Some(0),
+            Some(seed.extra_vault),
+            Some(seed.character_id),
+            Some("inventory".into()),
+            Some(0),
+            None
+        )
+    );
+}
+
+async fn assert_deposit_history(pool: &PgPool, seed: &FixtureSeed, receipt: &str) {
+    let history: HistoryRow = sqlx::query_as(
+        "SELECT item_id::text, from_character_id, from_location, from_slot, from_vault_id,
+                to_character_id, to_location, to_slot, to_vault_id
+         FROM item_history_entries WHERE operation_id = $1::uuid",
+    )
+    .bind(receipt)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        history,
+        (
+            seed.changed_item.clone(),
+            Some(seed.character_id),
+            Some("inventory".into()),
+            Some(0),
+            None,
+            None,
+            Some("vault".into()),
+            Some(0),
+            Some(seed.extra_vault)
+        )
+    );
 }
 
 async fn assert_main_isolated(pool: &PgPool, seed: &FixtureSeed) {
