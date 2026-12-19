@@ -38,7 +38,7 @@ const RELEASED: [(i64, &str); 8] = [
     ),
     (
         8,
-        "48b88bfc925bb8954b7e5f7341b1b016b1a98919cce011a1e38e32b3e0987905b7abf3cf1f3833afea9d82167c8a7dc6",
+        "5d206116be598052cdffe69592a01c6052c7ad9ce97ba8a7a061238b848945df8053947e72b7b69a05f6f32ca1f06c0c",
     ),
 ];
 
@@ -256,6 +256,23 @@ async fn vault_migration_preserves_existing_account_selection(pool: PgPool) {
             .await
             .is_err()
     );
+    assert!(
+        sqlx::query("UPDATE item_history_entries SET from_location = 'vault' WHERE operation_id = $1")
+            .bind(operation.0)
+            .execute(&pool)
+            .await
+            .is_err()
+    );
+    assert!(sqlx::query("UPDATE item_history_entries SET from_character_id = NULL, from_location = NULL, from_slot = 0, from_vault_id = 999, from_ground_world_id = NULL, from_ground_run_id = NULL, from_ground_map = NULL, from_ground_x = NULL, from_ground_y = NULL WHERE operation_id = $1")
+        .bind(operation.0)
+        .execute(&pool)
+        .await
+        .is_err());
+    assert!(sqlx::query("UPDATE item_history_entries SET to_character_id = NULL, to_location = NULL, to_slot = 0, to_vault_id = 999, to_ground_world_id = NULL, to_ground_run_id = NULL, to_ground_map = NULL, to_ground_x = NULL, to_ground_y = NULL WHERE operation_id = $1")
+        .bind(operation.0)
+        .execute(&pool)
+        .await
+        .is_err());
 }
 
 #[sqlx::test]
