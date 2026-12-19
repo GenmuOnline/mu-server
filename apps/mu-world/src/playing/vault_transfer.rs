@@ -6,7 +6,7 @@ use storage::{
     VaultOperation, VaultOperationOutcome,
 };
 
-use super::{Playing, PlayingService, clear_vault_pending, vault_item_instance};
+use super::{Playing, PlayingService, VaultActionContext, clear_vault_pending, vault_item_instance};
 use crate::character_inventory::CharacterItem;
 use crate::presence::PresenceSession;
 use crate::profile::items::{Item, inventory_bytes};
@@ -24,6 +24,36 @@ struct PlannedItem {
     bytes: [u8; 7],
 }
 
+struct PreparedVaultItem {
+    lease: crate::world_thread::VaultWindowLease,
+    live: crate::presence::VaultActionGuard,
+    snapshot: storage::VaultOperationSnapshot,
+    item: PlannedItem,
+    withdrawing: bool,
+    balances: VaultBalanceChange,
+    fee: u32,
+    fee_source: Option<VaultFeeSource>,
+    operation_id: storage::OperationId,
+}
+
+struct ItemOperationPlan<'a> {
+    id: storage::OperationId,
+    snapshot: &'a storage::VaultOperationSnapshot,
+    item: &'a PlannedItem,
+    balances: VaultBalanceChange,
+    fee: u32,
+    fee_source: Option<VaultFeeSource>,
+}
+
+struct ItemInstall<'a> {
+    request: &'a MoveItem,
+    withdrawing: bool,
+    item: &'a PlannedItem,
+    balances: VaultBalanceChange,
+    operation_id: storage::OperationId,
+    expected_zen: u32,
+}
+
 impl PlayingService {
     pub(crate) async fn vault_item_transfer(
         &self,
@@ -32,23 +62,94 @@ impl PlayingService {
         player_index: u16,
         request: MoveItem,
     ) -> Flow {
-        let Some(withdrawing) = transfer_direction(&request) else {
+        let prepared = match self.prepare_vault_item(presence, playing, player_index, &request).await {
+            Ok(prepared) => prepared,
+            Err(flow) => return flow,
+        };
+        let operation = move_operation(ItemOperationPlan {
+            id: prepared.operation_id,
+            snapshot: &prepared.snapshot,
+            item: &prepared.item,
+            balances: prepared.balances,
+            fee: prepared.fee,
+            fee_source: prepared.fee_source,
+        });
+        let operation_id = operation.id;
+        let context = VaultActionContext {
+            lease: &prepared.lease,
+            live: prepared.live.clone(),
+        };
+        let outcome = match PlayingService::apply_guarded_vault_operation(
+            presence,
+            playing,
+            &context,
+            prepared.snapshot.clone(),
+            operation,
+        )
+        .await
+        {
+            Ok(Some(outcome)) => outcome,
+            Ok(None) => return rejected_move(),
+            Err(flow) => return flow,
+        };
+        if outcome != VaultOperationOutcome::Applied {
+            clear_vault_pending(playing, operation_id);
             return rejected_move();
+        }
+        if !prepared.lease.is_current() {
+            return Flow::Close(CloseReason::Refused);
+        }
+        if !install_item(
+            playing,
+            &ItemInstall {
+                request: &request,
+                withdrawing: prepared.withdrawing,
+                item: &prepared.item,
+                balances: prepared.balances,
+                operation_id,
+                expected_zen: prepared.snapshot.carried_zen,
+            },
+        ) {
+            return Flow::Close(CloseReason::Refused);
+        }
+        send_item_result(
+            request.target_slot,
+            if prepared.withdrawing { 0 } else { 2 },
+            prepared.item.bytes,
+            prepared.balances,
+            prepared.snapshot.vault_zen,
+        )
+    }
+
+    async fn prepare_vault_item(
+        &self,
+        presence: &PresenceSession,
+        playing: &Playing,
+        player_index: u16,
+        request: &MoveItem,
+    ) -> Result<PreparedVaultItem, Flow> {
+        let Some(live) = presence.vault_action_guard() else {
+            return Err(rejected_move());
+        };
+        if !live.is_current() {
+            return Err(rejected_move());
+        }
+        let Some(withdrawing) = transfer_direction(request) else {
+            return Err(rejected_move());
         };
         let Some(lease) = self
             .world
             .reserve_vault_action(playing.player, player_index, withdrawing)
             .await
         else {
-            return rejected_move();
+            return Err(rejected_move());
         };
         let snapshot = match self
             .query(presence.load_selected_vault_contents(self.vault_extra_count))
-            .await
+            .await?
         {
-            Ok(storage::VaultContentsLoad::Loaded(snapshot)) => snapshot,
-            Ok(_) => return rejected_move(),
-            Err(flow) => return flow,
+            storage::VaultContentsLoad::Loaded(snapshot) => snapshot,
+            _ => return Err(rejected_move()),
         };
         let summary = storage::VaultSummary {
             position: lease.position,
@@ -60,53 +161,26 @@ impl PlayingService {
             || !lease.is_current()
             || snapshot.items_locked
         {
-            return rejected_move();
+            return Err(rejected_move());
         }
-        let Some(item) = plan_item(self, &snapshot, &request) else {
-            return rejected_move();
+        let Some(item) = plan_item(self, &snapshot, request) else {
+            return Err(rejected_move());
         };
         let Some((balances, fee, fee_source)) = item_fee(playing, &snapshot, withdrawing) else {
-            return rejected_move();
+            return Err(rejected_move());
         };
-        let id = match self.query(self.database.new_operation_id()).await {
-            Ok(id) => id,
-            Err(flow) => return flow,
-        };
-        let operation = move_operation(id, &snapshot, &item, balances, fee, fee_source);
-        let operation_id = operation.id;
-        let outcome =
-            match PlayingService::apply_guarded_vault_operation(presence, playing, &lease, snapshot.clone(), operation)
-                .await
-            {
-                Ok(Some(outcome)) => outcome,
-                Ok(None) => return rejected_move(),
-                Err(flow) => return flow,
-            };
-        if outcome != VaultOperationOutcome::Applied {
-            clear_vault_pending(playing, operation_id);
-            return rejected_move();
-        }
-        if !lease.is_current() {
-            return Flow::Close(CloseReason::Refused);
-        }
-        if !install_item(
-            playing,
-            &request,
+        let operation_id = self.query(self.database.new_operation_id()).await?;
+        Ok(PreparedVaultItem {
+            lease,
+            live,
+            snapshot,
+            item,
             withdrawing,
-            &item,
             balances,
+            fee,
+            fee_source,
             operation_id,
-            snapshot.carried_zen,
-        ) {
-            return Flow::Close(CloseReason::Refused);
-        }
-        send_item_result(
-            request.target_slot,
-            if withdrawing { 0 } else { 2 },
-            item.bytes,
-            balances,
-            snapshot.vault_zen,
-        )
+        })
     }
 }
 
@@ -121,34 +195,27 @@ fn transfer_direction(request: &MoveItem) -> Option<bool> {
     }
 }
 
-fn move_operation(
-    id: storage::OperationId,
-    snapshot: &storage::VaultOperationSnapshot,
-    item: &PlannedItem,
-    balances: VaultBalanceChange,
-    fee: u32,
-    fee_source: Option<VaultFeeSource>,
-) -> VaultOperation {
+fn move_operation(plan: ItemOperationPlan<'_>) -> VaultOperation {
     VaultOperation {
-        id,
-        character: snapshot.character,
-        vault_position: snapshot.vault_position,
-        balances,
+        id: plan.id,
+        character: plan.snapshot.character,
+        vault_position: plan.snapshot.vault_position,
+        balances: plan.balances,
         change: VaultChange::MoveItem {
             movement: VaultItemMove {
-                id: item.id,
-                from: item.source,
-                to: item.target,
+                id: plan.item.id,
+                from: plan.item.source,
+                to: plan.item.target,
                 expected: VaultItemExpectation {
-                    definition: item.definition.clone(),
-                    level: item.level,
-                    durability: item.durability,
-                    options: item.options.clone(),
-                    size: item.size,
+                    definition: plan.item.definition.clone(),
+                    level: plan.item.level,
+                    durability: plan.item.durability,
+                    options: plan.item.options.clone(),
+                    size: plan.item.size,
                 },
             },
-            fee,
-            fee_source,
+            fee: plan.fee,
+            fee_source: plan.fee_source,
         },
     }
 }
@@ -185,38 +252,30 @@ fn item_fee(
     ))
 }
 
-fn install_item(
-    playing: &Playing,
-    request: &MoveItem,
-    withdrawing: bool,
-    item: &PlannedItem,
-    balances: VaultBalanceChange,
-    operation_id: storage::OperationId,
-    expected_zen: u32,
-) -> bool {
+fn install_item(playing: &Playing, install: &ItemInstall<'_>) -> bool {
     let Ok(mut state) = playing.inventory.state.lock() else {
         return false;
     };
-    if state.zen != u64::from(expected_zen)
+    if state.zen != u64::from(install.expected_zen)
         || state
             .vault_pending
             .as_ref()
-            .is_none_or(|pending| pending.id != operation_id)
+            .is_none_or(|pending| pending.id != install.operation_id)
     {
         return false;
     }
-    if withdrawing {
-        let Ok(origin) = Grid::backpack().position(request.target_slot.saturating_sub(12)) else {
+    if install.withdrawing {
+        let Ok(origin) = Grid::backpack().position(install.request.target_slot.saturating_sub(12)) else {
             return false;
         };
         if state
             .backpack
             .place(
-                item.id,
+                install.item.id,
                 origin,
                 Size {
-                    width: item.size[0],
-                    height: item.size[1],
+                    width: install.item.size[0],
+                    height: install.item.size[1],
                 },
             )
             .is_err()
@@ -224,16 +283,18 @@ fn install_item(
             return false;
         }
         state.slots.insert(
-            request.target_slot,
+            install.request.target_slot,
             CharacterItem {
-                id: item.id,
-                instance: item.instance.clone(),
+                id: install.item.id,
+                instance: install.item.instance.clone(),
             },
         );
-    } else if state.slots.remove(&request.source_slot).is_none() || state.backpack.remove(item.id).is_err() {
+    } else if state.slots.remove(&install.request.source_slot).is_none()
+        || state.backpack.remove(install.item.id).is_err()
+    {
         return false;
     }
-    state.zen = u64::from(balances.carried);
+    state.zen = u64::from(install.balances.carried);
     state.vault_pending = None;
     true
 }

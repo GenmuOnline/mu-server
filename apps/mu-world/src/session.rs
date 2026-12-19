@@ -396,6 +396,12 @@ impl GameSession {
         if self.exit.deadline().is_some() {
             return Flow::Ignore;
         }
+        let Some(live) = presence.vault_action_guard() else {
+            return Flow::Ignore;
+        };
+        if !live.is_current() {
+            return Flow::Ignore;
+        }
         let Some(lease) = self
             .services
             .game
@@ -438,6 +444,7 @@ impl GameSession {
                 crate::playing::VerifiedVaultPinAction {
                     action,
                     personal_code_verified,
+                    live,
                 },
             )
             .await

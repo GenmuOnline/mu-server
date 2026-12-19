@@ -27,6 +27,7 @@ use tracing::{error, warn};
 
 use crate::character_inventory::{CharacterInventory, InventoryLoadError, SharedInventory};
 use crate::config::Config;
+use crate::presence::VaultActionGuard;
 use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, settings_packet};
 use crate::profile::items::{Item, appearance_equipment, inventory_bytes};
 use crate::profile::{direction, name_fits};
@@ -36,6 +37,20 @@ mod vault_transfer;
 pub(crate) struct VerifiedVaultPinAction {
     pub(crate) action: protocol::profiles::webzen_1_02i::game::VaultPinAction,
     pub(crate) personal_code_verified: bool,
+    pub(crate) live: VaultActionGuard,
+}
+
+pub(crate) struct VaultActionContext<'a> {
+    pub(crate) lease: &'a crate::world_thread::VaultWindowLease,
+    pub(crate) live: VaultActionGuard,
+}
+
+struct PlannedZenOperation {
+    lease: crate::world_thread::VaultWindowLease,
+    live: VaultActionGuard,
+    snapshot: storage::VaultOperationSnapshot,
+    transfer: VaultTransfer,
+    operation: VaultOperation,
 }
 
 use crate::session::PlayerSlot;
@@ -306,36 +321,15 @@ impl PlayingService {
         index: u16,
         npc_index: u16,
     ) -> Flow {
-        let summary = match self
-            .load_vault_summary(presence, playing.player, index, npc_index)
-            .await
-        {
-            Ok(Some(summary)) => summary,
-            Ok(None) => return Flow::Ignore,
-            Err(flow) => return flow,
-        };
-        let contents = match self
-            .query(presence.load_selected_vault_contents(self.vault_extra_count))
-            .await
-        {
-            Ok(VaultContentsLoad::Loaded(contents)) => contents,
-            Ok(
-                VaultContentsLoad::SessionGone | VaultContentsLoad::NotPlaying | VaultContentsLoad::VaultNotSelected,
-            ) => {
+        let prepared = match self.prepare_vault_view(presence, playing).await {
+            Ok(Some(prepared)) => prepared,
+            Ok(None) => {
                 self.world.cancel_vault_open(playing.player, index, npc_index).await;
                 return Flow::Ignore;
             }
             Err(flow) => {
                 self.world.cancel_vault_open(playing.player, index, npc_index).await;
                 return flow;
-            }
-        };
-        let packets = match self.vault_packets(playing, summary, &contents) {
-            Some(packets) => packets,
-            None => {
-                self.world.cancel_vault_open(playing.player, index, npc_index).await;
-                error!("cannot validate account vault view");
-                return Flow::Ignore;
             }
         };
         let published = self
@@ -347,8 +341,8 @@ impl PlayingService {
                 },
                 VaultPublication {
                     npc_index,
-                    packets,
-                    summary,
+                    packets: prepared.1,
+                    summary: prepared.0,
                 },
             )
             .await;
@@ -356,6 +350,30 @@ impl PlayingService {
             self.world.cancel_vault_open(playing.player, index, npc_index).await;
         }
         Flow::Ignore
+    }
+
+    async fn prepare_vault_view(
+        &self,
+        presence: &PresenceSession,
+        playing: &Playing,
+    ) -> Result<Option<(storage::VaultSummary, Vec<Packet>)>, Flow> {
+        let Some(summary) = self.load_vault_summary(presence).await? else {
+            return Ok(None);
+        };
+        let contents = match self
+            .query(presence.load_selected_vault_contents(self.vault_extra_count))
+            .await?
+        {
+            VaultContentsLoad::Loaded(contents) => contents,
+            _ => return Ok(None),
+        };
+        match self.vault_packets(playing, summary, &contents) {
+            Some(packets) => Ok(Some((summary, packets))),
+            None => {
+                error!("cannot validate account vault view");
+                Ok(None)
+            }
+        }
     }
 
     pub(crate) async fn vault_pin_action(
@@ -366,10 +384,7 @@ impl PlayingService {
         verified: VerifiedVaultPinAction,
     ) -> Flow {
         let result = match verified.action.action {
-            0 => match self
-                .check_vault_pin(presence, playing, lease, verified.action.pin)
-                .await
-            {
+            0 => match self.check_vault_pin(presence, playing, lease, verified).await {
                 Ok(result) => result,
                 Err(flow) => return flow,
             },
@@ -390,19 +405,21 @@ impl PlayingService {
         presence: &PresenceSession,
         playing: &Playing,
         lease: &crate::world_thread::VaultWindowLease,
-        pin: u16,
+        verified: VerifiedVaultPinAction,
     ) -> Result<u8, Flow> {
         let authorization = GuardedVaultPinCheck {
             character: playing.inventory.character,
             check: VaultPinCheck {
                 position: lease.position,
                 extra_count: self.vault_extra_count,
-                pin,
+                pin: verified.action.pin,
             },
         };
         let guard = lease.guard();
         match self
-            .query(presence.check_vault_pin_guarded(authorization, move || guard.load(Ordering::Acquire)))
+            .query(presence.check_vault_pin_guarded(authorization, move || {
+                guard.load(Ordering::Acquire) && verified.live.is_current()
+            }))
             .await?
         {
             VaultPinCheckResult::NoPin | VaultPinCheckResult::Unlocked => {
@@ -423,7 +440,7 @@ impl PlayingService {
         lease: &crate::world_thread::VaultWindowLease,
         verified: VerifiedVaultPinAction,
     ) -> Result<u8, Flow> {
-        if !lease.unlocked || !lease.is_current() {
+        if !lease.unlocked || !lease.is_current() || !verified.live.is_current() {
             return Ok(0x0b);
         }
         let change = match verified.action.action {
@@ -445,7 +462,9 @@ impl PlayingService {
         };
         let guard = lease.guard();
         let result = self
-            .query(presence.update_vault_pin_guarded(authorization, move || guard.load(Ordering::Acquire)))
+            .query(presence.update_vault_pin_guarded(authorization, move || {
+                guard.load(Ordering::Acquire) && verified.live.is_current()
+            }))
             .await?;
         match result {
             VaultPinChangeResult::Changed => {
@@ -467,27 +486,87 @@ impl PlayingService {
         player_index: u16,
         request: protocol::profiles::webzen_1_02i::game::VaultZenRequest,
     ) -> Flow {
-        let withdrawing = request.mode == 1;
         if request.mode > 1 {
             return vault_zen_reply(0, 0, 0);
+        }
+        let prepared = match self
+            .prepare_vault_zen_operation(presence, playing, player_index, &request)
+            .await
+        {
+            Ok(prepared) => prepared,
+            Err(flow) => return flow,
+        };
+        let operation_id = prepared.operation.id;
+        let context = VaultActionContext {
+            lease: &prepared.lease,
+            live: prepared.live.clone(),
+        };
+        let outcome = match Self::apply_guarded_vault_operation(
+            presence,
+            playing,
+            &context,
+            prepared.snapshot.clone(),
+            prepared.operation,
+        )
+        .await
+        {
+            Ok(Some(outcome)) => outcome,
+            Ok(None) => return vault_zen_reply(0, 0, 0),
+            Err(flow) => return flow,
+        };
+        if outcome != VaultOperationOutcome::Applied {
+            clear_vault_pending(playing, operation_id);
+            return vault_zen_reply(0, 0, 0);
+        }
+        if !prepared.lease.is_current() || !prepared.live.is_current() {
+            return Flow::Close(CloseReason::Refused);
+        }
+        let Ok(mut state) = playing.inventory.state.lock() else {
+            return Flow::Close(CloseReason::Refused);
+        };
+        if state.zen != u64::from(prepared.snapshot.carried_zen)
+            || state
+                .vault_pending
+                .as_ref()
+                .is_none_or(|pending| pending.id != operation_id)
+        {
+            return Flow::Close(CloseReason::Refused);
+        }
+        state.zen = u64::from(prepared.transfer.carried_zen());
+        state.vault_pending = None;
+        vault_zen_reply(1, prepared.transfer.vault_zen(), prepared.transfer.carried_zen())
+    }
+
+    async fn prepare_vault_zen_operation(
+        &self,
+        presence: &PresenceSession,
+        playing: &Playing,
+        player_index: u16,
+        request: &protocol::profiles::webzen_1_02i::game::VaultZenRequest,
+    ) -> Result<PlannedZenOperation, Flow> {
+        let withdrawing = request.mode == 1;
+        let Some(live) = presence.vault_action_guard() else {
+            return Err(vault_zen_reply(0, 0, 0));
+        };
+        if !live.is_current() {
+            return Err(vault_zen_reply(0, 0, 0));
         }
         let Some(lease) = self
             .world
             .reserve_vault_action(playing.player, player_index, withdrawing)
             .await
         else {
-            return vault_zen_reply(0, 0, 0);
+            return Err(vault_zen_reply(0, 0, 0));
         };
         if withdrawing && !lease.unlocked {
-            return vault_zen_reply(0, 0, 0);
+            return Err(vault_zen_reply(0, 0, 0));
         }
         let snapshot = match self
             .query(presence.load_selected_vault_contents(self.vault_extra_count))
-            .await
+            .await?
         {
-            Ok(VaultContentsLoad::Loaded(snapshot)) => snapshot,
-            Ok(_) => return vault_zen_reply(0, 0, 0),
-            Err(flow) => return flow,
+            VaultContentsLoad::Loaded(snapshot) => snapshot,
+            _ => return Err(vault_zen_reply(0, 0, 0)),
         };
         let summary = storage::VaultSummary {
             position: lease.position,
@@ -495,46 +574,17 @@ impl PlayingService {
             has_pin: lease.has_pin,
         };
         if snapshot.has_pin != lease.has_pin
-            || self.vault_packets(playing, summary, &snapshot).is_none()
             || !lease.is_current()
+            || self.vault_packets(playing, summary, &snapshot).is_none()
         {
-            return vault_zen_reply(0, 0, 0);
+            return Err(vault_zen_reply(0, 0, 0));
         }
-        let fee = VaultFee::withdrawal(playing.level, true, snapshot.has_pin);
-        let transfer = if withdrawing {
-            VaultTransfer::withdraw(snapshot.carried_zen, snapshot.vault_zen, request.amount, fee)
-        } else {
-            VaultTransfer::deposit(snapshot.carried_zen, snapshot.vault_zen, request.amount)
+        let Some((transfer, change)) = plan_zen_change(playing, &snapshot, request) else {
+            return Err(vault_zen_reply(0, 0, 0));
         };
-        let Ok(transfer) = transfer else {
-            return vault_zen_reply(0, 0, 0);
-        };
-        let fee_source = if withdrawing {
-            Some(match transfer.fee_source() {
-                game::VaultFeeSource::Carried => VaultFeeSource::Carried,
-                game::VaultFeeSource::Vault => VaultFeeSource::Vault,
-            })
-        } else {
-            None
-        };
-        let change = if withdrawing {
-            let Some(fee_source) = fee_source else {
-                return vault_zen_reply(0, 0, 0);
-            };
-            VaultChange::WithdrawZen {
-                amount: request.amount,
-                fee: fee.amount(),
-                fee_source,
-            }
-        } else {
-            VaultChange::DepositZen { amount: request.amount }
-        };
-        let operation_id = match self.query(self.database.new_operation_id()).await {
-            Ok(id) => id,
-            Err(flow) => return flow,
-        };
+        let id = self.query(self.database.new_operation_id()).await?;
         let operation = VaultOperation {
-            id: operation_id,
+            id,
             character: snapshot.character,
             vault_position: snapshot.vault_position,
             balances: VaultBalanceChange {
@@ -545,39 +595,19 @@ impl PlayingService {
             },
             change,
         };
-        let outcome =
-            match Self::apply_guarded_vault_operation(presence, playing, &lease, snapshot.clone(), operation).await {
-                Ok(Some(outcome)) => outcome,
-                Ok(None) => return vault_zen_reply(0, 0, 0),
-                Err(flow) => return flow,
-            };
-        if outcome != VaultOperationOutcome::Applied {
-            clear_vault_pending(playing, operation_id);
-            return vault_zen_reply(0, 0, 0);
-        }
-        if !lease.is_current() {
-            return Flow::Close(CloseReason::Refused);
-        }
-        let Ok(mut state) = playing.inventory.state.lock() else {
-            return Flow::Close(CloseReason::Refused);
-        };
-        if state.zen != u64::from(snapshot.carried_zen)
-            || state
-                .vault_pending
-                .as_ref()
-                .is_none_or(|pending| pending.id != operation_id)
-        {
-            return Flow::Close(CloseReason::Refused);
-        }
-        state.zen = u64::from(transfer.carried_zen());
-        state.vault_pending = None;
-        vault_zen_reply(1, transfer.vault_zen(), transfer.carried_zen())
+        Ok(PlannedZenOperation {
+            lease,
+            live,
+            snapshot,
+            transfer,
+            operation,
+        })
     }
 
     pub(super) async fn apply_guarded_vault_operation(
         presence: &PresenceSession,
         playing: &Playing,
-        lease: &crate::world_thread::VaultWindowLease,
+        context: &VaultActionContext<'_>,
         snapshot: storage::VaultOperationSnapshot,
         operation: VaultOperation,
     ) -> Result<Option<VaultOperationOutcome>, Flow> {
@@ -594,11 +624,12 @@ impl PlayingService {
             state.vault_pending = Some(operation.clone());
         }
         let pending_operation = operation.clone();
-        let guard = lease.guard();
+        let guard = context.lease.guard();
+        let live = context.live.clone();
         let expected = snapshot;
         match presence
             .apply_vault_operation(operation, move |current| {
-                guard.load(Ordering::Acquire) && current == &expected
+                guard.load(Ordering::Acquire) && live.is_current() && current == &expected
             })
             .await
         {
@@ -610,16 +641,7 @@ impl PlayingService {
             Ok(VaultOperationResult::IdConflict) => Err(Flow::Close(CloseReason::Refused)),
             Err(problem) => {
                 error!(%problem, "vault operation failed; resolving receipt");
-                match presence.recover_vault_operation(&pending_operation).await {
-                    Ok(VaultOperationRecovery::Resolved(outcome)) => Ok(Some(outcome)),
-                    Ok(VaultOperationRecovery::NoReceipt) if lease.is_current() => {
-                        clear_vault_pending(playing, operation_id);
-                        Ok(None)
-                    }
-                    Ok(VaultOperationRecovery::NoReceipt) | Ok(VaultOperationRecovery::IdConflict) | Err(_) => {
-                        Err(Flow::Close(CloseReason::Refused))
-                    }
-                }
+                recover_vault_operation(presence, playing, context, &pending_operation).await
             }
         }
     }
@@ -636,21 +658,11 @@ impl PlayingService {
         }
     }
 
-    async fn load_vault_summary(
-        &self,
-        presence: &PresenceSession,
-        player: PlayerId,
-        index: u16,
-        npc_index: u16,
-    ) -> Result<Option<storage::VaultSummary>, Flow> {
+    async fn load_vault_summary(&self, presence: &PresenceSession) -> Result<Option<storage::VaultSummary>, Flow> {
         match presence.open_selected_vault(self.vault_extra_count).await {
             Ok(VaultOpen::Opened(summary)) => Ok(Some(summary)),
-            Ok(VaultOpen::SessionGone | VaultOpen::PositionUnavailable) => {
-                self.world.cancel_vault_open(player, index, npc_index).await;
-                Ok(None)
-            }
+            Ok(VaultOpen::SessionGone | VaultOpen::PositionUnavailable) => Ok(None),
             Err(_) => {
-                self.world.cancel_vault_open(player, index, npc_index).await;
                 error!("cannot load account vault");
                 Err(reply(self.database_notice.write(self.encoding)))
             }
@@ -722,6 +734,53 @@ impl PlayingService {
                 reply(self.database_notice.write(self.encoding))
             })
     }
+}
+
+async fn recover_vault_operation(
+    presence: &PresenceSession,
+    playing: &Playing,
+    context: &VaultActionContext<'_>,
+    operation: &VaultOperation,
+) -> Result<Option<VaultOperationOutcome>, Flow> {
+    match presence.recover_vault_operation(operation).await {
+        Ok(VaultOperationRecovery::Resolved(outcome)) => Ok(Some(outcome)),
+        Ok(VaultOperationRecovery::NoReceipt) if context.lease.is_current() && context.live.is_current() => {
+            clear_vault_pending(playing, operation.id);
+            Ok(None)
+        }
+        Ok(VaultOperationRecovery::NoReceipt | VaultOperationRecovery::IdConflict) | Err(_) => {
+            Err(Flow::Close(CloseReason::Refused))
+        }
+    }
+}
+
+fn plan_zen_change(
+    playing: &Playing,
+    snapshot: &storage::VaultOperationSnapshot,
+    request: &protocol::profiles::webzen_1_02i::game::VaultZenRequest,
+) -> Option<(VaultTransfer, VaultChange)> {
+    let withdrawing = request.mode == 1;
+    let fee = VaultFee::withdrawal(playing.level, true, snapshot.has_pin);
+    let transfer = if withdrawing {
+        VaultTransfer::withdraw(snapshot.carried_zen, snapshot.vault_zen, request.amount, fee).ok()?
+    } else {
+        VaultTransfer::deposit(snapshot.carried_zen, snapshot.vault_zen, request.amount).ok()?
+    };
+    let change = match withdrawing {
+        true => {
+            let fee_source = match transfer.fee_source() {
+                game::VaultFeeSource::Carried => VaultFeeSource::Carried,
+                game::VaultFeeSource::Vault => VaultFeeSource::Vault,
+            };
+            VaultChange::WithdrawZen {
+                amount: request.amount,
+                fee: fee.amount(),
+                fee_source,
+            }
+        }
+        false => VaultChange::DepositZen { amount: request.amount },
+    };
+    Some((transfer, change))
 }
 
 fn notice(text: String, encoding: TextEncoding) -> Flow {
@@ -806,26 +865,14 @@ fn validate_vault_view_item(
     state: &CharacterInventory,
     stored: &storage::VaultItemState,
 ) -> Option<VaultViewEntry> {
-    let instance = vault_item_instance(stored)?;
-    let definition = catalog.validate_instance(&instance).ok()?;
-    if definition.size != stored.size
-        || definition.client.group != stored.client_group
-        || definition.client.number != stored.client_number
-        || definition.client.level != stored.client_level
-    {
-        return None;
-    }
+    let (instance, definition) = checked_vault_definition(catalog, stored)?;
     let size = Size {
         width: stored.size[0],
         height: stored.size[1],
     };
     match stored.location {
         VaultItemLocation::Character(storage::ItemSlot::Inventory(slot)) if slot < 64 => {
-            let wire = crate::character_inventory::wire_slot(storage::ItemSlot::Inventory(slot)).ok()?;
-            let current = state.slots.get(&wire)?;
-            if current.id != stored.id || current.instance != instance {
-                return None;
-            }
+            validate_character_view_item(state, stored, &instance, storage::ItemSlot::Inventory(slot))?;
             Some(VaultViewEntry::Backpack(
                 stored.id,
                 Grid::backpack().position(slot).ok()?,
@@ -833,9 +880,8 @@ fn validate_vault_view_item(
             ))
         }
         VaultItemLocation::Character(storage::ItemSlot::Equipment(slot)) if slot < 12 => {
-            let wire = crate::character_inventory::wire_slot(storage::ItemSlot::Equipment(slot)).ok()?;
-            let current = state.slots.get(&wire)?;
-            (current.id == stored.id && current.instance == instance).then_some(VaultViewEntry::Equipment)
+            validate_character_view_item(state, stored, &instance, storage::ItemSlot::Equipment(slot))?;
+            Some(VaultViewEntry::Equipment)
         }
         VaultItemLocation::Vault(slot) if slot < 120 => {
             let bytes = inventory_bytes(Item {
@@ -856,6 +902,30 @@ fn validate_vault_view_item(
         }
         _ => None,
     }
+}
+
+fn checked_vault_definition<'a>(
+    catalog: &'a ItemCatalog,
+    stored: &storage::VaultItemState,
+) -> Option<(ItemInstance, &'a game::items::ItemDefinition)> {
+    let instance = vault_item_instance(stored)?;
+    let definition = catalog.validate_instance(&instance).ok()?;
+    (definition.size == stored.size
+        && definition.client.group == stored.client_group
+        && definition.client.number == stored.client_number
+        && definition.client.level == stored.client_level)
+        .then_some((instance, definition))
+}
+
+fn validate_character_view_item(
+    state: &CharacterInventory,
+    stored: &storage::VaultItemState,
+    instance: &ItemInstance,
+    slot: storage::ItemSlot,
+) -> Option<()> {
+    let wire = crate::character_inventory::wire_slot(slot).ok()?;
+    let current = state.slots.get(&wire)?;
+    (current.id == stored.id && current.instance == *instance).then_some(())
 }
 
 fn valid_vault_pin(pin: u16) -> bool {

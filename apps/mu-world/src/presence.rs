@@ -10,6 +10,7 @@ mod probe;
 mod saves;
 mod vault;
 pub(crate) use saves::{TravelDestination, TravelError};
+pub(crate) use vault::VaultActionGuard;
 mod schedule;
 pub(crate) mod shop;
 

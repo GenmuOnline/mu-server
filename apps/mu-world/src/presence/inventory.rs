@@ -157,23 +157,28 @@ impl Presence {
     }
 
     pub(super) async fn reconcile_inventory(&self, played: &Played) -> Option<Resolution> {
-        let vault_operation = {
+        let (ground_pending, vault_operation, operation) = {
             let state = played.inventory.state.lock().ok()?;
-            if state.ground_pending.is_some() {
-                return None;
-            }
-            state.vault_pending.clone()
+            (
+                state.ground_pending.is_some(),
+                state.vault_pending.clone(),
+                state.pending.clone(),
+            )
         };
-        if let Some(operation) = vault_operation {
-            return self.reconcile_vault_operation(played, &operation).await;
+        match (ground_pending, vault_operation, operation) {
+            (true, _, _) => None,
+            (false, Some(operation), _) => self.reconcile_vault_operation(played, &operation).await,
+            (false, None, Some(operation)) => self.reconcile_inventory_operation(played, &operation).await,
+            (false, None, None) => Some(Resolution::Unchanged),
         }
-        if played.inventory.state.lock().ok()?.ground_pending.is_some() {
-            return None;
-        }
-        let Some(operation) = played.inventory.state.lock().ok()?.pending.clone() else {
-            return Some(Resolution::Unchanged);
-        };
-        let query = self.0.database.reconcile_inventory_operation(&operation);
+    }
+
+    async fn reconcile_inventory_operation(
+        &self,
+        played: &Played,
+        operation: &InventoryOperation,
+    ) -> Option<Resolution> {
+        let query = self.0.database.reconcile_inventory_operation(operation);
         let resolved = database_deadline(self.0.limits.database_timeout, "recover inventory", query)
             .await
             .inspect_err(|error| warn!(%error, "cannot resolve item move"))

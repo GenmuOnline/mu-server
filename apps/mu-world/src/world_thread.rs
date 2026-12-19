@@ -657,6 +657,41 @@ impl Connection {
             vault_selecting: false,
         }
     }
+
+    fn publish_vault(&mut self, npc: u16, summary: VaultSummary, packets: Vec<Packet>) -> bool {
+        if self.vault_selecting
+            || !matches!(self.interaction, Some(NpcInteraction::VaultOpening { npc: active }) if active == npc)
+            || self.outbox.push_all(packets).is_err()
+        {
+            return false;
+        }
+        self.interaction = Some(NpcInteraction::VaultOpen(ActiveVault {
+            npc,
+            position: summary.position,
+            unlocked: !summary.has_pin,
+            has_pin: summary.has_pin,
+            valid: Arc::new(AtomicBool::new(true)),
+        }));
+        true
+    }
+
+    fn set_vault_state(
+        &mut self,
+        position: VaultPosition,
+        valid: &Arc<AtomicBool>,
+        unlocked: bool,
+        has_pin: bool,
+    ) -> bool {
+        let Some(NpcInteraction::VaultOpen(vault)) = &mut self.interaction else {
+            return false;
+        };
+        if vault.position != position || !Arc::ptr_eq(&vault.valid, valid) {
+            return false;
+        }
+        vault.unlocked = unlocked;
+        vault.has_pin = has_pin;
+        true
+    }
 }
 
 struct Simulation {
@@ -754,6 +789,12 @@ impl Simulation {
 
     fn handle(&mut self, message: ToWorld) {
         match message {
+            ToWorld::Enter {
+                arrival,
+                player_index,
+                outbox,
+                entered,
+            } => self.enter_unmanaged(arrival, player_index, outbox, entered),
             ToWorld::Join {
                 arrival,
                 slot,
@@ -773,12 +814,7 @@ impl Simulation {
 
     fn handle_remaining(&mut self, message: ToWorld) {
         match message {
-            ToWorld::Enter {
-                arrival,
-                player_index,
-                outbox,
-                entered,
-            } => self.enter_unmanaged(arrival, player_index, outbox, entered),
+            enter @ ToWorld::Enter { .. } => self.handle(enter),
             join @ ToWorld::Join { .. } => self.handle(join),
             ToWorld::ValidateArrival { map, cell, checked } => {
                 reply_if_present(checked, Some(self.world.validate_arrival(map, cell)))
@@ -969,26 +1005,7 @@ impl Simulation {
                 npc_index,
                 packets,
                 summary,
-            } => {
-                if !reachable_vault
-                    || !matches!(connection.interaction, Some(NpcInteraction::VaultOpening { npc }) if npc == npc_index)
-                    || connection.vault_selecting
-                {
-                    return false;
-                }
-                if connection.outbox.push_all(packets).is_ok() {
-                    connection.interaction = Some(NpcInteraction::VaultOpen(ActiveVault {
-                        npc: npc_index,
-                        position: summary.position,
-                        unlocked: !summary.has_pin,
-                        has_pin: summary.has_pin,
-                        valid: Arc::new(AtomicBool::new(true)),
-                    }));
-                    true
-                } else {
-                    false
-                }
-            }
+            } => reachable_vault && connection.publish_vault(npc_index, summary, packets),
             VaultControl::CancelOpen { npc_index } => {
                 if matches!(connection.interaction, Some(NpcInteraction::VaultOpening { npc }) if npc == npc_index) {
                     connection.interaction = None;
@@ -1002,18 +1019,7 @@ impl Simulation {
                 valid,
                 unlocked,
                 has_pin,
-            } => {
-                if let Some(NpcInteraction::VaultOpen(vault)) = &mut connection.interaction {
-                    if vault.position != position || !Arc::ptr_eq(&vault.valid, &valid) {
-                        return false;
-                    }
-                    vault.unlocked = unlocked;
-                    vault.has_pin = has_pin;
-                    true
-                } else {
-                    false
-                }
-            }
+            } => connection.set_vault_state(position, &valid, unlocked, has_pin),
         }
     }
 
