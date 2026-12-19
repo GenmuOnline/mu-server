@@ -13,6 +13,7 @@ use crate::classes::grants::StarterGrant;
 use crate::classes::{self, ClassContent, ClassData, ClassOverride};
 use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
+use crate::npcs;
 use crate::{ContentError, Source, StarterAddition};
 
 /// Rules and starting data for one generation of the game.
@@ -34,6 +35,8 @@ pub struct Generation {
     pub classes: Vec<ClassData>,
     /// Validated item definitions.
     pub items: ItemCatalog,
+    /// Validated stationary actors.
+    pub npcs: Vec<game::Npc>,
     /// Character creation rules.
     pub characters: CharacterRules,
 }
@@ -96,6 +99,7 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
         walk_receive_interval,
         max_step_milliseconds,
     } = maps::load(&content)?;
+    let npcs = npcs::load(&content, &maps)?;
     let class_content = ClassContent::load(&content)?;
     let classes = class_content.data(&maps)?;
     let items = items::load(&content.join("items.toml"), &classes, None)?;
@@ -108,6 +112,7 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
         walk_receive_interval,
         classes,
         items,
+        npcs,
         characters: load_characters(&content)?,
     };
     if let Some(settings) = settings {

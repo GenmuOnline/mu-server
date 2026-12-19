@@ -51,6 +51,7 @@ impl Fixture {
             "per_account = 5\nname_pattern = '^[A-Za-z0-9]{3,10}$'\n",
         )?;
         fixture.write("content/maps.toml", MAPS)?;
+        fixture.write("content/npcs.toml", "")?;
         fixture.write("content/classes.toml", CLASSES)?;
         fixture.write(
             "content/items.toml",
@@ -552,4 +553,53 @@ fn a_world_cannot_grant_an_item_only_defined_by_another_generation() {
     let definition = other.items.validate_instance(instance).unwrap();
     assert_eq!((definition.client.group, definition.client.number), (8, 3));
     assert!(other.items.from_client(13, 20, 2).is_none());
+}
+
+#[test]
+fn loads_npcs_and_rejects_invalid_configuration() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let row = "[[npc]]\nkey = 'merchant'\nkind = 'shop'\nshop = 'weapons'\nmap = 0\ncell = { x = 1, y = 1 }\nfacing = 3\nclass = 251\n";
+    fixture.write("content/npcs.toml", row)?;
+    let generation = load(fixture.path()).unwrap();
+    assert_eq!(generation.npcs.len(), 1);
+    assert_eq!(generation.npcs[0].interaction_range, 5);
+    for (invalid, reason) in [
+        (row.replace("shop = 'weapons'\n", ""), "shop"),
+        (row.replace("map = 0", "map = 2"), "unknown map"),
+        (row.replace("x = 1, y = 1", "x = 0, y = 0"), "walkable"),
+        (row.replace("kind = 'shop'", "kind = 'other'"), "kind"),
+        (row.replace("class = 251", "class = 240"), "class"),
+        (row.replace("x = 1", "x = 256"), "x"),
+        (format!("{row}{row}"), "duplicate"),
+        (row.replace("facing = 3", "facing = 8"), "facing"),
+        (
+            row.replace("class = 251", "class = 251\ninteraction_range = 0"),
+            "interaction_range",
+        ),
+    ] {
+        fixture.write("content/npcs.toml", &invalid)?;
+        let error = load(fixture.path()).unwrap_err().to_string();
+        assert!(error.contains("npcs.toml:") && error.contains(reason), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_generation_without_an_npc_file_has_no_npcs() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fs::remove_file(fixture.path().join("content/npcs.toml"))?;
+    assert!(load(fixture.path()).unwrap().npcs.is_empty());
+    Ok(())
+}
+
+#[test]
+fn rejects_more_npcs_than_available_object_indexes() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let records = (0..4800)
+        .map(|index| format!("[[npc]]\nkey = 'npc_{index}'\nkind = 'vault'\nmap = 0\ncell = {{ x = 1, y = 1 }}\nfacing = 1\nclass = 240\n"))
+        .collect::<String>();
+    fixture.write("content/npcs.toml", &records)?;
+    let error = load(fixture.path()).unwrap_err().to_string();
+    assert!(error.contains("4799"), "{error}");
+    Ok(())
 }
