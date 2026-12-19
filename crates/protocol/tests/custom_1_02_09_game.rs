@@ -12,8 +12,10 @@ use protocol::profiles::custom_1_02_09::game::{
     GroundItemsDisappearItem, Hello, Inventory, InventoryItem, Keepalive, Login, LoginResult, MapChange, MoveItem,
     MoveItemResult, Moved, NpcWindow, NpcsAppear, NpcsAppearNpc, ObjectsDisappear, ObjectsDisappearObject, PickUpItem,
     Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings,
-    SelectCharacter, SellItem, SellItemResult, ShopTax, TalkToNpc, VaultClosed, VaultPinAction, VaultPinResult,
-    VaultZenRequest, VaultZenResult, Walk, read,
+    SelectCharacter, SellItem, SellItemResult, ShopTax, TalkToNpc, TradeAnswer, TradeAnswerResult, TradeCancel,
+    TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen,
+    TradeResult, TradeZenOffer, TradeZenResult, VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest,
+    VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -1523,6 +1525,266 @@ fn talk_to_npc_example_1_is_found_by_its_code() {
         read(&packet, TextEncoding::Ascii),
         Ok(Some(ClientMessage::TalkToNpc(TalkToNpc { index: 1 })))
     );
+}
+
+#[test]
+fn trade_answer_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc1, 0x14, 0x37, 0x01, 0x41, 0x6c, 0x69, 0x63, 0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x34, 0x12, 0x78, 0x56,
+        0x34, 0x12,
+    ])
+    .unwrap();
+    assert_eq!(
+        TradeAnswerResult::read(&packet, TextEncoding::Ascii),
+        Ok(Some(TradeAnswerResult {
+            result: 1,
+            name: "Alice".to_owned(),
+            level: 4660,
+            guild: 305419896
+        }))
+    );
+}
+
+#[test]
+fn trade_answer_result_example_1_writes_as_its_bytes() {
+    let value = TradeAnswerResult {
+        result: 1,
+        name: "Alice".to_owned(),
+        level: 4660,
+        guild: 305419896,
+    };
+    assert_eq!(
+        value.write(TextEncoding::Ascii).unwrap().as_bytes(),
+        [
+            0xc1, 0x14, 0x37, 0x01, 0x41, 0x6c, 0x69, 0x63, 0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x34, 0x12, 0x78, 0x56,
+            0x34, 0x12
+        ]
+    );
+}
+
+#[test]
+fn trade_answer_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x04, 0x37, 0x01]).unwrap();
+    assert_eq!(TradeAnswer::read(&packet), Ok(Some(TradeAnswer { answer: 1 })));
+}
+
+#[test]
+fn trade_answer_example_1_writes_as_its_bytes() {
+    let value = TradeAnswer { answer: 1 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x04, 0x37, 0x01]);
+}
+
+#[test]
+fn trade_answer_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc1, 0x04, 0x37, 0x01]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::TradeAnswer(TradeAnswer { answer: 1 })))
+    );
+}
+
+#[test]
+fn trade_cancel_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x03, 0x3d]).unwrap();
+    assert_eq!(TradeCancel::read(&packet), Ok(Some(TradeCancel)));
+}
+
+#[test]
+fn trade_cancel_example_1_writes_as_its_bytes() {
+    let value = TradeCancel;
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x03, 0x3d]);
+}
+
+#[test]
+fn trade_cancel_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x03, 0x3d]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::TradeCancel(TradeCancel)))
+    );
+}
+
+#[test]
+fn trade_confirm_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x04, 0x3c, 0x01]).unwrap();
+    assert_eq!(TradeConfirm::read(&packet), Ok(Some(TradeConfirm { confirmed: 1 })));
+}
+
+#[test]
+fn trade_confirm_example_1_writes_as_its_bytes() {
+    let value = TradeConfirm { confirmed: 1 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x04, 0x3c, 0x01]);
+}
+
+#[test]
+fn trade_confirm_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x04, 0x3c, 0x01]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::TradeConfirm(TradeConfirm { confirmed: 1 })))
+    );
+}
+
+#[test]
+fn trade_confirmation_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x04, 0x3c, 0x02]).unwrap();
+    assert_eq!(
+        TradeConfirmation::read(&packet),
+        Ok(Some(TradeConfirmation { state: 2 }))
+    );
+}
+
+#[test]
+fn trade_confirmation_example_1_writes_as_its_bytes() {
+    let value = TradeConfirmation { state: 2 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x04, 0x3c, 0x02]);
+}
+
+#[test]
+fn trade_invitation_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc3, 0x0d, 0x36, 0x41, 0x6c, 0x69, 0x63, 0x65, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        TradeInvitation::read(&packet, TextEncoding::Ascii),
+        Ok(Some(TradeInvitation {
+            name: "Alice".to_owned()
+        }))
+    );
+}
+
+#[test]
+fn trade_invitation_example_1_writes_as_its_bytes() {
+    let value = TradeInvitation {
+        name: "Alice".to_owned(),
+    };
+    assert_eq!(
+        value.write(TextEncoding::Ascii).unwrap().as_bytes(),
+        [
+            0xc3, 0x0d, 0x36, 0x41, 0x6c, 0x69, 0x63, 0x65, 0x00, 0x00, 0x00, 0x00, 0x00
+        ]
+    );
+}
+
+#[test]
+fn trade_invite_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x05, 0x36, 0x12, 0x34]).unwrap();
+    assert_eq!(TradeInvite::read(&packet), Ok(Some(TradeInvite { target: 4660 })));
+}
+
+#[test]
+fn trade_invite_example_1_writes_as_its_bytes() {
+    let value = TradeInvite { target: 4660 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x05, 0x36, 0x12, 0x34]);
+}
+
+#[test]
+fn trade_invite_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x05, 0x36, 0x12, 0x34]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::TradeInvite(TradeInvite { target: 4660 })))
+    );
+}
+
+#[test]
+fn trade_item_add_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x0b, 0x39, 0x02, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00]).unwrap();
+    assert_eq!(
+        TradeItemAdd::read(&packet),
+        Ok(Some(TradeItemAdd {
+            slot: 2,
+            item: vec![33, 11, 44, 0, 0, 112, 0]
+        }))
+    );
+}
+
+#[test]
+fn trade_item_add_example_1_writes_as_its_bytes() {
+    let value = TradeItemAdd {
+        slot: 2,
+        item: vec![33, 11, 44, 0, 0, 112, 0],
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x0b, 0x39, 0x02, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00]
+    );
+}
+
+#[test]
+fn trade_item_remove_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x04, 0x38, 0x1f]).unwrap();
+    assert_eq!(TradeItemRemove::read(&packet), Ok(Some(TradeItemRemove { slot: 31 })));
+}
+
+#[test]
+fn trade_item_remove_example_1_writes_as_its_bytes() {
+    let value = TradeItemRemove { slot: 31 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x04, 0x38, 0x1f]);
+}
+
+#[test]
+fn trade_peer_zen_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x08, 0x3b, 0x00, 0x56, 0x34, 0x12, 0x00]).unwrap();
+    assert_eq!(TradePeerZen::read(&packet), Ok(Some(TradePeerZen { zen: 1193046 })));
+}
+
+#[test]
+fn trade_peer_zen_example_1_writes_as_its_bytes() {
+    let value = TradePeerZen { zen: 1193046 };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x08, 0x3b, 0x00, 0x56, 0x34, 0x12, 0x00]
+    );
+}
+
+#[test]
+fn trade_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x04, 0x3d, 0x01]).unwrap();
+    assert_eq!(TradeResult::read(&packet), Ok(Some(TradeResult { result: 1 })));
+}
+
+#[test]
+fn trade_result_example_1_writes_as_its_bytes() {
+    let value = TradeResult { result: 1 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x04, 0x3d, 0x01]);
+}
+
+#[test]
+fn trade_zen_offer_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x08, 0x3a, 0x00, 0x56, 0x34, 0x12, 0x00]).unwrap();
+    assert_eq!(TradeZenOffer::read(&packet), Ok(Some(TradeZenOffer { zen: 1193046 })));
+}
+
+#[test]
+fn trade_zen_offer_example_1_writes_as_its_bytes() {
+    let value = TradeZenOffer { zen: 1193046 };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x08, 0x3a, 0x00, 0x56, 0x34, 0x12, 0x00]
+    );
+}
+
+#[test]
+fn trade_zen_offer_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc1, 0x08, 0x3a, 0x00, 0x56, 0x34, 0x12, 0x00]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::TradeZenOffer(TradeZenOffer { zen: 1193046 })))
+    );
+}
+
+#[test]
+fn trade_zen_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x04, 0x3a, 0x01]).unwrap();
+    assert_eq!(TradeZenResult::read(&packet), Ok(Some(TradeZenResult)));
+}
+
+#[test]
+fn trade_zen_result_example_1_writes_as_its_bytes() {
+    let value = TradeZenResult;
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x04, 0x3a, 0x01]);
 }
 
 #[test]

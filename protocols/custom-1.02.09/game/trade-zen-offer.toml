@@ -1,0 +1,20 @@
+message = "TradeZenOffer"
+direction = "client-to-server"
+header = "C1"
+code = 0x3A
+subcode = 0x00
+exact_length = true
+status = "inferred"
+sent_when = "Durante una interacción de comercio entre jugadores."
+effect = "Reemplaza el Zen ofrecido; la marca es 0."
+evidence = ["https://github.com/ealujan/modern-mu-client-season-1/blob/c77d67685a08d25aa81f528038be4cc948518fd8/Client/src/game/Protocol/Social/Trade.cpp"]
+
+[[field]]
+at = 4
+type = "u32-le"
+name = "zen"
+
+[[example]]
+source = "Ejemplo construido a partir de https://github.com/ealujan/modern-mu-client-season-1/blob/c77d67685a08d25aa81f528038be4cc948518fd8/Client/src/game/Protocol/Social/Trade.cpp; no es una captura."
+bytes = "C1 08 3A 00 56 34 12 00"
+value = { zen = 1193046 }
