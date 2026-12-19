@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SET CONSTRAINTS items_character_location_slot_key, items_vault_slot_key IMMEDIATE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "658f25278bd9f86a3fbe7e1bc111b8db10006649bacf4cf9deb396194c33bcbb"
+}

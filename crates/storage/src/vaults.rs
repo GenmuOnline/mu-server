@@ -4,6 +4,14 @@ use crate::error::classify;
 use crate::sessions::lock_session_account_for_run;
 use crate::{Database, RunId, SessionToken, StorageError};
 
+mod transfer;
+pub use transfer::{
+    VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource, VaultItemExpectation, VaultItemLocation,
+    VaultItemMove, VaultItemState, VaultOperation, VaultOperationOutcome, VaultOperationRejection,
+    VaultOperationResult, VaultOperationSnapshot, VaultPinChange, VaultPinChangeResult, VaultPinCheck,
+    VaultPinCheckResult, VaultPinRequest,
+};
+
 /// A persisted account vault position; position zero is the main vault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VaultPosition(u16);

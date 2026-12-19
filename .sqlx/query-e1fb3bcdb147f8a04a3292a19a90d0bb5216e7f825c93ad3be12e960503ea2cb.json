@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT characters.id FROM account_sessions\n         JOIN characters ON characters.id = account_sessions.character_id\n         WHERE account_sessions.account_id = $1 AND account_sessions.token = $2\n           AND characters.deleted_at IS NULL\n         FOR NO KEY UPDATE OF characters",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e1fb3bcdb147f8a04a3292a19a90d0bb5216e7f825c93ad3be12e960503ea2cb"
+}
