@@ -34,6 +34,13 @@ async fn shop_visibility_interaction_and_admitted_movement(pool: PgPool) {
     player.client.expect_silence(SHORT_WAIT).await;
     talk(&mut player, 1).await;
     assert_eq!(player.client.receive().await.as_bytes(), [0xc3, 8, 0x30, 0, 0, 0, 0, 0]);
+    let stock = player.client.receive().await;
+    assert_eq!(
+        stock.as_bytes(),
+        [
+            0xc2, 0, 22, 0x31, 0, 2, 0, 0, 0, 20, 0, 0, 0, 0, 1, 0, 0, 18, 0, 0, 0x10, 0
+        ]
+    );
     talk(&mut player, 1).await;
     player.client.expect_silence(SHORT_WAIT).await;
     player.client.send(Packet::short(0x82, &[]).unwrap()).await;
@@ -44,10 +51,12 @@ async fn shop_visibility_interaction_and_admitted_movement(pool: PgPool) {
     assert_eq!(moved.code(), 0xd3);
     talk(&mut player, 1).await;
     assert_eq!(player.client.receive().await.as_bytes(), [0xc3, 8, 0x30, 0, 0, 0, 0, 0]);
+    assert_eq!(player.client.receive().await.code(), 0x31);
     player.client.send(Packet::short(0x31, &[]).unwrap()).await;
     player.client.send(Packet::short(0x31, &[]).unwrap()).await;
     talk(&mut player, 1).await;
     assert_eq!(player.client.receive().await.as_bytes(), [0xc3, 8, 0x30, 0, 0, 0, 0, 0]);
+    assert_eq!(player.client.receive().await.code(), 0x31);
 }
 
 #[sqlx::test]
@@ -59,6 +68,7 @@ async fn a_shop_accepts_the_inclusive_distance_boundary(pool: PgPool) {
     assert_eq!(player.client.receive().await.code(), 0x13);
     talk(&mut player, 1).await;
     assert_eq!(player.client.receive().await.as_bytes(), [0xc3, 8, 0x30, 0, 0, 0, 0, 0]);
+    assert_eq!(player.client.receive().await.code(), 0x31);
 }
 
 #[sqlx::test]
@@ -82,6 +92,7 @@ async fn a_refused_walk_keeps_the_shop_open(pool: PgPool) {
     assert_eq!(player.client.receive().await.code(), 0x13);
     talk(&mut player, 1).await;
     assert_eq!(player.client.receive().await.code(), 0x30);
+    assert_eq!(player.client.receive().await.code(), 0x31);
     player
         .client
         .send(Packet::short(0xd3, &[116, 141, 0x72, 0x77]).unwrap())
@@ -92,6 +103,7 @@ async fn a_refused_walk_keeps_the_shop_open(pool: PgPool) {
     player.client.send(Packet::short(0x31, &[]).unwrap()).await;
     talk(&mut player, 1).await;
     assert_eq!(player.client.receive().await.code(), 0x30);
+    assert_eq!(player.client.receive().await.code(), 0x31);
 }
 
 #[sqlx::test]
@@ -103,12 +115,14 @@ async fn reconnecting_clears_the_open_shop_and_reintroduces_the_npc(pool: PgPool
     assert_eq!(player.client.receive().await.code(), 0x13);
     talk(&mut player, 1).await;
     assert_eq!(player.client.receive().await.code(), 0x30);
+    assert_eq!(player.client.receive().await.code(), 0x31);
     drop(player);
     let mut returned = Player::login(&world, "Player", false).await;
     returned.enter("Knight", [116, 141]).await;
     assert_eq!(returned.client.receive().await.code(), 0x13);
     talk(&mut returned, 1).await;
     assert_eq!(returned.client.receive().await.code(), 0x30);
+    assert_eq!(returned.client.receive().await.code(), 0x31);
 }
 
 #[sqlx::test]

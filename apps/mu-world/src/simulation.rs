@@ -1,5 +1,6 @@
 //! A monotonic clock drives the world independently of the network and registry.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use content::Generation;
@@ -7,7 +8,10 @@ use game::World;
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
 use crate::config::Config;
-use crate::world_thread::{ToWorld, WorldHandle, WorldLimits, spawn_world};
+use crate::profile::items::{Item, inventory_bytes};
+use crate::world_thread::{ToWorld, WorldHandle, WorldLimits, spawn_world_with_shops};
+use protocol::Packet;
+use protocol::profiles::webzen_1_02i::game::{ContainerItems, ContainerItemsItem};
 
 pub(super) struct Simulation {
     pub handle: WorldHandle,
@@ -35,7 +39,8 @@ impl Simulation {
             messages_per_player_per_turn: config.limits.messages_per_player_per_turn,
             text_encoding: config.client.text_encoding,
         };
-        let (handle, thread) = spawn_world(world, limits)?;
+        let shops = shop_packets(generation)?;
+        let (handle, thread) = spawn_world_with_shops(world, limits, shops)?;
         let turn_milliseconds = config.limits.turn_milliseconds.get();
         let every = Duration::from_millis(turn_milliseconds);
         let watchdog_seconds = config.supervision.watchdog_seconds.get();
@@ -98,4 +103,35 @@ mod tests {
         let closed = tokio::time::timeout(Duration::from_secs(2), count.changed()).await;
         assert!(matches!(closed, Ok(Err(_))));
     }
+}
+
+fn shop_packets(generation: &Generation) -> std::io::Result<BTreeMap<String, Packet>> {
+    generation
+        .shops
+        .iter()
+        .map(|(key, stock)| {
+            let items = stock
+                .entries
+                .iter()
+                .map(|(&slot, entry)| {
+                    let definition = generation.items.validate_instance(&entry.item).map_err(invalid_shop)?;
+                    let item = inventory_bytes(Item {
+                        definition,
+                        instance: &entry.item,
+                    })
+                    .map_err(invalid_shop)?;
+                    Ok(ContainerItemsItem {
+                        slot,
+                        item: item.to_vec(),
+                    })
+                })
+                .collect::<std::io::Result<Vec<_>>>()?;
+            let packet = ContainerItems { grid: 0, items }.write().map_err(invalid_shop)?;
+            Ok((key.clone(), packet))
+        })
+        .collect()
+}
+
+fn invalid_shop(error: impl std::fmt::Display) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
 }
