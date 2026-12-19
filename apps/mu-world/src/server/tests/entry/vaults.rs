@@ -303,7 +303,10 @@ async fn vault_item_withdrawal_keeps_the_uuid_validates_layout_and_charges_the_f
     .await;
     let deposited = MoveItemResult::read(&receive_stage(&mut traveler, "vault item deposit").await)?
         .ok_or("expected vault item deposit result")?;
-    assert_eq!((deposited.result, deposited.slot, deposited.item), (2, 1, item_bytes.clone()));
+    assert_eq!(
+        (deposited.result, deposited.slot, deposited.item),
+        (2, 1, item_bytes.clone())
+    );
     assert!(timeout(Duration::from_millis(150), traveler.next()).await.is_err());
     let item: (Option<i64>, Option<i16>, Option<i64>, i32) =
         sqlx::query_as("SELECT character_id, slot, vault_id, durability FROM items WHERE id = $1::uuid")

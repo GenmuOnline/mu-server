@@ -78,6 +78,7 @@ pub(super) enum OwnerState {
 #[derive(Clone)]
 pub(super) struct Played {
     pub(super) player: PlayerId,
+    pub(super) account: storage::AccountId,
     pub(super) character: Arc<StoredCharacter>,
     pub(super) inventory: SharedInventory,
     pub(super) progress: Arc<Progress>,

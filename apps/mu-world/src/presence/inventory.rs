@@ -157,7 +157,17 @@ impl Presence {
     }
 
     pub(super) async fn reconcile_inventory(&self, played: &Played) -> Option<Resolution> {
-        if played.inventory.state.lock().ok()?.economic_operation_is_pending() {
+        let vault_operation = {
+            let state = played.inventory.state.lock().ok()?;
+            if state.ground_pending.is_some() {
+                return None;
+            }
+            state.vault_pending.clone()
+        };
+        if let Some(operation) = vault_operation {
+            return self.reconcile_vault_operation(played, &operation).await;
+        }
+        if played.inventory.state.lock().ok()?.ground_pending.is_some() {
             return None;
         }
         let Some(operation) = played.inventory.state.lock().ok()?.pending.clone() else {
@@ -187,6 +197,59 @@ impl Presence {
                     InventoryOutcome::Rejected(_) if unchanged => Resolution::Unchanged,
                     InventoryOutcome::Rejected(_) => Resolution::Reloaded,
                 })
+            }
+        }
+    }
+
+    async fn reconcile_vault_operation(
+        &self,
+        played: &Played,
+        operation: &storage::VaultOperation,
+    ) -> Option<Resolution> {
+        let recovery = database_deadline(
+            self.0.limits.database_timeout,
+            "recover vault operation",
+            self.0.database.recover_vault_operation(played.account, operation),
+        )
+        .await
+        .inspect_err(|error| warn!(%error, "cannot resolve vault operation"))
+        .ok()?;
+        match recovery {
+            storage::VaultOperationRecovery::NoReceipt => {
+                let mut state = played.inventory.state.lock().ok()?;
+                if state
+                    .vault_pending
+                    .as_ref()
+                    .is_none_or(|pending| pending.id != operation.id)
+                {
+                    return None;
+                }
+                state.vault_pending = None;
+                Some(Resolution::Unchanged)
+            }
+            storage::VaultOperationRecovery::IdConflict => None,
+            storage::VaultOperationRecovery::Resolved(_) => {
+                let stored = database_deadline(
+                    self.0.limits.database_timeout,
+                    "reload inventory after vault operation",
+                    self.0.database.load_inventory(played.character.id),
+                )
+                .await
+                .inspect_err(|error| warn!(%error, "cannot reload inventory after vault operation"))
+                .ok()??;
+                let mut state = played.inventory.state.lock().ok()?;
+                if state
+                    .vault_pending
+                    .as_ref()
+                    .is_none_or(|pending| pending.id != operation.id)
+                {
+                    return None;
+                }
+                let latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
+                latest.restored_equipment(&played.character).ok()?;
+                self.refresh_equipment(played, &state, &latest)?;
+                *state = latest;
+                Some(Resolution::Reloaded)
             }
         }
     }
