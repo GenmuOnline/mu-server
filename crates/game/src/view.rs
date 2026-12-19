@@ -29,9 +29,36 @@ pub struct Sighting {
     pub facing: Direction,
 }
 
+/// A confirmed ground placement visible to a player.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GroundSighting {
+    /// Map-local wire key.
+    pub key: u16,
+    /// Ground cell.
+    pub cell: Cell,
+    /// Stable item identity supplied by the caller.
+    pub item: u128,
+}
+
 /// A movement or visibility change addressed to a player.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Fact {
+    /// Ground placements have entered the recipient's viewport.
+    GroundAppeared {
+        /// Recipient of the sightings.
+        to: PlayerId,
+        /// Confirmed placements.
+        items: Vec<GroundSighting>,
+        /// The items were just dropped.
+        new: bool,
+    },
+    /// Ground placements have left the recipient's viewport.
+    GroundDisappeared {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Map-local keys.
+        keys: Vec<u16>,
+    },
     /// Players have come into view.
     Appeared {
         /// Recipient of the sightings.

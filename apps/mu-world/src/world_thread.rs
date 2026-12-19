@@ -310,6 +310,7 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldH
         limits,
         movements,
         clients: BTreeMap::new(),
+        ground_items: BTreeMap::new(),
         pending: BTreeMap::new(),
         now: Duration::ZERO,
         stopping: Arc::clone(&handle.stopping),
@@ -414,6 +415,7 @@ struct Simulation {
     limits: WorldLimits,
     movements: Arc<MovementSlots>,
     clients: BTreeMap<PlayerId, Client>,
+    ground_items: BTreeMap<u128, [u8; 7]>,
     pending: BTreeMap<PlayerId, VecDeque<Movement>>,
     now: Duration,
     stopping: Arc<AtomicBool>,
@@ -681,10 +683,17 @@ impl Simulation {
         }
         client.attachment = Attachment::Online(connection);
         self.send_facts(
-            vec![Fact::Appeared {
-                to: player,
-                who: self.world.sightings(player),
-            }],
+            vec![
+                Fact::Appeared {
+                    to: player,
+                    who: self.world.sightings(player),
+                },
+                Fact::GroundAppeared {
+                    to: player,
+                    items: self.world.ground_sightings(player),
+                    new: false,
+                },
+            ],
             None,
         );
     }
@@ -741,7 +750,7 @@ impl Simulation {
         self.prune_disconnected();
         self.now = self.now.max(now);
         let mut facts = Vec::new();
-        let mut deliveries = Deliveries::new(&self.clients, self.limits.text_encoding);
+        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
         self.world.advance(self.now, &mut facts);
         deliveries.queue(&self.world, facts, None);
         for (player, mut movements) in std::mem::take(&mut self.pending) {
@@ -778,6 +787,10 @@ impl Simulation {
     }
 
     fn send_facts(&self, facts: Vec<Fact>, newcomer: Option<PlayerId>) {
-        Deliveries::new(&self.clients, self.limits.text_encoding).queue(&self.world, facts, newcomer);
+        Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding).queue(
+            &self.world,
+            facts,
+            newcomer,
+        );
     }
 }

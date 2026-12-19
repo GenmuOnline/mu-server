@@ -8,8 +8,8 @@
 | Cabecera y código | `C2 20` |
 | Estado | comprobado |
 | Se manda cuando | Uno o más objetos aparecen en la vista del jugador. |
-| Qué provoca | El cliente coloca cada ítem en su celda usando la clave de piso. |
-| Evidencia | `main.exe 0x4d0ba0`, `MuRet FloorItems.cpp ReadFloorItemsCreate` |
+| Qué provoca | El cliente coloca cada ítem en su celda usando la clave de piso. El bit alto de la clave indica una caída recién creada; queda apagado al entrar en vista un ítem existente. |
+| Evidencia | `main.exe 0x4d0ba0`, `MuRet FloorItems.cpp ReadFloorItemsCreate`, `MuRet Protocol/Items/FloorItems.h:28-29` |
 
 ## Campos
 

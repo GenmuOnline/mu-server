@@ -13,9 +13,22 @@ struct Entry<I> {
 /// Bounded per-map ground keys, reservations and sparse spatial lookup.
 pub struct GroundIndex<I> {
     next_ticket: u64,
+    cursor: u16,
     free: BTreeSet<u16>,
     entries: BTreeMap<u16, Entry<I>>,
     rows: BTreeMap<u8, BTreeSet<(u8, u16)>>,
+}
+
+impl<I: Clone + Eq> Default for GroundIndex<I> {
+    fn default() -> Self {
+        Self {
+            next_ticket: 0,
+            cursor: 0,
+            free: (0..300).collect(),
+            entries: BTreeMap::new(),
+            rows: BTreeMap::new(),
+        }
+    }
 }
 
 impl<I: Clone + Eq> GroundIndex<I> {
@@ -23,6 +36,7 @@ impl<I: Clone + Eq> GroundIndex<I> {
     pub fn new(capacity: u16) -> Option<Self> {
         (capacity > 0 && capacity <= 1000).then(|| Self {
             next_ticket: 0,
+            cursor: 0,
             free: (0..capacity).collect(),
             entries: BTreeMap::new(),
             rows: BTreeMap::new(),
@@ -32,7 +46,14 @@ impl<I: Clone + Eq> GroundIndex<I> {
     /// Reserves a key for an item that has not yet committed.
     pub fn reserve_drop(&mut self, item: I, cell: Cell) -> Option<(u16, u64)> {
         let ticket = self.ticket()?;
-        let key = self.free.pop_first()?;
+        let key = self
+            .free
+            .range(self.cursor..)
+            .next()
+            .copied()
+            .or_else(|| self.free.first().copied())?;
+        self.free.remove(&key);
+        self.cursor = key + 1;
         self.entries.insert(
             key,
             Entry {
@@ -121,6 +142,16 @@ impl<I: Clone + Eq> GroundIndex<I> {
         }
         result.sort_unstable_by_key(|(key, _, _)| *key);
         result
+    }
+
+    /// Returns a confirmed item by its map-local key.
+    pub fn get(&self, key: u16) -> Option<(Cell, &I)> {
+        let entry = self.entries.get(&key).filter(|entry| entry.confirmed)?;
+        Some((entry.cell, &entry.item))
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 
     fn remove(&mut self, key: u16) {
