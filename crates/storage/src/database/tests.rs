@@ -38,7 +38,7 @@ const RELEASED: [(i64, &str); 8] = [
     ),
     (
         8,
-        "5d206116be598052cdffe69592a01c6052c7ad9ce97ba8a7a061238b848945df8053947e72b7b69a05f6f32ca1f06c0c",
+        "7e3145c14d04d4e384608797eb0e8a1b43929689d2e4b1ebcda1c713ba5413804b0027c8f6271cfa043362a66027ce73",
     ),
 ];
 
@@ -193,6 +193,37 @@ async fn vault_migration_preserves_existing_account_selection(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
+    let vault_operation = database.new_operation_id().await.unwrap();
+    sqlx::query("INSERT INTO applied_operations (id, kind, character_ids, command, outcome) VALUES ($1, 'vault', ARRAY[$2]::bigint[], $3, 'applied')")
+        .bind(vault_operation.0)
+        .bind(character.id.0)
+        .bind(vec![2_u8])
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO item_history_entries (operation_id, item_id, kind, definition, from_location, from_slot, from_vault_id, to_character_id, to_location, to_slot) VALUES ($1, $2, 'moved', 'kris', 'vault', 0, $3, $4, 'inventory', 2)")
+        .bind(vault_operation.0)
+        .bind(first_vault_item)
+        .bind(vault_id)
+        .bind(character.id.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO item_history_entries (operation_id, item_id, kind, definition, from_character_id, from_location, from_slot, to_location, to_slot, to_vault_id) VALUES ($1, $2, 'moved', 'kris', $3, 'inventory', 2, 'vault', 0, $4)")
+        .bind(vault_operation.0)
+        .bind(second_vault_item)
+        .bind(character.id.0)
+        .bind(vault_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let vault_history_count: i64 = sqlx::query_scalar("SELECT count(*) FROM item_history_entries WHERE operation_id = $1 AND (from_vault_id = $2 OR to_vault_id = $2)")
+        .bind(vault_operation.0)
+        .bind(vault_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(vault_history_count, 2);
     let mut swap = pool.begin().await.unwrap();
     sqlx::query("SET CONSTRAINTS items_vault_slot_key DEFERRED")
         .execute(&mut *swap)

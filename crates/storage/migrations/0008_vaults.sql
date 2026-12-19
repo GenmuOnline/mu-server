@@ -41,6 +41,8 @@ ALTER TABLE applied_operations VALIDATE CONSTRAINT applied_operations_kind_check
 ALTER TABLE item_history_entries
     ADD COLUMN from_vault_id bigint,
     ADD COLUMN to_vault_id bigint,
+    DROP CONSTRAINT item_history_entries_check,
+    DROP CONSTRAINT item_history_entries_check1,
     DROP CONSTRAINT item_history_entries_from_check,
     DROP CONSTRAINT item_history_entries_to_check,
     DROP CONSTRAINT item_history_entries_from_location_check,
