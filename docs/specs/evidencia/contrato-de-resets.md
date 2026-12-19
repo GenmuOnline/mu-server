@@ -30,3 +30,29 @@
 2. Con un solo motor para todos, el script podía acordarse del jugador anterior y cobrarle distinto al siguiente. Ahora es uno nuevo por reset.
 
 **Tiempos:** 14 a 17 µs reusando el motor, 163 µs con uno nuevo por reset. El ensayo completo, hasta 1,6 s. Una corrida, en la máquina de desarrollo.
+
+## Reglas combinables y continuidad de sesión
+
+El 18 de diciembre de 2026 se ejecutaron con `mlua 0.12.3` y Luau las [reglas del diseño anterior por tablas](../resets.md#diseño-anterior-por-tablas) en un anfitrión aislado. Se probaron cuatro variantes, cinco clases, con y sin VIP y doce contadores previos por combinación. Los contadores fueron 0, 1, 9, 10, 11, 42, 43, 49, 50, 51, 99 y 100. Las 480 evaluaciones de requisitos y resultados de ejemplo pasaron. Ante el tope del ejemplo se comprobó el límite sin aplicar el resultado.
+
+| Variante | Resultado comprobado |
+|---|---|
+| Precio creciente | Mantiene atributos y puntos libres, regresa al pueblo y el precio crece con el número siguiente. |
+| Redistribución | Desde 42 completados propone 64.500 puntos para el número 43. El ejemplo no permite pedir el 44. Con VIP el costo queda en cero. |
+| Progresivo y acumulativo | Desde 9, 10, 49 y 50 completados propone respectivamente 300, 500, 500 y 800 puntos adicionales. Desde 10, con 120 disponibles, la suma da 620 y el destino es la celda actual. |
+| Atributos personalizados | El fragmento reemplazó `reset.result` en la variante anterior. Redujo 601 a 300 y, solo en el Dark Lord, 301 de mando a 150. |
+
+Se comprobó que las cuatro reglas permiten seguir en el mundo según los valores devueltos o los valores por defecto. Las pruebas se limitaron a evaluar las fórmulas. La validación de una operación real, el cobro único, la persistencia y [la presentación en el cliente](resets-mundos-rapidos.md#qué-puede-refrescar-el-cliente-en-el-juego) siguen pendientes.
+
+## Redistribución configurada en Lua
+
+El 18 de diciembre de 2026 se evaluó la [redistribución con el contrato anterior](../resets.md#redistribución-con-el-contrato-anterior) con Luau mediante `mlua 0.12.3`. Se leyeron las bases de las cinco clases de la [generación de ejemplo](../../../generations/season-1/content/classes.toml). Se comprobó que los valores de inicio correspondieran a las clases, con mando para el Dark Lord. Los personajes de prueba tenían atributos ya repartidos y 0 o 120 puntos libres.
+
+| Fórmula de Lua | Reset 1 | Reset 11 | Reset 100 |
+|---|---:|---:|---:|
+| `300 * next_reset` | 300 | 3.300 | 30.000 |
+| `500 * next_reset` | 500 | 5.500 | 50.000 |
+
+Se ejecutaron 1.000 resultados por fórmula, correspondientes a cinco clases, dos saldos previos y los primeros cien resets. Al cambiar solo el multiplicador en Lua cambió la cantidad de puntos. En ambos casos se verificaron `stats = "reset"`, `points_mode = "replace"`, nivel 1, permanencia en la celda y continuidad en el juego. Se comprobó además el máximo devuelto por la regla para los diez personajes que ya habían completado cien resets en cada variante.
+
+El ensayo comprueba las instrucciones devueltas por Lua y los datos de la generación. La restauración efectiva de los atributos, la escritura del saldo y el reparto posterior en el cliente requieren la [integración en el mundo](../planes/2026-12-18-muna.md#guardado-de-resets-en-varios-mundos).
