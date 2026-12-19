@@ -13,6 +13,8 @@ mod facing;
 #[cfg(all(test, feature = "obfuscation"))]
 mod game_transport;
 #[cfg(test)]
+mod ground;
+#[cfg(test)]
 mod inventory;
 #[cfg(test)]
 mod leaving;

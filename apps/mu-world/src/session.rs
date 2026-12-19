@@ -360,37 +360,74 @@ impl GameSession {
             ClientMessage::SelectCharacter(request) => self.enter(&request.name).await,
             ClientMessage::CloseRequest(request) => self.request_exit(request.mode),
             ClientMessage::SaveClientSettings(request) => self.save_settings(request.settings).await,
-            ClientMessage::MoveItem(request) => {
-                let State::LoggedIn(presence, _, Some(_)) = &self.state else {
-                    return Flow::Close(CloseReason::BadPacket);
-                };
-                let _request = presence.handling_character_request();
-                let open = self.services.presence.economy_open() && self.exit.deadline().is_none();
-                presence.move_item(request, open).await
+            message @ (ClientMessage::MoveItem(_) | ClientMessage::DropItem(_) | ClientMessage::PickUpItem(_)) => {
+                self.item_request(message).await
             }
             ClientMessage::Chat(chat) => self.chat(&chat.text).await,
-            ClientMessage::Walk(walk) => {
-                let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
-                    return Flow::Close(CloseReason::BadPacket);
-                };
-                self.services
-                    .game
-                    .playing
-                    .walk(presence, playing, slot.index(), walk)
-                    .await
-            }
+            ClientMessage::Walk(walk) => self.walk(walk).await,
             ClientMessage::QuestStateRequest(_) if matches!(self.state, State::LoggedIn(_, _, Some(_))) => {
                 crate::playing::PlayingService::quests()
             }
-            ClientMessage::PingReply(_) => match &self.state {
-                State::LoggedIn(session, _, _) => {
-                    session.pong();
-                    Flow::Reply(Vec::new())
-                }
-                _ => Flow::Close(CloseReason::BadPacket),
-            },
+            ClientMessage::PingReply(_) => self.ping_reply(),
             _ => Flow::Close(CloseReason::BadPacket),
         }
+    }
+
+    fn ping_reply(&self) -> Flow {
+        match &self.state {
+            State::LoggedIn(session, _, _) => {
+                session.pong();
+                Flow::Reply(Vec::new())
+            }
+            _ => Flow::Close(CloseReason::BadPacket),
+        }
+    }
+
+    async fn walk(&self, request: game::Walk) -> Flow {
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        self.services
+            .game
+            .playing
+            .walk(presence, playing, slot.index(), request)
+            .await
+    }
+
+    async fn item_request(&self, message: ClientMessage) -> Flow {
+        match message {
+            ClientMessage::MoveItem(request) => self.move_item(request).await,
+            ClientMessage::DropItem(request) => self.drop_ground_item(request).await,
+            ClientMessage::PickUpItem(request) => self.pick_up_ground_item(request).await,
+            _ => Flow::Close(CloseReason::BadPacket),
+        }
+    }
+
+    async fn move_item(&self, request: game::MoveItem) -> Flow {
+        let State::LoggedIn(presence, _, Some(_)) = &self.state else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        let _request = presence.handling_character_request();
+        let open = self.services.presence.economy_open() && self.exit.deadline().is_none();
+        presence.move_item(request, open).await
+    }
+
+    async fn drop_ground_item(&self, request: game::DropItem) -> Flow {
+        let (State::LoggedIn(presence, _, Some(_)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        let _request = presence.handling_character_request();
+        let open = self.services.presence.economy_open() && self.exit.deadline().is_none();
+        presence.drop_ground_item(request, slot.index(), open).await
+    }
+
+    async fn pick_up_ground_item(&self, request: game::PickUpItem) -> Flow {
+        let (State::LoggedIn(presence, _, Some(_)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        let _request = presence.handling_character_request();
+        let open = self.services.presence.economy_open() && self.exit.deadline().is_none();
+        presence.pick_up_ground_item(request, slot.index(), open).await
     }
 
     async fn turn(&self, request: game::ActionRequest) -> Flow {

@@ -9,10 +9,11 @@ pub struct GroundDropLease {
     pub movement: u64,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct GroundPickupLease {
     pub reservation: GroundPickupReservation,
     pub movement: u64,
+    pub item: game::items::ItemInstance,
 }
 
 pub enum GroundCommand {
@@ -35,7 +36,7 @@ pub enum GroundCommand {
     },
     FinishDrop {
         reservation: GroundDropReservation,
-        bytes: Option<[u8; 7]>,
+        item: Option<([u8; 7], game::items::ItemInstance)>,
         reply: oneshot::Sender<bool>,
     },
     FinishPickUp {
@@ -81,12 +82,16 @@ impl WorldHandle {
         self.send(ToWorld::Ground(GroundCommand::Release { player, ticket }))
     }
 
-    pub async fn finish_ground_drop(&self, reservation: GroundDropReservation, bytes: Option<[u8; 7]>) -> bool {
+    pub async fn finish_ground_drop(
+        &self,
+        reservation: GroundDropReservation,
+        item: Option<([u8; 7], game::items::ItemInstance)>,
+    ) -> bool {
         let (reply, received) = oneshot::channel();
         if self
             .send(ToWorld::Ground(GroundCommand::FinishDrop {
                 reservation,
-                bytes,
+                item,
                 reply,
             }))
             .is_err()
@@ -131,10 +136,10 @@ impl Simulation {
             GroundCommand::Release { player, ticket } => self.release_ground_hold(player, ticket),
             GroundCommand::FinishDrop {
                 reservation,
-                bytes,
+                item,
                 reply,
             } => {
-                let _ = reply.send(self.finish_drop(reservation, bytes));
+                let _ = reply.send(self.finish_drop(reservation, item));
             }
             GroundCommand::FinishPickUp {
                 reservation,
@@ -206,14 +211,30 @@ impl Simulation {
             self.release_ground_hold(player, movement);
             return;
         };
-        if reply.send(GroundPickupLease { reservation, movement }).is_err() {
+        let Some(item) = self.ground_instances.get(&reservation.item).cloned() else {
+            self.world.finish_ground_pickup(reservation, false, &mut Vec::new());
+            self.release_ground_hold(player, movement);
+            return;
+        };
+        if reply
+            .send(GroundPickupLease {
+                reservation,
+                movement,
+                item,
+            })
+            .is_err()
+        {
             self.world.finish_ground_pickup(reservation, false, &mut Vec::new());
             self.release_ground_hold(player, movement);
         }
     }
 
-    fn finish_drop(&mut self, reservation: GroundDropReservation, bytes: Option<[u8; 7]>) -> bool {
-        let Some(bytes) = bytes else {
+    fn finish_drop(
+        &mut self,
+        reservation: GroundDropReservation,
+        item: Option<([u8; 7], game::items::ItemInstance)>,
+    ) -> bool {
+        let Some((bytes, instance)) = item else {
             return self.world.cancel_ground_drop(reservation);
         };
         let mut facts = Vec::new();
@@ -221,6 +242,7 @@ impl Simulation {
             return false;
         }
         self.ground_items.insert(reservation.item, bytes);
+        self.ground_instances.insert(reservation.item, instance);
         self.send_facts(facts, None);
         true
     }
@@ -232,6 +254,7 @@ impl Simulation {
         }
         if committed {
             self.ground_items.remove(&reservation.item);
+            self.ground_instances.remove(&reservation.item);
         }
         self.send_facts(facts, None);
         true

@@ -26,6 +26,7 @@ pub(crate) struct CharacterInventory {
     pub(crate) backpack: Inventory<ItemId>,
     pub(crate) zen: u64,
     pub(crate) pending: Option<InventoryOperation>,
+    pub(crate) ground_pending: bool,
 }
 
 pub(crate) struct CharacterItem {
@@ -87,6 +88,7 @@ impl CharacterInventory {
             backpack,
             zen: stored.zen,
             pending: None,
+            ground_pending: false,
         })
     }
 
@@ -167,7 +169,7 @@ fn wire_slot(slot: ItemSlot) -> Result<u8, InventoryLoadError> {
     }
 }
 
-fn item_instance(item: StoredItem) -> Result<ItemInstance, InventoryLoadError> {
+pub(crate) fn item_instance(item: StoredItem) -> Result<ItemInstance, InventoryLoadError> {
     let mut options = BTreeMap::new();
     for option in item.options {
         let name = option.definition;
