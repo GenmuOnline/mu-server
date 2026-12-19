@@ -41,6 +41,12 @@ impl TradeReceipt {
     }
 }
 
+#[derive(Debug)]
+pub(crate) enum TradePreparationError {
+    NoRoom,
+    Unavailable,
+}
+
 pub(crate) enum TradeSubmission {
     Resolved(TradeReceipt),
     NotPlaying,
@@ -256,6 +262,23 @@ impl TradePeers {
         id: OperationId,
         balance_limit: u64,
         wait: Duration,
+    ) -> Result<PreparedTradeOperation, TradePreparationError> {
+        let mut no_room = false;
+        self.prepare_inner(plan, (id, balance_limit), wait, &mut no_room)
+            .await
+            .ok_or(if no_room {
+                TradePreparationError::NoRoom
+            } else {
+                TradePreparationError::Unavailable
+            })
+    }
+
+    async fn prepare_inner(
+        &self,
+        plan: &TradePlan<PlayerId, u128, TradeItemSnapshot>,
+        (id, balance_limit): (OperationId, u64),
+        wait: Duration,
+        no_room: &mut bool,
     ) -> Option<PreparedTradeOperation> {
         let (a, b) = self.plan_links(plan)?;
         let first_low = self.players[0] < self.players[1];
@@ -265,14 +288,14 @@ impl TradePeers {
         let (first, second) = ordered(first_low, &low, &high);
         let first = selected(first, self.players[0], self.id)?;
         let second = selected(second, self.players[1], self.id)?;
-        self.prepare_locked(plan, (id, balance_limit), wait, (first, second))
+        self.prepare_locked(plan, (id, balance_limit, no_room), wait, (first, second))
             .await
     }
 
     async fn prepare_locked(
         &self,
         plan: &TradePlan<PlayerId, u128, TradeItemSnapshot>,
-        (id, balance_limit): (OperationId, u64),
+        (id, balance_limit, no_room): (OperationId, u64, &mut bool),
         wait: Duration,
         (first, second): (&Arc<Played>, &Arc<Played>),
     ) -> Option<PreparedTradeOperation> {
@@ -303,7 +326,7 @@ impl TradePeers {
                 version: second_checkpoint.version,
             },
         ];
-        make_operation(plan, sides, id, balance_limit)
+        make_operation(plan, sides, id, balance_limit, no_room)
     }
 }
 
@@ -371,18 +394,27 @@ fn make_operation(
     sides: [Side<'_>; 2],
     id: OperationId,
     limit: u64,
+    no_room: &mut bool,
 ) -> Option<PreparedTradeOperation> {
     if !same_offers(plan, &sides) {
         return None;
     }
     let inventories = [backpack(sides[0].state)?, backpack(sides[1].state)?];
-    let exchange = game::trade::settlement::plan(
+    let exchange = match game::trade::settlement::plan(
         [&inventories[0], &inventories[1]],
         [&plan.offers[0], &plan.offers[1]],
         [sides[0].state.zen, sides[1].state.zen],
         limit,
-    )
-    .ok()?;
+    ) {
+        Ok(exchange) => exchange,
+        Err(game::trade::settlement::SettlementError::Packing(game::trade::settlement::PackingError::NoRoom {
+            ..
+        })) => {
+            *no_room = true;
+            return None;
+        }
+        Err(_) => return None,
+    };
     let changes = operation_changes(plan, &sides, exchange)?;
     let links = [sides[0].link.clone(), sides[1].link.clone()];
     let played = [sides[0].played.clone(), sides[1].played.clone()];
@@ -520,9 +552,16 @@ async fn run_confirmation(
             return;
         }
     };
-    let Some(prepared) = peers.prepare_operation(&plan, id, balance_limit, wait).await else {
-        world.abort_trade(player, peers.id);
-        return;
+    let prepared = match peers.prepare_operation(&plan, id, balance_limit, wait).await {
+        Ok(prepared) => prepared,
+        Err(TradePreparationError::NoRoom) => {
+            world.abort_trade_with_result(player, peers.id, 2);
+            return;
+        }
+        Err(TradePreparationError::Unavailable) => {
+            world.abort_trade(player, peers.id);
+            return;
+        }
     };
     finish_confirmation(presence, world, peers, prepared, (player, wait)).await;
 }

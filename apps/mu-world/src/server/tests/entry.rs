@@ -315,7 +315,7 @@ async fn accepted_trade_reservation_releases_both_current_selections(pool: sqlx:
         peers
             .prepare_operation(&changed, operation_id, 2_000_000_000, WAIT)
             .await
-            .is_none()
+            .is_err()
     );
     send(&mut first, Packet::encrypted_short(0x23, &[133, 127, 12]).unwrap()).await;
     assert_eq!(receive_code(&mut first, 0x23).await.as_bytes()[3], 0);
