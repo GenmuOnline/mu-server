@@ -86,6 +86,23 @@ async fn ground_reservation_prevents_a_trade_invitation() {
 }
 
 #[tokio::test]
+async fn travel_reservation_and_trade_invitation_cannot_overlap() {
+    let mut server = Server::start().await;
+    let (alice, _alice_socket, alice_outbox) = server.enter_with_outbox("Alice", 1).await;
+    let (_bob, _bob_socket) = server.enter("Bobby", 2).await;
+    let identity = ConnectionIdentity {
+        player: alice,
+        index: 1,
+    };
+    let travel = server.world.online_target(identity, None).await.unwrap().unwrap();
+    assert!(!server.world.invite_trade_bound(alice, 1, alice_outbox.clone(), 2).await);
+    drop(travel);
+    assert!(server.world.invite_trade_bound(alice, 1, alice_outbox, 2).await);
+    assert!(server.world.online_target(identity, None).await.unwrap().is_none());
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn accepted_trade_blocks_movement_until_cancelled() {
     let mut server = Server::start().await;
     let (alice, _alice_socket, alice_outbox) = server.enter_with_outbox("Alice", 1).await;

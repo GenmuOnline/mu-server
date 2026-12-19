@@ -325,7 +325,11 @@ fn prepare(played: &Played, request: &MoveItem, locked: bool) -> Option<DropPlan
         instance: source.instance,
     })
     .ok()?;
-    if !matches_cursor(&request.item, &bytes) || state.pending.is_some() || state.economic_operation_is_pending() {
+    if played.inventory.trade.is_reserved()
+        || !matches_cursor(&request.item, &bytes)
+        || state.pending.is_some()
+        || state.economic_operation_is_pending()
+    {
         return None;
     }
     let character = &played.character;

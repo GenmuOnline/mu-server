@@ -119,7 +119,11 @@ impl TravelSession {
         let Some(Playing::Active(played)) = playing.as_mut() else {
             return Err(TravelError::NotPlaying);
         };
-        if played.player != player || self.link.gone.is_cancelled() || played.progress.stopped.is_cancelled() {
+        if played.player != player
+            || self.link.gone.is_cancelled()
+            || played.progress.stopped.is_cancelled()
+            || played.inventory.trade.is_reserved()
+        {
             return Err(TravelError::NotPlaying);
         }
         let progress = played.progress.clone();
