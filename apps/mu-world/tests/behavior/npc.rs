@@ -186,6 +186,8 @@ async fn a_shop_opened_during_a_walk_closes_when_range_is_lost(pool: PgPool) {
     talk(&mut player, 1).await;
     shop_window(&mut player).await;
     assert_eq!(player.client.receive().await.code(), 0x31);
+    player.client.send(Packet::encrypted_short(0x32, &[0]).unwrap()).await;
+    assert_eq!(player.client.receive().await.as_bytes()[3], 255);
     talk(&mut player, 4799).await;
     tokio::time::sleep(Duration::from_millis(900)).await;
     talk(&mut player, 1).await;
@@ -535,4 +537,31 @@ async fn worn_gear_is_not_sold_without_a_supported_durability_policy(pool: PgPoo
         .await
         .unwrap();
     assert_eq!(remaining, id);
+}
+
+#[sqlx::test]
+async fn a_large_balance_is_saturated_in_the_purchase_reply(pool: PgPool) {
+    seed(&pool, "Player", "Knight", [116, 141]).await;
+    sqlx::query("UPDATE characters SET zen = 5000000000 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let world = start(&pool, "shop-large-zen", "", |config| config).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    player.enter("Knight", [116, 141]).await;
+    player.client.receive().await;
+    talk(&mut player, 1).await;
+    shop_window(&mut player).await;
+    player.client.receive().await;
+    player.client.send(Packet::encrypted_short(0x32, &[0]).unwrap()).await;
+    assert_eq!(
+        player.client.receive().await.as_bytes(),
+        [0xc3, 9, 0x22, 0xfe, 255, 255, 255, 255, 0]
+    );
+    assert_eq!(player.client.receive().await.as_bytes()[3], 12);
+    let balance: i64 = sqlx::query_scalar("SELECT zen FROM characters WHERE name = 'Knight'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(balance, 4_999_999_760);
 }
