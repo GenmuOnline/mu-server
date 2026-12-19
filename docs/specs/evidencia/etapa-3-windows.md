@@ -12,7 +12,9 @@ Usá un laboratorio privado y descartable con base de datos aislada y cuentas/pe
 
 ### Datos de prueba y consulta de solo lectura
 
-En el mundo de prueba, usá `[world].content_settings` para indicar el archivo TOML de ajustes de contenido. La ruta es relativa al archivo de configuración de `mu-world`. Agregá este bloque al archivo de prueba y, después de que el mundo lo cargue, creá dos cuentas nuevas y un Dark Knight nuevo en cada una. Cada personaje recibe su Small Axe inicial, seis Kris normales para vender, otra Kris normal para conservar y una Kris Excelente.
+En el mundo de prueba, usá `[world].generation` para indicar una copia descartable de `generations/season-1`, y `[world].content_settings` para indicar el archivo TOML de ajustes. Ambas rutas son relativas al archivo de configuración de `mu-world`. La generación de ejemplo da al Dark Knight 28 de fuerza y 20 de agilidad. La Kris normal requiere 26 de cada atributo; la Excelente requiere 56 de cada uno. Por eso el Dark Knight predeterminado no puede equipar ninguna de las dos. En la copia de la generación, cambiá únicamente `strength` y `agility` del bloque `dark_knight` en `content/classes.toml` a 56. No edites la generación compartida ni los archivos del operador. El ajuste de fuerza/agilidad pertenece a la generación; `starter_grant` solo entrega objetos y no cambia atributos.
+
+En el archivo de ajustes indicado por `content_settings`, agregá el bloque siguiente y, después de que el mundo cargue ambos archivos, creá dos cuentas nuevas y un Dark Knight en cada una. Cada personaje recibe su Small Axe inicial, seis Kris normales para vender, otra Kris normal para conservar y una Kris Excelente.
 
 ```toml
 [[starter_grant]]
@@ -26,6 +28,8 @@ items = [
 ```
 
 Cada Kris recibe su máxima durabilidad al omitir `durability`. Vendé seis Kris normales a 81 Zen cada una para obtener 486 Zen por personaje. Podés comprar la Kris de 240 Zen de la tienda de ejemplo y usar el saldo para transferencias chicas. Reservá una Kris normal y la Excelente para comparar. Para observar la Excelente equipada, usá un personaje que cumpla sus requisitos y registrá cómo lo preparaste. [Precios del servidor en la tarea 15](https://github.com/GenmuOnline/mu-server/pull/132)
+
+Con los atributos de prueba 56/56, ambas Kris cumplen los requisitos del personaje. El cálculo documentado de la generación usa nivel base 6: para la normal, `39 * 6 / 100 * 3 + 20 = 26`; para la Excelente, el nivel efectivo suma 25 y `39 * 31 / 100 * 3 + 20 = 56`. Conservá esa preparación al registrar la observación visual y anotá que solo se aplica a la copia descartable.
 
 El personaje empieza con cero Zen y recibe las Kris en espacios libres de la mochila. La venta genera el saldo de prueba. Si falta creación de personaje, entrega inicial o venta en el binario del laboratorio, marcá los casos dependientes como **bloqueados por datos o capacidad** y anotá qué faltó.
 
