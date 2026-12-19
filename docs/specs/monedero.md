@@ -57,7 +57,7 @@ Un NPC bancario, una tienda o una vista del cliente pueden usar ese mismo contra
 
 - **Zen de personaje.** El saldo actual se guarda en `characters.zen` y las transferencias de inventario ya pueden actualizarlo en su transacción. Su incorporación al contrato económico debe usar esa misma fuente de saldo y preservar los paquetes del perfil y las operaciones con inventario y baúl. La primera entrega del monedero introduce las monedas de cuenta. La integración de Zen se verifica como un paso aparte antes de delegar sus cobros al módulo. [Modelo de personajes](../../crates/storage/migrations/0003_characters_sessions.sql) · [Operaciones de inventario](../../crates/storage/src/operations.rs)
 - **Límites por moneda.** Un perfil puede declarar un máximo de saldo y, de forma independiente, un límite a lo ganado por una fuente en un período. Cuando se alcance un tope, la regla de premio define si rechaza la acreditación o entrega solo el importe disponible. El recibo registra el importe confirmado. Una compra requiere cubrir el importe completo.
-- **Precios compuestos y reservas.** Una tienda futura puede pedir Zen, puntos y un objeto en una misma compra. El objeto conserva su identidad en el inventario y se liquida junto con los saldos. Una subasta puede usar el mismo contrato para reservar fondos y registrar su entrega. La primera entrega se prueba desde la consola con saldos y operaciones registradas.
+- **Precios compuestos.** Una tienda futura puede pedir Zen, puntos y un objeto en una misma compra. El objeto conserva su identidad en el inventario y se liquida junto con los saldos. La primera entrega se prueba desde la consola con saldos y operaciones registradas.
 
 ### Activación y compatibilidad por versión
 
@@ -112,7 +112,7 @@ Compartir una economía permite consultar el mismo saldo desde mundos que tengan
 
 Al confirmar un canje, Rust comprueba la vigencia de la oferta y los límites con la hora del servidor. PostgreSQL confirma el débito, la entrega, la procedencia del ítem, el consumo del cupo cuando se configuró y el recibo juntos. Un intento nuevo después del cierre se rechaza. Un reintento autorizado de una solicitud ya confirmada recupera el recibo original. Los saldos que quedaron se conservan registrados y solo se pueden gastar si se habilita otra oferta que acepte esa moneda.
 
-Los ejemplares emitidos conservan su identidad y su edición al terminar el evento. Pueden seguir circulando o entrar a subasta según los permisos del ítem y del mundo, con las monedas de pago admitidas por el mercado. Si el administrador reutiliza la misma definición en otra campaña, esa edición tiene su propia clave y las anteriores conservan la suya. El cierre vuelve limitada la emisión de esa edición. Una exclusividad sobre el tipo de ítem también exige restringir las demás fuentes de esa definición. [Procedencia del ejemplar](items.md#procedencia-del-ejemplar)
+Los ejemplares emitidos conservan su identidad y su edición al terminar el evento. Pueden seguir circulando según los permisos del ítem y del mundo. Si el administrador reutiliza la misma definición en otra campaña, esa edición tiene su propia clave y las anteriores conservan la suya. El cierre vuelve limitada la emisión de esa edición. Una exclusividad sobre el tipo de ítem también exige restringir las demás fuentes de esa definición. [Procedencia del ejemplar](items.md#procedencia-del-ejemplar)
 
 ### Canje de VIP
 
@@ -120,23 +120,17 @@ Además de la concesión directa gratuita desde la consola local, un administrad
 
 Al confirmar, `mu-world` comprueba los permisos del administrador, la oferta vigente, la elegibilidad de la cuenta y el saldo autorizado en la economía indicada. Si hay cobro, PostgreSQL confirma el débito, el derecho VIP y el recibo en una sola transacción. Si falla una condición, se conservan el saldo y la vigencia previa. Un reintento de la misma solicitud recupera su recibo y conserva el único débito y la única concesión. Si la cuenta ya tenía el mismo paquete, el período nuevo se calcula según la política de renovación aplicable.
 
-### Extensiones para monedas restringidas y mercados
+### Extensiones para monedas restringidas
 
 La primera entrega conserva un saldo por moneda y titular. Si un perfil admite distintas restricciones dentro de una moneda visible, sus operaciones pueden validar saldos separados. Por ejemplo, una cuenta tiene 60 Créditos de eventos y 40 Créditos transferibles. Una tienda puede admitir los 100 si su política acepta ambos. Un envío a otra cuenta solo puede usar los 40 transferibles. La oferta define cuáles acepta y en qué orden los utiliza. El recibo guarda el importe tomado de cada saldo. Los puntos canjeables solo en la tienda de un evento pueden declararse desde el comienzo como una moneda propia con ese uso.
-
-Cuando se incorpore un mercado de órdenes, publicar una compra reservará los fondos necesarios en el mismo módulo que mantiene el saldo disponible. Si una cuenta tiene 1.000 Zen y reserva 700, puede gastar los 300 restantes. Al ejecutar la orden se consume la parte correspondiente de la reserva. Una cancelación o vencimiento devuelve el remanente una sola vez. Si el mundo cobra una comisión, esta se registra como un movimiento separado. Una oferta de venta mantiene el ítem bajo custodia hasta que se complete o se cancele.
-
-El diario debe permitir responder cuánto se emitió por eventos y compras, cuánto se gastó en tiendas o comisiones y cuánto se transfirió entre titulares. Los informes agregados y las estadísticas de precios del mercado pueden construirse a partir de esos movimientos y de las ventas confirmadas cuando existan.
 
 ## Entregas propuestas
 
 1. **Núcleo del monedero.** Cargar el catálogo y la activación por generación, perfil de juego y mundo. Consultar saldos y acreditar o debitar mediante una operación de operador en un entorno de prueba. Verificar activación y desactivación, acreditaciones sin sesión, reintentos, saldo insuficiente y dos mundos que comparten o aíslan el saldo. Aprobar el esquema antes de implementar la persistencia.
-2. **Eventos y tienda.** Integrar un premio de evento y una compra con una moneda configurable. Probar desconexión y respuesta perdida al confirmar, además de un fallo de entrega que conserve el saldo. Exponer las reglas de premio mediante un contrato de MUna cuando el evento tenga el contexto necesario.
+2. **Eventos y tienda.** Integrar un premio de evento y un canje con una moneda configurable. En los canjes de campaña se verifica la ventana y se confirma el saldo junto con la entrega y la procedencia del ejemplar. Probar desconexión y respuesta perdida al confirmar, además de un fallo de entrega que conserve el saldo. Exponer las reglas de premio mediante un contrato de MUna cuando el evento tenga el contexto necesario.
 3. **Comercio y adaptadores.** Agregar venta en tienda personal con monedas de cuenta para un perfil compatible, y Cash Shop según el cliente y su catálogo. Validar con el cliente real cada modalidad habilitada. Integrar las operaciones de Zen mediante su saldo existente. Incorporar regalo, pago externo o conversión como operaciones separadas cuando estén definidas sus reglas.
 
 El canje de VIP es una integración posterior al núcleo del monedero y reutiliza su confirmación de compras y el catálogo de paquetes VIP.
-
-Las campañas temporales y la procedencia de los ítems se diseñan con eventos y canjes. La subasta usa esos datos al incorporar sus publicaciones y liquidaciones.
 
 ### Casos de aceptación
 
@@ -164,10 +158,15 @@ Antes de integrar pagos externos queda por definir el tratamiento de devolucione
 | Caso | Resultado esperado |
 |---|---|
 | Una cuenta tiene 60 Créditos de eventos y 40 transferibles. Intenta enviar 50 a otra cuenta. | Se rechaza el envío. Una tienda que admite ambos saldos puede cobrar 80 si la compra es válida. El recibo indica cuánto tomó de cada saldo según la política de la oferta. |
-| Una orden reserva 700 Zen. Ejecuta 200 y luego recibe dos veces el pedido de cancelación. | Se liberan 500 Zen una sola vez. Los 200 ejecutados conservan su destinatario y su recibo. |
 | Cierran las ofertas de Navidad. Llega un canje nuevo y se reintenta otro que se confirmó antes del cierre. | El canje nuevo se rechaza. El reintento recupera el recibo original y conserva un solo débito y un solo ejemplar. |
 | Dos mundos que comparten una edición intentan canjear al mismo tiempo la última unidad de su cupo. | Se entrega un ejemplar y se cobra un solo canje. La otra cuenta conserva su saldo. |
-| Una subasta vende un ítem de Navidad después del cierre de la campaña. Una edición posterior entrega otro con la misma definición. | El ejemplar subastado cambia de dueño y mantiene su UUID y edición. El ejemplar nuevo se puede distinguir por su propia edición. |
+| Un ítem de Navidad cambia de dueño mediante un intercambio habilitado después del evento. Una edición posterior entrega otro con la misma definición. | El ejemplar transferido conserva su UUID y edición. El ejemplar nuevo se distingue por su propia edición. |
 | Un operador habilitado concede Gold por consola. El mundo también ofrece Gold a cambio de Créditos. | Se concede el período solicitado y el saldo de la cuenta queda igual. |
 | Un administrador tramita Gold por 500 Créditos. La cuenta confirma, tiene saldo suficiente y se reintenta la misma solicitud. | Se descuentan 500 Créditos una sola vez, se confirma un único período según la política de renovación y se recupera el recibo original. |
 | Un administrador tramita un paquete cuyo requisito de elegibilidad la cuenta no cumple, o el saldo disponible no alcanza. | La solicitud se rechaza y se conservan el saldo y la vigencia previa. |
+
+## Subastas a futuro
+
+La subasta queda en el backlog. Sus cimientos son el saldo identificado por economía y moneda, los movimientos y recibos que se confirman una vez, y los ejemplares con un UUID y procedencia que se conservan al cambiar de dueño. Todo eso se puede verificar con los eventos, los canjes y el comercio directo.
+
+Al diseñar la subasta se evaluarán las monedas admitidas, la publicación y búsqueda por edición, y las reglas de liquidación. Si la modalidad elegida requiere reservar fondos o dejar el ejemplar en custodia, se definirán entonces los estados, la liberación al cancelar y las comisiones. Los datos históricos de los saldos y de las ventas confirmadas podrán alimentar las estadísticas del mercado.

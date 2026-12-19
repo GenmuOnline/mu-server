@@ -111,7 +111,7 @@ El [historial persistente](../../crates/storage/migrations/0004_items.sql) ya vi
 
 El registro se confirma junto con la entrega y permanece asociado al mismo UUID al moverlo, guardarlo, venderlo o aplicarle mejoras que conservan el ejemplar. El historial registra los movimientos y cambios posteriores. En los ejemplares anteriores se puede recuperar la procedencia si el historial la acredita. Cuando falta ese dato, se muestra como desconocida.
 
-Una subasta puede mostrar y filtrar por la edición registrada dentro de los datos que el canal de comercio pueda presentar. Dos ejemplares de la misma definición pueden pertenecer a ediciones distintas. El catálogo y los permisos de cada mundo siguen definiendo dónde se puede usar o comerciar el ítem. [Campañas y ediciones en el monedero](monedero.md#campañas-temporales-y-ediciones-de-ítems)
+Dos ejemplares de la misma definición pueden pertenecer a ediciones distintas. El catálogo y los permisos de cada mundo siguen definiendo dónde se puede usar o comerciar el ítem. El registro de procedencia se incorpora al entregar el ejemplar y queda disponible para una futura subasta. [Campañas y ediciones en el monedero](monedero.md#campañas-temporales-y-ediciones-de-ítems) · [Subastas a futuro](monedero.md#subastas-a-futuro)
 
 ## Cómo se prueba
 - **Contra el 1.02i:** una tabla con cada ítem, en cada nivel, normal y excelente, comparada con las fórmulas recuperadas y con lo que muestra el cliente. OpenMU hace algo parecido cuando cambia sus fórmulas (`ItemFormulasEqualTodayTest.cs`), y los dos recomiendan copiarlo.
