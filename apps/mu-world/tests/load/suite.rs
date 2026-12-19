@@ -15,7 +15,7 @@ use tokio::time::{self, Instant};
 use super::fixture::{self, Character};
 use super::player::{Entry, Failure, Handshake, Mode, Player, invalid_header};
 use super::process::{Proc, Running, Sample};
-use super::walk::{GRACE, SPARSE_STEP, STEP, WalkControl, WalkPlan, Walks, walking};
+use super::walk::{GRACE, SPARSE_DISPATCH_MARGIN, SPARSE_STEP, STEP, WalkControl, WalkPlan, Walks, walking};
 
 const WARMUP: Duration = Duration::from_secs(180);
 const WARMUP_CONCURRENCY: usize = 32;
@@ -156,7 +156,7 @@ pub(super) async fn steady_save_case(pool: PgPool, players: usize, steps: u32) -
         .send(Some(first))
         .expect("steady readers arrived at the start gate");
     time::sleep_until(first).await;
-    let observation_end = first + SPARSE_STEP * scenario.steps + GRACE;
+    let observation_end = first + SPARSE_STEP * scenario.steps + SPARSE_DISPATCH_MARGIN + GRACE;
     let (revisions, resources) = finish_observation(world.proc(), observation_end, stop_observer, observer).await;
     let lags = world.periodic_lags_ms();
     let periodic_writes = revisions.final_revision - revisions.initial;
@@ -208,13 +208,6 @@ struct Validation {
 }
 
 async fn validate_run(pool: &PgPool, observed: &Observed, validation: Validation) {
-    if let Err(message) = validate_sent_steps(
-        observed.reading.sent,
-        validation.scheduled_readers,
-        validation.steps_per_reader,
-    ) {
-        panic!("{message}");
-    }
     if validation.healthy && observed.reading.final_cells.len() == validation.players {
         verify_final_positions(pool, &observed.reading.final_cells).await;
     } else {
@@ -229,6 +222,13 @@ async fn validate_run(pool: &PgPool, observed: &Observed, validation: Validation
         validation.players,
         "missing final echoed positions"
     );
+    if let Err(message) = validate_sent_steps(
+        observed.reading.sent,
+        validation.scheduled_readers,
+        validation.steps_per_reader,
+    ) {
+        panic!("{message}");
+    }
     if validation.require_periodic {
         assert!(validation.periodic_writes > 0, "no committed periodic revisions");
         assert!(validation.lag_samples > 0, "no periodic lateness samples");

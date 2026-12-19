@@ -15,6 +15,8 @@ use super::player::{Expected, Mode, Player};
 pub(super) const STEP: Duration = Duration::from_millis(400);
 pub(super) const GRACE: Duration = ECHO_WINDOW;
 pub(super) const SPARSE_STEP: Duration = Duration::from_secs(17);
+// Preserve the full phase spread and allow a delayed sparse tick to finish.
+pub(super) const SPARSE_DISPATCH_MARGIN: Duration = Duration::from_secs(3);
 const ECHO_WINDOW: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
@@ -67,10 +69,16 @@ pub(super) async fn walking(mut player: Player, start: watch::Receiver<Option<In
     };
     let step = if plan.control.sparse { SPARSE_STEP } else { STEP };
     let ticks = walking_ticks(start + stagger(plan.index, step), step, plan.control.sparse);
-    let end = start + step * plan.steps;
+    let dispatch_margin = if plan.control.sparse {
+        SPARSE_DISPATCH_MARGIN
+    } else {
+        Duration::ZERO
+    };
+    let planned_end = start + step * plan.steps;
+    let dispatch_end = planned_end + dispatch_margin;
     match plan.mode {
-        Mode::Reading => read_while_walking(player, ticks, end, walks, plan).await,
-        Mode::Nonreading => walk_without_reading(player, ticks, plan.steps, end, walks).await,
+        Mode::Reading => read_while_walking(player, ticks, planned_end, dispatch_end, walks, plan).await,
+        Mode::Nonreading => walk_without_reading(player, ticks, plan.steps, planned_end, walks).await,
     }
 }
 
@@ -118,7 +126,8 @@ async fn warmup(
 async fn read_while_walking(
     mut player: Player,
     mut ticks: Interval,
-    end: Instant,
+    planned_end: Instant,
+    dispatch_end: Instant,
     mut walks: Walks,
     mut plan: WalkPlan,
 ) -> Walks {
@@ -126,12 +135,12 @@ async fn read_while_walking(
     let mut ordinal = 0;
     loop {
         tokio::select! {
-            () = time::sleep_until(end + GRACE), if plan.control.sparse && plan.control.ready.is_some() => {
+            () = time::sleep_until(dispatch_end + GRACE), if plan.control.sparse && plan.control.ready.is_some() => {
                 plan.control.ready.take().unwrap().send((walks.sent, walks.echoes.len())).expect("report pre-drain echoes");
             }
-            () = time::sleep_until(end + GRACE), if !plan.control.sparse => return walks,
-            _ = ticks.tick(), if ordinal < usize::try_from(plan.steps).unwrap() && Instant::now() < end => {
-                if Instant::now() >= end { continue; }
+            () = time::sleep_until(dispatch_end + GRACE), if !plan.control.sparse => return walks,
+            scheduled = ticks.tick(), if ordinal < usize::try_from(plan.steps).unwrap() && Instant::now() < dispatch_end => {
+                if (plan.control.sparse && scheduled >= planned_end) || Instant::now() >= dispatch_end { continue; }
                 let Ok(expected) = player.walk(ordinal).await else { break };
                 outstanding.push_back(expected);
                 walks.sent += 1;
@@ -213,6 +222,30 @@ async fn sparse_ticks_retain_their_phase_after_jitter_without_bursting() {
     time::advance(period - jitter).await;
     ticks.tick().await;
     assert_eq!(Instant::now(), start + period * 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn sparse_last_tick_near_the_window_edge_has_bounded_dispatch_time() {
+    let period = SPARSE_STEP;
+    let phase = period - Duration::from_secs(1);
+    let jitter = Duration::from_secs(2);
+    let start = Instant::now();
+    let window_end = start + period * 11;
+    let dispatch_end = window_end + SPARSE_DISPATCH_MARGIN;
+    let mut ticks = walking_ticks(start + phase, period, true);
+
+    time::advance(phase).await;
+    for _ in 0..10 {
+        ticks.tick().await;
+        time::advance(period).await;
+    }
+    time::advance(jitter).await;
+    let final_tick = ticks.tick().await;
+
+    assert!(final_tick < window_end);
+    assert!(Instant::now() > window_end);
+    assert!(Instant::now() < dispatch_end);
+    assert!(time::timeout(Duration::ZERO, ticks.tick()).await.is_err());
 }
 
 #[tokio::test(start_paused = true)]
