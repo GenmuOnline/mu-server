@@ -5,6 +5,7 @@ pub(super) fn owners(operation: &InventoryOperation) -> Vec<i64> {
     let mut owners = Vec::new();
     for change in &operation.changes {
         match change {
+            InventoryChange::CheckVersion { character, .. } => owners.push(character.0),
             InventoryChange::Move(movement) => owners.extend([movement.from.character.0, movement.to.character.0]),
             InventoryChange::Create { character, .. } => owners.push(character.0),
             InventoryChange::Destroy { at, .. } => owners.push(at.character.0),
@@ -33,6 +34,16 @@ pub(super) fn encode(operation: &InventoryOperation) -> Result<Vec<u8>, StorageE
 
 fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), StorageError> {
     match change {
+        InventoryChange::CheckVersion {
+            character,
+            account,
+            expected,
+        } => {
+            command.push(5);
+            command.extend(character.0.to_be_bytes());
+            command.extend(account.0.to_be_bytes());
+            command.extend(expected.0.to_be_bytes());
+        }
         InventoryChange::Move(movement) => {
             command.push(0);
             command.extend(movement.id.0.as_bytes());
