@@ -14,7 +14,7 @@ mod login;
 mod name_pattern;
 mod playing;
 mod presence;
-mod profile;
+pub mod profile;
 mod server;
 mod session;
 mod simulation;

@@ -1,3 +1,7 @@
+//! Wire projection for the configured client profile.
+
+pub mod items;
+
 use game::{Cell, ClassKey, Direction, Fact, PlayerId, Sighting, World};
 use protocol::profiles::WriteError;
 use protocol::profiles::webzen_1_02i::MAX_CHARACTER_NAME_BYTES;

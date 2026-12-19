@@ -100,66 +100,27 @@ pub(crate) fn load(
     path: &Path,
     classes: &[ClassData],
     previous: Option<&ItemCatalog>,
-) -> Result<(ItemCatalog, DurabilityRules), ContentError> {
+) -> Result<ItemCatalog, ContentError> {
     let source = Source::open(path.to_owned())?;
     let file: ItemFile = source.parse()?;
-    let mut catalog = ItemCatalog::default();
+    let mut catalog = ItemCatalog::new(DurabilityRules {
+        normal_bonus: file.durability.normal_bonus,
+        excellent_bonus: file.durability.excellent_bonus,
+    });
     for entry in &file.items {
         let record = entry.get_ref();
         let item = record.definition(&source, classes)?;
-        check_durability(&source, record, &item, &file.durability)?;
         catalog.insert(item).map_err(|error| match error.problem {
             ItemProblem::Duplicate | ItemProblem::InvalidKey => source.wrong(&record.key, error.to_string()),
             ItemProblem::AmbiguousClient => source.wrong(&record.client, error.to_string()),
+            ItemProblem::DurabilityOutOfRange(_) => source.wrong(&record.durability, error.to_string()),
             _ => source.wrong(entry, error.to_string()),
         })?;
     }
     if let Some(previous) = previous {
         check_replacement(&source, &file, &catalog, previous)?;
     }
-    Ok((
-        catalog,
-        DurabilityRules {
-            normal_bonus: file.durability.normal_bonus,
-            excellent_bonus: file.durability.excellent_bonus,
-        },
-    ))
-}
-
-fn check_durability(
-    source: &Source,
-    record: &ItemRecord,
-    item: &ItemDefinition,
-    rules: &DurabilityRecord,
-) -> Result<(), ContentError> {
-    if item.durability == 0 {
-        return Ok(());
-    }
-
-    let maximum_bonus = rules
-        .normal_bonus
-        .iter()
-        .take(usize::from(item.max_level) + 1)
-        .copied()
-        .max()
-        .unwrap_or_default();
-    let excellent_bonus = if item.options.contains(&OptionKind::Excellent) {
-        rules.excellent_bonus
-    } else {
-        0
-    };
-    let maximum = u16::from(item.durability) + u16::from(maximum_bonus) + u16::from(excellent_bonus);
-    if maximum > u16::from(u8::MAX) {
-        return Err(source.wrong(
-            &record.durability,
-            format!(
-                "item {:?} can exceed the client durability limit {}",
-                item.key.0,
-                u8::MAX
-            ),
-        ));
-    }
-    Ok(())
+    Ok(catalog)
 }
 
 fn check_replacement(

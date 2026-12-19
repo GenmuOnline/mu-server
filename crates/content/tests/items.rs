@@ -46,7 +46,7 @@ mod support;
 
 use std::fs;
 
-use game::items::{ItemInstance, ItemKey, OptionKind};
+use game::items::{ItemInstance, ItemKey, ItemProblem, OptionKind};
 use support::TestDirectory;
 
 const KRIS: &str = "
@@ -198,5 +198,119 @@ fn rejects_durability_that_would_overflow_the_client() {
         error.contains("items.toml:49:") && error.contains("durability") && error.contains("255"),
         "{error}"
     );
-    assert_eq!(generation.item_durability.normal_bonus[0], 0);
+    assert_eq!(generation.items.durability_rules().normal_bonus[0], 0);
+}
+
+#[test]
+fn generation_kris_uses_the_repack_coefficients() {
+    let generation = content::load(&season()).unwrap();
+    let kris = generation.items.get("kris").unwrap();
+    assert_eq!((kris.requirements.strength, kris.requirements.agility), (39, 39));
+
+    let attributes = kris
+        .attributes(&plain_kris(3, 20), generation.items.durability_rules())
+        .unwrap();
+    assert_eq!(
+        (attributes.requirements.strength, attributes.requirements.agility),
+        (35, 35)
+    );
+}
+
+#[test]
+fn generation_kris_uses_the_repack_durability_curve() {
+    let generation = content::load(&season()).unwrap();
+    let kris = generation.items.get("kris").unwrap();
+    for (level, maximum) in [(12, 46), (13, 52)] {
+        let attributes = kris
+            .attributes(&plain_kris(level, 20), generation.items.durability_rules())
+            .unwrap();
+        assert_eq!(attributes.max_durability, maximum);
+    }
+}
+
+#[test]
+fn reload_applies_new_kris_requirements_and_a_higher_durability_bonus() {
+    let folder = TestDirectory::new().unwrap();
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let next = seed
+        .replacen("strength = 39, agility = 39", "strength = 40, agility = 40", 1)
+        .replacen("17, 21, 26, 32", "17, 21, 27, 32", 1);
+    let file = catalog_file(&folder, &next).unwrap();
+    let mut generation = content::load(&season()).unwrap();
+    generation.reload_items(&file).unwrap();
+
+    let kris = generation.items.get("kris").unwrap();
+    let upgraded = kris
+        .attributes(&plain_kris(3, 20), generation.items.durability_rules())
+        .unwrap();
+    assert_eq!(
+        (upgraded.requirements.strength, upgraded.requirements.agility),
+        (38, 38)
+    );
+    let repaired = plain_kris(12, 47);
+    assert!(generation.items.validate_instance(&repaired).is_ok());
+    let attributes = kris.attributes(&repaired, generation.items.durability_rules()).unwrap();
+    assert_eq!(attributes.max_durability, 47);
+}
+
+#[test]
+fn a_normal_kris_cannot_have_more_than_its_calculated_maximum_durability() {
+    let generation = content::load(&season()).unwrap();
+    let error = generation.items.validate_instance(&plain_kris(0, 255)).unwrap_err();
+    assert_eq!(
+        error.problem,
+        ItemProblem::InvalidDurability {
+            current: 255,
+            maximum: 20
+        }
+    );
+}
+
+#[test]
+fn reload_cannot_lower_the_maximum_durability_at_a_published_upgrade() {
+    let folder = TestDirectory::new().unwrap();
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let next = seed
+        .replacen("0, 1, 2, 3, 4", "0, 1, 2, 2, 4", 1)
+        .replacen("17, 21, 26, 32", "17, 21, 26, 33", 1)
+        .replacen("strength = 39, agility = 39", "strength = 40, agility = 40", 1);
+    let file = catalog_file(&folder, &next).unwrap();
+    let mut generation = content::load(&season()).unwrap();
+    let previous_rules = generation.items.durability_rules().clone();
+
+    let error = generation.reload_items(&file).unwrap_err().to_string();
+
+    assert!(error.contains("durability") && error.contains("migration"), "{error}");
+    assert_eq!(generation.items.durability_rules(), &previous_rules);
+    let repaired = plain_kris(3, 23);
+    let kris = generation.items.validate_instance(&repaired).unwrap();
+    let attributes = kris.attributes(&repaired, generation.items.durability_rules()).unwrap();
+    assert_eq!(attributes.requirements.strength, 35);
+}
+
+#[test]
+fn arrow_quantity_can_exceed_the_base_durability() {
+    let folder = TestDirectory::new().unwrap();
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let next = seed.replace("durability = 255\nbase_level = 0", "durability = 1\nbase_level = 0");
+    let file = catalog_file(&folder, &next).unwrap();
+    let mut generation = content::load(&season()).unwrap();
+    generation.reload_items(&file).unwrap();
+
+    let arrows = ItemInstance {
+        definition: ItemKey("arrow".into()),
+        level: 0,
+        durability: 200,
+        options: Default::default(),
+    };
+    assert_eq!(generation.items.validate_instance(&arrows).unwrap().durability, 1);
+}
+
+fn plain_kris(level: u8, durability: u8) -> ItemInstance {
+    ItemInstance {
+        definition: ItemKey("kris".into()),
+        level,
+        durability,
+        options: Default::default(),
+    }
 }

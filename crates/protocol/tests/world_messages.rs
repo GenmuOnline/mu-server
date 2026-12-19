@@ -212,3 +212,35 @@ fn client_settings_with_more_than_the_documented_padding_are_refused() {
 
     assert!(SaveClientSettings::read(&packet).is_err());
 }
+
+#[test]
+fn creation_writes_the_equipped_preview_in_dataserver_slot_order() {
+    use protocol::profiles::webzen_1_02i::game::CreateCharacterResult;
+
+    let mut equipment = vec![0xFF; 24];
+    equipment[..2].copy_from_slice(&[0x20, 0]);
+    let created = CreateCharacterResult {
+        result: 1,
+        name: "Tester".to_owned(),
+        slot: 0,
+        level: 1,
+        class: 0x20,
+        equipment,
+    };
+    let fixture = include_str!("../../../tests/fixtures/gameserver/server-char-create-equipped-f301.hex");
+    assert_eq!(
+        created.write(TextEncoding::Ascii).unwrap().as_bytes(),
+        fixture_bytes(fixture).unwrap()
+    );
+}
+
+#[test]
+fn the_inventory_reencodes_all_captured_item_records_in_order() {
+    use protocol::profiles::webzen_1_02i::game::Inventory;
+
+    let fixture = include_str!("../../../tests/fixtures/gameserver/server-inventory-f310.hex");
+    let captured = fixture_bytes(fixture).unwrap();
+    let packet = Packet::encrypted_long(0xF3, &captured[4..]).unwrap();
+    let inventory = Inventory::read(&packet).unwrap().unwrap();
+    assert_eq!(&inventory.write().unwrap().as_bytes()[1..], &captured[1..]);
+}
