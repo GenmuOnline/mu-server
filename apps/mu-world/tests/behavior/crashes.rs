@@ -531,11 +531,21 @@ async fn ground_after_pickup(pool: PgPool, protected: bool) {
     wait_ground_location(&pool, &id, "inventory").await;
     assert_ground_state(&pool, &id, (Some("inventory"), (1, 1, 0), 2)).await;
     let ground_ids = linked_ground_receipt_ids(&pool, &id, "ground").await;
-    let (_next, mut returned) = ground_restart(&pool, &mut world, protected, "ground-after-pickup-restart").await;
+    verify_pickup_after_restart(&pool, &mut world, protected, &id, &ground_ids).await;
+}
+
+async fn verify_pickup_after_restart(
+    pool: &PgPool,
+    world: &mut Running,
+    protected: bool,
+    id: &str,
+    ground_ids: &[String],
+) {
+    let (_next, mut returned) = ground_restart(pool, world, protected, "ground-after-pickup-restart").await;
     ground_reentry(&mut returned).await;
-    assert_picked_item(&pool, &id).await;
-    assert_ground_state(&pool, &id, (Some("inventory"), (1, 1, 0), 2)).await;
-    assert_ground_receipt_ids(&pool, &id, &ground_ids, 0).await;
+    assert_picked_item(pool, id).await;
+    assert_ground_state(pool, id, (Some("inventory"), (1, 1, 0), 2)).await;
+    assert_ground_receipt_ids(pool, id, ground_ids, 0).await;
 }
 
 async fn assert_picked_item(pool: &PgPool, id: &str) {
