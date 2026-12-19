@@ -204,7 +204,7 @@ Cada tarea incluye los mensajes de `protocols/webzen-1.02i/game/`, el registro e
 
 ### 19. Comprobar con dos clientes originales
 
-- [ ] Preparar en `docs/specs/evidencia/etapa-3-windows.md` una guía aislada para el operador. Conservar separadas las observaciones de MuRet, capturas y cliente original. Verificar apariencia, posición al volver, tienda, baúl, cambios visibles para vecinos, piso y comercio, incluido un corte en cada lado.
+- [ ] Ejecutar la [guía aislada para dos clientes originales en Windows](../evidencia/etapa-3-windows.md). Conservar separadas las observaciones de MuRet, capturas y cliente original. Verificar apariencia, posición al volver, tienda, baúl, cambios visibles para vecinos, piso y comercio, incluido un corte en cada lado.
 - [ ] Revisar que las diferencias estén documentadas y las pruebas pasen en ambos modos. La etapa se cierra con los resultados de Windows y la matriz de fallas completa. No marcar como verificada una operación que solo tenga una lectura de código.
 
 ## Decisiones que aún cambian el resultado
