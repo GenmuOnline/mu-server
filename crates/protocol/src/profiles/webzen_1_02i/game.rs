@@ -367,6 +367,59 @@ impl DeleteCharacter {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DropItemResult {
+    pub result: u8,
+    pub slot: u8,
+}
+
+impl DropItemResult {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("DropItemResult", Kind::C1, 5, 0x23, None);
+        writer.u8(3, self.result);
+        writer.u8(4, self.slot);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x23, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "DropItemResult", 5)?;
+        let result = reader.u8(3);
+        let slot = reader.u8(4);
+        Ok(Some(Self { result, slot }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DropItem {
+    pub x: u8,
+    pub y: u8,
+    pub slot: u8,
+}
+
+impl DropItem {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("DropItem", Kind::C3, 6, 0x23, None);
+        writer.u8(3, self.x);
+        writer.u8(4, self.y);
+        writer.u8(5, self.slot);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x23, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "DropItem", 6)?;
+        let x = reader.u8(3);
+        let y = reader.u8(4);
+        let slot = reader.u8(5);
+        Ok(Some(Self { x, y, slot }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnterWorld {
     pub x: u8,
     pub y: u8,
@@ -501,6 +554,111 @@ impl EquipmentShown {
         let item = reader.bytes(5, 7);
         Ok(Some(Self { key, item }))
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroundItemsAppear {
+    pub items: Vec<GroundItemsAppearItem>,
+}
+
+impl GroundItemsAppear {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("GroundItemsAppear", Kind::C2, 5 + self.items.len() * 11, 0x20, None);
+        writer.u8(4, wire::count("GroundItemsAppear", "items", self.items.len())?);
+        for (index, entry) in self.items.iter().enumerate() {
+            write_ground_items_appear_item(&mut writer, 5 + index * 11, entry)?;
+        }
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C2, 0x20, None) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "GroundItemsAppear", 5)?;
+        let count = usize::from(reader.u8(4));
+        reader.check_list("items", count, 5, 11)?;
+        let items = (0..count)
+            .map(|index| read_ground_items_appear_item(&reader, 5 + index * 11))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(Self { items }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroundItemsAppearItem {
+    pub key: u16,
+    pub x: u8,
+    pub y: u8,
+    pub item: Vec<u8>,
+}
+
+fn write_ground_items_appear_item(
+    writer: &mut Writer,
+    base: usize,
+    entry: &GroundItemsAppearItem,
+) -> Result<(), WriteError> {
+    writer.u16_be(base, entry.key);
+    writer.u8(base + 2, entry.x);
+    writer.u8(base + 3, entry.y);
+    writer.bytes(base + 4, 7, "item", &entry.item)?;
+    Ok(())
+}
+
+fn read_ground_items_appear_item(reader: &Reader, base: usize) -> Result<GroundItemsAppearItem, ReadError> {
+    let key = reader.u16_be(base);
+    let x = reader.u8(base + 2);
+    let y = reader.u8(base + 3);
+    let item = reader.bytes(base + 4, 7);
+    Ok(GroundItemsAppearItem { key, x, y, item })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroundItemsDisappear {
+    pub items: Vec<GroundItemsDisappearItem>,
+}
+
+impl GroundItemsDisappear {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("GroundItemsDisappear", Kind::C2, 5 + self.items.len() * 2, 0x21, None);
+        writer.u8(4, wire::count("GroundItemsDisappear", "items", self.items.len())?);
+        for (index, entry) in self.items.iter().enumerate() {
+            write_ground_items_disappear_item(&mut writer, 5 + index * 2, entry)?;
+        }
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C2, 0x21, None) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "GroundItemsDisappear", 5)?;
+        let count = usize::from(reader.u8(4));
+        reader.check_list("items", count, 5, 2)?;
+        let items = (0..count)
+            .map(|index| read_ground_items_disappear_item(&reader, 5 + index * 2))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(Self { items }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroundItemsDisappearItem {
+    pub key: u16,
+}
+
+fn write_ground_items_disappear_item(
+    writer: &mut Writer,
+    base: usize,
+    entry: &GroundItemsDisappearItem,
+) -> Result<(), WriteError> {
+    writer.u16_be(base, entry.key);
+    Ok(())
+}
+
+fn read_ground_items_disappear_item(reader: &Reader, base: usize) -> Result<GroundItemsDisappearItem, ReadError> {
+    let key = reader.u16_be(base);
+    Ok(GroundItemsDisappearItem { key })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -897,6 +1055,30 @@ fn read_objects_disappear_object(reader: &Reader, base: usize) -> Result<Objects
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickUpItem {
+    pub index: u16,
+}
+
+impl PickUpItem {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("PickUpItem", Kind::C3, 5, 0x22, None);
+        writer.u16_be(3, self.index);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x22, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "PickUpItem", 5)?;
+        let index = reader.u16_be(3);
+        Ok(Some(Self { index }))
+    }
+}
+
+pub use super::pick_up_result::PickUpResult;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PingReply;
 
 impl PingReply {
@@ -1126,9 +1308,11 @@ pub enum ClientMessage {
     CloseRequest(CloseRequest),
     CreateCharacter(CreateCharacter),
     DeleteCharacter(DeleteCharacter),
+    DropItem(DropItem),
     Keepalive(Keepalive),
     Login(Login),
     MoveItem(MoveItem),
+    PickUpItem(PickUpItem),
     PingReply(PingReply),
     QuestStateRequest(QuestStateRequest),
     SaveClientSettings(SaveClientSettings),
@@ -1138,7 +1322,7 @@ pub enum ClientMessage {
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 14] = [
+const CLIENT_READERS: [ClientReader; 16] = [
     |packet, _| Ok(ActionRequest::read(packet)?.map(ClientMessage::ActionRequest)),
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
     |packet, client_encoding| {
@@ -1150,9 +1334,11 @@ const CLIENT_READERS: [ClientReader; 14] = [
     |packet, _| Ok(CloseRequest::read(packet)?.map(ClientMessage::CloseRequest)),
     |packet, client_encoding| Ok(CreateCharacter::read(packet, client_encoding)?.map(ClientMessage::CreateCharacter)),
     |packet, client_encoding| Ok(DeleteCharacter::read(packet, client_encoding)?.map(ClientMessage::DeleteCharacter)),
+    |packet, _| Ok(DropItem::read(packet)?.map(ClientMessage::DropItem)),
     |packet, _| Ok(Keepalive::read(packet)?.map(ClientMessage::Keepalive)),
     |packet, client_encoding| Ok(Login::read(packet, client_encoding)?.map(ClientMessage::Login)),
     |packet, _| Ok(MoveItem::read(packet)?.map(ClientMessage::MoveItem)),
+    |packet, _| Ok(PickUpItem::read(packet)?.map(ClientMessage::PickUpItem)),
     |packet, _| Ok(PingReply::read(packet)?.map(ClientMessage::PingReply)),
     |packet, _| Ok(QuestStateRequest::read(packet)?.map(ClientMessage::QuestStateRequest)),
     |packet, _| Ok(SaveClientSettings::read(packet)?.map(ClientMessage::SaveClientSettings)),

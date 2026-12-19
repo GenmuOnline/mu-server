@@ -1,7 +1,7 @@
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -18,6 +18,8 @@ pub struct LimitsConfig {
     pub pending_messages_per_player: NonZeroUsize,
     pub messages_per_player_per_turn: NonZeroUsize,
     pub turn_milliseconds: NonZeroU64,
+    #[serde(deserialize_with = "ground_capacity")]
+    pub ground_items_per_map: u16,
 }
 
 impl Default for LimitsConfig {
@@ -60,8 +62,17 @@ impl Default for LimitsConfig {
                     None => panic!("checked when compiling"),
                 }
             },
+            ground_items_per_map: 300,
         }
     }
+}
+
+fn ground_capacity<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u16, D::Error> {
+    let capacity = u16::deserialize(deserializer)?;
+    if !(1..=1000).contains(&capacity) {
+        return Err(de::Error::custom("ground_items_per_map must be between 1 and 1000"));
+    }
+    Ok(capacity)
 }
 
 impl From<&LimitsConfig> for runtime::Limits {
@@ -76,5 +87,23 @@ impl From<&LimitsConfig> for runtime::Limits {
             idle: Duration::from_secs(config.idle_seconds),
             write: Duration::from_secs(config.write_seconds),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LimitsConfig;
+
+    #[test]
+    fn ground_capacity_stays_within_the_client_key_range() {
+        assert_eq!(toml::from_str::<LimitsConfig>("").unwrap().ground_items_per_map, 300);
+        assert_eq!(
+            toml::from_str::<LimitsConfig>("ground_items_per_map = 1000")
+                .unwrap()
+                .ground_items_per_map,
+            1000
+        );
+        assert!(toml::from_str::<LimitsConfig>("ground_items_per_map = 1001").is_err());
+        assert!(toml::from_str::<LimitsConfig>("ground_items_per_map = 0").is_err());
     }
 }

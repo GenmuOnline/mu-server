@@ -86,6 +86,129 @@ fn test_path() -> Path {
 }
 
 #[test]
+fn ground_interaction_uses_the_authoritative_map_cell_and_terrain() {
+    let mut world = World::new(BTreeMap::from([
+        (MAP, rules(3, &[(cell(11, 10), 0x04), (cell(10, 11), 0x08)])),
+        (OTHER_MAP, rules(3, &[])),
+    ]));
+    let player = enter(&mut world, "Collector", cell(10, 10));
+    assert!(world.can_drop_at(player, cell(9, 10)));
+    assert!(!world.can_drop_at(player, cell(11, 10)));
+    assert!(!world.can_drop_at(player, cell(10, 11)));
+    assert!(world.can_pick_up_at(player, MAP, cell(12, 8)));
+    assert!(!world.can_pick_up_at(player, MAP, cell(13, 10)));
+    assert!(!world.can_pick_up_at(player, OTHER_MAP, cell(10, 10)));
+    world.leave(player, &mut Vec::new());
+    assert!(!world.can_pick_up_at(player, MAP, cell(10, 10)));
+}
+
+#[test]
+fn pickup_distance_uses_the_last_completed_step() {
+    let mut world = world(3, &[]);
+    let player = enter(&mut world, "Walking", cell(10, 10));
+    world.walk(
+        player,
+        path(cell(10, 10), [East, East], East),
+        Duration::ZERO,
+        &mut Vec::new(),
+    );
+    assert!(!world.can_pick_up_at(player, MAP, cell(13, 10)));
+    world.advance(STEP, &mut Vec::new());
+    assert!(world.can_pick_up_at(player, MAP, cell(13, 10)));
+}
+
+#[test]
+fn confirmed_ground_items_follow_the_viewport() {
+    let mut world = world(2, &[]);
+    let owner = enter(&mut world, "Owner", cell(10, 10));
+    let observer = enter(&mut world, "Observer", cell(14, 10));
+    let reservation = world.reserve_ground_drop(owner, 42, cell(11, 10)).unwrap();
+    let key = reservation.key;
+    let mut facts = Vec::new();
+    assert!(world.confirm_ground_drop(reservation, &mut facts));
+    assert!(facts.iter().any(
+        |fact| matches!(fact, Fact::GroundAppeared { to, items, new: true } if *to == owner && items[0].key == key)
+    ));
+    assert!(
+        !facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::GroundAppeared { to, .. } if *to == observer))
+    );
+    facts.clear();
+    world.walk(observer, path(cell(14, 10), [West], West), Duration::ZERO, &mut facts);
+    world.advance(STEP, &mut facts);
+    assert!(facts.iter().any(
+        |fact| matches!(fact, Fact::GroundAppeared { to, items, new: false } if *to == observer && items[0].key == key)
+    ));
+}
+
+#[test]
+fn only_an_in_range_player_can_reserve_and_remove_a_confirmed_item() {
+    let mut world = world(3, &[]);
+    let owner = enter(&mut world, "Owner", cell(10, 10));
+    let distant = enter(&mut world, "Distant", cell(14, 10));
+    let drop = world.reserve_ground_drop(owner, 42, cell(11, 10)).unwrap();
+    assert!(world.confirm_ground_drop(drop, &mut Vec::new()));
+    assert!(world.reserve_ground_pickup(distant, drop.key).is_none());
+    let pickup = world.reserve_ground_pickup(owner, drop.key).unwrap();
+    assert!(world.reserve_ground_pickup(owner, drop.key).is_none());
+    let mut facts = Vec::new();
+    assert!(world.finish_ground_pickup(pickup, true, &mut facts));
+    assert!(
+        facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::GroundDisappeared { to, keys } if *to == owner && keys == &[drop.key]))
+    );
+    assert!(world.reserve_ground_pickup(owner, drop.key).is_none());
+}
+
+fn confirmed_test_drop(world: &mut World, owner: PlayerId) -> Option<game::GroundDropReservation> {
+    let drop = world.reserve_ground_drop(owner, 42, cell(11, 10))?;
+    world.confirm_ground_drop(drop, &mut Vec::new()).then_some(drop)
+}
+
+#[test]
+fn expiration_and_pickup_reserve_the_exact_same_drop() {
+    let mut world = world(3, &[]);
+    assert!(world.set_ground_capacity(1));
+    let owner = enter(&mut world, "Owner", cell(10, 10));
+    let first = confirmed_test_drop(&mut world, owner).unwrap();
+    let pickup = world.reserve_ground_pickup(owner, first.key).unwrap();
+    assert!(world.reserve_ground_expiration(first).is_none());
+    assert!(world.finish_ground_pickup(pickup, false, &mut Vec::new()));
+    let expiration = world.reserve_ground_expiration(first).unwrap();
+    assert!(world.reserve_ground_pickup(owner, first.key).is_none());
+    assert!(world.finish_ground_pickup(expiration, true, &mut Vec::new()));
+    let replacement = confirmed_test_drop(&mut world, owner).unwrap();
+    assert_eq!(first.key, replacement.key);
+    assert!(world.reserve_ground_expiration(first).is_none());
+    assert!(world.reserve_ground_expiration(replacement).is_some());
+}
+
+#[test]
+fn relocation_reintroduces_existing_items_without_the_creation_flag() {
+    let mut world = world(2, &[]);
+    let owner = enter(&mut world, "Owner", cell(10, 10));
+    let traveler = enter(&mut world, "Traveler", cell(30, 30));
+    let drop = world.reserve_ground_drop(owner, 42, cell(11, 10)).unwrap();
+    assert!(world.confirm_ground_drop(drop, &mut Vec::new()));
+    let mut facts = Vec::new();
+    world
+        .relocate(
+            traveler,
+            Location {
+                map: MAP,
+                cell: cell(12, 10),
+                facing: South,
+            },
+            &mut facts,
+        )
+        .unwrap();
+    assert!(facts.iter().any(|fact| matches!(fact, Fact::GroundAppeared { to, items, new: false } if *to == traveler && items[0].key == drop.key)));
+    assert_eq!(world.ground_sightings(traveler)[0].item, 42);
+}
+
+#[test]
 fn a_standing_turn_updates_facing_and_only_tells_its_observers() {
     let mut world = World::new(BTreeMap::from([(MAP, rules(3, &[])), (OTHER_MAP, rules(3, &[]))]));
     let player = enter(&mut world, "Turning", cell(10, 10));
@@ -1326,7 +1449,11 @@ fn apply_visibility_fact(views: &mut PlayerViews, fact: Fact) {
                 assert!(seen.remove(&player), "unknown player {player:?} for {to:?}");
             }
         }
-        Fact::Walking { .. } | Fact::Turned { .. } | Fact::WalkRefused { .. } => {}
+        Fact::Walking { .. }
+        | Fact::Turned { .. }
+        | Fact::WalkRefused { .. }
+        | Fact::GroundAppeared { .. }
+        | Fact::GroundDisappeared { .. } => {}
     }
 }
 

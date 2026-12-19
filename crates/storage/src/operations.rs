@@ -1,6 +1,6 @@
 mod changes;
 mod command;
-mod participants;
+pub(crate) mod participants;
 
 use sqlx::{Acquire, PgConnection};
 use uuid::Uuid;
@@ -305,7 +305,7 @@ async fn record(
     Ok(())
 }
 
-fn outcome(name: &str, created: Vec<Uuid>) -> Result<InventoryOutcome, StorageError> {
+pub(crate) fn outcome(name: &str, created: Vec<Uuid>) -> Result<InventoryOutcome, StorageError> {
     let rejection = match name {
         "applied" => {
             return Ok(InventoryOutcome::Applied {
@@ -325,7 +325,7 @@ fn outcome(name: &str, created: Vec<Uuid>) -> Result<InventoryOutcome, StorageEr
     Ok(InventoryOutcome::Rejected(rejection))
 }
 
-fn rejection_name(rejection: InventoryRejection) -> &'static str {
+pub(crate) fn rejection_name(rejection: InventoryRejection) -> &'static str {
     match rejection {
         InventoryRejection::SlotOccupied => "slot_occupied",
         InventoryRejection::StateChanged => "state_changed",

@@ -209,6 +209,35 @@ async fn a_lock_set_after_entry_denies_the_move_at_commit(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_move_waiting_on_its_owner_is_refused_when_the_economy_closes(pool: PgPool) {
+    let (mut world, mut player) = with_axe(&pool, "move-economy-closed").await;
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM characters WHERE name = 'Knight' FOR UPDATE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    request(&mut player.client, 0, 12, AXE).await;
+    tokio::time::timeout(crate::support::WAIT, async {
+        loop {
+            let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'SELECT id FROM characters WHERE id = ANY%')")
+                .fetch_one(&pool).await.unwrap();
+            if waiting { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await.expect("inventory move waits for the owner lock");
+    type_into(&mut world, "shutdown 30\n");
+    assert_eq!(player.client.receive().await.code(), 0x0d);
+    lock.commit().await.unwrap();
+    refused(&mut player.client).await;
+    let position: (String, i16) = sqlx::query_as("SELECT location, slot FROM items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(position, ("equipment".into(), 0));
+    assert_eq!(moves_committed(&pool).await, 0);
+}
+
+#[sqlx::test]
 async fn nearby_players_see_the_piece_only_after_commit(pool: PgPool) {
     seed(&pool, "Second", "Watcher", [178, 117]).await;
     let (world, mut player) = with_axe(&pool, "move-watched").await;

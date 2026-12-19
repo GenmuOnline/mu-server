@@ -13,9 +13,11 @@ use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use crate::session::PlayerSlot;
 
 mod delivery;
+mod ground;
 mod movement;
 mod relocation;
 use delivery::Deliveries;
+pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 
@@ -92,6 +94,7 @@ pub enum ToWorld {
         equipment: [u8; 17],
         changes: Vec<[u8; 7]>,
     },
+    Ground(GroundCommand),
     Position {
         player: PlayerId,
         reply: oneshot::Sender<PlayerPosition>,
@@ -125,6 +128,7 @@ impl ToWorld {
             Self::Walk { .. } | Self::WalkFrom { .. } => "walk",
             Self::TurnFrom { .. } => "standing turn",
             Self::EquipmentChanged { .. } => "equipment change",
+            Self::Ground(_) => "ground interaction",
             Self::Position { .. } => "position",
             Self::StopForExit { .. } => "stop for exit",
             Self::Relocation(_) => "relocation",
@@ -310,6 +314,10 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldH
         limits,
         movements,
         clients: BTreeMap::new(),
+        ground_items: BTreeMap::new(),
+        ground_instances: BTreeMap::new(),
+        ground_holds: BTreeMap::new(),
+        next_ground_hold: 0,
         pending: BTreeMap::new(),
         now: Duration::ZERO,
         stopping: Arc::clone(&handle.stopping),
@@ -414,6 +422,10 @@ struct Simulation {
     limits: WorldLimits,
     movements: Arc<MovementSlots>,
     clients: BTreeMap<PlayerId, Client>,
+    ground_items: BTreeMap<u128, [u8; 7]>,
+    ground_instances: BTreeMap<u128, ground::GroundInstance>,
+    ground_holds: BTreeMap<PlayerId, u64>,
+    next_ground_hold: u64,
     pending: BTreeMap<PlayerId, VecDeque<Movement>>,
     now: Duration,
     stopping: Arc<AtomicBool>,
@@ -535,6 +547,7 @@ impl Simulation {
                 equipment,
                 changes,
             } => self.show_equipment(player, equipment, changes),
+            ToWorld::Ground(command) => self.handle_ground(command),
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
@@ -550,6 +563,23 @@ impl Simulation {
     }
 
     fn queue_movement(&mut self, player: PlayerId, movement: Movement, index: Option<u16>) {
+        if self.ground_holds.contains_key(&player) {
+            self.movements.release(player, 1);
+            let current = self.clients.get(&player).and_then(Client::connection);
+            if matches!(movement, Movement::Walk(_))
+                && current.is_some_and(|connection| index.is_none_or(|index| index == connection.index))
+                && let Some(position) = self.position(player)
+            {
+                self.send_facts(
+                    vec![Fact::WalkRefused {
+                        player,
+                        at: position.cell,
+                    }],
+                    None,
+                );
+            }
+            return;
+        }
         let Some(client) = self.clients.get(&player) else {
             return;
         };
@@ -681,10 +711,17 @@ impl Simulation {
         }
         client.attachment = Attachment::Online(connection);
         self.send_facts(
-            vec![Fact::Appeared {
-                to: player,
-                who: self.world.sightings(player),
-            }],
+            vec![
+                Fact::Appeared {
+                    to: player,
+                    who: self.world.sightings(player),
+                },
+                Fact::GroundAppeared {
+                    to: player,
+                    items: self.world.ground_sightings(player),
+                    new: false,
+                },
+            ],
             None,
         );
     }
@@ -717,6 +754,7 @@ impl Simulation {
     }
 
     fn remove_player(&mut self, player: PlayerId) {
+        self.ground_holds.remove(&player);
         let mut facts = Vec::new();
         self.world.leave(player, &mut facts);
         self.send_facts(facts, None);
@@ -741,7 +779,7 @@ impl Simulation {
         self.prune_disconnected();
         self.now = self.now.max(now);
         let mut facts = Vec::new();
-        let mut deliveries = Deliveries::new(&self.clients, self.limits.text_encoding);
+        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
         self.world.advance(self.now, &mut facts);
         deliveries.queue(&self.world, facts, None);
         for (player, mut movements) in std::mem::take(&mut self.pending) {
@@ -778,6 +816,10 @@ impl Simulation {
     }
 
     fn send_facts(&self, facts: Vec<Fact>, newcomer: Option<PlayerId>) {
-        Deliveries::new(&self.clients, self.limits.text_encoding).queue(&self.world, facts, newcomer);
+        Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding).queue(
+            &self.world,
+            facts,
+            newcomer,
+        );
     }
 }

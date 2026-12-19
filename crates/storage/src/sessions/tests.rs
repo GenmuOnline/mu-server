@@ -592,3 +592,5 @@ async fn checking_ownership_never_reopens_a_missing_session(pool: PgPool) {
     assert!(!database.owns_session(owner, run, first).await.unwrap());
     assert!(database.owns_session(owner, run, second).await.unwrap());
 }
+
+mod ground;

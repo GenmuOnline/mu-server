@@ -1,0 +1,20 @@
+message   = "PickUpItem"
+direction = "client-to-server"
+header    = "C1"
+code      = 0x22
+encrypted = true
+exact_length = true
+status    = "verified"
+sent_when = "El jugador pide levantar un ítem visible."
+effect    = "El servidor identifica el ítem por su índice de piso y responde con el resultado."
+evidence  = ["GameServer 0x418740", "MuRet FloorItems.cpp WritePickUp"]
+
+[[field]]
+at = 3
+type = "u16-be"
+name = "index"
+
+[[example]]
+source = "Ejemplo construido desde los campos del pedido, antes del cifrado."
+bytes = "C1 05 22 01 23"
+value = { index = 291 }

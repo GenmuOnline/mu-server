@@ -101,7 +101,9 @@ impl Presence {
                 .database
                 .apply_checked_inventory_operation(operation, &owners, |inventories| {
                     let [stored] = inventories else { return false };
-                    played.inventory.state.lock().is_ok_and(|state| state.matches(stored))
+                    self.economy_open()
+                        && !played.progress.stale.is_completed()
+                        && played.inventory.state.lock().is_ok_and(|state| state.matches(stored))
                 }),
         )
         .await
@@ -155,6 +157,9 @@ impl Presence {
     }
 
     pub(super) async fn reconcile_inventory(&self, played: &Played) -> Option<Resolution> {
+        if played.inventory.state.lock().ok()?.ground_is_pending() {
+            return None;
+        }
         let Some(operation) = played.inventory.state.lock().ok()?.pending.clone() else {
             return Some(Resolution::Unchanged);
         };
@@ -186,7 +191,7 @@ impl Presence {
         }
     }
 
-    fn refresh_equipment(
+    pub(super) fn refresh_equipment(
         &self,
         played: &Played,
         previous: &CharacterInventory,
@@ -252,7 +257,7 @@ fn prepare(played: &Played, request: &MoveItem, locked: bool) -> Option<DropPlan
         instance: source.instance,
     })
     .ok()?;
-    if !matches_cursor(&request.item, &bytes) || state.pending.is_some() {
+    if !matches_cursor(&request.item, &bytes) || state.pending.is_some() || state.ground_is_pending() {
         return None;
     }
     let character = &played.character;

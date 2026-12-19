@@ -4,7 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use game::{Arrival, Cell, ClassKey, Direction, MapNumber, MapRules, Path, PlayerId, Terrain, World};
-use mu_world::world_thread::{ConnectionIdentity, PlayerPosition, ToWorld, WorldHandle, WorldLimits, spawn_world};
+use mu_world::world_thread::{
+    ConnectionIdentity, GroundDropCompletion, PlayerPosition, PublishedGroundItem, ToWorld, WorldHandle, WorldLimits,
+    spawn_world,
+};
 use protocol::{Packet, Plain, TextEncoding};
 use runtime::{CloseReason, Flow, Limits, Outbox, Service, Session, Stats, Transport};
 use tokio::io::AsyncReadExt;
@@ -15,6 +18,145 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 const WAIT: Duration = Duration::from_secs(3);
+
+#[tokio::test]
+async fn a_ground_reservation_holds_only_its_players_movement_until_released() {
+    let mut server = Server::start().await;
+    let (alice, _alice_socket) = server.enter("Alice", 1).await;
+    let (bob, _bob_socket) = server.enter("Bobby", 2).await;
+    let held = server
+        .world
+        .reserve_ground_drop(alice, 1, 42, Cell { x: 141, y: 74 })
+        .await
+        .unwrap();
+    for (player, player_index) in [(alice, 1), (bob, 2)] {
+        server
+            .world
+            .send(ToWorld::TurnFrom {
+                player,
+                player_index,
+                facing: Direction::South,
+            })
+            .unwrap();
+    }
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    assert_eq!(server.world.position(alice).await.unwrap().facing, Direction::NorthEast);
+    let position = timeout(Duration::from_secs(1), server.world.position(bob))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(position.facing, Direction::South);
+    server.world.release_ground_movement(alice, held.movement).unwrap();
+    server
+        .world
+        .send(ToWorld::TurnFrom {
+            player: alice,
+            player_index: 1,
+            facing: Direction::South,
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::from_millis(50))).unwrap();
+    assert_eq!(server.world.position(alice).await.unwrap().facing, Direction::South);
+    assert_eq!(
+        server.world.finish_ground_drop(held.reservation, None).await,
+        Some(GroundDropCompletion::Cancelled)
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ground_packets_follow_confirmed_drop_and_pickup() {
+    let mut server = Server::start().await;
+    let (alice, mut alice_socket) = server.enter("Alice", 1).await;
+    let (_bob, mut bob_socket) = server.enter("Bobby", 2).await;
+    read_bytes(&mut alice_socket, 49).await;
+    read_bytes(&mut bob_socket, 49).await;
+    let drop = server
+        .world
+        .reserve_ground_drop(alice, 1, 42, Cell { x: 141, y: 74 })
+        .await
+        .unwrap();
+    assert!(timeout(Duration::from_millis(100), bob_socket.read_u8()).await.is_err());
+    let instance = game::items::ItemInstance {
+        definition: game::items::ItemKey("kris".into()),
+        level: 0,
+        durability: 20,
+        options: Default::default(),
+    };
+    let item = PublishedGroundItem::new([1; 7], instance, CancellationToken::new(), Duration::from_secs(120));
+    assert!(matches!(
+        server.world.finish_ground_drop(drop.reservation, Some(item)).await,
+        Some(GroundDropCompletion::Published(_))
+    ));
+    let appearance = read_bytes(&mut bob_socket, 16).await;
+    assert_eq!(&appearance[..9], &[0xc2, 0, 16, 0x20, 1, 0x80, 0, 141, 74]);
+    read_bytes(&mut alice_socket, 16).await;
+    server.world.release_ground_movement(alice, drop.movement).unwrap();
+    let pickup = server
+        .world
+        .reserve_ground_pickup(alice, 1, drop.reservation.key)
+        .await
+        .unwrap();
+    assert!(server.world.finish_ground_pickup(pickup.reservation, true).await);
+    let disappearance = read_bytes(&mut bob_socket, 7).await;
+    assert_eq!(disappearance, [0xc2, 0, 7, 0x21, 1, 0, 0]);
+    server.world.release_ground_movement(alice, pickup.movement).unwrap();
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn an_invalid_ground_key_does_not_stop_a_walk() {
+    let mut server = Server::start().await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    server
+        .world
+        .send(ToWorld::Walk {
+            player: alice,
+            path: Path {
+                from: Cell { x: 141, y: 74 },
+                facing: Direction::East,
+                steps: vec![Direction::East, Direction::East],
+            },
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    read_bytes(&mut socket, 8).await;
+    assert!(server.world.reserve_ground_pickup(alice, 1, 999).await.is_none());
+    server.world.send(ToWorld::Time(Duration::from_millis(300))).unwrap();
+    assert_eq!(server.world.position(alice).await.unwrap().cell, Cell { x: 142, y: 74 });
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_valid_ground_reservation_tells_the_walker_where_it_stopped() {
+    let mut server = Server::start().await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    server
+        .world
+        .send(ToWorld::Walk {
+            player: alice,
+            path: Path {
+                from: Cell { x: 141, y: 74 },
+                facing: Direction::East,
+                steps: vec![Direction::East, Direction::East],
+            },
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    read_bytes(&mut socket, 8).await;
+    let lease = server
+        .world
+        .reserve_ground_drop(alice, 1, 42, Cell { x: 141, y: 74 })
+        .await
+        .unwrap();
+    assert_eq!(read_bytes(&mut socket, 8).await, movement(1, 0x30));
+    server.world.release_ground_movement(alice, lease.movement).unwrap();
+    assert_eq!(
+        server.world.finish_ground_drop(lease.reservation, None).await,
+        Some(GroundDropCompletion::Cancelled)
+    );
+    server.stop().await;
+}
 
 #[tokio::test]
 async fn standing_turns_and_walks_share_the_pending_movement_budget() {

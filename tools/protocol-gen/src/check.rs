@@ -217,9 +217,17 @@ pub fn check_unique(loaded: &[Loaded]) -> Result<(), Problem> {
 }
 
 fn clash(one: &Message, other: &Message) -> bool {
+    let separate_manual_lengths = one.direction == crate::model::Direction::ServerToClient
+        && one.manual
+        && other.manual
+        && one.exact_length
+        && other.exact_length
+        && one.length.is_some()
+        && other.length.is_some()
+        && one.length != other.length;
     let same_subcode = match (one.subcode, other.subcode) {
         (Some(left), Some(right)) => left == right,
         _ => true,
     };
-    one.direction == other.direction && one.code == other.code && same_subcode
+    one.direction == other.direction && one.code == other.code && same_subcode && !separate_manual_lengths
 }

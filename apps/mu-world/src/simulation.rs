@@ -17,7 +17,13 @@ pub(super) struct Simulation {
 
 impl Simulation {
     pub fn start(config: &Config, generation: &mut Generation) -> std::io::Result<Self> {
-        let world = World::with_visibility(std::mem::take(&mut generation.maps), generation.visibility_update);
+        let mut world = World::with_visibility(std::mem::take(&mut generation.maps), generation.visibility_update);
+        if !world.set_ground_capacity(config.limits.ground_items_per_map) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid ground item capacity",
+            ));
+        }
         let limits = WorldLimits {
             pending_messages_per_player: config.limits.pending_messages_per_player,
             messages_per_player_per_turn: config.limits.messages_per_player_per_turn,

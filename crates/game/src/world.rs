@@ -7,11 +7,39 @@ use thiserror::Error;
 
 use crate::view::Grid;
 use crate::walk::Walk;
-use crate::{Cell, Direction, Fact, Path, Sighting, Terrain, VisibilityUpdate};
+use crate::{Cell, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate};
 
 /// Identifies a map within the world.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct MapNumber(pub u8);
+
+/// A pending ground placement and its generation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GroundDropReservation {
+    /// Map containing the key.
+    pub map: MapNumber,
+    /// Map-local wire key.
+    pub key: u16,
+    /// Unique reservation ticket.
+    pub ticket: u64,
+    /// Stable item identity.
+    pub item: u128,
+}
+
+/// A pending pickup of an exact ground placement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GroundPickupReservation {
+    /// Map containing the placement.
+    pub map: MapNumber,
+    /// Map-local wire key.
+    pub key: u16,
+    /// Unique reservation ticket.
+    pub ticket: u64,
+    /// Stable item identity.
+    pub item: u128,
+    /// Cell at which the item was reserved.
+    pub cell: Cell,
+}
 
 /// Identifies a character class.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -119,6 +147,20 @@ impl World {
             .get(&map)
             .ok_or(EnterError::UnknownMap(map))?
             .validate_arrival(cell)
+    }
+
+    /// Sets the per-map ground capacity while all maps are empty.
+    pub fn set_ground_capacity(&mut self, capacity: u16) -> bool {
+        if GroundIndex::<u128>::new(capacity).is_none() || self.maps.values().any(|map| !map.ground.is_empty()) {
+            return false;
+        }
+        for map in self.maps.values_mut() {
+            let Some(ground) = GroundIndex::new(capacity) else {
+                return false;
+            };
+            map.ground = ground;
+        }
+        true
     }
 
     /// Adds a player and appends mutual sightings with players in view.
@@ -240,6 +282,139 @@ impl World {
         Some((number, map.players.get(player)?.cell))
     }
 
+    /// Reports whether the player has a scheduled movement step.
+    pub fn is_walking(&self, player: PlayerId) -> bool {
+        self.player_maps
+            .get(player)
+            .and_then(|number| self.maps.get(number))
+            .and_then(|map| map.players.get(player))
+            .is_some_and(|player| player.walk.due().is_some())
+    }
+
+    /// Checks the requested ground cell against the player's current map terrain.
+    pub fn can_drop_at(&self, player: PlayerId, cell: Cell) -> bool {
+        self.player_maps
+            .get(player)
+            .and_then(|number| self.maps.get(number))
+            .is_some_and(|map| map.rules.terrain.can_walk(cell))
+    }
+
+    /// Checks the last reached cell and map for a ground pickup.
+    pub fn can_pick_up_at(&self, player: PlayerId, map: MapNumber, cell: Cell) -> bool {
+        self.where_is(player)
+            .is_some_and(|(current, at)| current == map && at.within(cell, 2))
+    }
+
+    /// Reserves a key at a traversable cell on the player's current map.
+    pub fn reserve_ground_drop(&mut self, player: PlayerId, item: u128, cell: Cell) -> Option<GroundDropReservation> {
+        if !self.can_drop_at(player, cell) {
+            return None;
+        }
+        let map = *self.player_maps.get(player)?;
+        let (key, ticket) = self.maps.get_mut(&map)?.ground.reserve_drop(item, cell)?;
+        Some(GroundDropReservation { map, key, ticket, item })
+    }
+
+    /// Publishes a confirmed placement to nearby players.
+    pub fn confirm_ground_drop(&mut self, reservation: GroundDropReservation, facts: &mut Vec<Fact>) -> bool {
+        let Some(map) = self.maps.get_mut(&reservation.map) else {
+            return false;
+        };
+        if !map
+            .ground
+            .confirm_drop(reservation.key, reservation.ticket, &reservation.item)
+        {
+            return false;
+        }
+        let Some(sighting) = map.ground_sighting(reservation.key) else {
+            return false;
+        };
+        for to in map.grid.in_view(sighting.cell, map.rules.view_cells) {
+            facts.push(Fact::GroundAppeared {
+                to,
+                items: vec![sighting.clone()],
+                new: true,
+            });
+        }
+        true
+    }
+
+    /// Cancels an uncommitted drop reservation.
+    pub fn cancel_ground_drop(&mut self, reservation: GroundDropReservation) -> bool {
+        self.maps.get_mut(&reservation.map).is_some_and(|map| {
+            map.ground
+                .cancel_drop(reservation.key, reservation.ticket, &reservation.item)
+        })
+    }
+
+    /// Reserves a visible item within pickup distance of the last reached cell.
+    pub fn reserve_ground_pickup(&mut self, player: PlayerId, key: u16) -> Option<GroundPickupReservation> {
+        let (map, at) = self.where_is(player)?;
+        let target = self.maps.get_mut(&map)?;
+        let (cell, _) = target.ground.get(key)?;
+        if !at.within(cell, 2) || !at.within(cell, target.rules.view_cells) {
+            return None;
+        }
+        let (item, cell, ticket) = target.ground.reserve_pickup(key)?;
+        Some(GroundPickupReservation {
+            map,
+            key,
+            ticket,
+            item,
+            cell,
+        })
+    }
+
+    /// Reserves the exact original drop for expiration, excluding concurrent pickups.
+    pub fn reserve_ground_expiration(&mut self, dropped: GroundDropReservation) -> Option<GroundPickupReservation> {
+        let map = self.maps.get_mut(&dropped.map)?;
+        let (item, cell, ticket) = map
+            .ground
+            .reserve_expiration(dropped.key, dropped.ticket, &dropped.item)?;
+        Some(GroundPickupReservation {
+            map: dropped.map,
+            key: dropped.key,
+            ticket,
+            item,
+            cell,
+        })
+    }
+
+    /// Resolves a pickup and notifies observers only after a confirmed transfer.
+    pub fn finish_ground_pickup(
+        &mut self,
+        reservation: GroundPickupReservation,
+        committed: bool,
+        facts: &mut Vec<Fact>,
+    ) -> bool {
+        let Some(map) = self.maps.get_mut(&reservation.map) else {
+            return false;
+        };
+        if !map
+            .ground
+            .finish_pickup(reservation.key, reservation.ticket, &reservation.item, committed)
+        {
+            return false;
+        }
+        if committed {
+            for to in map.grid.in_view(reservation.cell, map.rules.view_cells) {
+                facts.push(Fact::GroundDisappeared {
+                    to,
+                    keys: vec![reservation.key],
+                });
+            }
+        }
+        true
+    }
+
+    /// Returns confirmed placements currently visible to a player.
+    pub fn ground_sightings(&self, player: PlayerId) -> Vec<GroundSighting> {
+        let Some((number, cell)) = self.where_is(player) else {
+            return Vec::new();
+        };
+        self.maps.get(&number).map_or_else(Vec::new, |map| map.ground_at(cell))
+    }
+
     /// Looks up a player's current facing.
     pub fn facing(&self, player: PlayerId) -> Option<Direction> {
         let map = self.maps.get(self.player_maps.get(player)?)?;
@@ -270,6 +445,7 @@ struct Map {
     rules: MapRules,
     players: SparseSecondaryMap<PlayerId, Player, BuildHasherDefault<DefaultHasher>>,
     grid: Grid,
+    ground: GroundIndex<u128>,
     due: BTreeSet<(Duration, PlayerId)>,
     visibility_update: VisibilityUpdate,
 }
@@ -281,6 +457,7 @@ impl Map {
             rules,
             players: SparseSecondaryMap::default(),
             grid: Grid::default(),
+            ground: GroundIndex::default(),
             due: BTreeSet::new(),
             visibility_update,
         }
@@ -299,6 +476,7 @@ impl Map {
         self.players.insert(id, player);
         self.grid.insert(cell, id);
         self.appear(id, self.visible(id, cell), facts);
+        self.show_ground(id, cell, facts);
     }
 
     fn leave(&mut self, id: PlayerId, facts: &mut Vec<Fact>) -> Option<Player> {
@@ -456,6 +634,55 @@ impl Map {
             let (lost, gained) = self.visibility_changes(id, from, largest_move, moved);
             self.disappear(id, lost, facts);
             self.appear(id, gained, facts);
+            self.ground_visibility_changes(id, from, facts);
+        }
+    }
+
+    fn ground_sighting(&self, key: u16) -> Option<GroundSighting> {
+        let (cell, item) = self.ground.get(key)?;
+        Some(GroundSighting { key, cell, item: *item })
+    }
+
+    fn ground_at(&self, cell: Cell) -> Vec<GroundSighting> {
+        self.ground
+            .visible(cell, self.rules.view_cells)
+            .into_iter()
+            .map(|(key, cell, item)| GroundSighting { key, cell, item: *item })
+            .collect()
+    }
+
+    fn show_ground(&self, player: PlayerId, cell: Cell, facts: &mut Vec<Fact>) {
+        let items = self.ground_at(cell);
+        if !items.is_empty() {
+            facts.push(Fact::GroundAppeared {
+                to: player,
+                items,
+                new: false,
+            });
+        }
+    }
+
+    fn ground_visibility_changes(&self, player: PlayerId, from: Cell, facts: &mut Vec<Fact>) {
+        let old = self.ground_at(from);
+        let new = self.ground_at(self.players[player].cell);
+        let lost = old
+            .iter()
+            .filter(|item| new.binary_search_by_key(&item.key, |other| other.key).is_err())
+            .map(|item| item.key)
+            .collect::<Vec<_>>();
+        let gained = new
+            .into_iter()
+            .filter(|item| old.binary_search_by_key(&item.key, |other| other.key).is_err())
+            .collect::<Vec<_>>();
+        if !lost.is_empty() {
+            facts.push(Fact::GroundDisappeared { to: player, keys: lost });
+        }
+        if !gained.is_empty() {
+            facts.push(Fact::GroundAppeared {
+                to: player,
+                items: gained,
+                new: false,
+            });
         }
     }
 
