@@ -539,6 +539,95 @@ async fn ground_after_pickup(pool: PgPool, protected: bool) {
     verify_pickup_after_restart(&pool, &mut world, protected, &id, &ground_ids).await;
 }
 
+async fn second_ground_world(pool: &PgPool) -> (Running, Player, String) {
+    seed(pool, "Other", "Wizard", OPEN_CELL).await;
+    let id: String = sqlx::query_scalar("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name = 'Wizard' RETURNING id::text")
+        .fetch_one(pool).await.unwrap();
+    let url = crate::support::url_of(pool);
+    let mut world = crate::program::spawn("two-world-ground-second", Some(&url), |address| {
+        format!(
+            "{}\n{REGISTRY}",
+            crate::support::config_text(address)
+                .replacen("id = 0", "id = 1", 1)
+                .replacen("name = \"Main\"", "name = \"Second\"", 1)
+        )
+    });
+    let database = database_of(pool).await;
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(status) = world.child.try_wait().unwrap() {
+                panic!("second world exited {status}: {}", read_stderr(&mut world));
+            }
+            let listed = database.list_worlds().await.unwrap();
+            if listed.worlds.iter().any(|row| {
+                row.id.number() == 1
+                    && row.port == world.address.port()
+                    && row.is_accepting_players
+                    && row.seconds_since_seen.is_some()
+            }) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("second world is accepting players");
+    let mut player = Player::login(&world, "Other", false).await;
+    player.select("Wizard").await;
+    player.client.receive().await;
+    player.client.receive().await;
+    (world, player, id)
+}
+
+async fn assert_cleaned_first_run(pool: &PgPool, id: &str, run: &str) {
+    assert_eq!(ground_location(pool, id).await, None);
+    assert_eq!(ground_history(pool, id).await, (1, 0, 1));
+    let linked: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM item_history_entries h JOIN applied_operations a ON a.id = h.operation_id WHERE h.item_id = $1::uuid AND h.kind = 'destroyed' AND h.from_ground_world_id = 0 AND h.from_ground_run_id = $2::uuid AND a.kind = 'ground_cleanup' AND a.outcome = 'applied')")
+        .bind(id).bind(run).fetch_one(pool).await.unwrap();
+    assert!(linked);
+}
+
+async fn pick_up_second_world_item(pool: &PgPool, player: &mut Player, key: u16, id: &str) {
+    player
+        .client
+        .send(protocol::Packet::encrypted_short(0x22, &key.to_be_bytes()).unwrap())
+        .await;
+    let a = player.client.receive().await;
+    let b = player.client.receive().await;
+    let result = if a.code() == 0x22 { a } else { b };
+    assert_eq!(&result.as_bytes()[..4], &[0xc3, 11, 0x22, 12]);
+    let owner: (String, String) = sqlx::query_as("SELECT i.id::text, c.name FROM items i JOIN characters c ON c.id = i.character_id WHERE i.id = $1::uuid AND i.location = 'inventory'")
+        .bind(id).fetch_one(pool).await.unwrap();
+    assert_eq!(owner, (id.into(), "Wizard".into()));
+    assert_eq!(ground_history(pool, id).await, (1, 1, 0));
+}
+
+#[sqlx::test]
+async fn restarting_one_world_preserves_another_worlds_ground_item(pool: PgPool) {
+    let (mut first, mut player, first_id) = ground_fixture(&pool, false, "two-world-ground-first").await;
+    let (_second, mut other, second_id) = second_ground_world(&pool).await;
+    confirmed_ground_key(&mut player).await;
+    let second_key = confirmed_ground_key(&mut other).await;
+    let first_run = ground_run(&pool, &first_id).await;
+    let second_run = ground_run(&pool, &second_id).await;
+    assert_ne!(first_run, second_run);
+    let first_receipt = ground_receipt_snapshot(&pool, &first_id).await;
+    let second_receipt = ground_receipt_snapshot(&pool, &second_id).await;
+    let (_next, mut returned) = ground_restart(&pool, &mut first, false, "two-world-ground-restart").await;
+    ground_reentry(&mut returned).await;
+    assert_cleaned_first_run(&pool, &first_id, &first_run).await;
+    assert_ground_receipt_ids(&pool, &first_id, &first_receipt, 1).await;
+    let second: (String, i16, String) =
+        sqlx::query_as("SELECT location, ground_world_id, ground_run_id::text FROM items WHERE id = $1::uuid")
+            .bind(&second_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(second, ("ground".into(), 1, second_run));
+    assert_ground_receipt_ids(&pool, &second_id, &second_receipt, 0).await;
+    pick_up_second_world_item(&pool, &mut other, second_key, &second_id).await;
+}
+
 async fn verify_pickup_after_restart(
     pool: &PgPool,
     world: &mut Running,
