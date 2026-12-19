@@ -179,4 +179,25 @@ Con `std::mem::size_of` en x86-64 se midieron 4 bytes para `CharacterPosition`, 
 | 2 | 2704 ms | 3521 ms | 3592 ms | 3606 ms |
 | 3 | 2734 ms | 3637 ms | 3714 ms | 3734 ms |
 
-Este ensayo mide las operaciones de `storage` con conexiones sanas y demanda simultánea. El recorrido de cuentas de `mu-world` comprueba una por vez y convive con los guardados periódicos. Falta medir la reapertura de un mundo completo con 3000 clientes tras una caída real.
+Este ensayo mide las operaciones de `storage` con conexiones sanas y demanda simultánea. El recorrido de cuentas de `mu-world` comprueba una por vez y convive con los guardados periódicos. Más abajo se mide la reapertura de un mundo completo con 3000 clientes tras cortar todas sus conexiones.
+
+### Dos mundos y una misma cuenta
+
+En `cargo test --locked -p mu-world --test behavior -- saves::takeover` se levantan dos procesos de `mu-world` y un cliente de juego sobre una base de prueba común. Cada proceso accede a PostgreSQL por su propio intermediario TCP local. Cortar el paso cierra las conexiones existentes y rechaza las nuevas. El observador de la prueba conserva su acceso directo. Solo en estas pruebas se renueva y se guarda cada segundo, se cierra la admisión a los 2 s y se exigen 5 s de observación continua para considerar vencido a otro mundo.
+
+| Corte | Qué vio el jugador | Qué quedó en PostgreSQL |
+|---|---|---|
+| Solo A | A aceptó un paso al este. B rechazó el ingreso mientras A estaba vigente. Tras el vencimiento dejó entrar en (178, 116). Al volver, A desconectó a su cliente anterior. | La versión siguió en 0. Un giro posterior en B guardó la dirección 3 y la versión 1. Se perdió el paso sin confirmar de A. |
+| A y B | El jugador caminó en A. B recuperó primero el acceso y rechazó el ingreso duplicado con el resultado 3, aunque el anuncio de A ya tenía más de 5 s. | A conservó la sesión y al reabrir figuraban mapa 0, (179, 116), dirección 7 y versión 1. Se conservó el paso. |
+
+### Un minuto sin base con 3000 personajes
+
+En una copia temporal de `df951b8` se ejecutó `mu-world` en modo release con el generador de clientes de `apps/mu-world/tests/load`, PostgreSQL 18.7 y los cinco accesos simultáneos a la base configurados por defecto. Servidor, clientes y base compartían un AMD EPYC 9V74 con cuota de cuatro CPU. Los clientes usaron el transporte ofuscado por la interfaz local y posiciones distribuidas en Lorencia.
+
+El primer ensayo empezó el corte mientras los clientes todavía giraban cada 17 s. Se contaron 2984 respuestas de movimiento en la primera tanda. Al final, 2977 filas coincidieron con la celda al este y la dirección solicitadas. El generador contaba respuestas propias sin cotejar cada destino ni dirección y podía superponer un giro y el paso pese al intervalo de recepción de 100 ms. Con esos datos no se puede atribuir la diferencia al guardado ni asegurar qué movimientos se aceptaron. Se conservó ese resultado y se repitió el corte aislando las acciones.
+
+En la repetición se usó el servidor sin instrumentar. Tras el ingreso de los 3000 clientes se comprobó que todas las versiones eran 0. Se bloquearon los accesos a la base aislada con `ALLOW_CONNECTIONS false` y se desconectaron sus sesiones. Se dejó el proceso de PostgreSQL en marcha. Cada cliente dio un paso al este y después giró a los 10, 20, 30, 40 y 50 s. Se cotejaron la clave, la celda y la dirección de los 18 000 ecos. La admisión se pausó durante el corte.
+
+A los 60 s había **3000 posiciones por guardar**. Desde el pedido de restaurar el acceso se consultaron las filas y el anuncio del mundo con pausas de 25 ms entre lecturas. A los 9,79 s se observaron las 3000 posiciones finales y el mundo abierto tras su cierre. Se verificaron mapa, celda y dirección. La suma de versiones pasó de 0 a 3000. Ningún cliente se desconectó antes de la comprobación. No se perdió ninguna posición final de las 3000. Al detener el servidor después de esa lectura, el generador temporal interpretó el fin de la conexión como un error. Se corrigió el cierre del generador para repetir la prueba.
+
+En la repetición con el cierre corregido se exigieron las seis respuestas en orden por cada cliente, se esperó el fin de cada tarea y se rechazó cualquier desconexión anterior al apagado. Pasaron los 18 000 cotejos, la verificación final de 3000 filas y los 3000 cierres. El registro y las posiciones mostraron la recuperación a los **15,42 s** desde que se pidió restaurar el acceso. Esta vez se ejecutaban en paralelo pruebas del repositorio y se dio menor prioridad al ensayo. Los dos tiempos incluyen la espera hasta la próxima renovación y el trabajo de PostgreSQL. Son observaciones locales con movimientos espaciados. No establecen un límite de recuperación ni predicen la pérdida si se termina el proceso durante el corte.

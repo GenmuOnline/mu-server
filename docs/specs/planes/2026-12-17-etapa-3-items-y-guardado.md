@@ -10,11 +10,11 @@
 
 **Diseño aprobado.** [Servidor](../2026-12-15-servidor-rust-design.md) · [Ítems](../items.md) · [Base de datos](../base-de-datos.md) · [Caídas y pruebas](../caidas-y-respaldos.md) · [Reconexión](../reconexion.md) · [Errores 1 a 3 y 6](../errores-del-1.02i.md) · [Paquetes](../paquetes.md).
 
-**Estado.** Las comprobaciones de guardado se hicieron en la rama local `feat/position-save-order` sobre `main` en `6df04a4`. Ya incorpora la [confirmación del ingreso del PR #90](https://github.com/GenmuOnline/mu-server/pull/90) y la [selección opcional de mundos llenos del PR #91](https://github.com/GenmuOnline/mu-server/pull/91). Se repitió el corte durante el regreso al mundo. Quedan pendientes las pruebas de caída entre dos mundos completos, el aviso de apagado interactivo, la carga con clientes y el trabajo con ítems. Sigue abierta la [prueba de Windows de la etapa 2](../evidencia/etapa-2-windows.md).
+**Estado.** Los PR #94 a #98 integraron en `main` el guardado de posición, la salida, la reconexión y la recuperación. Se comprobaron [el traspaso entre mundos y un minuto sin base con 3000 personajes](../evidencia/etapa-3.md#dos-mundos-y-una-misma-cuenta). Quedan el aviso de apagado interactivo, la medición desde cada vencimiento y el trabajo con ítems. Sigue abierta la [prueba de Windows de la etapa 2](../evidencia/etapa-2-windows.md).
 
 ## Orden y alcance
 
-El usuario eligió empezar por el guardado el 2026-12-17. Primero se protegen mapa, celda y orientación con la sesión y la versión. Después se integran la salida y el guardado periódico. Por defecto se sortea el primer vencimiento de cada personaje entre 30 y 90 s del ingreso. Los siguientes vencen cada 60 s. En la rama local se puede probar la persistencia caminando. El guardado y el catálogo se juntan al escribir el primer inventario.
+El usuario eligió empezar por el guardado el 2026-12-17. Primero se protegen mapa, celda y orientación con la sesión y la versión. Después se integran la salida y el guardado periódico. Por defecto se sortea el primer vencimiento de cada personaje entre 30 y 90 s del ingreso. Los siguientes vencen cada 60 s. Se puede probar la persistencia caminando. El guardado y el catálogo se juntan al escribir el primer inventario.
 
 | Bloque | Tareas | Qué puede comprobar el operador al terminar |
 |---|---|---|
@@ -90,7 +90,7 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 
 ### 5. Guardar periódicamente y recuperarse de una caída de PostgreSQL
 
-**Archivos.** `apps/mu-world/src/{config.rs,config/presence.rs,presence.rs,presence/saves.rs,presence/saves/reconcile.rs,presence/schedule.rs,program.rs,program/admission.rs,registry.rs,server.rs,session.rs}`, `config/mu-world.example.toml` y `apps/mu-world/tests/behavior/{admission,presence,registration,world,saves,saves/recovery}.rs`.
+**Archivos.** `apps/mu-world/src/{config.rs,config/presence.rs,presence.rs,presence/saves.rs,presence/saves/reconcile.rs,presence/schedule.rs,program.rs,program/admission.rs,registry.rs,server.rs,session.rs}`, `config/mu-world.example.toml` y `apps/mu-world/tests/behavior/{admission,presence,registration,world,saves,saves/recovery,saves/takeover}.rs`.
 
 - [x] Comprobar con dos sorteos controlados el calendario de cada personaje. El usuario eligió el [sorteo de WoW](../evidencia/etapa-3.md#cuándo-guardar-la-posición). Probar los dos extremos del primer vencimiento a los 30 y 90 s, y los siguientes a los 90 y 150 s respectivamente, con el período de 60 s del ejemplo. Medir desde el instante previsto, sin sumar la duración de cada consulta al siguiente período.
 - [x] Guardar un giro sin desplazamiento y luego un paso. Comprobar que el personaje en reserva sigue guardando y que la versión avanza al caminar tras reconectar con otro token.
@@ -100,7 +100,7 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 - [x] [Suspender PostgreSQL en un contenedor descartable](../evidencia/etapa-3.md#pruebas-de-corte-y-retorno). Dejar caminar y cerrar la admisión local al cumplirse `registry.close_after_seconds` desde la última renovación confirmada. El usuario eligió 30 s por mundo en el ejemplo. Repetir con otro plazo mediante una renovación bloqueada.
 - [x] Reabrir tras confirmar el arranque, revisar la propiedad de las sesiones y conciliar las posiciones. Si la versión cambió, descartar la copia local, desconectar y respetar la posición de la base tanto al recuperar como en el guardado periódico. Una salida o un cierre de sesión pendiente, un nuevo corte o el apagado impiden reabrir. Verificar también la cuenta que se quedó en selección, la reserva y el ingreso que esperaba una transferencia.
 - [ ] Bloquear movimientos de bienes durante el corte y probar el tratamiento de las operaciones en curso cuando estén disponibles.
-- [ ] Distinguir corte general de un mundo aislado. Probar que otro mundo con conexión sana puede reemplazar una sesión vencida y el anterior descarta escrituras sin autorización al volver. Medir pendientes por minuto, tiempo de recuperación y pérdida real.
+- [x] Distinguir corte general de un mundo aislado. Probar que otro mundo con conexión sana puede reemplazar una sesión vencida y el anterior descarta escrituras sin autorización al volver. Medir pendientes por minuto, tiempo de recuperación y pérdida real.
 
 ### 6. Apagar sin perder a quien está caminando o en reserva
 

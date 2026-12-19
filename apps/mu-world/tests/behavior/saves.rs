@@ -13,6 +13,7 @@ mod failures;
 mod recovery;
 mod selection;
 mod shutdown;
+mod takeover;
 
 const NEXT: [u8; 2] = [179, 116];
 const FAR: [u8; 2] = [220, 110];
