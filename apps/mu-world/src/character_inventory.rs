@@ -9,7 +9,9 @@ use game::items::{CatalogError, ItemCatalog, ItemInstance, ItemKey, OptionKind};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::webzen_1_02i::game::{Inventory as InventoryPacket, InventoryItem};
-use storage::{CharacterId, InventoryOperation, ItemId, ItemSlot, StoredCharacter, StoredInventory, StoredItem};
+use storage::{
+    CharacterId, InventoryOperation, ItemId, ItemSlot, StoredCharacter, StoredInventory, StoredItem, VaultOperation,
+};
 use thiserror::Error;
 
 use crate::profile::items::{Equipment, Item, ItemWireError, inventory_bytes};
@@ -27,6 +29,7 @@ pub(crate) struct CharacterInventory {
     pub(crate) zen: u64,
     pub(crate) pending: Option<InventoryOperation>,
     pub(crate) ground_pending: Option<GroundRequestKind>,
+    pub(crate) vault_pending: Option<VaultOperation>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -67,8 +70,8 @@ pub(crate) enum InventoryLoadError {
 }
 
 impl CharacterInventory {
-    pub(crate) fn ground_is_pending(&self) -> bool {
-        self.ground_pending.is_some()
+    pub(crate) fn economic_operation_is_pending(&self) -> bool {
+        self.ground_pending.is_some() || self.vault_pending.is_some()
     }
 
     pub(crate) fn load(catalog: Arc<ItemCatalog>, stored: StoredInventory) -> Result<Self, InventoryLoadError> {
@@ -99,6 +102,7 @@ impl CharacterInventory {
             zen: stored.zen,
             pending: None,
             ground_pending: None,
+            vault_pending: None,
         })
     }
 
@@ -171,7 +175,7 @@ pub(crate) fn equipment<'a>(
     Ok(equipment)
 }
 
-fn wire_slot(slot: ItemSlot) -> Result<u8, InventoryLoadError> {
+pub(crate) fn wire_slot(slot: ItemSlot) -> Result<u8, InventoryLoadError> {
     match slot {
         ItemSlot::Equipment(index @ 0..=11) => Ok(index),
         ItemSlot::Inventory(index @ 0..=63) => Ok(index + 12),

@@ -10,6 +10,7 @@ mod items;
 mod operations;
 mod roles;
 mod sessions;
+mod vaults;
 mod world_changes;
 mod worlds;
 
@@ -32,6 +33,13 @@ pub use roles::{AccountRole, LockedSessionRoles};
 pub use sessions::{
     AfterSave, CharacterPosition, Opening, PaidTravel, PositionSave, Recovery, SaveResult, Selection,
     SessionObservation, SessionToken, Takeover, TravelRecovery, TravelResult,
+};
+pub use vaults::{
+    GuardedVaultPinCheck, GuardedVaultPinRequest, VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource,
+    VaultItemExpectation, VaultItemLocation, VaultItemMove, VaultItemState, VaultLoad, VaultOpen, VaultOperation,
+    VaultOperationOutcome, VaultOperationRecovery, VaultOperationRejection, VaultOperationResult,
+    VaultOperationSnapshot, VaultPinChange, VaultPinChangeResult, VaultPinCheck, VaultPinCheckResult, VaultPinRequest,
+    VaultPosition, VaultSelection, VaultSummary,
 };
 pub use world_changes::WorldChanges;
 pub use worlds::{

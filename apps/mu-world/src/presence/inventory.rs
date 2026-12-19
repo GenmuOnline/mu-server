@@ -157,13 +157,28 @@ impl Presence {
     }
 
     pub(super) async fn reconcile_inventory(&self, played: &Played) -> Option<Resolution> {
-        if played.inventory.state.lock().ok()?.ground_is_pending() {
-            return None;
-        }
-        let Some(operation) = played.inventory.state.lock().ok()?.pending.clone() else {
-            return Some(Resolution::Unchanged);
+        let (ground_pending, vault_operation, operation) = {
+            let state = played.inventory.state.lock().ok()?;
+            (
+                state.ground_pending.is_some(),
+                state.vault_pending.clone(),
+                state.pending.clone(),
+            )
         };
-        let query = self.0.database.reconcile_inventory_operation(&operation);
+        match (ground_pending, vault_operation, operation) {
+            (true, _, _) => None,
+            (false, Some(operation), _) => self.reconcile_vault_operation(played, &operation).await,
+            (false, None, Some(operation)) => self.reconcile_inventory_operation(played, &operation).await,
+            (false, None, None) => Some(Resolution::Unchanged),
+        }
+    }
+
+    async fn reconcile_inventory_operation(
+        &self,
+        played: &Played,
+        operation: &InventoryOperation,
+    ) -> Option<Resolution> {
+        let query = self.0.database.reconcile_inventory_operation(operation);
         let resolved = database_deadline(self.0.limits.database_timeout, "recover inventory", query)
             .await
             .inspect_err(|error| warn!(%error, "cannot resolve item move"))
@@ -187,6 +202,59 @@ impl Presence {
                     InventoryOutcome::Rejected(_) if unchanged => Resolution::Unchanged,
                     InventoryOutcome::Rejected(_) => Resolution::Reloaded,
                 })
+            }
+        }
+    }
+
+    async fn reconcile_vault_operation(
+        &self,
+        played: &Played,
+        operation: &storage::VaultOperation,
+    ) -> Option<Resolution> {
+        let recovery = database_deadline(
+            self.0.limits.database_timeout,
+            "recover vault operation",
+            self.0.database.recover_vault_operation(played.account, operation),
+        )
+        .await
+        .inspect_err(|error| warn!(%error, "cannot resolve vault operation"))
+        .ok()?;
+        match recovery {
+            storage::VaultOperationRecovery::NoReceipt => {
+                let mut state = played.inventory.state.lock().ok()?;
+                if state
+                    .vault_pending
+                    .as_ref()
+                    .is_none_or(|pending| pending.id != operation.id)
+                {
+                    return None;
+                }
+                state.vault_pending = None;
+                Some(Resolution::Unchanged)
+            }
+            storage::VaultOperationRecovery::IdConflict => None,
+            storage::VaultOperationRecovery::Resolved(_) => {
+                let stored = database_deadline(
+                    self.0.limits.database_timeout,
+                    "reload inventory after vault operation",
+                    self.0.database.load_inventory(played.character.id),
+                )
+                .await
+                .inspect_err(|error| warn!(%error, "cannot reload inventory after vault operation"))
+                .ok()??;
+                let mut state = played.inventory.state.lock().ok()?;
+                if state
+                    .vault_pending
+                    .as_ref()
+                    .is_none_or(|pending| pending.id != operation.id)
+                {
+                    return None;
+                }
+                let latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
+                latest.restored_equipment(&played.character).ok()?;
+                self.refresh_equipment(played, &state, &latest)?;
+                *state = latest;
+                Some(Resolution::Reloaded)
             }
         }
     }
@@ -257,7 +325,7 @@ fn prepare(played: &Played, request: &MoveItem, locked: bool) -> Option<DropPlan
         instance: source.instance,
     })
     .ok()?;
-    if !matches_cursor(&request.item, &bytes) || state.pending.is_some() || state.ground_is_pending() {
+    if !matches_cursor(&request.item, &bytes) || state.pending.is_some() || state.economic_operation_is_pending() {
         return None;
     }
     let character = &played.character;

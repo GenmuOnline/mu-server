@@ -8,6 +8,7 @@ pub mod items;
 mod npc;
 pub mod shop;
 mod terrain;
+mod vault;
 mod view;
 mod walk;
 mod world;
@@ -17,6 +18,10 @@ pub use ground::GroundIndex;
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 pub use npc::{Npc, NpcKind};
 pub use terrain::Terrain;
+pub use vault::{
+    MAX_CARRIED_ZEN, MAX_VAULT_ZEN, VaultFee, VaultFeeSource, VaultPosition, VaultPositions, VaultTransfer,
+    VaultTransferError,
+};
 pub use view::{Fact, GroundSighting, Sighting, VisibilityUpdate};
 pub use walk::Path;
 pub use world::{

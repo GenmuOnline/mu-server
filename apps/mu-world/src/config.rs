@@ -18,12 +18,14 @@ mod limits;
 mod login;
 mod moves;
 mod presence;
+mod vaults;
 
 pub use generation::{GenerationError, ProfileProblem};
 pub use limits::LimitsConfig;
 pub use login::LoginConfig;
 pub use moves::{CommandsConfig, MoveConfig, StaffConfig, TravelConfig};
 pub use presence::PresenceConfig;
+pub use vaults::VaultConfig;
 
 /// The maximum address length in the world address packet.
 const HOST_BYTES: usize = 15;
@@ -49,6 +51,8 @@ pub struct Config {
     pub login: LoginConfig,
     #[serde(default)]
     pub presence: PresenceConfig,
+    #[serde(default)]
+    pub vaults: VaultConfig,
     #[serde(default)]
     pub commands: CommandsConfig,
     #[serde(default)]
@@ -289,6 +293,8 @@ pub enum ConfigProblem {
     ListenBacklogTooLarge(u32),
     #[error("limits.connections is {0}: the profile supports at most {MAX_CONNECTIONS} connections")]
     TooManyConnections(usize),
+    #[error("vaults.extra_count is {0}: PostgreSQL supports positions only through {max}", max = i16::MAX)]
+    TooManyVaults(u16),
     #[error("login.concurrent_password_checks is {0}: it exceeds the supported limit")]
     TooManyPasswordChecks(usize),
     #[error("login.database_notice is empty")]
@@ -331,6 +337,9 @@ fn parse(text: &str) -> Result<Config, ConfigProblem> {
 
 fn check(config: &Config) -> Result<(), ConfigProblem> {
     check_world(&config.world)?;
+    if i16::try_from(config.vaults.extra_count).is_err() {
+        return Err(ConfigProblem::TooManyVaults(config.vaults.extra_count));
+    }
     check_registry(&config.registry)?;
     config.client.check()?;
     config.login.check(config.client.text_encoding)?;

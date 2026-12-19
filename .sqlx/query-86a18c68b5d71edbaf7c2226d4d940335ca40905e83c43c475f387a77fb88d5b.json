@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO vaults (account_id, position) VALUES ($1, $2) ON CONFLICT (account_id, position) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "86a18c68b5d71edbaf7c2226d4d940335ca40905e83c43c475f387a77fb88d5b"
+}

@@ -85,6 +85,15 @@ fn refuses_an_invalid_save_interval() {
 }
 
 #[test]
+fn configures_the_number_of_extra_vaults_with_a_safe_database_bound() {
+    let example = without_obfuscation();
+    let config = parse(&example).expect("the example configuration is valid");
+    assert_eq!(config.vaults.extra_count, 3);
+    let error = rejected_change("extra_count = 3", "extra_count = 32768");
+    assert!(error.contains("vaults.extra_count") && error.contains("32768"));
+}
+
+#[test]
 fn rejects_identifiers_that_do_not_fit_their_wire_fields() {
     for (original, replacement, field) in [
         ("10209", "102090", "client.version"),

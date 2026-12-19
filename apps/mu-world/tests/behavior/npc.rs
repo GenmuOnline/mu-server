@@ -40,6 +40,7 @@ async fn shop_visibility_interaction_and_admitted_movement(pool: PgPool) {
     talk(&mut player, 2).await;
     talk(&mut player, 4799).await;
     player.client.send(Packet::short(0x82, &[]).unwrap()).await;
+    assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 3, 0x82]);
     player.client.expect_silence(SHORT_WAIT).await;
     talk(&mut player, 1).await;
     shop_window(&mut player).await;
@@ -53,6 +54,7 @@ async fn shop_visibility_interaction_and_admitted_movement(pool: PgPool) {
     talk(&mut player, 1).await;
     player.client.expect_silence(SHORT_WAIT).await;
     player.client.send(Packet::short(0x82, &[]).unwrap()).await;
+    assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 3, 0x82]);
     talk(&mut player, 1).await;
     player.client.expect_silence(SHORT_WAIT).await;
     player.step_east([116, 141], false).await;
@@ -85,18 +87,6 @@ async fn a_shop_accepts_the_inclusive_distance_boundary(pool: PgPool) {
     talk(&mut player, 1).await;
     shop_window(&mut player).await;
     assert_eq!(player.client.receive().await.code(), 0x31);
-}
-
-#[sqlx::test]
-async fn an_in_range_vault_does_not_open_without_a_storage_load(pool: PgPool) {
-    seed(&pool, "Player", "Knight", [147, 145]).await;
-    let world = start(&pool, "npc-vault", "", |config| config).await;
-    let mut player = Player::login(&world, "Player", false).await;
-    player.enter("Knight", [147, 145]).await;
-    assert_eq!(player.client.receive().await.code(), 0x13);
-    talk(&mut player, 2).await;
-    player.client.send(Packet::short(0x82, &[]).unwrap()).await;
-    player.client.expect_silence(SHORT_WAIT).await;
 }
 
 #[sqlx::test]
