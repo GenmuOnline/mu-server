@@ -1,0 +1,39 @@
+# Botín de monstruos
+
+**Objetivo.** Definir quién puede levantar un ítem caído de un monstruo y cuándo desaparece. Este plan acompaña el trabajo de monstruos y grupos de la etapa 4.
+
+**Base.** El [modelo de ítems](../items.md) define el catálogo y los ejemplares. La [etapa 3](2026-12-17-etapa-3-items-y-guardado.md#13-tirar-y-levantar) aporta la interacción con el piso y la transacción de inventario. El servidor decide el destinatario, el instante de vencimiento y la única recogida que puede confirmarse.
+
+## Regla del perfil 1.02i
+
+El perfil de juego de la VM del repack 1.02i usa **30 segundos de prioridad y 60 segundos de vida total** desde que aparece el ítem. Durante los primeros 30 segundos tienen prioridad el personaje al que se asigna el botín y su grupo. Desde el segundo 30 y hasta antes del 60 puede recogerlo cualquier personaje elegible. Al cumplirse 60 segundos desaparece si sigue en el suelo.
+
+La caída ordinaria del repack se asigna al personaje con mayor daño registrado. El GameServer comprueba el grupo al recibir el pedido de recogida. La VM carga `LootingTime = 30` y su ensamblado usa 60.000 ms de vida para este botín. El fuente reconstruido usa 120.000 ms en esa ruta y la versión integrada toma el plazo de la configuración. [Asignación del botín](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/reconstructed/win32-vc6/gObjMonster.cpp#L3353-L3360) · [Regla de recogida](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/reconstructed/win32-vc6/MapClass.cpp#L776-L815) · [Configuración de la VM](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/client-research/mu-golden/servidor-en-uso-vm2003/commonloc-chs.cfg#L13) · [Ensamblado en uso](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/disasm/gs_live.asm#L131636-L131645) · [Plazo integrado](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/integrated/win32-vc6/MapItem.cpp#L64-L74)
+
+OpenMU usa 10 segundos de prioridad y 60 segundos de vida en la configuración inicial. También admite reservar una caída a sus dueños durante toda su vida. [Prioridad](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/DroppedItem.cs#L16-L25) · [Exclusividad](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/DroppedItem.cs#L93-L108) · [Vida total](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/Persistence/Initialization/GameConfigurationInitializerBase.cs#L57-L62)
+
+## Configuración por generación, perfil y mundo
+
+La generación aporta la regla base. El perfil de juego puede ajustar sus valores y la configuración TOML de cada mundo tiene la última palabra para cada valor que declare. Dos mundos de la misma generación pueden elegir reglas distintas. El perfil de protocolo sigue determinando cómo se le muestra la caída al cliente.
+
+| Acceso al aparecer | Durante la prioridad | Al terminar la prioridad si el ítem sigue en el piso |
+|---|---|---|
+| Individual | Solo el personaje premiado | Cualquier personaje elegible |
+| Grupo | El personaje premiado y quienes pertenezcan a su grupo al intentar recoger. Si juega solo, la prioridad es individual | Cualquier personaje elegible |
+| Público | Cualquier personaje elegible desde que aparece. La prioridad es de 0 segundos | Cualquier personaje elegible |
+
+La vida total debe ser positiva y la prioridad puede ir de cero hasta la vida total. En los modos individual y de grupo, igualar prioridad y vida total mantiene la exclusividad hasta que desaparece. Los permisos de recogida se verifican junto con las condiciones del mundo y del inventario.
+
+Los ítems normales y Excelentes usan 30 y 60 segundos en el perfil 1.02i, salvo que se configure una regla para los Excelentes o para un ítem especial. Después de resolver los ajustes de generación, perfil y mundo, la regla de una definición especial, identificada por su clave de catálogo, tiene prioridad para los plazos que declare. Los demás se toman de la regla Excelente si corresponde y luego de la regla general. Una combinación inválida se rechaza antes de poner el mundo en servicio.
+
+## Identidad y persistencia
+
+El botín recién generado conserva en memoria su identidad, las propiedades ya sorteadas y los dos vencimientos. Solo una reserva de recogida puede reclamar esa caída. Al confirmar, el servidor escribe el ejemplar en el inventario y registra el resultado en la misma transacción. Repetir el pedido recupera ese resultado. Si una recogida ya reservó el ítem antes de vencer, puede completar su transacción. Un pedido nuevo en el instante de vencimiento se rechaza.
+
+Si el ítem vence sin recogida o el mundo se reinicia, la caída generada se descarta. Los ítems que un jugador saca de su inventario y tira al piso conservan el mismo UUID y la transferencia confirmada de [#130](https://github.com/GenmuOnline/mu-server/pull/130).
+
+## Tareas y comprobaciones
+
+- [ ] **Resolver la configuración.** Probar dos mundos de la misma generación con modos de acceso distintos. Verificar 30 y 60 segundos para equipo normal y Excelente en el perfil 1.02i. Probar una regla Excelente y un ajuste de ítem especial que coincidan, incluida la herencia de un plazo que la regla especial omite. Rechazar vida cero, prioridad mayor que la vida, prioridad positiva con acceso público y una clave de catálogo inexistente.
+- [ ] **Aplicar los dos plazos.** Con un reloj controlado, comprobar a 29,999 s, 30 s, 59,999 s y 60 s qué ocurre con el personaje premiado, su grupo y un tercero. Probar los tres modos, al personaje sin grupo y prioridad igual a vida total. Comprobar que el vencimiento retira la caída y que los observadores ven su desaparición.
+- [ ] **Confirmar una sola recogida.** Probar dos pedidos sobre la misma caída, una recogida reservada antes del vencimiento y un pedido nuevo al cumplirse. Cortar el mundo antes de confirmar y comprobar que la caída generada queda fuera del inventario. Cortarlo después y comprobar que el ejemplar con sus opciones ya está guardado, que el reintento devuelve el resultado original y que un vencimiento atrasado no retira un ítem recogido.
