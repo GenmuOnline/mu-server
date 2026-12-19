@@ -102,6 +102,8 @@ effect = { attribute = "attack_speed", operation = "add", value = 7 }
 
 **Por qué no más Lua:** cada pregunta tarda entre 7 y 9 µs. Para una mezcla no se nota; con mil golpes serían 7 a 9 ms de un hilo que es uno solo. Y si Lua cambia el daño que muestra el cliente, el jugador ve un número y recibe otro.
 
+Las recetas de mejora tienen su propio [spec de Chaos Mix](chaos-mix.md) y [plan para la etapa 5](planes/chaos-mix.md).
+
 ## Cómo se guarda
 En el [esquema](sql/schema_draft.sql), `items` guarda el nombre de la definición, el nivel, la durabilidad y dónde está. `item_options` guarda una fila por opción, con su nombre y su grado. Las mascotas y los engarces traen su tabla cuando se construyan.
 
