@@ -536,6 +536,202 @@ async fn a_committed_drop_waits_for_its_receipt_without_sending_failure(pool: Pg
         .await;
 }
 
+#[sqlx::test]
+async fn a_dropped_item_disappears_when_its_lifetime_expires(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    seed(&pool, "Watcher", "Observer", [178, 117]).await;
+    let id: String = sqlx::query_scalar("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name='Knight' RETURNING id::text")
+        .fetch_one(&pool).await.unwrap();
+    let world = start_with_ground_lifetime(&pool, "ground-expiry", 1).await;
+    let run_before: String = sqlx::query_scalar("SELECT run_id::text FROM worlds WHERE id=0")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut player = Player::login(&world, "Player", false).await;
+    player.select("Knight").await;
+    player.client.receive().await;
+    player.client.receive().await;
+    let mut watcher = Player::login(&world, "Watcher", false).await;
+    watcher.enter("Observer", [178, 117]).await;
+    player.client.receive().await;
+    watcher.client.receive().await;
+
+    drop_from_slot(&mut player, 12).await;
+    let appearance = watcher.client.receive().await;
+    assert_eq!(appearance.code(), 0x20);
+    wait_for_item_removal(&pool, &id).await;
+    assert_eq!(watcher.client.receive().await.code(), 0x21);
+
+    let (item_count, cleanup_count, destroyed_count): (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM items WHERE id=$1::uuid),
+                (SELECT count(*) FROM applied_operations WHERE kind='ground_cleanup'),
+                (SELECT count(*) FROM item_history_entries WHERE item_id=$1::uuid AND kind='destroyed' AND operation_id IN (SELECT id FROM applied_operations WHERE kind='ground_cleanup'))",
+    )
+    .bind(&id).fetch_one(&pool).await.unwrap();
+    assert_eq!((item_count, cleanup_count, destroyed_count), (0, 1, 1));
+    let run_after: String = sqlx::query_scalar("SELECT run_id::text FROM worlds WHERE id=0")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(run_after, run_before);
+}
+
+#[sqlx::test]
+async fn a_pickup_reserved_before_expiry_commits_after_the_deadline(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    seed(&pool, "Watcher", "Observer", [178, 117]).await;
+    let id: String = sqlx::query_scalar("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name='Knight' RETURNING id::text")
+        .fetch_one(&pool).await.unwrap();
+    let world = start_with_ground_lifetime(&pool, "ground-pickup-expiry", 2).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    player.select("Knight").await;
+    player.client.receive().await;
+    player.client.receive().await;
+    let mut watcher = Player::login(&world, "Watcher", false).await;
+    watcher.enter("Observer", [178, 117]).await;
+    player.client.receive().await;
+    watcher.client.receive().await;
+    drop_from_slot(&mut player, 12).await;
+    let appearance = watcher.client.receive().await;
+    assert_eq!(appearance.code(), 0x20);
+    let key = u16::from_be_bytes([appearance.as_bytes()[5] & 0x7f, appearance.as_bytes()[6]]);
+
+    let mut held = pool.begin().await.unwrap();
+    let lock_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *held)
+        .await
+        .unwrap();
+    sqlx::query("SELECT id FROM items WHERE id=$1::uuid FOR UPDATE")
+        .bind(&id)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    player
+        .client
+        .send(Packet::encrypted_short(0x22, &key.to_be_bytes()).unwrap())
+        .await;
+    wait_for_pickup_waiter(&pool, lock_pid).await;
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let location: String = sqlx::query_scalar("SELECT location FROM items WHERE id=$1::uuid")
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(location, "ground");
+    held.commit().await.unwrap();
+
+    assert_eq!(pickup_result(&mut player.client).await, 12);
+    let stored: (String, String) = sqlx::query_as("SELECT id::text, location FROM items WHERE id=$1::uuid")
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, (id.clone(), "inventory".into()));
+    let (moves, destroyed): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE kind='moved'), count(*) FILTER (WHERE kind='destroyed') FROM item_history_entries WHERE item_id=$1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((moves, destroyed), (2, 0));
+}
+
+#[sqlx::test]
+async fn expiry_claimed_before_pickup_refuses_it_until_cleanup_commits(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    let id: String = sqlx::query_scalar("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name='Knight' RETURNING id::text")
+        .fetch_one(&pool).await.unwrap();
+    let world = start_with_ground_lifetime(&pool, "ground-expiry-first", 1).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    player.select("Knight").await;
+    player.client.receive().await;
+    player.client.receive().await;
+    let key = drop_from_slot(&mut player, 12).await;
+
+    let mut held = pool.begin().await.unwrap();
+    let lock_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *held)
+        .await
+        .unwrap();
+    sqlx::query("SELECT id FROM items WHERE id=$1::uuid FOR UPDATE")
+        .bind(&id)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    wait_for_cleanup_waiter(&pool, lock_pid).await;
+    player
+        .client
+        .send(Packet::encrypted_short(0x22, &key.to_be_bytes()).unwrap())
+        .await;
+    assert_eq!(pickup_result(&mut player.client).await, 0xff);
+    let location: String = sqlx::query_scalar("SELECT location FROM items WHERE id=$1::uuid")
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(location, "ground");
+
+    held.commit().await.unwrap();
+    wait_for_item_removal(&pool, &id).await;
+    let (cleanup_count, destroyed_count): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM applied_operations WHERE kind='ground_cleanup'),
+                (SELECT count(*) FROM item_history_entries WHERE item_id=$1::uuid AND kind='destroyed' AND operation_id IN (SELECT id FROM applied_operations WHERE kind='ground_cleanup'))",
+    )
+    .bind(&id).fetch_one(&pool).await.unwrap();
+    assert_eq!((cleanup_count, destroyed_count), (1, 1));
+}
+
+async fn start_with_ground_lifetime(pool: &PgPool, name: &str, seconds: u64) -> crate::program::Running {
+    start(pool, name, "", |config| {
+        config.replace(
+            "max_players = 100",
+            &format!("max_players = 100\nground_item_lifetime_seconds = {seconds}"),
+        )
+    })
+    .await
+}
+
+async fn wait_for_item_removal(pool: &PgPool, id: &str) {
+    tokio::time::timeout(crate::support::WAIT, async {
+        loop {
+            let present: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM items WHERE id=$1::uuid)")
+                .bind(id)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+            if !present {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the expired item is removed");
+}
+
+async fn wait_for_pickup_waiter(pool: &PgPool, lock_pid: i32) {
+    tokio::time::timeout(crate::support::WAIT, async {
+        loop {
+            let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND $1 = ANY(pg_blocking_pids(pid)))")
+                .bind(lock_pid).fetch_one(pool).await.unwrap();
+            if waiting { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await.expect("pickup is waiting on its durable item row");
+}
+
+async fn wait_for_cleanup_waiter(pool: &PgPool, lock_pid: i32) {
+    tokio::time::timeout(crate::support::WAIT, async {
+        loop {
+            let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND $1 = ANY(pg_blocking_pids(pid)))")
+                .bind(lock_pid).fetch_one(pool).await.unwrap();
+            if waiting { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await.expect("expiry is waiting on the durable item row");
+}
+
 async fn wait_for_item_waiters(pool: &PgPool, count: i64) {
     tokio::time::timeout(crate::support::WAIT, async {
         loop {
