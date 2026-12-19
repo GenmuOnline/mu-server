@@ -16,15 +16,13 @@ El [registro de MUna](muna.md#comandos-de-jugador) propone cómo atender `/reset
 
 ## Reset dentro del juego
 
-El personaje puede pedir `/reset` o hablar con el NPC y seguir jugando con la misma sesión, conexión y selección de personaje. El servidor mantiene su lugar en el mundo durante la operación. Un rechazo deja al personaje en las condiciones anteriores y le explica el motivo.
+El personaje puede pedir `/reset` o hablar con el NPC. Ambos accesos mantienen la identidad del personaje, la sesión y la conexión. El [listener de M2](#el-contrato) puede solicitar un traslado dentro del juego.
 
-El resultado de Lua controla dos decisiones independientes.
-
-| `back_to_selection` | `go_to_town` | Qué ve el jugador |
-|---|---|---|
-| `false` | `false` | Continúa jugando en su celda, si sigue siendo válida. |
-| `false` | `true` | Sigue en el mundo y aparece en el pueblo de su generación. Es el valor predeterminado del diseño anterior por tablas. En M2 se solicita con `reset:move_to_town()`. |
-| `true` | Cualquiera | Solo si el administrador eligió expresamente la selección. La ubicación guardada para la próxima entrada depende de `go_to_town`. |
+| Decisión del listener | Qué ve el jugador |
+|---|---|
+| Acepta la solicitud con la [regla principal](#regla-principal-en-lua-para-volver-a-repartir) a partir de nivel 400 y con menos de 100 resets. Pide cobrar 5.000.000 Zen y omite `reset:move_to_town()`. | Al confirmar el cobro y el reset, baja a nivel 1, recupera los atributos base y recibe 300 × el número del reset en puntos libres. Sigue en su celda válida, dentro del juego. |
+| Solicita `reset:move_to_town()` en otra regla. | Sigue en el juego y aparece en el pueblo de su generación. |
+| Devuelve `reset:deny(motivo)`. | Sigue jugando en las mismas condiciones y recibe un aviso con el motivo. |
 
 Antes de cobrar, el servidor comprueba que el perfil admita los cambios y que el destino sea válido. Tras confirmar el reset actualiza la misma presencia, comunica los cambios y deja que el jugador siga moviéndose, reparta puntos y gane experiencia. Un traslado al pueblo actualiza también la visibilidad de los jugadores cercanos. Se descarta la ruta de movimiento anterior al traslado.
 
@@ -32,17 +30,16 @@ Antes de cobrar, el servidor comprueba que el perfil admita los cambios y que el
 
 ## Cómo combinar reglas
 
-Cada mundo elige su regla de Luau. Las palabras *progresivo* y *acumulativo* describen decisiones que se pueden combinar. El contrato admite fórmulas propias sin enumerar modos cerrados.
+Cada mundo elige su regla de Luau. Las palabras *progresivo* y *acumulativo* describen decisiones que se pueden combinar en el listener.
 
-| El administrador quiere | Qué define en Lua |
+| El administrador quiere | Qué define en Luau |
 |---|---|
-| Requisitos progresivos | `requirements` calcula nivel, Zen o ítems según los resets anteriores, la clase o el VIP. |
-| Conservar lo invertido | `stats = "keep"` mantiene los atributos repartidos. |
-| Acumular puntos libres | `points_mode = "add"` suma solo el premio de esta vuelta a los puntos sin repartir. Con `points = 0` conserva el saldo. |
-| Volver a repartir | `stats = "reset"` restaura los atributos de la clase. `points_mode = "replace"` fija el total disponible que calcule la regla. |
-| Aplicar una fórmula propia | `stats` puede contener una tabla con los valores finales de cada atributo de la clase. |
+| Requisitos progresivos | Consulta `player.level` y `player.resets`, rechaza con `reset:deny(motivo)` y calcula el costo que pide con `reset:set_cost(zen)`. |
+| Conservar lo invertido | Omite `reset:restore_base_stats()`. |
+| Acumular puntos libres | Usa `reset:add_points(n)` para sumar el premio de esta vuelta. Si omite la instrucción de puntos, mantiene el saldo. |
+| Volver a repartir | Llama a `reset:restore_base_stats()` y a `reset:set_points(total)` para fijar el nuevo saldo libre. |
 
-Ambas funciones leen el mismo estado previo. `character.resets` cuenta los resets **ya completados**. El siguiente número es `character.resets + 1`. El servidor incrementa el contador una sola vez al confirmar. Si el premio se calcula como total acumulado, se usa `"replace"` para evitar volver a sumar premios anteriores.
+`player.resets` cuenta los resets **ya completados**. El siguiente número es `player.resets + 1`. El servidor incrementa el contador una sola vez al confirmar.
 
 ## Cuánto tarda en llenarse
 Con los puntos por nivel del 1.02i y sin borrar los puntos en cada reset:
@@ -80,11 +77,41 @@ Consecuencia: ese Dark Knight ve la barra llena hasta que le quedan 65.535, un t
 
 ## El contrato
 
-**Actualización para MUna.** El [listener `MUna.on_reset`](muna.md#un-reset-con-una-sola-regla) es la interfaz elegida para M2. Tanto `/reset` como sus alias y el NPC usan la misma política. En ese listener omitir el traslado conserva la celda. Las tablas y ejemplos siguientes documentan el diseño anterior y las pruebas de sus fórmulas. Sus valores por omisión corresponden a aquella versión. El servidor valida y confirma los cambios una sola vez.
+El [listener `MUna.on_reset`](muna.md#un-reset-con-una-sola-regla) es la interfaz probada en la biblioteca M2. La integración pendiente en `mu-world` usará la misma política para `/reset`, sus [alias configurados](muna.md#alias-por-comando) y el NPC. El listener recibe una vista `Player` y prepara la propuesta con `Reset`. Rust debe validar sesión, saldo, equipo, topes, perfil y versión antes de confirmar juntos el cobro y los cambios.
 
-Cada mundo elige una regla de Luau, por ejemplo `scripts/reset.lua`. El archivo devuelve dos funciones. Ambas leen al personaje y responden con datos. Rust aplica los cambios confirmados.
+M2 admite restaurar las bases de la clase, reemplazar o sumar puntos libres y solicitar un traslado al pueblo dentro de la misma sesión. Los requisitos de ítems y el reparto exacto por atributo necesitan contratos futuros. La vuelta a selección se conserva como opción histórica del prototipo.
 
-El dueño del mundo puede reemplazar la fórmula por un algoritmo propio dentro de `reset.requirements(character)` y `reset.result(character)`. Por ejemplo, puede combinar tramos de resets con un descuento VIP y un reparto de puntos distinto por clase. Mientras use los datos y resultados de este contrato y respete los límites del mundo, alcanza con editar Lua. Si necesita un dato o efecto nuevo hay que ampliar el contrato y validarlo en Rust. La misma regla se aplica a `/reset`, sus [alias configurados](muna.md#alias-por-comando) y el NPC.
+### Regla principal en Lua para volver a repartir
+
+El dueño define el mínimo de nivel 400, el costo de 5.000.000 Zen y el tope de 100 resets en el módulo, por ejemplo `scripts/reset.luau`. La regla deja al personaje en su celda, restaura las bases de su clase y reemplaza los puntos libres por 300 × el número del reset que está completando.
+
+```luau
+--!strict
+local function on_reset(player: Player, reset: Reset): ()
+    if player.level < 400 then
+        return reset:deny("Necesitás nivel 400.")
+    end
+    if player.resets >= 100 then
+        return reset:deny("Alcanzaste el máximo de resets.")
+    end
+
+    local points = 300 * (player.resets + 1)
+    reset:set_cost(5_000_000)
+    reset:set_level(1)
+    reset:restore_base_stats()
+    reset:set_points(points)
+end
+
+MUna.on_reset(on_reset)
+```
+
+`reset:restore_base_stats()` retira lo que el jugador repartió y restaura los valores de su clase en la [generación activa](../../generations/season-1/content/classes.toml). El Dark Knight del ejemplo vuelve a 28 de fuerza, 20 de agilidad, 25 de vitalidad y 10 de energía. El Dark Lord vuelve a 26, 20, 20 y 15, con 25 de mando.
+
+`reset:set_points(total)` fija el nuevo saldo libre. Si un personaje ya hizo 10 resets, al completar el número 11 recibe 3.300 puntos para repartir, tanto si antes le quedaban 0 como si tenía 120. El cobro se valida y aplica al confirmar. La misma receta se verificó en el [ensayo de M2](evidencia/muna.md#bindings-y-listeners-de-m2).
+
+## Diseño anterior por tablas
+
+El prototipo por tablas devolvía dos funciones que leían el mismo personaje y respondían con datos. Las tablas, los valores por omisión y las fórmulas de esta sección documentan aquel ensayo.
 
 **Lo que el script puede mirar**
 
@@ -108,7 +135,7 @@ El dueño del mundo puede reemplazar la fórmula por un algoritmo propio dentro 
 
 **Resultado de `reset.result(character)`**
 
-La columna final describe los campos omitidos por una regla. La [regla principal](#regla-principal-en-lua-para-volver-a-repartir) elige explícitamente cómo restaurar los atributos y calcular el saldo.
+La columna final describe los campos omitidos por una regla en el prototipo.
 
 | Campo | Qué es | Si no está |
 |---|---|---|
@@ -119,9 +146,9 @@ La columna final describe los campos omitidos por una regla. La [regla principal
 | `go_to_town` | lo manda al pueblo | `true` |
 | `back_to_selection` | vuelve a la selección de personajes | `false` |
 
-### Regla principal en Lua para volver a repartir
+### Redistribución con el contrato anterior
 
-La misma regla sirve para `/reset` y para el NPC. En este ejemplo el jugador permanece en su celda. El dueño del mundo puede editar el nivel, el costo, la cantidad de resets y la fórmula de puntos en `scripts/reset.lua`. Los números son ilustrativos.
+La [receta de M2](#regla-principal-en-lua-para-volver-a-repartir) conserva el resultado de esta fórmula. [Pruebas de redistribución del prototipo](evidencia/contrato-de-resets.md#redistribución-configurada-en-lua).
 
 ```luau
 local reset = {}
@@ -150,15 +177,9 @@ end
 return reset
 ```
 
-`stats = "reset"` retira lo que el jugador repartió y restaura los valores de su clase en la [generación activa](../../generations/season-1/content/classes.toml). El Dark Knight del ejemplo vuelve a 28 de fuerza, 20 de agilidad, 25 de vitalidad y 10 de energía. El Dark Lord vuelve a 26, 20, 20 y 15, con 25 de mando. El jugador elige cómo repartir sus nuevos puntos.
-
-`points_mode = "replace"` interpreta `points` como el **total nuevo**. Si un personaje ya hizo 10 resets, al completar el número 11 recibe 3.300 puntos para repartir. El resultado es el mismo si antes le quedaban 0 o 120 libres. El saldo anterior queda reemplazado. Los puntos que ya se invirtieron tampoco se vuelven a sumar. Para conservar los puntos libres, otra regla puede usar `"add"` con el premio de esa vuelta.
-
-El servidor lee las bases de la clase, valida el equipo y los límites, y confirma cobro y nuevo estado juntos. Los dos campos `stats` y `points_mode` se indican explícitamente en la regla principal. Se mantienen las otras variantes para mundos que las elijan. [Pruebas de redistribución](evidencia/contrato-de-resets.md#redistribución-configurada-en-lua).
-
 ### Precio creciente y atributos conservados
 
-Este ejemplo vuelve al pueblo dentro del juego. Conserva los puntos disponibles y cobra 10 millones de Zen multiplicados por el número del próximo reset.
+En el prototipo por tablas, este ejemplo volvía al pueblo dentro del juego. Conserva los puntos disponibles y cobra 10 millones de Zen multiplicados por el número del próximo reset.
 
 ```lua
 local reset = {}
@@ -180,7 +201,7 @@ return reset
 
 ### Redistribución y descuento para VIP
 
-Esta variante se inspira en la fórmula de puntos de OpenMU. El personaje sigue en el mundo. El tope de 43 resets es exclusivo de este ejemplo para que el premio quepa en el campo de 1.02i.
+Esta variante histórica se inspira en la fórmula de puntos de OpenMU. El personaje sigue en el mundo. El tope de 43 resets es exclusivo de este ejemplo para que el premio quepa en el campo de 1.02i.
 
 ```lua
 local reset = {}
@@ -207,18 +228,21 @@ return reset
 **Límite pendiente para 1.02i.** La fórmula de la variante con descuento VIP daría 66.000 puntos disponibles si se permitiera el reset 44. El campo del ingreso actual admite 65.535. Antes de ampliar ese tramo hay que resolver los excedentes y validar el equipo que quedará después de bajar nivel o atributos. [Casos por resolver](evidencia/resets-mundos-rapidos.md#antes-de-habilitarlo).
 
 ### Validación y guardado del resultado
-1. Pregunta los requisitos y los comprueba. Si falta algo, le dice al jugador qué.
-2. Pregunta el resultado y lo revisa.
+
+El diseño por tablas proponía estos pasos para el servidor.
+
+1. Ejecutar la función de requisitos y comprobar su resultado. Si falta algo, avisarle al jugador.
+2. Ejecutar la función que da el resultado y revisar lo que devuelve.
 3. **Cobra y aplica todo junto, o nada.** Ni un error ni un corte pueden cobrar sin dar el reset. La [revisión de Astra](consultas/revision-de-openmu-astra.md#5-resets) identifica en OpenMU un riesgo por el orden de las mutaciones. No se reprodujo una pérdida.
 4. `/reset` y el NPC pasan por el mismo lugar.
 
-**Lo que el servidor rechaza, diga lo que diga el script:** un campo con un nombre que no existe, números negativos o con decimales, un nivel fuera de rango, un ítem que no existe, y pasar los 64.000 por atributo. Un script así no se carga, y sigue el anterior. Si falla con un jugador, ese reset no se hace, no se cobra, y la consola dice por qué.
+**Validaciones del diseño por tablas.** Rechazar campos desconocidos, números negativos o con decimales, niveles fuera de rango, ítems desconocidos y valores que superen los 64.000 por atributo. Si falla la carga, se conserva la regla anterior. Si falla una solicitud, se conserva el estado del personaje y la consola informa el motivo.
 
-**Cómo se prueba:** un comando de consola muestra qué pediría y qué daría el script a un personaje, sin hacerlo.
+El diseño preveía un comando de consola para mostrar los requisitos y el resultado propuesto para un personaje sin confirmar el reset.
 
 ### Progresivo y acumulativo en la misma regla
 
-Ejemplo alternativo para un mundo que sube los requisitos por tramos, conserva los atributos y agrega puntos libres. Los valores son ilustrativos. Se puede cambiar de tramo, fórmula o destino sin modificar el comando ni el NPC.
+Ejemplo histórico para un mundo que sube los requisitos por tramos, conserva los atributos y agrega puntos libres. En M2 se pueden expresar los tramos con el listener y sumar el premio de esa vuelta con `reset:add_points(n)`.
 
 ```luau
 local reset = {}
@@ -262,7 +286,7 @@ Con 10 resets completados, nivel 380, 30 millones de Zen y 120 puntos libres, el
 
 ### Fórmula personalizada para los atributos
 
-Este fragmento reemplaza únicamente `reset.result` en el archivo anterior. Conserva la mitad de cada atributo, redondeada hacia abajo, y agrega 100 puntos libres. El mando solo se incluye cuando existe en la clase.
+En el prototipo por tablas, este fragmento reemplazaba `reset.result` en el ejemplo de tramos. Conserva la mitad de cada atributo, redondeada hacia abajo, y agrega 100 puntos libres. El mando solo se incluye cuando existe en la clase.
 
 ```lua
 function reset.result(character)
@@ -308,5 +332,5 @@ Para el que escriba el script. Todos los atributos de un Dark Knight en 64.000:
 
 ## Dónde queda
 - La [migración 0003](../../crates/storage/migrations/0003_characters_sessions.sql) ya declara `characters.reset_count`. Falta integrarlo en la carga y el guardado del reset.
-- Las reglas, en `scripts/reset.lua`. Los topes, en un archivo de datos. Los dos se cambian con `reload`.
+- El módulo de reset puede quedar en `scripts/reset.luau`. Los topes van en un archivo de datos. La activación y la recarga quedan para la integración en el servidor.
 - El tope lo controla **un solo lugar** del juego, por el que pasan el botón, los comandos y cualquier premio.

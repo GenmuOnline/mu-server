@@ -1,6 +1,6 @@
 # MUna · Reglas en Luau para MU Server
 
-**Borrador para revisión.** El dueño eligió diseñar `GenmuOnline/MUna` como repositorio separado, con el motor y los contratos en Rust y un adaptador en `mu-server`. El [primer contrato de kits](planes/2026-12-18-muna.md#m1--ejecutar-un-módulo-con-un-único-contrato) se probó en una biblioteca independiente. La [segunda entrega](#listeners-por-ámbito) incluye kits tipados, comandos y reset. El motor está en revisión en [GenmuOnline/MUna](https://github.com/GenmuOnline/MUna). Faltan el adaptador, la recarga y las pruebas en el servidor.
+**Borrador para revisión.** El dueño eligió diseñar `GenmuOnline/MUna` como repositorio separado, con el motor y los contratos en Rust y un adaptador en `mu-server`. El [primer contrato de kits](planes/2026-12-18-muna.md#m1--ejecutar-un-módulo-con-un-único-contrato) se probó en una biblioteca independiente. La [segunda entrega](#listeners-por-ámbito) incluye kits tipados, comandos y reset. El motor está disponible en el repositorio público [GenmuOnline/MUna](https://github.com/GenmuOnline/MUna/tree/e2c0a0c1ddb7cdbbaa3333fb50b7807f0acdb3f9), versión 0.0.1 en `main`. El [PR abierto #123](https://github.com/GenmuOnline/mu-server/pull/123) integra MUna en `mu-world` para viajes. Los adaptadores de kits y reset, la recarga y sus pruebas en el servidor siguen pendientes.
 
 La primera regla prepara el equipo de los personajes nuevos. El administrador escribe qué agregar, a qué clases y en qué mundos. **Puede ver cómo queda cada mochila antes de activar el cambio.** El mundo calcula los kits al cargar las reglas y vuelve a usarlos en cada alta. Así se puede cambiar una campaña en caliente sin ejecutar Luau por jugador.
 
@@ -12,7 +12,7 @@ Actualización del 18 de diciembre de 2026. La columna central reúne las elecci
 
 | Tema | Qué se acordó | Estado y referencia |
 |---|---|---|
-| Proyecto | `GenmuOnline/MUna` privado, sin licencia pública por ahora. Rust con Luau mediante `mlua 0.12.3`. Adaptador en `mu-world` y revisión fija en Cargo. | [M1 · PR #1](https://github.com/GenmuOnline/MUna/pull/1) pasó 19 pruebas locales y [M2 · PR #2](https://github.com/GenmuOnline/MUna/pull/2) pasó 32 en total. S1 está en [#119](https://github.com/GenmuOnline/mu-server/pull/119). El adaptador S2 y la recarga S3 siguen en el [plan](planes/2026-12-18-muna.md). |
+| Proyecto | `GenmuOnline/MUna` público, sin licencia pública y con `publish = false`. Rust con Luau mediante `mlua 0.12.3`. Dependencia requerida por `mu-world`, fijada por revisión de Git. Los módulos se activan por mundo. | [M1 · PR #1](https://github.com/GenmuOnline/MUna/pull/1) pasó 19 pruebas locales y [M2 · PR #2](https://github.com/GenmuOnline/MUna/pull/2) pasó 32 en total. S1 está en [#119](https://github.com/GenmuOnline/mu-server/pull/119). El adaptador de kits S2 y la recarga S3 siguen en el [plan](planes/2026-12-18-muna.md). |
 | Objetos y acceso | Objetos con nombres del juego, propiedades para leer y métodos para pedir acciones. Referencias prestadas como en Eluna, sin punteros ni FFI para el autor de scripts. | El primer contrato ofrece clase, definición y kit. [Jugador, ganador y otros objetos](#modelo-de-objetos-de-muna) se incorporan con cada sistema. |
 | Catálogo y kits | Catálogo por generación. Equipo y mochila por mundo y clase. Los dos anillos son opcionales y quedan apagados por defecto. El Dark Lord usa Short Sword y Small Shield en el ejemplo. | [Base TOML de #115](https://github.com/GenmuOnline/mu-server/pull/115). MUna propone entregas al preparar la revisión. [Nuevos tipos y propiedades](#cómo-crece-el-catálogo) requieren soporte de las reglas y del cliente cuando corresponda. |
 | Configuración | TOML para datos, Luau para condiciones y fórmulas. Módulos pequeños, nombres semánticos, declaraciones de editor por generación y recarga revisada por mundo. | Generación de tipos probada aisladamente. Faltan el editor real y [la activación en el servidor](#cómo-se-publica-una-revisión). |
@@ -220,7 +220,7 @@ GenmuOnline/MUna
     muna ──► mlua ──► Luau
 
 mu-server
-    mu-world ──► muna      con la característica opcional muna
+    mu-world ──► muna      dependencia requerida en #123
         ├──────► content ──► game
         └──────────────────► game
 ```
@@ -239,7 +239,7 @@ La biblioteca recibe el código fuente y una función Rust del adaptador que con
 
 La entrada original de M1 reexporta `muna::mlua`. El adaptador puede usar la entrada tipada de M2, `Module::prepare_kit`, implementando `muna::ItemDefinition` sobre una vista local. La biblioteca devuelve `StarterGrant` con la línea de cada solicitud. Esto permite reutilizar las comprobaciones de la interfaz y conservar el origen de cada diagnóstico. MUna carece de dependencias de `mu-server`. Una segunda copia de `game` obtenida por Git tendría tipos distintos de los del espacio de trabajo y complicaría esos préstamos.
 
-`mu-world` habilitaría `muna` de forma explícita e independiente de `obfuscation`. Se fijaría la revisión completa de Git en Cargo y se conservaría `Cargo.lock`. La regla actual de `deny.toml` rechaza orígenes Git desconocidos. Haría falta aprobar la URL concreta, revisar licencias y comprobar que CI y los desarrolladores pueden resolverla incluso al preparar la compilación sin esa característica. La versión del contrato de scripts, `api = 1`, es independiente de la revisión de la biblioteca y del protocolo de la generación.
+El [PR #123](https://github.com/GenmuOnline/mu-server/pull/123) fija la dependencia requerida en `96b933ed1610122e363e809c71df53e67ebdd1f0` en Cargo y `Cargo.lock`. `--no-default-features` desactiva la ofuscación y conserva MUna. Cada mundo elige qué módulos activa. El plan de kits mantiene la comprobación del origen Git, las licencias y la resolución desde una copia limpia. La versión del contrato de scripts, `api = 1`, es independiente de la revisión de la biblioteca y del protocolo de la generación.
 
 ### Qué ve el autor de una regla
 
@@ -582,10 +582,11 @@ Los nombres posteriores a M2 son propuestas. Se pueden organizar los archivos po
 
 ### Un reset con una sola regla
 
-Un módulo de comandos puede registrar `reset` y sus [alias](#alias-por-comando). Tras verificar la solicitud, Rust invoca el mismo listener que al hablar con el NPC. El precio, el límite y los puntos se calculan aquí. Estos números son de ejemplo.
+Un módulo de comandos puede registrar `reset` y sus [alias](#alias-por-comando). En la integración prevista, Rust invoca el mismo listener que al hablar con el NPC. La [receta principal](resets.md#regla-principal-en-lua-para-volver-a-repartir) usa los números de este ejemplo.
 
 ```luau
-local function on_reset(player, reset)
+--!strict
+local function on_reset(player: Player, reset: Reset): ()
     if player.level < 400 then
         return reset:deny("Necesitás nivel 400.")
     end
@@ -626,7 +627,7 @@ En ambas reglas `player` expone propiedades de lectura. El adaptador compone el 
 | `reset:move_to_town()` | Solicita volver al pueblo. El jugador sigue en su celda si se omite. M2 mantiene la sesión en ambos casos. |
 | `return reset:deny(motivo)` | Descarta la propuesta y pide un aviso privado. |
 
-Los métodos preparan valores enteros. Una excepción, un resultado ajeno al contrato, un método repetido o un límite vencido invalidan la propuesta. El adaptador debe verificar saldo, perfil, equipo, topes, permisos y versión antes de confirmar una operación. La [regla anterior por tablas](resets.md#el-contrato) queda como referencia para comparar resultados. M2 usa un solo listener. Los requisitos de ítems y el reparto exacto por atributo necesitan su contrato específico antes de habilitar esas variantes.
+Los métodos preparan valores enteros. Una excepción, un resultado ajeno al contrato, un método repetido o un límite vencido invalidan la propuesta. El adaptador debe verificar saldo, perfil, equipo, topes, permisos y versión antes de confirmar una operación. La [regla anterior por tablas](resets.md#diseño-anterior-por-tablas) queda como referencia para comparar resultados. M2 usa un solo listener. Los requisitos de ítems y el reparto exacto por atributo necesitan su contrato específico antes de habilitar esas variantes.
 
 ## Funciones y comandos de jugador
 
@@ -708,9 +709,9 @@ Los métodos construyen decisiones que Rust valida al terminar la función. Se e
 
 **El reset tiene una sola regla de juego.** Una vez autorizado el comando, el servidor usa el mismo [contrato de reset](resets.md#el-contrato) que el NPC. El [listener `on_reset`](#un-reset-con-una-sola-regla) establece las condiciones y propone los cambios. Rust verifica sesión, requisitos, versión y topes, y aplica el cobro y los cambios juntos. Un `allow()` por sí solo nunca cobra ni garantiza que el personaje cumpla los requisitos. Las condiciones que deben regir para ambos accesos pertenecen al contrato compartido.
 
-**La redistribución se configura en Lua.** La [regla principal](resets.md#regla-principal-en-lua-para-volver-a-repartir) equivale a pedir `reset:restore_base_stats()` y `reset:set_points(total)` para restaurar las bases de la clase y darle al jugador el nuevo saldo libre. La cantidad y la progresión se editan en el script. El jugador sigue en el mundo y elige en qué atributos invertirlos. El comando y el NPC usan esa misma decisión.
+**La redistribución se configura en Lua.** La [regla principal](resets.md#regla-principal-en-lua-para-volver-a-repartir) usa `reset:restore_base_stats()` y `reset:set_points(total)` para restaurar las bases de la clase y darle al jugador el nuevo saldo libre. La cantidad y la progresión se editan en el script. El jugador sigue en el mundo y elige en qué atributos invertirlos. El comando y el NPC usan esa misma decisión.
 
-El destino es independiente de cómo se reparten los puntos. Otra regla puede [conservar los atributos y sumar puntos por tramos](resets.md#progresivo-y-acumulativo-en-la-misma-regla) o llevar al jugador al pueblo. El [ensayo de reglas](evidencia/contrato-de-resets.md#reglas-combinables-y-continuidad-de-sesión) verifica las fórmulas en Luau.
+El destino es independiente de cómo se reparten los puntos. Otra regla de M2 puede conservar los atributos y sumar puntos con `reset:add_points(n)` o llevar al jugador al pueblo con `reset:move_to_town()`. El [ensayo del diseño anterior](evidencia/contrato-de-resets.md#reglas-combinables-y-continuidad-de-sesión) conserva las fórmulas por tramos.
 
 La [comparación con OpenMU y la prueba de cuatro mundos](evidencia/resets-mundos-rapidos.md) detallan cómo validar en memoria, responder después de la confirmación y evitar que la espera frene el mundo.
 
@@ -885,9 +886,9 @@ end)
 ## Qué falta validar y decidir
 
 - **Comprobado en forma aislada.** El [anexo](evidencia/muna.md) distingue el alcance del prototipo de las pruebas de los kits TOML. El ensayo usó referencias a tipos de Rust, comparó clases, consultó la fórmula de la Kris y verificó el vencimiento de referencias y la conservación del resultado anterior ante errores.
-- **Criterio de aceptación de la integración.** Igualdad del equipo, posiciones, opciones, historial y respuesta de creación frente al TOML equivalente. Probar dos mundos, una revisión inválida para una sola clase, una preparación que excede límites, una recarga durante un alta y la recuperación tras perder una confirmación. Verificar que un mundo sin MUna mantenga el comportamiento existente.
-- **Decisiones de M1.** Se aprobó crear `GenmuOnline/MUna` privado, sin licencia pública por ahora, y usar Rust con `mlua 0.12.3` y Luau para el contrato inicial de kits. En S2 Cargo apuntaría a una revisión fija del repositorio. Quedan por revisar la integración del adaptador y la recarga limitada a los módulos. Medir en Linux y Windows el tiempo de preparación, consumo de memoria y efecto sobre las altas para elegir los límites. Una recarga coordinada del catálogo completo y las reglas de creación por jugador quedan abiertas para requisitos concretos.
+- **Criterio de aceptación de la integración.** Igualdad del equipo, posiciones, opciones, historial y respuesta de creación frente al TOML equivalente. Probar dos mundos, una revisión inválida para una sola clase, una preparación que excede límites, una recarga durante un alta y la recuperación tras perder una confirmación. Verificar que un mundo sin módulos de kits mantenga el comportamiento existente.
+- **Decisiones de M1.** El contrato inicial de kits se aprobó con Rust, `mlua 0.12.3` y Luau. La apertura del repositorio al público fue posterior a la creación de M1. Quedan por revisar el adaptador de kits y la recarga limitada a sus módulos. Medir en Linux y Windows el tiempo de preparación, consumo de memoria y efecto sobre las altas para elegir los límites. Una recarga coordinada del catálogo completo y las reglas de creación por jugador quedan abiertas para requisitos concretos.
 
 Los nombres de la API de eventos, los límites de los pedidos y la política de premios pendientes son propuestas para el primer caso de juego.
 
-El [plan por repositorio](planes/2026-12-18-muna.md) separa la prueba del motor, el constructor común, la integración opcional y la recarga.
+El [plan por repositorio](planes/2026-12-18-muna.md) separa la prueba del motor, el constructor común, el adaptador con activación de módulos por mundo y la recarga.

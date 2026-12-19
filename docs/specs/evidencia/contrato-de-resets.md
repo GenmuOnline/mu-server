@@ -33,7 +33,7 @@
 
 ## Reglas combinables y continuidad de sesión
 
-El 18 de diciembre de 2026 se ejecutaron con `mlua 0.12.3` y Luau las [reglas del contrato](../resets.md#el-contrato) en un anfitrión aislado. Se probaron cuatro variantes, cinco clases, con y sin VIP y doce contadores previos por combinación. Los contadores fueron 0, 1, 9, 10, 11, 42, 43, 49, 50, 51, 99 y 100. Las 480 evaluaciones de requisitos y resultados de ejemplo pasaron. Ante el tope del ejemplo se comprobó el límite sin aplicar el resultado.
+El 18 de diciembre de 2026 se ejecutaron con `mlua 0.12.3` y Luau las [reglas del diseño anterior por tablas](../resets.md#diseño-anterior-por-tablas) en un anfitrión aislado. Se probaron cuatro variantes, cinco clases, con y sin VIP y doce contadores previos por combinación. Los contadores fueron 0, 1, 9, 10, 11, 42, 43, 49, 50, 51, 99 y 100. Las 480 evaluaciones de requisitos y resultados de ejemplo pasaron. Ante el tope del ejemplo se comprobó el límite sin aplicar el resultado.
 
 | Variante | Resultado comprobado |
 |---|---|
@@ -46,7 +46,7 @@ Se comprobó que las cuatro reglas permiten seguir en el mundo según los valore
 
 ## Redistribución configurada en Lua
 
-El 18 de diciembre de 2026 se evaluó la [regla principal](../resets.md#regla-principal-en-lua-para-volver-a-repartir) con Luau mediante `mlua 0.12.3`. Se leyeron las bases de las cinco clases de la [generación de ejemplo](../../../generations/season-1/content/classes.toml). Se comprobó que los valores de inicio correspondieran a las clases, con mando para el Dark Lord. Los personajes de prueba tenían atributos ya repartidos y 0 o 120 puntos libres.
+El 18 de diciembre de 2026 se evaluó la [redistribución con el contrato anterior](../resets.md#redistribución-con-el-contrato-anterior) con Luau mediante `mlua 0.12.3`. Se leyeron las bases de las cinco clases de la [generación de ejemplo](../../../generations/season-1/content/classes.toml). Se comprobó que los valores de inicio correspondieran a las clases, con mando para el Dark Lord. Los personajes de prueba tenían atributos ya repartidos y 0 o 120 puntos libres.
 
 | Fórmula de Lua | Reset 1 | Reset 11 | Reset 100 |
 |---|---:|---:|---:|
