@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 
 use super::*;
 use crate::characters::tests::{account, create};
@@ -706,6 +707,135 @@ async fn vault_receipt_recovery_survives_session_and_selection_changes_without_m
         .await
         .unwrap();
     assert_eq!(receipts, 1);
+}
+
+#[sqlx::test]
+async fn vault_recovery_waits_for_an_apply_blocked_on_its_session(pool: PgPool) {
+    let database = Database { pool };
+    let (owner, character, run, token) = playing(&database, "vrecwait").await;
+    database.open_vault(run, token, VaultPosition::new(0), 0).await.unwrap();
+    sqlx::query("UPDATE characters SET zen = 50 WHERE id = $1")
+        .bind(character.0)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let operation = VaultOperation {
+        id: database.new_operation_id().await.unwrap(),
+        character,
+        vault_position: VaultPosition::new(0),
+        balances: VaultBalanceChange {
+            expected_carried: 50,
+            carried: 40,
+            expected_vault: 0,
+            vault: 10,
+        },
+        change: VaultChange::DepositZen { amount: 10 },
+    };
+    let mut blocker = database.pool.begin().await.unwrap();
+    sqlx::query_scalar::<_, i64>("SELECT account_id FROM account_sessions WHERE token = $1 FOR UPDATE")
+        .bind(token.0)
+        .fetch_one(&mut *blocker)
+        .await
+        .unwrap();
+
+    let observer = Database {
+        pool: PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with((*database.pool.connect_options()).clone())
+            .await
+            .unwrap(),
+    };
+    let applying = Database {
+        pool: database.pool.clone(),
+    };
+    let apply_operation = operation.clone();
+    let apply = tokio::spawn(async move {
+        applying
+            .apply_vault_operation(run, token, &apply_operation, |_| true)
+            .await
+    });
+    wait_for_lock_wait(&observer).await;
+
+    let recovering = Database {
+        pool: database.pool.clone(),
+    };
+    let recovery_operation = operation.clone();
+    let recovery = tokio::spawn(async move { recovering.recover_vault_operation(owner, &recovery_operation).await });
+    wait_for_advisory_lock_wait(&observer).await;
+    assert!(!recovery.is_finished());
+
+    blocker.commit().await.unwrap();
+    assert_eq!(
+        apply.await.unwrap().unwrap(),
+        VaultOperationResult::Resolved(VaultOperationOutcome::Applied)
+    );
+    assert_eq!(
+        recovery.await.unwrap().unwrap(),
+        VaultOperationRecovery::Resolved(VaultOperationOutcome::Applied)
+    );
+    let receipts: i64 = sqlx::query_scalar("SELECT count(*) FROM applied_operations WHERE id = $1")
+        .bind(operation.id.0)
+        .fetch_one(&database.pool)
+        .await
+        .unwrap();
+    assert_eq!(receipts, 1);
+    let balances: (i64, i64) = sqlx::query_as(
+        "SELECT characters.zen, vaults.zen FROM characters
+         JOIN vaults ON vaults.account_id = characters.account_id AND vaults.position = 0
+         WHERE characters.id = $1",
+    )
+    .bind(character.0)
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert_eq!(balances, (40, 10));
+}
+
+async fn wait_for_advisory_lock_wait(database: &Database) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let waiting = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (
+                     SELECT 1 FROM pg_stat_activity
+                     WHERE datname = current_database() AND state = 'active'
+                       AND wait_event_type = 'Lock'
+                       AND query ILIKE '%pg_advisory_xact_lock%'
+                 )",
+            )
+            .fetch_one(&database.pool)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("vault recovery should wait on the apply operation lock");
+}
+
+async fn wait_for_lock_wait(database: &Database) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let waiting = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (
+                     SELECT 1 FROM pg_stat_activity
+                     WHERE datname = current_database() AND state = 'active'
+                       AND wait_event_type = 'Lock'
+                 )",
+            )
+            .fetch_one(&database.pool)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the expected vault lock wait should become visible");
 }
 
 #[sqlx::test]
