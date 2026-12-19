@@ -1,0 +1,30 @@
+message   = "VaultZenResult"
+direction = "server-to-client"
+header    = "C1"
+code      = 0x81
+exact_length = true
+encrypted = true
+status    = "inferred"
+sent_when = "El servidor responde a un depósito o retiro de Zen del baúl."
+effect    = "El resultado 1 confirma la operación; 0 la rechaza. Los saldos de baúl y personaje son enteros LE32 y ambos son cero en un rechazo económico."
+evidence  = ["GS reconstruido protocol.cpp:5694–5738", "MuRet Client/src/game/Protocol/Npc/NpcWindowSteps.cpp:619–662"]
+
+[[field]]
+at   = 3
+type = "u8"
+name = "result"
+
+[[field]]
+at   = 4
+type = "u32-le"
+name = "vault_zen"
+
+[[field]]
+at   = 8
+type = "u32-le"
+name = "character_zen"
+
+[[example]]
+source = "Ejemplo sintético de éxito; montos 0x12345678 y 0x01020304"
+bytes  = "C1 0C 81 01 78 56 34 12 04 03 02 01"
+value  = { result = 1, vault_zen = 0x12345678, character_zen = 0x01020304 }
