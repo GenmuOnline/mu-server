@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use game::{Cell, Fact, GroundDropReservation, GroundPickupReservation, PlayerId};
 use tokio::sync::oneshot;
 
@@ -20,6 +22,18 @@ pub struct PublishedGroundItem {
     pub(crate) bytes: [u8; 7],
     pub(crate) instance: game::items::ItemInstance,
     pub(crate) lifetime: tokio_util::sync::CancellationToken,
+    pub(crate) duration: Duration,
+}
+
+pub(super) struct GroundInstance {
+    item: PublishedGroundItem,
+    expires_at: Instant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroundDropCompletion {
+    Cancelled,
+    Published(Instant),
 }
 
 pub enum GroundCommand {
@@ -47,7 +61,7 @@ pub enum GroundCommand {
     FinishDrop {
         reservation: GroundDropReservation,
         item: Option<PublishedGroundItem>,
-        reply: oneshot::Sender<bool>,
+        reply: oneshot::Sender<Option<GroundDropCompletion>>,
     },
     FinishPickUp {
         reservation: GroundPickupReservation,
@@ -105,7 +119,7 @@ impl WorldHandle {
         &self,
         reservation: GroundDropReservation,
         item: Option<PublishedGroundItem>,
-    ) -> bool {
+    ) -> Option<GroundDropCompletion> {
         let (reply, received) = oneshot::channel();
         if self
             .send(ToWorld::Ground(GroundCommand::FinishDrop {
@@ -115,9 +129,9 @@ impl WorldHandle {
             }))
             .is_err()
         {
-            return false;
+            return None;
         }
-        received.await.unwrap_or(false)
+        received.await.ok().flatten()
     }
 
     pub async fn finish_ground_pickup(&self, reservation: GroundPickupReservation, committed: bool) -> bool {
@@ -261,7 +275,8 @@ impl Simulation {
         let Some(item) = self
             .ground_instances
             .get(&reservation.item)
-            .map(|item| item.instance.clone())
+            .filter(|item| Instant::now() < item.expires_at)
+            .map(|item| item.item.instance.clone())
         else {
             self.world.finish_ground_pickup(reservation, false, &mut Vec::new());
             return;
@@ -283,18 +298,30 @@ impl Simulation {
         }
     }
 
-    fn finish_drop(&mut self, reservation: GroundDropReservation, item: Option<PublishedGroundItem>) -> bool {
+    fn finish_drop(
+        &mut self,
+        reservation: GroundDropReservation,
+        item: Option<PublishedGroundItem>,
+    ) -> Option<GroundDropCompletion> {
         let Some(item) = item else {
-            return self.world.cancel_ground_drop(reservation);
+            return self
+                .world
+                .cancel_ground_drop(reservation)
+                .then_some(GroundDropCompletion::Cancelled);
+        };
+        let Some(expires_at) = Instant::now().checked_add(item.duration) else {
+            self.world.cancel_ground_drop(reservation);
+            return None;
         };
         let mut facts = Vec::new();
         if !self.world.confirm_ground_drop(reservation, &mut facts) {
-            return false;
+            return None;
         }
         self.ground_items.insert(reservation.item, item.bytes);
-        self.ground_instances.insert(reservation.item, item);
+        self.ground_instances
+            .insert(reservation.item, GroundInstance { item, expires_at });
         self.send_facts(facts, None);
-        true
+        Some(GroundDropCompletion::Published(expires_at))
     }
 
     fn finish_pickup(&mut self, reservation: GroundPickupReservation, committed: bool) -> bool {
@@ -305,7 +332,7 @@ impl Simulation {
         if committed {
             self.ground_items.remove(&reservation.item);
             if let Some(item) = self.ground_instances.remove(&reservation.item) {
-                item.lifetime.cancel();
+                item.item.lifetime.cancel();
             }
         }
         self.send_facts(facts, None);
