@@ -1076,6 +1076,8 @@ impl PickUpItem {
     }
 }
 
+pub use super::pick_up_result::PickUpResult;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PingReply;
 

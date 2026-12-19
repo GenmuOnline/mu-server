@@ -4,6 +4,7 @@ mod chat;
 pub mod connect;
 pub mod game;
 mod notice;
+mod pick_up_result;
 mod profile;
 mod walk;
 mod zen_balance;
