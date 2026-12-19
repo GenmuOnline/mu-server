@@ -8,8 +8,8 @@
 | Cabecera y código | `C2 12` |
 | Estado | deducido |
 | Se manda cuando | Uno o más jugadores entran a la vista de otro. |
-| Qué provoca | El cliente dibuja los jugadores con los registros de 44 bytes que lee su código. El bit 15 de la clave indica que el jugador acaba de llegar. |
-| Evidencia | `docs/specs/evidencia/gameserver.md`, `main.exe 0x4c8860` |
+| Qué provoca | El cliente dibuja los jugadores con registros de 44 bytes. El bit 15 de la clave indica que el jugador acaba de llegar. El nibble bajo de class_and_state vale 0 en una aparición normal; 1 ejecuta teleport. El nibble alto conserva la clase. |
+| Evidencia | `docs/specs/evidencia/gameserver.md`, `docs/specs/2026-12-19-aparicion-sin-teleport.md`, `main.exe 0x4c8860` |
 
 ## Campos
 
