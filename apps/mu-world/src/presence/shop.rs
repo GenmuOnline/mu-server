@@ -248,6 +248,7 @@ impl Presence {
                     lease.valid.load(Ordering::Acquire)
                         && !link.gone.is_cancelled()
                         && !link.outbox.is_closed()
+                        && !played.progress.stale.is_completed()
                         && played
                             .inventory
                             .state
