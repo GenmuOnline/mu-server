@@ -151,6 +151,10 @@ async fn read_while_walking(
             }
         }
     }
+    finish_walk(walks, plan)
+}
+
+fn finish_walk(mut walks: Walks, plan: WalkPlan) -> Walks {
     walks.disconnected = usize::from(!plan.control.stopping.load(Ordering::SeqCst));
     if let Some((x, y, facing)) = walks.last_echo {
         walks.final_cells.push((plan.name, x, y, facing));

@@ -160,7 +160,6 @@ pub(super) async fn steady_save_case(pool: PgPool, players: usize, steps: u32) -
     let (revisions, resources) = finish_observation(world.proc(), observation_end, stop_observer, observer).await;
     let lags = world.periodic_lags_ms();
     let periodic_writes = revisions.final_revision - revisions.initial;
-    let lag_samples = lags.len();
     println!("server closes during steady window={:?}", world.closed_by_reason());
     let phase = DrainPhase {
         stopping,
@@ -172,16 +171,16 @@ pub(super) async fn steady_save_case(pool: PgPool, players: usize, steps: u32) -
     report_walks(scenario, &mut observed);
     resources.print("steady periodic-save window");
     report_revisions(players, revisions);
-    report_lags(lags);
     let validation = Validation {
         healthy,
         players,
         scheduled_readers: scenario.players - scenario.nonreading,
         steps_per_reader: scenario.steps,
         periodic_writes,
-        lag_samples,
+        lag_samples: lags.len(),
         require_periodic: steps > 1,
     };
+    report_lags(lags);
     validate_run(&pool, &observed, validation).await;
     observed
 }
