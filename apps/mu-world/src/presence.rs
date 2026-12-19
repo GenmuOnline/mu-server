@@ -12,9 +12,9 @@ mod saves;
 mod trade_settlement;
 mod vault;
 pub(crate) use saves::{TravelDestination, TravelError};
-pub(crate) use vault::VaultActionGuard;
 #[cfg(test)]
 pub(crate) use trade_settlement::TradeSubmission;
+pub(crate) use vault::VaultActionGuard;
 mod schedule;
 pub(crate) mod shop;
 
