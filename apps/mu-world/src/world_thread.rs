@@ -207,7 +207,7 @@ pub struct WorldHandle {
     last_message: watch::Receiver<&'static str>,
     names: watch::Receiver<Vec<String>>,
     count: watch::Receiver<u32>,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "obfuscation"))]
     enqueued_returns: Arc<AtomicU64>,
 }
 
@@ -421,12 +421,12 @@ impl WorldHandle {
             attached,
         })
         .ok()?;
-        #[cfg(test)]
+        #[cfg(all(test, feature = "obfuscation"))]
         self.enqueued_returns.fetch_add(1, Ordering::Release);
         position.await.ok()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "obfuscation"))]
     pub(crate) fn enqueued_returns(&self) -> u64 {
         self.enqueued_returns.load(Ordering::Acquire)
     }
@@ -485,7 +485,7 @@ pub(crate) fn spawn_world_with_shops(
         turns: Arc::clone(&turns),
         names,
         count,
-        #[cfg(test)]
+        #[cfg(all(test, feature = "obfuscation"))]
         enqueued_returns: Arc::default(),
     };
     let simulation = Simulation {

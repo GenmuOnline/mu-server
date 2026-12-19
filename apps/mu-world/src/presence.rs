@@ -12,7 +12,7 @@ mod saves;
 mod trade_settlement;
 mod vault;
 pub(crate) use saves::{TravelDestination, TravelError};
-#[cfg(test)]
+#[cfg(all(test, feature = "obfuscation"))]
 pub(crate) use trade_settlement::TradeSubmission;
 pub(crate) use vault::{VaultActionGuard, VaultPlayerUnavailable};
 mod schedule;

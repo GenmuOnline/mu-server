@@ -34,7 +34,7 @@ pub(crate) struct TradeReceipt {
     inventories: Vec<storage::StoredInventory>,
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "obfuscation"))]
 impl TradeReceipt {
     pub(crate) fn is_applied(&self) -> bool {
         matches!(self.outcome, InventoryOutcome::Applied { .. })
