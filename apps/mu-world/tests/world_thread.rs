@@ -152,11 +152,24 @@ async fn nearby_players_see_the_greeting_index_and_encoded_name() {
     let (_, mut andra) = server.enter("Ándra", 0x12c1).await;
 
     let sight = read_bytes(&mut alice, 49).await;
-    assert_eq!(&sight[..10], &[0xc2, 0, 49, 0x12, 1, 0x92, 0xc1, 141, 74, 0x21]);
+    assert_eq!(&sight[..10], &[0xc2, 0, 49, 0x12, 1, 0x92, 0xc1, 141, 74, 0x20]);
     assert_eq!(&sight[33..43], b"\xC1ndra\0\0\0\0\0");
     assert_eq!(&sight[43..46], &[141, 74, 0x22]);
     let other_sight = read_bytes(&mut andra, 49).await;
     assert_eq!(&other_sight[5..7], &[0x12, 0xc0]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn nearby_players_appear_without_casting_teleport() {
+    let mut server = Server::start().await;
+    let (_, mut alice) = server.enter("Alice", 0x12c0).await;
+    let (_, mut bob) = server.enter("Bobby", 0x12c1).await;
+
+    let newcomer = read_bytes(&mut alice, 49).await;
+    let already_present = read_bytes(&mut bob, 49).await;
+    assert_eq!(&newcomer[5..10], &[0x92, 0xc1, 141, 74, 0x20]);
+    assert_eq!(&already_present[5..10], &[0x12, 0xc0, 141, 74, 0x20]);
     server.stop().await;
 }
 

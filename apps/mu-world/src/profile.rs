@@ -12,7 +12,6 @@ use protocol::{Packet, TextEncoding};
 use tracing::warn;
 
 const NEW_PLAYER: u16 = 0x8000;
-const NORMAL_STATE: u8 = 1;
 const NORMAL_PK: u8 = 2;
 const APPEAR_COUNT_LIMIT: usize = 255;
 const DISAPPEAR_COUNT_LIMIT: usize = (255 - 4) / 2;
@@ -113,7 +112,8 @@ fn appeared_player(
         key,
         x: sighting.cell.x,
         y: sighting.cell.y,
-        class_and_state: class | NORMAL_STATE,
+        // State 1 makes the original client cast teleport; ordinary visibility uses zero.
+        class_and_state: class,
         equipment: equipment.to_vec(),
         effects: 0,
         name: visible_name(sighting.player, sighting.name, encoding)?,
