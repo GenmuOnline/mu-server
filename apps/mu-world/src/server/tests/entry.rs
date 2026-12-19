@@ -597,3 +597,78 @@ async fn start_with_admission(
     let server = Server::start(&config, services, Stats::default())?;
     Ok((server, simulation, config.client.listen, account))
 }
+
+#[sqlx::test]
+async fn vault_window_and_player_trade_exclude_each_other_over_tcp(pool: sqlx::PgPool) {
+    let mut config = example().unwrap();
+    config.world.max_players = 2.try_into().unwrap();
+    let registry = watch::channel(Presence {
+        player_count: 0,
+        is_accepting_players: true,
+    })
+    .0;
+    let (server, simulation, address, _) = start_with_admission(pool.clone(), 65_536, config, registry)
+        .await
+        .unwrap();
+    let mut first = login(address, "Player", 1).await;
+    send(&mut first, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10").unwrap()).await;
+    assert_eq!(&receive(&mut first).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    sqlx::query("UPDATE characters SET position_x = 147, position_y = 145 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    reentry::select_knight(&mut first).await.unwrap();
+    let mut second = login(address, "Other", 1).await;
+    send(&mut second, Packet::short(0xf3, b"\x01Squire\0\0\0\0\x10").unwrap()).await;
+    assert_eq!(&receive(&mut second).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    sqlx::query("UPDATE characters SET position_x = 148, position_y = 145 WHERE name = 'Squire'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    send(&mut second, Packet::short(0xf3, b"\x03Squire\0\0\0\0").unwrap()).await;
+    assert_eq!(&receive(&mut second).await.as_bytes()[2..4], &[0xf3, 3]);
+    assert_eq!(&receive(&mut second).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    let (_, target, _) = server.presence.trade_connection_for_test("Squire").await.unwrap();
+    send(&mut first, Packet::encrypted_short(0x30, &2_u16.to_be_bytes()).unwrap()).await;
+    let window = receive_code(&mut first, 0x30).await;
+    assert_eq!(window.as_bytes(), [0xc3, 8, 0x30, 2, 0, 0, 0, 0]);
+    assert_eq!(receive(&mut first).await.code(), 0x31);
+    assert_eq!(receive(&mut first).await.code(), 0x81);
+    assert_eq!(receive(&mut first).await.code(), 0x83);
+    send(
+        &mut first,
+        Packet::encrypted_short(0x36, &target.to_be_bytes()).unwrap(),
+    )
+    .await;
+    assert!(
+        timeout(Duration::from_millis(300), receive_code(&mut second, 0x36))
+            .await
+            .is_err()
+    );
+    send(&mut first, Packet::short(0x82, &[]).unwrap()).await;
+    assert_eq!(receive_code(&mut first, 0x82).await.as_bytes(), [0xc1, 3, 0x82]);
+    send(
+        &mut first,
+        Packet::encrypted_short(0x36, &target.to_be_bytes()).unwrap(),
+    )
+    .await;
+    receive_code(&mut second, 0x36).await;
+    send(&mut second, Packet::short(0x37, &[1]).unwrap()).await;
+    assert_eq!(receive_code(&mut first, 0x37).await.as_bytes()[3], 1);
+    assert_eq!(receive_code(&mut second, 0x37).await.as_bytes()[3], 1);
+    send(&mut first, Packet::encrypted_short(0x30, &2_u16.to_be_bytes()).unwrap()).await;
+    assert!(
+        timeout(Duration::from_millis(300), receive_code(&mut first, 0x30))
+            .await
+            .is_err()
+    );
+    send(&mut first, Packet::encrypted_short(0x3d, &[]).unwrap()).await;
+    assert_eq!(receive_code(&mut first, 0x3d).await.as_bytes()[3], 0);
+    assert_eq!(receive_code(&mut second, 0x3d).await.as_bytes()[3], 0);
+    send(&mut first, Packet::encrypted_short(0x30, &2_u16.to_be_bytes()).unwrap()).await;
+    vaults::expect_vault_open(&mut first, 0).await.unwrap();
+    drop(first);
+    drop(second);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}

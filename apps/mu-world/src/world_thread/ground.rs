@@ -249,7 +249,9 @@ impl Simulation {
         let Attachment::Online(connection) = &client.attachment else {
             return false;
         };
-        connection.index == index && !connection.outbox.is_closed() && !self.ground_holds.contains_key(&player)
+        connection.index == index
+            && !connection.outbox.is_closed()
+            && !self.ground_holds.contains_key(&player)
             && self.trades.participants(player).is_none()
     }
 
