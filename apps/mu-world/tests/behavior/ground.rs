@@ -60,6 +60,68 @@ async fn a_player_drops_and_picks_up_the_same_item(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn picked_up_items_survive_restart_while_confirmed_ground_is_cleaned(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    let picked: String = sqlx::query_scalar("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 2, 20 FROM characters WHERE name='Knight' RETURNING id::text").fetch_one(&pool).await.unwrap();
+    let ground: String = sqlx::query_scalar("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 1, 'kris', 0, 20 FROM characters WHERE name='Knight' RETURNING id::text").fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO item_options (item_id, definition, rank) VALUES ($1::uuid, 'luck', 1)")
+        .bind(&picked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut old_world = start(&pool, "ground-restart-before", "", |config| config).await;
+    let mut player = Player::login(&old_world, "Player", false).await;
+    player.select("Knight").await;
+    player.client.receive().await;
+    player.client.receive().await;
+    let key = drop_from_slot(&mut player, 12).await;
+    player
+        .client
+        .send(Packet::encrypted_short(0x22, &key.to_be_bytes()).unwrap())
+        .await;
+    let a = player.client.receive().await;
+    let b = player.client.receive().await;
+    let result = if a.code() == 0x22 { a } else { b };
+    assert_eq!(result.as_bytes()[3], 12);
+    drop_from_slot(&mut player, 13).await;
+    crate::program::type_into(&mut old_world, "quit\n");
+    assert!(crate::program::wait_for_exit(&mut old_world).success());
+    let new_world = start(&pool, "ground-restart-after", "", |config| config).await;
+    let mut returned = Player::login(&new_world, "Player", false).await;
+    returned.select("Knight").await;
+    returned.client.receive().await;
+    let inventory = returned.client.receive().await;
+    assert_eq!(&inventory.as_bytes()[5..7], &[1, 12]);
+    let stored: (String, String, i16, i16, i32, String, i16) = sqlx::query_as("SELECT items.id::text, items.location, items.slot, items.level, items.durability, item_options.definition, item_options.rank FROM items JOIN item_options ON item_options.item_id=items.id").fetch_one(&pool).await.unwrap();
+    assert_eq!(stored, (picked, "inventory".into(), 0, 2, 20, "luck".into(), 1));
+    let remaining: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM items WHERE id=$1::uuid)")
+        .bind(&ground)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!remaining);
+    let cleaned: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM item_history_entries WHERE item_id=$1::uuid AND kind='destroyed'")
+            .bind(&ground)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(cleaned, 1);
+}
+
+async fn drop_from_slot(player: &mut Player, slot: u8) -> u16 {
+    player
+        .client
+        .send(Packet::encrypted_short(0x23, &[OPEN_CELL[0], OPEN_CELL[1], slot]).unwrap())
+        .await;
+    let a = player.client.receive().await;
+    let b = player.client.receive().await;
+    let (appearance, result) = if a.code() == 0x20 { (a, b) } else { (b, a) };
+    assert_eq!(result.as_bytes(), [0xc1, 5, 0x23, 1, slot]);
+    u16::from_be_bytes([appearance.as_bytes()[5] & 0x7f, appearance.as_bytes()[6]])
+}
+
+#[sqlx::test]
 async fn disconnect_during_a_drop_keeps_the_confirmed_item_on_the_ground(pool: PgPool) {
     seed(&pool, "Player", "Knight", OPEN_CELL).await;
     seed(&pool, "Watcher", "Observer", [178, 117]).await;
