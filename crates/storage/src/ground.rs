@@ -82,6 +82,20 @@ impl GroundOperation {
 }
 
 impl Database {
+    /// Checks that a session still selects this character on the current world run.
+    pub async fn owns_selected_character(
+        &self,
+        participant: InventoryParticipant,
+        world: WorldId,
+    ) -> Result<bool, StorageError> {
+        let mut connection = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|error| classify("owns_selected_character", &error))?;
+        owns_world(&mut connection, participant, world, participant.run).await
+    }
+
     /// Validates locked state for a new transfer; retries return the receipt without calling the callback.
     pub async fn apply_ground_operation(
         &self,
@@ -99,7 +113,13 @@ impl Database {
             return Ok(result);
         }
         if !participants::lock(&mut transaction, selections).await?
-            || !owns_world(&mut transaction, participant, operation.ground).await?
+            || !owns_world(
+                &mut transaction,
+                participant,
+                operation.ground.world,
+                operation.ground.run,
+            )
+            .await?
         {
             return Ok(InventoryResult::NotPlaying);
         }
@@ -185,11 +205,12 @@ fn matches_inventory(operation: &GroundOperation, inventory: &StoredInventory) -
 async fn owns_world(
     connection: &mut PgConnection,
     participant: InventoryParticipant,
-    ground: GroundLocation,
+    world: WorldId,
+    run: RunId,
 ) -> Result<bool, StorageError> {
     sqlx::query_scalar!(
         "SELECT EXISTS (SELECT 1 FROM account_sessions JOIN worlds ON worlds.id = account_sessions.world_id WHERE account_sessions.token = $1 AND account_sessions.character_id = $2 AND worlds.id = $3 AND worlds.run_id = $4 AND worlds.last_seen_at IS NOT NULL) AS \"valid!\"",
-        participant.token.0, participant.character.0, ground.world.number(), ground.run.0,
+        participant.token.0, participant.character.0, world.number(), run.0,
     ).fetch_one(connection).await.map_err(|error| classify("ground_world", &error))
 }
 
