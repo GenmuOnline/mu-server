@@ -57,6 +57,15 @@ pub enum Fact {
         /// Facing to display.
         facing: Direction,
     },
+    /// A standing player has changed facing without moving.
+    Turned {
+        /// Observer of the player.
+        to: PlayerId,
+        /// Player whose facing changed.
+        who: PlayerId,
+        /// Facing to display.
+        facing: Direction,
+    },
     /// A walk was rejected.
     WalkRefused {
         /// Player who requested the walk.

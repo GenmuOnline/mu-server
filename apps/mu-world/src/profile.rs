@@ -6,12 +6,13 @@ use game::{Cell, ClassKey, Direction, Fact, PlayerId, Sighting, World};
 use protocol::profiles::WriteError;
 use protocol::profiles::webzen_1_02i::MAX_CHARACTER_NAME_BYTES;
 use protocol::profiles::webzen_1_02i::game::{
-    Moved, ObjectsDisappear, ObjectsDisappearObject, PlayersAppear, PlayersAppearPlayer,
+    ActionShown, Moved, ObjectsDisappear, ObjectsDisappearObject, PlayersAppear, PlayersAppearPlayer,
 };
 use protocol::{Packet, TextEncoding};
 use tracing::warn;
 
 const NEW_PLAYER: u16 = 0x8000;
+pub(crate) const STANDING_TURN_ACTION: u8 = 0x7a;
 const NORMAL_PK: u8 = 2;
 const APPEAR_COUNT_LIMIT: usize = 255;
 const DISAPPEAR_COUNT_LIMIT: usize = (255 - 4) / 2;
@@ -72,6 +73,17 @@ pub(crate) fn packets(
         Fact::Walking {
             who, target, facing, ..
         } => moved(appearance(who).map(|(index, _)| index), target, facing)
+            .into_iter()
+            .collect(),
+        Fact::Turned { who, facing, .. } => appearance(who)
+            .map(|(key, _)| {
+                ActionShown {
+                    key,
+                    facing: direction_byte(facing),
+                    action: STANDING_TURN_ACTION,
+                }
+                .write()
+            })
             .into_iter()
             .collect(),
         Fact::WalkRefused { player, at } => world

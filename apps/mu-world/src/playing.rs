@@ -24,6 +24,7 @@ use crate::world_thread::{PlayerPosition, ToWorld, WorldHandle};
 
 use self::intro::EntryPackets;
 
+mod facing;
 mod intro;
 #[cfg(test)]
 mod tests;

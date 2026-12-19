@@ -86,6 +86,59 @@ fn test_path() -> Path {
 }
 
 #[test]
+fn a_standing_turn_updates_facing_and_only_tells_its_observers() {
+    let mut world = World::new(BTreeMap::from([(MAP, rules(3, &[])), (OTHER_MAP, rules(3, &[]))]));
+    let player = enter(&mut world, "Turning", cell(10, 10));
+    let observer = enter(&mut world, "Observer", cell(11, 10));
+    enter(&mut world, "Distant", cell(20, 10));
+    world
+        .enter(
+            Arrival {
+                map: OTHER_MAP,
+                ..arrival("Other map", cell(10, 10))
+            },
+            &mut Vec::new(),
+        )
+        .unwrap();
+    let mut facts = Vec::new();
+
+    world.turn(player, East, &mut facts);
+
+    assert_eq!(world.facing(player), Some(East));
+    assert_eq!(world.where_is(player), Some((MAP, cell(10, 10))));
+    assert_eq!(
+        facts,
+        [Fact::Turned {
+            to: observer,
+            who: player,
+            facing: East
+        }]
+    );
+    assert_eq!(world.sightings(observer)[0].facing, East);
+}
+
+#[test]
+fn a_standing_turn_does_not_cancel_an_active_walk() {
+    let mut world = world(3, &[]);
+    let player = enter(&mut world, "Walking", cell(10, 10));
+    enter(&mut world, "Observer", cell(11, 10));
+    world.walk(
+        player,
+        path(cell(10, 10), [East], East),
+        Duration::ZERO,
+        &mut Vec::new(),
+    );
+    let mut facts = Vec::new();
+
+    world.turn(player, North, &mut facts);
+
+    assert!(facts.is_empty());
+    assert_eq!(world.facing(player), Some(East));
+    world.advance(STEP, &mut facts);
+    assert_eq!(world.where_is(player), Some((MAP, cell(11, 10))));
+}
+
+#[test]
 fn relocation_keeps_the_player_id_and_rebuilds_visibility_on_the_destination_map() {
     let mut world = World::new(BTreeMap::from([(MAP, rules(3, &[])), (OTHER_MAP, rules(3, &[]))]));
     let origin = cell(10, 10);
@@ -1273,7 +1326,7 @@ fn apply_visibility_fact(views: &mut PlayerViews, fact: Fact) {
                 assert!(seen.remove(&player), "unknown player {player:?} for {to:?}");
             }
         }
-        Fact::Walking { .. } | Fact::WalkRefused { .. } => {}
+        Fact::Walking { .. } | Fact::Turned { .. } | Fact::WalkRefused { .. } => {}
     }
 }
 

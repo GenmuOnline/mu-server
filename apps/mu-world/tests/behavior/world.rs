@@ -117,10 +117,19 @@ async fn one_player(pool: &PgPool, name: &str, cell: [u8; 2], obfuscated: bool) 
 }
 
 pub(super) async fn neighbors(pool: &PgPool, name: &str, first_cell: [u8; 2]) -> (Running, Player, Player) {
+    neighbors_with_mode(pool, name, first_cell, false).await
+}
+
+pub(super) async fn neighbors_with_mode(
+    pool: &PgPool,
+    name: &str,
+    first_cell: [u8; 2],
+    obfuscated: bool,
+) -> (Running, Player, Player) {
     let watcher_cell = if first_cell == SAFE_CELL { [134, 127] } else { NEAR_CELL };
     seed(pool, "Second", "Watcher", watcher_cell).await;
-    let (running, mut first) = one_player(pool, name, first_cell, false).await;
-    let mut second = Player::login(&running, "Second", false).await;
+    let (running, mut first) = one_player(pool, name, first_cell, obfuscated).await;
+    let mut second = Player::login(&running, "Second", obfuscated).await;
     first.enter("Knight", first_cell).await;
     second.enter("Watcher", watcher_cell).await;
     first.sees(second.key, "Watcher", watcher_cell).await;

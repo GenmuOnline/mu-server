@@ -35,7 +35,8 @@ impl Exit {
         matches!(self, Self::Returning)
             && matches!(
                 message,
-                ClientMessage::MoveItem(_)
+                ClientMessage::ActionRequest(_)
+                    | ClientMessage::MoveItem(_)
                     | ClientMessage::Walk(_)
                     | ClientMessage::CloseRequest(_)
                     | ClientMessage::SaveClientSettings(_)

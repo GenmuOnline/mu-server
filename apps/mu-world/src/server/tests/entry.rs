@@ -20,6 +20,7 @@ mod wire;
 
 mod admission;
 mod creation;
+mod facing;
 mod moves;
 mod periodic;
 mod reconcile;

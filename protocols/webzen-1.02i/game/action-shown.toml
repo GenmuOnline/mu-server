@@ -1,0 +1,29 @@
+message   = "ActionShown"
+direction = "server-to-client"
+header    = "C1"
+code      = 0x18
+exact_length = true
+status    = "inferred"
+sent_when = "Un personaje visible gira estando quieto con la acción 7A."
+effect    = "El cliente actualiza la orientación corporal y la postura de pie del personaje indicado."
+evidence  = ["docs/specs/2026-12-19-giro-en-reposo.md", "main.exe 0x4cb750"]
+
+[[field]]
+at   = 3
+type = "u16-be"
+name = "key"
+
+[[field]]
+at   = 5
+type = "u8"
+name = "facing"
+
+[[field]]
+at   = 6
+type = "u8"
+name = "action"
+
+[[example]]
+source = "Ejemplo construido desde el receptor original; no es una captura."
+bytes  = "C1 07 18 12 C0 03 7A"
+value  = { key = 0x12C0, facing = 3, action = 0x7A }
