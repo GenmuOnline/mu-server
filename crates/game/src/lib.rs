@@ -6,6 +6,7 @@ mod ground;
 pub mod inventory;
 pub mod items;
 mod npc;
+pub mod shop;
 mod terrain;
 mod view;
 mod walk;
