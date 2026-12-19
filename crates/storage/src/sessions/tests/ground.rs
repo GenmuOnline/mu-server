@@ -588,6 +588,24 @@ async fn expiry_only_removes_the_original_drop_once(pool: PgPool) {
         database.expire_ground_item(item, ground, drop.id).await.unwrap(),
         crate::GroundExpiry::Gone
     );
+    let stale_run: uuid::Uuid = sqlx::query_scalar("SELECT gen_random_uuid()")
+        .fetch_one(&database.pool)
+        .await
+        .unwrap();
+    let stale_ground = GroundLocation {
+        run: crate::RunId(stale_run),
+        ..ground
+    };
+    assert_eq!(
+        database
+            .expire_ground_item(item, stale_ground, redrop.id)
+            .await
+            .unwrap(),
+        crate::GroundExpiry::Replaced
+    );
+    let retained: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM items WHERE id = $1 AND location = 'ground' AND ground_world_id = $2 AND ground_run_id = $3 AND ground_map = 0 AND ground_x = 10 AND ground_y = 10)")
+        .bind(item.0).bind(world.number()).bind(run.0).fetch_one(&database.pool).await.unwrap();
+    assert!(retained);
     assert_eq!(
         database.expire_ground_item(item, ground, redrop.id).await.unwrap(),
         crate::GroundExpiry::Expired
@@ -604,13 +622,4 @@ async fn expiry_only_removes_the_original_drop_once(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(receipts, 1);
-    sqlx::query("UPDATE worlds SET run_id = gen_random_uuid() WHERE id = $1")
-        .bind(world.number())
-        .execute(&database.pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        database.expire_ground_item(item, ground, redrop.id).await.unwrap(),
-        crate::GroundExpiry::Replaced
-    );
 }
