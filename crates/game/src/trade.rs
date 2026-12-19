@@ -22,9 +22,15 @@ pub struct Offer<I, S> {
     /// Offered Zen.
     pub zen: u32,
 }
+/// Identity unique within the lifetime of its trade book.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TradeId(u64);
+
 /// An immutable proposal handed to the settlement caller once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TradePlan<P, I, S> {
+    /// Identity assigned to the original invitation.
+    pub id: TradeId,
     /// Participants in invitation order.
     pub players: [P; 2],
     /// Offers in participant order.
@@ -49,6 +55,10 @@ pub enum TradeError {
     Placement(InventoryError),
     /// The revision cannot advance.
     RevisionExhausted,
+    /// The book has exhausted its unique trade identities.
+    IdentityExhausted,
+    /// The completion belongs to a different trade.
+    TradeMismatch,
 }
 struct Side<I, S> {
     grid: Inventory<I>,
@@ -75,12 +85,14 @@ enum Phase<I, S> {
 type TradingSide<'a, I, S> = (&'a mut [Side<I, S>; 2], &'a mut u64, usize);
 
 struct Entry<P, I, S> {
+    id: TradeId,
     players: [P; 2],
     phase: Phase<I, S>,
 }
 /// Exclusive invitations and offers, with time supplied by the caller.
 pub struct TradeBook<P, I, S> {
     entries: Vec<Entry<P, I, S>>,
+    next_id: Option<u64>,
 }
 impl<P: Copy + Eq, I: Copy + Eq + Hash, S: Clone> Default for TradeBook<P, I, S> {
     fn default() -> Self {
@@ -90,7 +102,10 @@ impl<P: Copy + Eq, I: Copy + Eq + Hash, S: Clone> Default for TradeBook<P, I, S>
 impl<P: Copy + Eq, I: Copy + Eq + Hash, S: Clone> TradeBook<P, I, S> {
     /// Creates an empty trade book.
     pub fn new() -> Self {
-        Self { entries: Vec::new() }
+        Self {
+            entries: Vec::new(),
+            next_id: Some(0),
+        }
     }
     fn index(&self, player: P) -> Result<usize, TradeError> {
         self.entries
@@ -106,7 +121,10 @@ impl<P: Copy + Eq, I: Copy + Eq + Hash, S: Clone> TradeBook<P, I, S> {
         if self.index(from).is_ok() || self.index(to).is_ok() {
             return Err(TradeError::Busy);
         }
+        let id = self.next_id.ok_or(TradeError::IdentityExhausted)?;
+        self.next_id = id.checked_add(1);
         self.entries.push(Entry {
+            id: TradeId(id),
             players: [from, to],
             phase: Phase::Invited { deadline },
         });
@@ -259,12 +277,14 @@ impl<P: Copy + Eq, I: Copy + Eq + Hash, S: Clone> TradeBook<P, I, S> {
     pub fn confirm(&mut self, player: P) -> Result<Option<TradePlan<P, I, S>>, TradeError> {
         let index = self.index(player)?;
         let players = self.entries[index].players;
+        let id = self.entries[index].id;
         let (sides, revision, side) = self.trading(player)?;
         sides[side].approved = true;
         if !sides[1 - side].approved {
             return Ok(None);
         }
         let plan = TradePlan {
+            id,
             players,
             offers: [sides[0].offer.clone(), sides[1].offer.clone()],
             revision: *revision,
@@ -281,9 +301,12 @@ impl<P: Copy + Eq, I: Copy + Eq + Hash, S: Clone> TradeBook<P, I, S> {
         self.entries.remove(index);
         Ok(())
     }
-    /// Releases both players after the caller resolves the submitted operation.
-    pub fn finish(&mut self, player: P) -> Result<(), TradeError> {
+    /// Releases both players only for the matching submitted trade.
+    pub fn finish(&mut self, player: P, id: TradeId) -> Result<(), TradeError> {
         let index = self.index(player)?;
+        if self.entries[index].id != id {
+            return Err(TradeError::TradeMismatch);
+        }
         if !matches!(self.entries[index].phase, Phase::Submitted) {
             return Err(TradeError::Invalid);
         }

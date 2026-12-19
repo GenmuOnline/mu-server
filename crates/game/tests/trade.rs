@@ -115,8 +115,27 @@ fn submitted_trade_stays_exclusive_until_resolved() {
     book.invite(1, 2, 10).unwrap();
     book.accept_invite(2, 0).unwrap();
     book.confirm(2).unwrap();
-    assert!(book.confirm(1).unwrap().is_some());
+    let plan = book.confirm(1).unwrap().unwrap();
     assert_eq!(book.invite(2, 3, 20), Err(TradeError::Busy));
-    book.finish(1).unwrap();
+    book.finish(1, plan.id).unwrap();
     book.invite(2, 3, 20).unwrap();
+}
+
+#[test]
+fn old_completion_cannot_release_a_new_submitted_trade() {
+    let mut book = TradeBook::<u8, u8, ()>::new();
+    book.invite(1, 2, 10).unwrap();
+    book.accept_invite(2, 0).unwrap();
+    book.confirm(1).unwrap();
+    let old = book.confirm(2).unwrap().unwrap();
+    book.finish(1, old.id).unwrap();
+    book.invite(1, 2, 20).unwrap();
+    book.accept_invite(2, 10).unwrap();
+    book.confirm(2).unwrap();
+    let current = book.confirm(1).unwrap().unwrap();
+    assert_ne!(old.id, current.id);
+    assert!(book.finish(1, old.id).is_err());
+    assert_eq!(book.invite(1, 3, 30), Err(TradeError::Busy));
+    book.finish(2, current.id).unwrap();
+    book.invite(1, 3, 30).unwrap();
 }
