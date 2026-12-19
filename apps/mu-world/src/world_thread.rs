@@ -599,10 +599,11 @@ impl Simulation {
             ToWorld::Npc(request) => self.npc_command(request.player, request.player_index, request.command),
             ToWorld::Shop(ShopCommand::Reserve {
                 player,
+                world,
                 index,
                 slot,
                 reply,
-            }) => self.reserve_shop(player, index, slot, reply),
+            }) => self.reserve_shop((player, world), index, slot, reply),
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),

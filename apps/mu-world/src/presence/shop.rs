@@ -50,9 +50,7 @@ impl ShopRequest {
     }
 
     fn succeeded(self, plan: &Plan) -> Flow {
-        let Ok(zen) = u32::try_from(plan.zen) else {
-            return Flow::Close(CloseReason::Refused);
-        };
+        let zen = u32::try_from(plan.zen).unwrap_or(u32::MAX);
         let packets = match self {
             Self::Buy(_) => ZenBalance { zen }.write().and_then(|balance| {
                 BuyItemResult {
@@ -79,11 +77,12 @@ impl PresenceSession {
         };
         let presence = self.presence.clone();
         let token = self.token;
+        let link = self.link.clone();
         let (reply, received) = tokio::sync::oneshot::channel();
         let outbox = self.link.outbox.clone();
         let task = self.presence.0.jobs.spawn(async move {
             let flow = match session.as_ref() {
-                Some(Playing::Active(played)) => presence.transact_shop(played, token, index, request).await,
+                Some(Playing::Active(played)) => presence.transact_shop(played, (token, &link), index, request).await,
                 _ => Flow::Close(CloseReason::Refused),
             };
             if reply.send(flow).is_err() {
@@ -101,7 +100,7 @@ impl Presence {
     async fn transact_shop(
         &self,
         played: &Played,
-        token: storage::SessionToken,
+        session: (storage::SessionToken, &super::owners::Link),
         index: u16,
         request: ShopRequest,
     ) -> Flow {
@@ -120,8 +119,8 @@ impl Presence {
         else {
             return request.refused();
         };
-        let result = self.start_shop(played, token, request, &lease).await;
-        let _ = self.0.world.release_shop_movement(played.player, lease.movement);
+        let result = self.start_shop(played, session, request, &lease).await;
+        drop(lease);
         let Some((operation, plan)) = result else {
             return request.refused();
         };
@@ -217,10 +216,11 @@ impl Presence {
     async fn start_shop(
         &self,
         played: &Played,
-        token: storage::SessionToken,
+        session: (storage::SessionToken, &super::owners::Link),
         request: ShopRequest,
         lease: &ShopLease,
     ) -> Option<(InventoryOperation, Plan)> {
+        let (token, link) = session;
         let plan = prepare(played, request, lease)?;
         let id = database_deadline(
             self.0.limits.database_timeout,
@@ -246,6 +246,8 @@ impl Presence {
                 .apply_checked_inventory_operation(&operation, &participants, |inventories| {
                     let [inventory] = inventories else { return false };
                     lease.valid.load(Ordering::Acquire)
+                        && !link.gone.is_cancelled()
+                        && !link.outbox.is_closed()
                         && played
                             .inventory
                             .state
