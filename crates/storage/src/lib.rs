@@ -21,7 +21,7 @@ pub use characters::{
 };
 pub use database::{Database, PoolLimits};
 pub use error::StorageError;
-pub use ground::{GroundItem, GroundLocation, GroundOperation, GroundReconciliation, GroundTransfer};
+pub use ground::{GroundExpiry, GroundItem, GroundLocation, GroundOperation, GroundReconciliation, GroundTransfer};
 pub use items::{ItemId, ItemSlot, NewItem, StoredInventory, StoredItem, StoredItemOption};
 pub use operations::{
     InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,

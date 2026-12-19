@@ -530,3 +530,87 @@ async fn cleanup_waiting_for_a_replacement_keeps_both_runs_items(pool: PgPool) {
     assert_eq!(retained.len(), 2);
     assert!(retained.contains(&old_item) && retained.contains(&new_item));
 }
+
+#[sqlx::test]
+async fn expiry_only_removes_the_original_drop_once(pool: PgPool) {
+    let database = Database { pool };
+    let (world, run) = super::start_world(&database, 0).await;
+    let player = player(&database, "Anna", world, run).await;
+    let item = give_item(&database, player).await;
+    let ground = GroundLocation {
+        world,
+        run,
+        map: 0,
+        x: 10,
+        y: 10,
+    };
+    let position = ItemPosition {
+        character: player.character,
+        slot: ItemSlot::Inventory(0),
+    };
+    let drop = GroundOperation {
+        id: database.new_operation_id().await.unwrap(),
+        item,
+        ground,
+        transfer: GroundTransfer::Drop(position),
+    };
+    assert!(matches!(
+        database
+            .apply_ground_operation(&drop, player, |_, _| true)
+            .await
+            .unwrap(),
+        InventoryResult::Resolved(InventoryOutcome::Applied { .. })
+    ));
+    let pickup = GroundOperation {
+        id: database.new_operation_id().await.unwrap(),
+        transfer: GroundTransfer::PickUp(position),
+        ..drop
+    };
+    assert!(matches!(
+        database
+            .apply_ground_operation(&pickup, player, |_, _| true)
+            .await
+            .unwrap(),
+        InventoryResult::Resolved(InventoryOutcome::Applied { .. })
+    ));
+    let redrop = GroundOperation {
+        id: database.new_operation_id().await.unwrap(),
+        ..drop
+    };
+    assert!(matches!(
+        database
+            .apply_ground_operation(&redrop, player, |_, _| true)
+            .await
+            .unwrap(),
+        InventoryResult::Resolved(InventoryOutcome::Applied { .. })
+    ));
+    assert_eq!(
+        database.expire_ground_item(item, ground, drop.id).await.unwrap(),
+        crate::GroundExpiry::Gone
+    );
+    assert_eq!(
+        database.expire_ground_item(item, ground, redrop.id).await.unwrap(),
+        crate::GroundExpiry::Expired
+    );
+    assert_eq!(
+        database.expire_ground_item(item, ground, redrop.id).await.unwrap(),
+        crate::GroundExpiry::Gone
+    );
+    let entries: i64 = sqlx::query_scalar("SELECT count(*) FROM item_history_entries WHERE item_id = $1 AND kind = 'destroyed' AND from_ground_world_id = $2 AND from_ground_run_id = $3 AND from_ground_map = 0 AND from_ground_x = 10 AND from_ground_y = 10")
+        .bind(item.0).bind(world.number()).bind(run.0).fetch_one(&database.pool).await.unwrap();
+    assert_eq!(entries, 1);
+    let receipts: i64 = sqlx::query_scalar("SELECT count(*) FROM applied_operations WHERE kind = 'ground_cleanup'")
+        .fetch_one(&database.pool)
+        .await
+        .unwrap();
+    assert_eq!(receipts, 1);
+    sqlx::query("UPDATE worlds SET run_id = gen_random_uuid() WHERE id = $1")
+        .bind(world.number())
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        database.expire_ground_item(item, ground, redrop.id).await.unwrap(),
+        crate::GroundExpiry::Replaced
+    );
+}

@@ -18,6 +18,13 @@ pub struct GroundLocation {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroundExpiry {
+    Expired,
+    Gone,
+    Replaced,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GroundTransfer {
     Drop(ItemPosition),
     PickUp(ItemPosition),
@@ -261,6 +268,78 @@ async fn pick_up_item(connection: &mut PgConnection, operation: GroundOperation)
         ).fetch_optional(connection).await
         .map_err(|error| classify("transfer_ground_item", &error))?;
     Ok(row.is_some())
+}
+
+impl Database {
+    /// Removes only the ground item created by the given drop occasion.
+    pub async fn expire_ground_item(
+        &self,
+        item: ItemId,
+        ground: GroundLocation,
+        drop: OperationId,
+    ) -> Result<GroundExpiry, StorageError> {
+        let mut transaction = self.lock_transaction("expire_ground_item").await?;
+        let valid = sqlx::query_scalar!("SELECT run_id IS NOT DISTINCT FROM $2 AS \"valid!\" FROM worlds WHERE id = $1 AND last_seen_at IS NOT NULL FOR SHARE", ground.world.number(), ground.run.0)
+            .fetch_optional(&mut *transaction).await.map_err(|error| classify("expire_ground_item", &error))?;
+        if valid != Some(true) {
+            return Ok(GroundExpiry::Replaced);
+        }
+        let latest = latest_ground_history(&mut transaction, item).await?;
+        if latest != Some(drop.0) {
+            return Ok(GroundExpiry::Gone);
+        }
+        let removed = remove_expired(&mut transaction, item, ground, drop).await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| classify("expire_ground_item", &error))?;
+        Ok(if removed {
+            GroundExpiry::Expired
+        } else {
+            GroundExpiry::Gone
+        })
+    }
+}
+
+async fn latest_ground_history(
+    connection: &mut PgConnection,
+    item: ItemId,
+) -> Result<Option<uuid::Uuid>, StorageError> {
+    sqlx::query!("SELECT id FROM items WHERE id = $1 FOR UPDATE", item.0)
+        .fetch_optional(&mut *connection)
+        .await
+        .map_err(|error| classify("expire_ground_item", &error))?;
+    let latest = sqlx::query_scalar!(
+        "SELECT operation_id FROM item_history_entries WHERE item_id = $1 ORDER BY id DESC LIMIT 1",
+        item.0
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(|error| classify("expire_ground_item", &error))?;
+    Ok(latest)
+}
+
+async fn remove_expired(
+    connection: &mut PgConnection,
+    item: ItemId,
+    ground: GroundLocation,
+    drop: OperationId,
+) -> Result<bool, StorageError> {
+    let coords = [i16::from(ground.map), i16::from(ground.x), i16::from(ground.y)];
+    let command = [
+        b"expiry".as_slice(),
+        item.0.as_bytes(),
+        &ground.world.number().to_be_bytes(),
+        ground.run.0.as_bytes(),
+        &[ground.map, ground.x, ground.y],
+        drop.0.as_bytes(),
+    ]
+    .concat();
+    let removed = sqlx::query_scalar!(
+        "WITH removed AS (DELETE FROM items WHERE id = $1 AND location = 'ground' AND ground_world_id = $2 AND ground_run_id = $3 AND ground_map = ($4::smallint[])[1] AND ground_x = ($4::smallint[])[2] AND ground_y = ($4::smallint[])[3] RETURNING *), operation AS (INSERT INTO applied_operations (id, kind, character_ids, command, outcome) SELECT uuidv7(), 'ground_cleanup', '{}'::bigint[], $5, 'applied' WHERE EXISTS (SELECT 1 FROM removed) RETURNING id) INSERT INTO item_history_entries (operation_id, item_id, kind, definition, from_ground_world_id, from_ground_run_id, from_ground_map, from_ground_x, from_ground_y) SELECT operation.id, removed.id, 'destroyed', removed.definition, removed.ground_world_id, removed.ground_run_id, removed.ground_map, removed.ground_x, removed.ground_y FROM removed CROSS JOIN operation RETURNING item_id",
+        item.0, ground.world.number(), ground.run.0, &coords, &command,
+    ).fetch_optional(connection).await.map_err(|error| classify("expire_ground_item", &error))?;
+    Ok(removed.is_some())
 }
 
 impl Database {
