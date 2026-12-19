@@ -39,6 +39,15 @@ impl Database {
         Ok(Database { pool })
     }
 
+    /// SQLx pings reused connections on acquisition, within the configured pool timeout.
+    pub async fn check_connection(&self) -> Result<(), StorageError> {
+        self.pool
+            .acquire()
+            .await
+            .map(drop)
+            .map_err(|error| classify("check_connection", &error))
+    }
+
     /// Safe to run on every start: what already ran is skipped.
     pub async fn migrate(&self) -> Result<(), StorageError> {
         let mut connection = self.pool.acquire().await.map_err(|error| classify("migrate", &error))?;

@@ -65,6 +65,7 @@ impl Prompt for CommandPrompt {
 /// What the program tells the editor after a line: the answer, or that it needs a secret.
 enum Turn {
     Answer(Reply),
+    Prompt(String),
     Secret(String),
     #[cfg(feature = "screen")]
     Panel(ReadPanel),
@@ -143,6 +144,10 @@ impl Terminal {
 }
 
 impl Editing {
+    pub(super) fn prompt(&self, question: String) {
+        let _ = self.turns.send(Turn::Prompt(question));
+    }
+
     pub(super) fn answer(&self, reply: Reply) {
         let _ = self.turns.send(Turn::Answer(reply));
     }
@@ -245,6 +250,11 @@ fn wait_for_the_answer(terminal: &Terminal, channels: &Channels) -> bool {
                 if let Some(text) = reply {
                     println!("{text}");
                 }
+                return true;
+            }
+            Ok(Turn::Prompt(question)) => {
+                print_all(&terminal.logs.take());
+                eprintln!("{question}");
                 return true;
             }
             Ok(Turn::Secret(prompt)) => {

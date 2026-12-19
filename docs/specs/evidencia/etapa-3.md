@@ -201,3 +201,16 @@ En la repetición se usó el servidor sin instrumentar. Tras el ingreso de los 3
 A los 60 s había **3000 posiciones por guardar**. Desde el pedido de restaurar el acceso se consultaron las filas y el anuncio del mundo con pausas de 25 ms entre lecturas. A los 9,79 s se observaron las 3000 posiciones finales y el mundo abierto tras su cierre. Se verificaron mapa, celda y dirección. La suma de versiones pasó de 0 a 3000. Ningún cliente se desconectó antes de la comprobación. No se perdió ninguna posición final de las 3000. Al detener el servidor después de esa lectura, el generador temporal interpretó el fin de la conexión como un error. Se corrigió el cierre del generador para repetir la prueba.
 
 En la repetición con el cierre corregido se exigieron las seis respuestas en orden por cada cliente, se esperó el fin de cada tarea y se rechazó cualquier desconexión anterior al apagado. Pasaron los 18 000 cotejos, la verificación final de 3000 filas y los 3000 cierres. El registro y las posiciones mostraron la recuperación a los **15,42 s** desde que se pidió restaurar el acceso. Esta vez se ejecutaban en paralelo pruebas del repositorio y se dio menor prioridad al ensayo. Los dos tiempos incluyen la espera hasta la próxima renovación y el trabajo de PostgreSQL. Son observaciones locales con movimientos espaciados. No establecen un límite de recuperación ni predicen la pérdida si se termina el proceso durante el corte.
+
+### Espera del guardado periódico en el mundo completo
+
+Antes del corte del [ensayo de 3000 personajes](#un-minuto-sin-base-con-3000-personajes) se midieron los dos primeros vencimientos de cada personaje. Los ingresos se limitaron a 32 simultáneos. Cada cliente giró al entrar y cada 17 s, recorriendo las direcciones 1 a 7 en orden para que la posición cambiara entre guardados. Se esperaron 152 s después del último ingreso y se verificó que todas las versiones fueran al menos 2. Las entradas se completaron en 27,08 s.
+
+La instrumentación temporal conservó el `due` original de `periodic_saves` y el ordinal del vencimiento en la tarea. Al recibir `SaveResult::Saved` de `write_position` tomó `due.elapsed()` en microsegundos. Se registró una muestra por personaje y vencimiento. Se excluyeron comprobaciones sin escritura, salidas y recuperaciones. El tiempo incluye el despertar de la tarea, la captura de la simulación, la espera de una conexión y la transacción. Se mantuvieron el primer sorteo de 30 a 90 s y el período posterior de 60 s.
+
+| Vencimiento | Confirmaciones | Mediana | Percentil 95 | Percentil 99 | Máximo |
+|---|---:|---:|---:|---:|---:|
+| Primero | 3000 | 3,473 ms | 8,827 ms | 42,169 ms | 135,620 ms |
+| Segundo | 3000 | 3,478 ms | 8,946 ms | 71,968 ms | 131,837 ms |
+
+Los percentiles se calcularon ordenando las muestras y redondeando el rango hacia arriba. Es una corrida local de guardado con giros espaciados y base sana. Para estimar capacidad con movimiento continuo, combate o equipo diferente habría que repetirla con esa carga. La instrumentación quedó fuera del binario de distribución.

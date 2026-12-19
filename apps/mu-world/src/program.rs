@@ -23,6 +23,8 @@ use crate::supervision::{Failure, watch_world};
 
 mod admission;
 use admission::Admission;
+mod confirmation;
+use confirmation::{Confirmation, Request};
 mod panel;
 use panel::WorldPanel;
 
@@ -81,6 +83,7 @@ enum Reply {
     Continue,
     Nothing,
     Answer(String),
+    Prompt(String),
     Panel(WorldPanel),
     Stop(StopReason),
 }
@@ -90,6 +93,7 @@ impl Reply {
         match self {
             Self::Stop(reason) => return Some(reason),
             Self::Answer(text) => lines.answer(Some(text)),
+            Self::Prompt(question) => lines.prompt(question),
             Self::Panel(panel) => lines.show_panel(move || panel.read()),
             Self::Nothing => lines.answer(None),
             Self::Continue => {}
@@ -278,6 +282,7 @@ impl Program<'_> {
     ) -> StopReason {
         let termination = runtime::termination_requested();
         tokio::pin!(termination);
+        let mut confirmation = Confirmation::Idle;
         let mut countdown = Countdown::new(self.config.shutdown.longest_countdown());
         tokio::pin!(watch);
         loop {
@@ -285,7 +290,7 @@ impl Program<'_> {
                 () = &mut termination => return StopReason::Signal,
                 ended = &mut *registry => return stop_for(ended),
                 failure = &mut watch => return StopReason::Crash(failure),
-                reply = self.next_reply(lines, &mut countdown) => reply,
+                reply = self.next_reply(lines, &mut countdown, &mut confirmation) => reply,
             };
             if let Some(reason) = reply.respond(lines) {
                 return reason;
@@ -293,21 +298,33 @@ impl Program<'_> {
         }
     }
 
-    async fn next_reply(&mut self, lines: &mut Lines, countdown: &mut Countdown) -> Reply {
+    async fn next_reply(
+        &mut self,
+        lines: &mut Lines,
+        countdown: &mut Countdown,
+        confirmation: &mut Confirmation,
+    ) -> Reply {
         let registration = self.registration.clone();
+        let interactive_limit = (lines.is_interactive() && countdown.remaining().is_none())
+            .then(|| self.config.shutdown.longest_countdown());
         let failed = self
             .server
             .as_ref()
             .map(|server| server.presence.database_failure())
             .unwrap_or_default();
-        tokio::select! {
-            seconds = countdown.next_notice(self.config.shutdown.notice_last_seconds) => self.notify_or_stop(seconds),
-            () = failed.cancelled() => Reply::Stop(StopReason::Crash(Failure::DatabaseTaskPanicked)),
+        let request = tokio::select! {
+            seconds = countdown.next_notice(self.config.shutdown.notice_last_seconds) => return self.notify_or_stop(seconds),
+            () = failed.cancelled() => return Reply::Stop(StopReason::Crash(Failure::DatabaseTaskPanicked)),
             Ok(()) = self.registration.changed(), if self.server.is_none() && countdown.remaining().is_none() => {
-                self.open_if_registered()
+                return self.open_if_registered()
             }
-            reply = self.admission.update(self.server.as_ref(), &self.presence, &registration), if self.server.is_some() && countdown.remaining().is_none() => reply,
-            line = lines.next() => self.handle(&line, countdown).await,
+            reply = self.admission.update(self.server.as_ref(), &self.presence, &registration), if self.server.is_some() && countdown.remaining().is_none() => return reply,
+            request = confirmation.checked(&registration) => request,
+            line = lines.next() => confirmation.request(&line, interactive_limit, &self.database),
+        };
+        match request {
+            Request::Execute(command) => self.execute(command, countdown).await,
+            Request::Respond(reply) => reply,
         }
     }
 
@@ -406,14 +423,6 @@ impl Program<'_> {
             return Err(Failure::DatabaseTaskPanicked.into());
         }
         Ok(())
-    }
-
-    async fn handle(&mut self, line: &str, countdown: &mut Countdown) -> Reply {
-        match command::parse_command(line) {
-            Some(Ok(command)) => self.execute(command, countdown).await,
-            Some(Err(problem)) => Reply::Answer(problem.to_string()),
-            None => Reply::Nothing,
-        }
     }
 
     async fn execute(&mut self, command: Command, countdown: &mut Countdown) -> Reply {

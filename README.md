@@ -183,6 +183,8 @@ An abrupt process kill skips cleanup. On restart the new owner waits for the pre
 | `shutdown` or `quit` | Shut down immediately. Ctrl+C at the prompt and SIGTERM do the same. |
 | `help` | List commands and arguments. |
 
+Before starting a shutdown from the interactive prompt, `mu-world` checks PostgreSQL access. If the check fails or registration reports a database error, the console warns that unsaved progress may be lost. Type `confirm` as the next line to proceed. Anything else cancels the request. The countdown starts only after confirmation. A later database outage cannot pause an accepted countdown. Piped commands and external signals never wait for confirmation.
+
 A new countdown replaces the previous one. Values above `shutdown.longest_countdown_seconds` leave it unchanged. Set `shutdown.notice` with exactly one `{seconds}` placeholder. The example sends a notice at the start and once a second for the final ten seconds. Set `shutdown.notice_last_seconds = 0` to send only the first one.
 
 After the countdown the world closes connections, stops the simulation, clears its sessions and retires its listing. The example allows 60 seconds for cleanup. A stalled writer gets at most `limits.write_seconds`, leaving time for the database. A failed cleanup is reported on exit.

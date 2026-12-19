@@ -112,6 +112,11 @@ pub struct Lines {
 }
 
 impl Lines {
+    /// Only the terminal editor can stop and ask an operator for confirmation.
+    pub fn is_interactive(&self) -> bool {
+        self.editing.is_some()
+    }
+
     /// Waits forever once the console is gone, so that only a signal ends the program.
     pub async fn next(&mut self) -> String {
         if let Some(line) = self.receive().await {
@@ -142,6 +147,14 @@ impl Lines {
                     println!("{text}");
                 }
             }
+        }
+    }
+
+    /// Sends an operator question to the terminal even when stdout is redirected.
+    pub fn prompt(&self, question: String) {
+        match &self.editing {
+            Some(editing) => editing.prompt(question),
+            None => eprintln!("{question}"),
         }
     }
 
