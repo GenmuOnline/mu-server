@@ -368,12 +368,12 @@ impl GameSession {
             | ClientMessage::SellItem(_)) => self.item_request(message).await,
             ClientMessage::Chat(chat) => self.chat(&chat.text).await,
             ClientMessage::Walk(walk) => self.walk(walk).await,
-            message @ (ClientMessage::TalkToNpc(_) | ClientMessage::CloseShop(_) | ClientMessage::CloseVault(_)) => {
-                self.dispatch_npc_message(message).await
-            }
+            message @ (ClientMessage::TalkToNpc(_)
+            | ClientMessage::CloseShop(_)
+            | ClientMessage::CloseVault(_)
+            | ClientMessage::VaultPinAction(_)
+            | ClientMessage::VaultZenRequest(_)) => self.dispatch_npc_message(message).await,
             ClientMessage::QuestStateRequest(_) => self.quest_state(),
-            ClientMessage::VaultPinAction(action) => self.vault_pin_action(action).await,
-            ClientMessage::VaultZenRequest(request) => self.vault_zen_request(request).await,
             ClientMessage::PingReply(_) => self.ping_reply(),
             _ => Flow::Close(CloseReason::BadPacket),
         }
@@ -514,6 +514,8 @@ impl GameSession {
         match message {
             ClientMessage::TalkToNpc(request) => self.talk_to_npc(request.index).await,
             message @ (ClientMessage::CloseShop(_) | ClientMessage::CloseVault(_)) => self.close_npc_window(message),
+            ClientMessage::VaultPinAction(action) => self.vault_pin_action(action).await,
+            ClientMessage::VaultZenRequest(request) => self.vault_zen_request(request).await,
             _ => Flow::Ignore,
         }
     }

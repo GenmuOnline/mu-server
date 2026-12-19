@@ -39,7 +39,7 @@ pub(crate) struct VerifiedVaultPinAction {
 }
 
 use crate::session::PlayerSlot;
-use crate::world_thread::{PlayerPosition, ToWorld, WorldHandle};
+use crate::world_thread::{ConnectionIdentity, PlayerPosition, ToWorld, VaultPublication, WorldHandle};
 
 use self::intro::EntryPackets;
 
@@ -341,13 +341,15 @@ impl PlayingService {
         let published = self
             .world
             .publish_vault(
-                playing.player,
-                index,
-                npc_index,
-                packets,
-                summary.position,
-                !summary.has_pin,
-                summary.has_pin,
+                ConnectionIdentity {
+                    player: playing.player,
+                    index,
+                },
+                VaultPublication {
+                    npc_index,
+                    packets,
+                    summary,
+                },
             )
             .await;
         if !published {

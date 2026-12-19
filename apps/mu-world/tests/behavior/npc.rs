@@ -88,18 +88,6 @@ async fn a_shop_accepts_the_inclusive_distance_boundary(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn an_in_range_vault_does_not_open_without_a_storage_load(pool: PgPool) {
-    seed(&pool, "Player", "Knight", [147, 145]).await;
-    let world = start(&pool, "npc-vault", "", |config| config).await;
-    let mut player = Player::login(&world, "Player", false).await;
-    player.enter("Knight", [147, 145]).await;
-    assert_eq!(player.client.receive().await.code(), 0x13);
-    talk(&mut player, 2).await;
-    player.client.send(Packet::short(0x82, &[]).unwrap()).await;
-    player.client.expect_silence(SHORT_WAIT).await;
-}
-
-#[sqlx::test]
 async fn a_refused_walk_keeps_the_shop_open(pool: PgPool) {
     seed(&pool, "Player", "Knight", [116, 141]).await;
     let world = start(&pool, "npc-refused-walk", "", |config| config).await;

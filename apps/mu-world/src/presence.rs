@@ -955,6 +955,7 @@ impl PresenceSession {
         // Take the guard here so the simulation never waits for the connection.
         let mut playing = self.link.playing.clone().lock_owned().await;
         let gone = self.link.gone.clone();
+        let account = self.account.id;
         let (progress, confirmed) = self.prepare_position(&character);
         pending_introduction(move |player, outbox| {
             if gone.is_cancelled() || playing.is_some() {
@@ -963,6 +964,7 @@ impl PresenceSession {
             let played = Arc::new(Played {
                 progress,
                 player,
+                account,
                 character: Arc::new(character),
                 inventory,
                 last_walk: None,

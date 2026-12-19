@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use game::{Arrival, Cell, Direction, EnterError, Fact, MapNumber, Path, PlayerId, World};
 use protocol::{Packet, TextEncoding};
 use runtime::Outbox;
-use storage::VaultPosition;
+use storage::{VaultPosition, VaultSummary};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 use crate::session::PlayerSlot;
@@ -260,25 +260,14 @@ impl WorldHandle {
             .await;
     }
 
-    pub(crate) async fn publish_vault(
-        &self,
-        player: PlayerId,
-        player_index: u16,
-        npc_index: u16,
-        packets: Vec<Packet>,
-        position: VaultPosition,
-        unlocked: bool,
-        has_pin: bool,
-    ) -> bool {
+    pub(crate) async fn publish_vault(&self, actor: ConnectionIdentity, publication: VaultPublication) -> bool {
         self.vault_control(
-            player,
-            player_index,
+            actor.player,
+            actor.index,
             VaultControl::Publish {
-                npc_index,
-                packets,
-                position,
-                unlocked,
-                has_pin,
+                npc_index: publication.npc_index,
+                packets: publication.packets,
+                summary: publication.summary,
             },
         )
         .await
@@ -567,9 +556,7 @@ pub enum VaultControl {
     Publish {
         npc_index: u16,
         packets: Vec<Packet>,
-        position: VaultPosition,
-        unlocked: bool,
-        has_pin: bool,
+        summary: VaultSummary,
     },
     SetState {
         position: VaultPosition,
@@ -611,6 +598,12 @@ pub struct VaultWindowLease {
     pub(crate) position: VaultPosition,
     pub(crate) unlocked: bool,
     pub(crate) has_pin: bool,
+}
+
+pub(crate) struct VaultPublication {
+    pub(crate) npc_index: u16,
+    pub(crate) packets: Vec<Packet>,
+    pub(crate) summary: VaultSummary,
 }
 
 impl VaultWindowLease {
@@ -975,9 +968,7 @@ impl Simulation {
             VaultControl::Publish {
                 npc_index,
                 packets,
-                position,
-                unlocked,
-                has_pin,
+                summary,
             } => {
                 if !reachable_vault
                     || !matches!(connection.interaction, Some(NpcInteraction::VaultOpening { npc }) if npc == npc_index)
@@ -988,9 +979,9 @@ impl Simulation {
                 if connection.outbox.push_all(packets).is_ok() {
                     connection.interaction = Some(NpcInteraction::VaultOpen(ActiveVault {
                         npc: npc_index,
-                        position,
-                        unlocked,
-                        has_pin,
+                        position: summary.position,
+                        unlocked: !summary.has_pin,
+                        has_pin: summary.has_pin,
                         valid: Arc::new(AtomicBool::new(true)),
                     }));
                     true
