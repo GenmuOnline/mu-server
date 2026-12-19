@@ -240,6 +240,42 @@ impl CloseResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloseShop;
+
+impl CloseShop {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let writer = Writer::new("CloseShop", Kind::C1, 3, 0x31, None);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x31, None) {
+            return Ok(None);
+        }
+        let _reader = Reader::exact(packet, "CloseShop", 3)?;
+        Ok(Some(Self))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloseVault;
+
+impl CloseVault {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let writer = Writer::new("CloseVault", Kind::C1, 3, 0x82, None);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x82, None) {
+            return Ok(None);
+        }
+        let _reader = Reader::exact(packet, "CloseVault", 3)?;
+        Ok(Some(Self))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateCharacterResult {
     pub result: u8,
     pub name: String,
@@ -1007,6 +1043,102 @@ impl Moved {
 pub use super::notice::Notice;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NpcWindow {
+    pub window: u8,
+}
+
+impl NpcWindow {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("NpcWindow", Kind::C3, 8, 0x30, None);
+        writer.u8(3, self.window);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x30, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "NpcWindow", 8)?;
+        let window = reader.u8(3);
+        Ok(Some(Self { window }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NpcsAppear {
+    pub npcs: Vec<NpcsAppearNpc>,
+}
+
+impl NpcsAppear {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("NpcsAppear", Kind::C2, 5 + self.npcs.len() * 16, 0x13, None);
+        writer.u8(4, wire::count("NpcsAppear", "npcs", self.npcs.len())?);
+        for (index, entry) in self.npcs.iter().enumerate() {
+            write_npcs_appear_npc(&mut writer, 5 + index * 16, entry)?;
+        }
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C2, 0x13, None) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "NpcsAppear", 5)?;
+        let count = usize::from(reader.u8(4));
+        reader.check_list("npcs", count, 5, 16)?;
+        let npcs = (0..count)
+            .map(|index| read_npcs_appear_npc(&reader, 5 + index * 16))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(Self { npcs }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NpcsAppearNpc {
+    pub key: u16,
+    pub class: u16,
+    pub effects: u32,
+    pub x: u8,
+    pub y: u8,
+    pub target_x: u8,
+    pub target_y: u8,
+    pub facing: u8,
+}
+
+fn write_npcs_appear_npc(writer: &mut Writer, base: usize, entry: &NpcsAppearNpc) -> Result<(), WriteError> {
+    writer.u16_be(base, entry.key);
+    writer.u16_be(base + 2, entry.class);
+    writer.u32_le(base + 4, entry.effects);
+    writer.u8(base + 8, entry.x);
+    writer.u8(base + 9, entry.y);
+    writer.u8(base + 10, entry.target_x);
+    writer.u8(base + 11, entry.target_y);
+    writer.u8(base + 12, entry.facing);
+    Ok(())
+}
+
+fn read_npcs_appear_npc(reader: &Reader, base: usize) -> Result<NpcsAppearNpc, ReadError> {
+    let key = reader.u16_be(base);
+    let class = reader.u16_be(base + 2);
+    let effects = reader.u32_le(base + 4);
+    let x = reader.u8(base + 8);
+    let y = reader.u8(base + 9);
+    let target_x = reader.u8(base + 10);
+    let target_y = reader.u8(base + 11);
+    let facing = reader.u8(base + 12);
+    Ok(NpcsAppearNpc {
+        key,
+        class,
+        effects,
+        x,
+        y,
+        target_x,
+        target_y,
+        facing,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectsDisappear {
     pub objects: Vec<ObjectsDisappearObject>,
 }
@@ -1296,6 +1428,46 @@ impl SelectCharacter {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TalkToNpc {
+    pub index: u16,
+}
+
+impl TalkToNpc {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("TalkToNpc", Kind::C3, 5, 0x30, None);
+        writer.u16_be(3, self.index);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x30, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "TalkToNpc", 5)?;
+        let index = reader.u16_be(3);
+        Ok(Some(Self { index }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultClosed;
+
+impl VaultClosed {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let writer = Writer::new("VaultClosed", Kind::C1, 3, 0x82, None);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x82, None) {
+            return Ok(None);
+        }
+        let _reader = Reader::exact(packet, "VaultClosed", 3)?;
+        Ok(Some(Self))
+    }
+}
+
 pub use super::walk::Walk;
 
 pub use super::zen_balance::ZenBalance;
@@ -1306,6 +1478,8 @@ pub enum ClientMessage {
     CharacterListRequest(CharacterListRequest),
     Chat(Chat),
     CloseRequest(CloseRequest),
+    CloseShop(CloseShop),
+    CloseVault(CloseVault),
     CreateCharacter(CreateCharacter),
     DeleteCharacter(DeleteCharacter),
     DropItem(DropItem),
@@ -1317,12 +1491,13 @@ pub enum ClientMessage {
     QuestStateRequest(QuestStateRequest),
     SaveClientSettings(SaveClientSettings),
     SelectCharacter(SelectCharacter),
+    TalkToNpc(TalkToNpc),
     Walk(Walk),
 }
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 16] = [
+const CLIENT_READERS: [ClientReader; 19] = [
     |packet, _| Ok(ActionRequest::read(packet)?.map(ClientMessage::ActionRequest)),
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
     |packet, client_encoding| {
@@ -1332,6 +1507,8 @@ const CLIENT_READERS: [ClientReader; 16] = [
         Ok(None)
     },
     |packet, _| Ok(CloseRequest::read(packet)?.map(ClientMessage::CloseRequest)),
+    |packet, _| Ok(CloseShop::read(packet)?.map(ClientMessage::CloseShop)),
+    |packet, _| Ok(CloseVault::read(packet)?.map(ClientMessage::CloseVault)),
     |packet, client_encoding| Ok(CreateCharacter::read(packet, client_encoding)?.map(ClientMessage::CreateCharacter)),
     |packet, client_encoding| Ok(DeleteCharacter::read(packet, client_encoding)?.map(ClientMessage::DeleteCharacter)),
     |packet, _| Ok(DropItem::read(packet)?.map(ClientMessage::DropItem)),
@@ -1343,6 +1520,7 @@ const CLIENT_READERS: [ClientReader; 16] = [
     |packet, _| Ok(QuestStateRequest::read(packet)?.map(ClientMessage::QuestStateRequest)),
     |packet, _| Ok(SaveClientSettings::read(packet)?.map(ClientMessage::SaveClientSettings)),
     |packet, client_encoding| Ok(SelectCharacter::read(packet, client_encoding)?.map(ClientMessage::SelectCharacter)),
+    |packet, _| Ok(TalkToNpc::read(packet)?.map(ClientMessage::TalkToNpc)),
     |packet, _| {
         if wire::is(packet, Kind::C1, 0xd3, None) {
             return Ok(Some(ClientMessage::Walk(Walk::read(packet)?)));

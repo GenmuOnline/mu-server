@@ -224,3 +224,20 @@ fn the_dark_lord_grows_with_its_own_rates_and_uses_command_for_bp() {
     assert_eq!([class.health_per_vitality, class.mana_per_energy], [2.0, 1.5]);
     assert_eq!(class.bp_weights, [30, 20, 10, 15, 30]);
 }
+
+#[test]
+fn configured_npcs_are_on_walkable_cells_on_both_maps() {
+    let generation = load_season();
+    let expected = [
+        ("lorencia_shop", 0, 116, 141, 251),
+        ("lorencia_vault", 0, 147, 145, 240),
+        ("noria_shop", 3, 173, 125, 242),
+        ("noria_vault", 3, 172, 96, 240),
+    ];
+    assert_eq!(generation.npcs.len(), expected.len());
+    for (key, map, x, y, class) in expected {
+        let npc = generation.npcs.iter().find(|npc| npc.key == key).unwrap();
+        assert_eq!((npc.map, npc.cell, npc.class), (MapNumber(map), Cell { x, y }, class));
+        assert!(generation.maps[&npc.map].terrain.can_walk(npc.cell));
+    }
+}

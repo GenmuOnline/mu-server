@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use game::{Direction, Path, PlayerId};
+use game::{Direction, Fact, Path, PlayerId, World};
 use runtime::Outbox;
+use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::{ToWorld, WorldGone};
@@ -69,6 +70,30 @@ impl MovementSlots {
     pub(super) fn release(&self, player: PlayerId, count: usize) {
         if let Some(available) = self.players().get_mut(&player) {
             available.slots += count;
+        }
+    }
+}
+
+pub(super) fn apply(
+    world: &mut World,
+    player: PlayerId,
+    movement: Movement,
+    now: Duration,
+    facts: &mut Vec<Fact>,
+) -> bool {
+    match movement {
+        Movement::Walk(path) => {
+            let from = world.where_is(player);
+            let has_steps = !path.steps.is_empty();
+            world.walk(player, path, now, facts);
+            (has_steps || from != world.where_is(player))
+                && !facts
+                    .iter()
+                    .any(|fact| matches!(fact, Fact::WalkRefused { player: refused, .. } if *refused == player))
+        }
+        Movement::Turn(facing) => {
+            world.turn(player, facing, facts);
+            false
         }
     }
 }

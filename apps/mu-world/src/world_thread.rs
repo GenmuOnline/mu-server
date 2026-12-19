@@ -95,6 +95,7 @@ pub enum ToWorld {
         changes: Vec<[u8; 7]>,
     },
     Ground(GroundCommand),
+    Npc(NpcRequest),
     Position {
         player: PlayerId,
         reply: oneshot::Sender<PlayerPosition>,
@@ -129,6 +130,7 @@ impl ToWorld {
             Self::TurnFrom { .. } => "standing turn",
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Ground(_) => "ground interaction",
+            Self::Npc(_) => "npc interaction",
             Self::Position { .. } => "position",
             Self::StopForExit { .. } => "stop for exit",
             Self::Relocation(_) => "relocation",
@@ -399,10 +401,23 @@ impl JoiningOutput {
     }
 }
 
+pub struct NpcRequest {
+    pub player: PlayerId,
+    pub player_index: u16,
+    pub command: NpcCommand,
+}
+
+pub enum NpcCommand {
+    Talk(u16),
+    CloseShop,
+    CloseVault,
+}
+
 struct Connection {
     index: u16,
     outbox: Outbox,
     relocation: Arc<Mutex<()>>,
+    interaction: Option<u16>,
 }
 
 impl Connection {
@@ -411,6 +426,7 @@ impl Connection {
             index,
             outbox,
             relocation: Arc::default(),
+            interaction: None,
         }
     }
 }
@@ -432,6 +448,14 @@ struct Simulation {
     turns: Arc<AtomicU64>,
     active_names: watch::Sender<Vec<String>>,
     active_count: watch::Sender<u32>,
+}
+
+fn collect_npc_losses(facts: &[Fact], lost: &mut Vec<(PlayerId, Vec<u16>)>) {
+    for fact in facts {
+        if let Fact::NpcRangeLost { to, keys } | Fact::NpcsDisappeared { to, keys } = fact {
+            lost.push((*to, keys.clone()));
+        }
+    }
 }
 
 fn reply_if_present<T>(reply: oneshot::Sender<T>, value: Option<T>) {
@@ -501,12 +525,6 @@ impl Simulation {
 
     fn handle(&mut self, message: ToWorld) {
         match message {
-            ToWorld::Enter {
-                arrival,
-                player_index,
-                outbox,
-                entered,
-            } => self.enter_unmanaged(arrival, player_index, outbox, entered),
             ToWorld::Join {
                 arrival,
                 slot,
@@ -514,12 +532,27 @@ impl Simulation {
                 equipment,
                 introduce,
                 entered,
-            } => {
-                let output = JoiningOutput::new(VisibleIndex::Reserved(slot), outbox, equipment);
-                self.enter(arrival, output, entered, introduce);
-            }
+            } => self.enter(
+                arrival,
+                JoiningOutput::new(VisibleIndex::Reserved(slot), outbox, equipment),
+                entered,
+                introduce,
+            ),
+            other => self.handle_remaining(other),
+        }
+    }
+
+    fn handle_remaining(&mut self, message: ToWorld) {
+        match message {
+            ToWorld::Enter {
+                arrival,
+                player_index,
+                outbox,
+                entered,
+            } => self.enter_unmanaged(arrival, player_index, outbox, entered),
+            join @ ToWorld::Join { .. } => self.handle(join),
             ToWorld::ValidateArrival { map, cell, checked } => {
-                let _ = checked.send(self.world.validate_arrival(map, cell));
+                reply_if_present(checked, Some(self.world.validate_arrival(map, cell)))
             }
             ToWorld::Detach { player, safe } => reply_if_present(safe, self.detach(player)),
             ToWorld::Reattach {
@@ -548,6 +581,7 @@ impl Simulation {
                 changes,
             } => self.show_equipment(player, equipment, changes),
             ToWorld::Ground(command) => self.handle_ground(command),
+            ToWorld::Npc(request) => self.npc_command(request.player, request.player_index, request.command),
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
@@ -559,6 +593,61 @@ impl Simulation {
             } => self.finish_exit(player, response, ended),
             ToWorld::Time(now) => self.turn(now),
             ToWorld::Stop => {}
+        }
+    }
+
+    fn clear_npc_interaction(&mut self, player: PlayerId) {
+        if let Some(Client {
+            attachment: Attachment::Online(connection),
+            ..
+        }) = self.clients.get_mut(&player)
+        {
+            connection.interaction = None;
+        }
+    }
+
+    fn npc_command(&mut self, player: PlayerId, index: u16, command: NpcCommand) {
+        use protocol::profiles::webzen_1_02i::game::NpcWindow;
+        let Some(position) = self.position(player) else {
+            return;
+        };
+        let visible = self.world.npc_sightings(player);
+        let npc = match command {
+            NpcCommand::Talk(key) => self.world.npc(key).map(|npc| (key, npc)),
+            _ => None,
+        };
+        let Some(Client {
+            attachment: Attachment::Online(connection),
+            ..
+        }) = self.clients.get_mut(&player)
+        else {
+            return;
+        };
+        if connection.index != index || connection.outbox.is_closed() {
+            return;
+        }
+        match command {
+            NpcCommand::Talk(_) => {
+                let Some((key, npc)) = npc else {
+                    return;
+                };
+                if connection.interaction.is_some()
+                    || !visible.contains(&key)
+                    || !npc.reachable(position.map, position.cell)
+                {
+                    return;
+                }
+                if matches!(npc.kind, game::NpcKind::Shop(_))
+                    && let Ok(packet) = (NpcWindow { window: 0 }).write()
+                    && connection.outbox.push(packet).is_ok()
+                {
+                    connection.interaction = Some(key);
+                }
+            }
+            NpcCommand::CloseShop => {
+                connection.interaction = None;
+            }
+            NpcCommand::CloseVault => {}
         }
     }
 
@@ -716,6 +805,10 @@ impl Simulation {
                     to: player,
                     who: self.world.sightings(player),
                 },
+                Fact::NpcsAppeared {
+                    to: player,
+                    npcs: self.world.npc_sightings(player),
+                },
                 Fact::GroundAppeared {
                     to: player,
                     items: self.world.ground_sightings(player),
@@ -779,18 +872,20 @@ impl Simulation {
         self.prune_disconnected();
         self.now = self.now.max(now);
         let mut facts = Vec::new();
+        let mut closed_interactions = Vec::new();
+        let mut lost_npcs = Vec::new();
         let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
         self.world.advance(self.now, &mut facts);
+        collect_npc_losses(&facts, &mut lost_npcs);
         deliveries.queue(&self.world, facts, None);
         for (player, mut movements) in std::mem::take(&mut self.pending) {
             let count = movements.len().min(self.limits.messages_per_player_per_turn.get());
             self.movements.release(player, count);
             for movement in movements.drain(..count) {
                 let mut facts = Vec::new();
-                match movement {
-                    Movement::Walk(path) => self.world.walk(player, path, self.now, &mut facts),
-                    Movement::Turn(facing) => self.world.turn(player, facing, &mut facts),
-                }
+                closed_interactions
+                    .extend(movement::apply(&mut self.world, player, movement, self.now, &mut facts).then_some(player));
+                collect_npc_losses(&facts, &mut lost_npcs);
                 deliveries.queue(&self.world, facts, None);
             }
             if !movements.is_empty() {
@@ -798,6 +893,19 @@ impl Simulation {
             }
         }
         drop(deliveries);
+        for player in closed_interactions {
+            self.clear_npc_interaction(player);
+        }
+        for (player, keys) in lost_npcs {
+            if let Some(Client {
+                attachment: Attachment::Online(connection),
+                ..
+            }) = self.clients.get_mut(&player)
+                && connection.interaction.is_some_and(|key| keys.contains(&key))
+            {
+                connection.interaction = None;
+            }
+        }
         let finished = Instant::now();
         self.completion.send_replace((finished, Some(finished - started)));
         self.turns.fetch_add(1, Ordering::Release);
