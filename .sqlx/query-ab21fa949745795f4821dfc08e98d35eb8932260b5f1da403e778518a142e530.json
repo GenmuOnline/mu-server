@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH vip_time AS MATERIALIZED (SELECT clock_timestamp() AS at)\n        SELECT (EXISTS (SELECT 1 FROM account_vip_grants, vip_time\n            WHERE account_id = $1 AND package = $3 AND (world_id IS NULL OR world_id = $2)\n              AND starts_at <= vip_time.at AND expires_at > vip_time.at)\n            OR EXISTS (SELECT 1 FROM account_roles WHERE account_id = $1 AND role = 'administrator'\n                       AND (world_id IS NULL OR world_id = $2))) AS \"allowed!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "allowed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int2",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ab21fa949745795f4821dfc08e98d35eb8932260b5f1da403e778518a142e530"
+}

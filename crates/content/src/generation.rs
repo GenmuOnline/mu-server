@@ -13,7 +13,8 @@ use crate::classes::grants::StarterGrant;
 use crate::classes::{self, ClassContent, ClassData, ClassOverride};
 use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
-use crate::{ContentError, Source, StarterAddition};
+use crate::vip::{VipLayer, VipProfile};
+use crate::{ContentError, Source, StarterAddition, VipCatalog};
 use crate::{npcs, shops};
 
 /// Rules and starting data for one generation of the game.
@@ -39,6 +40,8 @@ pub struct Generation {
     pub npcs: Vec<game::Npc>,
     /// Shop stocks indexed by their configured key.
     pub shops: BTreeMap<String, crate::ShopStock>,
+    /// VIP packages and effects for this world.
+    pub vip: VipCatalog,
     /// Character creation rules.
     pub characters: CharacterRules,
 }
@@ -57,6 +60,7 @@ pub struct CharacterRules {
 struct Manifest {
     name: Spanned<String>,
     protocol: Spanned<String>,
+    vip: Option<VipLayer>,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +73,7 @@ struct CharacterFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ServerSettings {
+    vip: Option<VipLayer>,
     step_milliseconds: Option<Spanned<u64>>,
     walk_receive_milliseconds: Option<u64>,
     visibility_update: Option<VisibilitySetting>,
@@ -80,17 +85,29 @@ struct ServerSettings {
 
 /// Loads generation content or reports the file and any relevant line of an error.
 pub fn load(folder: &Path) -> Result<Generation, ContentError> {
-    load_generation(folder, None)
+    load_with_vip_profile(folder, None, None)
 }
 
 /// Loads generation content with overrides from the specified server settings file.
 pub fn load_for_server(folder: &Path, settings: &Path) -> Result<Generation, ContentError> {
-    load_generation(folder, Some(settings))
+    load_with_vip_profile(folder, Some(settings), None)
 }
 
-fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation, ContentError> {
+/// Loads generation content with an optional VIP profile and server overrides.
+pub fn load_with_vip_profile(
+    folder: &Path,
+    settings: Option<&Path>,
+    vip_profile: Option<&Path>,
+) -> Result<Generation, ContentError> {
     let source = Source::open(folder.join("generation.toml"))?;
     let manifest: Manifest = source.parse()?;
+    let mut vip = VipCatalog::default();
+    vip.apply(&source, manifest.vip)?;
+    if let Some(profile) = vip_profile {
+        let source = Source::open(profile.to_owned())?;
+        let profile: VipProfile = source.parse()?;
+        vip.apply(&source, profile.vip)?;
+    }
     let name = required_text(&source, manifest.name, "name")?;
     let protocol = required_text(&source, manifest.protocol, "protocol")?;
     let content = folder.join("content");
@@ -118,6 +135,7 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
         npcs,
         shops,
         characters: load_characters(&content)?,
+        vip,
     };
     if let Some(settings) = settings {
         let source = Source::open(settings.to_owned())?;
@@ -166,6 +184,7 @@ impl Generation {
 
     fn apply_settings(&mut self, source: &Source, max_step_milliseconds: u64) -> Result<(), ContentError> {
         let settings: ServerSettings = source.parse()?;
+        self.vip.apply(source, settings.vip)?;
         classes::apply_overrides(source, &mut self.classes, &self.maps, settings.classes)?;
         for grant in settings.starter_grants {
             grant.apply(source, &mut self.classes)?;

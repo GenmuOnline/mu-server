@@ -28,6 +28,8 @@ mod confirmation;
 use confirmation::{Confirmation, Request};
 mod panel;
 use panel::WorldPanel;
+mod vip;
+use vip::{VipConsole, wait_vip_job};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
@@ -73,6 +75,9 @@ const PROGRAM: &str = "mu-world";
 struct Program<'a> {
     config: Config,
     database: Database,
+    vip: Arc<content::VipCatalog>,
+    vip_job: Option<JoinHandle<String>>,
+    vip_grant_pending: bool,
     game: Arc<GameServices>,
     log: &'a runtime::LogGuard,
     registration: watch::Receiver<Registration>,
@@ -174,6 +179,9 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
         start_registering(&config, database.clone(), shutdown.clone());
 
     let mut program = Program {
+        vip: Arc::new(std::mem::take(&mut generation.vip)),
+        vip_job: None,
+        vip_grant_pending: false,
         game,
         simulation,
         server: None,
@@ -320,7 +328,14 @@ impl Program<'_> {
             .as_ref()
             .map(|server| server.presence.database_failure())
             .unwrap_or_default();
+        let vip_pending = self.vip_job.is_some();
+        let interactive = lines.is_interactive();
         let request = tokio::select! {
+            result = wait_vip_job(&mut self.vip_job), if vip_pending => {
+                self.vip_job = None;
+                self.vip_grant_pending = false;
+                return Reply::Answer(result);
+            }
             seconds = countdown.next_notice(self.config.shutdown.notice_last_seconds) => return self.notify_or_stop(seconds),
             () = failed.cancelled() => return Reply::Stop(StopReason::Crash(Failure::DatabaseTaskPanicked)),
             Ok(()) = self.registration.changed(), if self.server.is_none() && countdown.remaining().is_none() => {
@@ -328,7 +343,7 @@ impl Program<'_> {
             }
             reply = self.admission.update(self.server.as_ref(), &self.presence, &registration), if self.server.is_some() && countdown.remaining().is_none() => return reply,
             request = confirmation.checked(&registration) => request,
-            line = lines.next() => confirmation.request(&line, interactive_limit, &self.database),
+            line = lines.next(), if !vip_pending || interactive => confirmation.request(&line, interactive_limit, &self.database),
         };
         match request {
             Request::Execute(command) => self.execute(command, countdown).await,
@@ -404,6 +419,7 @@ impl Program<'_> {
         shutdown: &CancellationToken,
         timeout: Duration,
     ) -> Result<(), StartError> {
+        self.cancel_vip_job();
         self.admission.stop();
         self.presence.send_replace(Presence::CLOSED);
         let database_failure = self.server.as_ref().map(|server| server.presence.database_failure());
@@ -433,15 +449,52 @@ impl Program<'_> {
         Ok(())
     }
 
+    fn cancel_vip_job(&mut self) {
+        if let Some(job) = self.vip_job.take() {
+            job.abort();
+            if self.vip_grant_pending {
+                tracing::warn!("VIP grant interrupted; its outcome is unknown; check status before retrying");
+            }
+        }
+    }
+
     async fn execute(&mut self, command: Command, countdown: &mut Countdown) -> Reply {
         match command {
             Command::Status => Reply::Answer(self.status(countdown)),
             Command::Panel => Reply::Panel(WorldPanel::new(self)),
             Command::Players => Reply::Answer(self.players()),
+            command @ (Command::VipStatus { .. } | Command::VipGrant { .. }) => {
+                if self.vip_job.is_some() {
+                    return Reply::Answer("a VIP operation is already pending".to_owned());
+                } else {
+                    self.start_vip_job(command);
+                }
+                Reply::Continue
+            }
             Command::Shutdown { after: None } | Command::Quit => Reply::Stop(StopReason::Quit),
             Command::Shutdown { after: Some(after) } => self.start_countdown(countdown, after).await,
             Command::Help => Reply::Answer(runtime::help_text(command::COMMANDS)),
         }
+    }
+
+    fn start_vip_job(&mut self, command: Command) {
+        self.vip_grant_pending = matches!(command, Command::VipGrant { .. });
+        let job = VipConsole {
+            database: self.database.clone(),
+            vip: self.vip.clone(),
+            world: storage::WorldId::new(self.config.world.id),
+        };
+        let timeout = Duration::from_secs(self.config.database.acquire_seconds.get());
+        self.vip_job = Some(tokio::spawn(async move {
+            let grant = matches!(command, Command::VipGrant { .. });
+            match tokio::time::timeout(timeout, job.run(command)).await {
+                Ok(answer) => answer,
+                Err(_) if grant => {
+                    "VIP grant timed out; its outcome is unknown; check status before retrying".to_owned()
+                }
+                Err(_) => "VIP status timed out".to_owned(),
+            }
+        }));
     }
 
     fn players(&self) -> String {

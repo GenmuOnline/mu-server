@@ -58,4 +58,4 @@ Aparte, con dos conexiones a la vez: si una sesión está guardando y otra la re
 ## Tablas que llegan con su sistema
 Alianzas, matrimonio, castillo (una fila por puerta y estatua), inscripciones al asedio y puntajes de eventos.
 
-Los resets son `characters.reset_count`: [`resets.md`](resets.md). El VIP es un permiso de la cuenta, en `account_grants`: [`entrada-y-vip.md`](entrada-y-vip.md).
+Los resets son `characters.reset_count`. Los permisos VIP se guardan en `account_vip_grants` con su alcance y vigencia. [Resets](resets.md) · [VIP](entrada-y-vip.md)

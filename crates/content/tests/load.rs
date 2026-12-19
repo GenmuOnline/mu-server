@@ -619,11 +619,52 @@ fn shop_stock_rejects_overlapping_and_unknown_items() -> io::Result<()> {
 }
 
 #[test]
+fn vip_profile_replaces_generation_catalog_and_world_can_clear_it() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n[vip]\npackages = [{ key = 'gold', name = 'Gold', experience_bonus_percent = 20 }]\n")?;
+    fixture.write(
+        "profile.toml",
+        "[vip]\npackages = [{ key = 'hunter', name = 'Hunter', item_drop_bonus_percent = 10 }]\n",
+    )?;
+    fixture.write("settings.toml", "[vip]\npackages = []\n")?;
+    let profile = fixture.path().join("profile.toml");
+    let settings = fixture.path().join("settings.toml");
+    let generation = content::load_with_vip_profile(fixture.path(), None, Some(&profile)).unwrap();
+    assert!(generation.vip.package("gold").is_none());
+    assert_eq!(generation.vip.package("hunter").unwrap().item_drop_bonus_percent, 10);
+    let generation = content::load_with_vip_profile(fixture.path(), Some(&settings), Some(&profile)).unwrap();
+    assert!(generation.vip.package("hunter").is_none());
+    Ok(())
+}
+
+#[test]
 fn configured_shop_reference_must_exist_when_stock_file_exists() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("content/npcs.toml", "[[npc]]\nkey = 'shop'\nkind = 'shop'\nshop = 'typo'\nmap = 0\ncell = { x = 1, y = 1 }\nfacing = 0\nclass = 251\n")?;
     fixture.write("content/shops.toml", "[[shop]]\nkey = 'test'\nentries = []\n")?;
     assert!(load(fixture.path()).unwrap_err().to_string().contains("typo"));
+    Ok(())
+}
+
+#[test]
+fn vip_inherits_missing_lists_and_resolves_each_effect_independently() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n[vip]\npackages = [{ key = 'gold', name = 'Gold', experience_bonus_percent = 20 }, { key = 'hunter', name = 'Hunter', experience_bonus_percent = 10, item_drop_bonus_percent = 30, allow_overlap = true }]\n")?;
+    fixture.write("profile.toml", "[vip]\n")?;
+    fixture.write("settings.toml", "[vip]\n")?;
+    let generation = content::load_with_vip_profile(
+        fixture.path(),
+        Some(&fixture.path().join("settings.toml")),
+        Some(&fixture.path().join("profile.toml")),
+    )
+    .unwrap();
+    let gold = generation.vip.package("gold").unwrap();
+    assert_eq!(gold.item_drop_bonus_percent, 0);
+    assert!(!gold.allow_overlap);
+    assert!(generation.vip.package("hunter").unwrap().allow_overlap);
+    let bonuses = generation.vip.bonuses(["gold", "hunter", "hunter", "unknown"]);
+    assert_eq!(bonuses.experience_bonus_percent, 20);
+    assert_eq!(bonuses.item_drop_bonus_percent, 30);
     Ok(())
 }
 
@@ -648,5 +689,91 @@ fn shop_entries_validate_bounds_price_and_attributes() -> io::Result<()> {
         let error = load(fixture.path()).err().unwrap().to_string();
         assert!(error.contains(expected), "{error}");
     }
+    Ok(())
+}
+
+#[test]
+fn vip_rejects_duplicate_keys_even_when_a_later_layer_replaces_them() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n[vip]\npackages = [\n  { key = 'gold', name = 'Gold' },\n  { key = 'gold', name = 'Other' },\n]\n")?;
+    fixture.write("profile.toml", "[vip]\npackages = []\n")?;
+    let error = content::load_with_vip_profile(fixture.path(), None, Some(&fixture.path().join("profile.toml")))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("generation.toml:6"), "{error}");
+    assert!(error.contains("duplicate"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn vip_reports_invalid_package_fields_in_their_source_file() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    for (entry, reason) in [
+        ("{ key = 'Gold', name = 'Gold' }", "key"),
+        ("{ key = 'gold', name = ' ' }", "name"),
+        ("{ key = 'gold', name = 'Gold', experience_bonus_percent = -1 }", "u32"),
+    ] {
+        fixture.write("profile.toml", &format!("[vip]\npackages = [\n  {entry}\n]\n"))?;
+        let error = content::load_with_vip_profile(fixture.path(), None, Some(&fixture.path().join("profile.toml")))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("profile.toml:3"), "{error}");
+        assert!(error.contains(reason), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn vip_profile_rejects_unrelated_settings() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("profile.toml", "step_milliseconds = 100\n[vip]\n")?;
+    let error = content::load_with_vip_profile(fixture.path(), None, Some(&fixture.path().join("profile.toml")))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("profile.toml:1"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn vip_can_cap_overlapping_grants_and_restore_max_in_a_child_layer() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n[vip]\nexperience_stacking = { sum_cap_percent = 50 }\nitem_drop_stacking = { sum_cap_percent = 25 }\npackages = [{ key = 'gold', name = 'Gold', allow_overlap = true, experience_bonus_percent = 30, item_drop_bonus_percent = 20 }]\n")?;
+    fixture.write("profile.toml", "[vip]\nexperience_stacking = 'max'\n")?;
+    let generation = content::load(fixture.path()).unwrap();
+    let bonuses = generation.vip.bonuses(["gold", "gold"]);
+    assert_eq!(bonuses.experience_bonus_percent, 50);
+    assert_eq!(bonuses.item_drop_bonus_percent, 25);
+    let generation =
+        content::load_with_vip_profile(fixture.path(), None, Some(&fixture.path().join("profile.toml"))).unwrap();
+    let bonuses = generation.vip.bonuses(["gold", "gold"]);
+    assert_eq!(bonuses.experience_bonus_percent, 30);
+    assert_eq!(bonuses.item_drop_bonus_percent, 25);
+    Ok(())
+}
+
+#[test]
+fn vip_capped_stacking_combines_distinct_packages_and_deduplicates_disallowed_overlap() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n[vip]\nexperience_stacking = { sum_cap_percent = 100 }\npackages = [{ key = 'gold', name = 'Gold', experience_bonus_percent = 30 }, { key = 'hunter', name = 'Hunter', experience_bonus_percent = 20 }]\n")?;
+    let generation = load(fixture.path()).unwrap();
+    assert_eq!(
+        generation
+            .vip
+            .bonuses(["gold", "gold", "hunter"])
+            .experience_bonus_percent,
+        50
+    );
+    Ok(())
+}
+
+#[test]
+fn vip_capped_stacking_saturates_before_applying_the_cap() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n[vip]\nexperience_stacking = { sum_cap_percent = 4294967295 }\npackages = [{ key = 'gold', name = 'Gold', allow_overlap = true, experience_bonus_percent = 4294967295 }]\n")?;
+    let generation = load(fixture.path()).unwrap();
+    assert_eq!(
+        generation.vip.bonuses(["gold", "gold"]).experience_bonus_percent,
+        u32::MAX
+    );
     Ok(())
 }

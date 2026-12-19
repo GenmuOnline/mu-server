@@ -42,11 +42,11 @@ INSERT INTO guilds (name, master_character_id, emblem) VALUES ('Wolves', 1, deco
 INSERT INTO guild_members (character_id, guild_id) VALUES (1, 1), (3, 1);
 COMMIT;
 DELETE FROM guild_members WHERE character_id = 3;       -- a member leaves
-INSERT INTO account_grants (account_id, attribute, value, starts_at, expires_at) VALUES      -- VIP for 30 days, renewed before it expires
-    (1, 'vip', 1, '2027-01-01', '2027-01-31'), (1, 'vip', 1, '2027-01-31', '2027-03-02');
+INSERT INTO account_vip_grants (account_id, package, starts_at, expires_at) VALUES      -- VIP for 30 days, renewed before it expires
+    (1, 'vip', '2027-01-01', '2027-01-31'), (1, 'vip', '2027-01-31', '2027-03-02');
 DO $$ DECLARE d timestamptz; BEGIN
     FOREACH d IN ARRAY ARRAY['2027-01-15', '2027-01-31', '2027-02-15']::timestamptz[] LOOP
-        ASSERT (SELECT sum(value) FROM account_grants WHERE account_id = 1 AND attribute = 'vip' AND starts_at <= d AND (expires_at IS NULL OR expires_at > d)) = 1, 'renewing raised or interrupted the level';
+        ASSERT (SELECT count(*) FROM account_vip_grants WHERE account_id = 1 AND package = 'vip' AND starts_at <= d AND expires_at > d) = 1, 'renewing raised or interrupted the level';
     END LOOP;
 END $$;
 \echo 'swap, move between characters, equip, create a guild, leave a guild, renew VIP'
@@ -116,7 +116,8 @@ SELECT pg_temp.must_fail('being in two guilds', $q$INSERT INTO guild_members (ch
 SELECT pg_temp.must_fail('two roles for the same account everywhere', $q$INSERT INTO account_roles (account_id, role, granted_by) VALUES (1, 'moderator', 'console'), (1, 'game_master', 'console')$q$, '23505');
 SELECT pg_temp.must_fail('two roles for the same account in one world', $q$INSERT INTO account_roles (account_id, world_id, role, granted_by) VALUES (2, 0, 'administrator', 'console')$q$, '23505');
 SELECT pg_temp.must_fail('an unknown role', $q$INSERT INTO account_roles (account_id, role, granted_by) VALUES (1, 'operator', 'console')$q$, '23514');
-SELECT pg_temp.must_fail('a grant that expires before it starts', $q$INSERT INTO account_grants (account_id, attribute, value, starts_at, expires_at) VALUES (1, 'vip', 1, '2027-02-01', '2027-01-01')$q$, '23514');
+SELECT pg_temp.must_fail('a grant that expires before it starts', $q$INSERT INTO account_vip_grants (account_id, package, starts_at, expires_at) VALUES (1, 'vip', '2027-02-01', '2027-01-01')$q$, '23514');
+SELECT pg_temp.must_fail('an infinite VIP expiry', $q$INSERT INTO account_vip_grants (account_id, package, starts_at, expires_at) VALUES (1, 'vip', now(), 'infinity')$q$, '23514');
 SELECT pg_temp.must_fail('playing another account''s character', $q$INSERT INTO worlds (id, name, address, port, max_players) VALUES (2, 'B', 'x', 55902, 500); INSERT INTO account_sessions (account_id, world_id, token, character_id) VALUES (1, 2, gen_random_uuid(), 3)$q$, '23503');
 SELECT pg_temp.must_fail('the same account online twice', $q$INSERT INTO worlds (id, name, address, port, max_players) VALUES (1, 'A', 'x', 55901, 500); INSERT INTO account_sessions VALUES (1, 1, gen_random_uuid()), (1, 1, gen_random_uuid())$q$, '23505');
 SELECT pg_temp.must_fail('a deleted character with a slot', $q$UPDATE characters SET deleted_at = now() WHERE id = 1$q$, '23514');

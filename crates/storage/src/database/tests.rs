@@ -40,6 +40,10 @@ const RELEASED: [(i64, &str); 8] = [
         8,
         "ac106da81c503a348e2c92d0e24558c3edc2c65ab702685816df2f1f576539367118db846e0504e787e0da6dac2d1a80",
     ),
+    (
+        9,
+        "898d7bc8f9070e6c9266c6f370a29df151cb6633d59461843aeac266b2386f408fd99c5e87cc796680205c9245f41917",
+    ),
 ];
 
 #[test]

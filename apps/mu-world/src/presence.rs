@@ -81,6 +81,7 @@ pub(crate) struct Candidate {
 pub(crate) enum OpenPresence {
     Opened(PresenceSession),
     AlreadyOpen,
+    VipRequired,
     WorldTaken,
     Full,
     Cancelled,
@@ -111,6 +112,7 @@ struct WorldPresence {
     database: Database,
     world_id: WorldId,
     run: RunId,
+    required_vip: Option<String>,
     world: WorldHandle,
     limits: PresenceLimits,
     registry: watch::Receiver<RegistryPresence>,
@@ -130,7 +132,7 @@ pub(crate) struct Presence(Arc<WorldPresence>);
 impl Presence {
     pub(crate) fn new(
         database: Database,
-        (world_id, run): (WorldId, RunId),
+        (world_id, run, required_vip): (WorldId, RunId, Option<String>),
         world: WorldHandle,
         limits: PresenceLimits,
         registry: watch::Receiver<RegistryPresence>,
@@ -144,6 +146,7 @@ impl Presence {
             database,
             world_id,
             run,
+            required_vip,
             world,
             limits,
             registry,
@@ -278,13 +281,17 @@ impl Presence {
         let opening = database_deadline(
             self.0.limits.database_timeout,
             "open_session",
-            self.0
-                .database
-                .open_session_for_run(account.id, self.0.world_id, self.0.run),
+            self.0.database.open_session_for_vip_run(
+                account.id,
+                self.0.world_id,
+                self.0.run,
+                self.0.required_vip.as_deref(),
+            ),
         )
         .await?;
         match opening {
             Opening::WorldTaken => Ok(self.world_taken()),
+            Opening::VipRequired => Ok(Claim::Refused(OpenPresence::VipRequired)),
             Opening::Opened(token) => {
                 self.discard(current.take()).await;
                 let permit = (attempt.candidate.admit)();
@@ -329,6 +336,12 @@ impl Presence {
         if transfer_closed(current.as_ref()) {
             return Ok(Claim::Refused(OpenPresence::Full));
         }
+        if !self.vip_can_enter(account.id).await? {
+            return Ok(Claim::Refused(OpenPresence::VipRequired));
+        }
+        if cancelled.is_cancelled() {
+            return Ok(Claim::Refused(OpenPresence::Cancelled));
+        }
         let permit = if current.is_none() {
             let Some(permit) = (candidate.admit)() else {
                 return Ok(Claim::Refused(OpenPresence::Full));
@@ -340,17 +353,21 @@ impl Presence {
         let takeover = database_deadline(
             self.0.limits.database_timeout,
             "take_over_session",
-            self.0
-                .database
-                .take_over_for_run(account.id, (self.0.world_id, self.0.run), observation, || {
+            self.0.database.take_over_for_vip_run(
+                account.id,
+                (self.0.world_id, self.0.run, self.0.required_vip.as_deref()),
+                observation,
+                || {
                     cancelled.is_cancelled()
                         || transfer_closed(current.as_ref())
                         || permit.as_ref().is_some_and(|place| !place.can_transfer())
-                }),
+                },
+            ),
         )
         .await?;
         Ok(match takeover {
             Takeover::WorldTaken => self.world_taken(),
+            Takeover::VipRequired => Claim::Refused(OpenPresence::VipRequired),
             Takeover::Changed => Claim::Changed,
             Takeover::Replaced(token) => Claim::Owned {
                 token,
@@ -358,6 +375,18 @@ impl Presence {
                 permit,
             },
         })
+    }
+
+    async fn vip_can_enter(&self, account: AccountId) -> Result<bool, StorageError> {
+        let Some(required) = self.0.required_vip.as_deref() else {
+            return Ok(true);
+        };
+        database_deadline(
+            self.0.limits.database_timeout,
+            "vip_can_enter",
+            self.0.database.vip_can_enter(account, self.0.world_id, required),
+        )
+        .await
     }
 
     fn world_taken(&self) -> Claim {

@@ -11,6 +11,7 @@ mod operations;
 mod roles;
 mod sessions;
 mod vaults;
+mod vip;
 mod world_changes;
 mod worlds;
 
@@ -41,6 +42,7 @@ pub use vaults::{
     VaultOperationSnapshot, VaultPinChange, VaultPinChangeResult, VaultPinCheck, VaultPinCheckResult, VaultPinRequest,
     VaultPosition, VaultSelection, VaultSummary,
 };
+pub use vip::{VipGrant, VipSchedule, VipTerms};
 pub use world_changes::WorldChanges;
 pub use worlds::{
     Announcement, ListedWorld, Presence, Renewal, RowProblem, RunId, UnreadableWorld, WorldAnnouncement, WorldId,

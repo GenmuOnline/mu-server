@@ -639,3 +639,38 @@ items = [{{ slot = {slot}, item = "dark_raven" }}]
     scratch.write("world.toml", &example);
     load(&scratch.0.join("world.toml")).expect("valid world configuration")
 }
+
+#[test]
+fn vip_profile_path_is_relative_to_the_world_config() {
+    let directory = std::env::temp_dir().join(format!("mu-world-vip-config-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("world.toml");
+    let text = without_obfuscation().replace(
+        "generation =",
+        "vip_profile = \"vip.toml\"\nrequired_vip = \"gold\"\ngeneration =",
+    );
+    std::fs::write(&path, text).unwrap();
+    let config = super::load(&path).unwrap();
+    assert_eq!(
+        config.world.vip_profile.as_deref(),
+        Some(directory.join("vip.toml").as_path())
+    );
+    assert_eq!(config.world.required_vip.as_deref(), Some("gold"));
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn required_vip_must_exist_in_the_effective_catalog() {
+    let scratch = Scratch::new("required-vip");
+    scratch.write("vip.toml", "[vip]\npackages = [{ key = 'gold', name = 'Gold' }]\n");
+    let mut config = example_config();
+    config.world.vip_profile = Some(scratch.0.join("vip.toml"));
+    config.world.required_vip = Some("gold".into());
+    config.load_generation().expect("gold exists");
+    config.world.required_vip = Some("silver".into());
+    let error = config.load_generation().expect_err("silver is absent").to_string();
+    assert!(
+        error.contains("world.required_vip") && error.contains("silver"),
+        "{error}"
+    );
+}

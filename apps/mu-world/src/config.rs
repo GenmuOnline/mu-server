@@ -80,6 +80,8 @@ pub struct WorldConfig {
     pub listed: bool,
     pub generation: PathBuf,
     pub content_settings: Option<PathBuf>,
+    pub vip_profile: Option<PathBuf>,
+    pub required_vip: Option<String>,
     #[serde(default = "default_ground_item_lifetime")]
     pub ground_item_lifetime_seconds: NonZeroU64,
 }
@@ -350,6 +352,7 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
     if let Some(directory) = path.parent() {
         config.world.generation = directory.join(config.world.generation);
         config.world.content_settings = config.world.content_settings.map(|settings| directory.join(settings));
+        config.world.vip_profile = config.world.vip_profile.map(|profile| directory.join(profile));
         config.commands.resolve_paths(directory);
         config.vaults.resolve_paths(directory);
     }

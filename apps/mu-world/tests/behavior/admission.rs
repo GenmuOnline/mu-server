@@ -130,3 +130,184 @@ async fn hold_renewals(pool: &PgPool) -> Transaction<'static, Postgres> {
         .expect("delay registry updates");
     lock
 }
+
+#[sqlx::test]
+async fn vip_world_checks_password_then_requires_a_current_membership(pool: PgPool) {
+    use std::num::NonZeroU32;
+    use storage::{VipSchedule, VipTerms, WorldId};
+
+    let player = account(&pool, "Arriving").await;
+    let profile = std::env::temp_dir().join(format!(
+        "vip-admission-{}.toml",
+        pool.connect_options().get_database().unwrap()
+    ));
+    std::fs::write(&profile, "[vip]\npackages = [{ key = 'gold', name = 'Gold' }]\n").unwrap();
+    let world = start(&pool, "vip-admission", "", |config| {
+        config.replace(
+            "[world]",
+            &format!("[world]\nvip_profile = {:?}\nrequired_vip = 'gold'", profile),
+        )
+    })
+    .await;
+    std::fs::remove_file(profile).unwrap();
+    let mut client = greet(&world).await;
+    client.login("Arriving", b"wrong", VERSION, true).await;
+    client.expect_login_result(0).await;
+    request_login(&mut client).await;
+    let notice = client.receive().await;
+    assert_eq!(notice.code(), 0x0d);
+    client.expect_login_result(10).await;
+    assert_eq!(session_count(&pool).await, 0);
+
+    let database = database_of(&pool).await;
+    database
+        .grant_vip(
+            player,
+            VipTerms {
+                package: "gold",
+                world: Some(WorldId::new(0)),
+                days: NonZeroU32::new(30).unwrap(),
+                schedule: VipSchedule::Consecutive,
+            },
+        )
+        .await
+        .unwrap();
+    request_login(&mut client).await;
+    client.expect_login_result(1).await;
+
+    let global = account(&pool, "Global").await;
+    database
+        .grant_vip(
+            global,
+            VipTerms {
+                package: "gold",
+                world: None,
+                days: NonZeroU32::new(30).unwrap(),
+                schedule: VipSchedule::Consecutive,
+            },
+        )
+        .await
+        .unwrap();
+    let mut global_client = greet(&world).await;
+    global_client.login("Global", PASSWORD, VERSION, true).await;
+    global_client.expect_login_result(1).await;
+
+    account(&pool, "Admin").await;
+    sqlx::query("INSERT INTO account_roles (account_id, role, granted_by) SELECT id, 'administrator', 'console' FROM accounts WHERE login_name = 'Admin'").execute(&pool).await.unwrap();
+    let mut admin = greet(&world).await;
+    admin.login("Admin", PASSWORD, VERSION, true).await;
+    admin.expect_login_result(1).await;
+
+    account(&pool, "Future").await;
+    sqlx::query("INSERT INTO account_vip_grants (account_id, package, starts_at, expires_at) SELECT id, 'gold', now() + interval '1 day', now() + interval '2 days' FROM accounts WHERE login_name = 'Future'").execute(&pool).await.unwrap();
+    let mut future = greet(&world).await;
+    future.login("Future", PASSWORD, VERSION, true).await;
+    assert_eq!(future.receive().await.code(), 0x0d);
+    future.expect_login_result(10).await;
+}
+
+#[sqlx::test]
+async fn console_grants_renew_consecutively_and_reports_active_bonuses(pool: PgPool) {
+    use crate::support::{config_text, free_address, url_of};
+    use crate::terminal::Terminal;
+
+    account(&pool, "Nora").await;
+    let profile = std::env::temp_dir().join(format!(
+        "vip-console-{}.toml",
+        pool.connect_options().get_database().unwrap()
+    ));
+    std::fs::write(&profile, "[vip]\npackages = [{ key = 'gold', name = 'Gold', experience_bonus_percent = 20, item_drop_bonus_percent = 10 }]\n").unwrap();
+    let config = config_text(free_address()).replace("[world]", &format!("[world]\nvip_profile = {:?}", profile));
+    let mut terminal = Terminal::start(
+        "mu-world",
+        env!("CARGO_BIN_EXE_mu-world"),
+        &config,
+        Some(&url_of(&pool)),
+    );
+    terminal.expect_prompt(0, "");
+    wait_for_listed(&database_of(&pool).await, |world| world.is_accepting_players).await;
+    let first = terminal.send("vip grant Nora gold 30\r");
+    terminal.wait_for(first, "first VIP grant", |output| {
+        output.contains("VIP gold granted to Nora").then_some(())
+    });
+    let second = terminal.send("vip grant Nora gold 30\r");
+    terminal.wait_for(second, "second VIP grant", |output| {
+        output.contains("VIP gold granted to Nora").then_some(())
+    });
+    let status = terminal.send("vip status Nora\r");
+    terminal.wait_for(status, "VIP status", |output| {
+        (output.contains("gold (world, active)")
+            && output.contains("gold (world, scheduled)")
+            && output.contains("experience +20%, item drop +10%"))
+        .then_some(())
+    });
+    terminal.send("quit\r");
+    terminal.expect_successful_exit();
+    std::fs::remove_file(profile).unwrap();
+}
+
+#[sqlx::test]
+async fn an_operator_can_quit_while_a_vip_grant_waits_for_an_account_lock(pool: PgPool) {
+    use crate::support::{config_text, free_address, url_of};
+    use crate::terminal::Terminal;
+
+    account(&pool, "Locked").await;
+    let profile = std::env::temp_dir().join(format!(
+        "vip-lock-{}.toml",
+        pool.connect_options().get_database().unwrap()
+    ));
+    std::fs::write(&profile, "[vip]\npackages = [{ key = 'gold', name = 'Gold' }]\n").unwrap();
+    let config = config_text(free_address()).replace("[world]", &format!("[world]\nvip_profile = {:?}", profile));
+    let mut terminal = Terminal::start(
+        "mu-world",
+        env!("CARGO_BIN_EXE_mu-world"),
+        &config,
+        Some(&url_of(&pool)),
+    );
+    terminal.expect_prompt(0, "");
+    std::fs::remove_file(profile).unwrap();
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM accounts WHERE login_name = 'Locked' FOR UPDATE")
+        .fetch_one(&mut *lock)
+        .await
+        .unwrap();
+    terminal.send("vip grant Locked gold 30\r");
+    timeout(WAIT, async {
+        loop {
+            let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%accounts%')")
+                .fetch_one(&pool).await.unwrap();
+            if waiting { break; }
+            sleep(Duration::from_millis(20)).await;
+        }
+    }).await.expect("the VIP grant waits for the lock");
+    terminal.send("quit\r");
+    terminal.expect_successful_exit();
+    lock.rollback().await.unwrap();
+}
+
+#[sqlx::test]
+async fn piped_vip_commands_finish_in_order_before_quit(pool: PgPool) {
+    use crate::program::{read_stdout, wait_for_exit};
+    account(&pool, "Nora").await;
+    let profile = std::env::temp_dir().join(format!(
+        "vip-pipe-{}.toml",
+        pool.connect_options().get_database().unwrap()
+    ));
+    std::fs::write(&profile, "[vip]\npackages = [{ key = 'gold', name = 'Gold' }]\n").unwrap();
+    let mut world = start(&pool, "vip-pipe", "", |config| {
+        config.replace("[world]", &format!("[world]\nvip_profile = {:?}", profile))
+    })
+    .await;
+    std::fs::remove_file(profile).unwrap();
+    type_into(
+        &mut world,
+        "vip grant Nora gold 30\nvip grant Nora gold 30\nvip status Nora\nquit\n",
+    );
+    assert!(wait_for_exit(&mut world).success());
+    let output = read_stdout(&mut world);
+    assert_eq!(output.matches("VIP gold granted to Nora").count(), 2, "{output}");
+    assert!(
+        output.contains("gold (world, active)") && output.contains("gold (world, scheduled)"),
+        "{output}"
+    );
+}

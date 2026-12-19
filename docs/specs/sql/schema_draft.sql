@@ -1,20 +1,6 @@
 -- Draft schema for PostgreSQL 18, explained in ../base-de-datos.md.
 
--- Accounts, roles, worlds, characters, sessions, items, catalog layouts, options, operations and history come from migrations.
-
--- Valid grants of the same attribute add up, so a renewal starts when the previous one ends.
-CREATE TABLE account_grants (
-    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    account_id  bigint      NOT NULL REFERENCES accounts ON DELETE CASCADE,
-    attribute   text        NOT NULL CHECK (attribute ~ '^[a-z][a-z_]*$'),
-    value       real        NOT NULL CHECK (value > 0),
-    starts_at   timestamptz NOT NULL DEFAULT now(),
-    expires_at  timestamptz,                                    -- NULL: never expires
-    reason      text,                                           -- purchase, prize, who granted it
-    created_at  timestamptz NOT NULL DEFAULT now(),
-    CHECK (expires_at > starts_at)
-);
-CREATE INDEX account_grants_account_id_idx ON account_grants (account_id);
+-- Accounts, roles, VIP grants, worlds, characters, sessions, items, catalog layouts, options, operations and history come from migrations.
 
 CREATE TABLE character_skills (
     character_id  bigint   NOT NULL REFERENCES characters ON DELETE CASCADE,

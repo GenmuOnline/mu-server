@@ -44,6 +44,7 @@ pub enum Opening {
     Opened(SessionToken),
     /// Another run owns the target world.
     WorldTaken,
+    VipRequired,
     AlreadyOpen {
         world: WorldId,
         world_seconds_since_seen: Option<u32>,
@@ -56,6 +57,7 @@ pub enum Takeover {
     Replaced(SessionToken),
     /// Another run owns the target world.
     WorldTaken,
+    VipRequired,
     /// The transfer was cancelled or its observed session or world changed. Observe again before retrying.
     Changed,
 }
@@ -71,7 +73,7 @@ pub enum Selection {
 
 impl Database {
     pub async fn open_session(&self, account: AccountId, world: WorldId) -> Result<Opening, StorageError> {
-        self.open_session_with_run(account, world, None).await
+        self.open_session_with_run(account, world, None, None).await
     }
 
     /// Checks a session after an outage without claiming the account if it was released.
@@ -100,7 +102,17 @@ impl Database {
         world: WorldId,
         run: RunId,
     ) -> Result<Opening, StorageError> {
-        self.open_session_with_run(account, world, Some(run)).await
+        self.open_session_with_run(account, world, Some(run), None).await
+    }
+
+    pub async fn open_session_for_vip_run(
+        &self,
+        account: AccountId,
+        world: WorldId,
+        run: RunId,
+        required: Option<&str>,
+    ) -> Result<Opening, StorageError> {
+        self.open_session_with_run(account, world, Some(run), required).await
     }
 
     async fn open_session_with_run(
@@ -108,12 +120,16 @@ impl Database {
         account: AccountId,
         world: WorldId,
         run: Option<RunId>,
+        required: Option<&str>,
     ) -> Result<Opening, StorageError> {
-        let mut transaction = self
-            .pool
-            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
-            .await
-            .map_err(|error| classify("open_session", &error))?;
+        let mut transaction = if required.is_some() {
+            self.lock_transaction("open_session").await?
+        } else {
+            self.pool
+                .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+                .await
+                .map_err(|error| classify("open_session", &error))?
+        };
         if let Some(run) = run
             && !lock_world_run(&mut transaction, world, run, "open_session").await?
         {
@@ -122,8 +138,11 @@ impl Database {
         lock_account(&mut transaction, account).await?;
         let opening = match opened_session(&mut transaction, account).await? {
             Some(opening) => opening,
-            None => Opening::Opened(insert_session(&mut transaction, account, world).await?),
+            None => open_permitted_session(&mut transaction, account, world, required).await?,
         };
+        if opening == Opening::VipRequired {
+            return Ok(opening);
+        }
         transaction
             .commit()
             .await
@@ -138,7 +157,7 @@ impl Database {
         world: WorldId,
         observed: &SessionObservation,
     ) -> Result<Takeover, StorageError> {
-        self.take_over_session_with_run(account, (world, None), observed, || false)
+        self.take_over_session_with_run(account, (world, None, None), observed, || false)
             .await
     }
 
@@ -151,45 +170,49 @@ impl Database {
         cancelled: impl Fn() -> bool,
     ) -> Result<Takeover, StorageError> {
         let (world, run) = target;
-        self.take_over_session_with_run(account, (world, Some(run)), observed, cancelled)
+        self.take_over_session_with_run(account, (world, Some(run), None), observed, cancelled)
+            .await
+    }
+
+    pub async fn take_over_for_vip_run(
+        &self,
+        account: AccountId,
+        target: (WorldId, RunId, Option<&str>),
+        observed: &SessionObservation,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Takeover, StorageError> {
+        self.take_over_session_with_run(account, (target.0, Some(target.1), target.2), observed, cancelled)
             .await
     }
 
     async fn take_over_session_with_run(
         &self,
         account: AccountId,
-        target: (WorldId, Option<RunId>),
+        target: (WorldId, Option<RunId>, Option<&str>),
         observed: &SessionObservation,
         cancelled: impl Fn() -> bool,
     ) -> Result<Takeover, StorageError> {
-        let (world, run) = target;
-        let mut transaction = self
-            .pool
-            .begin()
-            .await
-            .map_err(|error| classify("take_over_session", &error))?;
+        let (world, run, required) = target;
+        let mut transaction = if required.is_some() {
+            self.lock_transaction("take_over_session").await?
+        } else {
+            self.pool
+                .begin()
+                .await
+                .map_err(|error| classify("take_over_session", &error))?
+        };
         if let Some(run) = run
             && !lock_world_run(&mut transaction, world, run, "take_over_session").await?
         {
             return Ok(Takeover::WorldTaken);
         }
-        if world != observed.world && !observed_world_unchanged(&mut transaction, observed).await? {
+        if !target_observation_valid(&mut transaction, world, observed).await? {
             return Ok(Takeover::Changed);
         }
-        let token = sqlx::query_scalar!(
-            r#"UPDATE account_sessions
-               SET world_id = $2, token = gen_random_uuid(), started_at = statement_timestamp(),
-                   character_id = CASE WHEN world_id = $2 THEN character_id END
-               WHERE account_id = $1 AND token = $3 AND world_id = $4
-               RETURNING token"#,
-            account.0,
-            world.number(),
-            observed.token.0,
-            observed.world.number(),
-        )
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(|error| classify("take_over_session", &error))?;
+        let token = replace_session(&mut transaction, account, world, observed).await?;
+        if !vip_allowed(&mut transaction, account, world, required.filter(|_| token.is_some())).await? {
+            return Ok(Takeover::VipRequired);
+        }
         if cancelled() {
             return Ok(Takeover::Changed);
         }
@@ -272,6 +295,67 @@ impl Database {
             .await
             .map_err(|error| classify("clear_sessions_of", &error))?;
         Ok(cleared.rows_affected())
+    }
+}
+
+async fn open_permitted_session(
+    connection: &mut PgConnection,
+    account: AccountId,
+    world: WorldId,
+    required: Option<&str>,
+) -> Result<Opening, StorageError> {
+    if !vip_allowed(connection, account, world, required).await? {
+        return Ok(Opening::VipRequired);
+    }
+    let token = insert_session(connection, account, world).await?;
+    if !vip_allowed(connection, account, world, required).await? {
+        return Ok(Opening::VipRequired);
+    }
+    Ok(Opening::Opened(token))
+}
+
+async fn replace_session(
+    connection: &mut PgConnection,
+    account: AccountId,
+    world: WorldId,
+    observed: &SessionObservation,
+) -> Result<Option<Uuid>, StorageError> {
+    sqlx::query_scalar!(
+        r#"UPDATE account_sessions
+               SET world_id = $2, token = gen_random_uuid(), started_at = statement_timestamp(),
+                   character_id = CASE WHEN world_id = $2 THEN character_id END
+               WHERE account_id = $1 AND token = $3 AND world_id = $4
+               RETURNING token"#,
+        account.0,
+        world.number(),
+        observed.token.0,
+        observed.world.number(),
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(|error| classify("take_over_session", &error))
+}
+
+async fn target_observation_valid(
+    connection: &mut PgConnection,
+    world: WorldId,
+    observed: &SessionObservation,
+) -> Result<bool, StorageError> {
+    if world == observed.world {
+        return Ok(true);
+    }
+    observed_world_unchanged(connection, observed).await
+}
+
+async fn vip_allowed(
+    connection: &mut PgConnection,
+    account: AccountId,
+    world: WorldId,
+    required: Option<&str>,
+) -> Result<bool, StorageError> {
+    match required {
+        Some(package) => crate::vip::can_enter(connection, account, world, package).await,
+        None => Ok(true),
     }
 }
 

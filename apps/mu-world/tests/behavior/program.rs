@@ -230,7 +230,7 @@ async fn piped_help_lists_world_commands_and_passes_input_to_the_parser(pool: Pg
     assert!(answers.contains("`soon` is not a number of seconds"), "{answers}");
     assert!(answers.contains("`panel` needs an interactive terminal"), "{answers}");
     assert!(answers.contains("players: 0 of 100, accepting players"), "{answers}");
-    for absent in ["account", "worlds", "\x1b", "❯", "Tab  Complete"] {
+    for absent in ["account create", "worlds", "\x1b", "❯", "Tab  Complete"] {
         assert!(!answers.contains(absent), "{answers}");
     }
     assert_left_closed(&pool).await;
