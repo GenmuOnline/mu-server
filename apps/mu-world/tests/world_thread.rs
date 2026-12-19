@@ -80,7 +80,10 @@ async fn ground_reservation_prevents_a_trade_invitation() {
         .unwrap();
     assert!(!server.world.invite_trade_bound(alice, 1, alice_outbox.clone(), 2).await);
     server.world.release_ground_movement(bob, held.movement).unwrap();
-    assert!(server.world.finish_ground_drop(held.reservation, None).await);
+    assert_eq!(
+        server.world.finish_ground_drop(held.reservation, None).await,
+        Some(GroundDropCompletion::Cancelled)
+    );
     assert!(server.world.invite_trade_bound(alice, 1, alice_outbox.clone(), 2).await);
     server.stop().await;
 }
