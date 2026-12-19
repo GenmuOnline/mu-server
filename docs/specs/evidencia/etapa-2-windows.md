@@ -2,6 +2,28 @@
 
 **Estado pendiente.** Esta guía cubre la [tarea 23](../planes/2026-12-16-etapa-2-entrar-y-caminar.md#tarea-23-con-el-cliente-original). Las [mediciones con clientes automáticos](etapa-2.md) se registran aparte. El operador de Windows controla los clientes y cualquier cambio de `ConnectIp`.
 
+## Ensayo con originales del 19 de diciembre de 2026
+
+El servidor Rust se ejecuta en Linux con PostgreSQL 18. Un cliente original
+1.02i corre en Windows XP dentro de VMware y otro en Windows 11 en un equipo
+de la misma red. No se usa MuRet en este ensayo. La copia de XP tiene SHA-256
+`c32bbd5f16ca400c7cfc71fa5f4cd573c57f146dd19a6da52fdd1007abaca26a`;
+falta registrar la huella de la copia de Windows 11.
+
+| Caso | Resultado observado |
+|---|---|
+| Acceso desde ambos originales con cuentas distintas | El operador confirmó ambos ingresos |
+| Aparición del segundo personaje | El operador detectó teleport indebido y confirmó que desapareció con el fix del PR #124 (`90d9af8`) |
+| Giro en reposo por la mirada | El operador detectó que no se reflejaba. El mensaje `18/7A` estaba sin implementar; [contrato y pruebas de la corrección](../2026-12-19-giro-en-reposo.md). Validación visual del nuevo cambio pendiente |
+| Caminata y orientación en ambos sentidos, borde de vista y reingreso | Pendiente de registrar en este ensayo |
+| Reconexión, cuenta duplicada, avisos, teclado y recuperación | Pendiente de registrar con ambos originales |
+
+Estas observaciones no reemplazan los casos aún pendientes del recorrido.
+El operador pospuso la prueba del giro hasta contar con el PR WIP. El
+servidor de laboratorio recibió el cambio, pero no hay confirmación visual.
+No se registran cuentas, contraseñas, direcciones reales ni nombres de los
+personajes del operador.
+
 ## Preparar el laboratorio
 
 Usá una copia de trabajo limpia, Docker Desktop con contenedores Linux, PowerShell y una red privada. Usá dos clientes 1.02i autorizados, MuRet compilado con `-DMU_XOR_REMAP=OFF` y cuentas descartables. El ejemplo supone que todos corren en la misma PC. Si hay dos equipos, usá la IPv4 privada del host de Docker en los dos destinos y permití TCP 44405 y 55901 solo desde esos equipos. Dejá PostgreSQL local. Los tres puertos del ejemplo deben estar libres.

@@ -13,11 +13,11 @@ use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use crate::session::PlayerSlot;
 
 mod delivery;
+mod movement;
 mod relocation;
-mod walks;
 use delivery::Deliveries;
+use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
-use walks::WalkSlots;
 
 /// Commits the player's presence before publishing their initial packets.
 pub type Introduction<T> = Box<dyn FnOnce(T, &Outbox) -> bool + Send>;
@@ -82,6 +82,11 @@ pub enum ToWorld {
         player_index: u16,
         path: Path,
     },
+    TurnFrom {
+        player: PlayerId,
+        player_index: u16,
+        facing: Direction,
+    },
     EquipmentChanged {
         player: PlayerId,
         equipment: [u8; 17],
@@ -118,6 +123,7 @@ impl ToWorld {
             Self::Detach { .. } => "detach",
             Self::Reattach { .. } => "reattach",
             Self::Walk { .. } | Self::WalkFrom { .. } => "walk",
+            Self::TurnFrom { .. } => "standing turn",
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Position { .. } => "position",
             Self::StopForExit { .. } => "stop for exit",
@@ -151,7 +157,7 @@ pub struct WorldGone;
 #[derive(Clone)]
 pub struct WorldHandle {
     inbox: mpsc::UnboundedSender<ToWorld>,
-    walks: Weak<WalkSlots>,
+    movements: Weak<MovementSlots>,
     stopping: Arc<AtomicBool>,
     turns: Arc<AtomicU64>,
     completed: watch::Receiver<(Instant, Option<Duration>)>,
@@ -165,9 +171,11 @@ impl WorldHandle {
         if self.stopping.load(Ordering::Acquire) {
             return Err(WorldGone);
         }
-        if let ToWorld::Walk { player, .. } | ToWorld::WalkFrom { player, .. } = message {
+        if let ToWorld::Walk { player, .. } | ToWorld::WalkFrom { player, .. } | ToWorld::TurnFrom { player, .. } =
+            message
+        {
             return self
-                .walks
+                .movements
                 .upgrade()
                 .ok_or(WorldGone)?
                 .send(&self.inbox, player, message);
@@ -281,7 +289,7 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldH
     let (inbox, receiver) = mpsc::unbounded_channel();
     let (active_names, names) = watch::channel(Vec::new());
     let (active_count, count) = watch::channel(0);
-    let walks = Arc::new(WalkSlots::default());
+    let movements = Arc::new(MovementSlots::default());
     let turns = Arc::new(AtomicU64::new(0));
     let (completion, completed) = watch::channel((Instant::now(), None));
     let (handling, last_message) = watch::channel("startup");
@@ -289,7 +297,7 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldH
         last_message,
         completed,
         inbox,
-        walks: Arc::downgrade(&walks),
+        movements: Arc::downgrade(&movements),
         stopping: Arc::default(),
         turns: Arc::clone(&turns),
         names,
@@ -300,7 +308,7 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldH
         completion,
         world,
         limits,
-        walks,
+        movements,
         clients: BTreeMap::new(),
         pending: BTreeMap::new(),
         now: Duration::ZERO,
@@ -373,6 +381,16 @@ struct JoiningOutput {
     equipment: [u8; 17],
 }
 
+impl JoiningOutput {
+    fn new(index: VisibleIndex, outbox: Outbox, equipment: [u8; 17]) -> Self {
+        Self {
+            index,
+            outbox,
+            equipment,
+        }
+    }
+}
+
 struct Connection {
     index: u16,
     outbox: Outbox,
@@ -394,9 +412,9 @@ struct Simulation {
     handling: watch::Sender<&'static str>,
     world: World,
     limits: WorldLimits,
-    walks: Arc<WalkSlots>,
+    movements: Arc<MovementSlots>,
     clients: BTreeMap<PlayerId, Client>,
-    pending: BTreeMap<PlayerId, VecDeque<Path>>,
+    pending: BTreeMap<PlayerId, VecDeque<Movement>>,
     now: Duration,
     stopping: Arc<AtomicBool>,
     turns: Arc<AtomicU64>,
@@ -461,11 +479,11 @@ impl Simulation {
         outbox: Outbox,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
     ) {
-        let output = JoiningOutput {
-            index: VisibleIndex::Unmanaged(player_index),
+        let output = JoiningOutput::new(
+            VisibleIndex::Unmanaged(player_index),
             outbox,
-            equipment: crate::profile::EMPTY_APPEARANCE,
-        };
+            crate::profile::EMPTY_APPEARANCE,
+        );
         self.enter(arrival, output, entered, |_, _| true);
     }
 
@@ -485,11 +503,7 @@ impl Simulation {
                 introduce,
                 entered,
             } => {
-                let output = JoiningOutput {
-                    index: VisibleIndex::Reserved(slot),
-                    outbox,
-                    equipment,
-                };
+                let output = JoiningOutput::new(VisibleIndex::Reserved(slot), outbox, equipment);
                 self.enter(arrival, output, entered, introduce);
             }
             ToWorld::ValidateArrival { map, cell, checked } => {
@@ -505,12 +519,17 @@ impl Simulation {
             } => {
                 self.reattach(player, Connection::new(index, outbox), introduce, attached);
             }
-            ToWorld::Walk { player, path } => self.queue_walk(player, path, None),
+            ToWorld::Walk { player, path } => self.queue_movement(player, Movement::Walk(path), None),
             ToWorld::WalkFrom {
                 player,
                 player_index,
                 path,
-            } => self.queue_walk(player, path, Some(player_index)),
+            } => self.queue_movement(player, Movement::Walk(path), Some(player_index)),
+            ToWorld::TurnFrom {
+                player,
+                player_index,
+                facing,
+            } => self.queue_movement(player, Movement::Turn(facing), Some(player_index)),
             ToWorld::EquipmentChanged {
                 player,
                 equipment,
@@ -530,7 +549,7 @@ impl Simulation {
         }
     }
 
-    fn queue_walk(&mut self, player: PlayerId, path: Path, index: Option<u16>) {
+    fn queue_movement(&mut self, player: PlayerId, movement: Movement, index: Option<u16>) {
         let Some(client) = self.clients.get(&player) else {
             return;
         };
@@ -544,7 +563,7 @@ impl Simulation {
             self.disconnect(player);
             return;
         }
-        self.pending.entry(player).or_default().push_back(path);
+        self.pending.entry(player).or_default().push_back(movement);
     }
 
     fn enter(
@@ -577,7 +596,7 @@ impl Simulation {
             self.world.leave(player, &mut Vec::new());
             return;
         }
-        self.walks.connect(
+        self.movements.connect(
             player,
             connection.index,
             &connection.outbox,
@@ -596,7 +615,7 @@ impl Simulation {
         // A lost reply after a confirmed entry is a disconnect, so the session owns cleanup.
         if entered.send(Ok(player)).is_err() && !retained {
             self.world.leave(player, &mut Vec::new());
-            self.walks.disconnect(player);
+            self.movements.disconnect(player);
             self.clients.remove(&player);
             self.publish_presence();
             return;
@@ -624,7 +643,7 @@ impl Simulation {
     }
 
     fn stop_walking(&mut self, player: PlayerId) {
-        self.walks.disconnect(player);
+        self.movements.disconnect(player);
         self.pending.remove(&player);
         let mut facts = Vec::new();
         self.world.stop_walking(player, &mut facts);
@@ -650,14 +669,14 @@ impl Simulation {
         if !introduce(position, &connection.outbox) {
             return;
         }
-        self.walks.connect(
+        self.movements.connect(
             player,
             connection.index,
             &connection.outbox,
             self.limits.pending_messages_per_player,
         );
         if attached.send(position).is_err() {
-            self.walks.disconnect(player);
+            self.movements.disconnect(player);
             return;
         }
         client.attachment = Attachment::Online(connection);
@@ -701,7 +720,7 @@ impl Simulation {
         let mut facts = Vec::new();
         self.world.leave(player, &mut facts);
         self.send_facts(facts, None);
-        self.walks.disconnect(player);
+        self.movements.disconnect(player);
         self.clients.remove(&player);
         self.pending.remove(&player);
     }
@@ -725,16 +744,19 @@ impl Simulation {
         let mut deliveries = Deliveries::new(&self.clients, self.limits.text_encoding);
         self.world.advance(self.now, &mut facts);
         deliveries.queue(&self.world, facts, None);
-        for (player, mut paths) in std::mem::take(&mut self.pending) {
-            let count = paths.len().min(self.limits.messages_per_player_per_turn.get());
-            self.walks.release(player, count);
-            for path in paths.drain(..count) {
+        for (player, mut movements) in std::mem::take(&mut self.pending) {
+            let count = movements.len().min(self.limits.messages_per_player_per_turn.get());
+            self.movements.release(player, count);
+            for movement in movements.drain(..count) {
                 let mut facts = Vec::new();
-                self.world.walk(player, path, self.now, &mut facts);
+                match movement {
+                    Movement::Walk(path) => self.world.walk(player, path, self.now, &mut facts),
+                    Movement::Turn(facing) => self.world.turn(player, facing, &mut facts),
+                }
                 deliveries.queue(&self.world, facts, None);
             }
-            if !paths.is_empty() {
-                self.pending.insert(player, paths);
+            if !movements.is_empty() {
+                self.pending.insert(player, movements);
             }
         }
         drop(deliveries);
