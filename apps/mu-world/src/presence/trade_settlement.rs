@@ -72,22 +72,7 @@ impl PreparedTradeOperation {
             let catalog = played.inventory.state.lock().ok()?.catalog.clone();
             let state = CharacterInventory::load(catalog, row).ok()?;
             state.restored_equipment(&played.character).ok()?;
-            let zen = u32::try_from(state.zen).ok()?;
-            let packets = vec![
-                protocol::profiles::webzen_1_02i::game::ZenBalance { zen }
-                    .write()
-                    .ok()?,
-                protocol::profiles::webzen_1_02i::game::TradeResult {
-                    result: match &outcome {
-                        InventoryOutcome::Applied { .. } => 1,
-                        InventoryOutcome::Rejected(storage::InventoryRejection::SlotOccupied) => 2,
-                        InventoryOutcome::Rejected(_) => 0,
-                    },
-                }
-                .write()
-                .ok()?,
-                state.packet().ok()?,
-            ];
+            let packets = receipt_packets(&state, &outcome)?;
             Some((state, packets))
         };
         let (first, first_packets) = load(0)?;
@@ -112,6 +97,22 @@ impl PreparedTradeOperation {
         Some([first_packets, second_packets])
     }
 
+    fn authorize(&self, peers: &TradePeers, stored: &[storage::StoredInventory]) -> bool {
+        self.matches(stored)
+            && self.belongs_to(peers)
+            && peers.links.iter().all(TradeLink::is_online)
+            && peers
+                .outboxes
+                .as_ref()
+                .is_some_and(|outboxes| outboxes.iter().all(|outbox| !outbox.is_closed()))
+            && self.played.iter().all(|played| {
+                played.inventory.trade.owns(self.trade_id)
+                    && !played.progress.stale.is_completed()
+                    && !played.progress.stopped.is_cancelled()
+            })
+            && peers.lease.as_ref().is_some_and(|lease| lease.seal())
+    }
+
     fn belongs_to(&self, peers: &TradePeers) -> bool {
         self.trade_id == peers.id
             && self.players == peers.players
@@ -127,6 +128,28 @@ impl PreparedTradeOperation {
     }
 }
 
+fn receipt_packets(state: &CharacterInventory, outcome: &InventoryOutcome) -> Option<Vec<protocol::Packet>> {
+    let zen = u32::try_from(state.zen).ok()?;
+    let balance = protocol::profiles::webzen_1_02i::game::ZenBalance { zen }
+        .write()
+        .ok()?;
+    let result = protocol::profiles::webzen_1_02i::game::TradeResult {
+        result: match outcome {
+            InventoryOutcome::Applied { .. } => 1,
+            InventoryOutcome::Rejected(storage::InventoryRejection::SlotOccupied) => 2,
+            InventoryOutcome::Rejected(_) => 0,
+        },
+    }
+    .write()
+    .ok()?;
+    let inventory = state.packet().ok()?;
+    Some(if matches!(outcome, InventoryOutcome::Applied { .. }) {
+        vec![balance, result, inventory]
+    } else {
+        vec![inventory, balance, result]
+    })
+}
+
 impl TradePeers {
     pub(crate) async fn submit_once(&self, prepared: &PreparedTradeOperation, wait: Duration) -> TradeSubmission {
         if !prepared.belongs_to(self) || !std::sync::Weak::ptr_eq(&self.links[0].2, &self.links[1].2) {
@@ -135,6 +158,29 @@ impl TradePeers {
         let Some(presence) = self.links[0].2.upgrade() else {
             return TradeSubmission::NotPlaying;
         };
+        let Some((a, b)) = self.current_links() else {
+            return TradeSubmission::NotPlaying;
+        };
+        let first_low = self.players[0] < self.players[1];
+        let (low, high) = ordered(first_low, &a, &b);
+        let Ok(low) = timeout(wait, low.playing.lock()).await else {
+            return TradeSubmission::NotPlaying;
+        };
+        let Ok(high) = timeout(wait, high.playing.lock()).await else {
+            return TradeSubmission::NotPlaying;
+        };
+        let (first, second) = ordered(first_low, &low, &high);
+        let current = [
+            selected(first, self.players[0], self.id),
+            selected(second, self.players[1], self.id),
+        ];
+        if !current
+            .into_iter()
+            .zip(&prepared.played)
+            .all(|(current, expected)| current.is_some_and(|actual| Arc::ptr_eq(actual, expected)))
+        {
+            return TradeSubmission::NotPlaying;
+        }
         if prepared
             .submitted
             .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
@@ -147,7 +193,7 @@ impl TradePeers {
             presence.database.apply_checked_inventory_operation(
                 &prepared.operation,
                 &prepared.participants,
-                |stored| prepared.matches(stored),
+                |stored| prepared.authorize(self, stored),
             ),
         )
         .await;
@@ -438,29 +484,35 @@ impl super::PresenceSession {
     pub(crate) fn start_trade_confirmation(
         &self,
         world: crate::world_thread::WorldHandle,
-        actor: (PlayerId, u16, runtime::Outbox),
         peers: TradePeers,
-        settings: (bool, u64),
+        (player, plan): (PlayerId, TradePlan<PlayerId, u128, TradeItemSnapshot>),
+        balance_limit: u64,
     ) {
         let presence = self.presence.clone();
         let wait = self.trade_timeout();
-        self.presence.0.jobs.spawn(async move {
-            run_confirmation(presence, world, actor, peers, (settings.0, settings.1, wait)).await;
-        });
+        let abort_world = world.clone();
+        let trade_id = peers.id;
+        if self
+            .presence
+            .0
+            .jobs
+            .spawn(async move {
+                run_confirmation(presence, world, peers, (player, plan), (balance_limit, wait)).await;
+            })
+            .is_none()
+        {
+            abort_world.abort_trade(player, trade_id);
+        }
     }
 }
 
 async fn run_confirmation(
     presence: super::Presence,
     world: crate::world_thread::WorldHandle,
-    actor: (PlayerId, u16, runtime::Outbox),
     peers: TradePeers,
-    (confirmed, balance_limit, wait): (bool, u64, Duration),
+    (player, plan): (PlayerId, TradePlan<PlayerId, u128, TradeItemSnapshot>),
+    (balance_limit, wait): (u64, Duration),
 ) {
-    let player = actor.0;
-    let Some(plan) = world.confirm_trade(actor, peers.id, confirmed).await else {
-        return;
-    };
     let id = match super::database_deadline(wait, "trade operation id", presence.0.database.new_operation_id()).await {
         Ok(id) => id,
         Err(_) => {
@@ -486,6 +538,9 @@ async fn finish_confirmation(
     loop {
         match result {
             TradeSubmission::Resolved(receipt) => {
+                if peers.lease.as_ref().is_some_and(|lease| lease.is_cancelled()) {
+                    return;
+                }
                 if let Some(packets) = prepared.install(receipt) {
                     world.finish_trade(peers, packets).await;
                 } else {
