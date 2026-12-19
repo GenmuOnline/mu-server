@@ -424,6 +424,14 @@ async fn a_committed_drop_waits_for_its_receipt_without_sending_failure(pool: Pg
     player.client.expect_silence(std::time::Duration::from_secs(6)).await;
     player
         .client
+        .send(Packet::encrypted_short(0x23, &[OPEN_CELL[0], OPEN_CELL[1], 12]).unwrap())
+        .await;
+    player
+        .client
+        .expect_silence(std::time::Duration::from_millis(300))
+        .await;
+    player
+        .client
         .send(Packet::short(0x00, b"Knight\0\0\0\0/move noria\0").unwrap())
         .await;
     assert_eq!(player.client.receive().await.code(), 0x0d);
@@ -439,6 +447,15 @@ async fn a_committed_drop_waits_for_its_receipt_without_sending_failure(pool: Pg
     let b = player.client.receive().await;
     let result = if a.code() == 0x23 { a } else { b };
     assert_eq!(result.as_bytes(), [0xc1, 5, 0x23, 1, 12]);
+    let moves: i64 = sqlx::query_scalar("SELECT count(*) FROM item_history_entries WHERE kind='moved'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(moves, 1);
+    player
+        .client
+        .expect_silence(std::time::Duration::from_millis(300))
+        .await;
 }
 
 async fn wait_for_item_waiters(pool: &PgPool, count: i64) {
