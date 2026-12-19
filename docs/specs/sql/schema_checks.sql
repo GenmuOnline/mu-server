@@ -32,7 +32,10 @@ SET CONSTRAINTS ALL DEFERRED;
 UPDATE items SET character_id = 3, slot = 0 WHERE id = '00000000-0000-7000-8000-000000000002';
 UPDATE items SET character_id = 1, slot = 0 WHERE id = '00000000-0000-7000-8000-000000000003';
 COMMIT;
-UPDATE items SET location = 'equipment', slot = 0 WHERE id = '00000000-0000-7000-8000-000000000001';
+UPDATE items SET location = 'equipment', slot = 11 WHERE id = '00000000-0000-7000-8000-000000000001';
+UPDATE items SET slot = 63 WHERE id = '00000000-0000-7000-8000-000000000003';
+INSERT INTO inventory_catalog_layouts (definition, width, height, client_group, client_number, client_level)
+VALUES ('kris', 1, 2, 0, 0, NULL), ('box_of_kundun_1', 1, 1, 14, 11, 8);
 DO $$ BEGIN ASSERT (SELECT count(*) FROM items) = 3 AND (SELECT count(*) FROM item_options) = 1, 'an item or its option was lost'; END $$;
 BEGIN;      -- create a guild with its master
 INSERT INTO guilds (name, master_character_id, emblem) VALUES ('Wolves', 1, decode(repeat('00', 32), 'hex'));
@@ -62,6 +65,11 @@ INSERT INTO account_roles (account_id, world_id, role, granted_by) VALUES
 
 \echo '-- rejects'
 SELECT pg_temp.must_fail('two items in the same slot', $q$INSERT INTO items (character_id, location, slot, definition, level, durability) VALUES (3, 'inventory', 0, 'kris', 0, 1)$q$, '23505');
+SELECT pg_temp.must_fail('equipment past the last slot', $q$UPDATE items SET slot = 12 WHERE location = 'equipment'$q$, '23514');
+SELECT pg_temp.must_fail('inventory past the last slot', $q$UPDATE items SET slot = 64 WHERE location = 'inventory'$q$, '23514');
+SELECT pg_temp.must_fail('a negative equipment slot', $q$UPDATE items SET slot = -1 WHERE location = 'equipment'$q$, '23514');
+SELECT pg_temp.must_fail('a negative inventory slot', $q$UPDATE items SET slot = -1 WHERE location = 'inventory'$q$, '23514');
+SELECT pg_temp.must_fail('a footprint wider than the inventory', $q$UPDATE inventory_catalog_layouts SET width = 9 WHERE definition = 'kris'$q$, '23514');
 SELECT pg_temp.must_fail('an item on the floor', $q$UPDATE items SET location = 'floor' WHERE character_id = 1$q$, '23514');
 SELECT pg_temp.must_fail('an item without a slot', $q$UPDATE items SET slot = NULL WHERE character_id = 1$q$, '23502');
 SELECT pg_temp.must_fail('an item without an owner', $q$UPDATE items SET character_id = NULL WHERE character_id = 1$q$, '23502');

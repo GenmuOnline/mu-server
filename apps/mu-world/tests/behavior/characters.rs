@@ -136,6 +136,43 @@ async fn the_list_has_one_record_per_character_in_the_order_of_their_places(pool
 }
 
 #[sqlx::test]
+async fn the_list_keeps_the_character_and_equipment_when_a_backpack_item_is_unknown(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "list-unknown-backpack-item", "", |config| config).await;
+    let mut knight = Player::login(&running, "Player", false).await;
+    create(&mut knight.client, b"Tester", 1, 1).await;
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'inventory', 0, 'unknown_blade', 0, 18 FROM characters WHERE name = 'Tester'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let reply = list(&mut knight.client).await;
+    assert_eq!(reply.as_bytes()[6], 1);
+    expect_record(&reply.as_bytes()[7..], 0, b"Tester", 1, (0x20, SMALL_AXE_EQUIPMENT));
+}
+
+#[sqlx::test]
+async fn the_list_keeps_the_character_when_equipment_is_unknown(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "list-unknown-equipped-item", "", |config| config).await;
+    let mut client = signed_in(&running).await;
+    create(&mut client, b"Alba", 0, 1).await;
+    create(&mut client, b"Tester", 1, 1).await;
+    sqlx::query("UPDATE items SET definition = 'unknown_blade'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let reply = list(&mut client).await;
+    assert_eq!(reply.as_bytes()[6], 2);
+    expect_record(&reply.as_bytes()[7..41], 0, b"Alba", 1, (0, EMPTY_EQUIPMENT));
+    expect_record(&reply.as_bytes()[41..], 1, b"Tester", 1, (0x20, EMPTY_EQUIPMENT));
+}
+
+#[sqlx::test]
 async fn a_name_that_the_client_cannot_read_does_not_hide_other_characters(pool: PgPool) {
     account(&pool, "Player").await;
     let running = start(&pool, "unencodable-list-entry", "", |config| config).await;

@@ -25,6 +25,13 @@ pub enum ItemSlot {
 }
 
 impl ItemSlot {
+    pub(crate) fn is_in_bounds(self) -> bool {
+        match self {
+            Self::Equipment(index) => index < 12,
+            Self::Inventory(index) => index < 64,
+        }
+    }
+
     pub(crate) fn location(self) -> &'static str {
         match self {
             Self::Equipment(_) => "equipment",
@@ -201,6 +208,12 @@ pub(crate) async fn insert_item(
     character: CharacterId,
     item: &NewItem,
 ) -> Result<ItemId, StorageError> {
+    if !item.slot.is_in_bounds() {
+        return Err(StorageError::Failed(format!(
+            "create_item: invalid slot {:?}",
+            item.slot
+        )));
+    }
     let id = sqlx::query_scalar!(
         r#"WITH created AS (
                INSERT INTO items (character_id, location, slot, definition, level, durability)

@@ -120,6 +120,43 @@ fn list_and_live_appearance_use_their_respective_companion_and_set_flags() {
     assert_eq!(appearance_equipment(&equipment).unwrap(), appearance[10..27]);
 }
 
+#[test]
+fn live_appearance_encodes_an_excellent_flag_for_each_hand_and_armor_slot() {
+    let definition = example_definition(0, 16);
+    let instance = example_instance(&definition, 0, 1, &[(OptionKind::Excellent, 0x21)]);
+    let item = Item {
+        definition: &definition,
+        instance: &instance,
+    };
+    let flags = [0x04, 0x02, 0x80, 0x40, 0x20, 0x10, 0x08, 0, 0, 0, 0, 0];
+    for (slot, flag) in flags.into_iter().enumerate() {
+        let mut equipment = [None; 12];
+        equipment[slot] = Some(item);
+        assert_eq!(appearance_equipment(&equipment).unwrap()[9], flag, "slot {slot}");
+    }
+}
+
+#[test]
+fn live_appearance_combines_excellent_flags_while_selection_marks_the_companion() {
+    let definition = example_definition(0, 16);
+    let instance = example_instance(&definition, 0, 1, &[(OptionKind::Excellent, 1)]);
+    let companion = example_definition(13, 1);
+    let companion_instance = example_instance(&companion, 0, 1, &[]);
+    let item = Item {
+        definition: &definition,
+        instance: &instance,
+    };
+    let mut equipment = [None; 12];
+    equipment[0] = Some(item);
+    equipment[6] = Some(item);
+    equipment[8] = Some(Item {
+        definition: &companion,
+        instance: &companion_instance,
+    });
+    assert_eq!(list_equipment(&equipment).unwrap()[9], 1);
+    assert_eq!(appearance_equipment(&equipment).unwrap()[9], 0x0C);
+}
+
 fn worn_definitions() -> [ItemDefinition; 6] {
     [(0, 16), (7, 16), (8, 16), (9, 1), (10, 16), (13, 1)].map(|(group, number)| example_definition(group, number))
 }

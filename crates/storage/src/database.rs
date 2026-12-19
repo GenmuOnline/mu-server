@@ -71,6 +71,8 @@ impl Database {
     pub async fn migrate(&self) -> Result<(), StorageError> {
         let mut connection = self.pool.acquire().await.map_err(|error| classify("migrate", &error))?;
         require_supported_version(connection.server_version_num())?;
+        // A failed or cancelled SQLx migration can leave the session's advisory lock held.
+        connection.close_on_drop();
         sqlx::migrate!("./migrations")
             .run_direct(None, &mut *connection, false)
             .await

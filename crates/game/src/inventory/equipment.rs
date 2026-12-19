@@ -51,9 +51,27 @@ pub fn validate_equipment(
     equipment: &[Option<EquipmentItem<'_>>; 12],
     wearer: &Wearer<'_>,
 ) -> Result<(), EquipmentError> {
+    validate_layout(equipment, |slot, item| validate_piece(slot, item, wearer))
+}
+
+/// Validates saved equipment for restoration, allowing level and attribute requirements to be unmet.
+pub fn validate_saved_equipment(
+    equipment: &[Option<EquipmentItem<'_>>; 12],
+    wearer: &Wearer<'_>,
+) -> Result<(), EquipmentError> {
+    validate_layout(equipment, |slot, item| match validate_piece(slot, item, wearer) {
+        Err(EquipmentError::UnmetRequirements(_)) => Ok(()),
+        result => result,
+    })
+}
+
+fn validate_layout<'a>(
+    equipment: &[Option<EquipmentItem<'a>>; 12],
+    check_piece: impl Fn(u8, EquipmentItem<'a>) -> Result<(), EquipmentError>,
+) -> Result<(), EquipmentError> {
     for (slot, item) in (0..12).zip(equipment) {
         if let Some(item) = item {
-            validate_piece(slot, *item, wearer)?;
+            check_piece(slot, *item)?;
         }
     }
     validate_hands(equipment[0], equipment[1])
