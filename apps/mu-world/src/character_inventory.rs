@@ -26,7 +26,13 @@ pub(crate) struct CharacterInventory {
     pub(crate) backpack: Inventory<ItemId>,
     pub(crate) zen: u64,
     pub(crate) pending: Option<InventoryOperation>,
-    pub(crate) ground_pending: bool,
+    pub(crate) ground_pending: Option<GroundRequestKind>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GroundRequestKind {
+    Drop,
+    PickUp,
 }
 
 pub(crate) struct CharacterItem {
@@ -61,6 +67,10 @@ pub(crate) enum InventoryLoadError {
 }
 
 impl CharacterInventory {
+    pub(crate) fn ground_is_pending(&self) -> bool {
+        self.ground_pending.is_some()
+    }
+
     pub(crate) fn load(catalog: Arc<ItemCatalog>, stored: StoredInventory) -> Result<Self, InventoryLoadError> {
         let mut slots = BTreeMap::new();
         let mut seen = HashSet::new();
@@ -88,7 +98,7 @@ impl CharacterInventory {
             backpack,
             zen: stored.zen,
             pending: None,
-            ground_pending: false,
+            ground_pending: None,
         })
     }
 
