@@ -1,0 +1,46 @@
+message = "ContainerItems"
+direction = "server-to-client"
+header = "C2"
+code = 0x31
+status = "verified"
+sent_when = "El servidor muestra el contenido de la tienda o del baúl."
+effect = "La grilla 0 contiene entradas de posición superior izquierda y siete bytes de ítem; el contexto de la ventana distingue tienda y baúl."
+evidence = ["GameServer protocol.cpp:3007-3048", "MuRet Client/src/game/Protocol/Npc/NpcWindows.cpp:61-95"]
+
+[[field]]
+at = 4
+type = "u8"
+name = "grid"
+
+[[field]]
+at = 5
+type = "u8"
+name = "count"
+
+[[field]]
+at = 6
+type = "list"
+name = "items"
+count = "count"
+stride = 8
+
+  [[field.each]]
+  at = 0
+  type = "u8"
+  name = "slot"
+
+  [[field.each]]
+  at = 1
+  type = "bytes"
+  name = "item"
+  length = 7
+
+[[example]]
+source = "Ejemplo construido de tienda vacía desde los campos observados."
+bytes = "C2 00 06 31 00 00"
+value = { grid = 0, items = [] }
+
+[[example]]
+source = "Ejemplo construido de grilla compartida desde los campos observados."
+bytes = "C2 00 0E 31 00 01 08 21 0B 2C 00 00 70 00"
+value = { grid = 0, items = [{ slot = 8, item = [0x21, 0x0B, 0x2C, 0, 0, 0x70, 0] }] }
