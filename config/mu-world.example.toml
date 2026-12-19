@@ -8,7 +8,9 @@ ground_item_lifetime_seconds = 120 # ordinary dropped player items
 
 generation = "../generations/season-1" # relative to this file
 # content_settings = "season-1-settings.toml" # optional overrides, also relative to this file
+
 # vip_profile = "vip.toml"       # optional [vip] catalog overrides, relative to this file
+
 # required_vip = "gold"         # optional package required for admission
 
 [client]
