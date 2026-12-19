@@ -128,9 +128,9 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 
 **Archivos.** Nuevo `crates/game/src/inventory.rs`, `crates/game/src/lib.rs` y `crates/game/tests/inventory.rs`. Puede empezar con tamaños extraídos de la tarea 1.
 
-- [ ] Probar equipo 0–11 separado de la mochila 12–75, mochila 8 × 8, baúl 8 × 15 y oferta 8 × 4. Usar los bordes 67, 68 y 19 de la evidencia, la última celda de cada grilla, tamaño cero y coordenadas fuera de rango.
-- [ ] Colocar, retirar y mover por identidad. Validar todas las celdas antes de cambiar el estado. Al desplazar un objeto sobre parte de su propio rectángulo, comprobar solo el solapamiento con otros objetos. Rechazar posiciones corruptas al reconstruir desde filas.
-- [ ] Verificar con `cargo test --locked -p game --test inventory` que una operación rechazada conserva origen, destino y recuento. Repetir la carga en distinto orden.
+- [x] Probar equipo 0–11 separado de la mochila 12–75, mochila 8 × 8, baúl 8 × 15 y oferta 8 × 4. Usar los bordes 67, 68 y 19 de la evidencia, la última celda de cada grilla, tamaño cero y coordenadas fuera de rango.
+- [x] Colocar, retirar y mover por identidad. Validar todas las celdas antes de cambiar el estado. Al desplazar un objeto sobre parte de su propio rectángulo, comprobar solo el solapamiento con otros objetos. Rechazar posiciones corruptas al reconstruir desde filas.
+- [x] Verificar con `cargo test --locked -p game --test inventory` que una operación rechazada conserva origen, destino y recuento. Repetir la carga en distinto orden.
 
 ### 9. Obtener los atributos y los bytes de cada ejemplar
 
