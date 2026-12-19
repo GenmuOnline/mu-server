@@ -241,3 +241,19 @@ fn configured_npcs_are_on_walkable_cells_on_both_maps() {
         assert!(generation.maps[&npc.map].terrain.can_walk(npc.cell));
     }
 }
+
+#[test]
+fn example_shops_offer_plain_full_durability_gear_at_client_prices() {
+    let generation = load_season();
+    for key in ["lorencia", "noria"] {
+        let shop = &generation.shops[key];
+        for (slot, name, durability, price) in [(0, "kris", 20, 240), (1, "small_axe", 18, 84)] {
+            let entry = &shop.entries[&slot];
+            assert_eq!(entry.item.definition.0, name);
+            assert_eq!(entry.item.level, 0);
+            assert!(entry.item.options.is_empty());
+            assert_eq!(entry.item.durability, durability);
+            assert_eq!(entry.buy_price, price);
+        }
+    }
+}
