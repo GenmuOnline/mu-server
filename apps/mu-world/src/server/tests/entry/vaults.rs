@@ -1,6 +1,6 @@
 use protocol::Packet;
-use protocol::profiles::webzen_1_02i::game::Notice;
 use protocol::profiles::webzen_1_02i::game::{MoveItem, MoveItemResult, VaultZenRequest, VaultZenResult};
+use protocol::profiles::webzen_1_02i::game::{Notice, VaultPinAction};
 use sqlx::PgPool;
 use tokio::time::{Duration, timeout};
 
@@ -142,6 +142,63 @@ async fn zen_deposits_and_withdrawals_use_the_selected_vault_and_charge_the_obse
     drop(traveler);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn vault_pin_actions_unlock_and_set_pin_with_verified_personal_code(
+    pool: PgPool,
+) -> TestResult<()> {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut traveler = login(address, "Player", 1).await;
+    send(&mut traveler, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(&mut traveler).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    sqlx::query("UPDATE characters SET position_x = 147, position_y = 145 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await?;
+    select_knight(&mut traveler).await?;
+    receive_npc_view_if_present(&mut traveler).await;
+    send(&mut traveler, Packet::encrypted_short(0x30, &2_u16.to_be_bytes())?).await;
+    expect_vault_open(&mut traveler, 0).await?;
+
+    send(
+        &mut traveler,
+        VaultPinAction {
+            action: 0,
+            pin: 1234,
+            personal_code: vec![0; 10],
+        }
+        .write()?,
+    )
+    .await;
+    assert_pin_reply(&mut traveler, 0).await?;
+    send(
+        &mut traveler,
+        VaultPinAction {
+            action: 1,
+            pin: 4321,
+            personal_code: b"1234567\0\0\0".to_vec(),
+        }
+        .write()?,
+    )
+    .await;
+    assert_pin_reply(&mut traveler, 0x0c).await?;
+    let pin: Option<i16> = sqlx::query_scalar("SELECT pin FROM vaults JOIN accounts ON accounts.id = vaults.account_id WHERE accounts.login_name = 'Player' AND position = 0")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(pin, Some(4321));
+
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn assert_pin_reply(client: &mut Wire, result: u8) -> TestResult<()> {
+    let packet = receive_stage(client, "vault PIN action").await;
+    let reply =
+        protocol::profiles::webzen_1_02i::game::VaultPinResult::read(&packet)?.ok_or("expected vault PIN result")?;
+    assert_eq!(reply.result, result);
     Ok(())
 }
 
