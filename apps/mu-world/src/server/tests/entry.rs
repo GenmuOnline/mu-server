@@ -167,6 +167,19 @@ async fn start_with_admission(
     assert!(config.client.obfuscation);
     config.client.listen = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
     let (database, run) = announced_world(&pool, &config).await?;
+    let mut generation = config.load_generation()?;
+    let layouts: Vec<_> = generation
+        .items
+        .definitions()
+        .map(|item| storage::InventoryCatalogLayout {
+            definition: &item.key.0,
+            size: item.size,
+            client_group: item.client.group,
+            client_number: item.client.number,
+            client_level: item.client.level,
+        })
+        .collect();
+    database.register_inventory_catalog(&layouts).await?;
     let storage::NewAccount::Created(account) = database
         .create_account("Player", credentials::PASSWORD_HASH, credentials::PERSONAL_CODE_HASH)
         .await?
@@ -176,7 +189,6 @@ async fn start_with_admission(
     database
         .create_account("Other", credentials::PASSWORD_HASH, credentials::PERSONAL_CODE_HASH)
         .await?;
-    let mut generation = config.load_generation()?;
     let moves = GameServices::prepare_moves(&config, &generation)?;
     // Make the walking acknowledgement mark a completed step.
     for map in generation.maps.values_mut() {

@@ -735,7 +735,7 @@ pub(crate) struct PresenceSession {
 }
 
 pub(crate) enum Resume {
-    Resumed(PlayerId, SharedInventory),
+    Resumed(PlayerId, SharedInventory, u16),
     Missing,
     Unavailable,
 }
@@ -869,7 +869,7 @@ impl PresenceSession {
         let Some(inventory_packet) = resume_inventory(&played.inventory) else {
             return Resume::Unavailable;
         };
-        let resumed = Resume::Resumed(played.player, played.inventory.clone());
+        let resumed = Resume::Resumed(played.player, played.inventory.clone(), played.character.level);
         let cuts = self.presence.0.cuts.clone();
         // A cancelled request can still be preparing packets on the simulation thread.
         let cancelled = self.link.gone.child_token();

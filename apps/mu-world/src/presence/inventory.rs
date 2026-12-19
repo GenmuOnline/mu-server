@@ -157,7 +157,7 @@ impl Presence {
     }
 
     pub(super) async fn reconcile_inventory(&self, played: &Played) -> Option<Resolution> {
-        if played.inventory.state.lock().ok()?.ground_is_pending() {
+        if played.inventory.state.lock().ok()?.economic_operation_is_pending() {
             return None;
         }
         let Some(operation) = played.inventory.state.lock().ok()?.pending.clone() else {
@@ -257,7 +257,7 @@ fn prepare(played: &Played, request: &MoveItem, locked: bool) -> Option<DropPlan
         instance: source.instance,
     })
     .ok()?;
-    if !matches_cursor(&request.item, &bytes) || state.pending.is_some() || state.ground_is_pending() {
+    if !matches_cursor(&request.item, &bytes) || state.pending.is_some() || state.economic_operation_is_pending() {
         return None;
     }
     let character = &played.character;

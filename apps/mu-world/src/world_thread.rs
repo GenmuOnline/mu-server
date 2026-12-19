@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use game::{Arrival, Cell, Direction, EnterError, Fact, MapNumber, Path, PlayerId, World};
 use protocol::{Packet, TextEncoding};
 use runtime::Outbox;
+use storage::VaultPosition;
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 use crate::session::PlayerSlot;
@@ -112,6 +113,13 @@ pub enum ToWorld {
         control: VaultControl,
         reply: oneshot::Sender<bool>,
     },
+    VaultAction {
+        player: PlayerId,
+        world: WorldHandle,
+        player_index: u16,
+        require_unlocked: bool,
+        reply: oneshot::Sender<Option<VaultWindowLease>>,
+    },
     Position {
         player: PlayerId,
         reply: oneshot::Sender<PlayerPosition>,
@@ -150,6 +158,7 @@ impl ToWorld {
             Self::Shop(_) => "shop transaction",
             Self::TalkToNpc { .. } => "talk to npc",
             Self::VaultControl { .. } => "vault interaction",
+            Self::VaultAction { .. } => "vault operation",
             Self::Position { .. } => "position",
             Self::StopForExit { .. } => "stop for exit",
             Self::Relocation(_) => "relocation",
@@ -257,8 +266,49 @@ impl WorldHandle {
         player_index: u16,
         npc_index: u16,
         packets: Vec<Packet>,
+        position: VaultPosition,
+        unlocked: bool,
+        has_pin: bool,
     ) -> bool {
-        self.vault_control(player, player_index, VaultControl::Publish { npc_index, packets })
+        self.vault_control(
+            player,
+            player_index,
+            VaultControl::Publish {
+                npc_index,
+                packets,
+                position,
+                unlocked,
+                has_pin,
+            },
+        )
+        .await
+    }
+
+    pub(crate) async fn reserve_vault_action(
+        &self,
+        player: PlayerId,
+        player_index: u16,
+        require_unlocked: bool,
+    ) -> Option<VaultWindowLease> {
+        let (reply, result) = oneshot::channel();
+        self.send(ToWorld::VaultAction {
+            player,
+            world: self.clone(),
+            player_index,
+            require_unlocked,
+            reply,
+        })
+        .ok()?;
+        result.await.ok().flatten()
+    }
+
+    pub(crate) async fn set_vault_unlocked(&self, player: PlayerId, player_index: u16, unlocked: bool) -> bool {
+        self.vault_control(player, player_index, VaultControl::SetUnlocked { unlocked })
+            .await
+    }
+
+    pub(crate) async fn check_vault_open(&self, player: PlayerId, player_index: u16, require_unlocked: bool) -> bool {
+        self.vault_control(player, player_index, VaultControl::CheckOpen { require_unlocked })
             .await
     }
 
@@ -510,28 +560,83 @@ pub enum NpcTalkResult {
 pub enum VaultControl {
     ReserveSelection,
     FinishSelection,
-    Publish { npc_index: u16, packets: Vec<Packet> },
-    CancelOpen { npc_index: u16 },
+    Publish {
+        npc_index: u16,
+        packets: Vec<Packet>,
+        position: VaultPosition,
+        unlocked: bool,
+        has_pin: bool,
+    },
+    SetUnlocked {
+        unlocked: bool,
+    },
+    CheckOpen {
+        require_unlocked: bool,
+    },
+    CancelOpen {
+        npc_index: u16,
+    },
 }
 
 enum NpcInteraction {
     Shop(ActiveShop),
     VaultOpening { npc: u16 },
-    VaultOpen { npc: u16 },
+    VaultOpen(ActiveVault),
+}
+
+struct ActiveVault {
+    npc: u16,
+    position: VaultPosition,
+    unlocked: bool,
+    has_pin: bool,
+    valid: Arc<AtomicBool>,
+}
+
+impl Drop for ActiveVault {
+    fn drop(&mut self) {
+        self.valid.store(false, Ordering::Release);
+    }
+}
+
+pub struct VaultWindowLease {
+    movement: u64,
+    player: PlayerId,
+    world: WorldHandle,
+    valid: Arc<AtomicBool>,
+    pub(crate) position: VaultPosition,
+    pub(crate) unlocked: bool,
+    pub(crate) has_pin: bool,
+}
+
+impl VaultWindowLease {
+    pub(crate) fn is_current(&self) -> bool {
+        self.valid.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn guard(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.valid)
+    }
+}
+
+impl Drop for VaultWindowLease {
+    fn drop(&mut self) {
+        let _ = self.world.release_ground_movement(self.player, self.movement);
+    }
 }
 
 impl NpcInteraction {
     fn key(&self) -> u16 {
         match self {
             Self::Shop(shop) => shop.npc,
-            Self::VaultOpening { npc } | Self::VaultOpen { npc } => *npc,
+            Self::VaultOpening { npc } => *npc,
+            Self::VaultOpen(vault) => vault.npc,
         }
     }
 
     fn shop(&self) -> Option<&ActiveShop> {
         match self {
             Self::Shop(shop) => Some(shop),
-            Self::VaultOpening { .. } | Self::VaultOpen { .. } => None,
+            Self::VaultOpening { .. } | Self::VaultOpen(_) => None,
         }
     }
 }
@@ -715,7 +820,9 @@ impl Simulation {
                 slot,
                 reply,
             }) => self.reserve_shop((player, world), index, slot, reply),
-            message @ (ToWorld::TalkToNpc { .. } | ToWorld::VaultControl { .. }) => self.handle_vault_message(message),
+            message @ (ToWorld::TalkToNpc { .. } | ToWorld::VaultControl { .. } | ToWorld::VaultAction { .. }) => {
+                self.handle_vault_message(message)
+            }
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
@@ -744,6 +851,16 @@ impl Simulation {
                 control,
                 reply,
             } => reply_if_present(reply, Some(self.vault_control(player, player_index, control))),
+            ToWorld::VaultAction {
+                player,
+                world,
+                player_index,
+                require_unlocked,
+                reply,
+            } => reply_if_present(
+                reply,
+                Some(self.reserve_vault_action((player, world), player_index, require_unlocked)),
+            ),
             _ => {}
         }
     }
@@ -850,7 +967,13 @@ impl Simulation {
                 connection.vault_selecting = false;
                 reserved
             }
-            VaultControl::Publish { npc_index, packets } => {
+            VaultControl::Publish {
+                npc_index,
+                packets,
+                position,
+                unlocked,
+                has_pin,
+            } => {
                 if !reachable_vault
                     || !matches!(connection.interaction, Some(NpcInteraction::VaultOpening { npc }) if npc == npc_index)
                     || connection.vault_selecting
@@ -858,7 +981,13 @@ impl Simulation {
                     return false;
                 }
                 if connection.outbox.push_all(packets).is_ok() {
-                    connection.interaction = Some(NpcInteraction::VaultOpen { npc: npc_index });
+                    connection.interaction = Some(NpcInteraction::VaultOpen(ActiveVault {
+                        npc: npc_index,
+                        position,
+                        unlocked,
+                        has_pin,
+                        valid: Arc::new(AtomicBool::new(true)),
+                    }));
                     true
                 } else {
                     false
@@ -872,7 +1001,58 @@ impl Simulation {
                     false
                 }
             }
+            VaultControl::SetUnlocked { unlocked } => {
+                if let Some(NpcInteraction::VaultOpen(vault)) = &mut connection.interaction {
+                    vault.unlocked = unlocked;
+                    true
+                } else {
+                    false
+                }
+            }
+            VaultControl::CheckOpen { require_unlocked } => match &connection.interaction {
+                Some(NpcInteraction::VaultOpen(vault)) => !require_unlocked || vault.unlocked,
+                _ => false,
+            },
         }
+    }
+
+    fn reserve_vault_action(
+        &mut self,
+        actor: (PlayerId, WorldHandle),
+        index: u16,
+        require_unlocked: bool,
+    ) -> Option<VaultWindowLease> {
+        let (player, world) = actor;
+        let Some(Client {
+            attachment: Attachment::Online(connection),
+            ..
+        }) = self.clients.get(&player)
+        else {
+            return None;
+        };
+        if connection.index != index || connection.outbox.is_closed() {
+            return None;
+        }
+        let Some(NpcInteraction::VaultOpen(vault)) = connection.interaction.as_ref() else {
+            return None;
+        };
+        if require_unlocked && !vault.unlocked {
+            return None;
+        }
+        let position = vault.position;
+        let unlocked = vault.unlocked;
+        let has_pin = vault.has_pin;
+        let valid = Arc::clone(&vault.valid);
+        let movement = self.hold_ground_player(player, index)?;
+        Some(VaultWindowLease {
+            movement,
+            player,
+            world,
+            valid,
+            position,
+            unlocked,
+            has_pin,
+        })
     }
 
     fn npc_command(&mut self, player: PlayerId, index: u16, command: NpcCommand) {
@@ -895,7 +1075,7 @@ impl Simulation {
             NpcCommand::CloseVault => {
                 if matches!(
                     connection.interaction,
-                    Some(NpcInteraction::VaultOpening { .. } | NpcInteraction::VaultOpen { .. })
+                    Some(NpcInteraction::VaultOpening { .. } | NpcInteraction::VaultOpen(_))
                 ) {
                     connection.interaction = None;
                 }
