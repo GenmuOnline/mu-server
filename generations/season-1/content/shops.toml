@@ -1,5 +1,7 @@
 # Example stock and raw purchase prices are configured choices, not reconstructed stock.
+
 # Tooltip prices require compatible client configuration.
+
 # Resale uses its own item pricing policy and is not derived from rounded buy prices.
 [[shop]]
 key = "lorencia"

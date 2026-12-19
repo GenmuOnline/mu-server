@@ -20,13 +20,7 @@ pub enum PriceError {
     Overflow,
 }
 
-/// Returns buy and sell prices for plain, level-zero ordinary gear at full durability.
-///
-/// This does not classify catalog entries or support options, upgrades, or partial durability.
-/// Callers must establish that the item's source category uses this formula.
-///
-/// # Errors
-/// Returns an error if an intermediate exceeds the signed source arithmetic range.
+/// Caller must classify plain +0 gear at full durability; rejects arithmetic overflow and does not price variants.
 pub fn plain_gear_price(base_level: u16, kind: GearKind) -> Result<(u32, u32), PriceError> {
     let base = i32::from(base_level);
     let cube = (base + 40)
@@ -41,10 +35,7 @@ pub fn plain_gear_price(base_level: u16, kind: GearKind) -> Result<(u32, u32), P
     Ok((round(raw), round(raw / 3)))
 }
 
-/// Returns buy and sell prices for a nonzero fixed source price, regardless of durability.
-///
-/// # Errors
-/// Returns an error if the price is zero or exceeds the signed source field.
+/// Prices a nonzero fixed amount independently of durability; rejects values outside the signed source range.
 pub fn fixed_price(price: u32) -> Result<(u32, u32), PriceError> {
     if price == 0 {
         return Err(PriceError::ZeroFixedPrice);
