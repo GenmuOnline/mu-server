@@ -17,6 +17,74 @@ use tokio_util::sync::CancellationToken;
 const WAIT: Duration = Duration::from_secs(3);
 
 #[tokio::test]
+async fn a_ground_reservation_holds_only_its_players_movement_until_released() {
+    let mut server = Server::start().await;
+    let (alice, _alice_socket) = server.enter("Alice", 1).await;
+    let (bob, _bob_socket) = server.enter("Bobby", 2).await;
+    let held = server
+        .world
+        .reserve_ground_drop(alice, 1, 42, Cell { x: 141, y: 74 })
+        .await
+        .unwrap();
+    for (player, player_index) in [(alice, 1), (bob, 2)] {
+        server
+            .world
+            .send(ToWorld::TurnFrom {
+                player,
+                player_index,
+                facing: Direction::South,
+            })
+            .unwrap();
+    }
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    assert_eq!(server.world.position(alice).await.unwrap().facing, Direction::NorthEast);
+    assert_eq!(server.world.position(bob).await.unwrap().facing, Direction::South);
+    server.world.release_ground_movement(alice, held.movement).unwrap();
+    server
+        .world
+        .send(ToWorld::TurnFrom {
+            player: alice,
+            player_index: 1,
+            facing: Direction::South,
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::from_millis(50))).unwrap();
+    assert_eq!(server.world.position(alice).await.unwrap().facing, Direction::South);
+    assert!(server.world.finish_ground_drop(held.reservation, None).await);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ground_packets_follow_confirmed_drop_and_pickup() {
+    let mut server = Server::start().await;
+    let (alice, mut alice_socket) = server.enter("Alice", 1).await;
+    let (_bob, mut bob_socket) = server.enter("Bobby", 2).await;
+    read_bytes(&mut alice_socket, 49).await;
+    read_bytes(&mut bob_socket, 49).await;
+    let drop = server
+        .world
+        .reserve_ground_drop(alice, 1, 42, Cell { x: 141, y: 74 })
+        .await
+        .unwrap();
+    assert!(timeout(Duration::from_millis(100), bob_socket.read_u8()).await.is_err());
+    assert!(server.world.finish_ground_drop(drop.reservation, Some([1; 7])).await);
+    let appearance = read_bytes(&mut bob_socket, 16).await;
+    assert_eq!(&appearance[..9], &[0xc2, 0, 16, 0x20, 1, 0x80, 0, 141, 74]);
+    read_bytes(&mut alice_socket, 16).await;
+    server.world.release_ground_movement(alice, drop.movement).unwrap();
+    let pickup = server
+        .world
+        .reserve_ground_pickup(alice, 1, drop.reservation.key)
+        .await
+        .unwrap();
+    assert!(server.world.finish_ground_pickup(pickup.reservation, true).await);
+    let disappearance = read_bytes(&mut bob_socket, 7).await;
+    assert_eq!(disappearance, [0xc2, 0, 7, 0x21, 1, 0, 0]);
+    server.world.release_ground_movement(alice, pickup.movement).unwrap();
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn standing_turns_and_walks_share_the_pending_movement_budget() {
     let mut server = Server::start().await;
     let (alice, _socket, outbox) = server.enter_with_outbox("Alice", 1).await;

@@ -169,6 +169,9 @@ impl Simulation {
         let connection = self.bound_connection(&snapshot.target)?;
         self.world.validate_arrival(map, cell).ok()?;
         let player = snapshot.target.identity.player;
+        if self.ground_holds.contains_key(&player) {
+            return None;
+        }
         self.world.facing(player)?;
         let destination = Location {
             map,

@@ -1,0 +1,239 @@
+use game::{Cell, GroundDropReservation, GroundPickupReservation, PlayerId};
+use tokio::sync::oneshot;
+
+use super::{Attachment, Simulation, ToWorld, WorldGone, WorldHandle};
+
+#[derive(Clone, Copy, Debug)]
+pub struct GroundDropLease {
+    pub reservation: GroundDropReservation,
+    pub movement: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct GroundPickupLease {
+    pub reservation: GroundPickupReservation,
+    pub movement: u64,
+}
+
+pub enum GroundCommand {
+    Drop {
+        player: PlayerId,
+        index: u16,
+        item: u128,
+        cell: Cell,
+        reply: oneshot::Sender<GroundDropLease>,
+    },
+    PickUp {
+        player: PlayerId,
+        index: u16,
+        key: u16,
+        reply: oneshot::Sender<GroundPickupLease>,
+    },
+    Release {
+        player: PlayerId,
+        ticket: u64,
+    },
+    FinishDrop {
+        reservation: GroundDropReservation,
+        bytes: Option<[u8; 7]>,
+        reply: oneshot::Sender<bool>,
+    },
+    FinishPickUp {
+        reservation: GroundPickupReservation,
+        committed: bool,
+        reply: oneshot::Sender<bool>,
+    },
+}
+
+impl WorldHandle {
+    pub async fn reserve_ground_drop(
+        &self,
+        player: PlayerId,
+        index: u16,
+        item: u128,
+        cell: Cell,
+    ) -> Option<GroundDropLease> {
+        let (reply, received) = oneshot::channel();
+        self.send(ToWorld::Ground(GroundCommand::Drop {
+            player,
+            index,
+            item,
+            cell,
+            reply,
+        }))
+        .ok()?;
+        received.await.ok()
+    }
+
+    pub async fn reserve_ground_pickup(&self, player: PlayerId, index: u16, key: u16) -> Option<GroundPickupLease> {
+        let (reply, received) = oneshot::channel();
+        self.send(ToWorld::Ground(GroundCommand::PickUp {
+            player,
+            index,
+            key,
+            reply,
+        }))
+        .ok()?;
+        received.await.ok()
+    }
+
+    pub fn release_ground_movement(&self, player: PlayerId, ticket: u64) -> Result<(), WorldGone> {
+        self.send(ToWorld::Ground(GroundCommand::Release { player, ticket }))
+    }
+
+    pub async fn finish_ground_drop(&self, reservation: GroundDropReservation, bytes: Option<[u8; 7]>) -> bool {
+        let (reply, received) = oneshot::channel();
+        if self
+            .send(ToWorld::Ground(GroundCommand::FinishDrop {
+                reservation,
+                bytes,
+                reply,
+            }))
+            .is_err()
+        {
+            return false;
+        }
+        received.await.unwrap_or(false)
+    }
+
+    pub async fn finish_ground_pickup(&self, reservation: GroundPickupReservation, committed: bool) -> bool {
+        let (reply, received) = oneshot::channel();
+        if self
+            .send(ToWorld::Ground(GroundCommand::FinishPickUp {
+                reservation,
+                committed,
+                reply,
+            }))
+            .is_err()
+        {
+            return false;
+        }
+        received.await.unwrap_or(false)
+    }
+}
+
+impl Simulation {
+    pub(super) fn handle_ground(&mut self, command: GroundCommand) {
+        match command {
+            GroundCommand::Drop {
+                player,
+                index,
+                item,
+                cell,
+                reply,
+            } => self.reserve_drop(player, index, (item, cell), reply),
+            GroundCommand::PickUp {
+                player,
+                index,
+                key,
+                reply,
+            } => self.reserve_pickup(player, index, key, reply),
+            GroundCommand::Release { player, ticket } => self.release_ground_hold(player, ticket),
+            GroundCommand::FinishDrop {
+                reservation,
+                bytes,
+                reply,
+            } => {
+                let _ = reply.send(self.finish_drop(reservation, bytes));
+            }
+            GroundCommand::FinishPickUp {
+                reservation,
+                committed,
+                reply,
+            } => {
+                let _ = reply.send(self.finish_pickup(reservation, committed));
+            }
+        }
+    }
+
+    fn hold_ground_player(&mut self, player: PlayerId, index: u16) -> Option<u64> {
+        let client = self.clients.get(&player)?;
+        let Attachment::Online(connection) = &client.attachment else {
+            return None;
+        };
+        if connection.index != index || connection.outbox.is_closed() || self.ground_holds.contains_key(&player) {
+            return None;
+        }
+        self.next_ground_hold = self.next_ground_hold.checked_add(1)?;
+        let ticket = self.next_ground_hold;
+        self.ground_holds.insert(player, ticket);
+        if let Some(pending) = self.pending.remove(&player) {
+            self.movements.release(player, pending.len());
+        }
+        let mut facts = Vec::new();
+        self.world.stop_walking(player, &mut facts);
+        self.send_facts(facts, None);
+        Some(ticket)
+    }
+
+    fn release_ground_hold(&mut self, player: PlayerId, ticket: u64) {
+        if self.ground_holds.get(&player) == Some(&ticket) {
+            self.ground_holds.remove(&player);
+        }
+    }
+
+    fn reserve_drop(
+        &mut self,
+        player: PlayerId,
+        index: u16,
+        (item, cell): (u128, Cell),
+        reply: oneshot::Sender<GroundDropLease>,
+    ) {
+        if reply.is_closed() {
+            return;
+        }
+        let Some(movement) = self.hold_ground_player(player, index) else {
+            return;
+        };
+        let Some(reservation) = self.world.reserve_ground_drop(player, item, cell) else {
+            self.release_ground_hold(player, movement);
+            return;
+        };
+        if reply.send(GroundDropLease { reservation, movement }).is_err() {
+            self.world.cancel_ground_drop(reservation);
+            self.release_ground_hold(player, movement);
+        }
+    }
+
+    fn reserve_pickup(&mut self, player: PlayerId, index: u16, key: u16, reply: oneshot::Sender<GroundPickupLease>) {
+        if reply.is_closed() {
+            return;
+        }
+        let Some(movement) = self.hold_ground_player(player, index) else {
+            return;
+        };
+        let Some(reservation) = self.world.reserve_ground_pickup(player, key) else {
+            self.release_ground_hold(player, movement);
+            return;
+        };
+        if reply.send(GroundPickupLease { reservation, movement }).is_err() {
+            self.world.finish_ground_pickup(reservation, false, &mut Vec::new());
+            self.release_ground_hold(player, movement);
+        }
+    }
+
+    fn finish_drop(&mut self, reservation: GroundDropReservation, bytes: Option<[u8; 7]>) -> bool {
+        let Some(bytes) = bytes else {
+            return self.world.cancel_ground_drop(reservation);
+        };
+        let mut facts = Vec::new();
+        if !self.world.confirm_ground_drop(reservation, &mut facts) {
+            return false;
+        }
+        self.ground_items.insert(reservation.item, bytes);
+        self.send_facts(facts, None);
+        true
+    }
+
+    fn finish_pickup(&mut self, reservation: GroundPickupReservation, committed: bool) -> bool {
+        let mut facts = Vec::new();
+        if !self.world.finish_ground_pickup(reservation, committed, &mut facts) {
+            return false;
+        }
+        if committed {
+            self.ground_items.remove(&reservation.item);
+        }
+        self.send_facts(facts, None);
+        true
+    }
+}
