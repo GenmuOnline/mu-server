@@ -208,6 +208,7 @@ impl PlayingService {
                 slot,
                 outbox,
                 equipment,
+                trade_link: presence.trade_link(),
                 introduce,
                 entered,
             })
@@ -241,6 +242,7 @@ impl PlayingService {
             let inventory = SharedInventory {
                 character: character.id,
                 state: Arc::new(Mutex::new(state)),
+                trade: Arc::default(),
             };
             Ok::<_, InventoryLoadError>((inventory, (packet, zen), equipment))
         })();

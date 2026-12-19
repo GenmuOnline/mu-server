@@ -25,6 +25,58 @@ impl super::Presence {
         link.clone()
     }
 
+    pub(crate) async fn trade_connection_for_test(&self, name: &str) -> Option<(game::PlayerId, u16, runtime::Outbox)> {
+        for account in self.0.accounts.live() {
+            let owner = account.owner.lock().await;
+            let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+                continue;
+            };
+            let playing = link.playing.lock().await;
+            let Some(super::Playing::Active(played)) = playing.as_ref() else {
+                continue;
+            };
+            if played.character.name == name {
+                return Some((played.player, link.player_index, link.outbox.clone()));
+            }
+        }
+        None
+    }
+
+    pub(crate) async fn set_ground_pending_for_test(&self, name: &str, pending: bool) -> bool {
+        for account in self.0.accounts.live() {
+            let owner = account.owner.lock().await;
+            let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+                continue;
+            };
+            let playing = link.playing.lock().await;
+            let Some(super::Playing::Active(played)) = playing.as_ref() else {
+                continue;
+            };
+            if played.character.name == name {
+                played.inventory.state.lock().unwrap().ground_pending = pending;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(crate) async fn trade_reserved_for_test(&self, name: &str) -> Option<bool> {
+        for account in self.0.accounts.live() {
+            let owner = account.owner.lock().await;
+            let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+                continue;
+            };
+            let playing = link.playing.lock().await;
+            let Some(super::Playing::Active(played)) = playing.as_ref() else {
+                continue;
+            };
+            if played.character.name == name {
+                return Some(played.inventory.trade.is_reserved());
+            }
+        }
+        None
+    }
+
     pub(crate) async fn character_request_in_flight_for_test(&self) -> bool {
         self.only_online_link().await.probe.is_busy()
     }

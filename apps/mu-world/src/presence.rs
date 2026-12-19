@@ -757,6 +757,124 @@ pub(crate) enum SaveSettings {
     SessionGone,
 }
 
+#[derive(Clone)]
+pub struct TradeLink(std::sync::Weak<Link>, SessionToken, std::sync::Weak<WorldPresence>);
+
+impl TradeLink {
+    pub(crate) fn same_link(&self, other: &Self) -> bool {
+        std::sync::Weak::ptr_eq(&self.0, &other.0) && self.1 == other.1
+    }
+
+    pub(crate) fn is_online(&self) -> bool {
+        self.0.upgrade().is_some_and(|link| !link.gone.is_cancelled())
+    }
+
+    async fn owns_selection(&self, character: CharacterId, wait: Duration) -> bool {
+        let Some(presence) = self.2.upgrade() else { return false };
+        matches!(
+            tokio::time::timeout(
+                wait,
+                presence.database.owns_selected_character(
+                    storage::InventoryParticipant {
+                        character,
+                        run: presence.run,
+                        token: self.1
+                    },
+                    presence.world_id,
+                )
+            )
+            .await,
+            Ok(Ok(true))
+        )
+    }
+}
+
+pub struct TradeReservation {
+    pub(crate) id: game::trade::TradeId,
+    pub(crate) players: [game::PlayerId; 2],
+    pub(crate) links: [TradeLink; 2],
+    gates: [Arc<crate::character_inventory::TradeGate>; 2],
+}
+
+impl Drop for TradeReservation {
+    fn drop(&mut self) {
+        for gate in &self.gates {
+            gate.release(self.id);
+        }
+    }
+}
+
+impl crate::world_thread::TradePeers {
+    fn current_links(&self) -> Option<(Arc<Link>, Arc<Link>)> {
+        let [first, second] = &self.links;
+        let a = first.0.upgrade()?;
+        let b = second.0.upgrade()?;
+        if Arc::ptr_eq(&a, &b) || first.1 == second.1 || !first.is_online() || !second.is_online() {
+            return None;
+        }
+        Some((a, b))
+    }
+
+    pub async fn reserve(self, wait: Duration) -> Option<TradeReservation> {
+        let (a, b) = self.current_links()?;
+        let [first, second] = &self.links;
+        let (low, high, low_player, high_player, low_link, high_link) = if self.players[0] < self.players[1] {
+            (&a, &b, self.players[0], self.players[1], first, second)
+        } else {
+            (&b, &a, self.players[1], self.players[0], second, first)
+        };
+        let low = tokio::time::timeout(wait, low.playing.lock()).await.ok()?;
+        let high = tokio::time::timeout(wait, high.playing.lock()).await.ok()?;
+        let (low_gate, low_character) = reservable_selection(&low, low_player)?;
+        let (high_gate, high_character) = reservable_selection(&high, high_player)?;
+        if !low_link.owns_selection(low_character, wait).await || !high_link.owns_selection(high_character, wait).await
+        {
+            return None;
+        }
+        if !first.is_online() || !second.is_online() || !reserve_gates(self.id, &low_gate, &high_gate) {
+            return None;
+        }
+        Some(TradeReservation {
+            id: self.id,
+            players: self.players,
+            links: self.links,
+            gates: [low_gate, high_gate],
+        })
+    }
+}
+
+fn reserve_gates(
+    id: game::trade::TradeId,
+    low: &crate::character_inventory::TradeGate,
+    high: &crate::character_inventory::TradeGate,
+) -> bool {
+    if !low.reserve(id) {
+        return false;
+    }
+    if high.reserve(id) {
+        return true;
+    }
+    low.release(id);
+    false
+}
+
+fn reservable_selection(
+    state: &Option<Playing>,
+    player: PlayerId,
+) -> Option<(Arc<crate::character_inventory::TradeGate>, CharacterId)> {
+    let Some(Playing::Active(played)) = state else {
+        return None;
+    };
+    if played.player != player || played.progress.stale.is_completed() || played.progress.stopped.is_cancelled() {
+        return None;
+    }
+    let inventory = played.inventory.state.lock().ok()?;
+    if inventory.pending.is_some() || inventory.ground_pending {
+        return None;
+    }
+    Some((played.inventory.trade.clone(), played.character.id))
+}
+
 pub(crate) struct PresenceSession {
     presence: Presence,
     account: Arc<Account>,
@@ -808,6 +926,10 @@ impl CharacterJobError {
 }
 
 impl PresenceSession {
+    pub(crate) fn trade_link(&self) -> TradeLink {
+        TradeLink(Arc::downgrade(&self.link), self.token, Arc::downgrade(&self.presence.0))
+    }
+
     pub(crate) fn account_id(&self) -> AccountId {
         self.account.id
     }
@@ -908,10 +1030,10 @@ impl PresenceSession {
             .presence
             .0
             .world
-            .reattach(
+            .reattach_for_trade(
                 played.player,
-                self.link.player_index,
-                self.link.outbox.clone(),
+                (self.link.player_index, self.link.outbox.clone()),
+                self.trade_link(),
                 move |position, outbox| {
                     let Some(mut packets) = intro(&played.character, position, inventory_packet) else {
                         return false;

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use game::ClassKey;
@@ -16,10 +17,34 @@ use thiserror::Error;
 
 use crate::profile::items::{Equipment, Item, ItemWireError, inventory_bytes};
 
+#[derive(Default)]
+pub(crate) struct TradeGate(AtomicU64);
+
+impl TradeGate {
+    pub(crate) fn reserve(&self, id: game::trade::TradeId) -> bool {
+        id.reservation_key().is_some_and(|key| {
+            self.0
+                .compare_exchange(0, key, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        })
+    }
+    pub(crate) fn release(&self, id: game::trade::TradeId) -> bool {
+        id.reservation_key().is_some_and(|key| {
+            self.0
+                .compare_exchange(key, 0, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        })
+    }
+    pub(crate) fn is_reserved(&self) -> bool {
+        self.0.load(Ordering::Acquire) != 0
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct SharedInventory {
     pub(crate) character: CharacterId,
     pub(crate) state: Arc<Mutex<CharacterInventory>>,
+    pub(crate) trade: Arc<TradeGate>,
 }
 
 pub(crate) struct CharacterInventory {
@@ -218,5 +243,29 @@ pub(crate) fn wearer<'a>(character: &StoredCharacter, class: &'a ClassKey) -> We
             energy: character.energy,
             command: character.command,
         },
+    }
+}
+
+#[cfg(test)]
+mod trade_reservation_tests {
+    use super::*;
+    use game::trade::TradeBook;
+
+    #[test]
+    fn stale_trade_release_cannot_unlock_a_new_reservation() {
+        let mut book = TradeBook::<u8, u8, ()>::new();
+        book.invite(1, 2, 10).unwrap();
+        let first = book.trade_id(1).unwrap();
+        book.cancel(1).unwrap();
+        book.invite(1, 2, 20).unwrap();
+        let second = book.trade_id(1).unwrap();
+        let gate = TradeGate::default();
+        assert!(gate.reserve(first));
+        assert!(!gate.reserve(second));
+        assert!(gate.release(first));
+        assert!(gate.reserve(second));
+        assert!(!gate.release(first));
+        assert!(gate.is_reserved());
+        assert!(gate.release(second));
     }
 }

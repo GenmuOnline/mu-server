@@ -147,6 +147,9 @@ impl Simulation {
                 })?
             }
         };
+        if self.trades.participants(player).is_some() {
+            return None;
+        }
         let target = client.online_connection()?;
         Some(OnlineTarget {
             name: client.name.clone(),
