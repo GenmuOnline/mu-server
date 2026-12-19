@@ -3,13 +3,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use content::Generation;
+use game::inventory::{Grid, Inventory};
 use game::items::ItemCatalog;
 use game::{Arrival, Cell, ClassKey, EnterError, MapNumber, Path, PlayerId};
 use protocol::profiles::WriteError;
-use protocol::profiles::webzen_1_02i::game::{Notice, QuestState, Walk};
+use protocol::profiles::webzen_1_02i::game::{
+    ContainerItems, Notice, NpcWindow, QuestState, VaultPinResult, VaultZenResult, Walk,
+};
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow, Outbox};
-use storage::{Database, Selection, StorageError, StoredCharacter};
+use storage::{Database, Selection, StorageError, StoredCharacter, VaultOpen, VaultPosition, VaultSelection};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 use tracing::{error, warn};
@@ -38,6 +41,7 @@ pub(crate) struct PlayingService {
     database_timeout: Duration,
     database_notice: Notice,
     encoding: TextEncoding,
+    vault_extra_count: u16,
 }
 
 pub(crate) struct Playing {
@@ -59,6 +63,7 @@ impl PlayingService {
                 text: config.login.database_notice.clone(),
             },
             encoding: config.client.text_encoding,
+            vault_extra_count: config.vaults.extra_count,
         }
     }
 
@@ -257,6 +262,112 @@ impl PlayingService {
         reply(QuestState { count: 0 }.write())
     }
 
+    pub(crate) async fn select_vault(
+        &self,
+        presence: &PresenceSession,
+        player: PlayerId,
+        index: u16,
+        position: u16,
+    ) -> Flow {
+        if !self.world.reserve_vault_selection(player, index).await {
+            return Flow::Ignore;
+        }
+        let selected = presence
+            .select_vault(VaultPosition::new(position), self.vault_extra_count)
+            .await;
+        self.world.finish_vault_selection(player, index).await;
+        self.vault_selection_response(selected, position)
+    }
+
+    pub(crate) async fn open_vault(
+        &self,
+        presence: &PresenceSession,
+        playing: &Playing,
+        index: u16,
+        npc_index: u16,
+    ) -> Flow {
+        let summary = match self
+            .load_vault_summary(presence, playing.player, index, npc_index)
+            .await
+        {
+            Ok(Some(summary)) => summary,
+            Ok(None) => return Flow::Ignore,
+            Err(flow) => return flow,
+        };
+        let packets = match self.vault_packets(playing, summary) {
+            Some(packets) => packets,
+            None => {
+                self.world.cancel_vault_open(playing.player, index, npc_index).await;
+                error!("cannot validate account vault view");
+                return Flow::Ignore;
+            }
+        };
+        self.world
+            .publish_vault(playing.player, index, npc_index, packets)
+            .await;
+        Flow::Ignore
+    }
+
+    fn vault_selection_response(&self, selected: Result<VaultSelection, StorageError>, position: u16) -> Flow {
+        match selected {
+            Ok(VaultSelection::Selected) => notice(format!("Vault {position} selected."), self.encoding),
+            Ok(VaultSelection::PositionUnavailable) => notice("That vault is not available.".to_owned(), self.encoding),
+            Ok(VaultSelection::SessionGone) => Flow::Ignore,
+            Err(_) => {
+                error!("cannot select account vault");
+                reply(self.database_notice.write(self.encoding))
+            }
+        }
+    }
+
+    async fn load_vault_summary(
+        &self,
+        presence: &PresenceSession,
+        player: PlayerId,
+        index: u16,
+        npc_index: u16,
+    ) -> Result<Option<storage::VaultSummary>, Flow> {
+        match presence.open_selected_vault(self.vault_extra_count).await {
+            Ok(VaultOpen::Opened(summary)) => Ok(Some(summary)),
+            Ok(VaultOpen::SessionGone | VaultOpen::PositionUnavailable) => {
+                self.world.cancel_vault_open(player, index, npc_index).await;
+                Ok(None)
+            }
+            Err(_) => {
+                self.world.cancel_vault_open(player, index, npc_index).await;
+                error!("cannot load account vault");
+                Err(reply(self.database_notice.write(self.encoding)))
+            }
+        }
+    }
+
+    fn vault_packets(&self, playing: &Playing, summary: storage::VaultSummary) -> Option<Vec<Packet>> {
+        let state = playing.inventory.state.lock().ok()?;
+        let carried_zen = u32::try_from(state.zen).ok()?;
+        let vault_zen = u32::try_from(summary.zen).ok()?;
+        let _validated_grid = Inventory::<u8>::new(Grid::vault());
+        let window = (NpcWindow { window: 2 }).write().ok()?;
+        let items = (ContainerItems {
+            grid: 0,
+            items: Vec::new(),
+        })
+        .write()
+        .ok()?;
+        let zen = (VaultZenResult {
+            result: 1,
+            vault_zen,
+            character_zen: carried_zen,
+        })
+        .write()
+        .ok()?;
+        let pin = (VaultPinResult {
+            result: u8::from(summary.has_pin),
+        })
+        .write()
+        .ok()?;
+        Some(vec![window, items, zen, pin])
+    }
+
     async fn query<T>(&self, query: impl Future<Output = Result<T, StorageError>>) -> Result<T, Flow> {
         tokio::time::timeout(self.database_timeout, query)
             .await
@@ -269,6 +380,10 @@ impl PlayingService {
                 reply(self.database_notice.write(self.encoding))
             })
     }
+}
+
+fn notice(text: String, encoding: TextEncoding) -> Flow {
+    reply(Notice { text }.write(encoding))
 }
 
 fn reply(packet: Result<Packet, WriteError>) -> Flow {

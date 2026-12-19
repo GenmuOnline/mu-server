@@ -8,6 +8,7 @@ mod jobs;
 mod owners;
 mod probe;
 mod saves;
+mod vault;
 pub(crate) use saves::{TravelDestination, TravelError};
 mod schedule;
 pub(crate) mod shop;

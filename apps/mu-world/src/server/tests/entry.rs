@@ -25,6 +25,7 @@ mod moves;
 mod periodic;
 mod reconcile;
 mod reentry;
+mod vaults;
 
 const WAIT: Duration = Duration::from_secs(10);
 
