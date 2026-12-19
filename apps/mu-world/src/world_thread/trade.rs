@@ -617,6 +617,7 @@ impl Simulation {
         connection.index == index
             && !connection.outbox.is_closed()
             && connection.interaction.is_none()
+            && !connection.vault_selecting
             && connection.relocation.try_lock().is_ok()
             && !self.ground_holds.contains_key(&player)
     }

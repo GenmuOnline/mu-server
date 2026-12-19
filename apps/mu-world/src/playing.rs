@@ -674,7 +674,10 @@ impl PlayingService {
                 .state
                 .lock()
                 .map_err(|_| Flow::Close(CloseReason::Refused))?;
-            if state.economic_operation_is_pending() || state.zen != u64::from(snapshot.carried_zen) {
+            if playing.inventory.trade.is_reserved()
+                || state.economic_operation_is_pending()
+                || state.zen != u64::from(snapshot.carried_zen)
+            {
                 return Err(Flow::Close(CloseReason::Refused));
             }
             state.vault_pending = Some(operation.clone());
@@ -760,7 +763,7 @@ impl PlayingService {
             return None;
         }
         let state = playing.inventory.state.lock().ok()?;
-        if state.pending.is_some() || state.economic_operation_is_pending() {
+        if playing.inventory.trade.is_reserved() || state.pending.is_some() || state.economic_operation_is_pending() {
             return None;
         }
         let carried_zen = contents.carried_zen;

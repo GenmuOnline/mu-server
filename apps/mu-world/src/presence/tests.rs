@@ -68,7 +68,8 @@ impl super::Presence {
                 continue;
             };
             if played.character.name == name {
-                played.inventory.state.lock().unwrap().ground_pending = pending;
+                played.inventory.state.lock().unwrap().ground_pending =
+                    pending.then_some(crate::character_inventory::GroundRequestKind::Drop);
                 return true;
             }
         }

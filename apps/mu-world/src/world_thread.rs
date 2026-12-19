@@ -1181,7 +1181,9 @@ impl Simulation {
     }
 
     fn npc_command(&mut self, player: PlayerId, index: u16, command: NpcCommand) {
-        if self.trades.participants(player).is_some() { return; }
+        if self.trades.participants(player).is_some() {
+            return;
+        }
         let Some(Client {
             attachment: Attachment::Online(connection),
             ..

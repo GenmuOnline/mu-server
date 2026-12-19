@@ -389,7 +389,6 @@ impl GameSession {
             | ClientMessage::TradeConfirm(_)
             | ClientMessage::TradeZenOffer(_)) => self.trade_message(message).await,
             ClientMessage::Chat(chat) => self.chat(&chat.text).await,
-            ClientMessage::Walk(walk) => self.walk(walk).await,
             message @ (ClientMessage::TalkToNpc(_)
             | ClientMessage::CloseShop(_)
             | ClientMessage::CloseVault(_)
@@ -647,7 +646,6 @@ impl GameSession {
             crate::playing::PlayingService::quests()
         } else {
             Flow::Close(CloseReason::BadPacket)
-
         }
     }
 

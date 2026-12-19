@@ -191,6 +191,7 @@ mod tests {
             last_message,
             names,
             count,
+            enqueued_returns: Arc::default(),
         };
         let (send, receive) = oneshot::channel();
         let lease = ShopLease {
