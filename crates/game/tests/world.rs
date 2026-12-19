@@ -162,10 +162,9 @@ fn only_an_in_range_player_can_reserve_and_remove_a_confirmed_item() {
     assert!(world.reserve_ground_pickup(owner, drop.key).is_none());
 }
 
-fn confirmed_test_drop(world: &mut World, owner: PlayerId) -> game::GroundDropReservation {
-    let drop = world.reserve_ground_drop(owner, 42, cell(11, 10)).unwrap();
-    assert!(world.confirm_ground_drop(drop, &mut Vec::new()));
-    drop
+fn confirmed_test_drop(world: &mut World, owner: PlayerId) -> Option<game::GroundDropReservation> {
+    let drop = world.reserve_ground_drop(owner, 42, cell(11, 10))?;
+    world.confirm_ground_drop(drop, &mut Vec::new()).then_some(drop)
 }
 
 #[test]
@@ -173,14 +172,14 @@ fn expiration_and_pickup_reserve_the_exact_same_drop() {
     let mut world = world(3, &[]);
     assert!(world.set_ground_capacity(1));
     let owner = enter(&mut world, "Owner", cell(10, 10));
-    let first = confirmed_test_drop(&mut world, owner);
+    let first = confirmed_test_drop(&mut world, owner).unwrap();
     let pickup = world.reserve_ground_pickup(owner, first.key).unwrap();
     assert!(world.reserve_ground_expiration(first).is_none());
     assert!(world.finish_ground_pickup(pickup, false, &mut Vec::new()));
     let expiration = world.reserve_ground_expiration(first).unwrap();
     assert!(world.reserve_ground_pickup(owner, first.key).is_none());
     assert!(world.finish_ground_pickup(expiration, true, &mut Vec::new()));
-    let replacement = confirmed_test_drop(&mut world, owner);
+    let replacement = confirmed_test_drop(&mut world, owner).unwrap();
     assert_eq!(first.key, replacement.key);
     assert!(world.reserve_ground_expiration(first).is_none());
     assert!(world.reserve_ground_expiration(replacement).is_some());
