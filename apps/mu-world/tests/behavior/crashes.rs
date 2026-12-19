@@ -294,3 +294,234 @@ async fn shop_process_cut_before_commit_preserves_state_with_obfuscation(pool: P
 async fn shop_process_cut_after_commit_recovers_receipt_with_obfuscation(pool: PgPool) {
     after_shop_commit(pool, true).await;
 }
+
+async fn ground_fixture(pool: &PgPool, protected: bool, name: &str) -> (Running, Player, String) {
+    seed(pool, "Player", "Knight", OPEN_CELL).await;
+    let id: String = sqlx::query_scalar("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 2, 20 FROM characters WHERE name = 'Knight' RETURNING id::text").fetch_one(pool).await.unwrap();
+    sqlx::query("INSERT INTO item_options (item_id, definition, rank) VALUES ($1::uuid, 'luck', 1)")
+        .bind(&id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let running = start_test_shop(pool, name, protected).await;
+    let mut player = Player::login(&running, "Player", protected).await;
+    player.select("Knight").await;
+    player.client.receive().await;
+    player.client.receive().await;
+    (running, player, id)
+}
+
+async fn drop_request(player: &mut Player) {
+    player
+        .client
+        .send(protocol::Packet::encrypted_short(0x23, &[OPEN_CELL[0], OPEN_CELL[1], 12]).unwrap())
+        .await;
+}
+
+async fn confirmed_ground_key(player: &mut Player) -> u16 {
+    drop_request(player).await;
+    let a = player.client.receive().await;
+    let b = player.client.receive().await;
+    let (appearance, result) = if a.code() == 0x20 { (a, b) } else { (b, a) };
+    assert_eq!(result.as_bytes(), [0xc1, 5, 0x23, 1, 12]);
+    u16::from_be_bytes([appearance.as_bytes()[5] & 0x7f, appearance.as_bytes()[6]])
+}
+
+async fn ground_location(pool: &PgPool, id: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT location FROM items WHERE id = $1::uuid")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+async fn ground_history(pool: &PgPool, id: &str) -> (i64, i64, i64) {
+    sqlx::query_as("SELECT count(*) FILTER (WHERE kind = 'moved' AND to_ground_run_id IS NOT NULL), count(*) FILTER (WHERE kind = 'moved' AND from_ground_run_id IS NOT NULL), count(*) FILTER (WHERE kind = 'destroyed') FROM item_history_entries WHERE item_id = $1::uuid").bind(id).fetch_one(pool).await.unwrap()
+}
+
+async fn ground_receipts(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM applied_operations WHERE kind = 'ground'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn assert_ground_state(pool: &PgPool, id: &str, expected: (Option<&str>, (i64, i64, i64), i64)) {
+    assert_eq!(ground_location(pool, id).await.as_deref(), expected.0);
+    assert_eq!(ground_history(pool, id).await, expected.1);
+    assert_eq!(ground_receipts(pool).await, expected.2);
+}
+
+async fn ground_run(pool: &PgPool, id: &str) -> String {
+    sqlx::query_scalar("SELECT ground_run_id::text FROM items WHERE id = $1::uuid")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn assert_ground_run(pool: &PgPool, id: &str, run: &str) {
+    assert_eq!(ground_run(pool, id).await, run);
+}
+
+async fn ground_restart(pool: &PgPool, running: &mut Running, protected: bool, name: &str) -> (Running, Player) {
+    kill_shop(running);
+    restart_after_ground_kill(pool, protected, name).await
+}
+
+async fn ground_reentry(player: &mut Player) {
+    player.select("Knight").await;
+    player.client.receive().await;
+    player.client.receive().await;
+}
+
+async fn block_ground_transfer<'a>(
+    pool: &'a PgPool,
+    player: &mut Player,
+    packet: protocol::Packet,
+) -> sqlx::Transaction<'a, sqlx::Postgres> {
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE applied_operations IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    player.client.send(packet).await;
+    wait_for_shop_write(pool).await;
+    lock
+}
+
+async fn kill_and_release(world: &mut Running, lock: sqlx::Transaction<'_, sqlx::Postgres>) {
+    kill_shop(world);
+    lock.commit().await.unwrap();
+}
+
+async fn ground_before_drop(pool: PgPool, protected: bool) {
+    let (mut world, mut player, id) = ground_fixture(&pool, protected, "ground-before-drop").await;
+    let packet = protocol::Packet::encrypted_short(0x23, &[OPEN_CELL[0], OPEN_CELL[1], 12]).unwrap();
+    let lock = block_ground_transfer(&pool, &mut player, packet).await;
+    kill_and_release(&mut world, lock).await;
+    assert_ground_state(&pool, &id, (Some("inventory"), (0, 0, 0), 0)).await;
+    let (_next, mut returned) = restart_after_ground_kill(&pool, protected, "ground-before-drop-restart").await;
+    ground_reentry(&mut returned).await;
+    assert_ground_state(&pool, &id, (Some("inventory"), (0, 0, 0), 0)).await;
+}
+
+async fn restart_after_ground_kill(pool: &PgPool, protected: bool, name: &str) -> (Running, Player) {
+    let next = start_test_shop(pool, name, protected).await;
+    tokio::time::timeout(WAIT, async {
+        while session_count(pool).await != 0 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    wait_shop_listener(&next).await;
+    let player = Player::login(&next, "Player", protected).await;
+    (next, player)
+}
+
+async fn wait_ground_location(pool: &PgPool, id: &str, expected: &str) {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if ground_location(pool, id).await.as_deref() == Some(expected) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("ground transfer committed");
+}
+
+async fn ground_after_drop(pool: PgPool, protected: bool) {
+    let (mut world, mut player, id) = ground_fixture(&pool, protected, "ground-after-drop").await;
+    drop_request(&mut player).await;
+    wait_ground_location(&pool, &id, "ground").await;
+    assert_ground_state(&pool, &id, (Some("ground"), (1, 0, 0), 1)).await;
+    let (_next, mut returned) = ground_restart(&pool, &mut world, protected, "ground-after-drop-restart").await;
+    ground_reentry(&mut returned).await;
+    assert_ground_state(&pool, &id, (None, (1, 0, 1), 1)).await;
+}
+
+async fn block_ground_pickup<'a>(
+    pool: &'a PgPool,
+    player: &mut Player,
+    key: u16,
+) -> sqlx::Transaction<'a, sqlx::Postgres> {
+    let packet = protocol::Packet::encrypted_short(0x22, &key.to_be_bytes()).unwrap();
+    block_ground_transfer(pool, player, packet).await
+}
+
+async fn ground_before_pickup(pool: PgPool, protected: bool) {
+    let (mut world, mut player, id) = ground_fixture(&pool, protected, "ground-before-pickup").await;
+    let key = confirmed_ground_key(&mut player).await;
+    let run = ground_run(&pool, &id).await;
+    let lock = block_ground_pickup(&pool, &mut player, key).await;
+    kill_and_release(&mut world, lock).await;
+    assert_abandoned_pickup(&pool, &id, &run, protected).await;
+}
+
+async fn assert_abandoned_pickup(pool: &PgPool, id: &str, run: &str, protected: bool) {
+    assert_ground_state(pool, id, (Some("ground"), (1, 0, 0), 1)).await;
+    assert_ground_run(pool, id, run).await;
+    let (_next, mut returned) = restart_after_ground_kill(pool, protected, "ground-before-pickup-restart").await;
+    ground_reentry(&mut returned).await;
+    assert_ground_state(pool, id, (None, (1, 0, 1), 1)).await;
+}
+
+async fn ground_after_pickup(pool: PgPool, protected: bool) {
+    let (mut world, mut player, id) = ground_fixture(&pool, protected, "ground-after-pickup").await;
+    let key = confirmed_ground_key(&mut player).await;
+    player
+        .client
+        .send(protocol::Packet::encrypted_short(0x22, &key.to_be_bytes()).unwrap())
+        .await;
+    wait_ground_location(&pool, &id, "inventory").await;
+    assert_ground_state(&pool, &id, (Some("inventory"), (1, 1, 0), 2)).await;
+    let (_next, mut returned) = ground_restart(&pool, &mut world, protected, "ground-after-pickup-restart").await;
+    ground_reentry(&mut returned).await;
+    assert_picked_item(&pool, &id).await;
+    assert_ground_state(&pool, &id, (Some("inventory"), (1, 1, 0), 2)).await;
+}
+
+async fn assert_picked_item(pool: &PgPool, id: &str) {
+    let row: (String, i16, i16, i32, String, i16) = sqlx::query_as("SELECT i.id::text, i.slot, i.level, i.durability, o.definition, o.rank FROM items i JOIN item_options o ON o.item_id = i.id WHERE i.location = 'inventory'").fetch_one(pool).await.unwrap();
+    assert_eq!(row, (id.to_owned(), 0, 2, 20, "luck".into(), 1));
+}
+
+#[sqlx::test]
+async fn ground_cut_before_drop(pool: PgPool) {
+    ground_before_drop(pool, false).await;
+}
+#[sqlx::test]
+async fn ground_cut_after_drop(pool: PgPool) {
+    ground_after_drop(pool, false).await;
+}
+#[sqlx::test]
+async fn ground_cut_before_pickup(pool: PgPool) {
+    ground_before_pickup(pool, false).await;
+}
+#[sqlx::test]
+async fn ground_cut_after_pickup(pool: PgPool) {
+    ground_after_pickup(pool, false).await;
+}
+#[cfg(feature = "obfuscation")]
+#[sqlx::test]
+async fn ground_cut_before_drop_protected(pool: PgPool) {
+    ground_before_drop(pool, true).await;
+}
+#[cfg(feature = "obfuscation")]
+#[sqlx::test]
+async fn ground_cut_after_drop_protected(pool: PgPool) {
+    ground_after_drop(pool, true).await;
+}
+#[cfg(feature = "obfuscation")]
+#[sqlx::test]
+async fn ground_cut_before_pickup_protected(pool: PgPool) {
+    ground_before_pickup(pool, true).await;
+}
+#[cfg(feature = "obfuscation")]
+#[sqlx::test]
+async fn ground_cut_after_pickup_protected(pool: PgPool) {
+    ground_after_pickup(pool, true).await;
+}
