@@ -14,7 +14,7 @@
 
 ## Prioridades
 
-- **Trabajo inmediato · [MUna](https://github.com/GenmuOnline/mu-server/pull/116).** Empezar por [S1](https://github.com/GenmuOnline/mu-server/blob/6050171ca1990987aa18d0c0d4944ba0816155f7/docs/specs/planes/2026-12-18-muna.md#s1--resolver-en-memoria-los-premios-de-todas-las-clases), la validación de entregas en memoria en `mu-server`. El motor y su repositorio quedan para un paso posterior.
+- **[MUna](muna.md).** El motor vive en su propio repositorio. `mu-world` ya lo usa para `/move` y S1 integró la preparación de entregas en memoria. El [plan](planes/2026-12-18-muna.md) sigue con los módulos de kits, el reset por mundo y los contratos posteriores.
 - **[Backlog de generaciones](backlog.md).** Temporadas originales de Webzen y mundos personalizados que combinan contenido de distintas temporadas, con [extensiones para un cliente propio](backlog.md#cliente-propio-con-extensiones-dentro-de-una-generación).
 
 ## Por tema
@@ -31,7 +31,7 @@
 | MUna · Reglas por mundo | [Decisiones y estado](muna.md#decisiones-y-estado) · [Diseño](muna.md) · [Plan por PR](planes/2026-12-18-muna.md) · [Fuentes y pruebas](evidencia/muna.md) · [Resets en varios mundos](evidencia/resets-mundos-rapidos.md) |
 | Librerías que ahorran trabajo, por etapa | [librerias.md](librerias.md) |
 | Administradores y GM | [administradores.md](administradores.md) |
-| Ítems | [items.md](items.md) |
+| Ítems | [items.md](items.md) · [Chaos Mix](chaos-mix.md) · [Plan de mezclas](planes/chaos-mix.md) |
 | Propuesta de reglas de ítems por servidor | [contratos-lua-items.md](contratos-lua-items.md) |
 | Base de datos y nombres | [base-de-datos.md](base-de-datos.md), [nombres.md](nombres.md), [`sql/`](sql) |
 | Qué se toma del 1.02i y qué no | [que-se-rescata.md](que-se-rescata.md) |
