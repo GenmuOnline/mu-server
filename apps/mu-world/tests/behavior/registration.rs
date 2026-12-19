@@ -128,6 +128,38 @@ async fn registration_waits_for_ground_cleanup(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn restart_clears_only_previous_ground_on_the_restarting_world(pool: PgPool) {
+    let database = database_of(&pool).await;
+    let old = live_world(&database, "Old", SETTINGS.takeover_after).await;
+    let other = WorldAnnouncement {
+        id: WorldId::new(1),
+        ..announcement("Other")
+    };
+    database.announce_world(&other, SETTINGS.takeover_after).await.unwrap();
+    crate::world::seed(&pool, "Player", "Knight", crate::world::OPEN_CELL).await;
+    sqlx::query("INSERT INTO items (location, ground_world_id, ground_run_id, ground_map, ground_x, ground_y, definition, level, durability) SELECT 'ground', id, run_id, 0, 10, 10, 'kris', 0, 20 FROM worlds").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name='Knight'").execute(&pool).await.unwrap();
+    database.retire_world(WORLD, old).await.unwrap();
+    let mut running = start(&database, Presence::CLOSED);
+    wait_for(&mut running, Registration::Registered).await;
+    let remaining: Vec<(String, Option<i16>)> =
+        sqlx::query_as("SELECT location, ground_world_id FROM items ORDER BY location")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(remaining, [("ground".into(), Some(1)), ("inventory".into(), None)]);
+    let cleanup: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM item_history_entries WHERE kind='destroyed' AND from_ground_world_id=0",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(cleanup, 1);
+    running.shutdown.cancel();
+    assert_eq!(running.task.await.unwrap(), Outcome::Stopped);
+}
+
+#[sqlx::test]
 async fn the_world_stays_closed_when_ground_cleanup_fails(pool: PgPool) {
     let database = database_of(&pool).await;
     sqlx::query("ALTER TABLE items RENAME TO unavailable_items")

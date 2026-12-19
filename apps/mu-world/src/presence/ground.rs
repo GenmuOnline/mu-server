@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use game::Cell;
 use game::inventory::{CharacterSlot, Grid, Size};
 use game::items::ItemInstance;
@@ -8,9 +10,10 @@ use storage::{
     InventoryParticipant, ItemId, ItemPosition, ItemSlot, OperationId, StoredItem,
 };
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
-use super::{Played, Playing, Presence, PresenceSession, SessionToken, database_deadline};
+use super::{Link, Played, Playing, Presence, PresenceSession, SessionToken, database_deadline};
 use crate::character_inventory::{CharacterInventory, item_instance};
 use crate::profile::items::{Item, inventory_bytes};
 use crate::world_thread::{GroundDropLease, GroundPickupLease};
@@ -44,6 +47,13 @@ struct ConfirmedGround {
     outcome: InventoryOutcome,
     inventories: Vec<storage::StoredInventory>,
     item: Option<GroundItem>,
+}
+
+struct GroundAttempt {
+    token: SessionToken,
+    index: u16,
+    cancel: CancellationToken,
+    released: oneshot::Sender<()>,
 }
 
 impl Request {
@@ -95,14 +105,23 @@ impl PresenceSession {
         let presence = self.presence.clone();
         let token = self.token;
         let (reply, result) = oneshot::channel();
-        let outbox = self.link.outbox.clone();
+        let (released, movement_released) = oneshot::channel();
+        let cancel = CancellationToken::new();
+        let link = self.link.clone();
         let work_request = request.clone();
         let work_played = played.clone();
+        let attempt = GroundAttempt {
+            token,
+            index,
+            cancel: cancel.clone(),
+            released,
+        };
         let task = self.presence.0.jobs.spawn(async move {
-            let (flow, applied) = presence.run_ground(&work_played, token, index, &work_request).await;
-            if reply.send(flow).is_err() && applied {
-                outbox.close();
+            let (flow, _) = presence.run_ground(&work_played, &work_request, attempt).await;
+            if let Err(flow) = reply.send(flow) {
+                deliver_late(&link, &work_played, flow).await;
             }
+            clear_pending(&work_played);
         });
         if task.is_none() {
             clear_pending(&played);
@@ -111,7 +130,11 @@ impl PresenceSession {
         drop(playing);
         match tokio::time::timeout(wait, result).await {
             Ok(Ok(flow)) => flow,
-            _ => request.refused(),
+            _ => {
+                cancel.cancel();
+                let _ = tokio::time::timeout(wait, movement_released).await;
+                Flow::Reply(Vec::new())
+            }
         }
     }
 }
@@ -141,15 +164,46 @@ fn invalidate_inventory(played: &Played) {
         .progress
         .stale
         .call_once(|| warn!(character = %played.character.name, "discarding unresolved inventory projection"));
-    clear_pending(played);
+}
+
+async fn deliver_late(link: &Link, played: &Played, flow: Flow) {
+    let playing = link.playing.lock().await;
+    let same = matches!(playing.as_ref(), Some(Playing::Active(current)) if Arc::ptr_eq(&current.progress, &played.progress))
+        && !link.gone.is_cancelled();
+    if !same {
+        link.outbox.close();
+        return;
+    }
+    match flow {
+        Flow::Reply(packets) => {
+            let _ = link.outbox.push_all(packets);
+        }
+        Flow::Close(_) => link.outbox.close(),
+        Flow::Ignore => {}
+    }
 }
 
 impl Presence {
-    async fn run_ground(&self, played: &Played, token: SessionToken, index: u16, request: &Request) -> (Flow, bool) {
-        let Some((lease, plan, operation)) = self.prepare_ground(played, index, request).await else {
-            clear_pending(played);
+    async fn run_ground(&self, played: &Played, request: &Request, attempt: GroundAttempt) -> (Flow, bool) {
+        let Some((lease, plan, operation)) = self.prepare_ground(played, attempt.index, request).await else {
+            let _ = attempt.released.send(());
             return (request.refused(), false);
         };
+        self.attempt_ground(played, &plan, &operation, (&attempt.cancel, attempt.token))
+            .await;
+        let _ = self.0.world.release_ground_movement(played.player, lease.movement());
+        let _ = attempt.released.send(());
+        self.resolve_ground(played, request, PendingGround { lease, plan, operation })
+            .await
+    }
+
+    async fn attempt_ground(
+        &self,
+        played: &Played,
+        plan: &ItemPlan,
+        operation: &GroundOperation,
+        (cancel, token): (&CancellationToken, SessionToken),
+    ) {
         let participant = InventoryParticipant {
             character: played.character.id,
             run: self.0.run,
@@ -158,21 +212,22 @@ impl Presence {
         let query = self
             .0
             .database
-            .apply_ground_operation(&operation, participant, |inventory, ground| {
+            .apply_ground_operation(operation, participant, |inventory, ground| {
                 played
                     .inventory
                     .state
                     .lock()
                     .is_ok_and(|state| state.matches(inventory))
-                    && ground_matches(&operation, &plan.instance, ground)
+                    && ground_matches(operation, &plan.instance, ground)
             });
-        let attempted = database_deadline(self.0.limits.database_timeout, "ground transfer", query).await;
-        if let Err(error) = &attempted {
+        let attempted = cancellable_attempt(
+            cancel,
+            database_deadline(self.0.limits.database_timeout, "ground transfer", query),
+        )
+        .await;
+        if let Some(Err(error)) = &attempted {
             warn!(%error, id = ?operation.id, "resolving ground transfer");
         }
-        let _ = self.0.world.release_ground_movement(played.player, lease.movement());
-        self.resolve_ground(played, request, PendingGround { lease, plan, operation })
-            .await
     }
 
     async fn prepare_ground(
@@ -311,7 +366,6 @@ impl Presence {
 
     async fn uncommitted_ground(&self, played: &Played, request: &Request, pending: PendingGround) -> (Flow, bool) {
         if self.settle_ground(pending.lease, &pending.plan, false, false).await {
-            clear_pending(played);
             return (request.refused(), false);
         }
         invalidate_inventory(played);
@@ -339,32 +393,36 @@ impl Presence {
             .as_ref()
             .is_some_and(|item| ground_instance(item) == Some(plan.instance.clone()));
         let inventory_matches = confirmed_inventory(&inventories, &plan, &lease);
-        let projected = self.replace_inventory(played, inventories).is_some();
+        let projected = self.replace_inventory(played, inventories);
         let coherent = match &lease {
             Lease::Drop(_) => here && exact,
             Lease::PickUp(_) => !here,
         };
         let publish_here = here && (!matches!(&lease, Lease::Drop(_)) || exact);
         let settled = self.settle_ground(lease, &plan, applied, publish_here).await;
-        if !projected || !settled || (applied && (!coherent || !inventory_matches)) {
+        if projected.is_none()
+            || !settled
+            || (applied && (!coherent || !inventory_matches))
+            || (!applied && projected == Some(false))
+        {
             invalidate_inventory(played);
             return (Flow::Close(CloseReason::Refused), true);
         }
-        clear_pending(played);
         (request.response(plan.wire_slot, plan.bytes, applied), applied)
     }
 
-    fn replace_inventory(&self, played: &Played, inventories: Vec<storage::StoredInventory>) -> Option<()> {
+    fn replace_inventory(&self, played: &Played, inventories: Vec<storage::StoredInventory>) -> Option<bool> {
         let stored = inventories
             .into_iter()
             .find(|inventory| inventory.character == played.character.id)?;
         let mut state = played.inventory.state.lock().ok()?;
+        let unchanged = state.matches(&stored);
         let mut latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
         latest.restored_equipment(&played.character).ok()?;
         self.refresh_equipment(played, &state, &latest)?;
         latest.ground_pending = true;
         *state = latest;
-        Some(())
+        Some(unchanged)
     }
 
     async fn settle_ground(&self, lease: Lease, plan: &ItemPlan, applied: bool, here: bool) -> bool {
@@ -380,6 +438,17 @@ impl Presence {
                     .await
             }
         }
+    }
+}
+
+async fn cancellable_attempt<T>(
+    cancel: &CancellationToken,
+    attempt: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => None,
+        result = attempt => Some(result),
     }
 }
 

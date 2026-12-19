@@ -1,4 +1,4 @@
-use game::{Cell, GroundDropReservation, GroundPickupReservation, PlayerId};
+use game::{Cell, Fact, GroundDropReservation, GroundPickupReservation, PlayerId};
 use tokio::sync::oneshot;
 
 use super::{Attachment, Simulation, ToWorld, WorldGone, WorldHandle};
@@ -152,11 +152,7 @@ impl Simulation {
     }
 
     fn hold_ground_player(&mut self, player: PlayerId, index: u16) -> Option<u64> {
-        let client = self.clients.get(&player)?;
-        let Attachment::Online(connection) = &client.attachment else {
-            return None;
-        };
-        if connection.index != index || connection.outbox.is_closed() || self.ground_holds.contains_key(&player) {
+        if !self.can_hold_ground_player(player, index) {
             return None;
         }
         self.next_ground_hold = self.next_ground_hold.checked_add(1)?;
@@ -165,10 +161,29 @@ impl Simulation {
         if let Some(pending) = self.pending.remove(&player) {
             self.movements.release(player, pending.len());
         }
+        let was_walking = self.world.is_walking(player);
         let mut facts = Vec::new();
         self.world.stop_walking(player, &mut facts);
+        if was_walking && let Some(position) = self.position(player) {
+            facts.push(Fact::Walking {
+                to: player,
+                who: player,
+                target: position.cell,
+                facing: position.facing,
+            });
+        }
         self.send_facts(facts, None);
         Some(ticket)
+    }
+
+    fn can_hold_ground_player(&self, player: PlayerId, index: u16) -> bool {
+        let Some(client) = self.clients.get(&player) else {
+            return false;
+        };
+        let Attachment::Online(connection) = &client.attachment else {
+            return false;
+        };
+        connection.index == index && !connection.outbox.is_closed() && !self.ground_holds.contains_key(&player)
     }
 
     fn release_ground_hold(&mut self, player: PlayerId, ticket: u64) {
@@ -184,14 +199,14 @@ impl Simulation {
         (item, cell): (u128, Cell),
         reply: oneshot::Sender<GroundDropLease>,
     ) {
-        if reply.is_closed() {
+        if reply.is_closed() || !self.can_hold_ground_player(player, index) {
             return;
         }
-        let Some(movement) = self.hold_ground_player(player, index) else {
+        let Some(reservation) = self.world.reserve_ground_drop(player, item, cell) else {
             return;
         };
-        let Some(reservation) = self.world.reserve_ground_drop(player, item, cell) else {
-            self.release_ground_hold(player, movement);
+        let Some(movement) = self.hold_ground_player(player, index) else {
+            self.world.cancel_ground_drop(reservation);
             return;
         };
         if reply.send(GroundDropLease { reservation, movement }).is_err() {
@@ -201,19 +216,18 @@ impl Simulation {
     }
 
     fn reserve_pickup(&mut self, player: PlayerId, index: u16, key: u16, reply: oneshot::Sender<GroundPickupLease>) {
-        if reply.is_closed() {
+        if reply.is_closed() || !self.can_hold_ground_player(player, index) {
             return;
         }
-        let Some(movement) = self.hold_ground_player(player, index) else {
-            return;
-        };
         let Some(reservation) = self.world.reserve_ground_pickup(player, key) else {
-            self.release_ground_hold(player, movement);
             return;
         };
         let Some(item) = self.ground_instances.get(&reservation.item).cloned() else {
             self.world.finish_ground_pickup(reservation, false, &mut Vec::new());
-            self.release_ground_hold(player, movement);
+            return;
+        };
+        let Some(movement) = self.hold_ground_player(player, index) else {
+            self.world.finish_ground_pickup(reservation, false, &mut Vec::new());
             return;
         };
         if reply

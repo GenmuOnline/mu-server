@@ -282,6 +282,15 @@ impl World {
         Some((number, map.players.get(player)?.cell))
     }
 
+    /// Reports whether the player has a scheduled movement step.
+    pub fn is_walking(&self, player: PlayerId) -> bool {
+        self.player_maps
+            .get(player)
+            .and_then(|number| self.maps.get(number))
+            .and_then(|map| map.players.get(player))
+            .is_some_and(|player| player.walk.due().is_some())
+    }
+
     /// Checks the requested ground cell against the player's current map terrain.
     pub fn can_drop_at(&self, player: PlayerId, cell: Cell) -> bool {
         self.player_maps
