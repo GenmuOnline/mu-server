@@ -8,6 +8,7 @@ pub mod items;
 mod npc;
 pub mod shop;
 mod terrain;
+pub mod trade;
 mod vault;
 mod view;
 mod walk;

@@ -1,0 +1,19 @@
+message = "TradeItemRemove"
+direction = "server-to-client"
+header = "C1"
+code = 0x38
+exact_length = true
+status = "inferred"
+sent_when = "Durante una interacción de comercio entre jugadores."
+effect = "Retira el lugar indicado de la oferta del otro jugador."
+evidence = ["https://github.com/ealujan/modern-mu-client-season-1/blob/c77d67685a08d25aa81f528038be4cc948518fd8/Client/src/game/Social/In/SocialReplies.cpp"]
+
+[[field]]
+at = 3
+type = "u8"
+name = "slot"
+
+[[example]]
+source = "Ejemplo construido a partir de https://github.com/ealujan/modern-mu-client-season-1/blob/c77d67685a08d25aa81f528038be4cc948518fd8/Client/src/game/Social/In/SocialReplies.cpp; no es una captura."
+bytes = "C1 04 38 1F"
+value = { slot = 31 }

@@ -169,7 +169,12 @@ fn mark_pending(played: &Played, open: bool, kind: GroundRequestKind) -> GroundS
             GroundStart::Refused
         };
     }
-    if !open || played.progress.stale.is_completed() || state.pending.is_some() || state.vault_pending.is_some() {
+    if !open
+        || played.progress.stale.is_completed()
+        || played.inventory.trade.is_reserved()
+        || state.pending.is_some()
+        || state.economic_operation_is_pending()
+    {
         return GroundStart::Refused;
     }
     state.ground_pending = Some(kind);

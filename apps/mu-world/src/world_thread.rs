@@ -11,6 +11,7 @@ use runtime::Outbox;
 use storage::{VaultPosition, VaultSummary};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
+pub use crate::presence::{TradeLink, TradeReservation};
 use crate::session::PlayerSlot;
 
 mod delivery;
@@ -18,12 +19,15 @@ mod ground;
 mod movement;
 mod relocation;
 pub(crate) mod shop;
+mod trade;
+mod trade_offers;
 use delivery::Deliveries;
 pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 pub use shop::ShopCommand;
 use shop::{ActiveShop, ShopSnapshot};
+pub use trade::{TradeBalanceCandidate, TradeCommand, TradeItemCandidate, TradeItemSnapshot, TradePeers};
 
 /// Commits the player's presence before publishing their initial packets.
 pub type Introduction<T> = Box<dyn FnOnce(T, &Outbox) -> bool + Send>;
@@ -60,6 +64,7 @@ pub enum ToWorld {
         slot: PlayerSlot,
         outbox: Outbox,
         equipment: [u8; 17],
+        trade_link: TradeLink,
         introduce: Introduction<PlayerId>,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
     },
@@ -76,6 +81,7 @@ pub enum ToWorld {
         player: PlayerId,
         player_index: u16,
         outbox: Outbox,
+        trade_link: Option<TradeLink>,
         introduce: Introduction<PlayerPosition>,
         attached: oneshot::Sender<PlayerPosition>,
     },
@@ -99,6 +105,7 @@ pub enum ToWorld {
         changes: Vec<[u8; 7]>,
     },
     Ground(GroundCommand),
+    Trade(TradeCommand),
     Npc(NpcRequest),
     Shop(ShopCommand),
     TalkToNpc {
@@ -154,6 +161,7 @@ impl ToWorld {
             Self::TurnFrom { .. } => "standing turn",
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Ground(_) => "ground interaction",
+            Self::Trade(_) => "trade",
             Self::Npc(_) => "npc interaction",
             Self::Shop(_) => "shop transaction",
             Self::TalkToNpc { .. } => "talk to npc",
@@ -182,6 +190,7 @@ pub struct WorldLimits {
     pub pending_messages_per_player: NonZeroUsize,
     pub messages_per_player_per_turn: NonZeroUsize,
     pub text_encoding: TextEncoding,
+    pub trade_invite_duration: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -198,6 +207,8 @@ pub struct WorldHandle {
     last_message: watch::Receiver<&'static str>,
     names: watch::Receiver<Vec<String>>,
     count: watch::Receiver<u32>,
+    #[cfg(all(test, feature = "obfuscation"))]
+    enqueued_returns: Arc<AtomicU64>,
 }
 
 impl WorldHandle {
@@ -378,17 +389,46 @@ impl WorldHandle {
         outbox: Outbox,
         introduce: impl FnOnce(PlayerPosition, &Outbox) -> bool + Send + 'static,
     ) -> Option<PlayerPosition> {
+        self.reattach_inner(player, (player_index, outbox), None, introduce)
+            .await
+    }
+
+    pub(crate) async fn reattach_for_trade(
+        &self,
+        player: PlayerId,
+        connection: (u16, Outbox),
+        link: TradeLink,
+        introduce: impl FnOnce(PlayerPosition, &Outbox) -> bool + Send + 'static,
+    ) -> Option<PlayerPosition> {
+        self.reattach_inner(player, connection, Some(link), introduce).await
+    }
+
+    async fn reattach_inner(
+        &self,
+        player: PlayerId,
+        (player_index, outbox): (u16, Outbox),
+        trade_link: Option<TradeLink>,
+        introduce: impl FnOnce(PlayerPosition, &Outbox) -> bool + Send + 'static,
+    ) -> Option<PlayerPosition> {
         let (_request, introduce) = pending_introduction(introduce);
         let (attached, position) = oneshot::channel();
         self.send(ToWorld::Reattach {
             player,
             player_index,
             outbox,
+            trade_link,
             introduce,
             attached,
         })
         .ok()?;
+        #[cfg(all(test, feature = "obfuscation"))]
+        self.enqueued_returns.fetch_add(1, Ordering::Release);
         position.await.ok()
+    }
+
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) fn enqueued_returns(&self) -> u64 {
+        self.enqueued_returns.load(Ordering::Acquire)
     }
 
     /// The number of completed turns.
@@ -445,6 +485,8 @@ pub(crate) fn spawn_world_with_shops(
         turns: Arc::clone(&turns),
         names,
         count,
+        #[cfg(all(test, feature = "obfuscation"))]
+        enqueued_returns: Arc::default(),
     };
     let simulation = Simulation {
         handling,
@@ -457,6 +499,9 @@ pub(crate) fn spawn_world_with_shops(
         ground_items: BTreeMap::new(),
         ground_instances: BTreeMap::new(),
         ground_holds: BTreeMap::new(),
+        trades: game::trade::TradeBook::new(),
+        trade_reservations: BTreeMap::new(),
+        trade_invitations: BTreeMap::new(),
         next_ground_hold: 0,
         pending: BTreeMap::new(),
         now: Duration::ZERO,
@@ -527,6 +572,7 @@ struct JoiningOutput {
     index: VisibleIndex,
     outbox: Outbox,
     equipment: [u8; 17],
+    trade_link: Option<TradeLink>,
 }
 
 impl JoiningOutput {
@@ -535,6 +581,7 @@ impl JoiningOutput {
             index,
             outbox,
             equipment,
+            trade_link: None,
         }
     }
 }
@@ -665,6 +712,7 @@ struct Connection {
     relocation: Arc<Mutex<()>>,
     interaction: Option<NpcInteraction>,
     vault_selecting: bool,
+    trade_link: Option<TradeLink>,
 }
 
 impl Connection {
@@ -675,6 +723,7 @@ impl Connection {
             relocation: Arc::default(),
             interaction: None,
             vault_selecting: false,
+            trade_link: None,
         }
     }
 
@@ -728,6 +777,9 @@ struct Simulation {
     ground_items: BTreeMap<u128, [u8; 7]>,
     ground_instances: BTreeMap<u128, ground::GroundInstance>,
     ground_holds: BTreeMap<PlayerId, u64>,
+    trades: game::trade::TradeBook<PlayerId, u128, TradeItemSnapshot>,
+    trade_reservations: BTreeMap<PlayerId, TradeReservation>,
+    trade_invitations: BTreeMap<PlayerId, trade::PublishedInvitation>,
     next_ground_hold: u64,
     pending: BTreeMap<PlayerId, VecDeque<Movement>>,
     now: Duration,
@@ -823,14 +875,14 @@ impl Simulation {
                 slot,
                 outbox,
                 equipment,
+                trade_link,
                 introduce,
                 entered,
-            } => self.enter(
-                arrival,
-                JoiningOutput::new(VisibleIndex::Reserved(slot), outbox, equipment),
-                entered,
-                introduce,
-            ),
+            } => {
+                let mut output = JoiningOutput::new(VisibleIndex::Reserved(slot), outbox, equipment);
+                output.trade_link = Some(trade_link);
+                self.enter(arrival, output, entered, introduce);
+            }
             other => self.handle_remaining(other),
         }
     }
@@ -847,10 +899,13 @@ impl Simulation {
                 player,
                 player_index: index,
                 outbox,
+                trade_link,
                 introduce,
                 attached,
             } => {
-                self.reattach(player, Connection::new(index, outbox), introduce, attached);
+                let mut connection = Connection::new(index, outbox);
+                connection.trade_link = trade_link;
+                self.reattach(player, connection, introduce, attached);
             }
             ToWorld::Walk { player, path } => self.queue_movement(player, Movement::Walk(path), None),
             ToWorld::WalkFrom {
@@ -869,6 +924,7 @@ impl Simulation {
                 changes,
             } => self.show_equipment(player, equipment, changes),
             ToWorld::Ground(command) => self.handle_ground(command),
+            ToWorld::Trade(command) => self.handle_trade(command),
             ToWorld::Npc(request) => self.npc_command(request.player, request.player_index, request.command),
             ToWorld::Shop(ShopCommand::Reserve {
                 player,
@@ -943,6 +999,9 @@ impl Simulation {
     }
 
     fn talk_to_npc(&mut self, player: PlayerId, index: u16, key: u16) -> NpcTalkResult {
+        if self.trades.participants(player).is_some() {
+            return NpcTalkResult::Rejected;
+        }
         let Some(position) = self.position(player) else {
             return NpcTalkResult::Rejected;
         };
@@ -1012,6 +1071,9 @@ impl Simulation {
     }
 
     fn vault_control(&mut self, player: PlayerId, index: u16, control: VaultControl) -> bool {
+        if matches!(&control, VaultControl::ReserveSelection) && self.trades.participants(player).is_some() {
+            return false;
+        }
         let reachable_vault = match &control {
             VaultControl::Publish { npc_index, .. } => self.position(player).is_some_and(|position| {
                 self.world.npc_sightings(player).contains(npc_index)
@@ -1112,6 +1174,9 @@ impl Simulation {
     }
 
     fn npc_command(&mut self, player: PlayerId, index: u16, command: NpcCommand) {
+        if self.trades.participants(player).is_some() {
+            return;
+        }
         let Some(Client {
             attachment: Attachment::Online(connection),
             ..
@@ -1143,7 +1208,7 @@ impl Simulation {
     }
 
     fn queue_movement(&mut self, player: PlayerId, movement: Movement, index: Option<u16>) {
-        if self.ground_holds.contains_key(&player) {
+        if self.ground_holds.contains_key(&player) || self.trades.participants(player).is_some() {
             self.movements.release(player, 1);
             let current = self.clients.get(&player).and_then(Client::connection);
             if matches!(movement, Movement::Walk(_))
@@ -1183,6 +1248,7 @@ impl Simulation {
             index,
             outbox,
             equipment,
+            trade_link,
         }: JoiningOutput,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
         introduce: impl FnOnce(PlayerId, &Outbox) -> bool,
@@ -1200,7 +1266,8 @@ impl Simulation {
                 return;
             }
         };
-        let connection = Connection::new(index.number(), outbox);
+        let mut connection = Connection::new(index.number(), outbox);
+        connection.trade_link = trade_link;
         let retained = index.retains_player();
         if entered.is_closed() || !introduce(player, &connection.outbox) {
             self.world.leave(player, &mut Vec::new());
@@ -1240,12 +1307,14 @@ impl Simulation {
     }
 
     fn detach(&mut self, player: PlayerId) -> Option<bool> {
+        self.cancel_trade(player);
         self.clients.get_mut(&player)?.take_connection();
         self.stop_walking(player);
         Some(self.world.is_in_a_safe_zone(player))
     }
 
     fn stop_for_exit(&mut self, player: PlayerId) -> Option<PlayerPosition> {
+        self.cancel_trade(player);
         let client = self.clients.get_mut(&player)?;
         client.attachment = Attachment::Leaving(client.take_connection());
         self.stop_walking(player);
@@ -1267,6 +1336,9 @@ impl Simulation {
         introduce: Introduction<PlayerPosition>,
         attached: oneshot::Sender<PlayerPosition>,
     ) {
+        if self.trades.participants(player).is_some() {
+            return;
+        }
         let Some(position) = self.position(player) else {
             return;
         };
@@ -1338,6 +1410,7 @@ impl Simulation {
     }
 
     fn remove_player(&mut self, player: PlayerId) {
+        self.cancel_trade(player);
         self.ground_holds.remove(&player);
         let mut facts = Vec::new();
         self.world.leave(player, &mut facts);
@@ -1362,6 +1435,12 @@ impl Simulation {
         let started = Instant::now();
         self.prune_disconnected();
         self.now = self.now.max(now);
+        for players in self.trades.expire(trade::ticks(self.now)) {
+            self.trade_reservations.remove(&players[0]);
+            if self.trade_invitations.remove(&players[0]).is_some() {
+                self.trade_result(players, 3);
+            }
+        }
         let mut facts = Vec::new();
         let mut closed_interactions = Vec::new();
         let mut lost_npcs = Vec::new();

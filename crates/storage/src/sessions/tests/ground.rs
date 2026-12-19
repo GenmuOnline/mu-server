@@ -623,3 +623,19 @@ async fn expiry_only_removes_the_original_drop_once(pool: PgPool) {
         .unwrap();
     assert_eq!(receipts, 1);
 }
+
+#[sqlx::test]
+async fn selected_player_check_rejects_a_different_or_closed_selection(pool: PgPool) {
+    let database = Database { pool };
+    let (world, run) = super::start_world(&database, 0).await;
+    let first = player(&database, "Anna", world, run).await;
+    let second = player(&database, "Beto", world, run).await;
+    assert!(database.owns_selected_character(first, world).await.unwrap());
+    let wrong_character = InventoryParticipant {
+        character: second.character,
+        ..first
+    };
+    assert!(!database.owns_selected_character(wrong_character, world).await.unwrap());
+    super::select_character(&database, first.token, None).await;
+    assert!(!database.owns_selected_character(first, world).await.unwrap());
+}
