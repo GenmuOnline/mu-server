@@ -46,10 +46,10 @@ impl VaultPositions {
 pub struct VaultFee(u32);
 
 impl VaultFee {
-    /// Computes the observed fee from level and PIN presence.
-    pub fn withdrawal(level: u16, has_pin: bool) -> Self {
+    /// Computes the observed fee from level and the configured PIN lock.
+    pub fn withdrawal(level: u16, unlock_enabled: bool, has_pin: bool) -> Self {
         let level = u64::from(level);
-        let mut amount = (level * level) / 25 + if has_pin { 2 * level } else { 0 };
+        let mut amount = (level * level) / 25 + if unlock_enabled && has_pin { 2 * level } else { 0 };
         amount = amount.max(1);
         let unit = if amount >= 1_000 {
             100
@@ -114,6 +114,9 @@ pub enum VaultTransferError {
     /// The fee could not be paid while leaving its source strictly positive.
     #[error("no fee source remains positive after payment")]
     NoPositiveFeeSource,
+    /// A Zen withdrawal amount cannot be zero.
+    #[error("Zen withdrawal amount must be positive")]
+    ZeroAmount,
 }
 
 impl VaultTransfer {
@@ -122,24 +125,38 @@ impl VaultTransfer {
         if carried_zen > MAX_CARRIED_ZEN || vault_zen > MAX_VAULT_ZEN {
             return Err(VaultTransferError::InvalidBalance);
         }
+        if amount == 0 {
+            return Err(VaultTransferError::ZeroAmount);
+        }
         if amount > vault_zen {
             return Err(VaultTransferError::InsufficientVaultZen);
         }
-        let (fee_source, after_fee_carried, after_fee_vault) = if carried_zen > fee.0 {
+        let credited_carried = carried_zen
+            .checked_add(amount)
+            .filter(|balance| *balance <= MAX_CARRIED_ZEN)
+            .ok_or(VaultTransferError::CarriedLimit)?;
+        Self::charge_fee(credited_carried, vault_zen - amount, fee)
+    }
+
+    /// Charges an item withdrawal fee without transferring vault Zen.
+    pub fn withdraw_item(carried_zen: u32, vault_zen: u32, fee: VaultFee) -> Result<Self, VaultTransferError> {
+        if carried_zen > MAX_CARRIED_ZEN || vault_zen > MAX_VAULT_ZEN {
+            return Err(VaultTransferError::InvalidBalance);
+        }
+        Self::charge_fee(carried_zen, vault_zen, fee)
+    }
+
+    fn charge_fee(carried_zen: u32, vault_zen: u32, fee: VaultFee) -> Result<Self, VaultTransferError> {
+        let (fee_source, carried_zen, vault_zen) = if carried_zen > fee.0 {
             (VaultFeeSource::Carried, carried_zen - fee.0, vault_zen)
-        } else if vault_zen - amount > fee.0 {
+        } else if vault_zen > fee.0 {
             (VaultFeeSource::Vault, carried_zen, vault_zen - fee.0)
         } else {
             return Err(VaultTransferError::NoPositiveFeeSource);
         };
-        let new_carried = after_fee_carried
-            .checked_add(amount)
-            .filter(|balance| *balance <= MAX_CARRIED_ZEN)
-            .ok_or(VaultTransferError::CarriedLimit)?;
-        let new_vault = after_fee_vault - amount;
         Ok(Self {
-            carried_zen: new_carried,
-            vault_zen: new_vault,
+            carried_zen,
+            vault_zen,
             fee_source,
         })
     }
