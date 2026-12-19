@@ -38,7 +38,7 @@ const RELEASED: [(i64, &str); 8] = [
     ),
     (
         8,
-        "d99dc87f9f8ab478dcb4d6af96a17eab752479bdf6cdd50e28d85ac14c694314d70b63518d99c5fecb4bf3df753a3d5d",
+        "48b88bfc925bb8954b7e5f7341b1b016b1a98919cce011a1e38e32b3e0987905b7abf3cf1f3833afea9d82167c8a7dc6",
     ),
 ];
 
@@ -172,6 +172,57 @@ async fn vault_migration_preserves_existing_account_selection(pool: PgPool) {
         .unwrap();
     assert_eq!(selected, 2);
     assert_eq!(vault_count, 0);
+    let vault_id: i64 = sqlx::query_scalar("INSERT INTO vaults (account_id, position) VALUES ($1, 2) RETURNING id")
+        .bind(owner.0)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let first_vault_item: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO items (location, slot, vault_id, definition, level, durability)
+         VALUES ('vault', 0, $1, 'kris', 0, 15) RETURNING id",
+    )
+    .bind(vault_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let second_vault_item: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO items (location, slot, vault_id, definition, level, durability)
+         VALUES ('vault', 1, $1, 'kris', 0, 15) RETURNING id",
+    )
+    .bind(vault_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut swap = pool.begin().await.unwrap();
+    sqlx::query("SET CONSTRAINTS items_vault_slot_key DEFERRED")
+        .execute(&mut *swap)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE items SET slot = 1 WHERE id = $1")
+        .bind(first_vault_item)
+        .execute(&mut *swap)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE items SET slot = 0 WHERE id = $1")
+        .bind(second_vault_item)
+        .execute(&mut *swap)
+        .await
+        .unwrap();
+    sqlx::query("SET CONSTRAINTS items_vault_slot_key IMMEDIATE")
+        .execute(&mut *swap)
+        .await
+        .unwrap();
+    swap.commit().await.unwrap();
+    let constraint: (String, bool, bool, bool) = sqlx::query_as(
+        "SELECT constraints.conname, constraints.condeferrable, constraints.condeferred, indexes.indimmediate
+         FROM pg_constraint constraints
+         JOIN pg_index indexes ON indexes.indexrelid = constraints.conindid
+         WHERE constraints.conrelid = 'items'::regclass AND constraints.conname = 'items_vault_slot_key'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(constraint, ("items_vault_slot_key".to_owned(), true, false, false));
     let persisted: (String, Option<i16>, Option<i16>) =
         sqlx::query_as("SELECT location, ground_map, ground_x FROM items WHERE id = $1")
             .bind(item)

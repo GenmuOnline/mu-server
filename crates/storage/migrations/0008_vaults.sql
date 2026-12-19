@@ -28,7 +28,9 @@ ALTER TABLE items
     VALIDATE CONSTRAINT items_vault_id_fkey,
     VALIDATE CONSTRAINT items_location_check,
     VALIDATE CONSTRAINT items_location_slot_check;
-ALTER TABLE items ADD CONSTRAINT items_vault_slot_key UNIQUE (vault_id, slot) DEFERRABLE;
+CREATE UNIQUE INDEX items_vault_slot_key ON items (vault_id, slot);
+ALTER TABLE items
+    ADD CONSTRAINT items_vault_slot_key UNIQUE USING INDEX items_vault_slot_key DEFERRABLE;
 
 ALTER TABLE applied_operations
     DROP CONSTRAINT applied_operations_kind_check,
