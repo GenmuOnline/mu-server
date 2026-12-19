@@ -40,6 +40,7 @@ async fn shop_visibility_interaction_and_admitted_movement(pool: PgPool) {
     talk(&mut player, 2).await;
     talk(&mut player, 4799).await;
     player.client.send(Packet::short(0x82, &[]).unwrap()).await;
+    assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 3, 0x82]);
     player.client.expect_silence(SHORT_WAIT).await;
     talk(&mut player, 1).await;
     shop_window(&mut player).await;
@@ -53,6 +54,7 @@ async fn shop_visibility_interaction_and_admitted_movement(pool: PgPool) {
     talk(&mut player, 1).await;
     player.client.expect_silence(SHORT_WAIT).await;
     player.client.send(Packet::short(0x82, &[]).unwrap()).await;
+    assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 3, 0x82]);
     talk(&mut player, 1).await;
     player.client.expect_silence(SHORT_WAIT).await;
     player.step_east([116, 141], false).await;
