@@ -1,5 +1,6 @@
 //! Rectangular item placement for inventory containers.
 pub mod equipment;
+pub mod movement;
 
 use std::collections::HashMap;
 

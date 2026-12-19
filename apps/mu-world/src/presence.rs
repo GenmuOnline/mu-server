@@ -1,6 +1,7 @@
 mod creation;
 mod cuts;
 mod heartbeats;
+mod inventory;
 mod jobs;
 mod owners;
 mod probe;
@@ -888,6 +889,9 @@ impl PresenceSession {
             Ok(Selection::Selected)
         ) || self.link.gone.is_cancelled()
         {
+            return false;
+        }
+        if self.presence.reconcile_inventory(&detached.played).await.is_none() {
             return false;
         }
         self.presence

@@ -136,6 +136,17 @@ impl Database {
         operation: &InventoryOperation,
         participants: &[InventoryParticipant],
     ) -> Result<InventoryResult, StorageError> {
+        self.apply_checked_inventory_operation(operation, participants, |_| true)
+            .await
+    }
+
+    /// Checks the snapshot used to plan a move while all its owners are locked.
+    pub async fn apply_checked_inventory_operation(
+        &self,
+        operation: &InventoryOperation,
+        participants: &[InventoryParticipant],
+        still_current: impl FnOnce(&[StoredInventory]) -> bool,
+    ) -> Result<InventoryResult, StorageError> {
         let command = command::encode(operation)?;
         let owners = command::owners(operation);
         let mut transaction = self.lock_transaction("apply_inventory_operation").await?;
@@ -150,7 +161,8 @@ impl Database {
         }
         let inventories = read_inventories(&mut transaction, &owners).await?;
         let outcome = match changes::validate(&operation.changes, &inventories) {
-            Ok(()) => apply_changes(&mut transaction, operation).await?,
+            Ok(()) if still_current(&inventories) => apply_changes(&mut transaction, operation).await?,
+            Ok(()) => InventoryOutcome::Rejected(InventoryRejection::StateChanged),
             Err(rejection) => InventoryOutcome::Rejected(rejection),
         };
         record(&mut transaction, operation.id, &owners, &command, &outcome).await?;

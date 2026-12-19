@@ -11,6 +11,8 @@ mod crashes;
 #[cfg(all(test, feature = "obfuscation"))]
 mod game_transport;
 #[cfg(test)]
+mod inventory;
+#[cfg(test)]
 mod leaving;
 #[cfg(test)]
 mod login;

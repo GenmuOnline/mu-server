@@ -167,3 +167,18 @@ fn a_delete_request_reads_the_personal_code_without_the_login_xor() {
     assert_eq!(request.personal_code.expose(), "example987");
     assert!(!format!("{request:?}").contains("example987"));
 }
+
+#[test]
+fn an_item_move_without_encryption_is_ignored() {
+    use protocol::profiles::webzen_1_02i::game;
+
+    let body = [0, 0x15, 0x21, 0x0B, 0x2C, 0, 0, 0x70, 0, 0, 3];
+    let clear = Packet::short(0x24, &body).unwrap();
+    let encrypted = Packet::encrypted_short(0x24, &body).unwrap();
+
+    assert_eq!(game::read(&clear, TextEncoding::Ascii).unwrap(), None);
+    assert!(matches!(
+        game::read(&encrypted, TextEncoding::Ascii).unwrap(),
+        Some(game::ClientMessage::MoveItem(_))
+    ));
+}

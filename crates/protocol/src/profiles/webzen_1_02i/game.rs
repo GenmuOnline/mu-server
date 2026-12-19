@@ -424,6 +424,31 @@ impl EnterWorld {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EquipmentShown {
+    pub key: u16,
+    pub item: Vec<u8>,
+}
+
+impl EquipmentShown {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("EquipmentShown", Kind::C1, 12, 0x25, None);
+        writer.u16_be(3, self.key);
+        writer.bytes(5, 7, "item", &self.item)?;
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x25, None) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "EquipmentShown", 12)?;
+        let key = reader.u16_be(3);
+        let item = reader.bytes(5, 7);
+        Ok(Some(Self { key, item }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hello {
     pub result: u8,
     pub player_index: u16,
@@ -623,6 +648,74 @@ impl Login {
             tick,
             version,
             serial,
+        }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveItemResult {
+    pub result: u8,
+    pub slot: u8,
+    pub item: Vec<u8>,
+}
+
+impl MoveItemResult {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("MoveItemResult", Kind::C3, 12, 0x24, None);
+        writer.u8(3, self.result);
+        writer.u8(4, self.slot);
+        writer.bytes(5, 7, "item", &self.item)?;
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x24, None) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "MoveItemResult", 12)?;
+        let result = reader.u8(3);
+        let slot = reader.u8(4);
+        let item = reader.bytes(5, 7);
+        Ok(Some(Self { result, slot, item }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveItem {
+    pub source_container: u8,
+    pub source_slot: u8,
+    pub item: Vec<u8>,
+    pub target_container: u8,
+    pub target_slot: u8,
+}
+
+impl MoveItem {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("MoveItem", Kind::C3, 14, 0x24, None);
+        writer.u8(3, self.source_container);
+        writer.u8(4, self.source_slot);
+        writer.bytes(5, 7, "item", &self.item)?;
+        writer.u8(12, self.target_container);
+        writer.u8(13, self.target_slot);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x24, None) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "MoveItem", 14)?;
+        let source_container = reader.u8(3);
+        let source_slot = reader.u8(4);
+        let item = reader.bytes(5, 7);
+        let target_container = reader.u8(12);
+        let target_slot = reader.u8(13);
+        Ok(Some(Self {
+            source_container,
+            source_slot,
+            item,
+            target_container,
+            target_slot,
         }))
     }
 }
@@ -936,6 +1029,7 @@ pub enum ClientMessage {
     DeleteCharacter(DeleteCharacter),
     Keepalive(Keepalive),
     Login(Login),
+    MoveItem(MoveItem),
     PingReply(PingReply),
     QuestStateRequest(QuestStateRequest),
     SaveClientSettings(SaveClientSettings),
@@ -945,13 +1039,14 @@ pub enum ClientMessage {
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 11] = [
+const CLIENT_READERS: [ClientReader; 12] = [
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
     |packet, _| Ok(CloseRequest::read(packet)?.map(ClientMessage::CloseRequest)),
     |packet, client_encoding| Ok(CreateCharacter::read(packet, client_encoding)?.map(ClientMessage::CreateCharacter)),
     |packet, client_encoding| Ok(DeleteCharacter::read(packet, client_encoding)?.map(ClientMessage::DeleteCharacter)),
     |packet, _| Ok(Keepalive::read(packet)?.map(ClientMessage::Keepalive)),
     |packet, client_encoding| Ok(Login::read(packet, client_encoding)?.map(ClientMessage::Login)),
+    |packet, _| Ok(MoveItem::read(packet)?.map(ClientMessage::MoveItem)),
     |packet, _| Ok(PingReply::read(packet)?.map(ClientMessage::PingReply)),
     |packet, _| Ok(QuestStateRequest::read(packet)?.map(ClientMessage::QuestStateRequest)),
     |packet, _| Ok(SaveClientSettings::read(packet)?.map(ClientMessage::SaveClientSettings)),

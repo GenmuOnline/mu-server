@@ -1,13 +1,15 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use game::inventory::equipment::EquipmentError;
+use game::ClassKey;
+use game::inventory::equipment::{EquipmentError, EquipmentItem, Wearer, validate_equipment};
 use game::inventory::{CharacterSlot, Grid, Inventory, InventoryError, Size};
+use game::items::Requirements;
 use game::items::{CatalogError, ItemCatalog, ItemInstance, ItemKey, OptionKind};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::webzen_1_02i::game::{Inventory as InventoryPacket, InventoryItem};
-use storage::{CharacterId, ItemId, ItemSlot, StoredInventory, StoredItem};
+use storage::{CharacterId, InventoryOperation, ItemId, ItemSlot, StoredCharacter, StoredInventory, StoredItem};
 use thiserror::Error;
 
 use crate::profile::items::{Equipment, Item, ItemWireError, inventory_bytes};
@@ -23,6 +25,7 @@ pub(crate) struct CharacterInventory {
     pub(crate) slots: BTreeMap<u8, CharacterItem>,
     pub(crate) backpack: Inventory<ItemId>,
     pub(crate) zen: u64,
+    pub(crate) pending: Option<InventoryOperation>,
 }
 
 pub(crate) struct CharacterItem {
@@ -83,6 +86,7 @@ impl CharacterInventory {
             slots,
             backpack,
             zen: stored.zen,
+            pending: None,
         })
     }
 
@@ -91,6 +95,29 @@ impl CharacterInventory {
             &self.catalog,
             self.slots.iter().map(|(&slot, item)| (slot, &item.instance)),
         )
+    }
+
+    pub(crate) fn matches(&self, stored: &StoredInventory) -> bool {
+        self.zen == stored.zen
+            && self.slots.len() == stored.items.len()
+            && stored.items.iter().all(|row| {
+                let Some(item) = wire_slot(row.slot).ok().and_then(|slot| self.slots.get(&slot)) else {
+                    return false;
+                };
+                row.id == item.id && item_instance(row.clone()).is_ok_and(|actual| actual == item.instance)
+            })
+    }
+
+    pub(crate) fn checked_equipment(&self, character: &StoredCharacter) -> Result<Equipment<'_>, InventoryLoadError> {
+        let equipped = self.equipment()?;
+        let pieces = equipped.map(|item| {
+            item.map(|item| EquipmentItem {
+                definition: item.definition,
+                instance: item.instance,
+            })
+        });
+        validate_equipment(&pieces, &wearer(character, &ClassKey(character.class.clone())))?;
+        Ok(equipped)
     }
 
     pub(crate) fn packet(&self) -> Result<Packet, InventoryLoadError> {
@@ -161,4 +188,19 @@ fn item_instance(item: StoredItem) -> Result<ItemInstance, InventoryLoadError> {
         durability,
         options,
     })
+}
+
+pub(crate) fn wearer<'a>(character: &StoredCharacter, class: &'a ClassKey) -> Wearer<'a> {
+    Wearer {
+        class,
+        promoted: false,
+        stats: Requirements {
+            level: character.level,
+            strength: character.strength,
+            agility: character.agility,
+            vitality: character.vitality,
+            energy: character.energy,
+            command: character.command,
+        },
+    }
 }

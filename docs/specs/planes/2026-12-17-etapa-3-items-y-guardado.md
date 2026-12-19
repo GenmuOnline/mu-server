@@ -10,7 +10,7 @@
 
 **Diseño aprobado.** [Servidor](../2026-12-15-servidor-rust-design.md) · [Ítems](../items.md) · [Base de datos](../base-de-datos.md) · [Caídas y pruebas](../caidas-y-respaldos.md) · [Reconexión](../reconexion.md) · [Errores 1 a 3 y 6](../errores-del-1.02i.md) · [Paquetes](../paquetes.md).
 
-**Estado.** Los PR #94 a #98 integraron en `main` el guardado de posición, la salida, la reconexión y la recuperación. Se comprobaron [el traspaso entre mundos y un minuto sin base con 3000 personajes](../evidencia/etapa-3.md#dos-mundos-y-una-misma-cuenta). Se probó la confirmación de apagado y se midieron los dos primeros vencimientos. Se incorporaron el catálogo, las transacciones y el equipo por clase y mundo. Sigue el movimiento de inventario. Sigue abierta la [prueba de Windows de la etapa 2](../evidencia/etapa-2-windows.md).
+**Estado.** Los PR #94 a #98 integraron en `main` el guardado de posición, la salida, la reconexión y la recuperación. Se comprobaron [el traspaso entre mundos y un minuto sin base con 3000 personajes](../evidencia/etapa-3.md#dos-mundos-y-una-misma-cuenta). Se probó la confirmación de apagado y se midieron los dos primeros vencimientos. Se incorporaron el catálogo, las transacciones, el equipo por clase y mundo y los [movimientos de inventario](../evidencia/movimiento-de-items.md). Sigue la tarea 13, tirar y levantar objetos. Sigue abierta la [prueba de Windows de la etapa 2](../evidencia/etapa-2-windows.md).
 
 ## Orden y alcance
 
@@ -99,7 +99,7 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 - [x] Interrumpir conexiones a la base durante la salida y verificar que al recuperarse se guarda la posición y se libera la sesión. Por separado, provocar errores de escritura mientras se camina y comprobar que se guarda la última celda al reintentar.
 - [x] [Suspender PostgreSQL en un contenedor descartable](../evidencia/etapa-3.md#pruebas-de-corte-y-retorno). Dejar caminar y cerrar la admisión local al cumplirse `registry.close_after_seconds` desde la última renovación confirmada. El usuario eligió 30 s por mundo en el ejemplo. Repetir con otro plazo mediante una renovación bloqueada.
 - [x] Reabrir tras confirmar el arranque, revisar la propiedad de las sesiones y conciliar las posiciones. Si la versión cambió, descartar la copia local, desconectar y respetar la posición de la base tanto al recuperar como en el guardado periódico. Una salida o un cierre de sesión pendiente, un nuevo corte o el apagado impiden reabrir. Verificar también la cuenta que se quedó en selección, la reserva y el ingreso que esperaba una transferencia.
-- [ ] Bloquear movimientos de bienes durante el corte y probar el tratamiento de las operaciones en curso cuando estén disponibles.
+- [x] Bloquear movimientos de inventario durante el corte y comprobar que una escritura interrumpida se resuelve sin duplicar el ítem. Las pruebas de tienda, baúl y comercio corresponden a sus tareas.
 - [x] Distinguir corte general de un mundo aislado. Probar que otro mundo con conexión sana puede reemplazar una sesión vencida y el anterior descarta escrituras sin autorización al volver. Medir pendientes por minuto, tiempo de recuperación y pérdida real.
 
 ### 6. Apagar sin perder a quien está caminando o en reserva
@@ -163,8 +163,8 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 
 **Archivos.** `protocols/webzen-1.02i/game/`, `crates/game/src/inventory.rs`, `apps/mu-world/src/{session.rs,world_thread.rs,profile.rs}` y `apps/mu-world/tests/behavior/inventory.rs` con su registro en `main.rs` de pruebas.
 
-- [ ] Documentar pedido y respuesta con evidencia. Validar lugar de origen, dimensiones, clase, manos, requisitos y bloqueos de cuenta antes de reservar el movimiento. El servidor identifica el objeto por el estado vigente del personaje.
-- [ ] Probar intercambio válido, manos incompatibles, mochila llena, doble pedido y desconexión durante el cambio. Publicar la respuesta y actualizar vecinos al confirmar. Al rechazar conservar ambos objetos. Verificar de nuevo al salir y reconectar.
+- [x] Documentar pedido y respuesta con evidencia. Validar lugar de origen, dimensiones, clase, manos, requisitos y bloqueos de cuenta antes de reservar el movimiento. El servidor identifica el objeto por el estado vigente del personaje.
+- [x] Probar el intercambio atómico en las grillas y en la base. En el arrastre del cliente se decidió seguir el repack y rechazar los destinos ocupados. Probar manos incompatibles, mochila llena, doble pedido y desconexión durante el cambio. Publicar la respuesta y actualizar vecinos al confirmar. Al rechazar conservar ambos objetos. Verificar de nuevo al salir y reconectar.
 
 ## D. Interacciones con el mundo
 

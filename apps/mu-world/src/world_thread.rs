@@ -80,6 +80,11 @@ pub enum ToWorld {
         player_index: u16,
         path: Path,
     },
+    EquipmentChanged {
+        player: PlayerId,
+        equipment: [u8; 17],
+        changes: Vec<[u8; 7]>,
+    },
     Position {
         player: PlayerId,
         reply: oneshot::Sender<PlayerPosition>,
@@ -110,6 +115,7 @@ impl ToWorld {
             Self::Detach { .. } => "detach",
             Self::Reattach { .. } => "reattach",
             Self::Walk { .. } | Self::WalkFrom { .. } => "walk",
+            Self::EquipmentChanged { .. } => "equipment change",
             Self::Position { .. } => "position",
             Self::StopForExit { .. } => "stop for exit",
             Self::Leave { .. } => "leave",
@@ -402,6 +408,52 @@ impl Simulation {
         self.publish_presence();
     }
 
+    fn show_equipment(&mut self, player: PlayerId, equipment: [u8; 17], changes: Vec<[u8; 7]>) {
+        use protocol::profiles::webzen_1_02i::game::EquipmentShown;
+        let Some(client) = self.clients.get_mut(&player) else {
+            return;
+        };
+        client.equipment = equipment;
+        let key = client.index.number();
+        let packets = changes
+            .into_iter()
+            .map(|item| {
+                EquipmentShown {
+                    key,
+                    item: item.to_vec(),
+                }
+                .write()
+            })
+            .collect::<Result<Vec<_>, _>>();
+        let packets = match packets {
+            Ok(packets) => packets,
+            Err(error) => {
+                tracing::warn!(%error, "cannot send equipment changes");
+                return;
+            }
+        };
+        for neighbor in self.world.sightings(player) {
+            if let Some(connection) = self.clients.get(&neighbor.player).and_then(Client::connection) {
+                let _ = connection.outbox.push_all(packets.clone());
+            }
+        }
+    }
+
+    fn enter_unmanaged(
+        &mut self,
+        arrival: Arrival,
+        player_index: u16,
+        outbox: Outbox,
+        entered: oneshot::Sender<Result<PlayerId, EnterError>>,
+    ) {
+        let output = JoiningOutput {
+            index: VisibleIndex::Unmanaged(player_index),
+            outbox,
+            equipment: crate::profile::EMPTY_APPEARANCE,
+        };
+        self.enter(arrival, output, entered, |_, _| true);
+    }
+
     fn handle(&mut self, message: ToWorld) {
         match message {
             ToWorld::Enter {
@@ -409,14 +461,7 @@ impl Simulation {
                 player_index,
                 outbox,
                 entered,
-            } => {
-                let output = JoiningOutput {
-                    index: VisibleIndex::Unmanaged(player_index),
-                    outbox,
-                    equipment: crate::profile::EMPTY_APPEARANCE,
-                };
-                self.enter(arrival, output, entered, |_, _| true);
-            }
+            } => self.enter_unmanaged(arrival, player_index, outbox, entered),
             ToWorld::Join {
                 arrival,
                 slot,
@@ -451,6 +496,11 @@ impl Simulation {
                 player_index,
                 path,
             } => self.queue_walk(player, path, Some(player_index)),
+            ToWorld::EquipmentChanged {
+                player,
+                equipment,
+                changes,
+            } => self.show_equipment(player, equipment, changes),
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Leave { player } => self.leave(player),

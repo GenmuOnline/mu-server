@@ -1,0 +1,35 @@
+message   = "MoveItemResult"
+direction = "server-to-client"
+header    = "C1"
+code      = 0x24
+encrypted = true
+status    = "verified"
+sent_when = "El servidor resuelve un pedido de mover un ítem."
+effect    = "El resultado 0 coloca el ítem en el lugar de destino del inventario. El resultado 255 devuelve el objeto del cursor al origen."
+evidence  = ["docs/specs/evidencia/movimiento-de-items.md", "main.exe 0x4d1400", "GameServer 0x41a670", "MyDLL 0x10009aee"]
+
+[[field]]
+at   = 3
+type = "u8"
+name = "result"
+
+[[field]]
+at   = 4
+type = "u8"
+name = "slot"
+
+[[field]]
+at     = 5
+type   = "bytes"
+name   = "item"
+length = 7
+
+[[example]]
+source = "Confirmación de ejemplo de la prueba de MuRet, después de abrir C3"
+bytes  = "C1 0C 24 00 03 21 0B 2C 00 00 70 00"
+value  = { result = 0, slot = 3, item = [0x21, 0x0B, 0x2C, 0, 0, 0x70, 0] }
+
+[[example]]
+source = "Rechazo con los bytes que el cliente ignora en cero"
+bytes  = "C1 0C 24 FF 00 00 00 00 00 00 00 00"
+value  = { result = 255, slot = 0, item = [0, 0, 0, 0, 0, 0, 0] }

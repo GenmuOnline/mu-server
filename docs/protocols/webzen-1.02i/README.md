@@ -6,7 +6,7 @@ El cliente 1.02i de Webzen, sin FoxAnti: los dos `main.exe` 1.02 del laboratorio
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**33 mensajes descritos · 23 comprobados.**
+**36 mensajes descritos · 26 comprobados.**
 
 ## connect
 
@@ -34,11 +34,14 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 F3 02` | [DeleteCharacterResult](game/delete-character-result.md) | servidor a cliente | deducido |
 | `C1 F3 02` | [DeleteCharacter](game/delete-character.md) | cliente a servidor | deducido |
 | `C1 F3 03` | [EnterWorld](game/enter-world.md) | servidor a cliente | comprobado |
+| `C1 25` | [EquipmentShown](game/equipment-shown.md) | servidor a cliente | comprobado |
 | `C1 F1 00` | [Hello](game/hello.md) | servidor a cliente | comprobado |
 | `C2 F3 10` | [Inventory](game/inventory.md) | servidor a cliente | comprobado |
 | `C1 0E` | [Keepalive](game/keepalive.md) | cliente a servidor | comprobado |
 | `C1 F1 01` | [LoginResult](game/login-result.md) | servidor a cliente | comprobado |
 | `C1 F1 01` | [Login](game/login.md) | cliente a servidor | comprobado |
+| `C1 24` | [MoveItemResult](game/move-item-result.md) | servidor a cliente | comprobado |
+| `C1 24` | [MoveItem](game/move-item.md) | cliente a servidor | comprobado |
 | `C1 D3` | [Moved](game/moved.md) | servidor a cliente | comprobado |
 | `C1 0D` | [Notice](game/notice.md) | servidor a cliente | comprobado |
 | `C1 14` | [ObjectsDisappear](game/objects-disappear.md) | servidor a cliente | comprobado |
