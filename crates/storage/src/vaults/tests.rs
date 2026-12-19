@@ -1,3 +1,5 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use sqlx::PgPool;
@@ -8,8 +10,8 @@ use crate::{
     Announcement, InventoryCatalogLayout, InventoryChange, InventoryOperation, InventoryParticipant, ItemId, ItemSlot,
     NewItem, Opening, Selection, StoredItemOption, VaultBalanceChange, VaultChange, VaultContentsLoad,
     VaultItemExpectation, VaultItemLocation, VaultItemMove, VaultOperation, VaultOperationOutcome,
-    VaultOperationResult, VaultPinChange, VaultPinChangeResult, VaultPinCheck, VaultPinCheckResult, VaultPinRequest,
-    WorldAnnouncement, WorldId,
+    VaultOperationRecovery, VaultOperationResult, VaultPinChange, VaultPinChangeResult, VaultPinCheck,
+    VaultPinCheckResult, VaultPinRequest, WorldAnnouncement, WorldId,
 };
 
 async fn start_world(database: &Database) -> (WorldId, RunId) {
@@ -221,6 +223,11 @@ async fn pin_updates_require_personal_code_authorization_and_are_not_operation_r
         database.load_selected_vault(run, token, 0).await.unwrap(),
         VaultLoad::Loaded(VaultSummary { has_pin: true, .. })
     ));
+    let VaultContentsLoad::Loaded(contents) = database.load_selected_vault_contents(run, token, 0).await.unwrap()
+    else {
+        panic!("selected vault contents should load")
+    };
+    assert!(contents.has_pin);
     assert_eq!(
         database
             .check_vault_pin(
@@ -296,6 +303,114 @@ async fn pin_updates_require_personal_code_authorization_and_are_not_operation_r
         database.load_selected_vault(run, token, 0).await.unwrap(),
         VaultLoad::Loaded(VaultSummary { has_pin: false, .. })
     ));
+}
+
+#[sqlx::test]
+async fn a_waiting_pin_update_requires_its_original_character_and_live_window(pool: PgPool) {
+    let database = Database { pool };
+    let (owner, character, run, token) = playing(&database, "vpinlease").await;
+    database.open_vault(run, token, VaultPosition::new(0), 0).await.unwrap();
+    let set_pin = VaultPinRequest {
+        position: VaultPosition::new(0),
+        extra_count: 0,
+        change: VaultPinChange::Set(1234),
+        personal_code_verified: true,
+        vault_unlocked: false,
+    };
+    assert_eq!(
+        database.update_vault_pin(run, token, set_pin).await.unwrap(),
+        VaultPinChangeResult::Changed
+    );
+
+    let mut blocking_transaction = database.pool.begin().await.unwrap();
+    sqlx::query_scalar::<_, i64>("SELECT id FROM vaults WHERE account_id = $1 AND position = 0 FOR UPDATE")
+        .bind(owner.0)
+        .fetch_one(&mut *blocking_transaction)
+        .await
+        .unwrap();
+    let live_window = Arc::new(AtomicBool::new(true));
+    let updater_window = Arc::clone(&live_window);
+    let updater = Database {
+        pool: database.pool.clone(),
+    };
+    let pending = tokio::spawn(async move {
+        updater
+            .update_vault_pin_guarded(
+                run,
+                token,
+                crate::GuardedVaultPinRequest {
+                    character,
+                    request: VaultPinRequest {
+                        change: VaultPinChange::Set(4321),
+                        ..set_pin
+                    },
+                },
+                move || updater_window.load(Ordering::SeqCst),
+            )
+            .await
+    });
+    tokio::task::yield_now().await;
+    assert!(!pending.is_finished());
+    live_window.store(false, Ordering::SeqCst);
+    blocking_transaction.commit().await.unwrap();
+    assert_eq!(
+        pending.await.unwrap().unwrap(),
+        VaultPinChangeResult::InteractionExpired
+    );
+
+    let second_character = create(&database, owner, "Vpinother", 5).await.id;
+    assert_eq!(
+        database
+            .update_vault_pin_guarded(
+                run,
+                token,
+                crate::GuardedVaultPinRequest {
+                    character: second_character,
+                    request: VaultPinRequest {
+                        change: VaultPinChange::Set(4321),
+                        ..set_pin
+                    }
+                },
+                || true,
+            )
+            .await
+            .unwrap(),
+        VaultPinChangeResult::NotPlaying
+    );
+    assert_eq!(
+        database
+            .check_vault_pin_guarded(
+                run,
+                token,
+                crate::GuardedVaultPinCheck {
+                    character,
+                    check: VaultPinCheck {
+                        position: VaultPosition::new(0),
+                        extra_count: 0,
+                        pin: 1234
+                    },
+                },
+                || false,
+            )
+            .await
+            .unwrap(),
+        VaultPinCheckResult::InteractionExpired
+    );
+    assert_eq!(
+        database
+            .check_vault_pin(
+                run,
+                token,
+                VaultPinCheck {
+                    position: VaultPosition::new(0),
+                    extra_count: 0,
+                    pin: 1234
+                }
+            )
+            .await
+            .unwrap(),
+        VaultPinCheckResult::Unlocked
+    );
 }
 
 async fn playing(database: &Database, name: &str) -> (crate::AccountId, crate::CharacterId, RunId, SessionToken) {
@@ -409,6 +524,7 @@ async fn a_vault_item_move_keeps_the_uuid_and_commits_its_history(pool: PgPool) 
     };
     assert_eq!(contents.character, character);
     assert_eq!(contents.vault_position, VaultPosition::new(1));
+    assert!(!contents.has_pin);
     assert_eq!(contents.items.len(), 1);
     assert_eq!(contents.items[0].id, item);
     assert_eq!(contents.items[0].location, VaultItemLocation::Vault(6));
@@ -521,6 +637,78 @@ async fn a_committed_vault_receipt_replays_only_the_same_command(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn vault_receipt_recovery_survives_session_and_selection_changes_without_mutating(pool: PgPool) {
+    let database = Database { pool };
+    let (owner, character, run, token) = playing(&database, "vrecovery").await;
+    database.open_vault(run, token, VaultPosition::new(0), 1).await.unwrap();
+    sqlx::query("UPDATE characters SET zen = 50 WHERE id = $1")
+        .bind(character.0)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let operation = VaultOperation {
+        id: database.new_operation_id().await.unwrap(),
+        character,
+        vault_position: VaultPosition::new(0),
+        balances: VaultBalanceChange {
+            expected_carried: 50,
+            carried: 40,
+            expected_vault: 0,
+            vault: 10,
+        },
+        change: VaultChange::DepositZen { amount: 10 },
+    };
+    assert_eq!(
+        database
+            .apply_vault_operation(run, token, &operation, |_| true)
+            .await
+            .unwrap(),
+        VaultOperationResult::Resolved(VaultOperationOutcome::Applied)
+    );
+    assert_eq!(
+        database
+            .select_vault(run, token, VaultPosition::new(1), 1)
+            .await
+            .unwrap(),
+        VaultSelection::Selected
+    );
+    database.close_session(token).await.unwrap();
+    assert_eq!(
+        database.recover_vault_operation(owner, &operation).await.unwrap(),
+        VaultOperationRecovery::Resolved(VaultOperationOutcome::Applied)
+    );
+    let other = account(&database, "vrecother").await;
+    assert_eq!(
+        database.recover_vault_operation(other, &operation).await.unwrap(),
+        VaultOperationRecovery::IdConflict
+    );
+    let absent = VaultOperation {
+        id: database.new_operation_id().await.unwrap(),
+        ..operation.clone()
+    };
+    assert_eq!(
+        database.recover_vault_operation(owner, &absent).await.unwrap(),
+        VaultOperationRecovery::NoReceipt
+    );
+    let balances: (i64, i64) = sqlx::query_as(
+        "SELECT characters.zen, vaults.zen FROM characters
+         JOIN vaults ON vaults.account_id = characters.account_id AND vaults.position = 0
+         WHERE characters.id = $1",
+    )
+    .bind(character.0)
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert_eq!(balances, (40, 10));
+    let receipts: i64 = sqlx::query_scalar("SELECT count(*) FROM applied_operations WHERE id = $1")
+        .bind(operation.id.0)
+        .fetch_one(&database.pool)
+        .await
+        .unwrap();
+    assert_eq!(receipts, 1);
+}
+
+#[sqlx::test]
 async fn zen_withdrawal_uses_exact_balances_after_the_game_selected_fee(pool: PgPool) {
     let database = Database { pool };
     let (_, character, run, token) = playing(&database, "vwithdraw").await;
@@ -565,6 +753,85 @@ async fn zen_withdrawal_uses_exact_balances_after_the_game_selected_fee(pool: Pg
     .await
     .unwrap();
     assert_eq!(balances, (85, 30));
+}
+
+#[sqlx::test]
+async fn zen_withdrawals_enforce_the_carried_cap_before_subtracting_the_fee(pool: PgPool) {
+    let database = Database { pool };
+    let (_, character, run, token) = playing(&database, "vrawcap").await;
+    database.open_vault(run, token, VaultPosition::new(0), 0).await.unwrap();
+    sqlx::query("UPDATE characters SET zen = 1999999900 WHERE id = $1")
+        .bind(character.0)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE vaults SET zen = 1000 WHERE account_id = (SELECT account_id FROM characters WHERE id = $1)")
+        .bind(character.0)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let at_cap = VaultOperation {
+        id: database.new_operation_id().await.unwrap(),
+        character,
+        vault_position: VaultPosition::new(0),
+        balances: VaultBalanceChange {
+            expected_carried: 1_999_999_900,
+            carried: 1_999_999_990,
+            expected_vault: 1_000,
+            vault: 900,
+        },
+        change: VaultChange::WithdrawZen {
+            amount: 100,
+            fee: 10,
+            fee_source: crate::VaultFeeSource::Carried,
+        },
+    };
+    assert_eq!(
+        database
+            .apply_vault_operation(run, token, &at_cap, |_| true)
+            .await
+            .unwrap(),
+        VaultOperationResult::Resolved(VaultOperationOutcome::Applied)
+    );
+    sqlx::query("UPDATE characters SET zen = 1999999901 WHERE id = $1")
+        .bind(character.0)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE vaults SET zen = 1000 WHERE account_id = (SELECT account_id FROM characters WHERE id = $1)")
+        .bind(character.0)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let above_cap = VaultOperation {
+        id: database.new_operation_id().await.unwrap(),
+        balances: VaultBalanceChange {
+            expected_carried: 1_999_999_901,
+            carried: 1_999_999_991,
+            expected_vault: 1_000,
+            vault: 900,
+        },
+        ..at_cap
+    };
+    assert_eq!(
+        database
+            .apply_vault_operation(run, token, &above_cap, |_| true)
+            .await
+            .unwrap(),
+        VaultOperationResult::Resolved(VaultOperationOutcome::Rejected(
+            crate::VaultOperationRejection::InvalidChange
+        ))
+    );
+    let balances: (i64, i64) = sqlx::query_as(
+        "SELECT characters.zen, vaults.zen FROM characters
+         JOIN vaults ON vaults.account_id = characters.account_id AND vaults.position = 0
+         WHERE characters.id = $1",
+    )
+    .bind(character.0)
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert_eq!(balances, (1_999_999_901, 1_000));
 }
 
 #[sqlx::test]

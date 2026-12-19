@@ -169,6 +169,8 @@ pub struct VaultOperationSnapshot {
     pub carried_zen: u32,
     /// The current vault Zen.
     pub vault_zen: u32,
+    /// Whether this selected vault currently has a PIN configured.
+    pub has_pin: bool,
     /// Whether account or character item edits are locked.
     pub items_locked: bool,
     /// Every owned character item and every item in this vault, with catalog dimensions.
@@ -195,6 +197,17 @@ pub enum VaultOperationOutcome {
     Applied,
     /// The command was rejected without changing items or balances.
     Rejected(VaultOperationRejection),
+}
+
+/// Read-only resolution of a vault operation by its original account and exact command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VaultOperationRecovery {
+    /// No durable receipt exists for this operation ID and command.
+    NoReceipt,
+    /// The operation ID has a receipt for a different owner or command.
+    IdConflict,
+    /// The exact durable outcome recorded by the original transaction.
+    Resolved(VaultOperationOutcome),
 }
 
 /// Result of applying a vault operation.
@@ -251,6 +264,8 @@ pub enum VaultPinChangeResult {
     Unauthorized,
     /// The requested PIN is outside the stored four-digit range.
     InvalidPin,
+    /// The exact vault interaction expired before the locked write.
+    InteractionExpired,
 }
 
 /// PIN update input paired with the current verifier and unlock state.
@@ -268,6 +283,15 @@ pub struct VaultPinRequest {
     pub vault_unlocked: bool,
 }
 
+/// PIN mutation tied to the character that opened the interaction window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct GuardedVaultPinRequest {
+    /// Character captured by the active vault window.
+    pub character: CharacterId,
+    /// Existing secret-free PIN update action and verifier result.
+    pub request: VaultPinRequest,
+}
+
 /// PIN attempt paired with the selected account vault position.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct VaultPinCheck {
@@ -277,6 +301,15 @@ pub struct VaultPinCheck {
     pub extra_count: u16,
     /// Four digit candidate, never returned or stored in command history.
     pub pin: u16,
+}
+
+/// PIN attempt tied to the character that opened the interaction window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct GuardedVaultPinCheck {
+    /// Character captured by the active vault window.
+    pub character: CharacterId,
+    /// Selected vault position and candidate PIN.
+    pub check: VaultPinCheck,
 }
 
 /// Result of checking a candidate PIN without exposing the stored value.
@@ -296,6 +329,8 @@ pub enum VaultPinCheckResult {
     PositionUnavailable,
     /// The candidate is outside the four-digit numeric PIN range.
     InvalidPin,
+    /// The exact vault interaction expired before the PIN result was released.
+    InteractionExpired,
     /// The account did not select this position or its vault row is missing.
     VaultNotSelected,
 }
@@ -312,6 +347,32 @@ enum VaultWriteAccess {
 }
 
 impl Database {
+    /// Resolves a prior command without requiring its session or selected vault to remain active.
+    pub async fn recover_vault_operation(
+        &self,
+        account: AccountId,
+        operation: &VaultOperation,
+    ) -> Result<VaultOperationRecovery, StorageError> {
+        let mut transaction = self.lock_transaction("recover_vault_operation").await?;
+        lock_operation(&mut transaction, operation.id).await?;
+        let command = encode_command(operation, account)?;
+        let recovery = match read_receipt(&mut transaction, operation, &command).await? {
+            None => VaultOperationRecovery::NoReceipt,
+            Some(VaultOperationResult::IdConflict) => VaultOperationRecovery::IdConflict,
+            Some(VaultOperationResult::Resolved(outcome)) => VaultOperationRecovery::Resolved(outcome),
+            Some(_) => {
+                return Err(StorageError::Failed(
+                    "recover_vault_operation: invalid receipt result".into(),
+                ));
+            }
+        };
+        transaction
+            .commit()
+            .await
+            .map_err(|error| classify("recover_vault_operation", &error))?;
+        Ok(recovery)
+    }
+
     /// Checks a PIN against the live selected vault without returning or recording the credential.
     pub async fn check_vault_pin(
         &self,
@@ -334,6 +395,7 @@ impl Database {
                 personal_code_verified: false,
                 vault_unlocked: false,
             },
+            None,
         )
         .await?
         {
@@ -343,22 +405,47 @@ impl Database {
             VaultPinAccess::VaultMissing => return Ok(VaultPinCheckResult::VaultNotSelected),
             VaultPinAccess::Ready(vault_id) => vault_id,
         };
-        let row = sqlx::query!(
-            "SELECT pin IS NULL AS \"no_pin!\", pin = $2 AS \"matches_pin?\" FROM vaults WHERE id = $1",
-            vault,
-            i16::try_from(check.pin)
-                .map_err(|_| StorageError::Failed("check_vault_pin: PIN value is out of range".into()))?,
-        )
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(|error| classify("check_vault_pin", &error))?;
-        if row.no_pin {
-            Ok(VaultPinCheckResult::NoPin)
-        } else if row.matches_pin == Some(true) {
-            Ok(VaultPinCheckResult::Unlocked)
-        } else {
-            Ok(VaultPinCheckResult::WrongPin)
+        read_pin_attempt(&mut transaction, vault, check.pin).await
+    }
+
+    /// Checks a PIN and releases its result only while the captured interaction remains live.
+    pub async fn check_vault_pin_guarded(
+        &self,
+        run: RunId,
+        token: SessionToken,
+        authorization: GuardedVaultPinCheck,
+        still_current: impl FnOnce() -> bool,
+    ) -> Result<VaultPinCheckResult, StorageError> {
+        let check = authorization.check;
+        if !(1..=9_999).contains(&check.pin) {
+            return Ok(VaultPinCheckResult::InvalidPin);
         }
+        let mut transaction = self.lock_transaction("check_vault_pin_guarded").await?;
+        let vault = match lock_pin_context(
+            &mut transaction,
+            run,
+            token,
+            VaultPinRequest {
+                position: check.position,
+                extra_count: check.extra_count,
+                change: VaultPinChange::Remove,
+                personal_code_verified: false,
+                vault_unlocked: false,
+            },
+            Some(authorization.character),
+        )
+        .await?
+        {
+            VaultPinAccess::MissingSession => return Ok(VaultPinCheckResult::SessionGone),
+            VaultPinAccess::InvalidPosition => return Ok(VaultPinCheckResult::PositionUnavailable),
+            VaultPinAccess::NotPlaying => return Ok(VaultPinCheckResult::NotPlaying),
+            VaultPinAccess::VaultMissing => return Ok(VaultPinCheckResult::VaultNotSelected),
+            VaultPinAccess::Ready(vault_id) => vault_id,
+        };
+        if !still_current() {
+            return Ok(VaultPinCheckResult::InteractionExpired);
+        }
+        read_pin_attempt(&mut transaction, vault, check.pin).await
     }
 
     /// Loads every owned character item and selected vault item with shared catalog dimensions.
@@ -441,6 +528,38 @@ impl Database {
             .commit()
             .await
             .map_err(|error| classify("update_vault_pin", &error))?;
+        Ok(result)
+    }
+
+    /// Updates a vault PIN only while its captured character and interaction remain current.
+    pub async fn update_vault_pin_guarded(
+        &self,
+        run: RunId,
+        token: SessionToken,
+        authorization: GuardedVaultPinRequest,
+        still_current: impl FnOnce() -> bool,
+    ) -> Result<VaultPinChangeResult, StorageError> {
+        let mut transaction = self.lock_transaction("update_vault_pin_guarded").await?;
+        let request = authorization.request;
+        let vault_id =
+            match lock_pin_context(&mut transaction, run, token, request, Some(authorization.character)).await? {
+                VaultPinAccess::MissingSession => return Ok(VaultPinChangeResult::SessionGone),
+                VaultPinAccess::InvalidPosition => return Ok(VaultPinChangeResult::PositionUnavailable),
+                VaultPinAccess::NotPlaying => return Ok(VaultPinChangeResult::NotPlaying),
+                VaultPinAccess::VaultMissing => return Ok(VaultPinChangeResult::VaultNotSelected),
+                VaultPinAccess::Ready(vault_id) => vault_id,
+            };
+        if !still_current() {
+            return Ok(VaultPinChangeResult::InteractionExpired);
+        }
+        let result = persist_pin(&mut transaction, vault_id, request).await?;
+        if result != VaultPinChangeResult::Changed {
+            return Ok(result);
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(|error| classify("update_vault_pin_guarded", &error))?;
         Ok(result)
     }
 }
@@ -573,7 +692,7 @@ async fn update_pin(
     token: SessionToken,
     request: VaultPinRequest,
 ) -> Result<VaultPinChangeResult, StorageError> {
-    match lock_pin_context(connection, run, token, request).await? {
+    match lock_pin_context(connection, run, token, request, None).await? {
         VaultPinAccess::MissingSession => Ok(VaultPinChangeResult::SessionGone),
         VaultPinAccess::InvalidPosition => Ok(VaultPinChangeResult::PositionUnavailable),
         VaultPinAccess::NotPlaying => Ok(VaultPinChangeResult::NotPlaying),
@@ -595,6 +714,7 @@ async fn lock_pin_context(
     run: RunId,
     token: SessionToken,
     request: VaultPinRequest,
+    expected_character: Option<CharacterId>,
 ) -> Result<VaultPinAccess, StorageError> {
     let Some(account) = lock_session_account_for_run(connection, run, token, "update_vault_pin").await? else {
         return Ok(VaultPinAccess::MissingSession);
@@ -602,12 +722,38 @@ async fn lock_pin_context(
     if checked_position(request.position, request.extra_count).is_none() {
         return Ok(VaultPinAccess::InvalidPosition);
     }
-    if !lock_playing_character(connection, account, token).await? {
+    let playing = match expected_character {
+        Some(character) => lock_character(connection, account, token, character).await?,
+        None => lock_playing_character(connection, account, token).await?,
+    };
+    if !playing {
         return Ok(VaultPinAccess::NotPlaying);
     }
     Ok(lock_selected_vault(connection, account, request.position)
         .await?
         .map_or(VaultPinAccess::VaultMissing, VaultPinAccess::Ready))
+}
+
+async fn read_pin_attempt(
+    connection: &mut PgConnection,
+    vault_id: i64,
+    pin: u16,
+) -> Result<VaultPinCheckResult, StorageError> {
+    let row = sqlx::query!(
+        "SELECT pin IS NULL AS \"no_pin!\", pin = $2 AS \"matches_pin?\" FROM vaults WHERE id = $1",
+        vault_id,
+        i16::try_from(pin).map_err(|_| StorageError::Failed("check_vault_pin: PIN value is out of range".into()))?,
+    )
+    .fetch_one(connection)
+    .await
+    .map_err(|error| classify("check_vault_pin", &error))?;
+    if row.no_pin {
+        Ok(VaultPinCheckResult::NoPin)
+    } else if row.matches_pin == Some(true) {
+        Ok(VaultPinCheckResult::Unlocked)
+    } else {
+        Ok(VaultPinCheckResult::WrongPin)
+    }
 }
 
 async fn persist_pin(
@@ -728,6 +874,7 @@ async fn read_snapshot(
         r#"SELECT characters.zen AS carried_zen,
                   (characters.has_items_locked OR accounts.has_items_locked) AS "items_locked!",
                   vaults.zen AS vault_zen,
+                  (vaults.pin IS NOT NULL) AS "has_pin!",
                   items.id AS "item_id?", items.location AS "location?", items.slot AS "slot?",
                   items.definition AS "definition?", items.level AS "level?", items.durability AS "durability?",
                   layouts.width AS "width?", layouts.height AS "height?",
@@ -753,6 +900,7 @@ async fn read_snapshot(
         .ok_or_else(|| StorageError::Failed("read_vault_snapshot: locked owner disappeared".into()))?;
     let carried_zen = read_balance("characters.zen", first.carried_zen)?;
     let vault_zen = read_balance("vaults.zen", first.vault_zen)?;
+    let has_pin = first.has_pin;
     let items_locked = first.items_locked;
     let items = read_item_states(rows)?;
     Ok(VaultOperationSnapshot {
@@ -760,6 +908,7 @@ async fn read_snapshot(
         vault_position,
         carried_zen,
         vault_zen,
+        has_pin,
         items_locked,
         items,
     })
@@ -769,6 +918,7 @@ struct VaultSnapshotRow {
     carried_zen: i64,
     items_locked: bool,
     vault_zen: i64,
+    has_pin: bool,
     item_id: Option<Uuid>,
     location: Option<String>,
     slot: Option<i16>,
@@ -1007,7 +1157,7 @@ fn validate_zen_withdrawal(
     let (Some(carried), Some(vault)) = (carried, vault) else {
         return Err(VaultOperationRejection::InvalidChange);
     };
-    if fee == 0 {
+    if carried > MAX_CARRIED_ZEN || fee == 0 {
         return Err(VaultOperationRejection::InvalidChange);
     }
     let preferred = choose_fee_source(carried, vault, fee);
