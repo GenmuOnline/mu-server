@@ -309,6 +309,7 @@ async fn latest_ground_history(
         .fetch_optional(&mut *connection)
         .await
         .map_err(|error| classify("expire_ground_item", &error))?;
+    // A fresh READ COMMITTED snapshot sees transfers committed while the item lock was pending.
     let latest = sqlx::query_scalar!(
         "SELECT operation_id FROM item_history_entries WHERE item_id = $1 ORDER BY id DESC LIMIT 1",
         item.0
