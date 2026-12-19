@@ -27,6 +27,7 @@ first_request_seconds = 30
 idle_seconds = 60
 write_seconds = 10
 pending_messages_per_player = 50 # exceeding the queue closes only that connection
+ground_items_per_map = 300 # client keys permit at most 1000 per map
 messages_per_player_per_turn = 20
 turn_milliseconds = 50
 

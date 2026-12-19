@@ -58,3 +58,18 @@ fn sightings_are_limited_to_the_inclusive_square() {
     assert_eq!(visible.into_iter().map(|(_, _, id)| *id).collect::<Vec<_>>(), [1, 2]);
     assert!(GroundIndex::<u8>::new(1001).is_none());
 }
+
+#[test]
+fn a_released_key_is_not_reused_until_the_cursor_wraps() {
+    let mut ground = GroundIndex::new(3).unwrap();
+    let cell = Cell { x: 1, y: 1 };
+    let (first, ticket) = ground.reserve_drop(1, cell).unwrap();
+    assert!(ground.cancel_drop(first, ticket, &1));
+    let (second, ticket) = ground.reserve_drop(2, cell).unwrap();
+    assert_eq!(second, 1);
+    assert!(ground.cancel_drop(second, ticket, &2));
+    let (third, ticket) = ground.reserve_drop(3, cell).unwrap();
+    assert_eq!(third, 2);
+    assert!(ground.cancel_drop(third, ticket, &3));
+    assert_eq!(ground.reserve_drop(4, cell).unwrap().0, first);
+}
