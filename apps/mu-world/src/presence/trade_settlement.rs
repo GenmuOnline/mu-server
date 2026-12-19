@@ -577,7 +577,7 @@ async fn finish_confirmation(
     loop {
         match result {
             TradeSubmission::Resolved(receipt) => {
-                if peers.lease.as_ref().is_some_and(|lease| lease.is_cancelled()) {
+                if !peers.lease.as_ref().is_some_and(|lease| lease.claim_publication()) {
                     return;
                 }
                 if let Some(packets) = prepared.install(receipt) {

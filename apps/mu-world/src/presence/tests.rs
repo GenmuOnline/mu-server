@@ -370,3 +370,28 @@ impl super::Presence {
         Some((detached.played.player, detached.expires))
     }
 }
+
+#[test]
+fn trade_cancellation_and_receipt_publication_have_one_winner() {
+    use std::sync::{Arc, Barrier};
+
+    for _ in 0..100 {
+        let lease = Arc::new(super::TradeLease::default());
+        let barrier = Arc::new(Barrier::new(2));
+        let cancel_lease = lease.clone();
+        let cancel_barrier = barrier.clone();
+        let cancelling = std::thread::spawn(move || {
+            cancel_barrier.wait();
+            cancel_lease.cancel()
+        });
+        barrier.wait();
+        let published = lease.claim_publication();
+        let cancelled = cancelling.join().unwrap();
+        assert_ne!(published, cancelled);
+        assert_eq!(lease.claim_publication(), published);
+    }
+    let authorized = super::TradeLease::default();
+    assert!(authorized.seal());
+    assert!(authorized.claim_publication());
+    assert!(!authorized.cancel());
+}
