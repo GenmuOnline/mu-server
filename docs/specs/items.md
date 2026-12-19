@@ -105,6 +105,14 @@ effect = { attribute = "attack_speed", operation = "add", value = 7 }
 ## Cómo se guarda
 En el [esquema](sql/schema_draft.sql), `items` guarda el nombre de la definición, el nivel, la durabilidad y dónde está. `item_options` guarda una fila por opción, con su nombre y su grado. Las mascotas y los engarces traen su tabla cuando se construyan.
 
+### Procedencia del ejemplar
+
+El [historial persistente](../../crates/storage/migrations/0004_items.sql) ya vincula el UUID del ejemplar a la operación que lo creó o modificó. El diseño amplía ese registro para que cada ejemplar persistente nuevo conserve su procedencia inicial. El servidor registra cómo se obtuvo, por ejemplo botín, equipo inicial, compra, mezcla, premio o canje, junto con el mundo, la fecha y la referencia de la operación. Si viene de una campaña, identifica la edición y la oferta que dio lugar a la entrega. La procedencia queda consultable después de archivar la campaña.
+
+El registro se confirma junto con la entrega y permanece asociado al mismo UUID al moverlo, guardarlo, venderlo o aplicarle mejoras que conservan el ejemplar. El historial registra los movimientos y cambios posteriores. En los ejemplares anteriores se puede recuperar la procedencia si el historial la acredita. Cuando falta ese dato, se muestra como desconocida.
+
+Una subasta puede mostrar y filtrar por la edición registrada dentro de los datos que el canal de comercio pueda presentar. Dos ejemplares de la misma definición pueden pertenecer a ediciones distintas. El catálogo y los permisos de cada mundo siguen definiendo dónde se puede usar o comerciar el ítem. [Campañas y ediciones en el monedero](monedero.md#campañas-temporales-y-ediciones-de-ítems)
+
 ## Cómo se prueba
 - **Contra el 1.02i:** una tabla con cada ítem, en cada nivel, normal y excelente, comparada con las fórmulas recuperadas y con lo que muestra el cliente. OpenMU hace algo parecido cuando cambia sus fórmulas (`ItemFormulasEqualTodayTest.cs`), y los dos recomiendan copiarlo.
 - **Para empezar:** Kris, Wings of Dragon, Box of Luck y Dark Raven. Entre los cuatro tocan casi todo.

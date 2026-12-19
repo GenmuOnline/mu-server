@@ -106,6 +106,14 @@ Rust identifica cada participación confirmada, la cuenta y el período aplicabl
 
 Compartir una economía permite consultar el mismo saldo desde mundos que tengan habilitada esa moneda. Cada mundo conserva sus propias reglas de emisión y canje.
 
+### Campañas temporales y ediciones de ítems
+
+**Ejemplo ficticio.** El administrador de un mundo habilita Fichas de Navidad durante dos semanas. La campaña fija por separado cuándo se pueden ganar fichas y cuándo se aceptan en las ofertas del evento. En este ejemplo, ambas ventanas cierran al terminar las dos semanas. El administrador elige los ítems, el costo de las ofertas y, si quiere limitar cuántos se distribuyen, el cupo de la edición. TOML fija las ventanas, el catálogo y los límites. MUna puede proponer reglas de participación, premios y condiciones de canje dentro de esa configuración.
+
+Al confirmar un canje, Rust comprueba la vigencia de la oferta y los límites con la hora del servidor. PostgreSQL confirma el débito, la entrega, la procedencia del ítem, el consumo del cupo cuando se configuró y el recibo juntos. Un intento nuevo después del cierre se rechaza. Un reintento autorizado de una solicitud ya confirmada recupera el recibo original. Los saldos que quedaron se conservan registrados y solo se pueden gastar si se habilita otra oferta que acepte esa moneda.
+
+Los ejemplares emitidos conservan su identidad y su edición al terminar el evento. Pueden seguir circulando o entrar a subasta según los permisos del ítem y del mundo, con las monedas de pago admitidas por el mercado. Si el administrador reutiliza la misma definición en otra campaña, esa edición tiene su propia clave y las anteriores conservan la suya. El cierre vuelve limitada la emisión de esa edición. Una exclusividad sobre el tipo de ítem también exige restringir las demás fuentes de esa definición. [Procedencia del ejemplar](items.md#procedencia-del-ejemplar)
+
 ### Canje de VIP
 
 Además de la concesión directa gratuita desde la consola local, un administrador autorizado puede tramitar una solicitud de la cuenta para adquirir un paquete. La oferta resuelta por generación, perfil y mundo fija el paquete, la duración, el alcance, las condiciones de elegibilidad y, si tiene costo, la moneda y el importe. Por ejemplo, un mundo puede ofrecer 30 días de Gold por 500 Créditos y otro puede pedir Puntos de Evento para un paquete distinto. [Vías de otorgamiento de VIP](entrada-y-vip.md#vías-de-otorgamiento)
@@ -127,6 +135,8 @@ El diario debe permitir responder cuánto se emitió por eventos y compras, cuá
 3. **Comercio y adaptadores.** Agregar venta en tienda personal con monedas de cuenta para un perfil compatible, y Cash Shop según el cliente y su catálogo. Validar con el cliente real cada modalidad habilitada. Integrar las operaciones de Zen mediante su saldo existente. Incorporar regalo, pago externo o conversión como operaciones separadas cuando estén definidas sus reglas.
 
 El canje de VIP es una integración posterior al núcleo del monedero y reutiliza su confirmación de compras y el catálogo de paquetes VIP.
+
+Las campañas temporales y la procedencia de los ítems se diseñan con eventos y canjes. La subasta usa esos datos al incorporar sus publicaciones y liquidaciones.
 
 ### Casos de aceptación
 
@@ -155,6 +165,9 @@ Antes de integrar pagos externos queda por definir el tratamiento de devolucione
 |---|---|
 | Una cuenta tiene 60 Créditos de eventos y 40 transferibles. Intenta enviar 50 a otra cuenta. | Se rechaza el envío. Una tienda que admite ambos saldos puede cobrar 80 si la compra es válida. El recibo indica cuánto tomó de cada saldo según la política de la oferta. |
 | Una orden reserva 700 Zen. Ejecuta 200 y luego recibe dos veces el pedido de cancelación. | Se liberan 500 Zen una sola vez. Los 200 ejecutados conservan su destinatario y su recibo. |
+| Cierran las ofertas de Navidad. Llega un canje nuevo y se reintenta otro que se confirmó antes del cierre. | El canje nuevo se rechaza. El reintento recupera el recibo original y conserva un solo débito y un solo ejemplar. |
+| Dos mundos que comparten una edición intentan canjear al mismo tiempo la última unidad de su cupo. | Se entrega un ejemplar y se cobra un solo canje. La otra cuenta conserva su saldo. |
+| Una subasta vende un ítem de Navidad después del cierre de la campaña. Una edición posterior entrega otro con la misma definición. | El ejemplar subastado cambia de dueño y mantiene su UUID y edición. El ejemplar nuevo se puede distinguir por su propia edición. |
 | Un operador habilitado concede Gold por consola. El mundo también ofrece Gold a cambio de Créditos. | Se concede el período solicitado y el saldo de la cuenta queda igual. |
 | Un administrador tramita Gold por 500 Créditos. La cuenta confirma, tiene saldo suficiente y se reintenta la misma solicitud. | Se descuentan 500 Créditos una sola vez, se confirma un único período según la política de renovación y se recupera el recibo original. |
 | Un administrador tramita un paquete cuyo requisito de elegibilidad la cuenta no cumple, o el saldo disponible no alcanza. | La solicitud se rechaza y se conservan el saldo y la vigencia previa. |
