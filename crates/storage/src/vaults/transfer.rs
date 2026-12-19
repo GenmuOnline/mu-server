@@ -442,10 +442,11 @@ impl Database {
             VaultPinAccess::VaultMissing => return Ok(VaultPinCheckResult::VaultNotSelected),
             VaultPinAccess::Ready(vault_id) => vault_id,
         };
+        let attempt = read_pin_attempt(&mut transaction, vault, check.pin).await?;
         if !still_current() {
             return Ok(VaultPinCheckResult::InteractionExpired);
         }
-        read_pin_attempt(&mut transaction, vault, check.pin).await
+        Ok(attempt)
     }
 
     /// Loads every owned character item and selected vault item with shared catalog dimensions.
@@ -489,12 +490,12 @@ impl Database {
         still_current: impl FnOnce(&VaultOperationSnapshot) -> bool,
     ) -> Result<VaultOperationResult, StorageError> {
         let mut transaction = self.lock_transaction("apply_vault_operation").await?;
+        lock_operation(&mut transaction, operation.id).await?;
         let context = match lock_operation_context(&mut transaction, run, token, operation).await? {
             VaultWriteAccess::NotPlaying => return Ok(VaultOperationResult::NotPlaying),
             VaultWriteAccess::VaultNotSelected => return Ok(VaultOperationResult::VaultNotSelected),
             VaultWriteAccess::Ready(context) => context,
         };
-        lock_operation(&mut transaction, operation.id).await?;
         let command = encode_command(operation, context.account)?;
         if let Some(receipt) = read_receipt(&mut transaction, operation, &command).await? {
             transaction
