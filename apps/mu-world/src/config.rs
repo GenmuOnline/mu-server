@@ -531,11 +531,31 @@ mod tests {
 
     #[test]
     fn ground_item_lifetime_defaults_for_older_files_and_can_be_configured() {
-        for settings in [EXAMPLE.to_owned(), example_with("ground_item_lifetime_seconds = 120", "")] {
-            assert_eq!(parse_example(&settings).unwrap().world.ground_item_lifetime_seconds.get(), 120);
+        for settings in [
+            EXAMPLE.to_owned(),
+            example_with("ground_item_lifetime_seconds = 120", ""),
+        ] {
+            assert_eq!(
+                parse_example(&settings)
+                    .unwrap()
+                    .world
+                    .ground_item_lifetime_seconds
+                    .get(),
+                120
+            );
         }
-        let settings = example_with("ground_item_lifetime_seconds = 120", "ground_item_lifetime_seconds = 45");
-        assert_eq!(parse_example(&settings).unwrap().world.ground_item_lifetime_seconds.get(), 45);
+        let settings = example_with(
+            "ground_item_lifetime_seconds = 120",
+            "ground_item_lifetime_seconds = 45",
+        );
+        assert_eq!(
+            parse_example(&settings)
+                .unwrap()
+                .world
+                .ground_item_lifetime_seconds
+                .get(),
+            45
+        );
         let settings = example_with("ground_item_lifetime_seconds = 120", "ground_item_lifetime_seconds = 0");
         assert!(parse_example(&settings).is_err());
     }
