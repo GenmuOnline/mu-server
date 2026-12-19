@@ -123,7 +123,10 @@ async fn zen_deposits_and_withdrawals_use_the_selected_vault_and_charge_the_obse
     select_knight(&mut traveler).await?;
     receive_npc_view_if_present(&mut traveler).await;
     send(&mut traveler, Packet::encrypted_short(0x30, &2_u16.to_be_bytes())?).await;
-    expect_vault_open(&mut traveler, 0).await?;
+    assert_vault_window(&receive_stage(&mut traveler, "vault window").await);
+    assert_empty_vault(&receive_stage(&mut traveler, "vault contents").await);
+    assert_vault_zen_state(&receive_stage(&mut traveler, "vault balances").await, 1, 0, 100)?;
+    assert_vault_pin(&receive_stage(&mut traveler, "vault PIN state").await, 0);
 
     send(&mut traveler, VaultZenRequest { mode: 0, amount: 50 }.write()?).await;
     assert_zen_reply(&mut traveler, 1, 50, 50).await?;
