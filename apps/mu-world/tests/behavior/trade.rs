@@ -557,3 +557,47 @@ async fn busy_trade_replies_identify_the_target_and_which_side_is_busy(pool: PgP
     second.client.send(Packet::short(0x37, &[0]).unwrap()).await;
     assert_eq!(next_code(&mut first.client, 0x37).await.as_bytes()[3], 0);
 }
+
+#[sqlx::test]
+async fn invitation_stops_a_walker_at_the_same_cell_seen_by_the_neighbor(pool: PgPool) {
+    use crate::characters::Generation;
+    use crate::login::start;
+    use crate::world::{Player, seed};
+    use std::time::Duration;
+
+    let generation = Generation::copy("trade-stops-walk");
+    let maps = include_str!("../../../../generations/season-1/content/maps.toml");
+    generation.write(
+        "content/maps.toml",
+        &maps.replace("step_milliseconds = 333", "step_milliseconds = 5000"),
+    );
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    seed(&pool, "Second", "Watcher", [178, 117]).await;
+    let running = start(&pool, "trade-stops-walk", "", |config| generation.apply(config)).await;
+    let mut first = Player::login(&running, "Player", false).await;
+    let mut second = Player::login(&running, "Second", false).await;
+    first.enter("Knight", OPEN_CELL).await;
+    second.enter("Watcher", [178, 117]).await;
+    next_code(&mut first.client, 0x12).await;
+    next_code(&mut second.client, 0x12).await;
+    first
+        .client
+        .send(Packet::short(0xd3, &[OPEN_CELL[0], OPEN_CELL[1], 0x72, 0x33]).unwrap())
+        .await;
+    let own_path = next_code(&mut first.client, 0xd3).await;
+    let peer_path = next_code(&mut second.client, 0xd3).await;
+    assert_eq!(&own_path.as_bytes()[5..7], &[180, 116]);
+    assert_eq!(&peer_path.as_bytes()[5..7], &[180, 116]);
+    first
+        .client
+        .send(Packet::encrypted_short(0x36, &second.key).unwrap())
+        .await;
+    let own_stop = tokio::time::timeout(Duration::from_secs(2), next_code(&mut first.client, 0xd3))
+        .await
+        .expect("the moving player receives the stopped position");
+    let peer_stop = next_code(&mut second.client, 0xd3).await;
+    assert_eq!(&own_stop.as_bytes()[5..7], &OPEN_CELL);
+    assert_eq!(&peer_stop.as_bytes()[5..7], &OPEN_CELL);
+    assert_eq!(&own_stop.as_bytes()[3..7], &peer_stop.as_bytes()[3..7]);
+    assert_eq!(next_code(&mut second.client, 0x36).await.code(), 0x36);
+}
