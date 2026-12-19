@@ -6,10 +6,10 @@ use crate::{Database, RunId, SessionToken, StorageError};
 
 mod transfer;
 pub use transfer::{
-    VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource, VaultItemExpectation, VaultItemLocation,
-    VaultItemMove, VaultItemState, VaultOperation, VaultOperationOutcome, VaultOperationRejection,
-    VaultOperationResult, VaultOperationSnapshot, VaultPinChange, VaultPinChangeResult, VaultPinCheck,
-    VaultPinCheckResult, VaultPinRequest,
+    GuardedVaultPinCheck, GuardedVaultPinRequest, VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource,
+    VaultItemExpectation, VaultItemLocation, VaultItemMove, VaultItemState, VaultOperation, VaultOperationOutcome,
+    VaultOperationRecovery, VaultOperationRejection, VaultOperationResult, VaultOperationSnapshot, VaultPinChange,
+    VaultPinChangeResult, VaultPinCheck, VaultPinCheckResult, VaultPinRequest,
 };
 
 /// A persisted account vault position; position zero is the main vault.
