@@ -319,16 +319,21 @@ impl PlayingService {
         presence: &PresenceSession,
         playing: &Playing,
         index: u16,
-        npc_index: u16,
+        opening: crate::world_thread::VaultOpeningReservation,
     ) -> Flow {
+        let npc_index = opening.npc_index;
         let prepared = match self.prepare_vault_view(presence, playing).await {
             Ok(Some(prepared)) => prepared,
             Ok(None) => {
-                self.world.cancel_vault_open(playing.player, index, npc_index).await;
+                self.world
+                    .cancel_vault_open(playing.player, index, npc_index, Arc::clone(&opening.token))
+                    .await;
                 return Flow::Ignore;
             }
             Err(flow) => {
-                self.world.cancel_vault_open(playing.player, index, npc_index).await;
+                self.world
+                    .cancel_vault_open(playing.player, index, npc_index, Arc::clone(&opening.token))
+                    .await;
                 return flow;
             }
         };
@@ -341,13 +346,16 @@ impl PlayingService {
                 },
                 VaultPublication {
                     npc_index,
+                    opening: Arc::clone(&opening.token),
                     packets: prepared.1,
                     summary: prepared.0,
                 },
             )
             .await;
         if !published {
-            self.world.cancel_vault_open(playing.player, index, npc_index).await;
+            self.world
+                .cancel_vault_open(playing.player, index, npc_index, opening.token)
+                .await;
         }
         Flow::Ignore
     }
