@@ -175,7 +175,7 @@ pub(crate) fn equipment<'a>(
     Ok(equipment)
 }
 
-fn wire_slot(slot: ItemSlot) -> Result<u8, InventoryLoadError> {
+pub(crate) fn wire_slot(slot: ItemSlot) -> Result<u8, InventoryLoadError> {
     match slot {
         ItemSlot::Equipment(index @ 0..=11) => Ok(index),
         ItemSlot::Inventory(index @ 0..=63) => Ok(index + 12),

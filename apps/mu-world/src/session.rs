@@ -393,17 +393,19 @@ impl GameSession {
         let (State::LoggedIn(presence, account, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
             return Flow::Ignore;
         };
-        if self.exit.deadline().is_some()
-            || !self
-                .services
-                .game
-                .playing
-                .world
-                .check_vault_open(playing.player, slot.index(), false)
-                .await
-        {
+        if self.exit.deadline().is_some() {
             return Flow::Ignore;
         }
+        let Some(lease) = self
+            .services
+            .game
+            .playing
+            .world
+            .reserve_vault_action(playing.player, slot.index(), false)
+            .await
+        else {
+            return Flow::Ignore;
+        };
         let personal_code_verified = if action.action == 1 || action.action == 2 {
             let code = personal_code_secret(&action.personal_code);
             match self
@@ -429,7 +431,15 @@ impl GameSession {
         self.services
             .game
             .playing
-            .vault_pin_action(presence, playing, slot.index(), action, personal_code_verified)
+            .vault_pin_action(
+                presence,
+                playing,
+                &lease,
+                crate::playing::VerifiedVaultPinAction {
+                    action,
+                    personal_code_verified,
+                },
+            )
             .await
     }
 
