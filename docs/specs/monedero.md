@@ -4,7 +4,7 @@
 
 ## Objetivo
 
-Una cuenta tiene un monedero por economía. Una economía puede pertenecer a un solo mundo o ser compartida por mundos que el operador elija. Los eventos, las tiendas, los premios y las acreditaciones por compras o donaciones confirmadas usan las mismas operaciones de saldo. Cada economía puede ofrecer cero, una o varias monedas.
+Una cuenta tiene un monedero por economía. Una economía puede pertenecer a un solo mundo o ser compartida por mundos que el operador elija. Los eventos, las tiendas, los premios y las acreditaciones por compras o donaciones confirmadas usan las mismas operaciones de saldo. Cada economía puede ofrecer cero, una o varias monedas. Cada mundo puede habilitar el monedero con las reglas de su versión o con variantes propias.
 
 ## Referencia de OpenMU
 
@@ -19,7 +19,21 @@ Una moneda universal simplifica la operación cuando todos los mundos comparten 
 
 - **Identidad y alcance.** El saldo se identifica por cuenta, economía y clave estable de moneda. La generación aporta los valores de base, el perfil define la variante de juego y el mundo elige los ajustes que le corresponden. Para compartir saldo, dos mundos seleccionan explícitamente la misma economía. Pueden ofrecer usos distintos de la moneda según su política y su cliente. Cambiar el nombre visible o deshabilitar una tienda conserva el saldo y su historial. Trasladar saldos a otra economía requiere una operación de migración explícita.
 - **Fuentes.** Una recompensa de evento tiene la identidad de la entrega al jugador. Una compra o donación usa la referencia del pago confirmado por su integrador. MUna puede proponer una moneda y un importe dentro del catálogo del mundo. Rust aplica la misma validación para MUna, el operador y las tiendas. [Contratos de MUna](muna.md)
-- **Presentación.** El adaptador de cada perfil decide qué monedas ofrece y cómo representa el importe. Un Cash Shop compatible traduce sus campos a las claves del monedero. Un perfil puede ofrecer una interacción con NPC o un comando para consultar o gastar puntos, según las capacidades verificadas de su cliente. El servidor comprueba los importes que admite cada modalidad antes de publicarlos. [Perfiles de protocolo](protocolos-por-version.md)
+
+### Activación y compatibilidad por versión
+
+La generación aporta la configuración base del monedero. El perfil de juego puede ajustarla para una variante original o personalizada. El mundo hereda esos valores y puede activar o desactivar el sistema, reemplazar su catálogo y elegir qué operaciones y canales habilita. Si ningún nivel declara activación, el monedero queda apagado. La política resuelta declara las fuentes de cada moneda, sus destinos y las reglas de comercio o canje aplicables.
+
+El perfil de protocolo declara las capacidades comprobadas para esa compilación y región del cliente y distingue las variantes personalizadas de la edición original. Un adaptador de tienda nativa mapea las monedas del catálogo a los campos que muestra el cliente y valida que sus importes y productos se puedan representar. Una generación también puede ofrecer puntos mediante un NPC o comandos con los mensajes que ese cliente entiende. Si el mundo exige una interfaz que el perfil elegido todavía no admite, la configuración se rechaza antes de publicar la oferta. [Perfiles de protocolo](protocolos-por-version.md)
+
+| Combinación | Configuración propuesta |
+|---|---|
+| 1.02i de referencia | Monedero apagado por defecto. La compatibilidad de una tienda nativa queda sujeta a evidencia del cliente concreto. |
+| 1.02i personalizado | Monedero activo con puntos de eventos y canjes por NPC o comandos cuando esas interacciones estén verificadas. |
+| Season 6 con Cash Shop | El perfil mapea WCoin C, WCoin P y Goblin Points a las monedas de la economía. El mundo decide si ofrece la tienda y qué usos habilita para cada moneda. |
+| Otro cliente antiguo, moderno o propio | El perfil declara sus monedas visibles, mecanismos de consulta y compra y límites de representación. El mundo elige las operaciones disponibles dentro de esas capacidades. |
+
+Al apagar el monedero en un mundo se retiran sus accesos y se rechazan sus operaciones nuevas. Los movimientos confirmados conservan sus efectos, y los saldos y el historial sobreviven a la desactivación. Los demás mundos de la misma economía aplican su propia política. Al reactivar se usa el saldo confirmado disponible en esa economía.
 
 ### Confirmación e historial
 
@@ -43,7 +57,7 @@ La conversión y el envío directo quedan desactivados en la propuesta inicial. 
 
 ## Entregas propuestas
 
-1. **Núcleo del monedero.** Cargar el catálogo por perfil y mundo, consultar saldos y acreditar o debitar mediante una operación de operador en un entorno de prueba. Verificar acreditaciones sin sesión, reintentos, saldo insuficiente y dos mundos que comparten o aíslan el saldo. Aprobar el esquema antes de implementar la persistencia.
+1. **Núcleo del monedero.** Cargar el catálogo y la activación por generación, perfil de juego y mundo. Consultar saldos y acreditar o debitar mediante una operación de operador en un entorno de prueba. Verificar activación y desactivación, acreditaciones sin sesión, reintentos, saldo insuficiente y dos mundos que comparten o aíslan el saldo. Aprobar el esquema antes de implementar la persistencia.
 2. **Eventos y tienda.** Integrar un premio de evento y una compra con una moneda configurable. Probar desconexión y respuesta perdida al confirmar, además de un fallo de entrega que conserve el saldo. Exponer las reglas de premio mediante un contrato de MUna cuando el evento tenga el contexto necesario.
 3. **Comercio y adaptadores.** Agregar venta en tienda personal con monedas de cuenta para un perfil compatible, y Cash Shop según el cliente y su catálogo. Validar con el cliente real cada modalidad habilitada. Incorporar regalo, pago externo o conversión como operaciones separadas cuando estén definidas sus reglas.
 
@@ -57,5 +71,8 @@ La conversión y el envío directo quedan desactivados en la propuesta inicial. 
 | Dos compras de 400 compiten por un saldo de 500. | Una se confirma y deja 100. La otra falla por saldo insuficiente. |
 | Se corta la conexión durante una venta entre jugadores. | Al reenviar la operación se recupera el recibo confirmado o se ejecuta la venta una sola vez. El ítem y ambos saldos corresponden al mismo resultado. |
 | Se deshabilita una moneda de la tienda de un mundo. | Se rechazan las compras nuevas con esa moneda allí. El saldo y los movimientos siguen disponibles en su economía. |
+| Dos mundos de una misma generación difieren en la activación del monedero. | El mundo activo ofrece los canales elegidos. El otro rechaza sus operaciones nuevas y conserva el saldo compartido al reactivar. |
+| Un mundo 1.02i personalizado habilita un NPC. Otro exige Cash Shop nativo para el mismo cliente. | El primero usa los mensajes comprobados del perfil. La configuración del segundo se rechaza si falta la capacidad nativa. |
+| Dos perfiles de cliente conectan a mundos de una misma economía y muestran una misma moneda de forma distinta. | Ambos consultan el mismo saldo. Cada uno recibe la representación y las operaciones compatibles con su cliente. |
 
 Antes de integrar pagos externos queda por definir el tratamiento de devoluciones y el caso en que los puntos ya se hayan gastado.
