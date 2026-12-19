@@ -290,6 +290,12 @@ Se usó `pg_total_relation_size` después de cargar la cuenta y el inventario de
 
 El total incluye los índices. En esta muestra representa 737,28 bytes por operación. Con un ritmo hipotético de 10 operaciones por segundo, serían aproximadamente 607,5 MiB por día para esas dos tablas. La muestra empezó con las tablas vacías y el tamaño creció en bloques de PostgreSQL. Queda medir la mezcla de operaciones con piso, baúl y comercio antes de decidir la retención.
 
+### Reinicio de PostgreSQL durante una salida
+
+En `4b19580` se detuvo PostgreSQL 18.7 y se lo inició con el mismo contenedor y volumen desechables. Antes del corte, la posición confirmada era mapa 0, celda (179, 116) y dirección 7. Con el proceso PostgreSQL detenido, el mundo devolvió el eco de movimiento hasta (180, 116), dejó la salida pendiente y respondió a un nuevo ingreso que la base no estaba disponible.
+
+Desde el inicio de PostgreSQL hasta observar el guardado final pasaron 2,915 s. PostgreSQL confirmó la celda (180, 116), dirección 7, revisión 2 y cero sesiones antes de que el personaje volviera a entrar. El reingreso conservó esa posición y revisión. El resultado corresponde a una salida durante un reinicio controlado de PostgreSQL. Queda probar el reinicio con un comercio en curso.
+
 ### Anillos del guerrero
 
 La tabla base identifica el ítem 13,20 como Wizard’s Ring. El [nombre que muestra el cliente](https://github.com/EmaNLJN/mu-online-reverse-lab/blob/9f83b4c7/analysis/mainexe/functions/ghidra/handlers/005b1c70_FUN_005b1c70.c#L130-L145) cambia con el nivel. El servidor codifica 436 y el cliente 6676. Las entradas 922 y 928 de Text.bmd dicen «Anel de Guerreiro». Se verificaron [los textos y los umbrales](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15/client-research/mainexe-vmxp-c32bbd5f/decompiled/functions/005b2aa0_FUN_005b2aa0.asm#L2488-L2545) y [el intento de tirar](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15/client-research/mainexe-vmxp-c32bbd5f/decompiled/functions/005d8d50_FUN_005d8d50.asm#L7237-L7336) en las dos imágenes de main.exe. Los niveles fijos 1 y 2 corresponden a 40 y 80 respectivamente. La [regla de equipamiento](https://github.com/EmaNLJN/MyDLL-Research/blob/56a39acd/clean-mydll/src/game/items/item_rules.cpp#L63-L91) fija 94 para ambos dedos.
