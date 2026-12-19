@@ -45,7 +45,11 @@ impl PresenceSession {
         if played.player != player || played.progress.stopped.is_cancelled() {
             return None;
         }
-        let zen = played.inventory.state.lock().ok()?.zen;
+        let inventory = played.inventory.state.lock().ok()?;
+        if inventory.ground_pending || inventory.pending.is_some() {
+            return None;
+        }
+        let zen = inventory.zen;
         Some((played.character.clone(), zen))
     }
 
@@ -158,7 +162,13 @@ impl TravelSession {
         destination: TravelDestination,
         cost: u32,
     ) -> Result<(), TravelError> {
-        let previous_zen = played.inventory.state.lock().map_err(|_| TravelError::Unavailable)?.zen;
+        let previous_zen = {
+            let inventory = played.inventory.state.lock().map_err(|_| TravelError::Unavailable)?;
+            if cost != 0 && (inventory.ground_pending || inventory.pending.is_some()) {
+                return Err(TravelError::Unavailable);
+            }
+            inventory.zen
+        };
         let remaining = previous_zen.checked_sub(u64::from(cost)).ok_or(TravelError::Funds)?;
         let displayed_zen = u32::try_from(remaining).unwrap_or(u32::MAX);
         let position = CharacterPosition {

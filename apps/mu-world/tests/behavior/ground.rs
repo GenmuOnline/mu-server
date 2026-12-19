@@ -276,3 +276,166 @@ async fn an_unavailable_database_refuses_a_drop_and_leaves_walking_usable(pool: 
         .unwrap();
     assert_eq!(location, "inventory");
 }
+
+#[sqlx::test]
+async fn a_timed_out_ground_write_releases_movement_while_the_item_is_unresolved(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name = 'Knight'").execute(&pool).await.unwrap();
+    let world = start(&pool, "ground-timeout-walk", "", |config| config).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    player.select("Knight").await;
+    player.client.receive().await;
+    player.client.receive().await;
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE items IN SHARE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    player
+        .client
+        .send(Packet::encrypted_short(0x23, &[OPEN_CELL[0], OPEN_CELL[1], 12]).unwrap())
+        .await;
+    assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 5, 0x23, 0, 12]);
+    player.step_east(OPEN_CELL, false).await;
+    player.sees_move(player.key, [179, 116], 0x70).await;
+    lock.commit().await.unwrap();
+    let location: String = sqlx::query_scalar("SELECT location FROM items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(location, "inventory");
+}
+
+#[sqlx::test]
+async fn a_lost_socket_after_commit_restores_the_confirmed_ground_view(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    seed(&pool, "Watcher", "Observer", [178, 117]).await;
+    let id: String = sqlx::query_scalar("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name = 'Knight' RETURNING id::text").fetch_one(&pool).await.unwrap();
+    let world = start(&pool, "ground-after-commit", "", |config| config).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    player.select("Knight").await;
+    player.client.receive().await;
+    player.client.receive().await;
+    let mut watcher = Player::login(&world, "Watcher", false).await;
+    watcher.enter("Observer", [178, 117]).await;
+    player.client.receive().await;
+    watcher.client.receive().await;
+    player
+        .client
+        .send(Packet::encrypted_short(0x23, &[OPEN_CELL[0], OPEN_CELL[1], 12]).unwrap())
+        .await;
+    assert_eq!(watcher.client.receive().await.code(), 0x20);
+    drop(player);
+    let mut returned = Player::login(&world, "Player", false).await;
+    returned.enter("Knight", OPEN_CELL).await;
+    let a = returned.client.receive().await;
+    let b = returned.client.receive().await;
+    assert!([a.code(), b.code()].contains(&0x20));
+    let stored: (String, String) = sqlx::query_as("SELECT id::text, location FROM items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, (id, "ground".into()));
+}
+
+#[sqlx::test]
+async fn a_committed_drop_waits_for_its_receipt_without_sending_failure(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("UPDATE characters SET level=50, zen=5000 WHERE name='Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name = 'Knight'").execute(&pool).await.unwrap();
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../generations/season-1/scripts/move.luau"
+    );
+    let settings = format!(
+        "[commands.move]\nmodule='{script}'\nmemory_bytes=1048576\nexecution_milliseconds=1000\n[commands.move.travel]\nenabled=true\n[commands.move.travel.arrivals]\nnoria={{x=175,y=112}}\n"
+    );
+    let world = start(&pool, "ground-receipt-delay", &settings, |config| config).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    player.select("Knight").await;
+    player.client.receive().await;
+    player.client.receive().await;
+    let mut first_lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM items FOR UPDATE")
+        .execute(&mut *first_lock)
+        .await
+        .unwrap();
+    player
+        .client
+        .send(Packet::encrypted_short(0x23, &[OPEN_CELL[0], OPEN_CELL[1], 12]).unwrap())
+        .await;
+    wait_for_item_waiters(&pool, 1).await;
+    let other_pool = pool.clone();
+    let second_lock = tokio::spawn(async move {
+        let mut transaction = other_pool.begin().await.unwrap();
+        sqlx::query("SELECT id FROM items FOR UPDATE /* receipt-delay */")
+            .execute(&mut *transaction)
+            .await
+            .unwrap();
+        transaction
+    });
+    wait_for_item_waiters(&pool, 2).await;
+    first_lock.commit().await.unwrap();
+    let second_lock = tokio::time::timeout(crate::support::WAIT, second_lock)
+        .await
+        .unwrap()
+        .unwrap();
+    let location: String = sqlx::query_scalar("SELECT location FROM items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(location, "ground");
+    player.client.expect_silence(std::time::Duration::from_secs(6)).await;
+    player
+        .client
+        .send(Packet::short(0x00, b"Knight\0\0\0\0/move noria\0").unwrap())
+        .await;
+    assert_eq!(player.client.receive().await.code(), 0x0d);
+    let saved: (i16, i64) = sqlx::query_as("SELECT map_number, zen FROM characters WHERE name='Knight'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(saved, (0, 5000));
+    player.step_east(OPEN_CELL, false).await;
+    player.sees_move(player.key, [179, 116], 0x70).await;
+    second_lock.commit().await.unwrap();
+    let a = player.client.receive().await;
+    let b = player.client.receive().await;
+    let result = if a.code() == 0x23 { a } else { b };
+    assert_eq!(result.as_bytes(), [0xc1, 5, 0x23, 1, 12]);
+}
+
+async fn wait_for_item_waiters(pool: &PgPool, count: i64) {
+    tokio::time::timeout(crate::support::WAIT, async {
+        loop {
+            let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT id FROM items%FOR UPDATE%'").fetch_one(pool).await.unwrap();
+            if waiting >= count { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await.expect("item requests become blocked");
+}
+
+#[sqlx::test]
+async fn a_changed_inventory_forces_a_fresh_view_after_a_rejected_drop(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name = 'Knight'").execute(&pool).await.unwrap();
+    let world = start(&pool, "ground-stale-inventory", "", |config| config).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    player.select("Knight").await;
+    player.client.receive().await;
+    player.client.receive().await;
+    sqlx::query("UPDATE items SET slot=1").execute(&pool).await.unwrap();
+    player
+        .client
+        .send(Packet::encrypted_short(0x23, &[OPEN_CELL[0], OPEN_CELL[1], 12]).unwrap())
+        .await;
+    player.client.expect_closed(crate::support::WAIT).await;
+    let mut returned = Player::login(&world, "Player", false).await;
+    returned.select("Knight").await;
+    returned.client.receive().await;
+    let inventory = returned.client.receive().await;
+    assert_eq!(inventory.as_bytes()[6], 13);
+}
