@@ -209,7 +209,7 @@ impl Simulation {
         }
     }
 
-    fn hold_ground_player(&mut self, player: PlayerId, index: u16) -> Option<u64> {
+    pub(super) fn hold_ground_player(&mut self, player: PlayerId, index: u16) -> Option<u64> {
         if !self.can_hold_ground_player(player, index) {
             return None;
         }
@@ -252,7 +252,7 @@ impl Simulation {
         connection.index == index && !connection.outbox.is_closed() && !self.ground_holds.contains_key(&player)
     }
 
-    fn release_ground_hold(&mut self, player: PlayerId, ticket: u64) {
+    pub(super) fn release_ground_hold(&mut self, player: PlayerId, ticket: u64) {
         if self.ground_holds.get(&player) == Some(&ticket) {
             self.ground_holds.remove(&player);
         }

@@ -1,6 +1,7 @@
 //! A monotonic clock drives the world independently of the network and registry.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use content::Generation;
@@ -9,9 +10,9 @@ use tokio::time::{Instant, MissedTickBehavior, interval};
 
 use crate::config::Config;
 use crate::profile::items::{Item, inventory_bytes};
+use crate::world_thread::shop::ShopSnapshot;
 use crate::world_thread::{ToWorld, WorldHandle, WorldLimits, spawn_world_with_shops};
-use protocol::Packet;
-use protocol::profiles::webzen_1_02i::game::{ContainerItems, ContainerItemsItem};
+use protocol::profiles::custom_1_02_09::game::{ContainerItems, ContainerItemsItem};
 
 pub(super) struct Simulation {
     pub handle: WorldHandle,
@@ -105,7 +106,7 @@ mod tests {
     }
 }
 
-fn shop_packets(generation: &Generation) -> std::io::Result<BTreeMap<String, Packet>> {
+fn shop_packets(generation: &Generation) -> std::io::Result<BTreeMap<String, Arc<ShopSnapshot>>> {
     generation
         .shops
         .iter()
@@ -127,7 +128,13 @@ fn shop_packets(generation: &Generation) -> std::io::Result<BTreeMap<String, Pac
                 })
                 .collect::<std::io::Result<Vec<_>>>()?;
             let packet = ContainerItems { grid: 0, items }.write().map_err(invalid_shop)?;
-            Ok((key.clone(), packet))
+            Ok((
+                key.clone(),
+                Arc::new(ShopSnapshot {
+                    stock: stock.clone(),
+                    packet,
+                }),
+            ))
         })
         .collect()
 }

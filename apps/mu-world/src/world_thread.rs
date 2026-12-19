@@ -16,10 +16,13 @@ mod delivery;
 mod ground;
 mod movement;
 mod relocation;
+pub(crate) mod shop;
 use delivery::Deliveries;
 pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
+pub use shop::ShopCommand;
+use shop::{ActiveShop, ShopSnapshot};
 
 /// Commits the player's presence before publishing their initial packets.
 pub type Introduction<T> = Box<dyn FnOnce(T, &Outbox) -> bool + Send>;
@@ -96,6 +99,7 @@ pub enum ToWorld {
     },
     Ground(GroundCommand),
     Npc(NpcRequest),
+    Shop(ShopCommand),
     Position {
         player: PlayerId,
         reply: oneshot::Sender<PlayerPosition>,
@@ -131,6 +135,7 @@ impl ToWorld {
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Ground(_) => "ground interaction",
             Self::Npc(_) => "npc interaction",
+            Self::Shop(_) => "shop transaction",
             Self::Position { .. } => "position",
             Self::StopForExit { .. } => "stop for exit",
             Self::Relocation(_) => "relocation",
@@ -298,7 +303,7 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldH
 pub(crate) fn spawn_world_with_shops(
     world: World,
     limits: WorldLimits,
-    shops: BTreeMap<String, Packet>,
+    shops: BTreeMap<String, Arc<ShopSnapshot>>,
 ) -> std::io::Result<(WorldHandle, JoinHandle<()>)> {
     let (inbox, receiver) = mpsc::unbounded_channel();
     let (active_names, names) = watch::channel(Vec::new());
@@ -426,7 +431,7 @@ struct Connection {
     index: u16,
     outbox: Outbox,
     relocation: Arc<Mutex<()>>,
-    interaction: Option<u16>,
+    interaction: Option<ActiveShop>,
 }
 
 impl Connection {
@@ -445,7 +450,7 @@ struct Simulation {
     handling: watch::Sender<&'static str>,
     world: World,
     limits: WorldLimits,
-    shops: BTreeMap<String, Packet>,
+    shops: BTreeMap<String, Arc<ShopSnapshot>>,
     movements: Arc<MovementSlots>,
     clients: BTreeMap<PlayerId, Client>,
     ground_items: BTreeMap<u128, [u8; 7]>,
@@ -592,6 +597,12 @@ impl Simulation {
             } => self.show_equipment(player, equipment, changes),
             ToWorld::Ground(command) => self.handle_ground(command),
             ToWorld::Npc(request) => self.npc_command(request.player, request.player_index, request.command),
+            ToWorld::Shop(ShopCommand::Reserve {
+                player,
+                index,
+                slot,
+                reply,
+            }) => self.reserve_shop(player, index, slot, reply),
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
@@ -617,7 +628,7 @@ impl Simulation {
     }
 
     fn npc_command(&mut self, player: PlayerId, index: u16, command: NpcCommand) {
-        use protocol::profiles::custom_1_02_09::game::NpcWindow;
+        use protocol::profiles::custom_1_02_09::game::{NpcWindow, ShopTax};
         let Some(position) = self.position(player) else {
             return;
         };
@@ -649,10 +660,18 @@ impl Simulation {
                 }
                 if let game::NpcKind::Shop(shop) = &npc.kind
                     && let Some(stock) = self.shops.get(shop)
+                    && let Ok(tax) = (ShopTax { rate: 0 }).write()
                     && let Ok(packet) = (NpcWindow { window: 0 }).write()
-                    && connection.outbox.push_all(vec![packet, stock.clone()]).is_ok()
+                    && connection
+                        .outbox
+                        .push_all(vec![tax, packet, stock.packet.clone()])
+                        .is_ok()
                 {
-                    connection.interaction = Some(key);
+                    connection.interaction = Some(ActiveShop {
+                        npc: key,
+                        revision: Arc::clone(stock),
+                        valid: Arc::new(AtomicBool::new(true)),
+                    });
                 }
             }
             NpcCommand::CloseShop => {
@@ -912,7 +931,10 @@ impl Simulation {
                 attachment: Attachment::Online(connection),
                 ..
             }) = self.clients.get_mut(&player)
-                && connection.interaction.is_some_and(|key| keys.contains(&key))
+                && connection
+                    .interaction
+                    .as_ref()
+                    .is_some_and(|active| keys.contains(&active.npc))
             {
                 connection.interaction = None;
             }
