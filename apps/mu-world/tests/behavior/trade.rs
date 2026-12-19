@@ -469,6 +469,20 @@ async fn open_vault_and_accepted_trade_are_exclusive(pool: PgPool) {
     assert_eq!(next_code(&mut second.client, 0x37).await.as_bytes()[3], 1);
     first
         .client
+        .send(Packet::short(0x00, b"Knight\0\0\0\0/vault 1\0").unwrap())
+        .await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), next_code(&mut first.client, 0x0d))
+            .await
+            .is_err()
+    );
+    let selected: i16 = sqlx::query_scalar("SELECT accounts.selected_vault_position FROM accounts JOIN characters ON characters.account_id = accounts.id WHERE characters.name = 'Knight'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(selected, 0);
+    first
+        .client
         .send(Packet::encrypted_short(0x30, &2_u16.to_be_bytes()).unwrap())
         .await;
     assert!(
@@ -479,6 +493,16 @@ async fn open_vault_and_accepted_trade_are_exclusive(pool: PgPool) {
     first.client.send(Packet::encrypted_short(0x3d, &[]).unwrap()).await;
     assert_eq!(next_code(&mut first.client, 0x3d).await.as_bytes()[3], 0);
     assert_eq!(next_code(&mut second.client, 0x3d).await.as_bytes()[3], 0);
+    first
+        .client
+        .send(Packet::short(0x00, b"Knight\0\0\0\0/vault 1\0").unwrap())
+        .await;
+    next_code(&mut first.client, 0x0d).await;
+    let selected: i16 = sqlx::query_scalar("SELECT accounts.selected_vault_position FROM accounts JOIN characters ON characters.account_id = accounts.id WHERE characters.name = 'Knight'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(selected, 1);
     first
         .client
         .send(Packet::encrypted_short(0x30, &2_u16.to_be_bytes()).unwrap())
