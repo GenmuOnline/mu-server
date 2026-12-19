@@ -119,6 +119,13 @@ impl<P: Copy + Eq, I: Copy + Eq + Hash, S: Clone> TradeBook<P, I, S> {
             .position(|entry| entry.players.contains(&player))
             .ok_or(TradeError::Missing)
     }
+    /// Whether the player sent an invitation which has not been answered.
+    pub fn is_inviter(&self, player: P) -> bool {
+        self.index(player).ok().is_some_and(|index| {
+            let entry = &self.entries[index];
+            entry.players[0] == player && matches!(entry.phase, Phase::Invited { .. })
+        })
+    }
     /// Returns the unique identity of the player's invitation or trade.
     pub fn trade_id(&self, player: P) -> Option<TradeId> {
         self.index(player).ok().map(|index| self.entries[index].id)

@@ -30,6 +30,162 @@ mod vaults;
 const WAIT: Duration = Duration::from_secs(10);
 
 #[sqlx::test]
+async fn ordinary_trade_invitation_can_be_declined_or_accepted_and_cancelled(pool: sqlx::PgPool) {
+    let mut config = example().unwrap();
+    config.world.max_players = 2.try_into().unwrap();
+    let registry = watch::channel(Presence {
+        player_count: 0,
+        is_accepting_players: true,
+    })
+    .0;
+    let (server, simulation, address, _) = start_with_admission(pool.clone(), 65_536, config, registry)
+        .await
+        .unwrap();
+    let mut first = login(address, "Player", 1).await;
+    send(&mut first, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10").unwrap()).await;
+    assert_eq!(&receive(&mut first).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    sqlx::query("UPDATE characters SET map_number = 0, position_x = 116, position_y = 141 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    reentry::select_knight(&mut first).await.unwrap();
+    let mut second = login(address, "Other", 1).await;
+    send(&mut second, Packet::short(0xf3, b"\x01Squire\0\0\0\0\x10").unwrap()).await;
+    assert_eq!(&receive(&mut second).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    sqlx::query("UPDATE characters SET map_number = 0, position_x = 119, position_y = 141 WHERE name = 'Squire'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    send(&mut second, Packet::short(0xf3, b"\x03Squire\0\0\0\0").unwrap()).await;
+    assert_eq!(&receive(&mut second).await.as_bytes()[2..4], &[0xf3, 3]);
+    assert_eq!(&receive(&mut second).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    let (bob, target, _) = server.presence.trade_connection_for_test("Squire").await.unwrap();
+    send(&mut first, Packet::encrypted_short(0x30, &[0, 1]).unwrap()).await;
+    assert_eq!(receive_code(&mut first, 0x30).await.as_bytes()[3], 0);
+    send(
+        &mut first,
+        Packet::encrypted_short(0x36, &target.to_be_bytes()).unwrap(),
+    )
+    .await;
+    assert!(
+        timeout(Duration::from_millis(300), receive_code(&mut second, 0x36))
+            .await
+            .is_err()
+    );
+    send(&mut first, Packet::short(0x31, &[]).unwrap()).await;
+    send(
+        &mut first,
+        Packet::encrypted_short(0x36, &target.to_be_bytes()).unwrap(),
+    )
+    .await;
+    assert!(
+        timeout(Duration::from_millis(300), receive_code(&mut second, 0x36))
+            .await
+            .is_err()
+    );
+    let identity = crate::world_thread::ConnectionIdentity {
+        player: bob,
+        index: target,
+    };
+    let destination = simulation.handle.online_target(identity, None).await.unwrap().unwrap();
+    assert!(
+        simulation
+            .handle
+            .relocate(destination, game::MapNumber(0), game::Cell { x: 118, y: 141 }, None)
+            .await
+            .unwrap()
+    );
+    send(
+        &mut first,
+        Packet::encrypted_short(0x36, &target.to_be_bytes()).unwrap(),
+    )
+    .await;
+    let invitation = receive_code(&mut second, 0x36).await;
+    assert_eq!(&invitation.as_bytes()[3..9], b"Knight");
+    send(&mut second, Packet::short(0x37, &[0]).unwrap()).await;
+    let answer = receive_code(&mut first, 0x37).await;
+    assert_eq!(answer.as_bytes()[3], 0);
+    send(
+        &mut first,
+        Packet::encrypted_short(0x36, &target.to_be_bytes()).unwrap(),
+    )
+    .await;
+    assert_eq!(&receive_code(&mut second, 0x36).await.as_bytes()[3..9], b"Knight");
+    send(&mut second, Packet::short(0x37, &[1]).unwrap()).await;
+    assert_eq!(receive_code(&mut first, 0x37).await.as_bytes()[3], 1);
+    assert_eq!(receive_code(&mut second, 0x37).await.as_bytes()[3], 1);
+    send(&mut first, Packet::short(0x18, &[3, 0x7a]).unwrap()).await;
+    assert!(
+        timeout(Duration::from_millis(300), receive_code(&mut second, 0x18))
+            .await
+            .is_err()
+    );
+    send(&mut second, Packet::encrypted_short(0x3d, &[]).unwrap()).await;
+    assert_eq!(receive_code(&mut first, 0x3d).await.as_bytes()[3], 0);
+    assert_eq!(receive_code(&mut second, 0x3d).await.as_bytes()[3], 0);
+    send(&mut first, Packet::short(0x18, &[3, 0x7a]).unwrap()).await;
+    receive_code(&mut second, 0x18).await;
+    send(
+        &mut first,
+        Packet::encrypted_short(0x36, &target.to_be_bytes()).unwrap(),
+    )
+    .await;
+    receive_code(&mut second, 0x36).await;
+    simulation
+        .handle
+        .send(crate::world_thread::ToWorld::Time(Duration::from_secs(100)))
+        .unwrap();
+    assert_eq!(receive_code(&mut first, 0x3d).await.as_bytes()[3], 3);
+    assert_eq!(receive_code(&mut second, 0x3d).await.as_bytes()[3], 3);
+    send(
+        &mut first,
+        Packet::encrypted_short(0x36, &target.to_be_bytes()).unwrap(),
+    )
+    .await;
+    receive_code(&mut second, 0x36).await;
+    send(&mut second, Packet::short(0x37, &[1]).unwrap()).await;
+    assert_eq!(receive_code(&mut first, 0x37).await.as_bytes()[3], 1);
+    assert_eq!(receive_code(&mut second, 0x37).await.as_bytes()[3], 1);
+    send(&mut first, Packet::encrypted_short(0x3d, &[]).unwrap()).await;
+    assert_eq!(receive_code(&mut first, 0x3d).await.as_bytes()[3], 0);
+    assert_eq!(receive_code(&mut second, 0x3d).await.as_bytes()[3], 0);
+    send(
+        &mut first,
+        Packet::encrypted_short(0x36, &target.to_be_bytes()).unwrap(),
+    )
+    .await;
+    receive_code(&mut second, 0x36).await;
+    drop(second);
+    assert_eq!(receive_code(&mut first, 0x3d).await.as_bytes()[3], 0);
+    let mut returned = login(address, "Other", 1).await;
+    send(&mut returned, Packet::short(0xf3, b"\x03Squire\0\0\0\0").unwrap()).await;
+    assert_eq!(&receive(&mut returned).await.as_bytes()[2..4], &[0xf3, 3]);
+    assert_eq!(&receive(&mut returned).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    let (_, returned_index, _) = server.presence.trade_connection_for_test("Squire").await.unwrap();
+    send(
+        &mut first,
+        Packet::encrypted_short(0x36, &returned_index.to_be_bytes()).unwrap(),
+    )
+    .await;
+    receive_code(&mut returned, 0x36).await;
+    send(&mut returned, Packet::short(0x37, &[0]).unwrap()).await;
+    assert_eq!(receive_code(&mut first, 0x37).await.as_bytes()[3], 0);
+    drop(returned);
+    drop(first);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}
+
+async fn receive_code(client: &mut wire::Wire, code: u8) -> Packet {
+    loop {
+        let packet = receive(client).await;
+        if packet.code() == code {
+            return packet;
+        }
+    }
+}
+
+#[sqlx::test]
 async fn accepted_trade_reservation_releases_both_current_selections(pool: sqlx::PgPool) {
     let mut config = example().unwrap();
     config.world.max_players = 2.try_into().unwrap();
@@ -79,11 +235,20 @@ async fn accepted_trade_reservation_releases_both_current_selections(pool: sqlx:
             .await
     );
     assert_eq!(server.presence.trade_reserved_for_test("Knight").await, Some(false));
+    let peers = world.trade_peers(alice, a_index, a_outbox.clone()).await.unwrap();
+    let publication = peers.reserve(WAIT).await.unwrap();
+    assert!(
+        world
+            .publish_trade_invite(alice, a_index, a_outbox.clone(), publication)
+            .await
+    );
     let peers = world.trade_peers(bob, b_index, b_outbox.clone()).await.unwrap();
     let reservation = peers.reserve(WAIT).await.unwrap();
     assert_eq!(server.presence.trade_reserved_for_test("Knight").await, Some(true));
     assert_eq!(server.presence.trade_reserved_for_test("Squire").await, Some(true));
     assert!(world.accept_reserved_trade(bob, b_index, b_outbox, reservation).await);
+    send(&mut first, Packet::encrypted_short(0x23, &[133, 127, 12]).unwrap()).await;
+    assert_eq!(receive_code(&mut first, 0x23).await.as_bytes()[3], 0);
     assert_eq!(move_kris(&mut first).await, 0xff);
     assert!(world.cancel_trade_bound(alice, a_index, a_outbox).await);
     assert_eq!(move_kris(&mut first).await, 0);

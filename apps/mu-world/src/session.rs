@@ -371,7 +371,9 @@ impl GameSession {
 
     async fn dispatch_game_message(&mut self, message: ClientMessage) -> Flow {
         match message {
-            ClientMessage::ActionRequest(request) => self.turn(request).await,
+            message @ (ClientMessage::ActionRequest(_) | ClientMessage::Walk(_)) => {
+                self.movement_message(message).await
+            }
             ClientMessage::Keepalive(_) => Flow::Reply(Vec::new()),
             ClientMessage::SelectCharacter(request) => self.enter(&request.name).await,
             ClientMessage::CloseRequest(request) => self.request_exit(request.mode),
@@ -381,6 +383,11 @@ impl GameSession {
             | ClientMessage::PickUpItem(_)
             | ClientMessage::BuyItem(_)
             | ClientMessage::SellItem(_)) => self.item_request(message).await,
+            message @ (ClientMessage::TradeInvite(_)
+            | ClientMessage::TradeAnswer(_)
+            | ClientMessage::TradeCancel(_)
+            | ClientMessage::TradeConfirm(_)
+            | ClientMessage::TradeZenOffer(_)) => self.trade_message(message).await,
             ClientMessage::Chat(chat) => self.chat(&chat.text).await,
             ClientMessage::Walk(walk) => self.walk(walk).await,
             message @ (ClientMessage::TalkToNpc(_)
@@ -389,9 +396,99 @@ impl GameSession {
             | ClientMessage::VaultPinAction(_)
             | ClientMessage::VaultZenRequest(_)) => self.dispatch_npc_message(message).await,
             ClientMessage::QuestStateRequest(_) => self.quest_state(),
+
             ClientMessage::PingReply(_) => self.ping_reply(),
             _ => Flow::Close(CloseReason::BadPacket),
         }
+    }
+
+    async fn movement_message(&self, message: ClientMessage) -> Flow {
+        match message {
+            ClientMessage::ActionRequest(request) => self.turn(request).await,
+            ClientMessage::Walk(request) => self.walk(request).await,
+            _ => Flow::Ignore,
+        }
+    }
+
+    async fn trade_message(&self, message: ClientMessage) -> Flow {
+        match message {
+            ClientMessage::TradeInvite(request) => self.trade_invite(request.target).await,
+            ClientMessage::TradeAnswer(request) => self.trade_answer(request.answer).await,
+            ClientMessage::TradeCancel(_) => self.trade_cancel().await,
+            _ => Flow::Ignore,
+        }
+    }
+
+    async fn trade_invite(&self, target: u16) -> Flow {
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        if !self.services.presence.economy_open() || self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
+        let world = &self.services.game.playing.world;
+        let player = playing.player;
+        let index = slot.index();
+        let outbox = self.outbox.clone();
+        if !world.invite_trade_bound(player, index, outbox.clone(), target).await {
+            return Flow::Ignore;
+        }
+        let peers = world.trade_peers(player, index, outbox.clone()).await;
+        let reservation = match peers {
+            Some(peers) => peers.reserve(presence.trade_timeout()).await,
+            None => None,
+        };
+        let published = match reservation {
+            Some(reservation) => {
+                world
+                    .publish_trade_invite(player, index, outbox.clone(), reservation)
+                    .await
+            }
+            None => false,
+        };
+        if !published {
+            world.cancel_trade_bound(player, index, outbox).await;
+        }
+        Flow::Ignore
+    }
+
+    async fn trade_answer(&self, answer: u8) -> Flow {
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        if self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
+        let world = &self.services.game.playing.world;
+        let player = playing.player;
+        let index = slot.index();
+        let outbox = self.outbox.clone();
+        if answer == 0 {
+            world.decline_trade(player, index, outbox);
+            return Flow::Ignore;
+        }
+        if answer != 1 || !self.services.presence.economy_open() {
+            return Flow::Ignore;
+        }
+        if let Some(peers) = world.trade_peers(player, index, outbox.clone()).await
+            && let Some(reservation) = peers.reserve(presence.trade_timeout()).await
+        {
+            world.accept_reserved_trade(player, index, outbox, reservation).await;
+        }
+        Flow::Ignore
+    }
+
+    async fn trade_cancel(&self) -> Flow {
+        let (State::LoggedIn(_, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        self.services
+            .game
+            .playing
+            .world
+            .cancel_trade_bound(playing.player, slot.index(), self.outbox.clone())
+            .await;
+        Flow::Ignore
     }
 
     fn ping_reply(&self) -> Flow {
@@ -503,6 +600,7 @@ impl GameSession {
             crate::playing::PlayingService::quests()
         } else {
             Flow::Close(CloseReason::BadPacket)
+
         }
     }
 

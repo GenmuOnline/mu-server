@@ -789,7 +789,14 @@ impl TradeLink {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct TradePerson {
+    pub(crate) name: String,
+    pub(crate) level: u16,
+}
+
 pub struct TradeReservation {
+    pub(crate) people: [TradePerson; 2],
     pub(crate) id: game::trade::TradeId,
     pub(crate) players: [game::PlayerId; 2],
     pub(crate) links: [TradeLink; 2],
@@ -825,8 +832,8 @@ impl crate::world_thread::TradePeers {
         };
         let low = tokio::time::timeout(wait, low.playing.lock()).await.ok()?;
         let high = tokio::time::timeout(wait, high.playing.lock()).await.ok()?;
-        let (low_gate, low_character) = reservable_selection(&low, low_player)?;
-        let (high_gate, high_character) = reservable_selection(&high, high_player)?;
+        let (low_gate, low_character, low_person) = reservable_selection(&low, low_player)?;
+        let (high_gate, high_character, high_person) = reservable_selection(&high, high_player)?;
         if !low_link.owns_selection(low_character, wait).await || !high_link.owns_selection(high_character, wait).await
         {
             return None;
@@ -834,13 +841,19 @@ impl crate::world_thread::TradePeers {
         if !first.is_online() || !second.is_online() || !reserve_gates(self.id, &low_gate, &high_gate) {
             return None;
         }
+        let people = order_trade_people(self.players[0] == low_player, low_person, high_person);
         Some(TradeReservation {
+            people,
             id: self.id,
             players: self.players,
             links: self.links,
             gates: [low_gate, high_gate],
         })
     }
+}
+
+fn order_trade_people(low_first: bool, low: TradePerson, high: TradePerson) -> [TradePerson; 2] {
+    if low_first { [low, high] } else { [high, low] }
 }
 
 fn reserve_gates(
@@ -861,7 +874,7 @@ fn reserve_gates(
 fn reservable_selection(
     state: &Option<Playing>,
     player: PlayerId,
-) -> Option<(Arc<crate::character_inventory::TradeGate>, CharacterId)> {
+) -> Option<(Arc<crate::character_inventory::TradeGate>, CharacterId, TradePerson)> {
     let Some(Playing::Active(played)) = state else {
         return None;
     };
@@ -872,7 +885,14 @@ fn reservable_selection(
     if inventory.pending.is_some() || inventory.ground_pending {
         return None;
     }
-    Some((played.inventory.trade.clone(), played.character.id))
+    Some((
+        played.inventory.trade.clone(),
+        played.character.id,
+        TradePerson {
+            name: played.character.name.clone(),
+            level: played.character.level,
+        },
+    ))
 }
 
 pub(crate) struct PresenceSession {
@@ -926,6 +946,10 @@ impl CharacterJobError {
 }
 
 impl PresenceSession {
+    pub(crate) fn trade_timeout(&self) -> Duration {
+        self.presence.0.limits.database_timeout
+    }
+
     pub(crate) fn trade_link(&self) -> TradeLink {
         TradeLink(Arc::downgrade(&self.link), self.token, Arc::downgrade(&self.presence.0))
     }

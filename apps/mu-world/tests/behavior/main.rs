@@ -36,6 +36,8 @@ mod support;
 #[path = "../../../../tests/support/terminal.rs"]
 mod terminal;
 #[cfg(test)]
+mod trade;
+#[cfg(test)]
 mod vip;
 #[cfg(test)]
 mod world;
