@@ -51,6 +51,7 @@ impl From<&super::Config> for PresenceLimits {
             reconnect_grace: Duration::from_secs(config.reconnect_seconds.get()),
             save_interval: Duration::from_secs(u64::from(config.save_interval_seconds.get())),
             safe_zone_grace: Duration::from_secs(config.safe_zone_seconds.get()),
+            ground_lifetime: Duration::from_secs(settings.world.ground_item_lifetime_seconds.get()),
         }
     }
 }

@@ -71,6 +71,12 @@ pub struct WorldConfig {
     pub listed: bool,
     pub generation: PathBuf,
     pub content_settings: Option<PathBuf>,
+    #[serde(default = "default_ground_item_lifetime")]
+    pub ground_item_lifetime_seconds: NonZeroU64,
+}
+
+fn default_ground_item_lifetime() -> NonZeroU64 {
+    login::nonzero_seconds(120)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -365,6 +371,10 @@ fn check_clock_durations(config: &Config) -> Result<(), ConfigProblem> {
     let presence = crate::presence::PresenceLimits::from(config);
     for (field, duration) in [
         (
+            "world.ground_item_lifetime_seconds",
+            Duration::from_secs(config.world.ground_item_lifetime_seconds.get()),
+        ),
+        (
             "supervision.watchdog_seconds",
             Duration::from_secs(config.supervision.watchdog_seconds.get()),
         ),
@@ -517,6 +527,17 @@ mod tests {
             parse_example(&settings).unwrap().registry.close_after(),
             Duration::from_secs(120)
         );
+    }
+
+    #[test]
+    fn ground_item_lifetime_defaults_for_older_files_and_can_be_configured() {
+        for settings in [EXAMPLE.to_owned(), example_with("ground_item_lifetime_seconds = 120", "")] {
+            assert_eq!(parse_example(&settings).unwrap().world.ground_item_lifetime_seconds.get(), 120);
+        }
+        let settings = example_with("ground_item_lifetime_seconds = 120", "ground_item_lifetime_seconds = 45");
+        assert_eq!(parse_example(&settings).unwrap().world.ground_item_lifetime_seconds.get(), 45);
+        let settings = example_with("ground_item_lifetime_seconds = 120", "ground_item_lifetime_seconds = 0");
+        assert!(parse_example(&settings).is_err());
     }
 
     #[test]
