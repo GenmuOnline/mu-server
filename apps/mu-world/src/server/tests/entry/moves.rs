@@ -1,0 +1,396 @@
+use std::net::SocketAddr;
+use std::path::Path;
+
+use protocol::profiles::webzen_1_02i::game::{
+    EnterWorld, Notice, ObjectsDisappear, ObjectsDisappearObject, PlayersAppear,
+};
+use protocol::{Packet, TextEncoding};
+use sqlx::{PgPool, Postgres, Transaction};
+use tokio::sync::watch;
+use tokio::time::timeout;
+
+use super::reconcile::wait_for_session_lock;
+use super::reentry::{enter, select_knight, walk_east};
+use super::wire::Wire;
+use super::{
+    Presence, Server, Simulation, WAIT, example, login, receive, send, start_with_admission, start_with_config,
+};
+use crate::config::MoveConfig;
+
+const GM_REQUIRED: &str = "GM mode and the player.move permission are required.";
+const KNIGHT_SENDER: &[u8; 10] = b"Knight\0\0\0\0";
+const NORIA_MOVE: [u8; 8] = [0xc3, 8, 0x1c, 1, 3, 175, 112, 1];
+const VIEWPORT_KEY_MASK: u16 = 0x7fff;
+
+type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+#[sqlx::test]
+async fn luau_travel_charges_the_selected_character_and_saves_its_destination(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_moves(&pool).await?;
+    let (mut traveler, _) = enter(address).await?;
+
+    command(&mut traveler, b"Imposter\0\0", "/move noria").await?;
+    expect_notice(&mut traveler, "You must be level 50 to travel to this map.").await?;
+    assert_eq!(saved_character(&pool, "Knight").await?, (0, 133, 127, 0));
+
+    return_to_selection(&mut traveler).await?;
+    qualify_for_travel(&pool, 5000).await?;
+    select_knight(&mut traveler).await?;
+
+    let chat = Packet::short(0x00, b"Imposter\0\0/warp 3\0unused")?;
+    send(&mut traveler, chat).await;
+    assert_eq!(receive(&mut traveler).await.as_bytes(), NORIA_MOVE);
+    assert_eq!(
+        receive(&mut traveler).await.as_bytes(),
+        [0xc3, 9, 0x22, 0xfe, 0, 0, 0x0b, 0xb8, 0]
+    );
+    assert_eq!(saved_character(&pool, "Knight").await?, (3, 175, 112, 3000));
+
+    return_to_selection(&mut traveler).await?;
+    let packets = select_knight(&mut traveler).await?;
+    let entry = EnterWorld::read(&packets[0])?.ok_or("expected an entry packet")?;
+    assert_eq!((entry.map, entry.x, entry.y, entry.zen), (3, 175, 112, 3000));
+    assert_eq!(saved_character(&pool, "Knight").await?, (3, 175, 112, 3000));
+
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn unusable_chat_keeps_a_playing_session_with_move_commands_enabled(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_moves(&pool).await?;
+    let (mut traveler, _) = enter(address).await?;
+    send_unusable_chat(&mut traveler).await?;
+    return_to_selection(&mut traveler).await?;
+
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn unusable_chat_keeps_a_playing_session_with_move_commands_disabled(pool: PgPool) -> TestResult<()> {
+    let mut config = example()?;
+    config.commands.movement = None;
+    config.client.text_encoding = TextEncoding::Utf8;
+    config.presence.leave_seconds = 1.try_into()?;
+    let (server, simulation, address, _) = start_with_config(pool, 65_536, config).await?;
+    let (mut traveler, _) = enter(address).await?;
+    send_unusable_chat(&mut traveler).await?;
+    return_to_selection(&mut traveler).await?;
+
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn paid_travel_preserves_the_balance_and_destination_until_admission_reopens(pool: PgPool) -> TestResult<()> {
+    let registry = open_registry();
+    let (server, simulation, address) = start_moves_with_admission(&pool, registry.clone()).await?;
+    let (mut traveler, _) = enter(address).await?;
+    return_to_selection(&mut traveler).await?;
+    qualify_for_travel(&pool, 5000).await?;
+    select_knight(&mut traveler).await?;
+
+    registry.send_modify(|row| row.is_accepting_players = false);
+    command(&mut traveler, KNIGHT_SENDER, "/move noria").await?;
+    expect_notice(&mut traveler, "The move could not be confirmed.").await?;
+    assert_eq!(saved_character(&pool, "Knight").await?, (0, 133, 127, 5000));
+
+    registry.send_modify(|row| row.is_accepting_players = true);
+    command(&mut traveler, KNIGHT_SENDER, "/move noria").await?;
+    assert_eq!(receive(&mut traveler).await.as_bytes(), NORIA_MOVE);
+    assert_eq!(saved_character(&pool, "Knight").await?, (3, 175, 112, 3000));
+
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn paid_travel_checks_admission_again_after_waiting_for_the_database(pool: PgPool) -> TestResult<()> {
+    let registry = open_registry();
+    let (server, simulation, address) = start_moves_with_admission(&pool, registry.clone()).await?;
+    let (mut traveler, _) = enter(address).await?;
+    return_to_selection(&mut traveler).await?;
+    qualify_for_travel(&pool, 5000).await?;
+    select_knight(&mut traveler).await?;
+
+    let (lock, blocker) = lock_traveler(&pool).await?;
+    command(&mut traveler, KNIGHT_SENDER, "/move noria").await?;
+    wait_for_session_lock(&pool, blocker).await;
+    registry.send_modify(|row| row.is_accepting_players = false);
+    lock.commit().await?;
+
+    expect_notice(&mut traveler, "The move could not be confirmed.").await?;
+    assert_eq!(saved_character(&pool, "Knight").await?, (0, 133, 127, 5000));
+
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn luau_travel_uses_the_live_inventory_balance(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_moves(&pool).await?;
+    let (mut traveler, _) = enter(address).await?;
+    return_to_selection(&mut traveler).await?;
+    qualify_for_travel(&pool, 1000).await?;
+    select_knight(&mut traveler).await?;
+
+    qualify_for_travel(&pool, 5000).await?;
+    server.presence.set_live_zen_for_test(5000).await;
+    command(&mut traveler, KNIGHT_SENDER, "/move noria").await?;
+    assert_eq!(receive(&mut traveler).await.as_bytes(), NORIA_MOVE);
+    assert_eq!(saved_character(&pool, "Knight").await?, (3, 175, 112, 3000));
+
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn paid_travel_saturates_the_displayed_zen_after_debiting_the_full_balance(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_moves(&pool).await?;
+    let (mut traveler, _) = enter(address).await?;
+    return_to_selection(&mut traveler).await?;
+    qualify_for_travel(&pool, i64::from(u32::MAX) + 3000).await?;
+    select_knight(&mut traveler).await?;
+
+    command(&mut traveler, KNIGHT_SENDER, "/move noria").await?;
+    assert_eq!(receive(&mut traveler).await.as_bytes(), NORIA_MOVE);
+    assert_eq!(
+        receive(&mut traveler).await.as_bytes(),
+        [0xc3, 9, 0x22, 0xfe, 0xff, 0xff, 0xff, 0xff, 0]
+    );
+    assert_eq!(
+        saved_character(&pool, "Knight").await?,
+        (3, 175, 112, i64::from(u32::MAX) + 1000)
+    );
+
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_tcp_cut_during_a_blocked_payment_preserves_the_paid_destination_on_reconnect(
+    pool: PgPool,
+) -> TestResult<()> {
+    let (server, simulation, address) = start_moves(&pool).await?;
+    let (mut traveler, _) = enter(address).await?;
+    return_to_selection(&mut traveler).await?;
+    qualify_for_travel(&pool, 5000).await?;
+    select_knight(&mut traveler).await?;
+    walk_east(&mut traveler).await?;
+
+    let (lock, blocker) = lock_traveler(&pool).await?;
+    command(&mut traveler, KNIGHT_SENDER, "/move noria").await?;
+    wait_for_session_lock(&pool, blocker).await;
+    assert!(server.presence.character_request_in_flight_for_test().await);
+    assert_eq!(saved_character(&pool, "Knight").await?, (0, 133, 127, 5000));
+    drop(traveler);
+    lock.commit().await?;
+    wait_for_paid_disconnect(&server, &pool).await?;
+
+    let mut returned = login(address, "Player", 1).await;
+    let packets = select_knight(&mut returned).await?;
+    let entry = EnterWorld::read(&packets[0])?.ok_or("expected an entry packet after reconnecting")?;
+    assert_eq!((entry.map, entry.x, entry.y, entry.zen), (3, 175, 112, 3000));
+    return_to_selection(&mut returned).await?;
+    assert_eq!(saved_character(&pool, "Knight").await?, (3, 175, 112, 3000));
+
+    drop(returned);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_live_game_master_can_move_a_target_until_the_database_role_is_revoked(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_moves(&pool).await?;
+    let staff_account = grant_game_master(&pool).await?;
+    let (mut staff, _) = enter(address).await?;
+    let mut target = enter_target(address).await?;
+    let target_key = seen_player(&mut staff, "Second").await?;
+    seen_player(&mut target, "Knight").await?;
+
+    command(&mut target, KNIGHT_SENDER, "/gm on").await?;
+    expect_notice(&mut target, GM_REQUIRED).await?;
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    expect_notice(&mut staff, GM_REQUIRED).await?;
+    command(&mut staff, KNIGHT_SENDER, "/gm on").await?;
+    expect_notice(&mut staff, "GM mode enabled.").await?;
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 256 112").await?;
+    expect_notice(&mut staff, "Coordinates must be integers from 0 to 255.").await?;
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 179 112").await?;
+    expect_notice(&mut staff, "The destination is not walkable.").await?;
+
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    assert_eq!(receive(&mut target).await.as_bytes(), NORIA_MOVE);
+    let removed = ObjectsDisappear::read(&receive(&mut staff).await)?.ok_or("expected the target to leave the view")?;
+    assert_eq!(removed.objects, [ObjectsDisappearObject { key: target_key }]);
+
+    sqlx::query("DELETE FROM account_roles WHERE account_id = $1")
+        .bind(staff_account)
+        .execute(&pool)
+        .await?;
+    command(&mut staff, KNIGHT_SENDER, "/move Second lorencia 133 127").await?;
+    expect_notice(&mut staff, GM_REQUIRED).await?;
+    return_to_selection(&mut target).await?;
+    assert_eq!(saved_character(&pool, "Second").await?, (3, 175, 112, 0));
+    assert_eq!(saved_character(&pool, "Knight").await?, (0, 133, 127, 0));
+
+    drop((staff, target));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn start_moves(pool: &PgPool) -> TestResult<(Server, Simulation, SocketAddr)> {
+    start_moves_with_admission(pool, open_registry()).await
+}
+
+async fn start_moves_with_admission(
+    pool: &PgPool,
+    registry: watch::Sender<Presence>,
+) -> TestResult<(Server, Simulation, SocketAddr)> {
+    let mut config = example()?;
+    config.client.text_encoding = TextEncoding::Utf8;
+    config.world.max_players = 2.try_into()?;
+    config.presence.leave_seconds = 1.try_into()?;
+    let mut movement = toml::from_str::<MoveConfig>(
+        "
+module = 'scripts/move.luau'
+aliases = ['warp']
+memory_bytes = 1048576
+execution_milliseconds = 1000
+
+[travel]
+enabled = true
+[travel.arrivals]
+noria = { x = 175, y = 112 }
+
+[staff]
+enabled = true
+",
+    )?;
+    movement.module = config.world.generation.join(movement.module);
+    movement.staff.roles = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/roles.example.toml"));
+    config.commands.movement = Some(movement);
+    let (server, simulation, address, _) = start_with_admission(pool.clone(), 65_536, config, registry).await?;
+    Ok((server, simulation, address))
+}
+
+fn open_registry() -> watch::Sender<Presence> {
+    watch::channel(Presence {
+        player_count: 0,
+        is_accepting_players: true,
+    })
+    .0
+}
+
+async fn enter_target(address: SocketAddr) -> Result<Wire, protocol::PacketError> {
+    let mut client = login(address, "Other", 1).await;
+    send(&mut client, Packet::short(0xf3, b"\x01Second\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(&mut client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    send(&mut client, Packet::short(0xf3, b"\x03Second\0\0\0\0")?).await;
+    assert_eq!(&receive(&mut client).await.as_bytes()[2..4], &[0xf3, 3]);
+    assert_eq!(&receive(&mut client).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    Ok(client)
+}
+
+async fn seen_player(client: &mut Wire, name: &str) -> TestResult<u16> {
+    let appearance = PlayersAppear::read(&receive(client).await, TextEncoding::Ascii)?
+        .ok_or("expected a player to enter the view")?;
+    assert_eq!(appearance.players.len(), 1);
+    assert_eq!(appearance.players[0].name, name);
+    Ok(appearance.players[0].key & VIEWPORT_KEY_MASK)
+}
+
+async fn command(client: &mut Wire, claimed_sender: &[u8; 10], text: &str) -> Result<(), protocol::PacketError> {
+    let mut body = claimed_sender.to_vec();
+    body.extend_from_slice(text.as_bytes());
+    body.push(0);
+    send(client, Packet::short(0x00, &body)?).await;
+    Ok(())
+}
+
+async fn send_unusable_chat(client: &mut Wire) -> Result<(), protocol::PacketError> {
+    send(client, Packet::short(0x00, b"Knight\0\0\0\0\xff\0")?).await;
+    send(client, Packet::short(0x00, KNIGHT_SENDER)?).await;
+    Ok(())
+}
+
+async fn expect_notice(client: &mut Wire, text: &str) -> TestResult<()> {
+    let packet = receive(client).await;
+    let notice = Notice::read(&packet, TextEncoding::Ascii)?
+        .ok_or_else(|| format!("expected notice {text:?}, received {packet:?}"))?;
+    assert_eq!(notice.text, text);
+    Ok(())
+}
+
+async fn return_to_selection(client: &mut Wire) -> TestResult<()> {
+    send(client, Packet::encrypted_short(0xf1, &[2, 1])?).await;
+    expect_notice(client, "Leaving in 1 s").await?;
+    assert_eq!(receive(client).await.as_bytes(), [0xc3, 5, 0xf1, 2, 1]);
+    Ok(())
+}
+
+async fn grant_game_master(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "INSERT INTO account_roles (account_id, role, granted_by)
+         SELECT id, 'game_master', 'console' FROM accounts WHERE login_name = 'Player'
+         RETURNING account_id",
+    )
+    .fetch_one(pool)
+    .await
+}
+
+async fn qualify_for_travel(pool: &PgPool, zen: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE characters SET level = 50, zen = $1 WHERE name = 'Knight'")
+        .bind(zen)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+async fn lock_traveler(pool: &PgPool) -> Result<(Transaction<'static, Postgres>, i32), sqlx::Error> {
+    let mut lock = pool.begin().await?;
+    let blocker = sqlx::query_scalar("SELECT pg_backend_pid() FROM characters WHERE name = 'Knight' FOR UPDATE")
+        .fetch_one(&mut *lock)
+        .await?;
+    Ok((lock, blocker))
+}
+
+async fn wait_for_paid_disconnect(server: &Server, pool: &PgPool) -> TestResult<()> {
+    timeout(WAIT, async {
+        loop {
+            let stored = saved_character(pool, "Knight").await?;
+            match stored {
+                (3, 175, 112, 3000) if server.clients.outboxes().is_empty() => return Ok::<_, sqlx::Error>(()),
+                (0, 133, 127, 5000) | (3, 175, 112, 3000) => tokio::task::yield_now().await,
+                _ => panic!("the payment or position was saved incorrectly: {stored:?}"),
+            }
+        }
+    })
+    .await
+    .map_err(|_| "the trip must commit and the old socket must close before reconnecting")??;
+    Ok(())
+}
+
+async fn saved_character(pool: &PgPool, name: &str) -> Result<(i16, i16, i16, i64), sqlx::Error> {
+    sqlx::query_as("SELECT map_number, position_x, position_y, zen FROM characters WHERE name = $1")
+        .bind(name)
+        .fetch_one(pool)
+        .await
+}

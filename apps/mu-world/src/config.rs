@@ -16,11 +16,13 @@ use crate::session::MAX_CONNECTIONS;
 mod generation;
 mod limits;
 mod login;
+mod moves;
 mod presence;
 
 pub use generation::{GenerationError, ProfileProblem};
 pub use limits::LimitsConfig;
 pub use login::LoginConfig;
+pub use moves::{CommandsConfig, MoveConfig, StaffConfig, TravelConfig};
 pub use presence::PresenceConfig;
 
 /// The maximum address length in the world address packet.
@@ -47,6 +49,8 @@ pub struct Config {
     pub login: LoginConfig,
     #[serde(default)]
     pub presence: PresenceConfig,
+    #[serde(default)]
+    pub commands: CommandsConfig,
     #[serde(default)]
     pub log: LogConfig,
     #[serde(default)]
@@ -308,6 +312,7 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
     if let Some(directory) = path.parent() {
         config.world.generation = directory.join(config.world.generation);
         config.world.content_settings = config.world.content_settings.map(|settings| directory.join(settings));
+        config.commands.resolve_paths(directory);
     }
     Ok(config)
 }

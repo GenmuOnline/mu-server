@@ -6,6 +6,7 @@ mod jobs;
 mod owners;
 mod probe;
 mod saves;
+pub(crate) use saves::{TravelDestination, TravelError};
 mod schedule;
 
 #[cfg(test)]
@@ -24,12 +25,13 @@ use storage::{
     AccountId, AfterSave, CharacterId, Database, Opening, RunId, Selection, SessionObservation, SessionToken,
     StorageError, StoredCharacter, Takeover, WorldId,
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use crate::character_inventory::SharedInventory;
+use crate::registry::Presence as RegistryPresence;
 use crate::session::Place;
 use crate::world_thread::{Introduction, PlayerPosition, ToWorld, WorldHandle, pending_introduction};
 
@@ -105,6 +107,7 @@ struct WorldPresence {
     run: RunId,
     world: WorldHandle,
     limits: PresenceLimits,
+    registry: watch::Receiver<RegistryPresence>,
     accounts: Arc<Accounts>,
     cuts: Arc<Cuts>,
     jobs: Jobs,
@@ -120,10 +123,10 @@ pub(crate) struct Presence(Arc<WorldPresence>);
 impl Presence {
     pub(crate) fn new(
         database: Database,
-        world_id: WorldId,
-        run: RunId,
+        (world_id, run): (WorldId, RunId),
         world: WorldHandle,
         limits: PresenceLimits,
+        registry: watch::Receiver<RegistryPresence>,
     ) -> Self {
         let jobs = Jobs::default();
         let connections = usize::try_from(limits.database_connections.get())
@@ -136,6 +139,7 @@ impl Presence {
             run,
             world,
             limits,
+            registry,
             accounts: Arc::default(),
             cuts: Arc::default(),
             jobs,
@@ -143,6 +147,10 @@ impl Presence {
             world_taken: Once::new(),
             simulation_lost: CancellationToken::new(),
         }))
+    }
+
+    pub(crate) fn economy_open(&self) -> bool {
+        self.0.registry.borrow().is_accepting_players
     }
 
     pub(crate) fn counts(&self) -> CutCounts {
@@ -773,6 +781,18 @@ impl PresenceSession {
 
     pub(crate) fn run_id(&self) -> RunId {
         self.presence.0.run
+    }
+
+    pub(crate) async fn move_roles(&self) -> Result<Option<Vec<storage::AccountRole>>, StorageError> {
+        let world = &self.presence.0;
+        database_deadline(
+            world.limits.database_timeout,
+            "read move permissions",
+            world
+                .database
+                .active_session_roles(self.account_id(), world.world_id, world.run, self.token),
+        )
+        .await
     }
 
     pub(crate) async fn write_character<T: Send + 'static>(

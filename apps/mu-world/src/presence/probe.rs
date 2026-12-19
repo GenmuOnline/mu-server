@@ -27,6 +27,11 @@ pub(super) enum Answer {
 }
 
 impl Probe {
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(super) fn is_busy(&self) -> bool {
+        *self.busy.borrow()
+    }
+
     pub(super) fn handling_request(&self) -> ActiveRequest<'_> {
         self.busy.send_replace(true);
         ActiveRequest(&self.busy)

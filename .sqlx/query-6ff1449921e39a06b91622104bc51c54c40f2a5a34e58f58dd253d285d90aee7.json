@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH running AS (\n             SELECT id FROM worlds WHERE id = $2 AND run_id = $3 AND last_seen_at IS NOT NULL FOR SHARE\n         )\n         SELECT account_id FROM account_sessions\n         WHERE account_id = $1 AND world_id = (SELECT id FROM running) AND token = $4 AND character_id IS NOT NULL\n         FOR SHARE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "account_sessions",
+            "name": "account_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int2",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6ff1449921e39a06b91622104bc51c54c40f2a5a34e58f58dd253d285d90aee7"
+}

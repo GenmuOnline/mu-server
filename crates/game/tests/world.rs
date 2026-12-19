@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use game::{
-    Arrival, Cell, ClassKey, Direction, EnterError, Fact, MapNumber, MapRules, Path, PlayerId, Sighting, Terrain,
-    VisibilityUpdate, World,
+    Arrival, Cell, ClassKey, Direction, EnterError, Fact, Location, MapNumber, MapRules, Path, PlayerId, RelocateError,
+    Sighting, Terrain, VisibilityUpdate, World,
 };
 use proptest::prelude::{Just, proptest};
 use proptest::prop_oneof;
@@ -83,6 +83,176 @@ fn path(from: Cell, steps: impl Into<Vec<Direction>>, facing: Direction) -> Path
 
 fn test_path() -> Path {
     path(cell(0xB6, 0x73), [West, SouthWest, West], West)
+}
+
+#[test]
+fn relocation_keeps_the_player_id_and_rebuilds_visibility_on_the_destination_map() {
+    let mut world = World::new(BTreeMap::from([(MAP, rules(3, &[])), (OTHER_MAP, rules(3, &[]))]));
+    let origin = cell(10, 10);
+    let destination = cell(20, 20);
+    let player = enter(&mut world, "Traveler", origin);
+    let old_observer = enter(&mut world, "Old observer", origin);
+    let new_observer = world
+        .enter(
+            Arrival {
+                map: OTHER_MAP,
+                ..arrival("New observer", destination)
+            },
+            &mut Vec::new(),
+        )
+        .unwrap();
+    start_walk(&mut world, player, East, Duration::ZERO);
+    let mut facts = Vec::new();
+
+    world
+        .relocate(
+            player,
+            Location {
+                map: OTHER_MAP,
+                cell: destination,
+                facing: North,
+            },
+            &mut facts,
+        )
+        .unwrap();
+    world.advance(STEP, &mut facts);
+
+    assert_eq!(world.where_is(player), Some((OTHER_MAP, destination)));
+    assert_eq!(world.facing(player), Some(North));
+    assert!(world.sightings(old_observer).is_empty());
+    assert_eq!(
+        facts,
+        [
+            Fact::Disappeared {
+                to: old_observer,
+                who: vec![player]
+            },
+            Fact::Appeared {
+                to: new_observer,
+                who: vec![Sighting {
+                    facing: North,
+                    ..sighting(player, "Traveler", destination)
+                }]
+            },
+            Fact::Appeared {
+                to: player,
+                who: vec![sighting(new_observer, "New observer", destination)]
+            },
+        ]
+    );
+    start_walk(&mut world, player, West, STEP);
+    world.advance(STEP * 2, &mut Vec::new());
+    assert_eq!(world.where_is(player), Some((OTHER_MAP, cell(19, 20))));
+}
+
+#[test]
+fn relocation_refreshes_observers_who_can_see_both_cells_of_the_same_map() {
+    let mut world = world(3, &[]);
+    let start = cell(10, 10);
+    let destination = cell(11, 10);
+    let player = enter(&mut world, "Traveler", start);
+    let observer = enter(&mut world, "Observer", start);
+    let mut facts = Vec::new();
+
+    world
+        .relocate(
+            player,
+            Location {
+                map: MAP,
+                cell: destination,
+                facing: South,
+            },
+            &mut facts,
+        )
+        .unwrap();
+
+    assert_eq!(
+        facts,
+        [
+            Fact::Disappeared {
+                to: observer,
+                who: vec![player]
+            },
+            Fact::Appeared {
+                to: observer,
+                who: vec![sighting(player, "Traveler", destination)]
+            },
+            Fact::Appeared {
+                to: player,
+                who: vec![sighting(observer, "Observer", start)]
+            },
+        ]
+    );
+}
+
+#[test]
+fn rejected_relocations_leave_the_player_and_pending_walk_in_place() {
+    let blocked = cell(50, 50);
+    let unknown_map = MapNumber(99);
+    let start = cell(10, 10);
+    let mut world = World::new(BTreeMap::from([
+        (MAP, rules(3, &[])),
+        (OTHER_MAP, rules(3, &[(blocked, 4)])),
+    ]));
+    let player = enter(&mut world, "Traveler", start);
+    let observer = enter(&mut world, "Observer", start);
+    start_walk(&mut world, player, East, Duration::ZERO);
+    let mut facts = Vec::new();
+
+    for (map, error) in [
+        (
+            OTHER_MAP,
+            EnterError::BlockedCell {
+                map: OTHER_MAP,
+                cell: blocked,
+            },
+        ),
+        (unknown_map, EnterError::UnknownMap(unknown_map)),
+    ] {
+        assert_eq!(
+            world.relocate(
+                player,
+                Location {
+                    map,
+                    cell: blocked,
+                    facing: North
+                },
+                &mut facts
+            ),
+            Err(RelocateError::InvalidDestination(error))
+        );
+        assert_eq!(world.where_is(player), Some((MAP, start)));
+        assert_eq!(world.facing(player), Some(East));
+        assert_eq!(world.sightings(player), [sighting(observer, "Observer", start)]);
+        assert!(facts.is_empty());
+    }
+    world.advance(STEP, &mut facts);
+    assert_eq!(world.where_is(player), Some((MAP, cell(11, 10))));
+}
+
+#[test]
+fn a_player_who_left_cannot_relocate_a_replacement() {
+    let mut world = world(3, &[]);
+    let start = cell(10, 10);
+    let player = enter(&mut world, "Traveler", start);
+    world.leave(player, &mut Vec::new());
+    let replacement = enter(&mut world, "Replacement", start);
+    let mut facts = Vec::new();
+
+    assert_eq!(
+        world.relocate(
+            player,
+            Location {
+                map: MAP,
+                cell: cell(20, 20),
+                facing: North
+            },
+            &mut facts
+        ),
+        Err(RelocateError::UnknownPlayer(player))
+    );
+    assert_eq!(world.where_is(replacement), Some((MAP, start)));
+    assert!(facts.is_empty());
 }
 
 #[test]

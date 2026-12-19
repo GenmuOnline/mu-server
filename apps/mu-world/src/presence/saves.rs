@@ -15,6 +15,8 @@ use super::{Account, OwnerState, Played, Presence, PresenceSession, database_dea
 use crate::profile::direction_byte;
 
 mod reconcile;
+mod travel;
+pub(crate) use travel::{TravelDestination, TravelError};
 
 // Shared across reconnects and copy-on-write updates of the walk and settings caches.
 pub(super) struct Progress {
@@ -33,6 +35,14 @@ struct Checkpoint {
     version: SaveVersion,
     position: CharacterPosition,
     uncertain: Option<PositionSave>,
+}
+
+impl Checkpoint {
+    fn confirm(&mut self, version: SaveVersion, position: CharacterPosition) {
+        self.version = version;
+        self.position = position;
+        self.uncertain = None;
+    }
 }
 
 fn stored_position(character: &StoredCharacter) -> CharacterPosition {

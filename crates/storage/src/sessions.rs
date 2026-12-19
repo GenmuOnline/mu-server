@@ -1,6 +1,8 @@
 mod position;
 
-pub use position::{AfterSave, CharacterPosition, PositionSave, Recovery, SaveResult};
+pub use position::{
+    AfterSave, CharacterPosition, PaidTravel, PositionSave, Recovery, SaveResult, TravelRecovery, TravelResult,
+};
 
 use std::fmt;
 

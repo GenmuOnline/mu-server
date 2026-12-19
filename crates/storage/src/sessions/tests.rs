@@ -10,6 +10,7 @@ use crate::{
 
 mod inventory;
 mod position;
+mod roles;
 
 async fn world(database: &Database, number: i16) -> WorldId {
     start_world(database, number).await.0

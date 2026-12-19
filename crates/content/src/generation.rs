@@ -24,6 +24,8 @@ pub struct Generation {
     pub protocol: String,
     /// Terrain and movement rules keyed by map number.
     pub maps: BTreeMap<MapNumber, MapRules>,
+    /// Canonical names of maps exposed to commands and scripts.
+    pub map_keys: BTreeMap<String, MapNumber>,
     /// How moves due at the same time update visibility.
     pub visibility_update: VisibilityUpdate,
     /// Minimum interval between accepted walk requests from a player.
@@ -89,6 +91,7 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
     let content = folder.join("content");
     let MapContent {
         maps,
+        map_keys,
         visibility_update,
         walk_receive_interval,
         max_step_milliseconds,
@@ -100,6 +103,7 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
         name,
         protocol,
         maps,
+        map_keys,
         visibility_update,
         walk_receive_interval,
         classes,

@@ -1,6 +1,6 @@
 # Base de datos nueva: PostgreSQL
 
-Pedido del 2026-12-15: base nueva, con nombres claros en lugar de los de MU Online, y procedimientos almacenados solo si hacen falta. Las [migraciones](../../crates/storage/migrations/) definen las cuentas, los mundos, los personajes y las sesiones. El [borrador](sql/schema_draft.sql) completa el esquema para probarlo en PostgreSQL 18.
+Pedido del 2026-12-15: base nueva, con nombres claros en lugar de los de MU Online, y procedimientos almacenados solo si hacen falta. Las [migraciones](../../crates/storage/migrations/) definen las cuentas, los mundos, los personajes, las sesiones y los roles de cuenta. El [borrador](sql/schema_draft.sql) completa el esquema para probarlo en PostgreSQL 18.
 
 Se requiere PostgreSQL 18 o posterior. Antes de migrar se comprueba la versión. En `renew_world`, `RETURNING old` y `new` permiten comparar el estado anterior con el nuevo en la misma escritura. Si cambia la admisión, se cruza el cupo o se recupera un latido vencido, se avisa a `mu-login` después de confirmar la escritura. El vencimiento usa `takeover_seconds`, que debe coincidir con `seen_within_seconds`. Si falla el aviso, la lectura periódica recupera la fila confirmada.
 
@@ -51,7 +51,7 @@ Las reglas están en [`nombres.md`](nombres.md).
 **Corregido el 2026-12-15:** el mando sale de `Leaderpoint`; los bytes de `Quest` son una copia. `zs_count` no es la cantidad de resets: todos los personajes nacen con 5 y ningún programa revisado lo usa.
 
 ## Qué está probado
-`sql/check_schema.sh` carga el esquema en un PostgreSQL 18 descartable, revisa los nombres y corre [`sql/schema_checks.sql`](sql/schema_checks.sql). Se comprueban 9 operaciones válidas y 23 que la base debe rechazar. Un personaje borrado libera su plaza y conserva su nombre hasta la purga.
+`sql/check_schema.sh` carga el esquema en un PostgreSQL 18 descartable, revisa los nombres y corre [`sql/schema_checks.sql`](sql/schema_checks.sql). Un personaje borrado libera su plaza y conserva su nombre hasta la purga. Una cuenta puede tener un rol global y un rol por mundo.
 
 Aparte, con dos conexiones a la vez: si una sesión está guardando y otra la reemplaza, la segunda espera a que termine y lee lo último. Un guardado que llega después del reemplazo no cambia nada.
 

@@ -64,7 +64,7 @@ pub struct NewCharacterWithItems<'a> {
     pub items: &'a [NewItem],
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct StoredCharacter {
     pub id: CharacterId,
     pub save_version: SaveVersion,

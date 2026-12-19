@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use game::{Arrival, Cell, ClassKey, Direction, MapNumber, MapRules, Path, PlayerId, Terrain, World};
-use mu_world::world_thread::{PlayerPosition, ToWorld, WorldHandle, WorldLimits, spawn_world};
+use mu_world::world_thread::{ConnectionIdentity, PlayerPosition, ToWorld, WorldHandle, WorldLimits, spawn_world};
 use protocol::{Packet, Plain, TextEncoding};
 use runtime::{CloseReason, Flow, Limits, Outbox, Service, Session, Stats, Transport};
 use tokio::io::AsyncReadExt;
@@ -280,6 +280,192 @@ async fn a_reused_index_disappears_before_the_new_player_appears() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn relocation_sends_the_map_change_and_paid_balance_before_rebuilding_the_travelers_view() {
+    let mut server = Server::start().await;
+    let (alice, mut traveler) = server.enter("Alice", 1).await;
+    let (_, mut observer) = server.enter("Bobby", 2).await;
+    read_bytes(&mut traveler, 49).await;
+    read_bytes(&mut observer, 49).await;
+
+    let actor = ConnectionIdentity {
+        player: alice,
+        index: 1,
+    };
+    let destination = Cell { x: 142, y: 74 };
+    let target = server.world.online_target(actor, None).await.unwrap().unwrap();
+    let zen = Some(19_088_743);
+    assert!(
+        server
+            .world
+            .relocate(target, MapNumber(0), destination, zen)
+            .await
+            .unwrap()
+    );
+    assert_eq!(read_bytes(&mut traveler, 8).await, [0xc3, 8, 0x1c, 1, 0, 142, 74, 3]);
+    assert_eq!(
+        read_bytes(&mut traveler, 9).await,
+        [0xc3, 9, 0x22, 0xfe, 1, 0x23, 0x45, 0x67, 0]
+    );
+    let sighting = read_bytes(&mut traveler, 49).await;
+    assert_eq!(&sighting[3..7], &[0x12, 1, 0, 2]);
+    assert_eq!(read_bytes(&mut observer, 6).await, [0xc1, 6, 0x14, 1, 0, 1]);
+    let sighting = read_bytes(&mut observer, 49).await;
+    assert_eq!(&sighting[3..9], &[0x12, 1, 0, 1, 142, 74]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn relocation_discards_old_walks_and_releases_their_slots_for_new_walks() {
+    let mut server = Server::start().await;
+    let (alice, mut socket, outbox) = server.enter_with_outbox("Alice", 1).await;
+    begin_three_steps(&server.world, alice);
+    read_bytes(&mut socket, 8).await;
+    server.walk(alice, Direction::North);
+    server.walk(alice, Direction::North);
+
+    let actor = ConnectionIdentity {
+        player: alice,
+        index: 1,
+    };
+    let destination = Cell { x: 100, y: 100 };
+    let target = server.world.online_target(actor, None).await.unwrap().unwrap();
+    assert!(
+        server
+            .world
+            .relocate(target, MapNumber(0), destination, None)
+            .await
+            .unwrap()
+    );
+    read_bytes(&mut socket, 8).await;
+    return_walk(&server.world, alice, 1, destination, Direction::South);
+    return_walk(&server.world, alice, 1, destination, Direction::West);
+    server.world.send(ToWorld::Time(Duration::from_millis(900))).unwrap();
+    server.world.send(ToWorld::Time(Duration::from_millis(1000))).unwrap();
+
+    assert!(!outbox.is_closed());
+    assert_eq!(
+        read_bytes(&mut socket, 16).await,
+        [0xc1, 8, 0xd3, 0, 1, 100, 100, 0x50, 0xc1, 8, 0xd3, 0, 1, 100, 100, 0x70,]
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn relocation_rejects_a_target_whose_connection_changed_after_lookup() {
+    let mut server = Server::start().await;
+    let (alice, _actor_socket) = server.enter("Alice", 1).await;
+    let (bob, _old_socket) = server.enter("Bobby", 2).await;
+    let actor = ConnectionIdentity {
+        player: alice,
+        index: 1,
+    };
+    let target = server.world.online_target(actor, Some("bObBy")).await.unwrap().unwrap();
+    assert_eq!(target.name, "Bobby");
+
+    assert_eq!(server.world.detach(bob).await, Some(false));
+    assert!(
+        server
+            .world
+            .online_target(actor, Some("Bobby"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let (_new_socket, outbox) = server.connect().await;
+    let before = server.world.reattach(bob, 2, outbox, |_, _| true).await.unwrap();
+    let destination = Cell { x: 100, y: 100 };
+    assert!(
+        !server
+            .world
+            .relocate(target, MapNumber(0), destination, None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(server.world.position(bob).await, Some(before));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn canceling_travel_allows_another_connection_to_relocate_the_same_character() {
+    let mut server = Server::start().await;
+    let (alice, _actor_socket) = server.enter("Alice", 1).await;
+    let (bob, _target_socket) = server.enter("Bobby", 2).await;
+    let actor = ConnectionIdentity {
+        player: alice,
+        index: 1,
+    };
+    let traveler = ConnectionIdentity { player: bob, index: 2 };
+
+    let own_travel = server.world.online_target(traveler, None).await.unwrap().unwrap();
+    assert!(
+        server
+            .world
+            .online_target(actor, Some("Bobby"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    drop(own_travel);
+    let target = server.world.online_target(actor, Some("Bobby")).await.unwrap().unwrap();
+    assert_eq!(target.name, "Bobby");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn paid_relocation_uses_the_reserved_facing_even_if_the_player_turns() {
+    let mut server = Server::start().await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    let actor = ConnectionIdentity {
+        player: alice,
+        index: 1,
+    };
+    let target = server.world.online_target(actor, None).await.unwrap().unwrap();
+    assert_eq!(target.facing, Direction::NorthEast);
+
+    server.walk(alice, Direction::West);
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    assert_eq!(read_bytes(&mut socket, 8).await, movement(1, 0x70));
+
+    let destination = Cell { x: 100, y: 100 };
+    assert!(
+        server
+            .world
+            .relocate(target, MapNumber(0), destination, Some(0))
+            .await
+            .unwrap()
+    );
+    assert_eq!(read_bytes(&mut socket, 8).await, [0xc3, 8, 0x1c, 1, 0, 100, 100, 3]);
+    assert_eq!(server.world.position(alice).await.unwrap().facing, Direction::NorthEast);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn paid_relocation_keeps_the_original_position_if_the_output_rejects_the_transition() {
+    let mut settings = service();
+    settings.limits.outbox_bytes = 8;
+    let mut server = Server::start_with_service(TextEncoding::Windows1252, settings).await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    let original = server.world.position(alice).await.unwrap();
+    let actor = ConnectionIdentity {
+        player: alice,
+        index: 1,
+    };
+    let target = server.world.online_target(actor, None).await.unwrap().unwrap();
+
+    let destination = Cell { x: 100, y: 100 };
+    assert!(
+        !server
+            .world
+            .relocate(target, MapNumber(0), destination, Some(0))
+            .await
+            .unwrap()
+    );
+    assert_eq!(timeout(WAIT, socket.read(&mut [0])).await.unwrap().unwrap(), 0);
+    assert_eq!(server.world.position(alice).await, Some(original));
+    server.stop().await;
+}
+
 async fn wait_for_turn(world: &WorldHandle, turn: u64) {
     timeout(WAIT, async {
         while world.turns() < turn {
@@ -352,6 +538,10 @@ impl Server {
     }
 
     async fn start_with_encoding(text_encoding: TextEncoding) -> Self {
+        Self::start_with_service(text_encoding, service()).await
+    }
+
+    async fn start_with_service(text_encoding: TextEncoding, settings: Service) -> Self {
         let rules = MapRules {
             terrain: Terrain::new(Box::new([0; 65_536])),
             view_cells: 15,
@@ -376,7 +566,6 @@ impl Server {
             .unwrap_or_else(|error| panic!("get listener address: {error}"));
         let (send, outboxes) = unbounded_channel();
         let shutdown = CancellationToken::new();
-        let settings = service();
         let stats = settings.stats.clone();
         let service = tokio::spawn(runtime::serve(
             listener,

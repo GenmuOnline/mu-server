@@ -1,10 +1,12 @@
 //! The 1.02i client as Webzen shipped it.
 
+mod chat;
 pub mod connect;
 pub mod game;
 mod notice;
 mod profile;
 mod walk;
+mod zen_balance;
 
 pub use profile::{HIGHEST_WORLD_CODE, NAME};
 

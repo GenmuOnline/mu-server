@@ -2,11 +2,78 @@
 
 use bytes::BytesMut;
 use protocol::profiles::ReadError;
-use protocol::profiles::webzen_1_02i::game::{Login, Moved, Walk};
+use protocol::profiles::webzen_1_02i::game::{Chat, ClientMessage, Login, Moved, Walk, read};
 use protocol::{Packet, TextEncoding};
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
     protocol::split(&mut BytesMut::from(bytes), 0x2000).ok().flatten()
+}
+
+#[test]
+fn chat_uses_the_client_encoding_and_ignores_the_supplied_sender() {
+    let packet = packet_of(b"\xC1\x18\x00\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF/move Jos\xE9\0").unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Windows1252),
+        Ok(Some(ClientMessage::Chat(Chat {
+            text: "/move José".to_owned()
+        })))
+    );
+}
+
+#[test]
+fn chat_with_no_room_for_the_terminator_keeps_its_last_byte() {
+    let mut bytes = [b'a'; 73];
+    bytes[..13].copy_from_slice(b"\xC1\x49\x00Name\0\0\0\0\0\0");
+    bytes[72] = b'!';
+    let packet = packet_of(&bytes).unwrap();
+    assert_eq!(
+        Chat::read(&packet, TextEncoding::Ascii).unwrap().text,
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!"
+    );
+}
+
+#[test]
+fn chat_with_room_for_a_terminator_requires_one() {
+    let packet = packet_of(b"\xC1\x13\x00Name\0\0\0\0\0\0/move ").unwrap();
+    assert_eq!(
+        Chat::read(&packet, TextEncoding::Ascii),
+        Err(ReadError::NotText {
+            message: "Chat",
+            field: "text"
+        })
+    );
+}
+
+#[test]
+fn chat_ignores_padding_after_the_terminator() {
+    let mut bytes = [0; 73];
+    bytes[..20].copy_from_slice(b"\xC1\x49\x00Name\0\0\0\0\0\0/move 0");
+    let padded = packet_of(&bytes).unwrap();
+    assert_eq!(Chat::read(&padded, TextEncoding::Ascii).unwrap().text, "/move 0");
+    bytes[72] = 0xff;
+    let trailing = packet_of(&bytes).unwrap();
+    assert_eq!(Chat::read(&trailing, TextEncoding::Ascii).unwrap().text, "/move 0");
+}
+
+#[test]
+fn chat_refuses_text_beyond_the_clients_byte_limit() {
+    let mut bytes = [b'a'; 74];
+    bytes[..13].copy_from_slice(b"\xC1\x4A\x00Name\0\0\0\0\0\0");
+    bytes[73] = 0;
+    let packet = packet_of(&bytes).unwrap();
+    assert!(Chat::read(&packet, TextEncoding::Ascii).is_err());
+}
+
+#[test]
+fn chat_refuses_invalid_bytes_in_the_client_encoding() {
+    let packet = packet_of(b"\xC1\x0F\x00Name\0\0\0\0\0\0\xE9\0").unwrap();
+    assert_eq!(
+        Chat::read(&packet, TextEncoding::Utf8),
+        Err(ReadError::NotText {
+            message: "Chat",
+            field: "text"
+        })
+    );
 }
 
 #[test]

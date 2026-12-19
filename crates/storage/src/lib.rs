@@ -1,4 +1,4 @@
-//! The PostgreSQL database: connection, migrations and the queries about accounts, worlds, characters and sessions.
+//! PostgreSQL connections, migrations and queries for the server.
 
 mod accounts;
 mod characters;
@@ -6,6 +6,7 @@ mod database;
 mod error;
 mod items;
 mod operations;
+mod roles;
 mod sessions;
 mod world_changes;
 mod worlds;
@@ -23,9 +24,10 @@ pub use operations::{
     InventoryRecovery, InventoryRejection, InventoryResult, ItemAttributes, ItemModification, ItemMove, ItemPosition,
     OperationId, ZenChange,
 };
+pub use roles::{AccountRole, LockedSessionRoles};
 pub use sessions::{
-    AfterSave, CharacterPosition, Opening, PositionSave, Recovery, SaveResult, Selection, SessionObservation,
-    SessionToken, Takeover,
+    AfterSave, CharacterPosition, Opening, PaidTravel, PositionSave, Recovery, SaveResult, Selection,
+    SessionObservation, SessionToken, Takeover, TravelRecovery, TravelResult,
 };
 pub use world_changes::WorldChanges;
 pub use worlds::{

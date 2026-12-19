@@ -118,6 +118,8 @@ fn read_character_list_character(
     })
 }
 
+pub use super::chat::Chat;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientSettings {
     pub settings: Vec<u8>,
@@ -653,6 +655,46 @@ impl Login {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapChange {
+    pub gate: u8,
+    pub map: u8,
+    pub x: u8,
+    pub y: u8,
+    pub facing: u8,
+}
+
+impl MapChange {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("MapChange", Kind::C3, 8, 0x1c, None);
+        writer.u8(3, self.gate);
+        writer.u8(4, self.map);
+        writer.u8(5, self.x);
+        writer.u8(6, self.y);
+        writer.u8(7, self.facing);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x1c, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "MapChange", 8)?;
+        let gate = reader.u8(3);
+        let map = reader.u8(4);
+        let x = reader.u8(5);
+        let y = reader.u8(6);
+        let facing = reader.u8(7);
+        Ok(Some(Self {
+            gate,
+            map,
+            x,
+            y,
+            facing,
+        }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MoveItemResult {
     pub result: u8,
     pub slot: u8,
@@ -1021,9 +1063,12 @@ impl SelectCharacter {
 
 pub use super::walk::Walk;
 
+pub use super::zen_balance::ZenBalance;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientMessage {
     CharacterListRequest(CharacterListRequest),
+    Chat(Chat),
     CloseRequest(CloseRequest),
     CreateCharacter(CreateCharacter),
     DeleteCharacter(DeleteCharacter),
@@ -1039,8 +1084,14 @@ pub enum ClientMessage {
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 12] = [
+const CLIENT_READERS: [ClientReader; 13] = [
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
+    |packet, client_encoding| {
+        if wire::is(packet, Kind::C1, 0x00, None) {
+            return Ok(Some(ClientMessage::Chat(Chat::read(packet, client_encoding)?)));
+        }
+        Ok(None)
+    },
     |packet, _| Ok(CloseRequest::read(packet)?.map(ClientMessage::CloseRequest)),
     |packet, client_encoding| Ok(CreateCharacter::read(packet, client_encoding)?.map(ClientMessage::CreateCharacter)),
     |packet, client_encoding| Ok(DeleteCharacter::read(packet, client_encoding)?.map(ClientMessage::DeleteCharacter)),

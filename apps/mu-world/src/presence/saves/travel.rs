@@ -1,0 +1,306 @@
+use std::sync::Arc;
+
+use game::{Cell, MapNumber, PlayerId};
+use storage::{
+    AccountId, AccountRole, CharacterPosition, PaidTravel, PositionSave, Recovery, SaveVersion, SessionToken,
+    StoredCharacter, TravelRecovery, TravelResult,
+};
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
+
+use super::{Checkpoint, Played, PresenceSession, database_deadline, direction_byte};
+use crate::presence::{Link, Playing, Presence, WorldPresence};
+use crate::world_thread::OnlineTarget;
+
+pub(crate) struct TravelDestination {
+    pub(crate) target: OnlineTarget,
+    pub(crate) map: MapNumber,
+    pub(crate) cell: Cell,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum TravelError {
+    #[error("Not enough Zen to travel")]
+    Funds,
+    #[error("The character can no longer travel")]
+    NotPlaying,
+    #[error("The trip could not be confirmed")]
+    Unavailable,
+    #[error("GM mode and the player.move permission are required.")]
+    Forbidden,
+}
+
+struct TravelSession {
+    presence: Presence,
+    token: SessionToken,
+    link: Arc<Link>,
+}
+
+impl PresenceSession {
+    pub(crate) async fn move_character(&self, player: PlayerId) -> Option<(Arc<StoredCharacter>, u64)> {
+        let playing = self.link.playing.lock().await;
+        let Some(Playing::Active(played)) = playing.as_ref() else {
+            return None;
+        };
+        if played.player != player || played.progress.stopped.is_cancelled() {
+            return None;
+        }
+        let zen = played.inventory.state.lock().ok()?.zen;
+        Some((played.character.clone(), zen))
+    }
+
+    pub(crate) async fn pay_for_travel(
+        &self,
+        player: PlayerId,
+        destination: TravelDestination,
+        cost: u32,
+    ) -> Result<(), TravelError> {
+        if cost != 0 && !self.presence.economy_open() {
+            return Err(TravelError::Unavailable);
+        }
+        let session = TravelSession {
+            presence: self.presence.clone(),
+            token: self.token,
+            link: self.link.clone(),
+        };
+        let task = self
+            .presence
+            .0
+            .jobs
+            .spawn(async move { session.apply_travel(player, destination, cost).await })
+            .ok_or(TravelError::Unavailable)?;
+        task.await.map_err(|_| TravelError::Unavailable)?
+    }
+
+    pub(crate) async fn move_staff(
+        &self,
+        mut destination: TravelDestination,
+        permits: impl FnOnce(&[AccountRole]) -> bool + Send + 'static,
+        complete: impl FnOnce(&Result<(), TravelError>) + Send + 'static,
+    ) -> Result<(), TravelError> {
+        let presence = self.presence.clone();
+        let account = self.account_id();
+        let token = self.token;
+        let cancelled = self.link.gone.child_token();
+        let _request = cancelled.clone().drop_guard();
+        destination.target.cancel_with(cancelled.clone());
+        let task = self
+            .presence
+            .0
+            .jobs
+            .spawn(async move {
+                let result = presence
+                    .0
+                    .apply_staff_travel((account, token), destination, cancelled, permits)
+                    .await;
+                complete(&result);
+                result
+            })
+            .ok_or(TravelError::Unavailable)?;
+        task.await.map_err(|_| TravelError::Unavailable)?
+    }
+}
+
+impl TravelSession {
+    async fn apply_travel(
+        &self,
+        player: PlayerId,
+        destination: TravelDestination,
+        cost: u32,
+    ) -> Result<(), TravelError> {
+        let limit = self.presence.0.limits.database_timeout;
+        let mut playing = timeout(limit, self.link.playing.lock())
+            .await
+            .map_err(|_| TravelError::Unavailable)?;
+        let Some(Playing::Active(played)) = playing.as_mut() else {
+            return Err(TravelError::NotPlaying);
+        };
+        if played.player != player || self.link.gone.is_cancelled() || played.progress.stopped.is_cancelled() {
+            return Err(TravelError::NotPlaying);
+        }
+        let progress = played.progress.clone();
+        let mut checkpoint = timeout(limit, progress.checkpoint.lock())
+            .await
+            .map_err(|_| TravelError::Unavailable)?;
+        self.settle_position(played, &mut checkpoint).await?;
+        if self.link.gone.is_cancelled() || played.progress.stopped.is_cancelled() {
+            return Err(TravelError::NotPlaying);
+        }
+        self.commit_travel(played, &mut checkpoint, destination, cost).await
+    }
+
+    async fn settle_position(&self, played: &Played, checkpoint: &mut Checkpoint) -> Result<(), TravelError> {
+        if played.progress.stale.is_completed() {
+            return Err(TravelError::NotPlaying);
+        }
+        let Some(attempt) = checkpoint.uncertain else {
+            return Ok(());
+        };
+        match self.presence.read_position(self.token, attempt).await {
+            Ok(Recovery::NotCommitted) => checkpoint.uncertain = None,
+            Ok(Recovery::Committed(version)) => checkpoint.confirm(version, attempt.position),
+            Ok(Recovery::Stale | Recovery::NotPlaying) => {
+                self.invalidate_travel(played);
+                return Err(TravelError::NotPlaying);
+            }
+            Err(problem) => {
+                tracing::warn!(%problem, "cannot resolve a previous position write before travel");
+                return Err(TravelError::Unavailable);
+            }
+        }
+        Ok(())
+    }
+
+    async fn commit_travel(
+        &self,
+        played: &mut Arc<Played>,
+        checkpoint: &mut Checkpoint,
+        destination: TravelDestination,
+        cost: u32,
+    ) -> Result<(), TravelError> {
+        let previous_zen = played.inventory.state.lock().map_err(|_| TravelError::Unavailable)?.zen;
+        let remaining = previous_zen.checked_sub(u64::from(cost)).ok_or(TravelError::Funds)?;
+        let displayed_zen = u32::try_from(remaining).unwrap_or(u32::MAX);
+        let position = CharacterPosition {
+            map_number: destination.map.0,
+            x: destination.cell.x,
+            y: destination.cell.y,
+            facing_direction: direction_byte(destination.target.facing),
+        };
+        let travel = PaidTravel {
+            save: PositionSave {
+                character: played.character.id,
+                expected: checkpoint.version,
+                position,
+            },
+            previous_zen,
+            cost,
+        };
+        let version = self.commit_payment(played, travel, remaining).await?;
+        checkpoint.confirm(version, position);
+        let played = Arc::make_mut(played);
+        {
+            let Ok(mut inventory) = played.inventory.state.lock() else {
+                self.invalidate_travel(played);
+                return Err(TravelError::Unavailable);
+            };
+            inventory.zen = remaining;
+        }
+        let character = Arc::make_mut(&mut played.character);
+        character.zen = remaining;
+        if !self
+            .presence
+            .0
+            .publish_travel(destination, (cost != 0).then_some(displayed_zen))
+            .await
+        {
+            // Force a fresh load after the confirmed write if the connection lost its publication.
+            self.invalidate_travel(played);
+            return Err(TravelError::NotPlaying);
+        }
+        Ok(())
+    }
+
+    async fn commit_payment(
+        &self,
+        played: &Played,
+        travel: PaidTravel,
+        expected_zen: u64,
+    ) -> Result<SaveVersion, TravelError> {
+        let inner = &self.presence.0;
+        match database_deadline(
+            inner.limits.database_timeout,
+            "pay for travel",
+            inner
+                .database
+                .pay_for_travel(inner.run, self.token, travel, || self.presence.economy_open()),
+        )
+        .await
+        {
+            Ok(TravelResult::Paid { version, zen }) if zen == expected_zen => Ok(version),
+            Ok(TravelResult::InsufficientFunds) => Err(TravelError::Funds),
+            Ok(TravelResult::AdmissionClosed) => Err(TravelError::Unavailable),
+            Ok(TravelResult::Paid { .. } | TravelResult::Stale | TravelResult::NotPlaying) => {
+                self.invalidate_travel(played);
+                Err(TravelError::NotPlaying)
+            }
+            Err(problem) => {
+                tracing::warn!(%problem, "cannot confirm the travel payment");
+                self.recover_payment(played, travel, expected_zen).await
+            }
+        }
+    }
+
+    async fn recover_payment(
+        &self,
+        played: &Played,
+        travel: PaidTravel,
+        expected_zen: u64,
+    ) -> Result<SaveVersion, TravelError> {
+        let inner = &self.presence.0;
+        match database_deadline(
+            inner.limits.database_timeout,
+            "recover travel payment",
+            inner.database.recover_paid_travel(inner.run, self.token, travel),
+        )
+        .await
+        {
+            Ok(TravelRecovery::Committed { version, zen }) if zen == expected_zen => Ok(version),
+            Ok(TravelRecovery::NotCommitted) => Err(TravelError::Unavailable),
+            _ => {
+                self.invalidate_travel(played);
+                Err(TravelError::NotPlaying)
+            }
+        }
+    }
+
+    fn invalidate_travel(&self, played: &Played) {
+        played.stale_position();
+        played.progress.stopped.cancel();
+        self.link.outbox.close();
+    }
+}
+
+impl WorldPresence {
+    async fn apply_staff_travel(
+        &self,
+        (account, token): (AccountId, SessionToken),
+        destination: TravelDestination,
+        cancelled: CancellationToken,
+        permits: impl FnOnce(&[AccountRole]) -> bool,
+    ) -> Result<(), TravelError> {
+        let lookup = database_deadline(
+            self.limits.database_timeout,
+            "lock movement permissions",
+            self.database
+                .lock_active_session_roles(account, self.world_id, self.run, token),
+        );
+        let grants = cancelled
+            .run_until_cancelled(lookup)
+            .await
+            .ok_or(TravelError::NotPlaying)?
+            .map_err(|problem| {
+                tracing::warn!(%problem, "cannot lock movement permissions");
+                TravelError::Unavailable
+            })?
+            .ok_or(TravelError::NotPlaying)?;
+        if !permits(grants.roles()) {
+            return Err(TravelError::Forbidden);
+        }
+        let moved = self.publish_travel(destination, None).await;
+        drop(grants);
+        if moved { Ok(()) } else { Err(TravelError::NotPlaying) }
+    }
+
+    async fn publish_travel(&self, mut destination: TravelDestination, zen: Option<u32>) -> bool {
+        let deadline = tokio::time::Instant::now() + self.limits.database_timeout;
+        destination.target.finish_before(deadline.into_std());
+        let relocation = self
+            .world
+            .relocate(destination.target, destination.map, destination.cell, zen);
+        matches!(
+            tokio::time::timeout_at(deadline, self.simulation_lost.run_until_cancelled(relocation)).await,
+            Ok(Some(Ok(true)))
+        )
+    }
+}

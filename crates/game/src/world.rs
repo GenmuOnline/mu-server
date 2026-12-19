@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{BuildHasherDefault, DefaultHasher};
 use std::time::Duration;
 
-use slotmap::{SlotMap, new_key_type};
+use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 use thiserror::Error;
 
 use crate::view::Grid;
@@ -32,14 +33,8 @@ pub struct MapRules {
 }
 
 new_key_type! {
-    pub(crate) struct LocalPlayerId;
-}
-
-/// Identifies a player until they leave the world.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct PlayerId {
-    map: MapNumber,
-    local: LocalPlayerId,
+    /// Identifies a player until they leave the world.
+    pub struct PlayerId;
 }
 
 /// The state of a player entering the world.
@@ -73,9 +68,32 @@ pub enum EnterError {
     },
 }
 
+/// The position and facing of a player after relocation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Location {
+    /// Destination map.
+    pub map: MapNumber,
+    /// Destination cell.
+    pub cell: Cell,
+    /// Facing on arrival.
+    pub facing: Direction,
+}
+
+/// A player could not be relocated.
+#[derive(Debug, Error, Eq, PartialEq)]
+pub enum RelocateError {
+    /// The player is absent from the world.
+    #[error("unknown player {0:?}")]
+    UnknownPlayer(PlayerId),
+    /// The destination does not allow arrival.
+    #[error(transparent)]
+    InvalidDestination(#[from] EnterError),
+}
+
 /// Players, movement and visibility for a set of maps.
 pub struct World {
     maps: BTreeMap<MapNumber, Map>,
+    player_maps: SlotMap<PlayerId, MapNumber>,
 }
 
 impl World {
@@ -91,6 +109,7 @@ impl World {
                 .into_iter()
                 .map(|(number, rules)| (number, Map::new(number, rules, visibility_update)))
                 .collect(),
+            player_maps: SlotMap::with_key(),
         }
     }
 
@@ -104,16 +123,65 @@ impl World {
 
     /// Adds a player and appends mutual sightings with players in view.
     pub fn enter(&mut self, arrival: Arrival, facts: &mut Vec<Fact>) -> Result<PlayerId, EnterError> {
-        self.maps
+        let map = self
+            .maps
             .get_mut(&arrival.map)
-            .ok_or(EnterError::UnknownMap(arrival.map))?
-            .enter(arrival, facts)
+            .ok_or(EnterError::UnknownMap(arrival.map))?;
+        map.validate_arrival(arrival.cell)?;
+        let id = self.player_maps.insert(arrival.map);
+        map.enter(
+            id,
+            Player {
+                name: arrival.name,
+                class: arrival.class,
+                cell: arrival.cell,
+                facing: arrival.facing,
+                walk: Walk::default(),
+            },
+            facts,
+        );
+        Ok(id)
+    }
+
+    /// Relocates without changing identity and emits sightings for clients after a viewport reset.
+    pub fn relocate(
+        &mut self,
+        player: PlayerId,
+        destination: Location,
+        facts: &mut Vec<Fact>,
+    ) -> Result<(), RelocateError> {
+        let map_number = self
+            .player_maps
+            .get_mut(player)
+            .ok_or(RelocateError::UnknownPlayer(player))?;
+        let map = self
+            .maps
+            .get(&destination.map)
+            .ok_or(EnterError::UnknownMap(destination.map))?;
+        map.validate_arrival(destination.cell)?;
+
+        let mut character = self
+            .maps
+            .get_mut(map_number)
+            .and_then(|map| map.leave(player, facts))
+            .ok_or(RelocateError::UnknownPlayer(player))?;
+        character.cell = destination.cell;
+        character.facing = destination.facing;
+        character.walk = Walk::default();
+        let Some(map) = self.maps.get_mut(&destination.map) else {
+            unreachable!("validated destination map must still exist");
+        };
+        map.enter(player, character, facts);
+        *map_number = destination.map;
+        Ok(())
     }
 
     /// Applies due steps on the player's map before replacing their walk.
     pub fn walk(&mut self, player: PlayerId, path: Path, now: Duration, facts: &mut Vec<Fact>) {
-        if let Some(map) = self.maps.get_mut(&player.map) {
-            map.walk(player.local, path, now, facts);
+        if let Some(number) = self.player_maps.get(player)
+            && let Some(map) = self.maps.get_mut(number)
+        {
+            map.walk(player, path, now, facts);
         }
     }
 
@@ -126,27 +194,31 @@ impl World {
 
     /// Removes a player and notifies players who could see them.
     pub fn leave(&mut self, player: PlayerId, facts: &mut Vec<Fact>) {
-        if let Some(map) = self.maps.get_mut(&player.map) {
-            map.leave(player.local, facts);
+        if let Some(number) = self.player_maps.remove(player)
+            && let Some(map) = self.maps.get_mut(&number)
+        {
+            map.leave(player, facts);
         }
     }
 
     /// Cancels a walk at the last completed step and tells nearby observers.
     pub fn stop_walking(&mut self, player: PlayerId, facts: &mut Vec<Fact>) {
-        if let Some(map) = self.maps.get_mut(&player.map) {
-            map.stop_walking(player.local, facts);
+        if let Some(number) = self.player_maps.get(player)
+            && let Some(map) = self.maps.get_mut(number)
+        {
+            map.stop_walking(player, facts);
         }
     }
 
     /// Returns the players currently visible to a connection joining this player.
     pub fn sightings(&self, player: PlayerId) -> Vec<Sighting> {
-        let Some(map) = self.maps.get(&player.map) else {
+        let Some(map) = self.player_maps.get(player).and_then(|number| self.maps.get(number)) else {
             return Vec::new();
         };
-        let Some(character) = map.players.get(player.local) else {
+        let Some(character) = map.players.get(player) else {
             return Vec::new();
         };
-        map.visible(player.local, character.cell)
+        map.visible(player, character.cell)
             .into_iter()
             .map(|other| map.sighting(other))
             .collect()
@@ -154,23 +226,24 @@ impl World {
 
     /// Looks up a player's current position.
     pub fn where_is(&self, player: PlayerId) -> Option<(MapNumber, Cell)> {
-        let map = self.maps.get(&player.map)?;
-        Some((player.map, map.players.get(player.local)?.cell))
+        let &number = self.player_maps.get(player)?;
+        let map = self.maps.get(&number)?;
+        Some((number, map.players.get(player)?.cell))
     }
 
     /// Looks up a player's current facing.
     pub fn facing(&self, player: PlayerId) -> Option<Direction> {
-        let map = self.maps.get(&player.map)?;
-        Some(map.players.get(player.local)?.facing)
+        let map = self.maps.get(self.player_maps.get(player)?)?;
+        Some(map.players.get(player)?.facing)
     }
 
     /// Reports whether a player is standing in a safe zone.
     pub fn is_in_a_safe_zone(&self, player: PlayerId) -> bool {
-        let Some(map) = self.maps.get(&player.map) else {
+        let Some(map) = self.player_maps.get(player).and_then(|number| self.maps.get(number)) else {
             return false;
         };
         map.players
-            .get(player.local)
+            .get(player)
             .is_some_and(|player| map.rules.terrain.is_safe(player.cell))
     }
 }
@@ -186,9 +259,9 @@ struct Player {
 struct Map {
     number: MapNumber,
     rules: MapRules,
-    players: SlotMap<LocalPlayerId, Player>,
+    players: SparseSecondaryMap<PlayerId, Player, BuildHasherDefault<DefaultHasher>>,
     grid: Grid,
-    due: BTreeSet<(Duration, LocalPlayerId)>,
+    due: BTreeSet<(Duration, PlayerId)>,
     visibility_update: VisibilityUpdate,
 }
 
@@ -197,17 +270,10 @@ impl Map {
         Self {
             number,
             rules,
-            players: SlotMap::with_key(),
+            players: SparseSecondaryMap::default(),
             grid: Grid::default(),
             due: BTreeSet::new(),
             visibility_update,
-        }
-    }
-
-    fn id(&self, local: LocalPlayerId) -> PlayerId {
-        PlayerId {
-            map: self.number,
-            local,
         }
     }
 
@@ -219,65 +285,55 @@ impl Map {
         }
     }
 
-    fn enter(&mut self, arrival: Arrival, facts: &mut Vec<Fact>) -> Result<PlayerId, EnterError> {
-        let cell = arrival.cell;
-        self.validate_arrival(cell)?;
-        let local = self.players.insert(Player {
-            name: arrival.name,
-            class: arrival.class,
-            cell,
-            facing: arrival.facing,
-            walk: Walk::default(),
-        });
-        self.grid.insert(cell, local);
-        self.appear(local, self.visible(local, cell), facts);
-        Ok(self.id(local))
+    fn enter(&mut self, id: PlayerId, player: Player, facts: &mut Vec<Fact>) {
+        let cell = player.cell;
+        self.players.insert(id, player);
+        self.grid.insert(cell, id);
+        self.appear(id, self.visible(id, cell), facts);
     }
 
-    fn leave(&mut self, local: LocalPlayerId, facts: &mut Vec<Fact>) {
-        let Some(player) = self.players.remove(local) else {
-            return;
-        };
+    fn leave(&mut self, id: PlayerId, facts: &mut Vec<Fact>) -> Option<Player> {
+        let player = self.players.remove(id)?;
         if let Some(due) = player.walk.due() {
-            self.due.remove(&(due, local));
+            self.due.remove(&(due, id));
         }
-        self.grid.remove(player.cell, local);
-        for observer in self.visible(local, player.cell) {
+        self.grid.remove(player.cell, id);
+        for observer in self.visible(id, player.cell) {
             facts.push(Fact::Disappeared {
-                to: self.id(observer),
-                who: vec![self.id(local)],
+                to: observer,
+                who: vec![id],
             });
         }
+        Some(player)
     }
 
-    fn walk(&mut self, local: LocalPlayerId, path: Path, now: Duration, facts: &mut Vec<Fact>) {
-        if !self.players.contains_key(local) {
+    fn walk(&mut self, id: PlayerId, path: Path, now: Duration, facts: &mut Vec<Fact>) {
+        if !self.players.contains_key(id) {
             return;
         }
         self.advance(now, facts);
-        let id = self.id(local);
-        let player = &mut self.players[local];
+        let player = &mut self.players[id];
         let cell = player.cell;
         let Some((origin, walk)) = Walk::plan(&path, cell, &self.rules, now) else {
-            self.refuse_walk(local, facts);
+            self.refuse_walk(id, facts);
             return;
         };
         if let Some(due) = player.walk.due() {
-            self.due.remove(&(due, local));
+            self.due.remove(&(due, id));
         }
         if let Some(due) = walk.due() {
-            self.due.insert((due, local));
+            self.due.insert((due, id));
         }
         let target = walk.target().unwrap_or(origin);
         player.walk = walk;
         player.facing = path.facing;
         if cell != origin {
-            self.relocate(local, cell, origin);
-            self.update_visibility(&[(local, cell)], facts);
+            self.move_cell(id, cell, origin);
+            self.update_visibility(&[(id, cell)], facts);
         }
-        for to in std::iter::once(local).chain(self.visible(local, origin)) {
+        for to in std::iter::once(id).chain(self.visible(id, origin)) {
             facts.push(Fact::Walking {
-                to: self.id(to),
+                to,
                 who: id,
                 target,
                 facing: path.facing,
@@ -288,28 +344,28 @@ impl Map {
         }
     }
 
-    fn refuse_walk(&mut self, local: LocalPlayerId, facts: &mut Vec<Fact>) {
+    fn refuse_walk(&mut self, id: PlayerId, facts: &mut Vec<Fact>) {
         facts.push(Fact::WalkRefused {
-            player: self.id(local),
-            at: self.players[local].cell,
+            player: id,
+            at: self.players[id].cell,
         });
-        self.stop_walking(local, facts);
+        self.stop_walking(id, facts);
     }
 
-    fn stop_walking(&mut self, local: LocalPlayerId, facts: &mut Vec<Fact>) {
-        let Some(player) = self.players.get_mut(local) else {
+    fn stop_walking(&mut self, id: PlayerId, facts: &mut Vec<Fact>) {
+        let Some(player) = self.players.get_mut(id) else {
             return;
         };
         let Some(due) = player.walk.due() else {
             return;
         };
-        self.due.remove(&(due, local));
+        self.due.remove(&(due, id));
         player.walk = Walk::default();
         let (cell, facing) = (player.cell, player.facing);
-        for to in self.visible(local, cell) {
+        for to in self.visible(id, cell) {
             facts.push(Fact::Walking {
-                to: self.id(to),
-                who: self.id(local),
+                to,
+                who: id,
                 target: cell,
                 facing,
             });
@@ -317,7 +373,7 @@ impl Map {
     }
 
     fn advance(&mut self, now: Duration, facts: &mut Vec<Fact>) {
-        while let Some(&(due, local)) = self.due.first() {
+        while let Some(&(due, id)) = self.due.first() {
             if due > now {
                 return;
             }
@@ -325,82 +381,81 @@ impl Map {
                 self.advance_together(due, facts);
                 continue;
             }
-            if let Some(from) = self.step(due, local) {
-                self.update_visibility(&[(local, from)], facts);
+            if let Some(from) = self.step(due, id) {
+                self.update_visibility(&[(id, from)], facts);
             }
         }
     }
 
     fn advance_together(&mut self, deadline: Duration, facts: &mut Vec<Fact>) {
         let mut moved = Vec::new();
-        while let Some(&(due, local)) = self.due.first().filter(|(due, _)| *due == deadline) {
-            if let Some(from) = self.step(due, local) {
-                moved.push((local, from));
+        while let Some(&(due, id)) = self.due.first().filter(|(due, _)| *due == deadline) {
+            if let Some(from) = self.step(due, id) {
+                moved.push((id, from));
             }
         }
 
         // The scheduler orders a deadline by player, including repeated steps at zero step time.
-        moved.dedup_by_key(|(local, _)| *local);
+        moved.dedup_by_key(|(id, _)| *id);
         self.update_visibility(&moved, facts);
     }
 
-    fn step(&mut self, due: Duration, local: LocalPlayerId) -> Option<Cell> {
-        self.due.remove(&(due, local));
-        let player = self.players.get_mut(local)?;
+    fn step(&mut self, due: Duration, id: PlayerId) -> Option<Cell> {
+        self.due.remove(&(due, id));
+        let player = self.players.get_mut(id)?;
         let step = player.walk.take_step()?;
         let from = player.cell;
         player.facing = step.facing;
         if let Some(due) = player.walk.due() {
-            self.due.insert((due, local));
+            self.due.insert((due, id));
         }
-        self.relocate(local, from, step.cell);
+        self.move_cell(id, from, step.cell);
         Some(from)
     }
 
-    fn relocate(&mut self, local: LocalPlayerId, from: Cell, next: Cell) {
-        self.players[local].cell = next;
-        self.grid.remove(from, local);
-        self.grid.insert(next, local);
+    fn move_cell(&mut self, id: PlayerId, from: Cell, next: Cell) {
+        self.players[id].cell = next;
+        self.grid.remove(from, id);
+        self.grid.insert(next, id);
     }
 
-    fn update_visibility(&self, moved: &[(LocalPlayerId, Cell)], facts: &mut Vec<Fact>) {
+    fn update_visibility(&self, moved: &[(PlayerId, Cell)], facts: &mut Vec<Fact>) {
         let largest_move = moved
             .iter()
-            .map(|&(local, from)| {
-                let cell = self.players[local].cell;
+            .map(|&(id, from)| {
+                let cell = self.players[id].cell;
                 from.x.abs_diff(cell.x).max(from.y.abs_diff(cell.y))
             })
             .max()
             .unwrap_or(0);
 
-        for &(local, from) in moved {
-            let (lost, gained) = self.visibility_changes(local, from, largest_move, moved);
-            self.disappear(local, lost, facts);
-            self.appear(local, gained, facts);
+        for &(id, from) in moved {
+            let (lost, gained) = self.visibility_changes(id, from, largest_move, moved);
+            self.disappear(id, lost, facts);
+            self.appear(id, gained, facts);
         }
     }
 
     fn visibility_changes(
         &self,
-        local: LocalPlayerId,
+        id: PlayerId,
         from: Cell,
         largest_move: u8,
-        moved: &[(LocalPlayerId, Cell)],
-    ) -> (Vec<LocalPlayerId>, Vec<LocalPlayerId>) {
+        moved: &[(PlayerId, Cell)],
+    ) -> (Vec<PlayerId>, Vec<PlayerId>) {
         let radius = self.rules.view_cells;
-        let to = self.players[local].cell;
+        let to = self.players[id].cell;
         let mut lost = Vec::new();
         let mut gained = Vec::new();
         // Only players near the old boundary could have crossed it, even if both moved.
-        for other in self.grid.near_boundary(from, radius, largest_move) {
+        for (other, current) in self.grid.near_boundary(from, radius, largest_move) {
             let previous = moved
                 .binary_search_by_key(&other, |&(id, _)| id)
                 .ok()
                 .map(|index| moved[index].1);
-            if other == local || (other < local && previous.is_some()) {
+            if other == id || (other < id && previous.is_some()) {
                 continue;
             }
-            let current = self.players[other].cell;
             let before = from.within(previous.unwrap_or(current), radius);
             match (before, to.within(current, radius)) {
                 (true, false) => lost.push(other),
@@ -413,20 +468,20 @@ impl Map {
         (lost, gained)
     }
 
-    fn visible(&self, local: LocalPlayerId, cell: Cell) -> Vec<LocalPlayerId> {
+    fn visible(&self, id: PlayerId, cell: Cell) -> Vec<PlayerId> {
         let mut players: Vec<_> = self
             .grid
             .in_view(cell, self.rules.view_cells)
-            .filter(|&candidate| candidate != local)
+            .filter(|&candidate| candidate != id)
             .collect();
         players.sort_unstable();
         players
     }
 
-    fn sighting(&self, local: LocalPlayerId) -> Sighting {
-        let player = &self.players[local];
+    fn sighting(&self, id: PlayerId) -> Sighting {
+        let player = &self.players[id];
         Sighting {
-            player: self.id(local),
+            player: id,
             name: player.name.clone(),
             class: player.class.clone(),
             cell: player.cell,
@@ -435,30 +490,25 @@ impl Map {
         }
     }
 
-    fn appear(&self, local: LocalPlayerId, players: impl IntoIterator<Item = LocalPlayerId>, facts: &mut Vec<Fact>) {
+    fn appear(&self, id: PlayerId, players: impl IntoIterator<Item = PlayerId>, facts: &mut Vec<Fact>) {
         let visible: Vec<_> = players.into_iter().map(|other| self.sighting(other)).collect();
         if visible.is_empty() {
             return;
         }
-        let sighting = self.sighting(local);
+        let sighting = self.sighting(id);
         for other in &visible {
             facts.push(Fact::Appeared {
                 to: other.player,
                 who: vec![sighting.clone()],
             });
         }
-        facts.push(Fact::Appeared {
-            to: self.id(local),
-            who: visible,
-        });
+        facts.push(Fact::Appeared { to: id, who: visible });
     }
 
-    fn disappear(&self, local: LocalPlayerId, players: impl IntoIterator<Item = LocalPlayerId>, facts: &mut Vec<Fact>) {
-        let who: Vec<_> = players.into_iter().map(|other| self.id(other)).collect();
+    fn disappear(&self, player: PlayerId, who: Vec<PlayerId>, facts: &mut Vec<Fact>) {
         if who.is_empty() {
             return;
         }
-        let player = self.id(local);
         for &other in &who {
             facts.push(Fact::Disappeared {
                 to: other,

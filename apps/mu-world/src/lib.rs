@@ -12,6 +12,7 @@ pub mod supervision;
 mod character_inventory;
 mod characters;
 mod login;
+mod move_command;
 mod name_pattern;
 mod playing;
 mod presence;

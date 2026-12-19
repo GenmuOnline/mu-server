@@ -66,7 +66,7 @@ Dependencies point inward: apps wire things together, the inner crates know noth
 | Layer | Where | Knows about | May use |
 |---|---|---|---|
 | Programs | `apps/mu-login` | configuration and wiring | `protocol`, `runtime`, `obfuscation`, `storage`, `config` |
-| Programs | `apps/mu-world` | configuration and wiring | `runtime`, `storage`, `config`, `content`, `game`, `protocol`, `obfuscation` |
+| Programs | `apps/mu-world` | configuration and wiring | `runtime`, `storage`, `config`, `content`, `game`, `protocol`, `obfuscation`, `muna` |
 | Infrastructure | `crates/config` | the sections every program reads: `[log]`, `[console]`, `[database]` | `runtime`, `storage` |
 | Infrastructure | `crates/content` | generation data, terrain files and server settings | `game` |
 | Infrastructure | `crates/runtime` | network, console, log, shutdown | `protocol` |

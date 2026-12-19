@@ -6,7 +6,7 @@ El cliente 1.02i de Webzen, sin FoxAnti: los dos `main.exe` 1.02 del laboratorio
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**36 mensajes descritos · 26 comprobados.**
+**39 mensajes descritos · 29 comprobados.**
 
 ## connect
 
@@ -26,6 +26,7 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 |---|---|---|---|
 | `C1 F3 00` | [CharacterListRequest](game/character-list-request.md) | cliente a servidor | comprobado |
 | `C1 F3 00` | [CharacterList](game/character-list.md) | servidor a cliente | comprobado |
+| `C1 00` | [Chat](game/chat.md) | cliente a servidor | comprobado |
 | `C1 F3 30` | [ClientSettings](game/client-settings.md) | servidor a cliente | comprobado |
 | `C1 F1 02` | [CloseRequest](game/close-request.md) | cliente a servidor | deducido |
 | `C1 F1 02` | [CloseResult](game/close-result.md) | servidor a cliente | deducido |
@@ -40,6 +41,7 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 0E` | [Keepalive](game/keepalive.md) | cliente a servidor | comprobado |
 | `C1 F1 01` | [LoginResult](game/login-result.md) | servidor a cliente | comprobado |
 | `C1 F1 01` | [Login](game/login.md) | cliente a servidor | comprobado |
+| `C1 1C` | [MapChange](game/map-change.md) | servidor a cliente | comprobado |
 | `C1 24` | [MoveItemResult](game/move-item-result.md) | servidor a cliente | comprobado |
 | `C1 24` | [MoveItem](game/move-item.md) | cliente a servidor | comprobado |
 | `C1 D3` | [Moved](game/moved.md) | servidor a cliente | comprobado |
@@ -53,4 +55,5 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 F3 30` | [SaveClientSettings](game/save-client-settings.md) | cliente a servidor | deducido |
 | `C1 F3 03` | [SelectCharacter](game/select-character.md) | cliente a servidor | comprobado |
 | `C1 D3` | [Walk](game/walk.md) | cliente a servidor | comprobado |
+| `C1 22 FE` | [ZenBalance](game/zen-balance.md) | servidor a cliente | comprobado |
 
