@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
@@ -13,7 +13,8 @@ use tokio::time::{self, Instant};
 use super::fixture::GENERATION;
 
 const STARTUP: Duration = Duration::from_secs(15);
-const SHUTDOWN: Duration = Duration::from_secs(20);
+const HARNESS_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(20);
+const SERVER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(60);
 const DATABASE_VARIABLE: &str = "MU_WORLD_LOAD_DATABASE_URL";
 
 pub(super) struct Running {
@@ -121,6 +122,21 @@ impl Running {
             .collect()
     }
 
+    fn recent_events(&self) -> String {
+        let file = File::open(self.scratch.0.join("events.log")).expect("open world events");
+        let mut recent = VecDeque::with_capacity(40);
+        for line in BufReader::new(file).lines().map_while(Result::ok) {
+            if recent.len() == 40 {
+                recent.pop_front();
+            }
+            recent.push_back(line);
+        }
+        if recent.is_empty() {
+            return "no stderr events recorded".to_owned();
+        }
+        recent.into_iter().collect::<Vec<_>>().join("\n")
+    }
+
     pub(super) async fn stop(&mut self) {
         self.child
             .stdin
@@ -134,7 +150,13 @@ impl Running {
                 assert!(status.success(), "mu-world stopped with {status}");
                 return;
             }
-            assert!(started.elapsed() < SHUTDOWN, "mu-world did not finish its cleanup");
+            if started.elapsed() >= HARNESS_SHUTDOWN_DEADLINE {
+                panic!(
+                    "mu-world did not finish cleanup within the harness deadline {HARNESS_SHUTDOWN_DEADLINE:?}; configured shutdown.timeout_seconds is {} seconds. Recent stderr events:\n{}",
+                    SERVER_SHUTDOWN_TIMEOUT.as_secs(),
+                    self.recent_events()
+                );
+            }
             time::sleep(Duration::from_millis(20)).await;
         }
     }
@@ -175,12 +197,16 @@ connections_per_address = {clients}
 [database]
 url_env = "{DATABASE_VARIABLE}"
 
+[shutdown]
+timeout_seconds = {shutdown_timeout}
+
 [log]
 level = "debug"
 
 [console]
 interactive = false
-"#
+"#,
+        shutdown_timeout = SERVER_SHUTDOWN_TIMEOUT.as_secs()
     )
 }
 
