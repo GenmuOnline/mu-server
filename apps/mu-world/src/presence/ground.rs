@@ -1,0 +1,486 @@
+use game::Cell;
+use game::inventory::{CharacterSlot, Grid, Size};
+use game::items::ItemInstance;
+use protocol::profiles::webzen_1_02i::game::{DropItem, DropItemResult, PickUpItem, PickUpResult};
+use runtime::{CloseReason, Flow};
+use storage::{
+    GroundItem, GroundLocation, GroundOperation, GroundReconciliation, GroundTransfer, InventoryOutcome,
+    InventoryParticipant, ItemId, ItemPosition, ItemSlot, OperationId, StoredItem,
+};
+use tokio::sync::oneshot;
+use tracing::warn;
+
+use super::{Played, Playing, Presence, PresenceSession, SessionToken, database_deadline};
+use crate::character_inventory::{CharacterInventory, item_instance};
+use crate::profile::items::{Item, inventory_bytes};
+use crate::world_thread::{GroundDropLease, GroundPickupLease};
+
+#[derive(Clone)]
+enum Request {
+    Drop(DropItem),
+    PickUp(PickUpItem),
+}
+
+struct ItemPlan {
+    id: ItemId,
+    instance: ItemInstance,
+    bytes: [u8; 7],
+    position: ItemPosition,
+    wire_slot: u8,
+}
+
+enum Lease {
+    Drop(GroundDropLease),
+    PickUp(GroundPickupLease),
+}
+
+struct PendingGround {
+    lease: Lease,
+    plan: ItemPlan,
+    operation: GroundOperation,
+}
+
+struct ConfirmedGround {
+    outcome: InventoryOutcome,
+    inventories: Vec<storage::StoredInventory>,
+    item: Option<GroundItem>,
+}
+
+impl Request {
+    fn response(&self, slot: u8, bytes: [u8; 7], applied: bool) -> Flow {
+        let packet = match self {
+            Self::Drop(request) => DropItemResult {
+                result: u8::from(applied),
+                slot: request.slot,
+            }
+            .write(),
+            Self::PickUp(_) => PickUpResult {
+                result: if applied { slot } else { 0xff },
+                item: if applied { bytes } else { [0; 7] },
+            }
+            .write(),
+        };
+        packet.map_or(Flow::Close(CloseReason::CannotSend), |packet| Flow::Reply(vec![packet]))
+    }
+
+    fn refused(&self) -> Flow {
+        self.response(0, [0; 7], false)
+    }
+}
+
+impl PresenceSession {
+    pub(crate) async fn drop_ground_item(&self, request: DropItem, index: u16, open: bool) -> Flow {
+        self.ground_request(Request::Drop(request), index, open).await
+    }
+
+    pub(crate) async fn pick_up_ground_item(&self, request: PickUpItem, index: u16, open: bool) -> Flow {
+        self.ground_request(Request::PickUp(request), index, open).await
+    }
+
+    async fn ground_request(&self, request: Request, index: u16, open: bool) -> Flow {
+        if !open {
+            return request.refused();
+        }
+        let wait = self.presence.0.limits.database_timeout;
+        let Ok(playing) = tokio::time::timeout(wait, self.link.playing.lock()).await else {
+            return request.refused();
+        };
+        let Some(Playing::Active(played)) = playing.as_ref() else {
+            return Flow::Close(CloseReason::Refused);
+        };
+        let played = played.clone();
+        if !mark_pending(&played) {
+            return request.refused();
+        }
+        let presence = self.presence.clone();
+        let token = self.token;
+        let (reply, result) = oneshot::channel();
+        let outbox = self.link.outbox.clone();
+        let work_request = request.clone();
+        let work_played = played.clone();
+        let task = self.presence.0.jobs.spawn(async move {
+            let (flow, applied) = presence.run_ground(&work_played, token, index, &work_request).await;
+            if reply.send(flow).is_err() && applied {
+                outbox.close();
+            }
+        });
+        if task.is_none() {
+            clear_pending(&played);
+            return request.refused();
+        }
+        drop(playing);
+        match tokio::time::timeout(wait, result).await {
+            Ok(Ok(flow)) => flow,
+            _ => request.refused(),
+        }
+    }
+}
+
+fn mark_pending(played: &Played) -> bool {
+    if played.progress.stale.is_completed() {
+        return false;
+    }
+    let Ok(mut state) = played.inventory.state.lock() else {
+        return false;
+    };
+    if state.pending.is_some() || state.ground_pending {
+        return false;
+    }
+    state.ground_pending = true;
+    true
+}
+
+fn clear_pending(played: &Played) {
+    if let Ok(mut state) = played.inventory.state.lock() {
+        state.ground_pending = false;
+    }
+}
+
+fn invalidate_inventory(played: &Played) {
+    played
+        .progress
+        .stale
+        .call_once(|| warn!(character = %played.character.name, "discarding unresolved inventory projection"));
+    clear_pending(played);
+}
+
+impl Presence {
+    async fn run_ground(&self, played: &Played, token: SessionToken, index: u16, request: &Request) -> (Flow, bool) {
+        let Some((lease, plan, operation)) = self.prepare_ground(played, index, request).await else {
+            clear_pending(played);
+            return (request.refused(), false);
+        };
+        let participant = InventoryParticipant {
+            character: played.character.id,
+            run: self.0.run,
+            token,
+        };
+        let query = self
+            .0
+            .database
+            .apply_ground_operation(&operation, participant, |inventory, ground| {
+                played
+                    .inventory
+                    .state
+                    .lock()
+                    .is_ok_and(|state| state.matches(inventory))
+                    && ground_matches(&operation, &plan.instance, ground)
+            });
+        let attempted = database_deadline(self.0.limits.database_timeout, "ground transfer", query).await;
+        if let Err(error) = &attempted {
+            warn!(%error, id = ?operation.id, "resolving ground transfer");
+        }
+        let _ = self.0.world.release_ground_movement(played.player, lease.movement());
+        self.resolve_ground(played, request, PendingGround { lease, plan, operation })
+            .await
+    }
+
+    async fn prepare_ground(
+        &self,
+        played: &Played,
+        index: u16,
+        request: &Request,
+    ) -> Option<(Lease, ItemPlan, GroundOperation)> {
+        let id = database_deadline(
+            self.0.limits.database_timeout,
+            "ground operation id",
+            self.0.database.new_operation_id(),
+        )
+        .await
+        .ok()?;
+        match request {
+            Request::Drop(request) => self.prepare_ground_drop(played, index, request, id).await,
+            Request::PickUp(request) => self.prepare_ground_pickup(played, index, request, id).await,
+        }
+    }
+
+    async fn prepare_ground_drop(
+        &self,
+        played: &Played,
+        index: u16,
+        request: &DropItem,
+        id: OperationId,
+    ) -> Option<(Lease, ItemPlan, GroundOperation)> {
+        let plan = drop_plan(played, request.slot)?;
+        let cell = Cell {
+            x: request.x,
+            y: request.y,
+        };
+        let lease = self
+            .0
+            .world
+            .reserve_ground_drop(played.player, index, plan.id.as_u128(), cell)
+            .await?;
+        let location = self.ground_location(lease.reservation.map.0, cell);
+        let operation = GroundOperation {
+            id,
+            item: plan.id,
+            ground: location,
+            transfer: GroundTransfer::Drop(plan.position),
+        };
+        Some((Lease::Drop(lease), plan, operation))
+    }
+
+    async fn prepare_ground_pickup(
+        &self,
+        played: &Played,
+        index: u16,
+        request: &PickUpItem,
+        id: OperationId,
+    ) -> Option<(Lease, ItemPlan, GroundOperation)> {
+        let lease = self
+            .0
+            .world
+            .reserve_ground_pickup(played.player, index, request.index)
+            .await?;
+        let Some(plan) = pickup_plan(played, ItemId::from_u128(lease.reservation.item), &lease.item) else {
+            let _ = self.0.world.finish_ground_pickup(lease.reservation, false).await;
+            let _ = self.0.world.release_ground_movement(played.player, lease.movement);
+            return None;
+        };
+        let location = self.ground_location(lease.reservation.map.0, lease.reservation.cell);
+        let operation = GroundOperation {
+            id,
+            item: plan.id,
+            ground: location,
+            transfer: GroundTransfer::PickUp(plan.position),
+        };
+        Some((Lease::PickUp(lease), plan, operation))
+    }
+
+    fn ground_location(&self, map: u8, cell: Cell) -> GroundLocation {
+        GroundLocation {
+            world: self.0.world_id,
+            run: self.0.run,
+            map,
+            x: cell.x,
+            y: cell.y,
+        }
+    }
+
+    async fn resolve_ground(&self, played: &Played, request: &Request, pending: PendingGround) -> (Flow, bool) {
+        let Some(result) = self.wait_ground_receipt(&pending.operation).await else {
+            return (Flow::Close(CloseReason::Shutdown), false);
+        };
+        match result {
+            GroundReconciliation::NotCommitted => self.uncommitted_ground(played, request, pending).await,
+            GroundReconciliation::Resolved {
+                outcome,
+                inventories,
+                item,
+            } => {
+                self.confirmed_ground(
+                    played,
+                    request,
+                    pending,
+                    ConfirmedGround {
+                        outcome,
+                        inventories,
+                        item,
+                    },
+                )
+                .await
+            }
+            GroundReconciliation::IdConflict | GroundReconciliation::Replaced => {
+                let _ = self.settle_ground(pending.lease, &pending.plan, false, false).await;
+                invalidate_inventory(played);
+                (Flow::Close(CloseReason::Refused), true)
+            }
+        }
+    }
+
+    async fn wait_ground_receipt(&self, operation: &GroundOperation) -> Option<GroundReconciliation> {
+        loop {
+            let query = self.0.database.reconcile_ground_operation(operation);
+            match database_deadline(self.0.limits.database_timeout, "recover ground transfer", query).await {
+                Ok(receipt) => return Some(receipt),
+                Err(error) => warn!(%error, id = ?operation.id, "ground transfer is still uncertain"),
+            }
+            if !self.ground_retry_wait().await {
+                return None;
+            }
+        }
+    }
+
+    async fn ground_retry_wait(&self) -> bool {
+        tokio::select! {
+            () = self.0.jobs.shutdown.cancelled() => false,
+            () = tokio::time::sleep(self.0.limits.retry_interval) => true,
+        }
+    }
+
+    async fn uncommitted_ground(&self, played: &Played, request: &Request, pending: PendingGround) -> (Flow, bool) {
+        if self.settle_ground(pending.lease, &pending.plan, false, false).await {
+            clear_pending(played);
+            return (request.refused(), false);
+        }
+        invalidate_inventory(played);
+        (Flow::Close(CloseReason::Refused), true)
+    }
+
+    async fn confirmed_ground(
+        &self,
+        played: &Played,
+        request: &Request,
+        pending: PendingGround,
+        confirmed: ConfirmedGround,
+    ) -> (Flow, bool) {
+        let PendingGround { lease, plan, operation } = pending;
+        let ConfirmedGround {
+            outcome,
+            inventories,
+            item,
+        } = confirmed;
+        let applied = matches!(outcome, InventoryOutcome::Applied { .. });
+        let here = item
+            .as_ref()
+            .is_some_and(|item| item.id == operation.item && item.location == operation.ground);
+        let exact = item
+            .as_ref()
+            .is_some_and(|item| ground_instance(item) == Some(plan.instance.clone()));
+        let inventory_matches = confirmed_inventory(&inventories, &plan, &lease);
+        let projected = self.replace_inventory(played, inventories).is_some();
+        let coherent = match &lease {
+            Lease::Drop(_) => here && exact,
+            Lease::PickUp(_) => !here,
+        };
+        let publish_here = here && (!matches!(&lease, Lease::Drop(_)) || exact);
+        let settled = self.settle_ground(lease, &plan, applied, publish_here).await;
+        if !projected || !settled || (applied && (!coherent || !inventory_matches)) {
+            invalidate_inventory(played);
+            return (Flow::Close(CloseReason::Refused), true);
+        }
+        clear_pending(played);
+        (request.response(plan.wire_slot, plan.bytes, applied), applied)
+    }
+
+    fn replace_inventory(&self, played: &Played, inventories: Vec<storage::StoredInventory>) -> Option<()> {
+        let stored = inventories
+            .into_iter()
+            .find(|inventory| inventory.character == played.character.id)?;
+        let mut state = played.inventory.state.lock().ok()?;
+        let mut latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
+        latest.restored_equipment(&played.character).ok()?;
+        self.refresh_equipment(played, &state, &latest)?;
+        latest.ground_pending = true;
+        *state = latest;
+        Some(())
+    }
+
+    async fn settle_ground(&self, lease: Lease, plan: &ItemPlan, applied: bool, here: bool) -> bool {
+        match lease {
+            Lease::Drop(lease) => {
+                let item = (applied && here).then(|| (plan.bytes, plan.instance.clone()));
+                self.0.world.finish_ground_drop(lease.reservation, item).await
+            }
+            Lease::PickUp(lease) => {
+                self.0
+                    .world
+                    .finish_ground_pickup(lease.reservation, applied && !here)
+                    .await
+            }
+        }
+    }
+}
+
+fn confirmed_inventory(inventories: &[storage::StoredInventory], plan: &ItemPlan, lease: &Lease) -> bool {
+    let Some(inventory) = inventories
+        .iter()
+        .find(|inventory| inventory.character == plan.position.character)
+    else {
+        return false;
+    };
+    let item = inventory.items.iter().find(|item| item.id == plan.id);
+    match lease {
+        Lease::Drop(_) => item.is_none(),
+        Lease::PickUp(_) => item.is_some_and(|item| {
+            item.slot == plan.position.slot && item_instance(item.clone()).ok().as_ref() == Some(&plan.instance)
+        }),
+    }
+}
+
+impl Lease {
+    fn movement(&self) -> u64 {
+        match self {
+            Self::Drop(lease) => lease.movement,
+            Self::PickUp(lease) => lease.movement,
+        }
+    }
+}
+
+fn drop_plan(played: &Played, slot: u8) -> Option<ItemPlan> {
+    let state = played.inventory.state.lock().ok()?;
+    let item = state.slots.get(&slot)?;
+    let definition = state.catalog.validate_instance(&item.instance).ok()?;
+    if definition.client.group == 14 && definition.client.number == 11 {
+        return None;
+    }
+    let bytes = inventory_bytes(Item {
+        definition,
+        instance: &item.instance,
+    })
+    .ok()?;
+    let slot = match CharacterSlot::from_index(slot)? {
+        CharacterSlot::Equipment(index) => ItemSlot::Equipment(index),
+        CharacterSlot::Backpack(index) => ItemSlot::Inventory(index),
+    };
+    Some(ItemPlan {
+        id: item.id,
+        instance: item.instance.clone(),
+        bytes,
+        position: ItemPosition {
+            character: played.character.id,
+            slot,
+        },
+        wire_slot: match slot {
+            ItemSlot::Equipment(i) => i,
+            ItemSlot::Inventory(i) => i + 12,
+        },
+    })
+}
+
+fn pickup_plan(played: &Played, id: ItemId, instance: &ItemInstance) -> Option<ItemPlan> {
+    let state = played.inventory.state.lock().ok()?;
+    let definition = state.catalog.validate_instance(instance).ok()?;
+    let bytes = inventory_bytes(Item { definition, instance }).ok()?;
+    let [width, height] = definition.size;
+    let grid = Grid::backpack();
+    let slot = (0..64).find(|&slot| {
+        let mut backpack = state.backpack.clone();
+        grid.position(slot)
+            .is_ok_and(|position| backpack.place(id, position, Size { width, height }).is_ok())
+    })?;
+    Some(ItemPlan {
+        id,
+        instance: instance.clone(),
+        bytes,
+        position: ItemPosition {
+            character: played.character.id,
+            slot: ItemSlot::Inventory(slot),
+        },
+        wire_slot: slot + 12,
+    })
+}
+
+fn ground_matches(operation: &GroundOperation, expected: &ItemInstance, ground: Option<&GroundItem>) -> bool {
+    match operation.transfer {
+        GroundTransfer::Drop(_) => ground.is_none(),
+        GroundTransfer::PickUp(_) => ground.is_some_and(|item| {
+            item.id == operation.item
+                && item.location == operation.ground
+                && ground_instance(item) == Some(expected.clone())
+        }),
+    }
+}
+
+fn ground_instance(item: &GroundItem) -> Option<ItemInstance> {
+    item_instance(StoredItem {
+        id: item.id,
+        slot: ItemSlot::Inventory(0),
+        definition: item.definition.clone(),
+        level: item.level,
+        durability: item.durability,
+        options: item.options.clone(),
+    })
+    .ok()
+}

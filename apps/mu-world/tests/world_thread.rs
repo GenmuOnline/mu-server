@@ -67,7 +67,18 @@ async fn ground_packets_follow_confirmed_drop_and_pickup() {
         .await
         .unwrap();
     assert!(timeout(Duration::from_millis(100), bob_socket.read_u8()).await.is_err());
-    assert!(server.world.finish_ground_drop(drop.reservation, Some([1; 7])).await);
+    let instance = game::items::ItemInstance {
+        definition: game::items::ItemKey("kris".into()),
+        level: 0,
+        durability: 20,
+        options: Default::default(),
+    };
+    assert!(
+        server
+            .world
+            .finish_ground_drop(drop.reservation, Some(([1; 7], instance)))
+            .await
+    );
     let appearance = read_bytes(&mut bob_socket, 16).await;
     assert_eq!(&appearance[..9], &[0xc2, 0, 16, 0x20, 1, 0x80, 0, 141, 74]);
     read_bytes(&mut alice_socket, 16).await;
