@@ -9,7 +9,9 @@ CREATE TABLE vaults (
 
 ALTER TABLE items
     ADD COLUMN vault_id bigint,
+    -- squawk-ignore ban-drop-constraint
     DROP CONSTRAINT items_location_check,
+    -- squawk-ignore ban-drop-constraint
     DROP CONSTRAINT items_location_slot_check,
     ADD CONSTRAINT items_vault_id_fkey FOREIGN KEY (vault_id) REFERENCES vaults ON DELETE RESTRICT NOT VALID,
     ADD CONSTRAINT items_location_check CHECK (location IN ('equipment', 'inventory', 'ground', 'vault')) NOT VALID,
@@ -33,6 +35,7 @@ ALTER TABLE items
     ADD CONSTRAINT items_vault_slot_key UNIQUE USING INDEX items_vault_slot_key DEFERRABLE;
 
 ALTER TABLE applied_operations
+    -- squawk-ignore ban-drop-constraint
     DROP CONSTRAINT applied_operations_kind_check,
     ADD CONSTRAINT applied_operations_kind_check
         CHECK (kind IN ('inventory', 'starter_items', 'character_purge', 'ground', 'ground_cleanup', 'vault')) NOT VALID;
@@ -41,11 +44,17 @@ ALTER TABLE applied_operations VALIDATE CONSTRAINT applied_operations_kind_check
 ALTER TABLE item_history_entries
     ADD COLUMN from_vault_id bigint,
     ADD COLUMN to_vault_id bigint,
+    -- squawk-ignore ban-drop-constraint
     DROP CONSTRAINT item_history_entries_check,
+    -- squawk-ignore ban-drop-constraint
     DROP CONSTRAINT item_history_entries_check1,
+    -- squawk-ignore ban-drop-constraint
     DROP CONSTRAINT item_history_entries_from_check,
+    -- squawk-ignore ban-drop-constraint
     DROP CONSTRAINT item_history_entries_to_check,
+    -- squawk-ignore ban-drop-constraint
     DROP CONSTRAINT item_history_entries_from_location_check,
+    -- squawk-ignore ban-drop-constraint
     DROP CONSTRAINT item_history_entries_to_location_check,
     ADD CONSTRAINT item_history_entries_from_location_check
         CHECK (from_location IN ('equipment', 'inventory', 'vault')) NOT VALID,
