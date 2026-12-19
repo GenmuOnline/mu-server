@@ -365,6 +365,21 @@ impl World {
         })
     }
 
+    /// Reserves the exact original drop for expiration, excluding concurrent pickups.
+    pub fn reserve_ground_expiration(&mut self, dropped: GroundDropReservation) -> Option<GroundPickupReservation> {
+        let map = self.maps.get_mut(&dropped.map)?;
+        let (item, cell, ticket) = map
+            .ground
+            .reserve_expiration(dropped.key, dropped.ticket, &dropped.item)?;
+        Some(GroundPickupReservation {
+            map: dropped.map,
+            key: dropped.key,
+            ticket,
+            item,
+            cell,
+        })
+    }
+
     /// Resolves a pickup and notifies observers only after a confirmed transfer.
     pub fn finish_ground_pickup(
         &mut self,

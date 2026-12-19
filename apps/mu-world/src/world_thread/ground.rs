@@ -16,7 +16,17 @@ pub struct GroundPickupLease {
     pub item: game::items::ItemInstance,
 }
 
+pub struct PublishedGroundItem {
+    pub(crate) bytes: [u8; 7],
+    pub(crate) instance: game::items::ItemInstance,
+    pub(crate) lifetime: tokio_util::sync::CancellationToken,
+}
+
 pub enum GroundCommand {
+    ReserveExpiration {
+        dropped: GroundDropReservation,
+        reply: oneshot::Sender<Option<GroundPickupReservation>>,
+    },
     Drop {
         player: PlayerId,
         index: u16,
@@ -36,7 +46,7 @@ pub enum GroundCommand {
     },
     FinishDrop {
         reservation: GroundDropReservation,
-        item: Option<([u8; 7], game::items::ItemInstance)>,
+        item: Option<PublishedGroundItem>,
         reply: oneshot::Sender<bool>,
     },
     FinishPickUp {
@@ -47,6 +57,15 @@ pub enum GroundCommand {
 }
 
 impl WorldHandle {
+    pub async fn reserve_ground_expiration(
+        &self,
+        dropped: GroundDropReservation,
+    ) -> Result<Option<GroundPickupReservation>, WorldGone> {
+        let (reply, received) = oneshot::channel();
+        self.send(ToWorld::Ground(GroundCommand::ReserveExpiration { dropped, reply }))?;
+        received.await.map_err(|_| WorldGone)
+    }
+
     pub async fn reserve_ground_drop(
         &self,
         player: PlayerId,
@@ -85,7 +104,7 @@ impl WorldHandle {
     pub async fn finish_ground_drop(
         &self,
         reservation: GroundDropReservation,
-        item: Option<([u8; 7], game::items::ItemInstance)>,
+        item: Option<PublishedGroundItem>,
     ) -> bool {
         let (reply, received) = oneshot::channel();
         if self
@@ -120,6 +139,15 @@ impl WorldHandle {
 impl Simulation {
     pub(super) fn handle_ground(&mut self, command: GroundCommand) {
         match command {
+            GroundCommand::ReserveExpiration { dropped, reply } => {
+                if reply.is_closed() {
+                    return;
+                }
+                let reservation = self.world.reserve_ground_expiration(dropped);
+                if let Err(Some(reservation)) = reply.send(reservation) {
+                    self.world.finish_ground_pickup(reservation, false, &mut Vec::new());
+                }
+            }
             GroundCommand::Drop {
                 player,
                 index,
@@ -230,7 +258,11 @@ impl Simulation {
         let Some(reservation) = self.world.reserve_ground_pickup(player, key) else {
             return;
         };
-        let Some(item) = self.ground_instances.get(&reservation.item).cloned() else {
+        let Some(item) = self
+            .ground_instances
+            .get(&reservation.item)
+            .map(|item| item.instance.clone())
+        else {
             self.world.finish_ground_pickup(reservation, false, &mut Vec::new());
             return;
         };
@@ -251,20 +283,16 @@ impl Simulation {
         }
     }
 
-    fn finish_drop(
-        &mut self,
-        reservation: GroundDropReservation,
-        item: Option<([u8; 7], game::items::ItemInstance)>,
-    ) -> bool {
-        let Some((bytes, instance)) = item else {
+    fn finish_drop(&mut self, reservation: GroundDropReservation, item: Option<PublishedGroundItem>) -> bool {
+        let Some(item) = item else {
             return self.world.cancel_ground_drop(reservation);
         };
         let mut facts = Vec::new();
         if !self.world.confirm_ground_drop(reservation, &mut facts) {
             return false;
         }
-        self.ground_items.insert(reservation.item, bytes);
-        self.ground_instances.insert(reservation.item, instance);
+        self.ground_items.insert(reservation.item, item.bytes);
+        self.ground_instances.insert(reservation.item, item);
         self.send_facts(facts, None);
         true
     }
@@ -276,7 +304,9 @@ impl Simulation {
         }
         if committed {
             self.ground_items.remove(&reservation.item);
-            self.ground_instances.remove(&reservation.item);
+            if let Some(item) = self.ground_instances.remove(&reservation.item) {
+                item.lifetime.cancel();
+            }
         }
         self.send_facts(facts, None);
         true

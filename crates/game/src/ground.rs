@@ -93,6 +93,15 @@ impl<I: Clone + Eq> GroundIndex<I> {
         true
     }
 
+    /// Reserves a confirmed drop only if its original generation still owns the key.
+    pub fn reserve_expiration(&mut self, key: u16, ticket: u64, item: &I) -> Option<(I, Cell, u64)> {
+        let entry = self.entries.get(&key)?;
+        if entry.drop_ticket != ticket || entry.item != *item {
+            return None;
+        }
+        self.reserve_pickup(key)
+    }
+
     /// Reserves a confirmed item for one pickup attempt.
     pub fn reserve_pickup(&mut self, key: u16) -> Option<(I, Cell, u64)> {
         let ticket = self.ticket()?;

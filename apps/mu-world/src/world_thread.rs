@@ -17,7 +17,7 @@ mod ground;
 mod movement;
 mod relocation;
 use delivery::Deliveries;
-pub use ground::{GroundCommand, GroundDropLease, GroundPickupLease};
+pub use ground::{GroundCommand, GroundDropLease, GroundPickupLease, PublishedGroundItem};
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 
@@ -423,7 +423,7 @@ struct Simulation {
     movements: Arc<MovementSlots>,
     clients: BTreeMap<PlayerId, Client>,
     ground_items: BTreeMap<u128, [u8; 7]>,
-    ground_instances: BTreeMap<u128, game::items::ItemInstance>,
+    ground_instances: BTreeMap<u128, PublishedGroundItem>,
     ground_holds: BTreeMap<PlayerId, u64>,
     next_ground_hold: u64,
     pending: BTreeMap<PlayerId, VecDeque<Movement>>,
