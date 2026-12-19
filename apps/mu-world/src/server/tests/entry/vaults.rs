@@ -317,6 +317,30 @@ async fn vault_item_withdrawal_keeps_the_uuid_validates_layout_and_charges_the_f
 
     send(
         &mut traveler,
+        MoveItem {
+            source_container: 2,
+            source_slot: 1,
+            item: item_bytes.clone(),
+            target_container: 2,
+            target_slot: 2,
+        }
+        .write()?,
+    )
+    .await;
+    let reposition = MoveItemResult::read(&receive_stage(&mut traveler, "unsupported vault reposition").await)?
+        .ok_or("expected item move result")?;
+    assert_eq!((reposition.result, reposition.slot), (0xff, 0));
+    assert!(reposition.item.iter().all(|byte| *byte == 0));
+    assert!(timeout(Duration::from_millis(150), traveler.next()).await.is_err());
+    let item: (Option<i64>, Option<i16>, Option<i64>, i32) =
+        sqlx::query_as("SELECT character_id, slot, vault_id, durability FROM items WHERE id = $1::uuid")
+            .bind(&item_id)
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(item, (None, Some(1), Some(vault_id), 18));
+
+    send(
+        &mut traveler,
         VaultPinAction {
             action: 1,
             pin: 4321,
