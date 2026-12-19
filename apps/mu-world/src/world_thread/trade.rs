@@ -35,6 +35,8 @@ pub struct TradePeers {
     pub id: game::trade::TradeId,
     pub players: [PlayerId; 2],
     pub links: [TradeLink; 2],
+    pub(crate) lease: Option<std::sync::Arc<crate::presence::TradeLease>>,
+    pub(crate) outboxes: Option<[Outbox; 2]>,
 }
 
 pub type TradeSubmissionPlan = game::trade::TradePlan<PlayerId, u128, TradeItemSnapshot>;
@@ -477,7 +479,13 @@ impl Simulation {
         let Some(players) = self.trades.participants(player) else {
             return false;
         };
-        if self.trades.cancel(player).is_err() {
+        let id = self.trades.trade_id(player);
+        if let Some(reservation) = self.trade_reservations.get(&players[0])
+            && !reservation.lease.cancel()
+        {
+            return false;
+        }
+        if self.trades.cancel(player).is_err() && !id.is_some_and(|id| self.trades.finish(player, id).is_ok()) {
             return false;
         }
         let reservation = self.trade_reservations.remove(&players[0]);
@@ -576,6 +584,14 @@ impl Simulation {
             id: self.trades.trade_id(player)?,
             players,
             links: [link(players[0])?, link(players[1])?],
+            lease: self
+                .trade_reservations
+                .get(&players[0])
+                .map(|reservation| reservation.lease.clone()),
+            outboxes: Some([
+                self.clients.get(&players[0])?.connection()?.outbox.clone(),
+                self.clients.get(&players[1])?.connection()?.outbox.clone(),
+            ]),
         })
     }
 

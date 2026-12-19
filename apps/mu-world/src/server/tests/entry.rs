@@ -345,7 +345,12 @@ async fn accepted_trade_reservation_releases_both_current_selections(pool: sqlx:
     );
     let peers = world.trade_peers(bob, b_index, bob_outbox.clone()).await.unwrap();
     let reservation = peers.clone().reserve(WAIT).await.unwrap();
-    assert!(world.accept_reserved_trade(bob, b_index, bob_outbox, reservation).await);
+    assert!(
+        world
+            .accept_reserved_trade(bob, b_index, bob_outbox.clone(), reservation)
+            .await
+    );
+    let peers = world.trade_peers(bob, b_index, bob_outbox).await.unwrap();
     let candidate = peers
         .item_for_offer(alice, 13, &[0, 0, 20, 0, 0, 0, 0], WAIT)
         .await

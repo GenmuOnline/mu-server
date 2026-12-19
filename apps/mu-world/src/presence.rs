@@ -804,17 +804,48 @@ pub(crate) struct TradePerson {
     pub(crate) level: u16,
 }
 
+#[derive(Default)]
+pub(crate) struct TradeLease(std::sync::atomic::AtomicU8);
+
+impl TradeLease {
+    pub(crate) fn cancel(&self) -> bool {
+        self.0
+            .compare_exchange(
+                0,
+                2,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .is_ok()
+    }
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire) == 2
+    }
+    pub(crate) fn seal(&self) -> bool {
+        self.0
+            .compare_exchange(
+                0,
+                1,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .is_ok()
+    }
+}
+
 pub struct TradeReservation {
     pub(crate) people: [TradePerson; 2],
     pub(crate) id: game::trade::TradeId,
     pub(crate) players: [game::PlayerId; 2],
     pub(crate) links: [TradeLink; 2],
     pub(crate) restore: [Option<(Packet, u32)>; 2],
+    pub(crate) lease: Arc<TradeLease>,
     gates: [Arc<crate::character_inventory::TradeGate>; 2],
 }
 
 impl Drop for TradeReservation {
     fn drop(&mut self) {
+        self.lease.cancel();
         for gate in &self.gates {
             gate.release(self.id);
         }
@@ -935,6 +966,7 @@ impl crate::world_thread::TradePeers {
             players: self.players,
             links: self.links,
             restore: [None, None],
+            lease: Arc::new(TradeLease::default()),
             gates: [low_gate, high_gate],
         })
     }
@@ -1135,9 +1167,6 @@ impl PresenceSession {
         }
         let cut = detached.cut;
         let played = detached.played.clone();
-        let Some(inventory_packet) = resume_inventory(&played.inventory) else {
-            return Resume::Unavailable;
-        };
         let resumed = Resume::Resumed(played.player, played.inventory.clone(), played.character.level);
         let cuts = self.presence.0.cuts.clone();
         // A cancelled request can still be preparing packets on the simulation thread.
@@ -1152,6 +1181,9 @@ impl PresenceSession {
                 (self.link.player_index, self.link.outbox.clone()),
                 self.trade_link(),
                 move |position, outbox| {
+                    let Some(inventory_packet) = resume_inventory(&played.inventory) else {
+                        return false;
+                    };
                     let Some(mut packets) = intro(&played.character, position, inventory_packet) else {
                         return false;
                     };

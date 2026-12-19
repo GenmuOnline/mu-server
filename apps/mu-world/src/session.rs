@@ -512,12 +512,15 @@ impl GameSession {
         let world = &self.services.game.playing.world;
         let actor = (playing.player, slot.index(), self.outbox.clone());
         if let Some(peers) = world.trade_peers(actor.0, actor.1, actor.2.clone()).await {
-            presence.start_trade_confirmation(
-                world.clone(),
-                actor,
-                peers,
-                (confirmed == 1, u64::from(self.services.game.playing.trade_balance_max)),
-            );
+            let player = actor.0;
+            if let Some(plan) = world.confirm_trade(actor, peers.id, confirmed == 1).await {
+                presence.start_trade_confirmation(
+                    world.clone(),
+                    peers,
+                    (player, plan),
+                    u64::from(self.services.game.playing.trade_balance_max),
+                );
+            }
         }
         Flow::Ignore
     }

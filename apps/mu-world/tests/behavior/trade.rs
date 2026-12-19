@@ -103,11 +103,25 @@ async fn item_and_zen_trade_settles_once_with_the_original_item_id(pool: PgPool)
     first.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
     assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 1]);
     second.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
-    for player in [&mut first, &mut second] {
+    for (player, expected_zen, expected_inventory) in [
+        (&mut first, 90, vec![0xc4, 0, 6, 0xf3, 0x10, 0]),
+        (
+            &mut second,
+            10,
+            vec![0xc4, 0, 14, 0xf3, 0x10, 1, 12, 0, 0, 20, 0, 0, 0, 0],
+        ),
+    ] {
+        let mut saw_zen = false;
         loop {
             let packet = player.client.receive().await;
+            if packet.code() == 0x22 {
+                assert_eq!(packet.as_bytes(), [0xc3, 9, 0x22, 0xfe, 0, 0, 0, expected_zen, 0]);
+                saw_zen = true;
+            }
             if packet.code() == 0x3d {
                 assert_eq!(packet.as_bytes()[3], 1);
+                assert!(saw_zen);
+                assert_eq!(player.client.receive().await.as_bytes(), expected_inventory);
                 break;
             }
         }
@@ -121,4 +135,132 @@ async fn item_and_zen_trade_settles_once_with_the_original_item_id(pool: PgPool)
         .await
         .unwrap();
     assert_eq!(balances, [("Knight".into(), 90), ("Watcher".into(), 10)]);
+}
+
+#[sqlx::test]
+async fn cancelling_staged_items_and_zen_restores_both_clients_and_database(pool: PgPool) {
+    use crate::login::start;
+    use crate::world::{Player, seed};
+
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    seed(&pool, "Second", "Watcher", [178, 117]).await;
+    let ids: Vec<String> = sqlx::query_scalar(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability) \
+         SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters RETURNING id::text",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE characters SET zen = 100")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let running = start(&pool, "trade-cancel-staged", "", |config| config).await;
+    let mut first = Player::login(&running, "Player", false).await;
+    let mut second = Player::login(&running, "Second", false).await;
+    first.select("Knight").await;
+    assert_eq!(first.client.receive().await.code(), 0xf3);
+    assert_eq!(first.client.receive().await.code(), 0xf3);
+    second.select("Watcher").await;
+    assert_eq!(second.client.receive().await.code(), 0xf3);
+    assert_eq!(second.client.receive().await.code(), 0xf3);
+    assert_eq!(first.client.receive().await.code(), 0x12);
+    assert_eq!(second.client.receive().await.code(), 0x12);
+    first
+        .client
+        .send(Packet::encrypted_short(0x36, &second.key).unwrap())
+        .await;
+    assert_eq!(second.client.receive().await.code(), 0x36);
+    second.client.send(Packet::short(0x37, &[1]).unwrap()).await;
+    assert_eq!(first.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+    assert_eq!(second.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+    let item = [0, 0, 20, 0, 0, 0, 0];
+    let mut movement = vec![0, 12];
+    movement.extend(item);
+    movement.extend([1, 0]);
+    first
+        .client
+        .send(Packet::encrypted_short(0x24, &movement).unwrap())
+        .await;
+    assert_eq!(&first.client.receive().await.as_bytes()[3..5], &[1, 0]);
+    assert_eq!(second.client.receive().await.code(), 0x39);
+    second
+        .client
+        .send(Packet::encrypted_short(0x24, &movement).unwrap())
+        .await;
+    assert_eq!(&second.client.receive().await.as_bytes()[3..5], &[1, 0]);
+    assert_eq!(first.client.receive().await.code(), 0x39);
+    first.client.send(Packet::short(0x3a, &[0, 10, 0, 0, 0]).unwrap()).await;
+    assert_eq!(first.client.receive().await.code(), 0x22);
+    assert_eq!(first.client.receive().await.code(), 0x3a);
+    assert_eq!(second.client.receive().await.code(), 0x3b);
+    first.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
+    first.client.send(Packet::encrypted_short(0x3c, &[0]).unwrap()).await;
+    assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 1]);
+    assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 0]);
+    second.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
+    assert_eq!(first.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 1]);
+    first.client.expect_silence(std::time::Duration::from_millis(100)).await;
+    let mut held = pool.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *held)
+        .await
+        .unwrap();
+    sqlx::query("SELECT id FROM characters WHERE name = 'Knight' FOR UPDATE")
+        .fetch_one(&mut *held)
+        .await
+        .unwrap();
+    first.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
+    assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 1]);
+    tokio::time::timeout(crate::support::WAIT, async {
+        loop {
+            let waiting: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))")
+                    .bind(pid)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            if waiting > 0 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("settlement waits for the held character row");
+    second.client.send(Packet::encrypted_short(0x3d, &[]).unwrap()).await;
+    for player in [&mut first, &mut second] {
+        assert_eq!(player.client.receive().await.code(), 0xf3);
+        assert_eq!(player.client.receive().await.code(), 0x22);
+        assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 4, 0x3d, 0]);
+    }
+    held.commit().await.unwrap();
+    tokio::time::timeout(crate::support::WAIT, async {
+        loop {
+            let outcomes: Vec<String> =
+                sqlx::query_scalar("SELECT outcome FROM applied_operations WHERE kind = 'inventory'")
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+            if !outcomes.is_empty() {
+                assert_eq!(outcomes, ["state_changed"]);
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("cancelled settlement records a rejection");
+    let after: Vec<String> = sqlx::query_scalar("SELECT id::text FROM items ORDER BY id::text")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    let mut ids = ids;
+    ids.sort();
+    assert_eq!(after, ids);
+    let balances: Vec<i64> = sqlx::query_scalar("SELECT zen FROM characters ORDER BY name")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(balances, [100, 100]);
 }
