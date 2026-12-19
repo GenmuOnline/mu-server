@@ -240,6 +240,20 @@ impl World {
         Some((number, map.players.get(player)?.cell))
     }
 
+    /// Checks the requested ground cell against the player's current map terrain.
+    pub fn can_drop_at(&self, player: PlayerId, cell: Cell) -> bool {
+        self.player_maps
+            .get(player)
+            .and_then(|number| self.maps.get(number))
+            .is_some_and(|map| map.rules.terrain.can_walk(cell))
+    }
+
+    /// Checks the last reached cell and map for a ground pickup.
+    pub fn can_pick_up_at(&self, player: PlayerId, map: MapNumber, cell: Cell) -> bool {
+        self.where_is(player)
+            .is_some_and(|(current, at)| current == map && at.within(cell, 2))
+    }
+
     /// Looks up a player's current facing.
     pub fn facing(&self, player: PlayerId) -> Option<Direction> {
         let map = self.maps.get(self.player_maps.get(player)?)?;

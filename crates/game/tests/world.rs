@@ -86,6 +86,38 @@ fn test_path() -> Path {
 }
 
 #[test]
+fn ground_interaction_uses_the_authoritative_map_cell_and_terrain() {
+    let mut world = World::new(BTreeMap::from([
+        (MAP, rules(3, &[(cell(11, 10), 0x04), (cell(10, 11), 0x08)])),
+        (OTHER_MAP, rules(3, &[])),
+    ]));
+    let player = enter(&mut world, "Collector", cell(10, 10));
+    assert!(world.can_drop_at(player, cell(9, 10)));
+    assert!(!world.can_drop_at(player, cell(11, 10)));
+    assert!(!world.can_drop_at(player, cell(10, 11)));
+    assert!(world.can_pick_up_at(player, MAP, cell(12, 8)));
+    assert!(!world.can_pick_up_at(player, MAP, cell(13, 10)));
+    assert!(!world.can_pick_up_at(player, OTHER_MAP, cell(10, 10)));
+    world.leave(player, &mut Vec::new());
+    assert!(!world.can_pick_up_at(player, MAP, cell(10, 10)));
+}
+
+#[test]
+fn pickup_distance_uses_the_last_completed_step() {
+    let mut world = world(3, &[]);
+    let player = enter(&mut world, "Walking", cell(10, 10));
+    world.walk(
+        player,
+        path(cell(10, 10), [East, East], East),
+        Duration::ZERO,
+        &mut Vec::new(),
+    );
+    assert!(!world.can_pick_up_at(player, MAP, cell(13, 10)));
+    world.advance(STEP, &mut Vec::new());
+    assert!(world.can_pick_up_at(player, MAP, cell(13, 10)));
+}
+
+#[test]
 fn a_standing_turn_updates_facing_and_only_tells_its_observers() {
     let mut world = World::new(BTreeMap::from([(MAP, rules(3, &[])), (OTHER_MAP, rules(3, &[]))]));
     let player = enter(&mut world, "Turning", cell(10, 10));
