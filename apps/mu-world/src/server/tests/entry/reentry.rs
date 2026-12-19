@@ -244,3 +244,74 @@ async fn save_options(first: &mut Wire, pool: &sqlx::PgPool) -> Result<(), Box<d
     .await??;
     Ok(())
 }
+
+#[sqlx::test]
+async fn queued_return_introduces_the_inventory_installed_before_world_publication(pool: sqlx::PgPool) {
+    use crate::world_thread::ToWorld;
+
+    let mut config = super::example().unwrap();
+    config.world.max_players = 2.try_into().unwrap();
+    let registry = tokio::sync::watch::channel(crate::registry::Presence {
+        player_count: 0,
+        is_accepting_players: true,
+    })
+    .0;
+    let (server, simulation, address, account) = super::start_with_admission(pool.clone(), 65_536, config, registry)
+        .await
+        .unwrap();
+    let mut first = login(address, "Player", 1).await;
+    send(&mut first, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10").unwrap()).await;
+    assert_eq!(&receive(&mut first).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    sqlx::query("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name = 'Knight'")
+        .execute(&pool).await.unwrap();
+    select_knight(&mut first).await.unwrap();
+    let inventory = server.presence.active_inventory_for_test().await;
+    drop(first);
+    reservation(&server, account).await;
+
+    let mut other = login(address, "Other", 1).await;
+    send(&mut other, Packet::short(0xf3, b"\x01Squire\0\0\0\0\x10").unwrap()).await;
+    assert_eq!(&receive(&mut other).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    send(&mut other, Packet::short(0xf3, b"\x03Squire\0\0\0\0").unwrap()).await;
+    assert_eq!(&receive(&mut other).await.as_bytes()[2..4], &[0xf3, 3]);
+    assert_eq!(&receive(&mut other).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    let (other_player, _, _) = server.presence.trade_connection_for_test("Squire").await.unwrap();
+    let mut returned = login(address, "Player", 1).await;
+    let count = simulation.handle.subscribe_player_count();
+    let count_guard = count.borrow();
+    simulation.handle.send(ToWorld::Leave { player: other_player }).unwrap();
+    timeout(WAIT, async {
+        while simulation.handle.last_message() != "leave" {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("world is paused while publishing the departure");
+    let before = simulation.handle.enqueued_returns();
+    send(&mut returned, Packet::short(0xf3, b"\x03Knight\0\0\0\0").unwrap()).await;
+    timeout(WAIT, async {
+        while simulation.handle.enqueued_returns() == before {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("return is queued behind the world barrier");
+    {
+        let mut state = inventory.state.lock().unwrap();
+        state.zen = 10;
+        state.slots.get_mut(&12).unwrap().instance.durability = 19;
+    }
+    drop(count_guard);
+    let entry = receive(&mut returned).await;
+    assert_eq!(&entry.as_bytes()[40..44], &10_u32.to_le_bytes());
+    assert_eq!(
+        receive(&mut returned).await.as_bytes(),
+        [
+            0xc4, 0, 22, 0xf3, 0x10, 2, 0, 0, 0, 18, 0, 0, 16, 0, 12, 0, 0, 19, 0, 0, 0, 0
+        ]
+    );
+    drop(returned);
+    drop(other);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}

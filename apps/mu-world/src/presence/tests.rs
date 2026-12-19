@@ -96,6 +96,15 @@ impl super::Presence {
         self.only_online_link().await.probe.is_busy()
     }
 
+    pub(crate) async fn active_inventory_for_test(&self) -> crate::character_inventory::SharedInventory {
+        let link = self.only_online_link().await;
+        let playing = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = playing.as_ref() else {
+            panic!("expected an active character");
+        };
+        played.inventory.clone()
+    }
+
     pub(crate) async fn set_live_zen_for_test(&self, zen: u64) {
         let link = self.only_online_link().await;
         let playing = link.playing.lock().await;
