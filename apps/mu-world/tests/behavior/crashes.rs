@@ -102,14 +102,19 @@ async fn shop_player(pool: &PgPool, name: &str, protected: bool) -> (Running, Pl
 
 async fn start_test_shop(pool: &PgPool, name: &str, protected: bool) -> Running {
     let name = format!("{name}-{}", if protected { "protected" } else { "plain" });
-    start(pool, &name, REGISTRY, |config| {
+    let running = start(pool, &name, REGISTRY, |config| {
         if protected {
             config.replace("obfuscation = false", "obfuscation = true")
         } else {
             config
         }
     })
-    .await
+    .await;
+    wait_for_listed(&database_of(pool).await, |world| {
+        world.port == running.address.port() && world.is_accepting_players
+    })
+    .await;
+    running
 }
 
 async fn open_shop(player: &mut Player) {
