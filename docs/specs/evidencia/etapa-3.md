@@ -276,6 +276,20 @@ cargo test --release --locked -p mu-world --test load encrypted_3000_periodic_sa
 
 El diagnóstico de guardado periódico mide cuánto pasó desde el vencimiento hasta que se recibió la confirmación de una escritura, incluidos los reintentos. El máximo observado cubre las escrituras confirmadas durante la corrida. La suma de revisiones en PostgreSQL y los registros de demora se recogen en ventanas independientes.
 
+### Espacio de historial y recibos en una tienda
+
+Con el servidor de tienda en `4b19580` y PostgreSQL 18.7 descartable, un cliente de prueba alternó 250 compras y 250 ventas de Kris. Cada compra debitó 240 Zen y la venta acreditó 81. Las 500 operaciones confirmadas dejaron 500 entradas de historial y 500 recibos. El saldo pasó de 100.000.000 a 99.960.250 Zen y la mochila quedó sin ítems de la prueba.
+
+Se usó `pg_total_relation_size` después de cargar la cuenta y el inventario de prueba, y de nuevo después de confirmar todas las operaciones.
+
+| Tabla | Antes | Después | Crecimiento |
+|---|---:|---:|---:|
+| `item_history_entries` | 32.768 B | 221.184 B | 188.416 B |
+| `applied_operations` | 16.384 B | 196.608 B | 180.224 B |
+| Total | 49.152 B | 417.792 B | 368.640 B |
+
+El total incluye los índices. En esta muestra representa 737,28 bytes por operación. Con un ritmo hipotético de 10 operaciones por segundo, serían aproximadamente 607,5 MiB por día para esas dos tablas. La muestra empezó con las tablas vacías y el tamaño creció en bloques de PostgreSQL. Queda medir la mezcla de operaciones con piso, baúl y comercio antes de decidir la retención.
+
 ### Anillos del guerrero
 
 La tabla base identifica el ítem 13,20 como Wizard’s Ring. El [nombre que muestra el cliente](https://github.com/EmaNLJN/mu-online-reverse-lab/blob/9f83b4c7/analysis/mainexe/functions/ghidra/handlers/005b1c70_FUN_005b1c70.c#L130-L145) cambia con el nivel. El servidor codifica 436 y el cliente 6676. Las entradas 922 y 928 de Text.bmd dicen «Anel de Guerreiro». Se verificaron [los textos y los umbrales](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15/client-research/mainexe-vmxp-c32bbd5f/decompiled/functions/005b2aa0_FUN_005b2aa0.asm#L2488-L2545) y [el intento de tirar](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15/client-research/mainexe-vmxp-c32bbd5f/decompiled/functions/005d8d50_FUN_005d8d50.asm#L7237-L7336) en las dos imágenes de main.exe. Los niveles fijos 1 y 2 corresponden a 40 y 80 respectivamente. La [regla de equipamiento](https://github.com/EmaNLJN/MyDLL-Research/blob/56a39acd/clean-mydll/src/game/items/item_rules.cpp#L63-L91) fija 94 para ambos dedos.
