@@ -42,7 +42,7 @@ const RELEASED: [(i64, &str); 8] = [
     ),
     (
         9,
-        "898d7bc8f9070e6c9266c6f370a29df151cb6633d59461843aeac266b2386f408fd99c5e87cc796680205c9245f41917",
+        "0e9beea29688509c86d1e54f8f0c17c915ab1d066f77badcf84ef0dbd71e42d8a1498f4cb9439d892de8ed727eda1aa0",
     ),
 ];
 

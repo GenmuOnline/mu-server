@@ -918,4 +918,47 @@ async fn vip_expiring_during_initial_insert_does_not_open_a_session(pool: PgPool
     ));
 }
 
+#[sqlx::test]
+async fn vip_grants_record_the_schedule_in_global_and_world_scope(pool: PgPool) {
+    use crate::{VipSchedule, VipTerms};
+    use std::num::NonZeroU32;
+    let database = Database { pool };
+    let owner = account(&database, "viptester").await;
+    let world = world(&database, 10).await;
+    let terms = VipTerms {
+        package: "gold",
+        world: None,
+        days: NonZeroU32::new(1).unwrap(),
+        schedule: VipSchedule::Consecutive,
+    };
+    let global = database.grant_vip(owner, terms).await.unwrap();
+    let local = database
+        .grant_vip(
+            owner,
+            VipTerms {
+                world: Some(world),
+                ..terms
+            },
+        )
+        .await
+        .unwrap();
+    let overlapping = database
+        .grant_vip(
+            owner,
+            VipTerms {
+                world: Some(world),
+                schedule: VipSchedule::Concurrent,
+                ..terms
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!global.overlap && !local.overlap && overlapping.overlap);
+    let grants = database.vip_grants(owner, world).await.unwrap();
+    assert_eq!(grants.len(), 3);
+    assert!(grants.iter().any(|grant| grant.world.is_none() && !grant.overlap));
+    assert!(grants.iter().any(|grant| grant.world == Some(world) && !grant.overlap));
+    assert!(grants.iter().any(|grant| grant.world == Some(world) && grant.overlap));
+}
+
 mod ground;

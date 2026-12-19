@@ -85,7 +85,7 @@ impl VipConsole {
             grants
                 .iter()
                 .filter(|grant| grant.active)
-                .map(|grant| grant.package.as_str()),
+                .map(|grant| (grant.package.as_str(), grant.overlap)),
         );
         let mut lines = vec![format!("VIP status for {}", account.login_name)];
         lines.extend(grants.iter().map(|grant| {

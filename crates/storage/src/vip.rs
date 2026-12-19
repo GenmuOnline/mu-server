@@ -27,9 +27,14 @@ pub struct VipGrant {
     pub starts_at: String,
     pub expires_at: String,
     pub active: bool,
+    pub overlap: bool,
 }
 
 impl Database {
+    /// Grants a finite package in one world or globally.
+    ///
+    /// # Errors
+    /// Returns an error if the grant cannot be stored or its account or world does not exist.
     pub async fn grant_vip(&self, account: AccountId, terms: VipTerms<'_>) -> Result<VipGrant, StorageError> {
         let mut transaction = self.lock_transaction("grant_vip").await?;
         lock_account(&mut transaction, account).await?;
@@ -43,11 +48,11 @@ impl Database {
                      WHERE account_id = $1 AND package = $2 AND world_id IS NOT DISTINCT FROM $3)
                 END) AS at
             ), inserted AS (
-                INSERT INTO account_vip_grants (account_id, package, world_id, starts_at, expires_at)
-                SELECT $1, $2, $3, at, at + $4::bigint * interval '1 second' FROM start
-                RETURNING package, world_id, starts_at, expires_at
+                INSERT INTO account_vip_grants (account_id, package, world_id, starts_at, expires_at, is_overlap)
+                SELECT $1, $2, $3, at, at + $4::bigint * interval '1 second', NOT $5 FROM start
+                RETURNING package, world_id, starts_at, expires_at, is_overlap
             )
-            SELECT package, world_id,
+            SELECT package, world_id, is_overlap AS overlap,
                 to_char(starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US "UTC"') AS "starts_at!",
                 to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US "UTC"') AS "expires_at!",
                 (starts_at <= statement_timestamp() AND expires_at > statement_timestamp()) AS "active!"
@@ -71,13 +76,18 @@ impl Database {
             starts_at: grant.starts_at,
             expires_at: grant.expires_at,
             active: grant.active,
+            overlap: grant.overlap,
         })
     }
 
+    /// Lists active and upcoming global grants and grants scoped to this world, excluding expired grants.
+    ///
+    /// # Errors
+    /// Returns an error if the grants cannot be read.
     pub async fn vip_grants(&self, account: AccountId, world: WorldId) -> Result<Vec<VipGrant>, StorageError> {
         let grants = sqlx::query!(
             r#"WITH vip_time AS MATERIALIZED (SELECT clock_timestamp() AS at)
-            SELECT package, world_id,
+            SELECT package, world_id, is_overlap AS overlap,
                 to_char(starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US "UTC"') AS "starts_at!",
                 to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US "UTC"') AS "expires_at!",
                 (starts_at <= vip_time.at) AS "active!"
@@ -99,10 +109,15 @@ impl Database {
                 starts_at: grant.starts_at,
                 expires_at: grant.expires_at,
                 active: grant.active,
+                overlap: grant.overlap,
             })
             .collect())
     }
 
+    /// Checks for an active, unexpired package or administrator role in this world or globally.
+    ///
+    /// # Errors
+    /// Returns an error if the grants or roles cannot be read.
     pub async fn vip_can_enter(
         &self,
         account: AccountId,

@@ -44,6 +44,9 @@ async fn vip_bonuses_follow_active_terms_and_gold_still_allows_reconnection(pool
     expect_bonuses(&mut terminal, "experience +30%, item drop +0%");
     login_and_disconnect(&pool, address).await;
 
+    grant(&mut terminal, "vip grant Nora gold 30 global\r", "gold");
+    expect_bonuses(&mut terminal, "experience +30%, item drop +0%");
+
     grant(&mut terminal, "vip grant Nora gold 30 world overlap\r", "gold");
     expect_bonuses(&mut terminal, "experience +50%, item drop +0%");
     terminal.send("quit\r");

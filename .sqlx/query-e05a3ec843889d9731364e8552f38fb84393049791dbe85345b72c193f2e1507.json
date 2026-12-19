@@ -1,0 +1,77 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH start AS (\n                SELECT greatest(statement_timestamp(), CASE WHEN $5 THEN\n                    (SELECT max(expires_at) FROM account_vip_grants\n                     WHERE account_id = $1 AND package = $2 AND world_id IS NOT DISTINCT FROM $3)\n                END) AS at\n            ), inserted AS (\n                INSERT INTO account_vip_grants (account_id, package, world_id, starts_at, expires_at, is_overlap)\n                SELECT $1, $2, $3, at, at + $4::bigint * interval '1 second', NOT $5 FROM start\n                RETURNING package, world_id, starts_at, expires_at, is_overlap\n            )\n            SELECT package, world_id, is_overlap AS overlap,\n                to_char(starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US \"UTC\"') AS \"starts_at!\",\n                to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US \"UTC\"') AS \"expires_at!\",\n                (starts_at <= statement_timestamp() AND expires_at > statement_timestamp()) AS \"active!\"\n            FROM inserted",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "package",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "account_vip_grants",
+            "name": "package"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "world_id",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "account_vip_grants",
+            "name": "world_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "overlap",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "account_vip_grants",
+            "name": "is_overlap"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "starts_at!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "expires_at!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "active!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int2",
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "e05a3ec843889d9731364e8552f38fb84393049791dbe85345b72c193f2e1507"
+}

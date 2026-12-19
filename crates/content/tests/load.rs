@@ -662,7 +662,12 @@ fn vip_inherits_missing_lists_and_resolves_each_effect_independently() -> io::Re
     assert_eq!(gold.item_drop_bonus_percent, 0);
     assert!(!gold.allow_overlap);
     assert!(generation.vip.package("hunter").unwrap().allow_overlap);
-    let bonuses = generation.vip.bonuses(["gold", "hunter", "hunter", "unknown"]);
+    let bonuses = generation.vip.bonuses([
+        ("gold", false),
+        ("hunter", false),
+        ("hunter", false),
+        ("unknown", false),
+    ]);
     assert_eq!(bonuses.experience_bonus_percent, 20);
     assert_eq!(bonuses.item_drop_bonus_percent, 30);
     Ok(())
@@ -740,12 +745,12 @@ fn vip_can_cap_overlapping_grants_and_restore_max_in_a_child_layer() -> io::Resu
     fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n[vip]\nexperience_stacking = { sum_cap_percent = 50 }\nitem_drop_stacking = { sum_cap_percent = 25 }\npackages = [{ key = 'gold', name = 'Gold', allow_overlap = true, experience_bonus_percent = 30, item_drop_bonus_percent = 20 }]\n")?;
     fixture.write("profile.toml", "[vip]\nexperience_stacking = 'max'\n")?;
     let generation = content::load(fixture.path()).unwrap();
-    let bonuses = generation.vip.bonuses(["gold", "gold"]);
+    let bonuses = generation.vip.bonuses([("gold", false), ("gold", true)]);
     assert_eq!(bonuses.experience_bonus_percent, 50);
     assert_eq!(bonuses.item_drop_bonus_percent, 25);
     let generation =
         content::load_with_vip_profile(fixture.path(), None, Some(&fixture.path().join("profile.toml"))).unwrap();
-    let bonuses = generation.vip.bonuses(["gold", "gold"]);
+    let bonuses = generation.vip.bonuses([("gold", false), ("gold", true)]);
     assert_eq!(bonuses.experience_bonus_percent, 30);
     assert_eq!(bonuses.item_drop_bonus_percent, 25);
     Ok(())
@@ -759,7 +764,7 @@ fn vip_capped_stacking_combines_distinct_packages_and_deduplicates_disallowed_ov
     assert_eq!(
         generation
             .vip
-            .bonuses(["gold", "gold", "hunter"])
+            .bonuses([("gold", false), ("gold", false), ("hunter", false)])
             .experience_bonus_percent,
         50
     );
@@ -772,8 +777,37 @@ fn vip_capped_stacking_saturates_before_applying_the_cap() -> io::Result<()> {
     fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n[vip]\nexperience_stacking = { sum_cap_percent = 4294967295 }\npackages = [{ key = 'gold', name = 'Gold', allow_overlap = true, experience_bonus_percent = 4294967295 }]\n")?;
     let generation = load(fixture.path()).unwrap();
     assert_eq!(
-        generation.vip.bonuses(["gold", "gold"]).experience_bonus_percent,
+        generation
+            .vip
+            .bonuses([("gold", false), ("gold", true)])
+            .experience_bonus_percent,
         u32::MAX
     );
+    Ok(())
+}
+
+#[test]
+fn vip_ordinary_grants_in_multiple_scopes_do_not_stack_even_when_overlap_is_allowed() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n[vip]\nexperience_stacking = { sum_cap_percent = 100 }\npackages = [{ key = 'gold', name = 'Gold', allow_overlap = true, experience_bonus_percent = 20 }, { key = 'hunter', name = 'Hunter', experience_bonus_percent = 10 }]\n")?;
+    let generation = load(fixture.path()).unwrap();
+    for grants in [
+        [
+            ("gold", false),
+            ("gold", false),
+            ("gold", true),
+            ("hunter", true),
+            ("hunter", false),
+        ],
+        [
+            ("hunter", false),
+            ("gold", true),
+            ("hunter", true),
+            ("gold", false),
+            ("gold", false),
+        ],
+    ] {
+        assert_eq!(generation.vip.bonuses(grants).experience_bonus_percent, 50);
+    }
     Ok(())
 }

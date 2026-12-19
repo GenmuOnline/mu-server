@@ -673,4 +673,15 @@ fn required_vip_must_exist_in_the_effective_catalog() {
         error.contains("world.required_vip") && error.contains("silver"),
         "{error}"
     );
+    scratch.write("world-settings.toml", "[vip]\npackages = []\n");
+    config.world.content_settings = Some(scratch.0.join("world-settings.toml"));
+    config.world.required_vip = Some("gold".into());
+    let error = config
+        .load_generation()
+        .expect_err("the world removed gold")
+        .to_string();
+    assert!(
+        error.contains("world.required_vip") && error.contains("gold"),
+        "{error}"
+    );
 }

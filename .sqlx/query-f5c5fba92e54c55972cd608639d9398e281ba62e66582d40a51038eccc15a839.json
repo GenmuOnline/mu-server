@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH vip_time AS MATERIALIZED (SELECT clock_timestamp() AS at)\n            SELECT package, world_id,\n                to_char(starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US \"UTC\"') AS \"starts_at!\",\n                to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US \"UTC\"') AS \"expires_at!\",\n                (starts_at <= vip_time.at) AS \"active!\"\n            FROM account_vip_grants, vip_time\n            WHERE account_id = $1 AND (world_id IS NULL OR world_id = $2)\n              AND expires_at > vip_time.at\n            ORDER BY starts_at, id",
+  "query": "WITH vip_time AS MATERIALIZED (SELECT clock_timestamp() AS at)\n            SELECT package, world_id, is_overlap AS overlap,\n                to_char(starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US \"UTC\"') AS \"starts_at!\",\n                to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US \"UTC\"') AS \"expires_at!\",\n                (starts_at <= vip_time.at) AS \"active!\"\n            FROM account_vip_grants, vip_time\n            WHERE account_id = $1 AND (world_id IS NULL OR world_id = $2)\n              AND expires_at > vip_time.at\n            ORDER BY starts_at, id",
   "describe": {
     "columns": [
       {
@@ -27,18 +27,29 @@
       },
       {
         "ordinal": 2,
+        "name": "overlap",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "account_vip_grants",
+            "name": "is_overlap"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "starts_at!",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "expires_at!",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "active!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -53,10 +64,11 @@
     "nullable": [
       false,
       true,
+      false,
       null,
       null,
       null
     ]
   },
-  "hash": "9e08c7f0b2d4f391f4533112589ec2f1ca47907c9ae2c27d07bdcbb90e6f1f8c"
+  "hash": "f5c5fba92e54c55972cd608639d9398e281ba62e66582d40a51038eccc15a839"
 }
