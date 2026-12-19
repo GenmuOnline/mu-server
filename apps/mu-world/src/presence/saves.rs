@@ -115,6 +115,16 @@ async fn current_player(account: &Weak<Account>, player: PlayerId) -> Option<(Se
     (played.player == player).then_some((current.token, played))
 }
 
+struct SaveTiming {
+    idle: IdlePosition,
+    deadline: Option<Instant>,
+}
+
+struct WriteTiming {
+    after: AfterSave,
+    deadline: Option<Instant>,
+}
+
 enum IdlePosition {
     Skip,
     Verify,
@@ -160,7 +170,18 @@ impl Presence {
             let current = self.wait_for_save(&account, &stopped, player, wake).await;
             let Some((token, played)) = current else { return };
             let started = Instant::now();
-            match self.periodic_save(&account, token, played, idle, due).await {
+            match self
+                .periodic_save(
+                    &account,
+                    token,
+                    played,
+                    SaveTiming {
+                        idle,
+                        deadline: Some(due),
+                    },
+                )
+                .await
+            {
                 Ok(resolved) => {
                     // A busy session may return to its original cell before we can check it again.
                     idle = IdlePosition::after_check(resolved);
@@ -190,7 +211,15 @@ impl Presence {
             return Ok(false);
         }
         let outcome = self
-            .save_checkpoint(played, token, after, IdlePosition::Skip, None)
+            .save_checkpoint(
+                played,
+                token,
+                after,
+                SaveTiming {
+                    idle: IdlePosition::Skip,
+                    deadline: None,
+                },
+            )
             .await?;
         Ok(played.position_saved(outcome))
     }
@@ -220,8 +249,7 @@ impl Presence {
         played: &Played,
         token: SessionToken,
         after: AfterSave,
-        idle: IdlePosition,
-        deadline: Option<Instant>,
+        timing: SaveTiming,
     ) -> Result<Option<SaveResult>, StorageError> {
         let periodic = after == AfterSave::KeepPlaying;
         let Some((position, mut checkpoint)) = self.capture_position(played, periodic).await else {
@@ -269,13 +297,16 @@ impl Presence {
             position,
         };
         let result = if periodic && checkpoint.position == position {
-            if pending.is_some() || matches!(idle, IdlePosition::Skip) {
+            if pending.is_some() || matches!(timing.idle, IdlePosition::Skip) {
                 return Ok(Some(SaveResult::Saved(checkpoint.version)));
             }
             self.verify_idle_position(token, save).await?
         } else {
-            self.write_position(token, save, after, deadline, &mut checkpoint)
-                .await?
+            let timing = WriteTiming {
+                after,
+                deadline: timing.deadline,
+            };
+            self.write_position(token, save, timing, &mut checkpoint).await?
         };
         if result == SaveResult::Stale {
             played.stale_position();
@@ -309,8 +340,7 @@ impl Presence {
         &self,
         token: SessionToken,
         save: PositionSave,
-        after: AfterSave,
-        deadline: Option<Instant>,
+        timing: WriteTiming,
         checkpoint: &mut Checkpoint,
     ) -> Result<SaveResult, StorageError> {
         // Keep the exact attempt across errors or cancellation, including COMMIT.
@@ -318,10 +348,10 @@ impl Presence {
         let result = database_deadline(
             self.0.limits.database_timeout,
             "save_position",
-            self.0.database.save_position(self.0.run, token, save, after),
+            self.0.database.save_position(self.0.run, token, save, timing.after),
         )
         .await?;
-        if let (Some(deadline), SaveResult::Saved(_)) = (deadline, result) {
+        if let (Some(deadline), SaveResult::Saved(_)) = (timing.deadline, result) {
             debug!(
                 periodic_due_lag_ms = deadline.elapsed().as_secs_f64() * 1000.0,
                 "periodic position write committed"

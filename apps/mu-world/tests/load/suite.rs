@@ -15,7 +15,7 @@ use tokio::time::{self, Instant};
 use super::fixture::{self, Character};
 use super::player::{Entry, Failure, Handshake, Mode, Player, invalid_header};
 use super::process::{Proc, Running, Sample};
-use super::walk::{GRACE, SPARSE_STEP, STEP, Walks, walking};
+use super::walk::{GRACE, SPARSE_STEP, STEP, WalkControl, WalkPlan, Walks, walking};
 
 const WARMUP: Duration = Duration::from_secs(180);
 const WARMUP_CONCURRENCY: usize = 32;
@@ -100,9 +100,11 @@ pub(super) async fn walking_case(pool: PgPool, scenario: Scenario) -> Observed {
         characters,
         scenario,
         gate,
-        false,
-        Arc::new(AtomicBool::new(false)),
-        None,
+        WalkControl {
+            sparse: false,
+            stopping: Arc::new(AtomicBool::new(false)),
+            ready: None,
+        },
     )
     .await;
     entries.print(scenario.players);
@@ -142,15 +144,17 @@ pub(super) async fn steady_save_case(pool: PgPool, players: usize, steps: u32) -
     };
     let (start, gate) = watch::channel(None);
     let stopping = Arc::new(AtomicBool::new(false));
-    let (ready, mut pre_drain) = mpsc::unbounded_channel();
+    let (ready, pre_drain) = mpsc::unbounded_channel();
     let (mut tasks, mut entries) = warmup(
         world.address,
         characters,
         scenario,
         gate,
-        true,
-        Arc::clone(&stopping),
-        Some(ready),
+        WalkControl {
+            sparse: true,
+            stopping: Arc::clone(&stopping),
+            ready: Some(ready),
+        },
     )
     .await;
     entries.print(scenario.players);
@@ -160,14 +164,68 @@ pub(super) async fn steady_save_case(pool: PgPool, players: usize, steps: u32) -
         .expect("steady readers arrived at the start gate");
     time::sleep_until(first).await;
     let observation_end = first + SPARSE_STEP * scenario.steps + GRACE;
-    let (revisions, resources) = measure(world.proc(), async {
-        time::sleep_until(observation_end).await;
-        stop_observer.send(true).expect("revision observer is running");
-        observer.await.expect("revision observer completed")
-    })
-    .await;
+    let (revisions, resources) = finish_observation(world.proc(), observation_end, stop_observer, observer).await;
     let lags = world.periodic_lags_ms();
     println!("server closes during steady window={:?}", world.closed_by_reason());
+    let phase = DrainPhase {
+        stopping,
+        pre_drain,
+        players,
+    };
+    let mut observed = finish_drain(&pool, &mut world, &mut tasks, phase).await;
+    observed.entered = entries.enter.len();
+    report_walks(scenario, &mut observed);
+    resources.print("steady periodic-save window");
+    report_revisions(players, revisions);
+    report_lags(lags);
+    observed
+}
+
+struct DrainPhase {
+    stopping: Arc<AtomicBool>,
+    pre_drain: mpsc::UnboundedReceiver<(usize, usize)>,
+    players: usize,
+}
+
+async fn finish_drain(
+    pool: &PgPool,
+    world: &mut Running,
+    tasks: &mut JoinSet<(Mode, Walks)>,
+    mut phase: DrainPhase,
+) -> Observed {
+    await_pre_drain(&mut phase.pre_drain, phase.players).await;
+    drain_world(world, pool, &phase.stopping).await;
+    let mut invalid = JoinSet::new();
+    let observed = time::timeout(Duration::from_secs(10), collect_walks(tasks, &mut invalid))
+        .await
+        .expect("the steady readers finished their bounded echo and hold period");
+    verify_final_positions(pool, &observed.reading.final_cells, phase.players).await;
+    observed
+}
+
+async fn finish_observation(
+    process: Proc,
+    end: Instant,
+    stop: watch::Sender<bool>,
+    observer: task::JoinHandle<RevisionSamples>,
+) -> (RevisionSamples, Resources) {
+    measure(process, async {
+        time::sleep_until(end).await;
+        stop.send(true).expect("revision observer is running");
+        observer.await.expect("revision observer completed")
+    })
+    .await
+}
+
+fn report_lags(lags: Vec<f64>) {
+    let mut durations = lags
+        .into_iter()
+        .map(|milliseconds| Duration::from_secs_f64(milliseconds / 1000.0))
+        .collect::<Vec<_>>();
+    print_latency("confirmed periodic-save deadline lag", &mut durations);
+}
+
+async fn await_pre_drain(pre_drain: &mut mpsc::UnboundedReceiver<(usize, usize)>, players: usize) {
     let mut sent = 0;
     let mut echoed = 0;
     for _ in 0..players {
@@ -186,30 +244,18 @@ pub(super) async fn steady_save_case(pool: PgPool, players: usize, steps: u32) -
         "pre-drain movement: sent={sent}, matched_echoes={echoed}, unmatched={}",
         sent - echoed
     );
-    let before_drain = revision_sum(&pool).await;
+}
+
+async fn drain_world(world: &mut Running, pool: &PgPool, stopping: &AtomicBool) {
+    let before_drain = revision_sum(pool).await;
     let drain_started = Instant::now();
     stopping.store(true, Ordering::SeqCst);
     world.stop().await;
     let drain_time = drain_started.elapsed();
-    let after_drain = revision_sum(&pool).await;
+    let after_drain = revision_sum(pool).await;
     println!(
         "controlled drain: elapsed={drain_time:.3?}, revisions_before={before_drain}, revisions_after={after_drain}"
     );
-    let mut invalid = JoinSet::new();
-    let mut observed = time::timeout(Duration::from_secs(10), collect_walks(&mut tasks, &mut invalid))
-        .await
-        .expect("the steady readers finished their bounded echo and hold period");
-    observed.entered = entries.enter.len();
-    verify_final_positions(&pool, &observed.reading.final_cells, players).await;
-    report_walks(scenario, &mut observed);
-    resources.print("steady periodic-save window");
-    report_revisions(players, revisions);
-    let mut lag_durations = lags
-        .into_iter()
-        .map(|milliseconds| Duration::from_secs_f64(milliseconds / 1000.0))
-        .collect::<Vec<_>>();
-    print_latency("confirmed periodic-save deadline lag", &mut lag_durations);
-    observed
 }
 
 async fn verify_final_positions(pool: &PgPool, cells: &[(String, u8, u8)], players: usize) {
@@ -288,13 +334,11 @@ fn report_revisions(players: usize, samples: RevisionSamples) {
     let mut bins = BTreeMap::<u64, i64>::new();
     let mut previous = samples.initial;
     for (elapsed, revision) in samples.observations {
-        let bin = u64::try_from(elapsed.as_secs() / 30).expect("bounded observation duration");
+        let bin = elapsed.as_secs() / 30;
         *bins.entry(bin).or_default() += revision - previous;
         previous = revision;
     }
-    *bins
-        .entry(u64::try_from(samples.elapsed.as_secs() / 30).unwrap_or_default())
-        .or_default() += samples.final_revision - previous;
+    *bins.entry(samples.elapsed.as_secs() / 30).or_default() += samples.final_revision - previous;
     println!("confirmed revision increments per 30-second observer bin: {bins:?}");
 }
 
@@ -303,17 +347,14 @@ async fn warmup(
     characters: Vec<Character>,
     scenario: Scenario,
     gate: watch::Receiver<Option<Instant>>,
-    sparse: bool,
-    stopping: Arc<AtomicBool>,
-    drain_ready: Option<mpsc::UnboundedSender<(usize, usize)>>,
+    control: WalkControl,
 ) -> (JoinSet<(Mode, Walks)>, Entries) {
     let (ready, mut entries) = mpsc::channel(scenario.players);
     let workers = Arc::new(Semaphore::new(WARMUP_CONCURRENCY));
     let mut tasks = JoinSet::new();
     for (index, character) in characters.into_iter().enumerate() {
         let worker = Arc::clone(&workers);
-        let stopping = Arc::clone(&stopping);
-        let drain_ready = drain_ready.clone();
+        let control = control.clone();
         let name = character.name.clone();
         let ready = ready.clone();
         let start = gate.clone();
@@ -332,13 +373,13 @@ async fn warmup(
                     walking(
                         player,
                         start,
-                        mode,
-                        index,
-                        scenario.steps,
-                        sparse,
-                        name,
-                        stopping,
-                        drain_ready,
+                        WalkPlan {
+                            mode,
+                            index,
+                            steps: scenario.steps,
+                            name,
+                            control,
+                        },
                     )
                     .await
                 }
