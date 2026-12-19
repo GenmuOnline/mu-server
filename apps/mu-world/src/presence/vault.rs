@@ -1,12 +1,45 @@
+use runtime::Outbox;
 use storage::{
     GuardedVaultPinCheck, GuardedVaultPinRequest, StorageError, VaultContentsLoad, VaultOpen, VaultOperation,
     VaultOperationRecovery, VaultOperationResult, VaultOperationSnapshot, VaultPinChangeResult, VaultPinCheckResult,
     VaultPosition, VaultSelection,
 };
+use tokio_util::sync::CancellationToken;
 
-use super::PresenceSession;
+use super::saves::Progress;
+use super::{Playing, Presence, PresenceSession};
+
+#[derive(Clone)]
+pub(crate) struct VaultActionGuard {
+    presence: Presence,
+    gone: CancellationToken,
+    outbox: Outbox,
+    progress: std::sync::Arc<Progress>,
+}
+
+impl VaultActionGuard {
+    pub(crate) fn is_current(&self) -> bool {
+        self.presence.economy_open()
+            && !self.gone.is_cancelled()
+            && !self.outbox.is_closed()
+            && !self.progress.stale.is_completed()
+    }
+}
 
 impl PresenceSession {
+    pub(crate) fn vault_action_guard(&self) -> Option<VaultActionGuard> {
+        let playing = self.link.playing.try_lock().ok()?;
+        let Some(Playing::Active(played)) = playing.as_ref() else {
+            return None;
+        };
+        Some(VaultActionGuard {
+            presence: self.presence.clone(),
+            gone: self.link.gone.clone(),
+            outbox: self.link.outbox.clone(),
+            progress: std::sync::Arc::clone(&played.progress),
+        })
+    }
+
     pub(crate) async fn select_vault(
         &self,
         position: VaultPosition,
@@ -69,11 +102,15 @@ impl PresenceSession {
         &self,
         operation: &VaultOperation,
     ) -> Result<VaultOperationRecovery, StorageError> {
-        self.presence
-            .0
-            .database
-            .recover_vault_operation(self.account_id(), operation)
-            .await
+        super::database_deadline(
+            self.presence.0.limits.database_timeout,
+            "recover vault operation",
+            self.presence
+                .0
+                .database
+                .recover_vault_operation(self.account_id(), operation),
+        )
+        .await
     }
 
     pub(crate) async fn apply_vault_operation(
