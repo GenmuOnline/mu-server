@@ -281,6 +281,7 @@ async fn a_lost_drop_confirmation_reconciles_the_same_item_and_inventory(pool: P
     let database = Database { pool };
     let (world, run) = super::start_world(&database, 0).await;
     let player = player(&database, "Anna", world, run).await;
+    let other = self::player(&database, "Beto", world, run).await;
     let item = give_item(&database, player).await;
     let operation = GroundOperation {
         id: database.new_operation_id().await.unwrap(),
@@ -297,8 +298,31 @@ async fn a_lost_drop_confirmation_reconciles_the_same_item_and_inventory(pool: P
             slot: ItemSlot::Inventory(0),
         }),
     };
+    assert_eq!(
+        database
+            .apply_ground_operation(&operation, other, |_, _| true)
+            .await
+            .unwrap(),
+        InventoryResult::NotPlaying
+    );
     let accepted = database
         .apply_ground_operation(&operation, player, |_, _| true)
+        .await
+        .unwrap();
+    assert_eq!(
+        accepted,
+        InventoryResult::Resolved(InventoryOutcome::Applied { created: vec![] })
+    );
+    assert_eq!(
+        database
+            .apply_ground_operation(&operation, other, |_, _| true)
+            .await
+            .unwrap(),
+        InventoryResult::NotPlaying
+    );
+    sqlx::query("DELETE FROM account_sessions WHERE token = $1")
+        .bind(player.token.0)
+        .execute(&database.pool)
         .await
         .unwrap();
     assert_eq!(
@@ -471,4 +495,38 @@ async fn a_pickup_cannot_place_an_item_directly_in_equipment(pool: PgPool) {
     assert!(
         matches!(database.reconcile_ground_operation(&pickup).await.unwrap(), crate::GroundReconciliation::Resolved { item: Some(found), .. } if found.id == item)
     );
+}
+
+#[sqlx::test]
+async fn cleanup_waiting_for_a_replacement_keeps_both_runs_items(pool: PgPool) {
+    let database = Database { pool };
+    let (world, old) = super::start_world(&database, 0).await;
+    let old_item: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO items (location, ground_world_id, ground_run_id, ground_map, ground_x, ground_y, definition, level, durability) VALUES ('ground', $1, $2, 0, 1, 2, 'kris', 0, 1) RETURNING id",
+    ).bind(world.number()).bind(old.0).fetch_one(&database.pool).await.unwrap();
+    let mut replacement = database.pool.begin().await.unwrap();
+    let (backend, new_run): (i32, uuid::Uuid) =
+        sqlx::query_as("UPDATE worlds SET run_id = gen_random_uuid() WHERE id = $1 RETURNING pg_backend_pid(), run_id")
+            .bind(world.number())
+            .fetch_one(&mut *replacement)
+            .await
+            .unwrap();
+    let new_item: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO items (location, ground_world_id, ground_run_id, ground_map, ground_x, ground_y, definition, level, durability) VALUES ('ground', $1, $2, 0, 3, 4, 'kris', 0, 1) RETURNING id",
+    ).bind(world.number()).bind(new_run).fetch_one(&mut *replacement).await.unwrap();
+    let pending = database.clear_ground_of(world, old);
+    tokio::pin!(pending);
+    tokio::select! {
+        result = &mut pending => panic!("cleanup completed before replacement committed: {result:?}"),
+        () = super::wait_for_blocked_query(&mut replacement, backend) => {}
+    }
+    replacement.commit().await.unwrap();
+    assert_eq!(pending.await.unwrap(), crate::Renewal::Replaced);
+    let retained: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM items WHERE id = ANY($1) ORDER BY id")
+        .bind(&[old_item, new_item][..])
+        .fetch_all(&database.pool)
+        .await
+        .unwrap();
+    assert_eq!(retained.len(), 2);
+    assert!(retained.contains(&old_item) && retained.contains(&new_item));
 }
