@@ -1,12 +1,16 @@
 ALTER TABLE items
+    -- squawk-ignore ban-drop-not-null
     ALTER COLUMN character_id DROP NOT NULL,
+    -- squawk-ignore ban-drop-not-null
     ALTER COLUMN slot DROP NOT NULL,
     ADD COLUMN ground_world_id smallint,
     ADD COLUMN ground_run_id uuid,
     ADD COLUMN ground_map smallint,
     ADD COLUMN ground_x smallint,
     ADD COLUMN ground_y smallint,
+    -- squawk-ignore ban-drop-constraint
     DROP CONSTRAINT items_location_check,
+    -- squawk-ignore ban-drop-constraint
     DROP CONSTRAINT items_location_slot_check,
     ADD CONSTRAINT items_ground_world_id_fkey FOREIGN KEY (ground_world_id) REFERENCES worlds ON DELETE RESTRICT NOT VALID,
     ADD CONSTRAINT items_location_check CHECK (location IN ('equipment', 'inventory', 'ground')) NOT VALID,
@@ -27,7 +31,9 @@ CREATE INDEX items_ground_world_run_map_idx ON items (ground_world_id, ground_ru
     WHERE ground_world_id IS NOT NULL;
 
 ALTER TABLE applied_operations
+    -- squawk-ignore ban-drop-constraint
     DROP CONSTRAINT applied_operations_kind_check,
+    -- squawk-ignore ban-drop-constraint
     DROP CONSTRAINT applied_operations_character_ids_check,
     ADD CONSTRAINT applied_operations_kind_check CHECK (kind IN ('inventory', 'starter_items', 'character_purge', 'ground', 'ground_cleanup')) NOT VALID,
     ADD CONSTRAINT applied_operations_character_ids_check CHECK (
@@ -50,7 +56,9 @@ ALTER TABLE item_history_entries
     ADD COLUMN to_ground_map smallint,
     ADD COLUMN to_ground_x smallint,
     ADD COLUMN to_ground_y smallint,
+    -- squawk-ignore ban-drop-constraint
     DROP CONSTRAINT item_history_entries_check2,
+    -- squawk-ignore ban-drop-constraint
     DROP CONSTRAINT item_history_entries_check3,
     ADD CONSTRAINT item_history_entries_from_check CHECK (
         (kind = 'created' AND num_nonnulls(from_character_id, from_location, from_slot, from_ground_world_id, from_ground_run_id, from_ground_map, from_ground_x, from_ground_y) = 0)
