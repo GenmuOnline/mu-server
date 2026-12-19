@@ -25,7 +25,8 @@ pub(super) struct Walks {
     pub(super) peer_walks: usize,
     pub(super) appearances: usize,
     pub(super) disconnected: usize,
-    pub(super) final_cells: Vec<(String, u8, u8)>,
+    pub(super) final_cells: Vec<(String, u8, u8, u8)>,
+    last_echo: Option<(u8, u8, u8)>,
 }
 
 impl Walks {
@@ -133,7 +134,9 @@ async fn read_while_walking(
         }
     }
     walks.disconnected = usize::from(!plan.control.stopping.load(Ordering::SeqCst));
-    walks.final_cells.push((plan.name, player.cell.x, player.cell.y));
+    if let Some((x, y, facing)) = walks.last_echo {
+        walks.final_cells.push((plan.name, x, y, facing));
+    }
     walks
 }
 
@@ -171,6 +174,7 @@ fn observe(packet: Packet, key: u16, outstanding: &mut VecDeque<Expected>, walks
         };
         let elapsed = expected.sent.elapsed();
         if elapsed <= ECHO_WINDOW {
+            walks.last_echo = Some((moved.x, moved.y, moved.facing));
             walks.echoes.push(elapsed);
         }
     }
