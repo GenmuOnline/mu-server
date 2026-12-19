@@ -94,6 +94,18 @@ El interruptor del monedero controla los puntos y canales adicionales. La genera
 
 La conversión y el envío directo quedan desactivados en la propuesta inicial. Comprar o vender con una moneda y regalar un producto tienen reglas independientes. El plan puede incorporar conversiones en una economía sin habilitarlas en las demás.
 
+### Monedas nuevas por mundo
+
+El administrador puede declarar una moneda nueva con una clave estable, un nombre visible, un titular y reglas propias de emisión y uso. El catálogo resuelto del mundo incorpora esas monedas como datos. Agregar otra clave reutiliza el contrato del monedero. Las reglas y entregas pueden usar las capacidades disponibles en el servidor y los canales admitidos por el cliente.
+
+**Ejemplo ficticio.** El mundo personalizado `MuSeason3` crea la moneda `event_points`, con nombre visible Event Points y saldo por cuenta. Al completar tres eventos válidos durante el día, la cuenta gana 30 puntos una vez en ese período. El administrador elige qué eventos cuentan y cuándo cambia el día. El catálogo del mundo declara qué ofertas aceptan la moneda. Por ejemplo, un NPC entrega una caja de evento del catálogo por 20 puntos. El nombre, los valores y las reglas son decisiones de este ejemplo para el mundo personalizado.
+
+TOML define la moneda, los eventos que le pueden dar origen y las ofertas base. Una integración de MUna puede consultar resultados de eventos confirmados, el progreso del período y las condiciones que el servidor exponga. Puede proponer una acreditación según la actividad del jugador o decidir qué opción de canje está habilitada y a qué costo, dentro de los permisos del mundo. El saldo y el progreso confirmado los mantiene el servidor. El contrato de MUna para este flujo se define al integrar eventos y tiendas. [Eventos y premios en MUna](muna.md#eventos-y-premios-en-muna)
+
+Rust identifica cada participación confirmada, la cuenta y el período aplicable. La entrega diaria usa una referencia estable para que dos eventos simultáneos o un reintento de la misma participación conserven una sola acreditación. En el canje, Rust comprueba la oferta vigente, la elegibilidad, el saldo y que se pueda aplicar la entrega. PostgreSQL confirma juntos los 20 puntos de débito, la caja y el recibo. Si el inventario está lleno o falla una condición, la cuenta conserva sus puntos.
+
+Compartir una economía permite consultar el mismo saldo desde mundos que tengan habilitada esa moneda. Cada mundo conserva sus propias reglas de emisión y canje.
+
 ### Canje de VIP
 
 Además de la concesión directa gratuita desde la consola local, un administrador autorizado puede tramitar una solicitud de la cuenta para adquirir un paquete. La oferta resuelta por generación, perfil y mundo fija el paquete, la duración, el alcance, las condiciones de elegibilidad y, si tiene costo, la moneda y el importe. Por ejemplo, un mundo puede ofrecer 30 días de Gold por 500 Créditos y otro puede pedir Puntos de Evento para un paquete distinto. [Vías de otorgamiento de VIP](entrada-y-vip.md#vías-de-otorgamiento)
@@ -132,6 +144,8 @@ El canje de VIP es una integración posterior al núcleo del monedero y reutiliz
 | Dos perfiles de cliente conectan a mundos de una misma economía y muestran una misma moneda de forma distinta. | Ambos consultan el mismo saldo. Cada uno recibe la representación y las operaciones compatibles con su cliente. |
 | Una cuenta tiene dos personajes y recibe un premio de cuenta seguido de un crédito de Zen a uno de ellos. | Ambos personajes pueden consultar el premio de cuenta. Solo el personaje seleccionado recibe el Zen. |
 | Un evento entrega 50 puntos a quien ya ganó 480 de un tope semanal de 500. | Con la política de acreditación parcial, el recibo informa los 20 puntos acreditados. Un precio de tienda siempre exige el importe completo. |
+| En MuSeason3, una cuenta completa el tercer evento válido del día y se repite la confirmación de uno de los eventos. | La participación repetida conserva el mismo resultado y el saldo aumenta en 30 Event Points una sola vez. |
+| La misma cuenta intenta canjear una caja por 20 Event Points con el inventario lleno. | Conserva los 30 puntos. Si después libera espacio y confirma el canje, recibe la caja y conserva 10 puntos. |
 
 Antes de integrar pagos externos queda por definir el tratamiento de devoluciones y el caso en que los puntos ya se hayan gastado.
 
