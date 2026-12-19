@@ -17,7 +17,7 @@ use tokio::sync::watch;
 use tokio_util::task::AbortOnDropHandle;
 
 use protocol::profiles::webzen_1_02i::game::{self, ClientMessage, Hello, LoginResult};
-use protocol::{Packet, TextEncoding};
+use protocol::{Kind, Packet, TextEncoding};
 use runtime::{CloseReason, Flow, Outbox, Session};
 use tracing::error;
 
@@ -121,15 +121,15 @@ impl Services {
     ) -> Self {
         Self {
             accepting: tokio_util::sync::CancellationToken::new(),
-            registry,
             game,
             presence: Presence::new(
                 database.clone(),
-                storage::WorldId::new(config.world.id),
-                run,
+                (storage::WorldId::new(config.world.id), run),
                 world,
                 config.into(),
+                registry.subscribe(),
             ),
+            registry,
             duplicate_notice: Notice {
                 text: config.presence.duplicate_notice.clone(),
             },
@@ -343,23 +343,32 @@ impl Session for GameSession {
 
 impl GameSession {
     async fn game_message(&mut self, packet: &Packet) -> Flow {
+        let discard_bad_chat =
+            packet.kind() == Kind::C1 && packet.code() == 0x00 && matches!(self.state, State::LoggedIn(_, _, Some(_)));
         match game::read(packet, self.services.encoding) {
-            Ok(None) => Flow::Ignore,
-            Ok(Some(message)) if self.exit.in_flight(&message) => Flow::Ignore,
-            Ok(Some(ClientMessage::Keepalive(_))) => Flow::Reply(Vec::new()),
-            Ok(Some(ClientMessage::SelectCharacter(request))) => self.enter(&request.name).await,
-            Ok(Some(ClientMessage::CloseRequest(request))) => self.request_exit(request.mode),
-            Ok(Some(ClientMessage::SaveClientSettings(request))) => self.save_settings(request.settings).await,
-            Ok(Some(ClientMessage::MoveItem(request))) => {
+            Ok(Some(message)) if !self.exit.in_flight(&message) => self.dispatch_game_message(message).await,
+            Ok(_) => Flow::Ignore,
+            Err(_) if discard_bad_chat => Flow::Ignore,
+            Err(_) => Flow::Close(CloseReason::BadPacket),
+        }
+    }
+
+    async fn dispatch_game_message(&mut self, message: ClientMessage) -> Flow {
+        match message {
+            ClientMessage::Keepalive(_) => Flow::Reply(Vec::new()),
+            ClientMessage::SelectCharacter(request) => self.enter(&request.name).await,
+            ClientMessage::CloseRequest(request) => self.request_exit(request.mode),
+            ClientMessage::SaveClientSettings(request) => self.save_settings(request.settings).await,
+            ClientMessage::MoveItem(request) => {
                 let State::LoggedIn(presence, _, Some(_)) = &self.state else {
                     return Flow::Close(CloseReason::BadPacket);
                 };
                 let _request = presence.handling_character_request();
-                let open = self.services.registry.borrow().is_accepting_players && self.exit.deadline().is_none();
+                let open = self.services.presence.economy_open() && self.exit.deadline().is_none();
                 presence.move_item(request, open).await
             }
-            Ok(Some(ClientMessage::Chat(chat))) => self.chat(&chat.text).await,
-            Ok(Some(ClientMessage::Walk(walk))) => {
+            ClientMessage::Chat(chat) => self.chat(&chat.text).await,
+            ClientMessage::Walk(walk) => {
                 let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
                     return Flow::Close(CloseReason::BadPacket);
                 };
@@ -369,10 +378,10 @@ impl GameSession {
                     .walk(presence, playing, slot.index(), walk)
                     .await
             }
-            Ok(Some(ClientMessage::QuestStateRequest(_))) if matches!(self.state, State::LoggedIn(_, _, Some(_))) => {
+            ClientMessage::QuestStateRequest(_) if matches!(self.state, State::LoggedIn(_, _, Some(_))) => {
                 crate::playing::PlayingService::quests()
             }
-            Ok(Some(ClientMessage::PingReply(_))) => match &self.state {
+            ClientMessage::PingReply(_) => match &self.state {
                 State::LoggedIn(session, _, _) => {
                     session.pong();
                     Flow::Reply(Vec::new())
@@ -394,6 +403,7 @@ impl GameSession {
         let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&mut self.state, &self.slot) else {
             return Flow::Ignore;
         };
+        let _request = presence.handling_character_request();
         moves
             .chat(
                 &game.playing.world,

@@ -37,12 +37,16 @@ struct TravelSession {
 }
 
 impl PresenceSession {
-    pub(crate) async fn move_character(&self, player: PlayerId) -> Option<Arc<StoredCharacter>> {
+    pub(crate) async fn move_character(&self, player: PlayerId) -> Option<(Arc<StoredCharacter>, u64)> {
         let playing = self.link.playing.lock().await;
         let Some(Playing::Active(played)) = playing.as_ref() else {
             return None;
         };
-        (played.player == player && !played.progress.stopped.is_cancelled()).then(|| played.character.clone())
+        if played.player != player || played.progress.stopped.is_cancelled() {
+            return None;
+        }
+        let zen = played.inventory.state.lock().ok()?.zen;
+        Some((played.character.clone(), zen))
     }
 
     pub(crate) async fn pay_for_travel(
@@ -51,6 +55,9 @@ impl PresenceSession {
         destination: TravelDestination,
         cost: u32,
     ) -> Result<(), TravelError> {
+        if cost != 0 && !self.presence.economy_open() {
+            return Err(TravelError::Unavailable);
+        }
         let session = TravelSession {
             presence: self.presence.clone(),
             token: self.token,
@@ -204,12 +211,15 @@ impl TravelSession {
         match database_deadline(
             inner.limits.database_timeout,
             "pay for travel",
-            inner.database.pay_for_travel(inner.run, self.token, travel),
+            inner
+                .database
+                .pay_for_travel(inner.run, self.token, travel, || self.presence.economy_open()),
         )
         .await
         {
             Ok(TravelResult::Paid { version, zen }) if zen == expected_zen => Ok(version),
             Ok(TravelResult::InsufficientFunds) => Err(TravelError::Funds),
+            Ok(TravelResult::AdmissionClosed) => Err(TravelError::Unavailable),
             Ok(TravelResult::Paid { .. } | TravelResult::Stale | TravelResult::NotPlaying) => {
                 self.invalidate_travel(played);
                 Err(TravelError::NotPlaying)

@@ -5,7 +5,7 @@ code      = 0x00
 manual    = true
 status    = "verified"
 sent_when = "El cliente envía texto del chat público o un comando que empieza con `/`."
-effect    = "El servidor toma la identidad de la sesión e ignora los 10 bytes del nombre declarado. El campo `text` tiene largo variable. La tabla indica su capacidad máxima de 60 bytes y el cero final se incluye si hay espacio. El cliente aplica XOR32. El ejemplo reconstruido se guarda en `tests/fixtures/gameserver/client-chat-00.hex`."
+effect    = "El servidor toma la identidad de la sesión e ignora los 10 bytes del nombre declarado. El campo `text` tiene largo variable y admite hasta 60 bytes. Se lee hasta el primer cero y se ignora el relleno posterior. Si ocupa los 60 bytes puede llegar sin terminador. Durante el juego se descarta el chat mal formado o que no se puede decodificar. El cliente aplica XOR32. El ejemplo reconstruido se guarda en `tests/fixtures/gameserver/client-chat-00.hex`."
 evidence  = ["main.exe 0x4b5b0d y 0x4b7aaf", "MuRet Client/src/game/Protocol/Chat/ChatSend.h:10-25 y ChatSend.cpp:19-35", "GameServer 1.02i protocol.cpp:828-842,876-883"]
 
 [[field]]

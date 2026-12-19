@@ -45,14 +45,14 @@ fn chat_with_room_for_a_terminator_requires_one() {
 }
 
 #[test]
-fn chat_accepts_zero_padding_but_rejects_text_after_the_terminator() {
+fn chat_ignores_padding_after_the_terminator() {
     let mut bytes = [0; 73];
     bytes[..20].copy_from_slice(b"\xC1\x49\x00Name\0\0\0\0\0\0/move 0");
     let padded = packet_of(&bytes).unwrap();
     assert_eq!(Chat::read(&padded, TextEncoding::Ascii).unwrap().text, "/move 0");
-    bytes[72] = b'x';
+    bytes[72] = 0xff;
     let trailing = packet_of(&bytes).unwrap();
-    assert!(Chat::read(&trailing, TextEncoding::Ascii).is_err());
+    assert_eq!(Chat::read(&trailing, TextEncoding::Ascii).unwrap().text, "/move 0");
 }
 
 #[test]

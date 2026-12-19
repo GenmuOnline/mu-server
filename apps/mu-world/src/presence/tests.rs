@@ -11,6 +11,34 @@ use super::owners::grace_is_open;
 use super::probe::{Answer, Probe};
 use super::{PresenceLimits, admit_walk, stale_world};
 
+#[cfg(feature = "obfuscation")]
+impl super::Presence {
+    async fn only_online_link(&self) -> std::sync::Arc<super::Link> {
+        let accounts = self.0.accounts.live();
+        let [account] = accounts.as_slice() else {
+            panic!("expected one active account");
+        };
+        let owner = account.owner.lock().await;
+        let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+            panic!("expected an online connection");
+        };
+        link.clone()
+    }
+
+    pub(crate) async fn character_request_in_flight_for_test(&self) -> bool {
+        self.only_online_link().await.probe.is_busy()
+    }
+
+    pub(crate) async fn set_live_zen_for_test(&self, zen: u64) {
+        let link = self.only_online_link().await;
+        let playing = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = playing.as_ref() else {
+            panic!("expected an active character");
+        };
+        played.inventory.state.lock().unwrap().zen = zen;
+    }
+}
+
 #[tokio::test]
 async fn an_exit_task_panic_refuses_the_exit_without_reporting_a_database_error() {
     let jobs = Jobs::default();
@@ -65,6 +93,24 @@ async fn only_the_connection_that_was_asked_can_keep_its_session() {
         })
         .await
     );
+    probe.reply();
+    assert_eq!(answer.await, Answer::Alive);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_busy_connection_can_answer_its_pending_ping_after_the_request_finishes() {
+    let probe = Probe::default();
+    let cancelled = CancellationToken::new();
+    let disconnected = CancellationToken::new();
+    let request = probe.handling_request();
+    let answer = probe.ask(Duration::from_secs(1), &cancelled, &disconnected, || true);
+    tokio::pin!(answer);
+
+    tokio::select! {
+        result = &mut answer => panic!("the busy connection stopped waiting for its reply: {result:?}"),
+        () = tokio::time::sleep(Duration::from_secs(3)) => {}
+    }
+    drop(request);
     probe.reply();
     assert_eq!(answer.await, Answer::Alive);
 }

@@ -35,7 +35,7 @@ async fn travel_stores_destination_and_debits_once_even_if_retried(pool: PgPool)
     let travel = travel(save);
 
     assert_eq!(
-        database.pay_for_travel(run, token, travel).await.unwrap(),
+        database.pay_for_travel(run, token, travel, || true).await.unwrap(),
         TravelResult::Paid {
             version: SaveVersion(1),
             zen: 2
@@ -49,7 +49,7 @@ async fn travel_stores_destination_and_debits_once_even_if_retried(pool: PgPool)
         }
     );
     assert_eq!(
-        database.pay_for_travel(run, token, travel).await.unwrap(),
+        database.pay_for_travel(run, token, travel, || true).await.unwrap(),
         TravelResult::Stale
     );
 
@@ -78,7 +78,7 @@ async fn insufficient_zen_leaves_the_character_unchanged(pool: PgPool) {
     };
 
     assert_eq!(
-        database.pay_for_travel(run, token, travel).await.unwrap(),
+        database.pay_for_travel(run, token, travel, || true).await.unwrap(),
         TravelResult::InsufficientFunds
     );
     let after = database.load_character(owner, "Anna").await.unwrap().unwrap();
@@ -102,7 +102,7 @@ async fn travel_is_stale_when_zen_differs_even_at_the_same_save_version(pool: Pg
         TravelRecovery::Stale
     );
     assert_eq!(
-        database.pay_for_travel(run, token, travel).await.unwrap(),
+        database.pay_for_travel(run, token, travel, || true).await.unwrap(),
         TravelResult::Stale
     );
 }
@@ -138,7 +138,10 @@ async fn the_expected_debit_without_the_destination_cannot_confirm_travel(pool: 
     let another_destination = PaidTravel { save, ..attempted };
 
     assert!(matches!(
-        database.pay_for_travel(run, token, another_destination).await.unwrap(),
+        database
+            .pay_for_travel(run, token, another_destination, || true)
+            .await
+            .unwrap(),
         TravelResult::Paid { .. }
     ));
     assert_eq!(
@@ -154,7 +157,10 @@ async fn travel_requires_the_current_selected_character(pool: PgPool) {
     select_character(&database, token, None).await;
 
     assert_eq!(
-        database.pay_for_travel(run, token, travel(save)).await.unwrap(),
+        database
+            .pay_for_travel(run, token, travel(save), || true)
+            .await
+            .unwrap(),
         TravelResult::NotPlaying
     );
     assert_eq!(

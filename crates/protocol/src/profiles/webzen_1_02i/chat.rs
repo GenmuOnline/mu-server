@@ -26,7 +26,7 @@ impl Chat {
             });
         }
         let terminated = match wire_text.iter().position(|&byte| byte == 0) {
-            Some(end) if wire_text[end..].iter().all(|&byte| byte == 0) => Some(&wire_text[..end]),
+            Some(end) => Some(&wire_text[..end]),
             None if wire_text.len() == max_text_length => Some(wire_text),
             _ => None,
         };

@@ -40,13 +40,15 @@ impl MoveService {
         audit: &mut Option<MoveAudit>,
     ) -> Result<Outcome, &'static str> {
         let grant = self.authorize(actor, request).await?;
-        let character = actor
+        let (character, zen) = actor
             .presence
             .move_character(actor.connection.player)
             .await
             .ok_or(UNAVAILABLE)?;
         let plan = self.plan(actor, request).await?;
-        let decision = self.evaluate(command, &plan, self.character(&character), grant).await?;
+        let decision = self
+            .evaluate(command, &plan, self.character(&character, zen), grant)
+            .await?;
         match decision {
             MoveDecision::Allow { zen } => self.apply(actor, plan, zen, audit).await,
             MoveDecision::Deny(reason) => Ok(Outcome::Denied(reason)),
@@ -224,12 +226,12 @@ impl MoveService {
         result.map(|()| Outcome::Moved).map_err(|error| travel_failure(&error))
     }
 
-    fn character(&self, row: &StoredCharacter) -> Character {
+    fn character(&self, row: &StoredCharacter, zen: u64) -> Character {
         Character {
             name: row.name.clone(),
             class: row.class.clone(),
             level: row.level,
-            zen: u32::try_from(row.zen).unwrap_or(u32::MAX),
+            zen: u32::try_from(zen).unwrap_or(u32::MAX),
             resets: 0,
             vip: 0,
             unspent_points: u32::from(row.unspent_stat_points),

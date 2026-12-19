@@ -15,6 +15,7 @@ pub struct PaidTravel {
 pub enum TravelResult {
     Paid { version: SaveVersion, zen: u64 },
     InsufficientFunds,
+    AdmissionClosed,
     Stale,
     NotPlaying,
 }
@@ -42,12 +43,13 @@ struct TravelState {
 }
 
 impl Database {
-    /// Stores the destination and debits Zen in one transaction while the character is selected.
+    /// Stores the destination and debits Zen in one transaction while the character is selected and debits are open.
     pub async fn pay_for_travel(
         &self,
         run: RunId,
         token: SessionToken,
         travel: PaidTravel,
+        may_debit: impl FnOnce() -> bool,
     ) -> Result<TravelResult, StorageError> {
         let operation = "pay_for_travel";
         let mut transaction = self.lock_transaction(operation).await?;
@@ -64,6 +66,9 @@ impl Database {
         let Some(zen) = travel.previous_zen.checked_sub(u64::from(travel.cost)) else {
             return Ok(TravelResult::InsufficientFunds);
         };
+        if travel.cost != 0 && !may_debit() {
+            return Ok(TravelResult::AdmissionClosed);
+        }
         let Some(version) = write_travel(&mut transaction, owner, travel, stored.zen).await? else {
             return Ok(TravelResult::Stale);
         };
