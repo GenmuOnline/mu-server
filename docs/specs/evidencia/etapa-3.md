@@ -235,6 +235,30 @@ La instrumentación temporal conservó el `due` original de `periodic_saves` y e
 
 Los percentiles se calcularon ordenando las muestras y redondeando el rango hacia arriba. Es una corrida local de guardado con giros espaciados y base sana. Para estimar capacidad con movimiento continuo, combate o equipo diferente habría que repetirla con esa carga. La instrumentación quedó fuera del binario de distribución.
 
+### Línea de base antes de piso, tiendas, baúles y comercio
+
+Se ejecutó `mu-world` en modo release a partir de `df1ab83d126cc7e01c643fc506d4b1d16d64f0cb`, con Rust 1.97.1, PostgreSQL 18.7 descartable, cinco conexiones a la base y una cuota compartida de cuatro CPU. Los clientes corrieron en la misma máquina. La latencia se midió entre el pedido de caminar y el eco que coincidió en clave, celda y dirección.
+
+En la carga intensiva se programó un paso cada 400 ms por cliente durante 32 s. El ensayo incluye 20 clientes que no leen y 20 conexiones adicionales que la prueba espera que se rechacen. Para repetir, ejecutar por separado `encrypted_800_in_lorencia` y `encrypted_3000_in_lorencia` con `cargo test --locked --release -p mu-world --test load <caso> -- --ignored --exact --nocapture`, apuntando `DATABASE_URL` a PostgreSQL de prueba en la interfaz local.
+
+| Ingresos | Pasos de lectores | Ecos dentro de 3 s | Mediana de ecos | Percentil 99 de ecos | Desconexiones inesperadas de lectores |
+|---:|---:|---:|---:|---:|---:|
+| 800 de 800 | 62.373 | 62.373 | 35,67 ms | 118,94 ms | 0 |
+| 3000 de 3000 | 237.162 | 70.450 | 1724,33 ms | 2970,31 ms | 0 |
+
+En el caso de 3000, los percentiles excluyen 166.712 pedidos sin eco coincidente observado dentro de los 3 s. La duración de la prueba quedó por debajo del intervalo necesario para observar dos guardados de cada personaje.
+
+En la segunda corrida, cada cliente lector programó un paso cada 17 s, repartido en el tiempo, y permaneció conectado durante 190 s de actividad. El primer guardado siguió entre 30 y 90 s y los siguientes cada 60 s. Se leyó `SUM(save_version)` una vez por segundo desde antes del ingreso. Esos personajes sintéticos solo ejecutaron movimientos. Una copia instrumentada también registró cuánto había pasado desde el vencimiento al volver de una escritura periódica confirmada.
+
+| Ingresos | Ecos / pasos enviados | Percentil 99 de movimiento | Desconexiones inesperadas | Revisiones confirmadas / ventana | Percentil 99 del retraso de guardado | Máximo observado |
+|---:|---:|---:|---:|---:|---:|---:|
+| 800 de 800 | 8800 / 8800 | 63,35 ms | 0 | 2090 / 198,630 s | 76,84 ms | 184,70 ms |
+| 3000 de 3000 | 32.999 / 32.999 | 123,62 ms | 0 | 7857 / 223,409 s | 96,11 ms | 237,43 ms |
+
+Las tasas medias, incluida la admisión, fueron 10,52 y 35,17 guardados confirmados por segundo. Con 3000 hubo 3000 confirmaciones en cada uno de los intervalos de 90 a 150 s y de 150 a 210 s desde el inicio de la observación. Coincidió una compilación de almacenamiento con la primera corrida y una compilación y prueba TCP de otro mundo con la segunda. Se usaron bases distintas. Las trazas y las lecturas de revisiones tuvieron distintos puntos de corte, sin un instante común registrado para cada evento. Las trazas incluyeron 117 y cinco muestras más, respectivamente. Las tasas provienen de las revisiones de PostgreSQL y los percentiles de las muestras de la instrumentación.
+
+Queda medir el tiempo de vaciado y la posición final, repetir con las interacciones nuevas bajo carga y completar los cortes de la matriz de fallas. [Tarea 18 de la etapa 3](../planes/2026-12-17-etapa-3-items-y-guardado.md#18-medir-las-caídas-y-el-costo)
+
 ### Anillos del guerrero
 
 La tabla base identifica el ítem 13,20 como Wizard’s Ring. El [nombre que muestra el cliente](https://github.com/EmaNLJN/mu-online-reverse-lab/blob/9f83b4c7/analysis/mainexe/functions/ghidra/handlers/005b1c70_FUN_005b1c70.c#L130-L145) cambia con el nivel. El servidor codifica 436 y el cliente 6676. Las entradas 922 y 928 de Text.bmd dicen «Anel de Guerreiro». Se verificaron [los textos y los umbrales](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15/client-research/mainexe-vmxp-c32bbd5f/decompiled/functions/005b2aa0_FUN_005b2aa0.asm#L2488-L2545) y [el intento de tirar](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15/client-research/mainexe-vmxp-c32bbd5f/decompiled/functions/005d8d50_FUN_005d8d50.asm#L7237-L7336) en las dos imágenes de main.exe. Los niveles fijos 1 y 2 corresponden a 40 y 80 respectivamente. La [regla de equipamiento](https://github.com/EmaNLJN/MyDLL-Research/blob/56a39acd/clean-mydll/src/game/items/item_rules.cpp#L63-L91) fija 94 para ambos dedos.
