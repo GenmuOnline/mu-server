@@ -135,6 +135,15 @@ async fn item_and_zen_trade_settles_once_with_the_original_item_id(pool: PgPool)
         .await
         .unwrap();
     assert_eq!(balances, [("Knight".into(), 90), ("Watcher".into(), 10)]);
+    drop(second);
+    let mut returned = Player::login(&running, "Second", false).await;
+    returned.select("Watcher").await;
+    let entry = returned.client.receive().await;
+    assert_eq!(&entry.as_bytes()[40..44], &10_u32.to_le_bytes());
+    assert_eq!(
+        returned.client.receive().await.as_bytes(),
+        [0xc4, 0, 14, 0xf3, 0x10, 1, 12, 0, 0, 20, 0, 0, 0, 0]
+    );
 }
 
 #[sqlx::test]

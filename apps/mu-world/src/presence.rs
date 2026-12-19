@@ -789,8 +789,14 @@ impl TradeLease {
             )
             .is_ok()
     }
-    pub(crate) fn is_cancelled(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Acquire) == 2
+    pub(crate) fn claim_publication(&self) -> bool {
+        self.0
+            .fetch_update(
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+                |state| (state != 2).then_some(1),
+            )
+            .is_ok()
     }
     pub(crate) fn seal(&self) -> bool {
         self.0
