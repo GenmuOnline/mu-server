@@ -133,9 +133,10 @@ impl Presence {
         token: SessionToken,
         played: Arc<Played>,
         idle: IdlePosition,
+        deadline: tokio::time::Instant,
     ) -> Result<bool, StorageError> {
         let outcome = self
-            .save_checkpoint(&played, token, AfterSave::KeepPlaying, idle)
+            .save_checkpoint(&played, token, AfterSave::KeepPlaying, idle, Some(deadline))
             .await?;
         let ownership = Ownership::from(outcome);
         if matches!(ownership, Ownership::Current | Ownership::Unresolved) {
@@ -194,7 +195,13 @@ impl Presence {
             return Ok(if owned { Ownership::Current } else { Ownership::Lost });
         };
         let outcome = self
-            .save_checkpoint(played, session.token, AfterSave::KeepPlaying, IdlePosition::Verify)
+            .save_checkpoint(
+                played,
+                session.token,
+                AfterSave::KeepPlaying,
+                IdlePosition::Verify,
+                None,
+            )
             .await?;
         Ok(outcome.into())
     }
