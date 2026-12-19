@@ -453,6 +453,10 @@ mana_per_energy = 5.0
 bp_weights = [0, 100, 0, 0, 0]
 "#,
     );
+    generation.write(
+        "content/items.toml",
+        "[durability]\nnormal_bonus = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\nexcellent_bonus = 0\n",
+    );
     seed(&pool, "Player", "Knight", OPEN_CELL).await;
     sqlx::query("UPDATE characters SET level = 3, vitality = 29, energy = 12 WHERE name = 'Knight'")
         .execute(&pool)

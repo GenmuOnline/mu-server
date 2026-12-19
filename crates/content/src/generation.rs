@@ -3,12 +3,14 @@ use std::num::NonZeroU8;
 use std::path::Path;
 use std::time::Duration;
 
+use game::items::{DurabilityRules, ItemCatalog};
 use game::{MapNumber, MapRules, VisibilityUpdate};
 use regex::Regex;
 use serde::Deserialize;
 use toml::Spanned;
 
 use crate::classes::{self, ClassData, ClassOverride};
+use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
 use crate::{ContentError, Source};
 
@@ -27,6 +29,10 @@ pub struct Generation {
     pub walk_receive_interval: Duration,
     /// Enabled classes and their starting data.
     pub classes: Vec<ClassData>,
+    /// Validated item definitions.
+    pub items: ItemCatalog,
+    /// Generation-specific durability bonuses.
+    pub item_durability: DurabilityRules,
     /// Character creation rules.
     pub characters: CharacterRules,
 }
@@ -87,6 +93,7 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
         max_step_milliseconds,
     } = maps::load(&content)?;
     let classes = classes::load(&content, &maps)?;
+    let (items, item_durability) = items::load(&content.join("items.toml"), &classes, None)?;
     let mut generation = Generation {
         name,
         protocol,
@@ -94,6 +101,8 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
         visibility_update,
         walk_receive_interval,
         classes,
+        items,
+        item_durability,
         characters: load_characters(&content)?,
     };
     if let Some(settings) = settings {
@@ -103,6 +112,14 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
 }
 
 impl Generation {
+    /// Reloads this world's catalog after verifying that existing items still fit and resolve.
+    pub fn reload_items(&mut self, file: &Path) -> Result<(), ContentError> {
+        let (items, durability) = items::load(file, &self.classes, Some(&self.items))?;
+        self.items = items;
+        self.item_durability = durability;
+        Ok(())
+    }
+
     fn apply_settings(&mut self, source: &Source, max_step_milliseconds: u64) -> Result<(), ContentError> {
         let settings: ServerSettings = source.parse()?;
         classes::apply_overrides(source, &mut self.classes, &self.maps, settings.classes)?;

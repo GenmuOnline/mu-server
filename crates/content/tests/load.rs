@@ -52,6 +52,10 @@ impl Fixture {
         )?;
         fixture.write("content/maps.toml", MAPS)?;
         fixture.write("content/classes.toml", CLASSES)?;
+        fixture.write(
+            "content/items.toml",
+            "[durability]\nnormal_bonus = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\nexcellent_bonus = 0\n",
+        )?;
         let row = format!("{}\n", "0".repeat(256));
         fixture.write("content/maps/one.cells", &format!("4{}{}", &row[1..], row.repeat(255)))?;
         Ok(fixture)

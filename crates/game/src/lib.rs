@@ -2,6 +2,7 @@
 #![deny(missing_docs)]
 
 mod cell;
+pub mod items;
 mod terrain;
 mod view;
 mod walk;

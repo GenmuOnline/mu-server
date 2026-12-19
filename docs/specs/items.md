@@ -111,3 +111,15 @@ En el [esquema](sql/schema_draft.sql), `items` guarda el nombre de la definició
 
 ## Qué no se construye todavía
 Paquetes de otra season, engarces, armonía, vencimiento, un editor en la base y un lenguaje de fórmulas. Se hacen cuando llegue el primer contenido que los use.
+
+## Catálogo de 1.02i y despliegue en varios mundos
+
+La generación carga [items.toml](../../generations/season-1/content/items.toml). La clave de definición identifica el tipo de objeto. Cada ejemplar conserva la clave, el nivel de mejora, la durabilidad actual y sus opciones. El grupo y número del cliente se consultan al traducir paquetes. En una caja con variante fija el nivel del cliente distingue la definición. Por ejemplo, el nivel 8 del grupo 14, número 11 corresponde a la primera Box of Kundun. El ejemplar se guarda con mejora 0.
+
+La recarga de contenido con `Generation::reload_items` prepara un catálogo y sus bonos de durabilidad juntos. Si falla, siguen vigentes ambos anteriores. Por precaución se protege cada clave ya publicada. Reducir opciones o niveles admitidos, quitar una clave o cambiar su geometría o representación requiere una migración coordinada. La API de contenido se prueba sin abrir una consola de administración.
+
+Para agregar una definición en mundos con contenedores compartidos se sigue este orden.
+
+1. Mantener deshabilitada la entrega del ítem. Instalar la ampliación en cada mundo que pueda abrir el contenedor.
+2. Comprobar con `check_compatible_with` que cada consumidor entienda todas las claves, variantes, dimensiones y opciones que puede entregar el emisor. Repetir en sentido inverso si ambos entregan objetos.
+3. Habilitar la entrega cuando todos los consumidores sean compatibles. Antes de abrir o reemplazar un contenedor compartido, validar las filas con `validate_shared_container` contra el catálogo de referencia. Rechazar la operación entera si falla alguna. La prueba de dos generaciones usa un baúl en memoria. La conexión de esa verificación con un baúl persistente corresponde a la tarea 16.

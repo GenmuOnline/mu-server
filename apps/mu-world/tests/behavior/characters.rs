@@ -318,6 +318,7 @@ impl Generation {
             "generation.toml",
             "content/characters.toml",
             "content/classes.toml",
+            "content/items.toml",
             "content/maps.toml",
             "content/maps/lorencia.cells",
             "content/maps/noria.cells",
