@@ -66,13 +66,23 @@ pub(super) async fn walking(mut player: Player, start: watch::Receiver<Option<In
         return walks;
     };
     let step = if plan.control.sparse { SPARSE_STEP } else { STEP };
-    let mut ticks = time::interval_at(start + stagger(plan.index, step), step);
-    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let ticks = walking_ticks(start + stagger(plan.index, step), step, plan.control.sparse);
     let end = start + step * plan.steps;
     match plan.mode {
         Mode::Reading => read_while_walking(player, ticks, end, walks, plan).await,
         Mode::Nonreading => walk_without_reading(player, ticks, plan.steps, end, walks).await,
     }
+}
+
+fn walking_ticks(start: Instant, step: Duration, sparse: bool) -> Interval {
+    let mut ticks = time::interval_at(start, step);
+    let behavior = if sparse {
+        MissedTickBehavior::Skip
+    } else {
+        MissedTickBehavior::Delay
+    };
+    ticks.set_missed_tick_behavior(behavior);
+    ticks
 }
 
 fn stagger(index: usize, step: Duration) -> Duration {
@@ -185,6 +195,24 @@ fn appearances(packet: &Packet) -> usize {
         return packet.body().first().copied().map_or(0, usize::from);
     }
     0
+}
+
+#[tokio::test(start_paused = true)]
+async fn sparse_ticks_retain_their_phase_after_jitter_without_bursting() {
+    let period = Duration::from_secs(17);
+    let jitter = Duration::from_millis(100);
+    let start = Instant::now();
+    let mut ticks = walking_ticks(start, period, true);
+
+    assert_eq!(ticks.tick().await, start);
+    time::advance(period + jitter).await;
+    ticks.tick().await;
+    assert_eq!(Instant::now(), start + period + jitter);
+    assert!(time::timeout(Duration::ZERO, ticks.tick()).await.is_err());
+
+    time::advance(period - jitter).await;
+    ticks.tick().await;
+    assert_eq!(Instant::now(), start + period * 2);
 }
 
 #[tokio::test(start_paused = true)]
