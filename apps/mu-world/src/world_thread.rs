@@ -18,12 +18,14 @@ mod ground;
 mod movement;
 mod relocation;
 pub(crate) mod shop;
+mod trade;
 use delivery::Deliveries;
 pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 pub use shop::ShopCommand;
 use shop::{ActiveShop, ShopSnapshot};
+pub use trade::TradeCommand;
 
 /// Commits the player's presence before publishing their initial packets.
 pub type Introduction<T> = Box<dyn FnOnce(T, &Outbox) -> bool + Send>;
@@ -99,6 +101,7 @@ pub enum ToWorld {
         changes: Vec<[u8; 7]>,
     },
     Ground(GroundCommand),
+    Trade(TradeCommand),
     Npc(NpcRequest),
     Shop(ShopCommand),
     TalkToNpc {
@@ -154,6 +157,7 @@ impl ToWorld {
             Self::TurnFrom { .. } => "standing turn",
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Ground(_) => "ground interaction",
+            Self::Trade(_) => "trade",
             Self::Npc(_) => "npc interaction",
             Self::Shop(_) => "shop transaction",
             Self::TalkToNpc { .. } => "talk to npc",
@@ -182,6 +186,7 @@ pub struct WorldLimits {
     pub pending_messages_per_player: NonZeroUsize,
     pub messages_per_player_per_turn: NonZeroUsize,
     pub text_encoding: TextEncoding,
+    pub trade_invite_duration: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -457,6 +462,7 @@ pub(crate) fn spawn_world_with_shops(
         ground_items: BTreeMap::new(),
         ground_instances: BTreeMap::new(),
         ground_holds: BTreeMap::new(),
+        trades: game::trade::TradeBook::new(),
         next_ground_hold: 0,
         pending: BTreeMap::new(),
         now: Duration::ZERO,
@@ -736,6 +742,7 @@ struct Simulation {
     ground_items: BTreeMap<u128, [u8; 7]>,
     ground_instances: BTreeMap<u128, ground::GroundInstance>,
     ground_holds: BTreeMap<PlayerId, u64>,
+    trades: game::trade::TradeBook<PlayerId, u128, game::items::ItemInstance>,
     next_ground_hold: u64,
     pending: BTreeMap<PlayerId, VecDeque<Movement>>,
     now: Duration,
@@ -877,6 +884,7 @@ impl Simulation {
                 changes,
             } => self.show_equipment(player, equipment, changes),
             ToWorld::Ground(command) => self.handle_ground(command),
+            ToWorld::Trade(command) => self.handle_trade(command),
             ToWorld::Npc(request) => self.npc_command(request.player, request.player_index, request.command),
             ToWorld::Shop(ShopCommand::Reserve {
                 player,
@@ -951,6 +959,9 @@ impl Simulation {
     }
 
     fn talk_to_npc(&mut self, player: PlayerId, index: u16, key: u16) -> NpcTalkResult {
+        if self.trades.participants(player).is_some() {
+            return NpcTalkResult::Rejected;
+        }
         let Some(position) = self.position(player) else {
             return NpcTalkResult::Rejected;
         };
@@ -1122,6 +1133,7 @@ impl Simulation {
     }
 
     fn npc_command(&mut self, player: PlayerId, index: u16, command: NpcCommand) {
+        if self.trades.participants(player).is_some() { return; }
         let Some(Client {
             attachment: Attachment::Online(connection),
             ..
@@ -1153,7 +1165,7 @@ impl Simulation {
     }
 
     fn queue_movement(&mut self, player: PlayerId, movement: Movement, index: Option<u16>) {
-        if self.ground_holds.contains_key(&player) {
+        if self.ground_holds.contains_key(&player) || self.trades.participants(player).is_some() {
             self.movements.release(player, 1);
             let current = self.clients.get(&player).and_then(Client::connection);
             if matches!(movement, Movement::Walk(_))
@@ -1250,12 +1262,14 @@ impl Simulation {
     }
 
     fn detach(&mut self, player: PlayerId) -> Option<bool> {
+        let _ = self.trades.cancel(player);
         self.clients.get_mut(&player)?.take_connection();
         self.stop_walking(player);
         Some(self.world.is_in_a_safe_zone(player))
     }
 
     fn stop_for_exit(&mut self, player: PlayerId) -> Option<PlayerPosition> {
+        let _ = self.trades.cancel(player);
         let client = self.clients.get_mut(&player)?;
         client.attachment = Attachment::Leaving(client.take_connection());
         self.stop_walking(player);
@@ -1348,6 +1362,7 @@ impl Simulation {
     }
 
     fn remove_player(&mut self, player: PlayerId) {
+        let _ = self.trades.cancel(player);
         self.ground_holds.remove(&player);
         let mut facts = Vec::new();
         self.world.leave(player, &mut facts);
@@ -1372,6 +1387,7 @@ impl Simulation {
         let started = Instant::now();
         self.prune_disconnected();
         self.now = self.now.max(now);
+        self.trades.expire(trade::ticks(self.now));
         let mut facts = Vec::new();
         let mut closed_interactions = Vec::new();
         let mut lost_npcs = Vec::new();
