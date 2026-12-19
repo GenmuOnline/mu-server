@@ -20,6 +20,7 @@ pub struct LimitsConfig {
     pub turn_milliseconds: NonZeroU64,
     pub trade_invite_seconds: NonZeroU64,
     pub trade_offer_zen_max: u32,
+    #[serde(deserialize_with = "trade_balance")]
     pub trade_balance_max: u32,
     #[serde(deserialize_with = "ground_capacity")]
     pub ground_items_per_map: u16,
@@ -67,10 +68,21 @@ impl Default for LimitsConfig {
             },
             trade_invite_seconds: NonZeroU64::new(5).unwrap_or(NonZeroU64::MIN),
             trade_offer_zen_max: 100_000_000,
-            trade_balance_max: 2_000_000_000,
+            trade_balance_max: game::MAX_CARRIED_ZEN,
             ground_items_per_map: 300,
         }
     }
+}
+
+fn trade_balance<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    let balance = u32::deserialize(deserializer)?;
+    if balance > game::MAX_CARRIED_ZEN {
+        return Err(de::Error::custom(format!(
+            "trade_balance_max cannot exceed {}",
+            game::MAX_CARRIED_ZEN
+        )));
+    }
+    Ok(balance)
 }
 
 fn ground_capacity<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u16, D::Error> {
@@ -99,6 +111,19 @@ impl From<&LimitsConfig> for runtime::Limits {
 #[cfg(test)]
 mod tests {
     use super::LimitsConfig;
+
+    #[test]
+    fn trade_balance_cannot_exceed_the_carried_zen_limit() {
+        let maximum = game::MAX_CARRIED_ZEN;
+        assert_eq!(LimitsConfig::default().trade_balance_max, maximum);
+        let at_maximum = format!("trade_balance_max = {maximum}");
+        assert_eq!(
+            toml::from_str::<LimitsConfig>(&at_maximum).unwrap().trade_balance_max,
+            maximum
+        );
+        let above_maximum = format!("trade_balance_max = {}", maximum + 1);
+        assert!(toml::from_str::<LimitsConfig>(&above_maximum).is_err());
+    }
 
     #[test]
     fn ground_capacity_stays_within_the_client_key_range() {

@@ -366,7 +366,7 @@ fn prepare_sale(
     let zen = state
         .zen
         .checked_add(u64::from(value))
-        .filter(|zen| *zen <= 2_000_000_000)?;
+        .filter(|zen| *zen <= u64::from(game::MAX_CARRIED_ZEN))?;
     Some(Plan {
         changes: vec![
             InventoryChange::Destroy {
