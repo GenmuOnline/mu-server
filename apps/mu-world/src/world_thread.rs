@@ -292,6 +292,14 @@ impl WorldHandle {
 }
 
 pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldHandle, JoinHandle<()>)> {
+    spawn_world_with_shops(world, limits, BTreeMap::new())
+}
+
+pub(crate) fn spawn_world_with_shops(
+    world: World,
+    limits: WorldLimits,
+    shops: BTreeMap<String, Packet>,
+) -> std::io::Result<(WorldHandle, JoinHandle<()>)> {
     let (inbox, receiver) = mpsc::unbounded_channel();
     let (active_names, names) = watch::channel(Vec::new());
     let (active_count, count) = watch::channel(0);
@@ -314,6 +322,7 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldH
         completion,
         world,
         limits,
+        shops,
         movements,
         clients: BTreeMap::new(),
         ground_items: BTreeMap::new(),
@@ -436,6 +445,7 @@ struct Simulation {
     handling: watch::Sender<&'static str>,
     world: World,
     limits: WorldLimits,
+    shops: BTreeMap<String, Packet>,
     movements: Arc<MovementSlots>,
     clients: BTreeMap<PlayerId, Client>,
     ground_items: BTreeMap<u128, [u8; 7]>,
@@ -637,9 +647,10 @@ impl Simulation {
                 {
                     return;
                 }
-                if matches!(npc.kind, game::NpcKind::Shop(_))
+                if let game::NpcKind::Shop(shop) = &npc.kind
+                    && let Some(stock) = self.shops.get(shop)
                     && let Ok(packet) = (NpcWindow { window: 0 }).write()
-                    && connection.outbox.push(packet).is_ok()
+                    && connection.outbox.push_all(vec![packet, stock.clone()]).is_ok()
                 {
                     connection.interaction = Some(key);
                 }
