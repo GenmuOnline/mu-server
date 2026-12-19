@@ -6,9 +6,15 @@ La guía cubre la [tarea 19](../planes/2026-12-17-etapa-3-items-y-guardado.md#19
 
 ## Disponibilidad previa
 
-Los ensayos integrados dependen de que estén implementadas y disponibles las tareas 13 a 18 de la [planificación de etapa 3](../planes/2026-12-17-etapa-3-items-y-guardado.md): apariencia y equipo (13), recoger y dejar objetos (14), tiendas (15), baúl (16), comercio entre jugadores (17) y recuperación/carga (18). Antes de probar, anotá para cada una si hay un binario y configuración de laboratorio utilizables. Si una capacidad falta, marcá sus casos como **bloqueados por disponibilidad**; no los conviertas en aprobados basándote en lectura de código o pruebas automáticas.
+Las dependencias se anotan por capacidad, según la [planificación de etapa 3](../planes/2026-12-17-etapa-3-items-y-guardado.md): tareas 11–12 para equipo inicial, movimiento y apariencia; tarea 13 para tirar/levantar objetos del piso; tarea 14 para NPC, apertura y alcance de tienda/baúl; tarea 15 para compra/venta; tarea 16 para transferencias del baúl; tarea 17 para comercio entre jugadores; tarea 18 para medición y recuperación/carga. Antes de probar, anotá para cada tarea si hay un binario y configuración de laboratorio utilizables y, para tienda/baúl, si sus NPC están configurados y accesibles en el mapa elegido. Si una capacidad falta, marcá sus casos como **bloqueados por disponibilidad**; no los conviertas en aprobados basándote en lectura de código o pruebas automáticas.
 
-Usá un laboratorio privado y descartable con base de datos aislada y cuentas/ personajes de prueba. Conservá intactos las bases, configuración, activos y cuentas de producción. No cambies la configuración de un cliente instalado: trabajá en copias de laboratorio. Antes de redirigirlas, guardá su configuración completa y el valor de `ConnectIp` para restaurarlo con certeza. Si no podés verificar la restauración, no inicies la prueba. Para el procedimiento de red y Docker, seguí la [guía de etapa 2](etapa-2-windows.md) y sustituí su nombre de proyecto por uno exclusivo de esta corrida.
+Usá un laboratorio privado y descartable con base de datos aislada y cuentas/personajes de prueba. Conservá intactos las bases, configuración, activos y cuentas de producción. No cambies la configuración de un cliente instalado: trabajá en copias de laboratorio. Antes de redirigirlas, guardá su configuración completa y el valor de `ConnectIp` para restaurarlo con certeza. Si no podés verificar la restauración, no inicies la prueba. Para el procedimiento de red y Docker, seguí la [guía de etapa 2](etapa-2-windows.md) y sustituí su nombre de proyecto por uno exclusivo de esta corrida.
+
+### Datos de prueba y consulta de solo lectura
+
+La creación normal de cuentas y personajes descrita en etapa 2 puede crear personajes, pero en esta revisión el Zen inicial es cero. No presupongas que ese flujo prepara saldo, objetos de comercio ni un objeto Excelente. Antes de reservar una corrida, identificá una fuente aprobada y existente para personajes con saldo y objetos de prueba en **la base desechable de etapa 3**: por ejemplo, un fixture/seed documentado por la implementación cuando esté disponible, o un mecanismo de preparación del laboratorio expresamente soportado. Esta guía no define ni afirma que exista hoy un seed para Zen, baúl, tiendas o Excelente. Si no hay una ruta soportada, o falta el objeto/Zen requerido, marcá los casos dependientes como **bloqueados por datos de prueba** y pedí preparar el fixture como parte del trabajo runtime; no ejecutes SQL de escritura ni inventes datos.
+
+Anotá el nombre y revisión de la fuente aprobada, los alias de las cuentas/personajes y los identificadores de los objetos de prueba. Incluí una pieza normal y su variante Excelente identificable para el caso visual. Antes y después, inspeccioná únicamente con consultas `SELECT` contra la base descartable, usando un rol de solo lectura y el esquema realmente instalado. Como mínimo cotejá personaje y Zen (`characters`), propiedad/ubicación/slot/definición/nivel (`items`), opciones (`item_options`) e historial (`item_history_entries`); para comercio verificá ambos personajes y todas las filas de historial de la operación. Los esquemas de baúl y tienda aún dependen de tareas futuras: anotá sus tablas/consultas cuando estén definidas y disponibles. Si el laboratorio no ofrece un rol de lectura o las tablas/campos necesarios, ese caso queda bloqueado. No uses consultas que muten datos.
 
 ## Registro de corrida
 
@@ -25,7 +31,7 @@ Completá estos datos antes de entrar y repetilos si cambia algún componente. N
 | MuRet: versión/commit y configuración de protocolo, si se usa | Pendiente |
 | Versión de PostgreSQL, Docker y Compose | Pendiente |
 | Identificadores alias de cuentas/personajes de prueba | Pendiente |
-| Estado/commit disponible de tareas 13, 14, 15, 16, 17 y 18 | Pendiente |
+| Estado/commit disponible de tareas 11, 12, 13, 14, 15, 16, 17 y 18 | Pendiente |
 | Configuración original restaurada al terminar | Pendiente |
 
 ## Método de observación
@@ -38,32 +44,41 @@ Antes de cada caso prepará un estado conocido: dos cuentas distintas, personaje
 
 | Caso | Preparación y acción | Observación A | Observación B / vecinos | MuRet | Captura/reconstrucción | Estado |
 |---|---|---|---|---|---|---|
-| Apariencia y equipo | Con personaje descartable de tarea 13, registrar aspecto inicial, equipar y retirar cada pieza admitida. | Pendiente | Pendiente | Pendiente | Pendiente | [ ] |
+| Apariencia y equipo | Con personaje y equipo de prueba disponibles por la tarea 11, registrar el aspecto inicial y equipar/retirar piezas admitidas por tarea 12. Comparar una pieza normal con su variante Excelente identificada: primero al aparecer A ante B y luego al cambiar esa pieza ya equipada mientras B observa. Registrar la pieza exacta, estado antes/después y lo que cada cliente muestra; una lectura de bits/captura no reemplaza el original. | Pendiente | Pendiente | Pendiente | Pendiente | [ ] |
 | Posición al volver | Caminar a un punto reconocible, salir normalmente, volver a entrar con el mismo personaje y comparar mapa/posición con el registro previo. | Pendiente | Pendiente | Pendiente | Pendiente | [ ] |
 | Visibilidad de cambios | Con A y B juntos, A realiza cada operación disponible de equipo, inventario, Zen o estado. B registra lo que ve antes/después; luego invertir los papeles. No asumir que todo cambio debe ser visible en pantalla. | Pendiente | Pendiente | Pendiente | Pendiente | [ ] |
-| Tienda | Con saldo y espacio descartables, comprar un artículo de prueba y luego vender solo si la acción está disponible. Anotar precio/cantidad, resultado visual y saldo/objeto persistido. | Pendiente | Pendiente | Pendiente | Pendiente | [ ] |
-| Baúl | Abrir baúl con A; mover un objeto y una cantidad de Zen entre mochila y baúl. Cerrar, reingresar y verificar selector, contenido y saldos. B verifica que la cuenta no comparte el contenido. | Pendiente | Pendiente | Pendiente | Pendiente | [ ] |
-| Piso | A deja un objeto descartable en el piso; B observa, intenta recogerlo y registra el resultado. Repetir con posiciones intercambiadas si el flujo lo permite. Verificar propietario y estado persistido tras cada paso. | Pendiente | Pendiente | Pendiente | Pendiente | [ ] |
+| Tienda | Requisito: NPC accesible (tarea 14) y compra/venta disponible (15), además de saldo y espacio de prueba aprobados. Comprar un artículo y luego vender solo si la acción está disponible. Anotar precio/cantidad, resultado visual y saldo/objeto persistido. | Pendiente | Pendiente | Pendiente | Pendiente | [ ] |
+| Baúl | Requisito: NPC accesible (tarea 14), transferencia disponible (16), objeto y Zen de prueba. Abrir con A; mover objeto y Zen entre mochila y baúl. Cerrar, reingresar y verificar selector, contenido y saldos. B verifica que la cuenta no comparte el contenido. | Pendiente | Pendiente | Pendiente | Pendiente | [ ] |
+| Piso | Requisito: tirar/levantar disponible (tarea 13) y objeto descartable. A deja el objeto en el piso; B observa, intenta recogerlo y registra el resultado. Repetir con posiciones intercambiadas si el flujo lo permite. Verificar propietario y estado persistido tras cada paso. | Pendiente | Pendiente | Pendiente | Pendiente | [ ] |
 | Comercio normal | A y B ofrecen objetos y Zen de prueba, cada uno revisa la oferta y confirma. Anotar ofertas finales vistas por cada lado y comprobar después propiedad, saldos e historial de ambos. | Pendiente | Pendiente | Pendiente | Pendiente | [ ] |
 | Cambio/cancelación de oferta | Iniciar comercio, modificar o retirar una oferta después de la primera aceptación y observar si las confirmaciones se invalidan. Si la interfaz no permite el caso, documentar el bloqueo. | Pendiente | Pendiente | Pendiente | Pendiente | [ ] |
 
 ## Interrupciones de persistencia y comercio
 
-Realizá estos casos solo en la base y servidor desechables. Acordá previamente cómo restaurar el servicio de laboratorio. No interrumpas procesos ni bases compartidas con otras pruebas. Antes de cada ensayo, guardá una referencia del inventario, posición, Zen e historial de ambas cuentas; anotá los identificadores de los objetos de prueba si están disponibles.
+Realizá cada caso solo en el servidor y la base desechables, sin otros operadores conectados. Usá exclusivamente acciones normales del laboratorio para parar y volver a iniciar sus contenedores, por ejemplo `docker compose -p <proyecto-descartable> stop mu-world` / `start mu-world` para detener el proceso del mundo y `stop postgres` / `start postgres` para hacer PostgreSQL inaccesible. Sustituí `<proyecto-descartable>` por el nombre exclusivo real. No uses `kill`, no toques archivos de datos y no interrumpas procesos o bases compartidas. Reiniciá solo después de registrar el estado. Si un componente o flujo no está disponible, bloqueá la fila.
 
-| Caso | Momento de la interrupción | Qué registrar al reconectar | Estado |
+Para cada uno de tienda, baúl y comercio prepará un caso aislado con objeto/Zen aprobado y estado de ambos lados consultable. Para el punto **antes**, iniciá la operación y, mientras el cliente aún espera respuesta, detené el componente indicado. Para **después**, esperá la respuesta visible de éxito y detené el componente inmediatamente después. El operador ve la respuesta del cliente, no el instante interno del commit: son categorías observables, no afirmaciones sobre cuándo ocurrió el commit. Si no se alcanzó a registrar el punto o la respuesta fue ambigua, registrá la fila como **ambigua**. Tras recuperar el componente, reingresá normalmente y usá únicamente las consultas `SELECT` descritas arriba para comparar estado, identidad/propiedad, Zen e historial de todas las partes.
+
+| Operación y componente interrumpido | Momento observable | Qué registrar tras recuperar y reingresar | Estado |
 |---|---|---|---|
-| Tienda, antes de confirmación | Interrumpir el servicio/base únicamente cuando el cliente muestra la compra pendiente y antes de cualquier confirmación visible. | Mensaje y estado de A/B; propiedad del artículo, Zen e historial antes/después. | [ ] Pendiente |
-| Tienda, después de confirmación | Tras confirmar la compra y observar la respuesta, interrumpir el servicio/base antes de cerrar la sesión. | Si el artículo y cobro se conservan juntos; duplicación o ausencia; historial y mensajes. | [ ] Pendiente |
-| Baúl, antes de confirmación | Iniciar transferencia de objeto o Zen y cortar antes de la respuesta/confirmación. | Quién posee el objeto, saldos de mochila/baúl, historial y estado de A/B. | [ ] Pendiente |
-| Baúl, después de confirmación | Confirmar una transferencia y cortar inmediatamente después de la respuesta. | Propiedad y saldos en ambas ubicaciones, historial y resultado del reingreso. | [ ] Pendiente |
-| Comercio, corte de A antes de confirmar | Oferta preparada; A se desconecta antes de confirmar. | Si la operación se cancela; identidad/propiedad de los objetos y Zen de ambos; historial. | [ ] Pendiente |
-| Comercio, corte de B antes de confirmar | Repetir con B desconectado antes de confirmar. | Mismos datos, indicando que el lado desconectado fue B. | [ ] Pendiente |
-| Comercio, corte de A después de confirmar | Solo si ambos recibieron confirmación observable: desconectar A enseguida y recuperar el servicio normalmente. | Propiedad e identidad de cada objeto, Zen, historial y avisos de ambas cuentas. | [ ] Pendiente |
-| Comercio, corte de B después de confirmar | Repetir el caso anterior desconectando B después de ambas confirmaciones. | Mismos datos, indicando que el lado desconectado fue B. | [ ] Pendiente |
-| PostgreSQL durante la operación | En una corrida distinta y desechable, interrumpir PostgreSQL durante el flujo de comercio según la tarea 17, sin manipular archivos de datos. | Si se recuperan ambos lados o ninguno; identidad/propiedad, Zen e historial. Registrar recuperación y reintento. | [ ] Pendiente |
+| Tienda — proceso `mu-world` | Solicitud pendiente, antes de respuesta visible | Mensaje A; saldo/artículo e historial; estado y mensaje de B. | [ ] Pendiente |
+| Tienda — proceso `mu-world` | Inmediatamente después de respuesta visible de éxito | Si artículo y cobro constan juntos, identidad, historial y mensajes. | [ ] Pendiente |
+| Tienda — PostgreSQL | Solicitud pendiente, antes de respuesta visible | Mensaje A; saldo/artículo e historial; recuperación/reintento. | [ ] Pendiente |
+| Tienda — PostgreSQL | Inmediatamente después de respuesta visible de éxito | Artículo, Zen, historial y duplicación/ausencia tras reingreso. | [ ] Pendiente |
+| Baúl — proceso `mu-world` | Transferencia pendiente, antes de respuesta visible | Ubicación/identidad del objeto, saldos de mochila y baúl, historial. | [ ] Pendiente |
+| Baúl — proceso `mu-world` | Inmediatamente después de respuesta visible de éxito | Ubicación/identidad, ambos saldos, historial y reingreso. | [ ] Pendiente |
+| Baúl — PostgreSQL | Transferencia pendiente, antes de respuesta visible | Mismos campos y resultado de recuperación/reintento. | [ ] Pendiente |
+| Baúl — PostgreSQL | Inmediatamente después de respuesta visible de éxito | Mismos campos, indicando si respuesta y estado persistido coinciden. | [ ] Pendiente |
+| Comercio — proceso `mu-world` | Oferta y aceptaciones preparadas; pendiente antes de respuesta final | Estado/avisos A y B; propiedad, identidad de objetos, Zen e historial de ambos. | [ ] Pendiente |
+| Comercio — proceso `mu-world` | Inmediatamente después de respuesta final visible para ambos | Mismos datos de A y B y resultado del reingreso. | [ ] Pendiente |
+| Comercio — PostgreSQL | Oferta y aceptaciones preparadas; pendiente antes de respuesta final | Estado/avisos A y B; propiedad, objetos, Zen, historial y recuperación/reintento. | [ ] Pendiente |
+| Comercio — PostgreSQL | Inmediatamente después de respuesta final visible para ambos | Mismos datos de A y B; qué muestra cada cliente tras reingreso. | [ ] Pendiente |
+| Comercio — cliente A desconectado antes de confirmar | Cerrar solo A mientras B sigue conectado y antes de confirmación de A | Cancelación/aviso, propiedad, identidades, Zen e historial de ambos. | [ ] Pendiente |
+| Comercio — cliente B desconectado antes de confirmar | Repetir cerrando solo B antes de su confirmación | Mismos datos, identificando B como lado cortado. | [ ] Pendiente |
+| Comercio — cliente A desconectado después de confirmar | Ambas partes recibieron éxito visible; cerrar solo A | Estado/aviso de B; propiedad, identidades, Zen e historial de ambos. | [ ] Pendiente |
+| Comercio — cliente B desconectado después de confirmar | Repetir cerrando solo B tras el éxito visible de ambas partes | Mismos datos, identificando B como lado cortado. | [ ] Pendiente |
 
-“Antes” y “después” describen únicamente el punto observado en el cliente; no presuponen atomicidad ni comportamiento del cliente original. Compará los resultados visibles con el estado persistido y el historial de **ambos** lados. Si la respuesta no permite saber si hubo confirmación, clasificá el ensayo como ambiguo y repetilo desde un estado limpio, sin alterar datos para completar el resultado.
+Para estos casos de cliente, interrumpí únicamente la conexión/proceso cliente del lado nombrado y mantené el otro cliente y los servicios levantados. Anotá el mecanismo usado y si fue cierre del proceso o corte de red; si solo pudiste salir normalmente desde el juego, regístralo como salida normal, no como caída del cliente. Los cortes de cliente son independientes de detener `mu-world` o PostgreSQL: no los agrupes bajo una categoría genérica de “corte”. Detener PostgreSQL comprueba indisponibilidad de la base; detener `mu-world` comprueba la caída del proceso del servidor. Compará siempre los estados de ambos participantes. No declares recuperación o atomicidad desde una lectura de código; clasificá el resultado observado.
 
 ## Cierre y entrega
 
