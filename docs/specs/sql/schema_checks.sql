@@ -67,6 +67,22 @@ WHERE id = '00000000-0000-7000-8000-000000000001';
 SELECT pg_temp.must_fail('ground item with a character', $q$UPDATE items SET character_id = 1 WHERE location = 'ground'$q$, '23514');
 SELECT pg_temp.must_fail('ground item without a run', $q$UPDATE items SET ground_run_id = NULL WHERE location = 'ground'$q$, '23514');
 SELECT pg_temp.must_fail('ground item outside a map', $q$UPDATE items SET ground_x = 256 WHERE location = 'ground'$q$, '23514');
+SELECT pg_temp.must_fail('ground item in a missing world', $q$UPDATE items SET ground_world_id = 99 WHERE location = 'ground'$q$, '23503');
+INSERT INTO applied_operations (id, kind, character_ids, command, outcome)
+VALUES ('00000000-0000-7000-8000-000000000099', 'ground', ARRAY[1], '\x00', 'applied');
+INSERT INTO item_history_entries (operation_id, item_id, kind, definition, from_character_id, from_location, from_slot,
+    to_ground_world_id, to_ground_run_id, to_ground_map, to_ground_x, to_ground_y)
+SELECT '00000000-0000-7000-8000-000000000099', id, 'moved', definition, 1, 'inventory', 0,
+    ground_world_id, ground_run_id, ground_map, ground_x, ground_y FROM items WHERE location = 'ground';
+INSERT INTO item_history_entries (operation_id, item_id, kind, definition, to_character_id, to_location, to_slot,
+    from_ground_world_id, from_ground_run_id, from_ground_map, from_ground_x, from_ground_y)
+SELECT '00000000-0000-7000-8000-000000000099', id, 'moved', definition, 1, 'inventory', 0,
+    ground_world_id, ground_run_id, ground_map, ground_x, ground_y FROM items WHERE location = 'ground';
+SELECT pg_temp.must_fail('history missing a character slot', $q$UPDATE item_history_entries SET from_slot = NULL WHERE from_character_id = 1$q$, '23514');
+SELECT pg_temp.must_fail('history missing a ground run', $q$UPDATE item_history_entries SET from_ground_run_id = NULL WHERE from_ground_world_id IS NOT NULL$q$, '23514');
+SELECT pg_temp.must_fail('history ground coordinate outside a map', $q$UPDATE item_history_entries SET to_ground_y = -1 WHERE to_ground_world_id IS NOT NULL$q$, '23514');
+SELECT pg_temp.must_fail('history has two origins', $q$UPDATE item_history_entries SET from_character_id = 1, from_location = 'inventory', from_slot = 0 WHERE from_ground_world_id IS NOT NULL$q$, '23514');
+DO $$ BEGIN ASSERT (SELECT count(*) FROM pg_constraint WHERE conrelid = 'item_history_entries'::regclass AND conname IN ('item_history_entries_check', 'item_history_entries_check1') AND convalidated) = 2, 'original history shape checks were lost'; END $$;
 ROLLBACK;
 INSERT INTO account_roles (account_id, world_id, role, granted_by) VALUES
     (2, NULL, 'game_master', 'console'), (2, 0, 'moderator', 'console');
