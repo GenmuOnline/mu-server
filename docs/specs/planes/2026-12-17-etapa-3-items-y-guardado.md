@@ -25,7 +25,7 @@ El usuario eligió empezar por el guardado el 2026-12-17. Primero se protegen ma
 | Interacciones | 13–17 | Usar el piso, una tienda, un baúl y el comercio entre dos jugadores |
 | Cierre | 18–19 | Medir recuperación y carga, comprobar el cliente real y el historial |
 
-El combate, las ganancias de experiencia por monstruos y los grupos quedan en la etapa 4. Las mezclas jugables están en la 5. El [plan de caídas](../caidas-y-respaldos.md) también enumera cortar una mezcla en la 3. Propongo probar aquí la transacción de consumir y entregar objetos con datos de prueba y repetir el corte sobre una mezcla real en la 5. Quedan fuera las tiendas personales y los sistemas de otras seasons.
+El combate, las ganancias de experiencia por monstruos y los grupos quedan en la etapa 4. Las [mezclas jugables](chaos-mix.md) están en la etapa 5. El [plan de caídas](../caidas-y-respaldos.md) también enumera cortar una mezcla en la 3. Propongo probar aquí la transacción de consumir y entregar objetos con datos de prueba y repetir el corte sobre una mezcla real en la 5. Quedan fuera las tiendas personales y los sistemas de otras seasons.
 
 ## Reglas para todas las tareas
 

@@ -31,6 +31,20 @@ name     = "VIP"
 requires = { vip = 1 }
 ```
 
+### Beneficios por mundo
+
+**Propuesta.** VIP es un nombre para paquetes configurables. La concesión de cuenta tiene una clave estable, origen y vigencia. El alcance indica en qué mundos rige. El mundo resuelve por separado el permiso de entrada y los beneficios de juego. El mismo derecho puede aportar XP en un mundo y abrir una puerta en otro. La regla de renovación consecutiva de la membresía sigue descrita en [VIP](#vip).
+
+| Configuración del mundo | Ejemplo |
+|---|---|
+| Tabla de rangos en TOML | Gold durante 30 días concede XP ×1,20 y permite entrar en el mundo que exige ese rango. |
+| Buff temporal | Un consumible concede durante 30 minutos XP ×1,25 y multiplica por 1,10 la probabilidad de que un monstruo deje un ítem. Una tasa del 20 % pasa al 22 %. El reparto de piezas dentro del grupo, las cajas y los premios tienen sus propios efectos. |
+| Regla condicional de MUna | Un mundo aplica un bono del catálogo si el jugador tiene Gold vigente y está activo el festival. Otro mundo puede resolver los mismos derechos con su tabla fija. |
+
+PostgreSQL es la fuente de los derechos confirmados. `mu-world` resuelve los efectos vigentes al entrar, al cambiar una concesión, al empezar o vencer un intervalo, al cambiar una condición de la regla o al publicar una revisión. Cada recompensa consulta esa vista y su próximo vencimiento. MUna puede proponer efectos tipados o sus parámetros permitidos. Rust valida su alcance, límite y acumulación, y aplica la recompensa. La presentación del buff depende de los avisos o íconos que soporte el perfil.
+
+La acumulación entre fuentes distintas se define por efecto. Se puede elegir el mayor bono o una combinación con tope. Quedan por acordar los límites, la atribución del botín de grupo, la duración en tiempo real o jugado para cada modalidad y qué pasa si un derecho vence dentro de un mundo que lo exige. El [esquema de `account_grants`](sql/schema_draft.sql) sigue en borrador. La forma persistente y cualquier migración requieren revisión. [Etapas de integración](planes/2026-12-18-muna.md#beneficios-por-mundo)
+
 ### A futuro: canal con tiempo
 Usa el mismo permiso, así que **no hay que rehacer nada**. Se agregan dos cosas:
 - **El aviso en la selección de personajes:** «VIP: quedan 12 días». El primer aviso `0D` de tipo 1 que llega ahí se dibuja en la franja de esa pantalla.
