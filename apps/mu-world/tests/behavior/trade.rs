@@ -414,3 +414,77 @@ async fn durable_item_rejection_restores_both_inventories_before_result(pool: Pg
         .unwrap();
     assert_eq!(outcome, "state_changed");
 }
+
+async fn next_code(client: &mut crate::support::Client, code: u8) -> Packet {
+    loop {
+        let packet = client.receive().await;
+        if packet.code() == code {
+            return packet;
+        }
+    }
+}
+
+#[sqlx::test]
+async fn open_vault_and_accepted_trade_are_exclusive(pool: PgPool) {
+    use crate::login::start;
+    use crate::world::{Player, seed};
+    use std::time::Duration;
+
+    seed(&pool, "Player", "Knight", [147, 145]).await;
+    seed(&pool, "Second", "Watcher", [148, 145]).await;
+    let running = start(&pool, "trade-vault-exclusivity", "", |config| config).await;
+    let mut first = Player::login(&running, "Player", false).await;
+    let mut second = Player::login(&running, "Second", false).await;
+    first.enter("Knight", [147, 145]).await;
+    second.enter("Watcher", [148, 145]).await;
+    first
+        .client
+        .send(Packet::encrypted_short(0x30, &2_u16.to_be_bytes()).unwrap())
+        .await;
+    assert_eq!(
+        next_code(&mut first.client, 0x30).await.as_bytes(),
+        [0xc3, 8, 0x30, 2, 0, 0, 0, 0]
+    );
+    assert_eq!(first.client.receive().await.code(), 0x31);
+    assert_eq!(first.client.receive().await.code(), 0x81);
+    assert_eq!(first.client.receive().await.code(), 0x83);
+    first
+        .client
+        .send(Packet::encrypted_short(0x36, &second.key).unwrap())
+        .await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), next_code(&mut second.client, 0x36))
+            .await
+            .is_err()
+    );
+    first.client.send(Packet::short(0x82, &[]).unwrap()).await;
+    assert_eq!(next_code(&mut first.client, 0x82).await.as_bytes(), [0xc1, 3, 0x82]);
+    first
+        .client
+        .send(Packet::encrypted_short(0x36, &second.key).unwrap())
+        .await;
+    next_code(&mut second.client, 0x36).await;
+    second.client.send(Packet::short(0x37, &[1]).unwrap()).await;
+    assert_eq!(next_code(&mut first.client, 0x37).await.as_bytes()[3], 1);
+    assert_eq!(next_code(&mut second.client, 0x37).await.as_bytes()[3], 1);
+    first
+        .client
+        .send(Packet::encrypted_short(0x30, &2_u16.to_be_bytes()).unwrap())
+        .await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), next_code(&mut first.client, 0x30))
+            .await
+            .is_err()
+    );
+    first.client.send(Packet::encrypted_short(0x3d, &[]).unwrap()).await;
+    assert_eq!(next_code(&mut first.client, 0x3d).await.as_bytes()[3], 0);
+    assert_eq!(next_code(&mut second.client, 0x3d).await.as_bytes()[3], 0);
+    first
+        .client
+        .send(Packet::encrypted_short(0x30, &2_u16.to_be_bytes()).unwrap())
+        .await;
+    assert_eq!(
+        next_code(&mut first.client, 0x30).await.as_bytes(),
+        [0xc3, 8, 0x30, 2, 0, 0, 0, 0]
+    );
+}
