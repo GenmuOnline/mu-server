@@ -46,7 +46,7 @@ impl PresenceSession {
             return None;
         }
         let inventory = played.inventory.state.lock().ok()?;
-        if inventory.ground_is_pending() || inventory.pending.is_some() {
+        if inventory.economic_operation_is_pending() || inventory.pending.is_some() {
             return None;
         }
         let zen = inventory.zen;
@@ -164,7 +164,7 @@ impl TravelSession {
     ) -> Result<(), TravelError> {
         let previous_zen = {
             let inventory = played.inventory.state.lock().map_err(|_| TravelError::Unavailable)?;
-            if cost != 0 && (inventory.ground_is_pending() || inventory.pending.is_some()) {
+            if cost != 0 && (inventory.economic_operation_is_pending() || inventory.pending.is_some()) {
                 return Err(TravelError::Unavailable);
             }
             inventory.zen

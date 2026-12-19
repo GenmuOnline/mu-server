@@ -347,7 +347,6 @@ impl GameSession {
         let discard_bad_chat =
             packet.kind() == Kind::C1 && packet.code() == 0x00 && matches!(self.state, State::LoggedIn(_, _, Some(_)));
         match game::read(packet, self.services.encoding) {
-            Ok(Some(ClientMessage::VaultPinAction(_))) => Flow::Reply(Vec::new()),
             Ok(Some(message)) if !self.exit.in_flight(&message) => self.dispatch_game_message(message).await,
             Ok(_) => Flow::Ignore,
             Err(_) if discard_bad_chat => Flow::Ignore,
@@ -373,6 +372,8 @@ impl GameSession {
                 self.dispatch_npc_message(message).await
             }
             ClientMessage::QuestStateRequest(_) => self.quest_state(),
+            ClientMessage::VaultPinAction(action) => self.vault_pin_action(action).await,
+            ClientMessage::VaultZenRequest(request) => self.vault_zen_request(request).await,
             ClientMessage::PingReply(_) => self.ping_reply(),
             _ => Flow::Close(CloseReason::BadPacket),
         }
@@ -386,6 +387,80 @@ impl GameSession {
             }
             _ => Flow::Close(CloseReason::BadPacket),
         }
+    }
+
+    async fn vault_pin_action(&self, action: game::VaultPinAction) -> Flow {
+        let (State::LoggedIn(presence, account, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        if self.exit.deadline().is_some()
+            || !self
+                .services
+                .game
+                .playing
+                .world
+                .check_vault_open(playing.player, slot.index(), false)
+                .await
+        {
+            return Flow::Ignore;
+        }
+        let personal_code_verified = if action.action == 1 || action.action == 2 {
+            let code = personal_code_secret(&action.personal_code);
+            match self
+                .services
+                .login
+                .verify_personal_code(code, account, self.address)
+                .await
+            {
+                Ok(verified) => verified,
+                Err(_) => {
+                    return self
+                        .services
+                        .login
+                        .database_notice()
+                        .map(|packet| Flow::Reply(vec![packet]))
+                        .unwrap_or(Flow::Close(CloseReason::CannotSend));
+                }
+            }
+        } else {
+            false
+        };
+        let _request = presence.handling_character_request();
+        self.services
+            .game
+            .playing
+            .vault_pin_action(presence, playing, slot.index(), action, personal_code_verified)
+            .await
+    }
+
+    async fn vault_zen_request(&self, request: game::VaultZenRequest) -> Flow {
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        if self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
+        let _request = presence.handling_character_request();
+        self.services
+            .game
+            .playing
+            .vault_zen_transfer(presence, playing, slot.index(), request)
+            .await
+    }
+
+    async fn vault_item_move(&self, request: game::MoveItem) -> Flow {
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        if self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
+        let _request = presence.handling_character_request();
+        self.services
+            .game
+            .playing
+            .vault_item_transfer(presence, playing, slot.index(), request)
+            .await
     }
 
     fn quest_state(&self) -> Flow {
@@ -455,6 +530,9 @@ impl GameSession {
 
     async fn item_request(&self, message: ClientMessage) -> Flow {
         match message {
+            ClientMessage::MoveItem(request) if request.source_container == 2 || request.target_container == 2 => {
+                self.vault_item_move(request).await
+            }
             ClientMessage::MoveItem(request) => self.move_item(request).await,
             ClientMessage::DropItem(request) => self.drop_ground_item(request).await,
             ClientMessage::PickUpItem(request) => self.pick_up_ground_item(request).await,
@@ -716,4 +794,15 @@ fn login_result(result: u8) -> Flow {
             Flow::Close(CloseReason::CannotSend)
         }
     }
+}
+
+fn personal_code_secret(bytes: &[u8]) -> Option<protocol::profiles::Secret> {
+    if bytes.len() != 10 || bytes[7..].iter().any(|byte| *byte != 0) {
+        return None;
+    }
+    let digits = std::str::from_utf8(&bytes[..7]).ok()?;
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some(protocol::profiles::Secret::new(digits))
 }

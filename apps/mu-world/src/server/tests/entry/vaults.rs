@@ -1,5 +1,6 @@
 use protocol::Packet;
 use protocol::profiles::custom_1_02_09::game::Notice;
+use protocol::profiles::custom_1_02_09::game::{MoveItem, MoveItemResult, VaultZenRequest, VaultZenResult};
 use sqlx::PgPool;
 use tokio::time::{Duration, timeout};
 
@@ -94,13 +95,115 @@ async fn a_failed_vault_load_never_announces_an_empty_window(pool: PgPool) -> Te
     send(&mut traveler, Packet::encrypted_short(0x30, &4_u16.to_be_bytes())?).await;
     assert!(timeout(Duration::from_millis(150), traveler.next()).await.is_err());
     assert_eq!(vault_count(&pool).await?, 0);
-    sqlx::query("DROP TABLE vaults").execute(&pool).await?;
+    sqlx::query("DROP TABLE vaults CASCADE").execute(&pool).await?;
 
     send(&mut traveler, Packet::encrypted_short(0x30, &2_u16.to_be_bytes())?).await;
     let failure = receive_stage(&mut traveler, "database failure notice").await;
     assert_eq!(failure.code(), 0x0d);
     assert!(Notice::read(&failure, protocol::TextEncoding::Ascii)?.is_some());
     assert!(timeout(Duration::from_millis(150), traveler.next()).await.is_err());
+
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn zen_deposits_and_withdrawals_use_the_selected_vault_and_charge_the_observed_fee(
+    pool: PgPool,
+) -> TestResult<()> {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut traveler = login(address, "Player", 1).await;
+    send(&mut traveler, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(&mut traveler).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    sqlx::query("UPDATE characters SET position_x = 147, position_y = 145, zen = 100 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await?;
+    select_knight(&mut traveler).await?;
+    receive_npc_view_if_present(&mut traveler).await;
+    send(&mut traveler, Packet::encrypted_short(0x30, &2_u16.to_be_bytes())?).await;
+    expect_vault_open(&mut traveler, 0).await?;
+
+    send(&mut traveler, VaultZenRequest { mode: 0, amount: 50 }.write()?).await;
+    assert_zen_reply(&mut traveler, 1, 50, 50).await?;
+    send(&mut traveler, VaultZenRequest { mode: 1, amount: 20 }.write()?).await;
+    assert_zen_reply(&mut traveler, 1, 30, 69).await?;
+    let balances: (i64, i64) = sqlx::query_as(
+        "SELECT vaults.zen, characters.zen FROM vaults JOIN accounts ON accounts.id = vaults.account_id JOIN characters ON characters.account_id = accounts.id WHERE accounts.login_name = 'Player' AND vaults.position = 0 AND characters.name = 'Knight'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(balances, (30, 69));
+
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn vault_item_withdrawal_keeps_the_uuid_validates_layout_and_charges_the_fee(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut traveler = login(address, "Player", 1).await;
+    send(&mut traveler, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(&mut traveler).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    let (account_id, character_id): (i64, i64) = sqlx::query_as(
+        "SELECT accounts.id, characters.id FROM accounts JOIN characters ON characters.account_id = accounts.id WHERE accounts.login_name = 'Player' AND characters.name = 'Knight'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    sqlx::query("UPDATE characters SET position_x = 147, position_y = 145, level = 10 WHERE id = $1")
+        .bind(character_id)
+        .execute(&pool)
+        .await?;
+    let vault_id: i64 =
+        sqlx::query_scalar("INSERT INTO vaults (account_id, position, zen) VALUES ($1, 0, 100) RETURNING id")
+            .bind(account_id)
+            .fetch_one(&pool)
+            .await?;
+    let item_id: String = sqlx::query_scalar(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability, vault_id) VALUES (NULL, 'vault', 0, 'small_axe', 0, 18, $1) RETURNING id::text",
+    )
+    .bind(vault_id)
+    .fetch_one(&pool)
+    .await?;
+    select_knight(&mut traveler).await?;
+    receive_npc_view_if_present(&mut traveler).await;
+    send(&mut traveler, Packet::encrypted_short(0x30, &2_u16.to_be_bytes())?).await;
+    assert_vault_window(&receive_stage(&mut traveler, "vault window").await);
+    let contents = receive_stage(&mut traveler, "vault contents").await;
+    assert_eq!(contents.code(), 0x31);
+    assert_eq!(contents.as_bytes()[5], 1);
+    assert_eq!(contents.as_bytes()[6], 0);
+    let item_bytes = contents.as_bytes()[7..14].to_vec();
+    assert_vault_zen_state(&receive_stage(&mut traveler, "vault balances").await, 1, 100, 0)?;
+    assert_vault_pin(&receive_stage(&mut traveler, "vault PIN state").await, 0);
+
+    send(
+        &mut traveler,
+        MoveItem {
+            source_container: 2,
+            source_slot: 0,
+            item: item_bytes.clone(),
+            target_container: 0,
+            target_slot: 12,
+        }
+        .write()?,
+    )
+    .await;
+    let moved = receive_stage(&mut traveler, "vault item move").await;
+    let moved = MoveItemResult::read(&moved)?.ok_or("expected item move result")?;
+    assert_eq!(moved.result, 0);
+    assert_eq!(moved.slot, 12);
+    assert_eq!(moved.item, item_bytes);
+    assert_zen_reply(&mut traveler, 1, 96, 0).await?;
+    let item: (String, Option<i64>, Option<i16>, Option<i64>, i64) =
+        sqlx::query_as("SELECT id::text, character_id, slot, vault_id, durability FROM items WHERE id = $1::uuid")
+            .bind(&item_id)
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(item, (item_id, Some(character_id), Some(0), None, 18));
 
     drop(traveler);
     server.stop(WAIT).await;
@@ -139,10 +242,20 @@ async fn expect_vault_open(client: &mut Wire, pin_result: u8) -> TestResult<()> 
     Ok(())
 }
 
+async fn assert_zen_reply(client: &mut Wire, result: u8, vault: u32, carried: u32) -> TestResult<()> {
+    let packet = receive_stage(client, "vault Zen operation").await;
+    let reply = VaultZenResult::read(&packet)?.ok_or("expected a vault Zen reply")?;
+    assert_eq!(
+        (reply.result, reply.vault_zen, reply.character_zen),
+        (result, vault, carried)
+    );
+    Ok(())
+}
+
 async fn receive_stage(client: &mut Wire, stage: &str) -> Packet {
     match timeout(WAIT, client.next()).await {
         Ok(Ok(Some(packet))) => packet,
-        _ => panic!("expected packet for {stage}"),
+        response => panic!("expected packet for {stage}, got {response:?}"),
     }
 }
 
@@ -155,10 +268,15 @@ fn assert_empty_vault(packet: &Packet) {
 }
 
 fn assert_vault_zen(packet: &Packet) -> TestResult<()> {
+    assert_vault_zen_state(packet, 1, 0, 0)
+}
+
+fn assert_vault_zen_state(packet: &Packet, result: u8, vault: u32, carried: u32) -> TestResult<()> {
     assert_eq!(packet.code(), 0x81);
     assert_eq!(packet.as_bytes().len(), 12);
-    assert_eq!(u32::from_le_bytes(packet.as_bytes()[4..8].try_into()?), 0);
-    assert_eq!(u32::from_le_bytes(packet.as_bytes()[8..12].try_into()?), 0);
+    assert_eq!(packet.as_bytes()[3], result);
+    assert_eq!(u32::from_le_bytes(packet.as_bytes()[4..8].try_into()?), vault);
+    assert_eq!(u32::from_le_bytes(packet.as_bytes()[8..12].try_into()?), carried);
     Ok(())
 }
 
