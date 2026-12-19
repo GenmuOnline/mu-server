@@ -56,6 +56,13 @@ struct GroundAttempt {
     released: oneshot::Sender<()>,
 }
 
+enum GroundStart {
+    Started,
+    Pending,
+    Refused,
+    Unavailable,
+}
+
 impl Request {
     fn response(&self, slot: u8, bytes: [u8; 7], applied: bool) -> Flow {
         let packet = match self {
@@ -88,19 +95,19 @@ impl PresenceSession {
     }
 
     async fn ground_request(&self, request: Request, index: u16, open: bool) -> Flow {
-        if !open {
-            return request.refused();
-        }
         let wait = self.presence.0.limits.database_timeout;
         let Ok(playing) = tokio::time::timeout(wait, self.link.playing.lock()).await else {
-            return request.refused();
+            return Flow::Ignore;
         };
         let Some(Playing::Active(played)) = playing.as_ref() else {
             return Flow::Close(CloseReason::Refused);
         };
         let played = played.clone();
-        if !mark_pending(&played) {
-            return request.refused();
+        match mark_pending(&played, open) {
+            GroundStart::Started => {}
+            GroundStart::Pending => return Flow::Ignore,
+            GroundStart::Refused => return request.refused(),
+            GroundStart::Unavailable => return Flow::Close(CloseReason::Refused),
         }
         let presence = self.presence.clone();
         let token = self.token;
@@ -139,18 +146,18 @@ impl PresenceSession {
     }
 }
 
-fn mark_pending(played: &Played) -> bool {
-    if played.progress.stale.is_completed() {
-        return false;
-    }
+fn mark_pending(played: &Played, open: bool) -> GroundStart {
     let Ok(mut state) = played.inventory.state.lock() else {
-        return false;
+        return GroundStart::Unavailable;
     };
-    if state.pending.is_some() || state.ground_pending {
-        return false;
+    if state.ground_pending {
+        return GroundStart::Pending;
+    }
+    if !open || played.progress.stale.is_completed() || state.pending.is_some() {
+        return GroundStart::Refused;
     }
     state.ground_pending = true;
-    true
+    GroundStart::Started
 }
 
 fn clear_pending(played: &Played) {
