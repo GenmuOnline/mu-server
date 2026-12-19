@@ -1067,6 +1067,17 @@ impl PresenceSession {
         exit_result(task).await
     }
 
+    pub(crate) async fn admit_turn(&self, player: PlayerId) -> bool {
+        let playing = self.link.playing.lock().await;
+        let Some(Playing::Active(played)) = playing.as_ref() else {
+            return false;
+        };
+        played.player == player
+            && !self.link.gone.is_cancelled()
+            && !played.progress.stopped.is_cancelled()
+            && !played.progress.stale.is_completed()
+    }
+
     pub(crate) async fn admit_walk(&self, now: Instant, interval: Duration) -> bool {
         let mut playing = self.link.playing.lock().await;
         let Some(Playing::Active(played)) = playing.as_mut() else {

@@ -185,6 +185,15 @@ impl World {
         }
     }
 
+    /// Changes a standing player's facing and notifies their observers without an echo.
+    pub fn turn(&mut self, player: PlayerId, facing: Direction, facts: &mut Vec<Fact>) {
+        if let Some(number) = self.player_maps.get(player)
+            && let Some(map) = self.maps.get_mut(number)
+        {
+            map.turn(player, facing, facts);
+        }
+    }
+
     /// Applies every scheduled step due by the supplied time and appends visibility changes.
     pub fn advance(&mut self, now: Duration, facts: &mut Vec<Fact>) {
         for map in self.maps.values_mut() {
@@ -341,6 +350,20 @@ impl Map {
         }
         if self.rules.step.is_zero() {
             self.advance(now, facts);
+        }
+    }
+
+    fn turn(&mut self, id: PlayerId, facing: Direction, facts: &mut Vec<Fact>) {
+        let Some(player) = self.players.get_mut(id) else {
+            return;
+        };
+        if player.walk.due().is_some() {
+            return;
+        }
+        player.facing = facing;
+        let cell = player.cell;
+        for to in self.visible(id, cell) {
+            facts.push(Fact::Turned { to, who: id, facing });
         }
     }
 

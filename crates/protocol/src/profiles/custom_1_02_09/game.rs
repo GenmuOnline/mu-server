@@ -5,6 +5,59 @@ use crate::profiles::wire::{self, ReadError, Reader, Secret, WriteError, Writer}
 use crate::{Kind, Packet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionRequest {
+    pub facing: u8,
+    pub action: u8,
+}
+
+impl ActionRequest {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("ActionRequest", Kind::C1, 5, 0x18, None);
+        writer.u8(3, self.facing);
+        writer.u8(4, self.action);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x18, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "ActionRequest", 5)?;
+        let facing = reader.u8(3);
+        let action = reader.u8(4);
+        Ok(Some(Self { facing, action }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionShown {
+    pub key: u16,
+    pub facing: u8,
+    pub action: u8,
+}
+
+impl ActionShown {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("ActionShown", Kind::C1, 7, 0x18, None);
+        writer.u16_be(3, self.key);
+        writer.u8(5, self.facing);
+        writer.u8(6, self.action);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x18, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "ActionShown", 7)?;
+        let key = reader.u16_be(3);
+        let facing = reader.u8(5);
+        let action = reader.u8(6);
+        Ok(Some(Self { key, facing, action }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharacterListRequest;
 
 impl CharacterListRequest {
@@ -1067,6 +1120,7 @@ pub use super::zen_balance::ZenBalance;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientMessage {
+    ActionRequest(ActionRequest),
     CharacterListRequest(CharacterListRequest),
     Chat(Chat),
     CloseRequest(CloseRequest),
@@ -1084,7 +1138,8 @@ pub enum ClientMessage {
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 13] = [
+const CLIENT_READERS: [ClientReader; 14] = [
+    |packet, _| Ok(ActionRequest::read(packet)?.map(ClientMessage::ActionRequest)),
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
     |packet, client_encoding| {
         if wire::is(packet, Kind::C1, 0x00, None) {

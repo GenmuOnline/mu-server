@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use game::PlayerId;
+use game::{Direction, Path, PlayerId};
 use runtime::Outbox;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -14,11 +14,16 @@ struct Available {
     slots: usize,
 }
 
-/// A walk occupies a slot from submission until the world takes it for a turn.
-#[derive(Default)]
-pub(super) struct WalkSlots(Mutex<BTreeMap<PlayerId, Available>>);
+pub(super) enum Movement {
+    Walk(Path),
+    Turn(Direction),
+}
 
-impl WalkSlots {
+/// A movement request occupies a slot until the world takes it for a turn.
+#[derive(Default)]
+pub(super) struct MovementSlots(Mutex<BTreeMap<PlayerId, Available>>);
+
+impl MovementSlots {
     fn players(&self) -> MutexGuard<'_, BTreeMap<PlayerId, Available>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -48,7 +53,8 @@ impl WalkSlots {
         let Some(available) = players.get_mut(&player) else {
             return Ok(());
         };
-        if matches!(message, ToWorld::WalkFrom { player_index, .. } if player_index != available.index) {
+        if matches!(message, ToWorld::WalkFrom { player_index, .. } | ToWorld::TurnFrom { player_index, .. } if player_index != available.index)
+        {
             return Ok(());
         }
         if available.slots == 0 {
