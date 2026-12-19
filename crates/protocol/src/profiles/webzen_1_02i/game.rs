@@ -1573,6 +1573,29 @@ impl SellItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShopTax {
+    pub rate: u8,
+}
+
+impl ShopTax {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("ShopTax", Kind::C1, 6, 0xb2, Some(0x1a));
+        writer.u8(4, 2);
+        writer.u8(5, self.rate);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xb2, Some(0x1a)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "ShopTax", 6)?;
+        let rate = reader.u8(5);
+        Ok(Some(Self { rate }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TalkToNpc {
     pub index: u16,
 }

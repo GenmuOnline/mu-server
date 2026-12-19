@@ -12,7 +12,7 @@ use protocol::profiles::webzen_1_02i::game::{
     GroundItemsDisappearItem, Hello, Inventory, InventoryItem, Keepalive, Login, LoginResult, MapChange, MoveItem,
     MoveItemResult, Moved, NpcWindow, NpcsAppear, NpcsAppearNpc, ObjectsDisappear, ObjectsDisappearObject, PickUpItem,
     Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings,
-    SelectCharacter, SellItem, SellItemResult, TalkToNpc, VaultClosed, Walk, read,
+    SelectCharacter, SellItem, SellItemResult, ShopTax, TalkToNpc, VaultClosed, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -1489,6 +1489,18 @@ fn sell_item_example_1_is_found_by_its_code() {
         read(&packet, TextEncoding::Ascii),
         Ok(Some(ClientMessage::SellItem(SellItem { slot: 12 })))
     );
+}
+
+#[test]
+fn shop_tax_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x06, 0xb2, 0x1a, 0x02, 0x00]).unwrap();
+    assert_eq!(ShopTax::read(&packet), Ok(Some(ShopTax { rate: 0 })));
+}
+
+#[test]
+fn shop_tax_example_1_writes_as_its_bytes() {
+    let value = ShopTax { rate: 0 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x06, 0xb2, 0x1a, 0x02, 0x00]);
 }
 
 #[test]
