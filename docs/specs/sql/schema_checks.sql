@@ -59,6 +59,15 @@ ROLLBACK;
 \echo 'reuse the slot of a deleted character'
 
 INSERT INTO worlds (id, name, address, port, max_players) VALUES (0, 'C', 'x', 55903, 500);
+UPDATE worlds SET run_id = gen_random_uuid() WHERE id = 0;
+BEGIN;
+UPDATE items SET character_id = NULL, location = 'ground', slot = NULL, ground_world_id = 0,
+    ground_run_id = (SELECT run_id FROM worlds WHERE id = 0), ground_map = 0, ground_x = 130, ground_y = 130
+WHERE id = '00000000-0000-7000-8000-000000000001';
+SELECT pg_temp.must_fail('ground item with a character', $q$UPDATE items SET character_id = 1 WHERE location = 'ground'$q$, '23514');
+SELECT pg_temp.must_fail('ground item without a run', $q$UPDATE items SET ground_run_id = NULL WHERE location = 'ground'$q$, '23514');
+SELECT pg_temp.must_fail('ground item outside a map', $q$UPDATE items SET ground_x = 256 WHERE location = 'ground'$q$, '23514');
+ROLLBACK;
 INSERT INTO account_roles (account_id, world_id, role, granted_by) VALUES
     (2, NULL, 'game_master', 'console'), (2, 0, 'moderator', 'console');
 \echo 'grant a global role and a world role to the same account'
@@ -71,8 +80,8 @@ SELECT pg_temp.must_fail('a negative equipment slot', $q$UPDATE items SET slot =
 SELECT pg_temp.must_fail('a negative inventory slot', $q$UPDATE items SET slot = -1 WHERE location = 'inventory'$q$, '23514');
 SELECT pg_temp.must_fail('a footprint wider than the inventory', $q$UPDATE inventory_catalog_layouts SET width = 9 WHERE definition = 'kris'$q$, '23514');
 SELECT pg_temp.must_fail('an item on the floor', $q$UPDATE items SET location = 'floor' WHERE character_id = 1$q$, '23514');
-SELECT pg_temp.must_fail('an item without a slot', $q$UPDATE items SET slot = NULL WHERE character_id = 1$q$, '23502');
-SELECT pg_temp.must_fail('an item without an owner', $q$UPDATE items SET character_id = NULL WHERE character_id = 1$q$, '23502');
+SELECT pg_temp.must_fail('an item without a slot', $q$UPDATE items SET slot = NULL WHERE character_id = 1$q$, '23514');
+SELECT pg_temp.must_fail('an item without an owner', $q$UPDATE items SET character_id = NULL WHERE character_id = 1$q$, '23514');
 SELECT pg_temp.must_fail('inserting the same item twice', $q$INSERT INTO items (id, character_id, location, slot, definition, level, durability) VALUES ('00000000-0000-7000-8000-000000000001', 1, 'inventory', 42, 'kris', 0, 1)$q$, '23505');
 SELECT pg_temp.must_fail('an item identified by UUIDv4', $q$INSERT INTO items (id, character_id, location, slot, definition, level, durability) VALUES (gen_random_uuid(), 1, 'inventory', 42, 'kris', 0, 1)$q$, '23514');
 SELECT pg_temp.must_fail('an item named by its number', $q$INSERT INTO items (character_id, location, slot, definition, level, durability) VALUES (1, 'inventory', 42, '0-3', 0, 1)$q$, '23514');
