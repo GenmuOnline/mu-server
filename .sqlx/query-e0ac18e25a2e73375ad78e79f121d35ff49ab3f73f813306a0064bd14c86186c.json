@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT characters.id FROM characters\n         WHERE characters.id = $1 AND characters.account_id = $2 AND characters.deleted_at IS NULL\n           AND EXISTS (SELECT 1 FROM account_sessions\n                       WHERE account_id = $2 AND token = $3 AND character_id = $1)\n         FOR NO KEY UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e0ac18e25a2e73375ad78e79f121d35ff49ab3f73f813306a0064bd14c86186c"
+}

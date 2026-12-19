@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT item_id, from_character_id, to_vault_id, to_slot FROM item_history_entries WHERE operation_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "item_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "item_history_entries",
+            "name": "item_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "from_character_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "item_history_entries",
+            "name": "from_character_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "to_vault_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "item_history_entries",
+            "name": "to_vault_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "to_slot",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "item_history_entries",
+            "name": "to_slot"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "9b6c932bbcfbb855ca928e56b86a9a891be332f82f8cca65adcb6fb1d657c797"
+}

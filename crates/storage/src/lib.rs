@@ -34,7 +34,12 @@ pub use sessions::{
     AfterSave, CharacterPosition, Opening, PaidTravel, PositionSave, Recovery, SaveResult, Selection,
     SessionObservation, SessionToken, Takeover, TravelRecovery, TravelResult,
 };
-pub use vaults::{VaultLoad, VaultOpen, VaultPosition, VaultSelection, VaultSummary};
+pub use vaults::{
+    VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource, VaultItemExpectation, VaultItemLocation,
+    VaultItemMove, VaultItemState, VaultLoad, VaultOpen, VaultOperation, VaultOperationOutcome,
+    VaultOperationRejection, VaultOperationResult, VaultOperationSnapshot, VaultPinChange, VaultPinChangeResult,
+    VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition, VaultSelection, VaultSummary,
+};
 pub use world_changes::WorldChanges;
 pub use worlds::{
     Announcement, ListedWorld, Presence, Renewal, RowProblem, RunId, UnreadableWorld, WorldAnnouncement, WorldId,

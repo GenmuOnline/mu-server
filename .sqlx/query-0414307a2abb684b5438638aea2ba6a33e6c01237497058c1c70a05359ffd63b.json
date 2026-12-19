@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT vaults.id FROM vaults JOIN accounts ON accounts.id = vaults.account_id\n         WHERE vaults.account_id = $1 AND vaults.position = $2\n           AND accounts.selected_vault_position = $2\n         FOR UPDATE OF vaults",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "vaults",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int2"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0414307a2abb684b5438638aea2ba6a33e6c01237497058c1c70a05359ffd63b"
+}

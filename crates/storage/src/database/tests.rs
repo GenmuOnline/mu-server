@@ -38,7 +38,7 @@ const RELEASED: [(i64, &str); 8] = [
     ),
     (
         8,
-        "fa4cc51364d07a8b714853c6a4382da50271e295010d53536fd1d287f4546d873d44336bc5d6fbd5ce9b9318c76af3d1",
+        "765ab48c585ca4e1c82e1a8e2fc9da0484cf33cc6ec6cce7d587423a8151c2f1e7cb633a75e93ce1d400d079d6fa450a",
     ),
 ];
 

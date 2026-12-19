@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO applied_operations (id, kind, character_ids, command, outcome)\n         VALUES ($1, 'vault', ARRAY[$2]::bigint[], $3, $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a8d32a1846810fa11b8e612e1bd63f2529a4fe954020c0026171f572e1082368"
+}

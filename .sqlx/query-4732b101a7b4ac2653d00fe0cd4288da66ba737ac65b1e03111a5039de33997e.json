@@ -1,0 +1,204 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT characters.zen AS carried_zen,\n                  (characters.has_items_locked OR accounts.has_items_locked) AS \"items_locked!\",\n                  vaults.zen AS vault_zen,\n                  items.id AS \"item_id?\", items.location AS \"location?\", items.slot AS \"slot?\",\n                  items.definition AS \"definition?\", items.level AS \"level?\", items.durability AS \"durability?\",\n                  layouts.width AS \"width?\", layouts.height AS \"height?\",\n                  layouts.client_group AS \"client_group?\", layouts.client_number AS \"client_number?\",\n                  layouts.client_level AS \"client_level?\",\n                  item_options.definition AS \"option_definition?\", item_options.rank AS \"option_rank?\"\n           FROM characters\n           JOIN accounts ON accounts.id = characters.account_id\n           JOIN vaults ON vaults.account_id = accounts.id\n           LEFT JOIN items ON items.character_id = characters.id OR items.vault_id = vaults.id\n           LEFT JOIN inventory_catalog_layouts layouts ON layouts.definition = items.definition\n           LEFT JOIN item_options ON item_options.item_id = items.id\n           WHERE characters.id = $1 AND vaults.id = $2\n           ORDER BY items.id, item_options.definition",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "carried_zen",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "zen"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "items_locked!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "vault_zen",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "vaults",
+            "name": "zen"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "item_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "location?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "location"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "slot?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "slot"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "definition?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "definition"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "level?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "level"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "durability?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "durability"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "width?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "inventory_catalog_layouts",
+            "name": "width"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "height?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "inventory_catalog_layouts",
+            "name": "height"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "client_group?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "inventory_catalog_layouts",
+            "name": "client_group"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "client_number?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "inventory_catalog_layouts",
+            "name": "client_number"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "client_level?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "inventory_catalog_layouts",
+            "name": "client_level"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "option_definition?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "item_options",
+            "name": "definition"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "option_rank?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "item_options",
+            "name": "rank"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "4732b101a7b4ac2653d00fe0cd4288da66ba737ac65b1e03111a5039de33997e"
+}
