@@ -22,11 +22,16 @@ const WAIT: Duration = Duration::from_secs(3);
 #[tokio::test]
 async fn trade_reserves_both_players_until_expiry_or_disconnect() {
     let mut server = Server::start().await;
-    let (alice, _alice_socket) = server.enter("Alice", 1).await;
-    let (bob, _bob_socket) = server.enter("Bobby", 2).await;
-    assert!(!server.world.invite_trade(alice, 99, bob, 2).await);
-    assert!(server.world.invite_trade(alice, 1, bob, 2).await);
-    assert!(!server.world.invite_trade(bob, 2, alice, 1).await);
+    let (alice, _alice_socket, alice_outbox) = server.enter_with_outbox("Alice", 1).await;
+    let (bob, _bob_socket, bob_outbox) = server.enter_with_outbox("Bobby", 2).await;
+    assert!(
+        !server
+            .world
+            .invite_trade_bound(alice, 99, alice_outbox.clone(), 2)
+            .await
+    );
+    assert!(server.world.invite_trade_bound(alice, 1, alice_outbox.clone(), 2).await);
+    assert!(!server.world.invite_trade_bound(bob, 2, bob_outbox.clone(), 1).await);
     assert!(
         server
             .world
@@ -35,38 +40,60 @@ async fn trade_reserves_both_players_until_expiry_or_disconnect() {
             .is_none()
     );
     server.world.send(ToWorld::Time(Duration::from_secs(5))).unwrap();
-    assert!(server.world.invite_trade(bob, 2, alice, 1).await);
+    assert!(server.world.invite_trade_bound(bob, 2, bob_outbox.clone(), 1).await);
     assert!(server.world.detach(bob).await.is_some());
-    assert!(!server.world.accept_trade(alice, 1).await);
+    assert!(!server.world.accept_trade_bound(alice, 1, alice_outbox.clone()).await);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn stale_trade_request_cannot_use_a_reused_connection_index() {
+    let mut server = Server::start().await;
+    let (alice, _old_socket, old_outbox) = server.enter_with_outbox("Alice", 1).await;
+    let (bob, _bob_socket, bob_outbox) = server.enter_with_outbox("Bobby", 2).await;
+    assert!(server.world.detach(alice).await.is_some());
+    let (_new_socket, new_outbox) = server.connect().await;
+    assert!(
+        server
+            .world
+            .reattach(alice, 1, new_outbox.clone(), |_, _| true)
+            .await
+            .is_some()
+    );
+    assert!(!server.world.invite_trade_bound(alice, 1, old_outbox.clone(), 2).await);
+    assert!(server.world.invite_trade_bound(alice, 1, new_outbox.clone(), 2).await);
+    assert!(server.world.accept_trade_bound(bob, 2, bob_outbox).await);
+    assert!(!server.world.cancel_trade_bound(alice, 1, old_outbox).await);
+    assert!(server.world.cancel_trade_bound(alice, 1, new_outbox).await);
     server.stop().await;
 }
 
 #[tokio::test]
 async fn ground_reservation_prevents_a_trade_invitation() {
     let mut server = Server::start().await;
-    let (alice, _alice_socket) = server.enter("Alice", 1).await;
-    let (bob, _bob_socket) = server.enter("Bobby", 2).await;
+    let (alice, _alice_socket, alice_outbox) = server.enter_with_outbox("Alice", 1).await;
+    let (bob, _bob_socket, _bob_outbox) = server.enter_with_outbox("Bobby", 2).await;
     let held = server
         .world
         .reserve_ground_drop(bob, 2, 42, Cell { x: 141, y: 74 })
         .await
         .unwrap();
-    assert!(!server.world.invite_trade(alice, 1, bob, 2).await);
+    assert!(!server.world.invite_trade_bound(alice, 1, alice_outbox.clone(), 2).await);
     server.world.release_ground_movement(bob, held.movement).unwrap();
     assert!(server.world.finish_ground_drop(held.reservation, None).await);
-    assert!(server.world.invite_trade(alice, 1, bob, 2).await);
+    assert!(server.world.invite_trade_bound(alice, 1, alice_outbox.clone(), 2).await);
     server.stop().await;
 }
 
 #[tokio::test]
 async fn accepted_trade_blocks_movement_until_cancelled() {
     let mut server = Server::start().await;
-    let (alice, _alice_socket) = server.enter("Alice", 1).await;
-    let (bob, _bob_socket) = server.enter("Bobby", 2).await;
-    assert!(server.world.invite_trade(alice, 1, bob, 2).await);
-    assert!(!server.world.accept_trade(alice, 1).await);
-    assert!(!server.world.accept_trade(bob, 3).await);
-    assert!(server.world.accept_trade(bob, 2).await);
+    let (alice, _alice_socket, alice_outbox) = server.enter_with_outbox("Alice", 1).await;
+    let (bob, _bob_socket, bob_outbox) = server.enter_with_outbox("Bobby", 2).await;
+    assert!(server.world.invite_trade_bound(alice, 1, alice_outbox.clone(), 2).await);
+    assert!(!server.world.accept_trade_bound(alice, 1, alice_outbox.clone()).await);
+    assert!(!server.world.accept_trade_bound(bob, 3, bob_outbox.clone()).await);
+    assert!(server.world.accept_trade_bound(bob, 2, bob_outbox.clone()).await);
     server
         .world
         .send(ToWorld::TurnFrom {
@@ -77,8 +104,8 @@ async fn accepted_trade_blocks_movement_until_cancelled() {
         .unwrap();
     server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
     assert_eq!(server.world.position(alice).await.unwrap().facing, Direction::NorthEast);
-    assert!(!server.world.cancel_trade(alice, 3).await);
-    assert!(server.world.cancel_trade(alice, 1).await);
+    assert!(!server.world.cancel_trade_bound(alice, 3, alice_outbox.clone()).await);
+    assert!(server.world.cancel_trade_bound(alice, 1, alice_outbox.clone()).await);
     server
         .world
         .send(ToWorld::TurnFrom {
