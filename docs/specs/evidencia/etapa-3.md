@@ -278,7 +278,7 @@ El diagnóstico de guardado periódico mide cuánto pasó desde el vencimiento h
 
 ### Espacio de historial y recibos en una tienda
 
-Con el servidor de tienda en `4b19580` y PostgreSQL 18.7 descartable, un cliente de prueba alternó 250 compras y 250 ventas de Kris. Cada compra debitó 240 Zen y la venta acreditó 81. Las 500 operaciones confirmadas dejaron 500 entradas de historial y 500 recibos. El saldo pasó de 100.000.000 a 99.960.250 Zen y la mochila quedó sin ítems de la prueba.
+Con el servidor de tienda en `4b19580` y PostgreSQL 18.7 descartable, un cliente de prueba alternó 250 compras y 250 ventas de Kris. Cada compra debitó 240 Zen y la venta acreditó 81. Las 500 operaciones confirmadas dejaron 500 entradas de historial y 500 recibos. El saldo pasó de 100.000.000 a 99.960.250 Zen y la mochila quedó sin ítems de la prueba. [Tarea 15](https://github.com/GenmuOnline/mu-server/pull/132)
 
 Se usó `pg_total_relation_size` después de cargar la cuenta y el inventario de prueba, y de nuevo después de confirmar todas las operaciones.
 
