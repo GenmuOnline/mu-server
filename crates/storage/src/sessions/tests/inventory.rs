@@ -617,3 +617,130 @@ async fn grant_starter_item(
         )
         .await
 }
+
+#[sqlx::test]
+async fn two_player_trade_replays_exact_items_and_balances_and_fences_old_sessions(pool: PgPool) {
+    let database = Database { pool };
+    let first = playing(&database).await;
+    let owner = account(&database, "other").await;
+    let character = create(&database, owner, "Betty", 5).await.id;
+    let (world, run) = super::start_world(&database, 1).await;
+    let token = super::open(&database, owner, world).await;
+    let second = InventoryParticipant { character, run, token };
+    super::select_character(&database, token, Some(character)).await;
+    let seed = InventoryOperation {
+        id: database.new_operation_id().await.unwrap(),
+        changes: vec![
+            InventoryChange::Create {
+                character,
+                item: kris(BAG),
+            },
+            InventoryChange::SetZen(ZenChange {
+                character,
+                expected: 0,
+                balance: 50,
+            }),
+        ],
+    };
+    database.apply_inventory_operation(&seed, &[second]).await.unwrap();
+    let funds = InventoryOperation {
+        id: database.new_operation_id().await.unwrap(),
+        changes: vec![InventoryChange::SetZen(ZenChange {
+            character: first.character,
+            expected: 0,
+            balance: 100,
+        })],
+    };
+    database.apply_inventory_operation(&funds, &[first]).await.unwrap();
+    let before_first = database.load_inventory(first.character).await.unwrap().unwrap();
+    let before_second = database.load_inventory(second.character).await.unwrap().unwrap();
+    let first_item = before_first.items.iter().find(|item| item.slot == BAG).unwrap();
+    let second_item = before_second.items.iter().find(|item| item.slot == BAG).unwrap();
+    let operation = InventoryOperation {
+        id: database.new_operation_id().await.unwrap(),
+        changes: vec![
+            InventoryChange::Move(ItemMove {
+                id: first_item.id,
+                from: ItemPosition {
+                    character: first.character,
+                    slot: BAG,
+                },
+                to: ItemPosition { character, slot: BAG },
+            }),
+            InventoryChange::Move(ItemMove {
+                id: second_item.id,
+                from: ItemPosition { character, slot: BAG },
+                to: ItemPosition {
+                    character: first.character,
+                    slot: BAG,
+                },
+            }),
+            InventoryChange::SetZen(ZenChange {
+                character: first.character,
+                expected: 100,
+                balance: 90,
+            }),
+            InventoryChange::SetZen(ZenChange {
+                character,
+                expected: 50,
+                balance: 60,
+            }),
+        ],
+    };
+    let participants = [second, first];
+    let mut rejected = operation.clone();
+    rejected.id = database.new_operation_id().await.unwrap();
+    if let InventoryChange::SetZen(change) = &mut rejected.changes[3] {
+        change.expected = 51;
+    }
+    assert_eq!(
+        database
+            .apply_inventory_operation(&rejected, &participants)
+            .await
+            .unwrap(),
+        InventoryResult::Resolved(InventoryOutcome::Rejected(InventoryRejection::StateChanged))
+    );
+    assert_eq!(
+        database.load_inventory(first.character).await.unwrap().unwrap(),
+        before_first
+    );
+    assert_eq!(
+        database.load_inventory(character).await.unwrap().unwrap(),
+        before_second
+    );
+
+    let applied = InventoryResult::Resolved(InventoryOutcome::Applied { created: vec![] });
+    assert_eq!(
+        database
+            .apply_inventory_operation(&operation, &participants)
+            .await
+            .unwrap(),
+        applied
+    );
+    assert_eq!(
+        database
+            .apply_inventory_operation(&operation, &participants)
+            .await
+            .unwrap(),
+        applied
+    );
+    let after_first = database.load_inventory(first.character).await.unwrap().unwrap();
+    let after_second = database.load_inventory(character).await.unwrap().unwrap();
+    assert!(after_first.items.contains(second_item));
+    assert!(after_second.items.contains(first_item));
+    assert_eq!((after_first.zen, after_second.zen), (90, 60));
+    let mut stale = operation.clone();
+    stale.id = database.new_operation_id().await.unwrap();
+    database.close_session(token).await.unwrap();
+    let replacement = super::open(&database, owner, world).await;
+    super::select_character(&database, replacement, Some(character)).await;
+    assert_eq!(
+        database.apply_inventory_operation(&stale, &participants).await.unwrap(),
+        InventoryResult::NotPlaying
+    );
+    assert_eq!(
+        database.load_inventory(first.character).await.unwrap().unwrap(),
+        after_first
+    );
+    assert_eq!(database.load_inventory(character).await.unwrap().unwrap(), after_second);
+}
