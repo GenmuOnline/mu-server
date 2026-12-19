@@ -6,7 +6,7 @@ Perfil del repack 1.02i con versión anunciada 10209. Los ejecutables de referen
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**41 mensajes descritos · 29 comprobados.**
+**46 mensajes descritos · 34 comprobados.**
 
 ## connect
 
@@ -36,8 +36,12 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 F3 01` | [CreateCharacter](game/create-character.md) | cliente a servidor | deducido |
 | `C1 F3 02` | [DeleteCharacterResult](game/delete-character-result.md) | servidor a cliente | deducido |
 | `C1 F3 02` | [DeleteCharacter](game/delete-character.md) | cliente a servidor | deducido |
+| `C1 23` | [DropItemResult](game/drop-item-result.md) | servidor a cliente | comprobado |
+| `C1 23` | [DropItem](game/drop-item.md) | cliente a servidor | comprobado |
 | `C1 F3 03` | [EnterWorld](game/enter-world.md) | servidor a cliente | comprobado |
 | `C1 25` | [EquipmentShown](game/equipment-shown.md) | servidor a cliente | comprobado |
+| `C2 20` | [GroundItemsAppear](game/ground-items-appear.md) | servidor a cliente | comprobado |
+| `C2 21` | [GroundItemsDisappear](game/ground-items-disappear.md) | servidor a cliente | comprobado |
 | `C1 F1 00` | [Hello](game/hello.md) | servidor a cliente | comprobado |
 | `C2 F3 10` | [Inventory](game/inventory.md) | servidor a cliente | comprobado |
 | `C1 0E` | [Keepalive](game/keepalive.md) | cliente a servidor | comprobado |
@@ -49,6 +53,7 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 D3` | [Moved](game/moved.md) | servidor a cliente | comprobado |
 | `C1 0D` | [Notice](game/notice.md) | servidor a cliente | comprobado |
 | `C1 14` | [ObjectsDisappear](game/objects-disappear.md) | servidor a cliente | comprobado |
+| `C1 22` | [PickUpItem](game/pick-up-item.md) | cliente a servidor | comprobado |
 | `C1 71` | [PingReply](game/ping-reply.md) | cliente a servidor | deducido |
 | `C1 71` | [Ping](game/ping.md) | servidor a cliente | deducido |
 | `C2 12` | [PlayersAppear](game/players-appear.md) | servidor a cliente | deducido |
