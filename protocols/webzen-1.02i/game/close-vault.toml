@@ -1,0 +1,13 @@
+message = "CloseVault"
+direction = "client-to-server"
+header = "C1"
+code = 0x82
+exact_length = true
+status = "inferred"
+sent_when = "El jugador cierra la ventana."
+effect = "El servidor termina la interacción correspondiente."
+evidence = ["GameServer protocol.cpp:8775-8789", "MuRet Protocol/Npc/NpcWindows.cpp:153-172,206-228"]
+[[example]]
+source = "Ejemplo lógico."
+bytes = "C1 03 82"
+value = {}

@@ -6,12 +6,12 @@ use protocol::TextEncoding;
 use protocol::profiles::Secret;
 use protocol::profiles::webzen_1_02i::game::{
     ActionRequest, ActionShown, CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage,
-    ClientSettings, CloseRequest, CloseResult, CreateCharacter, CreateCharacterResult, DeleteCharacter,
-    DeleteCharacterResult, DropItem, DropItemResult, EnterWorld, EquipmentShown, GroundItemsAppear,
+    ClientSettings, CloseRequest, CloseResult, CloseShop, CloseVault, CreateCharacter, CreateCharacterResult,
+    DeleteCharacter, DeleteCharacterResult, DropItem, DropItemResult, EnterWorld, EquipmentShown, GroundItemsAppear,
     GroundItemsAppearItem, GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory, InventoryItem, Keepalive,
-    Login, LoginResult, MapChange, MoveItem, MoveItemResult, Moved, ObjectsDisappear, ObjectsDisappearObject,
-    PickUpItem, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings,
-    SelectCharacter, Walk, read,
+    Login, LoginResult, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow, NpcsAppear, NpcsAppearNpc,
+    ObjectsDisappear, ObjectsDisappearObject, PickUpItem, Ping, PingReply, PlayersAppear, PlayersAppearPlayer,
+    QuestState, QuestStateRequest, SaveClientSettings, SelectCharacter, TalkToNpc, VaultClosed, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -201,6 +201,48 @@ fn close_result_example_1_reads_as_its_value() {
 fn close_result_example_1_writes_as_its_bytes() {
     let value = CloseResult { result: 0 };
     assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x05, 0xf1, 0x02, 0x00]);
+}
+
+#[test]
+fn close_shop_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x03, 0x31]).unwrap();
+    assert_eq!(CloseShop::read(&packet), Ok(Some(CloseShop)));
+}
+
+#[test]
+fn close_shop_example_1_writes_as_its_bytes() {
+    let value = CloseShop;
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x03, 0x31]);
+}
+
+#[test]
+fn close_shop_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc1, 0x03, 0x31]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::CloseShop(CloseShop)))
+    );
+}
+
+#[test]
+fn close_vault_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x03, 0x82]).unwrap();
+    assert_eq!(CloseVault::read(&packet), Ok(Some(CloseVault)));
+}
+
+#[test]
+fn close_vault_example_1_writes_as_its_bytes() {
+    let value = CloseVault;
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x03, 0x82]);
+}
+
+#[test]
+fn close_vault_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc1, 0x03, 0x82]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::CloseVault(CloseVault)))
+    );
 }
 
 #[test]
@@ -949,6 +991,68 @@ fn moved_example_1_writes_as_its_bytes() {
 }
 
 #[test]
+fn npc_window_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x08, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00]).unwrap();
+    assert_eq!(NpcWindow::read(&packet), Ok(Some(NpcWindow { window: 0 })));
+}
+
+#[test]
+fn npc_window_example_1_writes_as_its_bytes() {
+    let value = NpcWindow { window: 0 };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x08, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00]
+    );
+}
+
+#[test]
+fn npcs_appear_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc2, 0x00, 0x15, 0x13, 0x01, 0x00, 0x01, 0x00, 0xfb, 0x00, 0x00, 0x00, 0x00, 0x74, 0x8d, 0x74, 0x8d, 0x30,
+        0x00, 0x00, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        NpcsAppear::read(&packet),
+        Ok(Some(NpcsAppear {
+            npcs: vec![NpcsAppearNpc {
+                key: 1,
+                class: 251,
+                effects: 0,
+                x: 116,
+                y: 141,
+                target_x: 116,
+                target_y: 141,
+                facing: 48
+            }]
+        }))
+    );
+}
+
+#[test]
+fn npcs_appear_example_1_writes_as_its_bytes() {
+    let value = NpcsAppear {
+        npcs: vec![NpcsAppearNpc {
+            key: 1,
+            class: 251,
+            effects: 0,
+            x: 116,
+            y: 141,
+            target_x: 116,
+            target_y: 141,
+            facing: 48,
+        }],
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [
+            0xc2, 0x00, 0x15, 0x13, 0x01, 0x00, 0x01, 0x00, 0xfb, 0x00, 0x00, 0x00, 0x00, 0x74, 0x8d, 0x74, 0x8d, 0x30,
+            0x00, 0x00, 0x00
+        ]
+    );
+}
+
+#[test]
 fn objects_disappear_example_1_reads_as_its_value() {
     let packet = packet_of(&[0xc1, 0x06, 0x14, 0x01, 0x02, 0xee]).unwrap();
     assert_eq!(
@@ -1202,6 +1306,39 @@ fn select_character_example_1_is_found_by_its_code() {
             name: "Tester".to_owned()
         })))
     );
+}
+
+#[test]
+fn talk_to_npc_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x05, 0x30, 0x00, 0x01]).unwrap();
+    assert_eq!(TalkToNpc::read(&packet), Ok(Some(TalkToNpc { index: 1 })));
+}
+
+#[test]
+fn talk_to_npc_example_1_writes_as_its_bytes() {
+    let value = TalkToNpc { index: 1 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x05, 0x30, 0x00, 0x01]);
+}
+
+#[test]
+fn talk_to_npc_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x05, 0x30, 0x00, 0x01]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::TalkToNpc(TalkToNpc { index: 1 })))
+    );
+}
+
+#[test]
+fn vault_closed_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x03, 0x82]).unwrap();
+    assert_eq!(VaultClosed::read(&packet), Ok(Some(VaultClosed)));
+}
+
+#[test]
+fn vault_closed_example_1_writes_as_its_bytes() {
+    let value = VaultClosed;
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x03, 0x82]);
 }
 
 #[test]

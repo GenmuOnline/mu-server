@@ -1,0 +1,13 @@
+message = "VaultClosed"
+direction = "server-to-client"
+header = "C1"
+code = 0x82
+exact_length = true
+status = "inferred"
+sent_when = "El jugador cierra un baúl activo."
+effect = "El cliente recibe el eco de cierre."
+evidence = ["GameServer protocol.cpp:8775-8789"]
+[[example]]
+source = "Ejemplo lógico."
+bytes = "C1 03 82"
+value = {}

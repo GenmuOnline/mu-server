@@ -43,6 +43,20 @@ pub struct GroundSighting {
 /// A movement or visibility change addressed to a player.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Fact {
+    /// Stationary NPCs entered the recipient's view.
+    NpcsAppeared {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Object indexes of NPCs.
+        npcs: Vec<u16>,
+    },
+    /// Stationary NPCs left the recipient's view.
+    NpcsDisappeared {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Object indexes of NPCs.
+        keys: Vec<u16>,
+    },
     /// Ground placements have entered the recipient's viewport.
     GroundAppeared {
         /// Recipient of the sightings.

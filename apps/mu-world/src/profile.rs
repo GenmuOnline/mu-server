@@ -39,7 +39,10 @@ pub(crate) fn packets(
     encoding: TextEncoding,
 ) -> Vec<Result<Packet, WriteError>> {
     match fact {
-        Fact::GroundAppeared { .. } | Fact::GroundDisappeared { .. } => Vec::new(),
+        Fact::GroundAppeared { .. }
+        | Fact::GroundDisappeared { .. }
+        | Fact::NpcsAppeared { .. }
+        | Fact::NpcsDisappeared { .. } => Vec::new(),
         Fact::Appeared { who, .. } => {
             let players = who
                 .into_iter()

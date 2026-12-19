@@ -1,0 +1,18 @@
+message = "TalkToNpc"
+direction = "client-to-server"
+header = "C1"
+code = 0x30
+encrypted = true
+exact_length = true
+status = "inferred"
+sent_when = "El jugador solicita hablar con un NPC."
+effect = "El servidor comprueba índice, mapa, distancia y ventana activa."
+evidence = ["GameServer protocol.cpp:2914-3017"]
+[[field]]
+at = 3
+type = "u16-be"
+name = "index"
+[[example]]
+source = "Ejemplo lógico antes del cifrado."
+bytes = "C1 05 30 00 01"
+value = { index = 1 }
