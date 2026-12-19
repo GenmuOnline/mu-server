@@ -547,6 +547,37 @@ async fn wait_for_item_waiters(pool: &PgPool, count: i64) {
 }
 
 #[sqlx::test]
+async fn a_drop_waiting_on_a_lock_is_refused_when_the_economy_closes(pool: PgPool) {
+    seed_roundtrip(&pool).await;
+    let (mut world, mut player) = roundtrip_player(&pool, false).await;
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM items FOR UPDATE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    player
+        .client
+        .send(Packet::encrypted_short(0x23, &[OPEN_CELL[0], OPEN_CELL[1], 12]).unwrap())
+        .await;
+    wait_for_item_waiters(&pool, 1).await;
+    crate::program::type_into(&mut world, "shutdown 30\n");
+    assert_eq!(player.client.receive().await.code(), 0x0d);
+    lock.commit().await.unwrap();
+    let first = player.client.receive().await;
+    let result = if first.code() == 0x20 {
+        player.client.receive().await
+    } else {
+        first
+    };
+    assert_eq!(result.as_bytes(), [0xc1, 5, 0x23, 0, 12]);
+    let location: String = sqlx::query_scalar("SELECT location FROM items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(location, "inventory");
+}
+
+#[sqlx::test]
 async fn a_late_ground_result_does_not_close_a_new_character_selection(pool: PgPool) {
     seed(&pool, "Player", "Knight", OPEN_CELL).await;
     sqlx::query("INSERT INTO characters (account_id, slot, name, class, strength, agility, vitality, energy, current_health, current_mana, map_number, position_x, position_y) SELECT account_id, 1, 'Second', class, strength, agility, vitality, energy, current_health, current_mana, map_number, position_x, position_y FROM characters WHERE name='Knight'").execute(&pool).await.unwrap();

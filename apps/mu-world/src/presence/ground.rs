@@ -229,11 +229,13 @@ impl Presence {
             .0
             .database
             .apply_ground_operation(operation, participant, |inventory, ground| {
-                played
-                    .inventory
-                    .state
-                    .lock()
-                    .is_ok_and(|state| state.matches(inventory))
+                self.economy_open()
+                    && !played.progress.stale.is_completed()
+                    && played
+                        .inventory
+                        .state
+                        .lock()
+                        .is_ok_and(|state| state.matches(inventory))
                     && ground_matches(operation, &plan.instance, ground)
             });
         let attempted = cancellable_attempt(
