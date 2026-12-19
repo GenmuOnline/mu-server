@@ -53,6 +53,14 @@ pub struct ItemAttributes {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemExpectation {
+    pub id: ItemId,
+    pub at: ItemPosition,
+    pub definition: String,
+    pub attributes: ItemAttributes,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemModification {
     pub id: ItemId,
     pub at: ItemPosition,
@@ -75,6 +83,7 @@ pub enum InventoryChange {
         account: AccountId,
         expected: SaveVersion,
     },
+    CheckItem(ItemExpectation),
     Move(ItemMove),
     Create {
         character: CharacterId,

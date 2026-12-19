@@ -13,6 +13,7 @@ pub(super) fn validate(changes: &[InventoryChange], inventories: &[StoredInvento
     let mut items = BTreeSet::new();
     let mut balances = BTreeSet::new();
     let mut versions = BTreeSet::new();
+    let mut snapshots = BTreeSet::new();
     for change in changes {
         if change.item_id().is_some_and(|id| !items.insert(id)) {
             return Err(InventoryRejection::InvalidChange);
@@ -27,6 +28,11 @@ pub(super) fn validate(changes: &[InventoryChange], inventories: &[StoredInvento
         {
             return Err(InventoryRejection::InvalidChange);
         }
+        if let InventoryChange::CheckItem(item) = change
+            && !snapshots.insert(item.id)
+        {
+            return Err(InventoryRejection::InvalidChange);
+        }
         validate_change(change, inventories)?;
     }
     Ok(())
@@ -38,7 +44,7 @@ impl InventoryChange {
             Self::Move(movement) => Some(movement.id),
             Self::Destroy { id, .. } => Some(*id),
             Self::Modify(modification) => Some(modification.id),
-            Self::Create { .. } | Self::SetZen(_) | Self::CheckVersion { .. } => None,
+            Self::Create { .. } | Self::SetZen(_) | Self::CheckVersion { .. } | Self::CheckItem(_) => None,
         }
     }
 }
@@ -47,6 +53,15 @@ fn validate_change(change: &InventoryChange, inventories: &[StoredInventory]) ->
     match change {
         InventoryChange::CheckVersion { character, .. } => {
             inventory(inventories, *character)?;
+        }
+        InventoryChange::CheckItem(expected) => {
+            if !has_valid_name(&expected.definition) || !has_valid_options(&expected.attributes.options) {
+                return Err(InventoryRejection::InvalidChange);
+            }
+            let item = item_at(inventories, expected.at, expected.id)?;
+            if item.definition != expected.definition || !same_attributes(item, &expected.attributes) {
+                return Err(InventoryRejection::StateChanged);
+            }
         }
         InventoryChange::Move(movement) => {
             if !movement.to.slot.is_in_bounds() {
@@ -106,16 +121,17 @@ fn validate_modification(change: &ItemModification, inventories: &[StoredInvento
         return Err(InventoryRejection::InvalidChange);
     }
     let item = item_at(inventories, change.at, change.id)?;
-    let same_options = item.options.len() == change.expected.options.len()
-        && change
-            .expected
-            .options
-            .iter()
-            .all(|option| item.options.contains(option));
-    if item.level != change.expected.level || item.durability != change.expected.durability || !same_options {
+    if !same_attributes(item, &change.expected) {
         return Err(InventoryRejection::StateChanged);
     }
     Ok(())
+}
+
+fn same_attributes(item: &StoredItem, expected: &super::ItemAttributes) -> bool {
+    item.level == expected.level
+        && item.durability == expected.durability
+        && item.options.len() == expected.options.len()
+        && expected.options.iter().all(|option| item.options.contains(option))
 }
 
 fn validate_balance(change: ZenChange, inventories: &[StoredInventory]) -> Result<(), InventoryRejection> {
@@ -181,7 +197,7 @@ pub(super) async fn write(
     let mut created = Vec::new();
     for change in &operation.changes {
         match change {
-            InventoryChange::CheckVersion { .. } => {}
+            InventoryChange::CheckVersion { .. } | InventoryChange::CheckItem(_) => {}
             InventoryChange::Move(movement) => move_item(connection, operation.id, *movement).await?,
             InventoryChange::Create { character, item } => {
                 created.push(insert_item(connection, operation.id, *character, item).await?);
