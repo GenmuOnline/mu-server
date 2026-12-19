@@ -285,7 +285,13 @@ En el conjunto preliminar `61daf33`, con piso, NPC, tienda, baúl y comercio int
 | 800 | 8.800 / 8.800 | 30 / 98 / 218 ms | 10,11 | 633 ms | 0 | 1,445 s |
 | 3000 | 33.000 / 33.000 | 41 / 217 / 412 ms | 34,19 | 797 ms | 0 | 6,969 s |
 
-La tasa de guardado incluye el ingreso de los jugadores. En 800 hubo 2027 revisiones confirmadas en 200,585 s y en 3000 hubo 7924 en 231,747 s. Tres intervalos completos de 30 s con 3000 jugadores registraron 1494, 1496 y 1524 escrituras. Los máximos de demora se calcularon sobre confirmaciones observadas en una ventana independiente. Después de pedir el apagado, se compararon mapa, celda y dirección de los 800 y los 3000 personajes con el último eco.
+La tasa de guardado incluye el ingreso de los jugadores. En 800 hubo 2027 revisiones confirmadas en 200,585 s y en 3000 hubo 7924 en 231,747 s. Tres intervalos completos de 30 s con 3000 jugadores registraron 1494, 1496 y 1524 escrituras. Los máximos de demora se calcularon sobre confirmaciones observadas en una ventana independiente. Después de pedir el apagado, se compararon mapa, celda y dirección de los 800 y los 3000 personajes con el último eco. La carga ejecuta movimiento de forma espaciada y deja las ventanas de economía sin actividad.
+
+Sobre la integración `a2cd1bb`, los 800 jugadores entraron y cotejaron 8.800 pasos sin desconexiones inesperadas. Los percentiles p50, p95 y p99 del movimiento fueron 34,60, 200,64 y 478,89 ms. Se observaron 2050 revisiones en 208,571 s (9,829 por segundo), una demora máxima de escritura confirmada de 763,40 ms y un vaciado de 1,726 s. La lectura final cotejó las 800 posiciones.
+
+En la primera corrida de 3000 sobre `a2cd1bb`, entraron los 3000 y coincidieron los ecos de los 32.995 pasos enviados. Quedaron cinco de los 33.000 pasos programados sin enviar. El arnés terminó el proceso al vencer sus 20 s de espera del apagado, frente al plazo de 60 s del servidor. Esa corrida quedó sin una medición de vaciado completo y sin cotejo final de posiciones.
+
+En la repetición sobre el mismo commit, entraron los 3000 y coincidieron los 32.955 pasos enviados, sin desconexiones inesperadas. Los percentiles p50, p95 y p99 de esos pasos fueron 51,26, 280,52 y 628,16 ms. Se observaron 8067 revisiones en 305,945 s (26,368 por segundo), con una demora máxima de escritura confirmada de 1188,25 ms. El pedido de apagado completó en 18,455 s y se cotejaron las 3000 posiciones. Los registros muestran que las conexiones se cerraron en los primeros 0,902 s y que las últimas escrituras de posición y eliminación de sesiones ocurrieron unos 18,2 s después del aviso de apagado. Faltaron 45 pasos programados. El arnés actualizado exige el total previsto y conserva el final del registro si vence su espera de apagado.
 
 ### Espacio de historial y recibos en una tienda
 
@@ -309,9 +315,16 @@ Desde el inicio de PostgreSQL hasta observar el guardado final pasaron 2,915 s. 
 
 ### Cortes durante transferencias
 
-Las pruebas de tienda y piso cortaron el proceso descartable de `mu-world` y comprobaron el estado al reiniciar. En tienda se verificó una compra detenida antes de escribir, otra con las escrituras realizadas dentro de la transacción y una compra confirmada. El proceso que esperaba insertar el recibo tenía los bloqueos de escritura de ítems, Zen e historial. Tras el corte previo a confirmar, volvieron el saldo y la mochila originales. Después de confirmar, persistieron el UUID de la compra, el débito y el mismo recibo. En piso se verificaron los cortes antes y después de tirar y levantar, la purga de la corrida anterior y los UUID de los recibos vinculados al historial.
+Las pruebas cortan el proceso descartable de `mu-world` y comparan la base y el cliente al reiniciar.
 
-En comercio, los cortes del mundo antes y después de confirmar pasaron en los dos modos de compilación sobre `2a9be9d`. El reinicio controlado de PostgreSQL durante un comercio también pasó en ambos modos. Antes de detener PostgreSQL, la escritura del recibo esperaba mientras la transacción tenía los bloqueos de escritura de ambas partes. Con el mismo volumen al volver la base, los dos personajes conservaron ítems, opciones y Zen originales. Se comprobó la ausencia de un recibo e historial de transferencia antes del reingreso y de nuevo después de reiniciar el mundo.
+- **Tienda.** Se corta una compra antes de escribir, con las escrituras ejecutadas dentro de la transacción y después de confirmar. En el segundo corte, el proceso que espera insertar el recibo ya tiene los bloqueos de escritura de ítems, Zen e historial. Antes de confirmar se conservan el saldo y la mochila originales. Después persisten el UUID de la compra, el débito y el mismo recibo.
+- **Piso.** Se corta antes y después de tirar y levantar. Se verifica el único dueño de cada ítem que sobrevivió, la limpieza de la corrida anterior y la relación entre los UUID de los recibos y el historial.
+- **Baúl.** Se corta antes de confirmar un depósito y después de confirmar un retiro, tanto para un ítem con opciones como para Zen. Se comprueban los objetos, el saldo del personaje, el baúl extra seleccionado, la tarifa de retiro y el aislamiento del baúl principal.
+- **Comercio.** Se corta antes y después de confirmar un intercambio. Se cotejan los dos inventarios, opciones, saldos, historial y recibo al volver a entrar.
+
+También se detuvo y arrancó PostgreSQL durante un comercio sobre `8fc0eb7`, con y sin las características por defecto. Antes de detener la base, la escritura del recibo esperaba mientras la transacción tenía los bloqueos de escritura de ambas partes. Con el mismo volumen al volver la base, los dos personajes conservaron ítems, opciones y Zen originales. Se comprobó la ausencia de un recibo e historial de transferencia antes del reingreso y de nuevo después de reiniciar el mundo.
+
+La prueba de consumo y entrega usa una operación de inventario con un material, un resultado y un débito de Zen. Se termina su backend descartable de PostgreSQL mientras espera grabar el recibo, después de tomar los bloqueos de escritura. El material y el Zen siguen en su estado original, sin recibo ni historial de la operación. Un reintento con el mismo identificador completa el consumo y la entrega una sola vez. Se termina la nueva conexión después de recibir la confirmación y se recuperan el UUID del objeto, sus opciones, el saldo y el historial asociado al mismo recibo. La prueba ejercita la transacción de almacenamiento. La mezcla jugable queda en la etapa 5.
 
 En los cortes posteriores a confirmar, la prueba deja sin leer las respuestas del mundo. Pueden haber quedado en la memoria del socket. Las comprobaciones de PostgreSQL y del reingreso indican qué quedó guardado.
 
