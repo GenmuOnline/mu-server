@@ -25,6 +25,22 @@ pub struct PublishedGroundItem {
     pub(crate) duration: Duration,
 }
 
+impl PublishedGroundItem {
+    pub fn new(
+        bytes: [u8; 7],
+        instance: game::items::ItemInstance,
+        lifetime: tokio_util::sync::CancellationToken,
+        duration: Duration,
+    ) -> Self {
+        Self {
+            bytes,
+            instance,
+            lifetime,
+            duration,
+        }
+    }
+}
+
 pub(super) struct GroundInstance {
     item: PublishedGroundItem,
     expires_at: Instant,

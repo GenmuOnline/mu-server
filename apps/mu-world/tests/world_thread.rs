@@ -4,7 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use game::{Arrival, Cell, ClassKey, Direction, MapNumber, MapRules, Path, PlayerId, Terrain, World};
-use mu_world::world_thread::{ConnectionIdentity, PlayerPosition, ToWorld, WorldHandle, WorldLimits, spawn_world};
+use mu_world::world_thread::{
+    ConnectionIdentity, GroundDropCompletion, PlayerPosition, PublishedGroundItem, ToWorld, WorldHandle, WorldLimits,
+    spawn_world,
+};
 use protocol::{Packet, Plain, TextEncoding};
 use runtime::{CloseReason, Flow, Limits, Outbox, Service, Session, Stats, Transport};
 use tokio::io::AsyncReadExt;
@@ -54,7 +57,10 @@ async fn a_ground_reservation_holds_only_its_players_movement_until_released() {
         .unwrap();
     server.world.send(ToWorld::Time(Duration::from_millis(50))).unwrap();
     assert_eq!(server.world.position(alice).await.unwrap().facing, Direction::South);
-    assert!(server.world.finish_ground_drop(held.reservation, None).await);
+    assert_eq!(
+        server.world.finish_ground_drop(held.reservation, None).await,
+        Some(GroundDropCompletion::Cancelled)
+    );
     server.stop().await;
 }
 
@@ -77,12 +83,11 @@ async fn ground_packets_follow_confirmed_drop_and_pickup() {
         durability: 20,
         options: Default::default(),
     };
-    assert!(
-        server
-            .world
-            .finish_ground_drop(drop.reservation, Some(([1; 7], instance)))
-            .await
-    );
+    let item = PublishedGroundItem::new([1; 7], instance, CancellationToken::new(), Duration::from_secs(120));
+    assert!(matches!(
+        server.world.finish_ground_drop(drop.reservation, Some(item)).await,
+        Some(GroundDropCompletion::Published(_))
+    ));
     let appearance = read_bytes(&mut bob_socket, 16).await;
     assert_eq!(&appearance[..9], &[0xc2, 0, 16, 0x20, 1, 0x80, 0, 141, 74]);
     read_bytes(&mut alice_socket, 16).await;
@@ -146,7 +151,10 @@ async fn a_valid_ground_reservation_tells_the_walker_where_it_stopped() {
         .unwrap();
     assert_eq!(read_bytes(&mut socket, 8).await, movement(1, 0x30));
     server.world.release_ground_movement(alice, lease.movement).unwrap();
-    assert!(server.world.finish_ground_drop(lease.reservation, None).await);
+    assert_eq!(
+        server.world.finish_ground_drop(lease.reservation, None).await,
+        Some(GroundDropCompletion::Cancelled)
+    );
     server.stop().await;
 }
 
