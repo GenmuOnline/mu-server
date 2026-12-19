@@ -294,7 +294,15 @@ El total incluye los índices. En esta muestra representa 737,28 bytes por opera
 
 En `4b19580` se detuvo PostgreSQL 18.7 y se lo inició con el mismo contenedor y volumen desechables. Antes del corte, la posición confirmada era mapa 0, celda (179, 116) y dirección 7. Con el proceso PostgreSQL detenido, el mundo devolvió el eco de movimiento hasta (180, 116), dejó la salida pendiente y respondió a un nuevo ingreso que la base no estaba disponible.
 
-Desde el inicio de PostgreSQL hasta observar el guardado final pasaron 2,915 s. PostgreSQL confirmó la celda (180, 116), dirección 7, revisión 2 y cero sesiones antes de que el personaje volviera a entrar. El reingreso conservó esa posición y revisión. El resultado corresponde a una salida durante un reinicio controlado de PostgreSQL. Queda probar el reinicio con un comercio en curso.
+Desde el inicio de PostgreSQL hasta observar el guardado final pasaron 2,915 s. PostgreSQL confirmó la celda (180, 116), dirección 7, revisión 2 y cero sesiones antes de que el personaje volviera a entrar. El reingreso conservó esa posición y revisión. La misma prueba en una compilación de lanzamiento sin las características por defecto pasó en otra corrida, con un tiempo observado de 1,512 s.
+
+### Cortes durante transferencias
+
+Las pruebas de tienda y piso cortaron el proceso descartable de `mu-world` y comprobaron el estado al reiniciar. En tienda se verificó una compra detenida antes de escribir, otra con las escrituras realizadas dentro de la transacción y una compra confirmada. El proceso que esperaba insertar el recibo tenía los bloqueos de escritura de ítems, Zen e historial. Tras el corte previo a confirmar, volvieron el saldo y la mochila originales. Después de confirmar, persistieron el UUID de la compra, el débito y el mismo recibo. En piso se verificaron los cortes antes y después de tirar y levantar, la purga de la corrida anterior y los UUID de los recibos vinculados al historial.
+
+En comercio, los cortes del mundo antes y después de confirmar pasaron en los dos modos de compilación sobre `2a9be9d`. El reinicio controlado de PostgreSQL durante un comercio también pasó en ambos modos. Antes de detener PostgreSQL, la escritura del recibo esperaba mientras la transacción tenía los bloqueos de escritura de ambas partes. Con el mismo volumen al volver la base, los dos personajes conservaron ítems, opciones y Zen originales. Se comprobó la ausencia de un recibo e historial de transferencia antes del reingreso y de nuevo después de reiniciar el mundo.
+
+En los cortes posteriores a confirmar, la prueba deja sin leer las respuestas del mundo. Pueden haber quedado en la memoria del socket. Las comprobaciones de PostgreSQL y del reingreso indican qué quedó guardado.
 
 ### Anillos del guerrero
 
