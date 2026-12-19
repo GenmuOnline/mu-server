@@ -1,6 +1,7 @@
 use storage::{
-    StorageError, VaultContentsLoad, VaultOpen, VaultOperation, VaultOperationResult, VaultOperationSnapshot,
-    VaultPinChangeResult, VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition, VaultSelection,
+    GuardedVaultPinCheck, GuardedVaultPinRequest, StorageError, VaultContentsLoad, VaultOpen, VaultOperation,
+    VaultOperationRecovery, VaultOperationResult, VaultOperationSnapshot, VaultPinChangeResult, VaultPinCheckResult,
+    VaultPosition, VaultSelection,
 };
 
 use super::PresenceSession;
@@ -34,20 +35,44 @@ impl PresenceSession {
             .await
     }
 
-    pub(crate) async fn check_vault_pin(&self, check: VaultPinCheck) -> Result<VaultPinCheckResult, StorageError> {
+    pub(crate) async fn check_vault_pin_guarded(
+        &self,
+        authorization: GuardedVaultPinCheck,
+        still_current: impl FnOnce() -> bool + Send + 'static,
+    ) -> Result<VaultPinCheckResult, StorageError> {
         let database = self.presence.0.database.clone();
         let (run, token) = (self.run_id(), self.token());
-        self.write_character(async move { database.check_vault_pin(run, token, check).await })
-            .await
+        self.write_character(async move {
+            database
+                .check_vault_pin_guarded(run, token, authorization, still_current)
+                .await
+        })
+        .await
     }
 
-    pub(crate) async fn update_vault_pin(
+    pub(crate) async fn update_vault_pin_guarded(
         &self,
-        request: VaultPinRequest,
+        authorization: GuardedVaultPinRequest,
+        still_current: impl FnOnce() -> bool + Send + 'static,
     ) -> Result<VaultPinChangeResult, StorageError> {
         let database = self.presence.0.database.clone();
         let (run, token) = (self.run_id(), self.token());
-        self.write_character(async move { database.update_vault_pin(run, token, request).await })
+        self.write_character(async move {
+            database
+                .update_vault_pin_guarded(run, token, authorization, still_current)
+                .await
+        })
+        .await
+    }
+
+    pub(crate) async fn recover_vault_operation(
+        &self,
+        operation: &VaultOperation,
+    ) -> Result<VaultOperationRecovery, StorageError> {
+        self.presence
+            .0
+            .database
+            .recover_vault_operation(self.account_id(), operation)
             .await
     }
 

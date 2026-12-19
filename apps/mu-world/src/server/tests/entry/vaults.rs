@@ -146,9 +146,7 @@ async fn zen_deposits_and_withdrawals_use_the_selected_vault_and_charge_the_obse
 }
 
 #[sqlx::test]
-async fn vault_pin_actions_unlock_and_set_pin_with_verified_personal_code(
-    pool: PgPool,
-) -> TestResult<()> {
+async fn vault_pin_actions_unlock_and_set_pin_with_verified_personal_code(pool: PgPool) -> TestResult<()> {
     let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
     let mut traveler = login(address, "Player", 1).await;
     send(&mut traveler, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
@@ -172,6 +170,17 @@ async fn vault_pin_actions_unlock_and_set_pin_with_verified_personal_code(
     )
     .await;
     assert_pin_reply(&mut traveler, 0).await?;
+    send(
+        &mut traveler,
+        VaultPinAction {
+            action: 1,
+            pin: 4321,
+            personal_code: b"7654321\0\0\0".to_vec(),
+        }
+        .write()?,
+    )
+    .await;
+    assert_pin_reply(&mut traveler, 0x0d).await?;
     send(
         &mut traveler,
         VaultPinAction {
@@ -258,7 +267,7 @@ async fn vault_item_withdrawal_keeps_the_uuid_validates_layout_and_charges_the_f
     assert_eq!(moved.slot, 12);
     assert_eq!(moved.item, item_bytes);
     assert_zen_reply(&mut traveler, 1, 96, 0).await?;
-    let item: (String, Option<i64>, Option<i16>, Option<i64>, i64) =
+    let item: (String, Option<i64>, Option<i16>, Option<i64>, i32) =
         sqlx::query_as("SELECT id::text, character_id, slot, vault_id, durability FROM items WHERE id = $1::uuid")
             .bind(&item_id)
             .fetch_one(&pool)
