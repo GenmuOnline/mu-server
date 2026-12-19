@@ -16,7 +16,7 @@ use tracing::warn;
 use super::{Link, Played, Playing, Presence, PresenceSession, SessionToken, database_deadline};
 use crate::character_inventory::{CharacterInventory, GroundRequestKind, item_instance};
 use crate::profile::items::{Item, inventory_bytes};
-use crate::world_thread::{GroundDropLease, GroundPickupLease};
+use crate::world_thread::{GroundDropLease, GroundPickupLease, PublishedGroundItem};
 
 #[derive(Clone)]
 enum Request {
@@ -355,7 +355,7 @@ impl Presence {
                 .await
             }
             GroundReconciliation::IdConflict | GroundReconciliation::Replaced => {
-                let _ = self.settle_ground(pending.lease, &pending.plan, false, false).await;
+                let _ = self.settle_ground(pending.lease, &pending.plan, false, false, None).await;
                 invalidate_inventory(played);
                 (Flow::Close(CloseReason::Refused), true)
             }
@@ -383,7 +383,7 @@ impl Presence {
     }
 
     async fn uncommitted_ground(&self, played: &Played, request: &Request, pending: PendingGround) -> (Flow, bool) {
-        if self.settle_ground(pending.lease, &pending.plan, false, false).await {
+        if self.settle_ground(pending.lease, &pending.plan, false, false, None).await {
             return (request.refused(), false);
         }
         invalidate_inventory(played);
@@ -417,7 +417,16 @@ impl Presence {
             Lease::PickUp(_) => !here,
         };
         let publish_here = here && (!matches!(&lease, Lease::Drop(_)) || exact);
-        let settled = self.settle_ground(lease, &plan, applied, publish_here).await;
+        let expiration = match &lease {
+            Lease::Drop(drop) if applied && publish_here => Some((drop.reservation, CancellationToken::new())),
+            _ => None,
+        };
+        let settled = self
+            .settle_ground(lease, &plan, applied, publish_here, expiration.as_ref().map(|(_, token)| token))
+            .await;
+        if settled && let Some((reservation, lifetime)) = expiration {
+            self.schedule_ground_expiration(operation, reservation, lifetime);
+        }
         if projected.is_none() || !settled || (applied && (!coherent || !inventory_matches)) {
             invalidate_inventory(played);
             return (Flow::Close(CloseReason::Refused), true);
@@ -442,10 +451,14 @@ impl Presence {
         Some(unchanged)
     }
 
-    async fn settle_ground(&self, lease: Lease, plan: &ItemPlan, applied: bool, here: bool) -> bool {
+    async fn settle_ground(&self, lease: Lease, plan: &ItemPlan, applied: bool, here: bool, lifetime: Option<&CancellationToken>) -> bool {
         match lease {
             Lease::Drop(lease) => {
-                let item = (applied && here).then(|| (plan.bytes, plan.instance.clone()));
+                let item = lifetime.map(|lifetime| PublishedGroundItem {
+                    bytes: plan.bytes,
+                    instance: plan.instance.clone(),
+                    lifetime: lifetime.clone(),
+                });
                 self.0.world.finish_ground_drop(lease.reservation, item).await
             }
             Lease::PickUp(lease) => {

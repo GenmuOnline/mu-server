@@ -1,6 +1,7 @@
 mod creation;
 mod cuts;
 mod ground;
+mod ground_expiry;
 mod heartbeats;
 mod inventory;
 mod jobs;
@@ -46,6 +47,7 @@ use self::probe::Answer;
 
 #[derive(Clone, Copy)]
 pub(crate) struct PresenceLimits {
+    pub(crate) ground_lifetime: Duration,
     pub(crate) ping_wait: Duration,
     pub(crate) save_interval: Duration,
     pub(crate) world_stale_after: Duration,
@@ -113,6 +115,7 @@ struct WorldPresence {
     cuts: Arc<Cuts>,
     jobs: Jobs,
     shutdown_writes: Semaphore,
+    expiry_writes: Semaphore,
     heartbeats: Heartbeats,
     world_taken: Once,
     simulation_lost: CancellationToken,
@@ -145,6 +148,7 @@ impl Presence {
             cuts: Arc::default(),
             jobs,
             shutdown_writes: Semaphore::new(connections),
+            expiry_writes: Semaphore::new(1),
             world_taken: Once::new(),
             simulation_lost: CancellationToken::new(),
         }))
