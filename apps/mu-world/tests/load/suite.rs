@@ -176,6 +176,8 @@ pub(super) async fn steady_save_case(pool: PgPool, players: usize, steps: u32) -
     let validation = Validation {
         healthy,
         players,
+        scheduled_readers: scenario.players - scenario.nonreading,
+        steps_per_reader: scenario.steps,
         periodic_writes,
         lag_samples,
         require_periodic: steps > 1,
@@ -198,12 +200,21 @@ fn steady_scenario(players: usize, steps: u32) -> Scenario {
 struct Validation {
     healthy: bool,
     players: usize,
+    scheduled_readers: usize,
+    steps_per_reader: u32,
     periodic_writes: i64,
     lag_samples: usize,
     require_periodic: bool,
 }
 
 async fn validate_run(pool: &PgPool, observed: &Observed, validation: Validation) {
+    if let Err(message) = validate_sent_steps(
+        observed.reading.sent,
+        validation.scheduled_readers,
+        validation.steps_per_reader,
+    ) {
+        panic!("{message}");
+    }
     if validation.healthy && observed.reading.final_cells.len() == validation.players {
         verify_final_positions(pool, &observed.reading.final_cells).await;
     } else {
@@ -221,6 +232,20 @@ async fn validate_run(pool: &PgPool, observed: &Observed, validation: Validation
     if validation.require_periodic {
         assert!(validation.periodic_writes > 0, "no committed periodic revisions");
         assert!(validation.lag_samples > 0, "no periodic lateness samples");
+    }
+}
+
+fn validate_sent_steps(sent: usize, readers: usize, steps_per_reader: u32) -> Result<(), String> {
+    let expected = usize::try_from(steps_per_reader)
+        .ok()
+        .and_then(|steps| readers.checked_mul(steps))
+        .ok_or_else(|| "scheduled movement step count exceeds usize".to_owned())?;
+    if sent == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "movement steps sent={sent}, expected={expected} ({readers} readers × {steps_per_reader} scheduled steps each)"
+        ))
     }
 }
 
@@ -615,6 +640,15 @@ mod tests {
 
     use super::*;
     use crate::player::Phase;
+
+    #[test]
+    fn missing_scheduled_steps_report_the_reader_and_step_counts() {
+        assert_eq!(
+            validate_sent_steps(11, 3, 4).unwrap_err(),
+            "movement steps sent=11, expected=12 (3 readers × 4 scheduled steps each)"
+        );
+        assert!(validate_sent_steps(12, 3, 4).is_ok());
+    }
 
     #[tokio::test]
     async fn missing_echo_is_reported_as_unhealthy_before_drain() {
