@@ -1,0 +1,143 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT characters.id AS character_id, characters.zen,\n                  characters.has_items_locked OR accounts.has_items_locked AS \"has_items_locked!\",\n                  items.id AS \"item_id?\", items.location AS \"location?\", items.slot AS \"slot?\",\n                  items.definition AS \"definition?\", items.level AS \"level?\", items.durability AS \"durability?\",\n                  item_options.definition AS \"option_definition?\", item_options.rank AS \"option_rank?\"\n           FROM characters\n           JOIN accounts ON accounts.id = characters.account_id\n           LEFT JOIN items ON items.character_id = characters.id\n           LEFT JOIN item_options ON item_options.item_id = items.id\n           WHERE characters.id = ANY($1) AND characters.deleted_at IS NULL\n           ORDER BY characters.id, items.location, items.slot, item_options.definition",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "character_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "zen",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "zen"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "has_items_locked!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "item_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "location?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "location"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "slot?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "slot"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "definition?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "definition"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "level?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "level"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "durability?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "durability"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "option_definition?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "item_options",
+            "name": "definition"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "option_rank?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "item_options",
+            "name": "rank"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3fb76653c7876c553e94e812f67fb99eda06ee38dba0c68f17bf867316008219"
+}

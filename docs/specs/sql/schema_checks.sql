@@ -16,9 +16,11 @@ INSERT INTO accounts (login_name, password_hash) VALUES ('ana', '$argon2id$x'), 
 INSERT INTO characters (account_id, slot, name, class, strength, agility, vitality, energy, current_health, current_mana, map_number, position_x, position_y)
 SELECT a, s, n, 'dark_knight', 28, 20, 25, 10, 110, 20, 0, 130, 130 FROM (VALUES (1, 0, 'Ana'), (1, 1, 'AnaDos'), (2, 0, 'Beto')) v(a, s, n);
 INSERT INTO vaults (account_id) VALUES (1);
-INSERT INTO items (id, character_id, slot, definition, durability) VALUES
-    ('00000000-0000-7000-8000-000000000001', 1, 0, 'katana', 27), ('00000000-0000-7000-8000-000000000002', 1, 1, 'blade', 30), ('00000000-0000-7000-8000-000000000003', 3, 0, 'dragon_helm', 40);
-INSERT INTO item_options (item_id, definition) VALUES ('00000000-0000-7000-8000-000000000001', 'luck');
+INSERT INTO items (id, character_id, location, slot, definition, level, durability) VALUES
+    ('00000000-0000-7000-8000-000000000001', 1, 'inventory', 0, 'katana', 0, 27),
+    ('00000000-0000-7000-8000-000000000002', 1, 'inventory', 1, 'blade', 0, 30),
+    ('00000000-0000-7000-8000-000000000003', 3, 'inventory', 0, 'dragon_helm', 0, 40);
+INSERT INTO item_options (item_id, definition, rank) VALUES ('00000000-0000-7000-8000-000000000001', 'luck', 1);
 
 \echo '-- accepts'
 BEGIN;      -- swap two items
@@ -30,9 +32,7 @@ SET CONSTRAINTS ALL DEFERRED;
 UPDATE items SET character_id = 3, slot = 0 WHERE id = '00000000-0000-7000-8000-000000000002';
 UPDATE items SET character_id = 1, slot = 0 WHERE id = '00000000-0000-7000-8000-000000000003';
 COMMIT;
-UPDATE items SET character_id = NULL, slot = NULL WHERE id = '00000000-0000-7000-8000-000000000001';        -- drop
-UPDATE items SET character_id = 3, slot = 5 WHERE id = '00000000-0000-7000-8000-000000000001';              -- someone else picks it up
-UPDATE items SET character_id = NULL, vault_id = 1, slot = 0 WHERE id = '00000000-0000-7000-8000-000000000001';   -- into the vault
+UPDATE items SET location = 'equipment', slot = 0 WHERE id = '00000000-0000-7000-8000-000000000001';
 DO $$ BEGIN ASSERT (SELECT count(*) FROM items) = 3 AND (SELECT count(*) FROM item_options) = 1, 'an item or its option was lost'; END $$;
 BEGIN;      -- create a guild with its master
 INSERT INTO guilds (name, master_character_id, emblem) VALUES ('Wolves', 1, decode(repeat('00', 32), 'hex'));
@@ -46,7 +46,7 @@ DO $$ DECLARE d timestamptz; BEGIN
         ASSERT (SELECT sum(value) FROM account_grants WHERE account_id = 1 AND attribute = 'vip' AND starts_at <= d AND (expires_at IS NULL OR expires_at > d)) = 1, 'renewing raised or interrupted the level';
     END LOOP;
 END $$;
-\echo 'swap, trade, drop, pick up, store in the vault, create a guild, leave a guild, renew VIP'
+\echo 'swap, move between characters, equip, create a guild, leave a guild, renew VIP'
 
 BEGIN;
 UPDATE characters SET deleted_at = now(), slot = NULL WHERE id = 1;
@@ -56,19 +56,21 @@ ROLLBACK;
 \echo 'reuse the slot of a deleted character'
 
 \echo '-- rejects'
-SELECT pg_temp.must_fail('two items in the same slot', $q$INSERT INTO items (id, character_id, slot, definition, durability) VALUES (gen_random_uuid(), 3, 0, 'kris', 1)$q$, '23505');
-SELECT pg_temp.must_fail('an item in two places', $q$UPDATE items SET character_id = 1 WHERE vault_id = 1$q$, '23514');
-SELECT pg_temp.must_fail('an owned item without a slot', $q$UPDATE items SET slot = NULL WHERE vault_id = 1$q$, '23514');
-SELECT pg_temp.must_fail('an item on the ground with a slot', $q$UPDATE items SET vault_id = NULL WHERE vault_id = 1$q$, '23514');
-SELECT pg_temp.must_fail('inserting the same item twice', $q$INSERT INTO items (id, definition, durability) VALUES ('00000000-0000-7000-8000-000000000001', 'kris', 1)$q$, '23505');
-SELECT pg_temp.must_fail('an item named by its number', $q$INSERT INTO items (id, definition, durability) VALUES (gen_random_uuid(), '0-3', 1)$q$, '23514');
-SELECT pg_temp.must_fail('the same option twice', $q$INSERT INTO item_options (item_id, definition) VALUES ('00000000-0000-7000-8000-000000000001', 'luck')$q$, '23505');
+SELECT pg_temp.must_fail('two items in the same slot', $q$INSERT INTO items (character_id, location, slot, definition, level, durability) VALUES (3, 'inventory', 0, 'kris', 0, 1)$q$, '23505');
+SELECT pg_temp.must_fail('an item on the floor', $q$UPDATE items SET location = 'floor' WHERE character_id = 1$q$, '23514');
+SELECT pg_temp.must_fail('an item without a slot', $q$UPDATE items SET slot = NULL WHERE character_id = 1$q$, '23502');
+SELECT pg_temp.must_fail('an item without an owner', $q$UPDATE items SET character_id = NULL WHERE character_id = 1$q$, '23502');
+SELECT pg_temp.must_fail('inserting the same item twice', $q$INSERT INTO items (id, character_id, location, slot, definition, level, durability) VALUES ('00000000-0000-7000-8000-000000000001', 1, 'inventory', 42, 'kris', 0, 1)$q$, '23505');
+SELECT pg_temp.must_fail('an item identified by UUIDv4', $q$INSERT INTO items (id, character_id, location, slot, definition, level, durability) VALUES (gen_random_uuid(), 1, 'inventory', 42, 'kris', 0, 1)$q$, '23514');
+SELECT pg_temp.must_fail('an item named by its number', $q$INSERT INTO items (character_id, location, slot, definition, level, durability) VALUES (1, 'inventory', 42, '0-3', 0, 1)$q$, '23514');
+SELECT pg_temp.must_fail('the same option twice', $q$INSERT INTO item_options (item_id, definition, rank) VALUES ('00000000-0000-7000-8000-000000000001', 'luck', 1)$q$, '23505');
 SELECT pg_temp.must_fail('negative zen', $q$UPDATE characters SET zen = -1 WHERE id = 1$q$, '23514');
 SELECT pg_temp.must_fail('same name with different case', $q$UPDATE characters SET name = 'ANA' WHERE id = 3$q$, '23505');
 SELECT pg_temp.must_fail('a name ending in a space', $q$UPDATE characters SET name = 'Ana ' WHERE id = 1$q$, '23514');
 SELECT pg_temp.must_fail('a plain-text password', $q$UPDATE accounts SET password_hash = '1234' WHERE id = 1$q$, '23514');
-SELECT pg_temp.must_fail('deleting a member of a guild', $q$INSERT INTO guild_members (character_id, guild_id) VALUES (3, 1); DELETE FROM characters WHERE id = 3$q$, '23503');
-SELECT pg_temp.must_fail('deleting the master of a guild', $q$DELETE FROM characters WHERE id = 1$q$, '23503');
+SELECT pg_temp.must_fail('deleting a character who still owns an item', $q$DELETE FROM characters WHERE id = 3$q$, '23001');
+SELECT pg_temp.must_fail('deleting a member of a guild', $q$DELETE FROM items WHERE character_id = 3; INSERT INTO guild_members (character_id, guild_id) VALUES (3, 1); DELETE FROM characters WHERE id = 3$q$, '23503');
+SELECT pg_temp.must_fail('deleting the master of a guild', $q$DELETE FROM items WHERE character_id = 1; DELETE FROM characters WHERE id = 1$q$, '23503');
 SELECT pg_temp.must_fail('removing the master from its guild', $q$DELETE FROM guild_members WHERE character_id = 1$q$, '23503');
 SELECT pg_temp.must_fail('a master who is not a member', $q$UPDATE guilds SET master_character_id = 2$q$, '23503');
 SELECT pg_temp.must_fail('a guild without members', $q$INSERT INTO guilds (name, master_character_id, emblem) VALUES ('Bears', 2, decode(repeat('00', 32), 'hex'))$q$, '23503');

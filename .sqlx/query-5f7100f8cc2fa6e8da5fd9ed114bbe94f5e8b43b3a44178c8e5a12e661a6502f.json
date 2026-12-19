@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, save_version, name, class, level, experience, unspent_stat_points, strength, agility, vitality, energy,\n                    command, current_health, current_mana, zen, map_number, position_x, position_y, facing_direction,\n                    reputation, is_blocked\n             FROM characters\n             WHERE account_id = $1 AND lower(name) = lower($2) AND deleted_at IS NULL",
+  "query": "SELECT characters.id, save_version, name, class, level, experience, unspent_stat_points,\n                      strength, agility, vitality, energy, command, current_health, current_mana, zen,\n                      map_number, position_x, position_y, facing_direction, reputation, is_blocked,\n                      characters.has_items_locked OR accounts.has_items_locked AS \"has_items_locked!\"\n               FROM characters\n               JOIN accounts ON accounts.id = characters.account_id\n               WHERE account_id = $1 AND lower(name) = lower($2) AND deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -233,6 +233,12 @@
             "name": "is_blocked"
           }
         }
+      },
+      {
+        "ordinal": 21,
+        "name": "has_items_locked!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -262,8 +268,9 @@
       false,
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "6c26dfb2d81cf979f6795c9985a9ed9460f82fe08e7f9261a78da49abe14a2e7"
+  "hash": "5f7100f8cc2fa6e8da5fd9ed114bbe94f5e8b43b3a44178c8e5a12e661a6502f"
 }

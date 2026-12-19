@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SET CONSTRAINTS items_character_location_slot_key DEFERRED",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "656d0734fd6df8c90621c7daa837d78dc43a1c3b555b7c8e294d959c2d520601"
+}

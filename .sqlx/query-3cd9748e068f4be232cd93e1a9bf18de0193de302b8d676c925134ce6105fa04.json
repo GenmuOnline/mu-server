@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO item_options (item_id, definition, rank) SELECT $1, definition, rank\n         FROM unnest($2::text[], $3::smallint[]) AS options(definition, rank)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "Int2Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3cd9748e068f4be232cd93e1a9bf18de0193de302b8d676c925134ce6105fa04"
+}

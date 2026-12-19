@@ -1,0 +1,414 @@
+use sqlx::PgPool;
+
+use crate::characters::tests::{account, create};
+use crate::{
+    CharacterId, Database, InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant,
+    InventoryReconciliation, InventoryRecovery, InventoryRejection, InventoryResult, ItemAttributes, ItemId,
+    ItemModification, ItemMove, ItemPosition, ItemSlot, NewItem, StorageError, StoredItemOption, ZenChange,
+};
+
+const HAND: ItemSlot = ItemSlot::Equipment(0);
+const BAG: ItemSlot = ItemSlot::Inventory(0);
+
+async fn playing(database: &Database) -> InventoryParticipant {
+    let owner = account(database, "tester").await;
+    let (world, run) = super::start_world(database, 0).await;
+    let token = super::open(database, owner, world).await;
+    let character = create(database, owner, "Anna", 5).await.id;
+    super::select_character(database, token, Some(character)).await;
+    let player = InventoryParticipant { character, run, token };
+    let seed = InventoryOperation {
+        id: database.new_operation_id().await.unwrap(),
+        changes: [HAND, BAG]
+            .into_iter()
+            .map(|slot| InventoryChange::Create {
+                character,
+                item: kris(slot),
+            })
+            .collect(),
+    };
+    let InventoryResult::Resolved(InventoryOutcome::Applied { created }) =
+        database.apply_inventory_operation(&seed, &[player]).await.unwrap()
+    else {
+        panic!("could not create the initial items");
+    };
+    assert_eq!(created.len(), 2);
+    assert!(
+        created
+            .iter()
+            .all(|id| uuid::Uuid::from_u128(id.as_u128()).get_version_num() == 7)
+    );
+    player
+}
+
+fn kris(slot: ItemSlot) -> NewItem {
+    NewItem {
+        slot,
+        definition: "kris".to_owned(),
+        level: 0,
+        durability: 20,
+        options: vec![StoredItemOption {
+            definition: "luck".to_owned(),
+            rank: 1,
+        }],
+    }
+}
+
+async fn swap(database: &Database, character: CharacterId) -> InventoryOperation {
+    let inventory = database.load_inventory(character).await.unwrap().unwrap();
+    let changes = inventory
+        .items
+        .into_iter()
+        .map(|item| {
+            let destination = if item.slot == HAND { BAG } else { HAND };
+            InventoryChange::Move(ItemMove {
+                id: item.id,
+                from: ItemPosition {
+                    character,
+                    slot: item.slot,
+                },
+                to: ItemPosition {
+                    character,
+                    slot: destination,
+                },
+            })
+        })
+        .collect();
+    InventoryOperation {
+        id: database.new_operation_id().await.unwrap(),
+        changes,
+    }
+}
+
+#[sqlx::test]
+async fn simultaneous_retries_swap_the_original_item_rows_once(pool: PgPool) {
+    let database = Database { pool };
+    let player = playing(&database).await;
+    let before = database.load_inventory(player.character).await.unwrap().unwrap();
+    let operation = swap(&database, player.character).await;
+    let participants = [player];
+
+    let (first, retry) = tokio::join!(
+        database.apply_inventory_operation(&operation, &participants),
+        database.apply_inventory_operation(&operation, &participants),
+    );
+
+    let confirmed = InventoryResult::Resolved(InventoryOutcome::Applied { created: vec![] });
+    assert_eq!(first.unwrap(), confirmed);
+    assert_eq!(retry.unwrap(), confirmed);
+    let after = database.load_inventory(player.character).await.unwrap().unwrap();
+    assert_eq!(after.items.len(), 2);
+    for old in before.items {
+        let new = after.items.iter().find(|item| item.id == old.id).unwrap();
+        assert_ne!(new.slot, old.slot);
+        assert_eq!(new.options, old.options);
+    }
+    let history = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM item_history_entries WHERE operation_id = $1")
+        .bind(operation.id.0)
+        .fetch_one(&database.pool)
+        .await
+        .unwrap();
+    assert_eq!(history, 2);
+}
+
+#[sqlx::test]
+async fn an_occupied_destination_rolls_back_the_balance_and_keeps_its_rejection(pool: PgPool) {
+    let database = Database { pool };
+    let player = playing(&database).await;
+    let before = database.load_inventory(player.character).await.unwrap().unwrap();
+    let mut operation = swap(&database, player.character).await;
+    operation.changes.truncate(1);
+    operation.changes.insert(
+        0,
+        InventoryChange::SetZen(ZenChange {
+            character: player.character,
+            expected: 0,
+            balance: 300,
+        }),
+    );
+
+    let rejected = InventoryOutcome::Rejected(InventoryRejection::SlotOccupied);
+    assert_eq!(
+        database.apply_inventory_operation(&operation, &[player]).await.unwrap(),
+        InventoryResult::Resolved(rejected.clone()),
+    );
+    assert_eq!(
+        database.recover_inventory_operation(&operation).await.unwrap(),
+        InventoryRecovery::Resolved(rejected),
+    );
+    assert_eq!(
+        database.load_inventory(player.character).await.unwrap().unwrap(),
+        before
+    );
+}
+
+#[sqlx::test]
+async fn a_lost_confirmation_can_be_resolved_after_the_world_and_session_change(pool: PgPool) {
+    let database = Database { pool };
+    let player = playing(&database).await;
+    let committed = swap(&database, player.character).await;
+    database.apply_inventory_operation(&committed, &[player]).await.unwrap();
+    database.close_session(player.token).await.unwrap();
+    database.retire_world(crate::WorldId::new(0), player.run).await.unwrap();
+    super::start_world(&database, 0).await;
+
+    assert_eq!(
+        database.recover_inventory_operation(&committed).await.unwrap(),
+        InventoryRecovery::Resolved(InventoryOutcome::Applied { created: vec![] }),
+    );
+    let late = swap(&database, player.character).await;
+    assert_eq!(
+        database.apply_inventory_operation(&late, &[player]).await.unwrap(),
+        InventoryResult::NotPlaying,
+    );
+    assert_eq!(
+        database.recover_inventory_operation(&late).await.unwrap(),
+        InventoryRecovery::NotCommitted,
+    );
+}
+
+#[sqlx::test]
+async fn a_reused_operation_id_cannot_change_the_original_command(pool: PgPool) {
+    let database = Database { pool };
+    let player = playing(&database).await;
+    let committed = swap(&database, player.character).await;
+    database.apply_inventory_operation(&committed, &[player]).await.unwrap();
+    let before = database.load_inventory(player.character).await.unwrap().unwrap();
+    let different = InventoryOperation {
+        id: committed.id,
+        changes: vec![InventoryChange::SetZen(ZenChange {
+            character: player.character,
+            expected: 0,
+            balance: 300,
+        })],
+    };
+
+    assert_eq!(
+        database.apply_inventory_operation(&different, &[player]).await.unwrap(),
+        InventoryResult::IdConflict,
+    );
+    assert_eq!(
+        database.recover_inventory_operation(&different).await.unwrap(),
+        InventoryRecovery::IdConflict,
+    );
+    assert_eq!(
+        database.load_inventory(player.character).await.unwrap().unwrap(),
+        before
+    );
+}
+
+#[sqlx::test]
+async fn a_history_failure_rolls_back_the_whole_operation_and_allows_retry(pool: PgPool) {
+    let database = Database { pool };
+    let player = playing(&database).await;
+    let before = database.load_inventory(player.character).await.unwrap().unwrap();
+    let (operation, destroyed) = consume_and_modify(&database, player, &before.items).await;
+    sqlx::query("ALTER TABLE item_history_entries ADD CONSTRAINT test_modify_failure CHECK (kind <> 'modified')")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+
+    let failed = database
+        .apply_inventory_operation(&operation, &[player])
+        .await
+        .unwrap_err();
+    assert!(matches!(failed, StorageError::Failed(message) if message.contains("test_modify_failure")));
+    assert_eq!(
+        database.load_inventory(player.character).await.unwrap().unwrap(),
+        before
+    );
+    assert_eq!(
+        database.recover_inventory_operation(&operation).await.unwrap(),
+        InventoryRecovery::NotCommitted
+    );
+
+    sqlx::query("ALTER TABLE item_history_entries DROP CONSTRAINT test_modify_failure")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        database.apply_inventory_operation(&operation, &[player]).await.unwrap(),
+        InventoryResult::Resolved(InventoryOutcome::Applied { created: vec![] }),
+    );
+    let recovered = database.load_inventory(player.character).await.unwrap().unwrap();
+    assert_eq!(recovered.zen, 20);
+    assert_eq!(recovered.items.len(), 1);
+    assert_eq!(recovered.items[0].durability, 6);
+    assert!(recovered.items[0].options.is_empty());
+    let original_owner: i64 = sqlx::query_scalar(
+        "SELECT from_character_id FROM item_history_entries WHERE item_id = $1 AND kind = 'destroyed'",
+    )
+    .bind(destroyed.0)
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert_eq!(original_owner, player.character.0);
+}
+
+async fn consume_and_modify(
+    database: &Database,
+    player: InventoryParticipant,
+    items: &[crate::StoredItem],
+) -> (InventoryOperation, ItemId) {
+    let hand = items.iter().find(|item| item.slot == HAND).unwrap();
+    let bag = items.iter().find(|item| item.slot == BAG).unwrap();
+    let (character, destroyed) = (player.character, bag.id);
+    let operation = InventoryOperation {
+        id: database.new_operation_id().await.unwrap(),
+        changes: vec![
+            InventoryChange::SetZen(ZenChange {
+                character,
+                expected: 0,
+                balance: 20,
+            }),
+            InventoryChange::Destroy {
+                id: destroyed,
+                at: ItemPosition { character, slot: BAG },
+            },
+            InventoryChange::Modify(ItemModification {
+                id: hand.id,
+                at: ItemPosition { character, slot: HAND },
+                expected: ItemAttributes {
+                    level: 0,
+                    durability: 20,
+                    options: hand.options.clone(),
+                },
+                attributes: ItemAttributes {
+                    level: 0,
+                    durability: 6,
+                    options: vec![],
+                },
+            }),
+        ],
+    };
+    (operation, destroyed)
+}
+
+#[sqlx::test]
+async fn a_trade_checks_all_owners_and_loads_the_same_item_in_the_new_world(pool: PgPool) {
+    let database = Database { pool };
+    let sender = playing(&database).await;
+    let recipient = account(&database, "other").await;
+    let character = create(&database, recipient, "Betty", 5).await.id;
+    let (world, run) = super::start_world(&database, 1).await;
+    let token = super::open(&database, recipient, world).await;
+    let receiver = InventoryParticipant { character, run, token };
+    super::select_character(&database, receiver.token, Some(receiver.character)).await;
+    let previous = database.load_inventory(sender.character).await.unwrap().unwrap();
+    let item = previous.items.iter().find(|item| item.slot == BAG).unwrap();
+    let operation = InventoryOperation {
+        id: database.new_operation_id().await.unwrap(),
+        changes: vec![
+            InventoryChange::Move(ItemMove {
+                id: item.id,
+                from: ItemPosition {
+                    character: sender.character,
+                    slot: BAG,
+                },
+                to: ItemPosition {
+                    character: receiver.character,
+                    slot: BAG,
+                },
+            }),
+            InventoryChange::SetZen(ZenChange {
+                character: receiver.character,
+                expected: 0,
+                balance: 20,
+            }),
+        ],
+    };
+    assert_eq!(
+        database.apply_inventory_operation(&operation, &[sender]).await.unwrap(),
+        InventoryResult::NotPlaying
+    );
+    assert_eq!(
+        database
+            .apply_inventory_operation(&operation, &[receiver, sender])
+            .await
+            .unwrap(),
+        InventoryResult::Resolved(InventoryOutcome::Applied { created: vec![] }),
+    );
+    database.close_session(sender.token).await.unwrap();
+    let reconciliation = database.reconcile_inventory_operation(&operation).await.unwrap();
+    let InventoryReconciliation::Resolved { outcome, inventories } = reconciliation else {
+        panic!("the trade must be known after the session closes");
+    };
+    assert_eq!(outcome, InventoryOutcome::Applied { created: vec![] });
+    assert_eq!(inventories[0].items.len(), 1);
+    assert_eq!(inventories[0].zen, 0);
+    assert_eq!(inventories[1].items.as_slice(), std::slice::from_ref(item));
+    assert_eq!(inventories[1].zen, 20);
+    let mut different_owner = operation;
+    let InventoryChange::Move(movement) = &mut different_owner.changes[0] else {
+        panic!("expected an item move")
+    };
+    movement.to.character = sender.character;
+    assert_eq!(
+        database.recover_inventory_operation(&different_owner).await.unwrap(),
+        InventoryRecovery::IdConflict
+    );
+}
+
+#[sqlx::test]
+async fn a_trade_waits_for_a_pending_lock_on_the_recipients_account(pool: PgPool) {
+    let database = Database { pool };
+    let sender = playing(&database).await;
+    let recipient = account(&database, "other").await;
+    let character = create(&database, recipient, "Betty", 5).await.id;
+    let (world, run) = super::start_world(&database, 1).await;
+    let token = super::open(&database, recipient, world).await;
+    let receiver = InventoryParticipant { character, run, token };
+    super::select_character(&database, receiver.token, Some(receiver.character)).await;
+    let operation = trade_to_bag(&database, sender, receiver).await;
+
+    let mut pending_lock = database.pool.begin().await.unwrap();
+    let backend =
+        sqlx::query_scalar("UPDATE accounts SET has_items_locked = true WHERE id = $1 RETURNING pg_backend_pid()")
+            .bind(recipient.0)
+            .fetch_one(&mut *pending_lock)
+            .await
+            .unwrap();
+    let participants = [sender, receiver];
+    let pending = database.apply_inventory_operation(&operation, &participants);
+    tokio::pin!(pending);
+    tokio::select! {
+        result = &mut pending => panic!("the trade ran before the account lock committed: {result:?}"),
+        () = super::wait_for_blocked_query(&mut pending_lock, backend) => {}
+    }
+    pending_lock.commit().await.unwrap();
+
+    assert_eq!(
+        pending.await.unwrap(),
+        InventoryResult::Resolved(InventoryOutcome::Rejected(InventoryRejection::ItemsLocked))
+    );
+    let inventory = database.load_inventory(character).await.unwrap().unwrap();
+    assert!(inventory.has_items_locked);
+    assert!(inventory.items.is_empty());
+    assert!(
+        database
+            .load_character(recipient, "Betty")
+            .await
+            .unwrap()
+            .unwrap()
+            .has_items_locked
+    );
+}
+
+async fn trade_to_bag(database: &Database, from: InventoryParticipant, to: InventoryParticipant) -> InventoryOperation {
+    let inventory = database.load_inventory(from.character).await.unwrap().unwrap();
+    let item = inventory.items.iter().find(|item| item.slot == BAG).unwrap();
+    InventoryOperation {
+        id: database.new_operation_id().await.unwrap(),
+        changes: vec![InventoryChange::Move(ItemMove {
+            id: item.id,
+            from: ItemPosition {
+                character: from.character,
+                slot: BAG,
+            },
+            to: ItemPosition {
+                character: to.character,
+                slot: BAG,
+            },
+        })],
+    }
+}

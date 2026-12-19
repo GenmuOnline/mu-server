@@ -1,6 +1,6 @@
 -- Draft schema for PostgreSQL 18, explained in ../base-de-datos.md.
 
--- The tables accounts, worlds, characters and account_sessions come from the migrations.
+-- Accounts, worlds, characters, sessions, items, options, operations and history come from migrations.
 
 -- A role without a world is valid in every world.
 CREATE TABLE account_roles (
@@ -51,36 +51,6 @@ CREATE TABLE vaults (
     zen         bigint   NOT NULL DEFAULT 0 CHECK (zen >= 0),
     pin         smallint CHECK (pin BETWEEN 1 AND 9999),                -- four digits: hashing would not protect them
     UNIQUE (account_id, position)
-);
-
--- An item without an owner is on the ground.
-CREATE TABLE items (
-    id            uuid        PRIMARY KEY,                              -- UUID v7, created by the server
-    character_id  bigint      REFERENCES characters ON DELETE CASCADE,
-    vault_id      bigint      REFERENCES vaults ON DELETE CASCADE,
-    slot          smallint    CHECK (slot >= 0),
-    definition    text        NOT NULL CHECK (definition ~ '^[a-z][a-z0-9_]*$'),   -- key in the item files, such as 'kris'
-    level         smallint    NOT NULL DEFAULT 0 CHECK (level >= 0),
-    durability    smallint    NOT NULL CHECK (durability >= 0),
-    created_at    timestamptz NOT NULL DEFAULT now(),
-    CHECK (num_nonnulls(character_id, vault_id) <= 1),
-    CHECK ((num_nonnulls(character_id, vault_id) = 1) = (slot IS NOT NULL)),
-    UNIQUE (character_id, slot) DEFERRABLE,                             -- lets two items swap places in one transaction
-    UNIQUE (vault_id, slot) DEFERRABLE
-);
-
-CREATE TABLE item_options (
-    item_id     uuid     NOT NULL REFERENCES items ON DELETE CASCADE,
-    definition  text     NOT NULL CHECK (definition ~ '^[a-z][a-z0-9_]*$'),
-    rank        smallint NOT NULL DEFAULT 1 CHECK (rank >= 1),
-    PRIMARY KEY (item_id, definition)
-);
-
--- Tells whether an operation went in when the connection drops at commit.
-CREATE TABLE applied_operations (
-    id          uuid        PRIMARY KEY,
-    kind        text        NOT NULL,
-    applied_at  timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE guilds (

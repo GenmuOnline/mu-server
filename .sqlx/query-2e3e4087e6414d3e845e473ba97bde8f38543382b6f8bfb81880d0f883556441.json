@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH modified AS (UPDATE items SET level = $3, durability = $4 WHERE id = $2 RETURNING *)\n         INSERT INTO item_history_entries (operation_id, item_id, kind, definition, from_character_id, from_location, from_slot,\n                                   to_character_id, to_location, to_slot)\n         SELECT $1, id, 'modified', definition, character_id, location, slot, character_id, location, slot\n         FROM modified RETURNING item_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "item_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "item_history_entries",
+            "name": "item_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int2",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2e3e4087e6414d3e845e473ba97bde8f38543382b6f8bfb81880d0f883556441"
+}

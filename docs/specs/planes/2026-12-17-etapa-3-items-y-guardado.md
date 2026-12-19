@@ -6,7 +6,7 @@
 
 **Arquitectura.** La simulación de `mu-world` decide el estado del juego. Tareas asíncronas procesan los guardados en orden por personaje. Solo `storage` ejecuta SQL. `game` aplica las reglas, `content` carga la generación y `protocol` describe lo que ve el cliente. `mu-login` sigue gestionando la lista, las cuentas y la purga de personajes.
 
-**Tecnología.** Rust del repositorio, Tokio, SQLx, PostgreSQL 18, TOML y el generador de protocolos existente. El guardado de posición usa el esquema y las dependencias actuales. Los cambios de esquema para ítems requieren aprobación en la tarea 10.
+**Tecnología.** Rust del repositorio, Tokio, SQLx, PostgreSQL 18, TOML y el generador de protocolos existente. El guardado de posición usa el esquema y las dependencias actuales. Se aprobó la migración 0004 para equipo y mochila. El piso y los baúles se incorporarán con sus tareas.
 
 **Diseño aprobado.** [Servidor](../2026-12-15-servidor-rust-design.md) · [Ítems](../items.md) · [Base de datos](../base-de-datos.md) · [Caídas y pruebas](../caidas-y-respaldos.md) · [Reconexión](../reconexion.md) · [Errores 1 a 3 y 6](../errores-del-1.02i.md) · [Paquetes](../paquetes.md).
 
@@ -146,10 +146,10 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 
 **Archivos.** `crates/storage/migrations/`, `crates/storage/src/{items,operations}.rs`, `crates/storage/src/database/tests.rs`, `docs/specs/sql/{schema_draft,schema_checks}.sql` y `.sqlx/`. Depende de 2 y 7–9.
 
-- [ ] Presentar para aprobación el cambio de esquema. El [borrador](../sql/schema_draft.sql) ya nombra `items`, `item_options`, `vaults` y `applied_operations`. Faltan el historial, el destino completo del piso y el último baúl elegido. Incorporar las ubicaciones al implementarlas. Impedir filas sin ubicación válida incluso antes de habilitar el piso.
-- [ ] Crear un identificador UUID v7 en el servidor para cada ejemplar y otro para la operación. Mover la misma fila. Confirmar saldo, ubicación, opciones modificadas, resultado de la operación e historial juntos. Conservar el rastro al destruir el objeto o purgar al titular. En una operación con varios dueños bloquearlos en orden estable.
-- [ ] Rechazar repetir el identificador con distinto contenido o dueño. Si se pierde la respuesta al confirmar, resolver por el mismo identificador bajo exclusión antes de dar por hecho que falló. Probar dos solicitudes concurrentes, error al escribir historial y respuesta perdida tras confirmar. Una sola aplicación y un único resultado. Si se reconecta un participante, resolver primero la operación y reconciliar los inventarios y saldos de todos los afectados antes de publicar el resultado o enviar de nuevo el inventario.
-- [ ] Comprobar migración desde la etapa 2 y desde cero, restricciones, claves únicas y comprobación diferida para intercambios. Ejecutar también `bash crates/storage/tests/builds.sh` y `bash docs/specs/sql/check_schema.sh`.
+- [x] Construir la migración 0004 aprobada para equipo y mochila. Cada ejemplar requiere dueño y ubicación. El historial se llama `item_history_entries` según la convención de nombres en plural. El [borrador](../sql/schema_draft.sql) conserva los sistemas pendientes.
+- [x] Crear un identificador UUID v7 en el servidor para cada ejemplar y otro para la operación. Mover la misma fila. Confirmar saldo, ubicación, opciones modificadas, resultado de la operación e historial juntos. Conservar el rastro al destruir el objeto o purgar al titular. En una operación con varios dueños bloquearlos en orden estable.
+- [x] Rechazar repetir el identificador con distinto contenido o dueño. Si se pierde la respuesta al confirmar, resolver por el mismo identificador bajo exclusión antes de dar por hecho que falló. Probar dos solicitudes concurrentes, error al escribir historial y respuesta perdida tras confirmar. Una sola aplicación y un único resultado. Si se reconecta un participante, resolver primero la operación y reconciliar los inventarios y saldos de todos los afectados antes de publicar el resultado o enviar de nuevo el inventario.
+- [x] Comprobar migración desde la etapa 2 y desde cero, restricciones, claves únicas y comprobación diferida para intercambios. Ejecutar también `bash crates/storage/tests/builds.sh` y `bash docs/specs/sql/check_schema.sh`.
 
 ### 11. Crear y recuperar el equipo inicial
 
@@ -211,7 +211,6 @@ Cada tarea incluye los mensajes de `protocols/webzen-1.02i/game/`, el registro e
 
 | Antes de | Punto por resolver |
 |---|---|
-| 10 | Aprobar las migraciones concretas y verificar cómo se resolverá una operación cuyo resultado quedó incierto. |
 | 11 | Elegir el equipo inicial editable del Dark Lord. El programa viejo le daba el del Dark Knight por error. |
 | Primer consumo o reparación | Definir la frecuencia de persistencia de consumibles, durabilidad y gastos pequeños contra el juego. Las transferencias y la creación de ítems siguen siendo inmediatas. |
 | 18 | Fijar los días de historial y revisar la política de base caída con mediciones reales. |

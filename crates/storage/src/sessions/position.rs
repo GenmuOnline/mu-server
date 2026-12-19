@@ -1,4 +1,4 @@
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::PgConnection;
 
 use crate::error::classify;
 use crate::{AccountId, CharacterId, Database, RunId, SaveVersion, SessionToken, StorageError};
@@ -47,22 +47,6 @@ pub enum Recovery {
 }
 
 impl Database {
-    async fn position_transaction(&self, operation: &str) -> Result<Transaction<'static, Postgres>, StorageError> {
-        let mut transaction = self
-            .pool
-            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
-            .await
-            .map_err(|error| classify(operation, &error))?;
-        // A cancelled query can still hold the world lock and stall the heartbeat in PostgreSQL.
-        let wait = self.pool.options().get_acquire_timeout();
-        let milliseconds = i32::try_from(wait.as_millis()).unwrap_or(i32::MAX).max(1);
-        sqlx::query!("SELECT set_config('lock_timeout', $1, true)", milliseconds.to_string())
-            .fetch_one(&mut *transaction)
-            .await
-            .map_err(|error| classify(operation, &error))?;
-        Ok(transaction)
-    }
-
     /// Commits the position and the requested session change together.
     pub async fn save_position(
         &self,
@@ -71,7 +55,7 @@ impl Database {
         save: PositionSave,
         after: AfterSave,
     ) -> Result<SaveResult, StorageError> {
-        let mut transaction = self.position_transaction("save_position").await?;
+        let mut transaction = self.lock_transaction("save_position").await?;
         let Some(owner) = lock_selection(&mut transaction, run, token, save.character, "save_position").await? else {
             return Ok(SaveResult::NotPlaying);
         };
@@ -93,7 +77,7 @@ impl Database {
         token: SessionToken,
         attempted: PositionSave,
     ) -> Result<Recovery, StorageError> {
-        let mut transaction = self.position_transaction("recover_position").await?;
+        let mut transaction = self.lock_transaction("recover_position").await?;
         let Some(owner) = lock_selection(&mut transaction, run, token, attempted.character, "recover_position").await?
         else {
             return Ok(Recovery::NotPlaying);
