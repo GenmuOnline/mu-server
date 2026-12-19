@@ -82,15 +82,15 @@ impl Database {
         participant: InventoryParticipant,
         still_current: impl FnOnce(&StoredInventory, Option<&GroundItem>) -> bool,
     ) -> Result<InventoryResult, StorageError> {
+        let position = operation.position();
+        let Some(selections) = participants::Selections::for_owners(&[participant], &[position.character.0]) else {
+            return Ok(InventoryResult::NotPlaying);
+        };
         let command = operation.command();
         let mut transaction = self.lock_transaction("apply_ground_operation").await?;
         if let Some(result) = resolve(&mut transaction, operation.id, &command).await? {
             return Ok(result);
         }
-        let position = operation.position();
-        let Some(selections) = participants::Selections::for_owners(&[participant], &[position.character.0]) else {
-            return Ok(InventoryResult::NotPlaying);
-        };
         if !participants::lock(&mut transaction, selections).await?
             || !owns_world(&mut transaction, participant, operation.ground).await?
         {
