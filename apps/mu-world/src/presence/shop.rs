@@ -238,6 +238,7 @@ impl Presence {
             run: self.0.run,
             token,
         }];
+        let economy_open = shop_economy_gate(&self.0.registry);
         let result = database_deadline(
             self.0.limits.database_timeout,
             "shop operation",
@@ -245,7 +246,8 @@ impl Presence {
                 .database
                 .apply_checked_inventory_operation(&operation, &participants, |inventories| {
                     let [inventory] = inventories else { return false };
-                    lease.valid.load(Ordering::Acquire)
+                    economy_open()
+                        && lease.valid.load(Ordering::Acquire)
                         && !link.gone.is_cancelled()
                         && !link.outbox.is_closed()
                         && !played.progress.stale.is_completed()
@@ -415,8 +417,24 @@ fn receipt_matches(
     }
 }
 
+fn shop_economy_gate(registry: &tokio::sync::watch::Receiver<storage::Presence>) -> impl Fn() -> bool + '_ {
+    || registry.borrow().is_accepting_players
+}
+
 fn clear_pending(played: &Played) {
     if let Ok(mut state) = played.inventory.state.lock() {
         state.pending = None;
+    }
+}
+
+#[cfg(test)]
+mod economy_tests {
+    #[test]
+    fn authorization_observes_an_economy_closed_after_the_request() {
+        let (state, receiver) = tokio::sync::watch::channel(storage::Presence::new(1, true));
+        let authorize = super::shop_economy_gate(&receiver);
+        assert!(authorize());
+        state.send_replace(storage::Presence::CLOSED);
+        assert!(!authorize());
     }
 }
