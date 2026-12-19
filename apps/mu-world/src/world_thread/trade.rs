@@ -6,17 +6,86 @@ use tokio::sync::oneshot;
 
 use super::{Attachment, Simulation, ToWorld, TradeLink, TradeReservation, WorldHandle};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TradeItemSnapshot {
+    pub source_slot: u8,
+    pub instance: game::items::ItemInstance,
+    pub wire: [u8; 7],
+}
+
+pub struct TradeItemCandidate {
+    pub id: u128,
+    pub snapshot: TradeItemSnapshot,
+    pub size: game::Size,
+    pub bytes: [u8; 7],
+    pub restore: (protocol::Packet, u32),
+}
+
+pub struct TradeBalanceCandidate {
+    pub zen: u32,
+    pub inventory: protocol::Packet,
+}
+
 pub(super) struct PublishedInvitation {
     people: [crate::presence::TradePerson; 2],
 }
 
+#[derive(Clone)]
 pub struct TradePeers {
     pub id: game::trade::TradeId,
     pub players: [PlayerId; 2],
     pub links: [TradeLink; 2],
 }
 
+pub type TradeSubmissionPlan = game::trade::TradePlan<PlayerId, u128, TradeItemSnapshot>;
+
 pub enum TradeCommand {
+    MoveOffered {
+        player: PlayerId,
+        index: u16,
+        outbox: Outbox,
+        id: game::trade::TradeId,
+        source: u8,
+        target_container: u8,
+        target: u8,
+        cursor: Vec<u8>,
+        reply: oneshot::Sender<bool>,
+    },
+    Finish {
+        peers: TradePeers,
+        packets: [Vec<protocol::Packet>; 2],
+        reply: oneshot::Sender<bool>,
+    },
+    Abort {
+        player: PlayerId,
+        id: game::trade::TradeId,
+    },
+    AddItem {
+        player: PlayerId,
+        index: u16,
+        outbox: Outbox,
+        id: game::trade::TradeId,
+        candidate: TradeItemCandidate,
+        target: u8,
+        reply: oneshot::Sender<bool>,
+    },
+    SetZen {
+        player: PlayerId,
+        index: u16,
+        outbox: Outbox,
+        id: game::trade::TradeId,
+        candidate: TradeBalanceCandidate,
+        zen: u32,
+        limit: u32,
+    },
+    Confirm {
+        player: PlayerId,
+        index: u16,
+        outbox: Outbox,
+        id: game::trade::TradeId,
+        confirmed: bool,
+        reply: oneshot::Sender<Option<TradeSubmissionPlan>>,
+    },
     PublishInvite {
         player: PlayerId,
         index: u16,
@@ -181,6 +250,12 @@ impl WorldHandle {
 impl Simulation {
     pub(super) fn handle_trade(&mut self, command: TradeCommand) {
         match command {
+            command @ (TradeCommand::MoveOffered { .. }
+            | TradeCommand::AddItem { .. }
+            | TradeCommand::SetZen { .. }
+            | TradeCommand::Confirm { .. }
+            | TradeCommand::Finish { .. }
+            | TradeCommand::Abort { .. }) => self.handle_trade_offer(command),
             TradeCommand::PublishInvite {
                 player,
                 index,
@@ -208,6 +283,23 @@ impl Simulation {
             } => {
                 let _ = reply.send(self.trade_peers(player, index, &outbox));
             }
+            command @ (TradeCommand::InviteBound { .. } | TradeCommand::AcceptBound { .. }) => {
+                self.handle_bound_trade(command)
+            }
+            TradeCommand::CancelBound {
+                player,
+                index,
+                outbox,
+                reply,
+            } => {
+                let cancelled = self.bound(player, index, &outbox) && self.cancel_trade(player);
+                let _ = reply.send(cancelled);
+            }
+        }
+    }
+
+    fn handle_bound_trade(&mut self, command: TradeCommand) {
+        match command {
             TradeCommand::InviteBound {
                 player,
                 index,
@@ -225,15 +317,7 @@ impl Simulation {
             } => {
                 self.accept_unmanaged((player, index, outbox), reply);
             }
-            TradeCommand::CancelBound {
-                player,
-                index,
-                outbox,
-                reply,
-            } => {
-                let cancelled = self.bound(player, index, &outbox) && self.cancel_trade(player);
-                let _ = reply.send(cancelled);
-            }
+            _ => unreachable!(),
         }
     }
 
@@ -352,7 +436,7 @@ impl Simulation {
         }
     }
 
-    fn same_reservation(peers: &TradePeers, reservation: &TradeReservation) -> bool {
+    pub(super) fn same_reservation(peers: &TradePeers, reservation: &TradeReservation) -> bool {
         peers.id == reservation.id
             && peers.players == reservation.players
             && peers.links.iter().zip(&reservation.links).all(|(a, b)| a.same_link(b))
@@ -396,11 +480,32 @@ impl Simulation {
         if self.trades.cancel(player).is_err() {
             return false;
         }
-        self.trade_reservations.remove(&players[0]);
+        let reservation = self.trade_reservations.remove(&players[0]);
         if self.trade_invitations.remove(&players[0]).is_some() {
-            self.trade_result(players, 0);
+            self.restore_cancelled_trade(players, reservation.as_ref());
         }
         true
+    }
+
+    pub(super) fn restore_cancelled_trade(&self, players: [PlayerId; 2], reservation: Option<&TradeReservation>) {
+        let Ok(result) = (protocol::profiles::webzen_1_02i::game::TradeResult { result: 0 }).write() else {
+            return;
+        };
+        for (side, player) in players.into_iter().enumerate() {
+            let mut packets = Vec::new();
+            if let Some((inventory, zen)) = reservation.and_then(|reservation| reservation.restore[side].as_ref()) {
+                packets.push(inventory.clone());
+                packets.extend(
+                    (protocol::profiles::webzen_1_02i::game::ZenBalance { zen: *zen })
+                        .write()
+                        .ok(),
+                );
+            }
+            packets.push(result.clone());
+            if let Some(connection) = self.clients.get(&player).and_then(|client| client.connection()) {
+                let _ = connection.outbox.push_all(packets);
+            }
+        }
     }
 
     fn accept_reserved(
@@ -454,7 +559,7 @@ impl Simulation {
         Some([packet(&reservation.people[1])?, packet(&reservation.people[0])?])
     }
 
-    fn trade_peers(&self, player: PlayerId, index: u16, outbox: &Outbox) -> Option<TradePeers> {
+    pub(super) fn trade_peers(&self, player: PlayerId, index: u16, outbox: &Outbox) -> Option<TradePeers> {
         if !self.bound(player, index, outbox) {
             return None;
         }

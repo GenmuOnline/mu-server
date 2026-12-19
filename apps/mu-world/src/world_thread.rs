@@ -20,13 +20,14 @@ mod movement;
 mod relocation;
 pub(crate) mod shop;
 mod trade;
+mod trade_offers;
 use delivery::Deliveries;
 pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 pub use shop::ShopCommand;
 use shop::{ActiveShop, ShopSnapshot};
-pub use trade::{TradeCommand, TradePeers};
+pub use trade::{TradeBalanceCandidate, TradeCommand, TradeItemCandidate, TradeItemSnapshot, TradePeers};
 
 /// Commits the player's presence before publishing their initial packets.
 pub type Introduction<T> = Box<dyn FnOnce(T, &Outbox) -> bool + Send>;
@@ -765,7 +766,7 @@ struct Simulation {
     ground_items: BTreeMap<u128, [u8; 7]>,
     ground_instances: BTreeMap<u128, ground::GroundInstance>,
     ground_holds: BTreeMap<PlayerId, u64>,
-    trades: game::trade::TradeBook<PlayerId, u128, game::items::ItemInstance>,
+    trades: game::trade::TradeBook<PlayerId, u128, TradeItemSnapshot>,
     trade_reservations: BTreeMap<PlayerId, TradeReservation>,
     trade_invitations: BTreeMap<PlayerId, trade::PublishedInvitation>,
     next_ground_hold: u64,
@@ -1319,6 +1320,9 @@ impl Simulation {
         introduce: Introduction<PlayerPosition>,
         attached: oneshot::Sender<PlayerPosition>,
     ) {
+        if self.trades.participants(player).is_some() {
+            return;
+        }
         let Some(position) = self.position(player) else {
             return;
         };

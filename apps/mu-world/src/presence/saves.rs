@@ -20,7 +20,7 @@ pub(crate) use travel::{TravelDestination, TravelError};
 
 // Shared across reconnects and copy-on-write updates of the walk and settings caches.
 pub(super) struct Progress {
-    checkpoint: Mutex<Checkpoint>,
+    pub(super) checkpoint: Mutex<Checkpoint>,
     pub(super) stopped: CancellationToken,
     pub(super) stale: Once,
 }
@@ -31,10 +31,10 @@ impl Drop for Progress {
     }
 }
 
-struct Checkpoint {
-    version: SaveVersion,
+pub(super) struct Checkpoint {
+    pub(super) version: SaveVersion,
     position: CharacterPosition,
-    uncertain: Option<PositionSave>,
+    pub(super) uncertain: Option<PositionSave>,
 }
 
 impl Checkpoint {

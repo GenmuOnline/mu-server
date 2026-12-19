@@ -201,6 +201,10 @@ async fn accepted_trade_reservation_releases_both_current_selections(pool: sqlx:
     send(&mut first, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10").unwrap()).await;
     assert_eq!(&receive(&mut first).await.as_bytes()[2..5], &[0xf3, 1, 1]);
     sqlx::query("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name = 'Knight'").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE characters SET zen = 100 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
     reentry::select_knight(&mut first).await.unwrap();
     let mut second = login(address, "Other", 1).await;
     send(&mut second, Packet::short(0xf3, b"\x01Squire\0\0\0\0\x10").unwrap()).await;
@@ -246,7 +250,73 @@ async fn accepted_trade_reservation_releases_both_current_selections(pool: sqlx:
     let reservation = peers.reserve(WAIT).await.unwrap();
     assert_eq!(server.presence.trade_reserved_for_test("Knight").await, Some(true));
     assert_eq!(server.presence.trade_reserved_for_test("Squire").await, Some(true));
-    assert!(world.accept_reserved_trade(bob, b_index, b_outbox, reservation).await);
+    assert!(
+        world
+            .accept_reserved_trade(bob, b_index, b_outbox.clone(), reservation)
+            .await
+    );
+    let peers = world.trade_peers(alice, a_index, a_outbox.clone()).await.unwrap();
+    let candidate = peers
+        .item_for_offer(alice, 12, &[0, 0, 20, 0, 0, 0, 0], WAIT)
+        .await
+        .unwrap();
+    let original_item_id = candidate.id;
+    let offer = game::trade::Offer {
+        items: vec![game::trade::OfferedItem {
+            id: candidate.id,
+            state: candidate.snapshot,
+            position: game::Position { x: 0, y: 0 },
+            size: candidate.size,
+        }],
+        zen: 10,
+    };
+    let empty = game::trade::Offer { items: vec![], zen: 0 };
+    let plan = game::trade::TradePlan {
+        id: peers.id,
+        players: peers.players,
+        offers: [offer, empty],
+        revision: 2,
+    };
+    let operation_id = server.presence.trade_operation_id_for_test().await;
+    let prepared = peers
+        .prepare_operation(&plan, operation_id, 2_000_000_000, WAIT)
+        .await
+        .unwrap();
+    assert_eq!(prepared.operation.changes.len(), 6);
+    assert_eq!(prepared.participants.len(), 2);
+    let mut stored = server.presence.trade_inventories_for_test(&prepared.participants).await;
+    assert!(prepared.matches(&stored));
+    stored[0].zen += 1;
+    assert!(!prepared.matches(&stored));
+    assert!(matches!(
+        prepared.operation.changes[0],
+        storage::InventoryChange::CheckVersion { .. }
+    ));
+    assert!(matches!(
+        prepared.operation.changes[1],
+        storage::InventoryChange::CheckVersion { .. }
+    ));
+    assert!(matches!(
+        prepared.operation.changes[2],
+        storage::InventoryChange::CheckItem(_)
+    ));
+    assert!(
+        matches!(prepared.operation.changes[3], storage::InventoryChange::Move(change) if change.id.as_u128() == original_item_id && change.from.slot == storage::ItemSlot::Inventory(0) && change.to.slot == storage::ItemSlot::Inventory(0))
+    );
+    assert!(
+        matches!(prepared.operation.changes[4], storage::InventoryChange::SetZen(change) if change.expected == 100 && change.balance == 90)
+    );
+    assert!(
+        matches!(prepared.operation.changes[5], storage::InventoryChange::SetZen(change) if change.expected == 0 && change.balance == 10)
+    );
+    let mut changed = plan.clone();
+    changed.offers[0].items[0].state.instance.durability -= 1;
+    assert!(
+        peers
+            .prepare_operation(&changed, operation_id, 2_000_000_000, WAIT)
+            .await
+            .is_none()
+    );
     send(&mut first, Packet::encrypted_short(0x23, &[133, 127, 12]).unwrap()).await;
     assert_eq!(receive_code(&mut first, 0x23).await.as_bytes()[3], 0);
     assert_eq!(move_kris(&mut first).await, 0xff);
@@ -254,6 +324,81 @@ async fn accepted_trade_reservation_releases_both_current_selections(pool: sqlx:
     assert_eq!(move_kris(&mut first).await, 0);
     assert_eq!(server.presence.trade_reserved_for_test("Knight").await, Some(false));
     assert_eq!(server.presence.trade_reserved_for_test("Squire").await, Some(false));
+    let (_, _, alice_outbox) = server.presence.trade_connection_for_test("Knight").await.unwrap();
+    let (_, _, bob_outbox) = server.presence.trade_connection_for_test("Squire").await.unwrap();
+    assert!(
+        world
+            .invite_trade_bound(alice, a_index, alice_outbox.clone(), b_index)
+            .await
+    );
+    let publication = world
+        .trade_peers(alice, a_index, alice_outbox.clone())
+        .await
+        .unwrap()
+        .reserve(WAIT)
+        .await
+        .unwrap();
+    assert!(
+        world
+            .publish_trade_invite(alice, a_index, alice_outbox.clone(), publication)
+            .await
+    );
+    let peers = world.trade_peers(bob, b_index, bob_outbox.clone()).await.unwrap();
+    let reservation = peers.clone().reserve(WAIT).await.unwrap();
+    assert!(world.accept_reserved_trade(bob, b_index, bob_outbox, reservation).await);
+    let candidate = peers
+        .item_for_offer(alice, 13, &[0, 0, 20, 0, 0, 0, 0], WAIT)
+        .await
+        .unwrap();
+    let id = candidate.id;
+    let offer = game::trade::Offer {
+        items: vec![game::trade::OfferedItem {
+            id,
+            state: candidate.snapshot,
+            position: game::Position { x: 0, y: 0 },
+            size: candidate.size,
+        }],
+        zen: 10,
+    };
+    let plan = game::trade::TradePlan {
+        id: peers.id,
+        players: peers.players,
+        offers: [offer, game::trade::Offer { items: vec![], zen: 0 }],
+        revision: 2,
+    };
+    let op_id = server.presence.trade_operation_id_for_test().await;
+    let operation = peers
+        .prepare_operation(&plan, op_id, 2_000_000_000, WAIT)
+        .await
+        .unwrap();
+    let result = peers.submit_once(&operation, WAIT).await;
+    let crate::presence::TradeSubmission::Resolved(receipt) = result else {
+        panic!("the exchange must be committed and reconciled");
+    };
+    assert!(receipt.is_applied());
+    assert!(matches!(
+        peers.submit_once(&operation, WAIT).await,
+        crate::presence::TradeSubmission::Conflict
+    ));
+    let packets = operation.install(receipt).unwrap();
+    assert_eq!(packets[0][1].code(), 0x3d);
+    assert_eq!(packets[1][1].code(), 0x3d);
+    let result = peers.recover_operation(&operation, WAIT).await;
+    let crate::presence::TradeSubmission::Resolved(repeated) = result else {
+        panic!("the exact receipt must be recoverable");
+    };
+    assert!(repeated.is_applied());
+    assert!(operation.install(repeated).is_none());
+    let rows = server
+        .presence
+        .trade_inventories_for_test(&operation.participants)
+        .await;
+    let receiver = rows
+        .iter()
+        .find(|row| row.character == operation.participants[1].character)
+        .unwrap();
+    assert!(receiver.items.iter().any(|item| item.id.as_u128() == id));
+    assert_eq!(receiver.zen, 10);
     drop(first);
     drop(second);
     server.stop(WAIT).await;

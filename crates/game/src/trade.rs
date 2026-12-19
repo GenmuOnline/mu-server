@@ -214,6 +214,25 @@ impl<P: Copy + Eq, I: Copy + Eq + Hash, S: Clone> TradeBook<P, I, S> {
         sides[1].approved = false;
         Ok(())
     }
+    /// Reads the caller's staged offer while the trade is open.
+    pub fn offer(&self, player: P) -> Option<&Offer<I, S>> {
+        let entry = &self.entries[self.index(player).ok()?];
+        let side = usize::from(entry.players[1] == player);
+        match &entry.phase {
+            Phase::Trading { sides, .. } => Some(&sides[side].offer),
+            _ => None,
+        }
+    }
+
+    /// Reads both participants' approvals in invitation order.
+    pub fn approvals(&self, player: P) -> Option<[bool; 2]> {
+        let entry = &self.entries[self.index(player).ok()?];
+        match &entry.phase {
+            Phase::Trading { sides, .. } => Some([sides[0].approved, sides[1].approved]),
+            _ => None,
+        }
+    }
+
     /// Stages an exact item and original state in the offer grid.
     pub fn add_item(&mut self, player: P, item: OfferedItem<I, S>) -> Result<(), TradeError> {
         let OfferedItem {

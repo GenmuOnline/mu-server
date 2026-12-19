@@ -20,3 +20,105 @@ async fn nearby_players_open_and_cancel_a_trade(pool: PgPool) {
     assert_eq!(first.client.receive().await.as_bytes(), [0xc1, 4, 0x3d, 0]);
     assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x3d, 0]);
 }
+
+#[sqlx::test]
+async fn item_and_zen_trade_settles_once_with_the_original_item_id(pool: PgPool) {
+    use crate::login::start;
+    use crate::world::{Player, seed};
+
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    seed(&pool, "Second", "Watcher", [178, 117]).await;
+    let original: String = sqlx::query_scalar(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability) \
+         SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name = 'Knight' RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE characters SET zen = 100 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let running = start(&pool, "trade-item-zen", "", |config| config).await;
+    let mut first = Player::login(&running, "Player", false).await;
+    let mut second = Player::login(&running, "Second", false).await;
+    first.select("Knight").await;
+    assert_eq!(first.client.receive().await.code(), 0xf3);
+    let inventory = first.client.receive().await;
+    assert_eq!(&inventory.as_bytes()[..7], &[0xc4, 0, 14, 0xf3, 0x10, 1, 12]);
+    second.enter("Watcher", [178, 117]).await;
+    assert_eq!(first.client.receive().await.code(), 0x12);
+    assert_eq!(second.client.receive().await.code(), 0x12);
+    first
+        .client
+        .send(Packet::encrypted_short(0x36, &second.key).unwrap())
+        .await;
+    assert_eq!(second.client.receive().await.code(), 0x36);
+    second.client.send(Packet::short(0x37, &[1]).unwrap()).await;
+    assert_eq!(first.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+    assert_eq!(second.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+    let item = [0, 0, 20, 0, 0, 0, 0];
+    let mut movement = vec![0, 12];
+    movement.extend(item);
+    movement.extend([1, 0]);
+    first
+        .client
+        .send(Packet::encrypted_short(0x24, &movement).unwrap())
+        .await;
+    assert_eq!(&first.client.receive().await.as_bytes()[3..5], &[1, 0]);
+    assert_eq!(second.client.receive().await.code(), 0x39);
+    let mut returned = vec![1, 0];
+    returned.extend(item);
+    returned.extend([0, 12]);
+    first
+        .client
+        .send(Packet::encrypted_short(0x24, &returned).unwrap())
+        .await;
+    assert_eq!(&first.client.receive().await.as_bytes()[3..5], &[0, 12]);
+    assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x38, 0]);
+    first
+        .client
+        .send(Packet::encrypted_short(0x24, &movement).unwrap())
+        .await;
+    assert_eq!(&first.client.receive().await.as_bytes()[3..5], &[1, 0]);
+    assert_eq!(second.client.receive().await.code(), 0x39);
+    first.client.send(Packet::short(0x3a, &[0, 10, 0, 0, 0]).unwrap()).await;
+    assert_eq!(first.client.receive().await.code(), 0x22);
+    assert_eq!(first.client.receive().await.code(), 0x3a);
+    assert_eq!(second.client.receive().await.code(), 0x3b);
+    first.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
+    assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 1]);
+    let mut reposition = vec![1, 0];
+    reposition.extend(item);
+    reposition.extend([1, 1]);
+    first
+        .client
+        .send(Packet::encrypted_short(0x24, &reposition).unwrap())
+        .await;
+    assert_eq!(first.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 2]);
+    assert_eq!(&first.client.receive().await.as_bytes()[3..5], &[1, 1]);
+    assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 0]);
+    assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x38, 0]);
+    assert_eq!(second.client.receive().await.code(), 0x39);
+    first.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
+    assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 1]);
+    second.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
+    for player in [&mut first, &mut second] {
+        loop {
+            let packet = player.client.receive().await;
+            if packet.code() == 0x3d {
+                assert_eq!(packet.as_bytes()[3], 1);
+                break;
+            }
+        }
+    }
+    let (owner, item_id): (String, String) = sqlx::query_as(
+        "SELECT characters.name, items.id::text FROM items JOIN characters ON characters.id = items.character_id WHERE items.id::text = $1",
+    ).bind(&original).fetch_one(&pool).await.unwrap();
+    assert_eq!((owner.as_str(), item_id.as_str()), ("Watcher", original.as_str()));
+    let balances: Vec<(String, i64)> = sqlx::query_as("SELECT name, zen FROM characters ORDER BY name")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(balances, [("Knight".into(), 90), ("Watcher".into(), 10)]);
+}
