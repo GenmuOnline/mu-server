@@ -158,7 +158,7 @@ impl World {
                 .get_mut(&npc.map)
                 .unwrap_or_else(|| unreachable!())
                 .npcs
-                .insert(index, npc.cell);
+                .insert(index, (npc.cell, npc.interaction_range));
             self.npcs.insert(index, npc);
         }
         true
@@ -485,7 +485,7 @@ struct Map {
     players: SparseSecondaryMap<PlayerId, Player, BuildHasherDefault<DefaultHasher>>,
     grid: Grid,
     ground: GroundIndex<u128>,
-    npcs: BTreeMap<u16, Cell>,
+    npcs: BTreeMap<u16, (Cell, u8)>,
     due: BTreeSet<(Duration, PlayerId)>,
     visibility_update: VisibilityUpdate,
 }
@@ -687,7 +687,7 @@ impl Map {
     fn npcs_at(&self, cell: Cell) -> Vec<u16> {
         self.npcs
             .iter()
-            .filter_map(|(&key, &at)| at.within(cell, self.rules.view_cells).then_some(key))
+            .filter_map(|(&key, &(at, _))| at.within(cell, self.rules.view_cells).then_some(key))
             .collect()
     }
 
@@ -700,6 +700,20 @@ impl Map {
             .filter(|key| new.binary_search(key).is_err())
             .collect();
         let npcs: Vec<_> = new.into_iter().filter(|key| old.binary_search(key).is_err()).collect();
+        let current = self.players[player].cell;
+        let out_of_range: Vec<_> = self
+            .npcs
+            .iter()
+            .filter_map(|(&key, &(cell, range))| {
+                (cell.within(from, range) && !cell.within(current, range)).then_some(key)
+            })
+            .collect();
+        if !out_of_range.is_empty() {
+            facts.push(Fact::NpcRangeLost {
+                to: player,
+                keys: out_of_range,
+            });
+        }
         if !keys.is_empty() {
             facts.push(Fact::NpcsDisappeared { to: player, keys });
         }

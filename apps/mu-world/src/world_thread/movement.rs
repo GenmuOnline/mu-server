@@ -83,10 +83,13 @@ pub(super) fn apply(
 ) -> bool {
     match movement {
         Movement::Walk(path) => {
+            let from = world.where_is(player);
+            let has_steps = !path.steps.is_empty();
             world.walk(player, path, now, facts);
-            !facts
-                .iter()
-                .any(|fact| matches!(fact, Fact::WalkRefused { player: refused, .. } if *refused == player))
+            (has_steps || from != world.where_is(player))
+                && !facts
+                    .iter()
+                    .any(|fact| matches!(fact, Fact::WalkRefused { player: refused, .. } if *refused == player))
         }
         Movement::Turn(facing) => {
             world.turn(player, facing, facts);

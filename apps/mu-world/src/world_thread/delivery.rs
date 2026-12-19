@@ -83,7 +83,8 @@ impl<'a> Deliveries<'a> {
         let mut previous = None;
         for fact in facts {
             let to = match &fact {
-                Fact::NpcsAppeared { to, .. }
+                Fact::NpcRangeLost { to, .. }
+                | Fact::NpcsAppeared { to, .. }
                 | Fact::NpcsDisappeared { to, .. }
                 | Fact::Appeared { to, .. }
                 | Fact::GroundAppeared { to, .. }
