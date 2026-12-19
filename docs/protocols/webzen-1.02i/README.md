@@ -6,7 +6,7 @@ El cliente 1.02i de Webzen, sin FoxAnti: los dos `main.exe` 1.02 del laboratorio
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**59 mensajes descritos · 41 comprobados.**
+**63 mensajes descritos · 41 comprobados.**
 
 ## connect
 
@@ -74,6 +74,10 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 B2 1A` | [ShopTax](game/shop-tax.md) | servidor a cliente | comprobado |
 | `C1 30` | [TalkToNpc](game/talk-to-npc.md) | cliente a servidor | deducido |
 | `C1 82` | [VaultClosed](game/vault-closed.md) | servidor a cliente | deducido |
+| `C1 83` | [VaultPinAction](game/vault-pin-action.md) | cliente a servidor | deducido |
+| `C1 83` | [VaultPinResult](game/vault-pin-result.md) | servidor a cliente | deducido |
+| `C1 81` | [VaultZenRequest](game/vault-zen-request.md) | cliente a servidor | deducido |
+| `C1 81` | [VaultZenResult](game/vault-zen-result.md) | servidor a cliente | deducido |
 | `C1 D3` | [Walk](game/walk.md) | cliente a servidor | comprobado |
 | `C1 22 FE` | [ZenBalance](game/zen-balance.md) | servidor a cliente | comprobado |
 

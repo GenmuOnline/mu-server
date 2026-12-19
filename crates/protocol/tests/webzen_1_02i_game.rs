@@ -12,7 +12,8 @@ use protocol::profiles::webzen_1_02i::game::{
     GroundItemsDisappearItem, Hello, Inventory, InventoryItem, Keepalive, Login, LoginResult, MapChange, MoveItem,
     MoveItemResult, Moved, NpcWindow, NpcsAppear, NpcsAppearNpc, ObjectsDisappear, ObjectsDisappearObject, PickUpItem,
     Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings,
-    SelectCharacter, SellItem, SellItemResult, ShopTax, TalkToNpc, VaultClosed, Walk, read,
+    SelectCharacter, SellItem, SellItemResult, ShopTax, TalkToNpc, VaultClosed, VaultPinAction, VaultPinResult,
+    VaultZenRequest, VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -1534,6 +1535,112 @@ fn vault_closed_example_1_reads_as_its_value() {
 fn vault_closed_example_1_writes_as_its_bytes() {
     let value = VaultClosed;
     assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x03, 0x82]);
+}
+
+#[test]
+fn vault_pin_action_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc3, 0x10, 0x83, 0x00, 0x34, 0x12, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x00, 0x00, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        VaultPinAction::read(&packet),
+        Ok(VaultPinAction {
+            action: 0,
+            personal_code: vec![49, 50, 51, 52, 53, 54, 55, 0, 0, 0],
+            pin: 4660
+        })
+    );
+}
+
+#[test]
+fn vault_pin_action_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[
+        0xc3, 0x10, 0x83, 0x00, 0x34, 0x12, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x00, 0x00, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::VaultPinAction(VaultPinAction {
+            action: 0,
+            personal_code: vec![49, 50, 51, 52, 53, 54, 55, 0, 0, 0],
+            pin: 4660
+        })))
+    );
+}
+
+#[test]
+fn vault_pin_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x04, 0x83, 0x0c]).unwrap();
+    assert_eq!(VaultPinResult::read(&packet), Ok(Some(VaultPinResult { result: 12 })));
+}
+
+#[test]
+fn vault_pin_result_example_1_writes_as_its_bytes() {
+    let value = VaultPinResult { result: 12 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x04, 0x83, 0x0c]);
+}
+
+#[test]
+fn vault_zen_request_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x08, 0x81, 0x00, 0x78, 0x56, 0x34, 0x12]).unwrap();
+    assert_eq!(
+        VaultZenRequest::read(&packet),
+        Ok(Some(VaultZenRequest {
+            mode: 0,
+            amount: 305419896
+        }))
+    );
+}
+
+#[test]
+fn vault_zen_request_example_1_writes_as_its_bytes() {
+    let value = VaultZenRequest {
+        mode: 0,
+        amount: 305419896,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x08, 0x81, 0x00, 0x78, 0x56, 0x34, 0x12]
+    );
+}
+
+#[test]
+fn vault_zen_request_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x08, 0x81, 0x00, 0x78, 0x56, 0x34, 0x12]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::VaultZenRequest(VaultZenRequest {
+            mode: 0,
+            amount: 305419896
+        })))
+    );
+}
+
+#[test]
+fn vault_zen_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x0c, 0x81, 0x01, 0x78, 0x56, 0x34, 0x12, 0x04, 0x03, 0x02, 0x01]).unwrap();
+    assert_eq!(
+        VaultZenResult::read(&packet),
+        Ok(Some(VaultZenResult {
+            result: 1,
+            vault_zen: 305419896,
+            character_zen: 16909060
+        }))
+    );
+}
+
+#[test]
+fn vault_zen_result_example_1_writes_as_its_bytes() {
+    let value = VaultZenResult {
+        result: 1,
+        vault_zen: 305419896,
+        character_zen: 16909060,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x0c, 0x81, 0x01, 0x78, 0x56, 0x34, 0x12, 0x04, 0x03, 0x02, 0x01]
+    );
 }
 
 #[test]
