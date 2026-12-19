@@ -13,9 +13,11 @@ use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use crate::session::PlayerSlot;
 
 mod delivery;
+mod ground;
 mod movement;
 mod relocation;
 use delivery::Deliveries;
+pub use ground::{GroundCommand, GroundDropLease, GroundPickupLease};
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 
@@ -92,6 +94,7 @@ pub enum ToWorld {
         equipment: [u8; 17],
         changes: Vec<[u8; 7]>,
     },
+    Ground(GroundCommand),
     Position {
         player: PlayerId,
         reply: oneshot::Sender<PlayerPosition>,
@@ -125,6 +128,7 @@ impl ToWorld {
             Self::Walk { .. } | Self::WalkFrom { .. } => "walk",
             Self::TurnFrom { .. } => "standing turn",
             Self::EquipmentChanged { .. } => "equipment change",
+            Self::Ground(_) => "ground interaction",
             Self::Position { .. } => "position",
             Self::StopForExit { .. } => "stop for exit",
             Self::Relocation(_) => "relocation",
@@ -311,6 +315,8 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldH
         movements,
         clients: BTreeMap::new(),
         ground_items: BTreeMap::new(),
+        ground_holds: BTreeMap::new(),
+        next_ground_hold: 0,
         pending: BTreeMap::new(),
         now: Duration::ZERO,
         stopping: Arc::clone(&handle.stopping),
@@ -416,6 +422,8 @@ struct Simulation {
     movements: Arc<MovementSlots>,
     clients: BTreeMap<PlayerId, Client>,
     ground_items: BTreeMap<u128, [u8; 7]>,
+    ground_holds: BTreeMap<PlayerId, u64>,
+    next_ground_hold: u64,
     pending: BTreeMap<PlayerId, VecDeque<Movement>>,
     now: Duration,
     stopping: Arc<AtomicBool>,
@@ -537,6 +545,7 @@ impl Simulation {
                 equipment,
                 changes,
             } => self.show_equipment(player, equipment, changes),
+            ToWorld::Ground(command) => self.handle_ground(command),
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
@@ -552,6 +561,10 @@ impl Simulation {
     }
 
     fn queue_movement(&mut self, player: PlayerId, movement: Movement, index: Option<u16>) {
+        if self.ground_holds.contains_key(&player) {
+            self.movements.release(player, 1);
+            return;
+        }
         let Some(client) = self.clients.get(&player) else {
             return;
         };
@@ -726,6 +739,7 @@ impl Simulation {
     }
 
     fn remove_player(&mut self, player: PlayerId) {
+        self.ground_holds.remove(&player);
         let mut facts = Vec::new();
         self.world.leave(player, &mut facts);
         self.send_facts(facts, None);
