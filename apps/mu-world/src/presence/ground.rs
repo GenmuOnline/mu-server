@@ -16,7 +16,7 @@ use tracing::warn;
 use super::{Link, Played, Playing, Presence, PresenceSession, SessionToken, database_deadline};
 use crate::character_inventory::{CharacterInventory, GroundRequestKind, item_instance};
 use crate::profile::items::{Item, inventory_bytes};
-use crate::world_thread::{GroundDropLease, GroundPickupLease, PublishedGroundItem};
+use crate::world_thread::{GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
 
 #[derive(Clone)]
 enum Request {
@@ -500,12 +500,20 @@ impl Presence {
             bytes: plan.bytes,
             instance: plan.instance.clone(),
             lifetime: lifetime.clone(),
+            duration: self.0.limits.ground_lifetime,
         });
-        let settled = self.0.world.finish_ground_drop(lease.reservation, item).await;
-        if let Some((operation, lifetime)) = expiration.filter(|_| settled) {
-            self.schedule_ground_expiration(operation, lease.reservation, lifetime);
+        match self.0.world.finish_ground_drop(lease.reservation, item).await {
+            Some(GroundDropCompletion::Cancelled) => true,
+            Some(GroundDropCompletion::Published(deadline)) => {
+                if let Some((operation, lifetime)) = expiration {
+                    self.schedule_ground_expiration(operation, lease.reservation, lifetime, deadline);
+                    true
+                } else {
+                    false
+                }
+            }
+            None => false,
         }
-        settled
     }
 }
 
