@@ -19,6 +19,7 @@ mod credentials;
 mod wire;
 
 mod admission;
+mod creation;
 mod periodic;
 mod reconcile;
 mod reentry;
@@ -69,7 +70,7 @@ async fn losing_the_connection_after_the_entry_packet_keeps_the_last_place(pool:
 
 #[sqlx::test]
 async fn an_entry_without_room_for_the_inventory_does_not_keep_the_place(pool: sqlx::PgPool) {
-    // The entry alone fits in 52 bytes, but the inventory needs another six.
+    // The entry alone fits in 52 bytes, but the knight's inventory needs another 14.
     let (server, simulation, address, _) = start(pool.clone(), 52).await.unwrap();
     let mut client = login(address, "Player", 1).await;
     send(&mut client, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10").unwrap()).await;

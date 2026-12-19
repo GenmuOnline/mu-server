@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH clock AS (SELECT now() AT TIME ZONE 'UTC' AS utc_now)\n         SELECT id FROM characters, clock\n         WHERE deleted_at < CASE\n             WHEN $1::bigint > utc_now::date - DATE '4714-11-24 BC'\n             THEN TIMESTAMPTZ '4714-11-24 00:00:00+00 BC'\n             ELSE (utc_now - make_interval(\n                 days => LEAST($1::bigint, utc_now::date - DATE '4714-11-24 BC')::integer\n             )) AT TIME ZONE 'UTC'\n         END ORDER BY id FOR UPDATE OF characters",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b876268260e5258961ba8df2affe2a749c2e76a5af328545bcb7a3a64805b362"
+}

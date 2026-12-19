@@ -8,7 +8,7 @@
 | Cabecera y código | `C1 F3 01` |
 | Estado | deducido |
 | Se manda cuando | El servidor evaluó el pedido de crear un personaje. |
-| Qué provoca | Con 1 el cliente dibuja al personaje. Con 0 muestra un rechazo y con 2 avisa que no hay lugar. MyDLL pone nivel 1 y la clase antes de los 24 bytes de equipo y deja un cero al final. Para un personaje nuevo el equipo lleva 24 bytes FF. |
+| Qué provoca | Con 1 el cliente dibuja al personaje. Con 0 muestra un rechazo y con 2 avisa que no hay lugar. MyDLL pone nivel 1 y la clase antes de los 24 bytes de equipo y deja un cero al final. Cada uno de los doce lugares lleva tipo y opciones del equipo inicial o FF FF si está vacío. |
 | Evidencia | `docs/specs/evidencia/gameserver.md`, `main.exe 0x4c2290`, `EmaNLJN/mu-server-repack-research-102i@7253ea15 gameserver/src/reconstructed/win32-vc6/DSProtocol.cpp:583-629`, `EmaNLJN/MyDLL-Research@56a39acd static/original/asm/0x100096df.asm:44-106`, `static/original/asm/0x1000bedb.asm:336-356`, `EmaNLJN/mu-server-repack-research-102i@7253ea15 dataserver/src/reconstructed/mfc-vc6/ds_handlers.cpp:854-886` |
 
 ## Campos

@@ -51,6 +51,7 @@ pub enum ToWorld {
         arrival: Arrival,
         slot: PlayerSlot,
         outbox: Outbox,
+        equipment: [u8; 17],
         introduce: Introduction<PlayerId>,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
     },
@@ -326,6 +327,7 @@ struct Client {
     name: String,
     index: VisibleIndex,
     attachment: Attachment,
+    equipment: [u8; 17],
 }
 
 enum Attachment {
@@ -358,6 +360,7 @@ impl Client {
 struct JoiningOutput {
     index: VisibleIndex,
     outbox: Outbox,
+    equipment: [u8; 17],
 }
 
 struct Connection {
@@ -410,6 +413,7 @@ impl Simulation {
                 let output = JoiningOutput {
                     index: VisibleIndex::Unmanaged(player_index),
                     outbox,
+                    equipment: crate::profile::EMPTY_APPEARANCE,
                 };
                 self.enter(arrival, output, entered, |_, _| true);
             }
@@ -417,12 +421,14 @@ impl Simulation {
                 arrival,
                 slot,
                 outbox,
+                equipment,
                 introduce,
                 entered,
             } => {
                 let output = JoiningOutput {
                     index: VisibleIndex::Reserved(slot),
                     outbox,
+                    equipment,
                 };
                 self.enter(arrival, output, entered, introduce);
             }
@@ -478,7 +484,11 @@ impl Simulation {
     fn enter(
         &mut self,
         arrival: Arrival,
-        JoiningOutput { index, outbox }: JoiningOutput,
+        JoiningOutput {
+            index,
+            outbox,
+            equipment,
+        }: JoiningOutput,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
         introduce: impl FnOnce(PlayerId, &Outbox) -> bool,
     ) {
@@ -516,6 +526,7 @@ impl Simulation {
                 name,
                 index,
                 attachment: Attachment::Online(connection),
+                equipment,
             },
         );
         self.publish_presence();

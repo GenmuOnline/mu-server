@@ -1,19 +1,23 @@
 use std::future::Future;
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use content::Generation;
+use game::items::ItemCatalog;
 use protocol::profiles::webzen_1_02i::game::{
     CharacterListRequest, CreateCharacter, DeleteCharacter, DeleteCharacterResult, Notice,
 };
 use protocol::profiles::{ReadError, WriteError};
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow};
-use storage::{AccountForLogin, AccountId, Creation, Database, Deletion, StorageError};
+use storage::{AccountForLogin, AccountId, Creation, Database, Deletion, StorageError, StoredInventory};
 use tracing::error;
 
+use crate::character_inventory::{CharacterInventory, InventoryLoadError};
 use crate::config::Config;
 use crate::login::LoginService;
+use crate::presence::CreationFailure;
 use crate::profile::name_fits;
 
 use self::classes::Classes;
@@ -27,6 +31,7 @@ mod tests;
 pub(crate) struct CharacterService {
     database: Database,
     classes: Classes,
+    catalog: Arc<ItemCatalog>,
     slots: u8,
     name_pattern: regex::Regex,
     encoding: TextEncoding,
@@ -45,6 +50,7 @@ impl CharacterService {
         Ok(Self {
             database,
             classes: Classes::from(generation),
+            catalog: Arc::new(generation.items.clone()),
             slots: generation.characters.per_account,
             name_pattern: regex::Regex::new(&generation.characters.name_pattern)?,
             encoding: config.client.text_encoding,
@@ -63,7 +69,32 @@ impl CharacterService {
             return self.unavailable();
         };
         let highest = self.classes.highest_available(&characters);
+        let ids = characters.iter().map(|character| character.id).collect::<Vec<_>>();
+        let Ok(mut inventories) = self.query(self.database.load_inventories(&ids)).await else {
+            return self.unavailable();
+        };
+        let characters = characters
+            .into_iter()
+            .filter_map(|character| {
+                let position = inventories
+                    .iter()
+                    .position(|inventory| inventory.character == character.id)?;
+                let inventory = inventories.swap_remove(position);
+                Some((character, self.list_equipment(inventory)?))
+            })
+            .collect();
         reply(list_packet(characters, highest, self.encoding))
+    }
+
+    fn list_equipment(&self, stored: StoredInventory) -> Option<[u8; 17]> {
+        let character = stored.character;
+        let equipment = (|| {
+            let inventory = CharacterInventory::load(self.catalog.clone(), stored)?;
+            Ok::<_, InventoryLoadError>(crate::profile::items::list_equipment(&inventory.equipment()?)?)
+        })();
+        equipment
+            .inspect_err(|error| error!(?character, %error, "cannot list character equipment"))
+            .ok()
     }
 
     pub(crate) async fn create(&self, session: &CharacterSession<'_>, packet: &Packet) -> Flow {
@@ -82,7 +113,10 @@ impl CharacterService {
         match self.create_named(session, &name, request.class).await {
             Ok(Some(result)) => reply(result.write(name, appearance, self.encoding)),
             Ok(None) => Flow::Close(CloseReason::Refused),
-            Err(Unavailable) => self.unavailable_with(CreationReply::Refused.write(name, appearance, self.encoding)),
+            Err(CreationProblem::Unavailable) => {
+                self.unavailable_with(CreationReply::Refused.write(name, appearance, self.encoding))
+            }
+            Err(CreationProblem::Unknown) => Flow::Close(CloseReason::Ended),
         }
     }
 
@@ -91,7 +125,7 @@ impl CharacterService {
         session: &CharacterSession<'_>,
         name: &str,
         class: u8,
-    ) -> Result<Option<CreationReply>, Unavailable> {
+    ) -> Result<Option<CreationReply>, CreationProblem> {
         let Some(class) = self.classes.find(class) else {
             return Ok(Some(CreationReply::Refused));
         };
@@ -99,28 +133,36 @@ impl CharacterService {
             return Ok(Some(CreationReply::Refused));
         }
         if class.requires_existing_character() {
-            let characters = self.query(self.database.list_characters(session.account.id)).await?;
+            let characters = self
+                .query(self.database.list_characters(session.account.id))
+                .await
+                .map_err(|Unavailable| CreationProblem::Unavailable)?;
             if !class.allowed_for(&characters) {
                 return Ok(Some(CreationReply::Refused));
             }
         }
         let character = class.new_character(name);
-        let database = self.database.clone();
-        let (token, account, slots) = (session.presence.token(), session.account.id, self.slots);
+        let (items, equipment) = class.starter_items(&self.catalog).map_err(|error| {
+            error!(%error, "cannot prepare starting items");
+            CreationProblem::Unavailable
+        })?;
         let result = session
             .presence
-            .write_character(async move {
-                database
-                    .create_character_in_session(token, account, &character, slots)
-                    .await
-            })
+            .create_character(character, self.slots, items)
             .await
-            .map_err(report_failure)?;
+            .map_err(|failure| match failure {
+                CreationFailure::NotCommitted(error) => {
+                    report_failure(error);
+                    CreationProblem::Unavailable
+                }
+                CreationFailure::Unknown => CreationProblem::Unknown,
+            })?;
         Ok(Some(match result {
             Creation::Created(character) => CreationReply::Created {
                 slot: character.slot,
                 level: character.level,
                 class: class.appearance(),
+                equipment,
             },
             Creation::NameTaken => CreationReply::Refused,
             Creation::NoFreeSlot => CreationReply::NoFreeSlot,
@@ -196,6 +238,11 @@ impl CharacterService {
 }
 
 struct Unavailable;
+
+enum CreationProblem {
+    Unavailable,
+    Unknown,
+}
 
 fn report_failure(error: StorageError) -> Unavailable {
     error!(%error, "character operation failed");

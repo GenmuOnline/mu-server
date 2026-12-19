@@ -1,3 +1,4 @@
+mod creation;
 mod cuts;
 mod heartbeats;
 mod jobs;
@@ -14,7 +15,6 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Once};
 use std::time::Duration;
 
-use crate::session::Place;
 use game::PlayerId;
 use protocol::Packet;
 use protocol::profiles::webzen_1_02i::game::{ClientSettings, Ping};
@@ -28,8 +28,11 @@ use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
+use crate::character_inventory::SharedInventory;
+use crate::session::Place;
 use crate::world_thread::{Introduction, PlayerPosition, ToWorld, WorldHandle, pending_introduction};
 
+pub(crate) use self::creation::CreationFailure;
 use self::cuts::Cuts;
 pub(crate) use self::cuts::{Cut, CutCounts};
 use self::heartbeats::Heartbeats;
@@ -716,7 +719,7 @@ pub(crate) struct PresenceSession {
 }
 
 pub(crate) enum Resume {
-    Resumed(PlayerId, CharacterId),
+    Resumed(PlayerId, SharedInventory),
     Missing,
     Unavailable,
 }
@@ -728,6 +731,36 @@ pub(crate) enum RetainedSelection {
     ReleaseFailed,
 }
 
+fn resume_inventory(inventory: &SharedInventory) -> Option<(Packet, u64)> {
+    let state = inventory
+        .state
+        .lock()
+        .inspect_err(|error| {
+            warn!(character = ?inventory.character, %error, "cannot lock inventory for reconnection");
+        })
+        .ok()?;
+    let packet = state
+        .packet()
+        .inspect_err(|error| {
+            warn!(character = ?inventory.character, %error, "cannot send inventory on reconnection");
+        })
+        .ok()?;
+    Some((packet, state.zen))
+}
+
+enum CharacterJobError {
+    BeforeStart(StorageError),
+    Interrupted(StorageError),
+}
+
+impl CharacterJobError {
+    fn into_storage_error(self) -> StorageError {
+        match self {
+            Self::BeforeStart(error) | Self::Interrupted(error) => error,
+        }
+    }
+}
+
 impl PresenceSession {
     pub(crate) fn account_id(&self) -> AccountId {
         self.account.id
@@ -737,33 +770,55 @@ impl PresenceSession {
         self.token
     }
 
+    pub(crate) fn run_id(&self) -> RunId {
+        self.presence.0.run
+    }
+
     pub(crate) async fn write_character<T: Send + 'static>(
         &self,
         write: impl Future<Output = Result<T, StorageError>> + Send + 'static,
     ) -> Result<T, StorageError> {
+        self.character_job(move |deadline| async move {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            database_deadline(remaining, "write character", write).await
+        })
+        .await
+        .map_err(CharacterJobError::into_storage_error)?
+    }
+
+    async fn character_job<T, Work>(
+        &self,
+        work: impl FnOnce(Instant) -> Work + Send + 'static,
+    ) -> Result<T, CharacterJobError>
+    where
+        T: Send + 'static,
+        Work: Future<Output = T> + Send + 'static,
+    {
         let deadline = Instant::now() + self.presence.0.limits.database_timeout;
         // Unplug must not delete the session before the queued write can lock its account.
         let session = tokio::time::timeout_at(deadline, self.link.playing.clone().lock_owned())
             .await
-            .map_err(|_| StorageError::Unavailable("lock character session: timed out".into()))?;
+            .map_err(|_| {
+                CharacterJobError::BeforeStart(StorageError::Unavailable("lock character session: timed out".into()))
+            })?;
         let task = self
             .presence
             .0
             .jobs
             .spawn(async move {
                 let _session = session;
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                database_deadline(remaining, "write character", write).await
+                work(deadline).await
             })
-            .ok_or_else(|| StorageError::Unavailable("the world is stopping".into()))?;
-        task.await
-            .map_err(|error| StorageError::Unavailable(format!("character task stopped: {error}")))?
+            .ok_or_else(|| CharacterJobError::BeforeStart(StorageError::Unavailable("the world is stopping".into())))?;
+        task.await.map_err(|error| {
+            CharacterJobError::Interrupted(StorageError::Unavailable(format!("character task stopped: {error}")))
+        })
     }
 
     pub(crate) async fn resume(
         &self,
         name: &str,
-        intro: impl FnOnce(&StoredCharacter, PlayerPosition) -> Option<Vec<Packet>> + Send + 'static,
+        intro: impl FnOnce(&StoredCharacter, PlayerPosition, (Packet, u64)) -> Option<Vec<Packet>> + Send + 'static,
     ) -> Resume {
         let mut playing = self.link.playing.clone().lock_owned().await;
         let Some(Playing::Waiting(detached)) = playing.as_mut() else {
@@ -783,7 +838,10 @@ impl PresenceSession {
         }
         let cut = detached.cut;
         let played = detached.played.clone();
-        let resumed = Resume::Resumed(played.player, played.character.id);
+        let Some(inventory_packet) = resume_inventory(&played.inventory) else {
+            return Resume::Unavailable;
+        };
+        let resumed = Resume::Resumed(played.player, played.inventory.clone());
         let cuts = self.presence.0.cuts.clone();
         // A cancelled request can still be preparing packets on the simulation thread.
         let cancelled = self.link.gone.child_token();
@@ -797,7 +855,7 @@ impl PresenceSession {
                 self.link.player_index,
                 self.link.outbox.clone(),
                 move |position, outbox| {
-                    let Some(mut packets) = intro(&played.character, position) else {
+                    let Some(mut packets) = intro(&played.character, position, inventory_packet) else {
                         return false;
                     };
                     packets.extend(played.settings.packet());
@@ -859,6 +917,7 @@ impl PresenceSession {
     pub(crate) async fn prepare_entry(
         &self,
         character: StoredCharacter,
+        inventory: SharedInventory,
         settings: Option<Packet>,
         packets: Vec<Packet>,
     ) -> (impl Drop + use<>, Introduction<PlayerId>) {
@@ -874,6 +933,7 @@ impl PresenceSession {
                 progress,
                 player,
                 character: Arc::new(character),
+                inventory,
                 last_walk: None,
                 settings: CachedSettings::Known(settings),
             });

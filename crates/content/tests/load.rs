@@ -169,6 +169,19 @@ fn rejects_an_override_with_only_one_part_of_the_spawn() -> io::Result<()> {
 }
 
 #[test]
+fn a_class_cannot_start_with_an_unknown_item() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write(
+        "content/classes.toml",
+        &format!("{CLASSES}starter_items = [{{ slot = 0, item = 'unknown_blade' }}]\n"),
+    )?;
+    let error = load(fixture.path()).unwrap_err().to_string();
+    assert!(error.contains("classes.toml:19:"), "{error}");
+    assert!(error.contains("unknown_blade"), "{error}");
+    Ok(())
+}
+
+#[test]
 fn rejects_a_duplicate_map_number() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write(

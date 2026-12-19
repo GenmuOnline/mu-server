@@ -24,7 +24,7 @@ async fn selecting_another_character_saves_the_one_held_for_reconnection(pool: P
 }
 
 async fn create_second(player: &mut Player) {
-    let create = Packet::short(0xf3, b"\x01Second\0\0\0\0\x10").unwrap();
+    let create = Packet::short(0xf3, b"\x01Second\0\0\0\0\0").unwrap();
     player.client.send(create).await;
     assert_eq!(&player.client.receive().await.as_bytes()[..5], &[0xc1, 44, 0xf3, 1, 1]);
 }

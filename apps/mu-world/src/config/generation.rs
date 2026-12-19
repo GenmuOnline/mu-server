@@ -4,6 +4,7 @@ use content::Generation;
 use protocol::profiles::webzen_1_02i::{MAX_CHARACTER_NAME_BYTES, MAX_CHARACTER_SLOTS, NAME};
 
 use super::Config;
+use crate::profile::items::{ItemWireError, creation_equipment};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GenerationError {
@@ -28,6 +29,8 @@ pub enum ProfileProblem {
     },
     #[error("class {0:?} has no class number in {NAME}")]
     Class(String),
+    #[error("class {class:?} has invalid starting equipment: {reason}")]
+    Starter { class: String, reason: ItemWireError },
 }
 
 impl Config {
@@ -78,6 +81,22 @@ impl Config {
                 "content/classes.toml",
                 ProfileProblem::Class(class.key.0.clone()),
             ));
+        }
+        for class in &generation.classes {
+            let items = class.starter_items.iter().map(|(&slot, item)| (slot, item));
+            let equipment = crate::character_inventory::equipment(&generation.items, items);
+            equipment
+                .map_err(ItemWireError::from)
+                .and_then(|pieces| creation_equipment(&pieces))
+                .map_err(|reason| {
+                    invalid(
+                        "content/classes.toml",
+                        ProfileProblem::Starter {
+                            class: class.key.0.clone(),
+                            reason,
+                        },
+                    )
+                })?;
         }
         Ok(())
     }

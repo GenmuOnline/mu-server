@@ -97,7 +97,7 @@ async fn a_stalled_return_cannot_keep_the_database_drain_waiting_for_the_entry_p
     let (mut client, session) = returning_session(&server, address, account).await.unwrap();
     let (started, ready) = oneshot::channel();
     let (release, paused) = std::sync::mpsc::channel();
-    let mut request = Box::pin(session.resume("Knight", move |_, _| {
+    let mut request = Box::pin(session.resume("Knight", move |_, _, _| {
         started.send(()).ok()?;
         paused.recv_timeout(WAIT * 2).ok()?;
         None
@@ -189,7 +189,7 @@ async fn interrupt_return(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (started, ready) = oneshot::channel();
     let (release, paused) = std::sync::mpsc::channel();
-    let mut request = Box::pin(session.resume("Knight", move |_, _| {
+    let mut request = Box::pin(session.resume("Knight", move |_, _, _| {
         started.send(()).ok()?;
         paused.recv_timeout(WAIT).ok()?;
         Some(packets)
@@ -212,8 +212,8 @@ async fn interrupt_return(
 
 #[sqlx::test]
 async fn a_rejected_return_keeps_the_original_deadline_and_sends_no_partial_entry(pool: sqlx::PgPool) {
-    // Entry and inventory fit in 58 bytes, but the saved options require another 19.
-    let (server, simulation, address, account) = start(pool.clone(), 58).await.unwrap();
+    // The entry and the knight's inventory fit in 66 bytes, but the saved options require another 19.
+    let (server, simulation, address, account) = start(pool.clone(), 66).await.unwrap();
     let (mut first, _) = enter(address).await.unwrap();
     save_options(&mut first, &pool).await.unwrap();
     drop(first);

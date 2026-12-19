@@ -39,6 +39,7 @@ impl ContentError {
     }
 }
 
+#[derive(Debug)]
 struct Source {
     path: PathBuf,
     text: String,

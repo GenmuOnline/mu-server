@@ -6,12 +6,14 @@ visibility_update = "sequential"
 [[class]]
 key = "magic_gladiator"
 needs_a_character_of_level = 0   # no previous character required
+# starter_items = []              # replace the generation's entire kit
 
 [[class]]
 key = "dark_lord"
 needs_a_character_of_level = 300
 health = 110.0
 mana = 60.0
+starter_items = [{ slot = 0, item = "short_sword" }, { slot = 1, item = "small_shield" }]
 
 [[class]]
 key = "fairy_elf"

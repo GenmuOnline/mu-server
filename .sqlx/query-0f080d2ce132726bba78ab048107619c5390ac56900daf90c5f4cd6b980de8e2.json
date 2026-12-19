@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO applied_operations (id, kind, character_ids, command, outcome, created_items)\n         SELECT $1, 'starter_items', ARRAY[id],\n                convert_to(jsonb_build_object('slot', slot, 'class', class, 'level', level, 'is_blocked', is_blocked)::text, 'UTF8'),\n                'applied', $3\n         FROM characters WHERE id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0f080d2ce132726bba78ab048107619c5390ac56900daf90c5f4cd6b980de8e2"
+}

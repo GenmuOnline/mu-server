@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU8;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use game::items::ItemCatalog;
@@ -9,7 +10,8 @@ use regex::Regex;
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::classes::{self, ClassData, ClassOverride};
+use crate::classes::items::StarterItems;
+use crate::classes::{self, ClassContent, ClassData, ClassOverride};
 use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
 use crate::{ContentError, Source};
@@ -90,8 +92,16 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
         walk_receive_interval,
         max_step_milliseconds,
     } = maps::load(&content)?;
-    let classes = classes::load(&content, &maps)?;
+    let class_content = ClassContent::load(&content)?;
+    let mut classes = class_content.data(&maps)?;
     let items = items::load(&content.join("items.toml"), &classes, None)?;
+    let starter = StarterItems {
+        catalog: &items,
+        durability: items.durability_rules(),
+    };
+    for class in &mut classes {
+        class.starter_items = class.build_starter_items(&starter)?;
+    }
     let mut generation = Generation {
         name,
         protocol,
@@ -103,21 +113,44 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
         characters: load_characters(&content)?,
     };
     if let Some(settings) = settings {
-        generation.apply_settings(&Source::open(settings.to_owned())?, max_step_milliseconds)?;
+        let source = Arc::new(Source::open(settings.to_owned())?);
+        generation.apply_settings(&source, max_step_milliseconds)?;
     }
     Ok(generation)
 }
 
 impl Generation {
-    /// Reloads this world's catalog after verifying that existing items still fit and resolve.
+    /// Reloads the catalog and rebuilds starter kits after verifying them against the changes.
     pub fn reload_items(&mut self, file: &Path) -> Result<(), ContentError> {
-        self.items = items::load(file, &self.classes, Some(&self.items))?;
+        let items = items::load(file, &self.classes, Some(&self.items))?;
+        let starter = StarterItems {
+            catalog: &items,
+            durability: items.durability_rules(),
+        };
+        let kits = self
+            .classes
+            .iter()
+            .map(|class| class.build_starter_items(&starter))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (class, kit) in self.classes.iter_mut().zip(kits) {
+            class.starter_items = kit;
+        }
+        self.items = items;
         Ok(())
     }
 
-    fn apply_settings(&mut self, source: &Source, max_step_milliseconds: u64) -> Result<(), ContentError> {
+    fn apply_settings(&mut self, source: &Arc<Source>, max_step_milliseconds: u64) -> Result<(), ContentError> {
         let settings: ServerSettings = source.parse()?;
-        classes::apply_overrides(source, &mut self.classes, &self.maps, settings.classes)?;
+        classes::apply_overrides(
+            source,
+            &mut self.classes,
+            &self.maps,
+            StarterItems {
+                catalog: &self.items,
+                durability: self.items.durability_rules(),
+            },
+            settings.classes,
+        )?;
         if let Some(step) = settings.step_milliseconds {
             let step = maps::step_time(source, &step, max_step_milliseconds)?;
             for rules in self.maps.values_mut() {

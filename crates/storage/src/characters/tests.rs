@@ -317,7 +317,7 @@ async fn creation_and_restoration_cannot_both_take_the_last_place(pool: PgPool) 
 async fn a_replaced_session_cannot_create_a_character(pool: PgPool) {
     let database = Database { pool };
     let owner = account(&database, "tester").await;
-    let (previous, current) = replaced_session(&database, owner).await;
+    let (_, previous, current) = replaced_session(&database, owner).await;
 
     assert_eq!(
         database
@@ -340,7 +340,7 @@ async fn a_replaced_session_cannot_delete_a_character(pool: PgPool) {
     let database = Database { pool };
     let owner = account(&database, "tester").await;
     create(&database, owner, "Anna", 1).await;
-    let (previous, current) = replaced_session(&database, owner).await;
+    let (_, previous, current) = replaced_session(&database, owner).await;
 
     assert_eq!(
         database
@@ -364,7 +364,7 @@ async fn a_session_cannot_edit_another_accounts_characters(pool: PgPool) {
     let owner = account(&database, "tester").await;
     let other = account(&database, "other").await;
     let anna = create(&database, other, "Anna", 5).await;
-    let (_, token) = replaced_session(&database, owner).await;
+    let (_, _, token) = replaced_session(&database, owner).await;
 
     assert_eq!(
         database
@@ -383,7 +383,10 @@ async fn a_session_cannot_edit_another_accounts_characters(pool: PgPool) {
     assert_eq!(database.list_characters(other).await.unwrap(), [anna]);
 }
 
-async fn replaced_session(database: &Database, account: AccountId) -> (crate::SessionToken, crate::SessionToken) {
+async fn replaced_session(
+    database: &Database,
+    account: AccountId,
+) -> (crate::RunId, crate::SessionToken, crate::SessionToken) {
     use crate::{Announcement, Opening, Takeover, WorldAnnouncement, WorldId};
     use std::time::Duration;
 
@@ -419,5 +422,258 @@ async fn replaced_session(database: &Database, account: AccountId) -> (crate::Se
     else {
         panic!("the observed session should be replaced")
     };
-    (previous, current)
+    (run, previous, current)
+}
+
+fn starting_item(slot: crate::ItemSlot) -> crate::NewItem {
+    crate::NewItem {
+        slot,
+        definition: "small_shield".into(),
+        level: 0,
+        durability: 22,
+        options: vec![crate::StoredItemOption {
+            definition: "luck".into(),
+            rank: 1,
+        }],
+    }
+}
+
+async fn create_with_items(
+    database: &Database,
+    owner: AccountId,
+    session: (crate::RunId, crate::SessionToken),
+    name: &str,
+    items: &[crate::NewItem],
+) -> Result<Creation, crate::StorageError> {
+    database
+        .create_character_with_items_in_session(
+            session.0,
+            session.1,
+            owner,
+            crate::NewCharacterWithItems {
+                receipt: database.new_character_creation_receipt().await?,
+                character: &starter(name),
+                slots: 1,
+                items,
+            },
+        )
+        .await
+}
+
+#[sqlx::test]
+async fn a_failed_item_grant_leaves_no_character_and_the_same_name_can_be_retried(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (run, _, token) = replaced_session(&database, owner).await;
+    let mut items = [
+        starting_item(crate::ItemSlot::Equipment(1)),
+        starting_item(crate::ItemSlot::Inventory(0)),
+    ];
+    let other = account(&database, "other").await;
+    create(&database, other, "Betsy", 1).await;
+    assert_eq!(
+        create_with_items(&database, owner, (run, token), "Betsy", &items)
+            .await
+            .unwrap(),
+        Creation::NameTaken
+    );
+
+    items[1].options[0].rank = 0;
+    assert!(
+        create_with_items(&database, owner, (run, token), "Anna", &items)
+            .await
+            .is_err()
+    );
+    assert!(database.list_characters(owner).await.unwrap().is_empty());
+
+    items[1].options[0].rank = 1;
+    let Creation::Created(character) = create_with_items(&database, owner, (run, token), "Anna", &items)
+        .await
+        .unwrap()
+    else {
+        panic!("the retry should create the character");
+    };
+    let inventory = database.load_inventory(character.id).await.unwrap().unwrap();
+    assert_eq!(inventory.items.len(), 2);
+    assert_eq!(inventory.items[0].slot, crate::ItemSlot::Equipment(1));
+    assert_eq!(inventory.items[1].slot, crate::ItemSlot::Inventory(0));
+    assert_eq!(inventory.items[0].options, items[0].options);
+    assert_eq!(
+        create_with_items(&database, owner, (run, token), "Betsy", &items)
+            .await
+            .unwrap(),
+        Creation::NoFreeSlot
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM item_history_entries WHERE kind = 'created'")
+            .fetch_one(&database.pool)
+            .await
+            .unwrap(),
+        2
+    );
+}
+
+#[sqlx::test]
+async fn restoration_keeps_the_same_item_and_purge_records_its_last_location(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (run, _, token) = replaced_session(&database, owner).await;
+    let items = [starting_item(crate::ItemSlot::Equipment(1))];
+    let Creation::Created(character) = create_with_items(&database, owner, (run, token), "Anna", &items)
+        .await
+        .unwrap()
+    else {
+        panic!("the character should receive its item");
+    };
+    let original = database.load_inventory(character.id).await.unwrap().unwrap();
+
+    assert_eq!(
+        database.delete_character(owner, "Anna").await.unwrap(),
+        Deletion::Deleted
+    );
+    assert!(database.load_inventory(character.id).await.unwrap().is_none());
+    assert_eq!(
+        database.restore_character("Anna", 1).await.unwrap(),
+        Restoration::Restored(character.clone())
+    );
+    assert_eq!(
+        database.load_inventory(character.id).await.unwrap(),
+        Some(original.clone())
+    );
+
+    database.delete_character(owner, "Anna").await.unwrap();
+    assert_eq!(database.purge_deleted_characters(0).await.unwrap(), 1);
+    assert_eq!(
+        database.restore_character("Anna", 1).await.unwrap(),
+        Restoration::NotFound
+    );
+    let item = original.items[0].id.0;
+    let destination = sqlx::query_as::<_, (i64, String, i16)>(
+        "SELECT from_character_id, from_location, from_slot FROM item_history_entries
+         JOIN applied_operations ON applied_operations.id = item_history_entries.operation_id
+         WHERE item_id = $1 AND item_history_entries.kind = 'purged' AND applied_operations.kind = 'character_purge'",
+    )
+    .bind(item)
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert_eq!(destination, (character.id.0, "equipment".into(), 1));
+}
+
+#[sqlx::test]
+async fn a_lost_starter_commit_acknowledgment_uses_the_exact_recorded_grant(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (run, _, token) = replaced_session(&database, owner).await;
+    let items = [starting_item(crate::ItemSlot::Equipment(1))];
+    let Creation::Created(character) = create_with_items(&database, owner, (run, token), "Anna", &items)
+        .await
+        .unwrap()
+    else {
+        panic!("the character should receive its item");
+    };
+    let operation: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM applied_operations WHERE kind = 'starter_items' AND character_ids = ARRAY[$1::bigint]",
+    )
+    .bind(character.id.0)
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+
+    let lost_acknowledgment = || Err(crate::StorageError::Unavailable("connection lost after COMMIT".into()));
+    let uncommitted = database.new_operation_id().await.unwrap();
+    assert_eq!(
+        database
+            .complete_character_creation(Some(uncommitted), owner, character.clone(), lost_acknowledgment())
+            .await,
+        Err(crate::StorageError::Unavailable("connection lost after COMMIT".into()))
+    );
+    assert_eq!(
+        database
+            .complete_character_creation(
+                Some(crate::OperationId(operation)),
+                owner,
+                character.clone(),
+                lost_acknowledgment()
+            )
+            .await,
+        Ok(Creation::Created(character.clone()))
+    );
+    assert_eq!(
+        database
+            .load_inventory(character.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+}
+
+#[sqlx::test]
+async fn a_creation_receipt_survives_the_loss_of_the_write_future(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (run, _, token) = replaced_session(&database, owner).await;
+    let receipt = database.new_character_creation_receipt().await.unwrap();
+    assert_eq!(
+        database.recover_character_creation(receipt, owner).await.unwrap(),
+        crate::CharacterCreationRecovery::NotCommitted
+    );
+    let (confirmed, abandoned) = tokio::sync::oneshot::channel();
+    let write = async {
+        create_without_reply(&database, (owner, run, token), receipt).await;
+        confirmed.send(()).unwrap();
+        std::future::pending::<()>().await;
+    };
+    tokio::select! {
+        () = write => panic!("the write result should be lost"),
+        abandoned = abandoned => abandoned.unwrap(),
+    }
+
+    let recovered = database.recover_character_creation(receipt, owner).await.unwrap();
+    let crate::CharacterCreationRecovery::Created(character) = recovered else {
+        panic!("the receipt should recover the confirmed creation");
+    };
+    assert_eq!(
+        (character.name.as_str(), character.slot, character.level),
+        ("Anna", 0, 1)
+    );
+    sqlx::query("UPDATE characters SET slot = 2, level = 5 WHERE id = $1")
+        .bind(character.id.0)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        database.recover_character_creation(receipt, owner).await.unwrap(),
+        crate::CharacterCreationRecovery::Created(character)
+    );
+    database.delete_character(owner, "Anna").await.unwrap();
+    assert_eq!(database.purge_deleted_characters(0).await.unwrap(), 1);
+    assert_eq!(
+        database.recover_character_creation(receipt, owner).await.unwrap(),
+        crate::CharacterCreationRecovery::Unknown
+    );
+}
+
+async fn create_without_reply(
+    database: &Database,
+    (owner, run, token): (AccountId, crate::RunId, crate::SessionToken),
+    receipt: crate::CharacterCreationReceipt,
+) {
+    database
+        .create_character_with_items_in_session(
+            run,
+            token,
+            owner,
+            crate::NewCharacterWithItems {
+                receipt,
+                character: &starter("Anna"),
+                slots: 5,
+                items: &[starting_item(crate::ItemSlot::Equipment(1))],
+            },
+        )
+        .await
+        .unwrap();
 }

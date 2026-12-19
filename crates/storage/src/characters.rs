@@ -1,9 +1,14 @@
+mod equipment;
+
 use sqlx::PgConnection;
 
 use crate::accounts::{AccountId, lock_account};
 use crate::database::Database;
 use crate::error::{StorageError, classify};
-use crate::sessions::{SessionToken, lock_session_account};
+use crate::items::NewItem;
+use crate::operations::{OperationId, lock_operation};
+use crate::sessions::{SessionToken, lock_session_account, lock_session_account_for_run};
+use crate::worlds::RunId;
 
 const MAX_CLIENT_SETTINGS_BYTES: usize = 64;
 
@@ -47,6 +52,18 @@ pub struct NewCharacter {
     pub position_y: u8,
 }
 
+/// Identifies a single request to create a character and grant starting items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CharacterCreationReceipt(OperationId);
+
+#[derive(Debug)]
+pub struct NewCharacterWithItems<'a> {
+    pub receipt: CharacterCreationReceipt,
+    pub character: &'a NewCharacter,
+    pub slots: u8,
+    pub items: &'a [NewItem],
+}
+
 #[derive(Debug)]
 pub struct StoredCharacter {
     pub id: CharacterId,
@@ -79,6 +96,14 @@ pub enum Creation {
     NameTaken,
     NoFreeSlot,
     SessionGone,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CharacterCreationRecovery {
+    Created(CharacterSummary),
+    NotCommitted,
+    /// A receipt exists and its character summary is unavailable to this account.
+    Unknown,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -164,7 +189,7 @@ impl Database {
         character: &NewCharacter,
         slots: u8,
     ) -> Result<Creation, StorageError> {
-        self.create_character_with_session(None, account, character, slots)
+        self.create_character_with_authority((account, CreationAuthority::Account), character, slots, &[])
             .await
     }
 
@@ -176,38 +201,92 @@ impl Database {
         character: &NewCharacter,
         slots: u8,
     ) -> Result<Creation, StorageError> {
-        self.create_character_with_session(Some(token), account, character, slots)
+        self.create_character_with_authority((account, CreationAuthority::Session(token)), character, slots, &[])
             .await
     }
 
-    async fn create_character_with_session(
+    /// Allocates a receipt before starting the transaction that creates the character.
+    pub async fn new_character_creation_receipt(&self) -> Result<CharacterCreationReceipt, StorageError> {
+        self.new_operation_id().await.map(CharacterCreationReceipt)
+    }
+
+    /// Resolves a receipt after the creation attempt returns or is cancelled.
+    pub async fn recover_character_creation(
         &self,
-        token: Option<SessionToken>,
+        receipt: CharacterCreationReceipt,
         account: AccountId,
+    ) -> Result<CharacterCreationRecovery, StorageError> {
+        let mut transaction = self.lock_transaction("recover_character_creation").await?;
+        lock_operation(&mut transaction, receipt.0).await?;
+        equipment::recover_creation(&mut transaction, receipt.0, account).await
+    }
+
+    /// Creates a character and grants its starting items in the current world run.
+    pub async fn create_character_with_items_in_session(
+        &self,
+        run: RunId,
+        token: SessionToken,
+        account: AccountId,
+        draft: NewCharacterWithItems<'_>,
+    ) -> Result<Creation, StorageError> {
+        let authority = CreationAuthority::World {
+            run,
+            token,
+            operation: draft.receipt.0,
+        };
+        self.create_character_with_authority((account, authority), draft.character, draft.slots, draft.items)
+            .await
+    }
+
+    async fn create_character_with_authority(
+        &self,
+        (account, authority): (AccountId, CreationAuthority),
         character: &NewCharacter,
         slots: u8,
+        items: &[NewItem],
     ) -> Result<Creation, StorageError> {
-        let mut transaction = self
-            .pool
-            .begin()
-            .await
-            .map_err(|error| classify("create_character", &error))?;
-        if !lock_character_account(&mut transaction, token, account, "create_character").await? {
+        let operation = authority.operation();
+        let mut transaction = self.lock_transaction("create_character").await?;
+        if !authority.lock(&mut transaction, account).await? {
             return Ok(Creation::SessionGone);
         }
         let Some(slot) = free_slot(&mut transaction, account, slots).await? else {
             return Ok(Creation::NoFreeSlot);
         };
-        let created = insert_character(&mut transaction, account, slot, character).await?;
-        let result = created
-            .map(SummaryRow::read)
-            .transpose()?
-            .map_or(Creation::NameTaken, Creation::Created);
-        transaction
+        let Some(created) = insert_character(&mut transaction, account, slot, character).await? else {
+            return Ok(Creation::NameTaken);
+        };
+        let created = created.read()?;
+        if let Some(operation) = operation {
+            equipment::grant_starter_items(&mut transaction, operation, created.id, items).await?;
+        }
+        let commit = transaction
             .commit()
             .await
-            .map_err(|error| classify("create_character", &error))?;
-        Ok(result)
+            .map_err(|error| classify("create_character", &error));
+        self.complete_character_creation(operation, account, created, commit)
+            .await
+    }
+
+    async fn complete_character_creation(
+        &self,
+        operation: Option<OperationId>,
+        account: AccountId,
+        created: CharacterSummary,
+        commit: Result<(), StorageError>,
+    ) -> Result<Creation, StorageError> {
+        let Err(error) = commit else {
+            return Ok(Creation::Created(created));
+        };
+        if let (Some(operation), StorageError::Unavailable(_)) = (operation, &error)
+            && let CharacterCreationRecovery::Created(recovered) = self
+                .recover_character_creation(CharacterCreationReceipt(operation), account)
+                .await?
+            && recovered.id == created.id
+        {
+            return Ok(Creation::Created(created));
+        }
+        Err(error)
     }
 
     pub async fn load_character(
@@ -340,23 +419,75 @@ impl Database {
     }
 
     pub async fn purge_deleted_characters(&self, older_than_days: u32) -> Result<u64, StorageError> {
-        // Clamp at PostgreSQL's earliest finite timestamp without shortening the retention period.
-        let purged = sqlx::query!(
-            "WITH clock AS (SELECT now() AT TIME ZONE 'UTC' AS utc_now)
-             DELETE FROM characters USING clock
-             WHERE deleted_at < CASE
-                 WHEN $1::bigint > utc_now::date - DATE '4714-11-24 BC'
-                 THEN TIMESTAMPTZ '4714-11-24 00:00:00+00 BC'
-                 ELSE (utc_now - make_interval(
-                     days => LEAST($1::bigint, utc_now::date - DATE '4714-11-24 BC')::integer
-                 )) AT TIME ZONE 'UTC'
-             END",
-            i64::from(older_than_days),
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(|error| classify("purge_deleted_characters", &error))?;
+        let mut transaction = self.lock_transaction("purge_deleted_characters").await?;
+        let candidates = lock_purge_candidates(&mut transaction, older_than_days).await?;
+        if candidates.is_empty() {
+            return Ok(0);
+        }
+        equipment::purge_items(&mut transaction, &candidates).await?;
+        let purged = sqlx::query!("DELETE FROM characters WHERE id = ANY($1)", &candidates)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| classify("purge_deleted_characters", &error))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| classify("purge_deleted_characters", &error))?;
         Ok(purged.rows_affected())
+    }
+}
+
+async fn lock_purge_candidates(connection: &mut PgConnection, older_than_days: u32) -> Result<Vec<i64>, StorageError> {
+    // Clamp at PostgreSQL's earliest finite timestamp without shortening the retention period.
+    sqlx::query_scalar!(
+        "WITH clock AS (SELECT now() AT TIME ZONE 'UTC' AS utc_now)
+         SELECT id FROM characters, clock
+         WHERE deleted_at < CASE
+             WHEN $1::bigint > utc_now::date - DATE '4714-11-24 BC'
+             THEN TIMESTAMPTZ '4714-11-24 00:00:00+00 BC'
+             ELSE (utc_now - make_interval(
+                 days => LEAST($1::bigint, utc_now::date - DATE '4714-11-24 BC')::integer
+             )) AT TIME ZONE 'UTC'
+         END ORDER BY id FOR UPDATE OF characters",
+        i64::from(older_than_days),
+    )
+    .fetch_all(connection)
+    .await
+    .map_err(|error| classify("lock_purge_candidates", &error))
+}
+
+enum CreationAuthority {
+    Account,
+    Session(SessionToken),
+    World {
+        run: RunId,
+        token: SessionToken,
+        operation: OperationId,
+    },
+}
+
+impl CreationAuthority {
+    fn operation(&self) -> Option<OperationId> {
+        match self {
+            Self::World { operation, .. } => Some(*operation),
+            Self::Account | Self::Session(_) => None,
+        }
+    }
+
+    async fn lock(self, connection: &mut PgConnection, account: AccountId) -> Result<bool, StorageError> {
+        let operation = "create_character";
+        match self {
+            Self::Account => lock_character_account(connection, None, account, operation).await,
+            Self::Session(token) => lock_character_account(connection, Some(token), account, operation).await,
+            Self::World {
+                run,
+                token,
+                operation: id,
+            } => {
+                lock_operation(connection, id).await?;
+                Ok(lock_session_account_for_run(connection, run, token, operation).await? == Some(account))
+            }
+        }
     }
 }
 

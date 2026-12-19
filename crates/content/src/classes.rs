@@ -1,11 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
+use game::items::ItemInstance;
 use game::{Cell, ClassKey, MapNumber, MapRules};
 use serde::Deserialize;
 use toml::Spanned;
 
 use crate::{ContentError, Source};
+
+pub(crate) mod items;
+use items::{StarterItems, StarterKit, StarterRecords};
 
 /// Starting character data, resource growth and creation requirements for a class.
 #[derive(Debug, Clone)]
@@ -42,6 +47,28 @@ pub struct ClassData {
     pub start_cell: Cell,
     /// Minimum level of an existing character required to create this class.
     pub needs_a_character_of_level: Option<u16>,
+    /// Starting items keyed by absolute character slot, including the backpack.
+    pub starter_items: BTreeMap<u8, ItemInstance>,
+    starter_kit: Option<StarterKit>,
+    starter_override: Option<StarterKit>,
+}
+
+impl ClassData {
+    pub(crate) fn build_starter_items(
+        &self,
+        items: &StarterItems<'_>,
+    ) -> Result<BTreeMap<u8, ItemInstance>, ContentError> {
+        let base = self
+            .starter_kit
+            .as_ref()
+            .map(|kit| items.load(self, kit))
+            .transpose()?
+            .unwrap_or_default();
+        match &self.starter_override {
+            Some(kit) => items.load(self, kit),
+            None => Ok(base),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -70,6 +97,7 @@ struct ClassRecord {
     start_map: Spanned<u8>,
     start_cell: Spanned<CellRecord>,
     needs_a_character_of_level: Option<u16>,
+    starter_items: Option<StarterRecords>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -94,25 +122,38 @@ pub(crate) struct ClassOverride {
     needs_a_character_of_level: Option<u16>,
     start_map: Option<Spanned<u8>>,
     start_cell: Option<Spanned<CellRecord>>,
+    starter_items: Option<StarterRecords>,
 }
 
-pub(crate) fn load(content: &Path, maps: &BTreeMap<MapNumber, MapRules>) -> Result<Vec<ClassData>, ContentError> {
-    let source = Source::open(content.join("classes.toml"))?;
-    let file: ClassFile = source.parse()?;
-    let mut seen = BTreeSet::new();
-    file.classes
-        .iter()
-        .map(|class| {
-            let key = check_key(&source, &class.key, &mut seen)?;
-            class.to_data(&source, maps, key)
-        })
-        .collect()
+pub(crate) struct ClassContent {
+    source: Arc<Source>,
+    file: ClassFile,
+}
+
+impl ClassContent {
+    pub(crate) fn load(content: &Path) -> Result<Self, ContentError> {
+        let source = Arc::new(Source::open(content.join("classes.toml"))?);
+        let file = source.parse()?;
+        Ok(Self { source, file })
+    }
+
+    pub(crate) fn data(&self, maps: &BTreeMap<MapNumber, MapRules>) -> Result<Vec<ClassData>, ContentError> {
+        let mut seen = BTreeSet::new();
+        self.file
+            .classes
+            .iter()
+            .map(|class| {
+                let key = check_key(&self.source, &class.key, &mut seen)?;
+                class.to_data(&self.source, maps, key)
+            })
+            .collect()
+    }
 }
 
 impl ClassRecord {
     fn to_data(
         &self,
-        source: &Source,
+        source: &Arc<Source>,
         maps: &BTreeMap<MapNumber, MapRules>,
         key: ClassKey,
     ) -> Result<ClassData, ContentError> {
@@ -137,14 +178,21 @@ impl ClassRecord {
             start_map,
             start_cell,
             needs_a_character_of_level: self.needs_a_character_of_level.filter(|&level| level != 0),
+            starter_items: BTreeMap::new(),
+            starter_kit: self
+                .starter_items
+                .as_ref()
+                .map(|records| StarterKit::new(source, records)),
+            starter_override: None,
         })
     }
 }
 
 pub(crate) fn apply_overrides(
-    source: &Source,
+    source: &Arc<Source>,
     classes: &mut [ClassData],
     maps: &BTreeMap<MapNumber, MapRules>,
+    items: StarterItems<'_>,
     overrides: Vec<ClassOverride>,
 ) -> Result<(), ContentError> {
     let mut seen = BTreeSet::new();
@@ -155,6 +203,11 @@ pub(crate) fn apply_overrides(
             .find(|class| class.key == key)
             .ok_or_else(|| source.wrong(&record.key, format!("class {} is absent from this generation", key.0)))?;
         record.apply(source, maps, class)?;
+        if let Some(records) = &record.starter_items {
+            let kit = StarterKit::new(source, records);
+            class.starter_items = items.load(class, &kit)?;
+            class.starter_override = Some(kit);
+        }
     }
     Ok(())
 }

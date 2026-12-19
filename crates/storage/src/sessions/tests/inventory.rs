@@ -412,3 +412,94 @@ async fn trade_to_bag(database: &Database, from: InventoryParticipant, to: Inven
         })],
     }
 }
+
+#[sqlx::test]
+async fn starter_items_cannot_be_granted_after_a_world_takeover_wins(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (world, run) = super::start_world(&database, 0).await;
+    let token = super::open(&database, owner, world).await;
+    let mut announce = database.pool.begin().await.unwrap();
+    let backend =
+        sqlx::query_scalar("UPDATE worlds SET run_id = gen_random_uuid() WHERE id = 0 RETURNING pg_backend_pid()")
+            .fetch_one(&mut *announce)
+            .await
+            .unwrap();
+
+    let pending = grant_starter_item(&database, owner, run, token);
+    tokio::pin!(pending);
+    tokio::select! {
+        result = &mut pending => panic!("creation ran before the world takeover committed: {result:?}"),
+        () = super::wait_for_blocked_query(&mut announce, backend) => {}
+    }
+    announce.commit().await.unwrap();
+
+    assert_eq!(pending.await.unwrap(), crate::Creation::SessionGone);
+    assert!(database.list_characters(owner).await.unwrap().is_empty());
+}
+
+#[sqlx::test]
+async fn world_takeover_waits_when_starter_item_creation_locks_the_world_first(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (world, run) = super::start_world(&database, 0).await;
+    let token = super::open(&database, owner, world).await;
+    sqlx::query("UPDATE worlds SET last_seen_at = now() - interval '60 seconds' WHERE id = 0")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let mut hold_account = database.pool.begin().await.unwrap();
+    let account_backend = sqlx::query_scalar("SELECT pg_backend_pid() FROM accounts WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(owner.0)
+        .fetch_one(&mut *hold_account)
+        .await
+        .unwrap();
+
+    let pending = grant_starter_item(&database, owner, run, token);
+    tokio::pin!(pending);
+    tokio::select! {
+        result = &mut pending => panic!("creation ran while the account was locked: {result:?}"),
+        () = super::wait_for_blocked_query(&mut hold_account, account_backend) => {}
+    }
+    let creator_backend =
+        sqlx::query_scalar("SELECT pid FROM pg_locks WHERE NOT granted AND $1 = ANY(pg_blocking_pids(pid)) LIMIT 1")
+            .bind(account_backend)
+            .fetch_one(&mut *hold_account)
+            .await
+            .unwrap();
+    let takeover = super::start_world(&database, 0);
+    tokio::pin!(takeover);
+    tokio::select! {
+        _ = &mut takeover => panic!("the world changed before the creation committed"),
+        () = super::wait_for_blocked_query(&mut hold_account, creator_backend) => {}
+    }
+    hold_account.commit().await.unwrap();
+
+    let crate::Creation::Created(character) = pending.await.unwrap() else {
+        panic!("creation already owned the world lock");
+    };
+    takeover.await;
+    let inventory = database.load_inventory(character.id).await.unwrap().unwrap();
+    assert_eq!(inventory.items.len(), 1);
+}
+
+async fn grant_starter_item(
+    database: &Database,
+    owner: crate::AccountId,
+    run: crate::RunId,
+    token: crate::SessionToken,
+) -> Result<crate::Creation, StorageError> {
+    database
+        .create_character_with_items_in_session(
+            run,
+            token,
+            owner,
+            crate::NewCharacterWithItems {
+                receipt: database.new_character_creation_receipt().await?,
+                character: &crate::characters::tests::starter("Anna"),
+                slots: 5,
+                items: &[kris(HAND)],
+            },
+        )
+        .await
+}

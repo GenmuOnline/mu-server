@@ -26,8 +26,8 @@ pub enum ItemWireError {
     #[error("item {group}:{number} at level {level} cannot be encoded")]
     Representation { group: u8, number: u8, level: u8 },
     /// The creation preview has no high type bit.
-    #[error("item {group}:{number} does not fit the two-byte creation preview")]
-    Creation { group: u8, number: u8 },
+    #[error("item {group}:{number} in slot {slot} does not fit the two-byte creation preview")]
+    Creation { group: u8, number: u8, slot: usize },
 }
 
 /// Encode the seven bytes following the slot in an inventory entry.

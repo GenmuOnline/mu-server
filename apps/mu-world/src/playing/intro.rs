@@ -2,7 +2,7 @@ use crate::profile::direction_byte;
 use content::{ClassData, Generation};
 use protocol::Packet;
 use protocol::profiles::WriteError;
-use protocol::profiles::webzen_1_02i::game::{EnterWorld, Inventory};
+use protocol::profiles::webzen_1_02i::game::EnterWorld;
 use storage::StoredCharacter;
 
 use crate::world_thread::PlayerPosition;
@@ -18,13 +18,11 @@ impl EntryPackets {
         &self,
         character: &StoredCharacter,
         position: PlayerPosition,
+        (inventory, zen): (Packet, u64),
     ) -> Option<Result<Vec<Packet>, WriteError>> {
         let class = self.0.iter().find(|class| class.key.0 == character.class)?;
-        let entry = entry_packet(character, position, class);
-        Some(entry.write().and_then(|entry| {
-            let inventory = Inventory { items: Vec::new() }.write()?;
-            Ok(vec![entry, inventory])
-        }))
+        let entry = entry_packet(character, position, class, zen);
+        Some(entry.write().map(|entry| vec![entry, inventory]))
     }
 }
 
@@ -44,7 +42,7 @@ fn maximum_bp(character: &StoredCharacter, class: &ClassData) -> u16 {
     u16::try_from(total / 100).unwrap_or(u16::MAX)
 }
 
-fn entry_packet(character: &StoredCharacter, position: PlayerPosition, class: &ClassData) -> EnterWorld {
+fn entry_packet(character: &StoredCharacter, position: PlayerPosition, class: &ClassData, zen: u64) -> EnterWorld {
     let levels_gained = f32::from(character.level.saturating_sub(1));
     let max_life = class.health
         + levels_gained * class.health_per_level
@@ -71,7 +69,7 @@ fn entry_packet(character: &StoredCharacter, position: PlayerPosition, class: &C
         max_mana: resource_word(max_mana),
         bp: max_bp / 2,
         max_bp,
-        zen: u32::try_from(character.zen).unwrap_or(u32::MAX),
+        zen: u32::try_from(zen).unwrap_or(u32::MAX),
         pk_level: pk_level(&character.reputation),
         control_code: 0,
         added_points: 0,

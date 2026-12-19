@@ -8,6 +8,14 @@ use sqlx::PgPool;
 use crate::login::{VERSION, greet, start};
 use crate::program::Running;
 use crate::support::{Client, PASSWORD, account, database_of};
+use crate::world::Player;
+
+const EMPTY_EQUIPMENT: [u8; 17] = [
+    0xff, 0xf0, 0xff, 0xff, 0xff, 0, 0, 0, 0xf8, 0, 0, 0xf0, 0xff, 0xff, 0xff, 0xf0, 0,
+];
+const SMALL_AXE_EQUIPMENT: [u8; 17] = [
+    0, 0xf0, 0xff, 0xff, 0xff, 0, 0, 0, 0xf8, 0, 0, 0x20, 0xff, 0xff, 0xff, 0xf0, 0,
+];
 
 fn name_field(name: &[u8]) -> [u8; 10] {
     let mut field = [0; 10];
@@ -39,7 +47,9 @@ async fn create_character(client: &mut Client, name: &[u8], class: u8) {
 async fn creation_result(client: &mut Client, result: u8) -> Packet {
     let reply = client.receive().await;
     assert_eq!(&reply.as_bytes()[..5], &[0xc1, 0x2c, 0xf3, 1, result]);
-    assert_eq!(&reply.as_bytes()[19..43], &[0xff; 24]);
+    if result != 1 {
+        assert_eq!(&reply.as_bytes()[19..43], &[0xff; 24]);
+    }
     if result == 2 {
         assert_eq!(reply.as_bytes()[15], 0xff);
     }
@@ -48,7 +58,18 @@ async fn creation_result(client: &mut Client, result: u8) -> Packet {
 
 async fn create(client: &mut Client, name: &[u8], class: u8, result: u8) {
     create_character(client, name, class).await;
-    creation_result(client, result).await;
+    let reply = creation_result(client, result).await;
+    if result == 1 {
+        let mut equipment = [0xff; 24];
+        let items: &[u8] = match class {
+            1 => &[32, 0],
+            2 => &[143, 0, 128, 0],
+            3 | 4 => &[1, 0, 192, 0],
+            _ => &[],
+        };
+        equipment[..items.len()].copy_from_slice(items);
+        assert_eq!(reply.as_bytes()[19..43], equipment);
+    }
 }
 
 async fn delete_character(client: &mut Client, name: &[u8], code: &[u8]) {
@@ -63,19 +84,14 @@ async fn delete(client: &mut Client, name: &[u8], code: &[u8], result: u8) {
     assert_eq!(client.receive().await.as_bytes(), &[0xc1, 5, 0xf3, 2, result]);
 }
 
-fn expect_record(record: &[u8], slot: u8, name: &[u8], level: u16, class: u8) {
+fn expect_record(record: &[u8], slot: u8, name: &[u8], level: u16, (class, equipment): (u8, [u8; 17])) {
     assert_eq!(record.len(), 0x22);
     assert_eq!(record[0], slot);
     assert_eq!(record[1..11], name_field(name));
     assert_eq!(record[11], 0);
     assert_eq!(record[12..14], level.to_le_bytes());
     assert_eq!(record[14..16], [0, class]);
-    assert_eq!(
-        record[16..33],
-        [
-            0xff, 0xf0, 0xff, 0xff, 0xff, 0, 0, 0, 0xf8, 0, 0, 0xf0, 0xff, 0xff, 0xff, 0xf0, 0
-        ]
-    );
+    assert_eq!(record[16..33], equipment);
     assert_eq!(record[33], 0xff);
 }
 
@@ -112,8 +128,11 @@ async fn the_list_has_one_record_per_character_in_the_order_of_their_places(pool
     let reply = list(&mut client).await;
     let bytes = reply.as_bytes();
     assert_eq!(&bytes[..7], &[0xc1, 75, 0xf3, 0, 4, 0, 2]);
-    expect_record(&bytes[7..41], 0, b"Zorro", 387, 0x20);
-    expect_record(&bytes[41..75], 1, b"Alba", 1, 0x40);
+    expect_record(&bytes[7..41], 0, b"Zorro", 387, (0x20, SMALL_AXE_EQUIPMENT));
+    let elf_equipment = [
+        15, 0, 0xff, 0xff, 0xff, 0, 0, 0, 0xf8, 0, 0, 0x80, 0x8f, 0xff, 0xff, 0, 0,
+    ];
+    expect_record(&bytes[41..75], 1, b"Alba", 1, (0x40, elf_equipment));
 }
 
 #[sqlx::test]
@@ -130,7 +149,7 @@ async fn a_name_that_the_client_cannot_read_does_not_hide_other_characters(pool:
 
     let reply = list(&mut client).await;
     assert_eq!(reply.as_bytes()[6], 1);
-    expect_record(&reply.as_bytes()[7..], 0, b"Alba", 1, 0);
+    expect_record(&reply.as_bytes()[7..], 0, b"Alba", 1, (0, EMPTY_EQUIPMENT));
 }
 
 #[sqlx::test]
@@ -142,10 +161,178 @@ async fn a_created_character_is_in_the_next_list(pool: PgPool) {
     let reply = creation_result(&mut client, 1).await;
     assert_eq!(reply.as_bytes()[5..15], name_field(b"Tester"));
     assert_eq!(reply.as_bytes()[15..19], [0, 1, 0, 0x20]);
+    assert_eq!(reply.as_bytes()[19..21], [32, 0]);
+    assert_eq!(reply.as_bytes()[21..43], [0xff; 22]);
 
     let listed = list(&mut client).await;
     assert_eq!(listed.as_bytes()[6], 1);
-    expect_record(&listed.as_bytes()[7..], 0, b"Tester", 1, 0x20);
+    expect_record(&listed.as_bytes()[7..], 0, b"Tester", 1, (0x20, SMALL_AXE_EQUIPMENT));
+}
+
+#[sqlx::test]
+async fn a_server_kit_can_start_a_knight_with_the_axe_in_the_backpack(pool: PgPool) {
+    account(&pool, "Player").await;
+    let generation = Generation::copy("starter-axe-in-backpack");
+    generation.write(
+        "starter-kit.toml",
+        "[[class]]\nkey = 'dark_knight'\nstarter_items = [{ slot = 24, item = 'small_axe' }]\n",
+    );
+    let settings = generation.0.join("starter-kit.toml");
+    let running = start(&pool, "starter-axe-in-backpack", "", |config| {
+        config.replace(
+            "[world]\n",
+            &format!("[world]\ncontent_settings = '{}'\n", settings.display()),
+        )
+    })
+    .await;
+    let mut knight = Player::login(&running, "Player", false).await;
+    create_character(&mut knight.client, b"Tester", 1).await;
+    assert_eq!(
+        creation_result(&mut knight.client, 1).await.as_bytes()[19..43],
+        [0xff; 24]
+    );
+
+    knight.select("Tester").await;
+    assert_eq!(&knight.client.receive().await.as_bytes()[..4], &[0xc3, 52, 0xf3, 3]);
+    assert_eq!(
+        knight.client.receive().await.as_bytes(),
+        [0xc4, 0, 14, 0xf3, 0x10, 1, 24, 0, 0, 18, 0, 0, 0x10, 0]
+    );
+}
+
+#[sqlx::test]
+async fn a_new_knight_equips_the_same_axe_on_entry_and_reconnection(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "reenter-with-starter-axe", "", |config| config).await;
+    let mut knight = Player::login(&running, "Player", false).await;
+    create(&mut knight.client, b"Tester", 1, 1).await;
+
+    let initial = item_ids(&pool).await;
+    assert_eq!(initial.len(), 1);
+    enter_with_axe(&mut knight).await;
+    drop(knight);
+    let mut returning = Player::login(&running, "Player", false).await;
+    enter_with_axe(&mut returning).await;
+    assert_eq!(item_ids(&pool).await, initial);
+}
+
+async fn enter_with_axe(knight: &mut Player) {
+    knight.select("Tester").await;
+    assert_eq!(
+        &knight.client.receive().await.as_bytes()[..7],
+        &[0xc3, 52, 0xf3, 3, 133, 127, 0]
+    );
+    assert_eq!(
+        knight.client.receive().await.as_bytes(),
+        [0xc4, 0, 14, 0xf3, 0x10, 1, 0, 0, 0, 18, 0, 0, 0x10, 0]
+    );
+}
+
+#[sqlx::test]
+async fn a_restored_knight_keeps_the_same_equipped_axe(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "restore-starter-axe", "", |config| config).await;
+    let mut knight = Player::login(&running, "Player", false).await;
+    create(&mut knight.client, b"Tester", 1, 1).await;
+    let initial = item_ids(&pool).await;
+    assert_eq!(initial.len(), 1);
+
+    delete(&mut knight.client, b"Tester", b"1234567", 1).await;
+    assert_eq!(list(&mut knight.client).await.as_bytes()[6], 0);
+    let restored = database_of(&pool).await.restore_character("Tester", 5).await.unwrap();
+    assert!(matches!(restored, storage::Restoration::Restored(_)), "{restored:?}");
+
+    let listed = list(&mut knight.client).await;
+    expect_record(&listed.as_bytes()[7..], 0, b"Tester", 1, (0x20, SMALL_AXE_EQUIPMENT));
+    enter_with_axe(&mut knight).await;
+    assert_eq!(item_ids(&pool).await, initial);
+}
+
+#[sqlx::test]
+async fn an_unrecognized_stored_item_prevents_entry(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "refuse-unknown-stored-item", "", |config| config).await;
+    let mut knight = Player::login(&running, "Player", false).await;
+    create(&mut knight.client, b"Tester", 1, 1).await;
+    assert_eq!(
+        sqlx::query("UPDATE items SET definition = 'unknown_blade'")
+            .execute(&pool)
+            .await
+            .unwrap()
+            .rows_affected(),
+        1
+    );
+
+    knight.select("Tester").await;
+    knight.client.expect_closed(crate::support::WAIT).await;
+}
+
+#[sqlx::test]
+async fn a_worn_item_in_the_wrong_slot_prevents_entry(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "refuse-invalid-stored-equipment", "", |config| config).await;
+    let mut knight = Player::login(&running, "Player", false).await;
+    create(&mut knight.client, b"Tester", 1, 1).await;
+    assert_eq!(
+        sqlx::query("UPDATE items SET slot = 2")
+            .execute(&pool)
+            .await
+            .unwrap()
+            .rows_affected(),
+        1
+    );
+
+    knight.select("Tester").await;
+    knight.client.expect_closed(crate::support::WAIT).await;
+}
+
+#[sqlx::test]
+async fn a_failed_inventory_read_prevents_entry_until_it_can_be_retried(pool: PgPool) {
+    account(&pool, "Player").await;
+    let running = start(&pool, "unavailable-starter-axe", "", |config| config).await;
+    let mut knight = Player::login(&running, "Player", false).await;
+    create(&mut knight.client, b"Tester", 1, 1).await;
+    sqlx::query("ALTER TABLE items RENAME TO unavailable_items")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    knight.select("Tester").await;
+    assert_eq!(knight.client.receive().await.code(), 0x0d);
+    knight.client.expect_silence(Duration::from_millis(100)).await;
+    sqlx::query("ALTER TABLE unavailable_items RENAME TO items")
+        .execute(&pool)
+        .await
+        .unwrap();
+    enter_with_axe(&mut knight).await;
+}
+
+async fn item_ids(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar("SELECT id::text FROM items ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test]
+async fn other_players_see_the_knights_equipped_axe(pool: PgPool) {
+    account(&pool, "Player").await;
+    crate::world::seed(&pool, "Second", "Watcher", [134, 127]).await;
+    let running = start(&pool, "starter-axe-appearance", "", |config| config).await;
+    let mut watcher = Player::login(&running, "Second", false).await;
+    watcher.enter("Watcher", [134, 127]).await;
+    let mut knight = Player::login(&running, "Player", false).await;
+    create(&mut knight.client, b"Tester", 1, 1).await;
+    knight.select("Tester").await;
+    assert_eq!(&knight.client.receive().await.as_bytes()[2..4], &[0xf3, 3]);
+    assert_eq!(&knight.client.receive().await.as_bytes()[3..6], &[0xf3, 0x10, 1]);
+
+    let appears = watcher.client.receive().await;
+    let bytes = appears.as_bytes();
+    assert_eq!(bytes[..5], [0xc2, 0, 49, 0x12, 1]);
+    assert_eq!([bytes[5] & 0x7f, bytes[6]], knight.key);
+    assert_eq!(bytes[10..27], SMALL_AXE_EQUIPMENT);
+    assert_eq!(bytes[33..43], name_field(b"Tester"));
 }
 
 #[sqlx::test]
@@ -156,7 +343,8 @@ async fn the_sixth_character_has_no_place(pool: PgPool) {
     for name in ["One", "Two", "Three", "Four", "Five"] {
         create(&mut client, name.as_bytes(), 0, 1).await;
     }
-    create(&mut client, b"Six", 0, 2).await;
+    create(&mut client, b"Six", 1, 2).await;
+    assert!(item_ids(&pool).await.is_empty());
     assert_eq!(list(&mut client).await.as_bytes()[6], 5);
 }
 
@@ -167,8 +355,9 @@ async fn a_name_already_taken_or_outside_the_pattern_is_refused(pool: PgPool) {
     let mut client = signed_in(&running).await;
     create(&mut client, b"Tester", 0, 1).await;
     for name in ["tester", "AB", "A B"] {
-        create(&mut client, name.as_bytes(), 0, 0).await;
+        create(&mut client, name.as_bytes(), 1, 0).await;
     }
+    assert!(item_ids(&pool).await.is_empty());
     assert_eq!(list(&mut client).await.as_bytes()[6], 1);
 }
 
@@ -184,7 +373,13 @@ async fn webzen_and_gm_are_common_names(pool: PgPool) {
     let reply = list(&mut client).await;
     for (slot, name) in [(0, "Webzen"), (1, "webzen1"), (2, "GM")] {
         let at = 7 + usize::from(slot) * 34;
-        expect_record(&reply.as_bytes()[at..at + 34], slot, name.as_bytes(), 1, 0);
+        expect_record(
+            &reply.as_bytes()[at..at + 34],
+            slot,
+            name.as_bytes(),
+            1,
+            (0, EMPTY_EQUIPMENT),
+        );
     }
 }
 
@@ -294,7 +489,7 @@ async fn nothing_is_created_or_deleted_while_the_database_does_not_answer(pool: 
     outage.reopen().await;
 
     let reply = list(&mut client).await;
-    expect_record(&reply.as_bytes()[7..], 0, b"Tester", 1, 0);
+    expect_record(&reply.as_bytes()[7..], 0, b"Tester", 1, (0, EMPTY_EQUIPMENT));
 }
 
 pub(super) struct Generation(PathBuf);

@@ -1,0 +1,164 @@
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+use game::inventory::equipment::EquipmentError;
+use game::inventory::{CharacterSlot, Grid, Inventory, InventoryError, Size};
+use game::items::{CatalogError, ItemCatalog, ItemInstance, ItemKey, OptionKind};
+use protocol::Packet;
+use protocol::profiles::WriteError;
+use protocol::profiles::webzen_1_02i::game::{Inventory as InventoryPacket, InventoryItem};
+use storage::{CharacterId, ItemId, ItemSlot, StoredInventory, StoredItem};
+use thiserror::Error;
+
+use crate::profile::items::{Equipment, Item, ItemWireError, inventory_bytes};
+
+#[derive(Clone)]
+pub(crate) struct SharedInventory {
+    pub(crate) character: CharacterId,
+    pub(crate) state: Arc<Mutex<CharacterInventory>>,
+}
+
+pub(crate) struct CharacterInventory {
+    pub(crate) catalog: Arc<ItemCatalog>,
+    pub(crate) slots: BTreeMap<u8, CharacterItem>,
+    pub(crate) backpack: Inventory<ItemId>,
+    pub(crate) zen: u64,
+}
+
+pub(crate) struct CharacterItem {
+    pub(crate) id: ItemId,
+    pub(crate) instance: ItemInstance,
+}
+
+#[derive(Debug, Error)]
+pub(crate) enum InventoryLoadError {
+    #[error(transparent)]
+    Catalog(#[from] CatalogError),
+    #[error(transparent)]
+    Grid(#[from] InventoryError),
+    #[error(transparent)]
+    Equipment(#[from] EquipmentError),
+    #[error(transparent)]
+    ItemWire(#[from] ItemWireError),
+    #[error(transparent)]
+    Packet(#[from] WriteError),
+    #[error("invalid item slot {0:?}")]
+    Slot(ItemSlot),
+    #[error("slot {0} contains more than one item")]
+    DuplicateSlot(u8),
+    #[error("item {0:?} occurs more than once")]
+    DuplicateItem(ItemId),
+    #[error("item {item:?} has unknown or duplicate option {option:?}")]
+    Option { item: ItemId, option: String },
+    #[error("item {item:?} has out-of-range durability {durability}")]
+    Durability { item: ItemId, durability: u16 },
+    #[error("item {0:?} has no backpack position")]
+    MissingPosition(ItemId),
+}
+
+impl CharacterInventory {
+    pub(crate) fn load(catalog: Arc<ItemCatalog>, stored: StoredInventory) -> Result<Self, InventoryLoadError> {
+        let mut slots = BTreeMap::new();
+        let mut seen = HashSet::new();
+        let grid = Grid::backpack();
+        let mut backpack = Inventory::new(grid);
+        for item in stored.items {
+            let id = item.id;
+            if !seen.insert(id) {
+                return Err(InventoryLoadError::DuplicateItem(id));
+            }
+            let index = wire_slot(item.slot)?;
+            let instance = item_instance(item)?;
+            let definition = catalog.validate_instance(&instance)?;
+            if let Some(CharacterSlot::Backpack(cell)) = CharacterSlot::from_index(index) {
+                let [width, height] = definition.size;
+                backpack.place(id, grid.position(cell)?, Size { width, height })?;
+            }
+            if slots.insert(index, CharacterItem { id, instance }).is_some() {
+                return Err(InventoryLoadError::DuplicateSlot(index));
+            }
+        }
+        Ok(Self {
+            catalog,
+            slots,
+            backpack,
+            zen: stored.zen,
+        })
+    }
+
+    pub(crate) fn equipment(&self) -> Result<Equipment<'_>, CatalogError> {
+        equipment(
+            &self.catalog,
+            self.slots.iter().map(|(&slot, item)| (slot, &item.instance)),
+        )
+    }
+
+    pub(crate) fn packet(&self) -> Result<Packet, InventoryLoadError> {
+        let items = self
+            .slots
+            .iter()
+            .map(|(&slot, item)| self.packet_item(slot, item))
+            .collect::<Result<_, _>>()?;
+        Ok(InventoryPacket { items }.write()?)
+    }
+
+    fn packet_item(&self, slot: u8, item: &CharacterItem) -> Result<InventoryItem, InventoryLoadError> {
+        if slot >= 12 && self.backpack.get(item.id).is_none() {
+            return Err(InventoryLoadError::MissingPosition(item.id));
+        }
+        let definition = self.catalog.validate_instance(&item.instance)?;
+        let item = inventory_bytes(Item {
+            definition,
+            instance: &item.instance,
+        })?;
+        Ok(InventoryItem {
+            slot,
+            item: item.to_vec(),
+        })
+    }
+}
+
+pub(crate) fn equipment<'a>(
+    catalog: &'a ItemCatalog,
+    items: impl Iterator<Item = (u8, &'a ItemInstance)>,
+) -> Result<Equipment<'a>, CatalogError> {
+    let mut equipment = [None; 12];
+    for (slot, instance) in items {
+        if let Some(place) = equipment.get_mut(usize::from(slot)) {
+            let definition = catalog.validate_instance(instance)?;
+            *place = Some(Item { definition, instance });
+        }
+    }
+    Ok(equipment)
+}
+
+fn wire_slot(slot: ItemSlot) -> Result<u8, InventoryLoadError> {
+    match slot {
+        ItemSlot::Equipment(index @ 0..=11) => Ok(index),
+        ItemSlot::Inventory(index @ 0..=63) => Ok(index + 12),
+        _ => Err(InventoryLoadError::Slot(slot)),
+    }
+}
+
+fn item_instance(item: StoredItem) -> Result<ItemInstance, InventoryLoadError> {
+    let mut options = BTreeMap::new();
+    for option in item.options {
+        let name = option.definition;
+        let key = OptionKind::from_key(&name).filter(|key| !options.contains_key(key));
+        let key = key.ok_or(InventoryLoadError::Option {
+            item: item.id,
+            option: name,
+        })?;
+        options.insert(key, option.rank);
+    }
+    let durability = u8::try_from(item.durability).map_err(|_| InventoryLoadError::Durability {
+        item: item.id,
+        durability: item.durability,
+    })?;
+    Ok(ItemInstance {
+        definition: ItemKey(item.definition),
+        level: item.level,
+        durability,
+        options,
+    })
+}
