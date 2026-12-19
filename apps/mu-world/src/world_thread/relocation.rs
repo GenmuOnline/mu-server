@@ -196,6 +196,7 @@ impl Simulation {
         if let Some(paths) = self.pending.remove(&player) {
             self.movements.release(player, paths.len());
         }
+        self.clear_npc_interaction(player);
         self.send_facts(facts, None);
         Some(())
     }

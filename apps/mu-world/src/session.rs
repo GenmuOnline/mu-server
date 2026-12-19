@@ -365,6 +365,9 @@ impl GameSession {
             }
             ClientMessage::Chat(chat) => self.chat(&chat.text).await,
             ClientMessage::Walk(walk) => self.walk(walk).await,
+            ClientMessage::TalkToNpc(request) => self.npc_command(crate::world_thread::NpcCommand::Talk(request.index)),
+            ClientMessage::CloseShop(_) => self.npc_command(crate::world_thread::NpcCommand::CloseShop),
+            ClientMessage::CloseVault(_) => self.npc_command(crate::world_thread::NpcCommand::CloseVault),
             ClientMessage::QuestStateRequest(_) if matches!(self.state, State::LoggedIn(_, _, Some(_))) => {
                 crate::playing::PlayingService::quests()
             }
@@ -381,6 +384,26 @@ impl GameSession {
             }
             _ => Flow::Close(CloseReason::BadPacket),
         }
+    }
+
+    fn npc_command(&self, command: crate::world_thread::NpcCommand) -> Flow {
+        let (State::LoggedIn(_, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        if self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
+        let _ =
+            self.services
+                .game
+                .playing
+                .world
+                .send(crate::world_thread::ToWorld::Npc(crate::world_thread::NpcRequest {
+                    player: playing.player,
+                    player_index: slot.index(),
+                    command,
+                }));
+        Flow::Ignore
     }
 
     async fn walk(&self, request: game::Walk) -> Flow {

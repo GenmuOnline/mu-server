@@ -18,6 +18,12 @@ pub(super) struct Simulation {
 impl Simulation {
     pub fn start(config: &Config, generation: &mut Generation) -> std::io::Result<Self> {
         let mut world = World::with_visibility(std::mem::take(&mut generation.maps), generation.visibility_update);
+        if !world.set_npcs(std::mem::take(&mut generation.npcs)) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid NPC definitions",
+            ));
+        }
         if !world.set_ground_capacity(config.limits.ground_items_per_map) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,

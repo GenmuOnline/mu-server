@@ -1453,7 +1453,9 @@ fn apply_visibility_fact(views: &mut PlayerViews, fact: Fact) {
         | Fact::Turned { .. }
         | Fact::WalkRefused { .. }
         | Fact::GroundAppeared { .. }
-        | Fact::GroundDisappeared { .. } => {}
+        | Fact::GroundDisappeared { .. }
+        | Fact::NpcsAppeared { .. }
+        | Fact::NpcsDisappeared { .. } => {}
     }
 }
 
@@ -1545,4 +1547,34 @@ fn measure_walks(mut world: World, mode: VisibilityUpdate, crowd: &[(PlayerId, C
             facts.clear();
         }
     }
+}
+
+#[test]
+fn stationary_npc_enters_and_leaves_a_players_view() {
+    let mut world = world(2, &[]);
+    let npc = game::Npc {
+        key: "merchant".into(),
+        kind: game::NpcKind::Shop("shop".into()),
+        map: MAP,
+        cell: cell(12, 10),
+        facing: East,
+        class: 251,
+        interaction_range: 5,
+    };
+    assert!(world.set_npcs(vec![npc]));
+    let mut facts = Vec::new();
+    let player = world.enter(arrival("Tester", cell(10, 10)), &mut facts).unwrap();
+    assert!(
+        facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::NpcsAppeared { to, npcs } if *to == player && npcs == &[1]))
+    );
+    facts.clear();
+    world.walk(player, path(cell(10, 10), [West], West), Duration::ZERO, &mut facts);
+    world.advance(STEP, &mut facts);
+    assert!(
+        facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::NpcsDisappeared { to, keys } if *to == player && keys == &[1]))
+    );
 }
