@@ -4,6 +4,7 @@ name = "Main"
 host = "192.0.2.10"              # the address sent to the client, 1 to 15 graphic ASCII bytes
 max_players = 1000
 listed = true                    # false: it can be chosen but is not shown
+ground_item_lifetime_seconds = 120 # ordinary dropped player items
 
 generation = "../generations/season-1" # relative to this file
 # content_settings = "season-1-settings.toml" # optional overrides, also relative to this file

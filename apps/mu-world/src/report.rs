@@ -54,6 +54,7 @@ mod tests {
             id: 3,
             generation: "generations/season-1".into(),
             content_settings: None,
+            ground_item_lifetime_seconds: std::num::NonZeroU64::new(120).expect("not zero"),
             name: "Main".into(),
             host: "192.0.2.10".into(),
             max_players: NonZeroU32::new(1000).expect("not zero"),
