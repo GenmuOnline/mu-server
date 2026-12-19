@@ -235,6 +235,127 @@ La instrumentación temporal conservó el `due` original de `periodic_saves` y e
 
 Los percentiles se calcularon ordenando las muestras y redondeando el rango hacia arriba. Es una corrida local de guardado con giros espaciados y base sana. Para estimar capacidad con movimiento continuo, combate o equipo diferente habría que repetirla con esa carga. La instrumentación quedó fuera del binario de distribución.
 
+### Línea de base antes de piso, tiendas, baúles y comercio
+
+Se ejecutó `mu-world` en modo release a partir de `df1ab83d126cc7e01c643fc506d4b1d16d64f0cb`, con Rust 1.97.1, PostgreSQL 18.7 descartable, cinco conexiones a la base y una cuota compartida de cuatro CPU. Los clientes corrieron en la misma máquina. La latencia se midió entre el pedido de caminar y el eco que coincidió en clave, celda y dirección.
+
+En la carga intensiva se programó un paso cada 400 ms por cliente durante 32 s. El ensayo incluye 20 clientes que no leen y 20 conexiones adicionales que la prueba espera que se rechacen. Para repetir, ejecutar por separado `encrypted_800_in_lorencia` y `encrypted_3000_in_lorencia` con `cargo test --locked --release -p mu-world --test load <caso> -- --ignored --exact --nocapture`, apuntando `DATABASE_URL` a PostgreSQL de prueba en la interfaz local.
+
+| Ingresos | Pasos de lectores | Ecos dentro de 3 s | Mediana de ecos | Percentil 99 de ecos | Desconexiones inesperadas de lectores |
+|---:|---:|---:|---:|---:|---:|
+| 800 de 800 | 62.373 | 62.373 | 35,67 ms | 118,94 ms | 0 |
+| 3000 de 3000 | 237.162 | 70.450 | 1724,33 ms | 2970,31 ms | 0 |
+
+En el caso de 3000, los percentiles excluyen 166.712 pedidos sin eco coincidente observado dentro de los 3 s. La duración de la prueba quedó por debajo del intervalo necesario para observar dos guardados de cada personaje.
+
+En la segunda corrida, cada cliente lector programó un paso cada 17 s, repartido en el tiempo, y permaneció conectado durante 190 s de actividad. El primer guardado siguió entre 30 y 90 s y los siguientes cada 60 s. Se leyó `SUM(save_version)` una vez por segundo desde antes del ingreso. Esos personajes sintéticos solo ejecutaron movimientos. Una copia instrumentada también registró cuánto había pasado desde el vencimiento al volver de una escritura periódica confirmada.
+
+| Ingresos | Ecos / pasos enviados | Percentil 99 de movimiento | Desconexiones inesperadas | Revisiones confirmadas / ventana | Percentil 99 del retraso de guardado | Máximo observado |
+|---:|---:|---:|---:|---:|---:|---:|
+| 800 de 800 | 8800 / 8800 | 63,35 ms | 0 | 2090 / 198,630 s | 76,84 ms | 184,70 ms |
+| 3000 de 3000 | 32.999 / 32.999 | 123,62 ms | 0 | 7857 / 223,409 s | 96,11 ms | 237,43 ms |
+
+Las tasas medias, incluida la admisión, fueron 10,52 y 35,17 guardados confirmados por segundo. Con 3000 hubo 3000 confirmaciones en cada uno de los intervalos de 90 a 150 s y de 150 a 210 s desde el inicio de la observación. Coincidió una compilación de almacenamiento con la primera corrida y una compilación y prueba TCP de otro mundo con la segunda. Se usaron bases distintas. Las trazas y las lecturas de revisiones tuvieron distintos puntos de corte, sin un instante común registrado para cada evento. Las trazas incluyeron 117 y cinco muestras más, respectivamente. Las tasas provienen de las revisiones de PostgreSQL y los percentiles de las muestras de la instrumentación.
+
+Se repitió la carga espaciada en la misma línea de base para medir el apagado. Se comprobó el último eco de cada personaje con los clientes conectados. Después se pidió `quit` a `mu-world` y se midió hasta que salió el proceso. Se cotejaron el mapa, la celda y la dirección del último eco con PostgreSQL. Hubo compilaciones y pruebas en otros entornos del mismo equipo.
+
+| Jugadores | Pasos enviados y cotejados | Tiempo hasta cerrar el proceso | Posiciones durables cotejadas |
+|---:|---:|---:|---:|
+| 800 | 8799 de 8799 | 2,787 s | 800 |
+| 3000 | 32.995 de 32.995 | 9,230 s | 3000 |
+
+Con 800, la suma de revisiones pasó de 2073 justo antes de pedir el cierre a 2873 después. Con 3000 pasó de 8079 a 11.091. Esas diferencias pueden incluir escrituras periódicas que terminan durante el apagado. Queda repetir las mediciones de carga y vaciado con las interacciones nuevas y completar los cortes de la matriz de fallas. [Tarea 18 de la etapa 3](../planes/2026-12-17-etapa-3-items-y-guardado.md#18-medir-las-caídas-y-el-costo)
+
+Con `DATABASE_URL` apuntando a PostgreSQL descartable, ejecutar cada carga por separado. La prueba de dos lectores comprueba los ecos y el guardado final en una corrida corta.
+
+```sh
+cargo test --release --locked -p mu-world --test load sparse_save_and_drain_smoke -- --exact --nocapture
+cargo test --release --locked -p mu-world --test load encrypted_800_periodic_save_baseline -- --ignored --exact --nocapture
+cargo test --release --locked -p mu-world --test load encrypted_3000_periodic_save_baseline -- --ignored --exact --nocapture
+```
+
+El diagnóstico de guardado periódico mide cuánto pasó desde el vencimiento hasta que se recibió la confirmación de una escritura, incluidos los reintentos. El máximo observado cubre las escrituras confirmadas durante la corrida. La suma de revisiones en PostgreSQL y los registros de demora se recogen en ventanas independientes.
+
+### Carga de movimiento con las interacciones integradas
+
+En el conjunto preliminar `61daf33`, con piso, NPC, tienda, baúl y comercio integrados, los clientes repitieron la carga de movimiento espaciado. Se pidió `quit` con todos los clientes conectados. Las corridas de lanzamiento usaron PostgreSQL 18.7 descartable en el mismo equipo, compartido con otros trabajos. En ambas corridas entraron todos los jugadores, llegaron todos los ecos y se verificó la última posición de cada personaje después de cerrar el proceso.
+
+| Jugadores | Ecos / pasos | Movimiento p50 / p95 / p99 | Revisiones confirmadas por segundo | Demora máxima observada en guardar | Desconexiones durante carga | Vaciado |
+|---|---:|---:|---:|---:|---:|---:|
+| 800 | 8.800 / 8.800 | 30 / 98 / 218 ms | 10,11 | 633 ms | 0 | 1,445 s |
+| 3000 | 33.000 / 33.000 | 41 / 217 / 412 ms | 34,19 | 797 ms | 0 | 6,969 s |
+
+La tasa de guardado incluye el ingreso de los jugadores. En 800 hubo 2027 revisiones confirmadas en 200,585 s y en 3000 hubo 7924 en 231,747 s. Tres intervalos completos de 30 s con 3000 jugadores registraron 1494, 1496 y 1524 escrituras. Los máximos de demora se calcularon sobre confirmaciones observadas en una ventana independiente. Después de pedir el apagado, se compararon mapa, celda y dirección de los 800 y los 3000 personajes con el último eco. La carga ejecuta movimiento de forma espaciada y deja las ventanas de economía sin actividad.
+
+Sobre la integración `a2cd1bb`, los 800 jugadores entraron y cotejaron 8.800 pasos sin desconexiones inesperadas. Los percentiles p50, p95 y p99 del movimiento fueron 34,60, 200,64 y 478,89 ms. Se observaron 2050 revisiones en 208,571 s (9,829 por segundo), una demora máxima de escritura confirmada de 763,40 ms y un vaciado de 1,726 s. La lectura final cotejó las 800 posiciones.
+
+En la primera corrida de 3000 sobre `a2cd1bb`, entraron los 3000 y coincidieron los ecos de los 32.995 pasos enviados. Quedaron cinco de los 33.000 pasos programados sin enviar. El arnés terminó el proceso al vencer sus 20 s de espera del apagado, frente al plazo de 60 s del servidor. Esa corrida quedó sin una medición de vaciado completo y sin cotejo final de posiciones.
+
+En la repetición sobre el mismo commit, entraron los 3000 y coincidieron los 32.955 pasos enviados, sin desconexiones inesperadas. Los percentiles p50, p95 y p99 de esos pasos fueron 51,26, 280,52 y 628,16 ms. Se observaron 8067 revisiones en 305,945 s (26,368 por segundo), con una demora máxima de escritura confirmada de 1188,25 ms. El pedido de apagado completó en 18,455 s y se cotejaron las 3000 posiciones. Los registros muestran que las conexiones se cerraron en los primeros 0,902 s y que las últimas escrituras de posición y eliminación de sesiones ocurrieron unos 18,2 s después del aviso de apagado. Faltaron 45 pasos programados. El arnés actualizado exige el total previsto y conserva el final del registro si vence su espera de apagado.
+
+La primera corrida con la aserción de carga completa y un intervalo que conserva su fase (`571a57b`) cotejó los 32.973 pasos enviados. Terminó el vaciado en 9,391 s y falló por los 27 envíos programados que faltaban. En esa versión, el fallo de cantidad ocurrió antes del cotejo de las posiciones finales. El arnés ahora admite 3 s para despachar un paso espaciado programado dentro de la ventana y conserva otros 3 s para recibir el eco. La ventana observada es de 193 s. Los 11 pasos siguen programados cada 17 s. El cotejo durable se ejecuta antes de informar si faltaron envíos.
+
+Con el margen de despacho en `76d7335`, entraron los 3000 jugadores y el generador envió los 33.000 pasos previstos. Hubo 32.922 ecos coincidentes dentro de 3 s y cero desconexiones inesperadas. El p99 de los ecos medidos fue 2440,56 ms. Se observaron 8299 revisiones en 255,337 s (32,502 por segundo), con una demora máxima de escritura confirmada de 3365,90 ms. El vaciado tardó 5,327 s. La aserción del arnés falló por los 78 ecos que quedaron fuera de la comprobación.
+
+En una lectura aparte de la base descartable después del cierre, se cotejó el estado esperado tras los 11 pasos programados a partir del terreno y las celdas iniciales de la prueba. Coincidieron el mapa, la celda y la orientación de los 3000 personajes. No quedaron sesiones ni mundos abiertos. Ese cotejo comprueba la posición final persistida. Los 78 pasos sin eco a tiempo siguen fuera de la muestra de latencias.
+
+Con 800 jugadores en el mismo commit, coincidieron los 8.800 pasos programados, sin desconexiones inesperadas. Los percentiles p50, p95 y p99 fueron 29,65, 54,00 y 108,78 ms. Se observaron 2043 revisiones en 208,470 s (9,800 por segundo), con una demora máxima de escritura confirmada de 376,53 ms. El vaciado tardó 1,805 s y el cotejo automático confirmó las 800 posiciones finales.
+
+Se repitió la carga con 3000 jugadores en `76d7335`, sin otras compilaciones o suites del proyecto en paralelo en ese entorno. Se cotejaron los 33.000 pasos programados y las 3000 posiciones finales. No hubo desconexiones inesperadas. Los percentiles p50, p95 y p99 fueron 36,17, 112,59 y 287,50 ms. Se observaron 8114 revisiones en 231,510 s (35,048 por segundo). Cuatro ventanas completas de 30 s registraron 1513, 1487, 1513 y 1488 revisiones. La demora máxima observada de escritura confirmada fue 602,65 ms, con p99 de 313,43 ms. El proceso cerró en 5,183 s desde el pedido de vaciado. Cada corrida mide movimiento espaciado y guardado en el entorno de prueba.
+
+### Espacio de historial y recibos en una tienda
+
+Con el servidor de tienda en `4b19580` y PostgreSQL 18.7 descartable, un cliente de prueba alternó 250 compras y 250 ventas de Kris. Cada compra debitó 240 Zen y la venta acreditó 81. Las 500 operaciones confirmadas dejaron 500 entradas de historial y 500 recibos. El saldo pasó de 100.000.000 a 99.960.250 Zen y la mochila quedó sin ítems de la prueba. [Tarea 15](https://github.com/GenmuOnline/mu-server/pull/132)
+
+Se usó `pg_total_relation_size` después de cargar la cuenta y el inventario de prueba, y de nuevo después de confirmar todas las operaciones.
+
+| Tabla | Antes | Después | Crecimiento |
+|---|---:|---:|---:|
+| `item_history_entries` | 32.768 B | 221.184 B | 188.416 B |
+| `applied_operations` | 16.384 B | 196.608 B | 180.224 B |
+| Total | 49.152 B | 417.792 B | 368.640 B |
+
+El total incluye los índices. En esta muestra representa 737,28 bytes por operación. Con un ritmo hipotético de 10 operaciones por segundo, serían aproximadamente 607,5 MiB por día para esas dos tablas. La muestra empezó con las tablas vacías y el tamaño creció en bloques de PostgreSQL. Queda medir la mezcla de operaciones con piso, baúl y comercio antes de decidir la retención.
+
+### Reinicio de PostgreSQL durante una salida
+
+En `4b19580` se detuvo PostgreSQL 18.7 y se lo inició con el mismo contenedor y volumen desechables. Antes del corte, la posición confirmada era mapa 0, celda (179, 116) y dirección 7. Con el proceso PostgreSQL detenido, el mundo devolvió el eco de movimiento hasta (180, 116), dejó la salida pendiente y respondió a un nuevo ingreso que la base no estaba disponible.
+
+Desde el inicio de PostgreSQL hasta observar el guardado final pasaron 2,915 s. PostgreSQL confirmó la celda (180, 116), dirección 7, revisión 2 y cero sesiones antes de que el personaje volviera a entrar. El reingreso conservó esa posición y revisión. La misma prueba en una compilación de lanzamiento sin las características por defecto pasó en otra corrida, con un tiempo observado de 1,512 s.
+
+### Cortes durante transferencias
+
+Las pruebas cortan el proceso descartable de `mu-world` y comparan la base y el cliente al reiniciar.
+
+- **Tienda.** Se corta una compra antes de escribir, con las escrituras ejecutadas dentro de la transacción y después de confirmar. En el segundo corte, el proceso que espera insertar el recibo ya tiene los bloqueos de escritura de ítems, Zen e historial. Antes de confirmar se conservan el saldo y la mochila originales. Después persisten el UUID de la compra, el débito y el mismo recibo.
+- **Piso.** Se corta antes y después de tirar y levantar. Se verifica el único dueño de cada ítem que sobrevivió, la limpieza de la corrida anterior y la relación entre los UUID de los recibos y el historial.
+- **Baúl.** Se corta antes de confirmar un depósito y después de confirmar un retiro, tanto para un ítem con opciones como para Zen. Se comprueban los objetos, el saldo del personaje, el baúl extra seleccionado, la tarifa de retiro y el aislamiento del baúl principal.
+- **Comercio.** Se corta antes y después de confirmar un intercambio. Se cotejan los dos inventarios, opciones, saldos, historial y recibo al volver a entrar.
+
+También se detuvo y arrancó PostgreSQL durante un comercio sobre `8fc0eb7`, con y sin las características por defecto. Antes de detener la base, la escritura del recibo esperaba mientras la transacción tenía los bloqueos de escritura de ambas partes. Con el mismo volumen al volver la base, los dos personajes conservaron ítems, opciones y Zen originales. Se comprobó la ausencia de un recibo e historial de transferencia antes del reingreso y de nuevo después de reiniciar el mundo.
+
+La prueba de consumo y entrega usa una operación de inventario con un material, un resultado y un débito de Zen. Se termina su backend descartable de PostgreSQL mientras espera grabar el recibo, después de tomar los bloqueos de escritura. El material y el Zen siguen en su estado original, sin recibo ni historial de la operación. Un reintento con el mismo identificador completa el consumo y la entrega una sola vez. Se termina la nueva conexión después de recibir la confirmación y se recuperan el UUID del objeto, sus opciones, el saldo y el historial asociado al mismo recibo. La prueba ejercita la transacción de almacenamiento. La mezcla jugable queda en la etapa 5.
+
+En los cortes posteriores a confirmar, la prueba deja sin leer las respuestas del mundo. Pueden haber quedado en la memoria del socket. Las comprobaciones de PostgreSQL y del reingreso indican qué quedó guardado.
+
+### Pruebas por fila de la matriz
+
+| Caso de etapa 3 | Prueba o registro | Qué se cotejó |
+|---|---|---|
+| `SIGTERM` durante el movimiento | `saves::recovery::sigterm_saves_both_the_retained_character_and_the_one_still_online` y las corridas de vaciado con `quit` de esta evidencia | Se verificó la posición del personaje conectado y del que estaba en reserva. Las corridas de carga cotejaron mapa, celda y dirección de cada lector tras el cierre. |
+| `SIGKILL` durante el movimiento | `saves::shutdown::killing_before_the_first_save_restores_the_entry_position` y `killing_after_a_periodic_save_restores_the_last_committed_cell_and_facing` | El reingreso leyó la última posición confirmada antes o después del primer guardado, según el caso. |
+| Parada de PostgreSQL durante una salida | [Reinicio de PostgreSQL durante una salida](#reinicio-de-postgresql-durante-una-salida) y `saves::recovery::a_failed_logout_saves_after_the_database_recovers_without_another_login` | Durante la parada se rechazó el ingreso. Al volver la base, se guardó la última posición del jugador y se liberó la sesión. |
+| Corte del proceso durante una compra, un traslado al baúl, un comercio o una transferencia de piso | `crashes::shop_process_cut_*`, `crashes::vault::vault_*_process_cut_*`, `crashes::trade_cut_*` y `crashes::ground_cut_*` | Los cortes cubren antes y después de confirmar según el detalle anterior. Se cotejaron identidad, propietario, opciones, saldos e historial que aplicaban en cada caso. |
+| Consumo y entrega de una mezcla | `backend_cut_before_receipt_rolls_back_consumption_creation_and_zen` en las pruebas de inventario de `storage` | Se verificó la transacción de prueba al terminar su backend PostgreSQL, con recuperación y reintento. El corte del mundo durante una mezcla jugable queda para la etapa 5. |
+| Reinicio de PostgreSQL durante un comercio | [Reinicio y comprobación durante transferencias](#cortes-durante-transferencias) y la barrera de `crashes::trade_cut_before_commit_restores_both_participants` | En el reinicio dedicado, ambos lados conservaron sus estados anteriores y la operación quedó sin historial ni recibo. |
+| Caída con objetos todavía en el piso | `crashes::restarting_one_world_preserves_another_worlds_ground_item`, `picked_up_items_survive_restart_while_confirmed_ground_is_cleaned` y `cleanup_waiting_for_a_replacement_keeps_both_runs_items` | Dos mundos comparten la base y cada uno tiene un ítem confirmado en el piso. Se reinicia solo el primero tras `SIGKILL`. La nueva corrida limpia su propio piso con historial. El otro cliente sigue conectado, conserva el UUID del ítem y puede recogerlo. Una limpieza anterior pierde la autorización si el dueño cambió. |
+
+Los resultados corresponden a [las pruebas de apagado](../../../apps/mu-world/tests/behavior/saves/shutdown.rs), [la recuperación de posiciones](../../../apps/mu-world/tests/behavior/saves/recovery.rs), [los cortes del mundo](../../../apps/mu-world/tests/behavior/crashes.rs), [la recuperación de baúl](../../../apps/mu-world/tests/behavior/crashes/vault.rs), [el consumo y entrega](../../../crates/storage/src/sessions/tests/inventory.rs) y [el aislamiento del piso por mundo](../../../crates/storage/src/sessions/tests/ground.rs).
+
+El repack 1.02i revisado y el código base de OpenMU aceptan la celda transitable solicitada en el mapa actual. MuRet elige la celda bajo el cursor. En `mu-world`, levantar un objeto exige distancia de dos celdas por eje. La validación de una distancia adicional para tirar queda como decisión de juego. [Caída en OpenMU](https://github.com/MUnique/OpenMU/blob/52148fc5377bf86b517d0bb6c9fd38a715d6b626/src/GameLogic/PlayerActions/Items/DropItemAction.cs#L23-L31)
+
+En [#130](https://github.com/GenmuOnline/mu-server/pull/130), el vencimiento de las caídas de jugadores se configura por mundo con `[world].ground_item_lifetime_seconds`. El ejemplo y las configuraciones anteriores usan 120 segundos, como un [objeto común del repack](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/reconstructed/win32-vc6/MapItem.cpp#L109-L139). La simulación usa el mismo vencimiento para cerrar nuevas recogidas y solicitar la destrucción. Si una recogida reservó el ítem antes, puede confirmar después. Las tres pruebas TCP observaron la desaparición con el mundo activo, la recogida reservada que cruzó el vencimiento con un bloqueo real de la fila, y la recogida rechazada cuando el vencimiento reservó primero. Se verificaron el UUID, el dueño, el resultado y el historial en PostgreSQL. Pasaron 19 casos de piso con la configuración normal y 18 sin obfuscación en `5571c41`.
+
 ### Anillos del guerrero
 
 La tabla base identifica el ítem 13,20 como Wizard’s Ring. El [nombre que muestra el cliente](https://github.com/EmaNLJN/mu-online-reverse-lab/blob/9f83b4c7/analysis/mainexe/functions/ghidra/handlers/005b1c70_FUN_005b1c70.c#L130-L145) cambia con el nivel. El servidor codifica 436 y el cliente 6676. Las entradas 922 y 928 de Text.bmd dicen «Anel de Guerreiro». Se verificaron [los textos y los umbrales](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15/client-research/mainexe-vmxp-c32bbd5f/decompiled/functions/005b2aa0_FUN_005b2aa0.asm#L2488-L2545) y [el intento de tirar](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15/client-research/mainexe-vmxp-c32bbd5f/decompiled/functions/005d8d50_FUN_005d8d50.asm#L7237-L7336) en las dos imágenes de main.exe. Los niveles fijos 1 y 2 corresponden a 40 y 80 respectivamente. La [regla de equipamiento](https://github.com/EmaNLJN/MyDLL-Research/blob/56a39acd/clean-mydll/src/game/items/item_rules.cpp#L63-L91) fija 94 para ambos dedos.

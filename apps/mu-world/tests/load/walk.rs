@@ -1,15 +1,22 @@
 use std::collections::VecDeque;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use protocol::Packet;
 use protocol::profiles::webzen_1_02i::game::Moved;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::time::{self, Instant, Interval, MissedTickBehavior};
 
 use super::player::{Expected, Mode, Player};
 
 pub(super) const STEP: Duration = Duration::from_millis(400);
 pub(super) const GRACE: Duration = ECHO_WINDOW;
+pub(super) const SPARSE_STEP: Duration = Duration::from_secs(17);
+// Preserve the full phase spread and allow a delayed sparse tick to finish.
+pub(super) const SPARSE_DISPATCH_MARGIN: Duration = Duration::from_secs(3);
 const ECHO_WINDOW: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
@@ -20,6 +27,8 @@ pub(super) struct Walks {
     pub(super) peer_walks: usize,
     pub(super) appearances: usize,
     pub(super) disconnected: usize,
+    pub(super) final_cells: Vec<(String, u8, u8, u8)>,
+    last_echo: Option<(u8, u8, u8)>,
 }
 
 impl Walks {
@@ -30,16 +39,26 @@ impl Walks {
         self.peer_walks += other.peer_walks;
         self.appearances += other.appearances;
         self.disconnected += other.disconnected;
+        self.final_cells.append(&mut other.final_cells);
     }
 }
 
-pub(super) async fn walking(
-    mut player: Player,
-    start: watch::Receiver<Option<Instant>>,
-    mode: Mode,
-    index: usize,
-    steps: u32,
-) -> Walks {
+#[derive(Clone)]
+pub(super) struct WalkControl {
+    pub(super) sparse: bool,
+    pub(super) stopping: Arc<AtomicBool>,
+    pub(super) ready: Option<mpsc::UnboundedSender<(usize, usize)>>,
+}
+
+pub(super) struct WalkPlan {
+    pub(super) mode: Mode,
+    pub(super) index: usize,
+    pub(super) steps: u32,
+    pub(super) name: String,
+    pub(super) control: WalkControl,
+}
+
+pub(super) async fn walking(mut player: Player, start: watch::Receiver<Option<Instant>>, plan: WalkPlan) -> Walks {
     let mut walks = Walks {
         entered: 1,
         ..Walks::default()
@@ -48,17 +67,29 @@ pub(super) async fn walking(
         walks.disconnected = 1;
         return walks;
     };
-    let mut ticks = time::interval_at(start + stagger(index), STEP);
-    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let end = start + STEP * steps;
-    match mode {
-        Mode::Reading => read_while_walking(player, ticks, steps, end, walks).await,
-        Mode::Nonreading => walk_without_reading(player, ticks, steps, end, walks).await,
+    let step = if plan.control.sparse { SPARSE_STEP } else { STEP };
+    let ticks = walking_ticks(start + stagger(plan.index, step), step, plan.control.sparse);
+    let planned_end = start + step * plan.steps;
+    match plan.mode {
+        Mode::Reading => read_while_walking(player, ticks, planned_end, walks, plan).await,
+        Mode::Nonreading => walk_without_reading(player, ticks, plan.steps, planned_end, walks).await,
     }
 }
 
-fn stagger(index: usize) -> Duration {
-    Duration::from_millis(u64::try_from(index * 137 % 400).expect("bounded offset"))
+fn walking_ticks(start: Instant, step: Duration, sparse: bool) -> Interval {
+    let mut ticks = time::interval_at(start, step);
+    let behavior = if sparse {
+        MissedTickBehavior::Skip
+    } else {
+        MissedTickBehavior::Delay
+    };
+    ticks.set_missed_tick_behavior(behavior);
+    ticks
+}
+
+fn stagger(index: usize, step: Duration) -> Duration {
+    let spread = usize::try_from(step.as_millis()).expect("bounded step interval");
+    Duration::from_millis(u64::try_from(index * 137 % spread).expect("bounded offset"))
 }
 
 async fn warmup(
@@ -89,17 +120,26 @@ async fn warmup(
 async fn read_while_walking(
     mut player: Player,
     mut ticks: Interval,
-    steps: u32,
-    end: Instant,
+    planned_end: Instant,
     mut walks: Walks,
+    mut plan: WalkPlan,
 ) -> Walks {
+    let dispatch_margin = if plan.control.sparse {
+        SPARSE_DISPATCH_MARGIN
+    } else {
+        Duration::ZERO
+    };
+    let dispatch_end = planned_end + dispatch_margin;
     let mut outstanding = VecDeque::new();
     let mut ordinal = 0;
     loop {
         tokio::select! {
-            () = time::sleep_until(end + GRACE) => return walks,
-            _ = ticks.tick(), if ordinal < usize::try_from(steps).unwrap() && Instant::now() < end => {
-                if Instant::now() >= end { continue; }
+            () = time::sleep_until(dispatch_end + GRACE), if plan.control.sparse && plan.control.ready.is_some() => {
+                plan.control.ready.take().unwrap().send((walks.sent, walks.echoes.len())).expect("report pre-drain echoes");
+            }
+            () = time::sleep_until(dispatch_end + GRACE), if !plan.control.sparse => return walks,
+            scheduled = ticks.tick(), if ordinal < usize::try_from(plan.steps).unwrap() && Instant::now() < dispatch_end => {
+                if (plan.control.sparse && scheduled >= planned_end) || Instant::now() >= dispatch_end { continue; }
                 let Ok(expected) = player.walk(ordinal).await else { break };
                 outstanding.push_back(expected);
                 walks.sent += 1;
@@ -111,7 +151,14 @@ async fn read_while_walking(
             }
         }
     }
-    walks.disconnected = 1;
+    finish_walk(walks, plan)
+}
+
+fn finish_walk(mut walks: Walks, plan: WalkPlan) -> Walks {
+    walks.disconnected = usize::from(!plan.control.stopping.load(Ordering::SeqCst));
+    if let Some((x, y, facing)) = walks.last_echo {
+        walks.final_cells.push((plan.name, x, y, facing));
+    }
     walks
 }
 
@@ -149,6 +196,7 @@ fn observe(packet: Packet, key: u16, outstanding: &mut VecDeque<Expected>, walks
         };
         let elapsed = expected.sent.elapsed();
         if elapsed <= ECHO_WINDOW {
+            walks.last_echo = Some((moved.x, moved.y, moved.facing));
             walks.echoes.push(elapsed);
         }
     }
@@ -159,6 +207,48 @@ fn appearances(packet: &Packet) -> usize {
         return packet.body().first().copied().map_or(0, usize::from);
     }
     0
+}
+
+#[tokio::test(start_paused = true)]
+async fn sparse_ticks_retain_their_phase_after_jitter_without_bursting() {
+    let period = Duration::from_secs(17);
+    let jitter = Duration::from_millis(100);
+    let start = Instant::now();
+    let mut ticks = walking_ticks(start, period, true);
+
+    assert_eq!(ticks.tick().await, start);
+    time::advance(period + jitter).await;
+    ticks.tick().await;
+    assert_eq!(Instant::now(), start + period + jitter);
+    assert!(time::timeout(Duration::ZERO, ticks.tick()).await.is_err());
+
+    time::advance(period - jitter).await;
+    ticks.tick().await;
+    assert_eq!(Instant::now(), start + period * 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn sparse_last_tick_near_the_window_edge_has_bounded_dispatch_time() {
+    let period = SPARSE_STEP;
+    let phase = period - Duration::from_secs(1);
+    let jitter = Duration::from_secs(2);
+    let start = Instant::now();
+    let window_end = start + period * 11;
+    let dispatch_end = window_end + SPARSE_DISPATCH_MARGIN;
+    let mut ticks = walking_ticks(start + phase, period, true);
+
+    time::advance(phase).await;
+    for _ in 0..10 {
+        ticks.tick().await;
+        time::advance(period).await;
+    }
+    time::advance(jitter).await;
+    let final_tick = ticks.tick().await;
+
+    assert!(final_tick < window_end);
+    assert!(Instant::now() > window_end);
+    assert!(Instant::now() < dispatch_end);
+    assert!(time::timeout(Duration::ZERO, ticks.tick()).await.is_err());
 }
 
 #[tokio::test(start_paused = true)]
@@ -173,6 +263,21 @@ async fn a_nonreader_waking_after_the_walking_window_does_not_send_a_late_step()
         cell: game::Cell { x: 133, y: 127 },
     };
     let (_, start) = watch::channel(Some(Instant::now() - STEP * 2));
-    let walks = walking(player, start, Mode::Nonreading, 0, 1).await;
+    let walks = walking(
+        player,
+        start,
+        WalkPlan {
+            mode: Mode::Nonreading,
+            index: 0,
+            steps: 1,
+            name: String::new(),
+            control: WalkControl {
+                sparse: false,
+                stopping: Arc::new(AtomicBool::new(false)),
+                ready: None,
+            },
+        },
+    )
+    .await;
     assert_eq!(walks.sent, 0);
 }
