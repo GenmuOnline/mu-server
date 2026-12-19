@@ -489,6 +489,7 @@ pub(crate) fn spawn_world_with_shops(
         ground_holds: BTreeMap::new(),
         trades: game::trade::TradeBook::new(),
         trade_reservations: BTreeMap::new(),
+        trade_invitations: BTreeMap::new(),
         next_ground_hold: 0,
         pending: BTreeMap::new(),
         now: Duration::ZERO,
@@ -766,6 +767,7 @@ struct Simulation {
     ground_holds: BTreeMap<PlayerId, u64>,
     trades: game::trade::TradeBook<PlayerId, u128, game::items::ItemInstance>,
     trade_reservations: BTreeMap<PlayerId, TradeReservation>,
+    trade_invitations: BTreeMap<PlayerId, trade::PublishedInvitation>,
     next_ground_hold: u64,
     pending: BTreeMap<PlayerId, VecDeque<Movement>>,
     now: Duration,
@@ -1415,6 +1417,9 @@ impl Simulation {
         self.now = self.now.max(now);
         for players in self.trades.expire(trade::ticks(self.now)) {
             self.trade_reservations.remove(&players[0]);
+            if self.trade_invitations.remove(&players[0]).is_some() {
+                self.trade_result(players, 3);
+            }
         }
         let mut facts = Vec::new();
         let mut closed_interactions = Vec::new();

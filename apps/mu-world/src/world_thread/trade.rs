@@ -6,6 +6,10 @@ use tokio::sync::oneshot;
 
 use super::{Attachment, Simulation, ToWorld, TradeLink, TradeReservation, WorldHandle};
 
+pub(super) struct PublishedInvitation {
+    people: [crate::presence::TradePerson; 2],
+}
+
 pub struct TradePeers {
     pub id: game::trade::TradeId,
     pub players: [PlayerId; 2],
@@ -13,6 +17,18 @@ pub struct TradePeers {
 }
 
 pub enum TradeCommand {
+    PublishInvite {
+        player: PlayerId,
+        index: u16,
+        outbox: Outbox,
+        reservation: TradeReservation,
+        reply: oneshot::Sender<bool>,
+    },
+    Decline {
+        player: PlayerId,
+        index: u16,
+        outbox: Outbox,
+    },
     AcceptReserved {
         player: PlayerId,
         index: u16,
@@ -52,6 +68,33 @@ pub(super) fn ticks(time: Duration) -> u64 {
 }
 
 impl WorldHandle {
+    pub async fn publish_trade_invite(
+        &self,
+        player: PlayerId,
+        index: u16,
+        outbox: Outbox,
+        reservation: TradeReservation,
+    ) -> bool {
+        let (reply, result) = oneshot::channel();
+        if self
+            .send(ToWorld::Trade(TradeCommand::PublishInvite {
+                player,
+                index,
+                outbox,
+                reservation,
+                reply,
+            }))
+            .is_err()
+        {
+            return false;
+        }
+        result.await.unwrap_or(false)
+    }
+    pub fn decline_trade(&self, player: PlayerId, index: u16, outbox: Outbox) -> bool {
+        self.send(ToWorld::Trade(TradeCommand::Decline { player, index, outbox }))
+            .is_ok()
+    }
+
     pub async fn accept_reserved_trade(
         &self,
         player: PlayerId,
@@ -138,6 +181,16 @@ impl WorldHandle {
 impl Simulation {
     pub(super) fn handle_trade(&mut self, command: TradeCommand) {
         match command {
+            TradeCommand::PublishInvite {
+                player,
+                index,
+                outbox,
+                reservation,
+                reply,
+            } => {
+                self.publish_reservation((player, index, outbox, reservation), reply);
+            }
+            TradeCommand::Decline { player, index, outbox } => self.decline_invite(player, index, &outbox),
             TradeCommand::AcceptReserved {
                 player,
                 index,
@@ -145,13 +198,7 @@ impl Simulation {
                 reservation,
                 reply,
             } => {
-                if reply.is_closed() {
-                    return;
-                }
-                let accepted = self.accept_reserved(player, index, &outbox, reservation);
-                if reply.send(accepted).is_err() && accepted {
-                    self.cancel_trade(player);
-                }
+                self.accept_reservation((player, index, outbox, reservation), reply);
             }
             TradeCommand::Peers {
                 player,
@@ -176,14 +223,7 @@ impl Simulation {
                 outbox,
                 reply,
             } => {
-                if reply.is_closed() {
-                    return;
-                }
-                let unmanaged = self.unmanaged_trade(player);
-                let accepted = unmanaged && self.bound(player, index, &outbox) && self.accept_trade(player, index);
-                if reply.send(accepted).is_err() && accepted {
-                    self.cancel_trade(player);
-                }
+                self.accept_unmanaged((player, index, outbox), reply);
             }
             TradeCommand::CancelBound {
                 player,
@@ -195,6 +235,127 @@ impl Simulation {
                 let _ = reply.send(cancelled);
             }
         }
+    }
+
+    fn publish_reservation(
+        &mut self,
+        (player, index, outbox, reservation): (PlayerId, u16, Outbox, TradeReservation),
+        reply: oneshot::Sender<bool>,
+    ) {
+        if reply.is_closed() {
+            return;
+        }
+        let published = self.publish_invite(player, index, &outbox, reservation);
+        if reply.send(published).is_err() && published {
+            self.cancel_trade(player);
+        }
+    }
+
+    fn accept_reservation(
+        &mut self,
+        (player, index, outbox, reservation): (PlayerId, u16, Outbox, TradeReservation),
+        reply: oneshot::Sender<bool>,
+    ) {
+        if reply.is_closed() {
+            return;
+        }
+        let accepted = self.accept_reserved(player, index, &outbox, reservation);
+        if reply.send(accepted).is_err() && accepted {
+            self.cancel_trade(player);
+        }
+    }
+
+    fn accept_unmanaged(&mut self, (player, index, outbox): (PlayerId, u16, Outbox), reply: oneshot::Sender<bool>) {
+        if reply.is_closed() {
+            return;
+        }
+        let accepted =
+            self.unmanaged_trade(player) && self.bound(player, index, &outbox) && self.accept_trade(player, index);
+        if reply.send(accepted).is_err() && accepted {
+            self.cancel_trade(player);
+        }
+    }
+
+    fn publish_invite(&mut self, player: PlayerId, index: u16, outbox: &Outbox, reservation: TradeReservation) -> bool {
+        let Some(peers) = self.trade_peers(player, index, outbox) else {
+            return false;
+        };
+        if !self.trades.is_inviter(player)
+            || !Self::same_reservation(&peers, &reservation)
+            || self.trade_invitations.contains_key(&player)
+        {
+            return false;
+        }
+        let Ok(packet) = (protocol::profiles::webzen_1_02i::game::TradeInvitation {
+            name: reservation.people[0].name.clone(),
+        })
+        .write(self.limits.text_encoding) else {
+            return false;
+        };
+        let sent = self
+            .clients
+            .get(&peers.players[1])
+            .and_then(|client| client.connection())
+            .is_some_and(|connection| connection.outbox.push(packet).is_ok());
+        if !sent {
+            self.cancel_trade(player);
+            return false;
+        }
+        self.trade_invitations.insert(
+            player,
+            PublishedInvitation {
+                people: reservation.people.clone(),
+            },
+        );
+        true
+    }
+
+    fn decline_invite(&mut self, player: PlayerId, index: u16, outbox: &Outbox) {
+        if !self.bound(player, index, outbox) {
+            return;
+        }
+        let Some(players) = self.trades.participants(player) else {
+            return;
+        };
+        if players[1] != player
+            || !self.trade_invitations.contains_key(&players[0])
+            || self.trades.decline(player).is_err()
+        {
+            return;
+        }
+        let Some(invitation) = self.trade_invitations.remove(&players[0]) else {
+            return;
+        };
+        let person = &invitation.people[1];
+        let packet = protocol::profiles::webzen_1_02i::game::TradeAnswerResult {
+            result: 0,
+            name: person.name.clone(),
+            level: person.level,
+            guild: 0,
+        }
+        .write(self.limits.text_encoding);
+        if let Ok(packet) = packet
+            && let Some(connection) = self.clients.get(&players[0]).and_then(|c| c.connection())
+        {
+            let _ = connection.outbox.push(packet);
+        }
+    }
+
+    pub(super) fn trade_result(&self, players: [PlayerId; 2], result: u8) {
+        let Ok(packet) = (protocol::profiles::webzen_1_02i::game::TradeResult { result }).write() else {
+            return;
+        };
+        for player in players {
+            if let Some(connection) = self.clients.get(&player).and_then(|client| client.connection()) {
+                let _ = connection.outbox.push(packet.clone());
+            }
+        }
+    }
+
+    fn same_reservation(peers: &TradePeers, reservation: &TradeReservation) -> bool {
+        peers.id == reservation.id
+            && peers.players == reservation.players
+            && peers.links.iter().zip(&reservation.links).all(|(a, b)| a.same_link(b))
     }
 
     fn invite_bound(
@@ -236,6 +397,9 @@ impl Simulation {
             return false;
         }
         self.trade_reservations.remove(&players[0]);
+        if self.trade_invitations.remove(&players[0]).is_some() {
+            self.trade_result(players, 0);
+        }
         true
     }
 
@@ -249,17 +413,45 @@ impl Simulation {
         let Some(peers) = self.trade_peers(player, index, outbox) else {
             return false;
         };
-        if peers.id != reservation.id
-            || peers.players != reservation.players
-            || !peers.links.iter().zip(&reservation.links).all(|(a, b)| a.same_link(b))
+        if !Self::same_reservation(&peers, &reservation)
+            || player != peers.players[1]
+            || !self.trade_invitations.contains_key(&peers.players[0])
         {
             return false;
         }
+        let Some(packets) = self.acceptance_packets(&reservation) else {
+            return false;
+        };
         if !self.accept_trade(player, index) {
             return false;
         }
         self.trade_reservations.insert(peers.players[0], reservation);
+        for (participant, packet) in peers.players.into_iter().zip(packets) {
+            let sent = self
+                .clients
+                .get(&participant)
+                .and_then(|c| c.connection())
+                .is_some_and(|connection| connection.outbox.push(packet).is_ok());
+            if !sent {
+                self.cancel_trade(player);
+                return false;
+            }
+        }
         true
+    }
+
+    fn acceptance_packets(&self, reservation: &TradeReservation) -> Option<[protocol::Packet; 2]> {
+        let packet = |person: &crate::presence::TradePerson| {
+            protocol::profiles::webzen_1_02i::game::TradeAnswerResult {
+                result: 1,
+                name: person.name.clone(),
+                level: person.level,
+                guild: 0,
+            }
+            .write(self.limits.text_encoding)
+            .ok()
+        };
+        Some([packet(&reservation.people[1])?, packet(&reservation.people[0])?])
     }
 
     fn trade_peers(&self, player: PlayerId, index: u16, outbox: &Outbox) -> Option<TradePeers> {
