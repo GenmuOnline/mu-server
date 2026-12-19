@@ -5,13 +5,14 @@ use protocol::Packet;
 use protocol::TextEncoding;
 use protocol::profiles::Secret;
 use protocol::profiles::custom_1_02_09::game::{
-    ActionRequest, ActionShown, CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage,
-    ClientSettings, CloseRequest, CloseResult, CloseShop, CloseVault, CreateCharacter, CreateCharacterResult,
-    DeleteCharacter, DeleteCharacterResult, DropItem, DropItemResult, EnterWorld, EquipmentShown, GroundItemsAppear,
-    GroundItemsAppearItem, GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory, InventoryItem, Keepalive,
-    Login, LoginResult, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow, NpcsAppear, NpcsAppearNpc,
-    ObjectsDisappear, ObjectsDisappearObject, PickUpItem, Ping, PingReply, PlayersAppear, PlayersAppearPlayer,
-    QuestState, QuestStateRequest, SaveClientSettings, SelectCharacter, TalkToNpc, VaultClosed, Walk, read,
+    ActionRequest, ActionShown, BuyItem, BuyItemResult, CharacterList, CharacterListCharacter, CharacterListRequest,
+    ClientMessage, ClientSettings, CloseRequest, CloseResult, CloseShop, CloseVault, ContainerItems,
+    ContainerItemsItem, CreateCharacter, CreateCharacterResult, DeleteCharacter, DeleteCharacterResult, DropItem,
+    DropItemResult, EnterWorld, EquipmentShown, GroundItemsAppear, GroundItemsAppearItem, GroundItemsDisappear,
+    GroundItemsDisappearItem, Hello, Inventory, InventoryItem, Keepalive, Login, LoginResult, MapChange, MoveItem,
+    MoveItemResult, Moved, NpcWindow, NpcsAppear, NpcsAppearNpc, ObjectsDisappear, ObjectsDisappearObject, PickUpItem,
+    Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings,
+    SelectCharacter, SellItem, SellItemResult, TalkToNpc, VaultClosed, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -68,6 +69,75 @@ fn action_shown_example_1_writes_as_its_bytes() {
     assert_eq!(
         value.write().unwrap().as_bytes(),
         [0xc1, 0x07, 0x18, 0x12, 0xc0, 0x03, 0x7a]
+    );
+}
+
+#[test]
+fn buy_item_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x0b, 0x32, 0x0c, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00]).unwrap();
+    assert_eq!(
+        BuyItemResult::read(&packet),
+        Ok(Some(BuyItemResult {
+            result: 12,
+            item: vec![33, 11, 44, 0, 0, 112, 0]
+        }))
+    );
+}
+
+#[test]
+fn buy_item_result_example_1_writes_as_its_bytes() {
+    let value = BuyItemResult {
+        result: 12,
+        item: vec![33, 11, 44, 0, 0, 112, 0],
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x0b, 0x32, 0x0c, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00]
+    );
+}
+
+#[test]
+fn buy_item_result_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x0b, 0x32, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]).unwrap();
+    assert_eq!(
+        BuyItemResult::read(&packet),
+        Ok(Some(BuyItemResult {
+            result: 255,
+            item: vec![0, 0, 0, 0, 0, 0, 0]
+        }))
+    );
+}
+
+#[test]
+fn buy_item_result_example_2_writes_as_its_bytes() {
+    let value = BuyItemResult {
+        result: 255,
+        item: vec![0, 0, 0, 0, 0, 0, 0],
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x0b, 0x32, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+    );
+}
+
+#[test]
+fn buy_item_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x04, 0x32, 0x08]).unwrap();
+    assert_eq!(BuyItem::read(&packet), Ok(Some(BuyItem { slot: 8 })));
+}
+
+#[test]
+fn buy_item_example_1_writes_as_its_bytes() {
+    let value = BuyItem { slot: 8 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x04, 0x32, 0x08]);
+}
+
+#[test]
+fn buy_item_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x04, 0x32, 0x08]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::BuyItem(BuyItem { slot: 8 })))
     );
 }
 
@@ -242,6 +312,56 @@ fn close_vault_example_1_is_found_by_its_code() {
     assert_eq!(
         read(&packet, TextEncoding::Ascii),
         Ok(Some(ClientMessage::CloseVault(CloseVault)))
+    );
+}
+
+#[test]
+fn container_items_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc2, 0x00, 0x06, 0x31, 0x00, 0x00]).unwrap();
+    assert_eq!(
+        ContainerItems::read(&packet),
+        Ok(Some(ContainerItems { grid: 0, items: vec![] }))
+    );
+}
+
+#[test]
+fn container_items_example_1_writes_as_its_bytes() {
+    let value = ContainerItems { grid: 0, items: vec![] };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc2, 0x00, 0x06, 0x31, 0x00, 0x00]);
+}
+
+#[test]
+fn container_items_example_2_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc2, 0x00, 0x0e, 0x31, 0x00, 0x01, 0x08, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        ContainerItems::read(&packet),
+        Ok(Some(ContainerItems {
+            grid: 0,
+            items: vec![ContainerItemsItem {
+                slot: 8,
+                item: vec![33, 11, 44, 0, 0, 112, 0]
+            }]
+        }))
+    );
+}
+
+#[test]
+fn container_items_example_2_writes_as_its_bytes() {
+    let value = ContainerItems {
+        grid: 0,
+        items: vec![ContainerItemsItem {
+            slot: 8,
+            item: vec![33, 11, 44, 0, 0, 112, 0],
+        }],
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [
+            0xc2, 0x00, 0x0e, 0x31, 0x00, 0x01, 0x08, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00
+        ]
     );
 }
 
@@ -1305,6 +1425,69 @@ fn select_character_example_1_is_found_by_its_code() {
         Ok(Some(ClientMessage::SelectCharacter(SelectCharacter {
             name: "Tester".to_owned()
         })))
+    );
+}
+
+#[test]
+fn sell_item_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x08, 0x33, 0x01, 0x78, 0x56, 0x34, 0x12]).unwrap();
+    assert_eq!(
+        SellItemResult::read(&packet),
+        Ok(Some(SellItemResult {
+            result: 1,
+            zen: 305419896
+        }))
+    );
+}
+
+#[test]
+fn sell_item_result_example_1_writes_as_its_bytes() {
+    let value = SellItemResult {
+        result: 1,
+        zen: 305419896,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x08, 0x33, 0x01, 0x78, 0x56, 0x34, 0x12]
+    );
+}
+
+#[test]
+fn sell_item_result_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x08, 0x33, 0x00, 0x00, 0x00, 0x00, 0x00]).unwrap();
+    assert_eq!(
+        SellItemResult::read(&packet),
+        Ok(Some(SellItemResult { result: 0, zen: 0 }))
+    );
+}
+
+#[test]
+fn sell_item_result_example_2_writes_as_its_bytes() {
+    let value = SellItemResult { result: 0, zen: 0 };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x08, 0x33, 0x00, 0x00, 0x00, 0x00, 0x00]
+    );
+}
+
+#[test]
+fn sell_item_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x04, 0x33, 0x0c]).unwrap();
+    assert_eq!(SellItem::read(&packet), Ok(Some(SellItem { slot: 12 })));
+}
+
+#[test]
+fn sell_item_example_1_writes_as_its_bytes() {
+    let value = SellItem { slot: 12 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x04, 0x33, 0x0c]);
+}
+
+#[test]
+fn sell_item_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x04, 0x33, 0x0c]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::SellItem(SellItem { slot: 12 })))
     );
 }
 

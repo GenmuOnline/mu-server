@@ -1,0 +1,20 @@
+message = "SellItem"
+direction = "client-to-server"
+header = "C1"
+code = 0x33
+encrypted = true
+exact_length = true
+status = "verified"
+sent_when = "El jugador solicita vender un ítem del inventario."
+effect = "La posición identifica el ítem ofrecido; el pedido no contiene precio ni cantidad."
+evidence = ["GameServer protocol.cpp:3323-3430", "MuRet Client/src/game/Protocol/Npc/NpcWindows.cpp:182-190"]
+
+[[field]]
+at = 3
+type = "u8"
+name = "slot"
+
+[[example]]
+source = "Ejemplo construido desde los campos observados, antes del cifrado."
+bytes = "C1 04 33 0C"
+value = { slot = 12 }
