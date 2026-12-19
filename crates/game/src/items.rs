@@ -41,6 +41,8 @@ pub enum EquipKind {
     Wings,
     /// Dark Lord's off-hand companion.
     Raven,
+    /// A ring worn on either finger.
+    Ring,
 }
 
 /// A character class eligible to equip an item.

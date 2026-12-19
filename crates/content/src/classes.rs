@@ -9,6 +9,7 @@ use toml::Spanned;
 
 use crate::{ContentError, Source};
 
+pub(crate) mod grants;
 pub(crate) mod items;
 use items::{StarterItems, StarterKit, StarterRecords};
 
@@ -51,6 +52,7 @@ pub struct ClassData {
     pub starter_items: BTreeMap<u8, ItemInstance>,
     starter_kit: Option<StarterKit>,
     starter_override: Option<StarterKit>,
+    starter_grants: Vec<StarterKit>,
 }
 
 impl ClassData {
@@ -58,16 +60,11 @@ impl ClassData {
         &self,
         items: &StarterItems<'_>,
     ) -> Result<BTreeMap<u8, ItemInstance>, ContentError> {
-        let base = self
-            .starter_kit
-            .as_ref()
-            .map(|kit| items.load(self, kit))
-            .transpose()?
-            .unwrap_or_default();
-        match &self.starter_override {
-            Some(kit) => items.load(self, kit),
-            None => Ok(base),
+        if self.starter_override.is_some() {
+            items.load(self, self.starter_kit.iter())?;
         }
+        let base = self.starter_override.as_ref().or(self.starter_kit.as_ref());
+        items.load(self, base.into_iter().chain(&self.starter_grants))
     }
 }
 
@@ -184,6 +181,7 @@ impl ClassRecord {
                 .as_ref()
                 .map(|records| StarterKit::new(source, records)),
             starter_override: None,
+            starter_grants: Vec::new(),
         })
     }
 }
@@ -192,7 +190,6 @@ pub(crate) fn apply_overrides(
     source: &Arc<Source>,
     classes: &mut [ClassData],
     maps: &BTreeMap<MapNumber, MapRules>,
-    items: StarterItems<'_>,
     overrides: Vec<ClassOverride>,
 ) -> Result<(), ContentError> {
     let mut seen = BTreeSet::new();
@@ -204,9 +201,7 @@ pub(crate) fn apply_overrides(
             .ok_or_else(|| source.wrong(&record.key, format!("class {} is absent from this generation", key.0)))?;
         record.apply(source, maps, class)?;
         if let Some(records) = &record.starter_items {
-            let kit = StarterKit::new(source, records);
-            class.starter_items = items.load(class, &kit)?;
-            class.starter_override = Some(kit);
+            class.starter_override = Some(StarterKit::new(source, records));
         }
     }
     Ok(())

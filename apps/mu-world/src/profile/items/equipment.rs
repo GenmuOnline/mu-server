@@ -13,6 +13,7 @@ pub fn creation_equipment(equipment: &Equipment<'_>) -> Result<[u8; 24], ItemWir
             let [item_type, level_and_options, _, options] = legacy_item_bytes(*item)?;
             if options & 0x80 != 0 || item_type == 0xFF {
                 return Err(ItemWireError::Creation {
+                    key: item.definition.key.0.clone(),
                     slot: index,
                     group: item.definition.client.group,
                     number: item.definition.client.number,

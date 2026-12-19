@@ -29,8 +29,15 @@ pub enum ProfileProblem {
     },
     #[error("class {0:?} has no class number in {NAME}")]
     Class(String),
-    #[error("class {class:?} has invalid starting equipment: {reason}")]
-    Starter { class: String, reason: ItemWireError },
+    #[error(
+        "class {class:?} has invalid starting equipment{settings}: {reason}",
+        settings = .settings.as_ref().map(|path| format!(" with world settings {}", path.display())).unwrap_or_default()
+    )]
+    Starter {
+        class: String,
+        settings: Option<PathBuf>,
+        reason: ItemWireError,
+    },
 }
 
 impl Config {
@@ -93,6 +100,7 @@ impl Config {
                         "content/classes.toml",
                         ProfileProblem::Starter {
                             class: class.key.0.clone(),
+                            settings: self.world.content_settings.clone(),
                             reason,
                         },
                     )

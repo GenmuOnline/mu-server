@@ -19,3 +19,12 @@ starter_items = [{ slot = 0, item = "short_sword" }, { slot = 1, item = "small_s
 key = "fairy_elf"
 start_map = 0
 start_cell = { x = 133, y = 127 }
+
+# Add to the class kit on creation. Omit classes to include everyone.
+[[starter_grant]]
+enabled = false
+classes = ["dark_lord", "fairy_elf"]
+items = [
+    { item = "ring_of_warrior_40" },
+    { item = "ring_of_warrior_80" },
+]

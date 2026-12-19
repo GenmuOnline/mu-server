@@ -143,3 +143,41 @@ starter_items = [
 Los lugares 0–11 son de equipo y los lugares 12–75 son de mochila. Una pieza en la mochila puede tener requisitos superiores a los de un personaje recién creado. Si se omite la durabilidad, se calcula el máximo del ejemplar. Antes de publicar un catálogo nuevo, se reconstruyen las listas con los ajustes de ese mundo y se validan de nuevo. Un error conserva el catálogo y las listas anteriores.
 
 La transacción de alta conserva el personaje, sus objetos y la entrega en el historial. Un borrado suave permite restaurar los mismos identificadores. La purga elimina los objetos y anota su última ubicación. Con una confirmación incierta de PostgreSQL se consulta el identificador de la entrega bajo el mismo bloqueo. Si la base sigue inaccesible, el resultado puede seguir siendo incierto para el cliente. Volver a la lista permite comprobar el alta sin volver a entregar el equipo.
+
+## Entregas adicionales al crear un personaje
+
+Cada mundo puede sumar objetos al equipo inicial con bloques `[[starter_grant]]` en su archivo de ajustes. Se usa el archivo indicado por `world.content_settings`. La lista `starter_items` de cada clase sigue eligiendo el equipo base. Las entregas se agregan a esa lista, incluso si se reemplazó por una lista vacía. Solo se ejecutan al crear el personaje.
+
+Las claves de las entregas se resuelven en el catálogo de la generación elegida por el mundo. El perfil de protocolo define cómo se envían al cliente. Hoy se admite 1.02i. Otra generación puede tener sus propias definiciones y debe verificar la compatibilidad antes de compartir objetos persistidos.
+
+El ejemplo del repositorio deja desactivados los dos anillos. Para dárselos al Dark Lord y a la elfa en un mundo, conservar sus armas y escudos y agregar dos cajas a todas las clases de ese mismo mundo, se puede escribir lo siguiente.
+
+```toml
+[[starter_grant]]
+enabled = true
+classes = ["dark_lord", "fairy_elf"]
+items = [
+    { item = "ring_of_warrior_40" },
+    { item = "ring_of_warrior_80" },
+]
+
+[[starter_grant]]
+enabled = true
+items = [{ item = "box_of_luck", count = 2 }]
+```
+
+- Solo se activan los bloques con `enabled = true`. Omitir `classes` incluye a todas las clases. Una lista vacía, una clase repetida o una clase desconocida son errores.
+- Cada entrada elige una definición del catálogo. Admite los mismos campos de nivel, durabilidad, opciones y casilla que el equipo inicial. Por ejemplo, `{ item = "kris", level = 3, durability = 9, options = { luck = 1 } }`. La cantidad crea ejemplares separados con identidad propia. Para una casilla fija se indica un solo ejemplar.
+- Primero se reservan las casillas explícitas, incluido el equipo de la clase. Para los objetos sin casilla se busca el primer rectángulo libre en la mochila de izquierda a derecha y de arriba abajo, en orden de declaración. No se equipa automáticamente lo que se entrega sin casilla.
+- Si el conjunto no cabe, hay un solapamiento o el objeto es inválido, se rechaza la configuración antes de aceptar altas. Al recargar el catálogo se comprueban de nuevo las entregas y se conserva la versión anterior ante un fallo.
+- Se guardan el personaje y todos los objetos en la misma transacción. No se repite la entrega al volver a entrar, reconectar o restaurar.
+
+### Anillos del grupo 13, número 20
+
+| Clave | Nivel fijo del cliente | Durabilidad máxima de ejemplo | Nivel al intentar tirarlo en 1.02i |
+|---|---:|---:|---|
+| `wizard_ring` | 0 | 30 | Sin este control |
+| `ring_of_warrior_40` | 1 | 31 | 40 |
+| `ring_of_warrior_80` | 2 | 32 | 80 |
+
+El nombre de la variante ya indica qué se entrega. El nivel de mejora del ejemplar queda en cero. La regla de MyDLL para equipar el tipo en los lugares 10 y 11 exige nivel 94. Es independiente del control al tirarlo. [Evidencia y referencias](evidencia/etapa-3.md#anillos-del-guerrero). Las recompensas al tirar un anillo quedan pendientes.

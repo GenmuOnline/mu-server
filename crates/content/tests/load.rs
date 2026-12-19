@@ -525,3 +525,31 @@ fn a_server_can_change_the_receive_interval_without_changing_step_time() -> io::
     assert_eq!(world.maps[&MapNumber(0)].step, Duration::from_millis(100));
     Ok(())
 }
+
+#[test]
+fn a_world_cannot_grant_an_item_only_defined_by_another_generation() {
+    let fixture = Fixture::new().unwrap();
+    fixture
+        .write(
+            "world.toml",
+            "[[starter_grant]]\nenabled = true\nitems = [{ item = 'ring_of_warrior_80' }]\n",
+        )
+        .unwrap();
+    let settings = fixture.path().join("world.toml");
+    let error = load_for_server(fixture.path(), &settings).unwrap_err().to_string();
+    assert!(
+        error.contains("ring_of_warrior_80") && error.contains("unknown definition"),
+        "{error}"
+    );
+    let original = fs::read_to_string(fixture.path().join("content/items.toml")).unwrap();
+    let item = "[[item]]\nkey = 'ring_of_warrior_80'\nclient = { group = 8, number = 3 }\nsize = [2, 2]\nbase_level = 0\ndurability = 7\n";
+    fixture
+        .write("content/items.toml", &format!("{original}{item}"))
+        .unwrap();
+    let other = load_for_server(fixture.path(), &settings).unwrap();
+    let instance = &other.classes[0].starter_items[&12];
+    assert_eq!(instance.durability, 7);
+    let definition = other.items.validate_instance(instance).unwrap();
+    assert_eq!((definition.client.group, definition.client.number), (8, 3));
+    assert!(other.items.from_client(13, 20, 2).is_none());
+}
