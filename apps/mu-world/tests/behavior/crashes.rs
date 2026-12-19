@@ -346,6 +346,30 @@ async fn ground_receipts(pool: &PgPool) -> i64 {
         .unwrap()
 }
 
+async fn linked_ground_receipt_ids(pool: &PgPool, id: &str, kind: &str) -> Vec<String> {
+    sqlx::query_scalar("SELECT COALESCE(array_agg(a.id::text ORDER BY a.id), ARRAY[]::text[]) FROM item_history_entries h JOIN applied_operations a ON a.id = h.operation_id WHERE h.item_id = $1::uuid AND a.kind = $2 AND a.outcome = 'applied'")
+        .bind(id)
+        .bind(kind)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn assert_ground_receipt_ids(pool: &PgPool, id: &str, ground_ids: &[String], cleanups: usize) {
+    assert_eq!(linked_ground_receipt_ids(pool, id, "ground").await, ground_ids);
+    assert_eq!(
+        linked_ground_receipt_ids(pool, id, "ground_cleanup").await.len(),
+        cleanups
+    );
+}
+
+async fn ground_receipt_snapshot(pool: &PgPool, id: &str) -> Vec<String> {
+    let ids = linked_ground_receipt_ids(pool, id, "ground").await;
+    assert_eq!(ids.len(), 1);
+    assert_ground_receipt_ids(pool, id, &ids, 0).await;
+    ids
+}
+
 async fn assert_ground_state(pool: &PgPool, id: &str, expected: (Option<&str>, (i64, i64, i64), i64)) {
     assert_eq!(ground_location(pool, id).await.as_deref(), expected.0);
     assert_eq!(ground_history(pool, id).await, expected.1);
@@ -459,9 +483,11 @@ async fn ground_after_drop(pool: PgPool, protected: bool) {
     drop_request(&mut player).await;
     wait_ground_location(&pool, &id, "ground").await;
     assert_ground_state(&pool, &id, (Some("ground"), (1, 0, 0), 1)).await;
+    let ground_ids = ground_receipt_snapshot(&pool, &id).await;
     let (_next, mut returned) = ground_restart(&pool, &mut world, protected, "ground-after-drop-restart").await;
     ground_reentry(&mut returned).await;
     assert_ground_state(&pool, &id, (None, (1, 0, 1), 1)).await;
+    assert_ground_receipt_ids(&pool, &id, &ground_ids, 1).await;
 }
 
 async fn block_ground_pickup<'a>(
@@ -477,17 +503,20 @@ async fn ground_before_pickup(pool: PgPool, protected: bool) {
     let (mut world, mut player, id) = ground_fixture(&pool, protected, "ground-before-pickup").await;
     let key = confirmed_ground_key(&mut player).await;
     let run = ground_run(&pool, &id).await;
+    let ground_ids = ground_receipt_snapshot(&pool, &id).await;
     let lock = block_ground_pickup(&pool, &mut player, key).await;
     kill_and_release(&mut world, lock).await;
-    assert_abandoned_pickup(&pool, &id, &run, protected).await;
+    assert_abandoned_pickup(&pool, &id, &run, &ground_ids, protected).await;
 }
 
-async fn assert_abandoned_pickup(pool: &PgPool, id: &str, run: &str, protected: bool) {
+async fn assert_abandoned_pickup(pool: &PgPool, id: &str, run: &str, ground_ids: &[String], protected: bool) {
     assert_ground_state(pool, id, (Some("ground"), (1, 0, 0), 1)).await;
     assert_ground_run(pool, id, run).await;
+    assert_ground_receipt_ids(pool, id, ground_ids, 0).await;
     let (_next, mut returned) = restart_after_ground_kill(pool, protected, "ground-before-pickup-restart").await;
     ground_reentry(&mut returned).await;
     assert_ground_state(pool, id, (None, (1, 0, 1), 1)).await;
+    assert_ground_receipt_ids(pool, id, ground_ids, 1).await;
 }
 
 async fn ground_after_pickup(pool: PgPool, protected: bool) {
@@ -547,14 +576,23 @@ async fn ground_cut_after_pickup_protected(pool: PgPool) {
     ground_after_pickup(pool, true).await;
 }
 
-async fn wait_for_shop_receipt_insert(pool: &PgPool) {
+async fn wait_for_shop_receipt_insert(pool: &PgPool) -> (i32, Vec<String>) {
     tokio::time::timeout(WAIT, async {
         loop {
-            let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO applied_operations%')").fetch_one(pool).await.unwrap();
-            if waiting { break; }
+            let waiting: Option<(i32, Vec<String>)> = sqlx::query_as(
+                "SELECT activity.pid, COALESCE(array_agg(DISTINCT relation.relname::text ORDER BY relation.relname::text) FILTER (WHERE granted.mode = 'RowExclusiveLock' AND granted.granted AND relation.relname IN ('items', 'characters', 'item_history_entries')), ARRAY[]::text[])\n                 FROM pg_stat_activity activity\n                 JOIN pg_locks waiting ON waiting.pid = activity.pid AND waiting.database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND waiting.relation = 'applied_operations'::regclass AND waiting.mode = 'RowExclusiveLock' AND NOT waiting.granted\n                 LEFT JOIN pg_locks granted ON granted.pid = activity.pid AND granted.database = (SELECT oid FROM pg_database WHERE datname = current_database())\n                 LEFT JOIN pg_class relation ON relation.oid = granted.relation\n                 WHERE activity.datname = current_database() AND activity.wait_event_type = 'Lock' AND activity.query LIKE 'INSERT INTO applied_operations%'\n                 GROUP BY activity.pid",
+            )
+            .fetch_optional(pool)
+            .await
+            .unwrap();
+            if let Some(waiting) = waiting {
+                break waiting;
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    }).await.expect("purchase applied its changes and is waiting to record its receipt");
+    })
+    .await
+    .expect("purchase is waiting to record its receipt")
 }
 
 async fn block_after_shop_writes<'a>(pool: &'a PgPool, player: &mut Player) -> sqlx::Transaction<'a, sqlx::Postgres> {
@@ -567,7 +605,12 @@ async fn block_after_shop_writes<'a>(pool: &'a PgPool, player: &mut Player) -> s
         .client
         .send(protocol::Packet::encrypted_short(0x32, &[0]).unwrap())
         .await;
-    wait_for_shop_receipt_insert(pool).await;
+    let (writer_pid, locks) = wait_for_shop_receipt_insert(pool).await;
+    assert_eq!(
+        locks,
+        ["characters", "item_history_entries", "items"],
+        "receipt INSERT backend {writer_pid} must already hold the applied write locks"
+    );
     lock
 }
 
