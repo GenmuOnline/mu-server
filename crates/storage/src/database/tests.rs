@@ -38,7 +38,7 @@ const RELEASED: [(i64, &str); 8] = [
     ),
     (
         8,
-        "765ab48c585ca4e1c82e1a8e2fc9da0484cf33cc6ec6cce7d587423a8151c2f1e7cb633a75e93ce1d400d079d6fa450a",
+        "d99dc87f9f8ab478dcb4d6af96a17eab752479bdf6cdd50e28d85ac14c694314d70b63518d99c5fecb4bf3df753a3d5d",
     ),
 ];
 
@@ -114,8 +114,41 @@ async fn vault_migration_preserves_existing_account_selection(pool: PgPool) {
     sqlx::migrate!("./migrations").run_to(7, &pool).await.unwrap();
     let database = Database { pool: pool.clone() };
     let owner = account(&database, "vaultold").await;
+    let character = create(&database, owner, "Vaultold", 5).await;
     sqlx::query("UPDATE accounts SET selected_vault_position = 2 WHERE id = $1")
         .bind(owner.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO worlds (id, name, address, port, max_players, run_id) VALUES (0, 'Upgrade world', 'x', 1, 1, gen_random_uuid())")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let item = sqlx::query_scalar::<_, uuid::Uuid>(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         VALUES ($1, 'inventory', 0, 'kris', 0, 15) RETURNING id",
+    )
+    .bind(character.id.0)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE items SET character_id = NULL, location = 'ground', slot = NULL, ground_world_id = 0, ground_run_id = (SELECT run_id FROM worlds WHERE id = 0), ground_map = 12, ground_x = 130, ground_y = 130 WHERE id = $1")
+        .bind(item)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let operation = database.new_operation_id().await.unwrap();
+    sqlx::query("INSERT INTO applied_operations (id, kind, character_ids, command, outcome) VALUES ($1, 'ground', ARRAY[$2]::bigint[], $3, 'applied')")
+        .bind(operation.0)
+        .bind(character.id.0)
+        .bind(vec![1_u8])
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO item_history_entries (operation_id, item_id, kind, definition, from_character_id, from_location, from_slot, to_ground_world_id, to_ground_run_id, to_ground_map, to_ground_x, to_ground_y) SELECT $1, $2, 'moved', 'kris', $3, 'inventory', 0, 0, run_id, 12, 130, 130 FROM worlds WHERE id = 0")
+        .bind(operation.0)
+        .bind(item)
+        .bind(character.id.0)
         .execute(&pool)
         .await
         .unwrap();
@@ -139,6 +172,39 @@ async fn vault_migration_preserves_existing_account_selection(pool: PgPool) {
         .unwrap();
     assert_eq!(selected, 2);
     assert_eq!(vault_count, 0);
+    let persisted: (String, Option<i16>, Option<i16>) =
+        sqlx::query_as("SELECT location, ground_map, ground_x FROM items WHERE id = $1")
+            .bind(item)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(persisted, ("ground".to_owned(), Some(12), Some(130)));
+    let history_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM item_history_entries WHERE operation_id = $1 AND to_ground_map = 12")
+            .bind(operation.0)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(history_count, 1);
+    assert!(
+        sqlx::query("UPDATE items SET ground_map = 256 WHERE id = $1")
+            .bind(item)
+            .execute(&pool)
+            .await
+            .is_err()
+    );
+    assert!(sqlx::query("UPDATE items SET character_id = NULL, location = 'vault', slot = 0, vault_id = 999, ground_world_id = NULL, ground_run_id = NULL, ground_map = NULL, ground_x = NULL, ground_y = NULL WHERE id = $1")
+        .bind(item)
+        .execute(&pool)
+        .await
+        .is_err());
+    assert!(
+        sqlx::query("UPDATE item_history_entries SET to_vault_id = 1 WHERE operation_id = $1")
+            .bind(operation.0)
+            .execute(&pool)
+            .await
+            .is_err()
+    );
 }
 
 #[sqlx::test]
