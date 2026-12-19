@@ -1,3 +1,5 @@
+mod vault;
+
 use crate::login::{log_text, start};
 use crate::program::{Running, assert_left_closed, read_stderr, send_terminate, wait_for_exit};
 use crate::support::{WAIT, database_of, session_count, wait_for_listed};
