@@ -16,7 +16,9 @@
 
 ## Revisiones por tramos
 
-El primer corte queda después de la tarea 5 o 7. Los siguientes quedan después de las tareas 10, 15 y 20, y al final de la etapa. En cada corte se hace una revisión con GPT-6.2 Sol en `xhigh` y se corre `desloppify`, según la [guía de revisión](../../../AGENTS.md#review-checkpoints).
+El primer corte queda después de la tarea 5 o 7. Los siguientes quedan después de las tareas 10, 15 y 20, y al final de la etapa. En cada corte se hace una revisión con GPT-6.2 Sol en `xhigh` y se ejecuta `desloppify` una vez. Si un corte coincide con el final de la etapa, se hace una sola revisión de ese tramo y se ejecuta `desloppify` una vez.
+
+La última revisión de tramo y el [cierre de etapa](#cuándo-está-terminada) pueden hacerse en la misma reunión. [Guía de revisión](../../../AGENTS.md#review-checkpoints).
 
 ## Qué entra y qué no
 
@@ -1069,7 +1071,7 @@ Los [resultados y límites de la medición](../evidencia/etapa-2.md) incluyen ta
 ## Cuándo está terminada
 Dos clientes originales entran con su cuenta, crean un personaje y se ven caminar en Lorencia. Las conversaciones grabadas del original dan los mismos bytes salvo lo anotado en `docs/differences.md`. Pasan las tres pruebas que [`caidas-y-respaldos.md`](../caidas-y-respaldos.md) pone en la etapa 2. El proyecto compila y pasa sus pruebas con y sin `obfuscation`, y el índice de `docs/protocols/` muestra cada paquete de la etapa como descrito.
 
-Después se hace la revisión de cierre con GPT-6.2 Sol en `xhigh`. Se revisan el código, la alineación con este plan, el uso de las skills, el cumplimiento de `AGENTS.md` y el uso de Context7.
+El cierre de etapa se hace con GPT-6.2 Sol en `xhigh`. Comprueba el código, la alineación con el plan aprobado, el uso de las skills pertinentes, el cumplimiento de `AGENTS.md` y el uso de Context7.
 
 ## Lo que queda para la etapa 3
 Ítems, inventario, tiendas, baúl y comercio. El guardado: la posición, el progreso cada minuto, la fila de guardados por personaje y qué pasa con la base caída a mitad del juego. El equipo con que nace cada clase, el historial de ítems y los ítems del piso.

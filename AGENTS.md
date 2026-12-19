@@ -28,8 +28,8 @@ Reserve Claude for adversarial reviews and use Opus 5.5 for that stage.
 
 ### Review checkpoints
 
-- Use GPT-6.2 Sol at `xhigh` for batch reviews. Review roughly every five tasks and always at the end of the stage. A five-task stage gets one batch review at the end. A ten-task stage gets one halfway through and one at the end. Run `desloppify` at every batch review, including the final one.
-- Use GPT-6.2 Sol at `xhigh` for the stage closeout. Review the code, alignment with the approved plan, use of the relevant skills, compliance with `AGENTS.md`, and use of Context7.
+- Use GPT-6.2 Sol at `xhigh` for batch reviews. Review roughly every five tasks and always at the end of the stage. A five-task stage gets one batch review at the end. A ten-task stage gets one halfway through and one at the end. If a scheduled checkpoint coincides with the end of the stage, review the batch once. Run `desloppify` once per batch review, including the final one.
+- Use GPT-6.2 Sol at `xhigh` for the stage closeout. Review the code, alignment with the approved plan, use of the relevant skills, compliance with `AGENTS.md`, and use of Context7. The final batch review and the stage closeout can happen in the same meeting. Apply the closeout criteria even when they share a meeting.
 
 ### Branches and pull requests
 - **One problem, one branch, one pull request.** A branch never mixes two problems.
