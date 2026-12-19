@@ -639,3 +639,268 @@ async fn shop_process_cut_after_writes_before_commit_rolls_back(pool: PgPool) {
 async fn shop_process_cut_after_writes_before_commit_rolls_back_with_obfuscation(pool: PgPool) {
     shop_cut_after_writes_before_commit(pool, true).await;
 }
+
+struct TradeFixture {
+    world: Running,
+    first: Player,
+    second: Player,
+    ids: (String, String),
+}
+
+async fn trade_item(pool: &PgPool, owner: &str, definition: &str, durability: i32) -> String {
+    let id: String = sqlx::query_scalar("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, $2, 0, $3 FROM characters WHERE name = $1 RETURNING id::text")
+        .bind(owner).bind(definition).bind(durability).fetch_one(pool).await.unwrap();
+    sqlx::query("INSERT INTO item_options (item_id, definition, rank) VALUES ($1::uuid, 'luck', 1)")
+        .bind(&id)
+        .execute(pool)
+        .await
+        .unwrap();
+    id
+}
+
+async fn trade_seed(pool: &PgPool) -> (String, String) {
+    seed(pool, "Player", "Knight", OPEN_CELL).await;
+    seed(pool, "Second", "Watcher", [178, 117]).await;
+    sqlx::query("UPDATE characters SET zen = 100 WHERE name IN ('Knight', 'Watcher')")
+        .execute(pool)
+        .await
+        .unwrap();
+    let first_id = trade_item(pool, "Knight", "kris", 20).await;
+    let second_id = trade_item(pool, "Watcher", "small_axe", 18).await;
+    (first_id, second_id)
+}
+
+async fn trade_fixture(pool: &PgPool, label: &str) -> TradeFixture {
+    let (first_id, second_id) = trade_seed(pool).await;
+    let world = start(pool, label, REGISTRY, |config| config).await;
+    let mut first = Player::login(&world, "Player", false).await;
+    let mut second = Player::login(&world, "Second", false).await;
+    trade_select(&mut first, "Knight").await;
+    trade_select(&mut second, "Watcher").await;
+    trade_visibility(&mut first, &mut second).await;
+    TradeFixture {
+        world,
+        first,
+        second,
+        ids: (first_id, second_id),
+    }
+}
+
+async fn trade_select(player: &mut Player, name: &str) {
+    player.select(name).await;
+    assert_eq!(player.client.receive().await.code(), 0xf3);
+    assert_eq!(player.client.receive().await.code(), 0xf3);
+}
+
+async fn trade_visibility(first: &mut Player, second: &mut Player) {
+    assert_eq!(first.client.receive().await.code(), 0x12);
+    assert_eq!(second.client.receive().await.code(), 0x12);
+}
+
+async fn trade_open(fixture: &mut TradeFixture) {
+    use protocol::Packet;
+    fixture
+        .first
+        .client
+        .send(Packet::encrypted_short(0x36, &fixture.second.key).unwrap())
+        .await;
+    assert_eq!(fixture.second.client.receive().await.code(), 0x36);
+    fixture.second.client.send(Packet::short(0x37, &[1]).unwrap()).await;
+    assert_eq!(fixture.first.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+    assert_eq!(fixture.second.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+}
+
+async fn trade_offer(first: &mut Player, second: &mut Player, item: [u8; 7]) {
+    let mut body = vec![0, 12];
+    body.extend(item);
+    body.extend([1, 0]);
+    first
+        .client
+        .send(protocol::Packet::encrypted_short(0x24, &body).unwrap())
+        .await;
+    assert_ne!(first.client.receive().await.as_bytes()[3], 255);
+    assert_eq!(second.client.receive().await.code(), 0x39);
+}
+
+async fn trade_zen(first: &mut Player, second: &mut Player, value: u8) {
+    first
+        .client
+        .send(protocol::Packet::short(0x3a, &[0, value, 0, 0, 0]).unwrap())
+        .await;
+    assert_eq!(first.client.receive().await.code(), 0x22);
+    assert_eq!(first.client.receive().await.code(), 0x3a);
+    assert_eq!(second.client.receive().await.code(), 0x3b);
+}
+
+async fn trade_prepare(fixture: &mut TradeFixture) {
+    trade_open(fixture).await;
+    trade_offer(&mut fixture.first, &mut fixture.second, [0, 4, 20, 0, 0, 0, 0]).await;
+    trade_offer(&mut fixture.second, &mut fixture.first, [0, 4, 18, 0, 0, 0x10, 0]).await;
+    trade_zen(&mut fixture.first, &mut fixture.second, 10).await;
+    trade_zen(&mut fixture.second, &mut fixture.first, 20).await;
+    fixture
+        .first
+        .client
+        .send(protocol::Packet::encrypted_short(0x3c, &[1]).unwrap())
+        .await;
+    assert_eq!(fixture.second.client.receive().await.code(), 0x3c);
+}
+
+async fn trade_confirm(fixture: &mut TradeFixture) {
+    fixture
+        .second
+        .client
+        .send(protocol::Packet::encrypted_short(0x3c, &[1]).unwrap())
+        .await;
+}
+
+async fn trade_state(pool: &PgPool) -> (Vec<(String, String, i16, String, String, i16)>, Vec<(String, i64)>) {
+    let items = sqlx::query_as("SELECT i.id::text, c.name, i.slot, i.definition, o.definition, o.rank FROM items i JOIN characters c ON c.id = i.character_id JOIN item_options o ON o.item_id = i.id WHERE i.location = 'inventory' ORDER BY c.name").fetch_all(pool).await.unwrap();
+    let balances = sqlx::query_as("SELECT name, zen FROM characters ORDER BY name")
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    (items, balances)
+}
+
+async fn expected_trade_state(pool: &PgPool, ids: &(String, String), committed: bool) {
+    let (items, balances) = trade_state(pool).await;
+    let (knight, watcher, first_zen, second_zen) = if committed {
+        (&ids.1, &ids.0, 110, 90)
+    } else {
+        (&ids.0, &ids.1, 100, 100)
+    };
+    assert_eq!(
+        items,
+        vec![
+            (
+                knight.clone(),
+                "Knight".into(),
+                0,
+                if committed { "small_axe" } else { "kris" }.into(),
+                "luck".into(),
+                1
+            ),
+            (
+                watcher.clone(),
+                "Watcher".into(),
+                0,
+                if committed { "kris" } else { "small_axe" }.into(),
+                "luck".into(),
+                1
+            )
+        ]
+    );
+    assert_eq!(balances, [("Knight".into(), first_zen), ("Watcher".into(), second_zen)]);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM items")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let options: i64 = sqlx::query_scalar("SELECT count(*) FROM item_options")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!((count, options), (2, 2));
+}
+
+async fn trade_restart(pool: &PgPool, world: &mut Running, label: &str) -> Running {
+    world.child.kill().expect("kill the fixture world");
+    assert!(!wait_for_exit(world).success());
+    let next = start(pool, label, REGISTRY, |config| config).await;
+    tokio::time::timeout(WAIT, async {
+        while session_count(pool).await != 0 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        while tokio::net::TcpStream::connect(next.address).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("replacement world ready");
+    next
+}
+
+async fn trade_reenter(world: &Running, committed: bool) {
+    for (account, name) in [("Player", "Knight"), ("Second", "Watcher")] {
+        let mut player = Player::login(world, account, false).await;
+        player.select(name).await;
+        assert_eq!(player.client.receive().await.code(), 0xf3);
+        let inventory = player.client.receive().await;
+        assert_eq!(&inventory.as_bytes()[..7], &[0xc4, 0, 14, 0xf3, 0x10, 1, 12]);
+        let kris = (name == "Knight") != committed;
+        let expected = if kris {
+            [0, 4, 20, 0, 0, 0, 0]
+        } else {
+            [0, 4, 18, 0, 0, 0x10, 0]
+        };
+        assert_eq!(&inventory.as_bytes()[7..], &expected);
+    }
+}
+
+async fn trade_history(pool: &PgPool) -> (i64, i64, i64) {
+    sqlx::query_as("SELECT (SELECT count(*) FROM item_history_entries WHERE kind = 'moved'), (SELECT count(*) FROM applied_operations WHERE kind = 'inventory'), (SELECT count(*) FROM applied_operations WHERE kind = 'inventory' AND outcome = 'applied')").fetch_one(pool).await.unwrap()
+}
+
+#[sqlx::test]
+async fn trade_cut_before_commit_restores_both_participants(pool: PgPool) {
+    let mut fixture = trade_fixture(&pool, "trade-cut-before").await;
+    trade_prepare(&mut fixture).await;
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE applied_operations IN SHARE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    trade_confirm(&mut fixture).await;
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.wait_event_type = 'Lock' AND a.query LIKE 'INSERT INTO applied_operations%' AND (SELECT count(DISTINCT l.relation) FROM pg_locks l WHERE l.pid = a.pid AND l.granted AND l.mode = 'RowExclusiveLock' AND l.relation IN ('items'::regclass, 'characters'::regclass, 'item_history_entries'::regclass)) = 3)").fetch_one(&pool).await.unwrap();
+            if waiting { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("trade is waiting to record its receipt after writes");
+    fixture.world.child.kill().expect("kill the fixture world");
+    assert!(!wait_for_exit(&mut fixture.world).success());
+    lock.commit().await.unwrap();
+    expected_trade_state(&pool, &fixture.ids, false).await;
+    assert_eq!(trade_history(&pool).await, (0, 0, 0));
+    let next = start(&pool, "trade-cut-before-restart", REGISTRY, |config| config).await;
+    tokio::time::timeout(WAIT, async {
+        while session_count(&pool).await != 0 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        while tokio::net::TcpStream::connect(next.address).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    trade_reenter(&next, false).await;
+    expected_trade_state(&pool, &fixture.ids, false).await;
+    assert_eq!(trade_history(&pool).await, (0, 0, 0));
+}
+
+#[sqlx::test]
+async fn trade_cut_after_commit_recovers_both_participants(pool: PgPool) {
+    let mut fixture = trade_fixture(&pool, "trade-cut-after").await;
+    trade_prepare(&mut fixture).await;
+    trade_confirm(&mut fixture).await;
+    tokio::time::timeout(WAIT, async {
+        while trade_history(&pool).await != (2, 1, 1) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("trade and receipt committed");
+    expected_trade_state(&pool, &fixture.ids, true).await;
+    let receipt: String =
+        sqlx::query_scalar("SELECT id::text FROM applied_operations WHERE kind = 'inventory' AND outcome = 'applied' AND cardinality(character_ids) = 2 AND uuid_extract_version(id) = 7")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let next = trade_restart(&pool, &mut fixture.world, "trade-cut-after-restart").await;
+    trade_reenter(&next, true).await;
+    expected_trade_state(&pool, &fixture.ids, true).await;
+    assert_eq!(trade_history(&pool).await, (2, 1, 1));
+    let linked: (i64, i64) = sqlx::query_as("SELECT count(*), count(DISTINCT h.item_id) FROM item_history_entries h JOIN applied_operations a ON a.id = h.operation_id WHERE a.id::text = $1 AND a.outcome = 'applied' AND h.kind = 'moved' AND ((h.item_id::text = $2 AND h.from_character_id = (SELECT id FROM characters WHERE name = 'Knight') AND h.to_character_id = (SELECT id FROM characters WHERE name = 'Watcher')) OR (h.item_id::text = $3 AND h.from_character_id = (SELECT id FROM characters WHERE name = 'Watcher') AND h.to_character_id = (SELECT id FROM characters WHERE name = 'Knight'))) AND h.from_location = 'inventory' AND h.from_slot = 0 AND h.to_location = 'inventory' AND h.to_slot = 0").bind(&receipt).bind(&fixture.ids.0).bind(&fixture.ids.1).fetch_one(&pool).await.unwrap();
+    assert_eq!(linked, (2, 2));
+}
