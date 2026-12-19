@@ -149,3 +149,71 @@ fn replacing_an_invitation_changes_its_identity() {
     book.invite(1, 2, 20).unwrap();
     assert_ne!(book.trade_id(1), Some(first));
 }
+
+#[test]
+fn settlement_uses_space_released_by_both_offers() {
+    use game::trade::settlement::pack;
+    use game::{Grid, Inventory, Position, Size};
+    let mut left = Inventory::new(Grid::backpack());
+    let mut right = Inventory::new(Grid::backpack());
+    left.place(10_u8, Position { x: 0, y: 0 }, Size { width: 8, height: 8 })
+        .unwrap();
+    right
+        .place(20_u8, Position { x: 0, y: 0 }, Size { width: 8, height: 8 })
+        .unwrap();
+    let placements = pack([&left, &right], [&[10], &[20]]).unwrap();
+    assert_eq!(placements[0][0].id, 20);
+    assert_eq!(placements[0][0].slot, 0);
+    assert_eq!(placements[1][0].id, 10);
+    assert_eq!(placements[1][0].slot, 0);
+    assert!(left.get(10).is_some());
+    assert!(right.get(20).is_some());
+}
+
+#[test]
+fn settlement_refuses_when_one_recipient_has_no_room() {
+    use game::trade::settlement::{PackingError, pack};
+    use game::{Grid, Inventory, Position, Size};
+    let mut left = Inventory::new(Grid::backpack());
+    let mut right = Inventory::new(Grid::backpack());
+    left.place(10_u8, Position { x: 0, y: 0 }, Size { width: 1, height: 1 })
+        .unwrap();
+    right
+        .place(20_u8, Position { x: 0, y: 0 }, Size { width: 8, height: 8 })
+        .unwrap();
+    assert_eq!(
+        pack([&left, &right], [&[10], &[]]),
+        Err(PackingError::NoRoom { recipient: 1 })
+    );
+    assert!(left.get(10).is_some());
+    assert!(right.get(20).is_some());
+}
+
+#[test]
+fn settlement_places_full_footprints_in_first_available_cells() {
+    use game::trade::settlement::pack;
+    use game::{Grid, Inventory, Position, Size};
+    let mut left = Inventory::new(Grid::backpack());
+    let mut right = Inventory::new(Grid::backpack());
+    left.place(10_u8, Position { x: 4, y: 0 }, Size { width: 2, height: 2 })
+        .unwrap();
+    right
+        .place(20_u8, Position { x: 0, y: 0 }, Size { width: 2, height: 1 })
+        .unwrap();
+    let placements = pack([&left, &right], [&[10], &[]]).unwrap();
+    assert_eq!(placements[1][0].slot, 2);
+}
+
+#[test]
+fn settlement_rejects_a_duplicate_item_across_offers() {
+    use game::trade::settlement::{PackingError, pack};
+    use game::{Grid, Inventory, Position, Size};
+    let mut left = Inventory::new(Grid::backpack());
+    let mut right = Inventory::new(Grid::backpack());
+    for inventory in [&mut left, &mut right] {
+        inventory
+            .place(10_u8, Position { x: 0, y: 0 }, Size { width: 1, height: 1 })
+            .unwrap();
+    }
+    assert_eq!(pack([&left, &right], [&[10], &[10]]), Err(PackingError::Duplicate));
+}

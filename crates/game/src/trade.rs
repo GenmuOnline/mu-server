@@ -1,4 +1,5 @@
 //! Runtime-only invitations and two-player offers.
+pub mod settlement;
 use crate::{Grid, Inventory, InventoryError, Position, Size};
 use std::hash::Hash;
 
