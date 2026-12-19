@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH removed AS (DELETE FROM items WHERE location = 'ground' AND ground_world_id = $1 AND ground_run_id <> $2 RETURNING *), operation AS (INSERT INTO applied_operations (id, kind, character_ids, command, outcome) SELECT uuidv7(), 'ground_cleanup', '{}'::bigint[], $3, 'applied' WHERE EXISTS (SELECT 1 FROM removed) RETURNING id) INSERT INTO item_history_entries (operation_id, item_id, kind, definition, from_ground_world_id, from_ground_run_id, from_ground_map, from_ground_x, from_ground_y) SELECT operation.id, removed.id, 'destroyed', removed.definition, removed.ground_world_id, removed.ground_run_id, removed.ground_map, removed.ground_x, removed.ground_y FROM removed CROSS JOIN operation",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int2",
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8bc124f56ce8c603360cb9339cc394550a095afef44f594dde7ccd46e4e0994e"
+}
