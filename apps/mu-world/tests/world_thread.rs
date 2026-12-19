@@ -38,7 +38,10 @@ async fn a_ground_reservation_holds_only_its_players_movement_until_released() {
     }
     server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
     assert_eq!(server.world.position(alice).await.unwrap().facing, Direction::NorthEast);
-    let position = timeout(Duration::from_secs(1), server.world.position(bob)).await.unwrap().unwrap();
+    let position = timeout(Duration::from_secs(1), server.world.position(bob))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(position.facing, Direction::South);
     server.world.release_ground_movement(alice, held.movement).unwrap();
     server
