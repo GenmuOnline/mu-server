@@ -132,7 +132,8 @@ impl<I: Copy + Eq + std::hash::Hash> Inventory<I> {
         Ok(result)
     }
 
-    fn validate(&self, id: I, origin: Position, size: Size) -> Result<(), InventoryError> {
+    /// Returns the identities intersecting a valid rectangle, in unspecified order.
+    pub fn overlapping(&self, origin: Position, size: Size) -> Result<impl Iterator<Item = I> + '_, InventoryError> {
         if size.width == 0 || size.height == 0 {
             return Err(InventoryError::InvalidSize);
         }
@@ -144,10 +145,15 @@ impl<I: Copy + Eq + std::hash::Hash> Inventory<I> {
         {
             return Err(InventoryError::OutOfBounds);
         }
-        for (other, &(cell, extent)) in &self.items {
-            if *other != id && overlaps(origin, size, cell, extent) {
-                return Err(InventoryError::Overlap);
-            }
+        Ok(self
+            .items
+            .iter()
+            .filter_map(move |(&other, &(cell, extent))| overlaps(origin, size, cell, extent).then_some(other)))
+    }
+
+    fn validate(&self, id: I, origin: Position, size: Size) -> Result<(), InventoryError> {
+        if self.overlapping(origin, size)?.any(|other| other != id) {
+            return Err(InventoryError::Overlap);
         }
         Ok(())
     }

@@ -148,3 +148,22 @@ fn a_rejected_exchange_preserves_both_items_even_when_only_the_second_one_fails(
     assert_eq!(inventory.get(2), Some((origin, wide)));
     assert_eq!(inventory.len(), 2);
 }
+
+#[test]
+fn a_fixed_rectangle_identifies_every_conflicting_item_before_placement() {
+    let mut bag = Inventory::new(Grid::backpack());
+    bag.place(12, Position { x: 0, y: 0 }, Size { width: 1, height: 2 })
+        .unwrap();
+    bag.place(21, Position { x: 1, y: 1 }, ONE).unwrap();
+    bag.place(22, Position { x: 2, y: 1 }, ONE).unwrap();
+    let mut conflicts = bag
+        .overlapping(Position { x: 0, y: 1 }, Size { width: 2, height: 1 })
+        .unwrap()
+        .collect::<Vec<_>>();
+    conflicts.sort_unstable();
+    assert_eq!(conflicts, [12, 21]);
+    assert!(matches!(
+        bag.overlapping(Position { x: 255, y: 0 }, ONE),
+        Err(InventoryError::OutOfBounds)
+    ));
+}
