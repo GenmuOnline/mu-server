@@ -271,7 +271,7 @@ Ejemplos: [`client-quest-request-a0.hex`](../../../tests/fixtures/gameserver/cli
   |---:|---:|---|
   | 0 | 2 | la clave del jugador, alto primero; el bit 15 marca al recién llegado |
   | 2 | 2 | la celda X e Y |
-  | 4 | 1 | el estado en el nibble de abajo (1 a 4) y la clase en el de arriba, con la fórmula de la lista |
+  | 4 | 1 | el estado en el nibble de abajo (0: aparición normal; 1: teleport; 2 a 4: otras acciones) y la clase en el de arriba, con la fórmula de la lista |
   | 5 | 17 | el equipo, los mismos bytes que la lista de personajes |
   | 22 | 2 | no se leen |
   | 24 | 4 | las banderas de efectos, el bajo primero |
@@ -279,6 +279,13 @@ Ejemplos: [`client-quest-request-a0.hex`](../../../tests/fixtures/gameserver/cli
   | 38 | 2 | la celda a la que camina |
   | 40 | 1 | la dirección en el nibble alto y el PK en el bajo |
   | 41 | 3 | no se leen |
+
+  El estado cero omite las acciones especiales. El estado 1 llama a
+  `0x0053d930` (animación `0x93`, efecto `0x5c6`, sonido `0x76`), separado del
+  bit de recién llegado. Se contrastó con el build original `c32bbd5f…`;
+  [lectura y prueba de regresión](../2026-12-19-aparicion-sin-teleport.md).
+  El ejemplo sintético de abajo usa `0x21`: representa Dark Knight con
+  teleport, no una aparición normal.
 
   El ejemplo [`server-viewport-create-12.hex`](../../../tests/fixtures/gameserver/server-viewport-create-12.hex) está **armado con esta lectura, no visto**. **El GameServer reconstruido manda otra cosa:** `PMSG_VIEWPORTCREATE` mide `0x20` (32), con el equipo en 11 bytes, un WORD de estados y el nombre en el offset `0x12`. Una captura del laboratorio con un solo jugador viendo a otro (`14-transformacion-en-vmxp.md`) trajo un `12` con registros de 32 bytes, contra los 44 que lee el cliente. Qué bytes tiene que mandar el servidor nuevo para que el cliente real los lea bien **no está resuelto** y es lo primero que mide la tarea 23 con dos clientes. Para el `45` (transformado) pasa lo mismo (22 contra 28 bytes).
 
