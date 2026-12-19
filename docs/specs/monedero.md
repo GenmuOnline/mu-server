@@ -94,6 +94,12 @@ El interruptor del monedero controla los puntos y canales adicionales. La genera
 
 La conversión y el envío directo quedan desactivados en la propuesta inicial. Comprar o vender con una moneda y regalar un producto tienen reglas independientes. El plan puede incorporar conversiones en una economía sin habilitarlas en las demás.
 
+### Canje de VIP
+
+Además de la concesión directa gratuita desde la consola local, un administrador autorizado puede tramitar una solicitud de la cuenta para adquirir un paquete. La oferta resuelta por generación, perfil y mundo fija el paquete, la duración, el alcance, las condiciones de elegibilidad y, si tiene costo, la moneda y el importe. Por ejemplo, un mundo puede ofrecer 30 días de Gold por 500 Créditos y otro puede pedir Puntos de Evento para un paquete distinto. [Vías de otorgamiento de VIP](entrada-y-vip.md#vías-de-otorgamiento)
+
+Al confirmar, `mu-world` comprueba los permisos del administrador, la oferta vigente, la elegibilidad de la cuenta y el saldo autorizado en la economía indicada. Si hay cobro, PostgreSQL confirma el débito, el derecho VIP y el recibo en una sola transacción. Si falla una condición, se conservan el saldo y la vigencia previa. Un reintento de la misma solicitud recupera su recibo y conserva el único débito y la única concesión. Si la cuenta ya tenía el mismo paquete, el período nuevo se calcula según la política de renovación aplicable.
+
 ### Extensiones para monedas restringidas y mercados
 
 La primera entrega conserva un saldo por moneda y titular. Si un perfil admite distintas restricciones dentro de una moneda visible, sus operaciones pueden validar saldos separados. Por ejemplo, una cuenta tiene 60 Créditos de eventos y 40 Créditos transferibles. Una tienda puede admitir los 100 si su política acepta ambos. Un envío a otra cuenta solo puede usar los 40 transferibles. La oferta define cuáles acepta y en qué orden los utiliza. El recibo guarda el importe tomado de cada saldo. Los puntos canjeables solo en la tienda de un evento pueden declararse desde el comienzo como una moneda propia con ese uso.
@@ -107,6 +113,8 @@ El diario debe permitir responder cuánto se emitió por eventos y compras, cuá
 1. **Núcleo del monedero.** Cargar el catálogo y la activación por generación, perfil de juego y mundo. Consultar saldos y acreditar o debitar mediante una operación de operador en un entorno de prueba. Verificar activación y desactivación, acreditaciones sin sesión, reintentos, saldo insuficiente y dos mundos que comparten o aíslan el saldo. Aprobar el esquema antes de implementar la persistencia.
 2. **Eventos y tienda.** Integrar un premio de evento y una compra con una moneda configurable. Probar desconexión y respuesta perdida al confirmar, además de un fallo de entrega que conserve el saldo. Exponer las reglas de premio mediante un contrato de MUna cuando el evento tenga el contexto necesario.
 3. **Comercio y adaptadores.** Agregar venta en tienda personal con monedas de cuenta para un perfil compatible, y Cash Shop según el cliente y su catálogo. Validar con el cliente real cada modalidad habilitada. Integrar las operaciones de Zen mediante su saldo existente. Incorporar regalo, pago externo o conversión como operaciones separadas cuando estén definidas sus reglas.
+
+El canje de VIP es una integración posterior al núcleo del monedero y reutiliza su confirmación de compras y el catálogo de paquetes VIP.
 
 ### Casos de aceptación
 
@@ -132,3 +140,6 @@ Antes de integrar pagos externos queda por definir el tratamiento de devolucione
 |---|---|
 | Una cuenta tiene 60 Créditos de eventos y 40 transferibles. Intenta enviar 50 a otra cuenta. | Se rechaza el envío. Una tienda que admite ambos saldos puede cobrar 80 si la compra es válida. El recibo indica cuánto tomó de cada saldo según la política de la oferta. |
 | Una orden reserva 700 Zen. Ejecuta 200 y luego recibe dos veces el pedido de cancelación. | Se liberan 500 Zen una sola vez. Los 200 ejecutados conservan su destinatario y su recibo. |
+| Un operador habilitado concede Gold por consola. El mundo también ofrece Gold a cambio de Créditos. | Se concede el período solicitado y el saldo de la cuenta queda igual. |
+| Un administrador tramita Gold por 500 Créditos. La cuenta confirma, tiene saldo suficiente y se reintenta la misma solicitud. | Se descuentan 500 Créditos una sola vez, se confirma un único período según la política de renovación y se recupera el recibo original. |
+| Un administrador tramita un paquete cuyo requisito de elegibilidad la cuenta no cumple, o el saldo disponible no alcanza. | La solicitud se rechaza y se conservan el saldo y la vigencia previa. |
