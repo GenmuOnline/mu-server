@@ -26,6 +26,8 @@ El proyecto tiene dos objetivos a futuro. Un administrador podrá elegir una tem
 - [ ] Comprobar la compatibilidad de los objetos guardados en inventarios y baúles compartidos. Rechazar transferencias incompatibles antes de modificar la propiedad. Al retirar una fuente de premios, conservar los ejemplares entregados y sus definiciones.
 - [ ] Probar dos mundos con la misma base. Activar y retirar los agregados en uno, comprobar los premios al reconectar y verificar que el otro conserva su comportamiento original.
 
+El [plan de botín de monstruos](planes/botin-de-monstruos.md) define los plazos y los permisos de recogida por generación, perfil de juego y mundo.
+
 | Ejemplo | Qué puede resolver el servidor | Qué hay que comprobar en el cliente |
 |---|---|---|
 | Una Kris con requisitos y premios distintos | Cálculo, restricciones y entrega | Que pueda representar los valores y muestre los requisitos correctos |
