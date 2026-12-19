@@ -276,13 +276,13 @@ cargo test --release --locked -p mu-world --test load encrypted_3000_periodic_sa
 
 El diagnóstico de guardado periódico mide cuánto pasó desde el vencimiento hasta que se recibió la confirmación de una escritura, incluidos los reintentos. El máximo observado cubre las escrituras confirmadas durante la corrida. La suma de revisiones en PostgreSQL y los registros de demora se recogen en ventanas independientes.
 
-### Carga con piso, NPC, tienda, baúl y comercio
+### Carga de movimiento con las interacciones integradas
 
-En el conjunto integrado preliminar `61daf33`, se repitió la misma carga de movimiento espaciado y se pidió `quit` con todos los clientes conectados. Las corridas de lanzamiento usaron PostgreSQL 18.7 descartable en el mismo equipo. Otros trabajos compartían el equipo. En ambas corridas entraron todos los jugadores, llegaron todos los ecos y se verificó la última posición de cada personaje después de cerrar el proceso.
+En el conjunto preliminar `61daf33`, con piso, NPC, tienda, baúl y comercio integrados, los clientes repitieron la carga de movimiento espaciado. Se pidió `quit` con todos los clientes conectados. Las corridas de lanzamiento usaron PostgreSQL 18.7 descartable en el mismo equipo, compartido con otros trabajos. En ambas corridas entraron todos los jugadores, llegaron todos los ecos y se verificó la última posición de cada personaje después de cerrar el proceso.
 
 | Jugadores | Ecos / pasos | Movimiento p50 / p95 / p99 | Revisiones confirmadas por segundo | Demora máxima observada en guardar | Desconexiones durante carga | Vaciado |
 |---|---:|---:|---:|---:|---:|---:|
-| 800 | 8.800 / 8.800 | 30 / 98 / 218 ms | 10,10 | 633 ms | 0 | 1,445 s |
+| 800 | 8.800 / 8.800 | 30 / 98 / 218 ms | 10,11 | 633 ms | 0 | 1,445 s |
 | 3000 | 33.000 / 33.000 | 41 / 217 / 412 ms | 34,19 | 797 ms | 0 | 6,969 s |
 
 La tasa de guardado incluye el ingreso de los jugadores. En 800 hubo 2027 revisiones confirmadas en 200,585 s y en 3000 hubo 7924 en 231,747 s. Tres intervalos completos de 30 s con 3000 jugadores registraron 1494, 1496 y 1524 escrituras. Los máximos de demora se calcularon sobre confirmaciones observadas en una ventana independiente. Después de pedir el apagado, se compararon mapa, celda y dirección de los 800 y los 3000 personajes con el último eco.
