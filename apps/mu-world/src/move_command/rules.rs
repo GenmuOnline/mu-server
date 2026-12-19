@@ -189,6 +189,7 @@ mod tests {
             )]),
             map_keys: BTreeMap::from([("lorencia".into(), map)]),
             npcs: vec![],
+            shops: BTreeMap::new(),
             visibility_update: VisibilityUpdate::Sequential,
             walk_receive_interval: Duration::ZERO,
             classes: vec![],

@@ -603,3 +603,50 @@ fn rejects_more_npcs_than_available_object_indexes() -> io::Result<()> {
     assert!(error.contains("4799"), "{error}");
     Ok(())
 }
+
+#[test]
+fn shop_stock_rejects_overlapping_and_unknown_items() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("content/items.toml", "[durability]\nnormal_bonus = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\nexcellent_bonus = 0\n[[item]]\nkey = 'thing'\nclient = { group = 14, number = 0 }\nsize = [2, 2]\ndurability = 1\nbase_level = 0\n")?;
+    fixture.write("content/shops.toml", "[[shop]]\nkey = 'test'\nentries = [{ slot = 0, item = 'thing', raw_price = 100 }, { slot = 1, item = 'thing', raw_price = 100 }]\n")?;
+    assert!(load(fixture.path()).unwrap_err().to_string().contains("overlap"));
+    fixture.write(
+        "content/shops.toml",
+        "[[shop]]\nkey = 'test'\nentries = [{ slot = 0, item = 'missing', raw_price = 100 }]\n",
+    )?;
+    assert!(load(fixture.path()).unwrap_err().to_string().contains("missing"));
+    Ok(())
+}
+
+#[test]
+fn configured_shop_reference_must_exist_when_stock_file_exists() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("content/npcs.toml", "[[npc]]\nkey = 'shop'\nkind = 'shop'\nshop = 'typo'\nmap = 0\ncell = { x = 1, y = 1 }\nfacing = 0\nclass = 251\n")?;
+    fixture.write("content/shops.toml", "[[shop]]\nkey = 'test'\nentries = []\n")?;
+    assert!(load(fixture.path()).unwrap_err().to_string().contains("typo"));
+    Ok(())
+}
+
+#[test]
+fn shop_entries_validate_bounds_price_and_attributes() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("content/items.toml", "[durability]\nnormal_bonus = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\nexcellent_bonus = 0\n[[item]]\nkey = 'thing'\nclient = { group = 14, number = 0 }\nsize = [2, 2]\ndurability = 1\nbase_level = 0\n")?;
+    for (entry, expected) in [
+        ("slot = 7, item = 'thing', raw_price = 100", "outside"),
+        ("slot = 112, item = 'thing', raw_price = 100", "outside"),
+        ("slot = 0, item = 'thing', raw_price = 0", "nonzero"),
+        (
+            "slot = 0, item = 'thing', raw_price = 100, options = { unknown = 1 }",
+            "unknown item option",
+        ),
+        ("slot = 0, item = 'thing', raw_price = 100, level = 1", "level"),
+    ] {
+        fixture.write(
+            "content/shops.toml",
+            &format!("[[shop]]\nkey = 'test'\nentries = [{{ {entry} }}]\n"),
+        )?;
+        let error = load(fixture.path()).err().unwrap().to_string();
+        assert!(error.contains(expected), "{error}");
+    }
+    Ok(())
+}

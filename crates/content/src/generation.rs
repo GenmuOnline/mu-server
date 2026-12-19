@@ -13,8 +13,8 @@ use crate::classes::grants::StarterGrant;
 use crate::classes::{self, ClassContent, ClassData, ClassOverride};
 use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
-use crate::npcs;
 use crate::{ContentError, Source, StarterAddition};
+use crate::{npcs, shops};
 
 /// Rules and starting data for one generation of the game.
 #[derive(Debug)]
@@ -37,6 +37,8 @@ pub struct Generation {
     pub items: ItemCatalog,
     /// Validated stationary actors.
     pub npcs: Vec<game::Npc>,
+    /// Shop stocks indexed by their configured key.
+    pub shops: BTreeMap<String, crate::ShopStock>,
     /// Character creation rules.
     pub characters: CharacterRules,
 }
@@ -103,6 +105,7 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
     let class_content = ClassContent::load(&content)?;
     let classes = class_content.data(&maps)?;
     let items = items::load(&content.join("items.toml"), &classes, None)?;
+    let shops = shops::load(&content, &items, &npcs)?;
     let mut generation = Generation {
         name,
         protocol,
@@ -113,6 +116,7 @@ fn load_generation(folder: &Path, settings: Option<&Path>) -> Result<Generation,
         classes,
         items,
         npcs,
+        shops,
         characters: load_characters(&content)?,
     };
     if let Some(settings) = settings {

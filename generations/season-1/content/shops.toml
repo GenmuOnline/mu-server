@@ -1,0 +1,18 @@
+# Example stock and raw purchase prices are configured choices, not reconstructed stock.
+
+# Tooltip prices require compatible client configuration.
+
+# Resale uses its own item pricing policy and is not derived from rounded buy prices.
+[[shop]]
+key = "lorencia"
+entries = [
+  { slot = 0, item = "kris", raw_price = 245 },
+  { slot = 1, item = "small_axe", raw_price = 84 },
+]
+
+[[shop]]
+key = "noria"
+entries = [
+  { slot = 0, item = "kris", raw_price = 245 },
+  { slot = 1, item = "small_axe", raw_price = 84 },
+]

@@ -10,6 +10,7 @@ mod probe;
 mod saves;
 pub(crate) use saves::{TravelDestination, TravelError};
 mod schedule;
+pub(crate) mod shop;
 
 #[cfg(test)]
 mod tests;

@@ -360,9 +360,11 @@ impl GameSession {
             ClientMessage::SelectCharacter(request) => self.enter(&request.name).await,
             ClientMessage::CloseRequest(request) => self.request_exit(request.mode),
             ClientMessage::SaveClientSettings(request) => self.save_settings(request.settings).await,
-            message @ (ClientMessage::MoveItem(_) | ClientMessage::DropItem(_) | ClientMessage::PickUpItem(_)) => {
-                self.item_request(message).await
-            }
+            message @ (ClientMessage::MoveItem(_)
+            | ClientMessage::DropItem(_)
+            | ClientMessage::PickUpItem(_)
+            | ClientMessage::BuyItem(_)
+            | ClientMessage::SellItem(_)) => self.item_request(message).await,
             ClientMessage::Chat(chat) => self.chat(&chat.text).await,
             ClientMessage::Walk(walk) => self.walk(walk).await,
             ClientMessage::TalkToNpc(request) => self.npc_command(crate::world_thread::NpcCommand::Talk(request.index)),
@@ -417,11 +419,28 @@ impl GameSession {
             .await
     }
 
+    async fn shop_request(&self, request: crate::presence::shop::ShopRequest) -> Flow {
+        let (State::LoggedIn(presence, _, Some(_)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        let _request = presence.handling_character_request();
+        let open = self.services.presence.economy_open() && self.exit.deadline().is_none();
+        presence.shop_request(request, slot.index(), open).await
+    }
+
     async fn item_request(&self, message: ClientMessage) -> Flow {
         match message {
             ClientMessage::MoveItem(request) => self.move_item(request).await,
             ClientMessage::DropItem(request) => self.drop_ground_item(request).await,
             ClientMessage::PickUpItem(request) => self.pick_up_ground_item(request).await,
+            ClientMessage::BuyItem(request) => {
+                self.shop_request(crate::presence::shop::ShopRequest::Buy(request.slot))
+                    .await
+            }
+            ClientMessage::SellItem(request) => {
+                self.shop_request(crate::presence::shop::ShopRequest::Sell(request.slot))
+                    .await
+            }
             _ => Flow::Close(CloseReason::BadPacket),
         }
     }
