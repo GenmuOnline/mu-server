@@ -381,7 +381,7 @@ fn lookup(state: &CharacterInventory, slot: CharacterSlot) -> Option<PositionedI
     })
 }
 
-fn matches_cursor(cursor: &[u8], actual: &[u8; 7]) -> bool {
+pub(crate) fn matches_cursor(cursor: &[u8], actual: &[u8; 7]) -> bool {
     cursor.len() == 7
         && cursor[..2] == actual[..2]
         && cursor[3] & 0x40 == actual[3] & 0x40

@@ -4,12 +4,16 @@ mod ground;
 mod ground_expiry;
 mod heartbeats;
 mod inventory;
+pub(crate) use inventory::matches_cursor as item_cursor_matches;
 mod jobs;
 mod owners;
 mod probe;
 mod saves;
+mod trade_settlement;
 mod vault;
 pub(crate) use saves::{TravelDestination, TravelError};
+#[cfg(test)]
+pub(crate) use trade_settlement::TradeSubmission;
 pub(crate) use vault::{VaultActionGuard, VaultPlayerUnavailable};
 mod schedule;
 pub(crate) mod shop;
@@ -758,7 +762,12 @@ pub(crate) enum SaveSettings {
 }
 
 #[derive(Clone)]
-pub struct TradeLink(std::sync::Weak<Link>, SessionToken, std::sync::Weak<WorldPresence>);
+pub struct TradeLink(
+    std::sync::Weak<Link>,
+    SessionToken,
+    std::sync::Weak<WorldPresence>,
+    AccountId,
+);
 
 impl TradeLink {
     pub(crate) fn same_link(&self, other: &Self) -> bool {
@@ -800,6 +809,7 @@ pub struct TradeReservation {
     pub(crate) id: game::trade::TradeId,
     pub(crate) players: [game::PlayerId; 2],
     pub(crate) links: [TradeLink; 2],
+    pub(crate) restore: [Option<(Packet, u32)>; 2],
     gates: [Arc<crate::character_inventory::TradeGate>; 2],
 }
 
@@ -820,6 +830,83 @@ impl crate::world_thread::TradePeers {
             return None;
         }
         Some((a, b))
+    }
+
+    pub async fn item_for_offer(
+        &self,
+        player: PlayerId,
+        source_slot: u8,
+        cursor: &[u8],
+        wait: Duration,
+    ) -> Option<crate::world_thread::TradeItemCandidate> {
+        if !matches!(
+            game::CharacterSlot::from_index(source_slot),
+            Some(game::CharacterSlot::Backpack(_))
+        ) {
+            return None;
+        }
+        let side = self.players.iter().position(|&candidate| candidate == player)?;
+        let link = self.links[side].0.upgrade()?;
+        let playing = tokio::time::timeout(wait, link.playing.lock()).await.ok()?;
+        let Some(Playing::Active(played)) = playing.as_ref() else {
+            return None;
+        };
+        if played.player != player || !played.inventory.trade.owns(self.id) || link.gone.is_cancelled() {
+            return None;
+        }
+        let state = played.inventory.state.lock().ok()?;
+        if state.pending.is_some() || state.economic_operation_is_pending() {
+            return None;
+        }
+        let item = state.slots.get(&source_slot)?;
+        state.backpack.get(item.id)?;
+        let definition = state.catalog.validate_instance(&item.instance).ok()?;
+        let bytes = crate::profile::items::inventory_bytes(crate::profile::items::Item {
+            definition,
+            instance: &item.instance,
+        })
+        .ok()?;
+        if !inventory::matches_cursor(cursor, &bytes) {
+            return None;
+        }
+        Some(crate::world_thread::TradeItemCandidate {
+            id: item.id.as_u128(),
+            snapshot: crate::world_thread::TradeItemSnapshot {
+                source_slot,
+                instance: item.instance.clone(),
+                wire: bytes,
+            },
+            size: game::Size {
+                width: definition.size[0],
+                height: definition.size[1],
+            },
+            bytes,
+            restore: (state.packet().ok()?, u32::try_from(state.zen).ok()?),
+        })
+    }
+
+    pub async fn balance_for_offer(
+        &self,
+        player: PlayerId,
+        wait: Duration,
+    ) -> Option<crate::world_thread::TradeBalanceCandidate> {
+        let side = self.players.iter().position(|&candidate| candidate == player)?;
+        let link = self.links[side].0.upgrade()?;
+        let playing = tokio::time::timeout(wait, link.playing.lock()).await.ok()?;
+        let Some(Playing::Active(played)) = playing.as_ref() else {
+            return None;
+        };
+        if played.player != player || !played.inventory.trade.owns(self.id) || link.gone.is_cancelled() {
+            return None;
+        }
+        let state = played.inventory.state.lock().ok()?;
+        if state.pending.is_some() || state.economic_operation_is_pending() {
+            return None;
+        }
+        Some(crate::world_thread::TradeBalanceCandidate {
+            zen: u32::try_from(state.zen).ok()?,
+            inventory: state.packet().ok()?,
+        })
     }
 
     pub async fn reserve(self, wait: Duration) -> Option<TradeReservation> {
@@ -847,6 +934,7 @@ impl crate::world_thread::TradePeers {
             id: self.id,
             players: self.players,
             links: self.links,
+            restore: [None, None],
             gates: [low_gate, high_gate],
         })
     }
@@ -882,7 +970,7 @@ fn reservable_selection(
         return None;
     }
     let inventory = played.inventory.state.lock().ok()?;
-    if inventory.pending.is_some() || inventory.ground_pending {
+    if inventory.pending.is_some() || inventory.economic_operation_is_pending() {
         return None;
     }
     Some((
@@ -951,7 +1039,12 @@ impl PresenceSession {
     }
 
     pub(crate) fn trade_link(&self) -> TradeLink {
-        TradeLink(Arc::downgrade(&self.link), self.token, Arc::downgrade(&self.presence.0))
+        TradeLink(
+            Arc::downgrade(&self.link),
+            self.token,
+            Arc::downgrade(&self.presence.0),
+            self.account.id,
+        )
     }
 
     pub(crate) fn account_id(&self) -> AccountId {

@@ -415,6 +415,8 @@ impl GameSession {
             ClientMessage::TradeInvite(request) => self.trade_invite(request.target).await,
             ClientMessage::TradeAnswer(request) => self.trade_answer(request.answer).await,
             ClientMessage::TradeCancel(_) => self.trade_cancel().await,
+            ClientMessage::TradeConfirm(request) => self.trade_confirm(request.confirmed).await,
+            ClientMessage::TradeZenOffer(request) => self.trade_zen(request.zen).await,
             _ => Flow::Ignore,
         }
     }
@@ -474,6 +476,48 @@ impl GameSession {
             && let Some(reservation) = peers.reserve(presence.trade_timeout()).await
         {
             world.accept_reserved_trade(player, index, outbox, reservation).await;
+        }
+        Flow::Ignore
+    }
+
+    async fn trade_zen(&self, zen: u32) -> Flow {
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        if self.exit.deadline().is_some() || !self.services.presence.economy_open() {
+            return Flow::Ignore;
+        }
+        let world = &self.services.game.playing.world;
+        let actor = (playing.player, slot.index(), self.outbox.clone());
+        if let Some(peers) = world.trade_peers(actor.0, actor.1, actor.2.clone()).await
+            && let Some(candidate) = peers.balance_for_offer(actor.0, presence.trade_timeout()).await
+        {
+            world.offer_trade_zen(
+                actor,
+                peers.id,
+                candidate,
+                (zen, self.services.game.playing.trade_offer_zen_max),
+            );
+        }
+        Flow::Ignore
+    }
+
+    async fn trade_confirm(&self, confirmed: u8) -> Flow {
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        if confirmed > 1 || self.exit.deadline().is_some() || !self.services.presence.economy_open() {
+            return Flow::Ignore;
+        }
+        let world = &self.services.game.playing.world;
+        let actor = (playing.player, slot.index(), self.outbox.clone());
+        if let Some(peers) = world.trade_peers(actor.0, actor.1, actor.2.clone()).await {
+            presence.start_trade_confirmation(
+                world.clone(),
+                actor,
+                peers,
+                (confirmed == 1, u64::from(self.services.game.playing.trade_balance_max)),
+            );
         }
         Flow::Ignore
     }
@@ -684,12 +728,76 @@ impl GameSession {
     }
 
     async fn move_item(&self, request: game::MoveItem) -> Flow {
+        if request.source_container == 0 && request.target_container == 1 {
+            return self.trade_item(request).await;
+        }
+        if request.source_container == 1 && request.target_container <= 1 {
+            return self.trade_move_offered(request).await;
+        }
         let State::LoggedIn(presence, _, Some(_)) = &self.state else {
             return Flow::Close(CloseReason::BadPacket);
         };
         let _request = presence.handling_character_request();
         let open = self.services.presence.economy_open() && self.exit.deadline().is_none();
         presence.move_item(request, open).await
+    }
+
+    async fn trade_item(&self, request: game::MoveItem) -> Flow {
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Self::trade_item_refused();
+        };
+        if self.exit.deadline().is_some() || !self.services.presence.economy_open() {
+            return Self::trade_item_refused();
+        }
+        let world = &self.services.game.playing.world;
+        let actor = (playing.player, slot.index(), self.outbox.clone());
+        let Some(peers) = world.trade_peers(actor.0, actor.1, actor.2.clone()).await else {
+            return Self::trade_item_refused();
+        };
+        let Some(candidate) = peers
+            .item_for_offer(actor.0, request.source_slot, &request.item, presence.trade_timeout())
+            .await
+        else {
+            return Self::trade_item_refused();
+        };
+        if world
+            .offer_trade_item(actor, peers.id, candidate, request.target_slot)
+            .await
+        {
+            Flow::Ignore
+        } else {
+            Self::trade_item_refused()
+        }
+    }
+
+    async fn trade_move_offered(&self, request: game::MoveItem) -> Flow {
+        let (State::LoggedIn(_, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Self::trade_item_refused();
+        };
+        if self.exit.deadline().is_some() || !self.services.presence.economy_open() {
+            return Self::trade_item_refused();
+        }
+        let world = &self.services.game.playing.world;
+        let actor = (playing.player, slot.index(), self.outbox.clone());
+        let Some(peers) = world.trade_peers(actor.0, actor.1, actor.2.clone()).await else {
+            return Self::trade_item_refused();
+        };
+        if world.move_offered_item(actor, peers.id, request).await {
+            Flow::Ignore
+        } else {
+            Self::trade_item_refused()
+        }
+    }
+
+    fn trade_item_refused() -> Flow {
+        let result = game::MoveItemResult {
+            result: 0xff,
+            slot: 0,
+            item: vec![0; 7],
+        };
+        result
+            .write()
+            .map_or(Flow::Close(CloseReason::CannotSend), |packet| Flow::Reply(vec![packet]))
     }
 
     async fn drop_ground_item(&self, request: game::DropItem) -> Flow {

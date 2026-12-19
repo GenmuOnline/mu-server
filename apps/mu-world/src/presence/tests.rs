@@ -25,6 +25,21 @@ impl super::Presence {
         link.clone()
     }
 
+    pub(crate) async fn trade_inventories_for_test(
+        &self,
+        participants: &[storage::InventoryParticipant; 2],
+    ) -> Vec<storage::StoredInventory> {
+        self.0
+            .database
+            .load_inventories(&[participants[0].character, participants[1].character])
+            .await
+            .unwrap()
+    }
+
+    pub(crate) async fn trade_operation_id_for_test(&self) -> storage::OperationId {
+        self.0.database.new_operation_id().await.unwrap()
+    }
+
     pub(crate) async fn trade_connection_for_test(&self, name: &str) -> Option<(game::PlayerId, u16, runtime::Outbox)> {
         for account in self.0.accounts.live() {
             let owner = account.owner.lock().await;

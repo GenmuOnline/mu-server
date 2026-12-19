@@ -38,6 +38,10 @@ impl TradeGate {
     pub(crate) fn is_reserved(&self) -> bool {
         self.0.load(Ordering::Acquire) != 0
     }
+    pub(crate) fn owns(&self, id: game::trade::TradeId) -> bool {
+        id.reservation_key()
+            .is_some_and(|key| self.0.load(Ordering::Acquire) == key)
+    }
 }
 
 #[derive(Clone)]
@@ -45,6 +49,28 @@ pub(crate) struct SharedInventory {
     pub(crate) character: CharacterId,
     pub(crate) state: Arc<Mutex<CharacterInventory>>,
     pub(crate) trade: Arc<TradeGate>,
+}
+
+#[derive(Clone)]
+pub(crate) struct InventorySnapshot {
+    character: CharacterId,
+    zen: u64,
+    slots: BTreeMap<u8, (ItemId, ItemInstance)>,
+}
+
+impl InventorySnapshot {
+    pub(crate) fn matches(&self, stored: &StoredInventory) -> bool {
+        self.character == stored.character
+            && !stored.has_items_locked
+            && self.zen == stored.zen
+            && self.slots.len() == stored.items.len()
+            && stored.items.iter().all(|row| {
+                let Some((id, instance)) = wire_slot(row.slot).ok().and_then(|slot| self.slots.get(&slot)) else {
+                    return false;
+                };
+                *id == row.id && item_instance(row.clone()).is_ok_and(|actual| actual == *instance)
+            })
+    }
 }
 
 pub(crate) struct CharacterInventory {
@@ -97,6 +123,18 @@ pub(crate) enum InventoryLoadError {
 impl CharacterInventory {
     pub(crate) fn economic_operation_is_pending(&self) -> bool {
         self.ground_pending.is_some() || self.vault_pending.is_some()
+    }
+
+    pub(crate) fn snapshot(&self, character: CharacterId) -> InventorySnapshot {
+        InventorySnapshot {
+            character,
+            zen: self.zen,
+            slots: self
+                .slots
+                .iter()
+                .map(|(&slot, item)| (slot, (item.id, item.instance.clone())))
+                .collect(),
+        }
     }
 
     pub(crate) fn load(catalog: Arc<ItemCatalog>, stored: StoredInventory) -> Result<Self, InventoryLoadError> {
