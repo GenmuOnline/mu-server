@@ -69,15 +69,9 @@ pub(super) async fn walking(mut player: Player, start: watch::Receiver<Option<In
     };
     let step = if plan.control.sparse { SPARSE_STEP } else { STEP };
     let ticks = walking_ticks(start + stagger(plan.index, step), step, plan.control.sparse);
-    let dispatch_margin = if plan.control.sparse {
-        SPARSE_DISPATCH_MARGIN
-    } else {
-        Duration::ZERO
-    };
     let planned_end = start + step * plan.steps;
-    let dispatch_end = planned_end + dispatch_margin;
     match plan.mode {
-        Mode::Reading => read_while_walking(player, ticks, planned_end, dispatch_end, walks, plan).await,
+        Mode::Reading => read_while_walking(player, ticks, planned_end, walks, plan).await,
         Mode::Nonreading => walk_without_reading(player, ticks, plan.steps, planned_end, walks).await,
     }
 }
@@ -127,10 +121,15 @@ async fn read_while_walking(
     mut player: Player,
     mut ticks: Interval,
     planned_end: Instant,
-    dispatch_end: Instant,
     mut walks: Walks,
     mut plan: WalkPlan,
 ) -> Walks {
+    let dispatch_margin = if plan.control.sparse {
+        SPARSE_DISPATCH_MARGIN
+    } else {
+        Duration::ZERO
+    };
+    let dispatch_end = planned_end + dispatch_margin;
     let mut outstanding = VecDeque::new();
     let mut ordinal = 0;
     loop {
