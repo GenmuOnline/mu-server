@@ -257,7 +257,14 @@ En la segunda corrida, cada cliente lector programó un paso cada 17 s, repartid
 
 Las tasas medias, incluida la admisión, fueron 10,52 y 35,17 guardados confirmados por segundo. Con 3000 hubo 3000 confirmaciones en cada uno de los intervalos de 90 a 150 s y de 150 a 210 s desde el inicio de la observación. Coincidió una compilación de almacenamiento con la primera corrida y una compilación y prueba TCP de otro mundo con la segunda. Se usaron bases distintas. Las trazas y las lecturas de revisiones tuvieron distintos puntos de corte, sin un instante común registrado para cada evento. Las trazas incluyeron 117 y cinco muestras más, respectivamente. Las tasas provienen de las revisiones de PostgreSQL y los percentiles de las muestras de la instrumentación.
 
-Queda medir el tiempo de vaciado y la posición final, repetir con las interacciones nuevas bajo carga y completar los cortes de la matriz de fallas. [Tarea 18 de la etapa 3](../planes/2026-12-17-etapa-3-items-y-guardado.md#18-medir-las-caídas-y-el-costo)
+Se repitió la carga espaciada en la misma línea de base para medir el apagado. Se comprobó el último eco de cada personaje con los clientes conectados. Después se pidió `quit` a `mu-world` y se midió hasta que salió el proceso. Se cotejaron el mapa, la celda y la dirección del último eco con PostgreSQL. Hubo compilaciones y pruebas en otros entornos del mismo equipo.
+
+| Jugadores | Pasos enviados y cotejados | Tiempo hasta cerrar el proceso | Posiciones durables cotejadas |
+|---:|---:|---:|---:|
+| 800 | 8799 de 8799 | 2,787 s | 800 |
+| 3000 | 32.995 de 32.995 | 9,230 s | 3000 |
+
+Con 800, la suma de revisiones pasó de 2073 justo antes de pedir el cierre a 2873 después. Con 3000 pasó de 8079 a 11.091. Esas diferencias pueden incluir escrituras periódicas que terminan durante el apagado. Queda repetir las mediciones de carga y vaciado con las interacciones nuevas y completar los cortes de la matriz de fallas. [Tarea 18 de la etapa 3](../planes/2026-12-17-etapa-3-items-y-guardado.md#18-medir-las-caídas-y-el-costo)
 
 ### Anillos del guerrero
 
