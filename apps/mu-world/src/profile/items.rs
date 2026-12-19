@@ -25,9 +25,14 @@ pub enum ItemWireError {
     /// The group, number or level exceeds the wire range.
     #[error("item {group}:{number} at level {level} cannot be encoded")]
     Representation { group: u8, number: u8, level: u8 },
-    /// The creation preview has no high type bit.
-    #[error("item {group}:{number} in slot {slot} does not fit the two-byte creation preview")]
-    Creation { group: u8, number: u8, slot: usize },
+    /// The creation preview cannot represent this item type.
+    #[error("item {key:?} ({group}:{number}) in slot {slot} does not fit the two-byte creation preview")]
+    Creation {
+        key: String,
+        group: u8,
+        number: u8,
+        slot: usize,
+    },
     /// The slot is outside the worn equipment range.
     #[error("slot {0} cannot be shown as equipment")]
     EquipmentSlot(u8),

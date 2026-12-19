@@ -287,3 +287,55 @@ starter_items = [{ slot = 1, item = "dark_raven" }]
         "{error}"
     );
 }
+
+#[test]
+fn rejects_an_equipped_starter_grant_the_creation_preview_cannot_show() {
+    let scratch = Scratch::new("equipped-raven-grant");
+    let error = raven_grant_config(&scratch, 1)
+        .load_generation()
+        .expect_err("an equipped Raven cannot fit the creation preview")
+        .to_string();
+    for detail in ["world-settings.toml", "dark_lord", "dark_raven", "13:5", "slot 1"] {
+        assert!(error.contains(detail), "{error}");
+    }
+}
+
+#[test]
+fn accepts_the_same_starter_grant_in_the_backpack() {
+    let scratch = Scratch::new("backpack-raven-grant");
+    let generation = raven_grant_config(&scratch, 12)
+        .load_generation()
+        .expect("a Raven in the backpack does not appear in the creation preview");
+    let class = generation
+        .classes
+        .iter()
+        .find(|class| class.key.0 == "dark_lord")
+        .unwrap();
+    assert_eq!(class.starter_items[&12].definition.0, "dark_raven");
+}
+
+fn raven_grant_config(scratch: &Scratch, slot: u8) -> Config {
+    scratch.write(
+        "world-settings.toml",
+        &format!(
+            r#"[[class]]
+key = "dark_lord"
+starter_items = [{{ slot = 0, item = "short_sword" }}]
+
+[[starter_grant]]
+enabled = true
+classes = ["dark_lord"]
+items = [{{ slot = {slot}, item = "dark_raven" }}]
+"#,
+        ),
+    );
+    let generation = example_config().world.generation;
+    let example = without_obfuscation()
+        .replace(
+            "../generations/season-1",
+            generation.to_str().expect("UTF-8 generation path"),
+        )
+        .replace("[client]", "content_settings = \"world-settings.toml\"\n\n[client]");
+    scratch.write("world.toml", &example);
+    load(&scratch.0.join("world.toml")).expect("valid world configuration")
+}
