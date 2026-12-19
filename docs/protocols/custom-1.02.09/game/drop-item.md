@@ -1,6 +1,6 @@
 # DropItem
 
-> Generado por `protocol-gen` desde `protocols/webzen-1.02i/game/drop-item.toml`. No se edita a mano: se cambia el archivo y se vuelve a generar.
+> Generado por `protocol-gen` desde `protocols/custom-1.02.09/game/drop-item.toml`. No se edita a mano: se cambia el archivo y se vuelve a generar.
 
 | | |
 |---|---|

@@ -1,9 +1,31 @@
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::MAX_CHARACTER_NAME_BYTES;
 use protocol::profiles::custom_1_02_09::game::{
-    CharacterList, CharacterListCharacter, Chat, ClientMessage, Notice, PlayersAppear, ZenBalance, read,
+    CharacterList, CharacterListCharacter, Chat, ClientMessage, Notice, PickUpResult, PlayersAppear, ZenBalance, read,
 };
 use protocol::{Packet, TextEncoding};
+
+#[test]
+fn pickup_results_preserve_item_bytes_and_do_not_read_zen_balances() {
+    let pickup = PickUpResult {
+        result: 12,
+        item: [0, 1, 2, 3, 4, 5, 6],
+    };
+    let packet = pickup.write().unwrap();
+    assert_eq!(packet.as_bytes(), [0xc3, 11, 0x22, 12, 0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(PickUpResult::read(&packet).unwrap(), Some(pickup));
+    let refused = PickUpResult {
+        result: 0xff,
+        item: [0; 7],
+    }
+    .write()
+    .unwrap();
+    assert_eq!(refused.as_bytes(), [0xc3, 11, 0x22, 0xff, 0, 0, 0, 0, 0, 0, 0]);
+    let balance = ZenBalance { zen: 42 }.write().unwrap();
+    assert_eq!(PickUpResult::read(&balance).unwrap(), None);
+    let reserved = Packet::encrypted_short(0x22, &[0xfe, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+    assert_eq!(PickUpResult::read(&reserved).unwrap(), None);
+}
 
 #[test]
 fn writes_the_client_facing_zen_balance() {
