@@ -50,6 +50,13 @@ pub enum Fact {
         /// Object indexes of NPCs.
         npcs: Vec<u16>,
     },
+    /// A stationary NPC left interaction range during movement.
+    NpcRangeLost {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Object indexes that are no longer reachable.
+        keys: Vec<u16>,
+    },
     /// Stationary NPCs left the recipient's view.
     NpcsDisappeared {
         /// Recipient of the change.

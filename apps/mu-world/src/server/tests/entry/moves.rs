@@ -45,6 +45,13 @@ async fn luau_travel_charges_the_selected_character_and_saves_its_destination(po
         [0xc3, 9, 0x22, 0xfe, 0, 0, 0x0b, 0xb8, 0]
     );
     assert_eq!(saved_character(&pool, "Knight").await?, (3, 175, 112, 3000));
+    expect_noria_shop(&mut traveler).await;
+    send(&mut traveler, Packet::encrypted_short(0x30, &[0, 1])?).await;
+    assert!(
+        timeout(std::time::Duration::from_millis(200), traveler.next())
+            .await
+            .is_err()
+    );
 
     return_to_selection(&mut traveler).await?;
     let packets = select_knight(&mut traveler).await?;
@@ -206,6 +213,7 @@ async fn a_tcp_cut_during_a_blocked_payment_preserves_the_paid_destination_on_re
     let packets = select_knight(&mut returned).await?;
     let entry = EnterWorld::read(&packets[0])?.ok_or("expected an entry packet after reconnecting")?;
     assert_eq!((entry.map, entry.x, entry.y, entry.zen), (3, 175, 112, 3000));
+    expect_noria_shop(&mut returned).await;
     return_to_selection(&mut returned).await?;
     assert_eq!(saved_character(&pool, "Knight").await?, (3, 175, 112, 3000));
 
@@ -237,6 +245,7 @@ async fn a_live_game_master_can_move_a_target_until_the_database_role_is_revoked
 
     command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
     assert_eq!(receive(&mut target).await.as_bytes(), NORIA_MOVE);
+    expect_noria_shop(&mut target).await;
     let removed = ObjectsDisappear::read(&receive(&mut staff).await)?.ok_or("expected the target to leave the view")?;
     assert_eq!(removed.objects, [ObjectsDisappearObject { key: target_key }]);
 
@@ -393,4 +402,13 @@ async fn saved_character(pool: &PgPool, name: &str) -> Result<(i16, i16, i16, i6
         .bind(name)
         .fetch_one(pool)
         .await
+}
+
+async fn expect_noria_shop(client: &mut Wire) {
+    assert_eq!(
+        receive(client).await.as_bytes(),
+        [
+            0xc2, 0, 21, 0x13, 1, 0, 3, 0, 242, 0, 0, 0, 0, 173, 125, 173, 125, 0x10, 0, 0, 0
+        ]
+    );
 }

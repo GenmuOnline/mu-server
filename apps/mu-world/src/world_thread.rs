@@ -450,6 +450,14 @@ struct Simulation {
     active_count: watch::Sender<u32>,
 }
 
+fn collect_npc_losses(facts: &[Fact], lost: &mut Vec<(PlayerId, Vec<u16>)>) {
+    for fact in facts {
+        if let Fact::NpcRangeLost { to, keys } | Fact::NpcsDisappeared { to, keys } = fact {
+            lost.push((*to, keys.clone()));
+        }
+    }
+}
+
 fn reply_if_present<T>(reply: oneshot::Sender<T>, value: Option<T>) {
     if let Some(value) = value {
         let _ = reply.send(value);
@@ -865,8 +873,10 @@ impl Simulation {
         self.now = self.now.max(now);
         let mut facts = Vec::new();
         let mut closed_interactions = Vec::new();
+        let mut lost_npcs = Vec::new();
         let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
         self.world.advance(self.now, &mut facts);
+        collect_npc_losses(&facts, &mut lost_npcs);
         deliveries.queue(&self.world, facts, None);
         for (player, mut movements) in std::mem::take(&mut self.pending) {
             let count = movements.len().min(self.limits.messages_per_player_per_turn.get());
@@ -875,6 +885,7 @@ impl Simulation {
                 let mut facts = Vec::new();
                 closed_interactions
                     .extend(movement::apply(&mut self.world, player, movement, self.now, &mut facts).then_some(player));
+                collect_npc_losses(&facts, &mut lost_npcs);
                 deliveries.queue(&self.world, facts, None);
             }
             if !movements.is_empty() {
@@ -884,6 +895,16 @@ impl Simulation {
         drop(deliveries);
         for player in closed_interactions {
             self.clear_npc_interaction(player);
+        }
+        for (player, keys) in lost_npcs {
+            if let Some(Client {
+                attachment: Attachment::Online(connection),
+                ..
+            }) = self.clients.get_mut(&player)
+                && connection.interaction.is_some_and(|key| keys.contains(&key))
+            {
+                connection.interaction = None;
+            }
         }
         let finished = Instant::now();
         self.completion.send_replace((finished, Some(finished - started)));

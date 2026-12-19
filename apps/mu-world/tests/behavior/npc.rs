@@ -121,3 +121,41 @@ async fn a_visible_shop_outside_interaction_range_is_silent(pool: PgPool) {
     talk(&mut player, 1).await;
     player.client.expect_silence(SHORT_WAIT).await;
 }
+
+#[sqlx::test]
+async fn a_standing_d3_turn_keeps_the_shop_open(pool: PgPool) {
+    seed(&pool, "Player", "Knight", [116, 141]).await;
+    let world = start(&pool, "npc-standing-turn", "", |config| config).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    player.enter("Knight", [116, 141]).await;
+    assert_eq!(player.client.receive().await.code(), 0x13);
+    talk(&mut player, 1).await;
+    assert_eq!(player.client.receive().await.code(), 0x30);
+    player
+        .client
+        .send(Packet::short(0xd3, &[116, 141, 0x70]).unwrap())
+        .await;
+    assert_eq!(player.client.receive().await.code(), 0xd3);
+    talk(&mut player, 1).await;
+    player.client.expect_silence(SHORT_WAIT).await;
+}
+
+#[sqlx::test]
+async fn a_shop_opened_during_a_walk_closes_when_range_is_lost(pool: PgPool) {
+    seed(&pool, "Player", "Knight", [121, 141]).await;
+    let world = start(&pool, "npc-walk-range", "", |config| config).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    player.enter("Knight", [121, 141]).await;
+    assert_eq!(player.client.receive().await.code(), 0x13);
+    player
+        .client
+        .send(Packet::short(0xd3, &[121, 141, 0x32, 0x37]).unwrap())
+        .await;
+    assert_eq!(player.client.receive().await.code(), 0xd3);
+    talk(&mut player, 1).await;
+    assert_eq!(player.client.receive().await.code(), 0x30);
+    talk(&mut player, 4799).await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    talk(&mut player, 1).await;
+    assert_eq!(player.client.receive().await.code(), 0x30);
+}

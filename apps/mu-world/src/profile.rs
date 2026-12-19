@@ -42,7 +42,8 @@ pub(crate) fn packets(
         Fact::GroundAppeared { .. }
         | Fact::GroundDisappeared { .. }
         | Fact::NpcsAppeared { .. }
-        | Fact::NpcsDisappeared { .. } => Vec::new(),
+        | Fact::NpcsDisappeared { .. }
+        | Fact::NpcRangeLost { .. } => Vec::new(),
         Fact::Appeared { who, .. } => {
             let players = who
                 .into_iter()
