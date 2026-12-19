@@ -199,7 +199,7 @@ impl TradePeers {
             presence.database.apply_checked_inventory_operation(
                 &prepared.operation,
                 &prepared.participants,
-                |stored| prepared.authorize(self, stored),
+                |stored| presence.registry.borrow().is_accepting_players && prepared.authorize(self, stored),
             ),
         )
         .await;
