@@ -43,8 +43,7 @@ impl VipCatalog {
         self.packages.iter().find(|package| package.key == key)
     }
 
-    /// Resolves active entitlements using each effect rule. Each pair contains the package key
-    /// and whether the grant was explicitly issued with overlap.
+    /// Resolves active package keys and their explicit overlap flags using each effect rule.
     pub fn bonuses<'a>(&self, active: impl IntoIterator<Item = (&'a str, bool)>) -> VipBonuses {
         let mut bonuses = VipBonuses::default();
         let mut seen = BTreeSet::new();

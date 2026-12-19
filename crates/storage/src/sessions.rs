@@ -105,11 +105,7 @@ impl Database {
         self.open_session_with_run(account, world, Some(run), None).await
     }
 
-    /// Opens a session when the required package is active in this world or globally.
-    /// An applicable administrator role also permits entry; `VipRequired` is a normal outcome.
-    ///
-    /// # Errors
-    /// Returns an error if the session or current grants cannot be read or stored.
+    /// Opens a session if the required package or an administrator role is active in this world or globally.
     pub async fn open_session_for_vip_run(
         &self,
         account: AccountId,
@@ -179,11 +175,7 @@ impl Database {
             .await
     }
 
-    /// Replaces the observed session if the required package remains active in this world or globally.
-    /// An applicable administrator role also permits entry; `VipRequired` is a normal outcome.
-    ///
-    /// # Errors
-    /// Returns an error if the session or current grants cannot be read or stored.
+    /// Replaces the observed session if the required package or administrator role remains active.
     pub async fn take_over_for_vip_run(
         &self,
         account: AccountId,

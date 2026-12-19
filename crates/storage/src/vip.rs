@@ -32,9 +32,6 @@ pub struct VipGrant {
 
 impl Database {
     /// Grants a finite package in one world or globally.
-    ///
-    /// # Errors
-    /// Returns an error if the grant cannot be stored or its account or world does not exist.
     pub async fn grant_vip(&self, account: AccountId, terms: VipTerms<'_>) -> Result<VipGrant, StorageError> {
         let mut transaction = self.lock_transaction("grant_vip").await?;
         lock_account(&mut transaction, account).await?;
@@ -80,10 +77,7 @@ impl Database {
         })
     }
 
-    /// Lists active and upcoming global grants and grants scoped to this world, excluding expired grants.
-    ///
-    /// # Errors
-    /// Returns an error if the grants cannot be read.
+    /// Lists active and upcoming global and world grants, excluding expired grants.
     pub async fn vip_grants(&self, account: AccountId, world: WorldId) -> Result<Vec<VipGrant>, StorageError> {
         let grants = sqlx::query!(
             r#"WITH vip_time AS MATERIALIZED (SELECT clock_timestamp() AS at)
@@ -114,10 +108,7 @@ impl Database {
             .collect())
     }
 
-    /// Checks for an active, unexpired package or administrator role in this world or globally.
-    ///
-    /// # Errors
-    /// Returns an error if the grants or roles cannot be read.
+    /// Checks for an active package or administrator role in this world or globally.
     pub async fn vip_can_enter(
         &self,
         account: AccountId,
