@@ -1,5 +1,5 @@
 use game::inventory::{Grid, Inventory, Size};
-use protocol::profiles::webzen_1_02i::game::{MoveItem, MoveItemResult, VaultZenResult};
+use protocol::profiles::custom_1_02_09::game::{MoveItem, MoveItemResult, VaultZenResult};
 use runtime::{CloseReason, Flow};
 use storage::{
     VaultBalanceChange, VaultChange, VaultFeeSource, VaultItemExpectation, VaultItemLocation, VaultItemMove,

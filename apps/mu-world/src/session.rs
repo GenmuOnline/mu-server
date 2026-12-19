@@ -664,11 +664,11 @@ impl GameSession {
             .await
         {
             crate::world_thread::NpcTalkResult::ShopOpened => Flow::Ignore,
-            crate::world_thread::NpcTalkResult::VaultReserved => {
+            crate::world_thread::NpcTalkResult::VaultReserved(opening) => {
                 self.services
                     .game
                     .playing
-                    .open_vault(presence, playing, index, npc_index)
+                    .open_vault(presence, playing, index, opening)
                     .await
             }
             crate::world_thread::NpcTalkResult::Rejected => Flow::Ignore,

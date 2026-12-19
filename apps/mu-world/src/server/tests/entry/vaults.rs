@@ -221,7 +221,7 @@ async fn vault_pin_actions_unlock_and_set_pin_with_verified_personal_code(pool: 
 async fn assert_pin_reply(client: &mut Wire, result: u8) -> TestResult<()> {
     let packet = receive_stage(client, "vault PIN action").await;
     let reply =
-        protocol::profiles::webzen_1_02i::game::VaultPinResult::read(&packet)?.ok_or("expected vault PIN result")?;
+        protocol::profiles::custom_1_02_09::game::VaultPinResult::read(&packet)?.ok_or("expected vault PIN result")?;
     assert_eq!(reply.result, result);
     Ok(())
 }

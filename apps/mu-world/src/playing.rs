@@ -35,7 +35,7 @@ use crate::profile::{direction, name_fits};
 mod vault_transfer;
 
 pub(crate) struct VerifiedVaultPinAction {
-    pub(crate) action: protocol::profiles::webzen_1_02i::game::VaultPinAction,
+    pub(crate) action: protocol::profiles::custom_1_02_09::game::VaultPinAction,
     pub(crate) personal_code_verified: bool,
     pub(crate) live: VaultActionGuard,
 }
@@ -319,16 +319,21 @@ impl PlayingService {
         presence: &PresenceSession,
         playing: &Playing,
         index: u16,
-        npc_index: u16,
+        opening: crate::world_thread::VaultOpeningReservation,
     ) -> Flow {
+        let npc_index = opening.npc_index;
         let prepared = match self.prepare_vault_view(presence, playing).await {
             Ok(Some(prepared)) => prepared,
             Ok(None) => {
-                self.world.cancel_vault_open(playing.player, index, npc_index).await;
+                self.world
+                    .cancel_vault_open(playing.player, index, npc_index, Arc::clone(&opening.token))
+                    .await;
                 return Flow::Ignore;
             }
             Err(flow) => {
-                self.world.cancel_vault_open(playing.player, index, npc_index).await;
+                self.world
+                    .cancel_vault_open(playing.player, index, npc_index, Arc::clone(&opening.token))
+                    .await;
                 return flow;
             }
         };
@@ -341,13 +346,16 @@ impl PlayingService {
                 },
                 VaultPublication {
                     npc_index,
+                    opening: Arc::clone(&opening.token),
                     packets: prepared.1,
                     summary: prepared.0,
                 },
             )
             .await;
         if !published {
-            self.world.cancel_vault_open(playing.player, index, npc_index).await;
+            self.world
+                .cancel_vault_open(playing.player, index, npc_index, opening.token)
+                .await;
         }
         Flow::Ignore
     }
@@ -484,7 +492,7 @@ impl PlayingService {
         presence: &PresenceSession,
         playing: &Playing,
         player_index: u16,
-        request: protocol::profiles::webzen_1_02i::game::VaultZenRequest,
+        request: protocol::profiles::custom_1_02_09::game::VaultZenRequest,
     ) -> Flow {
         if request.mode > 1 {
             return vault_zen_reply(0, 0, 0);
@@ -542,7 +550,7 @@ impl PlayingService {
         presence: &PresenceSession,
         playing: &Playing,
         player_index: u16,
-        request: &protocol::profiles::webzen_1_02i::game::VaultZenRequest,
+        request: &protocol::profiles::custom_1_02_09::game::VaultZenRequest,
     ) -> Result<PlannedZenOperation, Flow> {
         let withdrawing = request.mode == 1;
         let Some(live) = presence.vault_action_guard() else {
@@ -757,7 +765,7 @@ async fn recover_vault_operation(
 fn plan_zen_change(
     playing: &Playing,
     snapshot: &storage::VaultOperationSnapshot,
-    request: &protocol::profiles::webzen_1_02i::game::VaultZenRequest,
+    request: &protocol::profiles::custom_1_02_09::game::VaultZenRequest,
 ) -> Option<(VaultTransfer, VaultChange)> {
     let withdrawing = request.mode == 1;
     let fee = VaultFee::withdrawal(playing.level, true, snapshot.has_pin);
@@ -819,7 +827,7 @@ struct VaultViewRows {
     seen: HashSet<storage::ItemId>,
     backpack: Vec<(storage::ItemId, game::inventory::Position, Size)>,
     vault: Vec<(storage::ItemId, game::inventory::Position, Size)>,
-    vault_items: Vec<protocol::profiles::webzen_1_02i::game::ContainerItemsItem>,
+    vault_items: Vec<protocol::profiles::custom_1_02_09::game::ContainerItemsItem>,
     character_items: usize,
 }
 
@@ -830,7 +838,7 @@ enum VaultViewEntry {
         storage::ItemId,
         game::inventory::Position,
         Size,
-        protocol::profiles::webzen_1_02i::game::ContainerItemsItem,
+        protocol::profiles::custom_1_02_09::game::ContainerItemsItem,
     ),
 }
 
@@ -853,7 +861,7 @@ impl VaultViewRows {
         Some(())
     }
 
-    fn validate_layout(&self) -> Option<Vec<protocol::profiles::webzen_1_02i::game::ContainerItemsItem>> {
+    fn validate_layout(&self) -> Option<Vec<protocol::profiles::custom_1_02_09::game::ContainerItemsItem>> {
         Inventory::<storage::ItemId>::from_rows(Grid::backpack(), self.backpack.clone()).ok()?;
         Inventory::<storage::ItemId>::from_rows(Grid::vault(), self.vault.clone()).ok()?;
         Some(self.vault_items.clone())
@@ -889,7 +897,7 @@ fn validate_vault_view_item(
                 instance: &instance,
             })
             .ok()?;
-            let packet = protocol::profiles::webzen_1_02i::game::ContainerItemsItem {
+            let packet = protocol::profiles::custom_1_02_09::game::ContainerItemsItem {
                 slot,
                 item: bytes.to_vec(),
             };
