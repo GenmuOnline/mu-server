@@ -101,7 +101,9 @@ impl Presence {
                 .database
                 .apply_checked_inventory_operation(operation, &owners, |inventories| {
                     let [stored] = inventories else { return false };
-                    played.inventory.state.lock().is_ok_and(|state| state.matches(stored))
+                    self.economy_open()
+                        && !played.progress.stale.is_completed()
+                        && played.inventory.state.lock().is_ok_and(|state| state.matches(stored))
                 }),
         )
         .await
