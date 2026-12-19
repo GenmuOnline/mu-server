@@ -893,3 +893,79 @@ async fn a_stale_recipient_version_rejects_both_sides_of_an_exchange(pool: PgPoo
     assert_eq!(database.load_inventory(first.character).await.unwrap().unwrap().zen, 1);
     assert_eq!(database.load_inventory(second.character).await.unwrap().unwrap().zen, 1);
 }
+
+#[sqlx::test]
+async fn item_snapshot_is_checked_and_bound_to_the_operation_receipt(pool: PgPool) {
+    let database = Database { pool };
+    let player = playing(&database).await;
+    let before = database.load_inventory(player.character).await.unwrap().unwrap();
+    let item = before.items.iter().find(|item| item.slot == BAG).unwrap();
+    let at = ItemPosition {
+        character: player.character,
+        slot: BAG,
+    };
+    let expected = ItemAttributes {
+        level: item.level,
+        durability: item.durability,
+        options: item.options.clone(),
+    };
+    let operation = InventoryOperation {
+        id: database.new_operation_id().await.unwrap(),
+        changes: vec![
+            InventoryChange::CheckItem(crate::ItemExpectation {
+                id: item.id,
+                at,
+                definition: item.definition.clone(),
+                attributes: expected.clone(),
+            }),
+            InventoryChange::Move(ItemMove {
+                id: item.id,
+                from: at,
+                to: ItemPosition {
+                    character: player.character,
+                    slot: ItemSlot::Inventory(1),
+                },
+            }),
+        ],
+    };
+    sqlx::query("UPDATE items SET durability = durability - 1 WHERE id = $1")
+        .bind(item.id.0)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let rejected = InventoryResult::Resolved(InventoryOutcome::Rejected(InventoryRejection::StateChanged));
+    assert_eq!(
+        database.apply_inventory_operation(&operation, &[player]).await.unwrap(),
+        rejected
+    );
+    assert_eq!(
+        database.apply_inventory_operation(&operation, &[player]).await.unwrap(),
+        rejected
+    );
+    let mut changed = operation;
+    if let InventoryChange::CheckItem(snapshot) = &mut changed.changes[0] {
+        snapshot.attributes.durability -= 1;
+    }
+    assert_eq!(
+        database.apply_inventory_operation(&changed, &[player]).await.unwrap(),
+        InventoryResult::IdConflict
+    );
+    let after = database.load_inventory(player.character).await.unwrap().unwrap();
+    let current = after.items.iter().find(|row| row.id == item.id).unwrap();
+    assert_eq!(current.slot, BAG);
+    assert_eq!(current.durability, item.durability - 1);
+    changed.id = database.new_operation_id().await.unwrap();
+    let applied = InventoryResult::Resolved(InventoryOutcome::Applied { created: vec![] });
+    assert_eq!(
+        database.apply_inventory_operation(&changed, &[player]).await.unwrap(),
+        applied
+    );
+    assert_eq!(
+        database.apply_inventory_operation(&changed, &[player]).await.unwrap(),
+        applied
+    );
+    let final_inventory = database.load_inventory(player.character).await.unwrap().unwrap();
+    let moved = final_inventory.items.iter().find(|row| row.id == item.id).unwrap();
+    assert_eq!(moved.slot, ItemSlot::Inventory(1));
+    assert_eq!(moved.durability, item.durability - 1);
+}
