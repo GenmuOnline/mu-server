@@ -26,6 +26,7 @@
 | Librerías que ahorran trabajo, por etapa | [librerias.md](librerias.md) |
 | Administradores y GM | [administradores.md](administradores.md) |
 | Ítems | [items.md](items.md) |
+| Propuesta de reglas de ítems por servidor | [contratos-lua-items.md](contratos-lua-items.md) |
 | Base de datos y nombres | [base-de-datos.md](base-de-datos.md), [nombres.md](nombres.md), [`sql/`](sql) |
 | Qué se toma del 1.02i y qué no | [que-se-rescata.md](que-se-rescata.md) |
 | Qué trajo cada versión de MU | [historia-de-las-versiones.md](historia-de-las-versiones.md) |
