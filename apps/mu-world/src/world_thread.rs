@@ -1079,6 +1079,9 @@ impl Simulation {
     }
 
     fn vault_control(&mut self, player: PlayerId, index: u16, control: VaultControl) -> bool {
+        if matches!(&control, VaultControl::ReserveSelection) && self.trades.participants(player).is_some() {
+            return false;
+        }
         let reachable_vault = match &control {
             VaultControl::Publish { npc_index, .. } => self.position(player).is_some_and(|position| {
                 self.world.npc_sightings(player).contains(npc_index)
