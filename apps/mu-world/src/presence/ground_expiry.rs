@@ -13,7 +13,10 @@ impl Presence {
         lifetime: CancellationToken,
     ) {
         let presence = self.clone();
-        let deadline = tokio::time::Instant::now() + self.0.limits.ground_lifetime;
+        let Some(deadline) = tokio::time::Instant::now().checked_add(self.0.limits.ground_lifetime) else {
+            warn!("ground item lifetime exceeds the clock range");
+            return;
+        };
         drop(self.0.jobs.spawn(async move {
             tokio::select! {
                 () = presence.0.jobs.shutdown.cancelled() => {},
@@ -28,9 +31,6 @@ impl Presence {
     }
 
     async fn expire_ground(&self, operation: GroundOperation, dropped: GroundDropReservation) {
-        let Ok(_permit) = self.0.expiry_writes.acquire().await else {
-            return;
-        };
         let reservation = loop {
             match self.0.world.reserve_ground_expiration(dropped).await {
                 Ok(Some(reservation)) => break reservation,
@@ -43,11 +43,17 @@ impl Presence {
 
     async fn remove_expired_ground(&self, operation: GroundOperation, reservation: GroundPickupReservation) {
         loop {
-            let query = self
-                .0
-                .database
-                .expire_ground_item(operation.item, operation.ground, operation.id);
-            match database_deadline(self.0.limits.database_timeout, "expire ground item", query).await {
+            let result = {
+                let Ok(_permit) = self.0.expiry_writes.acquire().await else {
+                    return;
+                };
+                let query = self
+                    .0
+                    .database
+                    .expire_ground_item(operation.item, operation.ground, operation.id);
+                database_deadline(self.0.limits.database_timeout, "expire ground item", query).await
+            };
+            match result {
                 Ok(GroundExpiry::Expired | GroundExpiry::Gone) => {
                     let _ = self.0.world.finish_ground_pickup(reservation, true).await;
                     return;
