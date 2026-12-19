@@ -107,6 +107,20 @@ impl Running {
         counts
     }
 
+    pub(super) fn periodic_lags_ms(&self) -> Vec<f64> {
+        let file = File::open(self.scratch.0.join("events.log")).expect("open world events");
+        BufReader::new(file)
+            .lines()
+            .map_while(Result::ok)
+            .filter_map(|line| {
+                let field = line
+                    .split_whitespace()
+                    .find(|field| field.starts_with("periodic_due_lag_ms="))?;
+                field.strip_prefix("periodic_due_lag_ms=")?.parse().ok()
+            })
+            .collect()
+    }
+
     pub(super) async fn stop(&mut self) {
         self.child
             .stdin

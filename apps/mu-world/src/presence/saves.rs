@@ -8,7 +8,7 @@ use storage::{
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::{Instant, sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
-use tracing::warn;
+use tracing::{debug, warn};
 
 use super::schedule::{first_save, next_save};
 use super::{Account, OwnerState, Played, Presence, PresenceSession, database_deadline};
@@ -160,7 +160,7 @@ impl Presence {
             let current = self.wait_for_save(&account, &stopped, player, wake).await;
             let Some((token, played)) = current else { return };
             let started = Instant::now();
-            match self.periodic_save(&account, token, played, idle).await {
+            match self.periodic_save(&account, token, played, idle, due).await {
                 Ok(resolved) => {
                     // A busy session may return to its original cell before we can check it again.
                     idle = IdlePosition::after_check(resolved);
@@ -189,7 +189,9 @@ impl Presence {
             played.progress.stopped.cancel();
             return Ok(false);
         }
-        let outcome = self.save_checkpoint(played, token, after, IdlePosition::Skip).await?;
+        let outcome = self
+            .save_checkpoint(played, token, after, IdlePosition::Skip, None)
+            .await?;
         Ok(played.position_saved(outcome))
     }
 
@@ -219,6 +221,7 @@ impl Presence {
         token: SessionToken,
         after: AfterSave,
         idle: IdlePosition,
+        deadline: Option<Instant>,
     ) -> Result<Option<SaveResult>, StorageError> {
         let periodic = after == AfterSave::KeepPlaying;
         let Some((position, mut checkpoint)) = self.capture_position(played, periodic).await else {
@@ -271,7 +274,8 @@ impl Presence {
             }
             self.verify_idle_position(token, save).await?
         } else {
-            self.write_position(token, save, after, &mut checkpoint).await?
+            self.write_position(token, save, after, deadline, &mut checkpoint)
+                .await?
         };
         if result == SaveResult::Stale {
             played.stale_position();
@@ -306,6 +310,7 @@ impl Presence {
         token: SessionToken,
         save: PositionSave,
         after: AfterSave,
+        deadline: Option<Instant>,
         checkpoint: &mut Checkpoint,
     ) -> Result<SaveResult, StorageError> {
         // Keep the exact attempt across errors or cancellation, including COMMIT.
@@ -316,6 +321,12 @@ impl Presence {
             self.0.database.save_position(self.0.run, token, save, after),
         )
         .await?;
+        if let (Some(deadline), SaveResult::Saved(_)) = (deadline, result) {
+            debug!(
+                periodic_due_lag_ms = deadline.elapsed().as_secs_f64() * 1000.0,
+                "periodic position write committed"
+            );
+        }
         checkpoint.uncertain = None;
         if let SaveResult::Saved(version) = result {
             checkpoint.version = version;

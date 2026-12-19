@@ -81,6 +81,31 @@ async fn encrypted_3000_in_lorencia(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn sparse_save_and_drain_smoke(pool: PgPool) {
+    let observed = on_client_runtime(suite::steady_save_case(pool, 2, 1)).await;
+    assert_eq!(observed.entered, 2);
+    assert_eq!(observed.reading.sent, 2);
+    assert_eq!(observed.reading.echoes.len(), 2);
+    assert_eq!(observed.reading.disconnected, 0);
+}
+
+#[sqlx::test]
+#[ignore = "keeps 800 local readers changing through multiple periodic-save deadlines"]
+async fn encrypted_800_periodic_save_baseline(pool: PgPool) {
+    let observed = on_client_runtime(suite::steady_save_case(pool, 800, 11)).await;
+    assert_eq!(observed.entered, 800);
+    assert_eq!(observed.reading.disconnected, 0);
+}
+
+#[sqlx::test]
+#[ignore = "keeps 3000 local readers changing through multiple periodic-save deadlines"]
+async fn encrypted_3000_periodic_save_baseline(pool: PgPool) {
+    let observed = on_client_runtime(suite::steady_save_case(pool, 3000, 11)).await;
+    assert_eq!(observed.entered, 3000);
+    assert_eq!(observed.reading.disconnected, 0);
+}
+
+#[sqlx::test]
 #[ignore = "runs 500 simultaneous encrypted entries with PostgreSQL"]
 async fn encrypted_500_simultaneous_entries(pool: PgPool) {
     assert!(
