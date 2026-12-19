@@ -1,4 +1,4 @@
-use protocol::profiles::webzen_1_02i::game::VaultPinAction;
+use protocol::profiles::custom_1_02_09::game::VaultPinAction;
 
 #[test]
 fn pin_action_round_trips_the_little_endian_fields() {

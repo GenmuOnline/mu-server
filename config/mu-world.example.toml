@@ -73,6 +73,9 @@ noria = { x = 175, y = 112 }
 enabled = false
 roles = "roles.example.toml"
 
+[vaults]
+extra_count = 3 # additional per-account vaults; position zero is the main vault
+
 [supervision]
 watchdog_seconds = 60           # maximum time without a completed turn, longer than limits.turn_milliseconds
 crash_drain_seconds = 15        # time for pending work after a failure

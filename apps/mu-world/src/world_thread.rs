@@ -100,6 +100,18 @@ pub enum ToWorld {
     Ground(GroundCommand),
     Npc(NpcRequest),
     Shop(ShopCommand),
+    TalkToNpc {
+        player: PlayerId,
+        player_index: u16,
+        npc_index: u16,
+        reply: oneshot::Sender<NpcTalkResult>,
+    },
+    VaultControl {
+        player: PlayerId,
+        player_index: u16,
+        control: VaultControl,
+        reply: oneshot::Sender<bool>,
+    },
     Position {
         player: PlayerId,
         reply: oneshot::Sender<PlayerPosition>,
@@ -136,6 +148,8 @@ impl ToWorld {
             Self::Ground(_) => "ground interaction",
             Self::Npc(_) => "npc interaction",
             Self::Shop(_) => "shop transaction",
+            Self::TalkToNpc { .. } => "talk to npc",
+            Self::VaultControl { .. } => "vault interaction",
             Self::Position { .. } => "position",
             Self::StopForExit { .. } => "stop for exit",
             Self::Relocation(_) => "relocation",
@@ -208,6 +222,66 @@ impl WorldHandle {
         let (checked, result) = oneshot::channel();
         self.send(ToWorld::ValidateArrival { map, cell, checked })?;
         result.await.map_err(|_| WorldGone)
+    }
+
+    pub(crate) async fn talk_to_npc(&self, player: PlayerId, player_index: u16, npc_index: u16) -> NpcTalkResult {
+        let (reply, result) = oneshot::channel();
+        if self
+            .send(ToWorld::TalkToNpc {
+                player,
+                player_index,
+                npc_index,
+                reply,
+            })
+            .is_err()
+        {
+            return NpcTalkResult::Rejected;
+        }
+        result.await.unwrap_or(NpcTalkResult::Rejected)
+    }
+
+    pub(crate) async fn reserve_vault_selection(&self, player: PlayerId, player_index: u16) -> bool {
+        self.vault_control(player, player_index, VaultControl::ReserveSelection)
+            .await
+    }
+
+    pub(crate) async fn finish_vault_selection(&self, player: PlayerId, player_index: u16) {
+        let _ = self
+            .vault_control(player, player_index, VaultControl::FinishSelection)
+            .await;
+    }
+
+    pub(crate) async fn publish_vault(
+        &self,
+        player: PlayerId,
+        player_index: u16,
+        npc_index: u16,
+        packets: Vec<Packet>,
+    ) -> bool {
+        self.vault_control(player, player_index, VaultControl::Publish { npc_index, packets })
+            .await
+    }
+
+    pub(crate) async fn cancel_vault_open(&self, player: PlayerId, player_index: u16, npc_index: u16) {
+        let _ = self
+            .vault_control(player, player_index, VaultControl::CancelOpen { npc_index })
+            .await;
+    }
+
+    async fn vault_control(&self, player: PlayerId, player_index: u16, control: VaultControl) -> bool {
+        let (reply, result) = oneshot::channel();
+        if self
+            .send(ToWorld::VaultControl {
+                player,
+                player_index,
+                control,
+                reply,
+            })
+            .is_err()
+        {
+            return false;
+        }
+        result.await.unwrap_or(false)
     }
 
     /// Reads the last cell reached without interrupting movement.
@@ -422,16 +496,52 @@ pub struct NpcRequest {
 }
 
 pub enum NpcCommand {
-    Talk(u16),
     CloseShop,
     CloseVault,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NpcTalkResult {
+    ShopOpened,
+    VaultReserved,
+    Rejected,
+}
+
+pub enum VaultControl {
+    ReserveSelection,
+    FinishSelection,
+    Publish { npc_index: u16, packets: Vec<Packet> },
+    CancelOpen { npc_index: u16 },
+}
+
+enum NpcInteraction {
+    Shop(ActiveShop),
+    VaultOpening { npc: u16 },
+    VaultOpen { npc: u16 },
+}
+
+impl NpcInteraction {
+    fn key(&self) -> u16 {
+        match self {
+            Self::Shop(shop) => shop.npc,
+            Self::VaultOpening { npc } | Self::VaultOpen { npc } => *npc,
+        }
+    }
+
+    fn shop(&self) -> Option<&ActiveShop> {
+        match self {
+            Self::Shop(shop) => Some(shop),
+            Self::VaultOpening { .. } | Self::VaultOpen { .. } => None,
+        }
+    }
 }
 
 struct Connection {
     index: u16,
     outbox: Outbox,
     relocation: Arc<Mutex<()>>,
-    interaction: Option<ActiveShop>,
+    interaction: Option<NpcInteraction>,
+    vault_selecting: bool,
 }
 
 impl Connection {
@@ -441,6 +551,7 @@ impl Connection {
             outbox,
             relocation: Arc::default(),
             interaction: None,
+            vault_selecting: false,
         }
     }
 }
@@ -604,6 +715,7 @@ impl Simulation {
                 slot,
                 reply,
             }) => self.reserve_shop((player, world), index, slot, reply),
+            message @ (ToWorld::TalkToNpc { .. } | ToWorld::VaultControl { .. }) => self.handle_vault_message(message),
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
@@ -618,6 +730,24 @@ impl Simulation {
         }
     }
 
+    fn handle_vault_message(&mut self, message: ToWorld) {
+        match message {
+            ToWorld::TalkToNpc {
+                player,
+                player_index,
+                npc_index,
+                reply,
+            } => reply_if_present(reply, Some(self.talk_to_npc(player, player_index, npc_index))),
+            ToWorld::VaultControl {
+                player,
+                player_index,
+                control,
+                reply,
+            } => reply_if_present(reply, Some(self.vault_control(player, player_index, control))),
+            _ => {}
+        }
+    }
+
     fn clear_npc_interaction(&mut self, player: PlayerId) {
         if let Some(Client {
             attachment: Attachment::Online(connection),
@@ -625,19 +755,127 @@ impl Simulation {
         }) = self.clients.get_mut(&player)
         {
             connection.interaction = None;
+            connection.vault_selecting = false;
+        }
+    }
+
+    fn talk_to_npc(&mut self, player: PlayerId, index: u16, key: u16) -> NpcTalkResult {
+        use protocol::profiles::custom_1_02_09::game::{NpcWindow, ShopTax};
+        let Some(position) = self.position(player) else {
+            return NpcTalkResult::Rejected;
+        };
+        let visible = self.world.npc_sightings(player);
+        let Some(npc) = self.world.npc(key) else {
+            return NpcTalkResult::Rejected;
+        };
+        if !visible.contains(&key) || !npc.reachable(position.map, position.cell) {
+            return NpcTalkResult::Rejected;
+        }
+        let Some(Client {
+            attachment: Attachment::Online(connection),
+            ..
+        }) = self.clients.get_mut(&player)
+        else {
+            return NpcTalkResult::Rejected;
+        };
+        if connection.index != index
+            || connection.outbox.is_closed()
+            || connection.interaction.is_some()
+            || connection.vault_selecting
+        {
+            return NpcTalkResult::Rejected;
+        }
+        match &npc.kind {
+            game::NpcKind::Shop(shop) => {
+                let Some(stock) = self.shops.get(shop) else {
+                    return NpcTalkResult::Rejected;
+                };
+                let Ok(window) = (NpcWindow { window: 0 }).write() else {
+                    return NpcTalkResult::Rejected;
+                };
+                let Ok(tax) = (ShopTax { rate: 0 }).write() else {
+                    return NpcTalkResult::Rejected;
+                };
+                if connection
+                    .outbox
+                    .push_all(vec![tax, window, stock.packet.clone()])
+                    .is_err()
+                {
+                    return NpcTalkResult::Rejected;
+                }
+                connection.interaction = Some(NpcInteraction::Shop(ActiveShop {
+                    npc: key,
+                    revision: Arc::clone(stock),
+                    valid: Arc::new(AtomicBool::new(true)),
+                }));
+                NpcTalkResult::ShopOpened
+            }
+            game::NpcKind::Vault => {
+                connection.interaction = Some(NpcInteraction::VaultOpening { npc: key });
+                NpcTalkResult::VaultReserved
+            }
+        }
+    }
+
+    fn vault_control(&mut self, player: PlayerId, index: u16, control: VaultControl) -> bool {
+        let reachable_vault = match &control {
+            VaultControl::Publish { npc_index, .. } => self.position(player).is_some_and(|position| {
+                self.world.npc_sightings(player).contains(npc_index)
+                    && self.world.npc(*npc_index).is_some_and(|npc| {
+                        npc.kind == game::NpcKind::Vault && npc.reachable(position.map, position.cell)
+                    })
+            }),
+            _ => false,
+        };
+        let Some(Client {
+            attachment: Attachment::Online(connection),
+            ..
+        }) = self.clients.get_mut(&player)
+        else {
+            return false;
+        };
+        if connection.index != index || connection.outbox.is_closed() {
+            return false;
+        }
+        match control {
+            VaultControl::ReserveSelection => {
+                if connection.interaction.is_some() || connection.vault_selecting {
+                    return false;
+                }
+                connection.vault_selecting = true;
+                true
+            }
+            VaultControl::FinishSelection => {
+                let reserved = connection.vault_selecting;
+                connection.vault_selecting = false;
+                reserved
+            }
+            VaultControl::Publish { npc_index, packets } => {
+                if !reachable_vault
+                    || !matches!(connection.interaction, Some(NpcInteraction::VaultOpening { npc }) if npc == npc_index)
+                    || connection.vault_selecting
+                {
+                    return false;
+                }
+                if connection.outbox.push_all(packets).is_ok() {
+                    connection.interaction = Some(NpcInteraction::VaultOpen { npc: npc_index });
+                    true
+                } else {
+                    false
+                }
+            }
+            VaultControl::CancelOpen { npc_index } => {
+                if matches!(connection.interaction, Some(NpcInteraction::VaultOpening { npc }) if npc == npc_index) {
+                    connection.interaction = None;
+                    true
+                } else {
+                    false
+                }
+            }
         }
     }
 
     fn npc_command(&mut self, player: PlayerId, index: u16, command: NpcCommand) {
-        use protocol::profiles::custom_1_02_09::game::{NpcWindow, ShopTax};
-        let Some(position) = self.position(player) else {
-            return;
-        };
-        let visible = self.world.npc_sightings(player);
-        let npc = match command {
-            NpcCommand::Talk(key) => self.world.npc(key).map(|npc| (key, npc)),
-            _ => None,
-        };
         let Some(Client {
             attachment: Attachment::Online(connection),
             ..
@@ -649,36 +887,22 @@ impl Simulation {
             return;
         }
         match command {
-            NpcCommand::Talk(_) => {
-                let Some((key, npc)) = npc else {
-                    return;
-                };
-                if connection.interaction.is_some()
-                    || !visible.contains(&key)
-                    || !npc.reachable(position.map, position.cell)
-                {
-                    return;
-                }
-                if let game::NpcKind::Shop(shop) = &npc.kind
-                    && let Some(stock) = self.shops.get(shop)
-                    && let Ok(tax) = (ShopTax { rate: 0 }).write()
-                    && let Ok(packet) = (NpcWindow { window: 0 }).write()
-                    && connection
-                        .outbox
-                        .push_all(vec![tax, packet, stock.packet.clone()])
-                        .is_ok()
-                {
-                    connection.interaction = Some(ActiveShop {
-                        npc: key,
-                        revision: Arc::clone(stock),
-                        valid: Arc::new(AtomicBool::new(true)),
-                    });
-                }
-            }
             NpcCommand::CloseShop => {
-                connection.interaction = None;
+                if matches!(connection.interaction, Some(NpcInteraction::Shop(_))) {
+                    connection.interaction = None;
+                }
             }
-            NpcCommand::CloseVault => {}
+            NpcCommand::CloseVault => {
+                if matches!(
+                    connection.interaction,
+                    Some(NpcInteraction::VaultOpening { .. } | NpcInteraction::VaultOpen { .. })
+                ) {
+                    connection.interaction = None;
+                }
+                if let Ok(response) = Packet::short(0x82, &[]) {
+                    let _ = connection.outbox.push_all(vec![response]);
+                }
+            }
         }
     }
 
@@ -935,7 +1159,7 @@ impl Simulation {
                 && connection
                     .interaction
                     .as_ref()
-                    .is_some_and(|active| keys.contains(&active.npc))
+                    .is_some_and(|active| keys.contains(&active.key()))
             {
                 connection.interaction = None;
             }
