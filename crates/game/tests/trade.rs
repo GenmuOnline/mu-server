@@ -1,0 +1,122 @@
+use game::trade::{OfferedItem, TradeBook, TradeError};
+use game::{Position, Size};
+
+#[test]
+fn invitations_are_exclusive_and_expire_at_deadline() {
+    let mut book = TradeBook::<u8, u8, &'static str>::new();
+    book.invite(1, 2, 10).unwrap();
+    assert_eq!(book.invite(2, 1, 10), Err(TradeError::Busy));
+    assert_eq!(book.accept_invite(2, 10), Err(TradeError::Expired));
+    book.invite(2, 1, 20).unwrap();
+    book.decline(1).unwrap();
+    book.invite(1, 2, 30).unwrap();
+}
+
+#[test]
+fn edits_reset_approvals_and_handoff_happens_once() {
+    let mut book = TradeBook::<u8, u8, &'static str>::new();
+    book.invite(1, 2, 10).unwrap();
+    book.accept_invite(2, 9).unwrap();
+    book.confirm(1).unwrap();
+    book.offer_zen(2, 10).unwrap();
+    assert!(book.confirm(2).unwrap().is_none());
+    let plan = book.confirm(1).unwrap().unwrap();
+    assert_eq!(plan.offers[1].zen, 10);
+    assert_eq!(book.confirm(2), Err(TradeError::Submitted));
+    assert_eq!(book.cancel(1), Err(TradeError::Submitted));
+}
+
+#[test]
+fn items_have_unique_identity_and_rectangular_footprints() {
+    let mut book = TradeBook::<u8, u8, &'static str>::new();
+    book.invite(1, 2, 10).unwrap();
+    book.accept_invite(2, 0).unwrap();
+    let size = Size { width: 2, height: 2 };
+    book.add_item(
+        1,
+        OfferedItem {
+            id: 7,
+            state: "original",
+            position: Position { x: 0, y: 0 },
+            size,
+        },
+    )
+    .unwrap();
+    assert!(
+        book.add_item(
+            2,
+            OfferedItem {
+                id: 7,
+                state: "other",
+                position: Position { x: 0, y: 0 },
+                size
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        book.add_item(
+            1,
+            OfferedItem {
+                id: 8,
+                state: "other",
+                position: Position { x: 1, y: 1 },
+                size
+            }
+        )
+        .is_err()
+    );
+    assert!(book.move_item(1, 7, Position { x: 7, y: 3 }).is_err());
+    book.confirm(2).unwrap();
+    book.move_item(1, 7, Position { x: 2, y: 0 }).unwrap();
+    assert!(book.confirm(1).unwrap().is_none());
+    let plan = book.confirm(2).unwrap().unwrap();
+    assert_eq!(plan.offers[0].items[0].state, "original");
+}
+
+#[test]
+fn no_op_and_rejected_edits_preserve_approval() {
+    let mut book = TradeBook::<u8, u8, ()>::new();
+    book.invite(1, 2, 10).unwrap();
+    book.accept_invite(2, 0).unwrap();
+    book.confirm(1).unwrap();
+    book.offer_zen(2, 0).unwrap();
+    assert!(book.remove_item(2, 1).is_err());
+    assert!(book.confirm(2).unwrap().is_some());
+}
+
+#[test]
+fn removal_clears_approval_and_cancel_releases_both_players() {
+    let mut book = TradeBook::<u8, u8, ()>::new();
+    book.invite(1, 2, 10).unwrap();
+    book.accept_invite(2, 0).unwrap();
+    book.add_item(
+        1,
+        OfferedItem {
+            id: 1,
+            state: (),
+            position: Position { x: 0, y: 0 },
+            size: Size { width: 1, height: 1 },
+        },
+    )
+    .unwrap();
+    book.confirm(2).unwrap();
+    book.remove_item(1, 1).unwrap();
+    assert!(book.confirm(1).unwrap().is_none());
+    book.cancel(2).unwrap();
+    book.invite(1, 2, 20).unwrap();
+    assert_eq!(book.expire(20), vec![[1, 2]]);
+    book.invite(2, 1, 30).unwrap();
+}
+
+#[test]
+fn submitted_trade_stays_exclusive_until_resolved() {
+    let mut book = TradeBook::<u8, u8, ()>::new();
+    book.invite(1, 2, 10).unwrap();
+    book.accept_invite(2, 0).unwrap();
+    book.confirm(2).unwrap();
+    assert!(book.confirm(1).unwrap().is_some());
+    assert_eq!(book.invite(2, 3, 20), Err(TradeError::Busy));
+    book.finish(1).unwrap();
+    book.invite(2, 3, 20).unwrap();
+}
