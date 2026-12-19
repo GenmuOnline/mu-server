@@ -19,7 +19,12 @@ impl WorldHandle {
     }
 
     pub fn abort_trade(&self, player: PlayerId, id: game::trade::TradeId) -> bool {
-        self.send(ToWorld::Trade(TradeCommand::Abort { player, id })).is_ok()
+        self.abort_trade_with_result(player, id, 0)
+    }
+
+    pub(crate) fn abort_trade_with_result(&self, player: PlayerId, id: game::trade::TradeId, result: u8) -> bool {
+        self.send(ToWorld::Trade(TradeCommand::Abort { player, id, result }))
+            .is_ok()
     }
 
     pub async fn move_offered_item(
@@ -151,7 +156,7 @@ impl Simulation {
                 let finished = self.finish_trade_submission(peers, packets);
                 let _ = reply.send(finished);
             }
-            TradeCommand::Abort { player, id } => self.abort_trade_submission(player, id),
+            TradeCommand::Abort { player, id, result } => self.abort_trade_submission_with_result(player, id, result),
             TradeCommand::AddItem {
                 player,
                 index,
@@ -493,6 +498,10 @@ impl Simulation {
     }
 
     fn abort_trade_submission(&mut self, player: PlayerId, id: game::trade::TradeId) {
+        self.abort_trade_submission_with_result(player, id, 0);
+    }
+
+    fn abort_trade_submission_with_result(&mut self, player: PlayerId, id: game::trade::TradeId, result: u8) {
         let Some(players) = self.trades.participants(player) else {
             return;
         };
@@ -501,7 +510,7 @@ impl Simulation {
         }
         let reservation = self.trade_reservations.remove(&players[0]);
         if self.trade_invitations.remove(&players[0]).is_some() {
-            self.restore_cancelled_trade(players, reservation.as_ref());
+            self.restore_cancelled_trade(players, reservation.as_ref(), result);
         }
     }
 

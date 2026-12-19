@@ -61,6 +61,7 @@ pub enum TradeCommand {
     Abort {
         player: PlayerId,
         id: game::trade::TradeId,
+        result: u8,
     },
     AddItem {
         player: PlayerId,
@@ -490,13 +491,18 @@ impl Simulation {
         }
         let reservation = self.trade_reservations.remove(&players[0]);
         if self.trade_invitations.remove(&players[0]).is_some() {
-            self.restore_cancelled_trade(players, reservation.as_ref());
+            self.restore_cancelled_trade(players, reservation.as_ref(), 0);
         }
         true
     }
 
-    pub(super) fn restore_cancelled_trade(&self, players: [PlayerId; 2], reservation: Option<&TradeReservation>) {
-        let Ok(result) = (protocol::profiles::webzen_1_02i::game::TradeResult { result: 0 }).write() else {
+    pub(super) fn restore_cancelled_trade(
+        &self,
+        players: [PlayerId; 2],
+        reservation: Option<&TradeReservation>,
+        result: u8,
+    ) {
+        let Ok(result) = (protocol::profiles::webzen_1_02i::game::TradeResult { result }).write() else {
             return;
         };
         for (side, player) in players.into_iter().enumerate() {

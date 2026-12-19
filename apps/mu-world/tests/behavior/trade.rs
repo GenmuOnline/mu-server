@@ -264,3 +264,58 @@ async fn cancelling_staged_items_and_zen_restores_both_clients_and_database(pool
         .unwrap();
     assert_eq!(balances, [100, 100]);
 }
+
+#[sqlx::test]
+async fn a_full_receiving_backpack_rejects_trade_without_moving_items(pool: PgPool) {
+    use crate::login::start;
+    use crate::world::{Player, seed};
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    seed(&pool, "Second", "Watcher", [178, 117]).await;
+    let original: String = sqlx::query_scalar("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name = 'Knight' RETURNING id::text").fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', cell, 'box_of_luck', 0, 1 FROM characters CROSS JOIN generate_series(0,63) AS cells(cell) WHERE name = 'Watcher'").execute(&pool).await.unwrap();
+    let running = start(&pool, "trade-no-room", "", |config| config).await;
+    let mut first = Player::login(&running, "Player", false).await;
+    let mut second = Player::login(&running, "Second", false).await;
+    first.select("Knight").await;
+    assert_eq!(first.client.receive().await.code(), 0xf3);
+    assert_eq!(first.client.receive().await.code(), 0xf3);
+    second.select("Watcher").await;
+    assert_eq!(second.client.receive().await.code(), 0xf3);
+    assert_eq!(second.client.receive().await.code(), 0xf3);
+    assert_eq!(first.client.receive().await.code(), 0x12);
+    assert_eq!(second.client.receive().await.code(), 0x12);
+    first
+        .client
+        .send(Packet::encrypted_short(0x36, &second.key).unwrap())
+        .await;
+    assert_eq!(second.client.receive().await.code(), 0x36);
+    second.client.send(Packet::short(0x37, &[1]).unwrap()).await;
+    assert_eq!(first.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+    assert_eq!(second.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+    let movement = [0, 12, 0, 0, 20, 0, 0, 0, 0, 1, 0];
+    first
+        .client
+        .send(Packet::encrypted_short(0x24, &movement).unwrap())
+        .await;
+    assert_eq!(&first.client.receive().await.as_bytes()[3..5], &[1, 0]);
+    assert_eq!(second.client.receive().await.code(), 0x39);
+    first.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
+    assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 1]);
+    second.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
+    for player in [&mut first, &mut second] {
+        loop {
+            let packet = player.client.receive().await;
+            if packet.code() == 0x3d {
+                assert_eq!(packet.as_bytes()[3], 2);
+                break;
+            }
+        }
+    }
+    let owner: String = sqlx::query_scalar("SELECT characters.name FROM items JOIN characters ON characters.id = items.character_id WHERE items.id::text = $1").bind(original).fetch_one(&pool).await.unwrap();
+    assert_eq!(owner, "Knight");
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM items WHERE definition = 'box_of_luck'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 64);
+}
