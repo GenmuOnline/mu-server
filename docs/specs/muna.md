@@ -86,11 +86,11 @@ Para terminar la bienvenida, quitá `"welcome"` de la lista y publicá la revisi
 
 Dos mundos pueden apuntar a la misma generación y seleccionar módulos distintos. Editar una fuente compartida afecta a cada mundo que la vuelva a cargar o arranque con ella. Para mantener dos variantes simultáneas, dales nombres distintos y seleccioná una en cada mundo. La consola actúa únicamente sobre el proceso en el que se ejecuta.
 
-La ausencia de `[muna]` al arrancar mantiene la configuración actual. Con la sección presente, `modules = []` permite habilitar la primera campaña más adelante. La versión, la lista y los límites son explícitos. Un binario sin soporte para MUna rechaza la sección con instrucciones para compilarlo. El archivo de ajustes y la consola del mundo son las únicas entradas administrativas de esta primera entrega.
+En S2, omitir `[muna]` al arrancar conserva los kits de TOML. Con la sección presente, `modules = []` conserva esos mismos kits y permite activar módulos más adelante. El arranque valida la versión de la API, la lista de módulos y los límites. Una configuración inválida impide abrir el mundo e informa el motivo. Cada mundo elige qué módulos activa. MUna es una [dependencia requerida de `mu-world`](#dos-repositorios-y-un-solo-juego). El archivo de ajustes y la consola del mundo son las únicas entradas administrativas de esta primera entrega.
 
 ### Qué conviene escribir en cada lugar
 
-Para dar siempre los mismos objetos ya existe [`[[starter_grant]]`](items.md#entregas-adicionales-al-crear-un-personaje) en el PR #115. Es la forma más corta para una entrega fija y también funciona sin el motor. El ejemplo de los anillos permite comprobar que ambos caminos dan el mismo resultado. Activarlos a la vez suma ambas entregas.
+Para dar siempre los mismos objetos ya existe [`[[starter_grant]]`](items.md#entregas-adicionales-al-crear-un-personaje) en el PR #115. Es la forma más corta para una entrega fija y también funciona con la lista de módulos vacía. El ejemplo de los anillos permite comprobar que ambos caminos dan el mismo resultado. Activarlos a la vez suma ambas entregas.
 
 Luau permite expresar una regla una sola vez y reutilizarla en varios mundos. Este módulo alternativo personaliza una Kris y usa una consulta real al juego para verificar el requisito que espera el autor.
 
