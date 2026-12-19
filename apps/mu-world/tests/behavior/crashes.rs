@@ -99,7 +99,8 @@ async fn shop_player(pool: &PgPool, name: &str, protected: bool) -> (Running, Pl
 }
 
 async fn start_test_shop(pool: &PgPool, name: &str, protected: bool) -> Running {
-    start(pool, name, REGISTRY, |config| {
+    let name = format!("{name}-{}", if protected { "protected" } else { "plain" });
+    start(pool, &name, REGISTRY, |config| {
         if protected {
             config.replace("obfuscation = false", "obfuscation = true")
         } else {
