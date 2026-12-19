@@ -350,6 +350,27 @@ async fn assert_ground_state(pool: &PgPool, id: &str, expected: (Option<&str>, (
     assert_eq!(ground_location(pool, id).await.as_deref(), expected.0);
     assert_eq!(ground_history(pool, id).await, expected.1);
     assert_eq!(ground_receipts(pool).await, expected.2);
+    assert_ground_cardinality(pool, id, expected.0.is_some()).await;
+    assert_ground_receipt_links(pool, id, expected.2, expected.1.2).await;
+}
+
+async fn assert_ground_cardinality(pool: &PgPool, id: &str, present: bool) {
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id::text FROM items ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    let expected = if present { vec![id.to_owned()] } else { Vec::new() };
+    assert_eq!(ids, expected);
+}
+
+async fn assert_ground_receipt_links(pool: &PgPool, id: &str, transfers: i64, cleanups: i64) {
+    let counts: (i64, i64, i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM applied_operations WHERE kind = 'ground' AND outcome = 'applied'), (SELECT count(*) FROM applied_operations WHERE kind = 'ground_cleanup' AND outcome = 'applied'), (SELECT count(DISTINCT a.id) FROM item_history_entries h JOIN applied_operations a ON a.id = h.operation_id WHERE h.item_id = $1::uuid AND h.kind = 'moved' AND a.kind = 'ground' AND a.outcome = 'applied'), (SELECT count(DISTINCT a.id) FROM item_history_entries h JOIN applied_operations a ON a.id = h.operation_id WHERE h.item_id = $1::uuid AND h.kind = 'destroyed' AND a.kind = 'ground_cleanup' AND a.outcome = 'applied')").bind(id).fetch_one(pool).await.unwrap();
+    assert_eq!(counts, (transfers, cleanups, transfers, cleanups));
+    let history: i64 = sqlx::query_scalar("SELECT count(*) FROM item_history_entries")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(history, transfers + cleanups);
 }
 
 async fn ground_run(pool: &PgPool, id: &str) -> String {
