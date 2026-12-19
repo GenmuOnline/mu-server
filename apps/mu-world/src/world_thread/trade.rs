@@ -691,12 +691,7 @@ impl Simulation {
             return false;
         }
         for player in [from, to] {
-            if let Some(pending) = self.pending.remove(&player) {
-                self.movements.release(player, pending.len());
-            }
-            let mut facts = Vec::new();
-            self.world.stop_walking(player, &mut facts);
-            self.send_facts(facts, None);
+            self.stop_reserved_walk(player);
         }
         true
     }
