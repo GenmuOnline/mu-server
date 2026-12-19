@@ -171,7 +171,6 @@ async fn deliver_late(link: &Link, played: &Played, flow: Flow) {
     let same = matches!(playing.as_ref(), Some(Playing::Active(current)) if Arc::ptr_eq(&current.progress, &played.progress))
         && !link.gone.is_cancelled();
     if !same {
-        link.outbox.close();
         return;
     }
     match flow {
@@ -400,12 +399,11 @@ impl Presence {
         };
         let publish_here = here && (!matches!(&lease, Lease::Drop(_)) || exact);
         let settled = self.settle_ground(lease, &plan, applied, publish_here).await;
-        if projected.is_none()
-            || !settled
-            || (applied && (!coherent || !inventory_matches))
-            || (!applied && projected == Some(false))
-        {
+        if projected.is_none() || !settled || (applied && (!coherent || !inventory_matches)) {
             invalidate_inventory(played);
+            return (Flow::Close(CloseReason::Refused), true);
+        }
+        if !applied && projected == Some(false) {
             return (Flow::Close(CloseReason::Refused), true);
         }
         (request.response(plan.wire_slot, plan.bytes, applied), applied)

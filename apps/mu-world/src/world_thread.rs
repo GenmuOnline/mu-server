@@ -565,6 +565,19 @@ impl Simulation {
     fn queue_movement(&mut self, player: PlayerId, movement: Movement, index: Option<u16>) {
         if self.ground_holds.contains_key(&player) {
             self.movements.release(player, 1);
+            let current = self.clients.get(&player).and_then(Client::connection);
+            if matches!(movement, Movement::Walk(_))
+                && current.is_some_and(|connection| index.is_none_or(|index| index == connection.index))
+                && let Some(position) = self.position(player)
+            {
+                self.send_facts(
+                    vec![Fact::WalkRefused {
+                        player,
+                        at: position.cell,
+                    }],
+                    None,
+                );
+            }
             return;
         }
         let Some(client) = self.clients.get(&player) else {

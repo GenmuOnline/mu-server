@@ -158,13 +158,21 @@ impl Simulation {
         self.next_ground_hold = self.next_ground_hold.checked_add(1)?;
         let ticket = self.next_ground_hold;
         self.ground_holds.insert(player, ticket);
-        if let Some(pending) = self.pending.remove(&player) {
+        let pending = self.pending.remove(&player);
+        let had_pending = pending.as_ref().is_some_and(|queue| {
+            queue
+                .iter()
+                .any(|movement| matches!(movement, super::Movement::Walk(_)))
+        });
+        if let Some(pending) = pending {
             self.movements.release(player, pending.len());
         }
         let was_walking = self.world.is_walking(player);
         let mut facts = Vec::new();
         self.world.stop_walking(player, &mut facts);
-        if was_walking && let Some(position) = self.position(player) {
+        if (was_walking || had_pending)
+            && let Some(position) = self.position(player)
+        {
             facts.push(Fact::Walking {
                 to: player,
                 who: player,
