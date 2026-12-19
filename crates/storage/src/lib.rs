@@ -10,6 +10,7 @@ mod items;
 mod operations;
 mod roles;
 mod sessions;
+mod vaults;
 mod world_changes;
 mod worlds;
 
@@ -33,6 +34,7 @@ pub use sessions::{
     AfterSave, CharacterPosition, Opening, PaidTravel, PositionSave, Recovery, SaveResult, Selection,
     SessionObservation, SessionToken, Takeover, TravelRecovery, TravelResult,
 };
+pub use vaults::{VaultLoad, VaultOpen, VaultPosition, VaultSelection, VaultSummary};
 pub use world_changes::WorldChanges;
 pub use worlds::{
     Announcement, ListedWorld, Presence, Renewal, RowProblem, RunId, UnreadableWorld, WorldAnnouncement, WorldId,

@@ -7,7 +7,7 @@ use crate::Database;
 use crate::characters::tests::{account, create};
 
 // SQLx refuses to start an existing installation if a released migration changes.
-const RELEASED: [(i64, &str); 7] = [
+const RELEASED: [(i64, &str); 8] = [
     (
         1,
         "2c3cfb59c96bfcd2b79a1a489f61fbf912521cc5afa14689a276e1468223275f6d65338eb3e36ae50bd9cc36c6c62173",
@@ -35,6 +35,10 @@ const RELEASED: [(i64, &str); 7] = [
     (
         7,
         "5af4a25b250a1d6ab0a68a068d124a529382423d3a381ab1cdc70ccd76b1e3a8424ed6211dc72887799f754e68cd7544",
+    ),
+    (
+        8,
+        "fa4cc51364d07a8b714853c6a4382da50271e295010d53536fd1d287f4546d873d44336bc5d6fbd5ce9b9318c76af3d1",
     ),
 ];
 
@@ -103,6 +107,38 @@ async fn an_upgrade_preserves_out_of_range_items_and_can_retry_after_correction(
         .await
         .expect("migration retry while the original pool is still open")
         .unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+async fn vault_migration_preserves_existing_account_selection(pool: PgPool) {
+    sqlx::migrate!("./migrations").run_to(7, &pool).await.unwrap();
+    let database = Database { pool: pool.clone() };
+    let owner = account(&database, "vaultold").await;
+    sqlx::query("UPDATE accounts SET selected_vault_position = 2 WHERE id = $1")
+        .bind(owner.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let table_was_absent: bool = sqlx::query_scalar("SELECT to_regclass('vaults') IS NULL")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(table_was_absent);
+
+    database.migrate().await.unwrap();
+
+    let selected: i16 = sqlx::query_scalar("SELECT selected_vault_position FROM accounts WHERE id = $1")
+        .bind(owner.0)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let vault_count: i64 = sqlx::query_scalar("SELECT count(*) FROM vaults WHERE account_id = $1")
+        .bind(owner.0)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(selected, 2);
+    assert_eq!(vault_count, 0);
 }
 
 #[sqlx::test]
