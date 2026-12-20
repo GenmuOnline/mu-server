@@ -14,13 +14,12 @@ falta registrar la huella de la copia de Windows 11.
 |---|---|
 | Acceso desde ambos originales con cuentas distintas | El operador confirmó ambos ingresos |
 | Aparición del segundo personaje | El operador detectó teleport indebido y confirmó que desapareció con el fix del PR #124 (`90d9af8`) |
-| Giro en reposo por la mirada | El operador detectó que no se reflejaba. El mensaje `18/7A` estaba sin implementar; [contrato y pruebas de la corrección](../2026-12-19-giro-en-reposo.md). Validación visual del nuevo cambio pendiente |
+| Giro por la mirada | El operador confirmó que con #127 se ve rotar el cuerpo desde la otra cuenta. La cabeza remota no sigue el cursor. La [evidencia de la compilación de referencia](../2026-12-19-giro-en-reposo.md#evidencia-y-límites) distingue el giro corporal que viaja por red de la animación que calcula cada cliente. |
 | Caminata y orientación en ambos sentidos, borde de vista y reingreso | Pendiente de registrar en este ensayo |
 | Reconexión, cuenta duplicada, avisos, teclado y recuperación | Pendiente de registrar con ambos originales |
 
-Estas observaciones no reemplazan los casos aún pendientes del recorrido.
-El operador pospuso la prueba del giro hasta contar con el PR WIP. El
-servidor de laboratorio recibió el cambio, pero no hay confirmación visual.
+Queda completar el recorrido en ambos sentidos y registrar cómo se ven el
+giro en reposo, la caminata posterior, el borde de vista y el reingreso.
 No se registran cuentas, contraseñas, direcciones reales ni nombres de los
 personajes del operador.
 

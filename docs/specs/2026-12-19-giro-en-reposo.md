@@ -1,7 +1,8 @@
 # Giro en reposo con el cliente original
 
-**Estado: WIP.** El operador pidió preparar el PR como borrador y retomar
-después la prueba visual con ambos originales. La etapa 2 sigue abierta.
+**Estado: WIP.** El operador confirmó que el giro corporal se ve desde la
+otra cuenta y observó que la cabeza remota no sigue el cursor. Queda la
+verificación del recorrido completo con ambos clientes originales.
 
 Completa la sincronización de movimiento de la etapa 2. Cuando el cliente
 original cambia de orientación estando quieto por la mirada del mouse, los
@@ -41,10 +42,15 @@ Exports del repack en revisión `7253ea15389320b68883d2711b1ee4d78a7ef161`:
 - [Retransmisión del GameServer](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/reconstructed/win32-vc6/protocol.cpp#L6805-L6846):
   agrega la identidad y avisa a los observadores, sin eco al autor.
 
-El paquete transmite orientación corporal y acción, no dos ángulos de cabeza.
-La animación fina de cabeza se interpola aparte en `0x505de0`. No se afirma
-que esta lectura agote todos los posibles mensajes de cabeza. Los ejemplos
-de protocolo se construyen desde el assembly; no son una captura de red.
+En el mismo emisor, el cursor fija los dos ángulos de destino de la cabeza
+del personaje propio (`0x59b1c2–0x59b287`). El envío de `18/7A` ocurre al
+cambiar de sector corporal (`0x59b4a0`) y lleva la dirección y la acción.
+El receptor aplica esa dirección al cuerpo. En el [paso de animación de
+la cabeza](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/client-research/mainexe-vmxp-c32bbd5f/decompiled/functions/00505de0_FUN_00505de0.asm#L863-L942),
+el observador genera localmente destinos ocasionales para la cabeza remota.
+El personaje propio interpola hacia los ángulos que fija su cursor. Eso
+explica que ambas vistas muestren el mismo giro del cuerpo y miradas
+distintas. Los ejemplos del protocolo se dedujeron del ensamblado.
 
 El GameServer no valida aquí la dirección ni la caminata activa. La nueva
 implementación aplica las condiciones de la rama emisora del cliente original
@@ -58,8 +64,11 @@ y mantiene la autoridad de movimiento del servidor.
 - [x] Presupuesto compartido, desconexión y conexión reemplazada.
 - [x] Orientación conservada al volver a seleccionar y al guardar.
 - [ ] Controles del proyecto y revisión del cambio.
-- [ ] Dos clientes originales: girar quietos en ambas direcciones, caminar
-  después, salir y volver a la vista, y volver a seleccionar personaje.
+- [x] Observación del operador: el giro corporal se ve desde la otra cuenta.
+- [ ] Completar el recorrido con dos clientes originales: girar quietos en
+  ambas direcciones, caminar después, salir y volver a la vista, y volver a
+  seleccionar personaje. Para comparar la mirada, mover el cursor dentro
+  del mismo sector corporal con el otro cliente quieto.
 
 Esta corrección no acredita por sí sola el cierre completo de la etapa 2.
 Los casos restantes de la [prueba manual](evidencia/etapa-2-windows.md) se
