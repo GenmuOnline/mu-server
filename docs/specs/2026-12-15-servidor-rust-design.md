@@ -171,8 +171,8 @@ Esquema en [`schema_draft.sql`](sql/schema_draft.sql), probado en PostgreSQL 18,
 | **1. La lista** | `mu-login`: consola, registro, `reload`, límites de conexión | El cliente ve la lista, elige y se conecta a la dirección que le dimos |
 | **2. Entrar y caminar** | `mu-world`, cuentas y personajes en PostgreSQL | Dos clientes se ven caminar en Lorencia. Prueba de carga con cifrado |
 | **3. Ítems** | Inventario, tiendas, baúl, comercio, guardado | Cortar la conexión o la base en cualquier paso no crea ni pierde nada |
-| **4. Combate** | Monstruos, habilidades, grupos y [tasas de XP y botín](planes/stage-4-monster-rewards.md). Rust aplica las fórmulas del perfil y las tasas fijas en TOML. | Paridad con el 1.02i de referencia y prueba de carga con monstruos |
-| **5. Sistemas y eventos** | Mezclas, misiones, gremios, Blood Castle, Devil Square y lo propio de MyDll. La entrega de eventos incluye [ventanas de tasas y condiciones en MUna](planes/stage-4-monster-rewards.md#eventos-de-tasas-y-muna-en-etapa-5). | Cada uno, completo, de la entrada al premio |
+| **4. Combate** | Monstruos, habilidades, grupos y [tasas de XP y botín](planes/stage-4-monster-rewards.md). El daño en Rust, la fórmula base de XP en Lua. Rust valida las contribuciones y aplica una vez la tasa fija resuelta en TOML. | Paridad con el 1.02i de referencia y prueba de carga con monstruos |
+| **5. Sistemas y eventos** | Mezclas, misiones, gremios, Blood Castle, Devil Square y lo propio de MyDll, de a uno. La entrega de eventos incluye [ventanas de tasas en TOML y condiciones en MUna](planes/stage-4-monster-rewards.md#eventos-de-tasas-y-muna-en-etapa-5). | Cada uno, completo, de la entrada al premio |
 | **6. Abrir** | Respaldos, administración y prueba larga con gente | Se puede dejar prendido, y un respaldo se restauró en una máquina limpia |
 
 Cada etapa tiene su propio plan, que se escribe al llegar. El de la primera ya está: [La lista de mundos](planes/2026-12-15-etapa-1-lista-de-mundos.md). El de la segunda también: [Entrar y caminar](planes/2026-12-16-etapa-2-entrar-y-caminar.md).
