@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use game::{Cell, Direction, Fact, GroundSighting, PlayerId, World};
 use protocol::profiles::WriteError;
-use protocol::profiles::webzen_1_02i::game::{
+use protocol::profiles::custom_1_02_09::game::{
     GroundItemsAppear, GroundItemsAppearItem, GroundItemsDisappear, GroundItemsDisappearItem,
 };
 use protocol::{Packet, TextEncoding};

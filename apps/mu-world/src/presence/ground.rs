@@ -3,7 +3,7 @@ use std::sync::Arc;
 use game::Cell;
 use game::inventory::{CharacterSlot, Grid, Size};
 use game::items::ItemInstance;
-use protocol::profiles::webzen_1_02i::game::{DropItem, DropItemResult, PickUpItem, PickUpResult};
+use protocol::profiles::custom_1_02_09::game::{DropItem, DropItemResult, PickUpItem, PickUpResult};
 use runtime::{CloseReason, Flow};
 use storage::{
     GroundItem, GroundLocation, GroundOperation, GroundReconciliation, GroundTransfer, InventoryOutcome,
