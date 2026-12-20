@@ -23,13 +23,35 @@ Un permiso en la cuenta: atributo, valor, desde y hasta (`account_grants` en [`s
 
 - Vale para todos los personajes de la cuenta. Al entrar se suma a sus atributos, y se quita solo al vencer.
 - `vip` abre la puerta. La experiencia, la caída u otra ventaja son otros atributos.
-- **Diferencia con OpenMU:** cada permiso tiene también fecha de inicio. En OpenMU, dos VIP 1 de 30 días a la vez dan VIP 2 por 30 días. Acá, renovar agrega uno que empieza cuando termina el anterior: son 60 días de VIP 1. Comprobado en la base.
+- **Renovación de un mismo paquete.** Cada permiso tiene fecha de inicio. La prueba del esquema en borrador comprueba que renovar un VIP de 30 días antes de su vencimiento da 60 días seguidos con el mismo beneficio. En OpenMU, dos concesiones simultáneas de VIP 1 aportan VIP 2 durante el período que comparten.
 
 ```toml
 # worlds/vip.toml: sample data
 name     = "VIP"
 requires = { vip = 1 }
 ```
+
+### Beneficios por mundo
+
+**Propuesta.** VIP es un nombre para paquetes configurables. La concesión de cuenta tiene una clave estable, origen y vigencia. El alcance indica en qué mundos rige. El mundo resuelve por separado el permiso de entrada y los beneficios de juego. El mismo derecho puede aportar XP en un mundo y abrir una puerta en otro. La regla de renovación consecutiva de la membresía sigue descrita en [VIP](#vip).
+
+#### Catálogo de paquetes VIP
+
+El administrador elige cuántos paquetes ofrece mediante una lista en TOML. La generación puede declarar un catálogo base, el perfil de juego puede adaptarlo y cada mundo puede sobrescribirlo. Si se omite la lista, se hereda el catálogo. Una lista presente lo reemplaza y una lista vacía deja al mundo sin paquetes VIP. Cada paquete tiene una clave estable, un nombre visible y los efectos o permisos que ese mundo le asigna. El orden de la lista no le da jerarquía. Si el mundo exige un rango o paquete para entrar, lo declara expresamente. Los derechos ausentes del catálogo local conservan su vigencia y se pueden usar en otros mundos donde correspondan.
+
+Por ejemplo, un perfil 1.02i puede ofrecer solo `gold`, que da XP ×1,20 y acceso a su canal. Un mundo del mismo perfil puede ofrecer también `hunter`, que da un bono de caída. Si una cuenta tiene ambos derechos vigentes y aplicables en ese mundo, recibe los dos efectos durante el cruce de fechas. Al vencer `hunter`, conserva `gold`. Si renueva `gold`, la nueva vigencia empieza al terminar la anterior. Si el administrador quiere otorgar otra concesión de `gold` en paralelo, el mundo debe permitir ese solapamiento expresamente y declarar cómo resuelve cada efecto compartido.
+
+#### Resolución de efectos
+
+| Configuración del mundo | Ejemplo |
+|---|---|
+| Tabla de rangos en TOML | Gold durante 30 días concede XP ×1,20 y permite entrar en el mundo que exige ese rango. |
+| Buff temporal | Un consumible concede durante 30 minutos XP ×1,25 y multiplica por 1,10 la probabilidad de que un monstruo deje un ítem. Una tasa del 20 % pasa al 22 %. El reparto de piezas dentro del grupo, las cajas y los premios tienen sus propios efectos. |
+| Regla condicional de MUna | Un mundo aplica un bono del catálogo si el jugador tiene Gold vigente y está activo el festival. Otro mundo puede resolver los mismos derechos con su tabla fija. |
+
+PostgreSQL es la fuente de los derechos confirmados. `mu-world` resuelve los efectos vigentes al entrar, al cambiar una concesión, al empezar o vencer un intervalo, al cambiar una condición de la regla o al publicar una revisión. Cada recompensa consulta esa vista y su próximo vencimiento. MUna puede proponer efectos tipados o sus parámetros permitidos. Rust valida su alcance, límite y acumulación, y aplica la recompensa. La presentación del buff depende de los avisos o íconos que soporte el perfil.
+
+La acumulación entre fuentes distintas se define por efecto. Se puede elegir el mayor bono o una combinación con tope. Quedan por acordar los límites, la atribución del botín de grupo, la duración en tiempo real o jugado para cada modalidad y qué pasa si un derecho vence dentro de un mundo que lo exige. El [esquema de `account_grants`](sql/schema_draft.sql) sigue en borrador. La forma persistente y cualquier migración requieren revisión. [Etapas de integración](planes/2026-12-18-muna.md#beneficios-por-mundo)
 
 ### A futuro: canal con tiempo
 Usa el mismo permiso, así que **no hay que rehacer nada**. Se agregan dos cosas:

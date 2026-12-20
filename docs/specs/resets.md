@@ -14,6 +14,18 @@ Decisiones del 16 de diciembre de 2026. Actualización del 18 de diciembre para 
 
 El [registro de MUna](muna.md#comandos-de-jugador) propone cómo atender `/reset` sin duplicar la regla del NPC. La [prueba con cuatro mundos](evidencia/resets-mundos-rapidos.md) separa las garantías ya decididas del diseño de persistencia propuesto.
 
+## Activación por mundo
+
+El adaptador de `mu-world` decide la activación del sistema. La generación aporta las clases, sus bases y el perfil que puede comunicar los cambios del reset. Cada mundo habilita su comando y sus alias, la entrada por NPC y el módulo que ejecuta la política. Los accesos habilitados comparten la misma operación. Al desactivar el reset en un mundo, quedan fuera de servicio todas sus entradas.
+
+| Mundo de ejemplo | Generación | Regla |
+|---|---|---|
+| S1 Fast | Season 1 | Reset habilitado mediante `reset-fast.luau`. |
+| S1 Vanilla | Season 1 | Reset desactivado. |
+| S2 Vanilla | Season 2 | Reset desactivado. |
+
+La activación se plantea para el adaptador. `on_reset` ya se prueba en MUna como biblioteca. Season 2 es un ejemplo futuro. La prueba de aislamiento puede empezar con dos mundos de Season 1. Los mundos que compartan personajes requieren una política de admisión para personajes con resets previos si uno busca una experiencia vanilla. [Plan del adaptador](planes/2026-12-18-muna.md#registro-de-funciones-y-comandos)
+
 ## Reset dentro del juego
 
 El personaje puede pedir `/reset` o hablar con el NPC. Ambos accesos mantienen la identidad del personaje, la sesión y la conexión. El [listener de M2](#el-contrato) puede solicitar un traslado dentro del juego.
