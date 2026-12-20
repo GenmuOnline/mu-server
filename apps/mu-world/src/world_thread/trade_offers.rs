@@ -1,5 +1,5 @@
 use game::PlayerId;
-use protocol::{Packet, profiles::webzen_1_02i::game as wire};
+use protocol::{Packet, profiles::custom_1_02_09::game as wire};
 use runtime::Outbox;
 use tokio::sync::oneshot;
 

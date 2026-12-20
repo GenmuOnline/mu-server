@@ -252,7 +252,7 @@ fn an_item_move_without_encryption_is_ignored() {
 
 #[test]
 fn trade_zen_requires_its_offer_marker_and_exact_length() {
-    use protocol::profiles::webzen_1_02i::game::TradeZenOffer;
+    use protocol::profiles::custom_1_02_09::game::TradeZenOffer;
 
     let wrong_marker = packet_of(&[0xc1, 8, 0x3a, 1, 1, 0, 0, 0]).unwrap();
     assert_eq!(TradeZenOffer::read(&wrong_marker), Ok(None));
@@ -262,7 +262,7 @@ fn trade_zen_requires_its_offer_marker_and_exact_length() {
 
 #[test]
 fn trade_zen_responses_use_distinct_markers() {
-    use protocol::profiles::webzen_1_02i::game::{TradePeerZen, TradeZenResult};
+    use protocol::profiles::custom_1_02_09::game::{TradePeerZen, TradeZenResult};
 
     let result = packet_of(&[0xc1, 4, 0x3a, 0]).unwrap();
     assert_eq!(TradeZenResult::read(&result), Ok(None));

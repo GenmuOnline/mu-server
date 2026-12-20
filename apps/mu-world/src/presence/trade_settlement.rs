@@ -136,10 +136,10 @@ impl PreparedTradeOperation {
 
 fn receipt_packets(state: &CharacterInventory, outcome: &InventoryOutcome) -> Option<Vec<protocol::Packet>> {
     let zen = u32::try_from(state.zen).ok()?;
-    let balance = protocol::profiles::webzen_1_02i::game::ZenBalance { zen }
+    let balance = protocol::profiles::custom_1_02_09::game::ZenBalance { zen }
         .write()
         .ok()?;
-    let result = protocol::profiles::webzen_1_02i::game::TradeResult {
+    let result = protocol::profiles::custom_1_02_09::game::TradeResult {
         result: match outcome {
             InventoryOutcome::Applied { .. } => 1,
             InventoryOutcome::Rejected(storage::InventoryRejection::SlotOccupied) => 2,

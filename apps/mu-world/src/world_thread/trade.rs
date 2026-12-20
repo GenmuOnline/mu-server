@@ -373,7 +373,7 @@ impl Simulation {
         {
             return false;
         }
-        let Ok(packet) = (protocol::profiles::webzen_1_02i::game::TradeInvitation {
+        let Ok(packet) = (protocol::profiles::custom_1_02_09::game::TradeInvitation {
             name: reservation.people[0].name.clone(),
         })
         .write(self.limits.text_encoding) else {
@@ -414,7 +414,7 @@ impl Simulation {
             return;
         };
         let person = &invitation.people[1];
-        let packet = protocol::profiles::webzen_1_02i::game::TradeAnswerResult {
+        let packet = protocol::profiles::custom_1_02_09::game::TradeAnswerResult {
             result: 0,
             name: person.name.clone(),
             level: person.level,
@@ -429,7 +429,7 @@ impl Simulation {
     }
 
     pub(super) fn trade_result(&self, players: [PlayerId; 2], result: u8) {
-        let Ok(packet) = (protocol::profiles::webzen_1_02i::game::TradeResult { result }).write() else {
+        let Ok(packet) = (protocol::profiles::custom_1_02_09::game::TradeResult { result }).write() else {
             return;
         };
         for player in players {
@@ -499,7 +499,7 @@ impl Simulation {
         let Some(target) = self.clients.get(&peer) else {
             return false;
         };
-        if let Ok(packet) = (protocol::profiles::webzen_1_02i::game::TradeAnswerResult {
+        if let Ok(packet) = (protocol::profiles::custom_1_02_09::game::TradeAnswerResult {
             result,
             name: target.name.clone(),
             level: 0,
@@ -550,7 +550,7 @@ impl Simulation {
         reservation: Option<&TradeReservation>,
         result: u8,
     ) {
-        let Ok(result) = (protocol::profiles::webzen_1_02i::game::TradeResult { result }).write() else {
+        let Ok(result) = (protocol::profiles::custom_1_02_09::game::TradeResult { result }).write() else {
             return;
         };
         for (side, player) in players.into_iter().enumerate() {
@@ -558,7 +558,7 @@ impl Simulation {
             if let Some((inventory, zen)) = reservation.and_then(|reservation| reservation.restore[side].as_ref()) {
                 packets.push(inventory.clone());
                 packets.extend(
-                    (protocol::profiles::webzen_1_02i::game::ZenBalance { zen: *zen })
+                    (protocol::profiles::custom_1_02_09::game::ZenBalance { zen: *zen })
                         .write()
                         .ok(),
                 );
@@ -609,7 +609,7 @@ impl Simulation {
 
     fn acceptance_packets(&self, reservation: &TradeReservation) -> Option<[protocol::Packet; 2]> {
         let packet = |person: &crate::presence::TradePerson| {
-            protocol::profiles::webzen_1_02i::game::TradeAnswerResult {
+            protocol::profiles::custom_1_02_09::game::TradeAnswerResult {
                 result: 1,
                 name: person.name.clone(),
                 level: person.level,
