@@ -84,3 +84,25 @@ async fn startup_upgrades_an_existing_installation_only_once(pool: PgPool) {
     assert_preserved_rows(&pool).await;
     assert_eq!(installation_times(&pool, MIGRATIONS.iter().len()).await, upgraded);
 }
+
+#[sqlx::test]
+async fn startup_refuses_a_registered_footprint_change_before_announcement(pool: PgPool) {
+    MIGRATIONS.run(&pool).await.expect("migrate");
+    sqlx::query(
+        "INSERT INTO inventory_catalog_layouts (definition, width, height, client_group, client_number)
+         VALUES ('kris', 2, 2, 0, 0)",
+    )
+    .execute(&pool)
+    .await
+    .expect("record a different footprint from another world");
+
+    let mut running = start("catalog-footprint", Some(&url_of(&pool)));
+    assert!(!wait_for_exit(&mut running).success());
+    let error = read_stderr(&mut running);
+    assert!(
+        error.contains(r#"item definition "kris" has a different footprint"#),
+        "{error}"
+    );
+    super::assert_refuses_tcp(running.address);
+    assert!(super::world_0(&super::database_of(&pool).await).await.is_none());
+}

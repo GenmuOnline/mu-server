@@ -5,15 +5,8 @@ use super::InventoryParticipant;
 use crate::StorageError;
 use crate::error::classify;
 
-pub(super) async fn lock(
-    connection: &mut PgConnection,
-    participants: &[InventoryParticipant],
-    owners: &[i64],
-) -> Result<bool, StorageError> {
-    let mut selections = Selections::new(participants);
-    if selections.characters != owners {
-        return Ok(false);
-    }
+pub(super) async fn lock(connection: &mut PgConnection, mut selections: Selections) -> Result<bool, StorageError> {
+    let owners = selections.characters.as_slice();
     // Session changes also lock the world or account before locking the session.
     selections.worlds = lock_worlds(connection, &selections).await?;
     lock_accounts(connection, owners).await?;
@@ -30,7 +23,7 @@ pub(super) async fn lock(
     Ok(characters == owners)
 }
 
-struct Selections {
+pub(super) struct Selections {
     tokens: Vec<Uuid>,
     runs: Vec<Uuid>,
     characters: Vec<i64>,
@@ -38,7 +31,7 @@ struct Selections {
 }
 
 impl Selections {
-    fn new(participants: &[InventoryParticipant]) -> Self {
+    pub(super) fn for_owners(participants: &[InventoryParticipant], owners: &[i64]) -> Option<Self> {
         let mut selections = Self {
             characters: Vec::new(),
             runs: Vec::new(),
@@ -52,7 +45,7 @@ impl Selections {
             selections.runs.push(participant.run.0);
             selections.tokens.push(participant.token.0);
         }
-        selections
+        (selections.characters == owners).then_some(selections)
     }
 }
 

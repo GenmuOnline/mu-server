@@ -11,14 +11,14 @@ use protocol::profiles::custom_1_02_09::game::{
 use protocol::profiles::{ReadError, WriteError};
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow};
-use storage::{AccountForLogin, AccountId, Creation, Database, Deletion, StorageError, StoredInventory};
+use storage::{AccountForLogin, AccountId, Creation, Database, Deletion, ItemSlot, StorageError, StoredInventory};
 use tracing::error;
 
 use crate::character_inventory::{CharacterInventory, InventoryLoadError};
 use crate::config::Config;
 use crate::login::LoginService;
 use crate::presence::CreationFailure;
-use crate::profile::name_fits;
+use crate::profile::{EMPTY_APPEARANCE, name_fits};
 
 use self::classes::Classes;
 use self::replies::{CreationReply, list_packet};
@@ -80,21 +80,22 @@ impl CharacterService {
                     .iter()
                     .position(|inventory| inventory.character == character.id)?;
                 let inventory = inventories.swap_remove(position);
-                Some((character, self.list_equipment(inventory)?))
+                Some((character, self.equipment_preview(inventory)))
             })
             .collect();
         reply(list_packet(characters, highest, self.encoding))
     }
 
-    fn list_equipment(&self, stored: StoredInventory) -> Option<[u8; 17]> {
+    fn equipment_preview(&self, mut stored: StoredInventory) -> [u8; 17] {
         let character = stored.character;
+        stored.items.retain(|item| matches!(item.slot, ItemSlot::Equipment(_)));
         let equipment = (|| {
             let inventory = CharacterInventory::load(self.catalog.clone(), stored)?;
             Ok::<_, InventoryLoadError>(crate::profile::items::list_equipment(&inventory.equipment()?)?)
         })();
         equipment
             .inspect_err(|error| error!(?character, %error, "cannot list character equipment"))
-            .ok()
+            .unwrap_or(EMPTY_APPEARANCE)
     }
 
     pub(crate) async fn create(&self, session: &CharacterSession<'_>, packet: &Packet) -> Flow {

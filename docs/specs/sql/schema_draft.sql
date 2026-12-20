@@ -1,6 +1,6 @@
 -- Draft schema for PostgreSQL 18, explained in ../base-de-datos.md.
 
--- Accounts, roles, worlds, characters, sessions, items, options, operations and history come from migrations.
+-- Accounts, roles, worlds, characters, sessions, items, catalog layouts, options, operations and history come from migrations.
 
 -- Valid grants of the same attribute add up, so a renewal starts when the previous one ends.
 CREATE TABLE account_grants (

@@ -118,11 +118,15 @@ La generación carga [items.toml](../../generations/season-1/content/items.toml)
 
 La recarga de contenido con `Generation::reload_items` prepara un catálogo y sus bonos de durabilidad juntos. Si falla, siguen vigentes ambos anteriores. Por precaución se protege cada clave ya publicada. Reducir opciones o niveles admitidos, quitar una clave, cambiar su geometría o representación o reducir la durabilidad máxima en un nivel u opción ya admitidos requiere una migración coordinada. Al cargar equipo reparable, el catálogo comprueba su durabilidad actual contra el máximo calculado del ejemplar. Las flechas usan el byte como cantidad y Dark Raven como vida. La API de contenido se prueba sin abrir una consola de administración.
 
+Al arrancar, cada `mu-world` coteja su catálogo con `inventory_catalog_layouts` antes de iniciar la simulación o anunciarse. PostgreSQL conserva la huella y la identidad de cliente (grupo, número y nivel fijo, cuando lo hay) por clave de definición. Un cambio en esos valores o una clave de un ejemplar guardado que falte en el catálogo impide el arranque e identifica la clave. Las definiciones nuevas se registran juntas en una transacción que serializa este paso entre mundos. Los requisitos de uso siguen en el catálogo.
+
+En una instalación existente, detener los mundos que comparten la base. Hacer el primer arranque con el catálogo desplegado que ya usa esa base antes de introducir cambios de contenido. Ese arranque establece el registro de referencia. La migración 0005 comprueba que las filas de `items` tengan un lugar de equipo entre 0 y 11 o un lugar de mochila entre 0 y 63. Si hay una fila fuera de esos límites, la migración falla y conserva los datos. Corregir su lugar con el mundo detenido y volver a arrancar. Si se necesita cambiar una huella o identidad ya registrada, detener todos los mundos que comparten la base y migrar los ejemplares afectados junto con las huellas e identidades registradas antes de volver a arrancar con el catálogo nuevo.
+
 Para agregar una definición en mundos con contenedores compartidos se sigue este orden.
 
 1. Mantener deshabilitada la entrega del ítem. Instalar la ampliación en cada mundo que pueda abrir el contenedor.
 2. Comprobar con `check_compatible_with` que cada consumidor entienda todas las claves, variantes, dimensiones y opciones que puede entregar el emisor. Repetir en sentido inverso si ambos entregan objetos.
-3. Habilitar la entrega cuando todos los consumidores sean compatibles. Antes de abrir o reemplazar un contenedor compartido, validar las filas con `validate_shared_container` contra el catálogo de referencia. Rechazar la operación entera si falla alguna. La prueba de dos generaciones usa un baúl en memoria. La conexión de esa verificación con un baúl persistente corresponde a la tarea 16.
+3. Arrancar con el catálogo ampliado en todos los mundos antes de habilitar la entrega, incluso si llega por equipo inicial. Si ya existe un ejemplar con la clave nueva, un mundo con el catálogo anterior rechaza el arranque o, si seguía en ejecución, rechaza cargar el inventario que contiene ese ejemplar. Antes de abrir o reemplazar un contenedor compartido, validar las filas con `validate_shared_container` contra el catálogo de referencia. Rechazar la operación entera si falla alguna. La prueba de dos generaciones usa un baúl en memoria. La conexión de esa verificación con un baúl persistente corresponde a la tarea 16.
 
 ## Equipo al crear un personaje
 
@@ -191,3 +195,7 @@ Este paso de [MUna](https://github.com/GenmuOnline/mu-server/pull/116) solamente
 | `ring_of_warrior_80` | 2 | 32 | 80 |
 
 El nombre de la variante ya indica qué se entrega. El nivel de mejora del ejemplar queda en cero. La regla de MyDLL para equipar el tipo en los lugares 10 y 11 exige nivel 94. Es independiente del control al tirarlo. [Evidencia y referencias](evidencia/etapa-3.md#anillos-del-guerrero). Las recompensas al tirar un anillo quedan pendientes.
+
+## Equipo al volver a entrar
+
+Si suben los requisitos de nivel o atributos, el personaje conserva el ejemplar equipado en su ranura al entrar o recuperar el inventario desde la base, incluso con la mochila llena. La restauración comprueba el catálogo, la ranura, la clase, la vida del compañero y la combinación de las manos. Equipar un ítem aplica los requisitos vigentes, incluso si el mismo personaje lo llevaba puesto antes. El alta de personajes valida sus equipos iniciales con esos mismos requisitos.

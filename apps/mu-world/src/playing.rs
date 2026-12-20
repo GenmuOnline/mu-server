@@ -177,7 +177,7 @@ impl PlayingService {
             .ok_or(Flow::Close(CloseReason::Refused))?;
         let inventory = (|| {
             let state = CharacterInventory::load(self.catalog.clone(), stored)?;
-            let equipped = state.checked_equipment(character)?;
+            let equipped = state.restored_equipment(character)?;
             let packet = state.packet()?;
             let equipment = appearance_equipment(&equipped)?;
             let zen = state.zen;

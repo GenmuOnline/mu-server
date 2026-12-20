@@ -174,7 +174,7 @@ impl Presence {
                 let stored = inventories.into_iter().find(|i| i.character == played.character.id)?;
                 let unchanged = state.matches(&stored);
                 let latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
-                latest.checked_equipment(&played.character).ok()?;
+                latest.restored_equipment(&played.character).ok()?;
                 self.refresh_equipment(played, &state, &latest)?;
                 *state = latest;
                 Some(match outcome {
