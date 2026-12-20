@@ -2,7 +2,7 @@
 
 use bytes::BytesMut;
 use protocol::profiles::ReadError;
-use protocol::profiles::webzen_1_02i::game::{Chat, ClientMessage, Login, Moved, Walk, read};
+use protocol::profiles::custom_1_02_09::game::{Chat, ClientMessage, Login, Moved, Walk, read};
 use protocol::{Packet, TextEncoding};
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -189,7 +189,7 @@ fn a_facing_that_does_not_fit_half_a_byte_is_not_written() {
 
 #[test]
 fn a_keepalive_reports_the_client_tick_and_character_speeds() {
-    use protocol::profiles::webzen_1_02i::game::{self, ClientMessage, Keepalive};
+    use protocol::profiles::custom_1_02_09::game::{self, ClientMessage, Keepalive};
 
     let packet = packet_of(&[0xC3, 12, 0x0E, 0, 0x6A, 0xCC, 0, 1, 0x28, 3, 0x68, 2]).unwrap();
     assert_eq!(
@@ -204,7 +204,7 @@ fn a_keepalive_reports_the_client_tick_and_character_speeds() {
 
 #[test]
 fn a_ping_reply_is_read_in_clear_with_no_body() {
-    use protocol::profiles::webzen_1_02i::game::{self, ClientMessage, PingReply};
+    use protocol::profiles::custom_1_02_09::game::{self, ClientMessage, PingReply};
 
     let captured = [0xC1, 3, 0x71];
     let packet = protocol::cipher::Inbound::new()
@@ -219,7 +219,7 @@ fn a_ping_reply_is_read_in_clear_with_no_body() {
 
 #[test]
 fn a_ping_reply_with_a_body_is_refused() {
-    use protocol::profiles::webzen_1_02i::game::PingReply;
+    use protocol::profiles::custom_1_02_09::game::PingReply;
 
     let packet = packet_of(&[0xC1, 4, 0x71, 0]).unwrap();
     assert!(PingReply::read(&packet).is_err());
@@ -227,7 +227,7 @@ fn a_ping_reply_with_a_body_is_refused() {
 
 #[test]
 fn a_delete_request_reads_the_personal_code_without_the_login_xor() {
-    use protocol::profiles::webzen_1_02i::game::DeleteCharacter;
+    use protocol::profiles::custom_1_02_09::game::DeleteCharacter;
 
     let packet = packet_of(b"\xC1\x18\xF3\x02Tester\0\0\0\0example987").unwrap();
     let request = DeleteCharacter::read(&packet, TextEncoding::Ascii).unwrap().unwrap();
@@ -237,7 +237,7 @@ fn a_delete_request_reads_the_personal_code_without_the_login_xor() {
 
 #[test]
 fn an_item_move_without_encryption_is_ignored() {
-    use protocol::profiles::webzen_1_02i::game;
+    use protocol::profiles::custom_1_02_09::game;
 
     let body = [0, 0x15, 0x21, 0x0B, 0x2C, 0, 0, 0x70, 0, 0, 3];
     let clear = Packet::short(0x24, &body).unwrap();

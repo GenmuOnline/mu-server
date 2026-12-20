@@ -4,7 +4,7 @@ Revisión del 2026-12-17. La captura permite comprobar el inventario de entrada.
 
 ## Inventario al entrar
 
-[Captura de entrada](../../../tests/fixtures/gameserver/server-inventory-f310.hex) del 2026-10-30 y [lectura del cliente](gameserver.md#f3-10-el-inventario--cable). La cabecera lógica es `C2 01 2E F3 10 25`. El paquete viaja cifrado como C4, incluso vacío. La [descripción del protocolo](../../../protocols/webzen-1.02i/game/inventory.toml) ya admite entradas de ocho bytes.
+[Captura de entrada](../../../tests/fixtures/gameserver/server-inventory-f310.hex) del 2026-10-30 y [lectura del cliente](gameserver.md#f3-10-el-inventario--cable). La cabecera lógica es `C2 01 2E F3 10 25`. El paquete viaja cifrado como C4, incluso vacío. La [descripción del protocolo](../../../protocols/custom-1.02.09/game/inventory.toml) ya admite entradas de ocho bytes.
 
 | Verificación en la captura descifrada | Resultado |
 |---|---|

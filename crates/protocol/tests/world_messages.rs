@@ -1,6 +1,6 @@
 use protocol::profiles::WriteError;
-use protocol::profiles::webzen_1_02i::MAX_CHARACTER_NAME_BYTES;
-use protocol::profiles::webzen_1_02i::game::{
+use protocol::profiles::custom_1_02_09::MAX_CHARACTER_NAME_BYTES;
+use protocol::profiles::custom_1_02_09::game::{
     CharacterList, CharacterListCharacter, Chat, ClientMessage, Notice, PlayersAppear, ZenBalance, read,
 };
 use protocol::{Packet, TextEncoding};
@@ -165,7 +165,7 @@ fn fixture_bytes(fixture: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
 
 #[test]
 fn character_creation_writes_the_mydll_layout_with_empty_equipment() {
-    use protocol::profiles::webzen_1_02i::game::CreateCharacterResult;
+    use protocol::profiles::custom_1_02_09::game::CreateCharacterResult;
 
     let created = CreateCharacterResult {
         result: 1,
@@ -182,7 +182,7 @@ fn character_creation_writes_the_mydll_layout_with_empty_equipment() {
 
 #[test]
 fn the_inventory_keeps_the_long_encrypted_header_when_empty() {
-    use protocol::profiles::webzen_1_02i::game::Inventory;
+    use protocol::profiles::custom_1_02_09::game::Inventory;
 
     let empty = Inventory { items: vec![] }.write().unwrap();
     assert_eq!(empty.as_bytes(), [0xC4, 0, 6, 0xF3, 0x10, 0]);
@@ -190,7 +190,7 @@ fn the_inventory_keeps_the_long_encrypted_header_when_empty() {
 
 #[test]
 fn the_inventory_reads_the_item_slots_from_the_capture() {
-    use protocol::profiles::webzen_1_02i::game::Inventory;
+    use protocol::profiles::custom_1_02_09::game::Inventory;
 
     let fixture = include_str!("../../../tests/fixtures/gameserver/server-inventory-f310.hex");
     let captured = fixture_bytes(fixture).unwrap();
@@ -205,7 +205,7 @@ fn the_inventory_reads_the_item_slots_from_the_capture() {
 
 #[test]
 fn client_settings_ignore_the_nine_padding_bytes_sent_by_the_client() {
-    use protocol::profiles::webzen_1_02i::game::{ClientSettings, SaveClientSettings};
+    use protocol::profiles::custom_1_02_09::game::{ClientSettings, SaveClientSettings};
 
     let settings = [0, 41, 48, 22, 0, 0, 0, 0, 0, 47, 9, 0, 4, 8, 4];
     let mut body = vec![0x30];
@@ -228,7 +228,7 @@ fn client_settings_ignore_the_nine_padding_bytes_sent_by_the_client() {
 
 #[test]
 fn client_settings_with_more_than_the_documented_padding_are_refused() {
-    use protocol::profiles::webzen_1_02i::game::SaveClientSettings;
+    use protocol::profiles::custom_1_02_09::game::SaveClientSettings;
 
     let mut body = vec![0x30];
     body.extend([0; 25]);
@@ -239,7 +239,7 @@ fn client_settings_with_more_than_the_documented_padding_are_refused() {
 
 #[test]
 fn creation_writes_the_equipped_preview_in_dataserver_slot_order() {
-    use protocol::profiles::webzen_1_02i::game::CreateCharacterResult;
+    use protocol::profiles::custom_1_02_09::game::CreateCharacterResult;
 
     let mut equipment = vec![0xFF; 24];
     equipment[..2].copy_from_slice(&[0x20, 0]);
@@ -260,7 +260,7 @@ fn creation_writes_the_equipped_preview_in_dataserver_slot_order() {
 
 #[test]
 fn the_inventory_reencodes_all_captured_item_records_in_order() {
-    use protocol::profiles::webzen_1_02i::game::Inventory;
+    use protocol::profiles::custom_1_02_09::game::Inventory;
 
     let fixture = include_str!("../../../tests/fixtures/gameserver/server-inventory-f310.hex");
     let captured = fixture_bytes(fixture).unwrap();

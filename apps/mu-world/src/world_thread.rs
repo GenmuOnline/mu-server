@@ -424,7 +424,7 @@ impl Simulation {
     }
 
     fn show_equipment(&mut self, player: PlayerId, equipment: [u8; 17], changes: Vec<[u8; 7]>) {
-        use protocol::profiles::webzen_1_02i::game::EquipmentShown;
+        use protocol::profiles::custom_1_02_09::game::EquipmentShown;
         let Some(client) = self.clients.get_mut(&player) else {
             return;
         };

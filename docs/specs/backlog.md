@@ -2,7 +2,7 @@
 
 El proyecto tiene dos objetivos a futuro. Un administrador podrá elegir una temporada original de Webzen o armar un mundo propio combinando contenido y sistemas de varias temporadas. Ambos caminos usan el mismo núcleo de juego.
 
-**Punto de partida.** Hoy hay una generación, `season-1`, y un [perfil de protocolo](../protocols/webzen-1.02i/README.md), `webzen-1.02i`. El [repack de referencia](historia-de-las-versiones.md#dónde-está-lo-nuestro) combina un GameServer 1.00.18, un cliente 1.02 y cambios de MyDLL. Su nombre de carpeta no acredita una Season 1 completa de Webzen. [La prueba con clientes reales](evidencia/etapa-2-windows.md) sigue siendo necesaria.
+**Punto de partida.** Hoy hay una generación, `season-1`, y un [perfil de protocolo](../protocols/custom-1.02.09/README.md), `custom-1.02.09`. El [repack de referencia](historia-de-las-versiones.md#dónde-está-lo-nuestro) combina un GameServer 1.00.18, un cliente 1.02 y cambios de MyDLL. Su nombre de carpeta no acredita una Season 1 completa de Webzen. [La prueba con clientes reales](evidencia/etapa-2-windows.md) sigue siendo necesaria.
 
 ## 1. Temporadas originales de Webzen
 
@@ -50,7 +50,7 @@ Si el cliente original carece de un recurso o mensaje necesario, se elige un cli
 
 **Decisión de formato propuesta.** La generación selecciona los perfiles admitidos. Dentro de cada perfil, cada mensaje declara longitud, posiciones, ancho, orden de bytes y espacios reservados. Se respetan los huecos del formato existente. En mensajes propios se proponen campos consecutivos por defecto y una declaración explícita de cualquier reserva, incluido qué se escribe y qué se acepta al leer. Un cambio incompatible requiere otra versión del mensaje. Nunca se vuelca una estructura de memoria directamente a la red.
 
-El [estudio de paquetes](paquetes.md) y las definiciones de [Keepalive](../../protocols/webzen-1.02i/game/keepalive.toml) y [EnterWorld](../../protocols/webzen-1.02i/game/enter-world.toml) muestran huecos en posiciones concretas. En OpenMU hay enteros de cuatro bytes que empiezan en [34 para el contador de acceso](https://github.com/MUnique/OpenMU/blob/9822410f27c748290bd44315a18b5acea1a034ef/src/Network/Packets/ClientToServer/ClientToServerPackets.xml#L96-L132) y en [5 para el precio de tienda](https://github.com/MUnique/OpenMU/blob/9822410f27c748290bd44315a18b5acea1a034ef/src/Network/Packets/ClientToServer/ClientToServerPackets.xml#L315-L332). Una opción global de alineación perdería esa información.
+El [estudio de paquetes](paquetes.md) y las definiciones de [Keepalive](../../protocols/custom-1.02.09/game/keepalive.toml) y [EnterWorld](../../protocols/custom-1.02.09/game/enter-world.toml) muestran huecos en posiciones concretas. En OpenMU hay enteros de cuatro bytes que empiezan en [34 para el contador de acceso](https://github.com/MUnique/OpenMU/blob/9822410f27c748290bd44315a18b5acea1a034ef/src/Network/Packets/ClientToServer/ClientToServerPackets.xml#L96-L132) y en [5 para el precio de tienda](https://github.com/MUnique/OpenMU/blob/9822410f27c748290bd44315a18b5acea1a034ef/src/Network/Packets/ClientToServer/ClientToServerPackets.xml#L315-L332). Una opción global de alineación perdería esa información.
 
 ## Alcance común
 

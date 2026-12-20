@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use protocol::profiles::WriteError;
-use protocol::profiles::webzen_1_02i::connect::{
+use protocol::profiles::custom_1_02_09::connect::{
     ClientMessage, Hello, LauncherAccepted, LauncherVersion as OfferedLauncher, SelectWorld, WorldAddress, WorldList,
     WorldListWorld, read,
 };

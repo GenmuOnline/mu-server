@@ -5,7 +5,7 @@
 Pedido del usuario (2026-12-16): que todos los protocolos queden bien documentados y guardados por versión de MU y por tipo de protocolo, porque el 1.02i no tiene los mismos paquetes que una season 2 o 3. Que eso sirva para portar el servidor a versiones futuras. Y tomar lo mejor de OpenMU, de los servidores de WoW y de otros parecidos.
 
 ## En corto
-- **Un perfil por cliente, en una carpeta con su nombre:** `protocols/webzen-1.02i/`. Adentro, una carpeta por tipo de protocolo (`connect`, `game`) y un archivo por mensaje.
+- **Un perfil por cliente, en una carpeta con su nombre:** `protocols/custom-1.02.09/`. Adentro, una carpeta por tipo de protocolo (`connect`, `game`) y un archivo por mensaje.
 - **Cada archivo dice todo lo del paquete:** código, sentido, campos por posición, cuándo se manda, qué provoca, de dónde se sabe y un ejemplo con bytes reales.
 - **De esos archivos sale todo lo demás:** el código que lee y escribe, las pruebas, una página por mensaje y un índice por perfil que muestra cuánto falta.
 - **Portar a otra versión es copiar la carpeta, corregirla contra el cliente nuevo y mirar la diferencia.** El perfil viejo no se toca y sus pruebas siguen dando lo mismo.
@@ -21,11 +21,19 @@ Pedido del usuario (2026-12-16): que todos los protocolos queden bien documentad
 | Lo que falta | El cliente 1.02 lee 211 códigos del GameServer y manda 8 que no lee (tabla de MuRet, `GameServerOpcodes.cpp`, 219 filas). El GameServer viejo tiene 147 structs y MyDll reescribe 32 mensajes ([`paquetes.md`](paquetes.md)) |
 
 **Reglas ya tomadas que esta propuesta respeta:**
-- La generación nombra su protocolo (`protocol = "webzen-1.02i"`) y no lleva número de orden ([`arquitecturas.md`](arquitecturas.md)).
+- La generación nombra su protocolo (`protocol = "custom-1.02.09"`) y no lleva número de orden ([`arquitecturas.md`](arquitecturas.md)).
 - Ningún código pregunta qué season es (`AGENTS.md`).
 - La posición se anota paquete por paquete, y ningún struct se copia a la red ([`paquetes.md`](paquetes.md)).
 - Un comentario ocupa una línea (`tests/architecture/tests/comments.rs`). Por eso la documentación de un paquete no puede vivir en el código.
 - Nada se crea antes de que haga falta.
+
+## Nombres de perfiles
+
+Un protocolo oficial usa `mu-XX.YY.ZZ` con una versión de lanzamiento verificada. Quien mantiene un protocolo propio o modificado elige su número bajo `custom-XX.YY.ZZ`. El perfil del repack usa `custom-1.02.09` para reflejar el valor `10209` observado en el saludo y el login. Su módulo de Rust es `custom_1_02_09`.
+
+La generación `season-1` selecciona `custom-1.02.09`. Al iniciar, el servidor convierte el alias `webzen-1.02i` al ID canónico para admitir manifiestos de generación ya desplegados. Un perfil desconocido o incompatible produce un error de configuración.
+
+La proyección de inventario, equipo y apariencia vive dentro del perfil receptor. Ese perfil decide cómo representar sockets, 380 y refinamientos en sus bytes; el modelo conserva las propiedades semánticas del objeto sin fijar su codificación de cliente.
 
 ## Cómo lo resolvieron otros
 Leído en el código de cada proyecto el 2026-12-16. De los GPL se toman ideas, nunca código.
@@ -61,7 +69,7 @@ Los que ordenan las versiones en una línea (OpenMU, WowPacketParser, vMaNGOS, r
 
 | Palabra | Qué es | Ejemplo |
 |---|---|---|
-| **Perfil** | Un cliente tal como es, identificado por sus ejecutables. Tiene nombre, no número de orden | `webzen-1.02i`: los dos `main.exe` 1.02 del laboratorio, `c32bbd5f` y `2f16a9c6`, que tienen las mismas instrucciones y distintas constantes (investigación de MuRet). Sin FoxAnti |
+| **Perfil** | Un cliente tal como es, identificado por sus ejecutables. Tiene nombre, no número de orden | `custom-1.02.09`: los dos `main.exe` 1.02 del laboratorio, `c32bbd5f` y `2f16a9c6`, que tienen las mismas instrucciones y distintas constantes (investigación de MuRet). Sin FoxAnti |
 | **Tipo de protocolo** | Cada conversación distinta de un perfil | `transport`: cabeceras y cifrado, en `profile.toml`. `connect`: con `mu-login`. `game`: con `mu-world` |
 | **Mensaje** | Lo que se dice, con un nombre del juego y sin versión | `WorldList` |
 | **Paquete** | Cómo viaja ese mensaje en un perfil | `C2 F4 06`, la cantidad en la posición 5 y los mundos desde la 7 |
@@ -73,7 +81,7 @@ Los que ordenan las versiones en una línea (OpenMU, WowPacketParser, vMaNGOS, r
 
 ```
 protocols/
-  webzen-1.02i/
+  custom-1.02.09/
     profile.toml          quién es: el ejecutable, el cifrado y los tipos que tiene
     connect/
       world-list.toml     un mensaje por archivo
@@ -83,7 +91,7 @@ protocols/
   layers/
     obfuscation/          qué le cambia FoxAnti a qué perfil; se documenta igual
 docs/protocols/
-  webzen-1.02i/           las páginas y el índice, que salen de lo de arriba
+  custom-1.02.09/           las páginas y el índice, que salen de lo de arriba
 ```
 
 ### Qué dice cada archivo
@@ -142,7 +150,7 @@ value  = { worlds = [{ code = 0, load = 0 }] }
 Una página por mensaje, con la tabla de campos, el ejemplo y la evidencia. Y un índice por perfil:
 
 ```
-webzen-1.02i · game        211 códigos que lee el cliente · 14 descritos · 9 comprobados
+custom-1.02.09 · game        211 códigos que lee el cliente · 14 descritos · 9 comprobados
 
 | Código   | Mensaje       | Sentido            | Estado     | En el servidor |
 | C3 F1 01 | Login         | cliente a servidor | comprobado | sí             |
@@ -247,9 +255,9 @@ Se hace en la tarea que crea el módulo del perfil. Ahí el perfil pasa a declar
 | Pieza | Nace cuando |
 |---|---|
 | La evidencia de los primeros paquetes del juego, traída a este repositorio | Primera tarea de la etapa 2 |
-| El generador, con `protocols/webzen-1.02i/connect/` y los 7 mensajes de la entrada | La tarea siguiente. Esos mensajes pasan a salir de sus archivos, y los `.hex` de hoy muestran que los bytes no cambiaron |
+| El generador, con `protocols/custom-1.02.09/connect/` y los 7 mensajes de la entrada | La tarea siguiente. Esos mensajes pasan a salir de sus archivos, y los `.hex` de hoy muestran que los bytes no cambiaron |
 | El módulo de Rust del perfil, y `WorldCode` | Esa misma tarea |
-| `protocols/webzen-1.02i/game/`, con los primeros paquetes del juego | Enseguida después. Ahí se ve si el formato alcanza |
+| `protocols/custom-1.02.09/game/`, con los primeros paquetes del juego | Enseguida después. Ahí se ve si el formato alcanza |
 | `layers/obfuscation/` | Se documente la capa para el juego |
 | Elegir el perfil por configuración | Exista el segundo perfil |
 | Compartir entre perfiles | Exista el segundo perfil |

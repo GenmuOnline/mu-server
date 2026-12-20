@@ -8,7 +8,7 @@ use game::items::Requirements;
 use game::items::{CatalogError, ItemCatalog, ItemInstance, ItemKey, OptionKind};
 use protocol::Packet;
 use protocol::profiles::WriteError;
-use protocol::profiles::webzen_1_02i::game::{Inventory as InventoryPacket, InventoryItem};
+use protocol::profiles::custom_1_02_09::game::{Inventory as InventoryPacket, InventoryItem};
 use storage::{CharacterId, InventoryOperation, ItemId, ItemSlot, StoredCharacter, StoredInventory, StoredItem};
 use thiserror::Error;
 

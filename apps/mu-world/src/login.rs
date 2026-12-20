@@ -2,7 +2,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use protocol::profiles::webzen_1_02i::game::{Login, Notice};
+use protocol::profiles::custom_1_02_09::game::{Login, Notice};
 use protocol::profiles::{ReadError, Secret, WriteError};
 use protocol::{Kind, Packet, TextEncoding};
 use storage::{AccountForLogin, AccountId, Database};

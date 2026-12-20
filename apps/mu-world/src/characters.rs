@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use content::Generation;
 use game::items::ItemCatalog;
-use protocol::profiles::webzen_1_02i::game::{
+use protocol::profiles::custom_1_02_09::game::{
     CharacterListRequest, CreateCharacter, DeleteCharacter, DeleteCharacterResult, Notice,
 };
 use protocol::profiles::{ReadError, WriteError};

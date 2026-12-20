@@ -1,6 +1,6 @@
 use game::ClassKey;
 use protocol::profiles::WriteError;
-use protocol::profiles::webzen_1_02i::game::{CharacterList, CharacterListCharacter, CreateCharacterResult};
+use protocol::profiles::custom_1_02_09::game::{CharacterList, CharacterListCharacter, CreateCharacterResult};
 use protocol::{Packet, TextEncoding};
 use storage::CharacterSummary;
 use tracing::warn;

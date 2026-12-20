@@ -103,7 +103,7 @@ Los 24 ganchos de MyDll son la primera lista de esos puntos, sacada de un caso r
 
 ```toml
 name     = "season-1"
-protocol = "webzen-1.02i"
+protocol = "custom-1.02.09"
 systems  = ["guild", "alliance", "duel", "marriage", "devil_square", "blood_castle", "castle_siege"]
 ```
 

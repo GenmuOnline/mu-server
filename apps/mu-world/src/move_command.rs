@@ -4,7 +4,7 @@ use std::sync::Arc;
 use content::Generation;
 use game::PlayerId;
 use protocol::TextEncoding;
-use protocol::profiles::webzen_1_02i::game::Notice;
+use protocol::profiles::custom_1_02_09::game::Notice;
 use runtime::{CloseReason, Flow};
 use storage::AccountId;
 use tracing::{info, warn};

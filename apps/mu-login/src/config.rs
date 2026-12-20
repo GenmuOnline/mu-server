@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use config::{ConsoleConfig, DatabaseConfig, LogConfig};
 use protocol::WorldCode;
-use protocol::profiles::webzen_1_02i::{HIGHEST_WORLD_CODE, MAX_CHARACTER_SLOTS};
+use protocol::profiles::custom_1_02_09::{HIGHEST_WORLD_CODE, MAX_CHARACTER_SLOTS};
 use serde::Deserialize;
 
 use crate::directory::FullWorlds;

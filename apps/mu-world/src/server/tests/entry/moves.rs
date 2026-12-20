@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::path::Path;
 
-use protocol::profiles::webzen_1_02i::game::{
+use protocol::profiles::custom_1_02_09::game::{
     EnterWorld, Notice, ObjectsDisappear, ObjectsDisappearObject, PlayersAppear,
 };
 use protocol::{Packet, TextEncoding};

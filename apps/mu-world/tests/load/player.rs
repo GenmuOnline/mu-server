@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use game::Cell;
-use protocol::profiles::webzen_1_02i::game::{Moved, SelectCharacter};
+use protocol::profiles::custom_1_02_09::game::{Moved, SelectCharacter};
 use protocol::{Packet, TextEncoding};
 use tokio::time::{Instant, timeout};
 

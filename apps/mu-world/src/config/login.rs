@@ -2,7 +2,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
 use protocol::TextEncoding;
-use protocol::profiles::webzen_1_02i::game::Notice;
+use protocol::profiles::custom_1_02_09::game::Notice;
 use serde::Deserialize;
 use tokio::sync::Semaphore;
 

@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::TextEncoding;
-use protocol::profiles::webzen_1_02i::game::{ClientMessage, CloseResult};
+use protocol::profiles::custom_1_02_09::game::{ClientMessage, CloseResult};
 use runtime::{CloseReason, Flow, Outbox};
 use tokio::time::{Instant, sleep_until};
 use tokio_util::task::AbortOnDropHandle;
