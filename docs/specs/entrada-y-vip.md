@@ -74,6 +74,13 @@ Leído en el `main.exe` original (`2f16a9c6`). **No se probó jugando.**
 - **Repartir entre copias iguales** de un servidor: `mu-login` elige la dirección. Puede separar amigos, porque al elegir no se sabe quién es.
 - **Todo el tráfico por un programa intermedio,** como [ToCloud9](https://github.com/walkline/ToCloud9). [AzerothCore](https://www.azerothcore.org/wiki/cluster-mode) lo llama experimental.
 
+## Vías de otorgamiento
+
+- **Concesión directa desde la consola.** El operador autorizado a manejar la consola de `mu-world` puede otorgar un paquete a una cuenta mediante `vip grant`. La operación usa el paquete, la duración y el alcance indicados y es gratuita para la cuenta. El acceso a esa consola se administra con los permisos del proceso en el host.
+- **Solicitud tramitada por un administrador.** La cuenta solicita un paquete ofrecido por su servidor. Un administrador con permiso para tramitar solicitudes en ese ámbito presenta la operación y `mu-world` verifica los requisitos de la oferta. Cada generación, perfil y mundo puede definir qué paquetes ofrece por esta vía, su vigencia y alcance, las condiciones de elegibilidad y si cobra puntos o créditos. Un canje con costo requiere la confirmación de la cuenta que aporta el saldo. [Canje de VIP y monedero](monedero.md#canje-de-vip)
+
+Las dos vías usan los mismos derechos de cuenta y resuelven vigencias y renovaciones con las reglas del paquete. El diseño registra el origen, el beneficiario, el paquete, la vigencia y el alcance. Para una solicitud también registra quién la tramitó y vincula el recibo si hubo canje.
+
 ## Otras formas de VIP
 De la [consulta a Astra](consultas/entrada-y-vip-astra.md): una sola fecha por cuenta, sin niveles; horas jugadas en lugar de días; un objeto equipado; por pertenecer a un gremio; por cantidad de usos. Con el permiso de arriba se puede hacer la primera sin cambiar nada.
 
