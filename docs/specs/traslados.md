@@ -25,4 +25,4 @@ WHERE lower(login_name) = lower('Operator');
 
 Luau puede aceptar el viaje con `command:allow_with_zen_cost(costo)` o rechazarlo con un mensaje. PostgreSQL confirma el débito y la posición nueva en la misma operación, con la versión y sesión del personaje. El mundo envía el traslado y el saldo una vez confirmado el resultado. Ante una pérdida de conexión durante el cobro, el servidor verifica el débito antes de permitir que un guardado posterior cambie la posición. La sesión de un traslado normal se conserva.
 
-La forma administrativa verifica en Rust el modo GM, los roles y las conexiones antes de aplicar el traslado. El servidor registra el actor, el destino y el resultado. [Paquete de traslado](../protocols/webzen-1.02i/game/map-change.md) · [Paquete de saldo](../protocols/webzen-1.02i/game/zen-balance.md)
+La forma administrativa verifica en Rust el modo GM, los roles y las conexiones antes de aplicar el traslado. El servidor registra el actor, el destino y el resultado. [Paquete de traslado](../protocols/custom-1.02.09/game/map-change.md) · [Paquete de saldo](../protocols/custom-1.02.09/game/zen-balance.md)

@@ -2,7 +2,7 @@ use game::ClassKey;
 use game::inventory::equipment::EquipmentItem;
 use game::inventory::movement::{ItemMove, PositionedItem, plan_item_move};
 use game::inventory::{CharacterSlot, Inventory};
-use protocol::profiles::webzen_1_02i::game::{MoveItem, MoveItemResult};
+use protocol::profiles::custom_1_02_09::game::{MoveItem, MoveItemResult};
 use runtime::{CloseReason, Flow};
 use storage::{
     InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,

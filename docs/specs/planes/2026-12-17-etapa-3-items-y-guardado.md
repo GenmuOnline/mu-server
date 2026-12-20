@@ -31,7 +31,7 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 
 - Una tarea por PR. Probar el fallo primero, implementar el cambio mínimo, repetir la prueba y ejecutar los [controles del proyecto](../../../AGENTS.md) antes de subir. Guardar en cada PR los resultados y los límites de la verificación. Un control manual pendiente queda abierto.
 - Toda consulta va en `crates/storage`. Para cambiar el esquema, pedir autorización, añadir una migración, fijar su SHA-384 en `crates/storage/src/database/tests.rs` y quitar del borrador el DDL que pasa a migraciones. Con SQL nuevo regenerar y comprobar `.sqlx/` sobre una base de prueba migrada. Conservar las migraciones publicadas.
-- Para un mensaje nuevo, fijar fuente, dirección, cabecera, cifrado, largos y ejemplos en `protocols/webzen-1.02i/game/` antes de generar código. Verificar con y sin ofuscación. Registrar diferencias deliberadas en [differences.md](../../differences.md).
+- Para un mensaje nuevo, fijar fuente, dirección, cabecera, cifrado, largos y ejemplos en `protocols/custom-1.02.09/game/` antes de generar código. Verificar con y sin ofuscación. Registrar diferencias deliberadas en [differences.md](../../differences.md).
 - Los tiempos y topes ajustables van en la configuración. Los límites del formato 1.02i pertenecen al perfil. Para reglas del dueño, Lua solo decide en los puntos definidos en [ítems](../items.md). Rust valida y aplica. Pedir autorización antes de sumar una dependencia.
 - Probar los cortes solo en bases y procesos descartables. Un fallo de lectura nunca habilita escribir un personaje, inventario o baúl vacío. No registrar paquetes, contraseñas, claves de baúl ni tokens.
 
@@ -134,7 +134,7 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 
 ### 9. Obtener los atributos y los bytes de cada ejemplar
 
-**Archivos.** `crates/game/src/items/`, `apps/mu-world/src/profile.rs`, `apps/mu-world/src/profile/items.rs`, `crates/protocol/tests/world_messages.rs` y ejemplos en `tests/fixtures/gameserver/`.
+**Archivos.** `crates/game/src/items/`, `apps/mu-world/src/profile/custom_1_02_09.rs`, `apps/mu-world/src/profile/custom_1_02_09/items.rs`, `crates/protocol/tests/world_messages.rs` y ejemplos en `tests/fixtures/gameserver/`.
 
 - [x] Fijar para la generación los coeficientes y la durabilidad elegidos tras comparar el cliente, GameServer y repack. Probar redondeos, niveles, excelente, suerte y opciones con resultados independientes. Comparar las 32.768 combinaciones de durabilidad del banco de referencia y clasificar las diferencias.
 - [x] Traducir la representación de la generación a los siete bytes del cliente. Probar la transformación de las opciones que MyDLL obtiene del ejemplar y la variante de una caja. Contrastar los registros con la captura. Los campos calculados se recomputan a partir de la definición.
@@ -153,7 +153,7 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 
 ### 11. Crear y recuperar el equipo inicial
 
-**Archivos.** `generations/season-1/content/classes.toml`, `crates/content/src/classes.rs`, `crates/storage/src/characters.rs`, `apps/mu-world/src/{characters.rs,characters/replies.rs,playing/intro.rs,profile.rs}` y pruebas de personajes y entrada.
+**Archivos.** `generations/season-1/content/classes.toml`, `crates/content/src/classes.rs`, `crates/storage/src/characters.rs`, `apps/mu-world/src/{characters.rs,characters/replies.rs,playing/intro.rs,profile/custom_1_02_09.rs}` y pruebas de personajes y entrada.
 
 - [x] Validar por clase el equipo de generación y sus ajustes por servidor. Usar la tabla de la tarea 1 y resolver el equipo del Dark Lord antes de fijar el ejemplo. Crear personaje y objetos en una sola transacción. Un nombre ocupado, un lugar agotado o un ítem fallido deja cero entregas parciales.
 - [x] Reconstruir y validar el inventario al cargar. Enviar `F3 01`, `F3 00`, `F3 03` y `F3 10` en sus respectivos momentos. Volver a entrar y reconectar sin volver a entregar el equipo. Si falta la definición o la lectura falla, impedir el ingreso con una copia vacía.
@@ -161,14 +161,14 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 
 ### 12. Mover, equipar y desequipar
 
-**Archivos.** `protocols/webzen-1.02i/game/`, `crates/game/src/inventory.rs`, `apps/mu-world/src/{session.rs,world_thread.rs,profile.rs}` y `apps/mu-world/tests/behavior/inventory.rs` con su registro en `main.rs` de pruebas.
+**Archivos.** `protocols/custom-1.02.09/game/`, `crates/game/src/inventory.rs`, `apps/mu-world/src/{session.rs,world_thread.rs,profile/custom_1_02_09.rs}` y `apps/mu-world/tests/behavior/inventory.rs` con su registro en `main.rs` de pruebas.
 
 - [x] Documentar pedido y respuesta con evidencia. Validar lugar de origen, dimensiones, clase, manos, requisitos y bloqueos de cuenta antes de reservar el movimiento. El servidor identifica el objeto por el estado vigente del personaje.
 - [x] Probar el intercambio atómico en las grillas y en la base. En el arrastre del cliente se decidió seguir el repack y rechazar los destinos ocupados. Probar manos incompatibles, mochila llena, doble pedido y desconexión durante el cambio. Publicar la respuesta y actualizar vecinos al confirmar. Al rechazar conservar ambos objetos. Verificar de nuevo al salir y reconectar.
 
 ## D. Interacciones con el mundo
 
-Cada tarea incluye los mensajes de `protocols/webzen-1.02i/game/`, el registro en la sesión de `mu-world` y pruebas TCP en `apps/mu-world/tests/behavior/`. Para cada transferencia detener el proceso antes y después de confirmar. Verificar identidad, ubicación, historial y saldo al reiniciar. La simulación bloquea solo los recursos implicados y puede seguir atendiendo otras acciones.
+Cada tarea incluye los mensajes de `protocols/custom-1.02.09/game/`, el registro en la sesión de `mu-world` y pruebas TCP en `apps/mu-world/tests/behavior/`. Para cada transferencia detener el proceso antes y después de confirmar. Verificar identidad, ubicación, historial y saldo al reiniciar. La simulación bloquea solo los recursos implicados y puede seguir atendiendo otras acciones.
 
 ### 13. Tirar y levantar
 

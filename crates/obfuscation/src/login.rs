@@ -1,4 +1,4 @@
-use protocol::profiles::webzen_1_02i::connect::{WorldList, WorldListWorld};
+use protocol::profiles::custom_1_02_09::connect::{WorldList, WorldListWorld};
 use protocol::{ClientLayer, LayerError, Packet, WorldCode};
 
 /// FoxAnti keeps only the worlds 0 to 20 intact when one is chosen.

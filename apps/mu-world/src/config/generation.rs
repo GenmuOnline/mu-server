@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use content::Generation;
-use protocol::profiles::webzen_1_02i::{MAX_CHARACTER_NAME_BYTES, MAX_CHARACTER_SLOTS, NAME};
+use protocol::profiles::custom_1_02_09::{MAX_CHARACTER_NAME_BYTES, MAX_CHARACTER_SLOTS, NAME};
 
 use super::Config;
 use crate::profile::items::{ItemWireError, creation_equipment};
@@ -43,10 +43,13 @@ pub enum ProfileProblem {
 impl Config {
     pub fn load_generation(&self) -> Result<Generation, GenerationError> {
         let path = &self.world.generation;
-        let generation = match &self.world.content_settings {
+        let mut generation = match &self.world.content_settings {
             Some(settings) => content::load_for_server(path, settings)?,
             None => content::load(path)?,
         };
+        if generation.protocol == "webzen-1.02i" {
+            generation.protocol = NAME.to_owned();
+        }
         self.check_generation(&generation, path)?;
         Ok(generation)
     }

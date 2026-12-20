@@ -1,7 +1,7 @@
 //! The worlds a client can see and choose in one snapshot of the directory.
 
 use protocol::WorldCode;
-use protocol::profiles::webzen_1_02i::connect::WorldListWorld;
+use protocol::profiles::custom_1_02_09::connect::WorldListWorld;
 use tokio::time::Instant;
 
 const FULL_LOAD: u8 = 100;

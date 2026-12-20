@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use game::{Cell, Direction, Location, MapNumber, PlayerId};
 use protocol::Packet;
-use protocol::profiles::webzen_1_02i::game::{MapChange, ZenBalance};
+use protocol::profiles::custom_1_02_09::game::{MapChange, ZenBalance};
 use tokio::sync::{Mutex, OwnedMutexGuard, oneshot};
 use tokio_util::sync::CancellationToken;
 

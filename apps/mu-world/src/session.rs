@@ -7,7 +7,7 @@ use crate::move_command::{ChatCommand, MoveService};
 use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession};
 use crate::registry::Presence as RegistryPresence;
 use crate::world_thread::{ConnectionIdentity, WorldHandle};
-use protocol::profiles::webzen_1_02i::game::Notice;
+use protocol::profiles::custom_1_02_09::game::Notice;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,7 +16,7 @@ use storage::Database;
 use tokio::sync::watch;
 use tokio_util::task::AbortOnDropHandle;
 
-use protocol::profiles::webzen_1_02i::game::{self, ClientMessage, Hello, LoginResult};
+use protocol::profiles::custom_1_02_09::game::{self, ClientMessage, Hello, LoginResult};
 use protocol::{Kind, Packet, TextEncoding};
 use runtime::{CloseReason, Flow, Outbox, Session};
 use tracing::error;

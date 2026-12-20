@@ -6,7 +6,7 @@
 
 **Objetivo:** que dos clientes 1.02i originales entren con su cuenta a `mu-world`, creen un personaje y se vean caminar en Lorencia. Las cuentas, los personajes y la lista de mundos viven en PostgreSQL.
 
-**Arquitectura:** cada paquete se describe en un archivo de `protocols/webzen-1.02i/`, y un generador del repositorio escribe el Rust, las pruebas y las páginas. `mu-world` tiene un hilo común, sin `async`, que es dueño del mundo (`game`): las conexiones y la base son tareas de tokio que le mandan mensajes y reciben hechos, y el hilo nunca espera a nadie. Todo el SQL está en `storage`. `mu-login` y `mu-world` no se hablan: se encuentran en la base.
+**Arquitectura:** cada paquete se describe en un archivo de `protocols/custom-1.02.09/`, y un generador del repositorio escribe el Rust, las pruebas y las páginas. `mu-world` tiene un hilo común, sin `async`, que es dueño del mundo (`game`): las conexiones y la base son tareas de tokio que le mandan mensajes y reciben hechos, y el hilo nunca espera a nadie. Todo el SQL está en `storage`. `mu-login` y `mu-world` no se hablan: se encuentran en la base.
 
 **Tecnología:** la de la etapa 1, más `sqlx` 0.9, `uuid` 1, `argon2` 0.6, `regex` 1, `slotmap` 1.1, `ratatui` 0.30, `crossterm` 0.29 y `encoding_rs` 0.8 (versiones de [`librerias.md`](../librerias.md)). PostgreSQL 18.
 
@@ -132,10 +132,10 @@ Los que dicen «propuesta» no tienen otra base que el criterio de Claude.
 
 ```
 mu-server/
-  protocols/webzen-1.02i/{profile.toml,connect/*.toml,game/*.toml}
-  docs/protocols/webzen-1.02i/        generated: one page per message and the index
+  protocols/custom-1.02.09/{profile.toml,connect/*.toml,game/*.toml}
+  docs/protocols/custom-1.02.09/        generated: one page per message and the index
   tools/protocol-gen/                 reads protocols/, writes Rust, tests and pages
-  crates/protocol/src/{world_code.rs,text_encoding.rs,cipher/,profiles/webzen_1_02i/{mod,connect,game}.rs}
+  crates/protocol/src/{world_code.rs,text_encoding.rs,cipher/,profiles/custom_1_02_09/{mod,connect,game}.rs}
   crates/obfuscation/src/game.rs
   crates/runtime/src/{outbox,watchdog}.rs  crates/runtime/src/screen/
   crates/storage/{migrations/,src/{lib,database,accounts,worlds,characters,sessions}.rs}
@@ -174,7 +174,7 @@ mu-server/
 
 ### Tarea 2: el generador, con los 7 mensajes de la entrada
 
-**Archivos:** `tools/protocol-gen/`, `protocols/webzen-1.02i/profile.toml`, `protocols/webzen-1.02i/connect/*.toml` (7), `crates/protocol/src/profiles/`, `docs/protocols/webzen-1.02i/`, `apps/mu-login/src/{session,directory}.rs`, `crates/obfuscation/src/login.rs`, `tests/architecture/tests/dependencies.rs`, `.github/workflows/ci.yml`, `AGENTS.md`. Se borra `crates/protocol/src/login.rs`.
+**Archivos:** `tools/protocol-gen/`, `protocols/custom-1.02.09/profile.toml`, `protocols/custom-1.02.09/connect/*.toml` (7), `crates/protocol/src/profiles/`, `docs/protocols/custom-1.02.09/`, `apps/mu-login/src/{session,directory}.rs`, `crates/obfuscation/src/login.rs`, `tests/architecture/tests/dependencies.rs`, `.github/workflows/ci.yml`, `AGENTS.md`. Se borra `crates/protocol/src/login.rs`.
 
 **Usa:** `protocol::Packet`. **Deja listo:**
 
@@ -184,7 +184,7 @@ cargo run -p protocol-gen -- --check    # writes nothing; fails if a file would 
 ```
 
 ```rust
-// crates/protocol/src/profiles/webzen_1_02i/connect.rs, generated
+// crates/protocol/src/profiles/custom_1_02_09/connect.rs, generated
 pub struct SelectWorld { pub code: u16 }
 pub struct WorldList { pub worlds: Vec<WorldListWorld> }
 pub struct WorldListWorld { pub code: u16, pub load: u8 }
@@ -199,7 +199,7 @@ impl WorldList {                                                            // e
 - El formato de cada archivo es el de [`protocolos-por-version.md`](../protocolos-por-version.md). Tipos de campo de esta tarea: `u8`, `u16-le`, `u16-be`, `text` con su largo, `list`, `hole` y `const`.
 - Lo generado lleva una sola línea de cabecera, pasa `rustfmt` (el generador lo llama) y cumple clippy: una función por paquete, y la tabla de códigos como datos, no como un `match` largo.
 - Cada mensaje se puede escribir y leer, en los dos sentidos: lo que manda el servidor lo leen la capa de ofuscación (`LoginLayer`, PR 29) y el cliente de las pruebas.
-- De cada `[[example]]` sale una prueba en `crates/protocol/tests/webzen_1_02i_connect.rs`. El índice `docs/protocols/webzen-1.02i/README.md` cuenta descritos y comprobados.
+- De cada `[[example]]` sale una prueba en `crates/protocol/tests/custom_1_02_09_connect.rs`. El índice `docs/protocols/custom-1.02.09/README.md` cuenta descritos y comprobados.
 - `AGENTS.md`: la fila del generador, la regla «un paquete se describe antes de programarlo», y los textos de `protocols/` y `docs/protocols/` entre lo que va en español. El CI corre `--check` y suma `protocols/` y `docs/protocols/` a lo que dispara el trabajo de Rust.
 
 - [ ] **Paso 1: pruebas que fallan,** del generador:
@@ -221,14 +221,14 @@ impl WorldList {                                                            // e
 
 ### Tarea 3: `WorldCode` y el límite de cada dueño
 
-**Archivos:** `crates/protocol/src/world_code.rs`, `crates/protocol/src/profiles/webzen_1_02i/mod.rs`, `crates/obfuscation/src/login.rs`, `apps/mu-login/src/{config,directory,session}.rs`
+**Archivos:** `crates/protocol/src/world_code.rs`, `crates/protocol/src/profiles/custom_1_02_09/mod.rs`, `crates/obfuscation/src/login.rs`, `apps/mu-login/src/{config,directory,session}.rs`
 
 **Deja listo:**
 
 ```rust
 pub struct WorldCode(u16);
 impl WorldCode { pub const fn new(number: u16) -> WorldCode; pub const fn number(self) -> u16; }
-pub const HIGHEST_WORLD_CODE: WorldCode;     // protocol::profiles::webzen_1_02i, from profile.toml
+pub const HIGHEST_WORLD_CODE: WorldCode;     // protocol::profiles::custom_1_02_09, from profile.toml
 pub const HIGHEST_WORLD_CODE: WorldCode;     // obfuscation: 20
 ```
 
@@ -305,7 +305,7 @@ pub struct GameLayer;
 
 ### Tarea 6: los primeros paquetes del juego
 
-**Archivos:** `protocols/webzen-1.02i/game/{hello,login,login-result,character-list-request,character-list,select-character,enter-world,walk,moved}.toml`, y lo que el generador escribe: `crates/protocol/src/profiles/webzen_1_02i/game.rs`, `crates/protocol/tests/webzen_1_02i_game.rs`, `docs/protocols/webzen-1.02i/game/`. A mano, `crates/protocol/src/profiles/webzen_1_02i/walk.rs`.
+**Archivos:** `protocols/custom-1.02.09/game/{hello,login,login-result,character-list-request,character-list,select-character,enter-world,walk,moved}.toml`, y lo que el generador escribe: `crates/protocol/src/profiles/custom_1_02_09/game.rs`, `crates/protocol/tests/custom_1_02_09_game.rs`, `docs/protocols/custom-1.02.09/game/`. A mano, `crates/protocol/src/profiles/custom_1_02_09/walk.rs`.
 
 **Suma al formato:** `encrypted = true`; los tipos `u32-le`, `bytes` y `secret` (un texto con el XOR `FC CF AB`, que empieza de nuevo en cada campo y no se imprime nunca); y `manual = true` para el camino, que viaja de a medio byte.
 
@@ -561,7 +561,7 @@ pub fn load_for_server(folder: &Path, settings: &Path) -> Result<Generation, Con
 - [x] **Paso 1: pruebas que fallan**
 
 ```rust
-#[test] fn reads_the_generation()                                  // name "season-1", protocol "webzen-1.02i"
+#[test] fn reads_the_generation()                                  // name "season-1", protocol "custom-1.02.09"
 #[test] fn names_file_and_line_of_a_wrong_value()
 #[test] fn rejects_a_map_that_is_not_256_by_256()
 #[test] fn rejects_a_class_born_on_a_blocked_cell()
@@ -680,7 +680,7 @@ pub async fn serve<S: Session>(listener: TcpListener, service: Service, open: im
 
 Sumada el 2026-12-16 por decisión del usuario: [`codificacion-del-texto.md`](../codificacion-del-texto.md). Es protocolo, como el bloque A; va acá porque la tarea 14b es la primera que la usa.
 
-**Archivos:** `Cargo.toml`, `crates/protocol/{Cargo.toml,src/{lib,text_encoding}.rs,src/profiles/wire.rs,tests/text_encoding.rs}`, `tools/protocol-gen/src/{model,check,rust,tests_out,pages}.rs`, `protocols/webzen-1.02i/game/{login,character-list,select-character}.toml`, lo que el generador vuelve a escribir, `docs/differences.md`
+**Archivos:** `Cargo.toml`, `crates/protocol/{Cargo.toml,src/{lib,text_encoding}.rs,src/profiles/wire.rs,tests/text_encoding.rs}`, `tools/protocol-gen/src/{model,check,rust,tests_out,pages}.rs`, `protocols/custom-1.02.09/game/{login,character-list,select-character}.toml`, lo que el generador vuelve a escribir, `docs/differences.md`
 
 **Suma al formato:** `charset = "client"` en un campo `text` o `secret`: es texto del jugador y viaja en la codificación del servidor. Sin él, el campo es un identificador, y es ASCII en cualquier servidor. Lo llevan la contraseña y los nombres de personaje. La cuenta, la versión, el serial y la dirección quedan sin él.
 
@@ -791,13 +791,13 @@ pub struct WorldHandle;     impl WorldHandle { pub fn send(&self, message: ToWor
 pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldHandle, std::thread::JoinHandle<()>)>;
 ```
 
-- El hilo es un `std::thread` que lee con `blocking_recv`. Una tarea le manda `Time`. Cada hecho se pasa a paquetes (`profile.rs`) y va al `Outbox` de quien lo tiene que ver.
+- El hilo es un `std::thread` que lee con `blocking_recv`. Una tarea le manda `Time`. Cada hecho se pasa a paquetes (`profile/custom_1_02_09.rs`) y va al `Outbox` de quien lo tiene que ver.
 - El saludo asigna el índice que viaja en los paquetes. El hilo publica el recuento y la lista de nombres de `players`. Las pruebas le mandan entradas y recorridos directamente. La sesión TCP envía el saludo y los avisos. El ingreso por cuenta empieza en la tarea 15 y los pedidos de caminar se conectan en la 18.
 - En el ejemplo, `turn_milliseconds = 50`, `messages_per_player_per_turn = 20` y `pending_messages_per_player = 50`. Los recorridos pendientes conservan su orden. Si se supera el tope se cierra solo esa conexión. El pedido de apagado tiene prioridad sobre la cola.
 - El perfil aporta `0D`, `12` y `14`. Para `12` se usa provisionalmente el registro de 44 bytes que lee el cliente y se dejan en cero los 17 bytes del equipo. La [evidencia](../evidencia/gameserver.md) también documenta una captura de 32 bytes. Falta comprobarlo con dos clientes en la tarea 23.
 - **Al arrancar:** además de lo de la tarea 14, leer la generación, validarla contra el perfil de protocolo y borrar las sesiones propias, y recién entonces aceptar jugadores: el mundo le pasa al `Registry` que acepta (y cuántos tiene) por el `watch` de `Presence`.
 - Si hay una ruta de ajustes en `[world] content_settings`, aplicar ese archivo a la generación con `load_for_server`. Si se omite el ajuste, usar `load`. Las dos rutas se resuelven desde la carpeta del archivo de configuración. Una ruta configurada que no se puede leer impide el arranque. Pasar el modo de visibilidad efectivo a `World::with_visibility`.
-- **Capacidad del perfil:** `mu-world` rechaza al arrancar una generación cuyo `per_account` supere las plazas del perfil o cuyo `name_pattern` pueda admitir un nombre que exceda el campo en la codificación del servidor. Para `webzen-1.02i` son cinco plazas y un campo de nombre de diez bytes. El perfil aporta ambos límites. Se usa `regex-syntax` para comprobar que todas las alternativas estén ancladas al nombre completo y acotadas en bytes. Se rechazan caracteres que el servidor no puede codificar.
+- **Capacidad del perfil:** `mu-world` rechaza al arrancar una generación cuyo `per_account` supere las plazas del perfil o cuyo `name_pattern` pueda admitir un nombre que exceda el campo en la codificación del servidor. Para `custom-1.02.09` son cinco plazas y un campo de nombre de diez bytes. El perfil aporta ambos límites. Se usa `regex-syntax` para comprobar que todas las alternativas estén ancladas al nombre completo y acotadas en bytes. Se rechazan caracteres que el servidor no puede codificar.
 - **Al apagar** (`shutdown`, `quit`, Ctrl+C en la línea de órdenes o `SIGTERM`): deja de aceptar, avisa la cuenta regresiva con un `0D`, cierra las conexiones, borra sus sesiones y retira el mundo (lo último ya lo hace la tarea 14). El ejemplo da 60 s para el cierre después de la cuenta regresiva. Se corta la escucha al iniciarla. El aviso editable `shutdown.notice` incluye `{seconds}` una vez. Se envía al inicio y cada segundo del tramo final configurable con `notice_last_seconds` (10 en el ejemplo, 0 para avisar solo al inicio).
 - **El texto que escribe el servidor** (los avisos) se convierte con `text_encoding` al arrancar. Si alguno no entra en esa codificación, el programa no arranca y dice cuál.
 - `compose.yaml`: el servicio `mu-world`, con `stop_grace_period: 90s` y `restart: unless-stopped`.
@@ -809,7 +809,7 @@ pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldH
 #[test] fn rejects_a_notice_its_text_encoding_cannot_write()        // "sesión" with ascii; the error names the notice
 #[test] fn rejects_obfuscation_in_a_build_without_it()
 #[test] fn applies_the_selected_servers_content_settings_on_startup()
-#[test] fn refuses_a_generation_the_protocol_cannot_carry()       // webzen-1.02i: 6 slots or a pattern allowing an 11-byte name
+#[test] fn refuses_a_generation_the_protocol_cannot_carry()       // custom-1.02.09: 6 slots or a pattern allowing an 11-byte name
 #[test] fn a_player_gets_at_most_its_share_of_messages_per_turn()   // world_thread: the rest wait for the next turn
 // with the real program and the database
 fn clears_its_sessions_and_only_then_is_listed_open()
@@ -824,9 +824,9 @@ fn only_the_player_overflowing_the_movement_queue_is_disconnected()
 
 ### Tarea 15: entrar con cuenta y contraseña
 
-**Archivos:** `protocols/webzen-1.02i/game/{keepalive,notice}.toml`, `apps/mu-world/src/{session,login}.rs`, `apps/mu-world/tests/behavior/{support,login}.rs`, `config/mu-world.example.toml`, `docs/differences.md`
+**Archivos:** `protocols/custom-1.02.09/game/{keepalive,notice}.toml`, `apps/mu-world/src/{session,login}.rs`, `apps/mu-world/tests/behavior/{support,login}.rs`, `config/mu-world.example.toml`, `docs/differences.md`
 
-**Usa:** `profiles::webzen_1_02i::game`, `storage::Database::find_account_for_login`. **Deja listo:** la sesión como una tabla: mensaje, estado en que vale (`Greeted`, `LoggedIn`, `Playing`) y qué hace. Un mensaje conocido fuera de su estado cierra; uno desconocido se ignora y cuenta para el límite.
+**Usa:** `profiles::custom_1_02_09::game`, `storage::Database::find_account_for_login`. **Deja listo:** la sesión como una tabla: mensaje, estado en que vale (`Greeted`, `LoggedIn`, `Playing`) y qué hace. Un mensaje conocido fuera de su estado cierra; uno desconocido se ignora y cuenta para el límite.
 
 **El orden, y lo que recibe el cliente:**
 
@@ -874,7 +874,7 @@ fn a_flood_of_logins_checks_few_passwords_at_once()      // never more than the 
 
 **Integración.** La tarea 16 prueba la exclusión de cuentas con el programa y la retención con el hilo de juego. La tarea 18 comprueba el regreso a la posición actual y la salida visible tras 10 y 60 segundos con dos clientes de prueba.
 
-**Archivos:** `protocols/webzen-1.02i/game/{ping,ping-reply}.toml`, `apps/mu-world/src/{presence,login,world_thread}.rs`, `apps/mu-world/tests/behavior/presence.rs`, `docs/differences.md`
+**Archivos:** `protocols/custom-1.02.09/game/{ping,ping-reply}.toml`, `apps/mu-world/src/{presence,login,world_thread}.rs`, `apps/mu-world/tests/behavior/presence.rs`, `docs/differences.md`
 
 **Usa:** `storage::{open_session, take_over_session, close_session}`, `game::World::is_in_a_safe_zone`. **Qué hace,** según [`reconexion.md`](../reconexion.md):
 
@@ -904,12 +904,12 @@ fn every_cut_is_logged_with_who_closed_and_the_last_message()
 
 **Compatibilidad.** La respuesta de creación usa los 44 bytes que entrega la DLL al cliente. La lista solo anuncia la clase máxima disponible. Al crear, el servidor verifica el desbloqueo de cada clase por separado. La prueba de `GM` habilita nombres de dos letras en la configuración.
 
-**Archivos:** `protocols/webzen-1.02i/game/{create-character,create-character-result,delete-character,delete-character-result}.toml`, `apps/mu-world/src/{characters,profile}.rs`, `apps/mu-world/tests/behavior/characters.rs`, `apps/mu-login/src/{command,accounts}.rs`, `docs/differences.md`
+**Archivos:** `protocols/custom-1.02.09/game/{create-character,create-character-result,delete-character,delete-character-result}.toml`, `apps/mu-world/src/{characters,profile}.rs`, `apps/mu-world/tests/behavior/characters.rs`, `apps/mu-login/src/{command,accounts}.rs`, `docs/differences.md`
 
 **Usa:** `content::{ClassData, CharacterRules}`, `storage::{list_characters, create_character, delete_character, restore_character, purge_deleted_characters}`.
 
 - **Lista:** un registro de `0x22` bytes por personaje. Sin ítems todavía, el equipo va vacío. El byte 4 dice hasta qué clase se puede crear.
-- **Crear:** el nombre se lee con la codificación del servidor (tarea 13b) y cumple el patrón (`regex`); antes de guardar, se comprueba que el nombre codificado con esa misma codificación quepa en el campo del perfil (10 bytes en `webzen-1.02i`); la clase existe y la cuenta cumple lo que pide; va al primer lugar libre. Resultados: 1 creado, 0 rechazado, 2 sin lugar.
+- **Crear:** el nombre se lee con la codificación del servidor (tarea 13b) y cumple el patrón (`regex`); antes de guardar, se comprueba que el nombre codificado con esa misma codificación quepa en el campo del perfil (10 bytes en `custom-1.02.09`); la clase existe y la cuenta cumple lo que pide; va al primer lugar libre. Resultados: 1 creado, 0 rechazado, 2 sin lugar.
 - **Borrar:** pide el código personal, comprobado como la contraseña. Es un borrado suave. Resultados: 1 borrado; código equivocado, el 2, que es lo que manda el GameServer (el cliente muestra lo mismo para cualquier otro número que no sea 0, 1 ni 3).
 - En `mu-login`: la orden `character restore <nombre>`, y una limpieza por día de lo borrado hace más de 30.
 
@@ -936,9 +936,9 @@ fn nothing_is_created_or_deleted_while_the_database_does_not_answer()   // and t
 
 ### Tarea 18: entrar al mundo y verse caminar
 
-**Archivos:** `protocols/webzen-1.02i/game/{inventory,quest-state-request,quest-state,players-appear,objects-disappear}.toml`, `apps/mu-world/src/{session,profile,world_thread}.rs`, `apps/mu-world/tests/behavior/world.rs`, `docs/differences.md`
+**Archivos:** `protocols/custom-1.02.09/game/{inventory,quest-state-request,quest-state,players-appear,objects-disappear}.toml`, `apps/mu-world/src/{session,profile,world_thread}.rs`, `apps/mu-world/tests/behavior/world.rs`, `docs/differences.md`
 
-**Usa:** `storage::{load_character, play_character}`, `ToWorld`, `game::Fact`, `profiles::webzen_1_02i::game`.
+**Usa:** `storage::{load_character, play_character}`, `ToWorld`, `game::Fact`, `profiles::custom_1_02_09::game`.
 
 - **Al elegir personaje:** se lee de la base, fuera del hilo, y solo si es de la cuenta. Entra al mundo y recibe, en este orden, la entrada (`F3 03`, cifrada) y el inventario (`F3 10`, cifrado y vacío). Al `A0` del cliente se le contesta sin misiones.
 - **`Appeared`** sale como `12` y **`Disappeared`** como `14`. **`Walking`** sale como `D3`, también para el que camina. **`WalkRefused`**, como lo que manda el GameServer en ese caso: el mismo `D3`, con la celda donde estaba el jugador, sin ningún aviso aparte.
@@ -966,7 +966,7 @@ fn the_one_who_leaves_is_seen_to_disappear()                 // a 14 with its ke
 
 ### Tarea 19: salir, y las opciones del cliente
 
-**Archivos:** `protocols/webzen-1.02i/game/{close-request,close-result,client-settings,save-client-settings}.toml`, `crates/storage/src/characters.rs`, `apps/mu-world/src/{session,presence}.rs`, `apps/mu-world/tests/behavior/leaving.rs`
+**Archivos:** `protocols/custom-1.02.09/game/{close-request,close-result,client-settings,save-client-settings}.toml`, `crates/storage/src/characters.rs`, `apps/mu-world/src/{session,presence}.rs`, `apps/mu-world/tests/behavior/leaving.rs`
 
 **Deja listo:** `Database::save_client_settings(token, character, settings)` y `Database::client_settings(character)`.
 

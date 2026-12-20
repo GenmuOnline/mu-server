@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use protocol::Packet;
-use protocol::profiles::webzen_1_02i::game::Moved;
+use protocol::profiles::custom_1_02_09::game::Moved;
 use tokio::sync::watch;
 use tokio::time::{self, Instant, Interval, MissedTickBehavior};
 

@@ -9,7 +9,7 @@ mod support;
 fn reads_the_generation() {
     let generation = load_season();
     assert_eq!(generation.name, "season-1");
-    assert_eq!(generation.protocol, "webzen-1.02i");
+    assert_eq!(generation.protocol, "custom-1.02.09");
     assert_eq!(generation.walk_receive_interval, std::time::Duration::from_millis(100));
     assert_eq!(generation.characters.per_account, 5);
     assert_eq!(generation.characters.name_pattern, "^[A-Za-z0-9]{3,10}$");

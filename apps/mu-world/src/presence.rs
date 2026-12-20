@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use game::PlayerId;
 use protocol::Packet;
-use protocol::profiles::webzen_1_02i::game::{ClientSettings, Ping};
+use protocol::profiles::custom_1_02_09::game::{ClientSettings, Ping};
 use runtime::{CloseReason, Outbox};
 use storage::{
     AccountId, AfterSave, CharacterId, Database, Opening, RunId, Selection, SessionObservation, SessionToken,

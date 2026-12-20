@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::profiles::Secret;
-use protocol::profiles::webzen_1_02i::game::Login;
+use protocol::profiles::custom_1_02_09::game::Login;
 use protocol::{Packet, TextEncoding};
 
 use super::failures::Failures;

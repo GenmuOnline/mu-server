@@ -2,7 +2,7 @@
 
 use bytes::BytesMut;
 use protocol::profiles::ReadError;
-use protocol::profiles::webzen_1_02i::connect::{ClientMessage, SelectWorld, WorldList, read};
+use protocol::profiles::custom_1_02_09::connect::{ClientMessage, SelectWorld, WorldList, read};
 use protocol::{Packet, WorldCode};
 
 fn packet_of(hex: &str) -> Option<Packet> {

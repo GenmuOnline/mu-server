@@ -198,7 +198,23 @@ fn refuses_a_generation_for_a_different_protocol() {
         .load_generation()
         .expect_err("the protocol does not match")
         .to_string();
-    assert!(error.contains("generation.toml") && error.contains("different-profile") && error.contains("webzen-1.02i"));
+    assert!(
+        error.contains("generation.toml") && error.contains("different-profile") && error.contains("custom-1.02.09")
+    );
+}
+
+#[test]
+fn accepts_the_deployed_webzen_profile_as_a_generation_alias() {
+    let scratch = Scratch::new("profile-alias");
+    let mut config = example_config();
+    scratch.copy_generation(&config.world.generation);
+    config.world.generation = scratch.0.clone();
+    scratch.write("generation.toml", "name = \"season-1\"\nprotocol = \"webzen-1.02i\"\n");
+
+    let generation = config
+        .load_generation()
+        .expect("deployed generation manifests keep working");
+    assert_eq!(generation.protocol, "custom-1.02.09");
 }
 
 #[test]

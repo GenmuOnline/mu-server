@@ -1,6 +1,6 @@
 use proptest::prelude::*;
-use protocol::profiles::webzen_1_02i::connect::WorldAddress;
-use protocol::profiles::webzen_1_02i::game::{
+use protocol::profiles::custom_1_02_09::connect::WorldAddress;
+use protocol::profiles::custom_1_02_09::game::{
     CharacterList, CharacterListCharacter, ClientMessage, Login, SelectCharacter, read,
 };
 use protocol::profiles::{ReadError, Secret, WriteError};

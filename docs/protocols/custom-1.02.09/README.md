@@ -1,0 +1,59 @@
+# Perfil `custom-1.02.09`
+
+Perfil del repack 1.02i con versión anunciada 10209. Los ejecutables de referencia son los dos `main.exe` 1.02 del laboratorio, `c32bbd5f` y `2f16a9c6`.
+
+> Generado por `protocol-gen` desde `protocols/custom-1.02.09/`. No se edita a mano.
+
+El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
+
+**39 mensajes descritos · 29 comprobados.**
+
+## connect
+
+| Código | Mensaje | Sentido | Estado |
+|---|---|---|---|
+| `C1 00` | [Hello](connect/hello.md) | servidor a cliente | comprobado |
+| `C1 02` | [LauncherAccepted](connect/launcher-accepted.md) | servidor a cliente | comprobado |
+| `C1 05` | [LauncherVersion](connect/launcher-version.md) | cliente a servidor | comprobado |
+| `C1 F4 03` | [SelectWorld](connect/select-world.md) | cliente a servidor | comprobado |
+| `C1 F4 03` | [WorldAddress](connect/world-address.md) | servidor a cliente | comprobado |
+| `C1 F4 02` | [WorldListRequest](connect/world-list-request.md) | cliente a servidor | comprobado |
+| `C2 F4 06` | [WorldList](connect/world-list.md) | servidor a cliente | comprobado |
+
+## game
+
+| Código | Mensaje | Sentido | Estado |
+|---|---|---|---|
+| `C1 F3 00` | [CharacterListRequest](game/character-list-request.md) | cliente a servidor | comprobado |
+| `C1 F3 00` | [CharacterList](game/character-list.md) | servidor a cliente | comprobado |
+| `C1 00` | [Chat](game/chat.md) | cliente a servidor | comprobado |
+| `C1 F3 30` | [ClientSettings](game/client-settings.md) | servidor a cliente | comprobado |
+| `C1 F1 02` | [CloseRequest](game/close-request.md) | cliente a servidor | deducido |
+| `C1 F1 02` | [CloseResult](game/close-result.md) | servidor a cliente | deducido |
+| `C1 F3 01` | [CreateCharacterResult](game/create-character-result.md) | servidor a cliente | deducido |
+| `C1 F3 01` | [CreateCharacter](game/create-character.md) | cliente a servidor | deducido |
+| `C1 F3 02` | [DeleteCharacterResult](game/delete-character-result.md) | servidor a cliente | deducido |
+| `C1 F3 02` | [DeleteCharacter](game/delete-character.md) | cliente a servidor | deducido |
+| `C1 F3 03` | [EnterWorld](game/enter-world.md) | servidor a cliente | comprobado |
+| `C1 25` | [EquipmentShown](game/equipment-shown.md) | servidor a cliente | comprobado |
+| `C1 F1 00` | [Hello](game/hello.md) | servidor a cliente | comprobado |
+| `C2 F3 10` | [Inventory](game/inventory.md) | servidor a cliente | comprobado |
+| `C1 0E` | [Keepalive](game/keepalive.md) | cliente a servidor | comprobado |
+| `C1 F1 01` | [LoginResult](game/login-result.md) | servidor a cliente | comprobado |
+| `C1 F1 01` | [Login](game/login.md) | cliente a servidor | comprobado |
+| `C1 1C` | [MapChange](game/map-change.md) | servidor a cliente | comprobado |
+| `C1 24` | [MoveItemResult](game/move-item-result.md) | servidor a cliente | comprobado |
+| `C1 24` | [MoveItem](game/move-item.md) | cliente a servidor | comprobado |
+| `C1 D3` | [Moved](game/moved.md) | servidor a cliente | comprobado |
+| `C1 0D` | [Notice](game/notice.md) | servidor a cliente | comprobado |
+| `C1 14` | [ObjectsDisappear](game/objects-disappear.md) | servidor a cliente | comprobado |
+| `C1 71` | [PingReply](game/ping-reply.md) | cliente a servidor | deducido |
+| `C1 71` | [Ping](game/ping.md) | servidor a cliente | deducido |
+| `C2 12` | [PlayersAppear](game/players-appear.md) | servidor a cliente | deducido |
+| `C1 A0` | [QuestStateRequest](game/quest-state-request.md) | cliente a servidor | comprobado |
+| `C1 A0` | [QuestState](game/quest-state.md) | servidor a cliente | comprobado |
+| `C1 F3 30` | [SaveClientSettings](game/save-client-settings.md) | cliente a servidor | deducido |
+| `C1 F3 03` | [SelectCharacter](game/select-character.md) | cliente a servidor | comprobado |
+| `C1 D3` | [Walk](game/walk.md) | cliente a servidor | comprobado |
+| `C1 22 FE` | [ZenBalance](game/zen-balance.md) | servidor a cliente | comprobado |
+

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use config::{ConsoleConfig, DatabaseConfig, LogConfig};
 use protocol::TextEncoding;
 use protocol::profiles::WriteError;
-use protocol::profiles::webzen_1_02i::game::{Hello, Login, Notice};
+use protocol::profiles::custom_1_02_09::game::{Hello, Login, Notice};
 use serde::{Deserialize, Deserializer, de};
 
 use crate::session::MAX_CONNECTIONS;

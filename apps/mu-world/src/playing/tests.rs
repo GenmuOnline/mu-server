@@ -1,5 +1,5 @@
 use game::{Cell, Direction};
-use protocol::profiles::webzen_1_02i::game::Walk;
+use protocol::profiles::custom_1_02_09::game::Walk;
 use runtime::Flow;
 
 use super::{PlayingService, walk_path};

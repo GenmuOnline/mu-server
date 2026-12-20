@@ -230,7 +230,7 @@ mod tests {
         let mut client = TcpStream::connect(address).await?;
         client.read_exact(&mut [0; 12]).await?;
         let packet =
-            protocol::profiles::webzen_1_02i::game::Notice { text: "x".repeat(240) }.write(TextEncoding::Ascii)?;
+            protocol::profiles::custom_1_02_09::game::Notice { text: "x".repeat(240) }.write(TextEncoding::Ascii)?;
         let outbox = server.clients.outboxes().pop().ok_or("missing client after greeting")?;
         for _ in 0..40_000 {
             outbox.push(packet.clone())?;

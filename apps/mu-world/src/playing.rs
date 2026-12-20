@@ -6,7 +6,7 @@ use content::Generation;
 use game::items::ItemCatalog;
 use game::{Arrival, Cell, ClassKey, EnterError, MapNumber, Path, PlayerId};
 use protocol::profiles::WriteError;
-use protocol::profiles::webzen_1_02i::game::{Notice, QuestState, Walk};
+use protocol::profiles::custom_1_02_09::game::{Notice, QuestState, Walk};
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow, Outbox};
 use storage::{Database, Selection, StorageError, StoredCharacter};

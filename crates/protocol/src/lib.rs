@@ -1,4 +1,4 @@
-//! Webzen's original protocol: headers, splitting the stream into packets, and the messages.
+//! MU Online packet framing and messages for each client profile.
 
 pub mod cipher;
 mod layer;

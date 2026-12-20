@@ -2,7 +2,7 @@ use crate::profile::direction_byte;
 use content::{ClassData, Generation};
 use protocol::Packet;
 use protocol::profiles::WriteError;
-use protocol::profiles::webzen_1_02i::game::EnterWorld;
+use protocol::profiles::custom_1_02_09::game::EnterWorld;
 use storage::StoredCharacter;
 
 use crate::world_thread::PlayerPosition;
