@@ -149,6 +149,9 @@ impl Database {
     ) -> Result<InventoryResult, StorageError> {
         let command = command::encode(operation)?;
         let owners = command::owners(operation);
+        let Some(selections) = participants::Selections::for_owners(participants, &owners) else {
+            return Ok(InventoryResult::NotPlaying);
+        };
         let mut transaction = self.lock_transaction("apply_inventory_operation").await?;
         let result = resolve(&mut transaction, operation.id, &command).await?;
         match result {
@@ -156,7 +159,7 @@ impl Database {
             InventoryRecovery::IdConflict => return Ok(InventoryResult::IdConflict),
             InventoryRecovery::NotCommitted => {}
         }
-        if !participants::lock(&mut transaction, participants, &owners).await? {
+        if !participants::lock(&mut transaction, selections).await? {
             return Ok(InventoryResult::NotPlaying);
         }
         let inventories = read_inventories(&mut transaction, &owners).await?;

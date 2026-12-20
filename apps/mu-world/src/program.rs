@@ -23,6 +23,7 @@ use crate::supervision::{Failure, watch_world};
 
 mod admission;
 use admission::Admission;
+mod catalog;
 mod confirmation;
 use confirmation::{Confirmation, Request};
 mod panel;
@@ -61,6 +62,8 @@ pub enum StartError {
     DatabaseAddressMissing { variable: String },
     #[error("the database is not ready: {0}")]
     Database(#[from] StorageError),
+    #[error("the item catalog cannot be used with the shared database: {0}")]
+    InventoryCatalog(#[from] storage::InventoryCatalogError),
     #[error("the world cannot be announced: {0}")]
     Announcement(StorageError),
 }
@@ -154,6 +157,7 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let moves = GameServices::prepare_moves(&config, &generation).map_err(StartError::MoveRules)?;
     let (console, log) = open_console_and_log(&config)?;
     let database = open_database(&config).await?;
+    catalog::register(&database, &generation.items).await?;
     let simulation = Simulation::start(&config, &mut generation).map_err(StartError::WorldThread)?;
     let limit = Duration::from_secs(config.supervision.watchdog_seconds.get());
     let watch = watch_world(simulation.handle.clone(), limit).map_err(StartError::Watchdog)?;

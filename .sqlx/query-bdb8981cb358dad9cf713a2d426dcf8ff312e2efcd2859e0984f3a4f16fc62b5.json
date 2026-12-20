@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT definition, width, height, client_group, client_number, client_level\n             FROM inventory_catalog_layouts",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "definition",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inventory_catalog_layouts",
+            "name": "definition"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "width",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "inventory_catalog_layouts",
+            "name": "width"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "height",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "inventory_catalog_layouts",
+            "name": "height"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "client_group",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "inventory_catalog_layouts",
+            "name": "client_group"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "client_number",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "inventory_catalog_layouts",
+            "name": "client_number"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "client_level",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "inventory_catalog_layouts",
+            "name": "client_level"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "bdb8981cb358dad9cf713a2d426dcf8ff312e2efcd2859e0984f3a4f16fc62b5"
+}
