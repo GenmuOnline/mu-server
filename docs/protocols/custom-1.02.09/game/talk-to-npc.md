@@ -1,6 +1,6 @@
 # TalkToNpc
 
-> Generado por `protocol-gen` desde `protocols/webzen-1.02i/game/talk-to-npc.toml`. No se edita a mano: se cambia el archivo y se vuelve a generar.
+> Generado por `protocol-gen` desde `protocols/custom-1.02.09/game/talk-to-npc.toml`. No se edita a mano: se cambia el archivo y se vuelve a generar.
 
 | | |
 |---|---|
