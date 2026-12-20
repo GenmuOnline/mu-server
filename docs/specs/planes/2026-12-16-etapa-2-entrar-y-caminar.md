@@ -1058,6 +1058,10 @@ Los [resultados y límites de la medición](../evidencia/etapa-2.md) incluyen ta
 
 ### Tarea 23: con el cliente original
 
+El ensayo con dos originales agregó la [corrección del giro en reposo](../2026-12-19-giro-en-reposo.md).
+El mensaje `18/7A` completa la orientación básica de esta etapa; las demás
+acciones conservan el alcance posterior del plan.
+
 **Guía preparada.** El operador hará la [prueba en Windows](../evidencia/etapa-2-windows.md) y registrará los resultados. Solo el operador cambia y restaura `ConnectIp` en sus copias del cliente. Las [mediciones automáticas](../evidencia/etapa-2.md) corresponden a la tarea 22.
 
 - [ ] **Paso 1: sin ofuscación,** con MuRet compilado con `-DMU_XOR_REMAP=OFF`: ingresa, crea un personaje y camina.

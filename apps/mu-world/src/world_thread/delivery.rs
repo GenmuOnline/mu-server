@@ -72,7 +72,10 @@ impl<'a> Deliveries<'a> {
         let mut previous = None;
         for fact in facts {
             let to = match &fact {
-                Fact::Appeared { to, .. } | Fact::Disappeared { to, .. } | Fact::Walking { to, .. } => *to,
+                Fact::Appeared { to, .. }
+                | Fact::Disappeared { to, .. }
+                | Fact::Walking { to, .. }
+                | Fact::Turned { to, .. } => *to,
                 Fact::WalkRefused { player, .. } => *player,
             };
             let Some(recipient) = self.recipient(to) else {

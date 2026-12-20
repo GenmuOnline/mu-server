@@ -17,6 +17,86 @@ use tokio_util::sync::CancellationToken;
 const WAIT: Duration = Duration::from_secs(3);
 
 #[tokio::test]
+async fn standing_turns_and_walks_share_the_pending_movement_budget() {
+    let mut server = Server::start().await;
+    let (alice, _socket, outbox) = server.enter_with_outbox("Alice", 1).await;
+    let turn = || ToWorld::TurnFrom {
+        player: alice,
+        player_index: 1,
+        facing: Direction::West,
+    };
+
+    server.world.send(turn()).unwrap();
+    server.walk(alice, Direction::East);
+    assert!(!outbox.is_closed());
+    server.world.send(turn()).unwrap();
+    assert!(outbox.is_closed());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_previous_connection_cannot_turn_a_reattached_player() {
+    let mut server = Server::start().await;
+    let (alice, mut old_socket) = server.enter("Alice", 1).await;
+    let (_, mut observer) = server.enter("Bobby", 2).await;
+    read_bytes(&mut old_socket, 49).await;
+    read_bytes(&mut observer, 49).await;
+    server.world.detach(alice).await.unwrap();
+    let (mut returned_socket, outbox) = server.connect().await;
+    server.world.reattach(alice, 3, outbox, |_, _| true).await.unwrap();
+    read_bytes(&mut returned_socket, 49).await;
+
+    server
+        .world
+        .send(ToWorld::TurnFrom {
+            player: alice,
+            player_index: 1,
+            facing: Direction::West,
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    assert_eq!(server.world.position(alice).await.unwrap().facing, Direction::NorthEast);
+    server
+        .world
+        .send(ToWorld::TurnFrom {
+            player: alice,
+            player_index: 3,
+            facing: Direction::South,
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::from_millis(50))).unwrap();
+
+    assert_eq!(read_bytes(&mut observer, 7).await, [0xc1, 7, 0x18, 0, 1, 5, 0x7a]);
+    assert_eq!(server.world.position(alice).await.unwrap().facing, Direction::South);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_standing_turn_keeps_its_order_before_a_queued_walk() {
+    let mut server = Server::start().await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    let (_, mut observer) = server.enter("Bobby", 2).await;
+    read_bytes(&mut socket, 49).await;
+    read_bytes(&mut observer, 49).await;
+    server
+        .world
+        .send(ToWorld::TurnFrom {
+            player: alice,
+            player_index: 1,
+            facing: Direction::South,
+        })
+        .unwrap();
+    server.walk(alice, Direction::East);
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+
+    assert_eq!(read_bytes(&mut observer, 7).await, [0xc1, 7, 0x18, 0, 1, 5, 0x7a]);
+    assert_eq!(server.world.position(alice).await.unwrap().facing, Direction::South);
+    server.world.send(ToWorld::Time(Duration::from_millis(50))).unwrap();
+    assert_eq!(read_bytes(&mut observer, 8).await, movement(1, 0x30));
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn a_player_gets_at_most_its_share_of_messages_per_turn() {
     let mut server = Server::start().await;
     let (alice, mut alice_socket) = server.enter("Alice", 1).await;

@@ -191,7 +191,7 @@ impl Simulation {
             })
             .ok()?;
         if let Some(paths) = self.pending.remove(&player) {
-            self.walks.release(player, paths.len());
+            self.movements.release(player, paths.len());
         }
         self.send_facts(facts, None);
         Some(())

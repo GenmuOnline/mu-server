@@ -5,15 +5,68 @@ use protocol::Packet;
 use protocol::TextEncoding;
 use protocol::profiles::Secret;
 use protocol::profiles::custom_1_02_09::game::{
-    CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage, ClientSettings, CloseRequest,
-    CloseResult, CreateCharacter, CreateCharacterResult, DeleteCharacter, DeleteCharacterResult, EnterWorld,
-    EquipmentShown, Hello, Inventory, InventoryItem, Keepalive, Login, LoginResult, MapChange, MoveItem,
-    MoveItemResult, Moved, ObjectsDisappear, ObjectsDisappearObject, Ping, PingReply, PlayersAppear,
-    PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings, SelectCharacter, Walk, read,
+    ActionRequest, ActionShown, CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage,
+    ClientSettings, CloseRequest, CloseResult, CreateCharacter, CreateCharacterResult, DeleteCharacter,
+    DeleteCharacterResult, EnterWorld, EquipmentShown, Hello, Inventory, InventoryItem, Keepalive, Login, LoginResult,
+    MapChange, MoveItem, MoveItemResult, Moved, ObjectsDisappear, ObjectsDisappearObject, Ping, PingReply,
+    PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings, SelectCharacter, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
     protocol::split(&mut BytesMut::from(bytes), 0x2000).ok().flatten()
+}
+
+#[test]
+fn action_request_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0x18, 0x03, 0x7a]).unwrap();
+    assert_eq!(
+        ActionRequest::read(&packet),
+        Ok(Some(ActionRequest { facing: 3, action: 122 }))
+    );
+}
+
+#[test]
+fn action_request_example_1_writes_as_its_bytes() {
+    let value = ActionRequest { facing: 3, action: 122 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0x18, 0x03, 0x7a]);
+}
+
+#[test]
+fn action_request_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc1, 0x05, 0x18, 0x03, 0x7a]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::ActionRequest(ActionRequest {
+            facing: 3,
+            action: 122
+        })))
+    );
+}
+
+#[test]
+fn action_shown_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x07, 0x18, 0x12, 0xc0, 0x03, 0x7a]).unwrap();
+    assert_eq!(
+        ActionShown::read(&packet),
+        Ok(Some(ActionShown {
+            key: 4800,
+            facing: 3,
+            action: 122
+        }))
+    );
+}
+
+#[test]
+fn action_shown_example_1_writes_as_its_bytes() {
+    let value = ActionShown {
+        key: 4800,
+        facing: 3,
+        action: 122,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x07, 0x18, 0x12, 0xc0, 0x03, 0x7a]
+    );
 }
 
 #[test]

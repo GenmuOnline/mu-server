@@ -37,6 +37,24 @@ impl super::Presence {
         };
         played.inventory.state.lock().unwrap().zen = zen;
     }
+
+    pub(crate) async fn pause_active_character_for_test(
+        &self,
+        ready: oneshot::Sender<game::PlayerId>,
+        release: oneshot::Receiver<()>,
+    ) {
+        let link = self.only_online_link().await;
+        let playing = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = playing.as_ref() else {
+            panic!("expected an active character");
+        };
+        let _ = ready.send(played.player);
+        let _ = release.await;
+    }
+
+    pub(crate) async fn last_message_for_test(&self) -> Option<u8> {
+        self.only_online_link().await.last_message()
+    }
 }
 
 #[tokio::test]

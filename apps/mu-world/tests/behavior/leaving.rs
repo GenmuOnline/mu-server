@@ -238,6 +238,7 @@ async fn packets_in_flight_do_not_disconnect_a_player_returning_to_selection(poo
         .client
         .send_sequence([
             Packet::short(0xd3, &[OPEN_CELL[0], OPEN_CELL[1], 0x71, 0x30]).unwrap(),
+            Packet::short(0x18, &[3, 0x7a]).unwrap(),
             Packet::encrypted_short(0xf1, &[2, 1]).unwrap(),
             Packet::short(0xf3, &[0]).unwrap(),
         ])

@@ -355,6 +355,7 @@ impl GameSession {
 
     async fn dispatch_game_message(&mut self, message: ClientMessage) -> Flow {
         match message {
+            ClientMessage::ActionRequest(request) => self.turn(request).await,
             ClientMessage::Keepalive(_) => Flow::Reply(Vec::new()),
             ClientMessage::SelectCharacter(request) => self.enter(&request.name).await,
             ClientMessage::CloseRequest(request) => self.request_exit(request.mode),
@@ -390,6 +391,17 @@ impl GameSession {
             },
             _ => Flow::Close(CloseReason::BadPacket),
         }
+    }
+
+    async fn turn(&self, request: game::ActionRequest) -> Flow {
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        self.services
+            .game
+            .playing
+            .turn(presence, playing, slot.index(), request)
+            .await
     }
 
     async fn chat(&mut self, text: &str) -> Flow {
