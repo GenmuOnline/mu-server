@@ -1,6 +1,6 @@
 [package]
 name = "protocol"
-description = "Webzen's original protocol: headers, framing and messages"
+description = "MU Online packet framing and messages for each client profile"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,6 +1,6 @@
 # Perfil `custom-1.02.09`
 
-El cliente 1.02i de Webzen, sin FoxAnti: los dos `main.exe` 1.02 del laboratorio, `c32bbd5f` y `2f16a9c6`.
+Perfil del repack 1.02i con versión anunciada 10209. Los ejecutables de referencia son los dos `main.exe` 1.02 del laboratorio, `c32bbd5f` y `2f16a9c6`.
 
 > Generado por `protocol-gen` desde `protocols/custom-1.02.09/`. No se edita a mano.
 

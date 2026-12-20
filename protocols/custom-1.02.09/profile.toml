@@ -1,6 +1,6 @@
 profile = "custom-1.02.09"
 module = "custom_1_02_09"
-description = "El cliente 1.02i de Webzen, sin FoxAnti: los dos `main.exe` 1.02 del laboratorio, `c32bbd5f` y `2f16a9c6`."
+description = "Perfil del repack 1.02i con versión anunciada 10209. Los ejecutables de referencia son los dos `main.exe` 1.02 del laboratorio, `c32bbd5f` y `2f16a9c6`."
 types = ["connect", "game"]
 highest_world_code = 499
 world_code_status = "verified"
