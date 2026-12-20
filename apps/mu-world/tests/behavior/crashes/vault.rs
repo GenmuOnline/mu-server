@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use protocol::Packet;
-use protocol::profiles::webzen_1_02i::game::VaultZenResult;
+use protocol::profiles::custom_1_02_09::game::VaultZenResult;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
@@ -278,7 +278,7 @@ async fn open_selected_vault(player: &mut Player) -> Option<[u8; 7]> {
     assert_eq!(player.client.receive().await.code(), 0x30);
     let contents = player.client.receive().await;
     assert_eq!(contents.code(), 0x31);
-    let items = protocol::profiles::webzen_1_02i::game::ContainerItems::read(&contents)
+    let items = protocol::profiles::custom_1_02_09::game::ContainerItems::read(&contents)
         .unwrap()
         .unwrap()
         .items;
