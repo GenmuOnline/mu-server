@@ -8,7 +8,7 @@ use content::Generation;
 use game::inventory::{Grid, Inventory, Size};
 use game::items::{ItemCatalog, ItemInstance, ItemKey, OptionKind};
 use game::{Arrival, Cell, ClassKey, EnterError, MapNumber, Path, PlayerId};
-use game::{VaultFee, VaultTransfer};
+use game::{VaultFee, VaultTransfer, VaultTransferError};
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{
     ContainerItems, Notice, NpcWindow, QuestState, VaultPinResult, VaultZenResult, Walk,
@@ -26,7 +26,7 @@ use tokio::time::Instant;
 use tracing::{error, warn};
 
 use crate::character_inventory::{CharacterInventory, InventoryLoadError, SharedInventory};
-use crate::config::Config;
+use crate::config::{Config, FEE_PLACEHOLDER, render_notice};
 use crate::presence::VaultActionGuard;
 use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, settings_packet};
 use crate::profile::items::{Item, appearance_equipment, inventory_bytes};
@@ -54,7 +54,9 @@ struct PlannedZenOperation {
 }
 
 use crate::session::PlayerSlot;
-use crate::world_thread::{ConnectionIdentity, PlayerPosition, ToWorld, VaultPublication, WorldHandle};
+use crate::world_thread::{
+    ConnectionIdentity, PlayerPosition, ToWorld, VaultActionRefusal, VaultPublication, WorldHandle,
+};
 
 use self::intro::EntryPackets;
 
@@ -73,6 +75,8 @@ pub(crate) struct PlayingService {
     database_notice: Notice,
     encoding: TextEncoding,
     vault_extra_count: u16,
+    vault_fee_notice: String,
+    vault_locked_notice: String,
 }
 
 pub(crate) struct Playing {
@@ -96,6 +100,8 @@ impl PlayingService {
             },
             encoding: config.client.text_encoding,
             vault_extra_count: config.vaults.extra_count,
+            vault_fee_notice: config.vaults.fee_notice.clone(),
+            vault_locked_notice: config.vaults.locked_notice.clone(),
         }
     }
 
@@ -552,23 +558,21 @@ impl PlayingService {
         player_index: u16,
         request: &protocol::profiles::custom_1_02_09::game::VaultZenRequest,
     ) -> Result<PlannedZenOperation, Flow> {
-        let withdrawing = request.mode == 1;
         let Some(live) = presence.vault_action_guard() else {
             return Err(vault_zen_reply(0, 0, 0));
         };
         if !live.is_current() {
             return Err(vault_zen_reply(0, 0, 0));
         }
-        let Some(lease) = self
+        let lease = match self
             .world
-            .reserve_vault_action(playing.player, player_index, withdrawing)
+            .reserve_vault_action(playing.player, player_index, request.mode == 1)
             .await
-        else {
-            return Err(vault_zen_reply(0, 0, 0));
+        {
+            Ok(lease) => lease,
+            Err(VaultActionRefusal::Locked) => return Err(self.locked_vault_refusal(vault_zen_reply(0, 0, 0))),
+            Err(VaultActionRefusal::Unavailable) => return Err(vault_zen_reply(0, 0, 0)),
         };
-        if withdrawing && !lease.unlocked {
-            return Err(vault_zen_reply(0, 0, 0));
-        }
         let snapshot = match self
             .query(presence.load_selected_vault_contents(self.vault_extra_count))
             .await?
@@ -587,9 +591,9 @@ impl PlayingService {
         {
             return Err(vault_zen_reply(0, 0, 0));
         }
-        let Some((transfer, change)) = plan_zen_change(playing, &snapshot, request) else {
-            return Err(vault_zen_reply(0, 0, 0));
-        };
+        let fee = VaultFee::withdrawal(playing.level, true, snapshot.has_pin);
+        let (transfer, change) = plan_zen_change(&snapshot, request, fee)
+            .map_err(|problem| self.vault_fee_refusal(vault_zen_reply(0, 0, 0), problem, fee))?;
         let id = self.query(self.database.new_operation_id()).await?;
         let operation = VaultOperation {
             id,
@@ -610,6 +614,28 @@ impl PlayingService {
             transfer,
             operation,
         })
+    }
+
+    fn vault_fee_refusal(&self, refusal: Flow, problem: VaultTransferError, fee: VaultFee) -> Flow {
+        if problem == VaultTransferError::NoPositiveFeeSource {
+            let text = render_notice(&self.vault_fee_notice, FEE_PLACEHOLDER, u64::from(fee.amount()));
+            return self.with_notice(refusal, text);
+        }
+        refusal
+    }
+
+    fn locked_vault_refusal(&self, refusal: Flow) -> Flow {
+        self.with_notice(refusal, self.vault_locked_notice.clone())
+    }
+
+    fn with_notice(&self, response: Flow, text: String) -> Flow {
+        let Flow::Reply(mut packets) = response else {
+            return response;
+        };
+        if let Ok(packet) = (Notice { text }).write(self.encoding).inspect_err(log_write_failure) {
+            packets.push(packet);
+        }
+        Flow::Reply(packets)
     }
 
     pub(super) async fn apply_guarded_vault_operation(
@@ -763,16 +789,15 @@ async fn recover_vault_operation(
 }
 
 fn plan_zen_change(
-    playing: &Playing,
     snapshot: &storage::VaultOperationSnapshot,
     request: &protocol::profiles::custom_1_02_09::game::VaultZenRequest,
-) -> Option<(VaultTransfer, VaultChange)> {
+    fee: VaultFee,
+) -> Result<(VaultTransfer, VaultChange), VaultTransferError> {
     let withdrawing = request.mode == 1;
-    let fee = VaultFee::withdrawal(playing.level, true, snapshot.has_pin);
     let transfer = if withdrawing {
-        VaultTransfer::withdraw(snapshot.carried_zen, snapshot.vault_zen, request.amount, fee).ok()?
+        VaultTransfer::withdraw(snapshot.carried_zen, snapshot.vault_zen, request.amount, fee)?
     } else {
-        VaultTransfer::deposit(snapshot.carried_zen, snapshot.vault_zen, request.amount).ok()?
+        VaultTransfer::deposit(snapshot.carried_zen, snapshot.vault_zen, request.amount)?
     };
     let change = match withdrawing {
         true => {
@@ -788,7 +813,7 @@ fn plan_zen_change(
         }
         false => VaultChange::DepositZen { amount: request.amount },
     };
-    Some((transfer, change))
+    Ok((transfer, change))
 }
 
 fn notice(text: String, encoding: TextEncoding) -> Flow {

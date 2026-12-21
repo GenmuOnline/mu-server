@@ -1,4 +1,5 @@
 use game::inventory::{Grid, Inventory, Size};
+use game::{VaultFee, VaultTransferError};
 use protocol::profiles::custom_1_02_09::game::{MoveItem, MoveItemResult, VaultZenResult};
 use runtime::{CloseReason, Flow};
 use storage::{
@@ -10,6 +11,7 @@ use super::{Playing, PlayingService, VaultActionContext, clear_vault_pending, va
 use crate::character_inventory::CharacterItem;
 use crate::presence::PresenceSession;
 use crate::profile::items::{Item, inventory_bytes};
+use crate::world_thread::VaultActionRefusal;
 
 struct PlannedItem {
     id: storage::ItemId,
@@ -137,12 +139,14 @@ impl PlayingService {
         let Some(withdrawing) = transfer_direction(request) else {
             return Err(rejected_move());
         };
-        let Some(lease) = self
+        let lease = match self
             .world
             .reserve_vault_action(playing.player, player_index, withdrawing)
             .await
-        else {
-            return Err(rejected_move());
+        {
+            Ok(lease) => lease,
+            Err(VaultActionRefusal::Locked) => return Err(self.locked_vault_refusal(rejected_move())),
+            Err(VaultActionRefusal::Unavailable) => return Err(rejected_move()),
         };
         let snapshot = match self
             .query(presence.load_selected_vault_contents(self.vault_extra_count))
@@ -166,9 +170,9 @@ impl PlayingService {
         let Some(item) = plan_item(self, &snapshot, request) else {
             return Err(rejected_move());
         };
-        let Some((balances, fee, fee_source)) = item_fee(playing, &snapshot, withdrawing) else {
-            return Err(rejected_move());
-        };
+        let quoted_fee = VaultFee::withdrawal(playing.level, true, snapshot.has_pin);
+        let (balances, fee, fee_source) = item_fee(&snapshot, withdrawing, quoted_fee)
+            .map_err(|problem| self.vault_fee_refusal(rejected_move(), problem, quoted_fee))?;
         let operation_id = self.query(self.database.new_operation_id()).await?;
         Ok(PreparedVaultItem {
             lease,
@@ -221,10 +225,10 @@ fn move_operation(plan: ItemOperationPlan<'_>) -> VaultOperation {
 }
 
 fn item_fee(
-    playing: &Playing,
     snapshot: &storage::VaultOperationSnapshot,
     withdrawing: bool,
-) -> Option<(VaultBalanceChange, u32, Option<VaultFeeSource>)> {
+    fee: VaultFee,
+) -> Result<(VaultBalanceChange, u32, Option<VaultFeeSource>), VaultTransferError> {
     let unchanged = VaultBalanceChange {
         expected_carried: snapshot.carried_zen,
         carried: snapshot.carried_zen,
@@ -232,15 +236,14 @@ fn item_fee(
         vault: snapshot.vault_zen,
     };
     if !withdrawing {
-        return Some((unchanged, 0, None));
+        return Ok((unchanged, 0, None));
     }
-    let fee = game::VaultFee::withdrawal(playing.level, true, snapshot.has_pin);
-    let transfer = game::VaultTransfer::withdraw_item(snapshot.carried_zen, snapshot.vault_zen, fee).ok()?;
+    let transfer = game::VaultTransfer::withdraw_item(snapshot.carried_zen, snapshot.vault_zen, fee)?;
     let source = match transfer.fee_source() {
         game::VaultFeeSource::Carried => VaultFeeSource::Carried,
         game::VaultFeeSource::Vault => VaultFeeSource::Vault,
     };
-    Some((
+    Ok((
         VaultBalanceChange {
             expected_carried: snapshot.carried_zen,
             carried: transfer.carried_zen(),

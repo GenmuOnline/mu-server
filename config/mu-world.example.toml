@@ -75,6 +75,9 @@ roles = "roles.example.toml"
 
 [vaults]
 extra_count = 3 # additional per-account vaults; position zero is the main vault
+# The withdrawal notices and their default texts are verified for custom-1.02.09; behavior on other protocols is unknown.
+fee_notice = "Usted necesita {fee} zen para retirar items del bault"
+locked_notice = "WareHouse"
 
 [supervision]
 watchdog_seconds = 60           # maximum time without a completed turn, longer than limits.turn_milliseconds

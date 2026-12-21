@@ -402,7 +402,7 @@ impl GameSession {
         if !live.is_current() {
             return Flow::Ignore;
         }
-        let Some(lease) = self
+        let Ok(lease) = self
             .services
             .game
             .playing

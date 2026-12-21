@@ -11,6 +11,7 @@ use super::{WAIT, example, login, receive, send, start, start_with_config};
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 const KNIGHT: &[u8; 10] = b"Knight\0\0\0\0";
+const WITHDRAW_ONE_ZEN: &[u8; 8] = &[0xc1, 0x08, 0x81, 0x09, 0xb4, 0x06, 0x99, 0xea];
 
 #[sqlx::test]
 async fn selected_vault_opens_only_at_the_reachable_vault_and_selection_waits_for_close(
@@ -143,6 +144,118 @@ async fn zen_deposits_and_withdrawals_use_the_selected_vault_and_charge_the_obse
     .await?;
     assert_eq!(balances, (30, 69));
 
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn an_unpayable_zen_withdrawal_fee_is_refused_with_the_original_notice(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut traveler = login(address, "Player", 1).await;
+    prepare_test_vault_balance(&mut traveler, &pool, 1, None).await?;
+    assert_empty_vault(&open_test_vault_with_zen(&mut traveler, 1, 0).await?);
+
+    traveler.write(WITHDRAW_ONE_ZEN).await?;
+    assert_zen_reply(&mut traveler, 0, 0, 0).await?;
+    expect_notice(&mut traveler, "Usted necesita 1 zen para retirar items del bault").await?;
+
+    let balances: (i64, i64) = sqlx::query_as(
+        "SELECT vaults.zen, characters.zen FROM vaults JOIN characters ON characters.account_id = vaults.account_id WHERE vaults.position = 0 AND characters.name = 'Knight'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(balances, (1, 0));
+    assert_no_vault_receipt(&pool).await?;
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn an_unpayable_item_withdrawal_fee_is_refused_with_the_original_notice(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut traveler = login(address, "Player", 1).await;
+    let vault_id = prepare_test_vault_balance(&mut traveler, &pool, 0, None).await?;
+    let item_id = put_small_axe_in_vault(&pool, vault_id).await?;
+    let contents = open_test_vault_with_zen(&mut traveler, 0, 0).await?;
+
+    send(
+        &mut traveler,
+        MoveItem {
+            source_container: 2,
+            source_slot: 0,
+            item: contents.as_bytes()[7..14].to_vec(),
+            target_container: 0,
+            target_slot: 12,
+        }
+        .write()?,
+    )
+    .await;
+    let result = MoveItemResult::read(&receive_stage(&mut traveler, "vault item refusal").await)?
+        .ok_or("expected item move result")?;
+    assert_eq!(result.result, 0xff);
+    expect_notice(&mut traveler, "Usted necesita 1 zen para retirar items del bault").await?;
+
+    let location: (String, Option<i64>, Option<i16>) =
+        sqlx::query_as("SELECT location::text, vault_id, slot FROM items WHERE id = $1::uuid")
+            .bind(&item_id)
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(location, ("vault".to_owned(), Some(vault_id), Some(0)));
+    assert_no_vault_receipt(&pool).await?;
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_locked_zen_withdrawal_is_refused_with_the_original_notice(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut traveler = login(address, "Player", 1).await;
+    prepare_test_vault_balance(&mut traveler, &pool, 1, Some(4321)).await?;
+    assert_empty_vault(&open_test_vault_with_zen(&mut traveler, 1, 1).await?);
+
+    traveler.write(WITHDRAW_ONE_ZEN).await?;
+    assert_zen_reply(&mut traveler, 0, 0, 0).await?;
+    expect_notice(&mut traveler, "WareHouse").await?;
+
+    assert_no_vault_receipt(&pool).await?;
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_locked_item_withdrawal_prefers_the_locked_notice_over_the_unpayable_fee(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut traveler = login(address, "Player", 1).await;
+    let vault_id = prepare_test_vault_balance(&mut traveler, &pool, 1, Some(4321)).await?;
+    put_small_axe_in_vault(&pool, vault_id).await?;
+    let contents = open_test_vault_with_zen(&mut traveler, 1, 1).await?;
+
+    send(
+        &mut traveler,
+        MoveItem {
+            source_container: 2,
+            source_slot: 0,
+            item: contents.as_bytes()[7..14].to_vec(),
+            target_container: 0,
+            target_slot: 12,
+        }
+        .write()?,
+    )
+    .await;
+    let result = MoveItemResult::read(&receive_stage(&mut traveler, "vault item refusal").await)?
+        .ok_or("expected item move result")?;
+    assert_eq!(result.result, 0xff);
+    expect_notice(&mut traveler, "WareHouse").await?;
+
+    assert_no_vault_receipt(&pool).await?;
     drop(traveler);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
@@ -411,6 +524,57 @@ async fn expect_vault_open(client: &mut Wire, pin_result: u8) -> TestResult<()> 
     assert_empty_vault(&receive_stage(client, "vault contents").await);
     assert_vault_zen(&receive_stage(client, "vault balances").await)?;
     assert_vault_pin(&receive_stage(client, "vault PIN state").await, pin_result);
+    Ok(())
+}
+
+async fn prepare_test_vault_balance(
+    client: &mut Wire,
+    pool: &PgPool,
+    vault_zen: i64,
+    pin: Option<i16>,
+) -> TestResult<i64> {
+    send(client, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    sqlx::query("UPDATE characters SET position_x = 147, position_y = 145, level = 1, zen = 0 WHERE name = 'Knight'")
+        .execute(pool)
+        .await?;
+    let vault_id = sqlx::query_scalar(
+        "INSERT INTO vaults (account_id, position, zen, pin) SELECT id, 0, $1, $2 FROM accounts WHERE login_name = 'Player' RETURNING id",
+    )
+    .bind(vault_zen)
+    .bind(pin)
+    .fetch_one(pool)
+    .await?;
+    select_knight(client).await?;
+    receive_npc_view_if_present(client).await;
+    Ok(vault_id)
+}
+
+async fn put_small_axe_in_vault(pool: &PgPool, vault_id: i64) -> TestResult<String> {
+    let item_id = sqlx::query_scalar(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability, vault_id) VALUES (NULL, 'vault', 0, 'small_axe', 0, 18, $1) RETURNING id::text",
+    )
+    .bind(vault_id)
+    .fetch_one(pool)
+    .await?;
+    Ok(item_id)
+}
+
+async fn open_test_vault_with_zen(client: &mut Wire, vault_zen: u32, pin_result: u8) -> TestResult<Packet> {
+    send(client, Packet::encrypted_short(0x30, &2_u16.to_be_bytes())?).await;
+    assert_vault_window(&receive_stage(client, "vault window").await);
+    let contents = receive_stage(client, "vault contents").await;
+    assert_eq!(contents.code(), 0x31);
+    assert_vault_zen_state(&receive_stage(client, "vault balances").await, 1, vault_zen, 0)?;
+    assert_vault_pin(&receive_stage(client, "vault PIN state").await, pin_result);
+    Ok(contents)
+}
+
+async fn assert_no_vault_receipt(pool: &PgPool) -> TestResult<()> {
+    let receipts: i64 = sqlx::query_scalar("SELECT count(*) FROM applied_operations WHERE kind = 'vault'")
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(receipts, 0);
     Ok(())
 }
 

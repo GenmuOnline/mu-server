@@ -118,7 +118,7 @@ pub enum ToWorld {
         world: WorldHandle,
         player_index: u16,
         require_unlocked: bool,
-        reply: oneshot::Sender<Option<VaultWindowLease>>,
+        reply: oneshot::Sender<Result<VaultWindowLease, VaultActionRefusal>>,
     },
     Position {
         player: PlayerId,
@@ -279,7 +279,7 @@ impl WorldHandle {
         player: PlayerId,
         player_index: u16,
         require_unlocked: bool,
-    ) -> Option<VaultWindowLease> {
+    ) -> Result<VaultWindowLease, VaultActionRefusal> {
         let (reply, result) = oneshot::channel();
         self.send(ToWorld::VaultAction {
             player,
@@ -288,8 +288,8 @@ impl WorldHandle {
             require_unlocked,
             reply,
         })
-        .ok()?;
-        result.await.ok().flatten()
+        .map_err(|_| VaultActionRefusal::Unavailable)?;
+        result.await.map_err(|_| VaultActionRefusal::Unavailable)?
     }
 
     pub(crate) async fn set_vault_state(&self, lease: &VaultWindowLease, unlocked: bool, has_pin: bool) -> bool {
@@ -613,6 +613,11 @@ pub struct VaultWindowLease {
     pub(crate) position: VaultPosition,
     pub(crate) unlocked: bool,
     pub(crate) has_pin: bool,
+}
+
+pub enum VaultActionRefusal {
+    Unavailable,
+    Locked,
 }
 
 pub(crate) struct VaultPublication {
@@ -1076,30 +1081,32 @@ impl Simulation {
         actor: (PlayerId, WorldHandle),
         index: u16,
         require_unlocked: bool,
-    ) -> Option<VaultWindowLease> {
+    ) -> Result<VaultWindowLease, VaultActionRefusal> {
         let (player, world) = actor;
         let Some(Client {
             attachment: Attachment::Online(connection),
             ..
         }) = self.clients.get(&player)
         else {
-            return None;
+            return Err(VaultActionRefusal::Unavailable);
         };
         if connection.index != index || connection.outbox.is_closed() {
-            return None;
+            return Err(VaultActionRefusal::Unavailable);
         }
         let Some(NpcInteraction::VaultOpen(vault)) = connection.interaction.as_ref() else {
-            return None;
+            return Err(VaultActionRefusal::Unavailable);
         };
         if require_unlocked && !vault.unlocked {
-            return None;
+            return Err(VaultActionRefusal::Locked);
         }
         let position = vault.position;
         let unlocked = vault.unlocked;
         let has_pin = vault.has_pin;
         let valid = Arc::clone(&vault.valid);
-        let movement = self.hold_ground_player(player, index)?;
-        Some(VaultWindowLease {
+        let movement = self
+            .hold_ground_player(player, index)
+            .ok_or(VaultActionRefusal::Unavailable)?;
+        Ok(VaultWindowLease {
             movement,
             player,
             player_index: index,

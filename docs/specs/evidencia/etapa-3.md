@@ -274,3 +274,20 @@ Los bytes deducidos para el depósito de 50 Zen son `C1 08 81 08 86 34 AB D8` y 
 Los depósitos no cobraron comisión y los tres retiros descontaron 5 Zen en total: la suma de ambos saldos pasó de 325 a 320. El operador confirmó que puso y quitó el PIN con el teclado durante el ensayo. Con nivel 1, la regla por defecto cobra 2 con PIN y 1 sin PIN (`crates/game/src/vault.rs`), que es lo que muestran los recibos.
 
 **Pendiente.** El intercambio sigue sin captura. No se comprobó si `main.exe` acepta también una respuesta C3. No quedaron registrados la versión del ejecutable del cliente, su SHA-256 ni su sistema. Falta el recorrido con dos clientes originales en Windows de la [prueba manual](etapa-3-windows.md#recorrido-visual-y-persistencia). El ensayo usó la comisión por defecto: no cubre una tarifa fija ni una regla de MUna.
+
+### Avisos del retiro (`0x645`, `0x646`)
+
+En `analysis/gameserver/decompile-all/00422cd0.c`, el GameServer rechaza un retiro de Zen con el baúl bloqueado mediante `FUN_004231e0(índice, 0, 0, 0)` y luego envía `CMsg::Get(0x646)`. Si después de mover el monto ni el Zen llevado ni el del baúl pueden pagar la comisión y quedar por encima de cero, revierte los saldos, manda la misma respuesta de rechazo y luego el mensaje `0x645`, con la comisión en `%d` (`wsprintfA`).
+
+En `analysis/gameserver/decompile-all/0041a6f0.c:95–111`, un retiro de ítem del baúl a la mochila en esas condiciones recibe primero el resultado `0xFF` (`FUN_0041a670`) y después el aviso correspondiente. Esa función comprueba primero la comisión y luego el bloqueo; `mu-world` conserva su comprobación del bloqueo antes de consultar los saldos. Los dos caminos del GameServer llaman a `FUN_00416430(texto, índice, 1)`, un aviso `0x0D` de tipo 1. `mu-world` usa `Notice` en el [formato que lee el cliente](gameserver.md#0d-el-aviso-del-servidor--cable), con el texto desde el byte 13 en vez del byte 4 de esa función.
+
+Se decodificaron las dos entradas de `analysis/mydll/evidence/new-packages/server-extracted/Muserver 1.2i 2020/Muserver/data/message_chs.wtf` (`EmaNLJN/mu-online-reverse-lab`, `main`). El archivo tiene SHA-256 `a3c9602facecda90ecd1e8af310c780b1984c04e4e63287c717feaa1bad4ae51`: tras la cabecera de 28 bytes, se leen el id y el largo de cada entrada como enteros de 16 bits little-endian y se aplica XOR con `0xCA` al texto.
+
+| Id | Texto del archivo |
+|---|---|
+| `1605` (`0x645`) | `Usted necesita %d zen para retirar items del bault` |
+| `1606` (`0x646`) | `WareHouse` |
+
+El paquete también trae `data/lang/message_chs.wtf` con los mensajes chinos. Se infiere que el GameServer carga el archivo de `data/`: el binario nombra `message_chs.wtf` sin el prefijo `lang\chs\` que usa para otros archivos de idioma. No se observó la carga en ejecución.
+
+El comportamiento y los textos predeterminados de `vaults.fee_notice` y `vaults.locked_notice` están verificados para el perfil `custom-1.02.09`; se desconocen para otros protocolos. El primer texto usa `{fee}` una sola vez en lugar de `%d`; el segundo es literal. Las pruebas TCP de `mu-world` comprueban que el rechazo llega antes del aviso y no genera un recibo de baúl. Los retiros con PIN pendiente se probaron enviando las solicitudes directamente, sin observarlos con el cliente original.

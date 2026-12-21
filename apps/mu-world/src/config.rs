@@ -30,6 +30,7 @@ pub use vaults::VaultConfig;
 /// The maximum address length in the world address packet.
 const HOST_BYTES: usize = 15;
 const COUNTDOWN_PLACEHOLDER: &str = "{seconds}";
+pub(crate) const FEE_PLACEHOLDER: &str = "{fee}";
 
 #[cfg(test)]
 mod startup_tests;
@@ -229,20 +230,32 @@ impl ShutdownConfig {
 
 pub(crate) fn countdown_notice(template: &str, seconds: u64) -> Notice {
     Notice {
-        text: template.replace(COUNTDOWN_PLACEHOLDER, &seconds.to_string()),
+        text: render_notice(template, COUNTDOWN_PLACEHOLDER, seconds),
     }
 }
 
-fn check_notice(
+pub(crate) fn render_notice(template: &str, placeholder: &str, value: u64) -> String {
+    template.replace(placeholder, &value.to_string())
+}
+
+fn check_notice_template(
     field: &'static str,
     template: &str,
-    seconds: u64,
+    placeholder: &'static str,
+    sample: u64,
     encoding: TextEncoding,
 ) -> Result<(), ConfigProblem> {
-    if template.matches(COUNTDOWN_PLACEHOLDER).count() != 1 {
-        return Err(ConfigProblem::NoticePlaceholder(field));
+    if template.matches(placeholder).count() != 1 {
+        return Err(ConfigProblem::NoticePlaceholder { field, placeholder });
     }
-    countdown_notice(template, seconds)
+    check_notice(field, render_notice(template, placeholder, sample), encoding)
+}
+
+fn check_notice(field: &'static str, text: String, encoding: TextEncoding) -> Result<(), ConfigProblem> {
+    if text.trim().is_empty() {
+        return Err(ConfigProblem::EmptyNotice(field));
+    }
+    Notice { text }
         .write(encoding)
         .map_err(|source| ConfigProblem::InvalidNotice { field, source })?;
     Ok(())
@@ -281,8 +294,13 @@ pub enum ConfigProblem {
     InvalidIdentifier { field: &'static str, bytes: usize },
     #[error("client.obfuscation is on but this build has no obfuscation")]
     ObfuscationNotBuilt,
-    #[error("{0} must contain exactly one {COUNTDOWN_PLACEHOLDER} placeholder")]
-    NoticePlaceholder(&'static str),
+    #[error("{field} must contain exactly one {placeholder} placeholder")]
+    NoticePlaceholder {
+        field: &'static str,
+        placeholder: &'static str,
+    },
+    #[error("{0} is empty")]
+    EmptyNotice(&'static str),
     #[error("{field}: {source}")]
     InvalidNotice {
         field: &'static str,
@@ -351,16 +369,30 @@ fn check(config: &Config) -> Result<(), ConfigProblem> {
     }
     .write(config.client.text_encoding)
     .map_err(ConfigProblem::InvalidDuplicateNotice)?;
-    check_notice(
+    check_notice_template(
         "shutdown.notice",
         &config.shutdown.notice,
+        COUNTDOWN_PLACEHOLDER,
         config.shutdown.longest_countdown_seconds.get(),
         config.client.text_encoding,
     )?;
-    check_notice(
+    check_notice_template(
         "presence.leave_notice",
         &config.presence.leave_notice,
+        COUNTDOWN_PLACEHOLDER,
         config.presence.leave_seconds.get(),
+        config.client.text_encoding,
+    )?;
+    check_notice_template(
+        "vaults.fee_notice",
+        &config.vaults.fee_notice,
+        FEE_PLACEHOLDER,
+        u64::from(u32::MAX),
+        config.client.text_encoding,
+    )?;
+    check_notice(
+        "vaults.locked_notice",
+        config.vaults.locked_notice.clone(),
         config.client.text_encoding,
     )?;
     let backlog = config.limits.listen_backlog.get();

@@ -1,4 +1,4 @@
-use super::{Config, example::EXAMPLE, load, parse};
+use super::{Config, ConfigProblem, example::EXAMPLE, load, parse};
 
 fn without_obfuscation() -> String {
     EXAMPLE.replace("obfuscation = true", "obfuscation = false")
@@ -50,6 +50,74 @@ fn rejects_an_invalid_leave_notice() {
         let error = rejected_change("Leaving in {seconds} s", notice);
         assert!(error.contains("presence.leave_notice"), "{error}");
     }
+}
+
+#[test]
+fn accepts_the_default_vault_notices() {
+    let example = without_vault_notices();
+    let config = parse(&example).expect("vault notices may be omitted");
+    assert_eq!(
+        config.vaults.fee_notice,
+        "Usted necesita {fee} zen para retirar items del bault"
+    );
+    assert_eq!(config.vaults.locked_notice, "WareHouse");
+}
+
+fn without_vault_notices() -> String {
+    without_obfuscation()
+        .lines()
+        .filter(|line| !line.starts_with("fee_notice = ") && !line.starts_with("locked_notice = "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn accepts_a_vault_fee_notice_with_one_placeholder() {
+    let example = without_vault_notices().replace("[vaults]", "[vaults]\nfee_notice = \"Withdrawal costs {fee} Zen\"");
+    parse(&example).expect("a custom fee notice with one placeholder is valid");
+}
+
+#[test]
+fn rejects_a_vault_fee_notice_without_exactly_one_fee_placeholder() {
+    for notice in ["", "Withdrawal costs Zen", "{fee} Zen required ({fee})"] {
+        let example = without_vault_notices().replace("[vaults]", &format!("[vaults]\nfee_notice = {notice:?}"));
+        let error = parse(&example).expect_err("the fee notice must have exactly one placeholder");
+        assert!(
+            matches!(
+                error,
+                ConfigProblem::NoticePlaceholder {
+                    field: "vaults.fee_notice",
+                    ..
+                }
+            ),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn rejects_an_empty_locked_vault_notice() {
+    for notice in ["", "  "] {
+        let example = without_vault_notices().replace("[vaults]", &format!("[vaults]\nlocked_notice = {notice:?}"));
+        let error = parse(&example).expect_err("the locked notice must not be empty");
+        assert!(error.to_string().contains("vaults.locked_notice"), "{error}");
+    }
+}
+
+#[test]
+fn rejects_a_locked_vault_notice_its_text_encoding_cannot_write() {
+    let example = without_vault_notices().replace("[vaults]", "[vaults]\nlocked_notice = \"雪\"");
+    let error = parse(&example).expect_err("Windows-1252 cannot write the locked notice");
+    assert!(
+        matches!(
+            error,
+            ConfigProblem::InvalidNotice {
+                field: "vaults.locked_notice",
+                ..
+            }
+        ),
+        "{error}"
+    );
 }
 
 #[test]
