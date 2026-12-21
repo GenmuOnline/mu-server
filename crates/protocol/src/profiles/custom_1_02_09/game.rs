@@ -58,6 +58,53 @@ impl ActionShown {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuyItemResult {
+    pub result: u8,
+    pub item: Vec<u8>,
+}
+
+impl BuyItemResult {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("BuyItemResult", Kind::C1, 11, 0x32, None);
+        writer.u8(3, self.result);
+        writer.bytes(4, 7, "item", &self.item)?;
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x32, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "BuyItemResult", 11)?;
+        let result = reader.u8(3);
+        let item = reader.bytes(4, 7);
+        Ok(Some(Self { result, item }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuyItem {
+    pub slot: u8,
+}
+
+impl BuyItem {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("BuyItem", Kind::C3, 4, 0x32, None);
+        writer.u8(3, self.slot);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x32, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "BuyItem", 4)?;
+        let slot = reader.u8(3);
+        Ok(Some(Self { slot }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharacterListRequest;
 
 impl CharacterListRequest {
@@ -273,6 +320,56 @@ impl CloseVault {
         let _reader = Reader::exact(packet, "CloseVault", 3)?;
         Ok(Some(Self))
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContainerItems {
+    pub grid: u8,
+    pub items: Vec<ContainerItemsItem>,
+}
+
+impl ContainerItems {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("ContainerItems", Kind::C2, 6 + self.items.len() * 8, 0x31, None);
+        writer.u8(4, self.grid);
+        writer.u8(5, wire::count("ContainerItems", "items", self.items.len())?);
+        for (index, entry) in self.items.iter().enumerate() {
+            write_container_items_item(&mut writer, 6 + index * 8, entry)?;
+        }
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C2, 0x31, None) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "ContainerItems", 6)?;
+        let grid = reader.u8(4);
+        let count = usize::from(reader.u8(5));
+        reader.check_list("items", count, 6, 8)?;
+        let items = (0..count)
+            .map(|index| read_container_items_item(&reader, 6 + index * 8))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(Self { grid, items }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContainerItemsItem {
+    pub slot: u8,
+    pub item: Vec<u8>,
+}
+
+fn write_container_items_item(writer: &mut Writer, base: usize, entry: &ContainerItemsItem) -> Result<(), WriteError> {
+    writer.u8(base, entry.slot);
+    writer.bytes(base + 1, 7, "item", &entry.item)?;
+    Ok(())
+}
+
+fn read_container_items_item(reader: &Reader, base: usize) -> Result<ContainerItemsItem, ReadError> {
+    let slot = reader.u8(base);
+    let item = reader.bytes(base + 1, 7);
+    Ok(ContainerItemsItem { slot, item })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1429,6 +1526,76 @@ impl SelectCharacter {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SellItemResult {
+    pub result: u8,
+    pub zen: u32,
+}
+
+impl SellItemResult {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("SellItemResult", Kind::C1, 8, 0x33, None);
+        writer.u8(3, self.result);
+        writer.u32_le(4, self.zen);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x33, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "SellItemResult", 8)?;
+        let result = reader.u8(3);
+        let zen = reader.u32_le(4);
+        Ok(Some(Self { result, zen }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SellItem {
+    pub slot: u8,
+}
+
+impl SellItem {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("SellItem", Kind::C3, 4, 0x33, None);
+        writer.u8(3, self.slot);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x33, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "SellItem", 4)?;
+        let slot = reader.u8(3);
+        Ok(Some(Self { slot }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShopTax {
+    pub rate: u8,
+}
+
+impl ShopTax {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("ShopTax", Kind::C1, 6, 0xb2, Some(0x1a));
+        writer.u8(4, 2);
+        writer.u8(5, self.rate);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xb2, Some(0x1a)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "ShopTax", 6)?;
+        let rate = reader.u8(5);
+        Ok(Some(Self { rate }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TalkToNpc {
     pub index: u16,
 }
@@ -1475,6 +1642,7 @@ pub use super::zen_balance::ZenBalance;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientMessage {
     ActionRequest(ActionRequest),
+    BuyItem(BuyItem),
     CharacterListRequest(CharacterListRequest),
     Chat(Chat),
     CloseRequest(CloseRequest),
@@ -1491,14 +1659,16 @@ pub enum ClientMessage {
     QuestStateRequest(QuestStateRequest),
     SaveClientSettings(SaveClientSettings),
     SelectCharacter(SelectCharacter),
+    SellItem(SellItem),
     TalkToNpc(TalkToNpc),
     Walk(Walk),
 }
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 19] = [
+const CLIENT_READERS: [ClientReader; 21] = [
     |packet, _| Ok(ActionRequest::read(packet)?.map(ClientMessage::ActionRequest)),
+    |packet, _| Ok(BuyItem::read(packet)?.map(ClientMessage::BuyItem)),
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
     |packet, client_encoding| {
         if wire::is(packet, Kind::C1, 0x00, None) {
@@ -1520,6 +1690,7 @@ const CLIENT_READERS: [ClientReader; 19] = [
     |packet, _| Ok(QuestStateRequest::read(packet)?.map(ClientMessage::QuestStateRequest)),
     |packet, _| Ok(SaveClientSettings::read(packet)?.map(ClientMessage::SaveClientSettings)),
     |packet, client_encoding| Ok(SelectCharacter::read(packet, client_encoding)?.map(ClientMessage::SelectCharacter)),
+    |packet, _| Ok(SellItem::read(packet)?.map(ClientMessage::SellItem)),
     |packet, _| Ok(TalkToNpc::read(packet)?.map(ClientMessage::TalkToNpc)),
     |packet, _| {
         if wire::is(packet, Kind::C1, 0xd3, None) {
