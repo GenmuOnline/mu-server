@@ -213,7 +213,7 @@ Todos salen de la configuración. Los que dicen «propuesta» no tienen otra bas
 | 3 | `SIGTERM` con jugadores caminando | Todos quedan guardados donde estaban |
 | 3 | `kill -9` con jugadores caminando | Verificar la última copia confirmada antes y después del primer guardado. En el ejemplo, el primer vencimiento cae entre 30 y 90 s y los siguientes cada 60 s. Medir la demora de confirmación aparte |
 | 3 | Se frena PostgreSQL y un jugador sale | No carga una copia vieja; cuando la base vuelve, aparece donde salió |
-| 3 | `kill -9` en cada paso de un comercio, una mezcla, una compra, el baúl, tirar y levantar | Cada ítem está en un solo lugar, y la suma de personajes y baúles es la de antes, menos lo que ya estaba confirmado en el piso. El zen, igual |
+| 3 | `kill -9` en cada paso de un comercio, una mezcla, una compra, el baúl, tirar y levantar | Cada ítem está en un solo lugar, y la suma de ítems de personajes y baúles es la de antes, menos los confirmados en el piso. Al comparar el total de Zen, descontar el Zen confirmado en el piso y los cobros confirmados de cada operación. En un retiro del baúl se confirman juntos el movimiento y su comisión, o ninguno |
 | 3 | Se reinicia PostgreSQL en medio de un comercio | Quedan los dos lados del comercio, o ninguno |
 | 3 | Caída con ítems en el piso | Al arrancar no queda ninguno de esa corrida, y los de otro subservidor siguen |
 | 6 | Restaurar el respaldo en una máquina limpia, a un minuto elegido | Los datos son los de ese minuto |
