@@ -248,3 +248,29 @@ Para las entregas opcionales se comparó el [filtro de clase y la casilla de Ope
 Las cuatro posiciones son ejemplos configurables, no una reproducción completa de un servidor: Lorencia tienda 251 en (116,141), dirección 3, y baúl 240 en (147,145), dirección 1; Noria tienda 242 en (173,125), dirección 1, y baúl 240 en (172,96), dirección 3. Proceden de [MonsterSetBase.txt](https://github.com/EmaNLJN/mu-online-reverse-lab/blob/9f83b4c7/analysis/mydll/evidence/new-packages/server-extracted/Muserver%201.2i%202020/Muserver/data/MonsterSetBase.txt), líneas 15–16, 21, 24 y 36–38. Las dos tiendas coinciden con la [configuración de la VM](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15/client-research/mu-golden/servidor-en-uso-vm2003/MonsterSetBase.txt), líneas 227, 229, 267 y 268, que no contiene clase 240. Dos observaciones del servidor original [confirman la tienda de Lorencia](https://github.com/EmaNLJN/MyDLL-Research/blob/56a39acd/docs/movement-npc-shops-fix.md#L249-L277). Las cuatro celdas son transitables en los terrenos del repositorio (`configured_npcs_are_on_walkable_cells_on_both_maps`).
 
 El GS reconstruido `user.cpp:10996–11010` y MuRet `Protocol/Actors/Viewport.cpp:143–165`, `Monsters/In/MonsterViewport.cpp:118–132` describen `C2 13` y el bit de aparición; las listas de `gameserver-wire.json:27,41,49` tienen el bit apagado. `protocol.cpp:2914–3017,8775–8789` sustenta el alcance de cinco por eje, la ventana única y `30`, `31` y `82`; el cierre al admitir movimiento se apoya además en `protocol.cpp:6245–6267,6427–6441` y MuRet `Movement/GameMovement.cpp:92–94,285–293`. El servidor difiere la apertura del baúl hasta disponer de la lectura real. No se ha verificado un paquete para cerrar una ventana desde el servidor: al invalidar una interacción se rechazan acciones posteriores, y queda pendiente observar el estado visual en Windows. La apertura de tienda por TCP no verifica stock ni interfaz visual; quedan para las tareas 15 y 19.
+
+### Zen del baúl (`81`)
+
+La lectura estática de `main.exe` 1.02i muestra tres sitios que arman el mismo pedido, `C1 08 81 <modo> <monto:4 LE>`, con el XOR32 solo sobre los bytes 3 a 7 y el envío directo por `send`, cuyo slot de IAT `0x6B8588` FoxAnti hooquea sin alterar este paquete. El diálogo del baúl los manda inline en `0x627316–0x6276b3` (depósito, modo 0) y `0x627c46–0x627fc5` (retiro, modo 1). Con el baúl bloqueado guarda el retiro pendiente en `0x627be5–0x627c41` y lo manda después `0x4e6f80`, a la que llama el manejador de `83` desde `0x4e478e`. En el C descompilado de `0x4e6f80` no se ve cómo se guarda el modo: Ghidra omitió `MOV [EAX],CL` en `0x4e704a` y solo aparece en el ensamblador. MuRet coincide: `Client/src/game/Protocol/Npc/NpcWindows.cpp:197–200` escribe con `Xor32C1` y `Client/src/Scenes/NpcWindowSteps.cpp:630–672` describe los dos envíos del diálogo y la espera del PIN.
+
+En el GameServer descompilado, `FUN_00414170` despacha `81` sin pasar por `FUN_00414110`, el control que desconecta si un opcode de su lista llegó sin cifrar. Por eso el switch nativo admite el pedido en C1 y en C3. `FUN_00422cd0` lee el modo en el byte 3 (0 deposita y 1 retira) y el monto en los bytes 4 a 7, y rechaza con `FUN_004231e0(índice, 0, 0, 0)`. Esa función arma `C1 0C 81` con `FUN_0044d820` y lo manda con `FUN_00440230`, que solo cifra C3 y C4. El lector de MuRet admite `C1` y `C3` en `NpcWindows.cpp:133–147`. Con el relay que MyDll instala (`DAT_07312f28`, `PTR_07312f34`) el switch nativo no corre y su destino es desconocido; lo anterior vale para el binario sin ese relay.
+
+El perfil `custom-1.02.09` reconoce solo el pedido C1 que construye el cliente; un `81` en C3 se ignora sin respuesta. Es una [diferencia deliberada](../../differences.md). La respuesta de `mu-world` es C1, igual que la del GameServer. El GameServer manda también el estado del PIN (`83`) como `C1 04 83` en claro (`FUN_004233a0`); el perfil lo manda en C3, registrado asimismo en diferencias.
+
+Los bytes deducidos para el depósito de 50 Zen son `C1 08 81 08 86 34 AB D8` y los del retiro de 20 Zen son `C1 08 81 09 A1 13 8C FF`.
+
+**Ensayo del operador, 2026-12-21.** Entre las 02:33 y las 02:34 (UTC−3) el operador jugó con el cliente original, conectado desde otra máquina de la red local, contra un `mu-world` con este arreglo y la configuración base. Comunicó que los depósitos y los retiros funcionaban. Los siete recibos de tipo `vault` de `applied_operations` registran estas operaciones, todas aplicadas; los saldos están en Zen.
+
+| Hora | Operación | Zen llevado | Zen en el baúl | Comisión |
+|---|---|---|---|---|
+| 02:33:03 | Depositar 100 | 325 → 225 | 0 → 100 | 0 |
+| 02:33:34 | Depositar un Small Axe | 225 | 100 | 0 |
+| 02:33:51 | Retirar 100 | 225 → 323 | 100 → 0 | 2 |
+| 02:34:18 | Retirar el Small Axe | 323 → 321 | 0 | 2 |
+| 02:34:34 | Depositar el Small Axe | 321 | 0 | 0 |
+| 02:34:39 | Depositar 200 | 321 → 121 | 0 → 200 | 0 |
+| 02:34:44 | Retirar 200 | 121 → 320 | 200 → 0 | 1 |
+
+Los depósitos no cobraron comisión y los tres retiros descontaron 5 Zen en total: la suma de ambos saldos pasó de 325 a 320. El operador confirmó que puso y quitó el PIN con el teclado durante el ensayo. Con nivel 1, la regla por defecto cobra 2 con PIN y 1 sin PIN (`crates/game/src/vault.rs`), que es lo que muestran los recibos.
+
+**Pendiente.** El intercambio sigue sin captura. No se comprobó si `main.exe` acepta también una respuesta C3. No quedaron registrados la versión del ejecutable del cliente, su SHA-256 ni su sistema. Falta el recorrido con dos clientes originales en Windows de la [prueba manual](etapa-3-windows.md#recorrido-visual-y-persistencia). El ensayo usó la comisión por defecto: no cubre una tarifa fija ni una regla de MUna.

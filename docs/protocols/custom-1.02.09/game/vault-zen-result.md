@@ -5,12 +5,11 @@
 | | |
 |---|---|
 | Sentido | servidor a cliente |
-| Cifrado | sí: viaja como C3 o C4 |
 | Cabecera y código | `C1 81` |
 | Estado | deducido |
-| Se manda cuando | El servidor responde a un depósito o retiro de Zen del baúl. |
-| Qué provoca | El resultado 1 confirma la operación; 0 la rechaza. Los saldos de baúl y personaje son enteros LE32 y ambos son cero en un rechazo económico. |
-| Evidencia | `GS reconstruido protocol.cpp:5694–5738`, `MuRet Client/src/game/Protocol/Npc/NpcWindowSteps.cpp:619–662` |
+| Se manda cuando | El servidor responde a un depósito o retiro de Zen del baúl, manda los saldos al abrirlo y avisa los saldos nuevos tras cobrar la comisión por retirar un ítem. |
+| Qué provoca | El resultado 1 confirma la operación y el 0 la rechaza. Los saldos de baúl y personaje son enteros LE32 y ambos son cero en un rechazo económico. El servidor envía el paquete en claro. |
+| Evidencia | `GameServer descompilado FUN_004231e0 y FUN_0044d820 (cabecera C1), FUN_00422cd0 (rechazo con ceros), FUN_0041bd00 (saldos al abrir) y FUN_0041a6f0 (aviso tras la comisión de un ítem)`, `MuRet Client/src/game/Protocol/Npc/NpcWindows.cpp:133–147` |
 
 ## Campos
 

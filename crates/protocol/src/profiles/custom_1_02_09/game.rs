@@ -1667,14 +1667,14 @@ pub struct VaultZenRequest {
 
 impl VaultZenRequest {
     pub fn write(&self) -> Result<Packet, WriteError> {
-        let mut writer = Writer::new("VaultZenRequest", Kind::C3, 8, 0x81, None);
+        let mut writer = Writer::new("VaultZenRequest", Kind::C1, 8, 0x81, None);
         writer.u8(3, self.mode);
         writer.u32_le(4, self.amount);
         writer.finish()
     }
 
     pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
-        if !wire::is(packet, Kind::C3, 0x81, None) {
+        if !wire::is(packet, Kind::C1, 0x81, None) {
             return Ok(None);
         }
         let reader = Reader::exact(packet, "VaultZenRequest", 8)?;
@@ -1693,7 +1693,7 @@ pub struct VaultZenResult {
 
 impl VaultZenResult {
     pub fn write(&self) -> Result<Packet, WriteError> {
-        let mut writer = Writer::new("VaultZenResult", Kind::C3, 12, 0x81, None);
+        let mut writer = Writer::new("VaultZenResult", Kind::C1, 12, 0x81, None);
         writer.u8(3, self.result);
         writer.u32_le(4, self.vault_zen);
         writer.u32_le(8, self.character_zen);
@@ -1701,7 +1701,7 @@ impl VaultZenResult {
     }
 
     pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
-        if !wire::is(packet, Kind::C3, 0x81, None) {
+        if !wire::is(packet, Kind::C1, 0x81, None) {
             return Ok(None);
         }
         let reader = Reader::exact(packet, "VaultZenResult", 12)?;

@@ -1,6 +1,6 @@
-use protocol::Packet;
-use protocol::profiles::custom_1_02_09::game::{MoveItem, MoveItemResult, VaultZenRequest, VaultZenResult};
+use protocol::profiles::custom_1_02_09::game::{MoveItem, MoveItemResult, VaultZenResult};
 use protocol::profiles::custom_1_02_09::game::{Notice, VaultPinAction};
+use protocol::{Kind, Packet};
 use sqlx::PgPool;
 use tokio::time::{Duration, timeout};
 
@@ -128,9 +128,13 @@ async fn zen_deposits_and_withdrawals_use_the_selected_vault_and_charge_the_obse
     assert_vault_zen_state(&receive_stage(&mut traveler, "vault balances").await, 1, 0, 100)?;
     assert_vault_pin(&receive_stage(&mut traveler, "vault PIN state").await, 0);
 
-    send(&mut traveler, VaultZenRequest { mode: 0, amount: 50 }.write()?).await;
+    traveler
+        .write(&[0xc1, 0x08, 0x81, 0x08, 0x86, 0x34, 0xab, 0xd8])
+        .await?;
     assert_zen_reply(&mut traveler, 1, 50, 50).await?;
-    send(&mut traveler, VaultZenRequest { mode: 1, amount: 20 }.write()?).await;
+    traveler
+        .write(&[0xc1, 0x08, 0x81, 0x09, 0xa1, 0x13, 0x8c, 0xff])
+        .await?;
     assert_zen_reply(&mut traveler, 1, 30, 69).await?;
     let balances: (i64, i64) = sqlx::query_as(
         "SELECT vaults.zen, characters.zen FROM vaults JOIN accounts ON accounts.id = vaults.account_id JOIN characters ON characters.account_id = accounts.id WHERE accounts.login_name = 'Player' AND vaults.position = 0 AND characters.name = 'Knight'",
@@ -412,6 +416,7 @@ async fn expect_vault_open(client: &mut Wire, pin_result: u8) -> TestResult<()> 
 
 async fn assert_zen_reply(client: &mut Wire, result: u8, vault: u32, carried: u32) -> TestResult<()> {
     let packet = receive_stage(client, "vault Zen operation").await;
+    assert_eq!(packet.kind(), Kind::C1);
     let reply = VaultZenResult::read(&packet)?.ok_or("expected a vault Zen reply")?;
     assert_eq!(
         (reply.result, reply.vault_zen, reply.character_zen),
@@ -440,6 +445,7 @@ fn assert_vault_zen(packet: &Packet) -> TestResult<()> {
 }
 
 fn assert_vault_zen_state(packet: &Packet, result: u8, vault: u32, carried: u32) -> TestResult<()> {
+    assert_eq!(packet.kind(), Kind::C1);
     assert_eq!(packet.code(), 0x81);
     assert_eq!(packet.as_bytes().len(), 12);
     assert_eq!(packet.as_bytes()[3], result);

@@ -3,11 +3,11 @@ direction = "server-to-client"
 header    = "C1"
 code      = 0x81
 exact_length = true
-encrypted = true
+encrypted = false
 status    = "inferred"
-sent_when = "El servidor responde a un depósito o retiro de Zen del baúl."
-effect    = "El resultado 1 confirma la operación; 0 la rechaza. Los saldos de baúl y personaje son enteros LE32 y ambos son cero en un rechazo económico."
-evidence  = ["GS reconstruido protocol.cpp:5694–5738", "MuRet Client/src/game/Protocol/Npc/NpcWindowSteps.cpp:619–662"]
+sent_when = "El servidor responde a un depósito o retiro de Zen del baúl, manda los saldos al abrirlo y avisa los saldos nuevos tras cobrar la comisión por retirar un ítem."
+effect    = "El resultado 1 confirma la operación y el 0 la rechaza. Los saldos de baúl y personaje son enteros LE32 y ambos son cero en un rechazo económico. El servidor envía el paquete en claro."
+evidence  = ["GameServer descompilado FUN_004231e0 y FUN_0044d820 (cabecera C1), FUN_00422cd0 (rechazo con ceros), FUN_0041bd00 (saldos al abrir) y FUN_0041a6f0 (aviso tras la comisión de un ítem)", "MuRet Client/src/game/Protocol/Npc/NpcWindows.cpp:133–147"]
 
 [[field]]
 at   = 3
