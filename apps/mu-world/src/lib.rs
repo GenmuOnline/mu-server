@@ -20,4 +20,5 @@ pub mod profile;
 mod server;
 mod session;
 mod simulation;
+mod vault_command;
 pub mod world_thread;

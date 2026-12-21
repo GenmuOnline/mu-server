@@ -1635,6 +1635,87 @@ impl VaultClosed {
     }
 }
 
+pub use super::vault_pin_action::VaultPinAction;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultPinResult {
+    pub result: u8,
+}
+
+impl VaultPinResult {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("VaultPinResult", Kind::C3, 4, 0x83, None);
+        writer.u8(3, self.result);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x83, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "VaultPinResult", 4)?;
+        let result = reader.u8(3);
+        Ok(Some(Self { result }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultZenRequest {
+    pub mode: u8,
+    pub amount: u32,
+}
+
+impl VaultZenRequest {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("VaultZenRequest", Kind::C1, 8, 0x81, None);
+        writer.u8(3, self.mode);
+        writer.u32_le(4, self.amount);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x81, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "VaultZenRequest", 8)?;
+        let mode = reader.u8(3);
+        let amount = reader.u32_le(4);
+        Ok(Some(Self { mode, amount }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultZenResult {
+    pub result: u8,
+    pub vault_zen: u32,
+    pub character_zen: u32,
+}
+
+impl VaultZenResult {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("VaultZenResult", Kind::C1, 12, 0x81, None);
+        writer.u8(3, self.result);
+        writer.u32_le(4, self.vault_zen);
+        writer.u32_le(8, self.character_zen);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x81, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "VaultZenResult", 12)?;
+        let result = reader.u8(3);
+        let vault_zen = reader.u32_le(4);
+        let character_zen = reader.u32_le(8);
+        Ok(Some(Self {
+            result,
+            vault_zen,
+            character_zen,
+        }))
+    }
+}
+
 pub use super::walk::Walk;
 
 pub use super::zen_balance::ZenBalance;
@@ -1661,12 +1742,14 @@ pub enum ClientMessage {
     SelectCharacter(SelectCharacter),
     SellItem(SellItem),
     TalkToNpc(TalkToNpc),
+    VaultPinAction(VaultPinAction),
+    VaultZenRequest(VaultZenRequest),
     Walk(Walk),
 }
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 21] = [
+const CLIENT_READERS: [ClientReader; 23] = [
     |packet, _| Ok(ActionRequest::read(packet)?.map(ClientMessage::ActionRequest)),
     |packet, _| Ok(BuyItem::read(packet)?.map(ClientMessage::BuyItem)),
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
@@ -1692,6 +1775,13 @@ const CLIENT_READERS: [ClientReader; 21] = [
     |packet, client_encoding| Ok(SelectCharacter::read(packet, client_encoding)?.map(ClientMessage::SelectCharacter)),
     |packet, _| Ok(SellItem::read(packet)?.map(ClientMessage::SellItem)),
     |packet, _| Ok(TalkToNpc::read(packet)?.map(ClientMessage::TalkToNpc)),
+    |packet, _| {
+        if wire::is(packet, Kind::C3, 0x83, None) {
+            return Ok(Some(ClientMessage::VaultPinAction(VaultPinAction::read(packet)?)));
+        }
+        Ok(None)
+    },
+    |packet, _| Ok(VaultZenRequest::read(packet)?.map(ClientMessage::VaultZenRequest)),
     |packet, _| {
         if wire::is(packet, Kind::C1, 0xd3, None) {
             return Ok(Some(ClientMessage::Walk(Walk::read(packet)?)));

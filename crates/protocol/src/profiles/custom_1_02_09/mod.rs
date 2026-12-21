@@ -6,6 +6,7 @@ pub mod game;
 mod notice;
 mod pick_up_result;
 mod profile;
+mod vault_pin_action;
 mod walk;
 mod zen_balance;
 

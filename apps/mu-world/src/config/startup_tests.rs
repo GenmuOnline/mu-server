@@ -1,4 +1,4 @@
-use super::{Config, example::EXAMPLE, load, parse};
+use super::{Config, ConfigProblem, example::EXAMPLE, load, parse};
 
 fn without_obfuscation() -> String {
     EXAMPLE.replace("obfuscation = true", "obfuscation = false")
@@ -53,6 +53,114 @@ fn rejects_an_invalid_leave_notice() {
 }
 
 #[test]
+fn accepts_the_default_vault_notices() {
+    let example = without_vault_notices();
+    let config = parse(&example).expect("vault notices may be omitted");
+    assert_eq!(
+        config.vaults.fee_notice,
+        "Usted necesita {fee} zen para retirar items del bault"
+    );
+    assert_eq!(config.vaults.locked_notice, "WareHouse");
+}
+
+fn without_vault_notices() -> String {
+    without_obfuscation()
+        .lines()
+        .filter(|line| !line.starts_with("fee_notice = ") && !line.starts_with("locked_notice = "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn accepts_a_vault_fee_notice_with_one_placeholder() {
+    let example = without_vault_notices().replace("[vaults]", "[vaults]\nfee_notice = \"Withdrawal costs {fee} Zen\"");
+    parse(&example).expect("a custom fee notice with one placeholder is valid");
+}
+
+#[test]
+fn rejects_a_vault_fee_notice_without_exactly_one_fee_placeholder() {
+    for notice in ["", "Withdrawal costs Zen", "{fee} Zen required ({fee})"] {
+        let example = without_vault_notices().replace("[vaults]", &format!("[vaults]\nfee_notice = {notice:?}"));
+        let error = parse(&example).expect_err("the fee notice must have exactly one placeholder");
+        assert!(
+            matches!(
+                error,
+                ConfigProblem::NoticePlaceholder {
+                    field: "vaults.fee_notice",
+                    ..
+                }
+            ),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn rejects_an_empty_locked_vault_notice() {
+    for notice in ["", "  "] {
+        let example = without_vault_notices().replace("[vaults]", &format!("[vaults]\nlocked_notice = {notice:?}"));
+        let error = parse(&example).expect_err("the locked notice must not be empty");
+        assert!(
+            matches!(error, ConfigProblem::EmptyNotice("vaults.locked_notice")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn rejects_a_vault_fee_notice_that_only_fits_with_a_short_fee() {
+    let notice = format!("{}{{fee}}", "a".repeat(240));
+    let example = without_vault_notices().replace("[vaults]", &format!("[vaults]\nfee_notice = {notice:?}"));
+    let error = parse(&example).expect_err("the fee notice must fit with the largest fee");
+    assert!(
+        matches!(
+            error,
+            ConfigProblem::InvalidNotice {
+                field: "vaults.fee_notice",
+                source: protocol::profiles::WriteError::TextTooLong {
+                    length: 250,
+                    max: 241,
+                    ..
+                },
+            }
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn rejects_a_vault_fee_notice_its_text_encoding_cannot_write() {
+    let example = without_vault_notices().replace("[vaults]", "[vaults]\nfee_notice = \"雪 {fee}\"");
+    let error = parse(&example).expect_err("Windows-1252 cannot write the fee notice");
+    assert!(
+        matches!(
+            error,
+            ConfigProblem::InvalidNotice {
+                field: "vaults.fee_notice",
+                source: protocol::profiles::WriteError::UnencodableText { .. },
+            }
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn rejects_a_locked_vault_notice_its_text_encoding_cannot_write() {
+    let example = without_vault_notices().replace("[vaults]", "[vaults]\nlocked_notice = \"雪\"");
+    let error = parse(&example).expect_err("Windows-1252 cannot write the locked notice");
+    assert!(
+        matches!(
+            error,
+            ConfigProblem::InvalidNotice {
+                field: "vaults.locked_notice",
+                ..
+            }
+        ),
+        "{error}"
+    );
+}
+
+#[test]
 fn existing_worlds_save_every_minute_unless_they_choose_another_interval() {
     use std::time::Duration;
 
@@ -82,6 +190,15 @@ fn refuses_an_invalid_save_interval() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn configures_the_number_of_extra_vaults_with_a_safe_database_bound() {
+    let example = without_obfuscation();
+    let config = parse(&example).expect("the example configuration is valid");
+    assert_eq!(config.vaults.extra_count, 3);
+    let error = rejected_change("extra_count = 3", "extra_count = 32768");
+    assert!(error.contains("vaults.extra_count") && error.contains("32768"));
 }
 
 #[test]

@@ -4,8 +4,9 @@ use crate::characters::CharacterSession;
 use crate::config::Config;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
 use crate::move_command::{ChatCommand, MoveService};
-use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession};
+use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession, VaultPlayerUnavailable};
 use crate::registry::Presence as RegistryPresence;
+use crate::vault_command::{self, VaultCommand};
 use crate::world_thread::{ConnectionIdentity, WorldHandle};
 use protocol::profiles::custom_1_02_09::game::Notice;
 use std::collections::BTreeMap;
@@ -367,12 +368,12 @@ impl GameSession {
             | ClientMessage::SellItem(_)) => self.item_request(message).await,
             ClientMessage::Chat(chat) => self.chat(&chat.text).await,
             ClientMessage::Walk(walk) => self.walk(walk).await,
-            ClientMessage::TalkToNpc(request) => self.npc_command(crate::world_thread::NpcCommand::Talk(request.index)),
-            ClientMessage::CloseShop(_) => self.npc_command(crate::world_thread::NpcCommand::CloseShop),
-            ClientMessage::CloseVault(_) => self.npc_command(crate::world_thread::NpcCommand::CloseVault),
-            ClientMessage::QuestStateRequest(_) if matches!(self.state, State::LoggedIn(_, _, Some(_))) => {
-                crate::playing::PlayingService::quests()
-            }
+            message @ (ClientMessage::TalkToNpc(_)
+            | ClientMessage::CloseShop(_)
+            | ClientMessage::CloseVault(_)
+            | ClientMessage::VaultPinAction(_)
+            | ClientMessage::VaultZenRequest(_)) => self.dispatch_npc_message(message).await,
+            ClientMessage::QuestStateRequest(_) => self.quest_state(),
             ClientMessage::PingReply(_) => self.ping_reply(),
             _ => Flow::Close(CloseReason::BadPacket),
         }
@@ -385,6 +386,108 @@ impl GameSession {
                 Flow::Reply(Vec::new())
             }
             _ => Flow::Close(CloseReason::BadPacket),
+        }
+    }
+
+    async fn vault_pin_action(&self, action: game::VaultPinAction) -> Flow {
+        let (State::LoggedIn(presence, account, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        if self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
+        let live = match presence.vault_action_guard().await {
+            Ok(live) => live,
+            Err(VaultPlayerUnavailable::Inactive) => return Flow::Ignore,
+            Err(VaultPlayerUnavailable::Busy) => return self.database_unavailable(),
+        };
+        if !live.is_current() {
+            return Flow::Ignore;
+        }
+        let Ok(lease) = self
+            .services
+            .game
+            .playing
+            .world
+            .reserve_vault_action(playing.player, slot.index(), false)
+            .await
+        else {
+            return Flow::Ignore;
+        };
+        let personal_code_verified = if action.action == 1 || action.action == 2 {
+            let code = personal_code_secret(&action.personal_code);
+            match self
+                .services
+                .login
+                .verify_personal_code(code, account, self.address)
+                .await
+            {
+                Ok(verified) => verified,
+                Err(_) => return self.database_unavailable(),
+            }
+        } else {
+            false
+        };
+        let _request = presence.handling_character_request();
+        self.services
+            .game
+            .playing
+            .vault_pin_action(
+                presence,
+                playing,
+                &lease,
+                crate::playing::VerifiedVaultPinAction {
+                    action,
+                    personal_code_verified,
+                    live,
+                },
+            )
+            .await
+    }
+
+    fn database_unavailable(&self) -> Flow {
+        self.services
+            .login
+            .database_notice()
+            .map(|packet| Flow::Reply(vec![packet]))
+            .unwrap_or(Flow::Close(CloseReason::CannotSend))
+    }
+
+    async fn vault_zen_request(&self, request: game::VaultZenRequest) -> Flow {
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        if self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
+        let _request = presence.handling_character_request();
+        self.services
+            .game
+            .playing
+            .vault_zen_transfer(presence, playing, slot.index(), request)
+            .await
+    }
+
+    async fn vault_item_move(&self, request: game::MoveItem) -> Flow {
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        if self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
+        let _request = presence.handling_character_request();
+        self.services
+            .game
+            .playing
+            .vault_item_transfer(presence, playing, slot.index(), request)
+            .await
+    }
+
+    fn quest_state(&self) -> Flow {
+        if matches!(self.state, State::LoggedIn(_, _, Some(_))) {
+            crate::playing::PlayingService::quests()
+        } else {
+            Flow::Close(CloseReason::BadPacket)
         }
     }
 
@@ -406,6 +509,25 @@ impl GameSession {
                     command,
                 }));
         Flow::Ignore
+    }
+
+    fn close_npc_window(&self, message: ClientMessage) -> Flow {
+        let command = match message {
+            ClientMessage::CloseShop(_) => crate::world_thread::NpcCommand::CloseShop,
+            ClientMessage::CloseVault(_) => crate::world_thread::NpcCommand::CloseVault,
+            _ => return Flow::Ignore,
+        };
+        self.npc_command(command)
+    }
+
+    async fn dispatch_npc_message(&self, message: ClientMessage) -> Flow {
+        match message {
+            ClientMessage::TalkToNpc(request) => self.talk_to_npc(request.index).await,
+            message @ (ClientMessage::CloseShop(_) | ClientMessage::CloseVault(_)) => self.close_npc_window(message),
+            ClientMessage::VaultPinAction(action) => self.vault_pin_action(action).await,
+            ClientMessage::VaultZenRequest(request) => self.vault_zen_request(request).await,
+            _ => Flow::Ignore,
+        }
     }
 
     async fn walk(&self, request: game::Walk) -> Flow {
@@ -430,6 +552,9 @@ impl GameSession {
 
     async fn item_request(&self, message: ClientMessage) -> Flow {
         match message {
+            ClientMessage::MoveItem(request) if request.source_container == 2 || request.target_container == 2 => {
+                self.vault_item_move(request).await
+            }
             ClientMessage::MoveItem(request) => self.move_item(request).await,
             ClientMessage::DropItem(request) => self.drop_ground_item(request).await,
             ClientMessage::PickUpItem(request) => self.pick_up_ground_item(request).await,
@@ -487,6 +612,11 @@ impl GameSession {
         if self.exit.deadline().is_some() {
             return Flow::Ignore;
         }
+        match vault_command::parse(text) {
+            Some(VaultCommand::Select(position)) => return self.select_vault(position).await,
+            Some(VaultCommand::Invalid) => return self.notice(vault_command::usage()),
+            None => {}
+        }
         let game = &self.services.game;
         let Some(moves) = game.moves.as_ref() else {
             return Flow::Ignore;
@@ -510,6 +640,49 @@ impl GameSession {
                 },
             )
             .await
+    }
+
+    async fn select_vault(&self, position: u16) -> Flow {
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        self.services
+            .game
+            .playing
+            .select_vault(presence, playing.player, slot.index(), position)
+            .await
+    }
+
+    async fn talk_to_npc(&self, npc_index: u16) -> Flow {
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        let index = slot.index();
+        match self
+            .services
+            .game
+            .playing
+            .world
+            .talk_to_npc(playing.player, index, npc_index)
+            .await
+        {
+            crate::world_thread::NpcTalkResult::ShopOpened => Flow::Ignore,
+            crate::world_thread::NpcTalkResult::VaultReserved(opening) => {
+                self.services
+                    .game
+                    .playing
+                    .open_vault(presence, playing, index, opening)
+                    .await
+            }
+            crate::world_thread::NpcTalkResult::Rejected => Flow::Ignore,
+        }
+    }
+
+    fn notice(&self, text: &str) -> Flow {
+        match (Notice { text: text.to_owned() }).write(self.services.encoding) {
+            Ok(packet) => Flow::Reply(vec![packet]),
+            Err(_) => Flow::Close(CloseReason::CannotSend),
+        }
     }
 
     async fn save_settings(&self, settings: Vec<u8>) -> Flow {
@@ -643,4 +816,15 @@ fn login_result(result: u8) -> Flow {
             Flow::Close(CloseReason::CannotSend)
         }
     }
+}
+
+fn personal_code_secret(bytes: &[u8]) -> Option<protocol::profiles::Secret> {
+    if bytes.len() != 10 || bytes[7..].iter().any(|byte| *byte != 0) {
+        return None;
+    }
+    let digits = std::str::from_utf8(&bytes[..7]).ok()?;
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some(protocol::profiles::Secret::new(digits))
 }

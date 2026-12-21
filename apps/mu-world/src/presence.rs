@@ -8,7 +8,9 @@ mod jobs;
 mod owners;
 mod probe;
 mod saves;
+mod vault;
 pub(crate) use saves::{TravelDestination, TravelError};
+pub(crate) use vault::{VaultActionGuard, VaultPlayerUnavailable};
 mod schedule;
 pub(crate) mod shop;
 
@@ -734,7 +736,7 @@ pub(crate) struct PresenceSession {
 }
 
 pub(crate) enum Resume {
-    Resumed(PlayerId, SharedInventory),
+    Resumed(PlayerId, SharedInventory, u16),
     Missing,
     Unavailable,
 }
@@ -868,7 +870,7 @@ impl PresenceSession {
         let Some(inventory_packet) = resume_inventory(&played.inventory) else {
             return Resume::Unavailable;
         };
-        let resumed = Resume::Resumed(played.player, played.inventory.clone());
+        let resumed = Resume::Resumed(played.player, played.inventory.clone(), played.character.level);
         let cuts = self.presence.0.cuts.clone();
         // A cancelled request can still be preparing packets on the simulation thread.
         let cancelled = self.link.gone.child_token();
@@ -954,6 +956,7 @@ impl PresenceSession {
         // Take the guard here so the simulation never waits for the connection.
         let mut playing = self.link.playing.clone().lock_owned().await;
         let gone = self.link.gone.clone();
+        let account = self.account.id;
         let (progress, confirmed) = self.prepare_position(&character);
         pending_introduction(move |player, outbox| {
             if gone.is_cancelled() || playing.is_some() {
@@ -962,6 +965,7 @@ impl PresenceSession {
             let played = Arc::new(Played {
                 progress,
                 player,
+                account,
                 character: Arc::new(character),
                 inventory,
                 last_walk: None,

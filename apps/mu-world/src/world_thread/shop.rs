@@ -92,7 +92,13 @@ impl Simulation {
         let Attachment::Online(connection) = &client.attachment else {
             return;
         };
-        let Some(active) = &connection.interaction else { return };
+        let Some(active) = connection
+            .interaction
+            .as_ref()
+            .and_then(|interaction| interaction.shop())
+        else {
+            return;
+        };
         let Some(npc) = self.world.npc(active.npc) else { return };
         let NpcKind::Shop(key) = &npc.kind else { return };
         if !npc.reachable(position.map, position.cell) || !self.world.npc_sightings(player).contains(&active.npc) {

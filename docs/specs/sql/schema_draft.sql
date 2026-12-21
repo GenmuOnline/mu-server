@@ -32,15 +32,6 @@ CREATE TABLE character_quests (
     PRIMARY KEY (character_id, quest_number)
 );
 
-CREATE TABLE vaults (
-    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    account_id  bigint   NOT NULL REFERENCES accounts ON DELETE CASCADE,
-    position    smallint NOT NULL DEFAULT 0 CHECK (position >= 0),      -- 0 is the vault; 1 and up, the extra ones
-    zen         bigint   NOT NULL DEFAULT 0 CHECK (zen >= 0),
-    pin         smallint CHECK (pin BETWEEN 1 AND 9999),                -- four digits: hashing would not protect them
-    UNIQUE (account_id, position)
-);
-
 CREATE TABLE guilds (
     id                   bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name                 text        NOT NULL CHECK (char_length(name) BETWEEN 1 AND 8 AND name !~ '^\s|\s$'),

@@ -20,6 +20,12 @@ pub(crate) const EMPTY_APPEARANCE: [u8; 17] = [
     0xff, 0xf0, 0xff, 0xff, 0xff, 0, 0, 0, 0xf8, 0, 0, 0xf0, 0xff, 0xff, 0xff, 0xf0, 0,
 ];
 
+/// Message `0x645` from the repack's `data/message_chs.wtf`, with `{fee}` in place of `%d`.
+pub(crate) const VAULT_FEE_NOTICE: &str = "Usted necesita {fee} zen para retirar items del bault";
+
+/// Message `0x646` from the repack's `data/message_chs.wtf`.
+pub(crate) const VAULT_LOCKED_NOTICE: &str = "WareHouse";
+
 pub(crate) fn class_byte(class: &ClassKey) -> Option<u8> {
     match class.0.as_str() {
         "dark_wizard" => Some(0x00),

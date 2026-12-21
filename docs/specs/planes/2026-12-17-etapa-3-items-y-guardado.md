@@ -168,7 +168,7 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 
 ## D. Interacciones con el mundo
 
-Cada tarea incluye los mensajes de `protocols/custom-1.02.09/game/`, el registro en la sesión de `mu-world` y pruebas TCP en `apps/mu-world/tests/behavior/`. Para cada transferencia detener el proceso antes y después de confirmar. Verificar identidad, ubicación, historial y saldo al reiniciar. La simulación bloquea solo los recursos implicados y puede seguir atendiendo otras acciones.
+Cada tarea incluye los mensajes de `protocols/custom-1.02.09/game/`, el registro en la sesión de `mu-world` y pruebas TCP. Las de comportamiento viven en `apps/mu-world/tests/behavior/`; las de apertura y transferencias del baúl, en `apps/mu-world/src/server/tests/entry/vaults.rs`, y se compilan con ofuscación. Para cada transferencia detener el proceso antes y después de confirmar. Verificar identidad, ubicación, historial y saldo al reiniciar. La simulación bloquea solo los recursos implicados y puede seguir atendiendo otras acciones.
 
 ### 13. Tirar y levantar
 
@@ -187,6 +187,9 @@ Cada tarea incluye los mensajes de `protocols/custom-1.02.09/game/`, el registro
 - [ ] Probar saldo insuficiente, desborde, lista modificada, falta de espacio, compra simultánea y desconexión tras pagar. Verificar que cada compra genera identidad propia incluso cuando el programa viejo usaba número de serie cero.
 
 ### 16. Abrir el baúl y transferir ítems y zen
+
+- [x] Corregir el transporte del Zen del baúl (`81`): el cliente lo manda en claro y el perfil lo leía como C3. Los pedidos C1 se prueban con bytes del cliente, ajenos a nuestro escritor. [Lectura del cliente y ensayo del operador](../evidencia/etapa-3.md#zen-del-baúl-81).
+- [x] Enviar el aviso configurable `0x645` o `0x646` después del rechazo de un retiro de Zen o de un ítem por comisión impagable o bloqueo. Las pruebas TCP comprueban el orden y que el rechazo no genera un recibo de baúl. Para `custom-1.02.09`, se leyó el comportamiento en el GameServer decompilado y se tomaron los textos del archivo del repack que se infiere que carga. Los avisos no se observaron con el cliente original. [Evidencia de los avisos](../evidencia/etapa-3.md#avisos-del-retiro-0x645-0x646).
 
 - [ ] Incorporar en `crates/storage/src/vaults.rs` la elección por cuenta, la creación al abrir y el saldo y clave por baúl. Contrastar el selector de baúles adicionales y el control de acceso con el cliente. Validar la grilla en `game`.
 - [ ] Probar un baúl nuevo y otro cuya lectura falla. Solo el primero se puede crear. Mover entre mochila y baúl en una transacción, también para zen. Comprobar denegación por clave, separación entre cuentas, persistencia del baúl elegido y aislamiento de los saldos entre principal y extras.
