@@ -886,6 +886,73 @@ async fn zen_withdrawal_uses_exact_balances_after_the_game_selected_fee(pool: Pg
 }
 
 #[sqlx::test]
+async fn a_free_zen_withdrawal_credits_the_full_amount(pool: PgPool) {
+    let database = Database { pool };
+    let (run, token, operation) = free_zen_withdrawal(&database, crate::VaultFeeSource::Carried).await;
+
+    assert_eq!(
+        database
+            .apply_vault_operation(run, token, &operation, |_| true)
+            .await
+            .unwrap(),
+        VaultOperationResult::Resolved(VaultOperationOutcome::Applied)
+    );
+    let balances: (i64, i64) = sqlx::query_as(
+        "SELECT characters.zen, vaults.zen FROM characters JOIN vaults ON vaults.account_id = characters.account_id WHERE characters.id = $1 AND vaults.position = 0",
+    )
+    .bind(operation.character.0)
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert_eq!(balances, (10, 30));
+}
+
+#[sqlx::test]
+async fn a_free_zen_withdrawal_cannot_name_the_vault_as_its_fee_source(pool: PgPool) {
+    let database = Database { pool };
+    let (run, token, operation) = free_zen_withdrawal(&database, crate::VaultFeeSource::Vault).await;
+
+    assert_eq!(
+        database
+            .apply_vault_operation(run, token, &operation, |_| true)
+            .await
+            .unwrap(),
+        VaultOperationResult::Resolved(VaultOperationOutcome::Rejected(
+            crate::VaultOperationRejection::InvalidChange
+        ))
+    );
+}
+
+async fn free_zen_withdrawal(
+    database: &Database,
+    fee_source: crate::VaultFeeSource,
+) -> (RunId, SessionToken, VaultOperation) {
+    let (_, character, run, token) = playing(database, "vfreezen").await;
+    database.open_vault(run, token, VaultPosition::new(0), 0).await.unwrap();
+    sqlx::query("UPDATE vaults SET zen = 40 WHERE position = 0")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let operation = VaultOperation {
+        id: database.new_operation_id().await.unwrap(),
+        character,
+        vault_position: VaultPosition::new(0),
+        balances: VaultBalanceChange {
+            expected_carried: 0,
+            carried: 10,
+            expected_vault: 40,
+            vault: 30,
+        },
+        change: VaultChange::WithdrawZen {
+            amount: 10,
+            fee: 0,
+            fee_source,
+        },
+    };
+    (run, token, operation)
+}
+
+#[sqlx::test]
 async fn zen_withdrawals_enforce_the_carried_cap_before_subtracting_the_fee(pool: PgPool) {
     let database = Database { pool };
     let (_, character, run, token) = playing(&database, "vrawcap").await;
@@ -968,48 +1035,8 @@ async fn zen_withdrawals_enforce_the_carried_cap_before_subtracting_the_fee(pool
 async fn item_withdrawal_fee_is_atomic_with_the_same_item_uuid(pool: PgPool) {
     let database = Database { pool };
     let (_, character, run, token) = playing(&database, "vitemfee").await;
-    register_kris(&database).await;
-    let item = create_kris(&database, character, run, token).await;
-    database.open_vault(run, token, VaultPosition::new(0), 0).await.unwrap();
-    sqlx::query("UPDATE characters SET zen = 10 WHERE id = $1")
-        .bind(character.0)
-        .execute(&database.pool)
-        .await
-        .unwrap();
-    let deposit = VaultOperation {
-        id: database.new_operation_id().await.unwrap(),
-        character,
-        vault_position: VaultPosition::new(0),
-        balances: VaultBalanceChange {
-            expected_carried: 10,
-            carried: 10,
-            expected_vault: 0,
-            vault: 0,
-        },
-        change: VaultChange::MoveItem {
-            movement: VaultItemMove {
-                id: item,
-                from: VaultItemLocation::Character(ItemSlot::Inventory(0)),
-                to: VaultItemLocation::Vault(0),
-                expected: VaultItemExpectation {
-                    definition: "kris".to_owned(),
-                    level: 0,
-                    durability: 20,
-                    options: Vec::new(),
-                    size: [1, 2],
-                },
-            },
-            fee: 0,
-            fee_source: None,
-        },
-    };
-    assert_eq!(
-        database
-            .apply_vault_operation(run, token, &deposit, |_| true)
-            .await
-            .unwrap(),
-        VaultOperationResult::Resolved(VaultOperationOutcome::Applied)
-    );
+    let movement = deposit_kris_for_withdrawal(&database, character, run, token).await;
+    let item = movement.id;
     let withdrawal = VaultOperation {
         id: database.new_operation_id().await.unwrap(),
         character,
@@ -1021,18 +1048,7 @@ async fn item_withdrawal_fee_is_atomic_with_the_same_item_uuid(pool: PgPool) {
             vault: 0,
         },
         change: VaultChange::MoveItem {
-            movement: VaultItemMove {
-                id: item,
-                from: VaultItemLocation::Vault(0),
-                to: VaultItemLocation::Character(ItemSlot::Inventory(4)),
-                expected: VaultItemExpectation {
-                    definition: "kris".to_owned(),
-                    level: 0,
-                    durability: 20,
-                    options: Vec::new(),
-                    size: [1, 2],
-                },
-            },
+            movement,
             fee: 2,
             fee_source: Some(crate::VaultFeeSource::Carried),
         },
@@ -1058,6 +1074,159 @@ async fn item_withdrawal_fee_is_atomic_with_the_same_item_uuid(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(carried, 8);
+}
+
+#[sqlx::test]
+async fn a_free_item_withdrawal_moves_the_item_without_changing_balances(pool: PgPool) {
+    let database = Database { pool };
+    let (run, token, withdrawal) = free_kris_withdrawal(&database, None, 10).await;
+
+    assert_eq!(
+        database
+            .apply_vault_operation(run, token, &withdrawal, |_| true)
+            .await
+            .unwrap(),
+        VaultOperationResult::Resolved(VaultOperationOutcome::Applied)
+    );
+    let VaultContentsLoad::Loaded(contents) = database.load_selected_vault_contents(run, token, 0).await.unwrap()
+    else {
+        panic!("selected vault contents should load")
+    };
+    assert_eq!((contents.carried_zen, contents.vault_zen), (10, 0));
+    assert_eq!(contents.items.len(), 1);
+    assert_eq!(
+        contents.items[0].location,
+        VaultItemLocation::Character(ItemSlot::Inventory(4))
+    );
+}
+
+#[sqlx::test]
+async fn a_free_item_withdrawal_cannot_name_a_fee_source(pool: PgPool) {
+    let database = Database { pool };
+    let (run, token, withdrawal) = free_kris_withdrawal(&database, Some(crate::VaultFeeSource::Carried), 10).await;
+    assert_eq!(
+        database
+            .apply_vault_operation(run, token, &withdrawal, |_| true)
+            .await
+            .unwrap(),
+        VaultOperationResult::Resolved(VaultOperationOutcome::Rejected(
+            crate::VaultOperationRejection::InvalidChange
+        ))
+    );
+}
+
+#[sqlx::test]
+async fn a_free_item_withdrawal_cannot_change_the_balances(pool: PgPool) {
+    let database = Database { pool };
+    let (run, token, withdrawal) = free_kris_withdrawal(&database, None, 9).await;
+    assert_eq!(
+        database
+            .apply_vault_operation(run, token, &withdrawal, |_| true)
+            .await
+            .unwrap(),
+        VaultOperationResult::Resolved(VaultOperationOutcome::Rejected(
+            crate::VaultOperationRejection::InvalidChange
+        ))
+    );
+}
+
+#[sqlx::test]
+async fn a_free_item_withdrawal_cannot_change_the_vault_balance(pool: PgPool) {
+    let database = Database { pool };
+    let (run, token, mut withdrawal) = free_kris_withdrawal(&database, None, 10).await;
+    withdrawal.balances.vault = 1;
+    assert_eq!(
+        database
+            .apply_vault_operation(run, token, &withdrawal, |_| true)
+            .await
+            .unwrap(),
+        VaultOperationResult::Resolved(VaultOperationOutcome::Rejected(
+            crate::VaultOperationRejection::InvalidChange
+        ))
+    );
+}
+
+async fn free_kris_withdrawal(
+    database: &Database,
+    fee_source: Option<crate::VaultFeeSource>,
+    carried: u32,
+) -> (RunId, SessionToken, VaultOperation) {
+    let (_, character, run, token) = playing(database, "vfreeitem").await;
+    let movement = deposit_kris_for_withdrawal(database, character, run, token).await;
+    let withdrawal = VaultOperation {
+        id: database.new_operation_id().await.unwrap(),
+        character,
+        vault_position: VaultPosition::new(0),
+        balances: VaultBalanceChange {
+            expected_carried: 10,
+            carried,
+            expected_vault: 0,
+            vault: 0,
+        },
+        change: VaultChange::MoveItem {
+            movement,
+            fee: 0,
+            fee_source,
+        },
+    };
+    (run, token, withdrawal)
+}
+
+async fn deposit_kris_for_withdrawal(
+    database: &Database,
+    character: crate::CharacterId,
+    run: RunId,
+    token: SessionToken,
+) -> VaultItemMove {
+    register_kris(database).await;
+    let item = create_kris(database, character, run, token).await;
+    database.open_vault(run, token, VaultPosition::new(0), 0).await.unwrap();
+    sqlx::query("UPDATE characters SET zen = 10 WHERE id = $1")
+        .bind(character.0)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let expected = VaultItemExpectation {
+        definition: "kris".to_owned(),
+        level: 0,
+        durability: 20,
+        options: Vec::new(),
+        size: [1, 2],
+    };
+    let deposit = VaultOperation {
+        id: database.new_operation_id().await.unwrap(),
+        character,
+        vault_position: VaultPosition::new(0),
+        balances: VaultBalanceChange {
+            expected_carried: 10,
+            carried: 10,
+            expected_vault: 0,
+            vault: 0,
+        },
+        change: VaultChange::MoveItem {
+            movement: VaultItemMove {
+                id: item,
+                from: VaultItemLocation::Character(ItemSlot::Inventory(0)),
+                to: VaultItemLocation::Vault(0),
+                expected: expected.clone(),
+            },
+            fee: 0,
+            fee_source: None,
+        },
+    };
+    assert_eq!(
+        database
+            .apply_vault_operation(run, token, &deposit, |_| true)
+            .await
+            .unwrap(),
+        VaultOperationResult::Resolved(VaultOperationOutcome::Applied)
+    );
+    VaultItemMove {
+        id: item,
+        from: VaultItemLocation::Vault(0),
+        to: VaultItemLocation::Character(ItemSlot::Inventory(4)),
+        expected,
+    }
 }
 
 #[sqlx::test]
