@@ -243,7 +243,7 @@ La biblioteca recibe el código fuente y una función Rust del adaptador que con
 
 La entrada original de M1 reexporta `muna::mlua`. El adaptador puede usar la entrada tipada de M2, `Module::prepare_kit`, implementando `muna::ItemDefinition` sobre una vista local. La biblioteca devuelve `StarterGrant` con la línea de cada solicitud. Esto permite reutilizar las comprobaciones de la interfaz y conservar el origen de cada diagnóstico. MUna carece de dependencias de `mu-server`. Una segunda copia de `game` obtenida por Git tendría tipos distintos de los del espacio de trabajo y complicaría esos préstamos.
 
-El [PR #123](https://github.com/GenmuOnline/mu-server/pull/123) fija la dependencia requerida en `96b933ed1610122e363e809c71df53e67ebdd1f0` en Cargo y `Cargo.lock`. `--no-default-features` desactiva la ofuscación y conserva MUna. Cada mundo elige qué módulos activa. El plan de kits mantiene la comprobación del origen Git, las licencias y la resolución desde una copia limpia. La versión del contrato de scripts, `api = 1`, es independiente de la revisión de la biblioteca y del protocolo de la generación.
+El [PR #123](https://github.com/GenmuOnline/mu-server/pull/123) fijó por primera vez la dependencia requerida en `96b933ed1610122e363e809c71df53e67ebdd1f0`. Cargo y `Cargo.lock` ahora fijan `2df7c16` de `main` de MUna para la [comisión de retiro del baúl](planes/2026-12-21-comision-de-baul.md#resultado-local). `--no-default-features` desactiva la ofuscación y conserva MUna. Cada mundo elige qué módulos activa. El plan de kits mantiene la comprobación del origen Git, las licencias y la resolución desde una copia limpia. La versión del contrato de scripts, `api = 1`, es independiente de la revisión de la biblioteca y del protocolo de la generación.
 
 ### Qué ve el autor de una regla
 
@@ -576,13 +576,14 @@ Se eligió preparar todos los contratos por etapas. El administrador registra un
 | M1 y M2 | `on_starter` | Clase, catálogo y kit durante la preparación de una revisión. |
 | M2 | `on_command` | Jugador y pedido por nombre o alias. Una función por comando. |
 | M2 | `on_reset` | Jugador y cambios propuestos. Una sola política por mundo para el comando y el NPC. |
+| Etapa 3 de `mu-server` | `on_vault_withdrawal_fee` | Vista de solo lectura de un retiro de ítem o Zen y [cotización de la comisión](comision-de-baul.md) en Zen. Una regla por mundo. |
 | Siguiente | `on_chat`, `on_post_price` | Presentación por canal y cálculo del precio en módulos separados. |
 | Posterior | `on_win`, `on_box_open` | Ganador confirmado o apertura concreta, con los grupos del mundo. |
 | Al definir cada sistema | `on_login`, `on_logout`, `on_level_up`, `on_death`, `on_kill`, `on_item_use` | Acordar el momento, los datos prestados, si admite rechazo y cómo se prueba antes de exponerlo al editor. |
 
 **Estado de M2.** La [prueba local de la biblioteca](evidencia/muna.md#bindings-y-listeners-de-m2) usa tres perfiles separados. `declarations` genera las firmas de kits, `command_declarations` las de comandos y `reset_declarations` las de reset. Cada llamada usa una VM nueva. El anfitrión controla qué perfil corresponde al archivo. Las tareas del [plan por etapas](planes/2026-12-18-muna.md#m2--bindings-y-listeners-por-etapas) distinguen el motor de la conexión con el juego.
 
-Los nombres posteriores a M2 son propuestas. Se pueden organizar los archivos por tema, por ejemplo `player/reset.luau` y `commands/nivel.luau`. Es una convención ilustrativa. El adaptador debe validar los módulos seleccionados y sus rutas. Un nombre de archivo nunca habilita un permiso.
+Las filas que indican etapas futuras describen propuestas de integración. Se pueden organizar los archivos por tema, por ejemplo `player/reset.luau` y `commands/nivel.luau`. Es una convención ilustrativa. El adaptador debe validar los módulos seleccionados y sus rutas. Un nombre de archivo nunca habilita un permiso.
 
 ### Un reset con una sola regla
 

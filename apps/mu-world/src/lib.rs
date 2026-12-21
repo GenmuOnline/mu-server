@@ -21,4 +21,5 @@ mod server;
 mod session;
 mod simulation;
 mod vault_command;
+mod vault_fee;
 pub mod world_thread;

@@ -1,0 +1,45 @@
+# Plan de comisión de retiro del baúl
+
+> Ejecutar las tareas con `superpowers:executing-plans`.
+
+**Objetivo.** Permitir que un operador programe la comisión de su mundo con una regla MUna independiente del PIN.
+
+**Diseño.** [Comisión de retiro del baúl](../comision-de-baul.md). MUna devuelve una cotización tipada. `mu-world` conserva la autorización y la transacción que ya aplica el retiro.
+
+**Tecnología.** Rust, Luau, MUna y PostgreSQL. Reusar las dependencias, el presupuesto de ejecución y los recibos existentes. Trabajar en ramas separadas por repositorio.
+
+## 1. Agregar el evento a MUna
+
+- [x] En `tests/vault_fee.rs`, probar que `Module::vault_withdrawal_fee(VaultWithdrawalFee, Limits)` devuelve `0` para un ítem y `7` para Zen en una misma regla. Probar retorno fraccionario, valor excesivo, mutación del contexto, registro duplicado y plazo vencido. Comprobar que la prueba inicial falla por la interfaz ausente.
+- [x] En `src/vault_fee.rs`, exponer `VaultWithdrawalFee` y `VaultWithdrawalKind`, buscar un único `on_vault_withdrawal_fee` y prestar la instantánea sellada. En el mismo perfil publicar las declaraciones Luau. Mantener `Module::validate_vault_withdrawal_fee` para preparar el registro sin cobrar.
+- [x] Comprobar `cargo test --locked`, `cargo fmt --check`, Clippy, la generación de declaraciones y las guías. Publicar la revisión de la dependencia para integrarla en el servidor.
+
+## 2. Integrar la cotización en mu-server
+
+- [x] Probar dos escenarios con `[vaults.fee_module]` y archivos distintos: `vault_fee_view.luau` cotiza `0` para el retiro de un ítem y `vault_fee.luau` cotiza `7` para el retiro de Zen. Ambos guardan los saldos previstos. Para un retiro impagable, probar que el aviso muestra la cotización de `vault_fee.luau` para Zen y de `seven_vault_fee.luau` para un ítem. Con `invalid_vault_fee.luau`, los retiros de Zen e ítems se rechazan sin aviso, sin cambiar saldos y sin dejar recibo. Los depósitos no consultan el módulo. Probar que el baúl protegido rechaza el retiro hasta que el jugador lo desbloquea y que la regla puede eximir del cobro si hay PIN.
+- [x] En `config/vaults.rs` y el adaptador de baúl, cargar como máximo un módulo al arranque. Rechazarlo si también se configura la tarifa fija. Limitar lectura, ejecución y concurrencia. En `playing.rs` y `playing/vault_transfer.rs`, cotizar solo retiros, fuera del hilo de simulación y antes de preparar la operación transaccional.
+- [x] Ejecutar las suites de `mu-world` con y sin ofuscación, las pruebas TCP del baúl con ofuscación y Clippy. Pedir revisión adversarial de los dos cambios y anotar los hallazgos reproducidos.
+- [x] Probar con el cliente original los depósitos y retiros de Zen e ítems con la comisión por defecto.
+- [ ] Probar los retiros con una tarifa fija y con una regla MUna en el cliente original.
+
+## Resultado local
+
+- `mu-world` fija MUna en `2df7c16` de `main`. El [PR #17 de MUna](https://github.com/GenmuOnline/MUna/pull/17) se integró en un solo commit el 2026-12-21, con el mismo árbol que `e07d3f1`, la punta revisada de la rama. Incorpora la comisión de retiro y el análisis de editor para el perfil `vault-fee`. En MUna pasaron las pruebas de la biblioteca, el formato, Clippy, la generación de declaraciones y la comprobación de guías.
+- El rango `96b933e..2df7c16` incluye estos commits:
+  - `df9e7f4` (PR #10): corrige la comprobación de declaraciones del perfil de viajes.
+  - `a72581d` (PR #11): agrega el perfil de precio en Zen de `/post`.
+  - `2abf73b` (PR #12): agrega reglas de presentación de chat por mundo.
+  - `541cfec` (PR #13): agrega perfiles de ganadores y propuestas de cajas de eventos.
+  - `e2c0a0c` (PR #14): especifica la política de salida del jugador.
+  - `e20e248` (PR #16): documenta los contratos de políticas por mundo.
+  - `2df7c16` (PR #17): agrega la regla de comisión de retiro.
+- Kimi 3.1 Pro revisó ambos cambios por OpenCode. Se agregó un control de sesión y ventana antes de iniciar la transacción, además del control que ya se ejecuta con el estado de PostgreSQL bajo bloqueo. Se unificó el máximo de la tarifa fija con el de MUna. Cuando la interrupción de Luau por vencimiento del plazo detiene la regla, la evaluación libera su cupo. La prueba unitaria espera hasta dos segundos la liberación y comprueba que el siguiente pedido puede cotizar.
+- GLM 5.4 Max (Z.AI Coding Plan) y Opus 5.5 `xhigh` señalaron que los retiros inviables de Zen ocupaban un cupo de MUna. Ahora el servidor valida el movimiento sin comisión antes de cotizar. El retiro de ítems y el de Zen verifican la ventana y sesión en el mismo punto de confirmación, y la recuperación usa la operación ya preparada. Se conserva el rechazo inmediato cuando no hay cupos libres, para que los pedidos no formen una cola de evaluación.
+- En la comprobación inicial pasaron `cargo test -p mu-world` (517 pruebas, seis de carga ignoradas) y `cargo test -p mu-world --no-default-features --locked` (443 pruebas). Las pruebas TCP del baúl solo se compilan y se ejecutan con ofuscación. También pasaron las pruebas de `protocol` (256), `architecture` (4), `storage` (154) y `mu-login` sin ofuscación (77, 10 y 6); la comprobación de `protocol-gen`, el formato, Clippy y `cargo deny check` (tres avisos de dependencias duplicadas que ya estaban en `main`).
+- El [ensayo del 2026-12-21](../evidencia/etapa-3.md#zen-del-baúl-81) comprobó depósitos y retiros de Zen e ítems con el cliente original y la comisión por defecto. La tarifa fija, la regla MUna y los avisos de rechazo solo se comprobaron con pruebas TCP.
+- **Ronda 1.** GPT-6.2 Sol en `xhigh` revisó el lote y Claude Opus 5.5 en `xhigh` hizo la revisión adversarial. No encontraron defectos bloqueantes ni cobros incorrectos. Señalaron faltantes en las pruebas, la validación del módulo al arrancar, el registro de falta de cupos y la documentación. Se agregaron las cotizaciones de arranque, el aviso en el log y las pruebas de la vista, los límites y errores de arranque, la tarifa cero en almacenamiento y los resultados y avisos por TCP. También se corrigieron los textos y se quitaron dos cambios de documentación ajenos a la comisión.
+- **Ronda 2.** Claude Opus 5.5 en `xhigh` hizo la comprobación adversarial y señaló el aviso añadido en la primera ronda para un pedido superior al saldo del baúl, dos filas en español en un archivo en inglés, los comentarios consecutivos del ejemplo de configuración, tres faltantes de pruebas, dos pruebas del comportamiento del baúl incluidas en el commit de la comisión y un mensaje inexacto en el commit de documentación. Se quitó ese aviso, se corrigieron las filas y los comentarios, se agregaron las pruebas faltantes, se separaron las dos pruebas en su propio commit y se corrigió el mensaje. Al verificar esa revisión se detectó además que faltaba probar el importe del aviso para un retiro de Zen con tarifa configurada; se cubrió la tarifa fija en esta ronda.
+- **Ronda 3.** GLM 5.4 en `max` (Z.AI Coding Plan) confirmó que los diez hallazgos de la segunda ronda estaban cerrados. No encontró defectos bloqueantes ni cobros incorrectos. Señaló que faltaba probar el importe del aviso con una regla MUna para ambos tipos de retiro, el rechazo de un retiro de ítem si la cotización falla, la invariancia del saldo del baúl en un retiro gratuito, el plazo de las muestras de arranque y el depósito de Zen con un baúl adicional seleccionado. También pidió registrar las entradas de la regla cuando falla, distinguir la comprobación transaccional del ensayo con corte del proceso y precisar los textos del plan, el diseño de MUna y la evidencia. Por decisión del dueño, Claude Opus 5.5 ya no se usa para revisiones.
+- **Ronda 4.** GPT-6.3 Astra en `max` hizo la última comprobación en modo de solo lectura. Confirmó el cierre de los hallazgos de la ronda 3, salvo que el cierre de la prueba de la regla que nunca termina era parcial. No encontró defectos bloqueantes y aprobó sacar el PR de borrador. Señaló que faltaban pruebas del cobro de una comisión configurada en un retiro exitoso de ítem, que la prueba de la regla que nunca termina aceptaba un plazo fijo incorrecto y que la lectura del módulo consumía parte del presupuesto de compilación. Se agregaron las pruebas para tarifa fija y regla MUna, se bajó a un segundo la espera máxima de la prueba de arranque y el plazo de compilación ahora empieza después de leer el módulo.
+- No se ejecutó `desloppify` porque el plugin Superpowers no está disponible en este entorno.
+- En la cuarta ronda pasaron `mu-world` con ofuscación (545, seis de carga ignoradas), `mu-world` sin ofuscación (456), `architecture` (4), el formato y Clippy, sin avisos. La suite con ofuscación incluyó 39 pruebas TCP del baúl. La prueba de la regla que nunca termina pasó 20 veces seguidas; la ejecución más lenta tardó 110 ms. `protocol`, `storage`, la comprobación de `protocol-gen` y `cargo deny check` ya habían pasado en la ronda 3; no se repitieron porque esta ronda no cambió el protocolo, el almacenamiento ni las dependencias.

@@ -79,6 +79,8 @@ extra_count = 3 # additional per-account vaults; position zero is the main vault
 fee_notice = "Usted necesita {fee} zen para retirar items del bault"
 locked_notice = "WareHouse"
 
+# withdrawal_fee_zen = 0  # fixed fee (zero is free); for a MUna rule see [vaults.fee_module] in docs/specs/comision-de-baul.md
+
 [supervision]
 watchdog_seconds = 60           # maximum time without a completed turn, longer than limits.turn_milliseconds
 crash_drain_seconds = 15        # time for pending work after a failure

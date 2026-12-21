@@ -1,6 +1,6 @@
 # Documentos del servidor
 
-**Etapa 3 en curso.** Se probaron el guardado de posición, el equipo inicial y los movimientos de inventario con clientes TCP de prueba. El próximo bloque empieza con los objetos del piso. Sigue pendiente la [prueba con dos clientes originales de la etapa 2](evidencia/etapa-2-windows.md).
+**Etapa 3 en curso.** El piso, la interacción con NPC, las tiendas y el baúl ya están en `main`. La etapa sigue en ramas de revisión. Sigue pendiente la [prueba con dos clientes originales de la etapa 2](evidencia/etapa-2-windows.md).
 
 ## Empezar por acá
 1. [Diseño](2026-12-15-servidor-rust-design.md): qué se hace y cómo. Dice quién decidió cada cosa.
@@ -29,6 +29,7 @@
 | Codificación del texto: qué manda el cliente, UTF-8 y una página por servidor | [codificacion-del-texto.md](codificacion-del-texto.md) |
 | Motor de Lua | [motor-de-lua.md](motor-de-lua.md) |
 | MUna · Reglas por mundo | [Decisiones y estado](muna.md#decisiones-y-estado) · [Diseño](muna.md) · [Plan por PR](planes/2026-12-18-muna.md) · [Fuentes y pruebas](evidencia/muna.md) · [Resets en varios mundos](evidencia/resets-mundos-rapidos.md) |
+| Comisión de retiro del baúl | [Diseño](comision-de-baul.md) · [Plan](planes/2026-12-21-comision-de-baul.md) |
 | Librerías que ahorran trabajo, por etapa | [librerias.md](librerias.md) |
 | Administradores y GM | [administradores.md](administradores.md) |
 | Ítems | [items.md](items.md) · [Chaos Mix](chaos-mix.md) · [Plan de mezclas](planes/chaos-mix.md) |

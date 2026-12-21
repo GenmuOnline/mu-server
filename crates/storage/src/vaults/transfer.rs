@@ -1123,7 +1123,11 @@ fn validate_item_withdrawal_fee(
     balances: &VaultBalanceChange,
 ) -> Result<(), VaultOperationRejection> {
     if fee == 0 {
-        return Err(VaultOperationRejection::InvalidChange);
+        return if fee_source.is_none() && balances_unchanged(balances) {
+            Ok(())
+        } else {
+            Err(VaultOperationRejection::InvalidChange)
+        };
     }
     let source = choose_fee_source(balances.expected_carried, balances.expected_vault, fee);
     let Some(source) = source else {
@@ -1158,7 +1162,7 @@ fn validate_zen_withdrawal(
     let (Some(carried), Some(vault)) = (carried, vault) else {
         return Err(VaultOperationRejection::InvalidChange);
     };
-    if carried > MAX_CARRIED_ZEN || fee == 0 {
+    if carried > MAX_CARRIED_ZEN {
         return Err(VaultOperationRejection::InvalidChange);
     }
     let preferred = choose_fee_source(carried, vault, fee);
