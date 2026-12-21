@@ -969,3 +969,135 @@ async fn item_snapshot_is_checked_and_bound_to_the_operation_receipt(pool: PgPoo
     assert_eq!(moved.slot, ItemSlot::Inventory(1));
     assert_eq!(moved.durability, item.durability - 1);
 }
+
+#[sqlx::test]
+async fn backend_cut_before_receipt_rolls_back_consumption_creation_and_zen(pool: PgPool) {
+    let database = Database { pool };
+    let player = playing(&database).await;
+    let before = database.load_inventory(player.character).await.unwrap().unwrap();
+    let material = before.items.iter().find(|item| item.slot == BAG).unwrap();
+    let operation = InventoryOperation {
+        id: database.new_operation_id().await.unwrap(),
+        changes: vec![
+            InventoryChange::Destroy {
+                id: material.id,
+                at: ItemPosition {
+                    character: player.character,
+                    slot: BAG,
+                },
+            },
+            InventoryChange::Create {
+                character: player.character,
+                item: kris(ItemSlot::Inventory(1)),
+            },
+            InventoryChange::SetZen(ZenChange {
+                character: player.character,
+                expected: 0,
+                balance: 20,
+            }),
+        ],
+    };
+    let mut barrier = database.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE applied_operations IN SHARE MODE")
+        .execute(&mut *barrier)
+        .await
+        .unwrap();
+    let worker_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*database.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let worker_db = Database { pool: worker_pool };
+    let task_db = worker_db.clone();
+    let worker_operation = operation.clone();
+    let worker = tokio::spawn(async move { task_db.apply_inventory_operation(&worker_operation, &[player]).await });
+    let pid: i32 = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let pid: Option<i32> = sqlx::query_scalar("SELECT a.pid FROM pg_stat_activity a WHERE a.datname = current_database() AND a.wait_event_type = 'Lock' AND a.query LIKE 'INSERT INTO applied_operations%' AND (SELECT count(DISTINCT l.relation) FROM pg_locks l WHERE l.pid = a.pid AND l.granted AND l.mode = 'RowExclusiveLock' AND l.relation IN ('items'::regclass, 'characters'::regclass, 'item_history_entries'::regclass)) = 3 LIMIT 1").fetch_optional(&database.pool).await.unwrap();
+            if let Some(pid) = pid { break pid; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await.expect("inventory writes are waiting at receipt insertion");
+    let killed: bool = sqlx::query_scalar("SELECT pg_terminate_backend($1)")
+        .bind(pid)
+        .fetch_one(&database.pool)
+        .await
+        .unwrap();
+    assert!(killed);
+    assert!(worker.await.unwrap().is_err());
+    barrier.commit().await.unwrap();
+    assert_eq!(
+        database.load_inventory(player.character).await.unwrap().unwrap(),
+        before
+    );
+    assert_eq!(
+        database.recover_inventory_operation(&operation).await.unwrap(),
+        InventoryRecovery::NotCommitted
+    );
+    let history: i64 = sqlx::query_scalar("SELECT count(*) FROM item_history_entries WHERE operation_id = $1")
+        .bind(operation.id.0)
+        .fetch_one(&database.pool)
+        .await
+        .unwrap();
+    assert_eq!(history, 0);
+    let applied = worker_db
+        .apply_inventory_operation(&operation, &[player])
+        .await
+        .unwrap();
+    let committed_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&worker_db.pool)
+        .await
+        .unwrap();
+    let killed: bool = sqlx::query_scalar("SELECT pg_terminate_backend($1)")
+        .bind(committed_pid)
+        .fetch_one(&database.pool)
+        .await
+        .unwrap();
+    assert!(killed);
+    let InventoryResult::Resolved(InventoryOutcome::Applied { created }) = &applied else {
+        panic!("operation must apply")
+    };
+    assert_eq!(created.len(), 1);
+    let after = database.load_inventory(player.character).await.unwrap().unwrap();
+    assert_eq!(after.zen, 20);
+    assert_eq!(after.items.len(), 2);
+    assert!(!after.items.iter().any(|item| item.id == material.id));
+    let result = after.items.iter().find(|item| item.id == created[0]).unwrap();
+    let expected = kris(ItemSlot::Inventory(1));
+    assert_eq!(result.slot, expected.slot);
+    assert_eq!(result.definition, expected.definition);
+    assert_eq!(result.level, expected.level);
+    assert_eq!(result.durability, expected.durability);
+    assert_eq!(result.options, expected.options);
+    assert_eq!(
+        database.apply_inventory_operation(&operation, &[player]).await.unwrap(),
+        applied
+    );
+    let counts: (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM item_history_entries WHERE operation_id = $1), (SELECT count(*) FROM applied_operations WHERE id = $1)").bind(operation.id.0).fetch_one(&database.pool).await.unwrap();
+    assert_eq!(counts, (2, 1));
+    let entries: Vec<(String, uuid::Uuid)> =
+        sqlx::query_as("SELECT kind, item_id FROM item_history_entries WHERE operation_id = $1 ORDER BY kind")
+            .bind(operation.id.0)
+            .fetch_all(&database.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        entries,
+        vec![("created".into(), created[0].0), ("destroyed".into(), material.id.0)]
+    );
+    let receipt: (String, Vec<uuid::Uuid>) =
+        sqlx::query_as("SELECT outcome, created_items FROM applied_operations WHERE id = $1")
+            .bind(operation.id.0)
+            .fetch_one(&database.pool)
+            .await
+            .unwrap();
+    assert_eq!(receipt, ("applied".into(), vec![created[0].0]));
+    assert_eq!(
+        database.recover_inventory_operation(&operation).await.unwrap(),
+        InventoryRecovery::Resolved(InventoryOutcome::Applied {
+            created: created.clone()
+        })
+    );
+    let unchanged = before.items.iter().find(|item| item.slot == HAND).unwrap();
+    assert!(after.items.contains(unchanged));
+}

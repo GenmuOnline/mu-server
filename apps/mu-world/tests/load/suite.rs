@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use sqlx::PgPool;
@@ -12,7 +15,7 @@ use tokio::time::{self, Instant};
 use super::fixture::{self, Character};
 use super::player::{Entry, Failure, Handshake, Mode, Player, invalid_header};
 use super::process::{Proc, Running, Sample};
-use super::walk::{GRACE, STEP, Walks, walking};
+use super::walk::{GRACE, SPARSE_DISPATCH_MARGIN, SPARSE_STEP, STEP, WalkControl, WalkPlan, Walks, walking};
 
 const WARMUP: Duration = Duration::from_secs(180);
 const WARMUP_CONCURRENCY: usize = 32;
@@ -92,7 +95,18 @@ pub(super) async fn walking_case(pool: PgPool, scenario: Scenario) -> Observed {
     let mut world = Running::start(&url, scenario.players + scenario.invalid, scenario.turn_budget);
     world.wait_until_open(&database).await;
     let (start, gate) = watch::channel(None);
-    let (mut tasks, mut entries) = warmup(world.address, characters, scenario, gate).await;
+    let (mut tasks, mut entries) = warmup(
+        world.address,
+        characters,
+        scenario,
+        gate,
+        WalkControl {
+            sparse: false,
+            stopping: Arc::new(AtomicBool::new(false)),
+            ready: None,
+        },
+    )
+    .await;
     entries.print(scenario.players);
     let first = Instant::now() + START_LEAD;
     let mut invalid = invalid_clients(world.address, scenario.invalid, first);
@@ -110,17 +124,300 @@ pub(super) async fn walking_case(pool: PgPool, scenario: Scenario) -> Observed {
     observed
 }
 
+pub(super) async fn steady_save_case(pool: PgPool, players: usize, steps: u32) -> Observed {
+    let url = fixture::isolated_url(&pool);
+    let database = fixture::open(&url).await;
+    let characters = fixture::seed(&database, players, 20).await;
+    let mut world = Running::start(&url, players, None);
+    world.wait_until_open(&database).await;
+    let initial_revision = revision_sum(&pool).await;
+    let (stop_observer, observer_stop) = watch::channel(false);
+    let observer_pool = pool.clone();
+    let observer = task::spawn(async move { observe_revisions(observer_pool, initial_revision, observer_stop).await });
+    let scenario = steady_scenario(players, steps);
+    let (start, gate) = watch::channel(None);
+    let stopping = Arc::new(AtomicBool::new(false));
+    let (ready, pre_drain) = mpsc::unbounded_channel();
+    let (mut tasks, mut entries) = warmup(
+        world.address,
+        characters,
+        scenario,
+        gate,
+        WalkControl {
+            sparse: true,
+            stopping: Arc::clone(&stopping),
+            ready: Some(ready),
+        },
+    )
+    .await;
+    entries.print(scenario.players);
+    let first = Instant::now() + START_LEAD;
+    start
+        .send(Some(first))
+        .expect("steady readers arrived at the start gate");
+    time::sleep_until(first).await;
+    let observation_end = first + SPARSE_STEP * scenario.steps + SPARSE_DISPATCH_MARGIN + GRACE;
+    let (revisions, resources) = finish_observation(world.proc(), observation_end, stop_observer, observer).await;
+    let lags = world.periodic_lags_ms();
+    let periodic_writes = revisions.final_revision - revisions.initial;
+    println!("server closes during steady window={:?}", world.closed_by_reason());
+    let phase = DrainPhase {
+        stopping,
+        pre_drain,
+        players,
+    };
+    let (mut observed, healthy) = finish_drain(&pool, &mut world, &mut tasks, phase).await;
+    observed.entered = entries.enter.len();
+    report_walks(scenario, &mut observed);
+    resources.print("steady periodic-save window");
+    report_revisions(players, revisions);
+    let validation = Validation {
+        healthy,
+        players,
+        scheduled_readers: scenario.players - scenario.nonreading,
+        steps_per_reader: scenario.steps,
+        periodic_writes,
+        lag_samples: lags.len(),
+        require_periodic: steps > 1,
+    };
+    report_lags(lags);
+    validate_run(&pool, &observed, validation).await;
+    observed
+}
+
+fn steady_scenario(players: usize, steps: u32) -> Scenario {
+    Scenario {
+        players,
+        nonreading: 0,
+        invalid: 0,
+        steps,
+        clustered: 20,
+        turn_budget: None,
+    }
+}
+
+struct Validation {
+    healthy: bool,
+    players: usize,
+    scheduled_readers: usize,
+    steps_per_reader: u32,
+    periodic_writes: i64,
+    lag_samples: usize,
+    require_periodic: bool,
+}
+
+async fn validate_run(pool: &PgPool, observed: &Observed, validation: Validation) {
+    if validation.healthy && observed.reading.final_cells.len() == validation.players {
+        verify_final_positions(pool, &observed.reading.final_cells).await;
+    } else {
+        println!("final position comparison skipped: missing confirmed final echoes");
+    }
+    assert!(
+        validation.healthy,
+        "missing movement or matching echoes before drain; see pre-drain totals"
+    );
+    assert_eq!(
+        observed.reading.final_cells.len(),
+        validation.players,
+        "missing final echoed positions"
+    );
+    if let Err(message) = validate_sent_steps(
+        observed.reading.sent,
+        validation.scheduled_readers,
+        validation.steps_per_reader,
+    ) {
+        panic!("{message}");
+    }
+    if validation.require_periodic {
+        assert!(validation.periodic_writes > 0, "no committed periodic revisions");
+        assert!(validation.lag_samples > 0, "no periodic lateness samples");
+    }
+}
+
+fn validate_sent_steps(sent: usize, readers: usize, steps_per_reader: u32) -> Result<(), String> {
+    let expected = usize::try_from(steps_per_reader)
+        .ok()
+        .and_then(|steps| readers.checked_mul(steps))
+        .ok_or_else(|| "scheduled movement step count exceeds usize".to_owned())?;
+    if sent == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "movement steps sent={sent}, expected={expected} ({readers} readers × {steps_per_reader} scheduled steps each)"
+        ))
+    }
+}
+
+struct DrainPhase {
+    stopping: Arc<AtomicBool>,
+    pre_drain: mpsc::UnboundedReceiver<(usize, usize)>,
+    players: usize,
+}
+
+async fn finish_drain(
+    pool: &PgPool,
+    world: &mut Running,
+    tasks: &mut JoinSet<(Mode, Walks)>,
+    mut phase: DrainPhase,
+) -> (Observed, bool) {
+    let healthy = await_pre_drain(&mut phase.pre_drain, phase.players).await;
+    drain_world(world, pool, &phase.stopping).await;
+    let mut invalid = JoinSet::new();
+    let observed = time::timeout(Duration::from_secs(10), collect_walks(tasks, &mut invalid))
+        .await
+        .expect("the steady readers finished their bounded echo and hold period");
+    (observed, healthy)
+}
+
+async fn finish_observation(
+    process: Proc,
+    end: Instant,
+    stop: watch::Sender<bool>,
+    observer: task::JoinHandle<RevisionSamples>,
+) -> (RevisionSamples, Resources) {
+    measure(process, async {
+        time::sleep_until(end).await;
+        stop.send(true).expect("revision observer is running");
+        observer.await.expect("revision observer completed")
+    })
+    .await
+}
+
+fn report_lags(lags: Vec<f64>) {
+    let mut durations = lags
+        .into_iter()
+        .map(|milliseconds| Duration::from_secs_f64(milliseconds / 1000.0))
+        .collect::<Vec<_>>();
+    print_latency("confirmed periodic-save deadline lag", &mut durations);
+}
+
+async fn await_pre_drain(pre_drain: &mut mpsc::UnboundedReceiver<(usize, usize)>, players: usize) -> bool {
+    let mut sent = 0;
+    let mut echoed = 0;
+    let mut healthy = true;
+    let mut reports = 0;
+    for _ in 0..players {
+        let Ok(Some((client_sent, client_echoed))) = time::timeout(Duration::from_secs(10), pre_drain.recv()).await
+        else {
+            healthy = false;
+            break;
+        };
+        reports += 1;
+        sent += client_sent;
+        echoed += client_echoed;
+        healthy &= client_sent > 0 && client_sent == client_echoed;
+    }
+    println!(
+        "pre-drain movement: reports={reports}/{players}, sent={sent}, matched_echoes={echoed}, unmatched={}",
+        sent - echoed
+    );
+    healthy
+}
+
+async fn drain_world(world: &mut Running, pool: &PgPool, stopping: &AtomicBool) {
+    let before_drain = revision_sum(pool).await;
+    let drain_started = Instant::now();
+    stopping.store(true, Ordering::SeqCst);
+    world.stop().await;
+    let drain_time = drain_started.elapsed();
+    let after_drain = revision_sum(pool).await;
+    println!(
+        "controlled drain: elapsed={drain_time:.3?}, revisions_before={before_drain}, revisions_after={after_drain}"
+    );
+}
+
+async fn verify_final_positions(pool: &PgPool, cells: &[(String, u8, u8, u8)]) {
+    let rows: Vec<(String, i16, i16, i16, i16)> = sqlx::query_as(
+        "SELECT name, map_number, position_x, position_y, facing_direction FROM characters ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("read final durable positions");
+    for (name, x, y, facing) in cells {
+        let row = rows.iter().find(|row| row.0 == *name).expect("find durable character");
+        assert_eq!(
+            (row.1, row.2, row.3, row.4),
+            (0, i16::from(*x), i16::from(*y), i16::from(*facing)),
+            "final position mismatch"
+        );
+    }
+    println!("final durable positions verified: {}", cells.len());
+}
+
+async fn revision_sum(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT COALESCE(SUM(save_version), 0)::bigint FROM characters")
+        .fetch_one(pool)
+        .await
+        .expect("read synthetic character revisions")
+}
+
+async fn observe_revisions(pool: PgPool, initial: i64, mut stop: watch::Receiver<bool>) -> RevisionSamples {
+    let started = Instant::now();
+    let mut observations = Vec::new();
+    let mut ticks = time::interval_at(started + Duration::from_secs(1), Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            changed = stop.changed() => {
+                changed.expect("revision observer stop channel remains open");
+                if *stop.borrow_and_update() { break; }
+            }
+            _ = ticks.tick() => {
+                observations.push((started.elapsed(), revision_sum(&pool).await));
+            }
+        }
+    }
+    let final_revision = revision_sum(&pool).await;
+    RevisionSamples {
+        initial,
+        final_revision,
+        observations,
+        elapsed: started.elapsed(),
+    }
+}
+
+struct RevisionSamples {
+    initial: i64,
+    final_revision: i64,
+    observations: Vec<(Duration, i64)>,
+    elapsed: Duration,
+}
+
+fn report_revisions(players: usize, samples: RevisionSamples) {
+    let changed = samples.final_revision - samples.initial;
+    let window_seconds = samples.elapsed.as_secs_f64();
+    println!(
+        "periodic database revisions: readers={players}, baseline={}, final={}, confirmed_delta={changed}, \
+         observer_window={window_seconds:.3}s, confirmed_saves_per_second={:.3}, samples={}",
+        samples.initial,
+        samples.final_revision,
+        changed.to_string().parse::<f64>().expect("revision count is numeric") / window_seconds,
+        samples.observations.len(),
+    );
+    let mut bins = BTreeMap::<u64, i64>::new();
+    let mut previous = samples.initial;
+    for (elapsed, revision) in samples.observations {
+        let bin = elapsed.as_secs() / 30;
+        *bins.entry(bin).or_default() += revision - previous;
+        previous = revision;
+    }
+    *bins.entry(samples.elapsed.as_secs() / 30).or_default() += samples.final_revision - previous;
+    println!("confirmed revision increments per 30-second observer bin: {bins:?}");
+}
+
 async fn warmup(
     address: SocketAddr,
     characters: Vec<Character>,
     scenario: Scenario,
     gate: watch::Receiver<Option<Instant>>,
+    control: WalkControl,
 ) -> (JoinSet<(Mode, Walks)>, Entries) {
     let (ready, mut entries) = mpsc::channel(scenario.players);
     let workers = Arc::new(Semaphore::new(WARMUP_CONCURRENCY));
     let mut tasks = JoinSet::new();
     for (index, character) in characters.into_iter().enumerate() {
         let worker = Arc::clone(&workers);
+        let control = control.clone();
+        let name = character.name.clone();
         let ready = ready.clone();
         let start = gate.clone();
         let mode = if index < scenario.nonreading {
@@ -135,7 +432,18 @@ async fn warmup(
             let walks = match result {
                 Ok((player, entry)) => {
                     ready.send((handshake, Ok(entry))).await.expect("record the entry");
-                    walking(player, start, mode, index, scenario.steps).await
+                    walking(
+                        player,
+                        start,
+                        WalkPlan {
+                            mode,
+                            index,
+                            steps: scenario.steps,
+                            name,
+                            control,
+                        },
+                    )
+                    .await
                 }
                 Err(problem) => {
                     ready
@@ -310,9 +618,10 @@ fn print_latency(label: &str, samples: &mut [Duration]) {
     samples.sort_unstable();
     let percentile = |point: usize| milliseconds(samples[(samples.len() * point).div_ceil(100) - 1]);
     println!(
-        "{label}: samples={}, p50={:.2} ms, p99={:.2} ms, max={:.2} ms",
+        "{label}: samples={}, p50={:.2} ms, p95={:.2} ms, p99={:.2} ms, max={:.2} ms",
         samples.len(),
         percentile(50),
+        percentile(95),
         percentile(99),
         percentile(100)
     );
@@ -330,6 +639,22 @@ mod tests {
 
     use super::*;
     use crate::player::Phase;
+
+    #[test]
+    fn missing_scheduled_steps_report_the_reader_and_step_counts() {
+        assert_eq!(
+            validate_sent_steps(11, 3, 4).unwrap_err(),
+            "movement steps sent=11, expected=12 (3 readers × 4 scheduled steps each)"
+        );
+        assert!(validate_sent_steps(12, 3, 4).is_ok());
+    }
+
+    #[tokio::test]
+    async fn missing_echo_is_reported_as_unhealthy_before_drain() {
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        sender.send((1, 0)).unwrap();
+        assert!(!await_pre_drain(&mut receiver, 1).await);
+    }
 
     fn character() -> Character {
         Character {
