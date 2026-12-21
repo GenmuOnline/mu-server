@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, HashMap};
 use game::{Cell, Direction, Fact, GroundSighting, PlayerId, World};
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{
-    GroundItemsAppear, GroundItemsAppearItem, GroundItemsDisappear, GroundItemsDisappearItem,
+    GroundItemsAppear, GroundItemsAppearItem, GroundItemsDisappear, GroundItemsDisappearItem, NpcsAppear,
+    NpcsAppearNpc, ObjectsDisappear, ObjectsDisappearObject,
 };
 use protocol::{Packet, TextEncoding};
 use runtime::OutboxBatch;
@@ -82,7 +83,10 @@ impl<'a> Deliveries<'a> {
         let mut previous = None;
         for fact in facts {
             let to = match &fact {
-                Fact::Appeared { to, .. }
+                Fact::NpcRangeLost { to, .. }
+                | Fact::NpcsAppeared { to, .. }
+                | Fact::NpcsDisappeared { to, .. }
+                | Fact::Appeared { to, .. }
                 | Fact::GroundAppeared { to, .. }
                 | Fact::GroundDisappeared { to, .. }
                 | Fact::Disappeared { to, .. }
@@ -93,6 +97,10 @@ impl<'a> Deliveries<'a> {
             let Some(recipient) = self.recipient(to) else {
                 continue;
             };
+            if let Some(packets) = npc_packets(&fact, world) {
+                recipient.queue(packets);
+                continue;
+            }
             if let Some(packets) = ground_packets(&fact, ground_items) {
                 recipient.queue(packets);
                 continue;
@@ -116,6 +124,50 @@ impl<'a> Deliveries<'a> {
             }
             recipient.queue(packets);
         }
+    }
+}
+
+fn npc_packets(fact: &Fact, world: &World) -> Option<Vec<Result<Packet, WriteError>>> {
+    match fact {
+        Fact::NpcsAppeared { npcs, .. } => {
+            let entries: Vec<_> = npcs
+                .iter()
+                .filter_map(|&key| {
+                    let npc = world.npc(key)?;
+                    Some(NpcsAppearNpc {
+                        key,
+                        class: npc.class,
+                        effects: 0,
+                        x: npc.cell.x,
+                        y: npc.cell.y,
+                        target_x: npc.cell.x,
+                        target_y: npc.cell.y,
+                        facing: crate::profile::direction_byte(npc.facing) << 4,
+                    })
+                })
+                .collect();
+            Some(
+                entries
+                    .chunks(255)
+                    .map(|chunk| NpcsAppear { npcs: chunk.to_vec() }.write())
+                    .collect(),
+            )
+        }
+        Fact::NpcsDisappeared { keys, .. } => {
+            let entries: Vec<_> = keys.iter().map(|&key| ObjectsDisappearObject { key }).collect();
+            Some(
+                entries
+                    .chunks(125)
+                    .map(|chunk| {
+                        ObjectsDisappear {
+                            objects: chunk.to_vec(),
+                        }
+                        .write()
+                    })
+                    .collect(),
+            )
+        }
+        _ => None,
     }
 }
 

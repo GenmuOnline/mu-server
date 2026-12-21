@@ -1,0 +1,59 @@
+message = "NpcsAppear"
+direction = "server-to-client"
+header = "C2"
+code = 0x13
+status = "inferred"
+sent_when = "NPC estacionarios entran en la vista."
+effect = "El cliente dibuja los actores con registros de 16 bytes."
+evidence = ["docs/specs/evidencia/gameserver-wire.json:27,41,49", "MuRet Protocol/Actors/Viewport.cpp:143-165"]
+
+[[field]]
+at = 4
+type = "u8"
+name = "count"
+[[field]]
+at = 5
+type = "list"
+name = "npcs"
+count = "count"
+stride = 16
+  [[field.each]]
+  at = 0
+  type = "u16-be"
+  name = "key"
+  [[field.each]]
+  at = 2
+  type = "u16-be"
+  name = "class"
+  [[field.each]]
+  at = 4
+  type = "u32-le"
+  name = "effects"
+  [[field.each]]
+  at = 8
+  type = "u8"
+  name = "x"
+  [[field.each]]
+  at = 9
+  type = "u8"
+  name = "y"
+  [[field.each]]
+  at = 10
+  type = "u8"
+  name = "target_x"
+  [[field.each]]
+  at = 11
+  type = "u8"
+  name = "target_y"
+  [[field.each]]
+  at = 12
+  type = "u8"
+  name = "facing"
+  [[field.each]]
+  at = 13
+  type = "hole"
+  length = 3
+[[example]]
+source = "Ejemplo construido a partir del formato documentado."
+bytes = "C2 00 15 13 01 00 01 00 FB 00 00 00 00 74 8D 74 8D 30 00 00 00"
+value = { npcs = [{ key = 1, class = 251, effects = 0, x = 116, y = 141, target_x = 116, target_y = 141, facing = 48 }] }

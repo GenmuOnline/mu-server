@@ -122,6 +122,7 @@ pub enum RelocateError {
 pub struct World {
     maps: BTreeMap<MapNumber, Map>,
     player_maps: SlotMap<PlayerId, MapNumber>,
+    npcs: BTreeMap<u16, crate::Npc>,
 }
 
 impl World {
@@ -138,7 +139,45 @@ impl World {
                 .map(|(number, rules)| (number, Map::new(number, rules, visibility_update)))
                 .collect(),
             player_maps: SlotMap::with_key(),
+            npcs: BTreeMap::new(),
         }
+    }
+
+    /// Installs stationary NPCs before any players enter the world.
+    pub fn set_npcs(&mut self, npcs: Vec<crate::Npc>) -> bool {
+        if npcs.len() > 4799 || !self.player_maps.is_empty() || npcs.iter().any(|npc| !self.maps.contains_key(&npc.map))
+        {
+            return false;
+        }
+        self.npcs.clear();
+        for map in self.maps.values_mut() {
+            map.npcs.clear();
+        }
+        for (index, npc) in (1_u16..).zip(npcs) {
+            self.maps
+                .get_mut(&npc.map)
+                .unwrap_or_else(|| unreachable!())
+                .npcs
+                .insert(index, (npc.cell, npc.interaction_range));
+            self.npcs.insert(index, npc);
+        }
+        true
+    }
+
+    /// Looks up a stationary NPC by its wire index.
+    pub fn npc(&self, index: u16) -> Option<&crate::Npc> {
+        self.npcs.get(&index)
+    }
+
+    /// Stationary NPC indexes currently visible to a player.
+    pub fn npc_sightings(&self, player: PlayerId) -> Vec<u16> {
+        let Some(map) = self.player_maps.get(player).and_then(|map| self.maps.get(map)) else {
+            return Vec::new();
+        };
+        let Some(character) = map.players.get(player) else {
+            return Vec::new();
+        };
+        map.npcs_at(character.cell)
     }
 
     /// Checks whether the map and cell allow arrival without changing the world.
@@ -446,6 +485,7 @@ struct Map {
     players: SparseSecondaryMap<PlayerId, Player, BuildHasherDefault<DefaultHasher>>,
     grid: Grid,
     ground: GroundIndex<u128>,
+    npcs: BTreeMap<u16, (Cell, u8)>,
     due: BTreeSet<(Duration, PlayerId)>,
     visibility_update: VisibilityUpdate,
 }
@@ -458,6 +498,7 @@ impl Map {
             players: SparseSecondaryMap::default(),
             grid: Grid::default(),
             ground: GroundIndex::default(),
+            npcs: BTreeMap::new(),
             due: BTreeSet::new(),
             visibility_update,
         }
@@ -477,6 +518,10 @@ impl Map {
         self.grid.insert(cell, id);
         self.appear(id, self.visible(id, cell), facts);
         self.show_ground(id, cell, facts);
+        let npcs = self.npcs_at(cell);
+        if !npcs.is_empty() {
+            facts.push(Fact::NpcsAppeared { to: id, npcs });
+        }
     }
 
     fn leave(&mut self, id: PlayerId, facts: &mut Vec<Fact>) -> Option<Player> {
@@ -635,6 +680,45 @@ impl Map {
             self.disappear(id, lost, facts);
             self.appear(id, gained, facts);
             self.ground_visibility_changes(id, from, facts);
+            self.npc_visibility_changes(id, from, facts);
+        }
+    }
+
+    fn npcs_at(&self, cell: Cell) -> Vec<u16> {
+        self.npcs
+            .iter()
+            .filter_map(|(&key, &(at, _))| at.within(cell, self.rules.view_cells).then_some(key))
+            .collect()
+    }
+
+    fn npc_visibility_changes(&self, player: PlayerId, from: Cell, facts: &mut Vec<Fact>) {
+        let old = self.npcs_at(from);
+        let new = self.npcs_at(self.players[player].cell);
+        let keys: Vec<_> = old
+            .iter()
+            .copied()
+            .filter(|key| new.binary_search(key).is_err())
+            .collect();
+        let npcs: Vec<_> = new.into_iter().filter(|key| old.binary_search(key).is_err()).collect();
+        let current = self.players[player].cell;
+        let out_of_range: Vec<_> = self
+            .npcs
+            .iter()
+            .filter_map(|(&key, &(cell, range))| {
+                (cell.within(from, range) && !cell.within(current, range)).then_some(key)
+            })
+            .collect();
+        if !out_of_range.is_empty() {
+            facts.push(Fact::NpcRangeLost {
+                to: player,
+                keys: out_of_range,
+            });
+        }
+        if !keys.is_empty() {
+            facts.push(Fact::NpcsDisappeared { to: player, keys });
+        }
+        if !npcs.is_empty() {
+            facts.push(Fact::NpcsAppeared { to: player, npcs });
         }
     }
 

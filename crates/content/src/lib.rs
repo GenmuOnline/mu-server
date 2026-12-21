@@ -5,6 +5,7 @@ mod classes;
 mod generation;
 mod items;
 mod maps;
+mod npcs;
 
 use std::path::{Path, PathBuf};
 use std::{fs, io};

@@ -6,7 +6,7 @@ Perfil del repack 1.02i con versión anunciada 10209. Los ejecutables de referen
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**47 mensajes descritos · 35 comprobados.**
+**53 mensajes descritos · 35 comprobados.**
 
 ## connect
 
@@ -32,6 +32,8 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 F3 30` | [ClientSettings](game/client-settings.md) | servidor a cliente | comprobado |
 | `C1 F1 02` | [CloseRequest](game/close-request.md) | cliente a servidor | deducido |
 | `C1 F1 02` | [CloseResult](game/close-result.md) | servidor a cliente | deducido |
+| `C1 31` | [CloseShop](game/close-shop.md) | cliente a servidor | deducido |
+| `C1 82` | [CloseVault](game/close-vault.md) | cliente a servidor | deducido |
 | `C1 F3 01` | [CreateCharacterResult](game/create-character-result.md) | servidor a cliente | deducido |
 | `C1 F3 01` | [CreateCharacter](game/create-character.md) | cliente a servidor | deducido |
 | `C1 F3 02` | [DeleteCharacterResult](game/delete-character-result.md) | servidor a cliente | deducido |
@@ -52,6 +54,8 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 24` | [MoveItem](game/move-item.md) | cliente a servidor | comprobado |
 | `C1 D3` | [Moved](game/moved.md) | servidor a cliente | comprobado |
 | `C1 0D` | [Notice](game/notice.md) | servidor a cliente | comprobado |
+| `C1 30` | [NpcWindow](game/npc-window.md) | servidor a cliente | deducido |
+| `C2 13` | [NpcsAppear](game/npcs-appear.md) | servidor a cliente | deducido |
 | `C1 14` | [ObjectsDisappear](game/objects-disappear.md) | servidor a cliente | comprobado |
 | `C1 22` | [PickUpItem](game/pick-up-item.md) | cliente a servidor | comprobado |
 | `C1 22` | [PickUpResult](game/pick-up-result.md) | servidor a cliente | comprobado |
@@ -62,6 +66,8 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 A0` | [QuestState](game/quest-state.md) | servidor a cliente | comprobado |
 | `C1 F3 30` | [SaveClientSettings](game/save-client-settings.md) | cliente a servidor | deducido |
 | `C1 F3 03` | [SelectCharacter](game/select-character.md) | cliente a servidor | comprobado |
+| `C1 30` | [TalkToNpc](game/talk-to-npc.md) | cliente a servidor | deducido |
+| `C1 82` | [VaultClosed](game/vault-closed.md) | servidor a cliente | deducido |
 | `C1 D3` | [Walk](game/walk.md) | cliente a servidor | comprobado |
 | `C1 22 FE` | [ZenBalance](game/zen-balance.md) | servidor a cliente | comprobado |
 

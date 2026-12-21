@@ -1,0 +1,33 @@
+[[npc]]
+key = "lorencia_shop"
+kind = "shop"
+shop = "lorencia"
+map = 0
+cell = { x = 116, y = 141 }
+facing = 3
+class = 251
+
+[[npc]]
+key = "lorencia_vault"
+kind = "vault"
+map = 0
+cell = { x = 147, y = 145 }
+facing = 1
+class = 240
+
+[[npc]]
+key = "noria_shop"
+kind = "shop"
+shop = "noria"
+map = 3
+cell = { x = 173, y = 125 }
+facing = 1
+class = 242
+
+[[npc]]
+key = "noria_vault"
+kind = "vault"
+map = 3
+cell = { x = 172, y = 96 }
+facing = 3
+class = 240
