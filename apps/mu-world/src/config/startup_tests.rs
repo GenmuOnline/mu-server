@@ -202,6 +202,34 @@ fn configures_the_number_of_extra_vaults_with_a_safe_database_bound() {
 }
 
 #[test]
+fn accepts_a_fixed_vault_withdrawal_price_including_zero() {
+    for fee in [0, 17, 2_000_000_000] {
+        let example = without_obfuscation().replace("[vaults]", &format!("[vaults]\nwithdrawal_fee_zen = {fee}"));
+        parse(&example).expect("the configured fee is valid");
+    }
+}
+
+#[test]
+fn rejects_a_fixed_vault_fee_above_the_zen_cap() {
+    let example = without_obfuscation().replace("[vaults]", "[vaults]\nwithdrawal_fee_zen = 2000000001");
+    let error = parse(&example).expect_err("the fee cannot exceed the carried Zen cap");
+    assert!(error.to_string().contains("vaults.withdrawal_fee_zen"));
+}
+
+#[test]
+fn fixed_and_scripted_vault_fees_cannot_be_configured_together() {
+    let plain = without_obfuscation();
+    let scripted = plain.replace(
+        "[supervision]",
+        "[vaults.fee_module]\npath = 'vault_fee.luau'\nmemory_bytes = 1048576\nexecution_milliseconds = 50\nconcurrent_evaluations = 4\n\n[supervision]",
+    );
+    parse(&scripted).expect("a world can opt into MUna fees");
+    let conflicting = scripted.replace("[vaults]", "[vaults]\nwithdrawal_fee_zen = 0");
+    let error = parse(&conflicting).expect_err("the world must have one fee source");
+    assert!(error.to_string().contains("cannot both be set"));
+}
+
+#[test]
 fn rejects_identifiers_that_do_not_fit_their_wire_fields() {
     for (original, replacement, field) in [
         ("10209", "102090", "client.version"),
@@ -356,6 +384,145 @@ fn resolves_generation_and_settings_relative_to_the_config() {
     );
 }
 
+#[test]
+fn resolves_the_vault_fee_module_relative_to_the_config() {
+    let scratch = Scratch::new("relative-vault-fee");
+    scratch.write("world.toml", &with_vault_fee_module(&without_obfuscation()));
+    let config = load(&scratch.0.join("world.toml")).expect("load a config in another directory");
+    assert_eq!(
+        config.vaults.fee_module.unwrap().path,
+        scratch.0.join("scripts/vault_fee.luau")
+    );
+}
+
+#[test]
+fn startup_refuses_a_vault_fee_module_without_a_registration() {
+    reject_vault_fee_source(
+        "fee-no-registration",
+        "local fee = 7",
+        "missing on_vault_withdrawal_fee",
+    );
+}
+
+#[test]
+fn startup_refuses_a_vault_fee_module_with_two_registrations() {
+    reject_vault_fee_source(
+        "fee-duplicate",
+        "local function fee() return 7 end\nMUna.on_vault_withdrawal_fee(fee)\nMUna.on_vault_withdrawal_fee(fee)",
+        "duplicate on_vault_withdrawal_fee",
+    );
+}
+
+#[test]
+fn startup_refuses_a_vault_fee_module_with_a_syntax_error() {
+    reject_vault_fee_source("fee-syntax", "local =", "Expected identifier");
+}
+
+#[test]
+fn startup_refuses_a_missing_vault_fee_module() {
+    let scratch = Scratch::new("fee-missing");
+    assert_vault_fee_startup_error(&scratch.0.join("missing.luau"), 4_194_304, "No such file");
+}
+
+#[test]
+fn startup_refuses_a_directory_as_the_vault_fee_module() {
+    let scratch = Scratch::new("fee-directory");
+    assert_vault_fee_startup_error(&scratch.0, 4_194_304, "expected a regular Luau file");
+}
+
+#[test]
+fn startup_refuses_a_vault_fee_module_that_is_not_utf8() {
+    let scratch = Scratch::new("fee-utf8");
+    let path = scratch.0.join("vault_fee.luau");
+    std::fs::write(&path, [0xff]).expect("write invalid UTF-8");
+    assert_vault_fee_startup_error(&path, 4_194_304, "invalid utf-8");
+}
+
+#[test]
+fn startup_refuses_vault_fee_source_larger_than_the_memory_budget() {
+    let scratch = Scratch::new("fee-size");
+    scratch.write("vault_fee.luau", &" ".repeat(1025));
+    assert_vault_fee_startup_error(&scratch.0.join("vault_fee.luau"), 1024, "exceeds the 1024-byte budget");
+}
+
+#[test]
+fn startup_refuses_a_vault_fee_module_that_fails_only_the_item_sample() {
+    reject_vault_fee_source(
+        "fee-item-sample",
+        "MUna.on_vault_withdrawal_fee(function(withdrawal) if withdrawal.kind == 'item' then error('Item fee not available') end return 0 end)",
+        "Item fee not available",
+    );
+}
+
+#[test]
+fn startup_refuses_a_vault_fee_module_that_fails_only_the_zen_sample() {
+    reject_vault_fee_source(
+        "fee-zen-sample",
+        "MUna.on_vault_withdrawal_fee(function(withdrawal) if withdrawal.kind == 'zen' then error('Zen fee not available') end return 0 end)",
+        "Zen fee not available",
+    );
+}
+
+fn reject_vault_fee_source(name: &str, source: &str, reason: &str) {
+    let scratch = Scratch::new(name);
+    scratch.write("vault_fee.luau", source);
+    assert_vault_fee_startup_error(&scratch.0.join("vault_fee.luau"), 4_194_304, reason);
+}
+
+fn assert_vault_fee_startup_error(path: &std::path::Path, memory_bytes: usize, reason: &str) {
+    let mut config = example_config();
+    config.commands.movement = None;
+    config.vaults.fee_module = Some(super::VaultFeeModuleConfig {
+        path: path.to_owned(),
+        memory_bytes: memory_bytes.try_into().unwrap(),
+        execution_milliseconds: 2_000.try_into().unwrap(),
+        concurrent_evaluations: 1.try_into().unwrap(),
+    });
+    let generation = config.load_generation().expect("valid generation");
+    let error = crate::session::GameServices::prepare_rules(&config, &generation)
+        .err()
+        .expect("a bad vault fee module must prevent startup");
+    assert!(error.contains("vault withdrawal fees"), "{error}");
+    assert!(error.contains(&path.display().to_string()), "{error}");
+    assert!(error.contains(reason), "{error}");
+}
+
+fn with_vault_fee_module(example: &str) -> String {
+    example.replace(
+        "[supervision]",
+        "[vaults.fee_module]\npath = 'scripts/vault_fee.luau'\nmemory_bytes = 4194304\nexecution_milliseconds = 2000\nconcurrent_evaluations = 1\n\n[supervision]",
+    )
+}
+
+#[cfg(feature = "obfuscation")]
+pub(crate) fn config_with_bundled_vault_fee() -> (Config, Scratch) {
+    let scratch = Scratch::new("bundled-vault-fee");
+    let generation = example_config()
+        .world
+        .generation
+        .canonicalize()
+        .expect("find the bundled generation");
+    let relative_path = scratch
+        .0
+        .ancestors()
+        .skip(1)
+        .find_map(|ancestor| {
+            generation.strip_prefix(ancestor).ok().map(|path| {
+                let parents = scratch.0.strip_prefix(ancestor).unwrap().components().count();
+                std::path::PathBuf::from("../".repeat(parents))
+                    .join(path)
+                    .join("scripts/vault_fee.luau")
+            })
+        })
+        .expect("both paths share the filesystem root");
+    let example = with_vault_fee_module(EXAMPLE)
+        .replace("../generations/season-1", generation.to_str().unwrap())
+        .replace("scripts/vault_fee.luau", relative_path.to_str().unwrap());
+    scratch.write("world.toml", &example);
+    let config = load(&scratch.0.join("world.toml")).expect("load the bundled fee as a relative path");
+    (config, scratch)
+}
+
 fn example_config() -> Config {
     let mut config = parse(&without_obfuscation()).expect("valid example config");
     config.world.generation = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -364,7 +531,7 @@ fn example_config() -> Config {
     config
 }
 
-struct Scratch(std::path::PathBuf);
+pub(crate) struct Scratch(std::path::PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Self {

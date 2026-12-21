@@ -210,14 +210,14 @@ mod tests {
         config.limits.outbox_bytes = 16 * 1024 * 1024;
         let (database, run) = announced_world(&pool, &config).await?;
         let mut generation = config.load_generation()?;
-        let moves = crate::session::GameServices::prepare_moves(&config, &generation)?;
+        let rules = crate::session::GameServices::prepare_rules(&config, &generation)?;
         let simulation = crate::simulation::Simulation::start(&config, &mut generation)?;
         let game = Arc::new(crate::session::GameServices::new(
             &config,
             &generation,
             database.clone(),
             simulation.handle.clone(),
-            moves,
+            rules,
         )?);
         let services = Services::new(
             &config,

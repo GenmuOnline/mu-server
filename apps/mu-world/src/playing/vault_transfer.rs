@@ -1,5 +1,7 @@
+use game::VaultFee;
+use game::VaultTransferError;
 use game::inventory::{Grid, Inventory, Size};
-use game::{VaultFee, VaultTransferError};
+use muna::VaultWithdrawalKind;
 use protocol::profiles::custom_1_02_09::game::{MoveItem, MoveItemResult, VaultZenResult};
 use runtime::{CloseReason, Flow};
 use storage::{
@@ -170,9 +172,7 @@ impl PlayingService {
         let Some(item) = plan_item(self, &snapshot, request) else {
             return Err(rejected_move());
         };
-        let quoted_fee = VaultFee::withdrawal(playing.level, true, snapshot.has_pin);
-        let (balances, fee, fee_source) = item_fee(&snapshot, withdrawing, quoted_fee)
-            .map_err(|problem| self.vault_fee_refusal(rejected_move(), problem, quoted_fee))?;
+        let (balances, fee, fee_source) = self.quote_item_change(playing.level, &snapshot, withdrawing).await?;
         let operation_id = self.query(self.database.new_operation_id()).await?;
         Ok(PreparedVaultItem {
             lease,
@@ -185,6 +185,23 @@ impl PlayingService {
             fee_source,
             operation_id,
         })
+    }
+
+    async fn quote_item_change(
+        &self,
+        level: u16,
+        snapshot: &storage::VaultOperationSnapshot,
+        withdrawing: bool,
+    ) -> Result<(VaultBalanceChange, u32, Option<VaultFeeSource>), Flow> {
+        let fee = if withdrawing {
+            self.vault_fees
+                .quote(level, snapshot.has_pin, VaultWithdrawalKind::Item)
+                .await
+                .ok_or_else(rejected_move)?
+        } else {
+            VaultFee::fixed(0)
+        };
+        item_fee(snapshot, withdrawing, fee).map_err(|problem| self.vault_fee_refusal(rejected_move(), problem, fee))
     }
 }
 
@@ -235,7 +252,7 @@ fn item_fee(
         expected_vault: snapshot.vault_zen,
         vault: snapshot.vault_zen,
     };
-    if !withdrawing {
+    if !withdrawing || fee.amount() == 0 {
         return Ok((unchanged, 0, None));
     }
     let transfer = game::VaultTransfer::withdraw_item(snapshot.carried_zen, snapshot.vault_zen, fee)?;

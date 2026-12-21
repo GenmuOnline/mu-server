@@ -14,7 +14,7 @@ obfuscation = ["dep:obfuscation"]
 argon2.workspace = true
 content.workspace = true
 game.workspace = true
-muna = { git = "https://github.com/GenmuOnline/MUna", rev = "96b933ed1610122e363e809c71df53e67ebdd1f0" }
+muna = { git = "https://github.com/GenmuOnline/MUna", rev = "2df7c165f3d41c5821dc21e2ecbd90b75d24e318" }
 protocol.workspace = true
 obfuscation = { workspace = true, optional = true }
 config.workspace = true

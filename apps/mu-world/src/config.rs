@@ -26,6 +26,7 @@ pub use login::LoginConfig;
 pub use moves::{CommandsConfig, MoveConfig, StaffConfig, TravelConfig};
 pub use presence::PresenceConfig;
 pub use vaults::VaultConfig;
+pub(crate) use vaults::VaultFeeModuleConfig;
 
 /// The maximum address length in the world address packet.
 const HOST_BYTES: usize = 15;
@@ -34,6 +35,9 @@ pub(crate) const FEE_PLACEHOLDER: &str = "{fee}";
 
 #[cfg(test)]
 mod startup_tests;
+
+#[cfg(all(test, feature = "obfuscation"))]
+pub(crate) use startup_tests::config_with_bundled_vault_fee;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -313,6 +317,10 @@ pub enum ConfigProblem {
     TooManyConnections(usize),
     #[error("vaults.extra_count is {0}: PostgreSQL supports positions only through {max}", max = i16::MAX)]
     TooManyVaults(u16),
+    #[error("vaults.fee_module and vaults.withdrawal_fee_zen cannot both be set")]
+    ConflictingVaultFees,
+    #[error("vaults.withdrawal_fee_zen is {fee}: maximum is {maximum}")]
+    VaultFeeTooLarge { fee: u32, maximum: u32 },
     #[error("login.concurrent_password_checks is {0}: it exceeds the supported limit")]
     TooManyPasswordChecks(usize),
     #[error("login.database_notice is empty")]
@@ -343,6 +351,7 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
         config.world.generation = directory.join(config.world.generation);
         config.world.content_settings = config.world.content_settings.map(|settings| directory.join(settings));
         config.commands.resolve_paths(directory);
+        config.vaults.resolve_paths(directory);
     }
     Ok(config)
 }
@@ -355,9 +364,7 @@ fn parse(text: &str) -> Result<Config, ConfigProblem> {
 
 fn check(config: &Config) -> Result<(), ConfigProblem> {
     check_world(&config.world)?;
-    if i16::try_from(config.vaults.extra_count).is_err() {
-        return Err(ConfigProblem::TooManyVaults(config.vaults.extra_count));
-    }
+    check_vaults(config)?;
     check_registry(&config.registry)?;
     config.client.check()?;
     config.login.check(config.client.text_encoding)?;
@@ -383,6 +390,33 @@ fn check(config: &Config) -> Result<(), ConfigProblem> {
         config.presence.leave_seconds.get(),
         config.client.text_encoding,
     )?;
+    let backlog = config.limits.listen_backlog.get();
+    if i32::try_from(backlog).is_err() {
+        return Err(ConfigProblem::ListenBacklogTooLarge(backlog));
+    }
+    let connections = config.limits.connections.get();
+    if connections > MAX_CONNECTIONS {
+        return Err(ConfigProblem::TooManyConnections(connections));
+    }
+    check_clock_durations(config)?;
+    Ok(())
+}
+
+fn check_vaults(config: &Config) -> Result<(), ConfigProblem> {
+    if i16::try_from(config.vaults.extra_count).is_err() {
+        return Err(ConfigProblem::TooManyVaults(config.vaults.extra_count));
+    }
+    if config.vaults.fee_module.is_some() && config.vaults.withdrawal_fee_zen.is_some() {
+        return Err(ConfigProblem::ConflictingVaultFees);
+    }
+    if let Some(fee) = config.vaults.withdrawal_fee_zen
+        && fee > game::MAX_CARRIED_ZEN
+    {
+        return Err(ConfigProblem::VaultFeeTooLarge {
+            fee,
+            maximum: game::MAX_CARRIED_ZEN,
+        });
+    }
     check_notice_template(
         "vaults.fee_notice",
         &config.vaults.fee_notice,
@@ -395,15 +429,6 @@ fn check(config: &Config) -> Result<(), ConfigProblem> {
         config.vaults.locked_notice.clone(),
         config.client.text_encoding,
     )?;
-    let backlog = config.limits.listen_backlog.get();
-    if i32::try_from(backlog).is_err() {
-        return Err(ConfigProblem::ListenBacklogTooLarge(backlog));
-    }
-    let connections = config.limits.connections.get();
-    if connections > MAX_CONNECTIONS {
-        return Err(ConfigProblem::TooManyConnections(connections));
-    }
-    check_clock_durations(config)?;
     Ok(())
 }
 

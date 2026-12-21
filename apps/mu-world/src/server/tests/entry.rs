@@ -189,14 +189,14 @@ async fn start_with_admission(
     database
         .create_account("Other", credentials::PASSWORD_HASH, credentials::PERSONAL_CODE_HASH)
         .await?;
-    let moves = GameServices::prepare_moves(&config, &generation)?;
+    let rules = GameServices::prepare_rules(&config, &generation)?;
     // Make the walking acknowledgement mark a completed step.
     for map in generation.maps.values_mut() {
         map.step = Duration::ZERO;
     }
     let simulation = Simulation::start(&config, &mut generation)?;
     let world = simulation.handle.clone();
-    let game = GameServices::new(&config, &generation, database.clone(), world.clone(), moves)?;
+    let game = GameServices::new(&config, &generation, database.clone(), world.clone(), rules)?;
     let services = Services::new(&config, registry, database, (world, run), Arc::new(game));
     let server = Server::start(&config, services, Stats::default())?;
     Ok((server, simulation, config.client.listen, account))

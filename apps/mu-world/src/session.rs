@@ -7,6 +7,7 @@ use crate::move_command::{ChatCommand, MoveService};
 use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession, VaultPlayerUnavailable};
 use crate::registry::Presence as RegistryPresence;
 use crate::vault_command::{self, VaultCommand};
+use crate::vault_fee::VaultFees;
 use crate::world_thread::{ConnectionIdentity, WorldHandle};
 use protocol::profiles::custom_1_02_09::game::Notice;
 use std::collections::BTreeMap;
@@ -52,11 +53,21 @@ pub(super) struct GameServices {
     moves: Option<MoveService>,
 }
 
+pub(super) struct GameRules {
+    moves: Option<MoveService>,
+    vault_fees: VaultFees,
+}
+
 impl GameServices {
-    pub(super) fn prepare_moves(
-        config: &Config,
-        generation: &content::Generation,
-    ) -> Result<Option<MoveService>, String> {
+    pub(super) fn prepare_rules(config: &Config, generation: &content::Generation) -> Result<GameRules, String> {
+        Ok(GameRules {
+            moves: Self::prepare_moves(config, generation).map_err(|error| format!("/move: {error}"))?,
+            vault_fees: VaultFees::prepare(&config.vaults)
+                .map_err(|error| format!("vault withdrawal fees: {error}"))?,
+        })
+    }
+
+    fn prepare_moves(config: &Config, generation: &content::Generation) -> Result<Option<MoveService>, String> {
         let Some(rules) = config.commands.movement.as_ref() else {
             return Ok(None);
         };
@@ -69,12 +80,12 @@ impl GameServices {
         generation: &content::Generation,
         database: Database,
         world: WorldHandle,
-        moves: Option<MoveService>,
+        rules: GameRules,
     ) -> Result<Self, regex::Error> {
         Ok(Self {
             characters: crate::characters::CharacterService::new(database.clone(), generation, config)?,
-            playing: crate::playing::PlayingService::new(database, generation, config, world),
-            moves,
+            playing: crate::playing::PlayingService::new(database, generation, config, world, rules.vault_fees),
+            moves: rules.moves,
         })
     }
 }
