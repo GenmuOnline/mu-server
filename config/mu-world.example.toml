@@ -35,6 +35,7 @@ pending_messages_per_player = 50 # exceeding the queue closes only that connecti
 ground_items_per_map = 300 # client keys permit at most 1000 per map
 messages_per_player_per_turn = 20
 turn_milliseconds = 50
+trade_balance_max = 2000000000 # maximum carried Zen after a trade, at most 2000000000
 
 [login]
 timeout_seconds = 30             # time from connecting to logging in

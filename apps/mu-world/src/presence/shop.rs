@@ -268,7 +268,7 @@ impl Presence {
 
 fn prepare(played: &Played, request: ShopRequest, lease: &ShopLease) -> Option<Plan> {
     let state = played.inventory.state.lock().ok()?;
-    if state.pending.is_some() || state.economic_operation_is_pending() {
+    if played.inventory.trade.is_reserved() || state.pending.is_some() || state.economic_operation_is_pending() {
         return None;
     }
     let character = played.character.id;
@@ -366,7 +366,7 @@ fn prepare_sale(
     let zen = state
         .zen
         .checked_add(u64::from(value))
-        .filter(|zen| *zen <= 2_000_000_000)?;
+        .filter(|zen| *zen <= u64::from(game::MAX_CARRIED_ZEN))?;
     Some(Plan {
         changes: vec![
             InventoryChange::Destroy {

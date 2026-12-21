@@ -25,8 +25,85 @@ impl super::Presence {
         link.clone()
     }
 
+    pub(crate) async fn trade_inventories_for_test(
+        &self,
+        participants: &[storage::InventoryParticipant; 2],
+    ) -> Vec<storage::StoredInventory> {
+        self.0
+            .database
+            .load_inventories(&[participants[0].character, participants[1].character])
+            .await
+            .unwrap()
+    }
+
+    pub(crate) async fn trade_operation_id_for_test(&self) -> storage::OperationId {
+        self.0.database.new_operation_id().await.unwrap()
+    }
+
+    pub(crate) async fn trade_connection_for_test(&self, name: &str) -> Option<(game::PlayerId, u16, runtime::Outbox)> {
+        for account in self.0.accounts.live() {
+            let owner = account.owner.lock().await;
+            let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+                continue;
+            };
+            let playing = link.playing.lock().await;
+            let Some(super::Playing::Active(played)) = playing.as_ref() else {
+                continue;
+            };
+            if played.character.name == name {
+                return Some((played.player, link.player_index, link.outbox.clone()));
+            }
+        }
+        None
+    }
+
+    pub(crate) async fn set_ground_pending_for_test(&self, name: &str, pending: bool) -> bool {
+        for account in self.0.accounts.live() {
+            let owner = account.owner.lock().await;
+            let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+                continue;
+            };
+            let playing = link.playing.lock().await;
+            let Some(super::Playing::Active(played)) = playing.as_ref() else {
+                continue;
+            };
+            if played.character.name == name {
+                played.inventory.state.lock().unwrap().ground_pending =
+                    pending.then_some(crate::character_inventory::GroundRequestKind::Drop);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(crate) async fn trade_reserved_for_test(&self, name: &str) -> Option<bool> {
+        for account in self.0.accounts.live() {
+            let owner = account.owner.lock().await;
+            let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+                continue;
+            };
+            let playing = link.playing.lock().await;
+            let Some(super::Playing::Active(played)) = playing.as_ref() else {
+                continue;
+            };
+            if played.character.name == name {
+                return Some(played.inventory.trade.is_reserved());
+            }
+        }
+        None
+    }
+
     pub(crate) async fn character_request_in_flight_for_test(&self) -> bool {
         self.only_online_link().await.probe.is_busy()
+    }
+
+    pub(crate) async fn active_inventory_for_test(&self) -> crate::character_inventory::SharedInventory {
+        let link = self.only_online_link().await;
+        let playing = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = playing.as_ref() else {
+            panic!("expected an active character");
+        };
+        played.inventory.clone()
     }
 
     pub(crate) async fn set_live_zen_for_test(&self, zen: u64) {
@@ -302,4 +379,29 @@ impl super::Presence {
         };
         Some((detached.played.player, detached.expires))
     }
+}
+
+#[test]
+fn trade_cancellation_and_receipt_publication_have_one_winner() {
+    use std::sync::{Arc, Barrier};
+
+    for _ in 0..100 {
+        let lease = Arc::new(super::TradeLease::default());
+        let barrier = Arc::new(Barrier::new(2));
+        let cancel_lease = lease.clone();
+        let cancel_barrier = barrier.clone();
+        let cancelling = std::thread::spawn(move || {
+            cancel_barrier.wait();
+            cancel_lease.cancel()
+        });
+        barrier.wait();
+        let published = lease.claim_publication();
+        let cancelled = cancelling.join().unwrap();
+        assert_ne!(published, cancelled);
+        assert_eq!(lease.claim_publication(), published);
+    }
+    let authorized = super::TradeLease::default();
+    assert!(authorized.seal());
+    assert!(authorized.claim_publication());
+    assert!(!authorized.cancel());
 }

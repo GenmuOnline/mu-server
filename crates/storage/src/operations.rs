@@ -8,8 +8,8 @@ use uuid::Uuid;
 use crate::error::classify;
 use crate::items::read_inventories;
 use crate::{
-    CharacterId, Database, ItemId, ItemSlot, NewItem, RunId, SessionToken, StorageError, StoredInventory,
-    StoredItemOption,
+    AccountId, CharacterId, Database, ItemId, ItemSlot, NewItem, RunId, SaveVersion, SessionToken, StorageError,
+    StoredInventory, StoredItemOption,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -53,6 +53,14 @@ pub struct ItemAttributes {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemExpectation {
+    pub id: ItemId,
+    pub at: ItemPosition,
+    pub definition: String,
+    pub attributes: ItemAttributes,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemModification {
     pub id: ItemId,
     pub at: ItemPosition,
@@ -69,9 +77,22 @@ pub struct ZenChange {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InventoryChange {
+    /// Requires the current selected character version as part of this operation's receipt.
+    CheckVersion {
+        character: CharacterId,
+        account: AccountId,
+        expected: SaveVersion,
+    },
+    CheckItem(ItemExpectation),
     Move(ItemMove),
-    Create { character: CharacterId, item: NewItem },
-    Destroy { id: ItemId, at: ItemPosition },
+    Create {
+        character: CharacterId,
+        item: NewItem,
+    },
+    Destroy {
+        id: ItemId,
+        at: ItemPosition,
+    },
     Modify(ItemModification),
     SetZen(ZenChange),
 }
@@ -164,7 +185,12 @@ impl Database {
         }
         let inventories = read_inventories(&mut transaction, &owners).await?;
         let outcome = match changes::validate(&operation.changes, &inventories) {
-            Ok(()) if still_current(&inventories) => apply_changes(&mut transaction, operation).await?,
+            Ok(())
+                if changes::versions_current(&mut transaction, &operation.changes).await?
+                    && still_current(&inventories) =>
+            {
+                apply_changes(&mut transaction, operation).await?
+            }
             Ok(()) => InventoryOutcome::Rejected(InventoryRejection::StateChanged),
             Err(rejection) => InventoryOutcome::Rejected(rejection),
         };

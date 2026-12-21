@@ -1185,7 +1185,7 @@ async fn receive_npc_view_if_present(client: &mut Wire) {
     }
 }
 
-async fn expect_vault_open(client: &mut Wire, pin_result: u8) -> TestResult<()> {
+pub(super) async fn expect_vault_open(client: &mut Wire, pin_result: u8) -> TestResult<()> {
     assert_vault_window(&receive_stage(client, "vault window").await);
     assert_empty_vault(&receive_stage(client, "vault contents").await);
     assert_vault_zen(&receive_stage(client, "vault balances").await)?;

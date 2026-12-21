@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use game::ClassKey;
@@ -16,10 +17,60 @@ use thiserror::Error;
 
 use crate::profile::items::{Equipment, Item, ItemWireError, inventory_bytes};
 
+#[derive(Default)]
+pub(crate) struct TradeGate(AtomicU64);
+
+impl TradeGate {
+    pub(crate) fn reserve(&self, id: game::trade::TradeId) -> bool {
+        id.reservation_key().is_some_and(|key| {
+            self.0
+                .compare_exchange(0, key, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        })
+    }
+    pub(crate) fn release(&self, id: game::trade::TradeId) -> bool {
+        id.reservation_key().is_some_and(|key| {
+            self.0
+                .compare_exchange(key, 0, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        })
+    }
+    pub(crate) fn is_reserved(&self) -> bool {
+        self.0.load(Ordering::Acquire) != 0
+    }
+    pub(crate) fn owns(&self, id: game::trade::TradeId) -> bool {
+        id.reservation_key()
+            .is_some_and(|key| self.0.load(Ordering::Acquire) == key)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct SharedInventory {
     pub(crate) character: CharacterId,
     pub(crate) state: Arc<Mutex<CharacterInventory>>,
+    pub(crate) trade: Arc<TradeGate>,
+}
+
+#[derive(Clone)]
+pub(crate) struct InventorySnapshot {
+    character: CharacterId,
+    zen: u64,
+    slots: BTreeMap<u8, (ItemId, ItemInstance)>,
+}
+
+impl InventorySnapshot {
+    pub(crate) fn matches(&self, stored: &StoredInventory) -> bool {
+        self.character == stored.character
+            && !stored.has_items_locked
+            && self.zen == stored.zen
+            && self.slots.len() == stored.items.len()
+            && stored.items.iter().all(|row| {
+                let Some((id, instance)) = wire_slot(row.slot).ok().and_then(|slot| self.slots.get(&slot)) else {
+                    return false;
+                };
+                *id == row.id && item_instance(row.clone()).is_ok_and(|actual| actual == *instance)
+            })
+    }
 }
 
 pub(crate) struct CharacterInventory {
@@ -72,6 +123,18 @@ pub(crate) enum InventoryLoadError {
 impl CharacterInventory {
     pub(crate) fn economic_operation_is_pending(&self) -> bool {
         self.ground_pending.is_some() || self.vault_pending.is_some()
+    }
+
+    pub(crate) fn snapshot(&self, character: CharacterId) -> InventorySnapshot {
+        InventorySnapshot {
+            character,
+            zen: self.zen,
+            slots: self
+                .slots
+                .iter()
+                .map(|(&slot, item)| (slot, (item.id, item.instance.clone())))
+                .collect(),
+        }
     }
 
     pub(crate) fn load(catalog: Arc<ItemCatalog>, stored: StoredInventory) -> Result<Self, InventoryLoadError> {
@@ -218,5 +281,29 @@ pub(crate) fn wearer<'a>(character: &StoredCharacter, class: &'a ClassKey) -> We
             energy: character.energy,
             command: character.command,
         },
+    }
+}
+
+#[cfg(test)]
+mod trade_reservation_tests {
+    use super::*;
+    use game::trade::TradeBook;
+
+    #[test]
+    fn stale_trade_release_cannot_unlock_a_new_reservation() {
+        let mut book = TradeBook::<u8, u8, ()>::new();
+        book.invite(1, 2, 10).unwrap();
+        let first = book.trade_id(1).unwrap();
+        book.cancel(1).unwrap();
+        book.invite(1, 2, 20).unwrap();
+        let second = book.trade_id(1).unwrap();
+        let gate = TradeGate::default();
+        assert!(gate.reserve(first));
+        assert!(!gate.reserve(second));
+        assert!(gate.release(first));
+        assert!(gate.reserve(second));
+        assert!(!gate.release(first));
+        assert!(gate.is_reserved());
+        assert!(gate.release(second));
     }
 }

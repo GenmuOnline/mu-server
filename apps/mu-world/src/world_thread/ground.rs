@@ -216,6 +216,11 @@ impl Simulation {
         self.next_ground_hold = self.next_ground_hold.checked_add(1)?;
         let ticket = self.next_ground_hold;
         self.ground_holds.insert(player, ticket);
+        self.stop_reserved_walk(player);
+        Some(ticket)
+    }
+
+    pub(super) fn stop_reserved_walk(&mut self, player: PlayerId) {
         let pending = self.pending.remove(&player);
         let had_pending = pending.as_ref().is_some_and(|queue| {
             queue
@@ -239,7 +244,6 @@ impl Simulation {
             });
         }
         self.send_facts(facts, None);
-        Some(ticket)
     }
 
     fn can_hold_ground_player(&self, player: PlayerId, index: u16) -> bool {
@@ -249,7 +253,10 @@ impl Simulation {
         let Attachment::Online(connection) = &client.attachment else {
             return false;
         };
-        connection.index == index && !connection.outbox.is_closed() && !self.ground_holds.contains_key(&player)
+        connection.index == index
+            && !connection.outbox.is_closed()
+            && !self.ground_holds.contains_key(&player)
+            && self.trades.participants(player).is_none()
     }
 
     pub(super) fn release_ground_hold(&mut self, player: PlayerId, ticket: u64) {

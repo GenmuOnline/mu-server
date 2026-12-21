@@ -6,7 +6,7 @@ Perfil del repack 1.02i con versión anunciada 10209. Los ejecutables de referen
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**63 mensajes descritos · 41 comprobados.**
+**76 mensajes descritos · 41 comprobados.**
 
 ## connect
 
@@ -73,6 +73,19 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 33` | [SellItem](game/sell-item.md) | cliente a servidor | comprobado |
 | `C1 B2 1A` | [ShopTax](game/shop-tax.md) | servidor a cliente | comprobado |
 | `C1 30` | [TalkToNpc](game/talk-to-npc.md) | cliente a servidor | deducido |
+| `C1 37` | [TradeAnswerResult](game/trade-answer-result.md) | servidor a cliente | deducido |
+| `C1 37` | [TradeAnswer](game/trade-answer.md) | cliente a servidor | deducido |
+| `C1 3D` | [TradeCancel](game/trade-cancel.md) | cliente a servidor | deducido |
+| `C1 3C` | [TradeConfirm](game/trade-confirm.md) | cliente a servidor | deducido |
+| `C1 3C` | [TradeConfirmation](game/trade-confirmation.md) | servidor a cliente | deducido |
+| `C1 36` | [TradeInvitation](game/trade-invitation.md) | servidor a cliente | deducido |
+| `C1 36` | [TradeInvite](game/trade-invite.md) | cliente a servidor | deducido |
+| `C1 39` | [TradeItemAdd](game/trade-item-add.md) | servidor a cliente | deducido |
+| `C1 38` | [TradeItemRemove](game/trade-item-remove.md) | servidor a cliente | deducido |
+| `C1 3B 00` | [TradePeerZen](game/trade-peer-zen.md) | servidor a cliente | deducido |
+| `C1 3D` | [TradeResult](game/trade-result.md) | servidor a cliente | deducido |
+| `C1 3A 00` | [TradeZenOffer](game/trade-zen-offer.md) | cliente a servidor | deducido |
+| `C1 3A 01` | [TradeZenResult](game/trade-zen-result.md) | servidor a cliente | deducido |
 | `C1 82` | [VaultClosed](game/vault-closed.md) | servidor a cliente | deducido |
 | `C1 83` | [VaultPinAction](game/vault-pin-action.md) | cliente a servidor | deducido |
 | `C1 83` | [VaultPinResult](game/vault-pin-result.md) | servidor a cliente | deducido |

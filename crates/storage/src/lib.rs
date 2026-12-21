@@ -27,8 +27,8 @@ pub use ground::{GroundExpiry, GroundItem, GroundLocation, GroundOperation, Grou
 pub use items::{ItemId, ItemSlot, NewItem, StoredInventory, StoredItem, StoredItemOption};
 pub use operations::{
     InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,
-    InventoryRecovery, InventoryRejection, InventoryResult, ItemAttributes, ItemModification, ItemMove, ItemPosition,
-    OperationId, ZenChange,
+    InventoryRecovery, InventoryRejection, InventoryResult, ItemAttributes, ItemExpectation, ItemModification,
+    ItemMove, ItemPosition, OperationId, ZenChange,
 };
 pub use roles::{AccountRole, LockedSessionRoles};
 pub use sessions::{

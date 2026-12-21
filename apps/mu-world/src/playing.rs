@@ -74,6 +74,8 @@ pub(crate) struct PlayingService {
     catalog: Arc<ItemCatalog>,
     walk_receive_interval: Duration,
     database_timeout: Duration,
+    pub(crate) trade_offer_zen_max: u32,
+    pub(crate) trade_balance_max: u32,
     database_notice: Notice,
     encoding: TextEncoding,
     vault_extra_count: u16,
@@ -104,6 +106,8 @@ impl PlayingService {
             catalog: Arc::new(generation.items.clone()),
             walk_receive_interval: generation.walk_receive_interval,
             database_timeout: Duration::from_secs(config.database.acquire_seconds.get()),
+            trade_offer_zen_max: config.limits.trade_offer_zen_max,
+            trade_balance_max: config.limits.trade_balance_max,
             database_notice: Notice {
                 text: config.login.database_notice.clone(),
             },
@@ -208,6 +212,7 @@ impl PlayingService {
                 slot,
                 outbox,
                 equipment,
+                trade_link: presence.trade_link(),
                 introduce,
                 entered,
             })
@@ -241,6 +246,7 @@ impl PlayingService {
             let inventory = SharedInventory {
                 character: character.id,
                 state: Arc::new(Mutex::new(state)),
+                trade: Arc::default(),
             };
             Ok::<_, InventoryLoadError>((inventory, (packet, zen), equipment))
         })();
@@ -668,7 +674,10 @@ impl PlayingService {
                 .state
                 .lock()
                 .map_err(|_| Flow::Close(CloseReason::Refused))?;
-            if state.economic_operation_is_pending() || state.zen != u64::from(snapshot.carried_zen) {
+            if playing.inventory.trade.is_reserved()
+                || state.economic_operation_is_pending()
+                || state.zen != u64::from(snapshot.carried_zen)
+            {
                 return Err(Flow::Close(CloseReason::Refused));
             }
             state.vault_pending = Some(operation.clone());
@@ -754,7 +763,7 @@ impl PlayingService {
             return None;
         }
         let state = playing.inventory.state.lock().ok()?;
-        if state.pending.is_some() || state.economic_operation_is_pending() {
+        if playing.inventory.trade.is_reserved() || state.pending.is_some() || state.economic_operation_is_pending() {
             return None;
         }
         let carried_zen = contents.carried_zen;

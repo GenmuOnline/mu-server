@@ -249,3 +249,23 @@ fn an_item_move_without_encryption_is_ignored() {
         Some(game::ClientMessage::MoveItem(_))
     ));
 }
+
+#[test]
+fn trade_zen_requires_its_offer_marker_and_exact_length() {
+    use protocol::profiles::custom_1_02_09::game::TradeZenOffer;
+
+    let wrong_marker = packet_of(&[0xc1, 8, 0x3a, 1, 1, 0, 0, 0]).unwrap();
+    assert_eq!(TradeZenOffer::read(&wrong_marker), Ok(None));
+    let too_long = packet_of(&[0xc1, 9, 0x3a, 0, 1, 0, 0, 0, 0]).unwrap();
+    assert!(TradeZenOffer::read(&too_long).is_err());
+}
+
+#[test]
+fn trade_zen_responses_use_distinct_markers() {
+    use protocol::profiles::custom_1_02_09::game::{TradePeerZen, TradeZenResult};
+
+    let result = packet_of(&[0xc1, 4, 0x3a, 0]).unwrap();
+    assert_eq!(TradeZenResult::read(&result), Ok(None));
+    let peer = packet_of(&[0xc1, 8, 0x3b, 1, 0, 0, 0, 0]).unwrap();
+    assert_eq!(TradePeerZen::read(&peer), Ok(None));
+}
