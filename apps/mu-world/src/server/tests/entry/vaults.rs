@@ -58,6 +58,44 @@ async fn selected_vault_opens_only_at_the_reachable_vault_and_selection_waits_fo
 }
 
 #[sqlx::test]
+async fn a_vault_pin_request_is_refused_while_the_player_state_stays_busy(pool: PgPool) -> TestResult<()> {
+    use tokio::sync::oneshot;
+
+    let mut config = example()?;
+    config.database.acquire_seconds = 1.try_into()?;
+    let (server, simulation, address, _) = start_with_config(pool.clone(), 65_536, config).await?;
+    let mut traveler = login(address, "Player", 1).await;
+    prepare_test_vault_balance(&mut traveler, &pool, 0, Some(4321)).await?;
+    send(&mut traveler, Packet::encrypted_short(0x30, &2_u16.to_be_bytes())?).await;
+    expect_vault_open(&mut traveler, 1).await?;
+    let action = VaultPinAction {
+        action: 0,
+        pin: 4321,
+        personal_code: vec![0; 10],
+    };
+    let (ready, active) = oneshot::channel();
+    let (release, paused) = oneshot::channel();
+    let presence = server.presence.clone();
+    let pause = tokio::spawn(async move {
+        presence.pause_active_character_for_test(ready, paused).await;
+    });
+    timeout(WAIT, active).await??;
+
+    send(&mut traveler, action.write()?).await;
+    assert!(timeout(Duration::from_millis(150), traveler.next()).await.is_err());
+    expect_notice(&mut traveler, "The database cannot check your account right now").await?;
+
+    release.send(()).expect("the test still holds the player state");
+    pause.await?;
+    send(&mut traveler, action.write()?).await;
+    assert_pin_reply(&mut traveler, 0x0c).await?;
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
 async fn malformed_and_unconfigured_vault_selectors_leave_the_account_selection_alone(pool: PgPool) -> TestResult<()> {
     let mut config = example()?;
     config.vaults.extra_count = 1;

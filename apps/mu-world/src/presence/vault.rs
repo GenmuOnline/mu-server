@@ -4,10 +4,16 @@ use storage::{
     VaultOperationRecovery, VaultOperationResult, VaultOperationSnapshot, VaultPinChangeResult, VaultPinCheckResult,
     VaultPosition, VaultSelection,
 };
+use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 use super::saves::Progress;
 use super::{Playing, Presence, PresenceSession};
+
+pub(crate) enum VaultPlayerUnavailable {
+    Inactive,
+    Busy,
+}
 
 #[derive(Clone)]
 pub(crate) struct VaultActionGuard {
@@ -27,12 +33,17 @@ impl VaultActionGuard {
 }
 
 impl PresenceSession {
-    pub(crate) fn vault_action_guard(&self) -> Option<VaultActionGuard> {
-        let playing = self.link.playing.try_lock().ok()?;
+    pub(crate) async fn vault_action_guard(&self) -> Result<VaultActionGuard, VaultPlayerUnavailable> {
+        let wait = self.presence.0.limits.database_timeout;
+        let playing = timeout(wait, self.link.playing.clone().lock_owned()).await;
+        if self.link.gone.is_cancelled() || self.link.outbox.is_closed() {
+            return Err(VaultPlayerUnavailable::Inactive);
+        }
+        let playing = playing.map_err(|_| VaultPlayerUnavailable::Busy)?;
         let Some(Playing::Active(played)) = playing.as_ref() else {
-            return None;
+            return Err(VaultPlayerUnavailable::Inactive);
         };
-        Some(VaultActionGuard {
+        Ok(VaultActionGuard {
             presence: self.presence.clone(),
             gone: self.link.gone.clone(),
             outbox: self.link.outbox.clone(),

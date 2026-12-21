@@ -558,7 +558,7 @@ impl PlayingService {
         player_index: u16,
         request: &protocol::profiles::custom_1_02_09::game::VaultZenRequest,
     ) -> Result<PlannedZenOperation, Flow> {
-        let Some(live) = presence.vault_action_guard() else {
+        let Ok(live) = presence.vault_action_guard().await else {
             return Err(vault_zen_reply(0, 0, 0));
         };
         if !live.is_current() {

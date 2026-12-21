@@ -130,7 +130,7 @@ impl PlayingService {
         player_index: u16,
         request: &MoveItem,
     ) -> Result<PreparedVaultItem, Flow> {
-        let Some(live) = presence.vault_action_guard() else {
+        let Ok(live) = presence.vault_action_guard().await else {
             return Err(rejected_move());
         };
         if !live.is_current() {

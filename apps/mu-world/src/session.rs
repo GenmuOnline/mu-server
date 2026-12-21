@@ -4,7 +4,7 @@ use crate::characters::CharacterSession;
 use crate::config::Config;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
 use crate::move_command::{ChatCommand, MoveService};
-use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession};
+use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession, VaultPlayerUnavailable};
 use crate::registry::Presence as RegistryPresence;
 use crate::vault_command::{self, VaultCommand};
 use crate::world_thread::{ConnectionIdentity, WorldHandle};
@@ -396,8 +396,10 @@ impl GameSession {
         if self.exit.deadline().is_some() {
             return Flow::Ignore;
         }
-        let Some(live) = presence.vault_action_guard() else {
-            return Flow::Ignore;
+        let live = match presence.vault_action_guard().await {
+            Ok(live) => live,
+            Err(VaultPlayerUnavailable::Inactive) => return Flow::Ignore,
+            Err(VaultPlayerUnavailable::Busy) => return self.database_unavailable(),
         };
         if !live.is_current() {
             return Flow::Ignore;
@@ -421,14 +423,7 @@ impl GameSession {
                 .await
             {
                 Ok(verified) => verified,
-                Err(_) => {
-                    return self
-                        .services
-                        .login
-                        .database_notice()
-                        .map(|packet| Flow::Reply(vec![packet]))
-                        .unwrap_or(Flow::Close(CloseReason::CannotSend));
-                }
+                Err(_) => return self.database_unavailable(),
             }
         } else {
             false
@@ -448,6 +443,14 @@ impl GameSession {
                 },
             )
             .await
+    }
+
+    fn database_unavailable(&self) -> Flow {
+        self.services
+            .login
+            .database_notice()
+            .map(|packet| Flow::Reply(vec![packet]))
+            .unwrap_or(Flow::Close(CloseReason::CannotSend))
     }
 
     async fn vault_zen_request(&self, request: game::VaultZenRequest) -> Flow {
