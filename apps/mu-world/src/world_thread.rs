@@ -615,8 +615,11 @@ pub struct VaultWindowLease {
     pub(crate) has_pin: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VaultActionRefusal {
+    /// The vault interaction is missing or cannot be reserved.
     Unavailable,
+    /// The withdrawal requires unlocking the vault first.
     Locked,
 }
 

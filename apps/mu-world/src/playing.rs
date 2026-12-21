@@ -585,7 +585,8 @@ impl PlayingService {
             zen: u64::from(snapshot.vault_zen),
             has_pin: lease.has_pin,
         };
-        if snapshot.has_pin != lease.has_pin
+        if snapshot.items_locked
+            || snapshot.has_pin != lease.has_pin
             || !lease.is_current()
             || self.vault_packets(playing, summary, &snapshot).is_none()
         {

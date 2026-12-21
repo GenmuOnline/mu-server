@@ -100,8 +100,48 @@ fn rejects_an_empty_locked_vault_notice() {
     for notice in ["", "  "] {
         let example = without_vault_notices().replace("[vaults]", &format!("[vaults]\nlocked_notice = {notice:?}"));
         let error = parse(&example).expect_err("the locked notice must not be empty");
-        assert!(error.to_string().contains("vaults.locked_notice"), "{error}");
+        assert!(
+            matches!(error, ConfigProblem::EmptyNotice("vaults.locked_notice")),
+            "{error}"
+        );
     }
+}
+
+#[test]
+fn rejects_a_vault_fee_notice_that_only_fits_with_a_short_fee() {
+    let notice = format!("{}{{fee}}", "a".repeat(240));
+    let example = without_vault_notices().replace("[vaults]", &format!("[vaults]\nfee_notice = {notice:?}"));
+    let error = parse(&example).expect_err("the fee notice must fit with the largest fee");
+    assert!(
+        matches!(
+            error,
+            ConfigProblem::InvalidNotice {
+                field: "vaults.fee_notice",
+                source: protocol::profiles::WriteError::TextTooLong {
+                    length: 250,
+                    max: 241,
+                    ..
+                },
+            }
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn rejects_a_vault_fee_notice_its_text_encoding_cannot_write() {
+    let example = without_vault_notices().replace("[vaults]", "[vaults]\nfee_notice = \"雪 {fee}\"");
+    let error = parse(&example).expect_err("Windows-1252 cannot write the fee notice");
+    assert!(
+        matches!(
+            error,
+            ConfigProblem::InvalidNotice {
+                field: "vaults.fee_notice",
+                source: protocol::profiles::WriteError::UnencodableText { .. },
+            }
+        ),
+        "{error}"
+    );
 }
 
 #[test]
