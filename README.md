@@ -114,7 +114,7 @@ docker compose up -d postgres
 export DATABASE_URL='postgres://postgres:<password>@127.0.0.1:5432/mu'  # replace <password>
 ```
 
-An account name has 1 to 10 letters or digits. A password has 1 to 10 ASCII characters, without spaces or accents (the client sends bytes in its Windows code page, not UTF-8, and the original compares them as they are, so case matters). The personal code is exactly 7 digits: that is all the client lets the player type to delete a character or open the vault.
+An account name has 1 to 10 letters or digits. A password has 1 to 10 ASCII characters, without spaces or accents (the client sends bytes in its Windows code page, not UTF-8, and the original compares them as they are, so case matters). The 7-digit personal code is used to delete a character or set or remove a vault PIN. Players can view a locked vault and deposit items or Zen without a code. To withdraw from a PIN-protected vault, unlock it with its PIN.
 
 Each `mu-world` announces itself in the `worlds` table and renews its row every few seconds. `mu-login` reads the table every `refresh_seconds`. A heartbeat expires even between reads. Time spent waiting for a query counts toward its age. If the database does not answer, the last list ages until every world shows as closed. With no worlds, the client receives an empty list. A row it cannot read (a `last_seen_at` of infinity, which only SQL written by hand leaves) is left out of the list and named in the log.
 
