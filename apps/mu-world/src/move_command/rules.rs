@@ -175,6 +175,7 @@ mod tests {
         cells[6] = 4;
         let map = MapNumber(0);
         Generation {
+            vip: content::VipCatalog::default(),
             name: "test".into(),
             protocol: "test".into(),
             maps: BTreeMap::from([(

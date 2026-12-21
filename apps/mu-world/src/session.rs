@@ -136,7 +136,11 @@ impl Services {
             game,
             presence: Presence::new(
                 database.clone(),
-                (storage::WorldId::new(config.world.id), run),
+                (
+                    storage::WorldId::new(config.world.id),
+                    run,
+                    config.world.required_vip.clone(),
+                ),
                 world,
                 config.into(),
                 registry.subscribe(),
@@ -765,6 +769,15 @@ impl GameSession {
         match self.services.presence.open(account.id, candidate).await {
             Ok(OpenPresence::Opened(session)) => self.finish_login(session, account),
             Ok(OpenPresence::AlreadyOpen) => login_result(3),
+            Ok(OpenPresence::VipRequired) => {
+                let notice = Notice {
+                    text: "VIP membership required".to_owned(),
+                };
+                if let Ok(packet) = notice.write(self.services.encoding) {
+                    let _ = self.outbox.push(packet);
+                }
+                login_result(10)
+            }
             Ok(OpenPresence::Full) => self.admission_refusal(),
             Ok(OpenPresence::WorldTaken | OpenPresence::Cancelled) => Flow::Close(CloseReason::Refused),
             Err(problem) => {

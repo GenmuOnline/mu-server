@@ -593,4 +593,372 @@ async fn checking_ownership_never_reopens_a_missing_session(pool: PgPool) {
     assert!(database.owns_session(owner, run, second).await.unwrap());
 }
 
+#[sqlx::test]
+async fn vip_admission_checks_scope_and_time_and_preserves_duplicate_session(pool: PgPool) {
+    use crate::{VipSchedule, VipTerms};
+    use std::num::NonZeroU32;
+    let database = Database { pool };
+    let owner = account(&database, "viptester").await;
+    let (first, run) = start_world(&database, 10).await;
+    let (second, second_run) = start_world(&database, 11).await;
+    let terms = VipTerms {
+        package: "gold",
+        world: Some(first),
+        days: NonZeroU32::new(1).unwrap(),
+        schedule: VipSchedule::Consecutive,
+    };
+    assert_eq!(
+        database
+            .open_session_for_vip_run(owner, first, run, Some("gold"))
+            .await
+            .unwrap(),
+        Opening::VipRequired
+    );
+    database.grant_vip(owner, terms).await.unwrap();
+    assert!(!database.vip_can_enter(owner, second, "gold").await.unwrap());
+    assert!(database.vip_can_enter(owner, first, "gold").await.unwrap());
+    assert!(matches!(
+        database
+            .open_session_for_vip_run(owner, first, run, Some("gold"))
+            .await
+            .unwrap(),
+        Opening::Opened(_)
+    ));
+    assert!(matches!(
+        database
+            .open_session_for_vip_run(owner, second, second_run, Some("gold"))
+            .await
+            .unwrap(),
+        Opening::AlreadyOpen { .. }
+    ));
+    sqlx::query("UPDATE account_vip_grants SET starts_at = statement_timestamp() + interval '1 day', expires_at = statement_timestamp() + interval '2 days'")
+        .execute(&database.pool).await.unwrap();
+    assert!(!database.vip_can_enter(owner, first, "gold").await.unwrap());
+    let grants = database.vip_grants(owner, first).await.unwrap();
+    assert_eq!(grants.len(), 1);
+    assert!(!grants[0].active);
+    sqlx::query("UPDATE account_vip_grants SET starts_at = statement_timestamp() - interval '2 days', expires_at = statement_timestamp() - interval '1 day'")
+        .execute(&database.pool).await.unwrap();
+    assert!(database.vip_grants(owner, first).await.unwrap().is_empty());
+}
+
+#[sqlx::test]
+async fn concurrent_vip_renewals_are_consecutive_and_takeover_is_rolled_back_when_expired(pool: PgPool) {
+    use crate::{VipSchedule, VipTerms};
+    use std::num::NonZeroU32;
+    let database = Database { pool };
+    let owner = account(&database, "viptester").await;
+    let (world, run) = start_world(&database, 10).await;
+    let previous = open(&database, owner, world).await;
+    let observed = observe(&database, owner, world).await;
+    let terms = VipTerms {
+        package: "gold",
+        world: None,
+        days: NonZeroU32::new(1).unwrap(),
+        schedule: VipSchedule::Consecutive,
+    };
+    let (first, second) = tokio::join!(database.grant_vip(owner, terms), database.grant_vip(owner, terms));
+    let first = first.unwrap();
+    let second = second.unwrap();
+    assert!(first.expires_at == second.starts_at || second.expires_at == first.starts_at);
+    sqlx::query("UPDATE account_vip_grants SET starts_at = statement_timestamp() - interval '2 days', expires_at = statement_timestamp() - interval '1 day'")
+        .execute(&database.pool).await.unwrap();
+    assert_eq!(
+        database
+            .take_over_for_vip_run(owner, (world, run, Some("gold")), &observed, || false)
+            .await
+            .unwrap(),
+        Takeover::VipRequired
+    );
+    assert!(database.owns_session(owner, run, previous).await.unwrap());
+}
+
+#[sqlx::test]
+async fn vip_admission_allows_only_administrators_in_their_scope(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "admin").await;
+    let first = world(&database, 10).await;
+    let second = world(&database, 11).await;
+    sqlx::query("INSERT INTO account_roles (account_id, world_id, role, granted_by) VALUES ($1, $2, 'administrator', 'console')")
+        .bind(owner.0).bind(first.number()).execute(&database.pool).await.unwrap();
+    assert!(database.vip_can_enter(owner, first, "gold").await.unwrap());
+    assert!(!database.vip_can_enter(owner, second, "gold").await.unwrap());
+    sqlx::query("UPDATE account_roles SET role = 'game_master'")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    assert!(!database.vip_can_enter(owner, first, "gold").await.unwrap());
+}
+
+#[sqlx::test]
+async fn concurrent_vip_grants_can_overlap(pool: PgPool) {
+    use crate::{VipSchedule, VipTerms};
+    use std::num::NonZeroU32;
+    let database = Database { pool };
+    let owner = account(&database, "viptester").await;
+    let world = world(&database, 10).await;
+    let terms = VipTerms {
+        package: "gold",
+        world: Some(world),
+        days: NonZeroU32::new(1).unwrap(),
+        schedule: VipSchedule::Concurrent,
+    };
+    let first = database.grant_vip(owner, terms).await.unwrap();
+    let second = database.grant_vip(owner, terms).await.unwrap();
+    assert!(second.starts_at < first.expires_at);
+    assert!(first.active && second.active);
+}
+
+#[sqlx::test]
+async fn cancellation_while_waiting_for_vip_check_preserves_session(pool: PgPool) {
+    use crate::{VipSchedule, VipTerms};
+    use std::num::NonZeroU32;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+    let database = Database { pool };
+    let owner = account(&database, "viptester").await;
+    let (world, run) = start_world(&database, 10).await;
+    let previous = open(&database, owner, world).await;
+    let observed = observe(&database, owner, world).await;
+    database
+        .grant_vip(
+            owner,
+            VipTerms {
+                package: "gold",
+                world: None,
+                days: NonZeroU32::new(1).unwrap(),
+                schedule: VipSchedule::Concurrent,
+            },
+        )
+        .await
+        .unwrap();
+    let mut blocker = database.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE account_vip_grants IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let cancelled = AtomicBool::new(false);
+    let takeover = database.take_over_for_vip_run(owner, (world, run, Some("gold")), &observed, || {
+        cancelled.load(Ordering::SeqCst)
+    });
+    let release = async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM account_vip_grants%')")
+                    .fetch_one(&database.pool).await.unwrap();
+                if waiting { break; }
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        cancelled.store(true, Ordering::SeqCst);
+        blocker.commit().await.unwrap();
+    };
+    let (result, ()) = tokio::join!(takeover, release);
+    assert_eq!(result.unwrap(), Takeover::Changed);
+    assert!(database.owns_session(owner, run, previous).await.unwrap());
+}
+
+#[sqlx::test]
+async fn vip_renewals_serialize_even_when_connections_default_to_repeatable_read(
+    options: sqlx::postgres::PgPoolOptions,
+    connection: sqlx::postgres::PgConnectOptions,
+) {
+    use crate::{VipSchedule, VipTerms};
+    use std::num::NonZeroU32;
+    use std::time::Duration;
+    let pool = options
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                sqlx::query("SET default_transaction_isolation = 'repeatable read'")
+                    .execute(connection)
+                    .await?;
+                Ok(())
+            })
+        })
+        .connect_with(connection)
+        .await
+        .unwrap();
+    let database = Database { pool };
+    let owner = account(&database, "viptester").await;
+    let mut blocker = database.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM accounts WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(owner.0)
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let terms = VipTerms {
+        package: "gold",
+        world: None,
+        days: NonZeroU32::new(1).unwrap(),
+        schedule: VipSchedule::Consecutive,
+    };
+    let renewals = async { tokio::join!(database.grant_vip(owner, terms), database.grant_vip(owner, terms)) };
+    let release = async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR NO KEY UPDATE%'")
+                    .fetch_one(&database.pool).await.unwrap();
+                if waiting >= 2 { break; }
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        blocker.commit().await.unwrap();
+    };
+    let ((first, second), ()) = tokio::join!(renewals, release);
+    let (first, second) = (first.unwrap(), second.unwrap());
+    assert!(first.expires_at == second.starts_at || second.expires_at == first.starts_at);
+}
+
+#[sqlx::test]
+async fn vip_expiring_during_takeover_lookup_preserves_session(pool: PgPool) {
+    use crate::{VipSchedule, VipTerms};
+    use std::num::NonZeroU32;
+    use std::time::Duration;
+    let database = Database { pool };
+    let owner = account(&database, "viptester").await;
+    let (world, run) = start_world(&database, 10).await;
+    let previous = open(&database, owner, world).await;
+    let observed = observe(&database, owner, world).await;
+    database
+        .grant_vip(
+            owner,
+            VipTerms {
+                package: "gold",
+                world: None,
+                days: NonZeroU32::new(1).unwrap(),
+                schedule: VipSchedule::Concurrent,
+            },
+        )
+        .await
+        .unwrap();
+    sqlx::query("UPDATE account_vip_grants SET expires_at = clock_timestamp() + interval '2 seconds'")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let mut blocker = database.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE account_vip_grants IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let takeover = database.take_over_for_vip_run(owner, (world, run, Some("gold")), &observed, || false);
+    let release = async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM account_vip_grants%')").fetch_one(&database.pool).await.unwrap();
+                if waiting { break; }
+                tokio::task::yield_now().await;
+            }
+            loop {
+                let expired: bool = sqlx::query_scalar("SELECT clock_timestamp() >= expires_at FROM account_vip_grants").fetch_one(&mut *blocker).await.unwrap();
+                if expired { break; }
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        blocker.commit().await.unwrap();
+    };
+    let (result, ()) = tokio::join!(takeover, release);
+    assert_eq!(result.unwrap(), Takeover::VipRequired);
+    assert!(database.owns_session(owner, run, previous).await.unwrap());
+}
+
+#[sqlx::test]
+async fn vip_expiring_during_initial_insert_does_not_open_a_session(pool: PgPool) {
+    use crate::{VipSchedule, VipTerms};
+    use std::num::NonZeroU32;
+    use std::time::Duration;
+    let database = Database { pool };
+    let owner = account(&database, "viptester").await;
+    let (world, run) = start_world(&database, 10).await;
+    database
+        .grant_vip(
+            owner,
+            VipTerms {
+                package: "gold",
+                world: None,
+                days: NonZeroU32::new(1).unwrap(),
+                schedule: VipSchedule::Concurrent,
+            },
+        )
+        .await
+        .unwrap();
+    sqlx::query("UPDATE account_vip_grants SET expires_at = clock_timestamp() + interval '2 seconds'")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    sqlx::query("CREATE FUNCTION wait_before_session_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(1234567); RETURN NEW; END $$")
+        .execute(&database.pool).await.unwrap();
+    sqlx::query("CREATE TRIGGER wait_before_insert BEFORE INSERT ON account_sessions FOR EACH ROW EXECUTE FUNCTION wait_before_session_insert()")
+        .execute(&database.pool).await.unwrap();
+    let mut blocker = database.pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(1234567)")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let opening = database.open_session_for_vip_run(owner, world, run, Some("gold"));
+    let release = async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'advisory' AND query LIKE '%INSERT INTO account_sessions%')").fetch_one(&database.pool).await.unwrap();
+                if waiting { break; }
+                tokio::task::yield_now().await;
+            }
+            loop {
+                let expired: bool = sqlx::query_scalar("SELECT clock_timestamp() >= expires_at FROM account_vip_grants").fetch_one(&database.pool).await.unwrap();
+                if expired { break; }
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        blocker.commit().await.unwrap();
+    };
+    let (result, ()) = tokio::join!(opening, release);
+    assert_eq!(result.unwrap(), Opening::VipRequired);
+    assert!(matches!(
+        database.open_session(owner, world).await.unwrap(),
+        Opening::Opened(_)
+    ));
+}
+
+#[sqlx::test]
+async fn vip_grants_record_the_schedule_in_global_and_world_scope(pool: PgPool) {
+    use crate::{VipSchedule, VipTerms};
+    use std::num::NonZeroU32;
+    let database = Database { pool };
+    let owner = account(&database, "viptester").await;
+    let world = world(&database, 10).await;
+    let terms = VipTerms {
+        package: "gold",
+        world: None,
+        days: NonZeroU32::new(1).unwrap(),
+        schedule: VipSchedule::Consecutive,
+    };
+    let global = database.grant_vip(owner, terms).await.unwrap();
+    let local = database
+        .grant_vip(
+            owner,
+            VipTerms {
+                world: Some(world),
+                ..terms
+            },
+        )
+        .await
+        .unwrap();
+    let overlapping = database
+        .grant_vip(
+            owner,
+            VipTerms {
+                world: Some(world),
+                schedule: VipSchedule::Concurrent,
+                ..terms
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!global.overlap && !local.overlap && overlapping.overlap);
+    let grants = database.vip_grants(owner, world).await.unwrap();
+    assert_eq!(grants.len(), 3);
+    assert!(grants.iter().any(|grant| grant.world.is_none() && !grant.overlap));
+    assert!(grants.iter().any(|grant| grant.world == Some(world) && !grant.overlap));
+    assert!(grants.iter().any(|grant| grant.world == Some(world) && grant.overlap));
+}
+
 mod ground;

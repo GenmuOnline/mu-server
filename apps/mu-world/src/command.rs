@@ -1,5 +1,6 @@
 //! The commands typed in the console of `mu-world`, and the help that lists them.
 
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use runtime::CommandSpec;
@@ -9,6 +10,16 @@ pub enum Command {
     Status,
     Panel,
     Players,
+    VipStatus {
+        account: String,
+    },
+    VipGrant {
+        account: String,
+        package: String,
+        days: NonZeroU32,
+        global: bool,
+        overlap: bool,
+    },
     /// `None` stops at once.
     Shutdown {
         after: Option<Duration>,
@@ -25,6 +36,8 @@ pub enum CommandError {
     BadSeconds { typed: String },
     #[error("usage: {}", SHUTDOWN.usage())]
     ShutdownUsage,
+    #[error("usage: vip status <account> | vip grant <account> <package> <days> [world|global] [renew|overlap]")]
+    VipUsage,
     #[error("usage: panel")]
     PanelUsage,
 }
@@ -57,6 +70,18 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     SHUTDOWN,
     CommandSpec {
+        name: "vip status",
+        arguments: "<account>",
+        summary: "Show VIP terms and configured bonuses.",
+        example: "vip status account",
+    },
+    CommandSpec {
+        name: "vip grant",
+        arguments: "<account> <package> <days> [world|global] [renew|overlap]",
+        summary: "Grant VIP membership.",
+        example: "vip grant account gold 30",
+    },
+    CommandSpec {
         name: "help",
         arguments: "",
         summary: "List commands and their usage.",
@@ -81,10 +106,39 @@ pub fn parse_command(line: &str) -> Option<Result<Command, CommandError>> {
         "panel" => Err(CommandError::PanelUsage),
         "players" => Ok(Command::Players),
         "shutdown" => parse_shutdown(&arguments),
+        "vip" => parse_vip(&arguments),
         "help" => Ok(Command::Help),
         "quit" => Ok(Command::Quit),
         _ => Err(CommandError::Unknown(word.to_owned())),
     })
+}
+
+fn parse_vip(arguments: &[&str]) -> Result<Command, CommandError> {
+    match arguments {
+        ["status", account] => Ok(Command::VipStatus {
+            account: (*account).to_owned(),
+        }),
+        ["grant", account, package, days, rest @ ..] => {
+            let days = days.parse::<NonZeroU32>().map_err(|_| CommandError::VipUsage)?;
+            let (global, overlap) = match rest {
+                [] | ["world"] | ["world", "renew"] => (false, false),
+                ["global"] | ["global", "renew"] => (true, false),
+                ["world", "overlap"] => (false, true),
+                ["global", "overlap"] => (true, true),
+                ["renew"] => (false, false),
+                ["overlap"] => (false, true),
+                _ => return Err(CommandError::VipUsage),
+            };
+            Ok(Command::VipGrant {
+                account: (*account).to_owned(),
+                package: (*package).to_owned(),
+                days,
+                global,
+                overlap,
+            })
+        }
+        _ => Err(CommandError::VipUsage),
+    }
 }
 
 fn parse_shutdown(arguments: &[&str]) -> Result<Command, CommandError> {
@@ -108,6 +162,34 @@ mod tests {
 
     fn parsed(line: &str) -> Result<Command, CommandError> {
         parse_command(line).expect("the line asks for something")
+    }
+
+    #[test]
+    fn vip_commands_validate_days_and_options() {
+        assert!(matches!(
+            parsed("vip grant Nora gold 30"),
+            Ok(Command::VipGrant {
+                global: false,
+                overlap: false,
+                ..
+            })
+        ));
+        assert!(matches!(
+            parsed("vip grant Nora gold 30 global overlap"),
+            Ok(Command::VipGrant {
+                global: true,
+                overlap: true,
+                ..
+            })
+        ));
+        for line in [
+            "vip grant Nora gold 0",
+            "vip grant Nora gold -1",
+            "vip grant Nora gold 30 elsewhere",
+            "vip status",
+        ] {
+            assert_eq!(parsed(line), Err(CommandError::VipUsage));
+        }
     }
 
     #[test]
@@ -177,7 +259,7 @@ mod tests {
             assert!(help.lines().any(|line| line.starts_with(&format!("{name} "))), "{help}");
         }
         assert!(help.contains("shutdown [seconds]"), "{help}");
-        assert!(!help.contains("account"), "{help}");
+        assert!(help.contains("vip status <account>"), "{help}");
     }
 
     #[test]

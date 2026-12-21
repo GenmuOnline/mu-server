@@ -16,6 +16,8 @@ pub enum GenerationError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProfileProblem {
+    #[error("world.required_vip {0:?} is absent from the effective VIP catalog")]
+    RequiredVip(String),
     #[error("protocol {0:?} does not match {NAME}")]
     Protocol(String),
     #[error("per_account is {0}, but {NAME} has only {MAX_CHARACTER_SLOTS} character slots")]
@@ -43,12 +45,21 @@ pub enum ProfileProblem {
 impl Config {
     pub fn load_generation(&self) -> Result<Generation, GenerationError> {
         let path = &self.world.generation;
-        let mut generation = match &self.world.content_settings {
-            Some(settings) => content::load_for_server(path, settings)?,
-            None => content::load(path)?,
-        };
+        let mut generation = content::load_with_vip_profile(
+            path,
+            self.world.content_settings.as_deref(),
+            self.world.vip_profile.as_deref(),
+        )?;
         if generation.protocol == "webzen-1.02i" {
             generation.protocol = NAME.to_owned();
+        }
+        if let Some(required) = &self.world.required_vip
+            && generation.vip.package(required).is_none()
+        {
+            return Err(GenerationError::Incompatible {
+                path: path.join("generation.toml"),
+                problem: ProfileProblem::RequiredVip(required.clone()),
+            });
         }
         self.check_generation(&generation, path)?;
         Ok(generation)

@@ -19,17 +19,10 @@
 **El servidor VIP lo ven todos,** y el que no es VIP se entera después de la contraseña. Pasa lo mismo en OpenMU, con todas las versiones de cliente: el orden es del cliente.
 
 ### VIP
-Un permiso en la cuenta: atributo, valor, desde y hasta (`account_grants` en [`sql/schema_draft.sql`](sql/schema_draft.sql)).
+Un permiso en la cuenta identifica el paquete, el mundo si tiene alcance local y su intervalo de vigencia. V1 lo guarda en [`account_vip_grants`](../../crates/storage/migrations/0009_account_vip_grants.sql).
 
-- Vale para todos los personajes de la cuenta. Al entrar se suma a sus atributos, y se quita solo al vencer.
-- `vip` abre la puerta. La experiencia, la caída u otra ventaja son otros atributos.
-- **Renovación de un mismo paquete.** Cada permiso tiene fecha de inicio. La prueba del esquema en borrador comprueba que renovar un VIP de 30 días antes de su vencimiento da 60 días seguidos con el mismo beneficio. En OpenMU, dos concesiones simultáneas de VIP 1 aportan VIP 2 durante el período que comparten.
-
-```toml
-# worlds/vip.toml: sample data
-name     = "VIP"
-requires = { vip = 1 }
-```
+- Vale para todos los personajes de la cuenta. El permiso de entrada y los bonos se resuelven por separado.
+- **Renovación de un mismo paquete.** Cada permiso tiene fecha de inicio. Renovar un VIP de 30 días antes de su vencimiento da 60 días seguidos con el mismo beneficio. En OpenMU, dos concesiones simultáneas de VIP 1 aportan VIP 2 durante el período que comparten.
 
 ### Beneficios por mundo
 
@@ -51,7 +44,29 @@ Por ejemplo, un perfil 1.02i puede ofrecer solo `gold`, que da XP ×1,20 y acces
 
 PostgreSQL es la fuente de los derechos confirmados. `mu-world` resuelve los efectos vigentes al entrar, al cambiar una concesión, al empezar o vencer un intervalo, al cambiar una condición de la regla o al publicar una revisión. Cada recompensa consulta esa vista y su próximo vencimiento. MUna puede proponer efectos tipados o sus parámetros permitidos. Rust valida su alcance, límite y acumulación, y aplica la recompensa. La presentación del buff depende de los avisos o íconos que soporte el perfil.
 
-La acumulación entre fuentes distintas se define por efecto. Se puede elegir el mayor bono o una combinación con tope. Quedan por acordar los límites, la atribución del botín de grupo, la duración en tiempo real o jugado para cada modalidad y qué pasa si un derecho vence dentro de un mundo que lo exige. El [esquema de `account_grants`](sql/schema_draft.sql) sigue en borrador. La forma persistente y cualquier migración requieren revisión. [Etapas de integración](planes/2026-12-18-muna.md#beneficios-por-mundo)
+La acumulación entre fuentes distintas se define por efecto. Se puede elegir el mayor bono o una suma con tope. Quedan por acordar la atribución del botín de grupo, los efectos que se midan por tiempo jugado y qué pasa si un derecho vence dentro de un mundo que lo exige. [Etapas de integración](planes/2026-12-18-muna.md#beneficios-por-mundo)
+
+#### Configurar y operar el catálogo
+
+En `generation.toml`, en el perfil o en el archivo de ajustes del mundo, la misma lista puede contener tantos paquetes como haga falta. Los valores del ejemplo son porcentajes adicionales sobre la base.
+
+```toml
+[vip]
+experience_stacking = { sum_cap_percent = 50 }
+item_drop_stacking = "max"
+packages = [
+  { key = "gold", name = "Gold", experience_bonus_percent = 20 },
+  { key = "hunter", name = "Hunter", item_drop_bonus_percent = 10 },
+]
+```
+
+`world.vip_profile` selecciona un TOML de perfil relativo al archivo de `mu-world`. `world.content_settings` puede sobrescribir su lista. Si se omite la regla de un efecto, se hereda. El valor inicial es `"max"`. Para abrir un mundo a cualquiera, omití `world.required_vip`. Para exigir un paquete, indicá su clave con `required_vip = "gold"` dentro de `[world]`. También entran las cuentas administradoras con alcance aplicable al mundo.
+
+En la consola local de `mu-world`, `vip grant Nora gold 30` agrega 30 días en ese mundo. Si `gold` ya tiene una vigencia activa o programada en el mismo alcance, el período nuevo empieza cuando termina el último. `vip grant Nora gold 30 global` concede el paquete en los mundos que lo ofrecen. Cuando coinciden una renovación global y una del mundo para el mismo paquete, los dos períodos conservan sus fechas y cuentan como un solo aporte al bono. Para que una concesión sume aparte, usá `vip grant Nora gold 30 world overlap` y habilitá `allow_overlap = true` en ese paquete.
+
+`vip status Nora` muestra los períodos activos y programados que aplican al mundo, además de los bonos que resultan de los paquetes vigentes. Los períodos se guardan en PostgreSQL y se evalúan con un inicio incluyente y un fin excluyente. Cada día concedido equivale a 24 horas.
+
+V1 controla el ingreso y permite consultar los bonos calculados desde la consola. La aplicación de los bonos a las recompensas, los avisos durante la partida y la integración con MUna están en V2 y V3.
 
 ### A futuro: canal con tiempo
 Usa el mismo permiso, así que **no hay que rehacer nada**. Se agregan dos cosas:
