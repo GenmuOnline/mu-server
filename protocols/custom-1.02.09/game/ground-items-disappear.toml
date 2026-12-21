@@ -1,0 +1,30 @@
+message = "GroundItemsDisappear"
+direction = "server-to-client"
+header = "C2"
+code = 0x21
+status = "verified"
+sent_when = "Uno o más objetos salen del piso o de la vista."
+effect = "El cliente retira los objetos identificados por sus claves de piso."
+evidence = ["main.exe 0x4e3849", "MuRet FloorItems.cpp ReadFloorItemsDelete"]
+
+[[field]]
+at = 4
+type = "u8"
+name = "count"
+
+[[field]]
+at = 5
+type = "list"
+name = "items"
+count = "count"
+stride = 2
+
+  [[field.each]]
+  at = 0
+  type = "u16-be"
+  name = "key"
+
+[[example]]
+source = "Ejemplo construido desde los campos que lee el cliente."
+bytes = "C2 00 07 21 01 01 23"
+value = { items = [{ key = 291 }] }

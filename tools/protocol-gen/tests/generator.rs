@@ -94,6 +94,30 @@ fn rejects_two_messages_with_the_same_code_and_direction() {
 }
 
 #[test]
+fn manual_server_messages_can_share_a_code_only_with_distinct_exact_lengths() {
+    let tree = Tree::new("manual-lengths").unwrap();
+    let manual = |name, length| {
+        message(
+            name,
+            7,
+            &format!("manual = true\nexact_length = true\nlength = {length}\n"),
+        )
+        .replace("client-to-server", "server-to-client")
+    };
+    tree.message("one.toml", &manual("One", 4)).unwrap();
+    tree.message("two.toml", &manual("Two", 5)).unwrap();
+    assert!(run(&tree.root, Mode::Write).is_ok());
+    tree.message("two.toml", &manual("Two", 4)).unwrap();
+    assert!(failure(&tree).contains("share a code and a direction"));
+    tree.message(
+        "two.toml",
+        &manual("Two", 5).replace("exact_length = true", "exact_length = false"),
+    )
+    .unwrap();
+    assert!(failure(&tree).contains("share a code and a direction"));
+}
+
+#[test]
 fn rejects_an_example_whose_bytes_do_not_match_its_value() {
     let tree = Tree::new("example").unwrap();
     let body = field(3, "u8", "level")

@@ -7,7 +7,7 @@ use crate::Database;
 use crate::characters::tests::{account, create};
 
 // SQLx refuses to start an existing installation if a released migration changes.
-const RELEASED: [(i64, &str); 6] = [
+const RELEASED: [(i64, &str); 7] = [
     (
         1,
         "2c3cfb59c96bfcd2b79a1a489f61fbf912521cc5afa14689a276e1468223275f6d65338eb3e36ae50bd9cc36c6c62173",
@@ -31,6 +31,10 @@ const RELEASED: [(i64, &str); 6] = [
     (
         6,
         "fc4b90d2e888aa53002922ed55d2a91f3751d6c85e23439003ca50bec4242e8aecb7116c9ad6510c94a1ac8d23692a69",
+    ),
+    (
+        7,
+        "5af4a25b250a1d6ab0a68a068d124a529382423d3a381ab1cdc70ccd76b1e3a8424ed6211dc72887799f754e68cd7544",
     ),
 ];
 
@@ -99,4 +103,30 @@ async fn an_upgrade_preserves_out_of_range_items_and_can_retry_after_correction(
         .await
         .expect("migration retry while the original pool is still open")
         .unwrap();
+}
+
+#[sqlx::test]
+async fn a_ground_item_has_a_world_run_and_cell_instead_of_a_character(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "floorowner").await;
+    let character = create(&database, owner, "Floorowner", 5).await;
+    sqlx::query("INSERT INTO worlds (id, name, address, port, max_players, run_id) VALUES (0, 'A', 'x', 1, 1, gen_random_uuid())")
+        .execute(&database.pool).await.unwrap();
+    sqlx::query("INSERT INTO items (character_id, location, slot, definition, level, durability) VALUES ($1, 'inventory', 0, 'kris', 0, 1)")
+        .bind(character.id.0).execute(&database.pool).await.unwrap();
+    sqlx::query("UPDATE items SET character_id = NULL, location = 'ground', slot = NULL, ground_world_id = 0, ground_run_id = (SELECT run_id FROM worlds WHERE id = 0), ground_map = 0, ground_x = 130, ground_y = 130")
+        .execute(&database.pool).await.unwrap();
+    assert!(
+        sqlx::query("UPDATE items SET character_id = $1")
+            .bind(character.id.0)
+            .execute(&database.pool)
+            .await
+            .is_err()
+    );
+    assert!(
+        sqlx::query("UPDATE items SET ground_run_id = NULL")
+            .execute(&database.pool)
+            .await
+            .is_err()
+    );
 }

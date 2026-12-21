@@ -1,0 +1,23 @@
+message = "PickUpResult"
+direction = "server-to-client"
+header = "C1"
+code = 0x22
+encrypted = true
+length = 11
+exact_length = true
+manual = true
+status = "verified"
+sent_when = "El servidor resuelve un pedido de recoger un ítem."
+effect = "El resultado es la posición de inventario, o FF si se rechazó; siguen siete bytes del ítem, o ceros al rechazar. FE identifica ZenBalance y no es una respuesta de recogida."
+evidence = ["MyDLL clean-mydll/src/game/items/ground_items.cpp:108-167", "MuRet Client/src/game/Protocol/Items/FloorItems.cpp"]
+
+[[field]]
+at = 3
+type = "u8"
+name = "result"
+
+[[field]]
+at = 4
+type = "bytes"
+name = "item"
+length = 7

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT run_id IS NOT DISTINCT FROM $2 AS \"valid!\" FROM worlds WHERE id = $1 AND last_seen_at IS NOT NULL FOR SHARE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "valid!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int2",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "58f94c6fbc462e9af1a8e1e7d30931bdd30b5085f31754bf26d980b43a6680bd"
+}

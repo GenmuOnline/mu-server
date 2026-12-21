@@ -1,0 +1,114 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT items.definition, items.level, items.durability, items.ground_map AS \"map!\", items.ground_x AS \"x!\", items.ground_y AS \"y!\", item_options.definition AS \"option_definition?\", item_options.rank AS \"option_rank?\"\n           FROM items LEFT JOIN item_options ON item_options.item_id = items.id\n           WHERE items.id = $1 AND items.location = 'ground' AND items.ground_world_id = $2 AND items.ground_run_id = $3\n           ORDER BY item_options.definition",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "definition",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "definition"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "level",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "level"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "durability",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "durability"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "map!",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "ground_map"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "x!",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "ground_x"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "y!",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "items",
+            "name": "ground_y"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "option_definition?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "item_options",
+            "name": "definition"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "option_rank?",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "item_options",
+            "name": "rank"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "2ecec0cf3d4e9398492e9186f68991e6fb2a5d0cdea068a8dbf22cac4a787908"
+}

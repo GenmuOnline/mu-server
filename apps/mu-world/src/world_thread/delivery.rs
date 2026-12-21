@@ -1,8 +1,11 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 
-use game::{Cell, Direction, Fact, PlayerId, World};
+use game::{Cell, Direction, Fact, GroundSighting, PlayerId, World};
 use protocol::profiles::WriteError;
+use protocol::profiles::custom_1_02_09::game::{
+    GroundItemsAppear, GroundItemsAppearItem, GroundItemsDisappear, GroundItemsDisappearItem,
+};
 use protocol::{Packet, TextEncoding};
 use runtime::OutboxBatch;
 use tracing::warn;
@@ -40,14 +43,20 @@ impl Recipient<'_> {
 /// Each batch borrows the connection that was active when the turn began.
 pub(super) struct Deliveries<'a> {
     clients: &'a BTreeMap<PlayerId, Client>,
+    ground_items: &'a BTreeMap<u128, [u8; 7]>,
     encoding: TextEncoding,
     recipients: HashMap<PlayerId, Recipient<'a>>,
 }
 
 impl<'a> Deliveries<'a> {
-    pub(super) fn new(clients: &'a BTreeMap<PlayerId, Client>, encoding: TextEncoding) -> Self {
+    pub(super) fn new(
+        clients: &'a BTreeMap<PlayerId, Client>,
+        ground_items: &'a BTreeMap<u128, [u8; 7]>,
+        encoding: TextEncoding,
+    ) -> Self {
         Self {
             clients,
+            ground_items,
             encoding,
             recipients: HashMap::new(),
         }
@@ -68,11 +77,14 @@ impl<'a> Deliveries<'a> {
 
     pub(super) fn queue(&mut self, world: &World, facts: Vec<Fact>, newcomer: Option<PlayerId>) {
         let clients = self.clients;
+        let ground_items = self.ground_items;
         let encoding = self.encoding;
         let mut previous = None;
         for fact in facts {
             let to = match &fact {
                 Fact::Appeared { to, .. }
+                | Fact::GroundAppeared { to, .. }
+                | Fact::GroundDisappeared { to, .. }
                 | Fact::Disappeared { to, .. }
                 | Fact::Walking { to, .. }
                 | Fact::Turned { to, .. } => *to,
@@ -81,6 +93,10 @@ impl<'a> Deliveries<'a> {
             let Some(recipient) = self.recipient(to) else {
                 continue;
             };
+            if let Some(packets) = ground_packets(&fact, ground_items) {
+                recipient.queue(packets);
+                continue;
+            }
             let movement = observer_movement(&fact);
             if let Some((last, packet)) = &previous
                 && movement == Some(*last)
@@ -103,6 +119,46 @@ impl<'a> Deliveries<'a> {
     }
 }
 
+fn ground_packets(fact: &Fact, items: &BTreeMap<u128, [u8; 7]>) -> Option<Vec<Result<Packet, WriteError>>> {
+    match fact {
+        Fact::GroundAppeared {
+            items: visible, new, ..
+        } => Some(ground_appearances(visible, *new, items)),
+        Fact::GroundDisappeared { keys, .. } => {
+            let entries: Vec<_> = keys.iter().map(|&key| GroundItemsDisappearItem { key }).collect();
+            Some(
+                entries
+                    .chunks(255)
+                    .map(|chunk| GroundItemsDisappear { items: chunk.to_vec() }.write())
+                    .collect(),
+            )
+        }
+        _ => None,
+    }
+}
+
+fn ground_appearances(
+    visible: &[GroundSighting],
+    new: bool,
+    items: &BTreeMap<u128, [u8; 7]>,
+) -> Vec<Result<Packet, WriteError>> {
+    let entries: Vec<_> = visible
+        .iter()
+        .filter_map(|sighting| {
+            Some(GroundItemsAppearItem {
+                key: sighting.key | if new { 0x8000 } else { 0 },
+                x: sighting.cell.x,
+                y: sighting.cell.y,
+                item: items.get(&sighting.item)?.to_vec(),
+            })
+        })
+        .collect();
+    entries
+        .chunks(255)
+        .map(|chunk| GroundItemsAppear { items: chunk.to_vec() }.write())
+        .collect()
+}
+
 // After reattachment the walker sees a new connection index, but observers keep the original one.
 fn observer_movement(fact: &Fact) -> Option<(PlayerId, Cell, Direction)> {
     match *fact {
@@ -113,5 +169,40 @@ fn observer_movement(fact: &Fact) -> Option<(PlayerId, Cell, Direction)> {
             facing,
         } if to != who => Some((who, target, facing)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn newly_dropped_items_use_the_creation_bit_and_existing_items_do_not() {
+        let visible = [GroundSighting {
+            key: 42,
+            cell: Cell { x: 10, y: 11 },
+            item: 7,
+        }];
+        let items = BTreeMap::from([(7, [1; 7])]);
+        let new = ground_appearances(&visible, true, &items).remove(0).unwrap();
+        let existing = ground_appearances(&visible, false, &items).remove(0).unwrap();
+        assert_eq!(&new.as_bytes()[5..7], &[0x80, 42]);
+        assert_eq!(&existing.as_bytes()[5..7], &[0, 42]);
+    }
+
+    #[test]
+    fn ground_sightings_split_at_the_wire_count_limit() {
+        let visible: Vec<_> = (0..256)
+            .map(|key| GroundSighting {
+                key,
+                cell: Cell { x: 10, y: 11 },
+                item: 7,
+            })
+            .collect();
+        let items = BTreeMap::from([(7, [1; 7])]);
+        let packets = ground_appearances(&visible, false, &items);
+        assert_eq!(packets.len(), 2);
+        assert_eq!(packets[0].as_ref().unwrap().as_bytes()[4], 255);
+        assert_eq!(packets[1].as_ref().unwrap().as_bytes()[4], 1);
     }
 }

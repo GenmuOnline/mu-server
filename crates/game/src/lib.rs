@@ -2,6 +2,7 @@
 #![deny(missing_docs)]
 
 mod cell;
+mod ground;
 pub mod inventory;
 pub mod items;
 mod terrain;
@@ -10,8 +11,12 @@ mod walk;
 mod world;
 
 pub use cell::{Cell, Direction};
+pub use ground::GroundIndex;
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 pub use terrain::Terrain;
-pub use view::{Fact, Sighting, VisibilityUpdate};
+pub use view::{Fact, GroundSighting, Sighting, VisibilityUpdate};
 pub use walk::Path;
-pub use world::{Arrival, ClassKey, EnterError, Location, MapNumber, MapRules, PlayerId, RelocateError, World};
+pub use world::{
+    Arrival, ClassKey, EnterError, GroundDropReservation, GroundPickupReservation, Location, MapNumber, MapRules,
+    PlayerId, RelocateError, World,
+};
