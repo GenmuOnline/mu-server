@@ -10,7 +10,7 @@
 
 **Diseño aprobado.** [Servidor](../2026-12-15-servidor-rust-design.md) · [Ítems](../items.md) · [Base de datos](../base-de-datos.md) · [Caídas y pruebas](../caidas-y-respaldos.md) · [Reconexión](../reconexion.md) · [Errores 1 a 3 y 6](../errores-del-1.02i.md) · [Paquetes](../paquetes.md).
 
-**Estado.** Los PR #94 a #98 integraron en `main` el guardado de posición, la salida, la reconexión y la recuperación. Se comprobaron [el traspaso entre mundos y un minuto sin base con 3000 personajes](../evidencia/etapa-3.md#dos-mundos-y-una-misma-cuenta). Se probó la confirmación de apagado y se midieron los dos primeros vencimientos. Se incorporaron el catálogo, las transacciones, el equipo por clase y mundo y los [movimientos de inventario](../evidencia/movimiento-de-items.md). Sigue la tarea 13, tirar y levantar objetos. Sigue abierta la [prueba de Windows de la etapa 2](../evidencia/etapa-2-windows.md).
+**Estado.** Los PR #94 a #98 integraron en `main` el guardado de posición, la salida, la reconexión y la recuperación. Se comprobaron [el traspaso entre mundos y un minuto sin base con 3000 personajes](../evidencia/etapa-3.md#dos-mundos-y-una-misma-cuenta). Se probó la confirmación de apagado y se midieron los dos primeros vencimientos. Se incorporaron el catálogo, las transacciones, el equipo por clase y mundo y los [movimientos de inventario](../evidencia/movimiento-de-items.md). Los PR #130 a #133 integraron en `main` los objetos del piso, la interacción con NPC, las tiendas y el baúl. La etapa sigue en ramas de revisión. Sigue abierta la [prueba de Windows de la etapa 2](../evidencia/etapa-2-windows.md).
 
 ## Orden y alcance
 
@@ -191,8 +191,20 @@ Cada tarea incluye los mensajes de `protocols/custom-1.02.09/game/`, el registro
 - [x] Corregir el transporte del Zen del baúl (`81`): el cliente lo manda en claro y el perfil lo leía como C3. Los pedidos C1 se prueban con bytes del cliente, ajenos a nuestro escritor. [Lectura del cliente y ensayo del operador](../evidencia/etapa-3.md#zen-del-baúl-81).
 - [x] Enviar el aviso configurable `0x645` o `0x646` después del rechazo de un retiro de Zen o de un ítem por comisión impagable o bloqueo. Las pruebas TCP comprueban el orden y que el rechazo no genera un recibo de baúl. Para `custom-1.02.09`, se leyó el comportamiento en el GameServer decompilado y se tomaron los textos del archivo del repack que se infiere que carga. Los avisos no se observaron con el cliente original. [Evidencia de los avisos](../evidencia/etapa-3.md#avisos-del-retiro-0x645-0x646).
 
-- [ ] Incorporar en `crates/storage/src/vaults.rs` la elección por cuenta, la creación al abrir y el saldo y clave por baúl. Contrastar el selector de baúles adicionales y el control de acceso con el cliente. Validar la grilla en `game`.
-- [ ] Probar un baúl nuevo y otro cuya lectura falla. Solo el primero se puede crear. Mover entre mochila y baúl en una transacción, también para zen. Comprobar denegación por clave, separación entre cuentas, persistencia del baúl elegido y aislamiento de los saldos entre principal y extras.
+Cada baúl nuevo empieza sin PIN. El jugador puede establecer uno para proteger los retiros o quitarlo con la autorización correspondiente. Al abrir un baúl bloqueado, el jugador ve sus ítems y su saldo. Puede depositar ítems o Zen, y necesita desbloquear el baúl con su PIN para retirar cualquiera de los dos. [Apertura del baúl](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/reconstructed/win32-vc6/DSProtocol.cpp#L1008-L1031) · [Retiros de ítems](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/reconstructed/win32-vc6/protocol.cpp#L2799-L2815) · [Transferencias de Zen](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/reconstructed/win32-vc6/protocol.cpp#L5657-L5695)
+
+En `[vaults]`, `withdrawal_fee_zen` fija por mundo la tarifa en Zen para retirar un ítem o Zen. Cero permite retirar gratis, incluso si ambos saldos están en cero al retirar un ítem. Un mundo también puede elegir una [regla MUna](../comision-de-baul.md) para cotizar cada retiro. Si omite ambos ajustes, conserva la fórmula por nivel y PIN. Los depósitos son gratis. El [plan de la comisión](2026-12-21-comision-de-baul.md#2-integrar-la-cotización-en-mu-server) registra la prueba manual pendiente con tarifa fija y con MUna.
+
+- [x] Elegir el baúl por cuenta, crear el baúl faltante al abrirlo y guardar el saldo y el PIN de cada baúl en `storage`.
+- [x] Validar la grilla en `game`.
+- [x] Distinguir un baúl nuevo de uno cuya lectura falla. Solo el primero se puede crear.
+- [x] Confirmar en una transacción cada transferencia de Zen o ítems entre mochila y baúl, junto con el cobro cuando corresponde.
+- [ ] Detener el proceso antes y después de confirmar cada tipo de transferencia del baúl y verificar identidad, ubicación, historial y saldos al reiniciar.
+- [x] Denegar retiros del baúl bloqueado hasta verificar su PIN.
+- [x] Separar los baúles de distintas cuentas y conservar el baúl seleccionado al reconectar.
+- [x] Mantener separados los saldos del baúl principal y de los adicionales. Una prueba TCP deposita Zen en el baúl 1 y verifica en PostgreSQL que solo cambió el saldo de ese baúl.
+- [ ] Contrastar el selector de baúles adicionales y el control de acceso con el cliente original.
+- [ ] Completar el [recorrido del baúl con dos clientes originales en Windows](../evidencia/etapa-3-windows.md#recorrido-visual-y-persistencia).
 
 ### 17. Comerciar entre dos jugadores
 
