@@ -26,7 +26,7 @@ La generación aporta la regla base. El perfil de juego puede ajustar sus valore
 | Grupo | El personaje premiado y quienes pertenezcan a su grupo al intentar recoger. Si juega solo, la prioridad es individual | Cualquier personaje elegible |
 | Público | Cualquier personaje elegible desde que aparece. La prioridad es de 0 segundos | Cualquier personaje elegible |
 
-La vida total debe ser positiva y la prioridad puede ir de cero hasta la vida total. En los modos individual y de grupo, igualar prioridad y vida total mantiene la exclusividad hasta que desaparece. Los permisos de recogida se verifican junto con las condiciones del mundo y del inventario.
+La vida total debe ser positiva y la prioridad puede ir de cero hasta la vida total. Al cargar cada capa se comprueba que el reloj admita el doble de cada plazo, con el mismo margen que para los ítems tirados al piso. Si un valor excede ese límite, el error indica archivo, línea, campo y valor, aunque otra capa lo reemplace. En los modos individual y de grupo, igualar prioridad y vida total mantiene la exclusividad hasta que desaparece. Los permisos de recogida se verifican junto con las condiciones del mundo y del inventario.
 
 Los ítems normales y Excelentes usan 30 y 60 segundos en el perfil 1.02i, salvo que se configure una regla para los Excelentes o para un ítem especial. Después de resolver los ajustes de generación, perfil y mundo, la regla de una definición especial, identificada por su clave de catálogo, tiene prioridad para los plazos que declare. Los demás se toman de la regla Excelente si corresponde y luego de la regla general. Una combinación inválida se rechaza antes de poner el mundo en servicio.
 

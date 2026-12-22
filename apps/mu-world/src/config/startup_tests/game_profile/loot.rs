@@ -3,6 +3,18 @@ use super::{
 };
 
 #[test]
+fn refuses_loot_deadlines_the_clock_cannot_reach() {
+    let scratch = Scratch::new("loot-clock");
+    for table in ["loot", "loot.excellent", "loot.items.kris"] {
+        for field in ["lifetime_seconds", "priority_seconds"] {
+            let settings = format!("[{table}]\n{field} = {}", i64::MAX);
+            let world = with_settings(example_config(), &scratch, &settings);
+            refuses(&world, &["world-settings.toml:2", &format!("{table}.{field}"), "clock"]);
+        }
+    }
+}
+
+#[test]
 fn profile_lifetime_overrides_the_generation() {
     let scratch = Scratch::new("general-lifetimes");
     let world = generation_copy(&scratch);

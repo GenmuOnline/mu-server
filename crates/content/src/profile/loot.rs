@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use game::items::{ItemCatalog, ItemInstance, ItemKey, OptionKind};
 use serde::{Deserialize, Deserializer, de};
@@ -249,10 +249,10 @@ impl LootPolicy {
 impl PeriodDraft {
     fn apply(&mut self, source: &Source, field: &str, layer: PeriodLayer) -> Result<(), ContentError> {
         if let Some(priority) = layer.priority_seconds {
-            self.priority = Some(Setting::new(source, priority, format!("{field}.priority_seconds")));
+            self.priority = Some(checked_period(source, priority, format!("{field}.priority_seconds"))?);
         }
         if let Some(lifetime) = layer.lifetime_seconds {
-            let setting = Setting::new(source, lifetime, format!("{field}.lifetime_seconds"));
+            let setting = checked_period(source, lifetime, format!("{field}.lifetime_seconds"))?;
             if setting.value == 0 {
                 return Err(setting.error("must be positive, got 0"));
             }
@@ -260,6 +260,18 @@ impl PeriodDraft {
         }
         Ok(())
     }
+}
+
+fn checked_period(source: &Source, seconds: Spanned<u64>, field: String) -> Result<Setting<u64>, ContentError> {
+    let setting = Setting::new(source, seconds, field);
+    let duration = Duration::from_secs(setting.value);
+    if Instant::now().checked_add(duration.saturating_mul(2)).is_none() {
+        return Err(setting.error(&format!(
+            "exceeds the clock's supported duration, got {}",
+            setting.value
+        )));
+    }
+    Ok(setting)
 }
 
 struct Periods<'a> {
