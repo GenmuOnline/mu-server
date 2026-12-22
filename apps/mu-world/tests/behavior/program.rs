@@ -73,6 +73,7 @@ pub(super) fn spawn_updating(
         .arg("--config")
         .arg(&config)
         .env_remove(DATABASE_VARIABLE)
+        .env_remove("MU_JOINT_RUN_FILE")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -163,6 +164,15 @@ fn same_named_launches_keep_their_own_configuration() {
         fs::read_to_string(second_path).expect("reread second configuration"),
         second_config
     );
+}
+
+#[test]
+fn launches_on_different_threads_get_separate_directories() {
+    let first = std::thread::spawn(|| spawn("shared-label", None, config_text));
+    let second = spawn_updating("shared-label", None, "ask", config_text);
+    let first = first.join().expect("launch on another thread");
+
+    assert_ne!(first.scratch, second.scratch);
 }
 
 #[sqlx::test]
