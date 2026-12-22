@@ -230,6 +230,16 @@ Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas ór
 
 **Referencia para las tareas 4 a 6.** Emanuel declaró el 2026-12-22 que la referencia es el proceso que atendió la captura C. En la [carga inicial reconstruida](../evidencia/etapa-4.md#contraste-de-instalaciones), D coincide en 27 de 27 pares de clave y tipo de C y la copia de la VM (V) en 0 de 27. Por eso usamos `Monster.txt` y `MonsterSetBase.txt` del [paquete extraído D](../evidencia/etapa-4.md#procedencia-de-los-datos). El contraste no certifica todo el catálogo ni las posiciones u orientaciones de D:295–303.
 
+**Decisiones de juego que Emanuel debe aprobar.** Las tres siguen pendientes. Las pruebas que dicen «con la propuesta» usan la opción del coordinador.
+
+| Tema | Propuesta del coordinador | Alternativas |
+|---|---|---|
+| Superposición al nacer | Permitirla como en el 1.02i: las 135 altas de D:295–303 comparten nueve celdas | Cambiar solo las posiciones conserva las claves pero puede cambiar la vista. Dejar una por fila quita 126 altas y solo coinciden 7 de los 27 pares de C |
+| Orientación `FE` | Conservar el byte al importar y enviar `E0` en P01 como el original si la orientación no cambió | Normalizar a 6 para usar `Direction` y enviar `60`. Cambia el ángulo guardado, aunque sea equivalente módulo 360° |
+| Reserva compartida | Borrar el bit `02` cuando el primero reserva otro destino, aunque queden monstruos, como en el 1.02i | Contar las reservas y mantener `02` hasta que salga el último. Cambia cuándo vuelve a estar disponible la celda |
+
+Ver [nacimiento y reserva](../evidencia/etapa-4.md#nacimiento-y-reserva-de-celdas) y [efecto sobre las claves](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L156). Cada diferencia que se elija se anota con su prueba en [differences.md](../../differences.md) en el PR que la implemente.
+
 ### 4. Cargar monstruos y apariciones
 
 **Archivos.** `crates/content/src/{monsters.rs,spawns.rs}`. `crates/content/examples/import_monsters.rs`. `generations/season-1/content/{monsters.toml,spawns.toml}`. `crates/game/src/monster.rs`.
@@ -253,11 +263,19 @@ Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas ór
 
 **Archivos.** `crates/game/src/{monster.rs,world.rs,view.rs}`. `protocols/custom-1.02.09/game/monsters-appear.toml`. `apps/mu-world/src/world_thread/monsters.rs`.
 
-**Interfaz.** `MonsterId` es una clave de `slotmap`. `World::set_monsters(kinds, spawns, dice) -> bool` los ubica al arrancar en una celda libre de su área. `Fact::MonstersAppeared { to, monsters }`. La salida de la vista usa el `ObjectsDisappear` que ya existe. `mu-world` reserva los números de objeto de los monstruos por debajo de los de jugadores, como en la captura.
+**Interfaz.** `MonsterId` es una clave de `slotmap`. `World::set_monsters(kinds, spawns, dice) -> bool` ubica los monstruos al arrancar. `mu-world` reserva sus números de objeto por debajo de los de jugadores. El alta usa `Fact::MonstersAppeared { to, monsters }` y la salida de la vista, `ObjectsDisappear`.
 
-- [ ] Los bytes de `monsters-appear` salen de la captura. Un jugador que entra a la vista de un monstruo lo recibe una vez, y recibe su salida al alejarse.
-- [ ] Ningún monstruo nace en una celda bloqueada, de zona segura u ocupada por otro monstruo.
-- [ ] Con 300 monstruos en un mapa, un jugador recibe los que están a la vista repartidos en los mensajes que hagan falta, sin pasar el tope del paquete.
+**Nacimiento.** En las disposiciones 1 y 3 se parte del inicio de la fila y se prueban hasta 100 pares de coordenadas. Por eje se toma `inicio + r % máx(1, fin − inicio)`. El selector del 1.02i descarta los bits 1, 4 y 8 y admite el 2 (ocupación). Si falla, deja las coordenadas intactas. Al arrancar se informa el error y se instala igual la especie válida en la celda que quedó ([F128](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L189)).
+
+**Vista.** Jugadores, monstruos, invocaciones, NPC e ítems comparten 75 lugares en la vista directa del jugador. Primero se recorren los ítems y después los demás objetos, cada lista por índice creciente. Cada par nuevo de índice y tipo ocupa el primer hueco. Una lista llena conserva las altas anteriores. Para cada objeto salvo ítems se intenta además anotar al observador en la lista inversa del observado ([admisión de P01, P41 y P43](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L85-L86)).
+
+- [ ] Con la propuesta de superposición, [D:295–303](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L214-L226) da 15 altas por celda, 135 en total. Los ejes invertidos de D:298 y D:299 dejan una sola opción: (92,127) y (89,127), respectivamente.
+- [ ] Con 100 pares de restos (0,0), el Hound de [D:326](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L238) agota los intentos. Al arrancar se informa el fallo y queda en (8,11), que pasa de `04` a `06`. Distinguirlo de la reaparición de [F09](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L196): sigue muerto y espera otro período completo.
+- [ ] `monsters-appear` reproduce los bytes de [P01, captura #20](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L88): cabecera `C2`, código `13`, claves `02B4` y `02B5`. Repetir el [par de índice y tipo](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L85) no genera otra alta. Al alejarse, el jugador recibe la salida.
+- [ ] Con la propuesta para `FE` y sin otra escritura de dirección, `Dir << 4` deja `E0` en el byte +10 del registro interno y +12 del cable. Para el modelo ordinario se deducen 585° frente a 225° con `60`. No se comprobó en pantalla ([F128 y P01](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L228-L232)).
+- [ ] Con la vista vacía y 300 monstruos ordinarios elegibles, entran los primeros 75 por índice. [P01](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L35) mide `5 + 12n` bytes internos y `5 + 16n` en el cable: [905 y 1205](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L614). Fragmentar el envío no admite más monstruos.
+- [ ] Con un ítem elegible en la misma pasada entran el ítem y los [primeros 74 monstruos](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L86): P01 de 893/1189 bytes (interno/cable). [P43](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L99) va aparte: 13/16 con un ítem común y 14/16 si en su lugar hay una pila de Zen.
+- [ ] Si 21 jugadores admiten al mismo monstruo, su [lista inversa](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L85-L86) inicialmente vacía registra a los primeros 20. El jugador 21 conserva el alta directa.
 
 ### 6. Hacerlos deambular
 
