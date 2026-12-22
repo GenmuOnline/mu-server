@@ -19,6 +19,7 @@ experience.monster_multiplier = 2.0
 "#;
 const REPACK_CHANCE: f64 = 30.0 / 70.0;
 const PROFILE: &str = "profiles/repack-1.02i.toml";
+const MANIFEST: &str = "name = 'season-1'\nprotocol = 'custom-1.02.09'\n";
 const EXPERIENCE: &str = "[rewards.experience]\nmonster_multiplier = 5.0\n";
 const CHANCE: &str = "[rewards.loot.monsters]\ncommon_chance_multiplier = 1.5\n";
 const RATES: &str = "
@@ -28,6 +29,32 @@ monster_multiplier = 5.0
 common_chance_multiplier = 1.5
 zen_amount_multiplier = 1.0
 ";
+
+#[test]
+fn partial_profile_and_world_keep_unmodified_generation_rates_and_periods() {
+    let scratch = Scratch::new("partial-overrides");
+    let world = generation_copy(&scratch);
+    scratch.write(
+        "generation.toml",
+        &format!(
+            "{MANIFEST}rewards.experience.monster_multiplier = 7.0\n\
+             [rewards.loot.monsters]\ncommon_chance_multiplier = 0.25\nzen_amount_multiplier = 3.5\n\
+             [loot]\naccess = 'individual'\npriority_seconds = 12\nlifetime_seconds = 80"
+        ),
+    );
+    scratch.write(
+        PROFILE,
+        "rewards.loot.monsters.common_chance_multiplier = 0.5\nloot.priority_seconds = 17",
+    );
+    let world = with_settings(
+        world,
+        &scratch,
+        "rewards.experience.monster_multiplier = 9.0\nloot.access = 'group'",
+    );
+    let generation = world.load_generation().expect("partial overrides");
+    assert_rates(&generation, [9.0, 0.5, 3.5]);
+    assert_eq!(periods(&generation, "kris", false), policy(LootAccess::Group, 17, 80));
+}
 
 #[test]
 fn a_world_overrides_rates_per_field_without_changing_another_world() {
@@ -739,6 +766,26 @@ fn with_settings(mut config: Config, scratch: &Scratch, text: &str) -> Config {
     config
 }
 
+#[test]
+fn the_generation_rejects_positional_lists() {
+    let scratch = Scratch::new("manifest-lists");
+    let world = generation_copy(&scratch);
+    for (field, list) in rates::LISTS.into_iter().chain(loot::LISTS) {
+        scratch.write("generation.toml", &format!("{MANIFEST}{field} = {list}"));
+        refuses(&world, &["generation.toml:3", field, "table"]);
+    }
+}
+
+#[test]
+fn the_profile_rejects_positional_lists() {
+    let scratch = Scratch::new("profile-lists");
+    let world = generation_copy(&scratch);
+    for (field, list) in rates::LISTS.into_iter().chain(loot::LISTS) {
+        scratch.write(PROFILE, &format!("{field} = {list}"));
+        refuses(&world, &[&format!("{PROFILE}:1"), field, "table"]);
+    }
+}
+
 fn refuses(config: &Config, details: &[&str]) {
     let Err(error) = config.load_generation() else {
         panic!("invalid game rules accepted");
@@ -771,7 +818,9 @@ fn loot(config: &Config, key: &str, excellent: bool) -> (LootAccess, Duration, D
 }
 
 fn periods(generation: &Generation, key: &str, excellent: bool) -> (LootAccess, Duration, Duration) {
-    let rule = generation.game_rules().loot.for_item(&item(key, excellent));
+    let item = item(key, excellent);
+    generation.items().validate_instance(&item).expect("valid weapon");
+    let rule = generation.game_rules().loot.for_item(&item);
     (rule.access(), rule.priority(), rule.lifetime())
 }
 
@@ -783,7 +832,7 @@ fn item(key: &str, excellent: bool) -> ItemInstance {
     let mut item = ItemInstance {
         definition: ItemKey(key.to_owned()),
         level: 0,
-        durability: 20,
+        durability: 18,
         options: Default::default(),
     };
     if excellent {

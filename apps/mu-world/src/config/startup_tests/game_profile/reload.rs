@@ -16,11 +16,9 @@ fn reload_enabling_excellent_applies_the_excellent_lifetime() {
         .items()
         .validate_instance(&item("kris", true))
         .expect("reloaded catalog admits Excellent Kris");
-    let mut axe = item("small_axe", true);
-    axe.durability = 18;
     generation
         .items()
-        .validate_instance(&axe)
+        .validate_instance(&item("small_axe", true))
         .expect("second Excellent weapon");
     assert_eq!(periods(&generation, "kris", true), policy(LootAccess::Group, 0, 120));
 }
@@ -88,8 +86,48 @@ fn rejected_reload_preserves_earlier_item_periods() {
         error.to_string().contains("loot.items.small_axe.priority_seconds"),
         "{error}"
     );
-    assert!(generation.items().validate_instance(&item("kris", true)).is_err());
-    assert_eq!(periods(&generation, "kris", true), policy(LootAccess::Group, 0, 60));
+    let unavailable = item("kris", true);
+    assert!(generation.items().validate_instance(&unavailable).is_err());
+    let retained = generation.game_rules().loot.for_item(&unavailable);
+    assert_eq!(
+        (retained.access(), retained.priority(), retained.lifetime()),
+        policy(LootAccess::Group, 0, 60)
+    );
+}
+
+#[test]
+fn a_compatible_reload_after_the_first_rule_fails_enables_the_second_weapon() {
+    let scratch = Scratch::new("first-rule-reload");
+    let mut generation = ordinary_weapons(
+        &scratch,
+        "[loot.excellent]\nlifetime_seconds = 30\n[loot.items.kris]\npriority_seconds = 60\n[loot.items.small_axe]\npriority_seconds = 10",
+    );
+    let full = example_config().world.generation.join("content/items.toml");
+    let error = generation.reload_items(&full).expect_err("incompatible Kris periods");
+    assert!(
+        error.to_string().contains("loot.items.kris.priority_seconds"),
+        "{error}"
+    );
+    let compatible = std::fs::read_to_string(full)
+        .expect("catalog")
+        .replacen(", \"excellent\"", "", 1);
+    scratch.write("compatible.toml", &compatible);
+    generation
+        .reload_items(&scratch.0.join("compatible.toml"))
+        .expect("enable only Excellent axe");
+    assert!(
+        !generation
+            .items()
+            .get("kris")
+            .expect("Kris")
+            .options
+            .contains(&OptionKind::Excellent)
+    );
+    assert_eq!(periods(&generation, "kris", false), policy(LootAccess::Group, 60, 60));
+    assert_eq!(
+        periods(&generation, "small_axe", true),
+        policy(LootAccess::Group, 10, 30)
+    );
 }
 
 #[test]

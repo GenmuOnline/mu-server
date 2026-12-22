@@ -222,6 +222,7 @@ impl RewardRate {
 
 fn display_literal(literal: &str) -> String {
     let mut escaped = literal.escape_debug();
+    // This limit only bounds the literal shown in a diagnostic.
     let mut shown: String = escaped.by_ref().take(64).collect();
     if escaped.next().is_some() {
         shown.push_str("...");

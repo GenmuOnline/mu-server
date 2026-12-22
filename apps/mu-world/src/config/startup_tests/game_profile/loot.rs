@@ -143,14 +143,16 @@ fn validates_catalog_keys_after_two_valid_items() {
     refuses(&world, &["world-settings.toml", "loot.items.unknown_sword", "catalog"]);
 }
 
+pub(super) const LISTS: [(&str, &str); 3] = [
+    ("loot.excellent", "[0, 120, 0]"),
+    ("loot.items.kris", "[0, 120]"),
+    ("loot", "['group', 0, 60, {}, {}]"),
+];
+
 #[test]
 fn loot_sections_reject_positional_lists() {
     let scratch = Scratch::new("loot-lists");
-    for (field, list) in [
-        ("loot.excellent", "[0, 120, 0]"),
-        ("loot.items.kris", "[0, 120]"),
-        ("loot", "['group', 0, 60, {}, {}]"),
-    ] {
+    for (field, list) in LISTS {
         let world = with_settings(example_config(), &scratch, &format!("{field} = {list}"));
         refuses(&world, &["world-settings.toml:1", field, "table"]);
     }
@@ -169,6 +171,31 @@ fn profile_priority_overrides_the_generation() {
     let world = generation_copy(&scratch);
     scratch.write(PROFILE, "[loot]\npriority_seconds = 10");
     assert_eq!(loot(&world, "kris", false), policy(LootAccess::Group, 10, 60));
+}
+
+#[test]
+fn generation_excellent_priority_survives_later_lifetime_changes() {
+    let scratch = Scratch::new("base-excellent-priority");
+    let world = generation_copy(&scratch);
+    append(&scratch, "generation.toml", "\n[loot.excellent]\npriority_seconds = 13");
+    append(&scratch, PROFILE, "\n[loot.excellent]\nlifetime_seconds = 90");
+    let world = with_settings(world, &scratch, "loot.items.kris.lifetime_seconds = 100");
+    assert_eq!(loot(&world, "kris", true), policy(LootAccess::Group, 13, 100));
+}
+
+#[test]
+fn one_second_of_priority_past_expiration_is_rejected() {
+    let scratch = Scratch::new("one-second-over");
+    let world = with_settings(example_config(), &scratch, "loot.priority_seconds = 61");
+    refuses(
+        &world,
+        &[
+            "world-settings.toml:1",
+            "loot.priority_seconds (61) exceeds",
+            PROFILE,
+            "loot.lifetime_seconds (60)",
+        ],
+    );
 }
 
 #[test]
@@ -296,6 +323,21 @@ fn luck_alone_keeps_the_ordinary_lifetime() {
     assert_eq!(
         generation.game_rules().loot.for_item(&kris).lifetime(),
         super::Duration::from_secs(60)
+    );
+}
+
+#[test]
+fn luck_and_excellent_together_use_the_excellent_lifetime() {
+    let generation = super::content_example();
+    let mut kris = super::item("kris", true);
+    kris.options.insert(super::OptionKind::Luck, 1);
+    generation
+        .items()
+        .validate_instance(&kris)
+        .expect("lucky Excellent Kris");
+    assert_eq!(
+        generation.game_rules().loot.for_item(&kris).lifetime(),
+        super::Duration::from_secs(120)
     );
 }
 

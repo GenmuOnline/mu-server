@@ -75,7 +75,7 @@ impl LootRules {
         Ok(())
     }
 
-    /// Each item override takes precedence over the Excellent period, then the general period.
+    /// Validate the instance against this generation's catalog first; item periods override Excellent, then general.
     pub fn for_item(&self, item: &ItemInstance) -> LootRule {
         let rules = self.items.get(&item.definition).unwrap_or(&self.general);
         if item.options.contains_key(&OptionKind::Excellent) {

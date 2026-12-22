@@ -1,6 +1,5 @@
-use super::{CHANCE, PROFILE, Scratch, check_rates, example_config, generation_copy, refuses, with_settings};
+use super::{CHANCE, MANIFEST, PROFILE, Scratch, check_rates, example_config, generation_copy, refuses, with_settings};
 
-const MANIFEST: &str = "name = 'season-1'\nprotocol = 'custom-1.02.09'\n";
 const ZEN: &str = "rewards.loot.monsters.zen_amount_multiplier";
 
 #[test]
@@ -128,18 +127,38 @@ fn rejects_events_in_the_profile() {
     refuses(&world, &["repack-1.02i.toml:2:", "rewards.events is not supported"]);
 }
 
+pub(super) const LISTS: [(&str, &str); 4] = [
+    ("rewards.experience", "[5.0, -1.0]"),
+    ("rewards", "[{monster_multiplier = 5.0}, {}]"),
+    ("rewards.loot", "[{}, {}]"),
+    ("rewards.loot.monsters", "[1.0, 2.0, -1.0]"),
+];
+
 #[test]
 fn reward_sections_reject_positional_lists() {
     let scratch = Scratch::new("reward-lists");
-    for (field, list) in [
-        ("rewards.experience", "[5.0, -1.0]"),
-        ("rewards", "[{monster_multiplier = 5.0}, {}]"),
-        ("rewards.loot", "[{}, {}]"),
-        ("rewards.loot.monsters", "[1.0, 2.0, -1.0]"),
-    ] {
+    for (field, list) in LISTS {
         let world = with_settings(example_config(), &scratch, &format!("{field} = {list}"));
         refuses(&world, &["world-settings.toml:1", field, "table"]);
     }
+}
+
+#[test]
+fn overflowing_experience_names_the_file_field_and_reason() {
+    let scratch = Scratch::new("rate-overflow");
+    let world = with_settings(
+        example_config(),
+        &scratch,
+        "[rewards.experience]\nmonster_multiplier = -1e400",
+    );
+    refuses(
+        &world,
+        &[
+            "world-settings.toml:2",
+            "rewards.experience.monster_multiplier",
+            "floating-point number overflowed",
+        ],
+    );
 }
 
 #[test]
@@ -193,6 +212,24 @@ fn long_rate_literals_are_abbreviated_in_errors() {
         error.contains("got -1.000") && error.ends_with("...") && !error.contains(&value),
         "{error}"
     );
+}
+
+#[test]
+fn a_64_character_rate_is_shown_in_full() {
+    let scratch = Scratch::new("full-rate");
+    let literal = format!("-1.{}5", "0".repeat(60));
+    let world = with_settings(example_config(), &scratch, &format!("{ZEN} = {literal}"));
+    let error = world.load_generation().expect_err("negative rate").to_string();
+    assert!(error.ends_with(&format!("got {literal}")), "{error}");
+}
+
+#[test]
+fn a_65_character_rate_shows_the_first_64_and_an_ellipsis() {
+    let scratch = Scratch::new("shortened-rate");
+    let first_64 = format!("-1.{}5", "0".repeat(60));
+    let world = with_settings(example_config(), &scratch, &format!("{ZEN} = {first_64}6"));
+    let error = world.load_generation().expect_err("negative rate").to_string();
+    assert!(error.ends_with(&format!("got {first_64}...")), "{error}");
 }
 
 #[test]
