@@ -3,6 +3,8 @@ mod rates;
 mod reload;
 mod selection;
 
+use std::time::Duration;
+
 use content::{Generation, LootAccess};
 use game::items::{ItemInstance, ItemKey, OptionKind};
 
@@ -301,8 +303,8 @@ fn rejects_a_mistyped_rate_with_its_full_field() {
 #[test]
 fn ordinary_and_excellent_items_have_30_seconds_of_priority_and_60_of_life() {
     let config = example_config();
-    assert_eq!(loot(&config, "kris", false), (LootAccess::Group, 30, 60));
-    assert_eq!(loot(&config, "kris", true), (LootAccess::Group, 30, 60));
+    assert_eq!(loot(&config, "kris", false), policy(LootAccess::Group, 30, 60));
+    assert_eq!(loot(&config, "kris", true), policy(LootAccess::Group, 30, 60));
 }
 
 #[test]
@@ -316,9 +318,9 @@ fn worlds_of_the_same_profile_can_choose_different_loot_access() {
     );
     public.world.id = 1;
     public.world.name = "Public".to_owned();
-    assert_eq!(loot(&public, "kris", false), (LootAccess::Public, 0, 60));
-    assert_eq!(loot(&public, "kris", true), (LootAccess::Public, 0, 60));
-    assert_eq!(loot(&group, "kris", false), (LootAccess::Group, 30, 60));
+    assert_eq!(loot(&public, "kris", false), policy(LootAccess::Public, 0, 60));
+    assert_eq!(loot(&public, "kris", true), policy(LootAccess::Public, 0, 60));
+    assert_eq!(loot(&group, "kris", false), policy(LootAccess::Group, 30, 60));
 }
 
 #[test]
@@ -326,16 +328,16 @@ fn the_profile_can_change_group_access_to_individual() {
     let scratch = Scratch::new("profile-access");
     let world = generation_copy(&scratch);
     scratch.write(PROFILE, "[loot]\naccess = 'individual'");
-    assert_eq!(loot(&world, "kris", false), (LootAccess::Individual, 30, 60));
-    assert_eq!(loot(&world, "kris", true), (LootAccess::Individual, 30, 60));
+    assert_eq!(loot(&world, "kris", false), policy(LootAccess::Individual, 30, 60));
+    assert_eq!(loot(&world, "kris", true), policy(LootAccess::Individual, 30, 60));
 }
 
 #[test]
 fn a_world_can_reserve_loot_for_an_individual() {
     let scratch = Scratch::new("individual-access");
     let world = with_settings(example_config(), &scratch, "[loot]\naccess = 'individual'");
-    assert_eq!(loot(&world, "kris", false), (LootAccess::Individual, 30, 60));
-    assert_eq!(loot(&world, "kris", true), (LootAccess::Individual, 30, 60));
+    assert_eq!(loot(&world, "kris", false), policy(LootAccess::Individual, 30, 60));
+    assert_eq!(loot(&world, "kris", true), policy(LootAccess::Individual, 30, 60));
 }
 
 fn overlapping_periods(scratch: &Scratch) -> Config {
@@ -358,7 +360,7 @@ fn item_priority_wins_over_excellent_and_inherits_its_lifetime() {
     let scratch = Scratch::new("item-excellent");
     assert_eq!(
         loot(&overlapping_periods(&scratch), "kris", true),
-        (LootAccess::Group, 60, 120)
+        policy(LootAccess::Group, 60, 120)
     );
 }
 
@@ -367,7 +369,7 @@ fn item_priority_wins_over_general_priority() {
     let scratch = Scratch::new("item-general");
     assert_eq!(
         loot(&overlapping_periods(&scratch), "kris", false),
-        (LootAccess::Group, 60, 60)
+        policy(LootAccess::Group, 60, 60)
     );
 }
 
@@ -376,7 +378,7 @@ fn excellent_periods_apply_to_an_item_without_overrides() {
     let scratch = Scratch::new("excellent-alone");
     assert_eq!(
         loot(&overlapping_periods(&scratch), "small_axe", true),
-        (LootAccess::Group, 0, 120)
+        policy(LootAccess::Group, 0, 120)
     );
 }
 
@@ -388,7 +390,7 @@ fn item_lifetime_wins_over_excellent_lifetime() {
         &scratch,
         "[loot.excellent]\nlifetime_seconds = 120\n[loot.items.kris]\nlifetime_seconds = 30",
     );
-    assert_eq!(loot(&world, "kris", true), (LootAccess::Group, 30, 30));
+    assert_eq!(loot(&world, "kris", true), policy(LootAccess::Group, 30, 30));
 }
 
 #[test]
@@ -401,7 +403,7 @@ fn profile_item_priority_wins_over_generation_item_priority() {
         "\n[loot.items.kris]\npriority_seconds = 60\nlifetime_seconds = 120",
     );
     append(&scratch, PROFILE, "\n[loot.items.kris]\npriority_seconds = 0");
-    assert_eq!(loot(&world, "kris", false), (LootAccess::Group, 0, 120));
+    assert_eq!(loot(&world, "kris", false), policy(LootAccess::Group, 0, 120));
 }
 
 #[test]
@@ -414,7 +416,11 @@ fn rejects_zero_excellent_lifetime_even_with_zero_priority() {
     );
     refuses(
         &world,
-        &["world-settings.toml", "loot.excellent.lifetime_seconds", "positive"],
+        &[
+            "world-settings.toml",
+            "loot.excellent.lifetime_seconds",
+            "positive, got 0",
+        ],
     );
 }
 
@@ -428,7 +434,11 @@ fn rejects_zero_item_lifetime_even_with_zero_priority() {
     );
     refuses(
         &world,
-        &["world-settings.toml", "loot.items.kris.lifetime_seconds", "positive"],
+        &[
+            "world-settings.toml",
+            "loot.items.kris.lifetime_seconds",
+            "positive, got 0",
+        ],
     );
 }
 
@@ -436,7 +446,7 @@ fn rejects_zero_item_lifetime_even_with_zero_priority() {
 fn priority_can_last_until_expiration() {
     let scratch = Scratch::new("exclusive-loot");
     let world = with_settings(example_config(), &scratch, "[loot]\npriority_seconds = 60");
-    assert_eq!(loot(&world, "kris", false), (LootAccess::Group, 60, 60));
+    assert_eq!(loot(&world, "kris", false), policy(LootAccess::Group, 60, 60));
 }
 
 #[test]
@@ -447,10 +457,9 @@ fn rejects_general_priority_above_lifetime() {
         &world,
         &[
             "world-settings.toml",
-            "loot.priority_seconds",
-            "exceeds",
+            "loot.priority_seconds (120) exceeds",
             PROFILE,
-            "loot.lifetime_seconds",
+            "loot.lifetime_seconds (60)",
         ],
     );
 }
@@ -463,10 +472,9 @@ fn rejects_excellent_priority_above_lifetime() {
         &world,
         &[
             "world-settings.toml",
-            "loot.excellent.priority_seconds",
-            "exceeds",
+            "loot.excellent.priority_seconds (120) exceeds",
             PROFILE,
-            "loot.lifetime_seconds",
+            "loot.lifetime_seconds (60)",
         ],
     );
 }
@@ -483,9 +491,8 @@ fn rejects_item_priority_above_only_the_excellent_lifetime() {
         &world,
         &[
             "world-settings.toml",
-            "loot.items.kris.priority_seconds",
-            "exceeds",
-            "loot.excellent.lifetime_seconds",
+            "loot.items.kris.priority_seconds (60) exceeds",
+            "loot.excellent.lifetime_seconds (30)",
         ],
     );
 }
@@ -504,7 +511,7 @@ fn rejects_positive_item_priority_for_public_loot() {
             "world-settings.toml",
             "loot.access",
             "public",
-            "loot.items.kris.priority_seconds",
+            "loot.items.kris.priority_seconds is 30",
         ],
     );
 }
@@ -540,7 +547,10 @@ fn rejects_an_unknown_item_in_the_generation() {
 fn rejects_zero_loot_lifetime() {
     let scratch = Scratch::new("loot-zero");
     let config = with_settings(example_config(), &scratch, "[loot]\nlifetime_seconds = 0\n");
-    refuses(&config, &["world-settings.toml", "loot.lifetime_seconds", "positive"]);
+    refuses(
+        &config,
+        &["world-settings.toml", "loot.lifetime_seconds", "positive, got 0"],
+    );
 }
 
 #[test]
@@ -555,9 +565,9 @@ fn rejects_priority_that_exceeds_an_inherited_lifetime() {
         &config,
         &[
             "world-settings.toml",
-            "loot.items.kris.priority_seconds",
+            "loot.items.kris.priority_seconds (120) exceeds",
             PROFILE,
-            "loot.lifetime_seconds",
+            "loot.lifetime_seconds (60)",
         ],
     );
 }
@@ -568,7 +578,12 @@ fn rejects_public_access_with_an_inherited_positive_priority() {
     let config = with_settings(example_config(), &scratch, "[loot]\naccess = 'public'\n");
     refuses(
         &config,
-        &["world-settings.toml", "loot.access", PROFILE, "loot.priority_seconds"],
+        &[
+            "world-settings.toml",
+            "loot.access",
+            PROFILE,
+            "loot.priority_seconds is 30",
+        ],
     );
 }
 
@@ -670,15 +685,40 @@ fn rejects_even_an_empty_rate_event_list() {
     refuses(&world, &["world-settings.toml:1:", "rewards.events is not supported"]);
 }
 
-#[test]
-fn the_content_example_resolves_against_the_repack_profile() {
+fn content_example() -> Generation {
     let mut world = example_config();
     world.world.content_settings =
         Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/content.example.toml"));
-    let generation = world.load_generation().expect("content settings example");
-    assert_rates(&generation, [5.0, 1.5, 1.0]);
-    assert_eq!(periods(&generation, "kris", false), (LootAccess::Group, 0, 60));
-    assert_eq!(periods(&generation, "kris", true), (LootAccess::Group, 0, 120));
+    world.load_generation().expect("content settings example")
+}
+
+#[test]
+fn the_content_example_overrides_all_three_rates() {
+    assert_rates(&content_example(), [5.0, 1.5, 1.0]);
+}
+
+#[test]
+fn the_content_example_gives_ordinary_kris_zero_priority() {
+    assert_eq!(
+        periods(&content_example(), "kris", false),
+        policy(LootAccess::Group, 0, 60)
+    );
+}
+
+#[test]
+fn the_content_example_extends_excellent_kris_lifetime() {
+    assert_eq!(
+        periods(&content_example(), "kris", true),
+        policy(LootAccess::Group, 0, 120)
+    );
+}
+
+#[test]
+fn the_content_example_keeps_general_priority_for_other_items() {
+    assert_eq!(
+        periods(&content_example(), "small_axe", false),
+        policy(LootAccess::Group, 30, 60)
+    );
 }
 
 fn generation_copy(scratch: &Scratch) -> Config {
@@ -726,13 +766,17 @@ fn assert_rates(generation: &Generation, expected: [f64; 3]) {
     );
 }
 
-fn loot(config: &Config, key: &str, excellent: bool) -> (LootAccess, u64, u64) {
+fn loot(config: &Config, key: &str, excellent: bool) -> (LootAccess, Duration, Duration) {
     periods(&config.load_generation().expect("valid periods"), key, excellent)
 }
 
-fn periods(generation: &Generation, key: &str, excellent: bool) -> (LootAccess, u64, u64) {
+fn periods(generation: &Generation, key: &str, excellent: bool) -> (LootAccess, Duration, Duration) {
     let rule = generation.game_rules().loot.for_item(&item(key, excellent));
-    (rule.access(), rule.priority().as_secs(), rule.lifetime().as_secs())
+    (rule.access(), rule.priority(), rule.lifetime())
+}
+
+fn policy(access: LootAccess, priority: u64, lifetime: u64) -> (LootAccess, Duration, Duration) {
+    (access, Duration::from_secs(priority), Duration::from_secs(lifetime))
 }
 
 fn item(key: &str, excellent: bool) -> ItemInstance {

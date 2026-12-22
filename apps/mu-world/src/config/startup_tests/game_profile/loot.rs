@@ -1,11 +1,13 @@
-use super::{LootAccess, PROFILE, Scratch, example_config, generation_copy, loot, refuses, with_settings};
+use super::{
+    LootAccess, PROFILE, Scratch, append, example_config, generation_copy, loot, policy, refuses, with_settings,
+};
 
 #[test]
 fn profile_lifetime_overrides_the_generation() {
     let scratch = Scratch::new("general-lifetimes");
     let world = generation_copy(&scratch);
     scratch.write(PROFILE, "[loot]\nlifetime_seconds = 90");
-    assert_eq!(loot(&world, "kris", false), (LootAccess::Group, 30, 90));
+    assert_eq!(loot(&world, "kris", false), policy(LootAccess::Group, 30, 90));
 }
 
 #[test]
@@ -14,7 +16,7 @@ fn world_lifetime_overrides_the_profile() {
     let world = generation_copy(&scratch);
     scratch.write(PROFILE, "[loot]\nlifetime_seconds = 90");
     let world = with_settings(world, &scratch, "[loot]\nlifetime_seconds = 120");
-    assert_eq!(loot(&world, "kris", false), (LootAccess::Group, 30, 120));
+    assert_eq!(loot(&world, "kris", false), policy(LootAccess::Group, 30, 120));
 }
 
 #[test]
@@ -25,7 +27,7 @@ fn item_lifetime_inherits_excellent_priority() {
         &scratch,
         "[loot.excellent]\npriority_seconds = 0\n[loot.items.kris]\nlifetime_seconds = 120",
     );
-    assert_eq!(loot(&world, "kris", true), (LootAccess::Group, 0, 120));
+    assert_eq!(loot(&world, "kris", true), policy(LootAccess::Group, 0, 120));
 }
 
 #[test]
@@ -58,7 +60,7 @@ fn item_periods_inherit_individual_access() {
         "[loot]\naccess = 'individual'\n[loot.items.kris]\nlifetime_seconds = 90",
     );
     for excellent in [false, true] {
-        assert_eq!(loot(&world, "kris", excellent), (LootAccess::Individual, 30, 90));
+        assert_eq!(loot(&world, "kris", excellent), policy(LootAccess::Individual, 30, 90));
     }
 }
 
@@ -76,7 +78,7 @@ fn public_loot_rejects_positive_excellent_priority() {
             "world-settings.toml",
             "loot.access",
             "public",
-            "loot.excellent.priority_seconds",
+            "loot.excellent.priority_seconds is 30",
         ],
     );
 }
@@ -87,7 +89,7 @@ fn zero_profile_lifetime_cannot_be_masked_by_the_world() {
     let world = generation_copy(&scratch);
     scratch.write(PROFILE, "[loot]\nlifetime_seconds = 0");
     let world = with_settings(world, &scratch, "[loot]\nlifetime_seconds = 120");
-    refuses(&world, &[PROFILE, "loot.lifetime_seconds", "positive"]);
+    refuses(&world, &[PROFILE, "loot.lifetime_seconds", "positive, got 0"]);
 }
 
 #[test]
@@ -98,7 +100,7 @@ fn zero_generation_lifetime_cannot_be_masked_by_the_profile() {
         "generation.toml",
         "name = 'season-1'\nprotocol = 'custom-1.02.09'\n[loot]\nlifetime_seconds = 0",
     );
-    refuses(&world, &["generation.toml", "loot.lifetime_seconds", "positive"]);
+    refuses(&world, &["generation.toml", "loot.lifetime_seconds", "positive, got 0"]);
 }
 
 #[test]
@@ -109,7 +111,7 @@ fn individual_priority_can_last_until_expiration() {
         &scratch,
         "[loot]\naccess = 'individual'\npriority_seconds = 60",
     );
-    assert_eq!(loot(&world, "kris", false), (LootAccess::Individual, 60, 60));
+    assert_eq!(loot(&world, "kris", false), policy(LootAccess::Individual, 60, 60));
 }
 
 #[test]
@@ -124,20 +126,19 @@ fn item_priority_must_fit_the_ordinary_lifetime_too() {
         &world,
         &[
             "world-settings.toml",
-            "loot.items.kris.priority_seconds",
-            "exceeds",
-            "loot.lifetime_seconds",
+            "loot.items.kris.priority_seconds (60) exceeds",
+            "loot.lifetime_seconds (30)",
         ],
     );
 }
 
 #[test]
-fn validates_catalog_keys_after_the_first_item() {
+fn validates_catalog_keys_after_two_valid_items() {
     let scratch = Scratch::new("second-key");
     let world = with_settings(
         example_config(),
         &scratch,
-        "[loot.items.kris]\npriority_seconds = 0\n[loot.items.unknown_sword]\npriority_seconds = 30",
+        "[loot.items.kris]\npriority_seconds = 0\n[loot.items.small_axe]\npriority_seconds = 10\n[loot.items.unknown_sword]\npriority_seconds = 30",
     );
     refuses(&world, &["world-settings.toml", "loot.items.unknown_sword", "catalog"]);
 }
@@ -160,4 +161,152 @@ fn loot_access_requires_a_string() {
     let scratch = Scratch::new("loot-access-type");
     let world = with_settings(example_config(), &scratch, "loot.access = { group = {} }");
     refuses(&world, &["world-settings.toml:1", "loot.access", "string"]);
+}
+
+#[test]
+fn profile_priority_overrides_the_generation() {
+    let scratch = Scratch::new("profile-priority");
+    let world = generation_copy(&scratch);
+    scratch.write(PROFILE, "[loot]\npriority_seconds = 10");
+    assert_eq!(loot(&world, "kris", false), policy(LootAccess::Group, 10, 60));
+}
+
+#[test]
+fn generation_excellent_lifetime_survives_a_general_profile_rule() {
+    let scratch = Scratch::new("base-excellent");
+    let world = generation_copy(&scratch);
+    append(&scratch, "generation.toml", "\n[loot.excellent]\nlifetime_seconds = 90");
+    assert_eq!(loot(&world, "kris", true), policy(LootAccess::Group, 30, 90));
+}
+
+#[test]
+fn generation_item_priority_outweighs_later_general_and_excellent_rules() {
+    let scratch = Scratch::new("base-item");
+    let world = generation_copy(&scratch);
+    append(
+        &scratch,
+        "generation.toml",
+        "\n[loot.items.kris]\npriority_seconds = 10",
+    );
+    append(&scratch, PROFILE, "\n[loot.excellent]\npriority_seconds = 20");
+    let world = with_settings(world, &scratch, "[loot]\npriority_seconds = 40");
+    assert_eq!(loot(&world, "kris", true), policy(LootAccess::Group, 10, 60));
+}
+
+#[test]
+fn profile_item_periods_outweigh_world_excellent_periods() {
+    let scratch = Scratch::new("profile-item-periods");
+    let world = generation_copy(&scratch);
+    append(
+        &scratch,
+        PROFILE,
+        "\n[loot.items.kris]\npriority_seconds = 10\nlifetime_seconds = 90",
+    );
+    let world = with_settings(
+        world,
+        &scratch,
+        "[loot.excellent]\npriority_seconds = 20\nlifetime_seconds = 120",
+    );
+    assert_eq!(loot(&world, "kris", true), policy(LootAccess::Group, 10, 90));
+}
+
+#[test]
+fn excellent_periods_merge_each_field_across_layers() {
+    let scratch = Scratch::new("excellent-layers");
+    let world = generation_copy(&scratch);
+    append(
+        &scratch,
+        "generation.toml",
+        "\n[loot.excellent]\npriority_seconds = 15\nlifetime_seconds = 90",
+    );
+    append(
+        &scratch,
+        PROFILE,
+        "\n[loot.excellent]\npriority_seconds = 10\nlifetime_seconds = 120",
+    );
+    let world = with_settings(world, &scratch, "[loot.excellent]\nlifetime_seconds = 150");
+    assert_eq!(loot(&world, "kris", true), policy(LootAccess::Group, 10, 150));
+}
+
+#[test]
+fn world_item_priority_keeps_the_profile_item_lifetime() {
+    let scratch = Scratch::new("item-layers");
+    let world = generation_copy(&scratch);
+    append(
+        &scratch,
+        "generation.toml",
+        "\n[loot.items.kris]\npriority_seconds = 20\nlifetime_seconds = 90",
+    );
+    append(&scratch, PROFILE, "\n[loot.items.kris]\nlifetime_seconds = 120");
+    let world = with_settings(world, &scratch, "[loot.items.kris]\npriority_seconds = 10");
+    assert_eq!(loot(&world, "kris", true), policy(LootAccess::Group, 10, 120));
+}
+
+#[test]
+fn the_world_can_replace_an_item_lifetime_without_losing_its_priority() {
+    let scratch = Scratch::new("item-life-world");
+    let world = generation_copy(&scratch);
+    append(
+        &scratch,
+        PROFILE,
+        "\n[loot.items.kris]\npriority_seconds = 10\nlifetime_seconds = 90",
+    );
+    let world = with_settings(world, &scratch, "[loot.items.kris]\nlifetime_seconds = 120");
+    assert_eq!(loot(&world, "kris", false), policy(LootAccess::Group, 10, 120));
+}
+
+#[test]
+fn a_world_override_cannot_hide_a_zero_item_lifetime() {
+    let scratch = Scratch::new("hidden-item-zero");
+    let world = generation_copy(&scratch);
+    append(&scratch, PROFILE, "\n[loot.items.kris]\nlifetime_seconds = 0");
+    let world = with_settings(world, &scratch, "[loot.items.kris]\nlifetime_seconds = 90");
+    refuses(
+        &world,
+        &[PROFILE, "loot.items.kris.lifetime_seconds", "positive, got 0"],
+    );
+}
+
+#[test]
+fn item_periods_inherit_public_access() {
+    let scratch = Scratch::new("public-specific");
+    let world = with_settings(
+        example_config(),
+        &scratch,
+        "[loot]\naccess = 'public'\npriority_seconds = 0\n[loot.items.kris]\nlifetime_seconds = 90",
+    );
+    for excellent in [false, true] {
+        assert_eq!(loot(&world, "kris", excellent), policy(LootAccess::Public, 0, 90));
+    }
+}
+
+#[test]
+fn item_rules_reject_access_overrides() {
+    let scratch = Scratch::new("item-access");
+    let world = with_settings(example_config(), &scratch, "[loot.items.kris]\naccess = 'public'");
+    refuses(&world, &["world-settings.toml:2", "unknown field `access`"]);
+}
+
+#[test]
+fn luck_alone_keeps_the_ordinary_lifetime() {
+    let generation = super::content_example();
+    let mut kris = super::item("kris", false);
+    kris.options.insert(super::OptionKind::Luck, 1);
+    generation.items().validate_instance(&kris).expect("lucky Kris");
+    assert_eq!(
+        generation.game_rules().loot.for_item(&kris).lifetime(),
+        super::Duration::from_secs(60)
+    );
+}
+
+#[test]
+fn another_excellent_mask_keeps_the_excellent_lifetime() {
+    let generation = super::content_example();
+    let mut kris = super::item("kris", false);
+    kris.options.insert(super::OptionKind::Excellent, 2);
+    generation.items().validate_instance(&kris).expect("Excellent Kris");
+    assert_eq!(
+        generation.game_rules().loot.for_item(&kris).lifetime(),
+        super::Duration::from_secs(120)
+    );
 }
