@@ -7,6 +7,10 @@ use std::time::Duration;
 use runtime::ConsoleTheme;
 use serde::Deserialize;
 
+mod schema_update;
+
+pub use schema_update::{SchemaUpdateError, When, bring_up_to_date};
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LogConfig {
@@ -89,6 +93,17 @@ pub struct DatabaseConfig {
     pub url_env: String,
     pub connections: NonZeroU32,
     pub acquire_seconds: NonZeroU64,
+    pub schema_updates: SchemaUpdates,
+}
+
+/// What a program does when the database lacks migrations it carries.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SchemaUpdates {
+    /// Lists them and waits for a yes on a terminal; with no terminal it does not start.
+    #[default]
+    Ask,
+    Apply,
 }
 
 const DATABASE_CONNECTIONS: NonZeroU32 = match NonZeroU32::new(5) {
@@ -107,6 +122,7 @@ impl Default for DatabaseConfig {
             url_env: "DATABASE_URL".to_owned(),
             connections: DATABASE_CONNECTIONS,
             acquire_seconds: DATABASE_ACQUIRE_SECONDS,
+            schema_updates: SchemaUpdates::default(),
         }
     }
 }

@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use sqlx::PgPool;
 
-use crate::Database;
 use crate::characters::tests::{account, create};
+use crate::{Database, SchemaState};
 
 // SQLx refuses to start an existing installation if a released migration changes.
 const RELEASED: [(i64, &str); 9] = [
@@ -333,5 +333,48 @@ async fn a_ground_item_has_a_world_run_and_cell_instead_of_a_character(pool: PgP
             .execute(&database.pool)
             .await
             .is_err()
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_new_database_is_empty_and_checking_it_creates_nothing(pool: PgPool) {
+    let database = Database { pool: pool.clone() };
+    assert_eq!(database.schema_state().await.unwrap(), SchemaState::Empty);
+    let created: bool = sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!created, "a check must not write");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_database_behind_lists_each_pending_migration_in_order(pool: PgPool) {
+    sqlx::migrate!("./migrations").run_to(2, &pool).await.unwrap();
+    let database = Database { pool };
+    let SchemaState::Behind(pending) = database.schema_state().await.unwrap() else {
+        panic!("migrations 3 onwards are pending");
+    };
+    let versions: Vec<i64> = pending.iter().map(|migration| migration.version).collect();
+    assert_eq!(versions.first(), Some(&3));
+    assert!(versions.is_sorted() && pending.iter().all(|migration| !migration.description.is_empty()));
+    database.migrate().await.unwrap();
+    assert_eq!(database.schema_state().await.unwrap(), SchemaState::UpToDate);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_database_newer_than_the_program_says_to_update_the_program(pool: PgPool) {
+    let database = Database { pool: pool.clone() };
+    database.migrate().await.unwrap();
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES (9999999, 'from the future', true, '\\x00', 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let error = database.schema_state().await.unwrap_err().to_string();
+    assert!(
+        error.contains("9999999") && error.contains("update the program"),
+        "{error}"
     );
 }

@@ -15,6 +15,8 @@ mod program;
 #[cfg(test)]
 mod refresh;
 #[cfg(test)]
+mod schema_updates;
+#[cfg(test)]
 mod support;
 #[cfg(test)]
 #[path = "../../../../tests/support/terminal.rs"]

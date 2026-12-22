@@ -42,6 +42,16 @@ fn start_with(name: &str, database_url: Option<&str>, settings: &str) -> Running
 }
 
 pub(super) fn spawn(name: &str, database_url: Option<&str>, config_text: impl FnOnce(SocketAddr) -> String) -> Running {
+    spawn_updating(name, database_url, "apply", config_text)
+}
+
+/// `schema_updates` is what the program is told to do with pending migrations; most tests are not about that.
+pub(super) fn spawn_updating(
+    name: &str,
+    database_url: Option<&str>,
+    schema_updates: &str,
+    config_text: impl FnOnce(SocketAddr) -> String,
+) -> Running {
     let scratch = std::env::temp_dir().join(format!("mu-world-program-{}-{name}", std::process::id()));
     fs::create_dir_all(&scratch).expect("temp dir");
     let config = scratch.join("mu-world.toml");
@@ -49,7 +59,7 @@ pub(super) fn spawn(name: &str, database_url: Option<&str>, config_text: impl Fn
     fs::write(
         &config,
         format!(
-            "{}\n[database]\nurl_env = \"{DATABASE_VARIABLE}\"\n",
+            "{}\n[database]\nurl_env = \"{DATABASE_VARIABLE}\"\nschema_updates = \"{schema_updates}\"\n",
             config_text(address)
         ),
     )
@@ -466,4 +476,5 @@ async fn the_world_a_live_one_holds_is_not_taken_by_a_new_program(pool: PgPool) 
     assert_eq!(world_0(&database).await.expect("listed").name, "First");
 }
 
+mod schema_updates;
 mod upgrade;

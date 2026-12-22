@@ -114,7 +114,7 @@ async fn prepare(config_path: PathBuf) -> Result<Prepared, StartError> {
     warn_about_open_files(config.limits.connections);
     announce_listening(&config);
     announce_help();
-    let store = open_store(&config)?;
+    let store = open_store(&config).await?;
     let (directory, receiver) = watch::channel(Arc::new(Directory::new(Vec::new())));
     let directory = Arc::new(directory);
     let program = Program {
@@ -134,9 +134,12 @@ fn announce_listening(config: &Config) {
     info!(address = %config.client.listen, "listening");
 }
 
-fn open_store(config: &Config) -> Result<Option<Arc<Store>>, StartError> {
+async fn open_store(config: &Config) -> Result<Option<Arc<Store>>, StartError> {
     let store =
         Store::open(&config.database)?.map(|store| Arc::new(store.with_startup(config.worlds.startup_wait_seconds)));
+    if let Some(store) = &store {
+        store.settle_schema_at_start().await?;
+    }
     if store.is_none() {
         warn!(
             variable = config.database.url_env,

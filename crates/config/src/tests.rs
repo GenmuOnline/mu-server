@@ -42,6 +42,24 @@ fn reads_the_database_address_from_database_url_by_default() {
 }
 
 #[test]
+fn asks_before_updating_an_existing_database_unless_told_to_apply() {
+    assert_eq!(
+        parse("").expect("an empty file").database.schema_updates,
+        SchemaUpdates::Ask
+    );
+    let apply = parse("[database]\nschema_updates = \"apply\"\n").expect("apply");
+    assert_eq!(apply.database.schema_updates, SchemaUpdates::Apply);
+}
+
+#[test]
+fn rejects_a_schema_update_mode_it_does_not_know() {
+    let message = parse("[database]\nschema_updates = \"always\"\n")
+        .expect_err("not a mode")
+        .to_string();
+    assert!(message.contains("unknown variant `always`"), "{message}");
+}
+
+#[test]
 fn rejects_an_unknown_log_level() {
     let message = parse("[log]\nlevel = \"loud\"\n").expect_err("not a level").to_string();
     assert!(message.contains("unknown variant `loud`"), "{message}");

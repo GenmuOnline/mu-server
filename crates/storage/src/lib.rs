@@ -21,7 +21,7 @@ pub use characters::{
     CharacterCreationReceipt, CharacterCreationRecovery, CharacterId, CharacterSummary, Creation, Deletion,
     NewCharacter, NewCharacterWithItems, Restoration, SaveVersion, StoredCharacter,
 };
-pub use database::{Database, PoolLimits};
+pub use database::{Database, PendingMigration, PoolLimits, SchemaState};
 pub use error::StorageError;
 pub use ground::{GroundExpiry, GroundItem, GroundLocation, GroundOperation, GroundReconciliation, GroundTransfer};
 pub use items::{ItemId, ItemSlot, NewItem, StoredInventory, StoredItem, StoredItemOption};

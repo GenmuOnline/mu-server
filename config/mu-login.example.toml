@@ -37,6 +37,7 @@ waiting_lines = 1000             # log lines that may wait for the prompt; the n
 url_env = "DATABASE_URL"         # the name of the variable that holds the address; never the address itself
 connections = 5
 acquire_seconds = 5              # how long a query waits for the database before it says it does not answer
+schema_updates = "ask"           # "ask" waits for a y on a terminal before updating an existing database; "apply" updates it without asking
 
 [characters]
 per_account = 5                  # match the generation's character limit in mu-world

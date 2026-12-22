@@ -55,6 +55,19 @@ Las reglas están en [`nombres.md`](nombres.md).
 
 Aparte, con dos conexiones a la vez: si una sesión está guardando y otra la reemplaza, la segunda espera a que termine y lee lo último. Un guardado que llega después del reemplazo no cambia nada.
 
+## Actualizar una base existente
+Pedido por Emanuel el 2026-12-17: igual que OpenMU, el servidor no cambia una base que ya tiene datos sin que alguien lo confirme.
+
+- **Base vacía** (ninguna migración aplicada): se instala sin preguntar, y el registro lo dice.
+- **Base con migraciones pendientes:** depende de `[database] schema_updates`, que leen los dos programas. `"ask"` es el valor por defecto; `"apply"` actualiza sin preguntar y deja en el registro cada versión con su descripción.
+- **Con `ask` y una terminal:** lista cada versión pendiente con su descripción y pregunta `Apply 2 pending migrations to "mu"? (y/n)`. Solo `y` o `Y` aplica; cualquier otra respuesta detiene el programa con un error que dice que no cambió nada.
+- **Con `ask` y sin terminal** (Docker sin `attach`, systemd, CI): no arranca. Dice qué migraciones faltan y las dos salidas: arrancarlo desde una terminal o poner `schema_updates = "apply"`. Esto es una lectura de lo pedido que Emanuel no comentó: un servidor sin quien conteste no debe actualizar la base solo.
+- **`mu-login`** pregunta igual al arrancar si ya llega a la base. Si la base contesta recién después y le faltan migraciones con `ask`, no puede preguntar en medio de su consola: las cuentas quedan sin usar, el registro dice qué falta y vuelve a mirar en el próximo uso.
+- **Una base más nueva que el programa** (una versión aplicada que el programa no conoce) se rechaza, y el mensaje dice que hay que actualizar el programa.
+- Revisar el estado no escribe nada: una base sin la tabla de migraciones cuenta como vacía y no se le crea la tabla.
+
+La prueba está en `apps/mu-world/tests/behavior/program/schema_updates.rs` y `apps/mu-login/tests/behavior/schema_updates.rs`: base vacía sin pregunta; `y` aplica y conserva los datos; `n` y la falta de terminal dejan `_sqlx_migrations` como estaba; `apply` actualiza sin preguntar (`program/upgrade.rs`).
+
 ## Tablas que llegan con su sistema
 Alianzas, matrimonio, castillo (una fila por puerta y estatua), inscripciones al asedio y puntajes de eventos.
 
