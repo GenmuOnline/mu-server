@@ -85,21 +85,20 @@ fn lorencia_and_noria_spawn_the_recorded_populations() {
 #[test]
 fn the_first_nine_rows_keep_fifteen_births_on_each_original_cell_in_order() {
     let generation = load_season();
-    assert_eq!(generation.spawns[3].end, Cell { x: 93, y: 94 });
-    assert_eq!(generation.spawns[4].end, Cell { x: 88, y: 128 });
     let rows = [
-        (LORENCIA, 2, (178, 127)),
-        (LORENCIA, 14, (133, 173)),
-        (LORENCIA, 9, (131, 176)),
-        (LORENCIA, 4, (92, 127)),
-        (LORENCIA, 5, (89, 127)),
-        (LORENCIA, 0, (180, 127)),
-        (NORIA, 28, (156, 115)),
-        (NORIA, 31, (155, 116)),
-        (NORIA, 32, (207, 133)),
+        (LORENCIA, 2, (178, 127), (179, 128)),
+        (LORENCIA, 14, (133, 173), (134, 174)),
+        (LORENCIA, 9, (131, 176), (132, 177)),
+        (LORENCIA, 4, (92, 127), (93, 94)),
+        (LORENCIA, 5, (89, 127), (88, 128)),
+        (LORENCIA, 0, (180, 127), (181, 128)),
+        (NORIA, 28, (156, 115), (157, 116)),
+        (NORIA, 31, (155, 116), (156, 117)),
+        (NORIA, 32, (207, 133), (208, 134)),
     ];
-    for (spawn, (map, number, (x, y))) in generation.spawns[..9].iter().zip(rows) {
+    for (spawn, (map, number, (x, y), end)) in generation.spawns[..9].iter().zip(rows) {
         assert_eq!(spawn.map, map);
+        assert_eq!((spawn.end.x, spawn.end.y), end);
         assert_eq!(spawn.monster, kind(&generation, number).key);
         assert_eq!((spawn.count.get(), spawn.distance), (15, 5));
         assert_eq!(spawn.birth_cells().collect::<Vec<_>>(), [Cell { x, y }]);
@@ -132,29 +131,31 @@ fn the_nine_one_cell_rows_roll_a_direction_only_for_the_budge_dragons() {
 fn the_remaining_rows_keep_their_order_after_the_nine_one_cell_groups() {
     let generation = load_season();
     let expected = [
-        (3, 180, 90),
-        (2, 180, 90),
-        (2, 135, 20),
-        (0, 135, 20),
-        (6, 95, 168),
-        (14, 95, 168),
-        (1, 8, 11),
-        (4, 8, 11),
-        (7, 8, 11),
-        (42, 198, 108),
-        (26, 128, 0),
-        (28, 0, 0),
-        (29, 0, 0),
-        (30, 0, 128),
-        (31, 0, 128),
-        (32, 128, 128),
-        (33, 0, 128),
+        (3, 30, (180, 90), (226, 244), 80),
+        (2, 30, (180, 90), (226, 244), 80),
+        (2, 30, (135, 20), (240, 88), 80),
+        (0, 30, (135, 20), (240, 88), 45),
+        (6, 30, (95, 168), (175, 244), 20),
+        (14, 30, (95, 168), (175, 244), 15),
+        (1, 30, (8, 11), (94, 244), 45),
+        (4, 30, (8, 11), (94, 244), 45),
+        (7, 30, (8, 11), (60, 80), 15),
+        (42, 10, (198, 108), (199, 109), 1),
+        (26, 30, (128, 0), (251, 128), 45),
+        (28, 30, (0, 0), (128, 128), 50),
+        (29, 30, (0, 0), (128, 128), 55),
+        (30, 30, (0, 128), (251, 245), 55),
+        (31, 30, (0, 128), (251, 245), 55),
+        (32, 30, (128, 128), (251, 245), 55),
+        (33, 30, (0, 128), (128, 245), 55),
     ];
     let rows = &generation.spawns[9..];
     assert_eq!(rows.len(), expected.len());
-    for (spawn, (number, x, y)) in rows.iter().zip(expected) {
+    for (spawn, (number, distance, start, end, count)) in rows.iter().zip(expected) {
         assert_eq!(spawn.monster, kind(&generation, number).key);
-        assert_eq!(spawn.start, Cell { x, y });
+        assert_eq!((spawn.start.x, spawn.start.y), start);
+        assert_eq!((spawn.end.x, spawn.end.y), end);
+        assert_eq!((spawn.distance, spawn.count.get()), (distance, count));
         assert_eq!(spawn.facing.fixed(), None);
     }
 }
