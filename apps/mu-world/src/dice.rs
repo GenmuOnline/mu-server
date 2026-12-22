@@ -49,7 +49,7 @@ mod tests {
     #[test]
     fn system_dice_stay_below_the_number_of_sides() -> io::Result<()> {
         let mut dice = SystemDice::from_system()?;
-        for sides in [1, 2, 32_768] {
+        for sides in [1, 2, 100, 32_768] {
             let sides = NonZeroU32::new(sides).expect("the dice have at least one side");
             for _ in 0..10_000 {
                 let roll = dice.roll(sides);
