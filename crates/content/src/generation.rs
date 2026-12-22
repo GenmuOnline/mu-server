@@ -13,7 +13,7 @@ use crate::classes::grants::StarterGrant;
 use crate::classes::{self, ClassContent, ClassData, ClassOverride};
 use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
-use crate::profile::{self, GameRuleLayers, GameRules, LootLayer, RewardLayer};
+use crate::profile::{self, GameRuleLayers, GameRules, LootLayer, RewardLayer, Table};
 use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
 use crate::{npcs, shops};
@@ -64,8 +64,8 @@ struct Manifest {
     name: Spanned<String>,
     protocol: Spanned<String>,
     vip: Option<VipLayer>,
-    rewards: Option<RewardLayer>,
-    loot: Option<LootLayer>,
+    rewards: Option<Table<RewardLayer>>,
+    loot: Option<Table<LootLayer>>,
 }
 
 #[derive(Deserialize)]
@@ -79,8 +79,8 @@ struct CharacterFile {
 #[serde(deny_unknown_fields)]
 struct ServerSettings {
     vip: Option<VipLayer>,
-    rewards: Option<RewardLayer>,
-    loot: Option<LootLayer>,
+    rewards: Option<Table<RewardLayer>>,
+    loot: Option<Table<LootLayer>>,
     step_milliseconds: Option<Spanned<u64>>,
     walk_receive_milliseconds: Option<u64>,
     visibility_update: Option<VisibilitySetting>,

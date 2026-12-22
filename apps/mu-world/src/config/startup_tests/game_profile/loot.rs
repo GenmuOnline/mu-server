@@ -141,3 +141,23 @@ fn validates_catalog_keys_after_the_first_item() {
     );
     refuses(&world, &["world-settings.toml", "loot.items.unknown_sword", "catalog"]);
 }
+
+#[test]
+fn loot_sections_reject_positional_lists() {
+    let scratch = Scratch::new("loot-lists");
+    for (field, list) in [
+        ("loot.excellent", "[0, 120, 0]"),
+        ("loot.items.kris", "[0, 120]"),
+        ("loot", "['group', 0, 60, {}, {}]"),
+    ] {
+        let world = with_settings(example_config(), &scratch, &format!("{field} = {list}"));
+        refuses(&world, &["world-settings.toml:1", field, "table"]);
+    }
+}
+
+#[test]
+fn loot_access_requires_a_string() {
+    let scratch = Scratch::new("loot-access-type");
+    let world = with_settings(example_config(), &scratch, "loot.access = { group = {} }");
+    refuses(&world, &["world-settings.toml:1", "loot.access", "string"]);
+}

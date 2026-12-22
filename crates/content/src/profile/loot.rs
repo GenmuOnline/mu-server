@@ -6,12 +6,12 @@ use game::items::{ItemCatalog, ItemInstance, ItemKey, OptionKind};
 use serde::Deserialize;
 use toml::Spanned;
 
-use super::missing;
+use super::{Table, missing};
 use crate::{ContentError, Source, line_at};
 
 /// Who may pick up a monster drop during its priority period.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(try_from = "String")]
 pub enum LootAccess {
     /// Only the awarded character may collect the drop until priority expires.
     Individual,
@@ -19,6 +19,19 @@ pub enum LootAccess {
     Group,
     /// Anyone eligible can collect the drop immediately, so priority must be zero.
     Public,
+}
+
+impl TryFrom<String> for LootAccess {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "individual" => Ok(Self::Individual),
+            "group" => Ok(Self::Group),
+            "public" => Ok(Self::Public),
+            _ => Err(format!("expected individual, group or public, got {value:?}")),
+        }
+    }
 }
 
 /// Priority may last until expiration, but public drops must be available immediately.
@@ -69,9 +82,9 @@ pub(crate) struct LootLayer {
     access: Option<Spanned<LootAccess>>,
     priority_seconds: Option<Spanned<u64>>,
     lifetime_seconds: Option<Spanned<u64>>,
-    excellent: Option<PeriodLayer>,
+    excellent: Option<Table<PeriodLayer>>,
     #[serde(default)]
-    items: BTreeMap<String, Spanned<PeriodLayer>>,
+    items: BTreeMap<String, Spanned<Table<PeriodLayer>>>,
 }
 
 #[derive(Deserialize)]
@@ -149,7 +162,7 @@ impl LootDraft {
                 lifetime_seconds: layer.lifetime_seconds,
             },
         )?;
-        if let Some(excellent) = layer.excellent {
+        if let Some(Table(excellent)) = layer.excellent {
             self.excellent.apply(source, "loot.excellent", excellent)?;
         }
         for (key, periods) in layer.items {
@@ -160,7 +173,7 @@ impl LootDraft {
             self.items
                 .entry(item.key.clone())
                 .or_default()
-                .apply(source, &field, periods.into_inner())?;
+                .apply(source, &field, periods.into_inner().0)?;
         }
         Ok(())
     }

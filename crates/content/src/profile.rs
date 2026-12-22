@@ -1,6 +1,8 @@
 mod loot;
 
+use std::fmt;
 use std::io;
+use std::marker::PhantomData;
 use std::path::Path;
 
 use game::items::ItemCatalog;
@@ -37,18 +39,41 @@ pub struct RewardRates {
     pub zen_amount_multiplier: RewardRate,
 }
 
+// Derived structs also accept positional lists, which can silently discard extra values.
+pub(super) struct Table<T>(T);
+
+struct TableVisitor<T>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> de::Visitor<'de> for TableVisitor<T> {
+    type Value = Table<T>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a table")
+    }
+
+    fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        T::deserialize(de::value::MapAccessDeserializer::new(map)).map(Table)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Table<T> {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        input.deserialize_map(TableVisitor(PhantomData))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Profile {
-    rewards: Option<RewardLayer>,
-    loot: Option<LootLayer>,
+    rewards: Option<Table<RewardLayer>>,
+    loot: Option<Table<LootLayer>>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RewardLayer {
-    experience: Option<ExperienceLayer>,
-    loot: Option<RewardLootLayer>,
+    experience: Option<Table<ExperienceLayer>>,
+    loot: Option<Table<RewardLootLayer>>,
     #[serde(default, rename = "events", deserialize_with = "reject_events")]
     _events: (),
 }
@@ -62,7 +87,7 @@ struct ExperienceLayer {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RewardLootLayer {
-    monsters: Option<MonsterRewardLayer>,
+    monsters: Option<Table<MonsterRewardLayer>>,
 }
 
 #[derive(Deserialize)]
@@ -119,24 +144,24 @@ impl GameRuleLayers {
     pub(super) fn apply(
         &mut self,
         source: &Source,
-        rewards: Option<RewardLayer>,
-        loot: Option<LootLayer>,
+        rewards: Option<Table<RewardLayer>>,
+        loot: Option<Table<LootLayer>>,
         catalog: &ItemCatalog,
     ) -> Result<(), ContentError> {
-        if let Some(rewards) = rewards {
+        if let Some(Table(rewards)) = rewards {
             self.apply_rewards(source, rewards)?;
         }
-        if let Some(loot) = loot {
+        if let Some(Table(loot)) = loot {
             self.loot.apply(source, loot, catalog)?;
         }
         Ok(())
     }
 
     fn apply_rewards(&mut self, source: &Source, rewards: RewardLayer) -> Result<(), ContentError> {
-        if let Some(experience) = rewards.experience.and_then(|layer| layer.monster_multiplier) {
+        if let Some(experience) = rewards.experience.and_then(|Table(layer)| layer.monster_multiplier) {
             self.experience = Some(RewardRate::read(source, experience, EXPERIENCE)?);
         }
-        if let Some(monsters) = rewards.loot.and_then(|layer| layer.monsters) {
+        if let Some(Table(monsters)) = rewards.loot.and_then(|Table(layer)| layer.monsters) {
             if let Some(chance) = monsters.common_chance_multiplier {
                 self.common_chance = Some(RewardRate::read(source, chance, COMMON_CHANCE)?);
             }

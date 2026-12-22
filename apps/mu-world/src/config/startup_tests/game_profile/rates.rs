@@ -127,3 +127,17 @@ fn rejects_events_in_the_profile() {
     append(&scratch, PROFILE, super::WINDOW);
     refuses(&world, &[PROFILE, "rewards.events is not supported"]);
 }
+
+#[test]
+fn reward_sections_reject_positional_lists() {
+    let scratch = Scratch::new("reward-lists");
+    for (field, list) in [
+        ("rewards.experience", "[5.0, -1.0]"),
+        ("rewards", "[{monster_multiplier = 5.0}, {}]"),
+        ("rewards.loot", "[{}, {}]"),
+        ("rewards.loot.monsters", "[1.0, 2.0, -1.0]"),
+    ] {
+        let world = with_settings(example_config(), &scratch, &format!("{field} = {list}"));
+        refuses(&world, &["world-settings.toml:1", field, "table"]);
+    }
+}
