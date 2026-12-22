@@ -110,7 +110,7 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 - [x] Acotar el apagado tras una señal externa. Comprobar por separado que el vigilante detecta un bloqueo y que los trabajos de base ya iniciados pueden terminar al apagar.
 - [x] Probar un pánico o bloqueo con un guardado de posición en curso. Verificar que solo se termina lo ya solicitado, sin volver a leer la simulación dañada.
 - [x] Con PostgreSQL caído, advertir y pedir confirmación al operador solo al iniciar el apagado interactivo. Una cuenta regresiva aceptada llega al final aunque se corte la conexión.
-- [x] Cuando haya comercio, cancelar intercambios sin confirmar. Cubierto por `trade_reserves_both_players_until_expiry_or_disconnect` y `nearby_players_open_and_cancel_a_trade`.
+- [ ] Cuando haya comercio, cancelar intercambios sin confirmar. Falta: ninguna prueba apaga el mundo con un intercambio sin confirmar. Hoy solo se prueba que una desconexión libera la reserva (`trade_reserves_both_players_until_expiry_or_disconnect`) y la cancelación a mano (`nearby_players_open_and_cancel_a_trade`).
 - [x] Probar `SIGTERM` con un jugador activo y otro en reserva, reiniciar y verificar cada celda. Con `SIGKILL` y base sana cortar antes del primer guardado y justo después de uno periódico. Verificar la última copia confirmada en ambos casos. Documentar el cambio de frecuencia frente al original.
 - [x] [Medir en el mundo completo la espera desde cada vencimiento hasta la confirmación](../evidencia/etapa-3.md#espera-del-guardado-periódico-en-el-mundo-completo), incluido el primero. Se midieron los dos primeros con 3000 personajes.
 
@@ -184,7 +184,7 @@ Cada tarea incluye los mensajes de `protocols/custom-1.02.09/game/`, el registro
 ### 15. Comprar y vender en tiendas
 
 - [x] Cargar el stock en `content`, calcular y validar precio en `game` y guardar en `storage`. Comprobar saldo suficiente, precio efectivo, capacidad y cantidad. Al vender retirar exactamente el ejemplar aceptado y acreditar una sola vez. Cubierto por `a_shop_purchase_debits_zen_and_creates_the_displayed_item` y `repeated_orders_create_distinct_items_and_sale_destroys_only_the_selected_item`.
-- [x] Probar saldo insuficiente, desborde, lista modificada, falta de espacio, compra simultánea y desconexión tras pagar. Verificar que cada compra genera identidad propia incluso cuando el programa viejo usaba número de serie cero. Cubierto por `a_closed_shop_and_insufficient_zen_leave_inventory_unchanged`, `a_full_backpack_refuses_the_purchase_without_spending`, `a_sale_above_the_zen_cap_keeps_the_original_item`, `competing_orders_cannot_spend_the_same_zen_twice` y `shop_process_cut_after_commit_recovers_receipt`.
+- [ ] Probar saldo insuficiente, desborde, lista modificada, falta de espacio, compra simultánea y desconexión tras pagar. Verificar que cada compra genera identidad propia incluso cuando el programa viejo usaba número de serie cero. Cubierto: saldo insuficiente, desborde, falta de espacio, compra simultánea, desconexión tras pagar e identidad propia, por `a_closed_shop_and_insufficient_zen_leave_inventory_unchanged`, `a_sale_above_the_zen_cap_keeps_the_original_item`, `a_full_backpack_refuses_the_purchase_without_spending`, `competing_orders_cannot_spend_the_same_zen_twice`, `reconnect_after_purchase_commit_restores_the_item_and_zen` y `repeated_orders_create_distinct_items_and_sale_destroys_only_the_selected_item`. Falta: una compra con una ranura que no está en la lista de la tienda (lista modificada).
 
 ### 16. Abrir el baúl y transferir ítems y zen
 
@@ -209,7 +209,7 @@ En `[vaults]`, `withdrawal_fee_zen` fija por mundo la tarifa en Zen para retirar
 ### 17. Comerciar entre dos jugadores
 
 - [x] En `crates/game/src/trade.rs` modelar invitación, oferta, confirmación de ambas partes y cancelación. Verificar cuándo un cambio invalida la aceptación. Sincronizar las dos filas de guardado, validar las dos sesiones y confirmar ítems, zen e historial en una transacción en `storage`. Cubierto por `item_and_zen_trade_settles_once_with_the_original_item_id` y `two_player_trade_replays_exact_items_and_balances_and_fences_old_sessions`.
-- [x] Probar oferta modificada, inventario sin espacio, aceptación cruzada, dos intentos sobre el mismo objeto, desconexión antes de confirmar y reinicio de PostgreSQL durante la operación. Cancelar al perder la conexión salvo lo que ya quedó confirmado. Recuperar ambos lados o ninguno. Cubierto por `a_full_receiving_backpack_rejects_trade_without_moving_items`, `trade_cut_before_commit_restores_both_participants` y `trade_cut_after_commit_recovers_both_participants`.
+- [ ] Probar oferta modificada, inventario sin espacio, aceptación cruzada, dos intentos sobre el mismo objeto, desconexión antes de confirmar y reinicio de PostgreSQL durante la operación. Cancelar al perder la conexión salvo lo que ya quedó confirmado. Recuperar ambos lados o ninguno. Cubierto: oferta modificada, inventario sin espacio (`a_full_receiving_backpack_rejects_trade_without_moving_items`) y cortes del proceso antes y después de confirmar (`trade_cut_before_commit_restores_both_participants`, `trade_cut_after_commit_recovers_both_participants`). Falta: reinicio de PostgreSQL durante la operación (los cortes son del proceso), desconexión antes de confirmar y dos intentos sobre el mismo objeto.
 
 ## E. Cierre
 
