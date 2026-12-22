@@ -28,6 +28,8 @@ pub struct Config {
     pub worlds: WorldsConfig,
     #[serde(default)]
     pub characters: CharactersConfig,
+    #[serde(default)]
+    pub item_history: ItemHistoryConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -189,6 +191,61 @@ impl Default for CharactersConfig {
             per_account: CHARACTERS_PER_ACCOUNT,
             retention_days: RETENTION_DAYS,
             purge_interval_seconds: PURGE_INTERVAL_SECONDS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ItemHistoryConfig {
+    pub retention_days: Retention,
+    pub purge_interval_seconds: NonZeroU32,
+    pub batch_rows: NonZeroU32,
+    pub batch_pause_milliseconds: u32,
+}
+
+/// How long the item history is kept; `0` in the file means never delete it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "u32")]
+pub enum Retention {
+    Days(NonZeroU32),
+    Forever,
+}
+
+/// A century: far past any plan, and well inside what PostgreSQL can subtract from now.
+const LONGEST_RETENTION_DAYS: u32 = 36_500;
+
+impl TryFrom<u32> for Retention {
+    type Error = String;
+
+    fn try_from(days: u32) -> Result<Self, String> {
+        match NonZeroU32::new(days) {
+            None => Ok(Self::Forever),
+            Some(days) if days.get() <= LONGEST_RETENTION_DAYS => Ok(Self::Days(days)),
+            Some(days) => Err(format!(
+                "retention_days is {days}, more than the {LONGEST_RETENTION_DAYS} allowed; use 0 to keep it forever"
+            )),
+        }
+    }
+}
+
+const ITEM_HISTORY_RETENTION_DAYS: NonZeroU32 = match NonZeroU32::new(30) {
+    Some(days) => days,
+    None => panic!("checked when compiling"),
+};
+
+const ITEM_HISTORY_BATCH_ROWS: NonZeroU32 = match NonZeroU32::new(1_000) {
+    Some(rows) => rows,
+    None => panic!("checked when compiling"),
+};
+
+impl Default for ItemHistoryConfig {
+    fn default() -> Self {
+        Self {
+            retention_days: Retention::Days(ITEM_HISTORY_RETENTION_DAYS),
+            purge_interval_seconds: PURGE_INTERVAL_SECONDS,
+            batch_rows: ITEM_HISTORY_BATCH_ROWS,
+            batch_pause_milliseconds: 100,
         }
     }
 }
@@ -383,6 +440,45 @@ mod tests {
             let message = message_of(&text);
             assert!(message.contains(problem), "{message}");
         }
+    }
+
+    #[test]
+    fn item_history_settings_reject_values_outside_the_supported_range() {
+        for (field, value, problem) in [
+            ("retention_days", 36_501, "more than the 36500 allowed"),
+            ("purge_interval_seconds", 0, "nonzero"),
+            ("batch_rows", 0, "nonzero"),
+        ] {
+            let text = format!(
+                "{}\n[item_history]\n{field} = {value}\n",
+                example_without_item_history()
+            );
+            let message = message_of(&text);
+            assert!(message.contains(problem), "{message}");
+        }
+    }
+
+    #[test]
+    fn item_history_is_kept_30_days_unless_told_to_keep_it_forever() {
+        let default = parse_text(&example_without_item_history()).expect("the example loads");
+        let forever = parse_text(&example_with(
+            "retention_days = 30              # keep the record",
+            "retention_days = 0 # keep the record",
+        ))
+        .expect("zero keeps it forever");
+        assert_eq!(
+            default.item_history.retention_days,
+            Retention::Days(ITEM_HISTORY_RETENTION_DAYS)
+        );
+        assert_eq!(forever.item_history.retention_days, Retention::Forever);
+    }
+
+    fn example_without_item_history() -> String {
+        let text = example();
+        text.split("\n[item_history]")
+            .next()
+            .expect("the example has the section")
+            .to_owned()
     }
 
     #[test]

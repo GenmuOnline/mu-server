@@ -6,6 +6,7 @@ mod characters;
 pub mod command;
 pub mod config;
 pub mod directory;
+mod item_history;
 pub mod listing;
 #[cfg(feature = "panel")]
 mod panel;

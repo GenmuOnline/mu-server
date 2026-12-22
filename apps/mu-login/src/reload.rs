@@ -11,35 +11,27 @@ pub fn reload(path: &Path, running: &Config) -> Result<Vec<&'static str>, Config
 }
 
 fn restart_needed(running: &Config, next: &Config) -> Vec<&'static str> {
-    let mut names = Vec::new();
-    if running.client.listen != next.client.listen {
-        names.push("client.listen");
-    }
-    if running.client.obfuscation != next.client.obfuscation {
-        names.push("client.obfuscation");
-    }
-    if running.client.launcher_version != next.client.launcher_version {
-        names.push("client.launcher_version");
-    }
-    if running.limits != next.limits {
-        names.push("limits");
-    }
-    if running.log != next.log {
-        names.push("log");
-    }
-    if running.console != next.console {
-        names.push("console");
-    }
-    if running.database != next.database {
-        names.push("database");
-    }
-    if running.worlds != next.worlds {
-        names.push("worlds");
-    }
-    if running.characters != next.characters {
-        names.push("characters");
-    }
-    names
+    [
+        ("client.listen", running.client.listen != next.client.listen),
+        (
+            "client.obfuscation",
+            running.client.obfuscation != next.client.obfuscation,
+        ),
+        (
+            "client.launcher_version",
+            running.client.launcher_version != next.client.launcher_version,
+        ),
+        ("limits", running.limits != next.limits),
+        ("log", running.log != next.log),
+        ("console", running.console != next.console),
+        ("database", running.database != next.database),
+        ("worlds", running.worlds != next.worlds),
+        ("characters", running.characters != next.characters),
+        ("item_history", running.item_history != next.item_history),
+    ]
+    .into_iter()
+    .filter_map(|(name, changed)| changed.then_some(name))
+    .collect()
 }
 
 #[cfg(test)]
@@ -126,6 +118,14 @@ mod tests {
         let edited = example_with("retention_days = 30", "retention_days = 60");
         std::fs::write(&file.path, edited).expect("edit the file");
         assert_eq!(reload(&file.path, &running).expect("reload"), ["characters"]);
+    }
+
+    #[test]
+    fn item_history_settings_changes_ask_for_a_restart() {
+        let (file, running) = running_from("item-history");
+        let edited = example_with("batch_rows = 1000", "batch_rows = 500");
+        std::fs::write(&file.path, edited).expect("edit the file");
+        assert_eq!(reload(&file.path, &running).expect("reload"), ["item_history"]);
     }
 
     #[test]

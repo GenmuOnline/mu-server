@@ -204,7 +204,7 @@ Decidido (5): van los dos.
 - **La procedencia queda fuera del borrado.** [`items.md`](items.md#procedencia-del-ejemplar) pide poder consultarla mientras el ejemplar exista. Si se conserva la entrada que lo creó o se guarda aparte, lo define el plan de la limpieza.
 - **Los recibos siguen al historial.** `applied_operations` crece a la par: es [casi la mitad del espacio medido](evidencia/etapa-3.md#espacio-de-historial-y-recibos-en-una-tienda). Un recibo se borra cuando pasó el mismo plazo y ya no le queda ninguna entrada. Inferido del esquema, sin probar.
 - **Cuánto ocupa:** con los 737 bytes por operación medidos en una tienda, 30 días son unos 1,8 GiB por cada operación por segundo sostenida. Es una cuenta. Falta medir la mezcla con piso, baúl y comercio.
-- **La limpieza no está programada.** Hoy nada borra el historial ni los recibos. Entra con su plan; si necesita un índice, es un cambio de esquema y se pregunta antes.
+- **La limpieza la hace `mu-login`** al arrancar y cada 24 horas, en lotes con pausa, sin cambio de esquema: [plan](planes/2026-12-22-limpieza-del-historial.md). Conserva de un ítem vivo la entrada que lo creó y la última. Si leer esas entradas viejas llega a pesar, un índice por fecha es un cambio de esquema y se pregunta antes.
 - **Borrado suave de personajes:** quedan un tiempo antes de borrarse del todo, como en los emuladores de WoW. Si el nombre queda reservado mientras tanto se decide con el borrado, en la etapa 2.
 
 ### 9. Números iniciales
