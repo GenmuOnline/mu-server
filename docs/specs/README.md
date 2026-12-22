@@ -11,7 +11,7 @@
 6. [Etapa 2: entrar y caminar](planes/2026-12-16-etapa-2-entrar-y-caminar.md): plan aprobado el 2026-12-16.
 7. [Etapa 3 · Ítems y guardado](planes/2026-12-17-etapa-3-items-y-guardado.md) y [primeras referencias de 1.02i](evidencia/etapa-3.md).
 8. [Actualización y diagnóstico del listado](planes/2026-12-18-listado.md).
-9. [Etapa 4 · Combate](planes/2026-12-22-etapa-4-combate.md): plan aprobado el 2026-12-22. Las tareas 1 a 3 reúnen la [evidencia del combate](evidencia/etapa-4.md) ([#158](https://github.com/GenmuOnline/mu-server/pull/158)), el dado que recibe la simulación ([#157](https://github.com/GenmuOnline/mu-server/pull/157)) y el perfil de juego con las tasas de [recompensas](planes/stage-4-monster-rewards.md) y los plazos del [botín](planes/botin-de-monstruos.md) ([#159](https://github.com/GenmuOnline/mu-server/pull/159)). Sigue la [carga de monstruos y apariciones](planes/2026-12-22-etapa-4-combate.md#4-cargar-monstruos-y-apariciones).
+9. [Etapa 4 · Combate](planes/2026-12-22-etapa-4-combate.md): plan aprobado el 2026-12-22. Las tareas 1 a 3 reúnen la [evidencia del combate](evidencia/etapa-4.md) ([#158](https://github.com/GenmuOnline/mu-server/pull/158)), el dado que recibe la simulación ([#157](https://github.com/GenmuOnline/mu-server/pull/157)) y el perfil de juego con las tasas de [recompensas](planes/stage-4-monster-rewards.md) y los plazos del [botín](planes/botin-de-monstruos.md) ([#159](https://github.com/GenmuOnline/mu-server/pull/159)). Sigue la [carga de monstruos y apariciones](planes/2026-12-22-etapa-4-combate.md#4-cargar-monstruos-y-apariciones). Antes de seguir, leer el [relevo de la etapa](planes/2026-12-22-stage-4-handoff.md): qué hay abierto, qué espera una decisión del dueño y en qué orden continuar.
 
 ## Prioridades
 
