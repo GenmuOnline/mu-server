@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use crate::view::Grid;
 use crate::walk::Walk;
-use crate::{Cell, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate};
+use crate::{Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate};
 
 /// Identifies a map within the world.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -276,7 +276,7 @@ impl World {
     }
 
     /// Applies every scheduled step due by the supplied time and appends visibility changes.
-    pub fn advance(&mut self, now: Duration, facts: &mut Vec<Fact>) {
+    pub fn advance(&mut self, now: Duration, _dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
         for map in self.maps.values_mut() {
             map.advance(now, facts);
         }

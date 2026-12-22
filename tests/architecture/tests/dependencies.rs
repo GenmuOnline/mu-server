@@ -88,3 +88,16 @@ fn every_crate_in_the_table_exists() {
         );
     }
 }
+
+#[test]
+fn pure_crates_do_not_depend_on_rand() {
+    for package in workspace_packages() {
+        if matches!(package.name.as_str(), "game" | "protocol" | "obfuscation") {
+            assert!(
+                package.dependencies.iter().all(|dependency| dependency.name != "rand"),
+                "`{}` may not use `rand`",
+                package.name
+            );
+        }
+    }
+}

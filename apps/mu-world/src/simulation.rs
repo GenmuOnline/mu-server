@@ -5,10 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use content::Generation;
-use game::World;
+use game::{Dice, World};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
 use crate::config::Config;
+use crate::dice::SystemDice;
 use crate::profile::items::{Item, inventory_bytes};
 use crate::world_thread::shop::ShopSnapshot;
 use crate::world_thread::{ToWorld, WorldHandle, WorldLimits, spawn_world_with_shops};
@@ -22,6 +23,14 @@ pub(super) struct Simulation {
 
 impl Simulation {
     pub fn start(config: &Config, generation: &mut Generation) -> std::io::Result<Self> {
+        Self::start_with_dice(config, generation, SystemDice::from_system()?)
+    }
+
+    fn start_with_dice(
+        config: &Config,
+        generation: &mut Generation,
+        dice: impl Dice + Send + 'static,
+    ) -> std::io::Result<Self> {
         let mut world = World::with_visibility(std::mem::take(&mut generation.maps), generation.visibility_update);
         if !world.set_npcs(std::mem::take(&mut generation.npcs)) {
             return Err(std::io::Error::new(
@@ -42,7 +51,7 @@ impl Simulation {
             trade_invite_duration: Duration::from_secs(config.limits.trade_invite_seconds.get()),
         };
         let shops = shop_packets(generation)?;
-        let (handle, thread) = spawn_world_with_shops(world, limits, shops)?;
+        let (handle, thread) = spawn_world_with_shops(world, limits, shops, dice)?;
         let turn_milliseconds = config.limits.turn_milliseconds.get();
         let every = Duration::from_millis(turn_milliseconds);
         let watchdog_seconds = config.supervision.watchdog_seconds.get();
@@ -92,14 +101,30 @@ async fn tick(world: WorldHandle, every: Duration) {
 
 #[cfg(all(test, feature = "obfuscation"))]
 mod tests {
+    use std::num::NonZeroU32;
+
     use super::*;
     use crate::config;
+
+    struct ScriptedDice(std::array::IntoIter<u32, 2>);
+
+    impl Dice for ScriptedDice {
+        fn roll(&mut self, sides: NonZeroU32) -> u32 {
+            let Some(roll) = self.0.next() else {
+                panic!("scripted dice ran out of rolls");
+            };
+            assert!(roll < sides.get());
+            roll
+        }
+    }
 
     #[tokio::test]
     async fn dropping_the_program_stops_the_world_even_if_the_clock_was_live() {
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mu-world.example.toml");
         let config = config::load(&file).unwrap();
-        let simulation = Simulation::start(&config, &mut config.load_generation().unwrap()).unwrap();
+        let mut generation = config.load_generation().unwrap();
+        let dice = ScriptedDice([69, 70].into_iter());
+        let simulation = Simulation::start_with_dice(&config, &mut generation, dice).unwrap();
         let mut count = simulation.handle.subscribe_player_count();
         drop(simulation);
         let closed = tokio::time::timeout(Duration::from_secs(2), count.changed()).await;

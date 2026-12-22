@@ -1,8 +1,17 @@
+use std::num::NonZeroU32;
 use std::path::Path;
 use std::time::Duration;
 
 use content::{ContentError, Generation, load, load_for_server};
-use game::{Arrival, Cell, Direction, MapNumber, Path as Walk, World};
+use game::{Arrival, Cell, Dice, Direction, MapNumber, Path as Walk, World};
+
+struct ScriptedDice;
+
+impl Dice for ScriptedDice {
+    fn roll(&mut self, sides: NonZeroU32) -> u32 {
+        panic!("unexpected roll with {sides} sides during a walk");
+    }
+}
 
 fn load_servers() -> Result<(Generation, Generation), ContentError> {
     let content = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -58,7 +67,7 @@ fn position_after_350_ms(generation: Generation) -> Option<(MapNumber, Cell)> {
     };
     let player = world.enter(arrival, &mut facts).ok()?;
     world.walk(player, path, Duration::ZERO, &mut facts);
-    world.advance(Duration::from_millis(350), &mut facts);
+    world.advance(Duration::from_millis(350), &mut ScriptedDice, &mut facts);
     world.where_is(player)
 }
 
@@ -92,7 +101,7 @@ fn the_server_can_change_when_parallel_walkers_become_visible() -> Result<(), Co
         }
         assert_eq!(facts.len(), 2);
         facts.clear();
-        world.advance(Duration::from_millis(400), &mut facts);
+        world.advance(Duration::from_millis(400), &mut ScriptedDice, &mut facts);
         assert_eq!(facts.len(), expected_changes);
     }
     Ok(())
