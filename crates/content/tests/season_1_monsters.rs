@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use content::{Generation, load_for_world};
-use game::{Attribute, Cell, Dice, MapNumber, MonsterKind, Spawn, SpawnFacing};
+use game::{Attribute, Cell, Dice, MapNumber, MonsterKind, Spawn};
 
 const LORENCIA: MapNumber = MapNumber(0);
 const NORIA: MapNumber = MapNumber(3);
@@ -83,8 +83,10 @@ fn lorencia_and_noria_spawn_the_recorded_populations() {
 }
 
 #[test]
-fn the_nine_one_cell_rows_roll_a_direction_only_for_the_budge_dragons() {
+fn the_first_nine_rows_keep_fifteen_births_on_each_original_cell_in_order() {
     let generation = load_season();
+    assert_eq!(generation.spawns[3].end, Cell { x: 93, y: 94 });
+    assert_eq!(generation.spawns[4].end, Cell { x: 88, y: 128 });
     let rows = [
         (LORENCIA, 2, (178, 127)),
         (LORENCIA, 14, (133, 173)),
@@ -96,24 +98,33 @@ fn the_nine_one_cell_rows_roll_a_direction_only_for_the_budge_dragons() {
         (NORIA, 31, (155, 116)),
         (NORIA, 32, (207, 133)),
     ];
-    let mut dice = Scripted::default();
-    let mut facings = Vec::new();
-    for (spawn, (map, number, (x, y))) in generation.spawns.iter().zip(rows) {
+    for (spawn, (map, number, (x, y))) in generation.spawns[..9].iter().zip(rows) {
         assert_eq!(spawn.map, map);
         assert_eq!(spawn.monster, kind(&generation, number).key);
         assert_eq!((spawn.count.get(), spawn.distance), (15, 5));
         assert_eq!(spawn.birth_cells().collect::<Vec<_>>(), [Cell { x, y }]);
+    }
+}
+
+#[test]
+fn the_nine_one_cell_rows_roll_a_direction_only_for_the_budge_dragons() {
+    let generation = load_season();
+    let mut dice = Scripted::default();
+    let mut facings = Vec::new();
+    for (index, spawn) in generation.spawns[..9].iter().enumerate() {
         let rolls_before = dice.sides.len();
         facings.extend(spawn.birth_facings(&mut dice));
         let rolled = dice.sides.len() - rolls_before;
-        assert_eq!(rolled, if number == 2 { 15 } else { 0 }, "monster {number}");
+        assert_eq!(rolled, if index == 0 { 15 } else { 0 }, "spawn {index}");
     }
     assert_eq!(dice.sides, [8; 15]);
     assert_eq!(facings[..15], [3; 15]);
     assert_eq!(facings[15..], [0xFE; 120]);
     assert_eq!(
-        spawn_at(&generation, LORENCIA, 0, Cell { x: 180, y: 127 }).facing,
-        SpawnFacing::Fixed(0xFE)
+        spawn_at(&generation, LORENCIA, 0, Cell { x: 180, y: 127 })
+            .facing
+            .fixed(),
+        Some(0xFE)
     );
 }
 
@@ -144,7 +155,7 @@ fn the_remaining_rows_keep_their_order_after_the_nine_one_cell_groups() {
     for (spawn, (number, x, y)) in rows.iter().zip(expected) {
         assert_eq!(spawn.monster, kind(&generation, number).key);
         assert_eq!(spawn.start, Cell { x, y });
-        assert_eq!(spawn.facing, SpawnFacing::Rolled);
+        assert_eq!(spawn.facing.fixed(), None);
     }
 }
 

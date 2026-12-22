@@ -63,20 +63,18 @@ pub struct MonsterKind {
 
 /// The direction byte monsters of a spawn are born with.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SpawnFacing {
-    /// Each birth rolls one of the eight directions.
-    Rolled,
-    /// Every birth keeps this byte, even outside the eight directions.
-    Fixed(u8),
-}
+pub struct SpawnFacing(u8);
 
 impl From<u8> for SpawnFacing {
     fn from(byte: u8) -> Self {
-        if byte == ROLLED_FACING {
-            Self::Rolled
-        } else {
-            Self::Fixed(byte)
-        }
+        Self(byte)
+    }
+}
+
+impl SpawnFacing {
+    /// A fixed spawn keeps the original byte, even outside the eight movement directions.
+    pub fn fixed(self) -> Option<u8> {
+        (self.0 != ROLLED_FACING).then_some(self.0)
     }
 }
 
@@ -108,10 +106,10 @@ impl Spawn {
 
     /// The direction byte of each monster, rolling once per monster only for rolled facings.
     pub fn birth_facings(&self, dice: &mut dyn Dice) -> impl Iterator<Item = u8> {
-        (0..self.count.get()).map(move |_| match self.facing {
+        (0..self.count.get()).map(move |_| match self.facing.fixed() {
             // A roll below eight lives entirely in the low byte.
-            SpawnFacing::Rolled => dice.roll(DIRECTIONS).to_le_bytes()[0],
-            SpawnFacing::Fixed(byte) => byte,
+            None => dice.roll(DIRECTIONS).to_le_bytes()[0],
+            Some(byte) => byte,
         })
     }
 }
