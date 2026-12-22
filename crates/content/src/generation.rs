@@ -252,3 +252,43 @@ fn required_text(source: &Source, text: Spanned<String>, field: &str) -> Result<
     }
     Ok(text.into_inner())
 }
+
+#[test]
+fn season_one_has_neutral_rates_and_group_loot_before_any_overrides() -> Result<(), ContentError> {
+    use game::items::{ItemInstance, ItemKey};
+
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    let source = Source::open(folder.join("generation.toml"))?;
+    let manifest: Manifest = source.parse()?;
+    let content = folder.join("content");
+    let maps = maps::load(&content)?;
+    let classes = ClassContent::load(&content)?.data(&maps.maps)?;
+    let catalog = items::load(&content.join("items.toml"), &classes, None)?;
+    let mut layers = GameRuleLayers::default();
+    layers.apply(&source, manifest.rewards, manifest.loot, &catalog)?;
+    let rules = layers.resolve(&source, &catalog)?;
+
+    let rates = rules.rewards;
+    let actual = [
+        rates.monster_experience_multiplier.get(),
+        rates.common_chance_multiplier.get(),
+        rates.zen_amount_multiplier.get(),
+    ];
+    assert_eq!(
+        actual.map(f64::to_bits),
+        [1.0_f64.to_bits(); 3],
+        "base rates: {actual:?}"
+    );
+    let kris = ItemInstance {
+        definition: ItemKey("kris".to_owned()),
+        level: 0,
+        durability: 18,
+        options: BTreeMap::new(),
+    };
+    catalog.validate_instance(&kris).expect("ordinary Kris");
+    let loot = rules.loot.for_item(&kris);
+    assert_eq!(loot.access(), crate::LootAccess::Group);
+    assert_eq!(loot.priority(), Duration::from_secs(30));
+    assert_eq!(loot.lifetime(), Duration::from_secs(60));
+    Ok(())
+}

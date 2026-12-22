@@ -2,7 +2,7 @@
 
 > Para ejecutar el plan con agentes, usar `superpowers:subagent-driven-development` o `superpowers:executing-plans` por tarea. Las casillas indican resultados comprobados.
 
-**Estado: aprobado. Emanuel lo mergeó el 2026-12-22 ([PR 155](https://github.com/GenmuOnline/mu-server/pull/155)).** La etapa empieza por la tarea 1. Lo escribió Claude ese día con lo ya decidido. Ese día Emanuel tomó por tarjeta las [seis decisiones](#decisiones) que el plan le traía y sumó la pelea entre jugadores. Lo que Claude propuso por su cuenta está marcado, lleva la otra opción al lado y se aprobó con el resto, sin discutirlo punto por punto: se ajusta con las pruebas.
+**Plan original aprobado. Emanuel lo mergeó el 2026-12-22 ([PR 155](https://github.com/GenmuOnline/mu-server/pull/155)).** La etapa empieza por la tarea 1. Lo escribió Claude ese día con lo ya decidido. Ese día Emanuel tomó por tarjeta las [seis decisiones](#decisiones) que el plan le traía y sumó la pelea entre jugadores. Las propuestas nuevas para las tareas 15a y 15b y el Zen se distinguen de las decisiones ya tomadas.
 
 **Objetivo.** Un personaje sale de la ciudad y encuentra monstruos que deambulan, lo persiguen y lo atacan. Les pega con golpes y habilidades, muere y reaparece, gana experiencia, sube de nivel, reparte puntos, junta botín y Zen, y comparte todo eso en un grupo. Donde el mundo lo permite, pelea con otros jugadores y carga con su reputación. Cada mundo aplica sus tasas.
 
@@ -37,8 +37,8 @@ Entonces la etapa incluye **habilidades y grupos**, además de monstruos, experi
 | A. Referencia y base | 1–3 | Qué está capturado, leído o deducido del 1.02i. Dos mundos con tasas distintas |
 | B. Monstruos | 4–6 | Los monstruos de Lorencia y Noria aparecen y deambulan por su zona |
 | C. Pelear | 7–13 | Matar un monstruo, que reaparezca, que ataque, curarse, morir y reaparecer |
-| D. Progreso | 14–16 | Ganar XP con la tasa del mundo, subir de nivel y repartir puntos |
-| E. Botín | 17–19 | Ver caer ítems y Zen, con prioridad de 30 s y vida de 60 s |
+| D. Progreso | 14, 15, 15a, 15b y 16 | Ganar XP, subir de nivel, validar las reglas al arrancar, recargarlas con las tasas sin desconectar a nadie y repartir puntos |
+| E. Botín | 17–19 | Ver caer equipo y Zen. En el perfil del repack, la prioridad y la vida son 30 y 60 s para equipo y 0 y 30 s para Zen |
 | F. Habilidades | 20–25 | Aprender y usar las habilidades de cada clase |
 | G. Grupos | 26–28 | Armar un grupo de cinco y compartir vida, XP y botín |
 | H. Pelea entre jugadores | 29–34 | En un mundo con PvP, pegarle a otro jugador, defenderse, quedar como asesino y limpiar la reputación |
@@ -50,8 +50,9 @@ Entonces la etapa incluye **habilidades y grupos**, además de monstruos, experi
 | Golpe básico, habilidades con blanco, de área, mejoras, curación, teletransporte e invocaciones | Cuervo y caballo del Dark Lord: plan propio |
 | Muerte por monstruos y sus penalidades | |
 | Pelea entre jugadores, defensa propia, reputación, guardias y caída de ítems | Duelo: el 1.02i no lo tiene. Guerra de clanes y mapas donde siempre se pelea: etapa 5 |
-| XP por monstruos con tasa fija por mundo. Bono fijo de VIP V1 | Ventanas de tasas y condiciones de MUna: etapa 5 |
-| Botín ordinario, Excelente y Zen | Monstruos dorados, premios de evento y de misión, cajas: etapa 5 |
+| XP por monstruos con tasa fija por mundo hasta la próxima recarga. Bono fijo de VIP V1 | Ventanas de tasas y condiciones de MUna: etapa 5 |
+| Una preparación común al arrancar (15a) y una orden local `reload` (15b) para XP, probabilidad de botín común e importe de Zen junto con la fórmula, los módulos de kits, `/move` y la comisión del baúl | Recargar el catálogo y las tiendas más adelante, según el [diseño](../2026-12-15-servidor-rust-design.md#datos-y-reglas-en-caliente). Los permisos, límites y demás ajustes requieren reinicio |
+| Botín ordinario, Excelente y Zen, con plazos propios para el Zen | Monstruos dorados, premios de evento y de misión, cajas: etapa 5 |
 | Grupos de hasta cinco | Clanes, eventos, Devil Square, Blood Castle y mezclas: etapa 5 |
 | Desgaste del equipo y reparación | Trampas de los calabozos: con sus mapas |
 
@@ -59,7 +60,7 @@ Entonces la etapa incluye **habilidades y grupos**, además de monstruos, experi
 
 Los cortes quedan después de las tareas 6, 11, 16, 21, 26 y 31, y al final de la etapa. En cada corte se hace una revisión con GPT-6.2 Sol en `xhigh` y se ejecuta `desloppify` una vez. La última revisión de tramo y el [cierre de etapa](#cuándo-está-terminada) pueden compartir reunión. [Guía de revisión](../../../AGENTS.md#review-checkpoints).
 
-Propongo además una revisión adversarial con Claude Opus 5.5 en cinco tareas donde un error regala progreso o ítems: la 9 (una resolución por muerte), la 15 (entrega de XP), la 19 (recogida única), la 30 (ítem que cae al morir por otro jugador) y la 35 (controles de velocidad).
+Propongo además una revisión adversarial con Claude Opus 5.5 en siete tareas donde un error regala progreso o ítems: la 9 (una resolución por muerte), la 15 (entrega de XP), la 15a (validación de reglas y premios), la 15b (publicación con jugadores en línea), la 19 (recogida única), la 30 (ítem que cae al morir por otro jugador) y la 35 (controles de velocidad).
 
 ## Decisiones
 
@@ -79,6 +80,9 @@ Propongo además una revisión adversarial con Claude Opus 5.5 en cinco tareas d
 | **Mapas de la etapa: Lorencia y Noria.** Los demás entran después como PR de datos | 2026-12-22, por tarjeta |
 | **Los bonos fijos de XP y de botín de VIP V1 se aplican ya,** sumados a la tasa del mundo al resolver cada muerte | 2026-12-22, por tarjeta |
 | **Las invocaciones de la elfa entran, en la tarea 25. El cuervo y el caballo del Dark Lord quedan para un plan propio** | 2026-12-22, por tarjeta |
+| **El operador edita los archivos y da una sola orden `reload` en la consola local de `mu-world`.** Se publican juntas las tres tasas (XP por monstruos, probabilidad de botín común e importe de Zen) y las reglas de MUna del mundo (lista y código). Sin vigilancia automática. La consola avisa qué queda para el reinicio | 2026-12-22 |
+| **Retirar la caída en un paso, como en OpenMU.** Ante un pedido nuevo simultáneo gana el vencimiento. Se respeta la reserva anterior. Plazos configurables por mundo, separados para equipo y Zen | 2026-12-22 |
+| **XP de grupo al confirmar la muerte.** Cuenta el miembro conectado en el mismo mapa a menos de 10 celdas del monstruo, aunque esté muerto. El desconectado conserva su lugar 60 s y lo ganado con la misma sesión antes del corte | 2026-12-22 |
 
 La tarjeta decía, para la opción elegida: «Sumo al final un bloque de seis tareas de pelea entre jugadores. Las otras cinco quedan como las recomiendo». Las otras opciones de cada decisión eran: dejar sin efecto de entrada el baúl o la caída del ítem al morir, tener los datos fuera del repositorio, sumar Devias y Dungeon, esperar a la etapa 5 para los bonos de VIP, y dejar afuera o adentro a la vez invocaciones y mascotas.
 
@@ -86,7 +90,7 @@ La tarjeta decía, para la opción elegida: «Sumo al final un bloque de seis ta
 
 ### Propuestas de Claude
 
-Se aprobaron con el plan, sin discutirlas punto por punto. Se ajustan con las pruebas.
+Las propuestas del plan original se aprobaron sin discutirlas punto por punto. Se ajustan con las pruebas. La recarga agrega propuestas técnicas. Las dos decisiones de juego pendientes sobre el Zen figuran en [Qué aprueba este plan](#qué-aprueba-este-plan).
 
 | Tema | Propuesta | La otra opción |
 |---|---|---|
@@ -95,10 +99,20 @@ Se aprobaron con el plan, sin discutirlas punto por punto. Se ajustan con las pr
 | El azar | `game` recibe un dado como dato en cada vuelta. `mu-world` lo implementa con `rand`. Las pruebas usan un dado guionado | Un generador con semilla dentro de `game`. Evita la dependencia, pero `game` pasa a ser dueño del azar |
 | Dónde corre la fórmula de XP | Fuera del hilo del mundo, en un trabajador con cola acotada. La XP llega una o dos vueltas después de la muerte (50 a 100 ms) | En el hilo del mundo, con tope de instrucciones. Es repetible y sin demora, pero una regla lenta frena todos los mapas. La medición de la tarea 14 puede dar vuelta esta elección |
 | La regla falla o la cola está llena | Esa muerte no da XP. Se registra y se cuenta en la pantalla del mundo | Una copia de la fórmula en Rust como reserva. Son dos fórmulas que pueden divergir |
+| Preparación y publicación | Un PR para validar al arrancar (15a) y otro para publicar (15b). El hilo del mundo publica también los kits de S3 | Un PR para todo. Evita coordinar dos entregas, pero junta los riesgos del arranque y los de la consola |
+| Una segunda orden `reload` | Una sola operación por mundo desde la lectura hasta la respuesta, compartida con la revisión y la activación de kits. El operador sabe enseguida si debe repetirla | Una cola acotada con una clave para el límite. Permite esperar, pero puede aplicar una lectura ya reemplazada por otra |
+| Argumentos de `reload` | Mostrar `usage: reload` y rechazar la orden, como hace `panel` si recibe argumentos. Un error al escribir no cambia la economía | Ignorarlos como en `mu-login`. Conserva el hábito del operador, pero puede aplicar un cambio por error |
+| Lectura de la recarga | Una tarea aparte sin plazo adicional. Rigen los límites de MUna y el mundo sigue atendiendo a los jugadores | Fijar otro plazo en la configuración. Acota la espera del operador, pero no asegura que termine la lectura |
+| Selección de la base | Si cambia `world.game_profile`, `world.generation` o la ruta de `world.content_settings`, esperar al reinicio para publicar todo junto | Aplicar las tasas y reglas sobre la base anterior. Mezcla dos configuraciones |
+| Cambios en la generación y en los permisos | Guardar un resumen por archivo que deba compararse con el arranque. Los cambios de formato fuera de lo recargable también avisan | Conservar otra generación y comparar sus estructuras. Ocupa más memoria y exige definir igualdad para cada tipo |
+| Activar módulos sin límites vigentes, cambiar de modalidad de cobro o habilitar o quitar un modo de `/move` | Esperar al reinicio con el conjunto entero. Se conserva la política del mundo | Aplicar los límites nuevos en caliente obliga a coordinar los cupos y las operaciones en curso |
+| Cuenta regresiva de `shutdown N` | Al aceptarla, invalidar la vista previa, cancelar lo pendiente y rechazar `reload`, `muna check` y `muna apply` durante la cuenta. Conservar los resultados ya publicados | Dejar terminar la pendiente. Puede cambiar la economía justo antes del cierre |
+| Resultado de la recarga | Indicar si cambiaron las tasas, las reglas o ambas. Mostrar las tasas anteriores y nuevas, la vuelta y el tiempo del mundo. Se puede ubicar qué muertes alcanzó el cambio | Mostrar solo las tasas nuevas. Es más corto, pero obliga a buscar el valor anterior en el registro |
+| Tasas de cada muerte | Copiar los tres números en `Kill` y conservar la revisión de MUna en `mu-world` al confirmar la muerte. Sortear el botín en esa vuelta. Solo el importe de Zen espera la propuesta | Esperar a la XP para sortear. Una regla lenta demora también el ítem |
+| De dónde sale el Zen de un monstruo | **Aprobado.** De la XP base por `zen_amount_multiplier`. En individual se suman las partes base positivas antes de la tasa y del bono de XP. Así, subir la tasa de XP deja el Zen igual | El 1.02i usa la XP ya otorgada en individual. Cambiar la tasa de XP también cambia la cantidad de Zen |
 | Monstruos que nadie ve | No deciden ni caminan hasta que alguien los vea, como OpenMU y TrinityCore. El jugador no nota la diferencia | Siempre activos, como el 1.02i. Cuesta procesar todos los monstruos de todos los mapas en cada pulso |
 | Cómo busca caminos un monstruo | El caminante del 1.02i reescrito en `game`: voraz, con retroceso y 15 nodos como máximo. No se suma `pathfinding` | A* con `pathfinding`. Da mejores caminos, pero los monstruos se moverían distinto que en el original y es una dependencia más |
 | Ritmo de los monstruos | Deciden en un pulso de 500 ms y avanzan su camino en uno de 300 ms, como el 1.02i. Los dos números salen del perfil | Decidir en cada vuelta de 50 ms. Reaccionan hasta 450 ms antes que en el original |
-| De dónde sale el Zen de un monstruo | De la XP base, antes de la tasa, por `zen_amount_multiplier`. El perfil del repack lo pone en 2500 para dar lo mismo que hoy | Atarlo a la XP ya multiplicada, como el 1.02i. Subir la tasa de XP sube el Zen sin querer |
 | Cuántos niveles sube una muerte | Uno, y la XP que sobra se pierde, como el 1.02i | Subir todos los niveles que alcance la XP. Con tasas altas cambia el ritmo del juego |
 | Guardado de consumibles y desgaste | Lo que crea o destruye un ítem se guarda en el momento: botín levantado, poción gastada, flechas agotadas, habilidad aprendida. La durabilidad y las unidades restantes van con el guardado periódico | Todo en el momento. Es una escritura por golpe |
 | Tope de nivel y puntos por nivel | Datos de la generación: 400, 5 puntos y 7 el Magic Gladiator | Constantes en Rust |
@@ -117,6 +131,17 @@ Se aprobaron con el plan, sin discutirlas punto por punto. Se ajustan con las pr
 | Configuración | Carpeta `profiles/` en la generación, y `game_profile` y `pvp` obligatorios en `[world]` |
 | Datos del juego en el repositorio | Lo que Emanuel [decidió](#decisiones) el 2026-12-22: monstruos y apariciones de Lorencia y Noria, habilidades de las clases del 1.02i y los ítems que pueden caer |
 
+Se propone además configurar los presupuestos de la fórmula y la espera de su respuesta en la tarea 14, el porcentaje y el extra de dinero en la 18 y los plazos propios del Zen en la 19. Sus valores de ensayo no fijan límites de producción.
+
+**Decisiones de juego que Emanuel debe aprobar.** Las pruebas usan las propuestas de la segunda columna.
+
+| Tema | Propuesta | La otra opción |
+|---|---|---|
+| Base del Zen de grupo | Usar `party_total` antes de porcentajes, reparto, topes, tasas y bonos, como en F82. Con total 24, partes de 14, tasa de Zen 1 y sin bono de dinero da 31. El total existe aunque el rematador quede fuera | Tomar la parte del rematador da 21 y deja sin base una muerte en que no participa del reparto |
+| Cantidad de montones | Como máximo un montón ordinario. Simplifica el sorteo y la recogida, pero se pierde el premio adicional de F83 | Reproducir también la oportunidad de cuatro montones extra, incluso si cayó un ítem. Con base de 24 y tasa 1 pueden sumar 96 más. Hay que sortear su ubicación y gestionar hasta cuatro caídas adicionales por muerte |
+
+El plan aprobado separa las tasas y deja la muerte sin XP si falla la regla o se llena la cola. Exige [descartar la propuesta entera](https://github.com/GenmuOnline/mu-server/blob/3a430d53a1e597c739aaa30a6faedc33b5331239/docs/specs/planes/2026-12-22-etapa-4-combate.md#L354-L358) si aparece un destinatario ajeno a la muerte o una parte negativa o no numérica, y [entregar XP una vez por destinatario elegible](https://github.com/GenmuOnline/mu-server/blob/3a430d53a1e597c739aaa30a6faedc33b5331239/docs/specs/planes/stage-4-monster-rewards.md#L50). Esta revisión concreta ese contrato: también se descarta la propuesta entera si falta un elegible o se repite un destinatario. El [cálculo del Zen](stage-4-monster-rewards.md#importe-del-zen-ordinario) conserva el orden de los adicionales del 1.02i.
+
 ## Reglas para todas las tareas
 
 Valen las de la [etapa 3](2026-12-17-etapa-3-items-y-guardado.md#reglas-para-todas-las-tareas). Se agregan:
@@ -132,13 +157,16 @@ Valen las de la [etapa 3](2026-12-17-etapa-3-items-y-guardado.md#reglas-para-tod
 
 ## Números iniciales
 
-Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/src/reconstructed/win32-vc6`](https://github.com/EmaNLJN/mu-server-repack-research-102i/tree/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/reconstructed/win32-vc6) del commit `7253ea15`. **Todo lo de esta tabla está leído en el fuente o en los archivos de datos. Nada se reprodujo jugando.** La tarea 1 lo confirma contra el ejecutable y la captura. Los valores van al perfil de juego `repack-1.02i` o a los catálogos.
+Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/src/reconstructed/win32-vc6`](https://github.com/EmaNLJN/mu-server-repack-research-102i/tree/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/reconstructed/win32-vc6) del commit `7253ea15`. La tabla distingue los valores leídos en el fuente y los archivos de datos de la decisión de Emanuel para el perfil inicial `repack-1.02i`. La [evidencia de la tarea 1](../evidencia/etapa-4.md) detalla qué se pudo contrastar con el ejecutable y la captura.
 
 | Qué | Valor | De dónde sale |
 |---|---|---|
-| Pulso de decisión y de camino de los monstruos | 500 ms y 300 ms | `GameServer.cpp:140-141` |
-| Camino de un monstruo | 15 nodos como máximo | `PATH.h`, `MAX_ROADPATH` |
-| Bull Fighter | Nivel 6, vida 120, daño 19 a 26, defensa 6, puntería 30, esquive 6, vista 5, alcance 1, paso 400 ms, ataque 1600 ms, reaparición 10 s | `Monster.txt` de tu servidor, copia en MuRet `Client/assets/ServerData` (`c77d6768`) |
+| Pulsos de los monstruos | **Leído.** Decisión cada 500 ms, revisión del avance cada 300 ms y actualización de estados cada 1000 ms | [F03](../evidencia/etapa-4.md#monstruos-tiempos-y-contribuciones), R (reconstruido) `GameServer.cpp:133–142,367–383` |
+| Paso de un monstruo ordinario sin efectos | **Leído.** Hay que superar el intervalo desde que preparó el camino o dio el último paso. Base de 400 ms, multiplicada por 1,3 en diagonal. **Deducido.** Más de 400 ms en recta o de 520 ms en diagonal | [F129](../evidencia/etapa-4.md#caminata-del-personaje), G (descompilado) `459e80:13–55, 4077d0:71–85`, I (integrado) `gObjMonster.cpp:1920–1934` |
+| Camino de un monstruo | **Leído.** El 15 de la [propuesta original](#propuestas-de-claude) es el umbral de fallo, incluso al agregar el destino. **Deducido.** Máximo efectivo de 14 nodos contando origen y destino, 13 pasos | [F03](../evidencia/etapa-4.md#monstruos-tiempos-y-contribuciones), G (descompilado) `445cc0:17–50`, I (integrado) y R (reconstruido) `PATH.h:16,203–248` |
+| Bull Fighter (0) | **Leído.** Atributo 2, nivel 6, vida 120, daño 19 a 26, defensa 6, defensa mágica 0, puntería 30, esquive 6, radio de movimiento 3, tipo de ataque 0, alcance 1, vista 5, paso 400 ms, ataque 1600 ms, reaparición 10 s. Divisores de ítem y Zen 130 y 10, nivel máximo de ítem 5, habilidad 0, resistencias 0/0/0/0 | [F01](../evidencia/etapa-4.md#monstruos-tiempos-y-contribuciones), D `Monster.txt:18–19` |
+| Aparición del Bull Fighter en D:300 | **Leído.** 15 altas, distancia 5 desde el origen de cada monstruo. **Deducido.** La única celda posible es (180,127) | [F04](../evidencia/etapa-4.md#monstruos-tiempos-y-contribuciones) y [F128](../evidencia/etapa-4.md#nacimiento-y-reserva-de-celdas), D `MonsterSetBase.txt:300` |
+| Orientación al nacer en el 1.02i | **Leído.** Solo con `FF` (−1) se sortea `r % 8` para la primera alta y de nuevo para cada réplica. Cualquier otro byte se copia, incluido `FE` (−2) | [F128, dirección](../evidencia/etapa-4.md#nacimiento-y-reserva-de-celdas), I (integrado) `MonsterSetBase.cpp:214–218,220–231,247–248` |
 | Reaparición de un monstruo | Su tiempo de reaparición más 1 s | `user.cpp:1979` y `:9256` |
 | Lista de atacantes de un monstruo | 40 | `gObjMonster.cpp:291-356` |
 | Fallo cuando la puntería supera al esquive | `rand() % puntería < esquive`. El repack parchea esta comparación y la tarea 1 anota su versión | `ObjAttack.cpp:376` |
@@ -155,8 +183,8 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 | Ítem que tira al morir | 1 de cada 32 muertes, de una casilla al azar de la mochila. Sin `ApplyHeroSystem`, 1 de cada 16 | `user.cpp:4240-4326` |
 | Ruta Excelente del botín | Entra 1 de cada 60 muertes | `gObjMonster.cpp:3218` |
 | Opciones de un ítem común | Suerte 6 %, habilidad 4 %, adicional 4, 8 o 12 % según un sorteo de tres | `gObjMonster.cpp:3305-3336` |
-| Zen de un monstruo | La XP entregada más 7. Cae si no cayó un ítem y `rand() % MoneyRate < 10` | `gObjMonster.cpp:3365-3376` |
-| Prioridad y vida del botín | 30 s y 60 s | [Botín](botin-de-monstruos.md) |
+| Montón ordinario de Zen en el original | En individual suma los abonos positivos de XP. En grupo multiplica el total común por la tasa de XP y trunca. Sin ítem, con base positiva y `rand() % MoneyRate < 10`, suma el porcentaje de dinero y 7 y trunca | [F82–F84](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L301-L303) |
+| Prioridad y vida del botín | Equipo: 30 s de prioridad en la VM y 60 s de vida en la imagen A. Zen: 0 s y 30 s. El original retira en un barrido posterior | [F85](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L304) |
 | Grupo | Cinco miembros. Diferencia de nivel de 130 como máximo. Invitación de 5 s | `Party.cpp`, `protocol.cpp:4101-4284` |
 | XP de grupo, por miembros cerca | 120, 150, 170 y 190 % para 2, 3, 4 y 5. Con Dark Wizard, Dark Knight y elfa juntos: 200, 230 y 260 % para 3, 4 y 5 | `user.cpp:5571-5632` |
 | Alcance del grupo para la XP | Mismo mapa y menos de 10 celdas | `user.cpp:5551-5693` |
@@ -173,7 +201,11 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 | Control de velocidad de ataque | Límite de 800 ms menos 5,33 por punto de velocidad, mínimo 200 ms, tres faltas | `commonserver.cfg:102-106` de la VM |
 | XP y daño en sus paquetes | 2 bytes cada uno. El daño usa 3 bits para las marcas | `protocol.cpp:6639-6694` |
 
-**Tres cosas que la tabla deja abiertas, y que cierra la tarea 1.** Cómo muestra el cliente una XP mayor que 65.535. Con una base de 24, el perfil inicial otorga 24.000 y la VM de prueba 60.000. Para cruzar ese límite sirve una base de 100 ([F47–F48](../evidencia/etapa-4.md#experiencia-nivel-y-puntos)). Si el ataque cada 1600 ms del Bull Fighter se ve cada 2000 ms por el pulso de 500 ms, como sugiere `gObjMonster.cpp:1585`. Y los códigos del cable de cada paquete: el fuente reconstruido usa `15` para el golpe y la captura trae `D7`.
+**Tres precisiones de la tarea 1.**
+
+- Para comprobar cómo muestra el cliente una XP mayor que 65.535 sirve una base de 100. Con una base de 24, el perfil inicial da 24.000 y la tasa del archivo de prueba de la VM da 60.000 ([F47–F48](../evidencia/etapa-4.md#experiencia-nivel-y-puntos)).
+- Para el Bull Fighter, [F08](../evidencia/etapa-4.md#monstruos-tiempos-y-contribuciones) deduce 2000 ms entre decisiones de ataque: el plazo de 1600 ms se cumple al cuarto pulso regular de 500 ms si el blanco sigue en alcance y no hay demoras ni interrupciones. Queda pendiente medir el intervalo entre daños.
+- El fuente reconstruido usa `15` para el pedido de golpe y el envío de daño. En la captura, el pedido llega como `A4` y el daño sale como `D7` (P02–P03).
 
 ## Casos para la revisión
 
@@ -181,7 +213,10 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 |---|---|---|
 | Llega un golpe para un monstruo que murió en esa misma vuelta, o que ya reapareció con el mismo número | El golpe no daña al nuevo y la muerte anterior no se resuelve dos veces | 8, 9 |
 | La XP calculada llega cuando el personaje cambió de mapa, perdió la conexión o salió | Se aplica si el personaje sigue en la memoria del mundo con la misma sesión. Si no, se descarta y se cuenta. Nunca cae en otro personaje | 15 |
-| La regla de XP tarda, falla o su cola se llena | La vuelta del mundo no se alarga. Esa muerte no da XP y el operador ve el contador | 14 |
+| El módulo compila pero falla al invocarlo o el kit pide un ítem que aún no existe en el mundo | Falla la preparación entera. El diagnóstico identifica el origen. El mundo en marcha conserva tasas y reglas | 15a, 15b |
+| Se preparan las tasas y las reglas, se confirma una muerte, se publica el cambio y después llega en plazo la propuesta de MUna | La muerte conserva sus tres tasas y su revisión de la regla, también en grupo. El primer combate de la vuelta de publicación ya usa las nuevas | 15b, 18, 27 |
+| Una recarga coincide con una activación de kits o con el apagado | Solo el hilo del mundo publica. La consola conserva el resultado real aunque se pierda la respuesta del hilo | 15b |
+| La regla de XP falla, su cola se llena o se vence la espera | El mundo sigue. La muerte queda sin XP y se cuenta. Si se sorteó Zen se pierde y se cuenta una sola vez, aunque llegue una respuesta tardía | 14, 18 |
 | El jugador muere con una tienda, el baúl o un comercio abiertos | La ventana se cierra y la operación en curso termina con las reglas de la etapa 3, sin perder ni duplicar | 12 |
 | Cae botín en un mapa con el piso lleno | La caída se descarta y se cuenta. Nunca desplaza un ítem que tiró un jugador | 18, 19 |
 | Le pegan a un personaje sin conexión hasta matarlo | Recibe las penalidades y su guardado de salida las incluye | 10, 12 |
@@ -221,41 +256,95 @@ Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas ór
 **Interfaz.** `[world] game_profile = "repack-1.02i"` es obligatorio. `content::GameRules` reúne `rewards` (las tres tasas del [plan de recompensas](stage-4-monster-rewards.md#configuración-de-etapa-4)), `loot` (acceso, prioridad y vida, con las reglas Excelente y por clave de catálogo del [plan de botín](botin-de-monstruos.md#configuración-por-generación-perfil-y-mundo)) y las secciones que agregan las tareas siguientes: `monsters`, `death`, `recovery` y `controls`. Cada campo se resuelve en el orden generación, perfil y mundo.
 
 - [ ] Las comprobaciones de «Resolver las tasas» del plan de recompensas: dos mundos con la misma generación y perfil, uno que reemplaza una tasa y otro que la hereda. Un valor negativo o no finito se rechaza con su archivo y campo.
-- [ ] Las comprobaciones de «Resolver la configuración» del plan de botín: 30 y 60 s en el perfil del repack, regla Excelente y regla por ítem que coinciden, y los cuatro rechazos que lista.
+- [ ] Las comprobaciones de «Resolver la configuración» del plan de botín: 30 y 60 s para equipo en el perfil del repack, regla Excelente y regla por ítem que coinciden, y los cuatro rechazos que lista. La tarea 19 agrega los plazos del Zen.
 - [ ] Un mundo sin `game_profile`, o con uno que la generación no declara, no arranca y dice cuál falta. `rewards.events` se rechaza con su origen.
 
 ## B. Monstruos
 
+**Referencia de las pruebas de las tareas 4 a 6.** Emanuel declaró el 2026-12-22 que la referencia es el proceso que atendió la captura C. En la [carga inicial reconstruida](../evidencia/etapa-4.md#contraste-de-instalaciones), D coincide en 27 de 27 pares de clave y tipo de C y la copia de la VM (V) en 0 de 27. Las pruebas usan `Monster.txt` y `MonsterSetBase.txt` del [paquete extraído D](../evidencia/etapa-4.md#procedencia-de-los-datos) como hipótesis histórica. Incluso intercambiar D:295 y D:296 conserva las 27 coincidencias. Quedan sin identificar los archivos efectivos de C y las posiciones y orientaciones de esas altas.
+
+**Mundo jugable.** El coordinador propone usar esos dos archivos de D para los catálogos de la generación. [La elección de los catálogos](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L662) sigue pendiente de aprobación de Emanuel.
+
+**Decisiones de juego que Emanuel debe aprobar.** Las tres siguen pendientes. Las pruebas que dicen «con la propuesta» usan la opción del coordinador.
+
+| Tema | Propuesta del coordinador | Alternativas |
+|---|---|---|
+| Superposición al nacer | Permitirla como en el 1.02i: las 135 altas de D:295–303 comparten nueve celdas | Cambiar solo las posiciones conserva las claves pero puede cambiar la vista. Dejar una por fila quita 126 altas y solo coinciden 7 de los 27 pares de C |
+| Orientación `FE` | Conservar el byte al importar y enviar `E0` en P01 como el original si la orientación no cambió | Normalizar a 6 para usar `Direction` y enviar `60`. En el modelo ordinario cambia el ángulo guardado, aunque sea equivalente módulo 360°. El modelo `0x1B5` tiene casos especiales |
+| Reserva compartida | Borrar el bit `02` cuando el primero reserva otro destino, aunque queden monstruos, como en el 1.02i | Contar las reservas y mantener `02` hasta que salga el último. Cambia cuándo vuelve a estar disponible la celda |
+
+Ver [nacimiento y reserva](../evidencia/etapa-4.md#nacimiento-y-reserva-de-celdas) y [efecto sobre las claves](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L156). Cada diferencia que se elija se anota con su prueba en [differences.md](../../differences.md) en el PR que la implemente.
+
 ### 4. Cargar monstruos y apariciones
 
-**Archivos.** `crates/content/src/{monsters.rs,spawns.rs}`. `crates/content/examples/import_monsters.rs`. `generations/season-1/content/{monsters.toml,spawns.toml}`. `crates/game/src/monster.rs`.
+**Archivos.** `crates/content/src/{monsters.rs,spawns.rs}`. `crates/content/examples/import_monsters.rs`. `crates/game/src/monster.rs`. Para `generations/season-1/content/{monsters.toml,spawns.toml}` se usarán los catálogos que apruebe Emanuel.
 
-**Interfaz.** `game::MonsterKind` lleva clave, número del cliente, nivel, vida, daño mínimo y máximo, defensa, puntería, esquive, radio de movimiento, tipo y alcance de ataque, vista, intervalo de paso y de ataque, reaparición, `item_rate`, `money_rate`, nivel máximo de ítem y resistencias. `game::Spawn` lleva la clave del monstruo, el mapa, una celda o un área, la orientación y la cantidad. `Generation` suma `monsters` y `spawns`. El importador sigue el modelo de [`import_terrain.rs`](../../../crates/content/examples/import_terrain.rs).
+**Importación de D sin cambios.** Las cantidades por mapa y los sorteos de orientación se comprueban con las filas originales. La alternativa de reducir D:295–303 a un alta por fila no se adopta acá. Si se elige, la población modificada se prueba aparte.
+
+**Interfaz.** `game::MonsterKind` lleva clave, número del cliente, atributo de la especie (`Attribute`), nivel, vida, daño mínimo y máximo, defensa, defensa mágica, puntería, esquive, radio de movimiento, tipo y alcance de ataque, vista, intervalo de paso y de ataque, reaparición, `item_rate`, `money_rate`, nivel máximo de ítem, habilidad y resistencias.
+
+`game::Spawn` lleva la clave del monstruo, el mapa, una celda o un área, la distancia desde el origen (`m_Dis`), la orientación y la cantidad. La orientación distingue sorteo por alta (`FF`) de valor fijo. El tratamiento de `FE` queda pendiente de Emanuel. `Generation` suma `monsters` y `spawns`. El importador sigue el modelo de [`import_terrain.rs`](../../../crates/content/examples/import_terrain.rs).
+
+Al cargar el catálogo, `content` aplica `max(1, valor)` a los divisores `item_rate` y `money_rate`. Es el mismo mínimo que aplica el 1.02i al usarlos ([F78](https://github.com/GenmuOnline/mu-server/blob/ad53f689710dce161f12ca40f1af9a1cc8ebc342/docs/specs/evidencia/etapa-4.md#L334)); adelantarlo a la carga conserva el resultado. El multiplicador de importe del mundo se resuelve aparte.
 
 - [ ] El catálogo cargado trae al Bull Fighter con los valores de [Números iniciales](#números-iniciales) y a la araña con nivel 2 y vida 40.
-- [ ] Lorencia carga 20 Bull Fighter, 20 Hound, 20 Skeleton, 90 Budge Dragon, 45 arañas, 40 Elite Bull Fighter, 20 Lich y 10 Giant. Noria carga 40 de cada uno de sus ocho monstruos.
+  Comprobar los tipos 0 y 3 de [F01](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L187) y distinguir en el primero el atributo 2 y el radio 3 de la distancia 5 de [D:300](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L191).
+- [ ] [Lorencia en D, F02](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L244-L253): 60 Bull Fighter, 45 Hound, 30 Skeleton, 175 Budge Dragon, 80 Spider, 60 Elite Bull Fighter, 20 Lich, 15 Giant, 15 Thunder Lich, 15 Hell Hound, 1 Red Dragon y ningún guardia de tipo 249.
+- [ ] [Noria en D, F02](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L254): los tipos 26 a 33 dan, en orden, 45, 0, 65, 55, 55, 70, 70 y 55 altas.
+- [ ] Al expandir [D:295–303, F128](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L218-L228) sin modificar las cantidades y con el dado guionado, la fila 295 (−1) consume 15 sorteos de orientación. Las filas 296 a 303 (−2) no consumen ninguno y, con la propuesta del coordinador, dan 120 copias de `FE`.
+- [ ] Se acepta el Hound de [D:326, F128](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L238) con distancia 30. En `[8,94) × [11,244)` pasan la máscara de terreno 17.990 de 20.038 celdas. La carga valida el área aunque después fallen los 100 intentos de ubicarlo.
+
+**Validación del mundo.** Probar cada rechazo por separado a partir de [F01](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L187) o de [D:326](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L238). Para el área sin celda caminable, dejar solo (8,11), con bit `04`.
+
 - [ ] Se rechazan con archivo y clave un monstruo repetido, una aparición con monstruo o mapa desconocido, un área sin ninguna celda caminable y un intervalo en cero.
+- [ ] Cargar un catálogo con `money_rate = 0`. El monstruo queda con divisor 1. Conservar el caso para el sorteo de la tarea 18.
 
 ### 5. Poner los monstruos en el mundo y a la vista
 
-**Archivos.** `crates/game/src/{monster.rs,world.rs,view.rs}`. `protocols/custom-1.02.09/game/monsters-appear.toml`. `apps/mu-world/src/world_thread/monsters.rs`.
+**Archivos.** `crates/game/src/{monster.rs,world.rs,view.rs}`. [`protocols/custom-1.02.09/game/npcs-appear.toml`](../../../protocols/custom-1.02.09/game/npcs-appear.toml). `apps/mu-world/src/world_thread/monsters.rs`.
 
-**Interfaz.** `MonsterId` es una clave de `slotmap`. `World::set_monsters(kinds, spawns, dice) -> bool` los ubica al arrancar en una celda libre de su área. `Fact::MonstersAppeared { to, monsters }`. La salida de la vista usa el `ObjectsDisappear` que ya existe. `mu-world` reserva los números de objeto de los monstruos por debajo de los de jugadores, como en la captura.
+**Interfaz.** `MonsterId` es una clave de `slotmap`. `World::set_monsters(kinds, spawns, dice) -> bool` ubica los monstruos al arrancar. `mu-world` reserva sus números de objeto por debajo de los de jugadores. El alta usa `Fact::MonstersAppeared { to, monsters }` y la salida de la vista, `ObjectsDisappear`.
 
-- [ ] Los bytes de `monsters-appear` salen de la captura. Un jugador que entra a la vista de un monstruo lo recibe una vez, y recibe su salida al alejarse.
-- [ ] Ningún monstruo nace en una celda bloqueada, de zona segura u ocupada por otro monstruo.
-- [ ] Con 300 monstruos en un mapa, un jugador recibe los que están a la vista repartidos en los mensajes que hagan falta, sin pasar el tope del paquete.
+**Paquete.** Generalizar la definición existente de `NpcsAppear`. NPC y monstruos comparten un único mensaje `C2 13` del servidor al cliente, con registros de 16 bytes y orientación en +12. Conservar el ejemplo de NPC y agregar [la captura #20](../../../tests/fixtures/gameserver/server-monsters-appear-13.hex) como ejemplo de monstruos. Probar la lectura y la escritura de ambos. El [generador](../../../tools/protocol-gen/src/check.rs#L201-L233) rechaza dos listas de largo variable con ese mismo código y sentido.
+
+**Nacimiento.** En las disposiciones 1 y 3 se parte del inicio de la fila y se prueban hasta 100 pares de coordenadas. Por eje se toma `inicio + r % máx(1, fin − inicio)`. El selector del 1.02i descarta los bits 1, 4 y 8 y admite el 2 (ocupación). Si falla, deja las coordenadas intactas. Al arrancar se informa el error y se instala igual la especie válida en la celda que quedó ([F128](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L189)).
+
+**Vista.** Jugadores, monstruos, invocaciones, NPC e ítems comparten 75 lugares en la vista directa del jugador. Primero se recorren los ítems y después los demás objetos, cada lista por índice creciente. Cada par nuevo de índice y tipo ocupa el primer hueco. Una lista llena conserva las altas anteriores. Para cada objeto salvo ítems se intenta además anotar al observador en la lista inversa del observado ([admisión de P01, P41 y P43](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L85-L86)).
+
+- [ ] Con la propuesta de superposición, [D:295–303](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L214-L226) da 15 altas por celda, 135 en total. Los ejes invertidos de D:298 y D:299 dejan una sola opción: (92,127) y (89,127), respectivamente.
+- [ ] En la tarea 5 se comprueba el arranque: con 100 pares de restos (0,0), el Hound de [D:326](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L238) agota los intentos. Se informa el fallo y queda en (8,11), que pasa de `04` a `06`. La tarea 9 comprueba el reintento de [F09](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L196): ante el mismo fallo al reaparecer sigue muerto, reinicia el reloj y espera otro período completo antes de volver a sortear en la misma fila.
+- [ ] El mensaje compartido reproduce los bytes de [P01, captura #20](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L88): cabecera `C2`, código `13`, claves `02B4` y `02B5`. Con lugar en la vista del jugador, al entrar recibe exactamente una alta del monstruo. Repetir el [par de índice y tipo](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L85) no genera otra alta. Al alejarse, el jugador recibe la salida.
+- [ ] Con la propuesta para `FE` y sin otra escritura de dirección, `Dir << 4` deja `E0` en el byte +10 del registro interno y +12 del cable. Para el modelo ordinario se deducen 585° frente a 225° con `60`. No se comprobó en pantalla ([F128 y P01](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L228-L232)).
+- [ ] Con la vista vacía y 300 monstruos ordinarios elegibles, entran los primeros 75 por índice. [P01](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L35) mide `5 + 12n` bytes internos y `5 + 16n` en el cable: [905 y 1205](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L614). Fragmentar el envío no admite más monstruos.
+- [ ] Con un ítem elegible en la misma pasada entran el ítem y los [primeros 74 monstruos](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L86): P01 de 893/1189 bytes (interno/cable). [P43](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L99) va aparte: 13/16 con un ítem común y 14/16 si en su lugar hay una pila de Zen.
+- [ ] Si 21 jugadores admiten al mismo monstruo, su [lista inversa](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L85-L86) inicialmente vacía registra a los primeros 20. El jugador 21 conserva el alta directa.
 
 ### 6. Hacerlos deambular
 
 **Archivos.** `crates/game/src/monster/{behavior.rs,path.rs}`. `crates/content/src/profile.rs`.
 
-**Interfaz.** `GameRules.monsters` lleva `decision_milliseconds = 500`, `path_step_milliseconds = 300` y `path_nodes = 15`. `World::advance` hace decidir a cada monstruo vivo y observado cuando vence su próxima acción, y avanza los caminos. `path::walk(terrain, from, to, limit) -> Option<Path>` es el caminante voraz con retroceso del original. Los observadores reciben el `Moved` que ya existe.
+**Interfaz.** `GameRules.monsters` lleva `decision_milliseconds = 500`, `path_step_milliseconds = 300` y `path_nodes = 14`. `World::advance` procesa los monstruos vivos y observados. En el pulso de decisión, si ya pasó al menos el plazo de la acción más la demora, decide y vuelve a contar desde ese instante ([F07](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L194)). Los observadores reciben el `Moved` que ya existe.
 
-- [ ] Con el dado guionado, un monstruo en reposo descansa con 0 y camina con 1 hacia una celda dentro de su radio de movimiento. Tras 10 intentos fallidos de elegir celda se queda quieto.
-- [ ] Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas órdenes produce los mismos hechos dos veces.
-- [ ] El caminante rodea un obstáculo de una celda y devuelve `None` cuando el destino pide más de 15 nodos. Nunca pisa una celda bloqueada u ocupada por otro monstruo, ni entra a zona segura.
-- [ ] Un monstruo sin observadores no cambia de celda durante 60 s de reloj. Al entrar un jugador a su vista vuelve a decidir en el pulso siguiente. La diferencia queda en `differences.md`.
+**Destino ordinario.** Por eje se suma `r % (2 × radio + 1) − radio` a la posición actual y se toma el byte. La distancia se mide desde el origen del monstruo. Salvo en emoción 1, se exige `m_Dis > 0` y `trunc(√(dx² + dy²)) ≤ m_Dis`. Se descartan destinos con bits 1, 2, 4 u 8 ([F04](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L191)).
+
+**Camino.** `path::walk(terrain, from, to, limit) -> Option<Path>` busca en forma voraz entre celdas de atributo 0 o 1 que todavía no marcó. Si se traba, retrocede. Agotar el camino o llegar al décimo retroceso hace fallar el primer intento. Tras un fallo, vuelve a buscar sin retroceder. Puede entregar un camino parcial hasta donde se trabe, siempre que tenga más de un nodo ([F03](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L190)).
+
+**Reserva.** Al preparar un camino con pasos, antes del primero, se libera la reserva anterior y se marca el destino. El 1.02i borra con `AND FD` y marca con `OR 02` ([F128](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L234)).
+
+**Avance.** El monstruo reinicia `PathTime` al preparar el camino y en cada paso. En el pulso de avance, con camino activo, posición de camino menor que 14, estado 2 y sin inmovilización, el monstruo da un paso si el tiempo transcurrido es **mayor** que el intervalo ([F03](../evidencia/etapa-4.md#monstruos-tiempos-y-contribuciones) y [F129](../evidencia/etapa-4.md#caminata-del-personaje)).
+
+**Contraste histórico.** En el 1.02i la orden del personaje actualiza `m_LastMoveTime` y deja intacto `PathTime`. Con el último paso en 0 ms y la orden a los 500 ms, el personaje podía avanzar a los 600 ms ([F129](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L260-L262)). Para el personaje se conserva la [regla del proyecto](../../differences.md#L29): el primer paso vence un intervalo del mapa después de la orden.
+
+- [ ] En reposo ordinario, con movimiento habilitado, `r % 2 = 0` da 500 ms de descanso. Con 1 intenta hasta 10 destinos. Si todos fallan queda quieto con plazo de 1000 ms. Si elige uno borra el blanco, desactiva el ataque, deja emoción 0 y fija 500 ms ([F04](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L191)).
+- [ ] Con el Bull Fighter de [D:300](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L191) en (183,127) y origen (180,127), el radio 3 permite sortear (185,129) y (186,127). En reposo y con terreno libre, el primero pasa por distancia truncada 5 y el segundo falla por 6.
+- [ ] Con `m_Dis = 0` ningún destino pasa en reposo. En emoción 1 pasa el control de distancia y sigue vigente el de terreno ([F04](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L191), [distancia en emoción 1](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L206)).
+- [ ] En un corredor recto libre, 13 pasos devuelven 14 nodos. Con 14 pasos se obtiene `None` aunque el último nodo sea el destino ([F03](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L190)).
+- [ ] Con una pared transversal sin desvío tras dos pasos, el segundo intento devuelve tres nodos. Si ya está bloqueado en el origen, devuelve `None` ([F03](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L190)).
+- [ ] Rodear un obstáculo de una celda por el único desvío libre dentro del límite. Una celda intermedia de zona segura (atributo 1) permite el paso aunque se rechace como destino ordinario. Con bit 2, 4 u 8 el camino no la cruza ([F03–F04](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L190-L191)).
+- [ ] Con las propuestas de superposición y reserva, los 15 Bull Fighter de [D:300](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L234) dejan `02` en (180,127). Al reservar el primero otro destino libre, ese destino queda en `02` y el origen en `00` aunque queden 14. Sin nuevas reservas en el origen, al salir el último sigue en `00`.
+- [ ] Sin efectos, a 400 ms exactos en recta (dirección impar) y a 520 en diagonal (par) el monstruo ordinario todavía no avanza. Da el paso en el primer pulso que supera el plazo. Si dio el último paso en 0 ms y preparó un camino nuevo a los 500 ms, en el pulso de 600 ms no avanza: pasaron solo 100 ms desde que preparó el camino ([F129](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L260-L262)).
+- [ ] Repetir la vuelta del mundo con el mismo dado guionado, reloj y órdenes. Las dos veces se elige (185,129) en el caso de [F04](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L191) y se producen los mismos hechos.
+- [ ] Por la [decisión de diseño sin observadores](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L602), durante 60 s de ensayo el monstruo no decide ni camina. Al entrar un jugador a su vista vuelve a decidir en el primer [pulso de decisión, F03](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L190) en que se cumpla el [plazo de la acción más la demora, F07](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L194). Anotar la diferencia con su prueba en [differences.md](../../differences.md).
 
 ## C. Pelear
 
@@ -282,13 +371,15 @@ Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas ór
 
 ### 9. Matar al monstruo y hacerlo reaparecer
 
-**Archivos.** `crates/game/src/monster/{life.rs,contributions.rs}` y `world.rs`. `protocols/custom-1.02.09/game/object-died.toml`.
+**Archivos.** `crates/game/src/monster/{life.rs,contributions.rs}` y `world.rs`. `apps/mu-world/src/simulation.rs`. `protocols/custom-1.02.09/game/object-died.toml`.
 
-**Interfaz.** Cada monstruo lleva hasta 40 atacantes con su daño acumulado. Al llegar la vida a cero, `World` emite una sola vez `Fact::MonsterKilled(Kill)`. `Kill` fija `KillId`, monstruo, mapa, celda, instante, quién dio el último golpe, el que más daño hizo y las contribuciones. El monstruo deja de ser blanco, sale de la vista y reaparece en su zona cuando vence su tiempo, con la vida llena y la lista vacía.
+**Interfaz.** Cada monstruo lleva hasta 40 atacantes con su daño acumulado. Al llegar la vida a cero, `World` emite una sola vez `Fact::MonsterKilled(Kill)`. `Kill` fija `KillId`, monstruo, mapa, celda, instante, quién dio el último golpe, el que más daño hizo y las contribuciones. Al confirmar guarda por separado el modo de reparto (individual o en grupo) y la identidad y el nivel del rematador efectivo (el dueño si remató su invocación, F45), aunque falte en ambas listas.
+
+En ese instante `World` copia en `Kill.rates` las tasas vigentes de tipo `game::KillRates`, con tres números `f64` finitos y no negativos (`monster_experience_multiplier`, `common_chance_multiplier` y `zen_amount_multiplier`). `mu-world` los obtiene con `RewardRate::get` de `generation.game_rules().rewards` y se los pasa a `World` al arrancar. El monstruo deja de ser blanco, sale de la vista y reaparece en su zona cuando vence su tiempo, con la vida llena y la lista vacía.
 
 - [ ] Dos golpes que llegan en la misma vuelta sobre un monstruo con 1 de vida producen un solo `Kill`. El segundo golpe se rechaza como blanco muerto. Esta es la comprobación «Fijar la resolución por muerte» del plan de recompensas.
 - [ ] Un Bull Fighter reaparece pasados los 11 s y no antes. Tras reaparecer, una muerte nueva produce otro `KillId`.
-- [ ] Con 41 atacantes, la lista conserva 40 con la regla de reemplazo de la evidencia. Un atacante que sale del mapa deja de contar según esa misma regla.
+- [ ] Con 41 atacantes, la lista conserva 40. Si la limpieza no libera un lugar, el 41 queda fuera aunque remate ([F11–F12](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L169-L170)). `Kill` conserva su identidad, nivel y modo de reparto. Un atacante que sale del mapa deja de contar según esa misma regla.
 - [ ] Los observadores reciben la muerte una vez y dejan de ver al monstruo.
 
 ### 10. Hacer que el monstruo persiga y ataque
@@ -339,26 +430,192 @@ Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas ór
 
 ### 14. Evaluar la fórmula de XP en MUna y medirla
 
-**Archivos.** Un PR previo en el repositorio de MUna con el contrato. `apps/mu-world/Cargo.toml` con la revisión nueva. `generations/season-1/scripts/monster_experience.luau`. `apps/mu-world/src/monster_experience.rs`. `apps/mu-world/benches/monster_experience.rs`. `docs/specs/evidencia/etapa-4.md`.
+**Archivos.** Un PR previo en el repositorio de MUna con el contrato. `apps/mu-world/Cargo.toml` con la revisión nueva. `generations/season-1/scripts/monster_experience.luau`. `apps/mu-world/src/{monster_experience.rs,config/limits.rs}` y `config/mu-world.example.toml`. `apps/mu-world/benches/monster_experience.rs`. `docs/specs/evidencia/etapa-4.md`.
 
-**Interfaz.** La forma exacta la fija el PR de MUna. Propuesta: `MUna.on_monster_experience(function(kill) … end)` recibe el nivel y la vida máxima del monstruo, un sorteo entre 0 y 32.767 hecho por Rust, las contribuciones con nivel, clase y daño, y los miembros del grupo que cuentan. Devuelve la XP base de cada destinatario. En `mu-world`, un trabajador con cola acotada toma cada `Kill` y devuelve `ExperienceProposal { kill: KillId, shares }`.
+**Interfaz.** El PR de MUna fija la forma de `MUna.on_monster_experience(function(kill) … end)`. Recibe nivel y vida máxima del monstruo, contribuciones con nivel, clase y daño, miembros que cuentan y los sorteos de Rust entre 0 y 32.767: uno por aportante individual o uno común en grupo cuando corresponda ([F45–F51](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L229-L235)). Siempre recibe el modo de reparto y el nivel del rematador efectivo fijados al confirmar. Inferirlos de los aportantes o de los miembros elegibles falla cuando el rematador queda fuera de ambos.
+
+El trabajador devuelve `ExperienceProposal { kill: KillId, shares, party_total }` o avisa el fallo. `shares` trae una parte de XP base por destinatario. Solo en grupo es obligatorio `party_total`, el total común **antes** de porcentajes, reparto, topes, tasas y bonos. En individual debe faltar. Nunca se reconstruye sumando partes.
+
+**Contrato numérico.** Al recibir el resultado de Luau, antes de construir la propuesta, el adaptador comprueba por separado cada parte y, en grupo, `party_total`. El dato devuelto debe ser un número finito, entero, `0 ≤ n < 2^64`, convertible exactamente a `u64`. La comparación superior se hace contra `2^64` y antes de convertir. Para un número en precisión binaria de 64 bits se valida el valor recibido: por encima de `2^53` solo entran los enteros representables exactamente; `2^62` lo es. Exigir que la conversión de ida y vuelta conserve el valor. No convertir texto, truncar fracciones ni saturar. Un solo fallo invalida toda la propuesta. En esta frontera no se suman las partes ni se aplica el tope de XP.
+
+Al confirmar, el hilo de `mu-world` guarda por `KillId` el `Kill`, la revisión de MUna que entrega al trabajador y el vencimiento. En `[limits.monster_experience]` se configuran topes positivos de cola, bytes de fuente (`source_bytes`), memoria por máquina (`memory_bytes`), tiempo por ejecución (`execution_milliseconds`) y espera de propuesta (`proposal_milliseconds`, desde la confirmación, incluida la cola). La espera termina en la primera vuelta con `now ≥ vencimiento`, antes de aceptar respuestas de esa vuelta. Una cola llena, un error comunicado o una propuesta inválida cierran antes. Al cerrar sin propuesta se cuenta una muerte sin XP. Una respuesta para una muerte cerrada se descarta. Contar el primer descarte tardío o repetido por pedido, sin volver a contar la pérdida de XP ni de Zen.
 
 - [ ] La regla del repositorio da, para un Bull Fighter de nivel 6 muerto por un jugador de nivel 1 que hizo todo el daño, 24 con el sorteo en 0 y 35 con el sorteo en 11. Con el sorteo en 0 da 12 a un jugador de nivel 30, 12 a uno de nivel 1 que hizo la mitad del daño y 6 por una araña de nivel 2.
+- [ ] En grupo, monstruo de nivel 65, dos elegibles de nivel 10 y dado 0. El atacante 41 remata a 10 celdas y queda fuera de ambas listas. Cambiar solo su nivel de 10 a 20 cambia `party_total` de 1.416 a 1.414: a la base 1.218 se suma `200 − 0,2 × nivel del rematador` ([F50](https://github.com/GenmuOnline/mu-server/blob/ad53f689710dce161f12ca40f1af9a1cc8ebc342/docs/specs/evidencia/etapa-4.md#L271)). Es un caso sintético.
+- [ ] Probar en una parte y en `party_total` por separado: aceptar 0 y `2^62`; rechazar `−1`, `0,5`, `"3"`, `NaN`, infinito y `2^64` aunque el resto sea válido. Un rechazo cuenta una muerte sin XP, sin abonos parciales.
 - [ ] Medir con `criterion` una evaluación individual y una de grupo de cinco, y anotar el resultado con la máquina. Medir 1.500 muertes por segundo durante un minuto y anotar la espera de la cola y el tiempo de vuelta.
 - [ ] Con una regla que no termina, una que falla y la cola llena, la vuelta del mundo no se alarga, esa muerte queda sin propuesta y sube el contador.
+- [ ] Con espera de ensayo de 200 ms, perder al trabajador después de que reciba la muerte. A 199 ms sigue pendiente; a 200 ms se cierra una vez. Devolver la respuesta dos veces: un descarte contado, ninguna entrega.
 - [ ] Escribir en la evidencia si la medición sostiene el trabajador o conviene evaluar dentro del hilo, antes de empezar la tarea 15.
 
 ### 15. Entregar XP y subir de nivel
 
 **Archivos.** `crates/game/src/experience.rs`. `protocols/custom-1.02.09/game/{experience-gained.toml,level-up.toml}`. `crates/storage/src/characters/progress.rs` y `.sqlx/`. `apps/mu-world/src/presence/saves/`.
 
-**Interfaz.** `experience::grant(kill, proposal, rates, vip) -> Vec<Grant>` valida que cada destinatario figure en la muerte, que cada parte sea un entero no negativo, la limita al tope del nivel, aplica una vez la tasa resuelta y el bono de VIP, y trunca. `World::apply_experience(grants, now)` suma, sube un nivel como máximo y emite `Fact::ExperienceGained` y `Fact::LeveledUp`. El guardado periódico pasa a llevar XP, vida y maná reales. `Database::save_level_up` guarda el hito en el momento.
+**Interfaz.** El hilo del mundo acepta la primera respuesta en plazo con el `Kill` y la revisión guardados para ese pedido. Tras la conversión de la tarea 14, `experience::grant(kill, proposal, vip)` exige exactamente una parte por destinatario elegible al confirmar, aun si vale cero: en individual los aportantes válidos con daño positivo; en grupo los de la tarea 27. El último golpe por sí solo no habilita. Omitir al rematador es correcto solo si quedó fuera. Un duplicado, una ausencia indebida, un destinatario ajeno o un total común que falta o sobra según el modo invalidan toda la propuesta antes de abonar.
+
+Para otorgar XP, limita cada parte en `u64` al tope del nivel antes de reducir su representación, aplica una vez `kill.rates.monster_experience_multiplier` y el bono de VIP y trunca. Verifica todos los abonos y saldos acumulados antes de entregar nada. Un desborde de XP invalida toda la propuesta. Solo después de validar la XP, la tarea 18 puede sumar las partes base originales o usar `party_total`. Un desborde al calcular el Zen conserva la XP válida.
+
+`World::apply_experience(grants, now)` suma, sube un nivel como máximo y emite `Fact::ExperienceGained` y `Fact::LeveledUp`. Un reintento conserva la misma resolución. El hilo suelta la muerte y su revisión al resolver XP y botín o al cerrar sin propuesta válida. El guardado periódico pasa a llevar XP, vida y maná reales. `Database::save_level_up` guarda el hito en el momento.
 
 - [ ] Las comprobaciones de «Entregar XP por monstruos» del plan de recompensas: `3 × 1.5 → 4`, `100 × 2500 → 250000`, tasa `0.0`, XP acumulada y desbordes intermedios.
 - [ ] Un personaje de nivel 1 que recibe 15.000 de XP sube a nivel 2 y queda con 100, con 5 puntos más y vida y maná completos. Un Magic Gladiator recibe 7. A nivel 400 no sube.
 - [ ] Una propuesta con un destinatario que no está en la muerte, con una parte negativa o con una parte que no es un número se descarta entera y se cuenta. Una propuesta repetida para el mismo `KillId` no entrega dos veces.
+- [ ] Aceptar las partes de los 40 aportantes sin el atacante 41 que remató y quedó fuera. Si el rematador era elegible y falta o aparece dos veces, nadie recibe XP. Un segundo envío tras una entrega válida cuenta un descarte y conserva el primer abono.
 - [ ] Los [casos de revisión](#casos-para-la-revisión) de la XP tardía y de la caída entre el nivel y el hito.
 - [ ] La XP que ve el cliente sigue la representación que fijó la tarea 1 y no cambia la XP guardada.
+
+### 15a. Preparar y validar las reglas del mundo
+
+**Archivos.** `apps/mu-world/src/{program.rs,config.rs,config/generation.rs,config/moves.rs,config/vaults.rs,config/startup_tests.rs,session.rs,muna.rs,monster_experience.rs,move_command/rules.rs,move_command/execute.rs,vault_fee.rs}`. `crates/content/src/{generation.rs,profile.rs,muna.rs}`. `generations/season-1/scripts/monster_experience.luau`.
+
+**Interfaz.** Requiere [S2](2026-12-18-muna.md#s2--cargar-muna-en-el-mundo-que-lo-elija). Al arrancar, `Program` usa `config::load`, `Config::load_generation` y la preparación común de `GameServices` antes de anunciar el mundo. Valida cada capa de la tarea 3, aun los valores reemplazados. Entrega a la simulación y los servicios un solo conjunto tipado con las tres tasas resueltas, los módulos y sus resultados preparados. Un error impide abrir el mundo. Esta tarea no agrega órdenes.
+
+Usar el cargador acotado de S2. Leer cada fuente una vez por preparación, compilarla y ejecutar el registro y las comprobaciones siguientes sobre esos mismos bytes, sin jugadores reales, escrituras ni sorteos del mundo. El adaptador aporta las entradas de ensayo y valida el contrato de salida. Los valores de paridad de la fórmula del repositorio se prueban aparte en la tarea 14.
+
+| Origen | Comprobación mínima | Presupuesto |
+|---|---|---|
+| Fórmula obligatoria del perfil, `scripts/monster_experience.luau` de la generación, aun sin `[muna]` o con `modules = []` | Invocar con el Bull Fighter de nivel 6 y 120 de vida, daño completo, dado 0: un jugador de nivel 1 y, por separado, dos de nivel 10 en grupo. Validar partes y total con las tareas 14 y 15. Se admite otra fórmula válida | `[limits.monster_experience]` de 14: bytes de fuente, memoria por máquina, tiempo para compilación y registro y otro plazo igual por invocación |
+| `muna.modules` de `world.content_settings` | S2 compila la lista, ejecuta en orden por clase y reconstruye los kits desde la base. Comprueba catálogo, lugares, equipo, `inventory_bytes` y `creation_equipment` | `muna.limits`: cantidad de módulos, bytes totales, memoria por máquina, copias acumuladas por clase y `timeout_ms` para toda la preparación de kits |
+| `commands.move.module` si se habilitó viaje o traslado de personal | Validar registro, [alias efectivos](../muna.md#alias-por-comando) y filtro de `/move`. Invocar por modalidad habilitada con la primera clase, nivel 1, sin Zen y primer destino en orden de clave. Sin llegadas configuradas, usar una celda transitable de ensayo. Para personal usar un blanco de ensayo con permiso y modo GM en el actor. Admitir una denegación válida. No ejecutar el traslado | `commands.move.memory_bytes` para fuente y máquina, `execution_milliseconds` para compilar y registrar y de nuevo por llamada |
+| `vaults.fee_module.path` si la comisión es por regla | Validar el registro y cotizar por separado retiros de ítem y Zen, nivel 1 y sin PIN, como al arrancar. Exigir importes válidos, incluido cero | `vaults.fee_module.memory_bytes` para fuente y máquina, `execution_milliseconds` para compilar y registrar y de nuevo por cotización |
+
+En el arranque se usan los límites y datos recién validados. En 15b se valida también la configuración leída, pero se prepara lo que se va a publicar con **los límites del arranque** y contra el perfil, catálogo, clases, kits TOML, destinos y permisos en uso. Ni los límites nuevos ni un catálogo pendiente de reinicio pueden habilitar un módulo. Controlar el plazo antes y después de cada fase. Si falla la lectura, compilación, ejecución, representación o un límite, descartar el conjunto entero.
+
+Para `/move`, `commands.move.aliases` del TOML en uso reemplaza la lista de la fuente, incluso con `[]`. Solo si se omitió se heredan los alias del módulo. Validar tanto la lista declarada en el TOML leído como la efectiva, sin distinguir mayúsculas ASCII. Además de `gm`, `post` y `reset`, reservar `vault` y `wh`: la sesión procesa ambos comandos de baúl antes del movimiento. Un cambio válido de la lista TOML pide reinicio (`commands`); la fuente nueva se prueba con la lista vigente.
+
+**Diagnóstico.** Conservar el error de arranque, con archivo, motivo, campo y posición cuando existan. Para cada módulo configurado, conservar además archivo TOML, clave y línea de su declaración. Mostrar la ruta de la fuente y la línea de Luau si existe; si falta, agregar la ubicación de la declaración. Para la fórmula obligatoria sin declaración, dar perfil, ruta y fase sin inventar una línea. Identificar el módulo, la clase si corresponde y el nombre y valor del límite agotado.
+
+- [ ] Sin módulos de kits y con XP ×1, el Bull Fighter individual da 24 al arrancar con la fórmula del repositorio y 30 al arrancar con la modificada.
+- [ ] Una tasa negativa, infinita o `NaN` en cualquier capa impide arrancar aunque otra la reemplace. `zen_amount_multipler` en la línea 2 de `world-settings.toml` da la ruta, `:2:` y la clave desconocida.
+- [ ] Un perfil ausente señala archivo del mundo, `world.game_profile`, nombre y ruta ausente. Una tasa sin definir señala perfil y campo. Un `world.id` negativo o un archivo ilegible conservan su diagnóstico sin exigir línea.
+- [ ] Un error de sintaxis en la línea 3 de `monster_experience.luau` señala esa ruta, `:3:` y la causa. Una fórmula que compila y falla al invocar el caso individual también impide arrancar.
+- [ ] Agotar el tiempo durante la llamada individual y la memoria durante la llamada de grupo, por separado. El error nombra `monster_experience.luau`, la fase y el límite vigente de `execution_milliseconds` o `memory_bytes` con su valor.
+- [ ] Un kit con una clave desconocida identifica módulo, clase y origen. Con los [dos anillos](../muna.md#cómo-se-configura) válidos, el Dark Lord nace con ambos.
+- [ ] Un filtro que falla solo al viajar y una comisión que falla solo al cotizar Zen impiden arrancar. Sin posición de Luau se ve la declaración TOML de cada módulo.
+- [ ] Con `/move` activo, probar `vault`, `VaUlT`, `wh` y `WH` por separado como alias efectivos, tanto heredados del módulo como definidos en TOML. El arranque falla e identifica el alias y su origen.
+- [ ] Con alias `viaje` en el módulo y `aliases = ["viajar"]` en TOML, solo `/viajar` acompaña a `/move`. Con `[]` solo funciona `/move`. `/vault` y `/wh` siguen seleccionando el baúl.
+
+### 15b. Publicar las tasas y las reglas en caliente
+
+**Archivos.** `apps/mu-world/src/{command.rs,program.rs,program/reload.rs,program/muna.rs,config/generation.rs,muna.rs,session.rs,characters.rs,playing.rs,playing/vault_transfer.rs,simulation.rs,world_thread.rs,world_thread/reload.rs,monster_experience.rs,move_command.rs,move_command/execute.rs,move_command/rules.rs,move_command/roles.rs,vault_fee.rs}` y `apps/mu-world/tests/{world_thread.rs,behavior/admission.rs,behavior/characters.rs}`. `crates/runtime/src/{console.rs,console/terminal.rs}`. `crates/content/src/{lib.rs,generation.rs,profile.rs,muna.rs,maps.rs,npcs.rs,classes.rs,items.rs,shops.rs,monsters.rs,spawns.rs}`. `crates/game/src/world.rs`. `docs/specs/registro.md` y `docs/differences.md`.
+
+**Interfaz.** Una orden local `reload` en `mu-world`. En `help` figura `Read the configuration and the MUna modules again; apply the reward rates and the rules.` Con argumentos responde `usage: reload` sin leer archivos ni registrar un evento. Al aceptar la orden, `Program` lanza la [preparación de 15a](#15a-preparar-y-validar-las-reglas-del-mundo) fuera del hilo del mundo y del ciclo de admisión y apagado. La lectura no tiene plazo adicional porque no los frena. Si la tarea termina sin resultado, liberar el pedido y contestar `reload refused: the reload task stopped without replying`.
+
+**Una operación por mundo.** `reload`, `muna check` y `muna apply <revision>` de [S3](2026-12-18-muna.md#s3--revisar-y-activar-una-versión-de-kits) comparten una reserva desde la aceptación hasta la respuesta, incluido el tiempo entre envío y publicación. Ante otra orden, responder `<orden> refused: <reason>` con `reload`, `muna check` o `muna apply` y el motivo de la operación en curso: `a reload is already pending`, `a MUna check is already pending` o `a MUna apply is already pending`. El rechazo deja intacta la operación.
+
+Por tubería, mientras haya una recarga pendiente se lee la orden siguiente aunque se haya intercalado un trabajo VIP. Otro `reload` recibe el rechazo enseguida. Se conserva el límite de un trabajo VIP y el orden de los pedidos VIP consecutivos antes de `quit`. En la terminal interactiva se respeta la espera del editor por la respuesta.
+
+Aceptar una nueva preparación (`check` o `reload`) invalida la vista previa anterior, aunque luego falle. `check` prepara los kits con S2. Compara los ajustes fijos con el arranque y las tasas resueltas con las vigentes. `apply` consume la vista revisada sin leer ni ejecutar otra vez y conserva las tasas y demás reglas.
+
+**Tasas heredadas.** `Program` guarda aparte de la revisión de juego las capas de tasas de generación y perfil de la última lectura válida admitida para la selección en uso. Empiezan con las del arranque. Antes de liberar la reserva, actualizarlas al confirmar la publicación de `reload` o su resultado sin cambio por igualdad, incluso si un reemplazo del mundo ocultaba la edición. En el segundo caso la revisión de juego no avanza. Una lectura rechazada, cancelada, de otra selección o retenida íntegra para reinicio deja las capas intactas. `check` resuelve los ajustes del mundo sobre esas capas. Ni `check` ni `apply` las sustituyen.
+
+La primera tarea en integrarse, S3 o 15b, incorpora el publicador, la reserva y el cierre para sus órdenes. La segunda los amplía y ejecuta las pruebas cruzadas. Hasta que exista S3, 15b prueba la activación de kits mediante `reload`; hasta que exista 15b, S3 usa las capas del arranque y pide reinicio si las tasas difieren.
+
+**Qué pide reinicio.** En cada lectura válida comparar con el arranque y enumerar una vez cada nombre que corresponda, en este orden. Un aviso sigue mientras persista el cambio.
+
+- `world.game_profile`, `world.generation` y la ruta de `world.content_settings`. Si cambia alguna, retener todo para el reinicio. Una selección distinta no agrega por sí sola `world` ni `generation`. Comparar igualmente los archivos compartidos por ambas selecciones: otro perfil y una tienda editada de la misma generación dan `world.game_profile, generation`.
+- `world` para los demás campos de esa sección, `client`, `registry`, `shutdown`, `supervision`, `limits`, `login`, `presence`, `vaults`, `commands`, `log`, `console` y `database`. Comparar los ajustes tipados, excluidas las rutas de módulos recargables. Con personal habilitado, leer y validar también el archivo efectivo de `commands.move.staff.roles`. Si cambió su ruta o su contenido, indicar `commands` y conservar los permisos del arranque, incluso al publicar otro filtro.
+- `generation` para los demás cambios en los archivos que carga `content`, incluidas tiendas, catálogo, ajustes de kits y plazos. Siguen en uso los datos del arranque.
+
+`content` entrega **un resumen por ruta** de los bytes leídos, incluidos los terrenos. En archivos mixtos resumir solo lo que queda al excluir las tres declaraciones de tasas y `muna.modules`: quitar las asignaciones completas, sus separadores y las cabeceras y líneas en blanco que solo las acompañan, incluso al agregar o quitar un reemplazo heredado. Conservar el resto, incluidos `muna.api` y `muna.limits`. Para roles, `mu-world` resume todo el archivo. Guardar los resúmenes al arrancar. Comparar por ruta y detectar altas, bajas y cambios, excepto las rutas sustituidas por la propia selección.
+
+Se pueden cambiar la lista y el código con los límites vigentes, incluidas las rutas configuradas de `/move` y comisión. Cambiar la modalidad de cobro, incluso pasar de tarifa fija a módulo, exige `vaults`; agregar o quitar `[muna]` con sus límites, `generation`. Para `/move`, comparar por separado `commands.move.travel.enabled` y `commands.move.staff.enabled`. Agregar o quitar `/move`, cambiar cualquiera de los dos modos o intercambiarlos exige `commands`, aunque el servicio siga activo.
+
+En todos esos casos validar la configuración y retener **todo** para reinicio, incluidas las tasas. Hasta entonces siguen los modos, permisos, límites y reglas anteriores. No ejecutar módulos con permisos o presupuestos nuevos. Con `[muna]` ya presente se vacía la lista con `modules = []`.
+
+**Publicación.** La preparación compara tasas resueltas, lista ordenada, rutas y código con la [revisión en uso](../muna.md#cómo-se-publica-una-revisión). Si el conjunto debe esperar íntegro al reinicio, responder sin cambio y conservar las capas. Si se admite y coincide con la revisión, responder sin cambio y actualizar las capas. Ninguno de estos resultados publica ni cuenta una aplicación. Si falla cualquier comprobación, rechazar el conjunto entero con el diagnóstico de 15a. Al reiniciar solo rigen los archivos.
+
+Cuando corresponde publicar con `reload` o `apply`, `Program` envía un pedido tipado con mundo, arranque, base, candidato y resultado compartido. Solo el hilo del mundo publica, en `world_thread/reload.rs`, al empezar la primera vuelta tras recibirlo y antes del combate. Una base vencida descarta el candidato con `<orden> refused: the base revision has changed`. Un identificador ajeno, usado o vencido de S3 tampoco se aplica. La tarea de preparación nunca puede publicar.
+
+En un solo paso indivisible frente a la cancelación, el hilo valida la base, sustituye la referencia compartida al conjunto completo, fija los tres números de `World` y deja guardado el resultado con la vuelta y el instante. El canal solo avisa. `Program` consume el resultado una vez, aun si se cerró el canal o terminó el ciclo de órdenes. Si ganó la cancelación, ya no se puede publicar; si ganó la publicación, solo se puede informar la aplicación real. El hilo no espera a la consola.
+
+En sesiones nuevas y existentes, `CharacterService` al crear, `GameServices` al tramitar `/move` y `PlayingService` al retirar Zen o un ítem toman esa misma referencia antes de la primera espera, incluso antes de reservar el baúl. La conservan hasta terminar, también al cotizar o reintentar. Los cupos de `concurrent_evaluations` son del mundo y se comparten entre revisiones. La [muerte](stage-4-monster-rewards.md#recarga-de-tasas) toma su revisión y tasas al confirmarse.
+
+**Apagado.** Al aceptar la parada, antes de esperar, cerrar la admisión de las tres órdenes, invalidar toda vista previa y cancelar las operaciones aún pendientes en el mismo paso que decide frente a la publicación. Ningún resultado tardío puede crear una vista previa, cambiar las capas ni publicar. Cada resultado ya confirmado se informa una vez, incluso si se pierde el canal. Una revisión ya mostrada pierde su validez para `apply`.
+
+| Situación | `reload` | `muna check` | `muna apply <revision>` |
+|---|---|---|---|
+| Se acepta `shutdown N`, incluido `shutdown 0` | Cancelar lectura o publicación pendiente | Cancelar preparación e invalidar la vista previa | Cancelar la activación aún sin publicar, incluso si llegó al hilo |
+| Durante la cuenta | Rechazar cualquier recarga | Rechazar toda revisión nueva | Rechazar incluso con el identificador anterior |
+| Cuenta rechazada por exceder el máximo o confirmación interactiva cancelada | La recarga puede terminar | La revisión pendiente puede terminar. Si ya había terminado, su vista previa sigue disponible | La activación pendiente puede terminar |
+| `quit`, `shutdown` sin segundos, señal, reemplazo, rechazo o falla del registro del mundo, caída de una tarea de base de datos, error al escuchar o hilo trabado | Cancelar en silencio | Cancelar en silencio e invalidar la vista previa | Cancelar en silencio si aún no se publicó |
+| El hilo terminó e interrumpió la operación | Rechazar una vez | Descartar la preparación interrumpida y rechazar una vez | Rechazar una vez si aún no se publicó |
+
+Para las dos primeras filas, cada orden cancelada o rechazada responde `<orden> refused: the world is shutting down`. Durante la cuenta este motivo precede a la reserva y a la validez del identificador. Para la última fila, `<orden> refused: the world thread stopped without replying` requiere confirmar la terminación: por sí solos, el envío fallido o el canal cerrado no prueban la causa. `<orden>` es `reload`, `muna check` o `muna apply`.
+
+**Qué ve el operador.** Cada aplicación, lectura sin cambio o rechazo de `reload` tiene una respuesta por la salida estándar y un solo evento del [registro](../registro.md#qué-se-registra) con los mismos datos. Una recarga interrumpida sin respuesta no deja un evento de recarga.
+
+Para las tres órdenes, `Program` entrega cada respuesta una sola vez por `Reply::Answer`. En terminal, encolar la respuesta todavía no garantiza que se haya impreso. Al salir, entregar también los resultados confirmados que faltan, imprimir todas las respuestas pendientes y vaciar la salida antes de cerrar el editor en `lines.close()`. No volver a pedir entrada ni reimprimir lo ya entregado. Por tubería se imprime directamente.
+
+| Resultado | Salida estándar | Registro |
+|---|---|---|
+| Solo cambian las tasas | `reward rates applied` y los valores | `info!` con `reward rates applied` y los valores |
+| Solo cambian los módulos | `MUna rules applied` y los valores | `info!` con `MUna rules applied` y los valores |
+| Cambian ambos | `reward rates and MUna rules applied` y los valores | `info!` con `reward rates and MUna rules applied` y los valores |
+| No se publica ningún cambio | `the file is good; the reward rates did not change` | `info!` con `the file is good; the reward rates did not change` sin datos de aplicación |
+| Rechazo | `reload refused: <reason>` | `warn!` con `reload refused` y el motivo en `reason` |
+
+Las tres respuestas de aplicación llevan los mismos campos. Estos son **datos de ensayo**, independientes del perfil incluido. Solo cambian las tasas. El mundo 3 toma la XP de sus ajustes, la probabilidad de botín común del perfil y el importe de Zen de la generación.
+
+`reward rates applied previous_xp=1.5 previous_common_chance=1.0 previous_zen=1.0 applied_xp=5.0 applied_common_chance=1.5 applied_zen=2500.0 world=3 turn=42 now_ms=2100`
+
+Solo si hay cambios que piden reinicio, la respuesta de aplicación o sin cambio agrega una segunda línea, por ejemplo `restart to apply: limits, generation`. El mismo `info!` lleva `restart_to_apply = "limits, generation"`. Los nombres se separan con coma y espacio.
+
+En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal canónico](stage-4-monster-rewards.md#decimal-canónico) con punto decimal y agrega `.0` a los valores enteros. Los otros tres números son enteros. `world` identifica al mundo en uso, `turn` es la vuelta que empieza (`turns + 1` antes de contarla) y `now_ms` es el `now` monotónico de esa vuelta en milisegundos desde que arrancó el reloj del mundo.
+
+**Comprobaciones.** Salvo indicación contraria, usar los datos de ensayo del ejemplo sin VIP. Termina la preparación, se confirma la muerte A, se aplican las tasas al empezar la vuelta 42 y en su primer combate se confirma la muerte B. Recién entonces, todavía en plazo, llega la propuesta de MUna para A. La misma secuencia se prueba con [botín y Zen en 18](#18-sortear-el-botín-ordinario-y-el-zen), [plazos en 19](#19-aplicar-prioridad-vida-y-recogida-única) y [grupos en 27](#27-compartir-la-vida-y-la-xp-del-grupo).
+
+**Consola y continuidad**
+
+- [ ] Editar tasas y fórmula sin dar la orden deja vigentes las tres tasas y la fórmula anterior. Tras una recarga correcta, editar otra vez sin dar la orden y reiniciar: rigen los últimos archivos.
+- [ ] `help` muestra el texto previsto. `reload ahora` responde `usage: reload` sin invocar la lectura ni dejar un evento.
+- [ ] Por tubería, enviar `reload`, `vip status account` y `reload`. Con VIP pendiente, tanto durante la lectura como después del envío al hilo, el segundo `reload` recibe enseguida `reload refused: a reload is already pending` y un único `warn!` con ese motivo. Las primeras dos órdenes terminan normalmente. Conservar `piped_vip_commands_finish_in_order_before_quit`.
+- [ ] Con 41 vueltas terminadas y reloj en 2100 ms, la respuesta y el único `info!` coinciden con el ejemplo después de publicar. Con parte 3, A da 4 de XP y B da 15.
+- [ ] Los jugadores conectados siguen jugando en la misma sesión.
+- [ ] Con el guardado periódico fuera del intervalo de prueba y sin hitos, la recarga no fuerza un guardado.
+- [ ] Ningún jugador recibe un anuncio de la recarga.
+
+**Aplicación y reinicio**
+
+- [ ] Repetir sin diferencias ni reinicios pendientes da la respuesta sin cambio, sin otra aplicación ni lista. Agregar y quitar una tasa heredada con su mismo valor y cabecera tampoco pide reinicio.
+- [ ] Subir `limits.connections_per_address` de 2 a 3 junto con XP a 5. Se aplica XP y se rechaza la tercera conexión desde la misma dirección. Repetir da la respuesta sin cambio. Ambas veces figuran `restart to apply: limits` y `restart_to_apply = "limits"`.
+- [ ] Cambiar por separado perfil, generación o ruta de ajustes con tasas y fórmula distintas. Se mantienen ambas y se indica solo la clave de selección. Cambiar además una tienda de la misma generación da `restart to apply: world.game_profile, generation` al cambiar de perfil.
+- [ ] Quitar `small_axe` del puesto 1 de Lorencia o subir de 20 a 21 la durabilidad base de `kris`. Cada edición sola avisa `generation` sin aplicación. Siguen a la venta el hacha y la Kris de durabilidad 20. Restaurar los archivos quita el aviso.
+- [ ] Con jugadores en línea, cambiar a la vez esos dos archivos, la fórmula de 24 a 30 y la tasa de XP de 1 a 2. Una sola vez se ve `reward rates and MUna rules applied` y `restart to apply: generation`. A da 24, B da 60 y la tienda y la Kris siguen iguales. Registrar la [diferencia](stage-4-monster-rewards.md#recarga-de-tasas) y esta prueba en [differences.md](../../differences.md).
+- [ ] Con la misma edición de fórmula y XP ×1 sin otros cambios, `MUna rules applied` deja 24 de XP para A y 30 para B.
+- [ ] Partir de XP ×1 y fórmula de 24. Repetir los errores de 15a junto con una fórmula válida de 30 si falla la configuración, o XP ×2 si falla un módulo. Aun subiendo los límites en disco, cada rechazo conserva el diagnóstico de 15a con el límite vigente cuando corresponda. El Bull Fighter sigue dando 24 de XP.
+- [ ] Agregar al catálogo un ítem y pedirlo en `welcome` junto con XP ×2. Se rechaza todo: se identifica la clave ausente del catálogo activo, el alta conserva su kit y la XP sigue en 24.
+- [ ] Quitar `player.move` del archivo de roles sin cambiar la ruta y publicar un filtro compatible. Se avisa `commands` y el personal autorizado conserva el traslado.
+- [ ] Con personal activo, cambiar solo `travel.enabled` en ambos sentidos. Con viaje activo, cambiar solo `staff.enabled` en ambos sentidos con roles válidos. Repetir cada caso agregando XP ×2 y un filtro nuevo. `restart to apply: commands` deja XP ×1, el filtro y los dos modos anteriores hasta reiniciar. Después rigen los nuevos.
+- [ ] Intercambiar «solo viaje» y «solo personal» en ambos sentidos con XP ×2. Se avisa `commands` y se conserva XP ×1. Probar viaje y traslado con un actor autorizado: hasta el reinicio solo funciona el modo original.
+- [ ] Sin lista TOML, recargar el módulo con cada alias `vault`, `VaUlT`, `wh` y `WH` junto con XP ×2. Repetir con módulo válido y los nombres en el TOML leído. Cada colisión identifica el origen y rechaza todo: siguen XP ×1, el filtro anterior y ambos comandos de baúl.
+- [ ] Con `aliases = ["viajar"]` en uso, cambiar el alias de la fuente a `salto` y el filtro a una denegación. Con la recarga, `/viajar` usa el filtro nuevo y `/salto` no se habilita. Repetir con `[]`: solo queda `/move`. Cambiar además la lista en disco a `["otro"]` avisa `commands` y tampoco habilita `/otro` hasta reiniciar.
+- [ ] Sustituir la comisión fija de 1 Zen por un módulo gratuito o agregar `[muna]` por primera vez con límites y `welcome`. Con XP ×2 en ambos casos, se mantiene XP ×1. El primero avisa `vaults` y cobra 1; el segundo avisa `generation` y no entrega anillos.
+
+**Operaciones en curso y S3**
+
+- [ ] En la misma sesión, probar un viaje permitido, volver al origen y publicar un filtro que lo deniega. Repetir el viaje ya no mueve ni cobra.
+- [ ] En la misma sesión, cambiar la comisión programada de 1 Zen a 0. Un retiro iniciado antes y detenido antes de cotizar paga 1; el siguiente paga 0. Probar con Zen y con ítems.
+- [ ] Con un solo cupo ocupado por una evaluación anterior, la nueva revisión rechaza otra cotización hasta que se libere el cupo.
+- [ ] Retirar `welcome` con `reload`. El alta de Dark Lord ya iniciada conserva sus dos anillos y la siguiente nace sin ellos.
+- [ ] Tras aplicar XP de 1,5 a 5, revisar dos anillos con `muna check`, editar la fuente a uno y aplicar la revisión. El alta recibe dos sin releer ni ejecutar el módulo y una parte de 3 sigue dando 15 de XP.
+- [ ] Arrancar con XP ×1,5 en el perfil y ×5 en el mundo. Subir el perfil a 5 y dar `reload`: sin cambio ni nueva revisión. Quitar el reemplazo del mundo y revisar dos anillos con `muna check`. `muna apply` entrega ambos en el alta siguiente y conserva XP ×5. Repetir intercambiando 1,5 y 5.
+- [ ] A la inversa, arrancar con perfil y mundo en 5, bajar el perfil a 1,5 y dar `reload`: sin cambio. Quitar el reemplazo. `muna check` detecta 1,5 frente a 5 y pide `reload` sin preparar una activación. La recarga aplica 1,5 y permite revisar los kits.
+- [ ] Repetir la bajada del perfil con una fórmula inválida. Tras el rechazo, quitar el reemplazo y revisar los kits: se hereda 5 de la última lectura admitida. `apply` conserva 5. Corregir la fórmula y recargar sí aplica 1,5.
+- [ ] Durante `check` o `apply`, `reload` recibe el rechazo correspondiente y el kit revisado puede activarse una vez. Durante `reload`, `check` y `apply` se rechazan sin interrumpirlo. Una base vencida no publica ni restaura tasas anteriores.
+
+**Interrupciones**
+
+- [ ] Si la preparación entra en pánico, `reload refused: the reload task stopped without replying` libera la reserva para la orden siguiente.
+- [ ] Preparar dos anillos con `muna check`, aceptar `shutdown 30` y pedir `muna apply` con ese identificador. Se invalida la vista previa. Esa orden, un nuevo `muna check` y `reload` reciben cada una el rechazo por apagado. Ninguna inicia trabajo.
+- [ ] Hacer ganar la cancelación con `shutdown 30`, `shutdown 0` y cada salida inmediata de la tabla. Interrumpir `check` y `reload` durante la lectura y, por separado, `reload` y `apply` ya enviados al hilo. Verificar la respuesta o el silencio previstos. Al liberar el trabajo tardío no reaparece la vista previa ni cambian kits, tasas o capas.
+- [ ] Por tubería, enviar `shutdown N` con `N` mayor que `shutdown.longest_countdown_seconds` mientras está pendiente `reload`, `muna check` o `muna apply`, en ensayos separados. Se rechaza la cuenta y cada operación termina normalmente.
+- [ ] En terminal interactiva, esperar la respuesta de `muna check` y guardar el identificador de la vista previa. Sin otra operación pendiente, provocar la confirmación de apagado y responder `no`. Tras `shutdown cancelled`, la misma revisión se puede aplicar una sola vez.
+- [ ] Probar directamente el estado de `Program`. Rechazar una cuenta excesiva con la vista previa lista: sigue activable una vez. En ensayos separados, cancelar la confirmación con `reload`, `muna check` o `muna apply` pendiente: la operación termina normalmente. Nunca se recupera una vista previa invalidada al aceptar `reload` o `muna check`.
+- [ ] Hacer ganar la publicación de `reload` y, por separado, la de `muna apply`. Cerrar el canal antes de contestar y aceptar la parada. Cada aplicación conserva su resultado real y se informa una sola vez, aunque termine el ciclo.
+- [ ] Para cada orden, detener el editor después de encolar `Turn::Answer` y antes de imprimir. Enviar una señal de parada y liberar el editor. La respuesta sale exactamente una vez antes del cierre, sin otro pedido de entrada. Repetir con la respuesta ya impresa y comprobar que no se duplica.
+- [ ] Provocar el pánico de `WorldHandle::reattach` como en `a_world_that_panics_ends_as_world_panicked`. Interrumpir `check` y probar con `reload` y `apply` el envío al hilo terminado y la pérdida de respuesta antes de publicar, con aviso del supervisor antes y después del cierre del canal. Un solo rechazo por hilo terminado, sin otro pedido de entrada.
 
 ### 16. Repartir puntos
 
@@ -384,24 +641,50 @@ Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas ór
 
 ### 18. Sortear el botín ordinario y el Zen
 
-**Archivos.** `crates/game/src/loot.rs`. `crates/content/src/loot.rs`. `apps/mu-world/src/world_thread/loot.rs`.
+**Archivos.** `crates/game/src/loot.rs`. `crates/content/src/{loot.rs,profile/loot.rs}`. `generations/season-1/profiles/repack-1.02i.toml`. `apps/mu-world/src/world_thread/loot.rs`. `docs/differences.md`.
 
-**Interfaz.** `loot::roll(kill, monster, catalog, rules, dice) -> Option<Drop>`. `Drop` es `Item { definition, level, options, excellent }` o `Zen(amount)`. Las listas de candidatos por nivel de monstruo se arman al cargar. El dueño es quien más daño hizo.
+**Interfaz.** Al confirmar la muerte, en esa vuelta y sin esperar a MUna, `loot::roll(kill, monster, catalog, rules, dice) -> Option<Roll>` sortea una vez el ítem con `kill.rates.common_chance_multiplier` para la probabilidad común. Las listas por nivel se arman al cargar. `Roll::Item` da `Drop::Item { definition, level, options, excellent }`. Sin ítem válido y con tasa de Zen positiva se prueba `dado % money_rate < 10` en el perfil del repack. El divisor ya viene con el mínimo de 1 de la tarea 4. Con ítem válido o `zen_amount_multiplier = 0.0` se omite el dado de Zen. El dueño es quien más daño hizo.
+
+Para `Roll::Zen`, el hilo conserva el resultado hasta resolver ese `KillId`. Con propuesta válida, `loot::zen_amount` toma la [base y los adicionales](stage-4-monster-rewards.md#importe-del-zen-ordinario) de esa muerte: suma en `u64` de las partes base positivas de `shares` antes de la tasa y del bono de XP en individual o `party_total` en grupo.
+
+Usar el [decimal canónico](stage-4-monster-rewards.md#decimal-canónico) de cada factor como fracción exacta: el del multiplicador de Zen es el mismo que muestra la consola en `applied_zen`. Multiplicar la base una vez por `kill.rates.zen_amount_multiplier` y truncar a `u64`. Si da cero, no hay montón. Si es positivo, sumar el porcentaje de dinero y el extra fijo antes de truncar el total, en el orden de F83–F84. En ambos truncamientos dividir enteros hacia cero. El importe final debe caber en `MAX_CARRIED_ZEN` (2.000.000.000).
+
+Sin propuesta válida se pierde el Zen sorteado y se cuenta una sola pérdida por muerte, también ante vencimiento. Un ítem válido queda en el piso. Ni una respuesta tardía ni un reintento vuelven a sortear. El PR registra en [differences.md](../../differences.md) la independencia de las tasas, la precisión del importe, la pérdida sin propuesta y las diferencias que resulten de las dos decisiones de juego, con sus pruebas.
 
 - [ ] Las comprobaciones de «Sortear el botín ordinario» del plan de recompensas: con umbral 70 y `item_rate` 100 pasa 69 y falla 70. `1/7 × 1.5 = 3/14` sin redondeo intermedio. Tope de 100 %.
 - [ ] Con el dado guionado: la ruta Excelente entra con 1 sobre 60. Un ítem común sale con suerte si el dado da menos de 6 sobre 100 y con habilidad si da menos de 4.
-- [ ] Un monstruo de nivel 6 solo deja caer ítems de su lista. Si la lista no da un ítem válido se pasa al Zen, que cae cuando `dado % money_rate < 10` con el importe de la XP base por su multiplicador más 7.
+- [ ] Un monstruo de nivel 6 solo deja caer ítems de su lista. Sin candidato válido y con `money_rate` de ensayo 20, el resto 9 permite Zen y 10 lo impide.
+- [ ] Cargar `money_rate = 0` como en la tarea 4. Sin ítem, con base 3, Zen ×1 y sin bono, el resto con divisor 1 siempre es 0 y caen 10 de Zen.
+- [ ] Con el mismo catálogo y `zen_amount_multiplier = 0.0`, no cae Zen. Comprobar con el dado guionado que la tirada siguiente sigue disponible.
+- [ ] Con A y B de la tarea 15b, umbral común 40 sobre 100 y candidato válido, 39 pasa y 40 falla para A. El mismo 50 falla para A y pasa para B. Para B pasa 59 y falla 60.
+- [ ] Forzar en ambas muertes la ruta sin ítem y el sorteo favorable de Zen. Con parte individual 3 y sin bonos, los abonos de XP son 4 y 15. Aunque A se resuelva después del cambio, deja `3 × 1 + 7 = 10` de Zen y B deja `3 × 2500 + 7 = 7.507`.
+- [ ] Repetir con la tasa de Zen fija en 2500. Subir solo la tasa de XP de 1,5 a 5 con `reload`: la XP pasa de 4 a 15 y ambas muertes dejan 7.507 de Zen. Agregar solo un bono de XP también conserva los 7.507.
+- [ ] Con partes base individuales de 3 y 5, tasa de Zen 1 y sin bono de dinero, caen 15 aunque haya rematado quien aportó 3. Una base de 3 a tasa 2 deja 13. Con tasa 1,5 y bono de dinero del 40 % deja 12.
+- [ ] Dos partes individuales de 1 a tasa de Zen 0,5, sin bono, dejan `trunc((1 + 1) × 0,5) + 7 = 8`. Truncar cada parte por separado perdería el montón.
+- [ ] Con base 100 y Zen ×0,29, sin bono, el producto truncado es 29 y caen 36. Con base 20.000.000 y Zen ×1 caen exactamente 20.000.007.
+- [ ] En dos ensayos desde Zen ×1, aplicar con `reload` las tasas `2.9802322387695312e-8` y `2.9802322387695313e-8`, una por ensayo. Ambas recuperan `2⁻²⁵` con 17 cifras significativas y están a igual distancia. En ambos casos la consola muestra `applied_zen=2.9802322387695312e-8` por la última cifra par. Con Zen sorteado, `B = 33.554.432`, `P = 0` y `E = 7`, la misma tasa da `M = trunc(0,999999999999999983222784) = 0` y no aparece ningún montón. Elegir la otra daría 8 de Zen.
+- [ ] Con `M = 1`, `P = 50` y `E = 7,5`, caen `trunc(1 + 0,5 + 7,5) = 9` de Zen. Truncar el bono antes de sumar el extra daría 8.
+- [ ] Ni base cero, ni tasa `0.0`, ni producto truncado a cero generan un montón, aun con el extra de 7.
+- [ ] Con Zen sorteado, usar propuestas individuales de ensayo para jugadores de nivel 1 con XP inicial 0, XP ×1, sin bonos y extra 7. Probar por separado cuatro partes de `2^62` y Zen ×1 (suma `2^64`), una de `2^62` y Zen ×4 (producto `2^64`) y una de 1.999.999.994 y Zen ×1 (importe 2.000.000.001). En cada caso registrar la operación y los valores con `KillId`, perder un solo montón y conservar 100 de XP por destinatario tras el tope.
+- [ ] Con Zen sorteado, probar cola llena, propuesta inválida, error de la regla y vencimiento sin respuesta. En cada caso hay una muerte sin XP y una caída perdida. Dos respuestas posteriores cuentan un solo descarte y dejan el piso vacío.
+- [ ] Con ítem válido en el piso, dejar vencer la espera del trabajador de XP. El ítem sigue disponible, se cuenta una muerte sin XP y ninguna pérdida de Zen.
 - [ ] Cada `KillId` sortea una vez, aunque no haya salido nada. Con el piso del mapa lleno, la caída se descarta y se cuenta.
 
 ### 19. Aplicar prioridad, vida y recogida única
 
-**Archivos.** `crates/game/src/ground.rs`. `apps/mu-world/src/presence/ground.rs`. `crates/storage/src/items/` y `.sqlx/`.
+**Archivos.** `crates/game/src/ground.rs`. `crates/content/src/profile/loot.rs` y `generations/season-1/profiles/repack-1.02i.toml`. `apps/mu-world/src/presence/ground.rs`. `crates/storage/src/items/` y `.sqlx/`. `docs/differences.md`.
 
-**Interfaz.** Una caída generada vive en memoria con su identidad, sus opciones ya sorteadas y sus dos vencimientos. La recogida usa la reserva única de la etapa 3 y crea el ejemplar en el inventario en la misma transacción que registra el resultado. El Zen levantado se suma al saldo con su propia operación.
+**Interfaz.** La caída fija al aparecer su identidad, opciones y dos vencimientos. El perfil del repack da al equipo 30 s de prioridad y 60 s de vida total. Para Zen, `[loot.zen]` resuelve por separado `priority_seconds` y `lifetime_seconds` por generación, perfil y mundo: 0 y 30 s en el repack. Rigen las mismas validaciones de plazos y acceso que para equipo. El hilo del mundo retira y avisa en un paso al atender el vencimiento, antes de un pedido nuevo de la misma vuelta. Una reserva previa puede terminar. Registrar con su prueba la diferencia con los dos barridos de F85. La recogida usa la reserva única de la etapa 3 y crea el ejemplar en la misma transacción que registra el resultado.
 
-- [ ] Las comprobaciones de «Aplicar los dos plazos» del plan de botín, a 29,999 s, 30 s, 59,999 s y 60 s, para el dueño y para un tercero, en los modos individual y público.
+El Zen levantado se suma al saldo con su propia operación. Si el saldo resultante superaría `MAX_CARRIED_ZEN` (2.000.000.000), rechazar la recogida completa, liberar la reserva y respetar los vencimientos originales. El rechazo no cuenta como caída perdida.
+
+- [ ] Para equipo, las comprobaciones de «Aplicar los dos plazos» del plan de botín a 29,999 s, 30 s, 59,999 s y 60 s, para el dueño y para un tercero, en los modos individual y público.
+- [ ] Con espera de propuesta de ensayo de 3 s, hacer aparecer Zen 2 s después de la muerte. Un tercero puede recogerlo desde que aparece. Con reloj controlado, sigue disponible a los 29,999 s **de aparecer** y a los 30 s se retira y se avisa una sola vez. Probar aparte la reserva previa y un pedido nuevo simultáneo al vencimiento.
+- [ ] Bajar solo la vida del Zen a 20 s en otro mundo deja al equipo en 30/60 s. Rechazar vida cero, prioridad mayor que la vida y prioridad positiva con acceso público.
+- [ ] En los ajustes del mundo, subir la XP de 1,5 a 5 y bajar la prioridad del equipo de 30 a 20 s. Tras `reload`, una parte de 3 da 15 de XP y se ve `restart to apply: generation`. Un tercero ajeno al grupo aún no puede recoger el equipo a los 25 s.
 - [ ] Las comprobaciones de «Confirmar una sola recogida» del plan de botín, con sus dos cortes.
 - [ ] Levantar Zen suma el importe una vez. Con la mochila llena, el ítem sigue en el piso y conserva sus plazos.
+- [ ] Con saldo 1.999.999.999, intentar recoger un montón de 10. El saldo queda igual y el mismo montón de 10 sigue en el piso con sus dos plazos intactos. Otro jugador habilitado con saldo 1.999.999.990 puede recogerlo y llega a 2.000.000.000.
 
 ## F. Habilidades
 
@@ -481,11 +764,15 @@ Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas ór
 
 **Archivos.** `crates/game/src/party.rs`. `protocols/custom-1.02.09/game/party-life.toml`. `generations/season-1/scripts/monster_experience.luau`.
 
-**Interfaz.** `Kill` suma los miembros del grupo de quien mató que están en el mismo mapa y a menos de 10 celdas. La regla de Luau reparte la XP de grupo. Cada miembro recibe la vida de los demás con el intervalo de la evidencia.
+**Interfaz.** `Kill` fija los miembros elegibles del grupo del rematador efectivo al confirmar la muerte. Se usa el modo y el nivel del rematador guardados para la tarea 14, aunque él no sea elegible. Desde el nivel 65 del monstruo y con varios elegibles, F50 usa ese nivel del rematador para el adicional. La revisión de Luau de esa muerte devuelve el total común y las partes. `experience::grant` aplica a cada parte `kill.rates.monster_experience_multiplier`, aunque las tasas hayan cambiado. La tarea 18 usa `party_total` aunque el rematador esté fuera del reparto. Sin miembros elegibles se exige lista vacía y total cero. Cada miembro recibe la vida de los demás con el intervalo de la evidencia.
 
 - [ ] Las comprobaciones de grupo de «Entregar XP por monstruos» del plan de recompensas.
 - [ ] Dos miembros de nivel 10 que matan un Bull Fighter reciben cada uno la mitad del 120 % de la XP de grupo. Tres miembros de las tres clases reciben el 200 % repartido por nivel.
-- [ ] Un miembro a 10 celdas o más, en otro mapa, muerto o sin conexión no recibe XP y no cuenta para el porcentaje.
+- [ ] Un miembro a 10 celdas o más del monstruo, en otro mapa o sin conexión al confirmar no recibe XP y no cuenta para el porcentaje. Un miembro muerto, conectado y a 9 celdas en el mismo mapa sí cuenta. Un corte posterior conserva la XP de la misma sesión.
+- [ ] Con dos partes de ensayo de 3 por muerte en la secuencia de 15b, cada miembro recibe 4 de XP por A y 15 por B.
+- [ ] Con dos miembros de nivel 10 y el Bull Fighter de F51, dado 0, tasas 1 y sin otros bonos, el total común es 24 y cada parte 14. Sin ítem y con Zen sorteado caen 31. Si el rematador es un tercero a 10 celdas, omitirlo y conservar los 31. Repetir un destinatario o quitar el total invalida toda la propuesta: cero XP y cero Zen.
+- [ ] Repetir el caso sintético de nivel 65 de la tarea 14 desde la confirmación hasta el reparto. Al rematador excluido no se le da parte; los dos elegibles reciben las suyas sobre 1.416 o 1.414 según el nivel guardado.
+- [ ] En A y B de 15b, con `party_total = 24` en ambas, sin ítem, sin bono de dinero y con Zen sorteado, resolver B antes que A, ambas en plazo. A deja 31 a tasa 1 y B deja 60.007 a tasa 2500.
 
 ### 28. Compartir el botín del grupo
 
@@ -493,7 +780,7 @@ Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas ór
 
 **Interfaz.** Con acceso de grupo, la prioridad alcanza a quienes pertenecen al grupo del dueño en el momento de intentar la recogida.
 
-- [ ] Las comprobaciones de grupo de «Aplicar los dos plazos» del plan de botín: a los 29,999 s puede levantar un compañero y no un tercero. A los 30 s puede cualquiera.
+- [ ] Para equipo, las comprobaciones de grupo de «Aplicar los dos plazos» del plan de botín: a los 29,999 s puede levantar un compañero y no un tercero. A los 30 s puede cualquiera. El Zen del repack es público desde que aparece.
 - [ ] Quien dejó el grupo antes de intentar ya no tiene prioridad. Quien entró después de la caída sí.
 - [ ] Un personaje sin grupo tiene prioridad individual en el modo de grupo.
 
@@ -597,13 +884,15 @@ Emanuel sumó este bloque el 2026-12-22. **El 1.02i no tiene duelo:** ninguna fu
 
 ## Cuándo está terminada
 
-- Las 37 tareas están mergeadas, cada una con sus controles de `AGENTS.md` en verde.
+- Las 39 tareas, incluidas la 15a y la 15b en PR separados, están mergeadas, cada una con sus controles de `AGENTS.md` en verde.
+- Arranque y recarga validan las mismas reglas. Con jugadores en línea se comprueban la publicación conjunta, la continuidad de las operaciones y los avisos de reinicio.
 - Las siete revisiones de tramo y el cierre de etapa están publicados en GitHub.
 - El banco de paridad pasa y la prueba de carga está anotada con su conclusión.
 - La guía de Windows está escrita. Si Emanuel todavía no hace pruebas con Windows, queda pendiente como en las etapas 2 y 3 y no frena la etapa 5.
 
 ## Lo que queda para después
 
+- **Recarga de contenido:** el catálogo y las tiendas. En esta etapa se validan y se informa el reinicio pendiente.
 - **Antes de la etapa 5, con plan propio:** las mascotas del Dark Lord.
 - **Etapa 5:** ventanas de tasas y condiciones de MUna, monstruos dorados, premios de evento y de misión, cajas, clanes y su guerra, Devil Square, Blood Castle, los mapas donde siempre se pelea y mezclas.
 - **Otras generaciones:** el duelo, que llega en versiones posteriores al 1.02i.

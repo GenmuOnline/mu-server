@@ -31,7 +31,9 @@ zen_amount_multiplier = 1.0
 
 El 22 de diciembre de 2026 Emanuel confirmó los valores iniciales del [perfil `repack-1.02i`](../../../generations/season-1/profiles/repack-1.02i.toml). Aceptó la propuesta del coordinador de usar XP ×1000 y umbral de botín común 30, y confirmó Zen ×2500 independiente de la XP. Cada mundo puede reemplazar las tres tasas por separado.
 
-Sin ajustes del mundo ni bonos, una base de 100 da 100.000 XP. Para el botín ordinario, el factor `30/70` escala el umbral de referencia de 70 a 30 antes de limitar la probabilidad al 100 %. Con `ItemRate = 50` pasan los resultados 0–29: 30 de 50, el 60 %. Con `ItemRate = 100` pasan 30 de 100, el 30 %. Con `ItemRate = 130` pasan 30 de 130. Los ejemplos con XP ×2500 y umbral 70 prueban la configuración de la VM. La [captura de octubre](../evidencia/etapa-4.md#vida-después-de-cada-baja) se analiza por separado.
+Sin ajustes del mundo ni bonos, una base de 100 da 100.000 XP. Para el botín ordinario, el factor `30/70` escala el umbral de referencia de 70 a 30 antes de limitar la probabilidad al 100 %. Con `ItemRate = 50` pasan los resultados 0–29: 30 de 50, el 60 %. Con `ItemRate = 100` pasan 30 de 100, el 30 %. Con `ItemRate = 130` pasan 30 de 130.
+
+Los ejemplos con XP ×2500 y umbral 70 usan los valores leídos en la configuración de prueba de la VM. [F47–F48](../evidencia/etapa-4.md#experiencia-nivel-y-puntos) distinguen la tasa del archivo de los importes deducidos al aplicarla. La captura de octubre no confirma esa tasa.
 
 El mundo `Fast` puede declarar estos ajustes.
 
@@ -54,6 +56,58 @@ common_chance_multiplier = 1.5
 - [ ] **Entregar XP por monstruos.** Comparar la fórmula Lua en casos individuales y de grupo. Probar `3 × 1.5 → 4`, `100 × 2500 → 250000`, `0.0`, la XP acumulada y los desbordamientos intermedios. Verificar que la representación del cliente no cambia la XP otorgada.
 - [ ] **Sortear el botín ordinario.** Comparar con sorteo controlado `ItemDropPer = 70`, `ItemRate = 100`, donde 69 pasa y 70 falla. Probar `1/7 × 1.5 = 3/14`, sin redondeo intermedio, el tope del 100%, pesos de tabla y la posibilidad de no hallar ítem válido. Verificar la compuerta de Zen y el escalado del importe.
 - [ ] **Fijar la resolución por muerte.** Entregar XP una vez por destinatario elegible y sortear botín ordinario una vez por oportunidad elegible. Una repetición de la muerte no vuelve a sortear, incluso si no produjo ítem. Una muerte nueva tras reaparecer puede sortear de nuevo.
+
+## Recarga de tasas
+
+El operador edita los archivos y da la orden `reload` en la consola local de `mu-world` ([tarea 15b](2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente)). En una tarea aparte, la [preparación del arranque](2026-12-22-etapa-4-combate.md#15a-preparar-y-validar-las-reglas-del-mundo) resuelve `monster_multiplier`, `common_chance_multiplier` y `zen_amount_multiplier` por campo en el orden generación, perfil de juego y mundo (`world.content_settings`). Relee y prueba la fórmula, la lista y las fuentes de kits, `/move` y la comisión del baúl con los límites vigentes. Si algo falla, siguen vigentes las tasas y las reglas anteriores. La consola conserva el diagnóstico del arranque con su posición cuando existe. Para módulos identifica la fuente y, si falta la línea, su declaración o el perfil y la fase de la fórmula obligatoria.
+
+El mundo publica tasas y reglas en un solo paso al comienzo de la vuelta siguiente, antes del combate. Recién entonces el operador ve qué cambió. La consola enumera lo que pide reinicio, incluido el catálogo de ítems o las tiendas si cambiaron. Si cambia `world.game_profile`, `world.generation` o la ruta de `world.content_settings`, todo espera al reinicio. La recarga no desconecta a nadie, no fuerza un guardado ni manda anuncios. Al arrancar rigen los archivos.
+
+Al confirmar la muerte, `Kill.rates` conserva los tres multiplicadores y `mu-world` fija la revisión de MUna de esa muerte. Cada parte de XP se calcula y se valida con esa revisión y esas tasas aunque la propuesta llegue después de la recarga. En la misma vuelta de la muerte se sortea el botín común y, si corresponde, la caída de Zen. Con las tasas de ensayo de 15b y umbral 40 sobre 100, el mismo 50 falla antes y pasa después. El nuevo umbral es `40 × 1.5 = 60`: pasa 59 y falla 60.
+
+Al cargar el catálogo, `item_rate` y `money_rate` se llevan como mínimo a 1, igual que en F78 al usarlos. Con `money_rate = 0`, el divisor es 1 y siempre pasa `dado % 1 < 10`. En cambio, con `zen_amount_multiplier = 0.0` se omite el sorteo de Zen sin consumir el dado. Un ítem válido también evita ese sorteo y se conserva aunque venza la espera de XP.
+
+Si toca Zen se espera la primera respuesta dentro del plazo de la [tarea 14](2026-12-22-etapa-4-combate.md#14-evaluar-la-fórmula-de-xp-en-muna-y-medirla). Cada elegible figura una vez, incluido el rematador solo si le corresponde. Una propuesta inválida cierra la muerte. Si se cierra sin propuesta válida, se cuentan una muerte sin XP y, solo si se sorteó Zen a favor, una caída perdida. Una respuesta tardía o repetida se descarta y se cuenta una vez por pedido.
+
+Los plazos configurables empiezan al aparecer: en el repack, prioridad y vida de 0 y 30 s para Zen, 30 y 60 s para equipo. El vencimiento retira la caída en un paso, gana ante un pedido nuevo simultáneo y respeta la reserva anterior. Si al recoger el Zen se superaría el saldo máximo de 2.000.000.000, se rechaza la recogida completa y el montón conserva sus plazos.
+
+**Leído en el GameServer del repack 1.02i.** La [orden de menú `0x8016`](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/ghidra/out/all/0048fd80.c#L142-L145) y el [mensaje `0x62`](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/ghidra/out/all/00412e70.c#L43-L44) del JoinServer ([opciones 0 y 3](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/ghidra/out/all/00413bb0.c#L6-L19)) vuelven a leer la [configuración común](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/ghidra/out/all/0048c2e0.c#L243-L252) sin reiniciar. La opción 3 también recarga [monstruos](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/ghidra/out/all/0048ba40.c#L9-L21) y [tiendas](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/ghidra/out/all/00484fa0.c#L9-L28). El integrado ayuda a identificar el [menú](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/integrated/win32-vc6/GameServer.cpp#L226-L237), el [mensaje](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/integrated/win32-vc6/JSProtocol.cpp#L57), sus [opciones](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/integrated/win32-vc6/JSProtocol.cpp#L356-L375) y la [recarga de monstruos](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/integrated/win32-vc6/GameMain.cpp#L737-L752).
+
+### Importe del Zen ordinario
+
+**Referencia del 1.02i.** Según [F82–F84](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L301-L303), en individual el original suma los abonos positivos de XP ya otorgados antes del ajuste por subida de nivel. En grupo multiplica el total común por la tasa de XP y trunca. Con base positiva, sin ítem y superada la prueba de `MoneyRate`, suma el adicional porcentual `MonsterDieGetMoney` y 7. Para una parte de 24 sin bono de dinero, una tasa de 2500 daría 60.007 y una de 1500 daría 36.007.
+
+**Diferencia deliberada.** El plan aprobado separa las tasas para que el operador pueda subir la XP sin aumentar el Zen. La [tarea 18](2026-12-22-etapa-4-combate.md#18-sortear-el-botín-ordinario-y-el-zen) lo comprueba con dos muertes de parte base 3: al subir solo la tasa de XP de 1,5 a 5, la XP pasa de 4 a 15 y el Zen a tasa 2500 sigue en 7.507. El PR de implementación registra la diferencia y su prueba en [differences.md](../../differences.md).
+
+**Cálculo del montón ordinario.** Solo quedan [dos decisiones de juego](2026-12-22-etapa-4-combate.md#qué-aprueba-este-plan): la base de grupo y si se reproduce también la oportunidad de cuatro montones extra de F83. Los ejemplos usan el total común y un único montón ordinario.
+
+Antes de construir la propuesta, el adaptador de la tarea 14 exige para cada parte y para `party_total` un número finito, entero, `0 ≤ n < 2^64`, convertible sin pérdida a `u64`. Un valor fuera de rango invalida toda la propuesta. La tarea 15 valida los destinatarios, limita cada parte para XP y comprueba todos los abonos y saldos. Solo después, si se sorteó Zen, se calcula el importe:
+
+1. En individual, `B` es la suma en `u64` de las partes base positivas de `shares` de la propuesta válida, antes del tope, la tasa y el bono de XP. En grupo, `B` es `party_total`, el total común antes de porcentajes, reparto, topes, tasas y bonos.
+2. Con la tasa de Zen `Z = kill.rates.zen_amount_multiplier`, calcular `M = trunc(B × Z)`. Si `B`, `Z` o `M` vale cero, no cae Zen ni se cuenta un fallo.
+3. Solo si `M > 0`, entregar `trunc(M + M × P / 100 + E)`. El orden sigue a F83–F84: después de multiplicar y truncar se suman el porcentaje adicional de dinero `P` (0 sin bono) y el extra fijo `E` (7 en el repack). Ambos son datos finitos y no negativos del perfil, configurables por mundo.
+
+#### Decimal canónico
+
+La consola de 15b y el cálculo de `Z`, `P` y `E` siguen la misma regla. Entre los decimales con el menor número de cifras significativas que recuperan el mismo `f64` resuelto, elegir el más cercano al valor binario exacto. Si empatan, elegir el de última cifra significativa par. Para `2⁻²⁵` empatan `2.9802322387695312e-8` y `2.9802322387695313e-8`. Se usa el primero, incluso si el archivo contiene el segundo.
+
+**Precisión.** Usar cada decimal canónico como fracción exacta. Conservar numerador y denominador enteros hasta cada uno de los dos truncamientos y allí dividir hacia cero. El bono porcentual conserva su fracción hasta sumar el extra fijo. Así, `100 × 0,29 = 2900 / 100 = 29`. Se evita que el redondeo binario quite o agregue Zen. Registrar esta diferencia con su prueba: con `M = 20.000.000`, sin bono y con extra 7, se entregan 20.000.007; el almacenamiento de 32 bits del ejemplo de [F83–F84](https://github.com/GenmuOnline/mu-server/blob/ad53f689710dce161f12ca40f1af9a1cc8ebc342/docs/specs/evidencia/etapa-4.md#L339-L340) daría 20.000.008 al redondear al par.
+
+Comprobar sumas y productos antes de convertir. Si la suma de partes base o el producto truncado no caben en `u64`, un resultado no es finito o el importe final supera `MAX_CARRIED_ZEN` (2.000.000.000), descartar el montón entero y conservar la XP válida. Registrar `KillId`, operación y valores y contar una caída perdida. Una tasa desmedida debe quedar a la vista del operador sin convertirse en un pago al jugador.
+
+| Ejemplo sin bono de dinero, salvo indicación | Base | Zen |
+|---|---|---|
+| A, parte 3, XP ×1,5, Zen ×1 | `3` | `3 × 1 + 7 = 10` |
+| B, parte 3, XP ×5, Zen ×2500 | `3` | `3 × 2500 + 7 = 7.507` |
+| Parte individual 24, XP ×1000, Zen ×2500 | `24` | `24 × 2500 + 7 = 60.007` |
+| Dos partes base individuales de 3 y 5, Zen ×1 | `3 + 5 = 8` | `8 + 7 = 15` |
+| Dos partes base individuales de 1, Zen ×0,5 | `1 + 1 = 2` | `trunc(2 × 0,5) + 7 = 8` |
+| Grupo de [F51](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L235), partes de 14, Zen ×1 | `24` | `24 + 7 = 31`; con la parte del rematador serían `14 + 7 = 21` |
+| Parte 3, Zen ×2 | `3` | `3 × 2 + 7 = 13` |
+| Parte 3, Zen ×1,5, bono de dinero del 40 % | `3` | `M = trunc(4,5) = 4`; `trunc(4 + 1,6 + 7) = 12` |
+| Parte 1, Zen ×1, bono del 50 % y extra 7,5 | `1` | `M = 1`; `trunc(1 + 0,5 + 7,5) = 9` |
+| Parte 33.554.432, Zen ×`2⁻²⁵` | `33.554.432` | `M = trunc(0,999999999999999983222784) = 0`, sin montón |
+| Parte 3, Zen ×0 o ×0,1 | `3` | `M = 0`, sin montón |
 
 ## Eventos de tasas y MUna en etapa 5
 

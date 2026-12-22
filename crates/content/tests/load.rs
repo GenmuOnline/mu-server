@@ -20,6 +20,21 @@ fn invalid_pickup_access_is_safe_to_report_without_a_source_file() {
     assert!(error.contains(r"near\u{1b}[31m\u{8}by\u{2028}"), "{error:?}");
 }
 
+#[test]
+fn a_toml_diagnostic_escapes_directly_deserialized_loot_access_once() {
+    use std::collections::BTreeMap;
+
+    let text = r#"access = "a\nb\\n\"c'd\u001B\u3164" # source-only"#;
+    let error = toml::from_str::<BTreeMap<String, content::LootAccess>>(text).expect_err("unknown access");
+    let diagnostic = content::diagnostic_toml(&error);
+    assert!(
+        diagnostic.contains(r#"unknown variant `a\nb\\n\"c\'d\u{1b}\u{3164}`"#),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.ends_with(" in `access`"), "{diagnostic}");
+    assert!(!diagnostic.contains("source-only"), "{diagnostic}");
+}
+
 const MAPS: &str = "
 step_milliseconds = 100
 max_step_milliseconds = 5000
@@ -57,6 +72,38 @@ fn load_fixture(folder: &Path) -> Result<Generation, ContentError> {
 
 fn load_with_settings(folder: &Path, settings: &Path) -> Result<Generation, ContentError> {
     load_for_world(folder, "fixture", Some(settings), None)
+}
+
+#[test]
+fn a_duplicate_profile_key_escapes_only_its_original_spelling() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let profile = "profiles/fixture.toml";
+    fixture.write(
+        profile,
+        "[loot]\n\"na\u{3164}me\" = 10\n\"na\u{3164}me\" = 'value-only' # profile-source-only",
+    )?;
+    let error = load_fixture(fixture.path()).expect_err("duplicate profile key");
+    let path = content::diagnostic_path(&fixture.path().join(profile));
+    assert_eq!(
+        error.to_string(),
+        format!(r#"{path}:3: duplicate key `\"na\u{{3164}}me\"`"#)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_profile_error_without_a_position_does_not_blame_the_first_line() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let profile = "profiles/fixture.toml";
+    let key = ["level"; 81].join(".");
+    fixture.write(
+        profile,
+        &format!("[loot]\naccess = 'group'\npriority_seconds = 10\n{key} = 1\n"),
+    )?;
+    let error = load_fixture(fixture.path()).expect_err("too many dotted key segments");
+    let path = content::diagnostic_path(&fixture.path().join(profile));
+    assert_eq!(error.to_string(), format!("{path}: recursion limit"));
+    Ok(())
 }
 
 struct Fixture(TestDirectory);
@@ -536,6 +583,56 @@ fn a_server_can_override_the_generations_visibility_updates() -> io::Result<()> 
     fixture.write("world.toml", "step_milliseconds = 400\n")?;
     let server = load_with_settings(fixture.path(), &fixture.path().join("world.toml")).expect("valid generation");
     assert_eq!(server.visibility_update, game::VisibilityUpdate::Sequential);
+    Ok(())
+}
+
+#[test]
+fn invalid_visibility_distinguishes_a_newline_from_a_literal_backslash_n() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("world.toml", r#"visibility_update = "a\nb\\n\"c\\d""#)?;
+    let error = load_with_settings(fixture.path(), &fixture.path().join("world.toml"))
+        .expect_err("unknown visibility")
+        .to_string();
+    assert!(
+        error.contains(r#"unknown visibility_update "a\nb\\n\"c\\d", expected simultaneous or sequential"#),
+        "{error:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn mistyped_period_distinguishes_a_newline_from_a_literal_backslash_n() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("world.toml", r#"loot.priority_seconds = "a\nb\\n\"c\\d""#)?;
+    let error = load_with_settings(fixture.path(), &fixture.path().join("world.toml"))
+        .expect_err("mistyped priority")
+        .to_string();
+    assert!(
+        error.ends_with(r#"invalid type: string "a\nb\\n\"c\\d", expected u64 in `loot.priority_seconds`"#),
+        "{error:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_starter_item_error_shows_the_untrusted_key_once() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let settings = fixture.path().join("world.toml");
+    fixture.write(
+        "world.toml",
+        r#"[[class]]
+key = 'magic_gladiator'
+starter_items = [{ item = "bad\n\u001B[31m\u202E\u200B\u3164" }]"#,
+    )?;
+    let error = load_with_settings(fixture.path(), &settings)
+        .expect_err("invalid starter item")
+        .to_string();
+    let file = content::diagnostic_path(&settings);
+    let key = r"bad\n\u{1b}[31m\u{202e}\u{200b}\u{3164}";
+    assert_eq!(
+        error,
+        format!("{file}:3: magic_gladiator starter item {key}: unknown definition")
+    );
     Ok(())
 }
 

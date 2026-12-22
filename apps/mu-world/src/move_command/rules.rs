@@ -64,7 +64,7 @@ impl MoveRules {
 }
 
 fn prepare_registry(config: &MoveConfig, classes: &[ClassData], budget: &Budget) -> Result<CommandRegistry, String> {
-    let name = config.module.display().to_string();
+    let name = content::diagnostic_path(&config.module);
     let source = read_module(&config.module, config.memory_bytes).map_err(|error| format!("{name}: {error}"))?;
     let limits = budget.start()?;
     let module = Module::compile(&name, &source, limits.deadline).map_err(|error| error.to_string())?;
