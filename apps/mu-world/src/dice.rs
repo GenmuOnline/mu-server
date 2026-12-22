@@ -48,7 +48,7 @@ mod tests {
     fn system_dice_stays_below_the_number_of_sides() -> io::Result<()> {
         let mut dice = SystemDice::from_system()?;
         for sides in [1, 2, 32_768] {
-            let sides = NonZeroU32::new(sides).expect("the die has at least one side");
+            let sides = NonZeroU32::new(sides).expect("the dice have at least one side");
             for _ in 0..10_000 {
                 let roll = dice.roll(sides);
                 assert!(roll < sides.get(), "rolled {roll} with {sides} sides");
@@ -58,9 +58,9 @@ mod tests {
     }
 
     #[test]
-    fn a_two_sided_system_die_rolls_both_sides() -> io::Result<()> {
+    fn two_sided_system_dice_roll_both_sides() -> io::Result<()> {
         let mut dice = SystemDice::from_system()?;
-        let sides = NonZeroU32::new(2).expect("the die has two sides");
+        let sides = NonZeroU32::new(2).expect("the dice have two sides");
         let rolled: BTreeSet<_> = (0..10_000).map(|_| dice.roll(sides)).collect();
         assert_eq!(rolled, BTreeSet::from([0, 1]));
         Ok(())
@@ -68,11 +68,11 @@ mod tests {
 
     #[test]
     fn independently_seeded_dice_have_different_opening_rolls() -> io::Result<()> {
-        let sides = NonZeroU32::new(32_768).expect("the die has 32,768 sides");
-        let mut first_die = SystemDice::from_system()?;
-        let mut second_die = SystemDice::from_system()?;
-        let first_rolls = [(); 4].map(|()| first_die.roll(sides));
-        let second_rolls = [(); 4].map(|()| second_die.roll(sides));
+        let sides = NonZeroU32::new(32_768).expect("the dice have 32,768 sides");
+        let mut first_dice = SystemDice::from_system()?;
+        let mut second_dice = SystemDice::from_system()?;
+        let first_rolls = [(); 4].map(|()| first_dice.roll(sides));
+        let second_rolls = [(); 4].map(|()| second_dice.roll(sides));
         assert_ne!(first_rolls, second_rolls);
         Ok(())
     }

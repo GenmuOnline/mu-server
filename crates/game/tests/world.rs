@@ -95,7 +95,7 @@ fn test_path() -> Path {
 }
 
 #[test]
-fn walking_a_player_does_not_roll_the_die() {
+fn walking_a_player_does_not_roll_the_dice() {
     let mut world = world(2, &[]);
     let player = enter(&mut world, "Walker", cell(9, 10));
     start_walk(&mut world, player, East, Duration::ZERO);
