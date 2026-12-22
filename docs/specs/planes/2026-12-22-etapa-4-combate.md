@@ -138,7 +138,9 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 |---|---|---|
 | Pulso de decisión y de camino de los monstruos | 500 ms y 300 ms | `GameServer.cpp:140-141` |
 | Camino de un monstruo | 15 nodos como máximo | `PATH.h`, `MAX_ROADPATH` |
-| Bull Fighter | Nivel 6, vida 120, daño 19 a 26, defensa 6, puntería 30, esquive 6, vista 5, alcance 1, paso 400 ms, ataque 1600 ms, reaparición 10 s | `Monster.txt` de tu servidor, copia en MuRet `Client/assets/ServerData` (`c77d6768`) |
+| Bull Fighter (0) | Atributo 2, nivel 6, vida 120, daño 19 a 26, defensa 6, defensa mágica 0, puntería 30, esquive 6, radio de movimiento 3, tipo de ataque 0, alcance 1, vista 5, paso 400 ms, ataque 1600 ms, reaparición 10 s. Divisores de ítem y Zen 130 y 10, nivel máximo de ítem 5, habilidad 0, resistencias 0/0/0/0 | [F01](../evidencia/etapa-4.md#monstruos-tiempos-y-contribuciones), D `Monster.txt:18–19` |
+| Aparición del Bull Fighter en D:300 | 15 altas, una sola celda posible (180,127), distancia 5 desde el origen de cada monstruo | [F04](../evidencia/etapa-4.md#monstruos-tiempos-y-contribuciones) y [F128](../evidencia/etapa-4.md#nacimiento-y-reserva-de-celdas), D `MonsterSetBase.txt:300` |
+| Orientación al nacer en el 1.02i | Solo con `FF` (−1) se sortea `r % 8` para la primera alta y de nuevo para cada réplica. Cualquier otro byte se copia, incluido `FE` (−2) | [F128, dirección](../evidencia/etapa-4.md#nacimiento-y-reserva-de-celdas), I `MonsterSetBase.cpp:214–218,220–231,247–248` |
 | Reaparición de un monstruo | Su tiempo de reaparición más 1 s | `user.cpp:1979` y `:9256` |
 | Lista de atacantes de un monstruo | 40 | `gObjMonster.cpp:291-356` |
 | Fallo cuando la puntería supera al esquive | `rand() % puntería < esquive`. El repack parchea esta comparación y la tarea 1 anota su versión | `ObjAttack.cpp:376` |
@@ -226,14 +228,25 @@ Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas ór
 
 ## B. Monstruos
 
+**Referencia para las tareas 4 a 6.** Emanuel declaró el 2026-12-22 que la referencia es el proceso que atendió la captura C. En la [carga inicial reconstruida](../evidencia/etapa-4.md#contraste-de-instalaciones), D coincide en 27 de 27 pares de clave y tipo de C y la copia de la VM (V) en 0 de 27. Por eso usamos `Monster.txt` y `MonsterSetBase.txt` del [paquete extraído D](../evidencia/etapa-4.md#procedencia-de-los-datos). El contraste no certifica todo el catálogo ni las posiciones u orientaciones de D:295–303.
+
 ### 4. Cargar monstruos y apariciones
 
 **Archivos.** `crates/content/src/{monsters.rs,spawns.rs}`. `crates/content/examples/import_monsters.rs`. `generations/season-1/content/{monsters.toml,spawns.toml}`. `crates/game/src/monster.rs`.
 
-**Interfaz.** `game::MonsterKind` lleva clave, número del cliente, nivel, vida, daño mínimo y máximo, defensa, puntería, esquive, radio de movimiento, tipo y alcance de ataque, vista, intervalo de paso y de ataque, reaparición, `item_rate`, `money_rate`, nivel máximo de ítem y resistencias. `game::Spawn` lleva la clave del monstruo, el mapa, una celda o un área, la orientación y la cantidad. `Generation` suma `monsters` y `spawns`. El importador sigue el modelo de [`import_terrain.rs`](../../../crates/content/examples/import_terrain.rs).
+**Interfaz.** `game::MonsterKind` lleva clave, número del cliente, atributo de la especie (`Attribute`), nivel, vida, daño mínimo y máximo, defensa, defensa mágica, puntería, esquive, radio de movimiento, tipo y alcance de ataque, vista, intervalo de paso y de ataque, reaparición, `item_rate`, `money_rate`, nivel máximo de ítem, habilidad y resistencias.
+
+`game::Spawn` lleva la clave del monstruo, el mapa, una celda o un área, la distancia desde el origen (`m_Dis`), la orientación y la cantidad. La orientación distingue sorteo por alta (`FF`) de valor fijo. El tratamiento de `FE` queda pendiente de Emanuel. `Generation` suma `monsters` y `spawns`. El importador sigue el modelo de [`import_terrain.rs`](../../../crates/content/examples/import_terrain.rs).
 
 - [ ] El catálogo cargado trae al Bull Fighter con los valores de [Números iniciales](#números-iniciales) y a la araña con nivel 2 y vida 40.
-- [ ] Lorencia carga 20 Bull Fighter, 20 Hound, 20 Skeleton, 90 Budge Dragon, 45 arañas, 40 Elite Bull Fighter, 20 Lich y 10 Giant. Noria carga 40 de cada uno de sus ocho monstruos.
+  Comprobar los tipos 0 y 3 de [F01](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L187) y distinguir en el primero el atributo 2 y el radio 3 de la distancia 5 de [D:300](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L191).
+- [ ] [Lorencia, F02](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L244-L253): 60 Bull Fighter, 45 Hound, 30 Skeleton, 175 Budge Dragon, 80 Spider, 60 Elite Bull Fighter, 20 Lich, 15 Giant, 15 Thunder Lich, 15 Hell Hound, 1 Red Dragon y ningún guardia de tipo 249.
+- [ ] [Noria, F02](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L254): los tipos 26 a 33 dan, en orden, 45, 0, 65, 55, 55, 70, 70 y 55 altas.
+- [ ] Al expandir [D:295–303, F128](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L218-L228) con el dado guionado, la fila 295 (−1) consume 15 sorteos de orientación. Las filas 296 a 303 (−2) no consumen ninguno y, con la propuesta del coordinador, dan 120 copias de `FE`.
+- [ ] Se acepta el Hound de [D:326, F128](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L238) con distancia 30. En `[8,94) × [11,244)` pasan la máscara de terreno 17.990 de 20.038 celdas. La carga valida el área aunque después fallen los 100 intentos de ubicarlo.
+
+**Validación del mundo.** Probar cada rechazo por separado a partir de [F01](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L187) o de [D:326](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L238). Para el área sin celda caminable, dejar solo (8,11), con bit `04`.
+
 - [ ] Se rechazan con archivo y clave un monstruo repetido, una aparición con monstruo o mapa desconocido, un área sin ninguna celda caminable y un intervalo en cero.
 
 ### 5. Poner los monstruos en el mundo y a la vista
