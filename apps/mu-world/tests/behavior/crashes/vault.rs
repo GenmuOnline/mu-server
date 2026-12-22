@@ -7,14 +7,14 @@ use sqlx::postgres::PgPoolOptions;
 
 use crate::login::start;
 use crate::program::{Running, wait_for_exit};
-use crate::support::{WAIT, session_count};
+use crate::support::{WAIT, database_of, session_count, wait_for_listed, world_0};
 use crate::world::{Player, seed};
 
 const VAULT_CELL: [u8; 2] = [147, 145];
 const AXE: [u8; 7] = [0, 0, 18, 0, 0, 0x10, 0];
 const VAULT_SETTINGS: &str = "[registry]\nrenew_seconds = 1\ntakeover_seconds = 2\n[vaults]\nextra_count = 1";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Operation {
     ItemDeposit,
     ItemWithdrawal,
@@ -30,7 +30,8 @@ impl Operation {
 
 async fn process_cut_before_commit(pool: PgPool, protected: bool, operation: Operation) {
     let seed = seed_fixture(&pool, operation).await;
-    let (mut running, mut player, inventory_item) = start_vault_player(&pool, "before", protected).await;
+    let (mut running, mut player, inventory_item) =
+        start_vault_player(&pool, &format!("before-{operation:?}"), protected).await;
     let cursor = selected_cursor(&mut player, operation, inventory_item).await;
     let blocker = block_vault_operation(&pool, &mut player, operation, cursor).await;
 
@@ -39,7 +40,8 @@ async fn process_cut_before_commit(pool: PgPool, protected: bool, operation: Ope
     blocker.commit().await.unwrap();
     assert_uncommitted(&pool, &seed).await;
 
-    let (replacement, _returned) = restart_vault_world(&pool, "before-restart", protected).await;
+    let (replacement, _returned) =
+        restart_vault_world(&pool, &format!("before-restart-{operation:?}"), protected).await;
     assert_uncommitted(&pool, &seed).await;
     stop_world(replacement).await;
 }
@@ -61,7 +63,8 @@ async fn assert_uncommitted_metadata(pool: &PgPool, seed: &FixtureSeed) {
 
 async fn process_cut_after_commit(pool: PgPool, protected: bool, operation: Operation) {
     let seed = seed_fixture(&pool, operation).await;
-    let (mut running, mut player, inventory_item) = start_vault_player(&pool, "after", protected).await;
+    let (mut running, mut player, inventory_item) =
+        start_vault_player(&pool, &format!("after-{operation:?}"), protected).await;
     let cursor = selected_cursor(&mut player, operation, inventory_item).await;
     submit_vault_operation(&mut player, operation, cursor).await;
     let receipt = wait_for_vault_commit(&pool, operation, &seed).await;
@@ -71,7 +74,7 @@ async fn process_cut_after_commit(pool: PgPool, protected: bool, operation: Oper
     drop(player);
     assert_committed_operation(&pool, operation, &seed, &receipt).await;
 
-    let (replacement, _returned) = restart_vault_world(&pool, "after-restart", protected).await;
+    let (replacement, _returned) = restart_vault_world(&pool, &format!("after-restart-{operation:?}"), protected).await;
     assert_committed_operation(&pool, operation, &seed, &receipt).await;
     stop_world(replacement).await;
 }
@@ -83,7 +86,11 @@ async fn start_vault_player(pool: &PgPool, label: &str, protected: bool) -> (Run
 }
 
 async fn restart_vault_world(pool: &PgPool, label: &str, protected: bool) -> (Running, Player) {
+    let database = database_of(pool).await;
+    let killed_run = world_0(&database).await.and_then(|world| world.run);
     let replacement = start_vault_world(pool, label, protected).await;
+    // The killed world's row still says it accepts players, so `start` can return before the replacement registers.
+    wait_for_listed(&database, |world| world.is_accepting_players && world.run != killed_run).await;
     wait_for_old_session_cleanup(pool).await;
     wait_for_listener(&replacement).await;
     let (player, _) = enter_vault_player(&replacement, protected).await;
@@ -224,6 +231,7 @@ async fn insert_luck(pool: &PgPool, id: &str) {
         .unwrap();
 }
 
+// Tests of one process share the scratch folder of a label, so each operation needs its own.
 async fn start_vault_world(pool: &PgPool, label: &str, protected: bool) -> Running {
     start(
         pool,
