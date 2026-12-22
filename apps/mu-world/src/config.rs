@@ -1,5 +1,6 @@
 //! The configuration file: read and checked as a whole.
 
+use std::fmt;
 use std::net::SocketAddr;
 use std::num::{NonZeroU32, NonZeroU64};
 use std::path::{Path, PathBuf};
@@ -290,14 +291,20 @@ fn check_notice(field: &'static str, text: String, encoding: TextEncoding) -> Re
 }
 
 /// What is wrong with the configuration, and in which file.
-#[derive(Debug, thiserror::Error)]
+#[derive(thiserror::Error)]
 #[error("{}: {problem}", content::diagnostic_path(.path))]
 pub struct ConfigError {
     path: PathBuf,
     problem: ConfigProblem,
 }
 
-#[derive(Debug, thiserror::Error)]
+impl fmt::Debug for ConfigError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, formatter)
+    }
+}
+
+#[derive(thiserror::Error)]
 pub enum ConfigProblem {
     #[error("cannot read it: {0}")]
     Read(#[source] std::io::Error),
@@ -359,6 +366,13 @@ pub enum ConfigProblem {
     EmptyDuplicateNotice,
     #[error("{field} exceeds the clock's supported duration")]
     ClockDuration { field: &'static str },
+}
+
+// TOML's Debug includes the entire document, even comments.
+impl fmt::Debug for ConfigProblem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, formatter)
+    }
 }
 
 // Keep the original span without exposing the unsanitized excerpt as an error source.

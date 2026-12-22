@@ -13,6 +13,26 @@ fn rejected_change(original: &str, replacement: &str) -> String {
 }
 
 #[test]
+fn debugging_a_world_parse_failure_keeps_the_document_private() {
+    let scratch = Scratch::new("debug-config");
+    let text = "[world]\nid = 'bad\u{3164}id' # document-only-marker\u{115f}\n";
+    scratch.write("world's.toml", text);
+    let path = scratch.0.join("world's.toml");
+    let problem = parse(text).expect_err("invalid world id");
+    let error = load(&path).expect_err("invalid world file");
+    let start = crate::program::StartError::from(error);
+    for diagnostic in [format!("{problem:?}"), format!("{start:?}"), format!("{start:#?}")] {
+        assert!(
+            diagnostic.contains(r"bad\u{3164}id")
+                && !diagnostic.contains("document-only-marker")
+                && !diagnostic.contains(['\u{115f}', '\u{3164}']),
+            "{diagnostic:?}"
+        );
+    }
+    assert!(format!("{start:?}").contains(r"world\'s.toml: TOML parse error at line 2, column 6"));
+}
+
+#[test]
 fn a_world_parse_error_reports_the_location_and_escaped_key() {
     let scratch = Scratch::new("world-key");
     scratch.write(
