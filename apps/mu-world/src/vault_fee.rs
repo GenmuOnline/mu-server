@@ -52,7 +52,7 @@ impl VaultFees {
 
 impl ScriptFees {
     fn prepare(config: &VaultFeeModuleConfig) -> Result<Self, String> {
-        let name = config.path.display().to_string();
+        let name = content::diagnostic_path(&config.path);
         let duration = Duration::from_millis(config.execution_milliseconds.get());
         let source = read_module(&config.path, config.memory_bytes).map_err(|error| format!("{name}: {error}"))?;
         let limit = limits(config.memory_bytes, duration)

@@ -212,3 +212,86 @@ fn a_mistyped_period_escapes_controls_in_the_toml_path() {
         "{error:?}"
     );
 }
+
+#[test]
+fn invisible_characters_in_pickup_access_are_escaped_once() {
+    let scratch = Scratch::new("invisible-access");
+    let text = r#"loot.access = "near\u202Eby\u200B\\test""#;
+    let world = super::with_settings(example_config(), &scratch, text);
+    let error = world.load_generation().expect_err("unknown access").to_string();
+    assert!(
+        error.contains(r"unknown variant `near\u{202e}by\u{200b}\\test`"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn invisible_characters_in_unknown_keys_are_visible_in_the_error() {
+    let scratch = Scratch::new("invisible-key");
+    let text = r#"loot."pri\u200Bor\u202Eity" = 10"#;
+    let world = super::with_settings(example_config(), &scratch, text);
+    let error = world.load_generation().expect_err("unknown key").to_string();
+    assert!(error.contains(r"unknown field `pri\u{200b}or\u{202e}ity`"), "{error:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreachable_period_escapes_the_settings_file_name() {
+    let scratch = Scratch::new("period-path");
+    let mut world = example_config();
+    let file = "loot\nrules.toml";
+    scratch.write(file, "loot.lifetime_seconds = 9223372036854775807");
+    world.world.content_settings = Some(scratch.0.join(file));
+    let error = world.load_generation().expect_err("unreachable deadline").to_string();
+    assert!(
+        error.ends_with(
+            r"loot\nrules.toml:1: loot.lifetime_seconds exceeds the clock's supported duration, got 9223372036854775807"
+        ),
+        "{error:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_priority_conflict_escapes_the_secondary_file_name() {
+    let scratch = Scratch::new("conflicting-origins");
+    let mut world = generation_copy(&scratch);
+    scratch.write(PROFILE, "[loot]\npriority_seconds = 50");
+    let file = "rules\u{1b}[31m.toml";
+    scratch.write(file, "[loot]\nlifetime_seconds = 40");
+    world.world.content_settings = Some(scratch.0.join(file));
+    let error = world.load_generation().expect_err("conflicting periods").to_string();
+    assert!(
+        error.contains("repack-1.02i.toml:2: loot.priority_seconds (50) exceeds "),
+        "{error:?}"
+    );
+    assert!(
+        error.ends_with(r"rules\u{1b}[31m.toml:2 loot.lifetime_seconds (40)"),
+        "{error:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_profile_escapes_both_the_world_and_generation_paths() {
+    let scratch = Scratch::new("missing\u{1b}profile");
+    scratch.copy_generation(&example_config().world.generation);
+    let text = without_obfuscation()
+        .replace("../generations/season-1", ".")
+        .replace("repack-1.02i", "absent");
+    scratch.write("world\nfile.toml", &text);
+    let world = load(&scratch.0.join("world\nfile.toml")).expect("world file");
+    let error = world.load_generation().expect_err("absent profile").to_string();
+    assert!(error.contains(r"world\nfile.toml: world.game_profile:"), "{error:?}");
+    assert_eq!(error.matches(r"missing\u{1b}profile").count(), 2, "{error:?}");
+    assert!(!error.contains(char::is_control), "{error:?}");
+}
+
+#[test]
+fn a_missing_world_file_escapes_the_path_in_the_read_error() {
+    let scratch = Scratch::new("world-read");
+    let error = load(&scratch.0.join("world\u{202e}\n.toml"))
+        .expect_err("missing world")
+        .to_string();
+    assert!(error.contains(r"world\u{202e}\n.toml: cannot read it:"), "{error:?}");
+}

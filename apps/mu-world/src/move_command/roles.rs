@@ -37,8 +37,9 @@ enum RoleName {
 
 impl Roles {
     pub(super) fn load(path: &Path) -> Result<Self, String> {
-        let source = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        Self::parse(&source).map_err(|error| format!("{}: {error}", path.display()))
+        let source =
+            fs::read_to_string(path).map_err(|error| format!("{}: {error}", content::diagnostic_path(path)))?;
+        Self::parse(&source).map_err(|error| format!("{}: {error}", content::diagnostic_path(path)))
     }
 
     pub(super) fn may_move(&self, grants: &[AccountRole]) -> bool {

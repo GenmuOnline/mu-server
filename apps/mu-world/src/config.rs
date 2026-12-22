@@ -291,7 +291,7 @@ fn check_notice(field: &'static str, text: String, encoding: TextEncoding) -> Re
 
 /// What is wrong with the configuration, and in which file.
 #[derive(Debug, thiserror::Error)]
-#[error("{}: {problem}", path.display())]
+#[error("{}: {problem}", content::diagnostic_path(.path))]
 pub struct ConfigError {
     path: PathBuf,
     problem: ConfigProblem,

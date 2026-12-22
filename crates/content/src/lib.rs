@@ -35,13 +35,13 @@ enum FileError {
         "invalid game profile name {0:?}: start with an ASCII letter or digit, then use ASCII letters, digits or ._-"
     )]
     InvalidProfile(String),
-    #[error("game profile {name:?} is absent from the generation ({})", path.display())]
+    #[error("game profile {name:?} is absent from the generation ({})", diagnostic_path(.path))]
     MissingProfile { path: PathBuf, name: String },
-    #[error("{}: no value configured for {field}", profile.display())]
+    #[error("{}: no value configured for {field}", diagnostic_path(.profile))]
     MissingRule { profile: PathBuf, field: &'static str },
-    #[error("{}: {source}", path.display())]
+    #[error("{}: {source}", diagnostic_path(.path))]
     Read { path: PathBuf, source: io::Error },
-    #[error("{}:{line}: {reason}", path.display())]
+    #[error("{}:{line}: {reason}", diagnostic_path(.path))]
     Invalid { path: PathBuf, line: usize, reason: String },
 }
 
@@ -106,16 +106,13 @@ impl Source {
     }
 }
 
+/// Display a source path without letting its characters alter the diagnostic.
+pub fn diagnostic_path(path: &Path) -> String {
+    escape_controls(&path.to_string_lossy())
+}
+
 fn escape_controls(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for character in text.chars() {
-        if character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') {
-            escaped.extend(character.escape_debug());
-        } else {
-            escaped.push(character);
-        }
-    }
-    escaped
+    text.chars().flat_map(char::escape_debug).collect()
 }
 
 fn line_at(bytes: &[u8], offset: usize) -> usize {

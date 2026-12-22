@@ -23,12 +23,18 @@ pub enum LootAccess {
 impl<'de> Deserialize<'de> for LootAccess {
     fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
         let value = String::deserialize(input)?;
-        match value.as_str() {
+        Self::parse(&value)
+    }
+}
+
+impl LootAccess {
+    fn parse<E: de::Error>(value: &str) -> Result<Self, E> {
+        match value {
             "individual" => Ok(Self::Individual),
             "group" => Ok(Self::Group),
             "public" => Ok(Self::Public),
-            _ => Err(de::Error::unknown_variant(
-                &crate::escape_controls(&value),
+            _ => Err(E::unknown_variant(
+                &crate::escape_controls(value),
                 &["individual", "group", "public"],
             )),
         }
@@ -95,7 +101,7 @@ struct LootVariants {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LootLayer {
-    access: Option<Spanned<LootAccess>>,
+    access: Option<Spanned<String>>,
     priority_seconds: Option<Spanned<u64>>,
     lifetime_seconds: Option<Spanned<u64>>,
     excellent: Option<Table<PeriodLayer>>,
@@ -168,7 +174,7 @@ impl<T> Setting<T> {
     }
 
     fn origin(&self) -> String {
-        format!("{}:{} {}", self.path.display(), self.line, self.field)
+        format!("{}:{} {}", crate::diagnostic_path(&self.path), self.line, self.field)
     }
 }
 
@@ -179,8 +185,15 @@ impl LootDraft {
         layer: LootLayer,
         catalog: &ItemCatalog,
     ) -> Result<(), ContentError> {
-        if let Some(access) = layer.access {
-            self.access = Some(Setting::new(source, access, "loot.access".to_owned()));
+        if let Some(name) = layer.access {
+            // Report the escaped variant once, outside the TOML reader's own escaping.
+            let access = LootAccess::parse::<de::value::Error>(name.get_ref())
+                .map_err(|error| source.wrong(&name, format!("{error} in `loot.access`")))?;
+            self.access = Some(Setting::new(
+                source,
+                Spanned::new(name.span(), access),
+                "loot.access".to_owned(),
+            ));
         }
         self.general.apply(
             self.now,
@@ -195,7 +208,7 @@ impl LootDraft {
             self.excellent.apply(self.now, source, "loot.excellent", excellent)?;
         }
         for (key, periods) in layer.items {
-            let field = format!("loot.items.{}", key.escape_debug());
+            let field = format!("loot.items.{}", crate::escape_controls(&key));
             let item = catalog
                 .get(&key)
                 .ok_or_else(|| source.wrong(&periods, format!("{field}: unknown catalog key {key:?}")))?;

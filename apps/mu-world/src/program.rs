@@ -269,7 +269,7 @@ fn publish_local_run(run: storage::RunId) {
         return;
     };
     if let Err(error) = std::fs::File::create_new(&path).and_then(|mut file| write!(file, "{run}")) {
-        tracing::warn!(path = %path.display(), %error, "cannot identify this run to mu-login");
+        tracing::warn!(path = %content::diagnostic_path(&path), %error, "cannot identify this run to mu-login");
     }
 }
 

@@ -6,7 +6,7 @@ use game::inventory::{CharacterSlot, Grid, Inventory, Size};
 use game::items::{ItemCatalog, ItemInstance, Requirements};
 
 use super::ClassData;
-use crate::{ContentError, StarterAddition};
+use crate::{ContentError, StarterAddition, diagnostic_path};
 
 impl StarterAddition {
     fn error(&self, reason: impl std::fmt::Display) -> ContentError {
@@ -91,7 +91,7 @@ impl KitPlacement {
         if let Some((file, line)) = self.origins.get(&slot) {
             return Err(entry.error(format!(
                 "duplicate starter slot {slot}, first set at {}:{line}",
-                file.display()
+                diagnostic_path(file)
             )));
         }
         let location =
@@ -103,7 +103,7 @@ impl KitPlacement {
             if let Some((file, line)) = blocked.and_then(|id| self.origins.get(&id)) {
                 return Err(entry.error(format!(
                     "starter slot {slot} overlaps item at {}:{line}",
-                    file.display()
+                    diagnostic_path(file)
                 )));
             }
             self.backpack.place(slot, position, size).map_err(error)?;
@@ -133,7 +133,7 @@ impl KitPlacement {
         }
         let reservations = fixed
             .filter(|(_, slot)| matches!(CharacterSlot::from_index(*slot), Some(CharacterSlot::Backpack(_))))
-            .map(|(source, slot)| format!("{slot} at {}:{}", source.file.display(), source.line))
+            .map(|(source, slot)| format!("{slot} at {}:{}", diagnostic_path(&source.file), source.line))
             .collect::<Vec<_>>();
         if reservations.is_empty() {
             return Err(entry.error("not enough backpack space"));
@@ -171,7 +171,7 @@ impl KitPlacement {
             if matches!(error, EquipmentError::IncompatibleHands)
                 && let Some((other, row)) = self.origins.get(&0)
             {
-                message.push_str(&format!(" (other hand at {}:{row})", other.display()));
+                message.push_str(&format!(" (other hand at {}:{row})", diagnostic_path(other)));
             }
             ContentError::new(file, *line, message)
         })
