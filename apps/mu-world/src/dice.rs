@@ -36,6 +36,7 @@ impl Dice for SystemDice {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::error::Error;
     use std::io;
     use std::num::NonZeroU32;
 
@@ -43,6 +44,7 @@ mod tests {
     use rand::TryRng;
 
     use super::SystemDice;
+    use crate::program::StartError;
 
     #[test]
     fn system_dice_stay_below_the_number_of_sides() -> io::Result<()> {
@@ -128,5 +130,21 @@ mod tests {
         let error = seed_error();
         let cause = error.get_ref().and_then(|context| context.source());
         assert!(matches!(cause, Some(cause) if cause.is::<EntropyUnavailable>()));
+    }
+
+    #[test]
+    fn world_start_error_reports_the_seed_failure_to_the_operator() {
+        let error = StartError::WorldThread(seed_error());
+        assert_eq!(
+            error.to_string(),
+            "cannot start the world thread: could not seed the system dice: entropy unavailable"
+        );
+    }
+
+    #[test]
+    fn world_start_error_preserves_the_typed_entropy_error() {
+        let error = StartError::WorldThread(seed_error());
+        let mut sources = std::iter::successors(error.source(), |&source| source.source());
+        assert!(sources.any(|source| source.is::<EntropyUnavailable>()));
     }
 }
