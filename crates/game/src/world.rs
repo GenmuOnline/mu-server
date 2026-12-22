@@ -275,7 +275,7 @@ impl World {
         }
     }
 
-    /// Applies every scheduled step due by the supplied time and appends visibility changes.
+    /// Advances due steps and appends visibility changes with a caller-owned die for future random actions.
     pub fn advance(&mut self, now: Duration, _dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
         for map in self.maps.values_mut() {
             map.advance(now, facts);

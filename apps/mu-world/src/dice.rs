@@ -3,17 +3,29 @@ use std::num::NonZeroU32;
 
 use game::Dice;
 use rand::rngs::{StdRng, SysRng};
-use rand::{RngExt, SeedableRng};
+use rand::{RngExt, SeedableRng, TryRng};
 
 pub(crate) struct SystemDice(StdRng);
 
 impl SystemDice {
     pub(crate) fn from_system() -> io::Result<Self> {
-        StdRng::try_from_rng(&mut SysRng)
+        Self::from_source(&mut SysRng)
+    }
+
+    fn from_source<Source>(source: &mut Source) -> io::Result<Self>
+    where
+        Source: TryRng,
+        Source::Error: Send + Sync + 'static,
+    {
+        StdRng::try_from_rng(source)
             .map(Self)
-            .map_err(|error| io::Error::other(format!("could not seed the world dice from the system: {error}")))
+            .map_err(|error| io::Error::other(SystemDiceSeedError(error)))
     }
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("could not seed the system dice: {0}")]
+struct SystemDiceSeedError<Cause>(#[source] Cause);
 
 impl Dice for SystemDice {
     fn roll(&mut self, sides: NonZeroU32) -> u32 {
@@ -23,20 +35,77 @@ impl Dice for SystemDice {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::io;
     use std::num::NonZeroU32;
 
     use game::Dice;
+    use rand::TryRng;
 
     use super::SystemDice;
 
     #[test]
-    fn system_dice_stays_below_the_number_of_sides() {
-        let mut dice = SystemDice::from_system().unwrap();
-        for sides in [1, 2, 32_768].map(|sides| NonZeroU32::new(sides).unwrap()) {
+    fn system_dice_stays_below_the_number_of_sides() -> io::Result<()> {
+        let mut dice = SystemDice::from_system()?;
+        for sides in [1, 2, 32_768] {
+            let sides = NonZeroU32::new(sides).expect("the die has at least one side");
             for _ in 0..10_000 {
                 let roll = dice.roll(sides);
                 assert!(roll < sides.get(), "rolled {roll} with {sides} sides");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_two_sided_system_die_rolls_both_sides() -> io::Result<()> {
+        let mut dice = SystemDice::from_system()?;
+        let sides = NonZeroU32::new(2).expect("the die has two sides");
+        let rolled: BTreeSet<_> = (0..10_000).map(|_| dice.roll(sides)).collect();
+        assert_eq!(rolled, BTreeSet::from([0, 1]));
+        Ok(())
+    }
+
+    #[test]
+    fn independently_seeded_dice_have_different_opening_rolls() -> io::Result<()> {
+        let sides = NonZeroU32::new(32_768).expect("the die has 32,768 sides");
+        let mut first_die = SystemDice::from_system()?;
+        let mut second_die = SystemDice::from_system()?;
+        let first_rolls = [(); 4].map(|()| first_die.roll(sides));
+        let second_rolls = [(); 4].map(|()| second_die.roll(sides));
+        assert_ne!(first_rolls, second_rolls);
+        Ok(())
+    }
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("entropy unavailable")]
+    struct EntropyUnavailable;
+
+    struct FailedEntropy;
+
+    impl TryRng for FailedEntropy {
+        type Error = EntropyUnavailable;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Err(EntropyUnavailable)
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Err(EntropyUnavailable)
+        }
+
+        fn try_fill_bytes(&mut self, _destination: &mut [u8]) -> Result<(), Self::Error> {
+            Err(EntropyUnavailable)
+        }
+    }
+
+    #[test]
+    fn a_failed_entropy_source_preserves_the_seed_error_cause() {
+        let Err(error) = SystemDice::from_source(&mut FailedEntropy) else {
+            panic!("seeding should fail when entropy is unavailable");
+        };
+        assert_eq!(error.to_string(), "could not seed the system dice: entropy unavailable");
+        let cause = error.get_ref().and_then(|context| context.source());
+        assert!(matches!(cause, Some(cause) if cause.is::<EntropyUnavailable>()));
     }
 }
