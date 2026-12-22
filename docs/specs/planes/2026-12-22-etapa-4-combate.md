@@ -206,9 +206,10 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 
 **Archivos.** `crates/game/src/dice.rs` y `lib.rs`. `apps/mu-world/src/simulation.rs` y un módulo `dice.rs`. `Cargo.toml` del workspace y de `mu-world`.
 
-**Interfaz.** `pub trait Dice { fn roll(&mut self, sides: NonZeroU32) -> u32; }` devuelve un valor entre 0 y `sides − 1`, igual que `rand() % sides`. `World::advance` recibe `&mut dyn Dice`. `mu-world` lo implementa con `rand::rngs::StdRng` sembrado por el sistema. Cada crate define su dado guionado dentro de sus pruebas.
+**Interfaz.** `pub trait Dice { fn roll(&mut self, sides: NonZeroU32) -> u32; }` devuelve un valor entre 0 y `sides − 1`, igual que `rand() % sides`. `World::advance` recibe `&mut dyn Dice`. `mu-world` lo implementa con `rand::rngs::StdRng` sembrado por el sistema. Cada crate define dentro de sus pruebas los dados que necesita: en esta tarea, el que entra en pánico si lo tiran; el guionado, en la primera prueba que pida valores fijos.
 
-- [ ] Un dado guionado con `[69, 70]` y 100 caras devuelve 69 y después 70. Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas órdenes produce los mismos hechos dos veces.
+Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas órdenes se comprueba en la [tarea 6](#6-hacerlos-deambular), la primera en la que `World::advance` tira el dado. Acá ninguna llamada lo tira todavía.
+
 - [ ] El dado de `mu-world` nunca devuelve un valor igual o mayor que `sides` en 10.000 tiradas de 1, 2 y 32.768 caras.
 - [ ] `game`, `protocol` y `obfuscation` siguen sin depender de `rand`. Si `tests/architecture` no lo comprueba hoy, esta tarea suma la comprobación.
 
@@ -251,6 +252,7 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 **Interfaz.** `GameRules.monsters` lleva `decision_milliseconds = 500`, `path_step_milliseconds = 300` y `path_nodes = 15`. `World::advance` hace decidir a cada monstruo vivo y observado cuando vence su próxima acción, y avanza los caminos. `path::walk(terrain, from, to, limit) -> Option<Path>` es el caminante voraz con retroceso del original. Los observadores reciben el `Moved` que ya existe.
 
 - [ ] Con el dado guionado, un monstruo en reposo descansa con 0 y camina con 1 hacia una celda dentro de su radio de movimiento. Tras 10 intentos fallidos de elegir celda se queda quieto.
+- [ ] Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas órdenes produce los mismos hechos dos veces.
 - [ ] El caminante rodea un obstáculo de una celda y devuelve `None` cuando el destino pide más de 15 nodos. Nunca pisa una celda bloqueada u ocupada por otro monstruo, ni entra a zona segura.
 - [ ] Un monstruo sin observadores no cambia de celda durante 60 s de reloj. Al entrar un jugador a su vista vuelve a decidir en el pulso siguiente. La diferencia queda en `differences.md`.
 
