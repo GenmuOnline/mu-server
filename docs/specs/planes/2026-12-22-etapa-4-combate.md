@@ -37,7 +37,7 @@ Entonces la etapa incluye **habilidades y grupos**, además de monstruos, experi
 | A. Referencia y base | 1–3 | Qué está capturado, leído o deducido del 1.02i. Dos mundos con tasas distintas |
 | B. Monstruos | 4–6 | Los monstruos de Lorencia y Noria aparecen y deambulan por su zona |
 | C. Pelear | 7–13 | Matar un monstruo, que reaparezca, que ataque, curarse, morir y reaparecer |
-| D. Progreso | 14–16 | Ganar XP con la tasa del mundo, subir de nivel y repartir puntos |
+| D. Progreso | 14–16, incluida la 15b | Ganar XP, subir de nivel, recargar las tasas sin desconectar a nadie y repartir puntos |
 | E. Botín | 17–19 | Ver caer ítems y Zen, con prioridad de 30 s y vida de 60 s |
 | F. Habilidades | 20–25 | Aprender y usar las habilidades de cada clase |
 | G. Grupos | 26–28 | Armar un grupo de cinco y compartir vida, XP y botín |
@@ -50,7 +50,7 @@ Entonces la etapa incluye **habilidades y grupos**, además de monstruos, experi
 | Golpe básico, habilidades con blanco, de área, mejoras, curación, teletransporte e invocaciones | Cuervo y caballo del Dark Lord: plan propio |
 | Muerte por monstruos y sus penalidades | |
 | Pelea entre jugadores, defensa propia, reputación, guardias y caída de ítems | Duelo: el 1.02i no lo tiene. Guerra de clanes y mapas donde siempre se pelea: etapa 5 |
-| XP por monstruos con tasa fija por mundo. Bono fijo de VIP V1 | Ventanas de tasas y condiciones de MUna: etapa 5 |
+| XP por monstruos. Tasas fijas por mundo de XP, importe de Zen y probabilidad de botín común, recargables con `reload`. Bono fijo de VIP V1 | Ventanas de tasas y condiciones de MUna: etapa 5 |
 | Botín ordinario, Excelente y Zen | Monstruos dorados, premios de evento y de misión, cajas: etapa 5 |
 | Grupos de hasta cinco | Clanes, eventos, Devil Square, Blood Castle y mezclas: etapa 5 |
 | Desgaste del equipo y reparación | Trampas de los calabozos: con sus mapas |
@@ -59,7 +59,7 @@ Entonces la etapa incluye **habilidades y grupos**, además de monstruos, experi
 
 Los cortes quedan después de las tareas 6, 11, 16, 21, 26 y 31, y al final de la etapa. En cada corte se hace una revisión con GPT-6.2 Sol en `xhigh` y se ejecuta `desloppify` una vez. La última revisión de tramo y el [cierre de etapa](#cuándo-está-terminada) pueden compartir reunión. [Guía de revisión](../../../AGENTS.md#review-checkpoints).
 
-Propongo además una revisión adversarial con Claude Opus 5.5 en cinco tareas donde un error regala progreso o ítems: la 9 (una resolución por muerte), la 15 (entrega de XP), la 19 (recogida única), la 30 (ítem que cae al morir por otro jugador) y la 35 (controles de velocidad).
+Propongo además una revisión adversarial con Claude Opus 5.5 en seis tareas donde un error regala progreso o ítems: la 9 (una resolución por muerte), la 15 (entrega de XP), la 15b (recarga de tasas con jugadores en línea), la 19 (recogida única), la 30 (ítem que cae al morir por otro jugador) y la 35 (controles de velocidad).
 
 ## Decisiones
 
@@ -349,13 +349,30 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 
 **Archivos.** `crates/game/src/experience.rs`. `protocols/custom-1.02.09/game/{experience-gained.toml,level-up.toml}`. `crates/storage/src/characters/progress.rs` y `.sqlx/`. `apps/mu-world/src/presence/saves/`.
 
-**Interfaz.** `experience::grant(kill, proposal, rates, vip) -> Vec<Grant>` valida que cada destinatario figure en la muerte, que cada parte sea un entero no negativo, la limita al tope del nivel, aplica una vez la tasa resuelta y el bono de VIP, y trunca. `World::apply_experience(grants, now)` suma, sube un nivel como máximo y emite `Fact::ExperienceGained` y `Fact::LeveledUp`. El guardado periódico pasa a llevar XP, vida y maná reales. `Database::save_level_up` guarda el hito en el momento.
+**Interfaz.** `experience::grant(kill, proposal, rates, vip) -> Vec<Grant>` valida que cada destinatario figure en la muerte, que cada parte sea un entero no negativo, la limita al tope del nivel, aplica una vez la tasa resuelta y el bono de VIP, y trunca. `rates` lleva las tasas fijadas para ese `KillId` junto con el contexto y el instante al confirmar la muerte, también en grupo y en cada reintento, aunque la propuesta de MUna llegue después de una recarga. `World::apply_experience(grants, now)` suma, sube un nivel como máximo y emite `Fact::ExperienceGained` y `Fact::LeveledUp`. El guardado periódico pasa a llevar XP, vida y maná reales. `Database::save_level_up` guarda el hito en el momento.
 
 - [ ] Las comprobaciones de «Entregar XP por monstruos» del plan de recompensas: `3 × 1.5 → 4`, `100 × 2500 → 250000`, tasa `0.0`, XP acumulada y desbordes intermedios.
 - [ ] Un personaje de nivel 1 que recibe 15.000 de XP sube a nivel 2 y queda con 100, con 5 puntos más y vida y maná completos. Un Magic Gladiator recibe 7. A nivel 400 no sube.
 - [ ] Una propuesta con un destinatario que no está en la muerte, con una parte negativa o con una parte que no es un número se descarta entera y se cuenta. Una propuesta repetida para el mismo `KillId` no entrega dos veces.
 - [ ] Los [casos de revisión](#casos-para-la-revisión) de la XP tardía y de la caída entre el nivel y el hito.
 - [ ] La XP que ve el cliente sigue la representación que fijó la tarea 1 y no cambia la XP guardada.
+
+### 15b. Recargar las tasas de recompensas sin reiniciar el mundo
+
+**Archivos.** `apps/mu-world/src/{command.rs,program.rs,program/reload.rs,config/limits.rs,simulation.rs,world_thread.rs,world_thread/rates.rs}`. `crates/content/src/{generation.rs,profile.rs}`. `docs/differences.md`.
+
+**Interfaz.** `reload` sin argumentos en la consola local de `mu-world`, con la misma ayuda que en `mu-login` (`Read the configuration file again.`). Fuera del hilo del mundo, `config::load` relee el archivo de arranque y el cargador de la tarea 3 resuelve las tasas por campo en el orden generación, perfil de juego y mundo, con las mismas validaciones que al arrancar. Solo `game_rules.rewards` pasa al pedido `ReloadRates { rates: content::RewardRates, reply }`, por una cola acotada según la configuración. El hilo dueño del juego no lee archivos. Al comienzo de una vuelta posterior, antes del combate, atiende los pedidos en orden, compara con las tasas vigentes y reemplaza las tres en un solo paso si cambiaron. La consola confirma la [recarga](stage-4-monster-rewards.md#recarga-de-tasas) cuando el hilo responde.
+
+- [ ] Editar los archivos sin dar la orden no cambia el juego. Con jugadores en línea, `reload` aplica las tres tasas sin desconectar a nadie, forzar un guardado ni mandar un anuncio. Mientras el pedido está en cola la consola no confirma el cambio.
+- [ ] En un mundo que toma la XP de sus ajustes, el botín común del perfil y el Zen de la generación, cambiar un valor en cada archivo. El operador ve pasar las tres tasas, en ese orden, de `(1.5, 1.0, 1.0)` a `(5.0, 1.5, 2500.0)` en una sola revisión.
+- [ ] Sin VIP, una parte de 3 da 4 de XP si la muerte se confirmó antes del cambio, aunque MUna conteste después. La misma parte da 15 por una muerte confirmada con las tasas nuevas. También vale en grupo. Un reintento conserva el resultado sin volver a pagar.
+- [ ] Si además cambia `limits`, sigue vigente el límite anterior y la consola dice `the file is good; a restart applies the changes` con `restart_to_apply = limits`. La lista incluye cualquier otra diferencia entre los archivos y la configuración en uso. Si nada pide reinicio dice `the file is good; nothing changed that needs a restart`.
+- [ ] Con las mismas tasas resueltas, la consola dice que las tasas no cambiaron y sigue informando lo que pide reinicio. No sube la revisión ni se registra una aplicación.
+- [ ] Una tasa negativa, infinita o `NaN`, una clave desconocida o un perfil que la generación no declara dan `reload failed` con archivo, línea y campo. El mundo sigue con las tres tasas anteriores, aun si el error está en una capa que otra reemplaza.
+- [ ] Si la cola está llena o el mundo se está apagando, la consola dice cuál de los dos motivos impidió la recarga. Cada rechazo, incluido el de un archivo inválido, se registra aparte con su causa. No cambia las tasas ni la revisión.
+- [ ] Por cada cambio, el operador ve una sola línea en el registro con mundo, revisión, vuelta e instante de aplicación, origen `console` y las tres tasas anteriores y nuevas. Dos pedidos distintos se confirman en orden y el segundo parte de las tasas que dejó el primero.
+- [ ] Tras editar otra vez sin dar la orden y reiniciar, rigen los valores de los archivos. La recarga no deja otro estado persistente.
+- [ ] El PR de esta tarea incluye la prueba con jugadores en línea y su entrada en [differences.md](../../differences.md). El [GameServer del 1.02i](stage-4-monster-rewards.md#recarga-de-tasas) relee la configuración común. Acá, al cambiar las tres tasas y otros ajustes, solo se aplican las tasas. El catálogo de ítems, los mapas, los monstruos, las tiendas y los scripts siguen en uso sin recargarse.
 
 ### 16. Repartir puntos
 
@@ -383,7 +400,7 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 
 **Archivos.** `crates/game/src/loot.rs`. `crates/content/src/loot.rs`. `apps/mu-world/src/world_thread/loot.rs`.
 
-**Interfaz.** `loot::roll(kill, monster, catalog, rules, dice) -> Option<Drop>`. `Drop` es `Item { definition, level, options, excellent }` o `Zen(amount)`. Las listas de candidatos por nivel de monstruo se arman al cargar. El dueño es quien más daño hizo.
+**Interfaz.** `loot::roll(kill, monster, catalog, rules, dice) -> Option<Drop>`. La probabilidad de botín común y el importe de Zen usan las tasas fijadas para ese `KillId` junto con el contexto y el instante al confirmar la muerte, también en grupo y en cada reintento, aunque se recarguen antes de la entrega. `Drop` es `Item { definition, level, options, excellent }` o `Zen(amount)`. Las listas de candidatos por nivel de monstruo se arman al cargar. El dueño es quien más daño hizo.
 
 - [ ] Las comprobaciones de «Sortear el botín ordinario» del plan de recompensas: con umbral 70 y `item_rate` 100 pasa 69 y falla 70. `1/7 × 1.5 = 3/14` sin redondeo intermedio. Tope de 100 %.
 - [ ] Con el dado guionado: la ruta Excelente entra con 1 sobre 60. Un ítem común sale con suerte si el dado da menos de 6 sobre 100 y con habilidad si da menos de 4.
@@ -594,7 +611,7 @@ Emanuel sumó este bloque el 2026-12-22. **El 1.02i no tiene duelo:** ninguna fu
 
 ## Cuándo está terminada
 
-- Las 37 tareas están mergeadas, cada una con sus controles de `AGENTS.md` en verde.
+- Las 38 tareas, incluida la 15b, están mergeadas, cada una con sus controles de `AGENTS.md` en verde.
 - Las siete revisiones de tramo y el cierre de etapa están publicados en GitHub.
 - El banco de paridad pasa y la prueba de carga está anotada con su conclusión.
 - La guía de Windows está escrita. Si Emanuel todavía no hace pruebas con Windows, queda pendiente como en las etapas 2 y 3 y no frena la etapa 5.
