@@ -70,7 +70,8 @@ pub(super) async fn seed(database: &Database, players: usize, clustered: usize) 
 }
 
 fn lorencia_routes() -> Vec<Cell> {
-    let content = content::load(Path::new(GENERATION)).expect("load Lorencia terrain");
+    let content =
+        content::load_for_world(Path::new(GENERATION), "repack-1.02i", None, None).expect("load Lorencia terrain");
     let terrain = &content.maps[&MapNumber(0)].terrain;
     let walkable = |&Cell { x, y }: &Cell| terrain.can_walk(Cell { x, y }) && terrain.can_walk(Cell { x: x + 1, y });
     assert!(walkable(&CENTRAL_ROUTE));

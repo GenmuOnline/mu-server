@@ -13,33 +13,39 @@ use crate::{ContentError, Source, line_at};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LootAccess {
-    /// The character awarded the drop.
+    /// Only the awarded character may collect the drop until priority expires.
     Individual,
-    /// The awarded character and members of their party.
+    /// Party membership at pickup extends the awarded character's priority.
     Group,
-    /// Any eligible character from the moment the drop appears.
+    /// Anyone eligible can collect the drop immediately, so priority must be zero.
     Public,
 }
 
 /// Pickup policy for one monster drop.
 #[derive(Debug, Clone, Copy)]
 pub struct LootRule {
-    /// Pickup access during priority.
+    /// The same access policy applies to ordinary, Excellent and item-specific drops.
     pub access: LootAccess,
-    /// Time since appearance before access opens to others.
+    /// Exclusive access ends this long after appearance, even if the party changes.
     pub priority: Duration,
-    /// Time since appearance before the drop expires.
+    /// Expiration is measured from appearance, including time spent under priority.
     pub lifetime: Duration,
 }
 
 /// Resolved pickup policies for ordinary, Excellent and catalog-specific monster drops.
 #[derive(Debug)]
 pub struct LootRules {
+    policy: LootPolicy,
     general: LootVariants,
     items: BTreeMap<ItemKey, LootVariants>,
 }
 
 impl LootRules {
+    pub(crate) fn reload_items(&mut self, catalog: &ItemCatalog) -> Result<(), ContentError> {
+        self.items = self.policy.item_variants(catalog)?;
+        Ok(())
+    }
+
     /// Selects the effective policy using the item's catalog key and Excellent option.
     pub fn for_item(&self, item: &ItemInstance) -> LootRule {
         let rules = self.items.get(&item.definition).unwrap_or(&self.general);
@@ -80,20 +86,25 @@ pub(super) struct LootDraft {
     access: Option<Setting<LootAccess>>,
     general: PeriodDraft,
     excellent: PeriodDraft,
-    items: BTreeMap<ItemKey, ItemDraft>,
+    items: BTreeMap<ItemKey, PeriodDraft>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct PeriodDraft {
     priority: Option<Setting<u64>>,
     lifetime: Option<Setting<u64>>,
 }
 
-struct ItemDraft {
-    periods: PeriodDraft,
-    excellent_allowed: bool,
+#[derive(Debug)]
+struct LootPolicy {
+    access: Setting<LootAccess>,
+    priority: Setting<u64>,
+    lifetime: Setting<u64>,
+    excellent: PeriodDraft,
+    items: BTreeMap<ItemKey, PeriodDraft>,
 }
 
+#[derive(Debug)]
 struct Setting<T> {
     value: T,
     path: PathBuf,
@@ -148,45 +159,61 @@ impl LootDraft {
                 .ok_or_else(|| source.wrong(&periods, format!("{field}: unknown catalog key {key:?}")))?;
             self.items
                 .entry(item.key.clone())
-                .or_insert_with(|| ItemDraft {
-                    periods: PeriodDraft::default(),
-                    excellent_allowed: item.options.contains(&OptionKind::Excellent),
-                })
-                .periods
+                .or_default()
                 .apply(source, &field, periods.into_inner())?;
         }
         Ok(())
     }
 
-    pub(super) fn resolve(self, profile: &Source) -> Result<LootRules, ContentError> {
-        let access = self.access.ok_or_else(|| missing(profile, "loot.access"))?;
-        let priority = self
-            .general
-            .priority
-            .as_ref()
-            .ok_or_else(|| missing(profile, "loot.priority_seconds"))?;
-        let lifetime = self
-            .general
-            .lifetime
-            .as_ref()
-            .ok_or_else(|| missing(profile, "loot.lifetime_seconds"))?;
-        let ordinary = Periods { priority, lifetime };
-        let excellent = ordinary.with(&self.excellent);
-        let general = LootVariants {
-            ordinary: ordinary.with_access(&access)?,
-            excellent: excellent.with_access(&access)?,
+    pub(super) fn resolve(self, profile: &Source, catalog: &ItemCatalog) -> Result<LootRules, ContentError> {
+        let policy = LootPolicy {
+            access: self.access.ok_or_else(|| missing(profile, "loot.access"))?,
+            priority: self
+                .general
+                .priority
+                .ok_or_else(|| missing(profile, "loot.priority_seconds"))?,
+            lifetime: self
+                .general
+                .lifetime
+                .ok_or_else(|| missing(profile, "loot.lifetime_seconds"))?,
+            excellent: self.excellent,
+            items: self.items,
         };
+        let ordinary = policy.ordinary();
+        let general = LootVariants {
+            ordinary: ordinary.with_access(&policy.access)?,
+            excellent: ordinary.with(&policy.excellent).with_access(&policy.access)?,
+        };
+        let items = policy.item_variants(catalog)?;
+        Ok(LootRules { policy, general, items })
+    }
+}
+
+impl LootPolicy {
+    fn ordinary(&self) -> Periods<'_> {
+        Periods {
+            priority: &self.priority,
+            lifetime: &self.lifetime,
+        }
+    }
+
+    fn item_variants(&self, catalog: &ItemCatalog) -> Result<BTreeMap<ItemKey, LootVariants>, ContentError> {
+        let ordinary = self.ordinary();
+        let excellent = ordinary.with(&self.excellent);
         let mut items = BTreeMap::new();
-        for (key, rule) in self.items {
-            let ordinary = ordinary.with(&rule.periods).with_access(&access)?;
-            let excellent = if rule.excellent_allowed {
-                excellent.with(&rule.periods).with_access(&access)?
+        for (key, periods) in &self.items {
+            let ordinary = ordinary.with(periods).with_access(&self.access)?;
+            let excellent = if catalog
+                .get(&key.0)
+                .is_some_and(|item| item.options.contains(&OptionKind::Excellent))
+            {
+                excellent.with(periods).with_access(&self.access)?
             } else {
                 ordinary
             };
-            items.insert(key, LootVariants { ordinary, excellent });
+            items.insert(key.clone(), LootVariants { ordinary, excellent });
         }
-        Ok(LootRules { general, items })
+        Ok(items)
     }
 }
 

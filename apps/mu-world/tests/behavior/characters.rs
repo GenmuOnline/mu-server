@@ -585,7 +585,7 @@ impl Generation {
         let generation = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1"));
         let scratch = std::env::temp_dir().join(format!("mu-world-{label}-{}", std::process::id()));
         fs::create_dir_all(scratch.join("content/maps")).unwrap();
-        fs::create_dir_all(scratch.join("profiles")).unwrap();
+        fs::create_dir_all(scratch.join("profiles")).expect("create profiles directory");
         for file in [
             "generation.toml",
             "profiles/repack-1.02i.toml",

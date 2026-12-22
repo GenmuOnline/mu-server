@@ -42,6 +42,8 @@ pub(crate) use startup_tests::config_with_bundled_vault_fee;
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(skip)]
+    source: PathBuf,
     pub world: WorldConfig,
     pub client: ClientConfig,
     #[serde(default)]
@@ -286,6 +288,8 @@ pub enum ConfigProblem {
     NegativeWorldId(i16),
     #[error("world.name is empty")]
     EmptyName,
+    #[error("invalid world.game_profile name {0:?}")]
+    InvalidGameProfile(String),
     #[error("world.host {host:?} is {bytes} bytes: the client reads 1 to {HOST_BYTES}")]
     HostLength { host: String, bytes: usize },
     #[error("world.host {0:?} must contain only graphic ASCII characters")]
@@ -350,6 +354,7 @@ impl ConfigProblem {
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
     let text = std::fs::read_to_string(path).map_err(|error| ConfigProblem::Read(error).in_file(path))?;
     let mut config = parse(&text).map_err(|problem| problem.in_file(path))?;
+    config.source = path.to_owned();
     if let Some(directory) = path.parent() {
         config.world.generation = directory.join(config.world.generation);
         config.world.content_settings = config.world.content_settings.map(|settings| directory.join(settings));
@@ -501,6 +506,9 @@ fn check_world(world: &WorldConfig) -> Result<(), ConfigProblem> {
     }
     if world.name.trim().is_empty() {
         return Err(ConfigProblem::EmptyName);
+    }
+    if !content::valid_game_profile_name(&world.game_profile) {
+        return Err(ConfigProblem::InvalidGameProfile(world.game_profile.clone()));
     }
     if world.host.is_empty() || world.host.len() > HOST_BYTES {
         return Err(ConfigProblem::HostLength {

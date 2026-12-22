@@ -160,9 +160,8 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    use content::{CharacterRules, Generation};
-    use game::items::{DurabilityRules, ItemCatalog};
-    use game::{Cell, MapNumber, MapRules, Terrain, VisibilityUpdate};
+    use content::Generation;
+    use game::{Cell, MapNumber, MapRules, Terrain};
     use storage::AccountRole;
 
     use super::{Destinations, MoveRules};
@@ -174,36 +173,20 @@ mod tests {
         let mut cells = [0; 65_536];
         cells[6] = 4;
         let map = MapNumber(0);
-        Generation {
-            vip: content::VipCatalog::default(),
-            game_rules: None,
-            name: "test".into(),
-            protocol: "test".into(),
-            maps: BTreeMap::from([(
-                map,
-                MapRules {
-                    terrain: Terrain::new(Box::new(cells)),
-                    view_cells: 15,
-                    step: Duration::ZERO,
-                    start_tolerance_cells: 3,
-                    longest_path_steps: 12,
-                },
-            )]),
-            map_keys: BTreeMap::from([("lorencia".into(), map)]),
-            npcs: vec![],
-            shops: BTreeMap::new(),
-            visibility_update: VisibilityUpdate::Sequential,
-            walk_receive_interval: Duration::ZERO,
-            classes: vec![],
-            items: ItemCatalog::new(DurabilityRules {
-                normal_bonus: [0; 16],
-                excellent_bonus: 0,
-            }),
-            characters: CharacterRules {
-                per_account: 1,
-                name_pattern: String::new(),
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+        let mut generation = content::load_for_world(&folder, "repack-1.02i", None, None).expect("season 1");
+        generation.maps = BTreeMap::from([(
+            map,
+            MapRules {
+                terrain: Terrain::new(Box::new(cells)),
+                view_cells: 15,
+                step: Duration::ZERO,
+                start_tolerance_cells: 3,
+                longest_path_steps: 12,
             },
-        }
+        )]);
+        generation.map_keys = BTreeMap::from([("lorencia".into(), map)]);
+        generation
     }
 
     #[test]

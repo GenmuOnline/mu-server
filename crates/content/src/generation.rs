@@ -43,8 +43,8 @@ pub struct Generation {
     pub shops: BTreeMap<String, crate::ShopStock>,
     /// VIP packages and effects for this world.
     pub vip: VipCatalog,
-    /// Effective rules when loaded with a game profile.
-    pub game_rules: Option<GameRules>,
+    /// Each world carries its resolved policies even when it shares a generation.
+    pub game_rules: GameRules,
     /// Character creation rules.
     pub characters: CharacterRules,
 }
@@ -90,25 +90,6 @@ struct ServerSettings {
     starter_grants: Vec<StarterGrant>,
 }
 
-/// Loads generation content or reports the file and any relevant line of an error.
-pub fn load(folder: &Path) -> Result<Generation, ContentError> {
-    load_with_vip_profile(folder, None, None)
-}
-
-/// Loads generation content with overrides from the specified server settings file.
-pub fn load_for_server(folder: &Path, settings: &Path) -> Result<Generation, ContentError> {
-    load_with_vip_profile(folder, Some(settings), None)
-}
-
-/// Loads generation content with an optional VIP profile and server overrides.
-pub fn load_with_vip_profile(
-    folder: &Path,
-    settings: Option<&Path>,
-    vip_profile: Option<&Path>,
-) -> Result<Generation, ContentError> {
-    load_generation(folder, settings, vip_profile, None)
-}
-
 /// Loads generation data with the world's selected game profile and optional overrides.
 pub fn load_for_world(
     folder: &Path,
@@ -116,18 +97,9 @@ pub fn load_for_world(
     settings: Option<&Path>,
     vip_profile: Option<&Path>,
 ) -> Result<Generation, ContentError> {
-    load_generation(folder, settings, vip_profile, Some(game_profile))
-}
-
-fn load_generation(
-    folder: &Path,
-    settings: Option<&Path>,
-    vip_profile: Option<&Path>,
-    game_profile: Option<&str>,
-) -> Result<Generation, ContentError> {
     let source = Source::open(folder.join("generation.toml"))?;
     let manifest: Manifest = source.parse()?;
-    let profile = game_profile.map(|name| profile::open(folder, name)).transpose()?;
+    let profile = profile::open(folder, game_profile)?;
     let mut vip = VipCatalog::default();
     vip.apply(&source, manifest.vip)?;
     if let Some(profile) = vip_profile {
@@ -152,9 +124,11 @@ fn load_generation(
     let shops = shops::load(&content, &items, &npcs)?;
     let mut rules = GameRuleLayers::default();
     rules.apply(&source, manifest.rewards, manifest.loot, &items)?;
-    if let Some(profile) = &profile {
-        rules.apply_profile(profile, &items)?;
-    }
+    rules.apply_profile(&profile, &items)?;
+    let settings = settings
+        .map(|path| ServerSettings::load(path, &mut rules, &items))
+        .transpose()?;
+    let game_rules = rules.resolve(&profile, &items)?;
     let mut generation = Generation {
         name,
         protocol,
@@ -168,15 +142,22 @@ fn load_generation(
         shops,
         characters: load_characters(&content)?,
         vip,
-        game_rules: None,
+        game_rules,
     };
-    if let Some(settings) = settings {
-        let source = Source::open(settings.to_owned())?;
-        generation.apply_settings(&source, max_step_milliseconds, &mut rules)?;
+    if let Some((source, settings)) = settings {
+        generation.apply_settings(&source, max_step_milliseconds, settings)?;
     }
-    generation.game_rules = profile.as_ref().map(|source| rules.resolve(source)).transpose()?;
     rebuild_kits(&mut generation.classes, &generation.items)?;
     Ok(generation)
+}
+
+impl ServerSettings {
+    fn load(path: &Path, rules: &mut GameRuleLayers, items: &ItemCatalog) -> Result<(Source, Self), ContentError> {
+        let source = Source::open(path.to_owned())?;
+        let mut settings: Self = source.parse()?;
+        rules.apply(&source, settings.rewards.take(), settings.loot.take(), items)?;
+        Ok((source, settings))
+    }
 }
 
 fn rebuild_kits(classes: &mut [ClassData], catalog: &ItemCatalog) -> Result<(), ContentError> {
@@ -206,11 +187,12 @@ impl Generation {
         Ok(classes)
     }
 
-    /// Reloads the catalog and rebuilds starter kits after verifying them against the changes.
+    /// Publish the replacement only if both starter kits and newly available loot variants are valid.
     pub fn reload_items(&mut self, file: &Path) -> Result<(), ContentError> {
         let items = items::load(file, &self.classes, Some(&self.items))?;
         let mut classes = self.classes.clone();
         rebuild_kits(&mut classes, &items)?;
+        self.game_rules.loot.reload_items(&items)?;
         self.classes = classes;
         self.items = items;
         Ok(())
@@ -220,11 +202,9 @@ impl Generation {
         &mut self,
         source: &Source,
         max_step_milliseconds: u64,
-        rules: &mut GameRuleLayers,
+        settings: ServerSettings,
     ) -> Result<(), ContentError> {
-        let settings: ServerSettings = source.parse()?;
         self.vip.apply(source, settings.vip)?;
-        rules.apply(source, settings.rewards, settings.loot, &self.items)?;
         classes::apply_overrides(source, &mut self.classes, &self.maps, settings.classes)?;
         for grant in settings.starter_grants {
             grant.apply(source, &mut self.classes)?;

@@ -46,10 +46,10 @@ cargo test --locked -p game -p content --all-targets
 
 `game` runs movement and visibility in memory. The caller supplies elapsed time through `World::advance`. Each map has its own terrain, players and view grid. The tests run without a database or client.
 
-`content::load` reads [season-1](generations/season-1/) from a directory. The generation defines its protocol, maps, character rules and starting values. To share terrain files across servers, pass the same generation directory and a separate TOML path to `content::load_for_server`. See [the server example](config/content.example.toml). Each call applies the supplied settings to a fresh generation. An explicit settings path must exist. Pass both fields to the world so it uses the selected visibility rule.
+Use `content::load_for_world` to load [season-1](generations/season-1/) with a named game profile. Worlds can share terrain and choose separate [settings files](config/content.example.toml). Each call returns a fresh generation with the resolved rates and loot rules in `generation.game_rules`. The two optional paths select world settings and a VIP profile, respectively. Any supplied path must exist.
 
 ```rust
-let generation = content::load_for_server(folder, settings)?;
+let generation = content::load_for_world(folder, "repack-1.02i", Some(settings), None)?;
 let world = game::World::with_visibility(generation.maps, generation.visibility_update);
 ```
 
@@ -168,7 +168,7 @@ An abrupt process kill skips cleanup. On restart the new owner waits for the pre
 
 ### Configure a world
 
-- Set `world.generation` to a generation directory. To override settings on one server, copy [content.example.toml](config/content.example.toml) and set `world.content_settings` to the copy. Both paths resolve relative to the world configuration file. A missing override file stops startup.
+- Set `world.generation` to a generation directory. Under `[world]`, set the required `game_profile` to the name of a file in that generation's `profiles/` directory, without the `.toml` extension. For season 1, use `game_profile = "repack-1.02i"`. To override settings on one server, copy [content.example.toml](config/content.example.toml) and set `world.content_settings` to the copy. Both paths resolve relative to the world configuration file. A missing override file stops startup.
 - Use `custom-1.02.09` for the reference repack. `mu-world` also accepts `webzen-1.02i` as a startup alias. Upgrade every `mu-world` instance that reads a shared manifest before switching it to the canonical ID. Restore `webzen-1.02i` in that manifest before rolling back to a binary that requires it.
 - Define the VIP catalog in the generation manifest, in a gameplay profile selected by `world.vip_profile`, or in the world content settings. An optional `world.required_vip` restricts access to the named package. See the [VIP configuration and operation guide](docs/specs/entrada-y-vip.md#configurar-y-operar-el-catálogo).
 - The `custom-1.02.09` profile supports five characters per account and ten bytes per name. Anchor the entire name, for example `^[A-Za-z0-9]{3,10}$`. Startup checks every alternative and repetition against the byte limit and rejects unbounded matches or characters the server cannot encode. The same name can take more bytes in UTF-8 than in Windows-1252.

@@ -19,8 +19,8 @@ use toml::Spanned;
 
 pub use classes::ClassData;
 pub use classes::grants::StarterAddition;
-pub use generation::{CharacterRules, Generation, load, load_for_server, load_for_world, load_with_vip_profile};
-pub use profile::{GameRules, LootAccess, LootRule, LootRules, RewardRates};
+pub use generation::{CharacterRules, Generation, load_for_world};
+pub use profile::{GameRules, LootAccess, LootRule, LootRules, RewardRates, valid_game_profile_name};
 pub use shops::{ShopEntry, ShopStock};
 pub use vip::{VipBonuses, VipCatalog, VipPackage};
 
@@ -31,6 +31,8 @@ pub struct ContentError(FileError);
 
 #[derive(Debug, Error)]
 enum FileError {
+    #[error("invalid world.game_profile name {0:?}")]
+    InvalidProfile(String),
     #[error("{}: {source}", path.display())]
     Read { path: PathBuf, source: io::Error },
     #[error("{}:{line}: {reason}", path.display())]

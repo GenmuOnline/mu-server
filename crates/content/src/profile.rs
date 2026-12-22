@@ -29,11 +29,11 @@ pub struct GameRules {
 /// Multipliers applied to ordinary monster rewards.
 #[derive(Debug, Clone, Copy)]
 pub struct RewardRates {
-    /// Multiplier for the experience amount.
+    /// Scales experience awarded for monster kills independently of other XP sources.
     pub monster_multiplier: f64,
-    /// Multiplier for the ordinary drop probability.
+    /// Scales the chance of an ordinary drop without changing item weights.
     pub common_chance_multiplier: f64,
-    /// Multiplier for the Zen amount.
+    /// Scales the amount of Zen independently of monster experience.
     pub zen_amount_multiplier: f64,
 }
 
@@ -76,17 +76,16 @@ fn reject_events<'de, D: Deserializer<'de>>(_: D) -> Result<(), D::Error> {
     Err(de::Error::custom("rewards.events is not supported"))
 }
 
-pub(super) fn open(folder: &Path, name: &str) -> Result<Source, ContentError> {
+/// A profile name must select a single file inside the generation's profiles directory.
+pub fn valid_game_profile_name(name: &str) -> bool {
     let mut bytes = name.bytes();
-    let starts_with_alphanumeric = bytes.next().is_some_and(|byte| byte.is_ascii_alphanumeric());
-    if !starts_with_alphanumeric
-        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
-    {
-        return Err(ContentError::new(
-            &folder.join("generation.toml"),
-            1,
-            format!("invalid world.game_profile name {name:?}"),
-        ));
+    bytes.next().is_some_and(|byte| byte.is_ascii_alphanumeric())
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
+
+pub(super) fn open(folder: &Path, name: &str) -> Result<Source, ContentError> {
+    if !valid_game_profile_name(name) {
+        return Err(ContentError(FileError::InvalidProfile(name.to_owned())));
     }
     let path = folder.join("profiles").join(format!("{name}.toml"));
     Source::open(path.clone()).map_err(|error| match &error.0 {
@@ -144,7 +143,7 @@ impl GameRuleLayers {
         Ok(())
     }
 
-    pub(super) fn resolve(self, profile: &Source) -> Result<GameRules, ContentError> {
+    pub(super) fn resolve(self, profile: &Source, catalog: &ItemCatalog) -> Result<GameRules, ContentError> {
         let required = |rate: Option<f64>, field| rate.ok_or_else(|| missing(profile, field));
         Ok(GameRules {
             rewards: RewardRates {
@@ -152,7 +151,7 @@ impl GameRuleLayers {
                 common_chance_multiplier: required(self.common_chance, COMMON_CHANCE)?,
                 zen_amount_multiplier: required(self.zen_amount, ZEN_AMOUNT)?,
             },
-            loot: self.loot.resolve(profile)?,
+            loot: self.loot.resolve(profile, catalog)?,
         })
     }
 }
