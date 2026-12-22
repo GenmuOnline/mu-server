@@ -17,6 +17,8 @@ Cada afirmación lleva una de tres marcas. **Cable** quiere decir visto en una c
 
 **Cómo se descifró la captura.** Se ordenaron los segmentos TCP de cada sentido por número de secuencia, se sacaron los repetidos y se cortó con la gramática C1 a C4. Del servidor se deshizo el XOR `0xAA` sobre todo el flujo. Los C3 y C4 del cliente se descifraron con `Dec1.dat`, y los del servidor con la inversa de `Enc2.dat`; con el serial como primer byte, se rearmó el paquete con su largo verdadero y se deshizo el XOR32 del cliente. Resultado: los 553 y los 129 paquetes cortan sin sobrantes, todos los bloques cifrados tienen el checksum bien, y los seriales van de 0 a 22 (cliente) y de 0 a 16 (servidor) sin cortes. Son los mismos números que da la investigación del cliente, hecha por otro camino. **Los paquetes están en la forma que lee o escribe `main.exe`:** sin el XOR del servidor, sin SimpleModulus y sin los cambios de opcode de la capa (`A3` como `D3`, `A4` como `D7`).
 
+**Cable · Combate.** El [recorrido de la sesión completa](etapa-4.md#paquetes) numera también los paquetes que se omitieron en el extracto. Entran dos `F3 11`, el primero con FE. Se ven cuatro pedidos `A4`, 46 resultados `D7` con la clave propia y seis muertes de monstruos. **Leído · [P16–P17](etapa-4.md#qué-cambia-entre-el-gameserver-y-el-cliente).** FE actualiza un lugar. El segundo paquete envía la lista.
+
 ## El transporte
 
 ### Cortar paquetes
@@ -108,7 +110,7 @@ Los 45 primeros paquetes de la captura, en orden de tiempo, están en [`gameserv
 | 19 en adelante | servidor y cliente | `13`, `D3` y `A3`, `18`, `A4`… | |
 
 Seis cosas de esta conversación que el plan no tenía:
-1. **Entrar al mundo trae más que `F3 03` y `F3 10`.** El GameServer manda además, en este orden, dos `F3 11` (la lista de skills), `26` y `27` (vida y maná actuales), `03` (la suma del ejecutable), `A0` (estado de las misiones) y `F3 30` (las teclas y opciones). Si el cliente entra con menos, no se sabe: nunca se probó. Ver [Sin comprobar](#sin-comprobar-y-deducido).
+1. **Entrar al mundo trae más que `F3 03` y `F3 10`.** El GameServer manda antes una actualización `F3 11 FE`, `26` y `27` (vida y maná) y `03` (la suma del ejecutable). Tras el inventario llegan la [lista de habilidades](etapa-4.md#qué-cambia-entre-el-gameserver-y-el-cliente) `F3 11`, `A0` (estado de las misiones) y `F3 30` (las teclas y opciones). Si el cliente entra con menos, no se sabe: nunca se probó. Ver [Sin comprobar](#sin-comprobar-y-deducido).
 2. **El `A0` no es una respuesta.** El cliente lo pide solo, en el primer paso de la escena del juego, 2 ms después del `F3 03`.
 3. **El `03` es opcional para un servidor que no lo manda.** El GameServer original lo manda al entrar, y si el cliente no contesta en 3 s, corta (`gObjSecondProc`: `GetTickCount() − CheckSumTime > 3000`). El cliente contesta solo si le llega. Solo compara la suma si el cliente viene de una dirección fija, `218.234.76.33`; con cualquier otra acepta lo que llegue (todo leído). Un servidor que no manda el `03` no necesita contestación, y nada lo cierra.
 4. **El primer `0E` sale 49 ms después del login aceptado** y con las dos velocidades en 0, porque todavía no hay personaje. Los siguientes salen cada 20 s con las velocidades del personaje.
@@ -459,7 +461,7 @@ La lista de mundos llega como `F4 06` (ya cubierta en la etapa 1). El cliente (`
 3. **Borrar (`F3 02`), el resultado 2 y el código personal:** leído en el GameServer; no grabado.
 4. **Salir (`F1 02`):** la captura se cortó antes. El tiempo de 5 s es del código.
 5. **El `71`:** no apareció en 3,5 minutos.
-6. **Paquetes de entrada.** En la etapa 2, `mu-world` envía `F3 03` con vida, maná y BP y luego `F3 10` con el inventario vacío. Responde a `A0` sin misiones. La tarea 19 agrega `F3 30` después del inventario si hay opciones guardadas. El GameServer también envía la lista de habilidades (`F3 11` dos veces), los recursos por separado (`26` y `27`) y la comprobación del ejecutable (`03`). La etapa 2 omite esos cuatro tipos de paquete. Falta comprobar con el cliente original si entra y muestra los valores correctos.
+6. **Paquetes de entrada.** En la etapa 2, `mu-world` envía `F3 03` con vida, maná y BP y luego `F3 10` con el inventario vacío. Responde a `A0` sin misiones. La tarea 19 agrega `F3 30` después del inventario si hay opciones guardadas. El GameServer también envía una actualización y luego la [lista de habilidades](etapa-4.md#qué-cambia-entre-el-gameserver-y-el-cliente) (ambas `F3 11`), los recursos por separado (`26` y `27`) y la comprobación del ejecutable (`03`). La etapa 2 omite esos cuatro tipos de paquete. Falta comprobar con el cliente original si entra y muestra los valores correctos.
 7. **Cuántos pasos por pedido y cuánta distancia caben antes de que el servidor lo rechace:** la regla de 15 celdas es del código; en el cable no hay ningún pedido rechazado.
 8. **El alcance de la vista:** el cuadrilátero sale de una cuenta hecha sobre constantes leídas.
 9. **El Dark Lord.** El DataServer le da 110 de vida y 20 de maná como al Dark Knight. En la tabla del GameServer figuran 110 y 60 (`DefaultClassInfo.cpp:24`). En OpenMU `83d04c2`, `ClassDarkLord.cs:37–43`, figuran 90 y 40. Ninguno de esos pares se confirmó con una creación en el cliente original.
