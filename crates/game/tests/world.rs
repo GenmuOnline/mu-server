@@ -22,7 +22,7 @@ struct NoRolls;
 
 impl Dice for NoRolls {
     fn roll(&mut self, sides: NonZeroU32) -> u32 {
-        panic!("unexpected roll with {sides} sides during a walk");
+        panic!("unexpected roll with {sides} sides during a world turn");
     }
 }
 
