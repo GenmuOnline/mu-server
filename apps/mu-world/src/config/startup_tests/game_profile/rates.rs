@@ -1,4 +1,4 @@
-use super::{CHANCE, PROFILE, Scratch, append, check_rates, example_config, generation_copy, refuses, with_settings};
+use super::{CHANCE, PROFILE, Scratch, check_rates, example_config, generation_copy, refuses, with_settings};
 
 const MANIFEST: &str = "name = 'season-1'\nprotocol = 'custom-1.02.09'\n";
 const ZEN: &str = "rewards.loot.monsters.zen_amount_multiplier";
@@ -116,16 +116,16 @@ fn rejects_unknown_monster_reward_fields() {
 fn rejects_events_in_the_manifest() {
     let scratch = Scratch::new("manifest-events");
     let world = generation_copy(&scratch);
-    append(&scratch, "generation.toml", super::WINDOW);
-    refuses(&world, &["generation.toml", "rewards.events is not supported"]);
+    scratch.write("generation.toml", &format!("{MANIFEST}{}", super::WINDOW));
+    refuses(&world, &["generation.toml:4:", "rewards.events is not supported"]);
 }
 
 #[test]
 fn rejects_events_in_the_profile() {
     let scratch = Scratch::new("profile-events");
     let world = generation_copy(&scratch);
-    append(&scratch, PROFILE, super::WINDOW);
-    refuses(&world, &[PROFILE, "rewards.events is not supported"]);
+    scratch.write(PROFILE, super::WINDOW);
+    refuses(&world, &["repack-1.02i.toml:2:", "rewards.events is not supported"]);
 }
 
 #[test]
@@ -251,4 +251,11 @@ fn the_game_profile_rejects_vip_packages() {
     let world = generation_copy(&scratch);
     scratch.write(PROFILE, "[vip]");
     refuses(&world, &[PROFILE, "unknown field `vip`"]);
+}
+
+#[test]
+fn rejects_an_empty_event_table_at_its_source_line() {
+    let scratch = Scratch::new("empty-events-table");
+    let world = with_settings(example_config(), &scratch, "[rewards]\nevents = {}");
+    refuses(&world, &["world-settings.toml:2:", "rewards.events is not supported"]);
 }

@@ -229,6 +229,9 @@ fn display_literal(literal: &str) -> String {
     shown
 }
 
-fn missing(profile: &Source, field: &str) -> ContentError {
-    profile.error_at(0, format!("no value configured for {field}"))
+fn missing(profile: &Source, field: &'static str) -> ContentError {
+    ContentError(FileError::MissingRule {
+        profile: profile.path.clone(),
+        field,
+    })
 }

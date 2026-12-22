@@ -660,14 +660,14 @@ fn a_world_can_select_another_profile_in_the_generation() {
 fn rejects_rate_events_with_their_origin() {
     let scratch = Scratch::new("rate-events");
     let world = with_settings(example_config(), &scratch, WINDOW);
-    refuses(&world, &["world-settings.toml", "rewards.events is not supported"]);
+    refuses(&world, &["world-settings.toml:2:", "rewards.events is not supported"]);
 }
 
 #[test]
 fn rejects_even_an_empty_rate_event_list() {
     let scratch = Scratch::new("empty-events");
     let world = with_settings(example_config(), &scratch, "rewards.events = []");
-    refuses(&world, &["world-settings.toml", "rewards.events is not supported"]);
+    refuses(&world, &["world-settings.toml:1:", "rewards.events is not supported"]);
 }
 
 #[test]

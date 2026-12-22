@@ -29,7 +29,7 @@ fn load_servers() -> Result<(Generation, Generation), ContentError> {
 }
 
 #[test]
-fn rejects_public_loot_with_positive_priority_in_the_example() {
+fn switching_the_example_to_public_access_requires_zero_priority() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let input = std::fs::read_to_string(root.join("config/content.example.toml")).expect("example settings");
     let directory = support::TestDirectory::new().expect("test directory");
@@ -39,7 +39,7 @@ fn rejects_public_loot_with_positive_priority_in_the_example() {
         .expect_err("public loot with positive priority accepted")
         .to_string();
     assert!(
-        error.contains("world.toml") && error.contains("loot.access") && error.contains("loot.priority_seconds"),
+        error.contains("world.toml") && error.contains("loot.access") && error.contains("loot.priority_seconds is 30"),
         "{error}"
     );
 }

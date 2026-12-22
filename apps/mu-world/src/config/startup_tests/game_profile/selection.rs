@@ -83,3 +83,58 @@ fn a_toml_error_keeps_the_file_and_key_on_one_line() {
         "{error}"
     );
 }
+
+#[test]
+fn a_missing_rate_names_the_selected_profile_without_inventing_a_line() {
+    let scratch = Scratch::new("absent-rate");
+    let mut world = generation_copy(&scratch);
+    scratch.write("generation.toml", "name = 'season-1'\nprotocol = 'custom-1.02.09'\n");
+    scratch.write("profiles/fast.toml", "");
+    world.world.game_profile = "fast".to_owned();
+    super::refuses(
+        &world,
+        &["profiles/fast.toml: no value configured for rewards.experience.monster_multiplier"],
+    );
+}
+
+#[test]
+fn an_unreadable_profile_reports_its_own_path() {
+    let scratch = Scratch::new("unreadable-profile");
+    let mut world = generation_copy(&scratch);
+    world.world.game_profile = "folder".to_owned();
+    let path = scratch.0.join("profiles/folder.toml");
+    std::fs::create_dir(&path).expect("directory in place of a profile");
+    let error = world
+        .load_generation()
+        .expect_err("a directory cannot be read as TOML")
+        .to_string();
+    assert!(error.starts_with(&path.display().to_string()), "{error}");
+}
+
+#[test]
+fn an_alternate_game_profile_coexists_with_vip_and_world_overrides() {
+    let scratch = Scratch::new("game-and-vip");
+    let mut world = generation_copy(&scratch);
+    scratch.write("profiles/fast.toml", EXPERIENCE);
+    scratch.write("vip.toml", "[vip]\npackages = [{key = 'gold', name = 'Gold'}]");
+    world.world.game_profile = "fast".to_owned();
+    world.world.vip_profile = Some(scratch.0.join("vip.toml"));
+    world.world.required_vip = Some("gold".to_owned());
+    let world = super::with_settings(world, &scratch, super::CHANCE);
+    check_rates(&world, [5.0, 1.5, 1.0]);
+}
+
+#[test]
+fn catalog_keys_cannot_split_a_diagnostic_across_lines() {
+    let scratch = Scratch::new("control-keys");
+    for value in ["30", "'late'"] {
+        let text = format!("[loot.items.\"bad\\r\\nname\"]\nlifetime_seconds = {value}");
+        let world = super::with_settings(example_config(), &scratch, &text);
+        let error = world.load_generation().expect_err("invalid catalog entry").to_string();
+        assert!(!error.contains(['\r', '\n']), "{error:?}");
+        assert!(
+            error.contains("world-settings.toml") && error.contains("bad\\r\\nname"),
+            "{error:?}"
+        );
+    }
+}

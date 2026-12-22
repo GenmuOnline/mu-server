@@ -181,7 +181,7 @@ impl LootDraft {
             self.excellent.apply(source, "loot.excellent", excellent)?;
         }
         for (key, periods) in layer.items {
-            let field = format!("loot.items.{key}");
+            let field = format!("loot.items.{}", key.escape_debug());
             let item = catalog
                 .get(&key)
                 .ok_or_else(|| source.wrong(&periods, format!("{field}: unknown catalog key {key:?}")))?;

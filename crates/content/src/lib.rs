@@ -37,6 +37,8 @@ enum FileError {
     InvalidProfile(String),
     #[error("game profile {name:?} is absent from the generation ({})", path.display())]
     MissingProfile { path: PathBuf, name: String },
+    #[error("{}: no value configured for {field}", profile.display())]
+    MissingRule { profile: PathBuf, field: &'static str },
     #[error("{}: {source}", path.display())]
     Read { path: PathBuf, source: io::Error },
     #[error("{}:{line}: {reason}", path.display())]
@@ -84,7 +86,13 @@ impl Source {
         toml::from_str(&self.text).map_err(|mut error: toml::de::Error| {
             let start = error.span().map_or(0, |span| span.start);
             error.set_input(None);
-            self.error_at(start, error.to_string().trim_end().replace('\n', " "))
+            let reason = error.to_string();
+            let reason = reason
+                .trim_end()
+                .replace("\nin `", " in `")
+                .replace('\r', "\\r")
+                .replace('\n', "\\n");
+            self.error_at(start, reason)
         })
     }
 
