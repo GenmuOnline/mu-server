@@ -31,7 +31,9 @@ zen_amount_multiplier = 1.0
 
 El 22 de diciembre de 2026 Emanuel confirmó los valores iniciales del [perfil `repack-1.02i`](../../../generations/season-1/profiles/repack-1.02i.toml). Aceptó la propuesta del coordinador de usar XP ×1000 y umbral de botín común 30, y confirmó Zen ×2500 independiente de la XP. Cada mundo puede reemplazar las tres tasas por separado.
 
-Sin ajustes del mundo ni bonos, una base de 100 da 100.000 XP. Para el botín ordinario, el factor `30/70` escala el umbral de referencia de 70 a 30 antes de limitar la probabilidad al 100 %. Con `ItemRate = 50` pasan los resultados 0–29: 30 de 50, el 60 %. Con `ItemRate = 100` pasan 30 de 100, el 30 %. Con `ItemRate = 130` pasan 30 de 130. Los ejemplos con XP ×2500 y umbral 70 prueban la configuración de la VM. La [captura de octubre](../evidencia/etapa-4.md#vida-después-de-cada-baja) se analiza por separado.
+Sin ajustes del mundo ni bonos, una base de 100 da 100.000 XP. Para el botín ordinario, el factor `30/70` escala el umbral de referencia de 70 a 30 antes de limitar la probabilidad al 100 %. Con `ItemRate = 50` pasan los resultados 0–29: 30 de 50, el 60 %. Con `ItemRate = 100` pasan 30 de 100, el 30 %. Con `ItemRate = 130` pasan 30 de 130.
+
+Los ejemplos con XP ×2500 y umbral 70 usan los valores leídos en la configuración de prueba de la VM. [F47–F48](../evidencia/etapa-4.md#experiencia-nivel-y-puntos) distinguen la tasa del archivo de los importes deducidos al aplicarla. La captura de octubre no confirma esa tasa.
 
 El mundo `Fast` puede declarar estos ajustes.
 

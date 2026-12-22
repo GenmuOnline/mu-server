@@ -132,7 +132,7 @@ Valen las de la [etapa 3](2026-12-17-etapa-3-items-y-guardado.md#reglas-para-tod
 
 ## Números iniciales
 
-Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/src/reconstructed/win32-vc6`](https://github.com/EmaNLJN/mu-server-repack-research-102i/tree/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/reconstructed/win32-vc6) del commit `7253ea15`. **Todo lo de esta tabla está leído en el fuente o en los archivos de datos. Nada se reprodujo jugando.** La tarea 1 lo confirma contra el ejecutable y la captura. Los valores van al perfil de juego `repack-1.02i` o a los catálogos.
+Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/src/reconstructed/win32-vc6`](https://github.com/EmaNLJN/mu-server-repack-research-102i/tree/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/reconstructed/win32-vc6) del commit `7253ea15`. La tabla distingue los valores leídos en el fuente y los archivos de datos de la decisión de Emanuel para el perfil inicial `repack-1.02i`. La [evidencia de la tarea 1](../evidencia/etapa-4.md) detalla qué se pudo contrastar con el ejecutable y la captura.
 
 | Qué | Valor | De dónde sale |
 |---|---|---|
@@ -173,7 +173,11 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 | Control de velocidad de ataque | Límite de 800 ms menos 5,33 por punto de velocidad, mínimo 200 ms, tres faltas | `commonserver.cfg:102-106` de la VM |
 | XP y daño en sus paquetes | 2 bytes cada uno. El daño usa 3 bits para las marcas | `protocol.cpp:6639-6694` |
 
-**Tres cosas que la tabla deja abiertas, y que cierra la tarea 1.** Cómo muestra el cliente una XP mayor que 65.535. Con una base de 24, el perfil inicial otorga 24.000 y la VM de prueba 60.000. Para cruzar ese límite sirve una base de 100 ([F47–F48](../evidencia/etapa-4.md#experiencia-nivel-y-puntos)). Si el ataque cada 1600 ms del Bull Fighter se ve cada 2000 ms por el pulso de 500 ms, como sugiere `gObjMonster.cpp:1585`. Y los códigos del cable de cada paquete: el fuente reconstruido usa `15` para el golpe y la captura trae `D7`.
+**Tres precisiones de la tarea 1.**
+
+- Para comprobar cómo muestra el cliente una XP mayor que 65.535 sirve una base de 100. Con una base de 24, el perfil inicial da 24.000 y la tasa del archivo de prueba de la VM da 60.000 ([F47–F48](../evidencia/etapa-4.md#experiencia-nivel-y-puntos)).
+- Para el Bull Fighter, [F08](../evidencia/etapa-4.md#monstruos-tiempos-y-contribuciones) deduce 2000 ms entre decisiones de ataque: el plazo de 1600 ms se cumple al cuarto pulso regular de 500 ms si el blanco sigue en alcance y no hay demoras ni interrupciones. Queda pendiente medir el intervalo entre daños.
+- Para el golpe, el fuente reconstruido usa `15` y la captura trae `D7`. Los códigos de cada paquete se detallan en la [evidencia del cable](../evidencia/etapa-4.md#paquetes).
 
 ## Casos para la revisión
 
