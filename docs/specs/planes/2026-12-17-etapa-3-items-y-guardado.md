@@ -110,7 +110,7 @@ El combate, las ganancias de experiencia por monstruos y los grupos quedan en la
 - [x] Acotar el apagado tras una señal externa. Comprobar por separado que el vigilante detecta un bloqueo y que los trabajos de base ya iniciados pueden terminar al apagar.
 - [x] Probar un pánico o bloqueo con un guardado de posición en curso. Verificar que solo se termina lo ya solicitado, sin volver a leer la simulación dañada.
 - [x] Con PostgreSQL caído, advertir y pedir confirmación al operador solo al iniciar el apagado interactivo. Una cuenta regresiva aceptada llega al final aunque se corte la conexión.
-- [ ] Cuando haya comercio, cancelar intercambios sin confirmar.
+- [ ] Cuando haya comercio, cancelar intercambios sin confirmar. Falta: ninguna prueba apaga el mundo con un intercambio sin confirmar. Hoy solo se prueba que una desconexión libera la reserva (`trade_reserves_both_players_until_expiry_or_disconnect`) y la cancelación a mano (`nearby_players_open_and_cancel_a_trade`).
 - [x] Probar `SIGTERM` con un jugador activo y otro en reserva, reiniciar y verificar cada celda. Con `SIGKILL` y base sana cortar antes del primer guardado y justo después de uno periódico. Verificar la última copia confirmada en ambos casos. Documentar el cambio de frecuencia frente al original.
 - [x] [Medir en el mundo completo la espera desde cada vencimiento hasta la confirmación](../evidencia/etapa-3.md#espera-del-guardado-periódico-en-el-mundo-completo), incluido el primero. Se midieron los dos primeros con 3000 personajes.
 
@@ -172,19 +172,19 @@ Cada tarea incluye los mensajes de `protocols/custom-1.02.09/game/`, el registro
 
 ### 13. Tirar y levantar
 
-- [ ] En `crates/game/src/ground.rs`, `crates/storage/src/items.rs`, `apps/mu-world/src/world_thread.rs` y `registry.rs` guardar ubicación, mundo y arranque. Probar que solo se ve y se puede levantar lo confirmado. Dos jugadores que alcanzan el mismo objeto dejan un único dueño.
-- [ ] Al arrancar, retirar con historial los restos de la ejecución anterior de ese mundo antes de anunciarlo. Probar dos subservidores sobre la misma base y una limpieza atrasada del dueño anterior. Lo confirmado en el piso se pierde en ese reinicio, los objetos ya levantados sobreviven.
-- [ ] Vencer los ítems tirados por jugadores según `[world].ground_item_lifetime_seconds`. Usar 120 segundos en el ejemplo y para configuraciones anteriores, como un [ítem común del repack 1.02i](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/reconstructed/win32-vc6/MapItem.cpp#L109-L139). Contar desde que se publica la caída confirmada. Si una recogida ya reservó la caída, esperar su resultado. Confirmar el retiro y su historial antes de avisar que desapareció. Probar que un vencimiento atrasado no alcanza el mismo UUID si se vuelve a tirar.
+- [x] En `crates/game/src/ground.rs`, `crates/storage/src/items.rs`, `apps/mu-world/src/world_thread.rs` y `registry.rs` guardar ubicación, mundo y arranque. Probar que solo se ve y se puede levantar lo confirmado. Dos jugadores que alcanzan el mismo objeto dejan un único dueño. Cubierto por `ground_cut_before_drop`, `ground_cut_after_drop`, `two_players_cannot_pick_up_the_same_ground_item` y `a_late_ground_result_does_not_close_a_new_character_selection`.
+- [x] Al arrancar, retirar con historial los restos de la ejecución anterior de ese mundo antes de anunciarlo. Probar dos subservidores sobre la misma base y una limpieza atrasada del dueño anterior. Lo confirmado en el piso se pierde en ese reinicio, los objetos ya levantados sobreviven. Cubierto por `restart_clears_only_previous_ground_on_the_restarting_world`.
+- [x] Vencer los ítems tirados por jugadores según `[world].ground_item_lifetime_seconds`. Usar 120 segundos en el ejemplo y para configuraciones anteriores, como un [ítem común del repack 1.02i](https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/src/reconstructed/win32-vc6/MapItem.cpp#L109-L139). Contar desde que se publica la caída confirmada. Si una recogida ya reservó la caída, esperar su resultado. Confirmar el retiro y su historial antes de avisar que desapareció. Probar que un vencimiento atrasado no alcanza el mismo UUID si se vuelve a tirar. Cubierto por `a_dropped_item_disappears_when_its_lifetime_expires` y `ground_item_lifetime_defaults_for_older_files_and_can_be_configured`.
 
 ### 14. Interactuar con los NPC necesarios
 
-- [ ] Documentar en la evidencia los NPC, coordenadas y alcance de tienda y baúl de los mapas cargados. Añadir sus datos a `generations/season-1/content/`, cargar en `content`, modelar visibilidad y validar interacción en `game`.
-- [ ] Probar apertura desde una posición válida y rechazo en otro mapa o fuera de alcance. Cerrar la interacción al perder sus condiciones o la conexión. No agregar IA de monstruos.
+- [x] Documentar en la evidencia los NPC, coordenadas y alcance de tienda y baúl de los mapas cargados. Añadir sus datos a `generations/season-1/content/`, cargar en `content`, modelar visibilidad y validar interacción en `game`. Cubierto por `shop_visibility_interaction_and_admitted_movement`.
+- [x] Probar apertura desde una posición válida y rechazo en otro mapa o fuera de alcance. Cerrar la interacción al perder sus condiciones o la conexión. No agregar IA de monstruos. Cubierto por `a_shop_opened_during_a_walk_closes_when_range_is_lost`, `a_visible_shop_outside_interaction_range_is_silent` y `reconnecting_clears_the_open_shop_and_reintroduces_the_npc`.
 
 ### 15. Comprar y vender en tiendas
 
-- [ ] Cargar el stock en `content`, calcular y validar precio en `game` y guardar en `storage`. Comprobar saldo suficiente, precio efectivo, capacidad y cantidad. Al vender retirar exactamente el ejemplar aceptado y acreditar una sola vez.
-- [ ] Probar saldo insuficiente, desborde, lista modificada, falta de espacio, compra simultánea y desconexión tras pagar. Verificar que cada compra genera identidad propia incluso cuando el programa viejo usaba número de serie cero.
+- [x] Cargar el stock en `content`, calcular y validar precio en `game` y guardar en `storage`. Comprobar saldo suficiente, precio efectivo, capacidad y cantidad. Al vender retirar exactamente el ejemplar aceptado y acreditar una sola vez. Cubierto por `a_shop_purchase_debits_zen_and_creates_the_displayed_item` y `repeated_orders_create_distinct_items_and_sale_destroys_only_the_selected_item`.
+- [ ] Probar saldo insuficiente, desborde, lista modificada, falta de espacio, compra simultánea y desconexión tras pagar. Verificar que cada compra genera identidad propia incluso cuando el programa viejo usaba número de serie cero. Cubierto: saldo insuficiente, desborde, falta de espacio, compra simultánea, desconexión tras pagar e identidad propia, por `a_closed_shop_and_insufficient_zen_leave_inventory_unchanged`, `a_sale_above_the_zen_cap_keeps_the_original_item`, `a_full_backpack_refuses_the_purchase_without_spending`, `competing_orders_cannot_spend_the_same_zen_twice`, `reconnect_after_purchase_commit_restores_the_item_and_zen` y `repeated_orders_create_distinct_items_and_sale_destroys_only_the_selected_item`. Falta: una compra con una ranura que no está en la lista de la tienda (lista modificada).
 
 ### 16. Abrir el baúl y transferir ítems y zen
 
@@ -199,7 +199,7 @@ En `[vaults]`, `withdrawal_fee_zen` fija por mundo la tarifa en Zen para retirar
 - [x] Validar la grilla en `game`.
 - [x] Distinguir un baúl nuevo de uno cuya lectura falla. Solo el primero se puede crear.
 - [x] Confirmar en una transacción cada transferencia de Zen o ítems entre mochila y baúl, junto con el cobro cuando corresponde.
-- [ ] Detener el proceso antes y después de confirmar cada tipo de transferencia del baúl y verificar identidad, ubicación, historial y saldos al reiniciar.
+- [x] Detener el proceso antes y después de confirmar cada tipo de transferencia del baúl y verificar identidad, ubicación, historial y saldos al reiniciar. Cubierto en `crashes/vault.rs` por los cuatro tipos de transferencia, antes y después de confirmar, con y sin ofuscación (#152).
 - [x] Denegar retiros del baúl bloqueado hasta verificar su PIN.
 - [x] Separar los baúles de distintas cuentas y conservar el baúl seleccionado al reconectar.
 - [x] Mantener separados los saldos del baúl principal y de los adicionales. Una prueba TCP deposita Zen en el baúl 1 y verifica en PostgreSQL que solo cambió el saldo de ese baúl.
@@ -208,15 +208,15 @@ En `[vaults]`, `withdrawal_fee_zen` fija por mundo la tarifa en Zen para retirar
 
 ### 17. Comerciar entre dos jugadores
 
-- [ ] En `crates/game/src/trade.rs` modelar invitación, oferta, confirmación de ambas partes y cancelación. Verificar cuándo un cambio invalida la aceptación. Sincronizar las dos filas de guardado, validar las dos sesiones y confirmar ítems, zen e historial en una transacción en `storage`.
-- [ ] Probar oferta modificada, inventario sin espacio, aceptación cruzada, dos intentos sobre el mismo objeto, desconexión antes de confirmar y reinicio de PostgreSQL durante la operación. Cancelar al perder la conexión salvo lo que ya quedó confirmado. Recuperar ambos lados o ninguno.
+- [x] En `crates/game/src/trade.rs` modelar invitación, oferta, confirmación de ambas partes y cancelación. Verificar cuándo un cambio invalida la aceptación. Sincronizar las dos filas de guardado, validar las dos sesiones y confirmar ítems, zen e historial en una transacción en `storage`. Cubierto por `item_and_zen_trade_settles_once_with_the_original_item_id` y `two_player_trade_replays_exact_items_and_balances_and_fences_old_sessions`.
+- [ ] Probar oferta modificada, inventario sin espacio, aceptación cruzada, dos intentos sobre el mismo objeto, desconexión antes de confirmar y reinicio de PostgreSQL durante la operación. Cancelar al perder la conexión salvo lo que ya quedó confirmado. Recuperar ambos lados o ninguno. Cubierto: oferta modificada, inventario sin espacio (`a_full_receiving_backpack_rejects_trade_without_moving_items`) y cortes del proceso antes y después de confirmar (`trade_cut_before_commit_restores_both_participants`, `trade_cut_after_commit_recovers_both_participants`). Falta: reinicio de PostgreSQL durante la operación (los cortes son del proceso), desconexión antes de confirmar y dos intentos sobre el mismo objeto.
 
 ## E. Cierre
 
 ### 18. Medir las caídas y el costo
 
 - [x] Extender `apps/mu-world/tests/{load.rs,behavior/crashes.rs}` y registrar resultados en [la evidencia](../evidencia/etapa-3.md). Para 800 y 3000 jugadores medir guardados confirmados por segundo, antigüedad del más atrasado, latencia de movimiento, desconexiones y tiempo de vaciado. La estimación de 50 escrituras por segundo para 3000 personajes que cambian es solo una referencia. Repetido sobre `a7eb64b` el 2026-12-22, con 800 y 3000 jugadores y un reinicio real de PostgreSQL: [repetición de las mediciones](../evidencia/etapa-3.md#repetición-de-las-mediciones-sobre-a7eb64b).
-- [ ] Completar la [matriz de fallas](../caidas-y-respaldos.md#10-pruebas-que-tiene-que-pasar). Comparar saldos considerando cobros y entregas válidos. Medir crecimiento diario del historial y acordar su retención antes de activar limpieza. Revisar con el operador si se mantiene el juego abierto con la base caída. Medido el 2026-12-22: el crecimiento va de 737 a 1092 bytes por operación y la limpieza de 5 millones de filas no frena las escrituras. Retención (30 días) y base caída (seguir abierto) quedaron elegidas el 2026-12-21. Las mediciones están hechas; queda abierta la matriz por las celdas de corte del baúl que faltan, que se tratan en el issue [#152](https://github.com/GenmuOnline/mu-server/issues/152), punto 3.
+- [ ] Completar la [matriz de fallas](../caidas-y-respaldos.md#10-pruebas-que-tiene-que-pasar). Comparar saldos considerando cobros y entregas válidos. Medir crecimiento diario del historial y acordar su retención antes de activar limpieza. Revisar con el operador si se mantiene el juego abierto con la base caída. Medido el 2026-12-22: el crecimiento va de 737 a 1092 bytes por operación y la limpieza de 5 millones de filas no frena las escrituras. Retención (30 días) y base caída (seguir abierto) quedaron elegidas el 2026-12-21. Las mediciones están hechas; las celdas de corte del baúl que faltaban ([#152](https://github.com/GenmuOnline/mu-server/issues/152), punto 3) ya tienen prueba.
 
 ### 19. Comprobar con dos clientes originales
 

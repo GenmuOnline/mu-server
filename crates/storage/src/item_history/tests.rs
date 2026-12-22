@@ -188,6 +188,35 @@ async fn a_pass_in_small_batches_reaches_the_old_rows_and_stops_at_the_recent_on
 }
 
 #[sqlx::test]
+async fn a_pass_does_not_read_past_the_first_recent_batch(pool: PgPool) {
+    let (database, _) = one_character(&pool).await;
+    let recent = unknown_item(&pool).await;
+    record(&pool, recent, "destroyed", 2).await;
+    let behind = unknown_item(&pool).await;
+    record(&pool, behind, "destroyed", 40).await;
+
+    run_pass(&database, rows(1)).await;
+
+    assert_eq!(entries_of(&pool, behind).await, ["destroyed"]);
+}
+
+#[sqlx::test]
+async fn a_recent_receipt_without_entries_is_kept(pool: PgPool) {
+    let (database, _) = one_character(&pool).await;
+    let deposit: Uuid = sqlx::query_scalar(
+        "INSERT INTO applied_operations (kind, character_ids, command, outcome, applied_at)
+         VALUES ('vault', ARRAY[1]::bigint[], '', 'applied', now() - interval '29 days') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    run_pass(&database, rows(1000)).await;
+
+    assert!(receipt_exists(&pool, deposit).await);
+}
+
+#[sqlx::test]
 async fn the_items_of_the_players_are_never_touched(pool: PgPool) {
     let (database, character) = one_character(&pool).await;
     let item = item_of(&pool, character, 0).await;
