@@ -32,13 +32,15 @@ pub(crate) fn load(
     content: &Path,
     maps: &BTreeMap<MapNumber, MapRules>,
 ) -> Result<(Vec<MonsterKind>, Vec<Spawn>), ContentError> {
-    let path = content.join("spawns.toml");
-    let absent = |path: &Path| matches!(path.try_exists(), Ok(false));
-    if absent(&path) && absent(&content.join("monsters.toml")) {
-        return Ok((Vec::new(), Vec::new()));
-    }
-    let kinds = monsters::load(content)?;
-    let source = Source::open(path)?;
+    let species = optional_catalog(content.join("monsters.toml"))?;
+    let rows = optional_catalog(content.join("spawns.toml"))?;
+    let (catalog, source) = match (species, rows) {
+        (None, None) => return Ok((Vec::new(), Vec::new())),
+        (Some(catalog), Some(source)) => (catalog, source),
+        (None, Some(source)) => return Err(source.error_at(0, "missing monsters.toml")),
+        (Some(catalog), None) => return Err(catalog.error_at(0, "missing spawns.toml")),
+    };
+    let kinds = monsters::load(&catalog)?;
     let file: File = source.parse()?;
     let keys: BTreeSet<&str> = kinds.iter().map(|kind| kind.key.as_str()).collect();
     let spawns = file
@@ -47,6 +49,13 @@ pub(crate) fn load(
         .map(|record| record.into_spawn(&source, &keys, maps))
         .collect::<Result<_, _>>()?;
     Ok((kinds, spawns))
+}
+
+fn optional_catalog(path: std::path::PathBuf) -> Result<Option<Source>, ContentError> {
+    match path.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        _ => Source::open(path).map(Some),
+    }
 }
 
 impl Record {

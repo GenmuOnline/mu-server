@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use std::num::{NonZeroU32, NonZeroU64};
-use std::path::Path;
 use std::time::Duration;
 
 use game::{Attribute, MonsterKind};
@@ -43,8 +42,7 @@ struct Record {
     resistances: [u8; 4],
 }
 
-pub(crate) fn load(content: &Path) -> Result<Vec<MonsterKind>, ContentError> {
-    let source = Source::open(content.join("monsters.toml"))?;
+pub(crate) fn load(source: &Source) -> Result<Vec<MonsterKind>, ContentError> {
     let file: File = source.parse()?;
     let mut keys = BTreeSet::new();
     let mut numbers = BTreeSet::new();
@@ -63,7 +61,7 @@ pub(crate) fn load(content: &Path) -> Result<Vec<MonsterKind>, ContentError> {
                 let reason = format!("duplicate monster number {number} for {key:?}");
                 return Err(source.wrong(&record.number, reason));
             }
-            record.into_kind(&source)
+            record.into_kind(source)
         })
         .collect()
 }

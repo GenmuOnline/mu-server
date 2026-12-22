@@ -68,7 +68,21 @@ count = 15
 #[test]
 fn a_generation_without_a_population_loads_with_none() -> io::Result<()> {
     let fixture = Fixture::new()?;
-    load(fixture.path()).expect("valid generation");
+    let generation = load(fixture.path()).expect("valid generation");
+    assert!(generation.monsters.is_empty());
+    assert!(generation.spawns.is_empty());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_broken_catalog_link_cannot_silently_disable_the_population() -> io::Result<()> {
+    for file in ["monsters.toml", "spawns.toml"] {
+        let fixture = Fixture::new()?;
+        std::os::unix::fs::symlink("absent", fixture.path().join("content").join(file))?;
+        let message = rejection(&fixture);
+        assert!(message.contains(file), "{file}: {message}");
+    }
     Ok(())
 }
 
