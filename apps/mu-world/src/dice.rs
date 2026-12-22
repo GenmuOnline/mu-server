@@ -99,12 +99,22 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_failed_entropy_source_preserves_the_seed_error_cause() {
+    fn seed_error() -> io::Error {
         let Err(error) = SystemDice::from_source(&mut FailedEntropy) else {
             panic!("seeding should fail when entropy is unavailable");
         };
+        error
+    }
+
+    #[test]
+    fn a_seed_failure_names_the_system_dice_and_the_entropy_error() {
+        let error = seed_error();
         assert_eq!(error.to_string(), "could not seed the system dice: entropy unavailable");
+    }
+
+    #[test]
+    fn a_seed_failure_preserves_the_typed_entropy_error() {
+        let error = seed_error();
         let cause = error.get_ref().and_then(|context| context.source());
         assert!(matches!(cause, Some(cause) if cause.is::<EntropyUnavailable>()));
     }
