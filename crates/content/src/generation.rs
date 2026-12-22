@@ -13,6 +13,7 @@ use crate::classes::grants::StarterGrant;
 use crate::classes::{self, ClassContent, ClassData, ClassOverride};
 use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
+use crate::profile::{self, GameRuleLayers, GameRules, LootLayer, RewardLayer};
 use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
 use crate::{npcs, shops};
@@ -42,6 +43,8 @@ pub struct Generation {
     pub shops: BTreeMap<String, crate::ShopStock>,
     /// VIP packages and effects for this world.
     pub vip: VipCatalog,
+    /// Effective rules when loaded with a game profile.
+    pub game_rules: Option<GameRules>,
     /// Character creation rules.
     pub characters: CharacterRules,
 }
@@ -61,6 +64,8 @@ struct Manifest {
     name: Spanned<String>,
     protocol: Spanned<String>,
     vip: Option<VipLayer>,
+    rewards: Option<RewardLayer>,
+    loot: Option<LootLayer>,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +79,8 @@ struct CharacterFile {
 #[serde(deny_unknown_fields)]
 struct ServerSettings {
     vip: Option<VipLayer>,
+    rewards: Option<RewardLayer>,
+    loot: Option<LootLayer>,
     step_milliseconds: Option<Spanned<u64>>,
     walk_receive_milliseconds: Option<u64>,
     visibility_update: Option<VisibilitySetting>,
@@ -99,8 +106,28 @@ pub fn load_with_vip_profile(
     settings: Option<&Path>,
     vip_profile: Option<&Path>,
 ) -> Result<Generation, ContentError> {
+    load_generation(folder, settings, vip_profile, None)
+}
+
+/// Loads generation data with the world's selected game profile and optional overrides.
+pub fn load_for_world(
+    folder: &Path,
+    game_profile: &str,
+    settings: Option<&Path>,
+    vip_profile: Option<&Path>,
+) -> Result<Generation, ContentError> {
+    load_generation(folder, settings, vip_profile, Some(game_profile))
+}
+
+fn load_generation(
+    folder: &Path,
+    settings: Option<&Path>,
+    vip_profile: Option<&Path>,
+    game_profile: Option<&str>,
+) -> Result<Generation, ContentError> {
     let source = Source::open(folder.join("generation.toml"))?;
     let manifest: Manifest = source.parse()?;
+    let profile = game_profile.map(|name| profile::open(folder, name)).transpose()?;
     let mut vip = VipCatalog::default();
     vip.apply(&source, manifest.vip)?;
     if let Some(profile) = vip_profile {
@@ -123,6 +150,11 @@ pub fn load_with_vip_profile(
     let classes = class_content.data(&maps)?;
     let items = items::load(&content.join("items.toml"), &classes, None)?;
     let shops = shops::load(&content, &items, &npcs)?;
+    let mut rules = GameRuleLayers::default();
+    rules.apply(&source, manifest.rewards, manifest.loot, &items)?;
+    if let Some(profile) = &profile {
+        rules.apply_profile(profile, &items)?;
+    }
     let mut generation = Generation {
         name,
         protocol,
@@ -136,11 +168,13 @@ pub fn load_with_vip_profile(
         shops,
         characters: load_characters(&content)?,
         vip,
+        game_rules: None,
     };
     if let Some(settings) = settings {
         let source = Source::open(settings.to_owned())?;
-        generation.apply_settings(&source, max_step_milliseconds)?;
+        generation.apply_settings(&source, max_step_milliseconds, &mut rules)?;
     }
+    generation.game_rules = profile.as_ref().map(|source| rules.resolve(source)).transpose()?;
     rebuild_kits(&mut generation.classes, &generation.items)?;
     Ok(generation)
 }
@@ -182,9 +216,15 @@ impl Generation {
         Ok(())
     }
 
-    fn apply_settings(&mut self, source: &Source, max_step_milliseconds: u64) -> Result<(), ContentError> {
+    fn apply_settings(
+        &mut self,
+        source: &Source,
+        max_step_milliseconds: u64,
+        rules: &mut GameRuleLayers,
+    ) -> Result<(), ContentError> {
         let settings: ServerSettings = source.parse()?;
         self.vip.apply(source, settings.vip)?;
+        rules.apply(source, settings.rewards, settings.loot, &self.items)?;
         classes::apply_overrides(source, &mut self.classes, &self.maps, settings.classes)?;
         for grant in settings.starter_grants {
             grant.apply(source, &mut self.classes)?;

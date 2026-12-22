@@ -6,6 +6,7 @@ mod generation;
 mod items;
 mod maps;
 mod npcs;
+mod profile;
 mod shops;
 mod vip;
 
@@ -18,7 +19,8 @@ use toml::Spanned;
 
 pub use classes::ClassData;
 pub use classes::grants::StarterAddition;
-pub use generation::{CharacterRules, Generation, load, load_for_server, load_with_vip_profile};
+pub use generation::{CharacterRules, Generation, load, load_for_server, load_for_world, load_with_vip_profile};
+pub use profile::{GameRules, LootAccess, LootRule, LootRules, RewardRates};
 pub use shops::{ShopEntry, ShopStock};
 pub use vip::{VipBonuses, VipCatalog, VipPackage};
 
@@ -68,9 +70,10 @@ impl Source {
     }
 
     fn parse<T: DeserializeOwned>(&self) -> Result<T, ContentError> {
-        toml::from_str(&self.text).map_err(|error| {
+        toml::from_str(&self.text).map_err(|mut error: toml::de::Error| {
             let start = error.span().map_or(0, |span| span.start);
-            self.error_at(start, error.message())
+            error.set_input(None);
+            self.error_at(start, error.to_string().trim_end())
         })
     }
 

@@ -79,6 +79,7 @@ pub struct WorldConfig {
     /// False: the world can be chosen but is not shown.
     pub listed: bool,
     pub generation: PathBuf,
+    pub game_profile: String,
     pub content_settings: Option<PathBuf>,
     pub vip_profile: Option<PathBuf>,
     pub required_vip: Option<String>,
@@ -716,7 +717,7 @@ mod tests {
     #[test]
     fn fills_in_what_the_file_leaves_out() {
         let minimal = "[world]\nid = 1\nname = \"Two\"\nhost = \"192.0.2.10\"\nmax_players = 10\nlisted = false\n\
-                       generation = \"../generations/season-1\"\n\n\
+                       generation = \"../generations/season-1\"\ngame_profile = \"repack-1.02i\"\n\n\
                        [client]\nlisten = \"127.0.0.1:55902\"\n";
         let config = parse(minimal).expect("minimal file");
         assert_eq!(config.login, LoginConfig::default());

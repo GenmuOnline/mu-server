@@ -53,6 +53,7 @@ mod tests {
         WorldConfig {
             id: 3,
             generation: "generations/season-1".into(),
+            game_profile: "repack-1.02i".into(),
             content_settings: None,
             vip_profile: None,
             required_vip: None,

@@ -28,3 +28,22 @@ items = [
     { item = "ring_of_warrior_40" },
     { item = "ring_of_warrior_80" },
 ]
+
+# Worlds can tune rewards while sharing generation data and a game profile.
+[rewards.experience]
+monster_multiplier = 5.0
+
+[rewards.loot.monsters]
+common_chance_multiplier = 1.5
+zen_amount_multiplier = 1.0
+
+[loot]
+access = "group"
+priority_seconds = 30
+lifetime_seconds = 60
+
+[loot.excellent]
+lifetime_seconds = 120
+
+[loot.items.kris]
+priority_seconds = 0

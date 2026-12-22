@@ -45,8 +45,9 @@ pub enum ProfileProblem {
 impl Config {
     pub fn load_generation(&self) -> Result<Generation, GenerationError> {
         let path = &self.world.generation;
-        let mut generation = content::load_with_vip_profile(
+        let mut generation = content::load_for_world(
             path,
+            &self.world.game_profile,
             self.world.content_settings.as_deref(),
             self.world.vip_profile.as_deref(),
         )?;

@@ -139,6 +139,8 @@ cp config/mu-world.example.toml config/mu-world.toml
 cargo run -p mu-world -- --config config/mu-world.toml
 ```
 
+**Existing world configurations must set `game_profile = "repack-1.02i"` under `[world]`.** The selected generation supplies that profile in `profiles/repack-1.02i.toml`. Set `content_settings` under `[world]` to override individual reward rates and monster loot rules for one world. See [the settings example](config/content.example.toml).
+
 If an online build fails with `relation "account_sessions" does not exist`, SQLx cannot see the table created by migration `0003`. Unset `SQLX_OFFLINE` to restore the default build using the committed `.sqlx/` metadata. To keep checking queries online, confirm that `DATABASE_URL` points to your development database and run these commands from the repository root with the SQLx CLI.
 
 ```sh

@@ -16,6 +16,8 @@ Una caída generada se entrega al [sistema de botín en el piso](botin-de-monstr
 
 La **generación** aporta la base y declara la capa propuesta del **perfil de juego**, que cada mundo selecciona explícitamente. Esta capa reúne configuración y contenido, con su selección independiente del perfil de protocolo. El perfil de juego elige la fórmula de XP, las reglas de grupo y las tablas de botín que corresponden. `world.content_settings` reemplaza los valores que declare y hereda los demás. La resolución es por campo en el orden generación, perfil de juego y mundo. El **perfil de protocolo** determina cómo representar la XP y las caídas para el cliente. Dos mundos con la misma generación, perfil de juego y protocolo pueden aplicar tasas distintas.
 
+Cada `mu-world.toml` indica `game_profile = "repack-1.02i"` en `[world]` para usar el perfil incluido con `season-1`. El nombre selecciona `profiles/repack-1.02i.toml` dentro de la generación. La base se declara en `generation.toml` y los reemplazos del mundo se escriben en el archivo que indica `world.content_settings`.
+
 Estos son valores base de ejemplo para un perfil de juego.
 
 ```toml
@@ -26,6 +28,8 @@ monster_multiplier = 1.0
 common_chance_multiplier = 1.0
 zen_amount_multiplier = 1.0
 ```
+
+El perfil `repack-1.02i` configura multiplicadores de 2500 para la XP y el importe de Zen, y de 1,0 para la probabilidad de botín común. La tasa de Zen se mantiene independiente cuando un mundo ajusta la de XP.
 
 El mundo `Fast` puede declarar estos ajustes.
 

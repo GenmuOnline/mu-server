@@ -176,6 +176,7 @@ mod tests {
         let map = MapNumber(0);
         Generation {
             vip: content::VipCatalog::default(),
+            game_rules: None,
             name: "test".into(),
             protocol: "test".into(),
             maps: BTreeMap::from([(

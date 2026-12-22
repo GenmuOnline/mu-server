@@ -30,6 +30,8 @@ La vida total debe ser positiva y la prioridad puede ir de cero hasta la vida to
 
 Los ítems normales y Excelentes usan 30 y 60 segundos en el perfil 1.02i, salvo que se configure una regla para los Excelentes o para un ítem especial. Después de resolver los ajustes de generación, perfil y mundo, la regla de una definición especial, identificada por su clave de catálogo, tiene prioridad para los plazos que declare. Los demás se toman de la regla Excelente si corresponde y luego de la regla general. Una combinación inválida se rechaza antes de poner el mundo en servicio.
 
+La tabla `[loot]` recibe `access` (`"individual"`, `"group"` o `"public"`), `priority_seconds` y `lifetime_seconds`. Las tablas `[loot.excellent]` y `[loot.items.<clave>]` reciben los dos plazos y heredan el acceso general. Por ejemplo, `[loot.items.kris]` ajusta los plazos de la Kris.
+
 ## Identidad y persistencia
 
 El botín recién generado conserva en memoria su identidad, las propiedades ya sorteadas y los dos vencimientos. Solo una reserva de recogida puede reclamar esa caída. Al confirmar, el servidor escribe el ejemplar en el inventario y registra el resultado en la misma transacción. Repetir el pedido recupera ese resultado. Si una recogida ya reservó el ítem antes de vencer, puede completar su transacción. Un pedido nuevo en el instante de vencimiento se rechaza.
