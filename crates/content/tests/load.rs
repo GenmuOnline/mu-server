@@ -59,6 +59,21 @@ fn load_with_settings(folder: &Path, settings: &Path) -> Result<Generation, Cont
     load_for_world(folder, "fixture", Some(settings), None)
 }
 
+#[test]
+fn a_profile_error_without_a_position_does_not_blame_the_first_line() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let profile = "profiles/fixture.toml";
+    let key = ["level"; 81].join(".");
+    fixture.write(
+        profile,
+        &format!("[loot]\naccess = 'group'\npriority_seconds = 10\n{key} = 1\n"),
+    )?;
+    let error = load_fixture(fixture.path()).expect_err("too many dotted key segments");
+    let path = content::diagnostic_path(&fixture.path().join(profile));
+    assert_eq!(error.to_string(), format!("{path}: recursion limit"));
+    Ok(())
+}
+
 struct Fixture(TestDirectory);
 
 impl Fixture {

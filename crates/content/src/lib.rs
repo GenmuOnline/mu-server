@@ -44,6 +44,8 @@ enum FileError {
     Read { path: PathBuf, source: io::Error },
     #[error("{}:{line}: {reason}", diagnostic_path(.path))]
     Invalid { path: PathBuf, line: usize, reason: String },
+    #[error("{}: {reason}", diagnostic_path(.path))]
+    Unlocated { path: PathBuf, reason: String },
 }
 
 impl ContentError {
@@ -84,9 +86,12 @@ impl Source {
     }
 
     fn parse<T: DeserializeOwned>(&self) -> Result<T, ContentError> {
-        toml::from_str(&self.text).map_err(|error: toml::de::Error| {
-            let start = error.span().map_or(0, |span| span.start);
-            self.error_at(start, toml_reason(error))
+        toml::from_str(&self.text).map_err(|error: toml::de::Error| match error.span() {
+            Some(span) => self.error_at(span.start, toml_reason(error)),
+            None => ContentError(FileError::Unlocated {
+                path: self.path.clone(),
+                reason: toml_reason(error),
+            }),
         })
     }
 
