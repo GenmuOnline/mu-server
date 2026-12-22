@@ -30,13 +30,10 @@ fn an_empty_character_has_three_wire_equipment_representations() {
 
 #[test]
 fn inventory_encodes_a_fixed_box_variant_at_its_client_level() {
-    let generation = content::load(std::path::Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../generations/season-1"
-    )))
-    .unwrap();
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    let generation = content::load_for_world(&folder, "repack-1.02i", None, None).expect("season 1");
     for (name, level_byte) in [("box_of_luck", 0), ("box_of_kundun_1", 0x40)] {
-        let definition = generation.items.get(name).unwrap();
+        let definition = generation.items().get(name).expect("valid catalog entry");
         let instance = example_instance(definition, 0, 1, &[]);
         let item = Item {
             definition,

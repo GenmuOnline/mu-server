@@ -1,0 +1,310 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use game::items::{ItemCatalog, ItemInstance, ItemKey, OptionKind};
+use serde::{Deserialize, Deserializer, de};
+use toml::Spanned;
+
+use super::{Table, missing};
+use crate::{ContentError, Source, line_at};
+
+/// Who may pick up a monster drop during its priority period.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LootAccess {
+    /// Only the awarded character may collect the drop until priority expires.
+    Individual,
+    /// Party membership at pickup extends the awarded character's priority.
+    Group,
+    /// Anyone eligible can collect the drop immediately, so priority must be zero.
+    Public,
+}
+
+impl<'de> Deserialize<'de> for LootAccess {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(input)?;
+        match value.as_str() {
+            "individual" => Ok(Self::Individual),
+            "group" => Ok(Self::Group),
+            "public" => Ok(Self::Public),
+            _ => Err(de::Error::unknown_variant(
+                &crate::escape_controls(&value),
+                &["individual", "group", "public"],
+            )),
+        }
+    }
+}
+
+/// Priority may last until expiration, but public drops must be available immediately.
+#[doc = "\n```compile_fail,E0616\nfn invalidate(mut rule: content::LootRule) { rule.lifetime = std::time::Duration::ZERO; }\n```"]
+#[derive(Debug, Clone, Copy)]
+pub struct LootRule {
+    access: LootAccess,
+    priority: Duration,
+    lifetime: Duration,
+}
+
+impl LootRule {
+    /// All variants inherit the same pickup policy.
+    pub fn access(self) -> LootAccess {
+        self.access
+    }
+
+    /// Priority starts at appearance and can last until expiration.
+    pub fn priority(self) -> Duration {
+        self.priority
+    }
+
+    /// Expiration includes the time spent under priority.
+    pub fn lifetime(self) -> Duration {
+        self.lifetime
+    }
+}
+
+/// A catalog reload replaces the per-item periods only after all newly available variants pass validation.
+#[derive(Debug)]
+pub struct LootRules {
+    policy: LootPolicy,
+    general: LootVariants,
+    items: BTreeMap<ItemKey, LootVariants>,
+}
+
+impl LootRules {
+    pub(crate) fn reload_items(&mut self, catalog: &ItemCatalog) -> Result<(), ContentError> {
+        self.items = self.policy.item_variants(catalog)?;
+        Ok(())
+    }
+
+    /// Validate the instance against this generation's catalog first; item periods override Excellent, then general.
+    pub fn for_item(&self, item: &ItemInstance) -> LootRule {
+        let rules = self.items.get(&item.definition).unwrap_or(&self.general);
+        if item.options.contains_key(&OptionKind::Excellent) {
+            rules.excellent
+        } else {
+            rules.ordinary
+        }
+    }
+}
+
+#[derive(Debug)]
+struct LootVariants {
+    ordinary: LootRule,
+    excellent: LootRule,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LootLayer {
+    access: Option<Spanned<LootAccess>>,
+    priority_seconds: Option<Spanned<u64>>,
+    lifetime_seconds: Option<Spanned<u64>>,
+    excellent: Option<Table<PeriodLayer>>,
+    #[serde(default)]
+    items: BTreeMap<String, Spanned<Table<PeriodLayer>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PeriodLayer {
+    priority_seconds: Option<Spanned<u64>>,
+    lifetime_seconds: Option<Spanned<u64>>,
+}
+
+#[derive(Default)]
+pub(super) struct LootDraft {
+    access: Option<Setting<LootAccess>>,
+    general: PeriodDraft,
+    excellent: PeriodDraft,
+    items: BTreeMap<ItemKey, PeriodDraft>,
+}
+
+#[derive(Debug, Default)]
+struct PeriodDraft {
+    priority: Option<Setting<u64>>,
+    lifetime: Option<Setting<u64>>,
+}
+
+#[derive(Debug)]
+struct LootPolicy {
+    access: Setting<LootAccess>,
+    priority: Setting<u64>,
+    lifetime: Setting<u64>,
+    excellent: PeriodDraft,
+    items: BTreeMap<ItemKey, PeriodDraft>,
+}
+
+#[derive(Debug)]
+struct Setting<T> {
+    value: T,
+    path: PathBuf,
+    line: usize,
+    field: String,
+}
+
+impl<T> Setting<T> {
+    fn new(source: &Source, value: Spanned<T>, field: String) -> Self {
+        Self {
+            path: source.path.clone(),
+            line: line_at(source.text.as_bytes(), value.span().start),
+            value: value.into_inner(),
+            field,
+        }
+    }
+
+    fn error(&self, reason: &str) -> ContentError {
+        ContentError::new(&self.path, self.line, format!("{} {reason}", self.field))
+    }
+
+    fn origin(&self) -> String {
+        format!("{}:{} {}", self.path.display(), self.line, self.field)
+    }
+}
+
+impl LootDraft {
+    pub(super) fn apply(
+        &mut self,
+        source: &Source,
+        layer: LootLayer,
+        catalog: &ItemCatalog,
+    ) -> Result<(), ContentError> {
+        if let Some(access) = layer.access {
+            self.access = Some(Setting::new(source, access, "loot.access".to_owned()));
+        }
+        self.general.apply(
+            source,
+            "loot",
+            PeriodLayer {
+                priority_seconds: layer.priority_seconds,
+                lifetime_seconds: layer.lifetime_seconds,
+            },
+        )?;
+        if let Some(Table(excellent)) = layer.excellent {
+            self.excellent.apply(source, "loot.excellent", excellent)?;
+        }
+        for (key, periods) in layer.items {
+            let field = format!("loot.items.{}", key.escape_debug());
+            let item = catalog
+                .get(&key)
+                .ok_or_else(|| source.wrong(&periods, format!("{field}: unknown catalog key {key:?}")))?;
+            self.items
+                .entry(item.key.clone())
+                .or_default()
+                .apply(source, &field, periods.into_inner().0)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn resolve(self, profile: &Source, catalog: &ItemCatalog) -> Result<LootRules, ContentError> {
+        let policy = LootPolicy {
+            access: self.access.ok_or_else(|| missing(profile, "loot.access"))?,
+            priority: self
+                .general
+                .priority
+                .ok_or_else(|| missing(profile, "loot.priority_seconds"))?,
+            lifetime: self
+                .general
+                .lifetime
+                .ok_or_else(|| missing(profile, "loot.lifetime_seconds"))?,
+            excellent: self.excellent,
+            items: self.items,
+        };
+        let ordinary = policy.ordinary();
+        let general = LootVariants {
+            ordinary: ordinary.with_access(&policy.access)?,
+            excellent: ordinary.with(&policy.excellent).with_access(&policy.access)?,
+        };
+        let items = policy.item_variants(catalog)?;
+        Ok(LootRules { policy, general, items })
+    }
+}
+
+impl LootPolicy {
+    fn ordinary(&self) -> Periods<'_> {
+        Periods {
+            priority: &self.priority,
+            lifetime: &self.lifetime,
+        }
+    }
+
+    fn item_variants(&self, catalog: &ItemCatalog) -> Result<BTreeMap<ItemKey, LootVariants>, ContentError> {
+        let ordinary = self.ordinary();
+        let excellent = ordinary.with(&self.excellent);
+        let mut items = BTreeMap::new();
+        for (key, periods) in &self.items {
+            let ordinary = ordinary.with(periods).with_access(&self.access)?;
+            let excellent = if catalog
+                .get(&key.0)
+                .is_some_and(|item| item.options.contains(&OptionKind::Excellent))
+            {
+                excellent.with(periods).with_access(&self.access)?
+            } else {
+                ordinary
+            };
+            items.insert(key.clone(), LootVariants { ordinary, excellent });
+        }
+        Ok(items)
+    }
+}
+
+impl PeriodDraft {
+    fn apply(&mut self, source: &Source, field: &str, layer: PeriodLayer) -> Result<(), ContentError> {
+        if let Some(priority) = layer.priority_seconds {
+            self.priority = Some(checked_period(source, priority, format!("{field}.priority_seconds"))?);
+        }
+        if let Some(lifetime) = layer.lifetime_seconds {
+            let setting = checked_period(source, lifetime, format!("{field}.lifetime_seconds"))?;
+            if setting.value == 0 {
+                return Err(setting.error("must be positive, got 0"));
+            }
+            self.lifetime = Some(setting);
+        }
+        Ok(())
+    }
+}
+
+fn checked_period(source: &Source, seconds: Spanned<u64>, field: String) -> Result<Setting<u64>, ContentError> {
+    let setting = Setting::new(source, seconds, field);
+    let duration = Duration::from_secs(setting.value);
+    if Instant::now().checked_add(duration.saturating_mul(2)).is_none() {
+        return Err(setting.error(&format!(
+            "exceeds the clock's supported duration, got {}",
+            setting.value
+        )));
+    }
+    Ok(setting)
+}
+
+struct Periods<'a> {
+    priority: &'a Setting<u64>,
+    lifetime: &'a Setting<u64>,
+}
+
+impl<'a> Periods<'a> {
+    fn with(&self, overrides: &'a PeriodDraft) -> Self {
+        Self {
+            priority: overrides.priority.as_ref().unwrap_or(self.priority),
+            lifetime: overrides.lifetime.as_ref().unwrap_or(self.lifetime),
+        }
+    }
+
+    fn with_access(&self, access: &Setting<LootAccess>) -> Result<LootRule, ContentError> {
+        let priority = self.priority.value;
+        let lifetime = self.lifetime.value;
+        if priority > lifetime {
+            return Err(self
+                .priority
+                .error(&format!("({priority}) exceeds {} ({lifetime})", self.lifetime.origin())));
+        }
+        if access.value == LootAccess::Public && priority != 0 {
+            return Err(access.error(&format!(
+                "is public and requires zero priority, but {} is {priority}",
+                self.priority.origin()
+            )));
+        }
+        Ok(LootRule {
+            access: access.value,
+            priority: Duration::from_secs(priority),
+            lifetime: Duration::from_secs(lifetime),
+        })
+    }
+}

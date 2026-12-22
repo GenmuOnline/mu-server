@@ -4,9 +4,21 @@ use std::path::Path;
 use std::time::Duration;
 use std::{fs, io};
 
-use content::{load, load_for_server};
+use content::{ContentError, Generation, load_for_world};
 use game::{Cell, MapNumber};
 use support::TestDirectory;
+
+#[test]
+fn invalid_pickup_access_is_safe_to_report_without_a_source_file() {
+    use serde::Deserialize;
+    use serde::de::value::{Error, StrDeserializer};
+
+    let input = StrDeserializer::<Error>::new("near\u{1b}[31m\u{8}by\u{2028}");
+    let error = content::LootAccess::deserialize(input)
+        .expect_err("invalid access")
+        .to_string();
+    assert!(error.contains(r"near\u{1b}[31m\u{8}by\u{2028}"), "{error:?}");
+}
 
 const MAPS: &str = "
 step_milliseconds = 100
@@ -39,12 +51,27 @@ mana_per_energy = 2.0
 bp_weights = [20, 25, 30, 15, 0]
 ";
 
+fn load_fixture(folder: &Path) -> Result<Generation, ContentError> {
+    load_for_world(folder, "fixture", None, None)
+}
+
+fn load_with_settings(folder: &Path, settings: &Path) -> Result<Generation, ContentError> {
+    load_for_world(folder, "fixture", Some(settings), None)
+}
+
 struct Fixture(TestDirectory);
 
 impl Fixture {
     fn new() -> io::Result<Self> {
         let fixture = Self(TestDirectory::new()?);
         fs::create_dir_all(fixture.path().join("content/maps"))?;
+        fs::create_dir(fixture.path().join("profiles"))?;
+        fixture.write(
+            "profiles/fixture.toml",
+            "[rewards.experience]\nmonster_multiplier = 1.0\n\
+             [rewards.loot.monsters]\ncommon_chance_multiplier = 1.0\nzen_amount_multiplier = 1.0\n\
+             [loot]\naccess = 'group'\npriority_seconds = 0\nlifetime_seconds = 60",
+        )?;
         fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n")?;
         fixture.write(
             "content/characters.toml",
@@ -74,7 +101,7 @@ impl Fixture {
 #[test]
 fn reads_a_generation_from_disk() -> io::Result<()> {
     let fixture = Fixture::new()?;
-    let generation = load(fixture.path()).unwrap();
+    let generation = load_fixture(fixture.path()).expect("valid generation");
     assert_eq!(generation.name, "fixture");
     assert_eq!(generation.protocol, "example");
     assert_eq!(generation.characters.per_account, 5);
@@ -85,7 +112,7 @@ fn reads_a_generation_from_disk() -> io::Result<()> {
 #[test]
 fn loads_the_generations_walk_length_limit() -> io::Result<()> {
     let fixture = Fixture::new()?;
-    let generation = load(fixture.path()).unwrap();
+    let generation = load_fixture(fixture.path()).expect("valid generation");
     assert_eq!(generation.maps[&MapNumber(0)].longest_path_steps, 7);
     Ok(())
 }
@@ -94,7 +121,9 @@ fn loads_the_generations_walk_length_limit() -> io::Result<()> {
 fn names_file_and_line_of_a_wrong_value() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("content/characters.toml", "per_account = 5\nname_pattern = '['\n")?;
-    let error = load(fixture.path()).unwrap_err().to_string();
+    let error = load_fixture(fixture.path())
+        .expect_err("invalid generation")
+        .to_string();
     assert!(error.contains("characters.toml:2"), "{error}");
     assert!(error.contains("name_pattern"), "{error}");
     Ok(())
@@ -104,7 +133,9 @@ fn names_file_and_line_of_a_wrong_value() -> io::Result<()> {
 fn rejects_a_map_that_is_not_256_by_256() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("content/maps/one.cells", &format!("{}\n01\n", "0".repeat(256)))?;
-    let error = load(fixture.path()).unwrap_err().to_string();
+    let error = load_fixture(fixture.path())
+        .expect_err("invalid generation")
+        .to_string();
     assert!(error.contains("one.cells:2"), "{error}");
     assert!(error.contains("256"), "{error}");
     Ok(())
@@ -114,7 +145,9 @@ fn rejects_a_map_that_is_not_256_by_256() -> io::Result<()> {
 fn rejects_a_class_born_on_a_blocked_cell() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("content/classes.toml", &CLASSES.replace("x = 1, y = 1", "x = 0, y = 0"))?;
-    let error = load(fixture.path()).unwrap_err().to_string();
+    let error = load_fixture(fixture.path())
+        .expect_err("invalid generation")
+        .to_string();
     assert!(error.contains("classes.toml:12"), "{error}");
     assert!(error.contains("blocked"), "{error}");
     Ok(())
@@ -127,12 +160,12 @@ fn server_settings_override_step_time_requirement_and_spawn() -> io::Result<()> 
         "world.toml",
         "step_milliseconds = 42\n[[class]]\nkey = 'magic_gladiator'\nneeds_a_character_of_level = 0\nstart_map = 0\nstart_cell = { x = 2, y = 3 }\n",
     )?;
-    let generation = load_for_server(fixture.path(), &fixture.path().join("world.toml")).unwrap();
+    let generation = load_with_settings(fixture.path(), &fixture.path().join("world.toml")).expect("valid generation");
     assert_eq!(generation.maps[&MapNumber(0)].step, Duration::from_millis(42));
     assert_eq!(generation.classes[0].needs_a_character_of_level, None);
     assert_eq!(generation.classes[0].start_cell, Cell { x: 2, y: 3 });
     assert_eq!(
-        load(fixture.path()).unwrap().classes[0].needs_a_character_of_level,
+        load_fixture(fixture.path()).expect("valid generation").classes[0].needs_a_character_of_level,
         Some(220)
     );
     Ok(())
@@ -141,7 +174,7 @@ fn server_settings_override_step_time_requirement_and_spawn() -> io::Result<()> 
 #[test]
 fn names_a_missing_server_settings_file_without_a_line_number() -> io::Result<()> {
     let fixture = Fixture::new()?;
-    let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
+    let error = load_with_settings(fixture.path(), &fixture.path().join("world.toml"))
         .unwrap_err()
         .to_string();
     assert!(error.contains("world.toml: "), "{error}");
@@ -152,7 +185,7 @@ fn names_a_missing_server_settings_file_without_a_line_number() -> io::Result<()
 fn a_base_class_can_use_level_zero_to_disable_the_requirement() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("content/classes.toml", &CLASSES.replace("= 220", "= 0"))?;
-    let generation = load(fixture.path()).unwrap();
+    let generation = load_fixture(fixture.path()).expect("valid generation");
     assert_eq!(generation.classes[0].needs_a_character_of_level, None);
     Ok(())
 }
@@ -161,7 +194,7 @@ fn a_base_class_can_use_level_zero_to_disable_the_requirement() -> io::Result<()
 fn rejects_an_override_with_only_one_part_of_the_spawn() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("world.toml", "[[class]]\nkey = 'magic_gladiator'\nstart_map = 0\n")?;
-    let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
+    let error = load_with_settings(fixture.path(), &fixture.path().join("world.toml"))
         .unwrap_err()
         .to_string();
     assert!(error.contains("world.toml:3"), "{error}");
@@ -176,7 +209,9 @@ fn a_class_cannot_start_with_an_unknown_item() -> io::Result<()> {
         "content/classes.toml",
         &format!("{CLASSES}starter_items = [{{ slot = 0, item = 'unknown_blade' }}]\n"),
     )?;
-    let error = load(fixture.path()).unwrap_err().to_string();
+    let error = load_fixture(fixture.path())
+        .expect_err("invalid generation")
+        .to_string();
     assert!(error.contains("classes.toml:19:"), "{error}");
     assert!(error.contains("unknown_blade"), "{error}");
     Ok(())
@@ -189,7 +224,9 @@ fn rejects_a_duplicate_map_number() -> io::Result<()> {
         "content/maps.toml",
         &format!("{MAPS}\n[[map]]\nnumber = 0\nterrain = 'one.cells'\n"),
     )?;
-    let error = load(fixture.path()).unwrap_err().to_string();
+    let error = load_fixture(fixture.path())
+        .expect_err("invalid generation")
+        .to_string();
     assert!(error.contains("maps.toml:13: duplicate map 0"), "{error}");
     Ok(())
 }
@@ -198,7 +235,9 @@ fn rejects_a_duplicate_map_number() -> io::Result<()> {
 fn rejects_a_terrain_path_outside_the_maps_directory() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("content/maps.toml", &MAPS.replace("one.cells", "../one.cells"))?;
-    let error = load(fixture.path()).unwrap_err().to_string();
+    let error = load_fixture(fixture.path())
+        .expect_err("invalid generation")
+        .to_string();
     assert!(
         error.contains("maps.toml:10: terrain must be a .cells filename"),
         "{error}"
@@ -214,7 +253,9 @@ fn rejects_invalid_or_duplicate_class_keys() -> io::Result<()> {
         (CLASSES.repeat(2), "duplicate class magic_gladiator"),
     ] {
         fixture.write("content/classes.toml", &classes)?;
-        let error = load(fixture.path()).unwrap_err().to_string();
+        let error = load_fixture(fixture.path())
+            .expect_err("invalid generation")
+            .to_string();
         assert!(error.contains(reason), "{error}");
     }
     Ok(())
@@ -228,7 +269,7 @@ fn rejects_an_override_to_an_unknown_map_or_blocked_cell() -> io::Result<()> {
             "world.toml",
             &format!("[[class]]\nkey = 'magic_gladiator'\nstart_map = {map}\nstart_cell = {{ x = 0, y = 0 }}\n"),
         )?;
-        let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
+        let error = load_with_settings(fixture.path(), &fixture.path().join("world.toml"))
             .unwrap_err()
             .to_string();
         assert!(error.contains(&format!("world.toml:{line}: {reason}")), "{error}");
@@ -240,7 +281,7 @@ fn rejects_an_override_to_an_unknown_map_or_blocked_cell() -> io::Result<()> {
 fn rejects_an_unknown_server_settings_key() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("world.toml", "step_millisecond = 42\n")?;
-    let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
+    let error = load_with_settings(fixture.path(), &fixture.path().join("world.toml"))
         .unwrap_err()
         .to_string();
     assert!(error.contains("world.toml:1: unknown field"), "{error}");
@@ -254,7 +295,7 @@ fn accepts_classes_named_by_a_generation() -> io::Result<()> {
         "content/classes.toml",
         &CLASSES.replace("magic_gladiator", "garden_guard"),
     )?;
-    let generation = load(fixture.path()).unwrap();
+    let generation = load_fixture(fixture.path()).expect("valid generation");
     assert_eq!(generation.classes[0].key.0, "garden_guard");
     Ok(())
 }
@@ -266,7 +307,7 @@ fn rejects_an_override_for_a_class_absent_from_the_generation() -> io::Result<()
         "world.toml",
         "[[class]]\nkey = 'garden_guard'\nneeds_a_character_of_level = 10\n",
     )?;
-    let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
+    let error = load_with_settings(fixture.path(), &fixture.path().join("world.toml"))
         .unwrap_err()
         .to_string();
     assert!(
@@ -281,7 +322,7 @@ fn rejects_repeated_overrides_for_the_same_class() -> io::Result<()> {
     let fixture = Fixture::new()?;
     let row = "[[class]]\nkey = 'magic_gladiator'\nneeds_a_character_of_level = 100\n";
     fixture.write("world.toml", &row.repeat(2))?;
-    let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
+    let error = load_with_settings(fixture.path(), &fixture.path().join("world.toml"))
         .unwrap_err()
         .to_string();
     assert!(
@@ -298,7 +339,9 @@ fn names_file_and_line_of_a_stat_out_of_range() -> io::Result<()> {
         "content/classes.toml",
         &CLASSES.replace("health = 110.0", "health = inf"),
     )?;
-    let error = load(fixture.path()).unwrap_err().to_string();
+    let error = load_fixture(fixture.path())
+        .expect_err("invalid generation")
+        .to_string();
     assert!(
         error.contains("classes.toml:9: health must be finite and positive"),
         "{error}"
@@ -311,7 +354,9 @@ fn requires_growth_for_each_class() -> io::Result<()> {
     let fixture = Fixture::new()?;
     let (without_growth, _) = CLASSES.split_once("health_per_level").unwrap();
     fixture.write("content/classes.toml", without_growth)?;
-    let error = load(fixture.path()).unwrap_err().to_string();
+    let error = load_fixture(fixture.path())
+        .expect_err("invalid generation")
+        .to_string();
     assert!(error.contains("health_per_level"), "{error}");
     Ok(())
 }
@@ -328,7 +373,9 @@ fn rejects_negative_or_non_finite_growth_at_its_source_line() -> io::Result<()> 
         let original = CLASSES.lines().find(|row| row.starts_with(field)).unwrap();
         let classes = CLASSES.replace(original, &format!("{field} = {invalid}"));
         fixture.write("content/classes.toml", &classes)?;
-        let error = load(fixture.path()).unwrap_err().to_string();
+        let error = load_fixture(fixture.path())
+            .expect_err("invalid generation")
+            .to_string();
         assert!(
             error.contains(&format!("classes.toml:{line}: {field} must be finite and nonnegative")),
             "{error}"
@@ -342,7 +389,9 @@ fn requires_five_nonnegative_bp_weights() -> io::Result<()> {
     let fixture = Fixture::new()?;
     for weights in ["[-1, 0, 0, 0, 0]", "[10, 20, 30, 40]"] {
         fixture.write("content/classes.toml", &CLASSES.replace("[20, 25, 30, 15, 0]", weights))?;
-        let error = load(fixture.path()).unwrap_err().to_string();
+        let error = load_fixture(fixture.path())
+            .expect_err("invalid generation")
+            .to_string();
         assert!(error.contains("classes.toml:18:"), "{error}");
     }
     Ok(())
@@ -352,7 +401,7 @@ fn requires_five_nonnegative_bp_weights() -> io::Result<()> {
 fn permits_immediate_movement_for_one_server() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("world.toml", "step_milliseconds = 0\n")?;
-    let generation = load_for_server(fixture.path(), &fixture.path().join("world.toml")).unwrap();
+    let generation = load_with_settings(fixture.path(), &fixture.path().join("world.toml")).expect("valid generation");
     assert_eq!(generation.maps[&MapNumber(0)].step, Duration::ZERO);
     assert_eq!(generation.classes[0].needs_a_character_of_level, Some(220));
     Ok(())
@@ -366,7 +415,7 @@ fn uses_the_generations_step_ceiling_for_its_base_speed() -> io::Result<()> {
             "content/maps.toml",
             &MAPS.replace("step_milliseconds = 100", &format!("step_milliseconds = {time}")),
         )?;
-        let result = load(fixture.path());
+        let result = load_fixture(fixture.path());
         if time == 5001 {
             let error = result.unwrap_err().to_string();
             assert!(error.contains("maps.toml:2: step_milliseconds"), "{error}");
@@ -385,11 +434,16 @@ fn uses_the_generations_step_ceiling_for_server_overrides() -> io::Result<()> {
     fixture.write("world.toml", "step_milliseconds = 1234\n")?;
     let settings = fixture.path().join("world.toml");
     assert_eq!(
-        load_for_server(fixture.path(), &settings).unwrap().maps[&MapNumber(0)].step,
+        load_with_settings(fixture.path(), &settings)
+            .expect("valid generation")
+            .maps[&MapNumber(0)]
+            .step,
         Duration::from_millis(1234)
     );
     fixture.write("world.toml", "\nstep_milliseconds = 1235\n")?;
-    let error = load_for_server(fixture.path(), &settings).unwrap_err().to_string();
+    let error = load_with_settings(fixture.path(), &settings)
+        .expect_err("invalid generation")
+        .to_string();
     assert!(error.contains("world.toml:2: step_milliseconds"), "{error}");
     assert!(error.contains("1234"), "{error}");
     Ok(())
@@ -403,7 +457,8 @@ fn server_settings_can_override_starting_health_and_mana_independently() -> io::
             "world.toml",
             &format!("[[class]]\nkey = 'magic_gladiator'\n{override_value}\n"),
         )?;
-        let generation = load_for_server(fixture.path(), &fixture.path().join("world.toml")).unwrap();
+        let generation =
+            load_with_settings(fixture.path(), &fixture.path().join("world.toml")).expect("valid generation");
         assert_eq!([generation.classes[0].health, generation.classes[0].mana], pools);
     }
     Ok(())
@@ -420,7 +475,7 @@ fn rejects_invalid_starting_health_and_mana_in_server_settings() -> io::Result<(
             "world.toml",
             &format!("[[class]]\nkey = 'magic_gladiator'\n{override_value}\n"),
         )?;
-        let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
+        let error = load_with_settings(fixture.path(), &fixture.path().join("world.toml"))
             .unwrap_err()
             .to_string();
         assert!(error.contains(&format!("world.toml:3: {reason}")), "{error}");
@@ -435,7 +490,9 @@ fn locates_invalid_utf8_in_toml() -> io::Result<()> {
         fixture.path().join("content/characters.toml"),
         b"per_account = 5\n\n# character names\nname_pattern = '\xff'\n",
     )?;
-    let error = load(fixture.path()).unwrap_err().to_string();
+    let error = load_fixture(fixture.path())
+        .expect_err("invalid generation")
+        .to_string();
     assert!(error.contains("characters.toml:4:"), "{error}");
     assert!(error.contains("UTF-8"), "{error}");
     Ok(())
@@ -447,7 +504,9 @@ fn locates_invalid_utf8_in_terrain() -> io::Result<()> {
     let mut cells = format!("{}\n", "0".repeat(256)).repeat(256).into_bytes();
     cells[6 * 257 + 10] = 0xff;
     fs::write(fixture.path().join("content/maps/one.cells"), cells)?;
-    let error = load(fixture.path()).unwrap_err().to_string();
+    let error = load_fixture(fixture.path())
+        .expect_err("invalid generation")
+        .to_string();
     assert!(error.contains("one.cells:7:"), "{error}");
     assert!(error.contains("UTF-8"), "{error}");
     Ok(())
@@ -456,7 +515,7 @@ fn locates_invalid_utf8_in_terrain() -> io::Result<()> {
 #[test]
 fn defaults_to_simultaneous_visibility_updates() -> io::Result<()> {
     let fixture = Fixture::new()?;
-    let generation = load(fixture.path()).unwrap();
+    let generation = load_fixture(fixture.path()).expect("valid generation");
     assert_eq!(generation.visibility_update, game::VisibilityUpdate::Simultaneous);
     Ok(())
 }
@@ -469,13 +528,13 @@ fn a_server_can_override_the_generations_visibility_updates() -> io::Result<()> 
         &format!("visibility_update = 'sequential'\n{MAPS}"),
     )?;
     fixture.write("world.toml", "visibility_update = 'simultaneous'\n")?;
-    let base = load(fixture.path()).unwrap();
-    let server = load_for_server(fixture.path(), &fixture.path().join("world.toml")).unwrap();
+    let base = load_fixture(fixture.path()).expect("valid generation");
+    let server = load_with_settings(fixture.path(), &fixture.path().join("world.toml")).expect("valid generation");
     assert_eq!(base.visibility_update, game::VisibilityUpdate::Sequential);
     assert_eq!(server.visibility_update, game::VisibilityUpdate::Simultaneous);
 
     fixture.write("world.toml", "step_milliseconds = 400\n")?;
-    let server = load_for_server(fixture.path(), &fixture.path().join("world.toml")).unwrap();
+    let server = load_with_settings(fixture.path(), &fixture.path().join("world.toml")).expect("valid generation");
     assert_eq!(server.visibility_update, game::VisibilityUpdate::Sequential);
     Ok(())
 }
@@ -489,7 +548,9 @@ fn rejects_invalid_visibility_updates_in_map_rules() -> io::Result<()> {
         ("{ sequential = {} }", "expected a string"),
     ] {
         fixture.write("content/maps.toml", &format!("\nvisibility_update = {value}\n{MAPS}"))?;
-        let error = load(fixture.path()).unwrap_err().to_string();
+        let error = load_fixture(fixture.path())
+            .expect_err("invalid generation")
+            .to_string();
         assert!(error.contains("maps.toml:2:"), "{error}");
         assert!(error.contains(reason), "{error}");
     }
@@ -508,7 +569,7 @@ fn rejects_invalid_visibility_updates_in_server_settings() -> io::Result<()> {
             "world.toml",
             &format!("step_milliseconds = 400\nvisibility_update = {value}\n"),
         )?;
-        let error = load_for_server(fixture.path(), &fixture.path().join("world.toml"))
+        let error = load_with_settings(fixture.path(), &fixture.path().join("world.toml"))
             .unwrap_err()
             .to_string();
         assert!(error.contains("world.toml:2:"), "{error}");
@@ -521,7 +582,7 @@ fn rejects_invalid_visibility_updates_in_server_settings() -> io::Result<()> {
 fn a_server_can_change_the_receive_interval_without_changing_step_time() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("world.toml", "walk_receive_milliseconds = 240\n")?;
-    let world = load_for_server(fixture.path(), &fixture.path().join("world.toml")).unwrap();
+    let world = load_with_settings(fixture.path(), &fixture.path().join("world.toml")).expect("valid generation");
     assert_eq!(world.walk_receive_interval, Duration::from_millis(240));
     assert_eq!(world.maps[&MapNumber(0)].step, Duration::from_millis(100));
     Ok(())
@@ -537,7 +598,9 @@ fn a_world_cannot_grant_an_item_only_defined_by_another_generation() {
         )
         .unwrap();
     let settings = fixture.path().join("world.toml");
-    let error = load_for_server(fixture.path(), &settings).unwrap_err().to_string();
+    let error = load_with_settings(fixture.path(), &settings)
+        .expect_err("invalid generation")
+        .to_string();
     assert!(
         error.contains("ring_of_warrior_80") && error.contains("unknown definition"),
         "{error}"
@@ -547,12 +610,12 @@ fn a_world_cannot_grant_an_item_only_defined_by_another_generation() {
     fixture
         .write("content/items.toml", &format!("{original}{item}"))
         .unwrap();
-    let other = load_for_server(fixture.path(), &settings).unwrap();
+    let other = load_with_settings(fixture.path(), &settings).expect("valid generation");
     let instance = &other.classes[0].starter_items[&12];
     assert_eq!(instance.durability, 7);
-    let definition = other.items.validate_instance(instance).unwrap();
+    let definition = other.items().validate_instance(instance).expect("valid catalog entry");
     assert_eq!((definition.client.group, definition.client.number), (8, 3));
-    assert!(other.items.from_client(13, 20, 2).is_none());
+    assert!(other.items().from_client(13, 20, 2).is_none());
 }
 
 #[test]
@@ -560,7 +623,7 @@ fn loads_npcs_and_rejects_invalid_configuration() -> io::Result<()> {
     let fixture = Fixture::new()?;
     let row = "[[npc]]\nkey = 'merchant'\nkind = 'shop'\nshop = 'weapons'\nmap = 0\ncell = { x = 1, y = 1 }\nfacing = 3\nclass = 251\n";
     fixture.write("content/npcs.toml", row)?;
-    let generation = load(fixture.path()).unwrap();
+    let generation = load_fixture(fixture.path()).expect("valid generation");
     assert_eq!(generation.npcs.len(), 1);
     assert_eq!(generation.npcs[0].interaction_range, 5);
     for (invalid, reason) in [
@@ -578,7 +641,9 @@ fn loads_npcs_and_rejects_invalid_configuration() -> io::Result<()> {
         ),
     ] {
         fixture.write("content/npcs.toml", &invalid)?;
-        let error = load(fixture.path()).unwrap_err().to_string();
+        let error = load_fixture(fixture.path())
+            .expect_err("invalid generation")
+            .to_string();
         assert!(error.contains("npcs.toml:") && error.contains(reason), "{error}");
     }
     Ok(())
@@ -588,7 +653,7 @@ fn loads_npcs_and_rejects_invalid_configuration() -> io::Result<()> {
 fn a_generation_without_an_npc_file_has_no_npcs() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fs::remove_file(fixture.path().join("content/npcs.toml"))?;
-    assert!(load(fixture.path()).unwrap().npcs.is_empty());
+    assert!(load_fixture(fixture.path()).expect("valid generation").npcs.is_empty());
     Ok(())
 }
 
@@ -599,7 +664,9 @@ fn rejects_more_npcs_than_available_object_indexes() -> io::Result<()> {
         .map(|index| format!("[[npc]]\nkey = 'npc_{index}'\nkind = 'vault'\nmap = 0\ncell = {{ x = 1, y = 1 }}\nfacing = 1\nclass = 240\n"))
         .collect::<String>();
     fixture.write("content/npcs.toml", &records)?;
-    let error = load(fixture.path()).unwrap_err().to_string();
+    let error = load_fixture(fixture.path())
+        .expect_err("invalid generation")
+        .to_string();
     assert!(error.contains("4799"), "{error}");
     Ok(())
 }
@@ -609,12 +676,22 @@ fn shop_stock_rejects_overlapping_and_unknown_items() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("content/items.toml", "[durability]\nnormal_bonus = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\nexcellent_bonus = 0\n[[item]]\nkey = 'thing'\nclient = { group = 14, number = 0 }\nsize = [2, 2]\ndurability = 1\nbase_level = 0\n")?;
     fixture.write("content/shops.toml", "[[shop]]\nkey = 'test'\nentries = [{ slot = 0, item = 'thing', raw_price = 100 }, { slot = 1, item = 'thing', raw_price = 100 }]\n")?;
-    assert!(load(fixture.path()).unwrap_err().to_string().contains("overlap"));
+    assert!(
+        load_fixture(fixture.path())
+            .expect_err("invalid generation")
+            .to_string()
+            .contains("overlap")
+    );
     fixture.write(
         "content/shops.toml",
         "[[shop]]\nkey = 'test'\nentries = [{ slot = 0, item = 'missing', raw_price = 100 }]\n",
     )?;
-    assert!(load(fixture.path()).unwrap_err().to_string().contains("missing"));
+    assert!(
+        load_fixture(fixture.path())
+            .expect_err("invalid generation")
+            .to_string()
+            .contains("missing")
+    );
     Ok(())
 }
 
@@ -629,10 +706,11 @@ fn vip_profile_replaces_generation_catalog_and_world_can_clear_it() -> io::Resul
     fixture.write("settings.toml", "[vip]\npackages = []\n")?;
     let profile = fixture.path().join("profile.toml");
     let settings = fixture.path().join("settings.toml");
-    let generation = content::load_with_vip_profile(fixture.path(), None, Some(&profile)).unwrap();
+    let generation = load_for_world(fixture.path(), "fixture", None, Some(&profile)).expect("valid VIP profile");
     assert!(generation.vip.package("gold").is_none());
     assert_eq!(generation.vip.package("hunter").unwrap().item_drop_bonus_percent, 10);
-    let generation = content::load_with_vip_profile(fixture.path(), Some(&settings), Some(&profile)).unwrap();
+    let generation =
+        load_for_world(fixture.path(), "fixture", Some(&settings), Some(&profile)).expect("valid VIP profile");
     assert!(generation.vip.package("hunter").is_none());
     Ok(())
 }
@@ -642,7 +720,12 @@ fn configured_shop_reference_must_exist_when_stock_file_exists() -> io::Result<(
     let fixture = Fixture::new()?;
     fixture.write("content/npcs.toml", "[[npc]]\nkey = 'shop'\nkind = 'shop'\nshop = 'typo'\nmap = 0\ncell = { x = 1, y = 1 }\nfacing = 0\nclass = 251\n")?;
     fixture.write("content/shops.toml", "[[shop]]\nkey = 'test'\nentries = []\n")?;
-    assert!(load(fixture.path()).unwrap_err().to_string().contains("typo"));
+    assert!(
+        load_fixture(fixture.path())
+            .expect_err("invalid generation")
+            .to_string()
+            .contains("typo")
+    );
     Ok(())
 }
 
@@ -652,8 +735,9 @@ fn vip_inherits_missing_lists_and_resolves_each_effect_independently() -> io::Re
     fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n[vip]\npackages = [{ key = 'gold', name = 'Gold', experience_bonus_percent = 20 }, { key = 'hunter', name = 'Hunter', experience_bonus_percent = 10, item_drop_bonus_percent = 30, allow_overlap = true }]\n")?;
     fixture.write("profile.toml", "[vip]\n")?;
     fixture.write("settings.toml", "[vip]\n")?;
-    let generation = content::load_with_vip_profile(
+    let generation = load_for_world(
         fixture.path(),
+        "fixture",
         Some(&fixture.path().join("settings.toml")),
         Some(&fixture.path().join("profile.toml")),
     )
@@ -691,7 +775,9 @@ fn shop_entries_validate_bounds_price_and_attributes() -> io::Result<()> {
             "content/shops.toml",
             &format!("[[shop]]\nkey = 'test'\nentries = [{{ {entry} }}]\n"),
         )?;
-        let error = load(fixture.path()).err().unwrap().to_string();
+        let error = load_fixture(fixture.path())
+            .expect_err("invalid shop entry")
+            .to_string();
         assert!(error.contains(expected), "{error}");
     }
     Ok(())
@@ -702,9 +788,14 @@ fn vip_rejects_duplicate_keys_even_when_a_later_layer_replaces_them() -> io::Res
     let fixture = Fixture::new()?;
     fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n[vip]\npackages = [\n  { key = 'gold', name = 'Gold' },\n  { key = 'gold', name = 'Other' },\n]\n")?;
     fixture.write("profile.toml", "[vip]\npackages = []\n")?;
-    let error = content::load_with_vip_profile(fixture.path(), None, Some(&fixture.path().join("profile.toml")))
-        .unwrap_err()
-        .to_string();
+    let error = load_for_world(
+        fixture.path(),
+        "fixture",
+        None,
+        Some(&fixture.path().join("profile.toml")),
+    )
+    .expect_err("invalid VIP catalog")
+    .to_string();
     assert!(error.contains("generation.toml:6"), "{error}");
     assert!(error.contains("duplicate"), "{error}");
     Ok(())
@@ -719,9 +810,14 @@ fn vip_reports_invalid_package_fields_in_their_source_file() -> io::Result<()> {
         ("{ key = 'gold', name = 'Gold', experience_bonus_percent = -1 }", "u32"),
     ] {
         fixture.write("profile.toml", &format!("[vip]\npackages = [\n  {entry}\n]\n"))?;
-        let error = content::load_with_vip_profile(fixture.path(), None, Some(&fixture.path().join("profile.toml")))
-            .unwrap_err()
-            .to_string();
+        let error = load_for_world(
+            fixture.path(),
+            "fixture",
+            None,
+            Some(&fixture.path().join("profile.toml")),
+        )
+        .expect_err("invalid VIP catalog")
+        .to_string();
         assert!(error.contains("profile.toml:3"), "{error}");
         assert!(error.contains(reason), "{error}");
     }
@@ -732,9 +828,14 @@ fn vip_reports_invalid_package_fields_in_their_source_file() -> io::Result<()> {
 fn vip_profile_rejects_unrelated_settings() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("profile.toml", "step_milliseconds = 100\n[vip]\n")?;
-    let error = content::load_with_vip_profile(fixture.path(), None, Some(&fixture.path().join("profile.toml")))
-        .unwrap_err()
-        .to_string();
+    let error = load_for_world(
+        fixture.path(),
+        "fixture",
+        None,
+        Some(&fixture.path().join("profile.toml")),
+    )
+    .expect_err("invalid VIP catalog")
+    .to_string();
     assert!(error.contains("profile.toml:1"), "{error}");
     Ok(())
 }
@@ -744,12 +845,17 @@ fn vip_can_cap_overlapping_grants_and_restore_max_in_a_child_layer() -> io::Resu
     let fixture = Fixture::new()?;
     fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n[vip]\nexperience_stacking = { sum_cap_percent = 50 }\nitem_drop_stacking = { sum_cap_percent = 25 }\npackages = [{ key = 'gold', name = 'Gold', allow_overlap = true, experience_bonus_percent = 30, item_drop_bonus_percent = 20 }]\n")?;
     fixture.write("profile.toml", "[vip]\nexperience_stacking = 'max'\n")?;
-    let generation = content::load(fixture.path()).unwrap();
+    let generation = load_fixture(fixture.path()).expect("VIP generation");
     let bonuses = generation.vip.bonuses([("gold", false), ("gold", true)]);
     assert_eq!(bonuses.experience_bonus_percent, 50);
     assert_eq!(bonuses.item_drop_bonus_percent, 25);
-    let generation =
-        content::load_with_vip_profile(fixture.path(), None, Some(&fixture.path().join("profile.toml"))).unwrap();
+    let generation = load_for_world(
+        fixture.path(),
+        "fixture",
+        None,
+        Some(&fixture.path().join("profile.toml")),
+    )
+    .expect("valid VIP profile");
     let bonuses = generation.vip.bonuses([("gold", false), ("gold", true)]);
     assert_eq!(bonuses.experience_bonus_percent, 30);
     assert_eq!(bonuses.item_drop_bonus_percent, 25);
@@ -760,7 +866,7 @@ fn vip_can_cap_overlapping_grants_and_restore_max_in_a_child_layer() -> io::Resu
 fn vip_capped_stacking_combines_distinct_packages_and_deduplicates_disallowed_overlap() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n[vip]\nexperience_stacking = { sum_cap_percent = 100 }\npackages = [{ key = 'gold', name = 'Gold', experience_bonus_percent = 30 }, { key = 'hunter', name = 'Hunter', experience_bonus_percent = 20 }]\n")?;
-    let generation = load(fixture.path()).unwrap();
+    let generation = load_fixture(fixture.path()).expect("valid generation");
     assert_eq!(
         generation
             .vip
@@ -775,7 +881,7 @@ fn vip_capped_stacking_combines_distinct_packages_and_deduplicates_disallowed_ov
 fn vip_capped_stacking_saturates_before_applying_the_cap() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n[vip]\nexperience_stacking = { sum_cap_percent = 4294967295 }\npackages = [{ key = 'gold', name = 'Gold', allow_overlap = true, experience_bonus_percent = 4294967295 }]\n")?;
-    let generation = load(fixture.path()).unwrap();
+    let generation = load_fixture(fixture.path()).expect("valid generation");
     assert_eq!(
         generation
             .vip
@@ -790,7 +896,7 @@ fn vip_capped_stacking_saturates_before_applying_the_cap() -> io::Result<()> {
 fn vip_ordinary_grants_in_multiple_scopes_do_not_stack_even_when_overlap_is_allowed() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n[vip]\nexperience_stacking = { sum_cap_percent = 100 }\npackages = [{ key = 'gold', name = 'Gold', allow_overlap = true, experience_bonus_percent = 20 }, { key = 'hunter', name = 'Hunter', experience_bonus_percent = 10 }]\n")?;
-    let generation = load(fixture.path()).unwrap();
+    let generation = load_fixture(fixture.path()).expect("valid generation");
     for grants in [
         [
             ("gold", false),
@@ -808,6 +914,51 @@ fn vip_ordinary_grants_in_multiple_scopes_do_not_stack_even_when_overlap_is_allo
         ],
     ] {
         assert_eq!(generation.vip.bonuses(grants).experience_bonus_percent, 50);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_public_loader_rejects_names_outside_the_profile_grammar() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    for name in ["", "../fast", "/fast", "a/b", "  "] {
+        let error = load_for_world(fixture.path(), name, None, None)
+            .expect_err("profile name must be checked by content")
+            .to_string();
+        assert!(
+            error.contains("invalid game profile name") && error.contains(&format!("{name:?}")),
+            "{error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn absent_keys_point_to_the_array_table() -> io::Result<()> {
+    for (file, table) in [("items", "item"), ("classes", "class"), ("npcs", "npc")] {
+        let fixture = Fixture::new()?;
+        fixture.write(&format!("content/{file}.toml"), &format!("[[{table}]]\n"))?;
+        let error = load_fixture(fixture.path()).expect_err("missing key").to_string();
+        assert!(
+            error.contains(&format!("{file}.toml:1: missing field `key` in `{table}`")),
+            "{error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn mistyped_keys_in_array_tables_name_the_field() -> io::Result<()> {
+    for (file, table) in [("items", "item"), ("classes", "class"), ("npcs", "npc")] {
+        let fixture = Fixture::new()?;
+        fixture.write(&format!("content/{file}.toml"), &format!("[[{table}]]\nkey = 345\n"))?;
+        let error = load_fixture(fixture.path())
+            .expect_err("key must be a string")
+            .to_string();
+        assert!(
+            error.contains(&format!("{file}.toml:2:")) && error.contains(&format!("in `{table}.key`")),
+            "{error}"
+        );
     }
     Ok(())
 }

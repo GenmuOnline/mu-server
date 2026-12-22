@@ -546,8 +546,10 @@ impl Scratch {
 
     fn copy_generation(&self, generation: &std::path::Path) {
         std::fs::create_dir_all(self.0.join("content/maps")).expect("create generation directories");
+        std::fs::create_dir_all(self.0.join("profiles")).expect("create profiles directory");
         for file in [
             "generation.toml",
+            "profiles/repack-1.02i.toml",
             "content/characters.toml",
             "content/classes.toml",
             "content/items.toml",
@@ -685,3 +687,5 @@ fn required_vip_must_exist_in_the_effective_catalog() {
         "{error}"
     );
 }
+
+mod game_profile;

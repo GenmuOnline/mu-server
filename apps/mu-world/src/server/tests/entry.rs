@@ -603,7 +603,7 @@ async fn start_with_admission(
     let (database, run) = announced_world(&pool, &config).await?;
     let mut generation = config.load_generation()?;
     let layouts: Vec<_> = generation
-        .items
+        .items()
         .definitions()
         .map(|item| storage::InventoryCatalogLayout {
             definition: &item.key.0,

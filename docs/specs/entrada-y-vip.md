@@ -30,9 +30,9 @@ Un permiso en la cuenta identifica el paquete, el mundo si tiene alcance local y
 
 #### Catálogo de paquetes VIP
 
-El administrador elige cuántos paquetes ofrece mediante una lista en TOML. La generación puede declarar un catálogo base, el perfil de juego puede adaptarlo y cada mundo puede sobrescribirlo. Si se omite la lista, se hereda el catálogo. Una lista presente lo reemplaza y una lista vacía deja al mundo sin paquetes VIP. Cada paquete tiene una clave estable, un nombre visible y los efectos o permisos que ese mundo le asigna. El orden de la lista no le da jerarquía. Si el mundo exige un rango o paquete para entrar, lo declara expresamente. Los derechos ausentes del catálogo local conservan su vigencia y se pueden usar en otros mundos donde correspondan.
+El administrador elige cuántos paquetes ofrece mediante una lista en TOML. La generación puede declarar un catálogo base, el perfil VIP (`world.vip_profile`) puede adaptarlo y cada mundo puede sobrescribirlo. Si se omite la lista, se hereda el catálogo. Una lista presente lo reemplaza y una lista vacía deja al mundo sin paquetes VIP. Cada paquete tiene una clave estable, un nombre visible y los efectos o permisos que ese mundo le asigna. El orden de la lista no le da jerarquía. Si el mundo exige un rango o paquete para entrar, lo declara expresamente. Los derechos ausentes del catálogo local conservan su vigencia y se pueden usar en otros mundos donde correspondan.
 
-Por ejemplo, un perfil 1.02i puede ofrecer solo `gold`, que da XP ×1,20 y acceso a su canal. Un mundo del mismo perfil puede ofrecer también `hunter`, que da un bono de caída. Si una cuenta tiene ambos derechos vigentes y aplicables en ese mundo, recibe los dos efectos durante el cruce de fechas. Al vencer `hunter`, conserva `gold`. Si renueva `gold`, la nueva vigencia empieza al terminar la anterior. Si el administrador quiere otorgar otra concesión de `gold` en paralelo, el mundo debe permitir ese solapamiento expresamente y declarar cómo resuelve cada efecto compartido.
+Por ejemplo, un perfil VIP para 1.02i puede ofrecer solo `gold`, que da XP ×1,20 y acceso a su canal. Un mundo del mismo perfil puede ofrecer también `hunter`, que da un bono de caída. Si una cuenta tiene ambos derechos vigentes y aplicables en ese mundo, recibe los dos efectos durante el cruce de fechas. Al vencer `hunter`, conserva `gold`. Si renueva `gold`, la nueva vigencia empieza al terminar la anterior. Si el administrador quiere otorgar otra concesión de `gold` en paralelo, el mundo debe permitir ese solapamiento expresamente y declarar cómo resuelve cada efecto compartido.
 
 #### Resolución de efectos
 
@@ -48,7 +48,7 @@ La acumulación entre fuentes distintas se define por efecto. Se puede elegir el
 
 #### Configurar y operar el catálogo
 
-En `generation.toml`, en el perfil o en el archivo de ajustes del mundo, la misma lista puede contener tantos paquetes como haga falta. Los valores del ejemplo son porcentajes adicionales sobre la base.
+En `generation.toml`, en el perfil VIP o en el archivo de ajustes del mundo, la misma lista puede contener tantos paquetes como haga falta. Los valores del ejemplo son porcentajes adicionales sobre la base.
 
 ```toml
 [vip]
@@ -60,7 +60,7 @@ packages = [
 ]
 ```
 
-`world.vip_profile` selecciona un TOML de perfil relativo al archivo de `mu-world`. `world.content_settings` puede sobrescribir su lista. Si se omite la regla de un efecto, se hereda. El valor inicial es `"max"`. Para abrir un mundo a cualquiera, omití `world.required_vip`. Para exigir un paquete, indicá su clave con `required_vip = "gold"` dentro de `[world]`. También entran las cuentas administradoras con alcance aplicable al mundo.
+`world.vip_profile` selecciona el perfil VIP mediante una ruta relativa al archivo de `mu-world`. El perfil de juego (`world.game_profile`) rechaza la tabla `[vip]`. `world.content_settings` puede sobrescribir su lista. Si se omite la regla de un efecto, se hereda. El valor inicial es `"max"`. Para abrir un mundo a cualquiera, omití `world.required_vip`. Para exigir un paquete, indicá su clave con `required_vip = "gold"` dentro de `[world]`. También entran las cuentas administradoras con alcance aplicable al mundo.
 
 En la consola local de `mu-world`, `vip grant Nora gold 30` agrega 30 días en ese mundo. Si `gold` ya tiene una vigencia activa o programada en el mismo alcance, el período nuevo empieza cuando termina el último. `vip grant Nora gold 30 global` concede el paquete en los mundos que lo ofrecen. Cuando coinciden una renovación global y una del mundo para el mismo paquete, los dos períodos conservan sus fechas y cuentan como un solo aporte al bono. Para que una concesión sume aparte, usá `vip grant Nora gold 30 world overlap` y habilitá `allow_overlap = true` en ese paquete.
 
@@ -114,7 +114,7 @@ Leído en el `main.exe` original (`2f16a9c6`). **No se probó jugando.**
 ## Vías de otorgamiento
 
 - **Concesión directa desde la consola.** El operador autorizado a manejar la consola de `mu-world` puede otorgar un paquete a una cuenta mediante `vip grant`. La operación usa el paquete, la duración y el alcance indicados y es gratuita para la cuenta. El acceso a esa consola se administra con los permisos del proceso en el host.
-- **Solicitud tramitada por un administrador.** La cuenta solicita un paquete ofrecido por su servidor. Un administrador con permiso para tramitar solicitudes en ese ámbito presenta la operación y `mu-world` verifica los requisitos de la oferta. Cada generación, perfil y mundo puede definir qué paquetes ofrece por esta vía, su vigencia y alcance, las condiciones de elegibilidad y si cobra puntos o créditos. Un canje con costo requiere la confirmación de la cuenta que aporta el saldo. [Canje de VIP y monedero](monedero.md#canje-de-vip)
+- **Solicitud tramitada por un administrador.** La cuenta solicita un paquete ofrecido por su servidor. Un administrador con permiso para tramitar solicitudes en ese ámbito presenta la operación y `mu-world` verifica los requisitos de la oferta. Cada generación, perfil VIP y mundo puede definir qué paquetes ofrece por esta vía, su vigencia y alcance, las condiciones de elegibilidad y si cobra puntos o créditos. Un canje con costo requiere la confirmación de la cuenta que aporta el saldo. [Canje de VIP y monedero](monedero.md#canje-de-vip)
 
 Las dos vías usan los mismos derechos de cuenta y resuelven vigencias y renovaciones con las reglas del paquete. El diseño registra el origen, el beneficiario, el paquete, la vigencia y el alcance. Para una solicitud también registra quién la tramitó y vincula el recibo si hubo canje.
 

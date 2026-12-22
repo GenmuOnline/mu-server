@@ -16,6 +16,8 @@ Una caída generada se entrega al [sistema de botín en el piso](botin-de-monstr
 
 La **generación** aporta la base y declara la capa propuesta del **perfil de juego**, que cada mundo selecciona explícitamente. Esta capa reúne configuración y contenido, con su selección independiente del perfil de protocolo. El perfil de juego elige la fórmula de XP, las reglas de grupo y las tablas de botín que corresponden. `world.content_settings` reemplaza los valores que declare y hereda los demás. La resolución es por campo en el orden generación, perfil de juego y mundo. El **perfil de protocolo** determina cómo representar la XP y las caídas para el cliente. Dos mundos con la misma generación, perfil de juego y protocolo pueden aplicar tasas distintas.
 
+Cada `mu-world.toml` indica `game_profile = "repack-1.02i"` en `[world]` para usar el perfil incluido con `season-1`. El nombre selecciona `profiles/repack-1.02i.toml` dentro de la generación. La base se declara en `generation.toml` y los reemplazos del mundo se escriben en el archivo que indica `world.content_settings`.
+
 Estos son valores base de ejemplo para un perfil de juego.
 
 ```toml
@@ -26,6 +28,10 @@ monster_multiplier = 1.0
 common_chance_multiplier = 1.0
 zen_amount_multiplier = 1.0
 ```
+
+El 22 de diciembre de 2026 Emanuel confirmó los valores iniciales del [perfil `repack-1.02i`](../../../generations/season-1/profiles/repack-1.02i.toml). Aceptó la propuesta del coordinador de usar XP ×1000 y umbral de botín común 30, y confirmó Zen ×2500 independiente de la XP. Cada mundo puede reemplazar las tres tasas por separado.
+
+Sin ajustes del mundo ni bonos, una base de 100 da 100.000 XP. Para el botín ordinario, el factor `30/70` escala el umbral de referencia de 70 a 30 antes de limitar la probabilidad al 100 %. Con `ItemRate = 50` pasan los resultados 0–29: 30 de 50, el 60 %. Con `ItemRate = 100` pasan 30 de 100, el 30 %. Con `ItemRate = 130` pasan 30 de 130. Los ejemplos con XP ×2500 y umbral 70 prueban la configuración de la VM. La [captura de octubre](../evidencia/etapa-4.md#vida-después-de-cada-baja) se analiza por separado.
 
 El mundo `Fast` puede declarar estos ajustes.
 
@@ -38,7 +44,7 @@ common_chance_multiplier = 1.5
 ```
 
 - La fórmula base de XP sigue en Lua e incluye el reparto por daño o grupo. Rust valida las contribuciones y aplica una sola vez el multiplicador fijo resuelto. La contribución individual se limita antes del factor y el producto final se trunca. Los ejemplos esperados son `3 × 1.5 → 4` y `100 × 2500 → 250000`. Se comprueban desbordamientos intermedios y acumulados. La XP otorgada debe caber en almacenamiento. La representación del protocolo es independiente.
-- El multiplicador de botín común se aplica a la **probabilidad de una caída ordinaria**. La referencia compara `rand() % max(1, ItemRate) < ItemDropPer`. Con `ItemRate = 100` y `ItemDropPer = 70`, pasan los resultados 0–69 y falla 70. La propuesta normaliza la probabilidad base, la escala y limita a 100% sin redondeo intermedio. Así, `1/7 × 1.5 = 3/14`. El factor neutro conserva la comparación heredada. Superar la prueba de probabilidad no garantiza que exista un ítem válido. La tabla define qué ítem puede salir. Sus pesos relativos, los premios garantizados y los sorteos de cajas, quests y eventos tienen sus propias reglas.
+- La **probabilidad de una caída ordinaria** es `min(1, 70 × multiplier / max(1, ItemRate))`, donde `multiplier` es `common_chance_multiplier`. Primero se escala el umbral, luego se divide por `max(1, ItemRate)` y recién al final se limita la probabilidad al 100 %, sin redondeo intermedio. Así, `1/7 × 1.5 = 3/14`. El factor neutro conserva la comparación de referencia `rand() % max(1, ItemRate) < ItemDropPer`: con `ItemRate = 100` e `ItemDropPer = 70`, pasan los resultados 0–69 y falla 70. Superar la prueba de probabilidad no garantiza que exista un ítem válido. La tabla define qué ítem puede salir. Sus pesos relativos, los premios garantizados y los sorteos de cajas, quests y eventos tienen sus propias reglas.
 - El multiplicador de Zen modifica el **importe** de una caída de Zen. En la referencia, tras no hallar un ítem válido, la caída de Zen tiene una compuerta separada de `MoneyRate` y requiere `Money > 0`. La tasa de botín común cambia cuántas veces se alcanza esa rama. El importe usa su propio multiplicador y la condición de `MoneyRate` se conserva. La cantidad de ítems por caída pertenece a su tabla y el perfil puede conservar rutas especiales de premios.
 - Las tasas son finitas y no negativas. Un valor `1.0` conserva el valor base y `0.0` desactiva la cantidad o probabilidad a la que se aplica.
 

@@ -10,6 +10,14 @@ use crate::profile::items::{ItemWireError, creation_equipment};
 pub enum GenerationError {
     #[error(transparent)]
     Content(#[from] content::ContentError),
+    #[error(
+        "{prefix}world.game_profile: {source}",
+        prefix = .config_file.as_ref().map(|path| format!("{}: ", path.display())).unwrap_or_default()
+    )]
+    MissingProfile {
+        config_file: Option<PathBuf>,
+        source: content::ContentError,
+    },
     #[error("{}: {problem}", path.display())]
     Incompatible { path: PathBuf, problem: ProfileProblem },
 }
@@ -45,11 +53,22 @@ pub enum ProfileProblem {
 impl Config {
     pub fn load_generation(&self) -> Result<Generation, GenerationError> {
         let path = &self.world.generation;
-        let mut generation = content::load_with_vip_profile(
+        let mut generation = content::load_for_world(
             path,
+            &self.world.game_profile,
             self.world.content_settings.as_deref(),
             self.world.vip_profile.as_deref(),
-        )?;
+        )
+        .map_err(|source| {
+            if source.is_missing_game_profile() {
+                GenerationError::MissingProfile {
+                    config_file: self.config_file.clone(),
+                    source,
+                }
+            } else {
+                GenerationError::from(source)
+            }
+        })?;
         if generation.protocol == "webzen-1.02i" {
             generation.protocol = NAME.to_owned();
         }
@@ -105,7 +124,7 @@ impl Config {
         }
         for class in &generation.classes {
             let items = class.starter_items.iter().map(|(&slot, item)| (slot, item));
-            let equipment = crate::character_inventory::equipment(&generation.items, items);
+            let equipment = crate::character_inventory::equipment(generation.items(), items);
             equipment
                 .map_err(ItemWireError::from)
                 .and_then(|pieces| creation_equipment(&pieces))

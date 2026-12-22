@@ -42,6 +42,9 @@ pub(crate) use startup_tests::config_with_bundled_vault_fee;
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(skip)]
+    config_file: Option<PathBuf>,
+    #[serde(deserialize_with = "world_table")]
     pub world: WorldConfig,
     pub client: ClientConfig,
     #[serde(default)]
@@ -79,11 +82,30 @@ pub struct WorldConfig {
     /// False: the world can be chosen but is not shown.
     pub listed: bool,
     pub generation: PathBuf,
+    pub game_profile: String,
     pub content_settings: Option<PathBuf>,
     pub vip_profile: Option<PathBuf>,
     pub required_vip: Option<String>,
     #[serde(default = "default_ground_item_lifetime")]
     pub ground_item_lifetime_seconds: NonZeroU64,
+}
+
+fn world_table<'de, D: Deserializer<'de>>(input: D) -> Result<WorldConfig, D::Error> {
+    struct WorldTable;
+
+    impl<'de> de::Visitor<'de> for WorldTable {
+        type Value = WorldConfig;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a [world] table")
+        }
+
+        fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<WorldConfig, A::Error> {
+            WorldConfig::deserialize(de::value::MapAccessDeserializer::new(map))
+        }
+    }
+
+    input.deserialize_map(WorldTable)
 }
 
 fn default_ground_item_lifetime() -> NonZeroU64 {
@@ -285,6 +307,8 @@ pub enum ConfigProblem {
     NegativeWorldId(i16),
     #[error("world.name is empty")]
     EmptyName,
+    #[error("world.game_profile: {0}")]
+    InvalidGameProfile(#[source] content::ContentError),
     #[error("world.host {host:?} is {bytes} bytes: the client reads 1 to {HOST_BYTES}")]
     HostLength { host: String, bytes: usize },
     #[error("world.host {0:?} must contain only graphic ASCII characters")]
@@ -349,6 +373,7 @@ impl ConfigProblem {
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
     let text = std::fs::read_to_string(path).map_err(|error| ConfigProblem::Read(error).in_file(path))?;
     let mut config = parse(&text).map_err(|problem| problem.in_file(path))?;
+    config.config_file = Some(path.to_owned());
     if let Some(directory) = path.parent() {
         config.world.generation = directory.join(config.world.generation);
         config.world.content_settings = config.world.content_settings.map(|settings| directory.join(settings));
@@ -501,6 +526,7 @@ fn check_world(world: &WorldConfig) -> Result<(), ConfigProblem> {
     if world.name.trim().is_empty() {
         return Err(ConfigProblem::EmptyName);
     }
+    content::validate_game_profile_name(&world.game_profile).map_err(ConfigProblem::InvalidGameProfile)?;
     if world.host.is_empty() || world.host.len() > HOST_BYTES {
         return Err(ConfigProblem::HostLength {
             host: world.host.clone(),
@@ -716,7 +742,7 @@ mod tests {
     #[test]
     fn fills_in_what_the_file_leaves_out() {
         let minimal = "[world]\nid = 1\nname = \"Two\"\nhost = \"192.0.2.10\"\nmax_players = 10\nlisted = false\n\
-                       generation = \"../generations/season-1\"\n\n\
+                       generation = \"../generations/season-1\"\ngame_profile = \"repack-1.02i\"\n\n\
                        [client]\nlisten = \"127.0.0.1:55902\"\n";
         let config = parse(minimal).expect("minimal file");
         assert_eq!(config.login, LoginConfig::default());

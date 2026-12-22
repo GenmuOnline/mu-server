@@ -1,0 +1,11 @@
+[rewards.experience]
+monster_multiplier = 1000.0 # Use the chosen XP default instead of the VM test rate.
+
+[rewards.loot.monsters]
+common_chance_multiplier = 0.42857142857142855 # Scale the reference threshold of 70 to 30 (30% at ItemRate 100).
+zen_amount_multiplier = 2500.0 # Keep the VM Zen scale independent of XP.
+
+[loot]
+access = "group"
+priority_seconds = 30
+lifetime_seconds = 60

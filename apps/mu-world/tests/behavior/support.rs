@@ -26,6 +26,7 @@ host = "192.0.2.10"
 max_players = 100
 listed = true
 generation = "{generation}"
+game_profile = "repack-1.02i"
 
 [client]
 listen = "{address}"

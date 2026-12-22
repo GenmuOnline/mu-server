@@ -6,9 +6,16 @@ fn season() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1")
 }
 
+fn load_season(settings: Option<&Path>) -> content::Generation {
+    match content::load_for_world(&season(), "repack-1.02i", settings, None) {
+        Ok(generation) => generation,
+        Err(error) => panic!("{error}"),
+    }
+}
+
 #[test]
 fn loads_reference_definitions_and_starter_gear() {
-    let season = content::load(&season()).unwrap();
+    let season = load_season(None);
     for (key, group, number, size, durability, equip) in [
         ("kris", 0, 0, [1, 2], 20, Some(EquipKind::OneHand)),
         ("wings_of_dragon", 12, 5, [3, 3], 210, Some(EquipKind::Wings)),
@@ -20,7 +27,7 @@ fn loads_reference_definitions_and_starter_gear() {
         ("short_sword", 0, 1, [1, 3], 22, Some(EquipKind::OneHand)),
         ("small_shield", 6, 0, [2, 2], 22, Some(EquipKind::Shield)),
     ] {
-        let item = season.items.get(key).unwrap_or_else(|| panic!("missing {key}"));
+        let item = season.items().get(key).unwrap_or_else(|| panic!("missing {key}"));
         assert_eq!(
             (
                 item.client.group,
@@ -37,9 +44,25 @@ fn loads_reference_definitions_and_starter_gear() {
 
 #[test]
 fn box_level_selects_a_distinct_definition() {
-    let season = content::load(&season()).unwrap();
-    assert_eq!(season.items.from_client(14, 11, 0).unwrap().key.0, "box_of_luck");
-    assert_eq!(season.items.from_client(14, 11, 8).unwrap().key.0, "box_of_kundun_1");
+    let season = load_season(None);
+    assert_eq!(
+        season
+            .items()
+            .from_client(14, 11, 0)
+            .expect("valid catalog entry")
+            .key
+            .0,
+        "box_of_luck"
+    );
+    assert_eq!(
+        season
+            .items()
+            .from_client(14, 11, 8)
+            .expect("valid catalog entry")
+            .key
+            .0,
+        "box_of_kundun_1"
+    );
 }
 
 mod support;
@@ -95,10 +118,9 @@ fn invalid_catalog_records_identify_the_file_and_line() {
         (KRIS.replace("'luck'", "'wing_special'"), 12, "option"),
     ] {
         let file = catalog_file(&folder, &data).unwrap();
-        let error = content::load(&season())
-            .unwrap()
+        let error = load_season(None)
             .reload_items(&file)
-            .unwrap_err()
+            .expect_err("invalid catalog")
             .to_string();
         assert!(
             error.contains(&format!("items.toml:{line}:")) && error.contains(reason),
@@ -109,16 +131,16 @@ fn invalid_catalog_records_identify_the_file_and_line() {
 
 #[test]
 fn validates_options_on_an_instance_against_its_definition() {
-    let generation = content::load(&season()).unwrap();
+    let generation = load_season(None);
     let mut item = ItemInstance {
         definition: ItemKey("kris".into()),
         level: 3,
         durability: 20,
         options: [(OptionKind::Luck, 1)].into(),
     };
-    assert!(generation.items.validate_instance(&item).is_ok());
+    assert!(generation.items().validate_instance(&item).is_ok());
     item.options.insert(OptionKind::WingSpecial, 1);
-    assert!(generation.items.validate_instance(&item).is_err());
+    assert!(generation.items().validate_instance(&item).is_err());
 }
 
 #[test]
@@ -126,13 +148,16 @@ fn invalid_reload_preserves_the_active_catalog() {
     let folder = TestDirectory::new().unwrap();
     let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
     let file = catalog_file(&folder, &seed.replacen("[1, 2]", "[1, 3]", 1)).unwrap();
-    let mut generation = content::load(&season()).unwrap();
+    let mut generation = load_season(None);
     let error = generation.reload_items(&file).unwrap_err().to_string();
     assert!(
         error.contains("items.toml:8:") && error.contains("size changed") && error.contains("migration"),
         "{error}"
     );
-    assert_eq!(generation.items.get("kris").unwrap().size, [1, 2]);
+    assert_eq!(
+        generation.items().get("kris").expect("valid catalog entry").size,
+        [1, 2]
+    );
 }
 
 #[test]
@@ -144,7 +169,7 @@ fn a_catalog_reload_recomputes_only_default_starter_durability() {
         "[[class]]\nkey = 'dark_knight'\nstarter_items = [{ slot = 0, item = 'small_axe' }, { slot = 12, item = 'small_axe', durability = 7 }]\n",
     )
     .unwrap();
-    let mut generation = content::load_for_server(&season(), &settings).unwrap();
+    let mut generation = load_season(Some(&settings));
     let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
     let file = catalog_file(&folder, &seed.replacen("durability = 18", "durability = 19", 1)).unwrap();
 
@@ -168,7 +193,7 @@ fn a_catalog_reload_cannot_make_the_server_starter_kit_unwearable() {
         "[[class]]\nkey = 'dark_knight'\nstarter_items = [{ slot = 0, item = 'short_sword' }]\n",
     )
     .unwrap();
-    let mut generation = content::load_for_server(&season(), &settings).unwrap();
+    let mut generation = load_season(Some(&settings));
     let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
     let file = catalog_file(&folder, &seed.replacen("strength = 56", "strength = 500", 1)).unwrap();
 
@@ -178,7 +203,15 @@ fn a_catalog_reload_cannot_make_the_server_starter_kit_unwearable() {
         error.contains("world.toml:3:") && error.contains("does not meet the requirements"),
         "{error}"
     );
-    assert_eq!(generation.items.get("short_sword").unwrap().requirements.strength, 56);
+    assert_eq!(
+        generation
+            .items()
+            .get("short_sword")
+            .expect("valid catalog entry")
+            .requirements
+            .strength,
+        56
+    );
 }
 
 #[test]
@@ -186,7 +219,7 @@ fn a_server_override_does_not_hide_an_invalid_generation_kit_during_reload() {
     let folder = TestDirectory::new().unwrap();
     let settings = folder.path().join("world.toml");
     fs::write(&settings, "[[class]]\nkey = 'dark_knight'\nstarter_items = []\n").unwrap();
-    let mut generation = content::load_for_server(&season(), &settings).unwrap();
+    let mut generation = load_season(Some(&settings));
     let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
     let file = catalog_file(&folder, &seed.replacen("strength = 33", "strength = 500", 1)).unwrap();
 
@@ -196,7 +229,15 @@ fn a_server_override_does_not_hide_an_invalid_generation_kit_during_reload() {
         error.contains("classes.toml:") && error.contains("does not meet the requirements"),
         "{error}"
     );
-    assert_eq!(generation.items.get("small_axe").unwrap().requirements.strength, 33);
+    assert_eq!(
+        generation
+            .items()
+            .get("small_axe")
+            .expect("valid catalog entry")
+            .requirements
+            .strength,
+        33
+    );
 }
 
 #[test]
@@ -206,8 +247,8 @@ fn shared_vault_requires_both_worlds_to_understand_its_items() {
     let second = folder.path().join("second.toml");
     fs::write(&first, "step_milliseconds = 100").unwrap();
     fs::write(&second, "step_milliseconds = 200").unwrap();
-    let mut first = content::load_for_server(&season(), &first).unwrap();
-    let mut second = content::load_for_server(&season(), &second).unwrap();
+    let mut first = load_season(Some(&first));
+    let mut second = load_season(Some(&second));
 
     let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
     let tagged = KRIS
@@ -227,24 +268,24 @@ fn shared_vault_requires_both_worlds_to_understand_its_items() {
     };
     assert!(
         second
-            .items
-            .validate_shared_container(&first.items, [&existing])
+            .items()
+            .validate_shared_container(first.items(), [&existing])
             .is_ok()
     );
     assert!(
         second
-            .items
-            .validate_shared_container(&first.items, [&existing, &new])
+            .items()
+            .validate_shared_container(first.items(), [&existing, &new])
             .is_err()
     );
-    assert!(second.items.check_compatible_with(&first.items).is_err());
+    assert!(second.items().check_compatible_with(first.items()).is_err());
 
     second.reload_items(&file).unwrap();
-    assert!(second.items.check_compatible_with(&first.items).is_ok());
+    assert!(second.items().check_compatible_with(first.items()).is_ok());
     assert!(
         second
-            .items
-            .validate_shared_container(&first.items, [&existing, &new])
+            .items()
+            .validate_shared_container(first.items(), [&existing, &new])
             .is_ok()
     );
 }
@@ -254,7 +295,7 @@ fn rejects_durability_that_would_overflow_the_client() {
     let folder = TestDirectory::new().unwrap();
     let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
     let file = catalog_file(&folder, &seed.replacen("normal_bonus = [0,", "normal_bonus = [1,", 1)).unwrap();
-    let mut generation = content::load(&season()).unwrap();
+    let mut generation = load_season(None);
 
     let error = generation.reload_items(&file).unwrap_err().to_string();
 
@@ -262,17 +303,17 @@ fn rejects_durability_that_would_overflow_the_client() {
         error.contains("items.toml:49:") && error.contains("durability") && error.contains("255"),
         "{error}"
     );
-    assert_eq!(generation.items.durability_rules().normal_bonus[0], 0);
+    assert_eq!(generation.items().durability_rules().normal_bonus[0], 0);
 }
 
 #[test]
 fn generation_kris_uses_the_repack_coefficients() {
-    let generation = content::load(&season()).unwrap();
-    let kris = generation.items.get("kris").unwrap();
+    let generation = load_season(None);
+    let kris = generation.items().get("kris").expect("valid catalog entry");
     assert_eq!((kris.requirements.strength, kris.requirements.agility), (39, 39));
 
     let attributes = kris
-        .attributes(&plain_kris(3, 20), generation.items.durability_rules())
+        .attributes(&plain_kris(3, 20), generation.items().durability_rules())
         .unwrap();
     assert_eq!(
         (attributes.requirements.strength, attributes.requirements.agility),
@@ -282,11 +323,11 @@ fn generation_kris_uses_the_repack_coefficients() {
 
 #[test]
 fn generation_kris_uses_the_repack_durability_curve() {
-    let generation = content::load(&season()).unwrap();
-    let kris = generation.items.get("kris").unwrap();
+    let generation = load_season(None);
+    let kris = generation.items().get("kris").expect("valid catalog entry");
     for (level, maximum) in [(12, 46), (13, 52)] {
         let attributes = kris
-            .attributes(&plain_kris(level, 20), generation.items.durability_rules())
+            .attributes(&plain_kris(level, 20), generation.items().durability_rules())
             .unwrap();
         assert_eq!(attributes.max_durability, maximum);
     }
@@ -300,27 +341,32 @@ fn reload_applies_new_kris_requirements_and_a_higher_durability_bonus() {
         .replacen("strength = 39, agility = 39", "strength = 40, agility = 40", 1)
         .replacen("17, 21, 26, 32", "17, 21, 27, 32", 1);
     let file = catalog_file(&folder, &next).unwrap();
-    let mut generation = content::load(&season()).unwrap();
+    let mut generation = load_season(None);
     generation.reload_items(&file).unwrap();
 
-    let kris = generation.items.get("kris").unwrap();
+    let kris = generation.items().get("kris").expect("valid catalog entry");
     let upgraded = kris
-        .attributes(&plain_kris(3, 20), generation.items.durability_rules())
+        .attributes(&plain_kris(3, 20), generation.items().durability_rules())
         .unwrap();
     assert_eq!(
         (upgraded.requirements.strength, upgraded.requirements.agility),
         (38, 38)
     );
     let repaired = plain_kris(12, 47);
-    assert!(generation.items.validate_instance(&repaired).is_ok());
-    let attributes = kris.attributes(&repaired, generation.items.durability_rules()).unwrap();
+    assert!(generation.items().validate_instance(&repaired).is_ok());
+    let attributes = kris
+        .attributes(&repaired, generation.items().durability_rules())
+        .expect("valid catalog entry");
     assert_eq!(attributes.max_durability, 47);
 }
 
 #[test]
 fn a_normal_kris_cannot_have_more_than_its_calculated_maximum_durability() {
-    let generation = content::load(&season()).unwrap();
-    let error = generation.items.validate_instance(&plain_kris(0, 255)).unwrap_err();
+    let generation = load_season(None);
+    let error = generation
+        .items()
+        .validate_instance(&plain_kris(0, 255))
+        .expect_err("invalid catalog entry");
     assert_eq!(
         error.problem,
         ItemProblem::InvalidDurability {
@@ -339,16 +385,21 @@ fn reload_cannot_lower_the_maximum_durability_at_a_published_upgrade() {
         .replacen("17, 21, 26, 32", "17, 21, 26, 33", 1)
         .replacen("strength = 39, agility = 39", "strength = 40, agility = 40", 1);
     let file = catalog_file(&folder, &next).unwrap();
-    let mut generation = content::load(&season()).unwrap();
-    let previous_rules = generation.items.durability_rules().clone();
+    let mut generation = load_season(None);
+    let previous_rules = generation.items().durability_rules().clone();
 
     let error = generation.reload_items(&file).unwrap_err().to_string();
 
     assert!(error.contains("durability") && error.contains("migration"), "{error}");
-    assert_eq!(generation.items.durability_rules(), &previous_rules);
+    assert_eq!(generation.items().durability_rules(), &previous_rules);
     let repaired = plain_kris(3, 23);
-    let kris = generation.items.validate_instance(&repaired).unwrap();
-    let attributes = kris.attributes(&repaired, generation.items.durability_rules()).unwrap();
+    let kris = generation
+        .items()
+        .validate_instance(&repaired)
+        .expect("valid catalog entry");
+    let attributes = kris
+        .attributes(&repaired, generation.items().durability_rules())
+        .expect("valid catalog entry");
     assert_eq!(attributes.requirements.strength, 35);
 }
 
@@ -358,7 +409,7 @@ fn arrow_quantity_can_exceed_the_base_durability() {
     let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
     let next = seed.replace("durability = 255\nbase_level = 0", "durability = 1\nbase_level = 0");
     let file = catalog_file(&folder, &next).unwrap();
-    let mut generation = content::load(&season()).unwrap();
+    let mut generation = load_season(None);
     generation.reload_items(&file).unwrap();
 
     let arrows = ItemInstance {
@@ -367,7 +418,14 @@ fn arrow_quantity_can_exceed_the_base_durability() {
         durability: 200,
         options: Default::default(),
     };
-    assert_eq!(generation.items.validate_instance(&arrows).unwrap().durability, 1);
+    assert_eq!(
+        generation
+            .items()
+            .validate_instance(&arrows)
+            .expect("valid catalog entry")
+            .durability,
+        1
+    );
 }
 
 fn plain_kris(level: u8, durability: u8) -> ItemInstance {

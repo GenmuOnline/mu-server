@@ -50,7 +50,7 @@ impl CharacterService {
         Ok(Self {
             database,
             classes: Classes::from(generation),
-            catalog: Arc::new(generation.items.clone()),
+            catalog: Arc::new(generation.items().clone()),
             slots: generation.characters.per_account,
             name_pattern: regex::Regex::new(&generation.characters.name_pattern)?,
             encoding: config.client.text_encoding,

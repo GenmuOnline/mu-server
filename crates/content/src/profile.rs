@@ -1,0 +1,238 @@
+mod loot;
+
+use std::fmt;
+use std::io;
+use std::marker::PhantomData;
+use std::path::Path;
+
+use game::items::ItemCatalog;
+use serde::{Deserialize, Deserializer, de};
+use toml::Spanned;
+
+use crate::{ContentError, FileError, Source};
+
+use loot::LootDraft;
+pub(super) use loot::LootLayer;
+pub use loot::{LootAccess, LootRule, LootRules};
+
+const EXPERIENCE: &str = "rewards.experience.monster_multiplier";
+const COMMON_CHANCE: &str = "rewards.loot.monsters.common_chance_multiplier";
+const ZEN_AMOUNT: &str = "rewards.loot.monsters.zen_amount_multiplier";
+
+/// Each field uses the world override, then the selected profile, then the generation.
+#[derive(Debug)]
+pub struct GameRules {
+    /// All three rates must be declared somewhere, so a missing value cannot silently become 1.
+    pub rewards: RewardRates,
+    /// Only period combinations valid for the current item catalog are published.
+    pub loot: LootRules,
+}
+
+/// Overriding one reward leaves the other two rates unchanged.
+#[derive(Debug, Clone, Copy)]
+pub struct RewardRates {
+    /// Scales experience awarded for monster kills independently of other XP sources.
+    pub monster_experience_multiplier: RewardRate,
+    /// Scales the chance of an ordinary drop without changing item weights.
+    pub common_chance_multiplier: RewardRate,
+    /// Scales the amount of Zen independently of monster experience.
+    pub zen_amount_multiplier: RewardRate,
+}
+
+// Derived structs also accept positional lists, which can silently discard extra values.
+pub(super) struct Table<T>(T);
+
+struct TableVisitor<T>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> de::Visitor<'de> for TableVisitor<T> {
+    type Value = Table<T>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a table")
+    }
+
+    fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        T::deserialize(de::value::MapAccessDeserializer::new(map)).map(Table)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Table<T> {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        input.deserialize_map(TableVisitor(PhantomData))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profile {
+    rewards: Option<Table<RewardLayer>>,
+    loot: Option<Table<LootLayer>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RewardLayer {
+    experience: Option<Table<ExperienceLayer>>,
+    loot: Option<Table<RewardLootLayer>>,
+    #[serde(default, rename = "events", deserialize_with = "reject_events")]
+    _events: (),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExperienceLayer {
+    monster_multiplier: Option<Spanned<f64>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RewardLootLayer {
+    monsters: Option<Table<MonsterRewardLayer>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MonsterRewardLayer {
+    common_chance_multiplier: Option<Spanned<f64>>,
+    zen_amount_multiplier: Option<Spanned<f64>>,
+}
+
+fn reject_events<'de, D: Deserializer<'de>>(_: D) -> Result<(), D::Error> {
+    Err(de::Error::custom("rewards.events is not supported"))
+}
+
+/// Reject path components before looking up a profile relative to the generation.
+pub fn validate_game_profile_name(name: &str) -> Result<(), ContentError> {
+    let mut bytes = name.bytes();
+    if bytes.next().is_some_and(|byte| byte.is_ascii_alphanumeric())
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+    {
+        Ok(())
+    } else {
+        Err(ContentError(FileError::InvalidProfile(name.to_owned())))
+    }
+}
+
+pub(super) fn open(folder: &Path, name: &str) -> Result<Source, ContentError> {
+    validate_game_profile_name(name)?;
+    let path = folder.join("profiles").join(format!("{name}.toml"));
+    Source::open(path).map_err(|error| match error.0 {
+        FileError::Read { path, source } if source.kind() == io::ErrorKind::NotFound => {
+            ContentError(FileError::MissingProfile {
+                path,
+                name: name.to_owned(),
+            })
+        }
+        other => ContentError(other),
+    })
+}
+
+#[derive(Default)]
+pub(super) struct GameRuleLayers {
+    experience: Option<RewardRate>,
+    common_chance: Option<RewardRate>,
+    zen_amount: Option<RewardRate>,
+    loot: LootDraft,
+}
+
+impl GameRuleLayers {
+    pub(super) fn apply_profile(&mut self, source: &Source, catalog: &ItemCatalog) -> Result<(), ContentError> {
+        let profile: Profile = source.parse()?;
+        self.apply(source, profile.rewards, profile.loot, catalog)
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        source: &Source,
+        rewards: Option<Table<RewardLayer>>,
+        loot: Option<Table<LootLayer>>,
+        catalog: &ItemCatalog,
+    ) -> Result<(), ContentError> {
+        if let Some(Table(rewards)) = rewards {
+            self.apply_rewards(source, rewards)?;
+        }
+        if let Some(Table(loot)) = loot {
+            self.loot.apply(source, loot, catalog)?;
+        }
+        Ok(())
+    }
+
+    fn apply_rewards(&mut self, source: &Source, rewards: RewardLayer) -> Result<(), ContentError> {
+        if let Some(experience) = rewards.experience.and_then(|Table(layer)| layer.monster_multiplier) {
+            self.experience = Some(RewardRate::read(source, experience, EXPERIENCE)?);
+        }
+        if let Some(Table(monsters)) = rewards.loot.and_then(|Table(layer)| layer.monsters) {
+            if let Some(chance) = monsters.common_chance_multiplier {
+                self.common_chance = Some(RewardRate::read(source, chance, COMMON_CHANCE)?);
+            }
+            if let Some(amount) = monsters.zen_amount_multiplier {
+                self.zen_amount = Some(RewardRate::read(source, amount, ZEN_AMOUNT)?);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn resolve(self, profile: &Source, catalog: &ItemCatalog) -> Result<GameRules, ContentError> {
+        let required = |rate: Option<RewardRate>, field| rate.ok_or_else(|| missing(profile, field));
+        Ok(GameRules {
+            rewards: RewardRates {
+                monster_experience_multiplier: required(self.experience, EXPERIENCE)?,
+                common_chance_multiplier: required(self.common_chance, COMMON_CHANCE)?,
+                zen_amount_multiplier: required(self.zen_amount, ZEN_AMOUNT)?,
+            },
+            loot: self.loot.resolve(profile, catalog)?,
+        })
+    }
+}
+
+/// Finite, nonnegative multiplier. Zero disables the corresponding reward.
+#[doc = "\n```compile_fail,E0423\nlet _ = content::RewardRate(-1.0);\n```"]
+#[derive(Debug, Clone, Copy)]
+pub struct RewardRate(f64);
+
+impl RewardRate {
+    fn read(source: &Source, value: Spanned<f64>, field: &str) -> Result<Self, ContentError> {
+        let rate = *value.get_ref();
+        let literal = source
+            .text
+            .get(value.span())
+            .ok_or_else(|| source.wrong(&value, format!("cannot read {field}")))?;
+        if !rate.is_finite() || rate < 0.0 {
+            let shown = display_literal(literal);
+            return Err(source.wrong(&value, format!("{field} must be finite and nonnegative, got {shown}")));
+        }
+        // A nonzero mantissa can round to signed zero before the sign check.
+        if rate == 0.0
+            && literal
+                .bytes()
+                .take_while(|byte| !matches!(byte, b'e' | b'E'))
+                .any(|byte| matches!(byte, b'1'..=b'9'))
+        {
+            let shown = display_literal(literal);
+            return Err(source.wrong(&value, format!("{field} rounds to zero, got {shown}")));
+        }
+        Ok(Self(rate))
+    }
+
+    /// Reward calculations can use the multiplier without repeating configuration checks.
+    pub fn get(self) -> f64 {
+        self.0
+    }
+}
+
+fn display_literal(literal: &str) -> String {
+    let mut escaped = literal.escape_debug();
+    // This limit only bounds the literal shown in a diagnostic.
+    let mut shown: String = escaped.by_ref().take(64).collect();
+    if escaped.next().is_some() {
+        shown.push_str("...");
+    }
+    shown
+}
+
+fn missing(profile: &Source, field: &'static str) -> ContentError {
+    ContentError(FileError::MissingRule {
+        profile: profile.path.clone(),
+        field,
+    })
+}

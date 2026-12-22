@@ -20,7 +20,7 @@ fn a_character_name_must_have_text_before_the_wire_terminator() {
 #[test]
 fn the_dark_lord_can_be_available_while_the_magic_gladiator_is_locked() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    let generation = content::load(&path).unwrap();
+    let generation = content::load_for_world(&path, "repack-1.02i", None, None).expect("season 1");
     let classes = Classes::from(&generation);
 
     assert_eq!(classes.highest_available(&[]), 4);
@@ -30,7 +30,7 @@ fn the_dark_lord_can_be_available_while_the_magic_gladiator_is_locked() {
 #[test]
 fn the_highest_class_in_the_list_must_be_enabled() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    let mut generation = content::load(&path).unwrap();
+    let mut generation = content::load_for_world(&path, "repack-1.02i", None, None).expect("season 1");
     generation.classes.retain(|class| class.key.0 == "dark_knight");
 
     assert_eq!(Classes::from(&generation).highest_available(&[]), 1);

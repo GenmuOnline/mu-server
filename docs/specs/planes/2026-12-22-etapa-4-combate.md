@@ -146,7 +146,8 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 | OpenMU, la misma cuenta | Acierto de `1 − esquive / puntería`, con 3 % como mínimo | [`AttackableExtensions.cs`](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/AttackableExtensions.cs#L939-L966) |
 | Daño base del Dark Knight | Entre fuerza / 7 y fuerza / 4 | `ObjCalCharacter.cpp:14-200` |
 | XP base de un monstruo | `(nivel + 10) × nivel / 4`, con ajuste si el jugador lo supera por más de 10 niveles y un extra al azar de hasta la mitad | `user.cpp:5380-5424` |
-| Tasa de XP y umbral de botín del repack | `AddExperience = 2500`, `ItemDropPer = 70` | `commonserver.cfg:10` y `:34` de la VM |
+| Tasas de prueba de la VM | `AddExperience = 2500`, `ItemDropPer = 70` | `commonserver.cfg:10` y `:34` de la VM |
+| Perfil inicial `repack-1.02i` | XP ×1000, umbral de botín común 30 (factor `30/70`) y Zen ×2500 independiente | [Valores confirmados por Emanuel el 2026-12-22](stage-4-monster-rewards.md#configuración-de-etapa-4) |
 | Subida de nivel | Un nivel por muerte, la XP queda en el umbral. Tope 400. 5 puntos, 7 el Magic Gladiator. Vida y maná completos | `user.cpp:3457-3499` |
 | Reaparición del personaje | 5 s | `user.cpp:1387` y `:9256` |
 | XP que pierde al morir | 0 hasta el nivel 5. 2 % del tramo del nivel hasta el 220. 1 % después. Nunca baja de nivel. Es la fila de `ApplyHeroSystem = 1`, que carga la VM. Sin él son 4, 3, 2 y 1 % | `user.cpp:4330-4382`, `commonserver.cfg:140` |
@@ -172,7 +173,7 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 | Control de velocidad de ataque | Límite de 800 ms menos 5,33 por punto de velocidad, mínimo 200 ms, tres faltas | `commonserver.cfg:102-106` de la VM |
 | XP y daño en sus paquetes | 2 bytes cada uno. El daño usa 3 bits para las marcas | `protocol.cpp:6639-6694` |
 
-**Tres cosas que la tabla deja abiertas, y que cierra la tarea 1.** Cómo muestra el cliente una XP mayor que 65.535, que con la tasa 2500 ocurre desde el primer monstruo. Si el ataque cada 1600 ms del Bull Fighter se ve cada 2000 ms por el pulso de 500 ms, como sugiere `gObjMonster.cpp:1585`. Y los códigos del cable de cada paquete: el fuente reconstruido usa `15` para el golpe y la captura trae `D7`.
+**Tres cosas que la tabla deja abiertas, y que cierra la tarea 1.** Cómo muestra el cliente una XP mayor que 65.535. Con una base de 24, el perfil inicial otorga 24.000 y la VM de prueba 60.000. Para cruzar ese límite sirve una base de 100 ([F47–F48](../evidencia/etapa-4.md#experiencia-nivel-y-puntos)). Si el ataque cada 1600 ms del Bull Fighter se ve cada 2000 ms por el pulso de 500 ms, como sugiere `gObjMonster.cpp:1585`. Y los códigos del cable de cada paquete: el fuente reconstruido usa `15` para el golpe y la captura trae `D7`.
 
 ## Casos para la revisión
 

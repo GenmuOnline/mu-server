@@ -1,2 +1,14 @@
 name = "season-1"
 protocol = "custom-1.02.09"
+
+[rewards.experience]
+monster_multiplier = 1.0
+
+[rewards.loot.monsters]
+common_chance_multiplier = 1.0
+zen_amount_multiplier = 1.0
+
+[loot]
+access = "group"
+priority_seconds = 30
+lifetime_seconds = 60
