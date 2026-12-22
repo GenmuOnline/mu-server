@@ -3,15 +3,14 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use game::items::{ItemCatalog, ItemInstance, ItemKey, OptionKind};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de};
 use toml::Spanned;
 
 use super::{Table, missing};
 use crate::{ContentError, Source, line_at};
 
 /// Who may pick up a monster drop during its priority period.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "String")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LootAccess {
     /// Only the awarded character may collect the drop until priority expires.
     Individual,
@@ -21,15 +20,14 @@ pub enum LootAccess {
     Public,
 }
 
-impl TryFrom<String> for LootAccess {
-    type Error = String;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
+impl<'de> Deserialize<'de> for LootAccess {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(input)?;
         match value.as_str() {
             "individual" => Ok(Self::Individual),
             "group" => Ok(Self::Group),
             "public" => Ok(Self::Public),
-            _ => Err(format!("expected individual, group or public, got {value:?}")),
+            _ => Err(de::Error::unknown_variant(&value, &["individual", "group", "public"])),
         }
     }
 }

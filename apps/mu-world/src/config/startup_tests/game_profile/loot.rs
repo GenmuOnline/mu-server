@@ -310,3 +310,20 @@ fn another_excellent_mask_keeps_the_excellent_lifetime() {
         super::Duration::from_secs(120)
     );
 }
+
+#[test]
+fn an_unknown_access_names_the_value_and_the_available_policies() {
+    let scratch = Scratch::new("unknown-policy");
+    let world = with_settings(example_config(), &scratch, "loot.access = 'nearby'");
+    refuses(
+        &world,
+        &[
+            "world-settings.toml:1",
+            "loot.access",
+            "unknown variant `nearby`",
+            "individual",
+            "group",
+            "public",
+        ],
+    );
+}

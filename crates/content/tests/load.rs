@@ -764,8 +764,7 @@ fn shop_entries_validate_bounds_price_and_attributes() -> io::Result<()> {
             &format!("[[shop]]\nkey = 'test'\nentries = [{{ {entry} }}]\n"),
         )?;
         let error = load_fixture(fixture.path())
-            .err()
-            .expect("valid generation")
+            .expect_err("invalid shop entry")
             .to_string();
         assert!(error.contains(expected), "{error}");
     }
