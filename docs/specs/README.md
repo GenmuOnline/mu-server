@@ -11,6 +11,7 @@
 6. [Etapa 2: entrar y caminar](planes/2026-12-16-etapa-2-entrar-y-caminar.md): plan aprobado el 2026-12-16.
 7. [Etapa 3 · Ítems y guardado](planes/2026-12-17-etapa-3-items-y-guardado.md) y [primeras referencias de 1.02i](evidencia/etapa-3.md).
 8. [Actualización y diagnóstico del listado](planes/2026-12-18-listado.md).
+9. [Etapa 4 · Combate](planes/2026-12-22-etapa-4-combate.md): plan propuesto el 2026-12-22, pendiente de aprobación. Ordena las [recompensas](planes/stage-4-monster-rewards.md) y el [botín](planes/botin-de-monstruos.md) de monstruos.
 
 ## Prioridades
 
