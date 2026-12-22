@@ -64,10 +64,13 @@ fn convert(monsters: &Path, spawns: &Path, output: &Path) -> Result<(), String> 
     let wanted: BTreeSet<_> = spawn_rows.iter().map(|spawn| spawn.number).collect();
     let catalog = parse_species(&read(monsters)?, &wanted).map_err(|error| error.in_file(monsters))?;
     let placed = render_spawns(&spawn_rows, &catalog).map_err(|error| error.in_file(spawns))?;
-    publish_all(&[
-        (output.join("monsters.toml"), render_species(&catalog)),
-        (output.join("spawns.toml"), placed),
-    ])
+    publish_all(
+        &[
+            (output.join("monsters.toml"), render_species(&catalog)),
+            (output.join("spawns.toml"), placed),
+        ],
+        |path| fs::remove_file(path),
+    )
 }
 
 // The names carry stray bytes outside UTF-8, so those are replaced rather than rejected.
@@ -357,40 +360,52 @@ fn render_spawn(row: &SpawnRow, catalog: &BTreeMap<u16, Species>) -> Result<Stri
     ))
 }
 
-// Either every output appears or none does, and nothing that already exists is touched.
-fn publish_all(files: &[(PathBuf, String)]) -> Result<(), String> {
-    let mut published: Vec<&Path> = Vec::new();
-    for (path, contents) in files {
-        if let Err(error) = write_new(path, contents) {
-            return Err(published.iter().fold(error, |error, path| remove_after(error, path)));
+// A cleanup error must not roll back just one of two completed links.
+fn publish_all(
+    files: &[(PathBuf, String)],
+    mut remove_temp: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let mut temporary = Vec::new();
+    let mut result = publish_outputs(files, &mut temporary);
+    for path in temporary {
+        if let Err(error) = remove_temp(&path) {
+            let message = format!("{}: could not remove temporary file: {error}", path.display());
+            result = Err(match result {
+                Ok(()) => message,
+                Err(previous) => format!("{previous}\n{message}"),
+            });
         }
-        published.push(path);
+    }
+    result
+}
+
+fn publish_outputs(files: &[(PathBuf, String)], temporary: &mut Vec<PathBuf>) -> Result<(), String> {
+    for (index, (path, contents)) in files.iter().enumerate() {
+        let Err(mut error) = write_new(path, contents, temporary) else {
+            continue;
+        };
+        for (published, _) in &files[..index] {
+            if let Err(removal) = fs::remove_file(published) {
+                error.push_str(&format!("\n{}: could not remove: {removal}", published.display()));
+            }
+        }
+        return Err(error);
     }
     Ok(())
 }
 
-fn remove_after(error: String, path: &Path) -> String {
-    match fs::remove_file(path) {
-        Ok(()) => error,
-        Err(removal) => format!("{error}; {}: could not remove: {removal}", path.display()),
-    }
-}
-
-fn write_new(output: &Path, contents: &str) -> Result<(), String> {
-    let (mut file, temporary) = create_temporary(output)?;
+fn write_new(output: &Path, contents: &str, temporary: &mut Vec<PathBuf>) -> Result<(), String> {
+    let (mut file, path) = create_temporary(output)?;
     let written = file.write_all(contents.as_bytes());
     drop(file);
 
     // A hard link publishes the complete file and fails if the output already exists.
-    let published = written
-        .and_then(|()| fs::hard_link(&temporary, output))
-        .map_err(|error| match error.kind() {
-            ErrorKind::AlreadyExists => format!("{}: output already exists", output.display()),
-            _ => format!("{}: {error}", output.display()),
-        });
-    let removed = fs::remove_file(&temporary)
-        .map_err(|error| format!("{}: could not remove temporary file: {error}", temporary.display()));
-    published.and(removed)
+    let result = written.and_then(|()| fs::hard_link(&path, output));
+    temporary.push(path);
+    result.map_err(|error| match error.kind() {
+        ErrorKind::AlreadyExists => format!("{}: output already exists", output.display()),
+        _ => format!("{}: {error}", output.display()),
+    })
 }
 
 fn create_temporary(output: &Path) -> Result<(fs::File, PathBuf), String> {

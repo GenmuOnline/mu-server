@@ -321,3 +321,28 @@ fn accepts_monster_zero_zero_rates_and_the_widest_values() {
     assert!(catalog.contains("item_rate = 0\nmoney_rate = 0\n"), "{catalog}");
     assert!(import.read("spawns.toml").contains("count = 65535\n"));
 }
+
+#[test]
+fn a_temporary_cleanup_error_never_splits_the_published_pair() {
+    for fail_at in [1, 2] {
+        let dir = TestDirectory::new().unwrap();
+        let files = [
+            (dir.path().join("monsters.toml"), "species".to_owned()),
+            (dir.path().join("spawns.toml"), "rows".to_owned()),
+        ];
+        let mut removals = 0;
+        let error = super::publish_all(&files, |path| {
+            removals += 1;
+            if removals == fail_at {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            fs::remove_file(path)
+        })
+        .unwrap_err();
+        assert!(error.contains("temporary file"), "{error}");
+        for (path, contents) in files {
+            assert_eq!(fs::read_to_string(path).unwrap(), contents);
+        }
+        assert_eq!(removals, 2);
+    }
+}
