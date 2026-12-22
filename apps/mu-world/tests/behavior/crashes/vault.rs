@@ -231,7 +231,6 @@ async fn insert_luck(pool: &PgPool, id: &str) {
         .unwrap();
 }
 
-// Tests of one process share the scratch folder of a label, so each operation needs its own.
 async fn start_vault_world(pool: &PgPool, label: &str, protected: bool) -> Running {
     start(
         pool,

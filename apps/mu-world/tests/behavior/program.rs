@@ -3,6 +3,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use sqlx::PgPool;
@@ -52,7 +53,9 @@ pub(super) fn spawn_updating(
     schema_updates: &str,
     config_text: impl FnOnce(SocketAddr) -> String,
 ) -> Running {
-    let scratch = std::env::temp_dir().join(format!("mu-world-program-{}-{name}", std::process::id()));
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+    let scratch = std::env::temp_dir().join(format!("mu-world-program-{}-{name}-{serial}", std::process::id()));
     fs::create_dir_all(&scratch).expect("temp dir");
     let config = scratch.join("mu-world.toml");
     let address = free_address();
@@ -141,6 +144,25 @@ pub(super) fn read_stdout(running: &mut Running) -> String {
         .read_to_string(&mut answers)
         .expect("stdout");
     answers
+}
+
+#[test]
+fn same_named_launches_keep_their_own_configuration() {
+    let first = start_with("same-name", None, REGISTRY);
+    let second = start_with("same-name", None, COUNTDOWN);
+    let first_path = first.scratch.join("mu-world.toml");
+    let second_path = second.scratch.join("mu-world.toml");
+
+    let first_config = fs::read_to_string(first_path).expect("read first configuration");
+    let second_config = fs::read_to_string(&second_path).expect("read second configuration");
+    assert!(first_config.contains(REGISTRY), "{first_config}");
+    assert!(second_config.contains(COUNTDOWN), "{second_config}");
+
+    drop(first);
+    assert_eq!(
+        fs::read_to_string(second_path).expect("reread second configuration"),
+        second_config
+    );
 }
 
 #[sqlx::test]
