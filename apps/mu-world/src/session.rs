@@ -53,14 +53,14 @@ pub(super) struct GameServices {
     moves: Option<MoveService>,
 }
 
-pub(super) struct GameRules {
+pub(super) struct SessionRules {
     moves: Option<MoveService>,
     vault_fees: VaultFees,
 }
 
 impl GameServices {
-    pub(super) fn prepare_rules(config: &Config, generation: &content::Generation) -> Result<GameRules, String> {
-        Ok(GameRules {
+    pub(super) fn prepare_rules(config: &Config, generation: &content::Generation) -> Result<SessionRules, String> {
+        Ok(SessionRules {
             moves: Self::prepare_moves(config, generation).map_err(|error| format!("/move: {error}"))?,
             vault_fees: VaultFees::prepare(&config.vaults)
                 .map_err(|error| format!("vault withdrawal fees: {error}"))?,
@@ -80,7 +80,7 @@ impl GameServices {
         generation: &content::Generation,
         database: Database,
         world: WorldHandle,
-        rules: GameRules,
+        rules: SessionRules,
     ) -> Result<Self, regex::Error> {
         Ok(Self {
             characters: crate::characters::CharacterService::new(database.clone(), generation, config)?,

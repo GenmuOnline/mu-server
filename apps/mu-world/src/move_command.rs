@@ -71,7 +71,12 @@ impl MoveService {
         if !config.travel.enabled && !config.staff.enabled {
             return Ok(None);
         }
-        let rules = Arc::new(MoveRules::prepare(config, generation)?);
+        let rules = Arc::new(MoveRules::prepare(
+            config,
+            &generation.maps,
+            &generation.map_keys,
+            &generation.classes,
+        )?);
         let command_classes = generation
             .classes
             .iter()
