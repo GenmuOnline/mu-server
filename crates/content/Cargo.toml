@@ -10,6 +10,10 @@ publish.workspace = true
 name = "import_terrain"
 test = true
 
+[[example]]
+name = "import_monsters"
+test = true
+
 [dependencies]
 game.workspace = true
 regex.workspace = true
