@@ -20,6 +20,21 @@ fn invalid_pickup_access_is_safe_to_report_without_a_source_file() {
     assert!(error.contains(r"near\u{1b}[31m\u{8}by\u{2028}"), "{error:?}");
 }
 
+#[test]
+fn a_toml_diagnostic_escapes_directly_deserialized_loot_access_once() {
+    use std::collections::BTreeMap;
+
+    let text = r#"access = "a\nb\\n\"c'd\u001B\u3164" # source-only"#;
+    let error = toml::from_str::<BTreeMap<String, content::LootAccess>>(text).expect_err("unknown access");
+    let diagnostic = content::diagnostic_toml(&error);
+    assert!(
+        diagnostic.contains(r#"unknown variant `a\nb\\n\"c\'d\u{1b}\u{3164}`"#),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.ends_with(" in `access`"), "{diagnostic}");
+    assert!(!diagnostic.contains("source-only"), "{diagnostic}");
+}
+
 const MAPS: &str = "
 step_milliseconds = 100
 max_step_milliseconds = 5000

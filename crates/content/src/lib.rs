@@ -109,7 +109,7 @@ pub fn diagnostic_path(path: &Path) -> String {
     escape_controls(&path.to_string_lossy())
 }
 
-/// Keep TOML's line and column without reproducing the untrusted source line.
+/// Omit source lines, keep available TOML context and escape raw Serde names; custom messages must quote their values.
 pub fn diagnostic_toml(error: &toml::de::Error) -> String {
     let reason = toml_reason(error.clone());
     let rendered = error.to_string();
@@ -122,7 +122,7 @@ pub fn diagnostic_toml(error: &toml::de::Error) -> String {
 }
 
 fn escape_controls(text: &str) -> String {
-    escape_text(text, false)
+    escape_text(text, Quoting::Raw)
 }
 
 fn toml_reason(mut error: toml::de::Error) -> String {
@@ -130,9 +130,11 @@ fn toml_reason(mut error: toml::de::Error) -> String {
     let rendered = error.to_string();
     let message = error.message();
     let suffix = rendered.strip_prefix(message).unwrap_or_default().trim();
-    // Serde inserts field and variant names verbatim, but string values already carry Debug quoting.
-    let raw_name = message.starts_with("unknown field `") || message.starts_with("unknown variant `");
-    let mut reason = escape_text(message, !raw_name);
+    let mut reason = if message.starts_with("unknown field `") || message.starts_with("unknown variant `") {
+        escape_controls(message)
+    } else {
+        escape_text(message, Quoting::Formatted)
+    };
     if !suffix.is_empty() {
         reason.push(' ');
         reason.push_str(&escape_controls(suffix));
@@ -140,11 +142,16 @@ fn toml_reason(mut error: toml::de::Error) -> String {
     reason
 }
 
-fn escape_text(text: &str, already_quoted: bool) -> String {
+enum Quoting {
+    Raw,
+    Formatted,
+}
+
+fn escape_text(text: &str, quoting: Quoting) -> String {
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
         match character {
-            '"' | '\\' if already_quoted => escaped.push(character),
+            '"' | '\'' | '\\' if matches!(quoting, Quoting::Formatted) => escaped.push(character),
             // Hangul fillers are invisible even though Rust treats them as printable.
             '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}' => escaped.extend(character.escape_unicode()),
             _ => escaped.extend(character.escape_debug()),

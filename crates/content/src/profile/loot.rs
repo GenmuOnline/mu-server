@@ -23,17 +23,18 @@ pub enum LootAccess {
 impl<'de> Deserialize<'de> for LootAccess {
     fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
         let value = String::deserialize(input)?;
-        Self::parse(&value)
+        // Keep the escaped name distinct from Serde's verbatim unknown variant.
+        Self::parse(&value).map_err(|error| de::Error::custom(format_args!("loot access: {error}")))
     }
 }
 
 impl LootAccess {
-    fn parse<E: de::Error>(value: &str) -> Result<Self, E> {
+    fn parse(value: &str) -> Result<Self, de::value::Error> {
         match value {
             "individual" => Ok(Self::Individual),
             "group" => Ok(Self::Group),
             "public" => Ok(Self::Public),
-            _ => Err(E::unknown_variant(
+            _ => Err(de::Error::unknown_variant(
                 &crate::escape_controls(value),
                 &["individual", "group", "public"],
             )),
@@ -187,7 +188,7 @@ impl LootDraft {
     ) -> Result<(), ContentError> {
         if let Some(name) = layer.access {
             // Report the escaped variant once, outside the TOML reader's own escaping.
-            let access = LootAccess::parse::<de::value::Error>(name.get_ref())
+            let access = LootAccess::parse(name.get_ref())
                 .map_err(|error| source.wrong(&name, format!("{error} in `loot.access`")))?;
             self.access = Some(Setting::new(
                 source,
