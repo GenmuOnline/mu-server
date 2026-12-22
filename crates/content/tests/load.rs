@@ -540,6 +540,56 @@ fn a_server_can_override_the_generations_visibility_updates() -> io::Result<()> 
 }
 
 #[test]
+fn invalid_visibility_distinguishes_a_newline_from_a_literal_backslash_n() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("world.toml", r#"visibility_update = "a\nb\\n\"c\\d""#)?;
+    let error = load_with_settings(fixture.path(), &fixture.path().join("world.toml"))
+        .expect_err("unknown visibility")
+        .to_string();
+    assert!(
+        error.contains(r#"unknown visibility_update "a\nb\\n\"c\\d", expected simultaneous or sequential"#),
+        "{error:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn mistyped_period_distinguishes_a_newline_from_a_literal_backslash_n() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("world.toml", r#"loot.priority_seconds = "a\nb\\n\"c\\d""#)?;
+    let error = load_with_settings(fixture.path(), &fixture.path().join("world.toml"))
+        .expect_err("mistyped priority")
+        .to_string();
+    assert!(
+        error.ends_with(r#"invalid type: string "a\nb\\n\"c\\d", expected u64 in `loot.priority_seconds`"#),
+        "{error:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_starter_item_error_shows_the_untrusted_key_once() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let settings = fixture.path().join("world.toml");
+    fixture.write(
+        "world.toml",
+        r#"[[class]]
+key = 'magic_gladiator'
+starter_items = [{ item = "bad\n\u001B[31m\u202E\u200B\u3164" }]"#,
+    )?;
+    let error = load_with_settings(fixture.path(), &settings)
+        .expect_err("invalid starter item")
+        .to_string();
+    let file = content::diagnostic_path(&settings);
+    let key = r"bad\n\u{1b}[31m\u{202e}\u{200b}\u{3164}";
+    assert_eq!(
+        error,
+        format!("{file}:3: magic_gladiator starter item {key}: unknown definition")
+    );
+    Ok(())
+}
+
+#[test]
 fn rejects_invalid_visibility_updates_in_map_rules() -> io::Result<()> {
     let fixture = Fixture::new()?;
     for (value, reason) in [

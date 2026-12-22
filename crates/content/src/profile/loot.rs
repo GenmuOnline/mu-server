@@ -208,10 +208,11 @@ impl LootDraft {
             self.excellent.apply(self.now, source, "loot.excellent", excellent)?;
         }
         for (key, periods) in layer.items {
-            let field = format!("loot.items.{}", crate::escape_controls(&key));
+            let shown = crate::escape_controls(&key);
+            let field = format!("loot.items.{shown}");
             let item = catalog
                 .get(&key)
-                .ok_or_else(|| source.wrong(&periods, format!("{field}: unknown catalog key {key:?}")))?;
+                .ok_or_else(|| source.wrong(&periods, format!("{field}: unknown catalog key \"{shown}\"")))?;
             self.items
                 .entry(item.key.clone())
                 .or_default()

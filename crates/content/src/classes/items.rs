@@ -6,14 +6,18 @@ use game::inventory::{CharacterSlot, Grid, Inventory, Size};
 use game::items::{ItemCatalog, ItemInstance, Requirements};
 
 use super::ClassData;
-use crate::{ContentError, StarterAddition, diagnostic_path};
+use crate::{ContentError, StarterAddition, diagnostic_path, escape_controls};
 
 impl StarterAddition {
     fn error(&self, reason: impl std::fmt::Display) -> ContentError {
         ContentError::new(
             &self.file,
             self.line,
-            format!("{} starter item {}: {reason}", self.class.0, self.item.0),
+            format!(
+                "{} starter item {}: {reason}",
+                self.class.0,
+                escape_controls(&self.item.0)
+            ),
         )
     }
 
@@ -24,7 +28,9 @@ impl StarterAddition {
             durability: self.durability.unwrap_or_default(),
             options: self.options.clone(),
         };
-        let definition = catalog.validate_instance(&item).map_err(|e| self.error(e))?;
+        let definition = catalog
+            .validate_instance(&item)
+            .map_err(|error| self.error(error.problem))?;
         let attributes = definition
             .attributes(&item, catalog.durability_rules())
             .map_err(|e| self.error(e))?;

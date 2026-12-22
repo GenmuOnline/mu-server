@@ -214,6 +214,60 @@ fn a_mistyped_period_escapes_controls_in_the_toml_path() {
 }
 
 #[test]
+fn pickup_access_exposes_all_four_hangul_fillers() {
+    let scratch = Scratch::new("access-fillers");
+    let text = r#"loot.access = "gro\u3164up\u115F\u1160\uFFA0""#;
+    let world = super::with_settings(example_config(), &scratch, text);
+    let error = world.load_generation().expect_err("unknown access").to_string();
+    assert!(
+        error.contains(r"unknown variant `gro\u{3164}up\u{115f}\u{1160}\u{ffa0}`"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn an_unknown_catalog_key_exposes_fillers_in_both_positions() {
+    let scratch = Scratch::new("key-fillers");
+    let text = r#"[loot.items."k\u3164ris\\n\""]"#;
+    let world = super::with_settings(example_config(), &scratch, text);
+    let error = world.load_generation().expect_err("unknown key").to_string();
+    let file = content::diagnostic_path(&scratch.0.join("world-settings.toml"));
+    let key = r#"k\u{3164}ris\\n\""#;
+    assert_eq!(
+        error,
+        format!(r#"{file}:1: loot.items.{key}: unknown catalog key "{key}""#)
+    );
+}
+
+#[test]
+fn a_mistyped_period_exposes_fillers_in_the_value_and_key() {
+    let scratch = Scratch::new("period-fillers");
+    let text = r#"loot.items."a\u3164\\n".priority_seconds = "b\u3164\n""#;
+    let world = super::with_settings(example_config(), &scratch, text);
+    let error = world.load_generation().expect_err("invalid period").to_string();
+    assert!(
+        error.ends_with(
+            r#"invalid type: string "b\u{3164}\n", expected u64 in `loot.items.a\u{3164}\\n.priority_seconds`"#
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn an_invalid_profile_name_exposes_fillers() {
+    let scratch = Scratch::new("name-fillers");
+    let text = without_obfuscation().replace("repack-1.02i", "rep\\u3164ack");
+    scratch.write("world.toml", &text);
+    let error = load(&scratch.0.join("world.toml"))
+        .expect_err("invalid name")
+        .to_string();
+    assert!(
+        error.contains(r#"invalid game profile name "rep\u{3164}ack""#),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn invisible_characters_in_pickup_access_are_escaped_once() {
     let scratch = Scratch::new("invisible-access");
     let text = r#"loot.access = "near\u202Eby\u200B\\test""#;

@@ -32,7 +32,8 @@ pub struct ContentError(FileError);
 #[derive(Debug, Error)]
 enum FileError {
     #[error(
-        "invalid game profile name {0:?}: start with an ASCII letter or digit, then use ASCII letters, digits or ._-"
+        "invalid game profile name \"{}\": start with an ASCII letter or digit, then use ASCII letters, digits or ._-",
+        escape_controls(.0)
     )]
     InvalidProfile(String),
     #[error("game profile {name:?} is absent from the generation ({})", diagnostic_path(.path))]
@@ -83,17 +84,9 @@ impl Source {
     }
 
     fn parse<T: DeserializeOwned>(&self) -> Result<T, ContentError> {
-        toml::from_str(&self.text).map_err(|mut error: toml::de::Error| {
+        toml::from_str(&self.text).map_err(|error: toml::de::Error| {
             let start = error.span().map_or(0, |span| span.start);
-            error.set_input(None);
-            let rendered = error.to_string();
-            let suffix = rendered.strip_prefix(error.message()).unwrap_or_default().trim();
-            let mut reason = escape_controls(error.message());
-            if !suffix.is_empty() {
-                reason.push(' ');
-                reason.push_str(&escape_controls(suffix));
-            }
-            self.error_at(start, reason)
+            self.error_at(start, toml_reason(error))
         })
     }
 
@@ -111,8 +104,48 @@ pub fn diagnostic_path(path: &Path) -> String {
     escape_controls(&path.to_string_lossy())
 }
 
+/// Keep TOML's line and column without reproducing the untrusted source line.
+pub fn diagnostic_toml(error: &toml::de::Error) -> String {
+    let reason = toml_reason(error.clone());
+    let rendered = error.to_string();
+    match rendered.lines().next() {
+        Some(location) if error.span().is_some() && location.starts_with("TOML parse error at line ") => {
+            format!("{}: {reason}", escape_controls(location))
+        }
+        _ => reason,
+    }
+}
+
 fn escape_controls(text: &str) -> String {
-    text.chars().flat_map(char::escape_debug).collect()
+    escape_text(text, false)
+}
+
+fn toml_reason(mut error: toml::de::Error) -> String {
+    error.set_input(None);
+    let rendered = error.to_string();
+    let message = error.message();
+    let suffix = rendered.strip_prefix(message).unwrap_or_default().trim();
+    // Serde inserts field and variant names verbatim, but string values already carry Debug quoting.
+    let raw_name = message.starts_with("unknown field `") || message.starts_with("unknown variant `");
+    let mut reason = escape_text(message, !raw_name);
+    if !suffix.is_empty() {
+        reason.push(' ');
+        reason.push_str(&escape_controls(suffix));
+    }
+    reason
+}
+
+fn escape_text(text: &str, already_quoted: bool) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '"' | '\\' if already_quoted => escaped.push(character),
+            // Hangul fillers are invisible even though Rust treats them as printable.
+            '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}' => escaped.extend(character.escape_unicode()),
+            _ => escaped.extend(character.escape_debug()),
+        }
+    }
+    escaped
 }
 
 fn line_at(bytes: &[u8], offset: usize) -> usize {
