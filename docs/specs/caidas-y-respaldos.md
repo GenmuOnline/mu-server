@@ -2,7 +2,7 @@
 
 2026-12-16. El usuario: hace falta un sistema que cuide los datos cuando el juego se corta por cualquier motivo, mirando cómo lo resuelven OpenMU, los emuladores de WoW y otros servidores populares.
 
-**Estado: aprobado. El usuario lo mergeó el 2026-12-16.** Las seis [decisiones](#decisiones) son suyas; la 3 vale por ahora y se reevalúa. También fijó cuánto se conserva de los respaldos y que su destino se elige. El detalle de cada punto y los demás números del punto 9 los propuso Claude y se aprobaron con el resto, sin discutirlos punto por punto: se ajustan con las pruebas. Lo que dice «ya decidido» viene del [diseño](2026-12-15-servidor-rust-design.md).
+**Estado: aprobado. El usuario lo mergeó el 2026-12-16.** Las seis [decisiones](#decisiones) son suyas. El 2026-12-21 pidió, para la base caída (decisión 3) y para los días del historial de ítems (decisión 5), la regla que usan OpenMU, los servidores populares de WoW y otros juegos afines. Esos proyectos no coinciden. Para el historial eligió ese día 30 días, configurables ([punto 8](#8-poder-reparar-a-mano)). Para la base caída eligió seguir abierto, como hasta entonces ([punto 6](#6-base-caída)). También fijó cuánto se conserva de los respaldos y que su destino se elige. El detalle de cada punto y los demás números del punto 9 los propuso Claude y se aprobaron con el resto, sin discutirlos punto por punto: se ajustan con las pruebas. Lo que dice «ya decidido» viene del [diseño](2026-12-15-servidor-rust-design.md).
 
 Citas: `om/` y `ac/` como en el [índice](README.md). `tc/` es TrinityCore, acá en `d5316bc`. `ra/` es rAthena `1c33058` (Ragnarok) y `fs/`, Forgotten Server `2beaf08` (Tibia). Salvo OpenMU, todos son GPL: ideas, nunca código.
 
@@ -114,9 +114,24 @@ Un vigilante, en otro hilo, mira si el mundo dio una vuelta. Si pasa el tiempo l
 ### 6. Base caída
 Ya decidido: se sigue jugando, sin operaciones de ítems ni zen.
 
-**Vale por ahora (decisión 3).** El usuario eligió seguir jugando y pidió reevaluarlo. Cuándo, lo propone Claude: al cerrar la etapa 3, con la prueba de frenar PostgreSQL hecha, y otra vez antes de abrir. Hay que llegar con tres datos medidos: cuánto progreso sin guardar se junta por minuto de corte, cuánto tarda en guardarse todo cuando la base vuelve, y si alguien llegó a perder algo. La otra opción sigue siendo apagarse solo tras unos intentos.
+**Reevaluado el 2026-12-21 (decisión 3).** El usuario había elegido seguir jugando «por ahora». Al cerrar la etapa 3 pidió usar la regla de OpenMU, los servidores populares de WoW y otros juegos afines. [No coinciden](evidencia/etapa-3.md#segunda-lectura-para-reevaluar-la-base-caída):
 
-Mientras tanto, se agrega:
+| Qué hacen sin base | Quiénes |
+|---|---|
+| Siguen abiertos y reintentan | OpenMU, rAthena por defecto, CMaNGOS, VMaNGOS y Forgotten Server |
+| Reintentan unos 20 s y terminan el proceso | TrinityCore y AzerothCore. En rAthena es la otra opción |
+
+**Queda seguir abierto, como hasta ahora.** Lo eligió el usuario el 2026-12-21, entre seguir abierto y apagarse como los dos de WoW; la recomendación era de Claude. Es lo que hace OpenMU y la mayoría de los leídos. Los dos de WoW se apagan «para evitar datos corruptos», según su mensaje de error. Sus escrituras no esperan respuesta, y sin base el juego avanzaría sobre cambios que no se guardaron: ese porqué es una inferencia. Acá lo que mueve ítems o zen espera la confirmación y se rechaza sin base, así que ese riesgo no está. Y apagarse es justo lo que pierde el progreso retenido.
+
+Los tres datos que pedía la reevaluación salen de [un minuto sin base con 3000 personajes](evidencia/etapa-3.md#un-minuto-sin-base-con-3000-personajes), en `df951b8`:
+
+- **Cuánto se junta:** un guardado pendiente por personaje, 3000 a los 60 s. La cantidad no crece con el corte; crece el progreso que cada uno representa.
+- **Cuánto tarda en guardarse al volver:** 9,79 s y 15,42 s, en dos corridas.
+- **Si alguien perdió algo:** ninguna de las 3000 posiciones finales.
+
+**Lo que esta regla no cubre:** si el proceso muere durante el corte, se pierde el progreso desde que empezó el corte y no solo el último minuto. Hoy eso es la posición; desde la etapa 4 será experiencia. Por eso Claude propone mirarlo otra vez antes de abrir. La otra opción sigue siendo apagarse solo tras unos intentos.
+
+Además de seguir abierto:
 
 - **El que sale queda en memoria hasta que su guardado final esté confirmado,** y su sesión sigue ocupada. Así nadie carga una copia vieja.
 - Lo pendiente de un personaje no se apila: queda un solo guardado, el más nuevo.
@@ -182,7 +197,14 @@ El usuario pidió verlo en los otros proyectos antes de fijarlo.
 Decidido (5): van los dos.
 
 - **Historial de ítems:** una fila por movimiento (creado, comerciado, tirado, levantado, destruido), escrita en la misma transacción. Sirve para contestar un reclamo y para encontrar duplicados.
-- **El historial necesita un tope,** porque crece con cada movimiento. Los dos caminos vistos están en el punto 7: borrar por antigüedad o anotar solo lo que vale. Claude propone borrar por antigüedad y anotar todo, porque un duplicado de algo barato también importa. Cuántos días, se decide en la etapa 3 midiendo cuánto crece.
+- **El historial necesita un tope,** porque crece con cada movimiento. Los dos caminos vistos están en el punto 7: borrar por antigüedad o anotar solo lo que vale. Claude propone borrar por antigüedad y anotar todo, porque un duplicado de algo barato también importa.
+- **Cuántos días (2026-12-21).** El usuario pidió la regla de OpenMU, los servidores populares de WoW y otros juegos afines. [No hay una regla común](evidencia/etapa-3.md#cuánto-conservan-otros-servidores-el-historial-de-ítems). Los que anotan en la base los movimientos de ítems o de oro (rAthena, AzerothCore, VMaNGOS) no los borran: su código no trae ese borrado. OpenMU los escribe en su registro de texto y conserva los últimos 48 archivos. Donde sí se borra por antigüedad hay dos números: 14 días para el registro general (AzerothCore y TrinityCore) y 30 días para lo que se guarda por si hay que deshacer, que son los personajes borrados (los cuatro emuladores de WoW) y los ítems borrados (AzerothCore, como valor de ejemplo). En todos, 0 significa no borrar.
+- **Quedan 30 días, configurables, con la opción de no borrar nunca.** Lo eligió el usuario el 2026-12-21, entre 30 días, 14 días y no borrar nunca; la recomendación era de Claude. Es el plazo de «por si hay que deshacer» de esos proyectos, y el que acá ya tienen los personajes borrados y su nombre reservado.
+- **Lo que sigue lo propone Claude y no se eligió punto por punto.** Lo borraría `mu-login`, que ya purga los personajes al arrancar y cada 24 horas.
+- **La procedencia queda fuera del borrado.** [`items.md`](items.md#procedencia-del-ejemplar) pide poder consultarla mientras el ejemplar exista. Si se conserva la entrada que lo creó o se guarda aparte, lo define el plan de la limpieza.
+- **Los recibos siguen al historial.** `applied_operations` crece a la par: es [casi la mitad del espacio medido](evidencia/etapa-3.md#espacio-de-historial-y-recibos-en-una-tienda). Un recibo se borra cuando pasó el mismo plazo y ya no le queda ninguna entrada. Inferido del esquema, sin probar.
+- **Cuánto ocupa:** con los 737 bytes por operación medidos en una tienda, 30 días son unos 1,8 GiB por cada operación por segundo sostenida. Es una cuenta. Falta medir la mezcla con piso, baúl y comercio.
+- **La limpieza no está programada.** Hoy nada borra el historial ni los recibos. Entra con su plan; si necesita un índice, es un cambio de esquema y se pregunta antes.
 - **Borrado suave de personajes:** quedan un tiempo antes de borrarse del todo, como en los emuladores de WoW. Si el nombre queda reservado mientras tanto se decide con el borrado, en la etapa 2.
 
 ### 9. Números iniciales
@@ -198,6 +220,7 @@ Todos salen de la configuración. Los que dicen «propuesta» no tienen otra bas
 | Cerrar la entrada con la base caída | 30 s desde la última renovación confirmada, configurable por mundo | [Elección del usuario del 2026-12-17](evidencia/etapa-3.md#cómo-responden-otros-servidores) |
 | Sesiones de un mundo que no renueva su fila | 120 s de observación con la conexión local sana | `presence.world_stale_seconds`, independiente del cierre de ingresos |
 | Personaje borrado | 30 días | AzerothCore y TrinityCore |
+| Historial de ítems y sus recibos | 30 días, o no borrar nunca | Elección del usuario (2026-12-21), entre 30 días, 14 días y no borrar. [No hay una regla común](evidencia/etapa-3.md#cuánto-conservan-otros-servidores-el-historial-de-ítems) |
 | `archive_timeout` | 60 s | La documentación de PostgreSQL sugiere «un minuto, más o menos» |
 | Respaldos de cada noche que se conservan | 7 diarios y 4 de los domingos | Propuesta de Claude, tomada por el usuario (2026-12-16) |
 | Hasta cuándo se puede volver a un minuto exacto | 7 días | Lo mismo |
@@ -237,9 +260,9 @@ Nada se programa antes de su etapa.
 |---|---|---|---|
 | 1 | Cuánta experiencia se puede perder en una caída | **1 minuto** (OpenMU): más escrituras. **5 minutos** (rAthena): menos escrituras. **10 minutos** (el original): casi gratis, pero el jugador lo nota | Hitos en el momento. Desde el 2026-12-17, primer vencimiento entre 30 y 90 s y luego cada 60 s por defecto. Se suma la demora de confirmación |
 | 2 | Qué hace el mundo ante un pánico | **Caerse y reiniciar** (WoW): simple y seguro, pero se desconectan todos. **Guardar todo antes de morir** (rAthena): pierde menos experiencia, pero puede guardar un estado roto. **Anotar el error y seguir** (OpenMU): nadie más lo nota, pero el mundo sigue con un estado dudoso | Caerse y reiniciar |
-| 3 | Qué se hace si la base sigue caída | **Seguir sin ítems hasta que vuelva** (diseño de hoy): un corte corto no se nota, pero se junta progreso sin guardar. **Apagarse solo** tras unos intentos (WoW): no se junta nada, pero un corte corto tira el mundo | Seguir, cerrar la entrada pasado un tiempo, y que apague el operador. **Por ahora: se reevalúa** (punto 6) |
+| 3 | Qué se hace si la base sigue caída | **Seguir sin ítems hasta que vuelva** (diseño de hoy): un corte corto no se nota, pero se junta progreso sin guardar. **Apagarse solo** tras unos intentos (WoW): no se junta nada, pero un corte corto tira el mundo | Seguir, cerrar la entrada pasado un tiempo, y que apague el operador. Confirmado el 2026-12-21: había pedido la regla de los otros servidores, que no coinciden, y eligió seguir abierto (punto 6) |
 | 4 | Respaldos | Las opciones A, B y C del punto 7 | A desde que entre gente; B antes de abrir. Se conserva lo que propuso Claude, con 7 días hacia atrás, y el destino se elige entre interno y un proveedor (punto 7) |
-| 5 | Historial de ítems y borrado suave | **Sí:** un reclamo se puede comprobar y un duplicado se encuentra; cuesta una tabla, una columna y espacio. **No:** menos para mantener, y un reclamo queda en la palabra del jugador | Sí a los dos |
+| 5 | Historial de ítems y borrado suave | **Sí:** un reclamo se puede comprobar y un duplicado se encuentra; cuesta una tabla, una columna y espacio. **No:** menos para mantener, y un reclamo queda en la palabra del jugador | Sí a los dos. Historial: 30 días, configurables (2026-12-21). Había pedido la regla de los otros servidores, que no tienen una común (punto 8) |
 | 6 | Los ítems que estaban en el piso cuando el mundo se cae | **Se borran:** simple, pero pierde el ítem quien lo tiró segundos antes para dárselo a otro. **Vuelven al que los tiró:** nadie pierde, pero hay que guardar quién lo tiró y resolver qué pasa si no le entra, y lo que cayó de un monstruo no tiene a quién volver | Se borran |
 
 **Falta elegir:** qué proveedor, si se usa uno. Se ve con la herramienta.
@@ -258,3 +281,4 @@ Nada se programa antes de su etapa.
 - **Tomado de nuestros documentos, sin releer el desensamblado:** lo del 1.02i, de [`servidores/dataserver.md`](servidores/dataserver.md).
 - **Deducido, sin probar:** la cuenta de 50 escrituras por segundo, y que 10 segundos no alcancen para apagar un mundo lleno.
 - **Sin medir:** ninguno de los números propuestos del punto 9.
+- **Releído el 2026-12-21, para las decisiones 3 y 5:** OpenMU `45f0e43`, AzerothCore `79f6c35`, TrinityCore `0019b10`, CMaNGOS `3d7766e`, VMaNGOS `6ac8a74`, rAthena `1c33058`, Forgotten Server `2beaf08` y L2J Server `abfde04`. Solo las partes citadas en la [evidencia](evidencia/etapa-3.md#cuánto-conservan-otros-servidores-el-historial-de-ítems), sin ejecutar ninguno. «No lo borra» sale de no encontrar el borrado en su código. De L2J no se revisó qué hace sin base.

@@ -173,6 +173,21 @@ Revisión del código público del 2026-12-17. Los proyectos usan señales y bas
 
 El valor de ejemplo coincide con los 30 s de vigencia de la lista de `mu-login`. Cada proceso usa su propio reloj. La lista se basa en la antigüedad de la fila en PostgreSQL. El cierre local se basa en la confirmación recibida por el mundo. El reemplazo del mismo número de mundo usa `takeover_seconds`. Desplazar la sesión de otro mundo requiere observarlo sin renovaciones durante `presence.world_stale_seconds` (120 s), con la conexión local sana.
 
+### Segunda lectura para reevaluar la base caída
+
+Revisión del 2026-12-21, para la [decisión 3](../caidas-y-respaldos.md#6-base-caída). Leído en el código de cada proyecto en la revisión del enlace, sin ejecutar ninguno. De L2J Server no se revisó este punto.
+
+| Proyecto | Qué hace cuando pierde la base |
+|---|---|
+| OpenMU `45f0e43` | Sigue abierto. El [ingreso](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/PlayerActions/LoginAction.cs#L144-L171) responde error de conexión. El [guardado periódico](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/PlugIns/PeriodicSaveProgressPlugIn.cs#L40-L66) anota el error y sigue. [Tirar](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/PlayerActions/Items/DropItemAction.cs#L96-L113) y [comerciar](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/TradeExchange.cs#L163-L211) se cancelan si no se pudo escribir. [Al salir](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameServer/GameServer.cs#L648-L662) se pierde el progreso, con un pendiente para anotarlo. No cierra la entrada por tiempo ni se apaga. |
+| [TrinityCore `0019b10`](https://github.com/TrinityCore/TrinityCore/blob/0019b10a14ec14dba1517db044893c8422f61b8c/src/server/database/Database/MySQLConnection.cpp#L527-L587) y [AzerothCore `79f6c35`](https://github.com/azerothcore/azerothcore-wotlk/blob/79f6c35656c522201b538c6f7e8a286e8a412654/src/server/database/Database/MySQLConnection.cpp#L618-L687) | Cuando una consulta encuentra la conexión perdida, reintentan conectar cinco veces con 3 s de pausa. Si no vuelve, esperan 10 s y terminan el proceso «para evitar datos corruptos». |
+| [CMaNGOS `3d7766e`](https://github.com/cmangos/mangos-wotlk/blob/3d7766e20d9758472590646126d3b7a1fe727245/src/shared/Database/DatabaseMysql.cpp#L176-L262) | La consulta fallida se anota y se descarta, y el mundo sigue. No se encontró reconexión ni apagado. |
+| [VMaNGOS `6ac8a74`](https://github.com/vmangos/core/blob/6ac8a74f11dbb246c2a2a53d67ebc37ea56b129e/src/shared/Database/DatabaseMysql.cpp#L153-L236) | Un intento de reconexión por cada consulta fallida. Si falla, la consulta se descarta y el mundo sigue. |
+| rAthena `1c33058` | [Por defecto](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/conf/inter_athena.conf#L79-L85) reintenta sin límite. La otra opción [apaga el servidor](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/src/common/sql.cpp#L960-L973) tras los intentos configurados. |
+| [Forgotten Server `2beaf08`](https://github.com/otland/forgottenserver/blob/2beaf08038b49bd4b428bd53a2cffa80279253a9/src/database.cpp#L61-L79) | Fuera de una transacción, reconecta cada segundo y sin límite, mientras quien pidió la consulta espera. |
+
+Son dos familias. Cinco proyectos siguen abiertos, aunque CMaNGOS y VMaNGOS pierden en silencio lo que no pudieron escribir y OpenMU pierde el progreso de quien sale. TrinityCore y AzerothCore prefieren terminar el proceso unos 22 s después de la consulta que lo nota: cuatro pausas de 3 s y los 10 s finales, más lo que tarde cada intento. Ninguno cierra la entrada por tiempo como `registry.close_after_seconds`.
+
 ### Pruebas de corte y retorno
 
 - En `cargo test --locked -p mu-world --test behavior admission::` se bloquea la renovación antes de que tome la fila. Con renovaciones cada segundo y cierre a los 3 s, tanto el cliente que vio el formulario antes del corte como el que conecta después reciben aviso y resultado 7 al intentar entrar. Otro jugador puede caminar. Tras la renovación y la comprobación de posiciones se permite entrar. Durante la cuenta regresiva de apagado la renovación deja el mundo cerrado.
@@ -316,6 +331,30 @@ Se usó `pg_total_relation_size` después de cargar la cuenta y el inventario de
 | Total | 49.152 B | 417.792 B | 368.640 B |
 
 El total incluye los índices. En esta muestra representa 737,28 bytes por operación. Con un ritmo hipotético de 10 operaciones por segundo, serían aproximadamente 607,5 MiB por día para esas dos tablas. La muestra empezó con las tablas vacías y el tamaño creció en bloques de PostgreSQL. Queda medir la mezcla de operaciones con piso, baúl y comercio antes de decidir la retención.
+
+### Cuánto conservan otros servidores el historial de ítems
+
+Revisión del 2026-12-21, para fijar los días del [historial](../caidas-y-respaldos.md#8-poder-reparar-a-mano). Leído en el código de cada proyecto en la revisión del enlace. «No se encontró que la borre» significa que su código no tiene ese borrado.
+
+| Proyecto | Dónde anota los movimientos de ítems | Cuánto lo conserva |
+|---|---|---|
+| OpenMU `45f0e43` | Sin tabla. Una línea en el registro de texto, por ejemplo [al tirar](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/PlayerActions/Items/DropItemAction.cs#L121) | [Un archivo por día, que se corta a los 4 MiB, y solo los últimos 48](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/Startup/appsettings.json#L26-L36). Es un tope por [cantidad de archivos](https://github.com/serilog/serilog/blob/main/src/Serilog.Sinks.File/README.md#rolling-policies), no por días |
+| AzerothCore `79f6c35` | [`log_money`](https://github.com/azerothcore/azerothcore-wotlk/blob/79f6c35656c522201b538c6f7e8a286e8a412654/src/server/game/Handlers/TradeHandler.cpp#L632-L642): solo el oro, desde 10 monedas de oro, en comercio, correo, banco del gremio y subasta. Aparte, [`recovery_item`](https://github.com/azerothcore/azerothcore-wotlk/blob/79f6c35656c522201b538c6f7e8a286e8a412654/src/server/apps/worldserver/worldserver.conf.dist#L2852) para ítems borrados o vendidos, apagado por defecto | `log_money`: no se encontró que la borre. `recovery_item`: [nunca por defecto, 30 días como valor de ejemplo](https://github.com/azerothcore/azerothcore-wotlk/blob/79f6c35656c522201b538c6f7e8a286e8a412654/src/server/apps/worldserver/worldserver.conf.dist#L2898-L2904) |
+| VMaNGOS `6ac8a74` | [`logs_trade` y `logs_transactions`](https://github.com/vmangos/core/blob/6ac8a74f11dbb246c2a2a53d67ebc37ea56b129e/src/game/World.cpp#L3124-L3158), en una base aparte y [apagadas por defecto](https://github.com/vmangos/core/blob/6ac8a74f11dbb246c2a2a53d67ebc37ea56b129e/src/mangosd/mangosd.conf.dist.in#L891-L892). También un archivo `Trades.log` | No se encontró que las borre |
+| rAthena `1c33058` | [`picklog`](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/conf/log_athena.conf#L44-L74): por defecto, todos los movimientos de todos los ítems | No se encontró que la borre. Deja [filtrar qué se anota](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/conf/log_athena.conf#L49-L84) |
+| L2J Server `abfde04` | [Un archivo](https://bitbucket.org/l2jserver/l2j-server-game/src/abfde0490ac52a2106e884b7242c0276c44cdf76/src/main/resources/log4j2.xml#lines-42:48), [apagado por defecto](https://bitbucket.org/l2jserver/l2j-server-game/src/abfde0490ac52a2106e884b7242c0276c44cdf76/src/main/resources/config/general.properties#lines-121) | Corta el archivo a los 100 MB. No tiene regla para borrar los anteriores |
+| TrinityCore `0019b10` y CMaNGOS `3d7766e` | No se encontró una tabla de movimientos de ítems | |
+
+Dónde sí borran por antigüedad, en otras tablas:
+
+| Plazo | Qué | Quiénes |
+|---|---|---|
+| 14 días | La tabla `logs`, el registro general en la base. Se limpia cada 10 minutos | [AzerothCore](https://github.com/azerothcore/azerothcore-wotlk/blob/79f6c35656c522201b538c6f7e8a286e8a412654/src/server/apps/worldserver/worldserver.conf.dist#L614-L629) y [TrinityCore](https://github.com/TrinityCore/TrinityCore/blob/0019b10a14ec14dba1517db044893c8422f61b8c/src/server/worldserver/worldserver.conf.dist#L471-L486) |
+| 30 días | Personajes borrados | [AzerothCore](https://github.com/azerothcore/azerothcore-wotlk/blob/79f6c35656c522201b538c6f7e8a286e8a412654/src/server/apps/worldserver/worldserver.conf.dist#L1992), [TrinityCore](https://github.com/TrinityCore/TrinityCore/blob/0019b10a14ec14dba1517db044893c8422f61b8c/src/server/worldserver/worldserver.conf.dist#L3269), [CMaNGOS](https://github.com/cmangos/mangos-wotlk/blob/3d7766e20d9758472590646126d3b7a1fe727245/src/mangosd/mangosd.conf.dist.in#L2007) y [VMaNGOS](https://github.com/vmangos/core/blob/6ac8a74f11dbb246c2a2a53d67ebc37ea56b129e/src/mangosd/mangosd.conf.dist.in#L3123) |
+| 30 días y 1000 MB | El archivo de paquetes de las cuentas en observación | [OpenMU](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/Network/Analyzer/Archive/NetworkObservationOptions.cs#L24-L37) |
+| Las últimas 25 entradas | El registro del banco de cada gremio | [AzerothCore](https://github.com/azerothcore/azerothcore-wotlk/blob/79f6c35656c522201b538c6f7e8a286e8a412654/src/server/apps/worldserver/worldserver.conf.dist#L3752-L3759) y [TrinityCore](https://github.com/TrinityCore/TrinityCore/blob/0019b10a14ec14dba1517db044893c8422f61b8c/src/server/worldserver/worldserver.conf.dist#L1214) |
+
+En los plazos por antigüedad, 0 significa no borrar. No hay una regla común de días para un historial de ítems: quien lo guarda en la base lo deja crecer, y limpiarlo queda en manos del operador.
 
 ### Reinicio de PostgreSQL durante una salida
 
