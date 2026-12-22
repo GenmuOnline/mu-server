@@ -177,7 +177,7 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 
 - Para comprobar cómo muestra el cliente una XP mayor que 65.535 sirve una base de 100. Con una base de 24, el perfil inicial da 24.000 y la tasa del archivo de prueba de la VM da 60.000 ([F47–F48](../evidencia/etapa-4.md#experiencia-nivel-y-puntos)).
 - Para el Bull Fighter, [F08](../evidencia/etapa-4.md#monstruos-tiempos-y-contribuciones) deduce 2000 ms entre decisiones de ataque: el plazo de 1600 ms se cumple al cuarto pulso regular de 500 ms si el blanco sigue en alcance y no hay demoras ni interrupciones. Queda pendiente medir el intervalo entre daños.
-- Para el golpe, el fuente reconstruido usa `15` y la captura trae `D7`. Los códigos de cada paquete se detallan en la [evidencia del cable](../evidencia/etapa-4.md#paquetes).
+- El fuente reconstruido usa `15` para el pedido de golpe y el envío de daño. En la captura, el pedido llega como `A4` y el daño sale como `D7` (P02–P03).
 
 ## Casos para la revisión
 
