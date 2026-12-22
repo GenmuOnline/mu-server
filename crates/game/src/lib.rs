@@ -2,6 +2,7 @@
 #![deny(missing_docs)]
 
 mod cell;
+mod dice;
 mod ground;
 pub mod inventory;
 pub mod items;
@@ -15,6 +16,7 @@ mod walk;
 mod world;
 
 pub use cell::{Cell, Direction};
+pub use dice::Dice;
 pub use ground::GroundIndex;
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 pub use npc::{Npc, NpcKind};

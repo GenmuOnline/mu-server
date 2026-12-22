@@ -9,6 +9,7 @@ use game::World;
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
 use crate::config::Config;
+use crate::dice::SystemDice;
 use crate::profile::items::{Item, inventory_bytes};
 use crate::world_thread::shop::ShopSnapshot;
 use crate::world_thread::{ToWorld, WorldHandle, WorldLimits, spawn_world_with_shops};
@@ -22,6 +23,7 @@ pub(super) struct Simulation {
 
 impl Simulation {
     pub fn start(config: &Config, generation: &mut Generation) -> std::io::Result<Self> {
+        let dice = SystemDice::from_system()?;
         let mut world = World::with_visibility(std::mem::take(&mut generation.maps), generation.visibility_update);
         if !world.set_npcs(std::mem::take(&mut generation.npcs)) {
             return Err(std::io::Error::new(
@@ -42,7 +44,7 @@ impl Simulation {
             trade_invite_duration: Duration::from_secs(config.limits.trade_invite_seconds.get()),
         };
         let shops = shop_packets(generation)?;
-        let (handle, thread) = spawn_world_with_shops(world, limits, shops)?;
+        let (handle, thread) = spawn_world_with_shops(world, limits, shops, dice)?;
         let turn_milliseconds = config.limits.turn_milliseconds.get();
         let every = Duration::from_millis(turn_milliseconds);
         let watchdog_seconds = config.supervision.watchdog_seconds.get();
@@ -98,8 +100,9 @@ mod tests {
     #[tokio::test]
     async fn dropping_the_program_stops_the_world_even_if_the_clock_was_live() {
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mu-world.example.toml");
-        let config = config::load(&file).unwrap();
-        let simulation = Simulation::start(&config, &mut config.load_generation().unwrap()).unwrap();
+        let config = config::load(&file).expect("the example configuration should load");
+        let mut generation = config.load_generation().expect("the example generation should load");
+        let simulation = Simulation::start(&config, &mut generation).expect("the simulation should start");
         let mut count = simulation.handle.subscribe_player_count();
         drop(simulation);
         let closed = tokio::time::timeout(Duration::from_secs(2), count.changed()).await;

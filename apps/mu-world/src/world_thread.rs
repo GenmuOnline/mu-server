@@ -11,6 +11,7 @@ use runtime::Outbox;
 use storage::{VaultPosition, VaultSummary};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
+use crate::dice::SystemDice;
 pub use crate::presence::{TradeLink, TradeReservation};
 use crate::session::PlayerSlot;
 
@@ -461,13 +462,14 @@ impl WorldHandle {
 }
 
 pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldHandle, JoinHandle<()>)> {
-    spawn_world_with_shops(world, limits, BTreeMap::new())
+    spawn_world_with_shops(world, limits, BTreeMap::new(), SystemDice::from_system()?)
 }
 
 pub(crate) fn spawn_world_with_shops(
     world: World,
     limits: WorldLimits,
     shops: BTreeMap<String, Arc<ShopSnapshot>>,
+    dice: SystemDice,
 ) -> std::io::Result<(WorldHandle, JoinHandle<()>)> {
     let (inbox, receiver) = mpsc::unbounded_channel();
     let (active_names, names) = watch::channel(Vec::new());
@@ -492,6 +494,7 @@ pub(crate) fn spawn_world_with_shops(
         handling,
         completion,
         world,
+        dice,
         limits,
         shops,
         movements,
@@ -778,6 +781,7 @@ struct Simulation {
     completion: watch::Sender<(Instant, Option<Duration>)>,
     handling: watch::Sender<&'static str>,
     world: World,
+    dice: SystemDice,
     limits: WorldLimits,
     shops: BTreeMap<String, Arc<ShopSnapshot>>,
     movements: Arc<MovementSlots>,
@@ -1455,7 +1459,7 @@ impl Simulation {
         let mut closed_interactions = Vec::new();
         let mut lost_npcs = Vec::new();
         let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
-        self.world.advance(self.now, &mut facts);
+        self.world.advance(self.now, &mut self.dice, &mut facts);
         collect_npc_losses(&facts, &mut lost_npcs);
         deliveries.queue(&self.world, facts, None);
         for (player, mut movements) in std::mem::take(&mut self.pending) {

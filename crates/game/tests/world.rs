@@ -1,11 +1,12 @@
 //! Movement and visibility as observed through world facts.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use game::{
-    Arrival, Cell, ClassKey, Direction, EnterError, Fact, Location, MapNumber, MapRules, Path, PlayerId, RelocateError,
-    Sighting, Terrain, VisibilityUpdate, World,
+    Arrival, Cell, ClassKey, Dice, Direction, EnterError, Fact, Location, MapNumber, MapRules, Path, PlayerId,
+    RelocateError, Sighting, Terrain, VisibilityUpdate, World,
 };
 use proptest::prelude::{Just, proptest};
 use proptest::prop_oneof;
@@ -16,6 +17,14 @@ use Direction::{East, North, NorthEast, NorthWest, South, SouthEast, SouthWest, 
 const MAP: MapNumber = MapNumber(0);
 const OTHER_MAP: MapNumber = MapNumber(1);
 const STEP: Duration = Duration::from_millis(10);
+
+struct NoRolls;
+
+impl Dice for NoRolls {
+    fn roll(&mut self, sides: NonZeroU32) -> u32 {
+        panic!("unexpected roll with {sides} sides during a world turn");
+    }
+}
 
 fn cell(x: u8, y: u8) -> Cell {
     Cell { x, y }
@@ -86,6 +95,17 @@ fn test_path() -> Path {
 }
 
 #[test]
+fn walking_a_player_does_not_roll_the_dice() {
+    let mut world = world(2, &[]);
+    let player = enter(&mut world, "Walker", cell(9, 10));
+    start_walk(&mut world, player, East, Duration::ZERO);
+
+    world.advance(STEP, &mut NoRolls, &mut Vec::new());
+
+    assert_eq!(world.where_is(player), Some((MAP, cell(10, 10))));
+}
+
+#[test]
 fn ground_interaction_uses_the_authoritative_map_cell_and_terrain() {
     let mut world = World::new(BTreeMap::from([
         (MAP, rules(3, &[(cell(11, 10), 0x04), (cell(10, 11), 0x08)])),
@@ -113,7 +133,7 @@ fn pickup_distance_uses_the_last_completed_step() {
         &mut Vec::new(),
     );
     assert!(!world.can_pick_up_at(player, MAP, cell(13, 10)));
-    world.advance(STEP, &mut Vec::new());
+    world.advance(STEP, &mut NoRolls, &mut Vec::new());
     assert!(world.can_pick_up_at(player, MAP, cell(13, 10)));
 }
 
@@ -136,7 +156,7 @@ fn confirmed_ground_items_follow_the_viewport() {
     );
     facts.clear();
     world.walk(observer, path(cell(14, 10), [West], West), Duration::ZERO, &mut facts);
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
     assert!(facts.iter().any(
         |fact| matches!(fact, Fact::GroundAppeared { to, items, new: false } if *to == observer && items[0].key == key)
     ));
@@ -257,7 +277,7 @@ fn a_standing_turn_does_not_cancel_an_active_walk() {
 
     assert!(facts.is_empty());
     assert_eq!(world.facing(player), Some(East));
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
     assert_eq!(world.where_is(player), Some((MAP, cell(11, 10))));
 }
 
@@ -291,7 +311,7 @@ fn relocation_keeps_the_player_id_and_rebuilds_visibility_on_the_destination_map
             &mut facts,
         )
         .unwrap();
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
 
     assert_eq!(world.where_is(player), Some((OTHER_MAP, destination)));
     assert_eq!(world.facing(player), Some(North));
@@ -317,7 +337,7 @@ fn relocation_keeps_the_player_id_and_rebuilds_visibility_on_the_destination_map
         ]
     );
     start_walk(&mut world, player, West, STEP);
-    world.advance(STEP * 2, &mut Vec::new());
+    world.advance(STEP * 2, &mut NoRolls, &mut Vec::new());
     assert_eq!(world.where_is(player), Some((OTHER_MAP, cell(19, 20))));
 }
 
@@ -402,7 +422,7 @@ fn rejected_relocations_leave_the_player_and_pending_walk_in_place() {
         assert_eq!(world.sightings(player), [sighting(observer, "Observer", start)]);
         assert!(facts.is_empty());
     }
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
     assert_eq!(world.where_is(player), Some((MAP, cell(11, 10))));
 }
 
@@ -468,7 +488,7 @@ fn a_walk_is_told_to_the_walker_and_to_whoever_sees_it() {
 
     let mut facts = Vec::new();
     world.walk(walker, test_path(), Duration::ZERO, &mut facts);
-    world.advance(STEP * 3, &mut facts);
+    world.advance(STEP * 3, &mut NoRolls, &mut facts);
 
     assert_eq!(facts.len(), 2);
     for to in [walker, observer] {
@@ -487,11 +507,11 @@ fn the_position_advances_one_cell_per_step_time() {
     let player = enter(&mut world, "Walker", test_path().from);
     let mut facts = Vec::new();
     world.walk(player, test_path(), Duration::ZERO, &mut facts);
-    world.advance(STEP - Duration::from_nanos(1), &mut facts);
+    world.advance(STEP - Duration::from_nanos(1), &mut NoRolls, &mut facts);
     assert_eq!(world.where_is(player), Some((MAP, cell(0xB6, 0x73))));
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
     assert_eq!(world.where_is(player), Some((MAP, cell(0xB5, 0x73))));
-    world.advance(STEP * 3, &mut facts);
+    world.advance(STEP * 3, &mut NoRolls, &mut facts);
     assert_eq!(world.where_is(player), Some((MAP, cell(0xB3, 0x74))));
 }
 
@@ -503,7 +523,7 @@ fn a_sighting_during_a_walk_shows_the_latest_step_direction_and_final_target() {
     let target = cell(0xB3, 0x74);
 
     world.walk(walker, test_path(), Duration::ZERO, &mut facts);
-    world.advance(STEP * 2, &mut facts);
+    world.advance(STEP * 2, &mut NoRolls, &mut facts);
     assert_eq!(
         facts,
         vec![Fact::Walking {
@@ -536,7 +556,7 @@ fn walking_into_view_makes_both_appear_and_out_of_it_disappear() {
     world.walk(walker, path(cell(14, 10), [East; 4], East), Duration::ZERO, &mut facts);
     facts.clear();
 
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
     assert_eq!(facts.len(), 2);
     let mut walker_sighting = sighting(walker, "Walker", cell(15, 10));
     walker_sighting.target = cell(18, 10);
@@ -551,7 +571,7 @@ fn walking_into_view_makes_both_appear_and_out_of_it_disappear() {
     }));
 
     facts.clear();
-    world.advance(STEP * 4, &mut facts);
+    world.advance(STEP * 4, &mut NoRolls, &mut facts);
     assert_eq!(facts.len(), 2);
     assert!(facts.contains(&Fact::Disappeared {
         to: observer,
@@ -578,7 +598,7 @@ fn equal_deadline_steps_keep_out_of_view_players_out_regardless_of_entry_order()
         start_walk(&mut world, right, East, Duration::ZERO);
 
         let mut facts = Vec::new();
-        world.advance(STEP, &mut facts);
+        world.advance(STEP, &mut NoRolls, &mut facts);
 
         assert_eq!(world.where_is(left), Some((MAP, cell(11, 10))));
         assert_eq!(world.where_is(right), Some((MAP, cell(13, 10))));
@@ -595,7 +615,7 @@ fn sequential_visibility_reports_a_transient_sighting_between_equal_deadline_ste
     start_walk(&mut world, right, East, Duration::ZERO);
 
     let mut facts = Vec::new();
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
 
     assert_transient_eastward_sightings(&facts, left, right);
 }
@@ -609,7 +629,7 @@ fn players_who_enter_each_others_view_with_equal_deadlines_appear_once_each() {
     start_walk(&mut world, right, West, Duration::ZERO);
 
     let mut facts = Vec::new();
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
 
     assert_eq!(facts.len(), 2);
     assert!(facts.contains(&Fact::Appeared {
@@ -637,7 +657,7 @@ fn players_who_leave_each_others_view_with_equal_deadlines_disappear_once_each()
     start_walk(&mut world, right, East, Duration::ZERO);
 
     let mut facts = Vec::new();
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
 
     assert_eq!(facts.len(), 2);
     assert!(facts.contains(&Fact::Disappeared {
@@ -659,7 +679,7 @@ fn a_late_advance_reports_a_visibility_change_between_distinct_deadlines() {
     start_walk(&mut world, right, East, STEP / 2);
 
     let mut facts = Vec::new();
-    world.advance(STEP * 2, &mut facts);
+    world.advance(STEP * 2, &mut NoRolls, &mut facts);
 
     assert_transient_eastward_sightings(&facts, left, right);
 }
@@ -708,7 +728,7 @@ fn a_path_through_a_blocked_cell_is_refused_and_nobody_sees_it() {
 
     let mut facts = Vec::new();
     world.walk(walker, path(from, [East; 3], East), Duration::ZERO, &mut facts);
-    world.advance(STEP * 3, &mut facts);
+    world.advance(STEP * 3, &mut NoRolls, &mut facts);
     assert_eq!(
         facts,
         vec![Fact::WalkRefused {
@@ -795,7 +815,7 @@ fn a_valid_offset_changes_visibility_before_announcing_the_walk_from_the_reporte
     });
     assert!(expected_walks.iter().all(|fact| walking.contains(fact)));
 
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
     assert_eq!(world.where_is(walker), Some((MAP, target)));
 }
 
@@ -850,9 +870,9 @@ fn a_new_path_replaces_the_one_in_progress() {
     let walker = enter(&mut world, "Walker", cell(10, 10));
     let mut facts = Vec::new();
     world.walk(walker, path(cell(10, 10), [East; 3], East), Duration::ZERO, &mut facts);
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
     world.walk(walker, path(cell(11, 10), [South], South), STEP, &mut facts);
-    world.advance(STEP * 3, &mut facts);
+    world.advance(STEP * 3, &mut NoRolls, &mut facts);
     assert_eq!(world.where_is(walker), Some((MAP, cell(11, 11))));
 }
 
@@ -897,11 +917,11 @@ fn a_refused_replacement_cancels_the_path_in_progress() {
         enter(&mut world, "Far", cell(50, 10));
         let mut facts = Vec::new();
         world.walk(walker, path(from, [East; 2], North), Duration::ZERO, &mut facts);
-        world.advance(STEP, &mut facts);
+        world.advance(STEP, &mut NoRolls, &mut facts);
         facts.clear();
 
         world.walk(walker, path(stopped_at, [South], South), STEP, &mut facts);
-        world.advance(STEP * 2, &mut facts);
+        world.advance(STEP * 2, &mut NoRolls, &mut facts);
 
         assert_eq!(
             facts,
@@ -960,7 +980,7 @@ fn a_path_longer_than_the_limit_is_refused() {
             Duration::ZERO,
             &mut facts,
         );
-        world.advance(STEP * 15, &mut facts);
+        world.advance(STEP * 15, &mut NoRolls, &mut facts);
 
         assert_eq!(
             facts,
@@ -984,7 +1004,7 @@ fn a_turn_in_place_replaces_a_walk_and_announces_the_current_cell() {
     facts.clear();
 
     world.walk(walker, path(cell(11, 10), [], North), Duration::ZERO, &mut facts);
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
 
     assert_eq!(world.where_is(walker), Some((MAP, from)));
     assert_eq!(facts.len(), 2);
@@ -1018,7 +1038,7 @@ fn assert_turn_refused(blocked: Cell) {
     facts.clear();
 
     world.walk(walker, path(cell(12, 10), [], North), Duration::ZERO, &mut facts);
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
 
     assert_eq!(
         facts,
@@ -1090,7 +1110,7 @@ fn an_old_id_does_nothing_once_its_slot_was_reused() {
 
     world.walk(old, path(cell(10, 10), [East], East), Duration::ZERO, &mut facts);
     world.leave(old, &mut facts);
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
     assert!(facts.is_empty());
     assert_eq!(world.where_is(old), None);
     assert_eq!(world.where_is(new), Some((MAP, cell(10, 10))));
@@ -1148,7 +1168,7 @@ fn a_safe_zone_is_reported_at_the_current_cell() {
     let mut facts = Vec::new();
     world.walk(player, path(from, [East], East), Duration::ZERO, &mut facts);
     assert!(!world.is_in_a_safe_zone(player));
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
     assert!(world.is_in_a_safe_zone(player));
     world.leave(player, &mut facts);
     assert!(!world.is_in_a_safe_zone(player));
@@ -1181,7 +1201,7 @@ proptest! {
             world.walk(player, path(reported, steps, East), now, &mut facts);
             for _ in 0..=step_count {
                 now += STEP;
-                world.advance(now, &mut facts);
+                world.advance(now, &mut NoRolls, &mut facts);
                 let (_, current) = world.where_is(player).unwrap();
                 proptest::prop_assert_ne!(current, cell(3, 2));
                 proptest::prop_assert_ne!(current, cell(2, 3));
@@ -1200,9 +1220,9 @@ fn the_last_step_keeps_the_facing_announced_to_other_players() {
         Duration::ZERO,
         &mut Vec::new(),
     );
-    world.advance(STEP, &mut Vec::new());
+    world.advance(STEP, &mut NoRolls, &mut Vec::new());
     assert_eq!(world.facing(walker), Some(East));
-    world.advance(STEP * 2, &mut Vec::new());
+    world.advance(STEP * 2, &mut NoRolls, &mut Vec::new());
     assert_eq!(world.facing(walker), Some(West));
 }
 
@@ -1219,7 +1239,7 @@ fn a_diagonal_step_at_the_corner_reports_the_lost_then_gained_players_in_id_orde
         start_walk(&mut world, walker, SouthEast, Duration::ZERO);
         let mut facts = Vec::new();
 
-        world.advance(STEP, &mut facts);
+        world.advance(STEP, &mut NoRolls, &mut facts);
 
         let moved = Sighting {
             facing: SouthEast,
@@ -1271,7 +1291,7 @@ fn simultaneous_walkers_report_a_shared_cell_only_once_with_zero_view_radius() {
     start_walk(&mut world, right, West, Duration::ZERO);
     let mut facts = Vec::new();
 
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
 
     assert_eq!(
         facts,
@@ -1352,7 +1372,7 @@ fn the_largest_radius_keeps_players_in_view_across_opposite_corners() {
         Duration::ZERO,
         &mut facts,
     );
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
 
     assert_eq!(
         facts,
@@ -1417,11 +1437,11 @@ proptest! {
                 check_views(&world, radius, &mut views, &mut facts);
                 if advance {
                     now += STEP;
-                    world.advance(now, &mut facts);
+                    world.advance(now, &mut NoRolls, &mut facts);
                     check_views(&world, radius, &mut views, &mut facts);
                 }
             }
-            world.advance(Duration::MAX, &mut facts);
+            world.advance(Duration::MAX, &mut NoRolls, &mut facts);
             check_views(&world, radius, &mut views, &mut facts);
         }
     }
@@ -1527,7 +1547,7 @@ fn measure_walks(mut world: World, mode: VisibilityUpdate, crowd: &[(PlayerId, C
             let walk = start.elapsed();
             now += STEP;
             let start = Instant::now();
-            world.advance(now, &mut facts);
+            world.advance(now, &mut NoRolls, &mut facts);
             let advance = start.elapsed();
             println!(
                 "{mode:?} movers={} round={round} walk={walk:?} announcements={announcements} \
@@ -1544,7 +1564,7 @@ fn measure_walks(mut world: World, mode: VisibilityUpdate, crowd: &[(PlayerId, C
                 start_walk(&mut world, player, West, now);
             }
             now += STEP;
-            world.advance(now, &mut facts);
+            world.advance(now, &mut NoRolls, &mut facts);
             facts.clear();
         }
     }
@@ -1572,7 +1592,7 @@ fn stationary_npc_enters_and_leaves_a_players_view() {
     );
     facts.clear();
     world.walk(player, path(cell(10, 10), [West], West), Duration::ZERO, &mut facts);
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
     assert!(
         facts
             .iter()
@@ -1596,7 +1616,7 @@ fn walking_out_of_npc_interaction_range_reports_the_loss() {
     let player = enter(&mut world, "Tester", cell(15, 10));
     let mut facts = Vec::new();
     world.walk(player, path(cell(15, 10), [East], East), Duration::ZERO, &mut facts);
-    world.advance(STEP, &mut facts);
+    world.advance(STEP, &mut NoRolls, &mut facts);
     assert!(
         facts
             .iter()

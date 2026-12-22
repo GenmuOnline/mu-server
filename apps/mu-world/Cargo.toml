@@ -18,6 +18,7 @@ muna = { git = "https://github.com/GenmuOnline/MUna", rev = "2df7c165f3d41c5821d
 protocol.workspace = true
 obfuscation = { workspace = true, optional = true }
 config.workspace = true
+rand.workspace = true
 regex-syntax = "0.8"
 regex.workspace = true
 runtime = { workspace = true, features = ["screen"] }
