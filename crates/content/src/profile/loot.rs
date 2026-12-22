@@ -23,12 +23,19 @@ pub enum LootAccess {
 impl<'de> Deserialize<'de> for LootAccess {
     fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
         let value = String::deserialize(input)?;
-        match value.as_str() {
+        // Keep the escaped name distinct from Serde's verbatim unknown variant.
+        Self::parse(&value).map_err(|error| de::Error::custom(format_args!("loot access: {error}")))
+    }
+}
+
+impl LootAccess {
+    fn parse(value: &str) -> Result<Self, de::value::Error> {
+        match value {
             "individual" => Ok(Self::Individual),
             "group" => Ok(Self::Group),
             "public" => Ok(Self::Public),
             _ => Err(de::Error::unknown_variant(
-                &crate::escape_controls(&value),
+                &crate::escape_controls(value),
                 &["individual", "group", "public"],
             )),
         }
@@ -95,7 +102,7 @@ struct LootVariants {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LootLayer {
-    access: Option<Spanned<LootAccess>>,
+    access: Option<Spanned<String>>,
     priority_seconds: Option<Spanned<u64>>,
     lifetime_seconds: Option<Spanned<u64>>,
     excellent: Option<Table<PeriodLayer>>,
@@ -110,12 +117,24 @@ struct PeriodLayer {
     lifetime_seconds: Option<Spanned<u64>>,
 }
 
-#[derive(Default)]
 pub(super) struct LootDraft {
+    now: Instant,
     access: Option<Setting<LootAccess>>,
     general: PeriodDraft,
     excellent: PeriodDraft,
     items: BTreeMap<ItemKey, PeriodDraft>,
+}
+
+impl Default for LootDraft {
+    fn default() -> Self {
+        Self {
+            now: Instant::now(),
+            access: None,
+            general: PeriodDraft::default(),
+            excellent: PeriodDraft::default(),
+            items: BTreeMap::new(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -156,7 +175,7 @@ impl<T> Setting<T> {
     }
 
     fn origin(&self) -> String {
-        format!("{}:{} {}", self.path.display(), self.line, self.field)
+        format!("{}:{} {}", crate::diagnostic_path(&self.path), self.line, self.field)
     }
 }
 
@@ -167,10 +186,18 @@ impl LootDraft {
         layer: LootLayer,
         catalog: &ItemCatalog,
     ) -> Result<(), ContentError> {
-        if let Some(access) = layer.access {
-            self.access = Some(Setting::new(source, access, "loot.access".to_owned()));
+        if let Some(name) = layer.access {
+            // Report the escaped variant once, outside the TOML reader's own escaping.
+            let access = LootAccess::parse(name.get_ref())
+                .map_err(|error| source.wrong(&name, format!("{error} in `loot.access`")))?;
+            self.access = Some(Setting::new(
+                source,
+                Spanned::new(name.span(), access),
+                "loot.access".to_owned(),
+            ));
         }
         self.general.apply(
+            self.now,
             source,
             "loot",
             PeriodLayer {
@@ -179,17 +206,18 @@ impl LootDraft {
             },
         )?;
         if let Some(Table(excellent)) = layer.excellent {
-            self.excellent.apply(source, "loot.excellent", excellent)?;
+            self.excellent.apply(self.now, source, "loot.excellent", excellent)?;
         }
         for (key, periods) in layer.items {
-            let field = format!("loot.items.{}", key.escape_debug());
+            let shown = crate::escape_controls(&key);
+            let field = format!("loot.items.{shown}");
             let item = catalog
                 .get(&key)
-                .ok_or_else(|| source.wrong(&periods, format!("{field}: unknown catalog key {key:?}")))?;
+                .ok_or_else(|| source.wrong(&periods, format!("{field}: unknown catalog key \"{shown}\"")))?;
             self.items
                 .entry(item.key.clone())
                 .or_default()
-                .apply(source, &field, periods.into_inner().0)?;
+                .apply(self.now, source, &field, periods.into_inner().0)?;
         }
         Ok(())
     }
@@ -247,12 +275,17 @@ impl LootPolicy {
 }
 
 impl PeriodDraft {
-    fn apply(&mut self, source: &Source, field: &str, layer: PeriodLayer) -> Result<(), ContentError> {
+    fn apply(&mut self, now: Instant, source: &Source, field: &str, layer: PeriodLayer) -> Result<(), ContentError> {
         if let Some(priority) = layer.priority_seconds {
-            self.priority = Some(checked_period(source, priority, format!("{field}.priority_seconds"))?);
+            self.priority = Some(checked_period(
+                now,
+                source,
+                priority,
+                format!("{field}.priority_seconds"),
+            )?);
         }
         if let Some(lifetime) = layer.lifetime_seconds {
-            let setting = checked_period(source, lifetime, format!("{field}.lifetime_seconds"))?;
+            let setting = checked_period(now, source, lifetime, format!("{field}.lifetime_seconds"))?;
             if setting.value == 0 {
                 return Err(setting.error("must be positive, got 0"));
             }
@@ -262,10 +295,15 @@ impl PeriodDraft {
     }
 }
 
-fn checked_period(source: &Source, seconds: Spanned<u64>, field: String) -> Result<Setting<u64>, ContentError> {
+fn checked_period(
+    now: Instant,
+    source: &Source,
+    seconds: Spanned<u64>,
+    field: String,
+) -> Result<Setting<u64>, ContentError> {
     let setting = Setting::new(source, seconds, field);
     let duration = Duration::from_secs(setting.value);
-    if Instant::now().checked_add(duration.saturating_mul(2)).is_none() {
+    if now.checked_add(duration.saturating_mul(2)).is_none() {
         return Err(setting.error(&format!(
             "exceeds the clock's supported duration, got {}",
             setting.value
@@ -306,5 +344,45 @@ impl<'a> Periods<'a> {
             priority: Duration::from_secs(priority),
             lifetime: Duration::from_secs(lifetime),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lifetime_must_fit_twice_from_the_load_instant() {
+        check_boundary("lifetime_seconds");
+    }
+
+    #[test]
+    fn a_priority_must_fit_twice_from_the_load_instant() {
+        check_boundary("priority_seconds");
+    }
+
+    fn check_boundary(field: &str) {
+        let mut last = Instant::now();
+        for bit in (0..u64::BITS).rev() {
+            if let Some(later) = last.checked_add(Duration::from_secs(1 << bit)) {
+                last = later;
+            }
+        }
+        let now = last - Duration::from_secs(60);
+        assert!(now.checked_add(Duration::from_secs(31)).is_some());
+        let check = |seconds| {
+            let source = Source {
+                path: "profile.toml".into(),
+                text: format!("{field} = {seconds}"),
+            };
+            let layer = source.parse().expect("valid period");
+            PeriodDraft::default().apply(now, &source, "loot", layer)
+        };
+        check(30).expect("two 30-second periods fit");
+        let error = check(31).expect_err("31 seconds fit once but not twice");
+        assert_eq!(
+            error.to_string(),
+            format!("profile.toml:1: loot.{field} exceeds the clock's supported duration, got 31")
+        );
     }
 }

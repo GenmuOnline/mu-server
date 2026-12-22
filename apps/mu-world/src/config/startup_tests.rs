@@ -13,6 +13,73 @@ fn rejected_change(original: &str, replacement: &str) -> String {
 }
 
 #[test]
+fn debugging_a_world_parse_failure_keeps_the_document_private() {
+    let scratch = Scratch::new("debug-config");
+    let text = "[world]\nid = 'bad\u{3164}id' # document-only-marker\u{115f}\n";
+    scratch.write("world's.toml", text);
+    let path = scratch.0.join("world's.toml");
+    let problem = parse(text).expect_err("invalid world id");
+    let error = load(&path).expect_err("invalid world file");
+    let start = crate::program::StartError::from(error);
+    for diagnostic in [format!("{problem:?}"), format!("{start:?}"), format!("{start:#?}")] {
+        assert!(
+            diagnostic.contains(r"bad\u{3164}id")
+                && !diagnostic.contains("document-only-marker")
+                && !diagnostic.contains(['\u{115f}', '\u{3164}']),
+            "{diagnostic:?}"
+        );
+    }
+    assert!(format!("{start:?}").contains(r"world\'s.toml: TOML parse error at line 2, column 6"));
+}
+
+#[test]
+fn a_duplicate_world_key_identifies_only_the_rejected_segment() {
+    let scratch = Scratch::new("duplicate-world-key");
+    scratch.write("world.toml", "[world]\nid = 0\n  id = 1 # world-source-only");
+    let path = scratch.0.join("world.toml");
+    let file = content::diagnostic_path(&path);
+    let error = load(&path).expect_err("duplicate world id");
+    assert_eq!(
+        error.to_string(),
+        format!("{file}: TOML parse error at line 3, column 3: duplicate key `id`")
+    );
+}
+
+#[test]
+fn an_unlocated_world_error_keeps_the_file_and_reason() {
+    let scratch = Scratch::new("deep-world-key");
+    let key = ["level"; 81].join(".");
+    scratch.write("world.toml", &format!("[world]\nid = 0\nname = 'Main'\n{key} = 1"));
+    let path = scratch.0.join("world.toml");
+    let file = content::diagnostic_path(&path);
+    let error = load(&path).expect_err("too many dotted key segments");
+    assert_eq!(error.to_string(), format!("{file}: recursion limit"));
+}
+
+#[test]
+fn a_world_parse_error_reports_the_location_and_escaped_key() {
+    let scratch = Scratch::new("world-key");
+    scratch.write(
+        "world.toml",
+        "[world]\n\"bad\\u001B[31m\u{202e}\u{200b}\\u3164\\\\n\" = 1",
+    );
+    let path = scratch.0.join("world.toml");
+    let error = load(&path).expect_err("unknown world key").to_string();
+    let file = content::diagnostic_path(&path);
+    let key = r"bad\u{1b}[31m\u{202e}\u{200b}\u{3164}\\n";
+    assert!(
+        error.starts_with(&format!(
+            "{file}: TOML parse error at line 2, column 1: unknown field `{key}`"
+        )),
+        "{error:?}"
+    );
+    assert!(
+        !error.contains(char::is_control) && !error.contains(['\u{202e}', '\u{200b}', '\u{3164}']),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn rejects_a_text_encoding_it_does_not_know() {
     let error = rejected_change("windows-1252", "latin1");
     assert!(error.contains("unsupported text encoding") && error.contains("latin1"));
@@ -483,7 +550,7 @@ fn assert_vault_fee_startup_error(path: &std::path::Path, memory_bytes: usize, r
         .err()
         .expect("a bad vault fee module must prevent startup");
     assert!(error.contains("vault withdrawal fees"), "{error}");
-    assert!(error.contains(&path.display().to_string()), "{error}");
+    assert!(error.contains(&content::diagnostic_path(path)), "{error}");
     assert!(error.contains(reason), "{error}");
 }
 

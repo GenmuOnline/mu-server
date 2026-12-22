@@ -1,5 +1,6 @@
 //! The configuration file: read and checked as a whole.
 
+use std::fmt;
 use std::net::SocketAddr;
 use std::num::{NonZeroU32, NonZeroU64};
 use std::path::{Path, PathBuf};
@@ -290,19 +291,28 @@ fn check_notice(field: &'static str, text: String, encoding: TextEncoding) -> Re
 }
 
 /// What is wrong with the configuration, and in which file.
-#[derive(Debug, thiserror::Error)]
-#[error("{}: {problem}", path.display())]
-pub struct ConfigError {
-    path: PathBuf,
-    problem: ConfigProblem,
+#[derive(thiserror::Error)]
+#[error("{0}")]
+pub struct ConfigError(String);
+
+impl ConfigError {
+    fn new(path: &Path, problem: impl fmt::Display) -> Self {
+        Self(format!("{}: {problem}", content::diagnostic_path(path)))
+    }
 }
 
-#[derive(Debug, thiserror::Error)]
+impl fmt::Debug for ConfigError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, formatter)
+    }
+}
+
+#[derive(thiserror::Error)]
 pub enum ConfigProblem {
     #[error("cannot read it: {0}")]
     Read(#[source] std::io::Error),
-    #[error(transparent)]
-    Parse(#[from] toml::de::Error),
+    #[error("{}", content::diagnostic_toml(.0))]
+    Parse(toml::de::Error),
     #[error("world.id is {0}: a world number is 0 or more")]
     NegativeWorldId(i16),
     #[error("world.name is empty")]
@@ -361,18 +371,26 @@ pub enum ConfigProblem {
     ClockDuration { field: &'static str },
 }
 
-impl ConfigProblem {
-    fn in_file(self, path: &Path) -> ConfigError {
-        ConfigError {
-            path: path.to_owned(),
-            problem: self,
-        }
+// TOML's Debug includes the entire document, even comments.
+impl fmt::Debug for ConfigProblem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, formatter)
+    }
+}
+
+// Keep the original span without exposing the unsanitized excerpt as an error source.
+impl From<toml::de::Error> for ConfigProblem {
+    fn from(error: toml::de::Error) -> Self {
+        Self::Parse(error)
     }
 }
 
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
-    let text = std::fs::read_to_string(path).map_err(|error| ConfigProblem::Read(error).in_file(path))?;
-    let mut config = parse(&text).map_err(|problem| problem.in_file(path))?;
+    let text = std::fs::read_to_string(path).map_err(|error| ConfigError::new(path, ConfigProblem::Read(error)))?;
+    let mut config = parse(&text).map_err(|problem| match problem {
+        ConfigProblem::Parse(error) => ConfigError::new(path, content::diagnostic_toml_in(&error, &text)),
+        other => ConfigError::new(path, other),
+    })?;
     config.config_file = Some(path.to_owned());
     if let Some(directory) = path.parent() {
         config.world.generation = directory.join(config.world.generation);

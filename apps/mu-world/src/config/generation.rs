@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use content::Generation;
+use content::{Generation, diagnostic_path};
 use protocol::profiles::custom_1_02_09::{MAX_CHARACTER_NAME_BYTES, MAX_CHARACTER_SLOTS, NAME};
 
 use super::Config;
@@ -12,13 +12,13 @@ pub enum GenerationError {
     Content(#[from] content::ContentError),
     #[error(
         "{prefix}world.game_profile: {source}",
-        prefix = .config_file.as_ref().map(|path| format!("{}: ", path.display())).unwrap_or_default()
+        prefix = .config_file.as_ref().map(|path| format!("{}: ", diagnostic_path(path))).unwrap_or_default()
     )]
     MissingProfile {
         config_file: Option<PathBuf>,
         source: content::ContentError,
     },
-    #[error("{}: {problem}", path.display())]
+    #[error("{}: {problem}", diagnostic_path(.path))]
     Incompatible { path: PathBuf, problem: ProfileProblem },
 }
 
@@ -41,7 +41,7 @@ pub enum ProfileProblem {
     Class(String),
     #[error(
         "class {class:?} has invalid starting equipment{settings}: {reason}",
-        settings = .settings.as_ref().map(|path| format!(" with world settings {}", path.display())).unwrap_or_default()
+        settings = .settings.as_ref().map(|path| format!(" with world settings {}", diagnostic_path(path))).unwrap_or_default()
     )]
     Starter {
         class: String,
