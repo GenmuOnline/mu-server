@@ -158,10 +158,18 @@ impl Terminal {
     }
 
     pub(super) fn expect_successful_exit(&mut self) {
+        self.expect_exit(true);
+    }
+
+    pub(super) fn expect_failed_exit(&mut self) {
+        self.expect_exit(false);
+    }
+
+    fn expect_exit(&mut self, success: bool) {
         let deadline = Instant::now() + WAIT;
         loop {
             if let Some(status) = self.child.try_wait().expect("check exit status") {
-                assert!(status.success(), "server exited with {status}");
+                assert_eq!(status.success(), success, "server exited with {status}");
                 return;
             }
             let remaining = deadline.saturating_duration_since(Instant::now());

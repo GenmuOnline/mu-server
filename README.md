@@ -146,7 +146,7 @@ sqlx migrate info --source crates/storage/migrations
 sqlx migrate run --source crates/storage/migrations
 ```
 
-The running server requires PostgreSQL. At startup the world applies pending migrations, announces itself as closed, clears sessions from its previous run and verifies it still owns the world number. Then it opens the game port and updates the listing. It reports changes to the player count and renews its row every `registry.renew_seconds`. A TCP greeting alone counts as zero players.
+The running server requires PostgreSQL. A new, empty database is installed without asking. If an existing database has pending migrations, the world lists them and asks `Apply 2 pending migrations to "mu"? (y/n)`; only `y` applies them, and anything else stops the program with the database untouched. Without a terminal (a service, CI) it does not start and says which migrations are pending. Set `schema_updates = "apply"` in `[database]` to update without asking. At startup the world then announces itself as closed, clears sessions from its previous run and verifies it still owns the world number. Then it opens the game port and updates the listing. It reports changes to the player count and renews its row every `registry.renew_seconds`. A TCP greeting alone counts as zero players.
 
 Run one process per world number. If another process renewed the same number within `registry.takeover_seconds`, the new one waits. A process that loses ownership stops. Keep `takeover_seconds` equal to `mu-login`'s `seen_within_seconds`. A refused announcement stops startup. A failed renewal appears in `status` while the world retries.
 
@@ -225,7 +225,7 @@ docker compose up -d --build
 docker compose logs mu-login mu-world
 ```
 
-Use `docker compose attach mu-world` or `docker compose attach mu-login` to open the console. Press Ctrl+P then Ctrl+Q to detach. Both services restart on exit. Use `docker compose stop mu-world` to keep the world stopped. Compose allows 90 seconds for it to shut down.
+Use `docker compose attach mu-world` or `docker compose attach mu-login` to open the console. After an upgrade that adds migrations, each service waits for a `y` there (see `docker compose logs`); set `schema_updates = "apply"` in its `[database]` to skip the question. Press Ctrl+P then Ctrl+Q to detach. Both services restart on exit. Use `docker compose stop mu-world` to keep the world stopped. Compose allows 90 seconds for it to shut down.
 
 The ports in `client.listen` must match the published container ports. The world reads `config/` and `generations/` through read-only mounts. Both containers run as UID 65532. On a host with restrictive file permissions, grant that user read access to the files and search access to their directories. To keep log files, mount a writable volume at the configured log directory.
 

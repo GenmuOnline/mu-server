@@ -64,6 +64,8 @@ pub enum StartError {
     DatabaseAddressMissing { variable: String },
     #[error("the database is not ready: {0}")]
     Database(#[from] StorageError),
+    #[error("the database schema is not ready: {0}")]
+    Schema(#[from] ::config::SchemaUpdateError),
     #[error("the item catalog cannot be used with the shared database: {0}")]
     InventoryCatalog(#[from] storage::InventoryCatalogError),
     #[error("the world cannot be announced: {0}")]
@@ -248,7 +250,7 @@ async fn open_database(config: &Config) -> Result<Database, StartError> {
         variable: variable.clone(),
     })?;
     let database = Database::connect(&url, PoolLimits::from(&config.database)).await?;
-    database.migrate().await?;
+    ::config::bring_up_to_date(&database, config.database.schema_updates, ::config::When::AtStart).await?;
     Ok(database)
 }
 
