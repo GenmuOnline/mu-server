@@ -10,9 +10,12 @@ use crate::profile::items::{ItemWireError, creation_equipment};
 pub enum GenerationError {
     #[error(transparent)]
     Content(#[from] content::ContentError),
-    #[error("{}: world.game_profile: {source}", config_file.display())]
+    #[error(
+        "{prefix}world.game_profile: {source}",
+        prefix = .config_file.as_ref().map(|path| format!("{}: ", path.display())).unwrap_or_default()
+    )]
     MissingProfile {
-        config_file: PathBuf,
+        config_file: Option<PathBuf>,
         source: content::ContentError,
     },
     #[error("{}: {problem}", path.display())]

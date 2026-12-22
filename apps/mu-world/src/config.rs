@@ -43,7 +43,8 @@ pub(crate) use startup_tests::config_with_bundled_vault_fee;
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(skip)]
-    config_file: PathBuf,
+    config_file: Option<PathBuf>,
+    #[serde(deserialize_with = "world_table")]
     pub world: WorldConfig,
     pub client: ClientConfig,
     #[serde(default)]
@@ -87,6 +88,24 @@ pub struct WorldConfig {
     pub required_vip: Option<String>,
     #[serde(default = "default_ground_item_lifetime")]
     pub ground_item_lifetime_seconds: NonZeroU64,
+}
+
+fn world_table<'de, D: Deserializer<'de>>(input: D) -> Result<WorldConfig, D::Error> {
+    struct WorldTable;
+
+    impl<'de> de::Visitor<'de> for WorldTable {
+        type Value = WorldConfig;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a [world] table")
+        }
+
+        fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<WorldConfig, A::Error> {
+            WorldConfig::deserialize(de::value::MapAccessDeserializer::new(map))
+        }
+    }
+
+    input.deserialize_map(WorldTable)
 }
 
 fn default_ground_item_lifetime() -> NonZeroU64 {
@@ -354,7 +373,7 @@ impl ConfigProblem {
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
     let text = std::fs::read_to_string(path).map_err(|error| ConfigProblem::Read(error).in_file(path))?;
     let mut config = parse(&text).map_err(|problem| problem.in_file(path))?;
-    config.config_file = path.to_owned();
+    config.config_file = Some(path.to_owned());
     if let Some(directory) = path.parent() {
         config.world.generation = directory.join(config.world.generation);
         config.world.content_settings = config.world.content_settings.map(|settings| directory.join(settings));

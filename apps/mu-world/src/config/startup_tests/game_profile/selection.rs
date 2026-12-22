@@ -3,6 +3,39 @@ use super::{
 };
 
 #[test]
+fn a_world_list_cannot_hide_a_conflicting_profile() {
+    let scratch = Scratch::new("positional-world");
+    scratch.write(
+        "server.toml",
+        r#"world = [
+            0, "Main", "192.0.2.10", 1000, true,
+            "../generations/season-1", "repack-1.02i",
+            "content.example.toml", "vip.toml", "gold", 120,
+            { game_profile = "absent" }
+        ]
+        [client]
+        listen = "192.0.2.10:55901""#,
+    );
+    let Err(error) = load(&scratch.0.join("server.toml")) else {
+        panic!("positional world accepted");
+    };
+    let error = error.to_string();
+    assert!(error.contains("server.toml") && error.contains("[world]"), "{error}");
+}
+
+#[test]
+fn a_missing_profile_without_a_config_file_starts_with_the_field() {
+    let text = without_obfuscation().replace("repack-1.02i", "absent");
+    let mut world: super::Config = toml::from_str(&text).expect("inline configuration");
+    world.world.generation = example_config().world.generation;
+    let error = world.load_generation().expect_err("absent profile").to_string();
+    assert!(
+        error.starts_with("world.game_profile: ") && error.contains("profiles/absent.toml"),
+        "{error}"
+    );
+}
+
+#[test]
 fn rejects_a_whitespace_only_profile() {
     invalid_name("blank-profile", "   ");
 }
