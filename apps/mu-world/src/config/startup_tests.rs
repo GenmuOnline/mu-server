@@ -33,6 +33,30 @@ fn debugging_a_world_parse_failure_keeps_the_document_private() {
 }
 
 #[test]
+fn a_duplicate_world_key_identifies_only_the_rejected_segment() {
+    let scratch = Scratch::new("duplicate-world-key");
+    scratch.write("world.toml", "[world]\nid = 0\n  id = 1 # world-source-only");
+    let path = scratch.0.join("world.toml");
+    let file = content::diagnostic_path(&path);
+    let error = load(&path).expect_err("duplicate world id");
+    assert_eq!(
+        error.to_string(),
+        format!("{file}: TOML parse error at line 3, column 3: duplicate key `id`")
+    );
+}
+
+#[test]
+fn an_unlocated_world_error_keeps_the_file_and_reason() {
+    let scratch = Scratch::new("deep-world-key");
+    let key = ["level"; 81].join(".");
+    scratch.write("world.toml", &format!("[world]\nid = 0\nname = 'Main'\n{key} = 1"));
+    let path = scratch.0.join("world.toml");
+    let file = content::diagnostic_path(&path);
+    let error = load(&path).expect_err("too many dotted key segments");
+    assert_eq!(error.to_string(), format!("{file}: recursion limit"));
+}
+
+#[test]
 fn a_world_parse_error_reports_the_location_and_escaped_key() {
     let scratch = Scratch::new("world-key");
     scratch.write(

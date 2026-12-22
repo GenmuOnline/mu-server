@@ -86,12 +86,16 @@ impl Source {
     }
 
     fn parse<T: DeserializeOwned>(&self) -> Result<T, ContentError> {
-        toml::from_str(&self.text).map_err(|error: toml::de::Error| match error.span() {
-            Some(span) => self.error_at(span.start, toml_reason(error)),
-            None => ContentError(FileError::Unlocated {
-                path: self.path.clone(),
-                reason: toml_reason(error),
-            }),
+        toml::from_str(&self.text).map_err(|error: toml::de::Error| {
+            let span = error.span();
+            let reason = toml_reason(error, &self.text);
+            match span {
+                Some(span) => self.error_at(span.start, reason),
+                None => ContentError(FileError::Unlocated {
+                    path: self.path.clone(),
+                    reason,
+                }),
+            }
         })
     }
 
@@ -109,9 +113,14 @@ pub fn diagnostic_path(path: &Path) -> String {
     escape_controls(&path.to_string_lossy())
 }
 
-/// Omit source lines, keep available TOML context and escape raw Serde names; custom messages must quote their values.
+/// Keep available TOML locations and key paths without excerpts; only Serde's unknown fields and variants use raw names.
 pub fn diagnostic_toml(error: &toml::de::Error) -> String {
-    let reason = toml_reason(error.clone());
+    diagnostic_toml_in(error, "")
+}
+
+/// Like [`diagnostic_toml`], using the original document to name a duplicate key when TOML omits its path.
+pub fn diagnostic_toml_in(error: &toml::de::Error, document: &str) -> String {
+    let reason = toml_reason(error.clone(), document);
     let rendered = error.to_string();
     match rendered.lines().next() {
         Some(location) if error.span().is_some() && location.starts_with("TOML parse error at line ") => {
@@ -125,7 +134,7 @@ fn escape_controls(text: &str) -> String {
     escape_text(text, Quoting::Raw)
 }
 
-fn toml_reason(mut error: toml::de::Error) -> String {
+fn toml_reason(mut error: toml::de::Error, document: &str) -> String {
     error.set_input(None);
     let rendered = error.to_string();
     let message = error.message();
@@ -138,6 +147,11 @@ fn toml_reason(mut error: toml::de::Error) -> String {
     if !suffix.is_empty() {
         reason.push(' ');
         reason.push_str(&escape_controls(suffix));
+    } else if message == "duplicate key"
+        && let Some(key) = error.span().and_then(|span| document.get(span))
+        && !key.is_empty()
+    {
+        reason.push_str(&format!(" `{}`", escape_controls(key)));
     }
     reason
 }

@@ -75,6 +75,23 @@ fn load_with_settings(folder: &Path, settings: &Path) -> Result<Generation, Cont
 }
 
 #[test]
+fn a_duplicate_profile_key_escapes_only_its_original_spelling() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let profile = "profiles/fixture.toml";
+    fixture.write(
+        profile,
+        "[loot]\n\"na\u{3164}me\" = 10\n\"na\u{3164}me\" = 'value-only' # profile-source-only",
+    )?;
+    let error = load_fixture(fixture.path()).expect_err("duplicate profile key");
+    let path = content::diagnostic_path(&fixture.path().join(profile));
+    assert_eq!(
+        error.to_string(),
+        format!(r#"{path}:3: duplicate key `\"na\u{{3164}}me\"`"#)
+    );
+    Ok(())
+}
+
+#[test]
 fn a_profile_error_without_a_position_does_not_blame_the_first_line() -> io::Result<()> {
     let fixture = Fixture::new()?;
     let profile = "profiles/fixture.toml";

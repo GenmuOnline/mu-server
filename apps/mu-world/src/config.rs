@@ -292,10 +292,13 @@ fn check_notice(field: &'static str, text: String, encoding: TextEncoding) -> Re
 
 /// What is wrong with the configuration, and in which file.
 #[derive(thiserror::Error)]
-#[error("{}: {problem}", content::diagnostic_path(.path))]
-pub struct ConfigError {
-    path: PathBuf,
-    problem: ConfigProblem,
+#[error("{0}")]
+pub struct ConfigError(String);
+
+impl ConfigError {
+    fn new(path: &Path, problem: impl fmt::Display) -> Self {
+        Self(format!("{}: {problem}", content::diagnostic_path(path)))
+    }
 }
 
 impl fmt::Debug for ConfigError {
@@ -382,18 +385,12 @@ impl From<toml::de::Error> for ConfigProblem {
     }
 }
 
-impl ConfigProblem {
-    fn in_file(self, path: &Path) -> ConfigError {
-        ConfigError {
-            path: path.to_owned(),
-            problem: self,
-        }
-    }
-}
-
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
-    let text = std::fs::read_to_string(path).map_err(|error| ConfigProblem::Read(error).in_file(path))?;
-    let mut config = parse(&text).map_err(|problem| problem.in_file(path))?;
+    let text = std::fs::read_to_string(path).map_err(|error| ConfigError::new(path, ConfigProblem::Read(error)))?;
+    let mut config = parse(&text).map_err(|problem| match problem {
+        ConfigProblem::Parse(error) => ConfigError::new(path, content::diagnostic_toml_in(&error, &text)),
+        other => ConfigError::new(path, other),
+    })?;
     config.config_file = Some(path.to_owned());
     if let Some(directory) = path.parent() {
         config.world.generation = directory.join(config.world.generation);
