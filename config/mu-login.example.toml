@@ -43,3 +43,9 @@ schema_updates = "ask"           # "ask" waits for a y on a terminal before upda
 per_account = 5                  # match the generation's character limit in mu-world
 retention_days = 30              # keep deleted characters and reserve their names for this long
 purge_interval_seconds = 86400   # purge at startup and every 24 hours
+
+[item_history]
+retention_days = 30              # keep the record of what happened to each item this long; 0 never deletes it
+purge_interval_seconds = 86400   # clean at startup and every 24 hours
+batch_rows = 1000                # rows read at a time, so a large backlog never holds the database
+batch_pause_milliseconds = 100   # wait between batches so the game and the saves keep their share

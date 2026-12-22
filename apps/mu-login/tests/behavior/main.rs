@@ -9,6 +9,8 @@ mod console;
 #[cfg(test)]
 mod conversation;
 #[cfg(test)]
+mod item_history;
+#[cfg(test)]
 mod limits;
 #[cfg(test)]
 mod program;

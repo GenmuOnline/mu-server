@@ -17,6 +17,7 @@ use crate::characters;
 use crate::command::{self, Command};
 use crate::config::{self, ClientConfig, Config, ConfigError};
 use crate::directory::Directory;
+use crate::item_history;
 use crate::listing::ListingRules;
 use crate::refresh;
 use crate::reload;
@@ -83,12 +84,16 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let server = tokio::spawn(start_serving(&program, listener, receiver, shutdown.clone()));
     let refresher = start_refreshing(&program, shutdown.clone());
     let purger = start_purging(&program, shutdown.clone());
+    let cleaner = start_cleaning(&program, shutdown.clone());
     let mut lines = console.start();
     let reason = program.wait_for_the_end(&mut lines).await;
     stop(reason, &shutdown, server).await;
     let _ = refresher.await;
     if let Some(purger) = purger {
         let _ = purger.await;
+    }
+    if let Some(cleaner) = cleaner {
+        let _ = cleaner.await;
     }
     announce_stopped();
     lines.close();
@@ -209,6 +214,16 @@ fn start_purging(program: &Program, shutdown: CancellationToken) -> Option<JoinH
     Some(tokio::spawn(async move {
         let _ = shutdown
             .run_until_cancelled(characters::keep_purging(&store, settings))
+            .await;
+    }))
+}
+
+fn start_cleaning(program: &Program, shutdown: CancellationToken) -> Option<JoinHandle<()>> {
+    let store = program.store.clone()?;
+    let settings = program.config.item_history;
+    Some(tokio::spawn(async move {
+        let _ = shutdown
+            .run_until_cancelled(item_history::keep_cleaning(&store, settings))
             .await;
     }))
 }

@@ -6,6 +6,7 @@ mod characters;
 mod database;
 mod error;
 mod ground;
+mod item_history;
 mod items;
 mod operations;
 mod roles;
@@ -24,6 +25,7 @@ pub use characters::{
 pub use database::{Database, PendingMigration, PoolLimits, SchemaState};
 pub use error::StorageError;
 pub use ground::{GroundExpiry, GroundItem, GroundLocation, GroundOperation, GroundReconciliation, GroundTransfer};
+pub use item_history::{ItemHistoryCursor, ItemHistoryStep};
 pub use items::{ItemId, ItemSlot, NewItem, StoredInventory, StoredItem, StoredItemOption};
 pub use operations::{
     InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,
