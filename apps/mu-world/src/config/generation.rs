@@ -121,7 +121,7 @@ impl Config {
         }
         for class in &generation.classes {
             let items = class.starter_items.iter().map(|(&slot, item)| (slot, item));
-            let equipment = crate::character_inventory::equipment(&generation.items, items);
+            let equipment = crate::character_inventory::equipment(generation.items(), items);
             equipment
                 .map_err(ItemWireError::from)
                 .and_then(|pieces| creation_equipment(&pieces))

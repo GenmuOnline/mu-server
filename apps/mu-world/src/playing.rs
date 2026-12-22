@@ -103,7 +103,7 @@ impl PlayingService {
             database,
             world,
             intro: Arc::new(EntryPackets::new(generation)),
-            catalog: Arc::new(generation.items.clone()),
+            catalog: Arc::new(generation.items().clone()),
             walk_receive_interval: generation.walk_receive_interval,
             database_timeout: Duration::from_secs(config.database.acquire_seconds.get()),
             trade_offer_zen_max: config.limits.trade_offer_zen_max,

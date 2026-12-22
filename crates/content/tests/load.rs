@@ -563,9 +563,9 @@ fn a_world_cannot_grant_an_item_only_defined_by_another_generation() {
     let other = load_for_server(fixture.path(), &settings).unwrap();
     let instance = &other.classes[0].starter_items[&12];
     assert_eq!(instance.durability, 7);
-    let definition = other.items.validate_instance(instance).unwrap();
+    let definition = other.items().validate_instance(instance).expect("valid catalog entry");
     assert_eq!((definition.client.group, definition.client.number), (8, 3));
-    assert!(other.items.from_client(13, 20, 2).is_none());
+    assert!(other.items().from_client(13, 20, 2).is_none());
 }
 
 #[test]

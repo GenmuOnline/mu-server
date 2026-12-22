@@ -163,7 +163,7 @@ fn explicit_zero_experience_is_valid() {
         let generation = world.load_generation().expect("explicit zero");
         assert_eq!(
             generation
-                .game_rules
+                .game_rules()
                 .rewards
                 .monster_experience_multiplier
                 .get()

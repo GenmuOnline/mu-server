@@ -13,7 +13,7 @@ fn reload_enabling_excellent_applies_the_excellent_lifetime() {
         .reload_items(&example_config().world.generation.join("content/items.toml"))
         .expect("allow Excellent");
     generation
-        .items
+        .items()
         .validate_instance(&item("kris", true))
         .expect("reloaded catalog admits Excellent Kris");
     assert_eq!(periods(&generation, "kris", true), (LootAccess::Group, 0, 120));
@@ -44,8 +44,8 @@ fn invalid_excellent_periods_leave_the_previous_catalog_in_place() {
         .find(|class| class.key.0 == "dark_knight")
         .expect("knight");
     assert_eq!(knight.starter_items[&0].durability, 18);
-    assert_eq!(generation.items.get("small_axe").expect("axe").durability, 18);
-    let kris = generation.items.get("kris").expect("original Kris");
+    assert_eq!(generation.items().get("small_axe").expect("axe").durability, 18);
+    let kris = generation.items().get("kris").expect("original Kris");
     assert!(!kris.options.contains(&OptionKind::Excellent));
     assert_eq!(periods(&generation, "kris", false), (LootAccess::Group, 60, 60));
 }
@@ -60,7 +60,7 @@ fn ordinary_weapons(scratch: &Scratch, settings: &str) -> Generation {
         .expect("ordinary Kris");
     assert!(
         !generation
-            .items
+            .items()
             .get("kris")
             .expect("Kris")
             .options

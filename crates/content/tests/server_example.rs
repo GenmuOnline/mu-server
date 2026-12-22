@@ -54,7 +54,7 @@ fn the_server_example_applies_the_monster_experience_override() -> Result<(), Co
         None,
     )?;
     assert_eq!(
-        world.game_rules.rewards.monster_experience_multiplier.get().to_bits(),
+        world.game_rules().rewards.monster_experience_multiplier.get().to_bits(),
         5.0_f64.to_bits()
     );
     Ok(())

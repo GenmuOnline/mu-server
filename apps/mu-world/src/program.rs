@@ -164,7 +164,7 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let rules = GameServices::prepare_rules(&config, &generation).map_err(StartError::SessionRules)?;
     let (console, log) = open_console_and_log(&config)?;
     let database = open_database(&config).await?;
-    catalog::register(&database, &generation.items).await?;
+    catalog::register(&database, generation.items()).await?;
     let simulation = Simulation::start(&config, &mut generation).map_err(StartError::WorldThread)?;
     let limit = Duration::from_secs(config.supervision.watchdog_seconds.get());
     let watch = watch_world(simulation.handle.clone(), limit).map_err(StartError::Watchdog)?;

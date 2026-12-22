@@ -51,7 +51,7 @@ fn the_fixed_ring_level_selects_the_name_but_both_fingers_require_level_94() {
         (1, "ring_of_warrior_40", 31),
         (2, "ring_of_warrior_80", 32),
     ] {
-        let definition = world.items.from_client(13, 20, level).unwrap();
+        let definition = world.items().from_client(13, 20, level).expect("valid catalog entry");
         assert_eq!(definition.key.0, name);
         assert_eq!(definition.durability, durability);
         let instance = ItemInstance {
@@ -168,7 +168,15 @@ starter_items = []
         class(&world, "magic_gladiator").unwrap().starter_items[&0].definition.0,
         "kris"
     );
-    assert_eq!(world.items.get("kris").unwrap().requirements.strength, 39);
+    assert_eq!(
+        world
+            .items()
+            .get("kris")
+            .expect("valid catalog entry")
+            .requirements
+            .strength,
+        39
+    );
 }
 
 fn addition(class: &str, item: &str, slot: Option<u8>) -> StarterAddition {
@@ -344,7 +352,14 @@ fn catalog_reloads_recheck_additions_and_keep_explicit_durability() {
         error.contains("welcome.luau:7:") && error.contains("requirements"),
         "{error}"
     );
-    assert_eq!(base.items.get("kris").unwrap().requirements.strength, 39);
+    assert_eq!(
+        base.items()
+            .get("kris")
+            .expect("valid catalog entry")
+            .requirements
+            .strength,
+        39
+    );
     assert_eq!(class(&base, "magic_gladiator").unwrap().starter_items, active);
 }
 

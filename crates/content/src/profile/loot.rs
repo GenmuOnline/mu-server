@@ -35,14 +35,29 @@ impl TryFrom<String> for LootAccess {
 }
 
 /// Priority may last until expiration, but public drops must be available immediately.
+#[doc = "\n```compile_fail\nfn invalidate(mut rule: content::LootRule) { rule.lifetime = std::time::Duration::ZERO; }\n```"]
 #[derive(Debug, Clone, Copy)]
 pub struct LootRule {
-    /// The same access policy applies to ordinary, Excellent and item-specific drops.
-    pub access: LootAccess,
-    /// Exclusive access ends this long after appearance, even if the party changes.
-    pub priority: Duration,
-    /// Expiration is measured from appearance, including time spent under priority.
-    pub lifetime: Duration,
+    access: LootAccess,
+    priority: Duration,
+    lifetime: Duration,
+}
+
+impl LootRule {
+    /// All variants inherit the same pickup policy.
+    pub fn access(self) -> LootAccess {
+        self.access
+    }
+
+    /// Priority starts at appearance and can last until expiration.
+    pub fn priority(self) -> Duration {
+        self.priority
+    }
+
+    /// Expiration includes the time spent under priority.
+    pub fn lifetime(self) -> Duration {
+        self.lifetime
+    }
 }
 
 /// A catalog reload replaces the per-item periods only after all newly available variants pass validation.

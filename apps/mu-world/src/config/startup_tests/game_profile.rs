@@ -714,7 +714,7 @@ fn check_rates(config: &Config, expected: [f64; 3]) {
 }
 
 fn assert_rates(generation: &Generation, expected: [f64; 3]) {
-    let rates = generation.game_rules.rewards;
+    let rates = generation.game_rules().rewards;
     let actual = [
         rates.monster_experience_multiplier.get(),
         rates.common_chance_multiplier.get(),
@@ -731,8 +731,8 @@ fn loot(config: &Config, key: &str, excellent: bool) -> (LootAccess, u64, u64) {
 }
 
 fn periods(generation: &Generation, key: &str, excellent: bool) -> (LootAccess, u64, u64) {
-    let rule = generation.game_rules.loot.for_item(&item(key, excellent));
-    (rule.access, rule.priority.as_secs(), rule.lifetime.as_secs())
+    let rule = generation.game_rules().loot.for_item(&item(key, excellent));
+    (rule.access(), rule.priority().as_secs(), rule.lifetime().as_secs())
 }
 
 fn item(key: &str, excellent: bool) -> ItemInstance {

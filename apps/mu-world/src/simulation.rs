@@ -119,7 +119,10 @@ fn shop_packets(generation: &Generation) -> std::io::Result<BTreeMap<String, Arc
                 .entries
                 .iter()
                 .map(|(&slot, entry)| {
-                    let definition = generation.items.validate_instance(&entry.item).map_err(invalid_shop)?;
+                    let definition = generation
+                        .items()
+                        .validate_instance(&entry.item)
+                        .map_err(invalid_shop)?;
                     let item = inventory_bytes(Item {
                         definition,
                         instance: &entry.item,

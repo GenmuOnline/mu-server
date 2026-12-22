@@ -18,7 +18,9 @@ use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
 use crate::{npcs, shops};
 
-/// Rules and starting data for one generation of the game.
+/// The catalog and its resolved loot rules must change together.
+#[doc = "\n```compile_fail\nfn replace(a: &mut content::Generation, b: content::Generation) { a.items = b.items; }\n```"]
+#[doc = "\n```compile_fail\nfn replace(a: &mut content::Generation, b: content::Generation) { a.game_rules = b.game_rules; }\n```"]
 #[derive(Debug)]
 pub struct Generation {
     /// Generation name.
@@ -35,16 +37,14 @@ pub struct Generation {
     pub walk_receive_interval: Duration,
     /// Enabled classes and their starting data.
     pub classes: Vec<ClassData>,
-    /// Validated item definitions.
-    pub items: ItemCatalog,
+    items: ItemCatalog,
     /// Validated stationary actors.
     pub npcs: Vec<game::Npc>,
     /// Shop stocks indexed by their configured key.
     pub shops: BTreeMap<String, crate::ShopStock>,
     /// VIP packages and effects for this world.
     pub vip: VipCatalog,
-    /// Each world carries its resolved policies even when it shares a generation.
-    pub game_rules: GameRules,
+    game_rules: GameRules,
     /// Character creation rules.
     pub characters: CharacterRules,
 }
@@ -99,13 +99,13 @@ pub fn load_for_world(
 ) -> Result<Generation, ContentError> {
     let source = Source::open(folder.join("generation.toml"))?;
     let manifest: Manifest = source.parse()?;
-    let profile = profile::open(folder, game_profile)?;
+    let game_profile_source = profile::open(folder, game_profile)?;
     let mut vip = VipCatalog::default();
     vip.apply(&source, manifest.vip)?;
-    if let Some(profile) = vip_profile {
-        let source = Source::open(profile.to_owned())?;
-        let profile: VipProfile = source.parse()?;
-        vip.apply(&source, profile.vip)?;
+    if let Some(vip_path) = vip_profile {
+        let source = Source::open(vip_path.to_owned())?;
+        let packages: VipProfile = source.parse()?;
+        vip.apply(&source, packages.vip)?;
     }
     let name = required_text(&source, manifest.name, "name")?;
     let protocol = required_text(&source, manifest.protocol, "protocol")?;
@@ -124,11 +124,11 @@ pub fn load_for_world(
     let shops = shops::load(&content, &items, &npcs)?;
     let mut rules = GameRuleLayers::default();
     rules.apply(&source, manifest.rewards, manifest.loot, &items)?;
-    rules.apply_profile(&profile, &items)?;
+    rules.apply_profile(&game_profile_source, &items)?;
     let settings = settings
         .map(|path| ServerSettings::load(path, &mut rules, &items))
         .transpose()?;
-    let game_rules = rules.resolve(&profile, &items)?;
+    let game_rules = rules.resolve(&game_profile_source, &items)?;
     let mut generation = Generation {
         name,
         protocol,
@@ -168,6 +168,16 @@ fn rebuild_kits(classes: &mut [ClassData], catalog: &ItemCatalog) -> Result<(), 
 }
 
 impl Generation {
+    /// Use reload_items to replace definitions together with their kits and loot variants.
+    pub fn items(&self) -> &ItemCatalog {
+        &self.items
+    }
+
+    /// A world's rules are resolved against its own catalog even when worlds share a generation.
+    pub fn game_rules(&self) -> &GameRules {
+        &self.game_rules
+    }
+
     /// Prepares every class using the configured kits and only the supplied additions.
     pub fn starter_classes(&self, additions: &[StarterAddition]) -> Result<Vec<ClassData>, ContentError> {
         let mut classes = self.classes.clone();
