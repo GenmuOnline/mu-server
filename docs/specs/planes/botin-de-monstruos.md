@@ -6,6 +6,8 @@
 
 El [plan de recompensas de etapa 4](stage-4-monster-rewards.md) define la tasa de XP y el sorteo del botín antes de aplicar estas reglas de recogida.
 
+El [plan general de la etapa 4](2026-12-22-etapa-4-combate.md) ordena estas tareas junto con las demás de la etapa.
+
 ## Regla del perfil 1.02i
 
 El perfil de juego de la VM del repack 1.02i usa **30 segundos de prioridad y 60 segundos de vida total** desde que aparece el ítem. Durante los primeros 30 segundos tienen prioridad el personaje al que se asigna el botín y su grupo. Desde el segundo 30 y hasta antes del 60 puede recogerlo cualquier personaje elegible. Al cumplirse 60 segundos desaparece si sigue en el suelo.
