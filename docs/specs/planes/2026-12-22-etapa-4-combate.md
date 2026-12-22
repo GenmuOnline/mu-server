@@ -2,7 +2,7 @@
 
 > Para ejecutar el plan con agentes, usar `superpowers:subagent-driven-development` o `superpowers:executing-plans` por tarea. Las casillas indican resultados comprobados.
 
-**Estado: propuesto, pendiente de aprobación.** No se programa nada de esta etapa hasta que Emanuel mergee este plan. Lo escribió Claude el 2026-12-22 con lo ya decidido. Ese día Emanuel tomó por tarjeta las [seis decisiones](#decisiones) que el plan le traía y sumó la pelea entre jugadores. Lo que Claude propone por su cuenta está marcado y lleva la otra opción al lado.
+**Estado: aprobado. Emanuel lo mergeó el 2026-12-22 ([PR 155](https://github.com/GenmuOnline/mu-server/pull/155)).** La etapa empieza por la tarea 1. Lo escribió Claude ese día con lo ya decidido. Ese día Emanuel tomó por tarjeta las [seis decisiones](#decisiones) que el plan le traía y sumó la pelea entre jugadores. Lo que Claude propuso por su cuenta está marcado, lleva la otra opción al lado y se aprobó con el resto, sin discutirlo punto por punto: se ajusta con las pruebas.
 
 **Objetivo.** Un personaje sale de la ciudad y encuentra monstruos que deambulan, lo persiguen y lo atacan. Les pega con golpes y habilidades, muere y reaparece, gana experiencia, sube de nivel, reparte puntos, junta botín y Zen, y comparte todo eso en un grupo. Donde el mundo lo permite, pelea con otros jugadores y carga con su reputación. Cada mundo aplica sus tasas.
 
@@ -86,7 +86,7 @@ La tarjeta decía, para la opción elegida: «Sumo al final un bloque de seis ta
 
 ### Propuestas de Claude
 
-Se aprueban con el plan salvo que Emanuel cambie alguna. Se ajustan con las pruebas.
+Se aprobaron con el plan, sin discutirlas punto por punto. Se ajustan con las pruebas.
 
 | Tema | Propuesta | La otra opción |
 |---|---|---|
@@ -105,7 +105,7 @@ Se aprueban con el plan salvo que Emanuel cambie alguna. Se ajustan con las prue
 
 ## Qué aprueba este plan
 
-`AGENTS.md` pide preguntar antes de sumar una dependencia o de cambiar el esquema o la tabla de arquitectura. **El merge de este plan aprueba lo de esta lista, y nada más.** Lo que aparezca después se pregunta.
+`AGENTS.md` pide preguntar antes de sumar una dependencia o de cambiar el esquema o la tabla de arquitectura. **El merge de este plan aprobó lo de esta lista, y nada más.** Lo que aparezca después se pregunta.
 
 | | |
 |---|---|
