@@ -50,7 +50,8 @@ Entonces la etapa incluye **habilidades y grupos**, además de monstruos, experi
 | Golpe básico, habilidades con blanco, de área, mejoras, curación, teletransporte e invocaciones | Cuervo y caballo del Dark Lord: plan propio |
 | Muerte por monstruos y sus penalidades | |
 | Pelea entre jugadores, defensa propia, reputación, guardias y caída de ítems | Duelo: el 1.02i no lo tiene. Guerra de clanes y mapas donde siempre se pelea: etapa 5 |
-| XP por monstruos. Tasas fijas por mundo de XP, importe de Zen y probabilidad de botín común, recargables con `reload`. Bono fijo de VIP V1 | Ventanas de tasas y condiciones de MUna: etapa 5 |
+| XP por monstruos con tasa fija por mundo hasta la próxima recarga. Bono fijo de VIP V1 | Ventanas de tasas y condiciones de MUna: etapa 5 |
+| `reload` con jugadores en línea para XP, probabilidad de botín común e importe de Zen | Recargar ítems, tiendas y scripts más adelante, según el [diseño](../2026-12-15-servidor-rust-design.md#datos-y-reglas-en-caliente) |
 | Botín ordinario, Excelente y Zen | Monstruos dorados, premios de evento y de misión, cajas: etapa 5 |
 | Grupos de hasta cinco | Clanes, eventos, Devil Square, Blood Castle y mezclas: etapa 5 |
 | Desgaste del equipo y reparación | Trampas de los calabozos: con sus mapas |
@@ -79,6 +80,7 @@ Propongo además una revisión adversarial con Claude Opus 5.5 en seis tareas do
 | **Mapas de la etapa: Lorencia y Noria.** Los demás entran después como PR de datos | 2026-12-22, por tarjeta |
 | **Los bonos fijos de XP y de botín de VIP V1 se aplican ya,** sumados a la tasa del mundo al resolver cada muerte | 2026-12-22, por tarjeta |
 | **Las invocaciones de la elfa entran, en la tarea 25. El cuervo y el caballo del Dark Lord quedan para un plan propio** | 2026-12-22, por tarjeta |
+| **El operador edita los archivos y da la orden `reload` en la consola local de `mu-world`.** Cambian juntas las tasas de XP por monstruos, probabilidad de botín común e importe de Zen, sin reiniciar el mundo | 2026-12-22 |
 
 La tarjeta decía, para la opción elegida: «Sumo al final un bloque de seis tareas de pelea entre jugadores. Las otras cinco quedan como las recomiendo». Las otras opciones de cada decisión eran: dejar sin efecto de entrada el baúl o la caída del ítem al morir, tener los datos fuera del repositorio, sumar Devias y Dungeon, esperar a la etapa 5 para los bonos de VIP, y dejar afuera o adentro a la vez invocaciones y mascotas.
 
@@ -86,7 +88,7 @@ La tarjeta decía, para la opción elegida: «Sumo al final un bloque de seis ta
 
 ### Propuestas de Claude
 
-Se aprobaron con el plan, sin discutirlas punto por punto. Se ajustan con las pruebas.
+Las propuestas del plan original se aprobaron sin discutirlas punto por punto. Se ajustan con las pruebas. Las de la recarga de tasas quedan para aprobación.
 
 | Tema | Propuesta | La otra opción |
 |---|---|---|
@@ -95,6 +97,11 @@ Se aprobaron con el plan, sin discutirlas punto por punto. Se ajustan con las pr
 | El azar | `game` recibe un dado como dato en cada vuelta. `mu-world` lo implementa con `rand`. Las pruebas usan un dado guionado | Un generador con semilla dentro de `game`. Evita la dependencia, pero `game` pasa a ser dueño del azar |
 | Dónde corre la fórmula de XP | Fuera del hilo del mundo, en un trabajador con cola acotada. La XP llega una o dos vueltas después de la muerte (50 a 100 ms) | En el hilo del mundo, con tope de instrucciones. Es repetible y sin demora, pero una regla lenta frena todos los mapas. La medición de la tarea 14 puede dar vuelta esta elección |
 | La regla falla o la cola está llena | Esa muerte no da XP. Se registra y se cuenta en la pantalla del mundo | Una copia de la fórmula en Rust como reserva. Son dos fórmulas que pueden divergir |
+| Una segunda orden `reload` | Un solo pedido pendiente desde la lectura hasta la respuesta. El operador sabe enseguida si tiene que repetir la orden | Una cola acotada con una clave para el límite. Permite esperar, pero puede aplicar una lectura ya reemplazada por otra |
+| Argumentos de `reload` | Mostrar `usage: reload` y rechazar la orden, como hace `panel` si recibe argumentos. Un error al escribir no cambia la economía | Ignorarlos como en `mu-login`. Conserva el hábito del operador, pero puede aplicar un cambio por error |
+| Lectura de la recarga | Una tarea aparte sin plazo propio. Una lectura lenta solo impide otra recarga | Fijar un plazo en la configuración. Acota la espera del operador, pero no asegura que termine la lectura |
+| Resultado de la recarga | Mostrar las tasas anteriores y nuevas con nombre y valor, la vuelta y el tiempo del mundo. Se puede ubicar qué muertes alcanzó el cambio | Mostrar solo las tasas nuevas. Es más corto, pero obliga a buscar el valor anterior en el registro |
+| Tasas de cada muerte | Copiar los tres números en `Kill` y sortear el botín al confirmar la muerte. Solo el importe de Zen necesita la XP base | Guardar las tasas aparte por `KillId` y sortear al recibir la XP. Obliga a conservar otra lista y una regla lenta demora también el botín |
 | Monstruos que nadie ve | No deciden ni caminan hasta que alguien los vea, como OpenMU y TrinityCore. El jugador no nota la diferencia | Siempre activos, como el 1.02i. Cuesta procesar todos los monstruos de todos los mapas en cada pulso |
 | Cómo busca caminos un monstruo | El caminante del 1.02i reescrito en `game`: voraz, con retroceso y 15 nodos como máximo. No se suma `pathfinding` | A* con `pathfinding`. Da mejores caminos, pero los monstruos se moverían distinto que en el original y es una dependencia más |
 | Ritmo de los monstruos | Deciden en un pulso de 500 ms y avanzan su camino en uno de 300 ms, como el 1.02i. Los dos números salen del perfil | Decidir en cada vuelta de 50 ms. Reaccionan hasta 450 ms antes que en el original |
@@ -180,6 +187,7 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 |---|---|---|
 | Llega un golpe para un monstruo que murió en esa misma vuelta, o que ya reapareció con el mismo número | El golpe no daña al nuevo y la muerte anterior no se resuelve dos veces | 8, 9 |
 | La XP calculada llega cuando el personaje cambió de mapa, perdió la conexión o salió | Se aplica si el personaje sigue en la memoria del mundo con la misma sesión. Si no, se descarta y se cuenta. Nunca cae en otro personaje | 15 |
+| Se lee el archivo, se confirma una muerte, se aplican las tasas nuevas y después llega la propuesta de MUna | La muerte conserva las tres tasas anteriores, también en grupo. Desde el primer combate de la vuelta de aplicación rigen las nuevas | 15b |
 | La regla de XP tarda, falla o su cola se llena | La vuelta del mundo no se alarga. Esa muerte no da XP y el operador ve el contador | 14 |
 | El jugador muere con una tienda, el baúl o un comercio abiertos | La ventana se cierra y la operación en curso termina con las reglas de la etapa 3, sin perder ni duplicar | 12 |
 | Cae botín en un mapa con el piso lleno | La caída se descarta y se cuenta. Nunca desplaza un ítem que tiró un jugador | 18, 19 |
@@ -279,9 +287,9 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 
 ### 9. Matar al monstruo y hacerlo reaparecer
 
-**Archivos.** `crates/game/src/monster/{life.rs,contributions.rs}` y `world.rs`. `protocols/custom-1.02.09/game/object-died.toml`.
+**Archivos.** `crates/game/src/monster/{life.rs,contributions.rs}` y `world.rs`. `apps/mu-world/src/simulation.rs`. `protocols/custom-1.02.09/game/object-died.toml`.
 
-**Interfaz.** Cada monstruo lleva hasta 40 atacantes con su daño acumulado. Al llegar la vida a cero, `World` emite una sola vez `Fact::MonsterKilled(Kill)`. `Kill` fija `KillId`, monstruo, mapa, celda, instante, quién dio el último golpe, el que más daño hizo y las contribuciones. El monstruo deja de ser blanco, sale de la vista y reaparece en su zona cuando vence su tiempo, con la vida llena y la lista vacía.
+**Interfaz.** Cada monstruo lleva hasta 40 atacantes con su daño acumulado. Al llegar la vida a cero, `World` emite una sola vez `Fact::MonsterKilled(Kill)`. `Kill` fija `KillId`, monstruo, mapa, celda, instante, quién dio el último golpe, el que más daño hizo y las contribuciones. Al confirmar la muerte, `World` copia en `Kill.rates` las tasas vigentes de tipo `game::KillRates`, con tres números `f64` finitos y no negativos (`monster_experience_multiplier`, `common_chance_multiplier` y `zen_amount_multiplier`). `mu-world` los obtiene con `RewardRate::get` de `generation.game_rules.rewards` y se los pasa a `World` al arrancar. El monstruo deja de ser blanco, sale de la vista y reaparece en su zona cuando vence su tiempo, con la vida llena y la lista vacía.
 
 - [ ] Dos golpes que llegan en la misma vuelta sobre un monstruo con 1 de vida producen un solo `Kill`. El segundo golpe se rechaza como blanco muerto. Esta es la comprobación «Fijar la resolución por muerte» del plan de recompensas.
 - [ ] Un Bull Fighter reaparece pasados los 11 s y no antes. Tras reaparecer, una muerte nueva produce otro `KillId`.
@@ -349,7 +357,7 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 
 **Archivos.** `crates/game/src/experience.rs`. `protocols/custom-1.02.09/game/{experience-gained.toml,level-up.toml}`. `crates/storage/src/characters/progress.rs` y `.sqlx/`. `apps/mu-world/src/presence/saves/`.
 
-**Interfaz.** `experience::grant(kill, proposal, rates, vip) -> Vec<Grant>` valida que cada destinatario figure en la muerte, que cada parte sea un entero no negativo, la limita al tope del nivel, aplica una vez la tasa resuelta y el bono de VIP, y trunca. `rates` lleva las tasas fijadas para ese `KillId` junto con el contexto y el instante al confirmar la muerte, también en grupo y en cada reintento, aunque la propuesta de MUna llegue después de una recarga. `World::apply_experience(grants, now)` suma, sube un nivel como máximo y emite `Fact::ExperienceGained` y `Fact::LeveledUp`. El guardado periódico pasa a llevar XP, vida y maná reales. `Database::save_level_up` guarda el hito en el momento.
+**Interfaz.** `experience::grant(kill, proposal, vip) -> Vec<Grant>` valida que cada destinatario figure en la muerte, que cada parte sea un entero no negativo, la limita al tope del nivel, aplica una vez `kill.rates.monster_experience_multiplier` y el bono de VIP, y trunca. Para una propuesta tardía de MUna o un reintento se usa el mismo `Kill` que identifica `proposal.kill`. `World::apply_experience(grants, now)` suma, sube un nivel como máximo y emite `Fact::ExperienceGained` y `Fact::LeveledUp`. El guardado periódico pasa a llevar XP, vida y maná reales. `Database::save_level_up` guarda el hito en el momento.
 
 - [ ] Las comprobaciones de «Entregar XP por monstruos» del plan de recompensas: `3 × 1.5 → 4`, `100 × 2500 → 250000`, tasa `0.0`, XP acumulada y desbordes intermedios.
 - [ ] Un personaje de nivel 1 que recibe 15.000 de XP sube a nivel 2 y queda con 100, con 5 puntos más y vida y maná completos. Un Magic Gladiator recibe 7. A nivel 400 no sube.
@@ -359,20 +367,58 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 
 ### 15b. Recargar las tasas de recompensas sin reiniciar el mundo
 
-**Archivos.** `apps/mu-world/src/{command.rs,program.rs,program/reload.rs,config/limits.rs,simulation.rs,world_thread.rs,world_thread/rates.rs}`. `crates/content/src/{generation.rs,profile.rs}`. `docs/differences.md`.
+**Archivos.** `apps/mu-world/src/{command.rs,program.rs,program/reload.rs,simulation.rs,world_thread.rs,world_thread/rates.rs}`. `crates/game/src/world.rs`. `docs/specs/registro.md` y `docs/differences.md`.
 
-**Interfaz.** `reload` sin argumentos en la consola local de `mu-world`, con la misma ayuda que en `mu-login` (`Read the configuration file again.`). Fuera del hilo del mundo, `config::load` relee el archivo de arranque y el cargador de la tarea 3 resuelve las tasas por campo en el orden generación, perfil de juego y mundo, con las mismas validaciones que al arrancar. Solo `game_rules.rewards` pasa al pedido `ReloadRates { rates: content::RewardRates, reply }`, por una cola acotada según la configuración. El hilo dueño del juego no lee archivos. Al comienzo de una vuelta posterior, antes del combate, atiende los pedidos en orden, compara con las tasas vigentes y reemplaza las tres en un solo paso si cambiaron. La consola confirma la [recarga](stage-4-monster-rewards.md#recarga-de-tasas) cuando el hilo responde.
+**Interfaz.** `reload` en la consola local de `mu-world`. En `help` figura `Read the configuration again and apply the reward rates.` Con argumentos responde `usage: reload` sin leer archivos. Solo puede haber una recarga pendiente, desde que se acepta la orden hasta que se contesta. Mientras tanto el programa sigue atendiendo la entrada por tubería. El rechazo por apagado corresponde a la cuenta regresiva de `shutdown N`. Una señal de cierre termina el ciclo de órdenes de inmediato.
 
-- [ ] Editar los archivos sin dar la orden no cambia el juego. Con jugadores en línea, `reload` aplica las tres tasas sin desconectar a nadie, forzar un guardado ni mandar un anuncio. Mientras el pedido está en cola la consola no confirma el cambio.
-- [ ] En un mundo que toma la XP de sus ajustes, el botín común del perfil y el Zen de la generación, cambiar un valor en cada archivo. El operador ve pasar las tres tasas, en ese orden, de `(1.5, 1.0, 1.0)` a `(5.0, 1.5, 2500.0)` en una sola revisión.
-- [ ] Sin VIP, una parte de 3 da 4 de XP si la muerte se confirmó antes del cambio, aunque MUna conteste después. La misma parte da 15 por una muerte confirmada con las tasas nuevas. También vale en grupo. Un reintento conserva el resultado sin volver a pagar.
-- [ ] Si además cambia `limits`, sigue vigente el límite anterior y la consola dice `the file is good; a restart applies the changes` con `restart_to_apply = limits`. La lista incluye cualquier otra diferencia entre los archivos y la configuración en uso. Si nada pide reinicio dice `the file is good; nothing changed that needs a restart`.
-- [ ] Con las mismas tasas resueltas, la consola dice que las tasas no cambiaron y sigue informando lo que pide reinicio. No sube la revisión ni se registra una aplicación.
-- [ ] Una tasa negativa, infinita o `NaN`, una clave desconocida o un perfil que la generación no declara dan `reload failed` con archivo, línea y campo. El mundo sigue con las tres tasas anteriores, aun si el error está en una capa que otra reemplaza.
-- [ ] Si la cola está llena o el mundo se está apagando, la consola dice cuál de los dos motivos impidió la recarga. Cada rechazo, incluido el de un archivo inválido, se registra aparte con su causa. No cambia las tasas ni la revisión.
-- [ ] Por cada cambio, el operador ve una sola línea en el registro con mundo, revisión, vuelta e instante de aplicación, origen `console` y las tres tasas anteriores y nuevas. Dos pedidos distintos se confirman en orden y el segundo parte de las tasas que dejó el primero.
-- [ ] Tras editar otra vez sin dar la orden y reiniciar, rigen los valores de los archivos. La recarga no deja otro estado persistente.
-- [ ] El PR de esta tarea incluye la prueba con jugadores en línea y su entrada en [differences.md](../../differences.md). El [GameServer del 1.02i](stage-4-monster-rewards.md#recarga-de-tasas) relee la configuración común. Acá, al cambiar las tres tasas y otros ajustes, solo se aplican las tasas. El catálogo de ítems, los mapas, los monstruos, las tiendas y los scripts siguen en uso sin recargarse.
+Como en `vip`, el programa lanza una tarea aparte. Fuera del hilo del mundo y del ciclo de admisión y apagado, ejecuta `config::load` y `Config::load_generation` con el archivo y las validaciones del arranque. Lee también mapas, NPC, clases, ítems y tiendas para validar y comparar, sin instalarlos. La lectura no tiene plazo propio porque no frena el juego ni el apagado. Ante un error, el mundo sigue con las tres tasas anteriores y `<reason>` es el diagnóstico del arranque, con el mismo archivo, línea y campo. Si falta el perfil, el cargador identifica el archivo del mundo y `world.game_profile` sin atribuirle una línea al archivo ausente.
+
+**Qué pide reinicio.** Después de validar, el programa compara con lo que está en uso. La lista incluye una vez cada nombre que corresponda, en este orden.
+
+- `world.game_profile`, `world.generation` y la ruta de `world.content_settings`. Si cambia cualquiera de los tres, las tasas también esperan al reinicio para no mezclar reglas de dos configuraciones.
+- `world` para los demás campos de esa sección, `client`, `registry`, `shutdown`, `supervision`, `limits`, `login`, `presence`, `vaults`, `commands`, `log`, `console` y `database`.
+- `generation` para cualquier otra diferencia en los datos que carga `Config::load_generation`, salvo las tres tasas resueltas. Los scripts quedan fuera de esta lectura.
+
+Con la misma selección, `mu-world` envía las tres tasas resueltas por la tarea 3 en `ReloadRates { rates: game::KillRates, reply }`. Al comenzar la primera vuelta después de recibir el pedido, antes del combate, el hilo del mundo compara los tres valores con los vigentes. Si cambió alguno, reemplaza los tres en un paso y recién entonces responde. La [recarga](stage-4-monster-rewards.md#recarga-de-tasas) no guarda nada fuera de los archivos.
+
+**Qué ve el operador.** Cada `reload` sin argumentos da una respuesta por la salida estándar (`Reply::Answer`) y un solo evento del [registro](../registro.md#qué-se-registra) con los mismos datos. En el ejemplo, el mundo 3 toma la XP de sus ajustes, la probabilidad de botín común del perfil y el importe de Zen de la generación.
+
+| Resultado | Salida estándar | Registro |
+|---|---|---|
+| Aplicación | `reward rates applied previous_xp=1.5 previous_common_chance=1.0 previous_zen=1.0 applied_xp=5.0 applied_common_chance=1.5 applied_zen=2500.0 world_id=3 turn=42 now_ms=2100` | `info!` con los seis multiplicadores, `world_id`, `turn` y `now_ms` |
+| Tasas vigentes sin cambio | `the file is good; the reward rates did not change` | `info!` sin datos de aplicación |
+| Rechazo | `reload refused: <reason>` | `warn!` con `reason` |
+
+Solo si la lista de reinicio tiene entradas, las dos primeras respuestas agregan una segunda línea, por ejemplo `restart to apply: limits, generation`. El mismo evento lleva `restart_to_apply = "limits, generation"`. Los nombres se separan con coma y espacio.
+
+Los multiplicadores se escriben en decimal con punto y el mínimo de cifras para recuperar el mismo `f64`, con `.0` para enteros. Los otros tres números son enteros. `world_id` identifica al mundo en uso, `turn` es la vuelta que empieza (`turns + 1` antes de contarla) y `now_ms` es el `now` monotónico de esa vuelta en milisegundos desde que arrancó el reloj del mundo.
+
+**Comprobaciones.** Usar los valores del ejemplo sin VIP. Termina la lectura, se confirma la muerte A, se aplican las tasas al empezar la vuelta 42 y en su primer combate se confirma la muerte B. Recién entonces llega la propuesta de MUna para A. Las comprobaciones del sorteo y del grupo se completan con las tareas 18 y 27, respectivamente.
+
+- [ ] Editar los archivos sin dar la orden deja las tres tasas vigentes.
+- [ ] `reload ahora` responde `usage: reload` aunque los archivos tengan tasas nuevas.
+- [ ] Con la lectura en curso, una segunda orden por la entrada estándar recibe `reload refused: a reload is already pending`. La primera sigue pendiente.
+- [ ] Durante la cuenta regresiva de `shutdown N`, `reload` responde `reload refused: the world is shutting down`.
+- [ ] Si la cuenta empieza con una recarga todavía sin aplicar, la orden pendiente recibe el mismo rechazo y su resultado tardío se descarta.
+- [ ] Si el hilo termina sin contestar, el operador recibe `reload refused: the world thread stopped without replying` antes de cerrar la consola. La supervisión informa la falla del mundo por separado.
+- [ ] Con 41 vueltas terminadas y el reloj en 2100 ms, la respuesta y el único `info!` de aplicación coinciden con el ejemplo. Ninguno se adelanta al cambio de las tres tasas.
+- [ ] Los jugadores conectados siguen jugando en la misma sesión.
+- [ ] La recarga no fuerza un guardado de los personajes.
+- [ ] Ningún jugador recibe un anuncio de la recarga.
+- [ ] La propuesta tardía de A con una parte de 3 da 4 de XP.
+- [ ] Una parte de 3 por B da 15 de XP.
+- [ ] En grupo, con dos partes de 3 por muerte, cada miembro recibe 4 de XP por A y 15 por B.
+- [ ] Con umbral 70 sobre 100 y el dado en 70, la prueba de botín común falla para A y pasa para B.
+- [ ] Si toca Zen y la XP base de 3 llega después del cambio, A deja `3 × 1 + 7 = 10` y B deja `3 × 2500 + 7 = 7507`.
+- [ ] Repetir la orden con las mismas tasas resueltas da la respuesta sin cambio, sin registrar otra aplicación.
+- [ ] Subir `limits.connections_per_address` de 2 a 3 junto con las tasas. Las tasas cambian, la tercera conexión desde la misma dirección sigue rechazada y la consola agrega `restart to apply: limits`. El registro lleva `restart_to_apply = "limits"`.
+- [ ] Cambiar solo el surtido de una tienda. Se conserva el surtido anterior y la respuesta sin cambio agrega `restart to apply: generation`.
+- [ ] Probar por separado otro perfil declarado, otra generación y otra ruta de ajustes, todos con tasas distintas. Cada vez se conservan las tres tasas y la respuesta sin cambio enumera la clave correspondiente.
+- [ ] Una tasa negativa, infinita o `NaN` se rechaza incluso si otra capa la reemplaza. El mundo sigue con las tres tasas anteriores.
+- [ ] Con la clave mal escrita `zen_amount_multipler` en la línea 2 de `world-settings.toml`, el motivo empieza con la ruta de ese archivo y `:2:` e identifica la clave desconocida, como al arrancar.
+- [ ] Un perfil que la generación no declara se rechaza con el archivo del mundo, `world.game_profile`, el nombre y la ruta del perfil ausente, como al arrancar.
+- [ ] Editar otra vez sin dar la orden y reiniciar. Rigen las tasas de los archivos.
+- [ ] El PR de implementación registra en [differences.md](../../differences.md) la [diferencia con el 1.02i](stage-4-monster-rewards.md#recarga-de-tasas) con la prueba de que solo se aplican las tres tasas con jugadores en línea.
 
 ### 16. Repartir puntos
 
@@ -400,7 +446,7 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 
 **Archivos.** `crates/game/src/loot.rs`. `crates/content/src/loot.rs`. `apps/mu-world/src/world_thread/loot.rs`.
 
-**Interfaz.** `loot::roll(kill, monster, catalog, rules, dice) -> Option<Drop>`. La probabilidad de botín común y el importe de Zen usan las tasas fijadas para ese `KillId` junto con el contexto y el instante al confirmar la muerte, también en grupo y en cada reintento, aunque se recarguen antes de la entrega. `Drop` es `Item { definition, level, options, excellent }` o `Zen(amount)`. Las listas de candidatos por nivel de monstruo se arman al cargar. El dueño es quien más daño hizo.
+**Interfaz.** Al confirmar la muerte, en la misma vuelta y sin esperar a MUna, `loot::roll(kill, monster, catalog, rules, dice) -> Option<Roll>` sortea una vez el ítem con `kill.rates.common_chance_multiplier` para la probabilidad común y, si no hay ítem válido, la caída de Zen con `money_rate`. `Roll::Item` da `Drop::Item { definition, level, options, excellent }`. Para `Roll::Zen`, al conocer la XP base de ese `KillId`, `loot::zen_amount(kill, base_experience)` usa `kill.rates.zen_amount_multiplier` y da `Drop::Zen(amount)` sin volver a sortear. Las listas de candidatos por nivel de monstruo se arman al cargar. El dueño es quien más daño hizo.
 
 - [ ] Las comprobaciones de «Sortear el botín ordinario» del plan de recompensas: con umbral 70 y `item_rate` 100 pasa 69 y falla 70. `1/7 × 1.5 = 3/14` sin redondeo intermedio. Tope de 100 %.
 - [ ] Con el dado guionado: la ruta Excelente entra con 1 sobre 60. Un ítem común sale con suerte si el dado da menos de 6 sobre 100 y con habilidad si da menos de 4.
@@ -495,7 +541,7 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 
 **Archivos.** `crates/game/src/party.rs`. `protocols/custom-1.02.09/game/party-life.toml`. `generations/season-1/scripts/monster_experience.luau`.
 
-**Interfaz.** `Kill` suma los miembros del grupo de quien mató que están en el mismo mapa y a menos de 10 celdas. La regla de Luau reparte la XP de grupo. Cada miembro recibe la vida de los demás con el intervalo de la evidencia.
+**Interfaz.** `Kill` suma los miembros del grupo de quien mató que están en el mismo mapa y a menos de 10 celdas. La regla de Luau reparte la XP base de grupo y `experience::grant` aplica a cada parte `kill.rates.monster_experience_multiplier`, aunque las tasas hayan cambiado mientras tanto. Cada miembro recibe la vida de los demás con el intervalo de la evidencia.
 
 - [ ] Las comprobaciones de grupo de «Entregar XP por monstruos» del plan de recompensas.
 - [ ] Dos miembros de nivel 10 que matan un Bull Fighter reciben cada uno la mitad del 120 % de la XP de grupo. Tres miembros de las tres clases reciben el 200 % repartido por nivel.
