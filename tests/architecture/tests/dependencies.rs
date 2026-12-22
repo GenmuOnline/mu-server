@@ -35,6 +35,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
 ];
 
+const PURE_CRATES: &[&str] = &["game", "protocol", "obfuscation"];
+
 const KNOWN_RANDOMNESS_CRATES: &[&str] = &[
     "fastrand",
     "getrandom",
@@ -146,6 +148,19 @@ fn every_crate_in_the_table_exists() {
 }
 
 #[test]
+fn pure_crates_do_not_declare_rand_directly() {
+    for package in workspace_packages() {
+        if PURE_CRATES.contains(&package.name.as_str()) {
+            assert!(
+                !package.dependencies.iter().any(|dependency| dependency.name == "rand"),
+                "`{}` declares `rand` directly",
+                package.name
+            );
+        }
+    }
+}
+
+#[test]
 fn pure_crates_exclude_known_randomness_crates_from_normal_dependencies() {
     let metadata = cargo_metadata(&["--all-features"]);
     let resolve = metadata
@@ -163,7 +178,7 @@ fn pure_crates_exclude_known_randomness_crates_from_normal_dependencies() {
         .collect();
     let mut violations = Vec::new();
 
-    for root in ["game", "protocol", "obfuscation"] {
+    for &root in PURE_CRATES {
         let package = metadata
             .packages
             .iter()
