@@ -190,3 +190,134 @@ fn never_overwrites_or_publishes_half_of_the_result() {
         assert_eq!(import.outputs(), 1);
     }
 }
+
+const NUMBER: usize = 0;
+const RATE: usize = 1;
+const LEVEL: usize = 3;
+const LIFE: usize = 4;
+const DAMAGE_MINIMUM: usize = 6;
+const DAMAGE_MAXIMUM: usize = 7;
+const MOVE_RANGE: usize = 12;
+const ATTACK_TYPE: usize = 13;
+const ATTACK_RANGE: usize = 14;
+const VIEW_RANGE: usize = 15;
+const MOVE_TIME: usize = 16;
+const ATTACK_TIME: usize = 17;
+const RESPAWN: usize = 18;
+const ATTRIBUTE: usize = 19;
+const ITEM_RATE: usize = 20;
+const MONEY_RATE: usize = 21;
+const MAX_ITEM_LEVEL: usize = 22;
+const SKILL: usize = 23;
+const ICE: usize = 24;
+const POISON: usize = 25;
+const LIGHTNING: usize = 26;
+const FIRE: usize = 27;
+
+fn spider_with(changes: &[(usize, &str)]) -> String {
+    let mut fields: Vec<_> = SPIDER.split_whitespace().collect();
+    for &(field, value) in changes {
+        fields[field] = value;
+    }
+    fields.join(" ")
+}
+
+fn accepted_rows<'a>(rows: &[&'a str], import: impl Fn(&str) -> Import, place: &str) -> Vec<&'a str> {
+    rows.iter()
+        .copied()
+        .filter(|row| {
+            let import = import(row);
+            match import.run() {
+                Ok(()) => true,
+                Err(error) => {
+                    assert!(error.contains(place), "{row}: {error}");
+                    assert_eq!(import.outputs(), 0, "{row}: a rejected import left files behind");
+                    false
+                }
+            }
+        })
+        .collect()
+}
+
+fn accepted_species(rows: &[&str]) -> Vec<String> {
+    let spawns = section_one(&["3 0 5 1 2 3 4 -1 5"]);
+    let import = |row: &str| Import::new(&[row.as_bytes()], &spawns);
+    let accepted = accepted_rows(rows, import, "Monster.txt:3:");
+    accepted.into_iter().map(str::to_owned).collect()
+}
+
+#[test]
+fn rejects_species_values_the_server_cannot_load() {
+    let rows: Vec<_> = [
+        (LEVEL, "70000"),
+        (LIFE, "0"),
+        (LIFE, "4294967296"),
+        (MOVE_RANGE, "256"),
+        (ATTACK_TYPE, "65536"),
+        (ATTACK_RANGE, "256"),
+        (VIEW_RANGE, "256"),
+        (MOVE_TIME, "0"),
+        (ATTACK_TIME, "0"),
+        (RESPAWN, "0"),
+        (ATTRIBUTE, "256"),
+        (ITEM_RATE, "4294967296"),
+        (MONEY_RATE, "-1"),
+        (MAX_ITEM_LEVEL, "256"),
+        (SKILL, "65536"),
+        (ICE, "256"),
+        (POISON, "256"),
+        (LIGHTNING, "256"),
+        (FIRE, "256"),
+    ]
+    .iter()
+    .map(|&change| spider_with(&[change]))
+    .chain([spider_with(&[(DAMAGE_MINIMUM, "9"), (DAMAGE_MAXIMUM, "8")])])
+    .collect();
+    let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+    assert_eq!(accepted_species(&rows), Vec::<String>::new());
+}
+
+#[test]
+fn rejects_a_species_without_a_number_and_a_rate_before_its_name() {
+    let rows = [
+        SPIDER.replacen("3\t1\t", "3\t", 1),
+        SPIDER.replacen("3\t1\t", "3\t1\t1\t", 1),
+        spider_with(&[(RATE, "often")]),
+    ];
+    let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+    assert_eq!(accepted_species(&rows), Vec::<String>::new());
+}
+
+#[test]
+fn rejects_spawn_numbers_and_counts_the_server_cannot_load() {
+    let wide = spider_with(&[(NUMBER, "65536")]);
+    let import = |row: &str| Import::new(&[SPIDER.as_bytes(), wide.as_bytes()], &section_one(&[row]));
+    let rows = ["3 0 5 1 2 3 4 -1 0", "3 0 5 1 2 3 4 -1 65536", "65536 0 5 1 2 3 4 -1 5"];
+    assert_eq!(
+        accepted_rows(&rows, import, "MonsterSetBase.txt:3:"),
+        Vec::<&str>::new()
+    );
+}
+
+#[test]
+fn accepts_monster_zero_zero_rates_and_the_widest_values() {
+    let widest = spider_with(&[
+        (NUMBER, "0"),
+        (LEVEL, "65535"),
+        (LIFE, "4294967295"),
+        (DAMAGE_MINIMUM, "4294967295"),
+        (DAMAGE_MAXIMUM, "4294967295"),
+        (ATTACK_TYPE, "65535"),
+        (ATTRIBUTE, "255"),
+        (ITEM_RATE, "0"),
+        (MONEY_RATE, "0"),
+        (FIRE, "255"),
+    ]);
+    let spawns = section_one(&["0 0 5 1 2 3 4 -1 65535"]);
+    let import = Import::new(&[widest.as_bytes()], &spawns);
+    import.run().unwrap();
+    let catalog = import.read("monsters.toml");
+    assert!(catalog.contains("number = 0\n"), "{catalog}");
+    assert!(catalog.contains("item_rate = 0\nmoney_rate = 0\n"), "{catalog}");
+    assert!(import.read("spawns.toml").contains("count = 65535\n"));
+}

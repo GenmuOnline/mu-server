@@ -1,15 +1,44 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
+use std::fmt::Display;
 use std::fs;
 use std::io::{ErrorKind, Write};
+use std::num::{NonZeroU16, NonZeroU32};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const ORDINARY_SECTION: &str = "1";
 const IMPORTED_MAPS: [u32; 2] = [0, 3];
 const SPAWN_COLUMNS: usize = 9;
-const SPECIES_COLUMNS: usize = 25;
+const SPECIES_COLUMNS: [(&str, Column); 25] = [
+    ("level", Column::Word),
+    ("life", Column::Positive),
+    ("mana", Column::Double),
+    ("damage minimum", Column::Double),
+    ("damage maximum", Column::Double),
+    ("defense", Column::Double),
+    ("magic defense", Column::Double),
+    ("accuracy", Column::Double),
+    ("evasion", Column::Double),
+    ("move range", Column::Byte),
+    ("attack type", Column::Word),
+    ("attack range", Column::Byte),
+    ("view range", Column::Byte),
+    ("move interval", Column::Positive),
+    ("attack interval", Column::Positive),
+    ("respawn", Column::Positive),
+    ("attribute", Column::Byte),
+    ("item rate", Column::Double),
+    ("money rate", Column::Double),
+    ("max item level", Column::Byte),
+    ("skill", Column::Word),
+    ("ice resistance", Column::Byte),
+    ("poison resistance", Column::Byte),
+    ("lightning resistance", Column::Byte),
+    ("fire resistance", Column::Byte),
+];
 
 fn main() -> ExitCode {
     match import_monsters() {
@@ -75,13 +104,13 @@ fn meaningful_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
 
 struct SpawnRow {
     line: usize,
-    number: u32,
+    number: u16,
     map: u32,
     distance: u8,
     start: [u8; 2],
     end: [u8; 2],
     facing: u8,
-    count: u32,
+    count: NonZeroU16,
 }
 
 fn parse_spawns(text: &str) -> Result<Vec<SpawnRow>, LineError> {
@@ -127,21 +156,18 @@ fn parse_spawn(line: usize, content: &str) -> Result<Option<SpawnRow>, LineError
         line,
         number: parse_number(line, "monster", number)?,
         map,
-        distance: parse_byte(line, "distance", distance)?,
-        start: [parse_byte(line, "start x", x1)?, parse_byte(line, "start y", y1)?],
-        end: [parse_byte(line, "end x", x2)?, parse_byte(line, "end y", y2)?],
+        distance: parse_number(line, "distance", distance)?,
+        start: [parse_number(line, "start x", x1)?, parse_number(line, "start y", y1)?],
+        end: [parse_number(line, "end x", x2)?, parse_number(line, "end y", y2)?],
         facing: parse_facing(line, facing)?,
         count: parse_number(line, "count", count)?,
     }))
 }
 
-fn parse_number(line: usize, column: &str, value: &str) -> Result<u32, LineError> {
-    value
-        .parse()
-        .map_err(|error| LineError::new(line, format!("{column} `{value}`: {error}")))
-}
-
-fn parse_byte(line: usize, column: &str, value: &str) -> Result<u8, LineError> {
+fn parse_number<T: FromStr>(line: usize, column: &str, value: &str) -> Result<T, LineError>
+where
+    T::Err: Display,
+{
     value
         .parse()
         .map_err(|error| LineError::new(line, format!("{column} `{value}`: {error}")))
@@ -159,10 +185,30 @@ fn parse_facing(line: usize, value: &str) -> Result<u8, LineError> {
 
 struct Species {
     key: String,
-    values: [u32; SPECIES_COLUMNS],
+    values: [u32; SPECIES_COLUMNS.len()],
 }
 
-fn parse_species(text: &str, wanted: &BTreeSet<u32>) -> Result<BTreeMap<u32, Species>, LineError> {
+// The width and lower bound the server declares for each column.
+#[derive(Clone, Copy)]
+enum Column {
+    Byte,
+    Word,
+    Double,
+    Positive,
+}
+
+impl Column {
+    fn parse(self, line: usize, name: &str, value: &str) -> Result<u32, LineError> {
+        match self {
+            Self::Byte => parse_number::<u8>(line, name, value).map(u32::from),
+            Self::Word => parse_number::<u16>(line, name, value).map(u32::from),
+            Self::Double => parse_number(line, name, value),
+            Self::Positive => parse_number::<NonZeroU32>(line, name, value).map(NonZeroU32::get),
+        }
+    }
+}
+
+fn parse_species(text: &str, wanted: &BTreeSet<u16>) -> Result<BTreeMap<u16, Species>, LineError> {
     let mut catalog = BTreeMap::new();
     let mut keys = BTreeSet::new();
     let mut last_line = 1;
@@ -172,10 +218,10 @@ fn parse_species(text: &str, wanted: &BTreeSet<u32>) -> Result<BTreeMap<u32, Spe
             return Ok(catalog);
         }
         let index = content.split_whitespace().next().unwrap_or_default();
-        let number = parse_number(line, "monster", index)?;
-        if !wanted.contains(&number) {
+        let index: u32 = parse_number(line, "monster", index)?;
+        let Some(number) = u16::try_from(index).ok().filter(|number| wanted.contains(number)) else {
             continue;
-        }
+        };
         let species = parse_row(line, content)?;
         if !keys.insert(species.key.clone()) {
             return Err(LineError::new(line, format!("key `{}` appears twice", species.key)));
@@ -189,25 +235,47 @@ fn parse_species(text: &str, wanted: &BTreeSet<u32>) -> Result<BTreeMap<u32, Spe
 
 fn parse_row(line: usize, content: &str) -> Result<Species, LineError> {
     let mut parts = content.split('"');
-    let (Some(_), Some(name), Some(columns), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+    let (Some(prefix), Some(name), Some(columns), None) = (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
         return Err(LineError::new(line, "expected one quoted name"));
     };
-    let values = columns
-        .split_whitespace()
-        .map(|value| parse_number(line, "column", value))
-        .collect::<Result<Vec<_>, _>>()?;
-    let values = values.try_into().map_err(|values: Vec<u32>| {
-        let message = format!(
-            "expected {SPECIES_COLUMNS} columns after the name, found {}",
-            values.len()
-        );
-        LineError::new(line, message)
-    })?;
+    check_prefix(line, prefix)?;
+    let values = parse_columns(line, columns)?;
+    let [_, _, _, minimum, maximum, ..] = values;
+    if minimum > maximum {
+        return Err(LineError::new(line, "damage minimum exceeds maximum"));
+    }
     let key = key_of(name);
     if key.is_empty() {
         return Err(LineError::new(line, "the name has no ASCII letters or digits"));
     }
     Ok(Species { key, values })
+}
+
+// Rate is not exported, but without it the row is not the one the source defines.
+fn check_prefix(line: usize, prefix: &str) -> Result<(), LineError> {
+    let fields: Vec<_> = prefix.split_whitespace().collect();
+    let [_number, rate] = fields.as_slice() else {
+        return Err(LineError::new(line, "expected monster number and Rate before the name"));
+    };
+    parse_number::<u32>(line, "Rate", rate).map(drop)
+}
+
+fn parse_columns(line: usize, columns: &str) -> Result<[u32; SPECIES_COLUMNS.len()], LineError> {
+    let fields: Vec<_> = columns.split_whitespace().collect();
+    if fields.len() != SPECIES_COLUMNS.len() {
+        let message = format!(
+            "expected {} columns after the name, found {}",
+            SPECIES_COLUMNS.len(),
+            fields.len()
+        );
+        return Err(LineError::new(line, message));
+    }
+    let mut values = [0; SPECIES_COLUMNS.len()];
+    for ((slot, field), (name, column)) in values.iter_mut().zip(fields).zip(SPECIES_COLUMNS) {
+        *slot = column.parse(line, name, field)?;
+    }
+    Ok(values)
 }
 
 fn key_of(name: &str) -> String {
@@ -219,7 +287,7 @@ fn key_of(name: &str) -> String {
     words.join("_").to_ascii_lowercase()
 }
 
-fn render_species(catalog: &BTreeMap<u32, Species>) -> String {
+fn render_species(catalog: &BTreeMap<u16, Species>) -> String {
     let tables: Vec<_> = catalog
         .iter()
         .map(|(number, species)| render_one(*number, species))
@@ -227,7 +295,7 @@ fn render_species(catalog: &BTreeMap<u32, Species>) -> String {
     tables.join("\n")
 }
 
-fn render_one(number: u32, species: &Species) -> String {
+fn render_one(number: u16, species: &Species) -> String {
     let key = &species.key;
     let [
         level,
@@ -268,7 +336,7 @@ fn render_one(number: u32, species: &Species) -> String {
     )
 }
 
-fn render_spawns(rows: &[SpawnRow], catalog: &BTreeMap<u32, Species>) -> Result<String, LineError> {
+fn render_spawns(rows: &[SpawnRow], catalog: &BTreeMap<u16, Species>) -> Result<String, LineError> {
     let tables = rows
         .iter()
         .map(|row| render_spawn(row, catalog))
@@ -276,7 +344,7 @@ fn render_spawns(rows: &[SpawnRow], catalog: &BTreeMap<u32, Species>) -> Result<
     Ok(tables.join("\n"))
 }
 
-fn render_spawn(row: &SpawnRow, catalog: &BTreeMap<u32, Species>) -> Result<String, LineError> {
+fn render_spawn(row: &SpawnRow, catalog: &BTreeMap<u16, Species>) -> Result<String, LineError> {
     let species = catalog
         .get(&row.number)
         .ok_or_else(|| LineError::new(row.line, format!("unknown monster {}", row.number)))?;
