@@ -32,13 +32,13 @@ Cambiar `[log]` pide reinicio, y `reload` lo avisa. Un error que no deja arranca
 
 | Nivel | Evento |
 |---|---|
-| warn | el sistema deja abrir menos archivos que `connections`; en `mu-login` falló `reload` y sigue la lista anterior; no se pudo aceptar una conexión; el servidor no pudo armar o mandar una respuesta (es un error suyo o de la configuración, no del cliente) |
+| warn | el sistema deja abrir menos archivos que `connections`; en `mu-login` falla la lectura de configuración (`reload failed`); por separado, si falla o se demora la consulta de mundos, se conserva la última lista y aumenta su antigüedad; no se pudo aceptar una conexión; el servidor no pudo armar o mandar una respuesta (es un error suyo o de la configuración, no del cliente) |
 | warn | `mu-world` rechaza la recarga de tasas y reglas de MUna (`reload refused`, con el motivo en `reason`) |
-| info | escucha, en qué dirección y con cuántos mundos; en `mu-login`, qué cambios detectó `reload` que piden reinicio; se apaga y por qué (`quit` o una señal); terminó |
+| info | en `mu-login`, dirección de escucha (`listening`) y resultado de `reload`: qué cambios piden reinicio o si no hay ninguno; se apaga y por qué (`quit` o una señal); terminó |
 | info | `mu-world` aplicó las tasas (`reward rates applied`), las reglas (`MUna rules applied`) o ambas (`reward rates and MUna rules applied`), o mantuvo las vigentes (`the file is good; the reward rates did not change`) |
 | debug | cada conexión que se cierra, con el motivo; antes, si hubo un error, qué falló (`bad packet`, `cannot read`, `cannot write`); una conexión rechazada por los límites; cada pedido de lista y cada selección de mundo, incluida la que no tiene dirección disponible |
 
-En `mu-world`, cada resultado de la [recarga de tasas y reglas](planes/2026-12-22-etapa-4-combate.md#15b-recargar-las-tasas-y-las-reglas-de-muna-sin-reiniciar-el-mundo) tiene una respuesta por la salida estándar y un solo evento con los mismos datos. Un rechazo lleva un único `warn!`. Ni `usage: reload` ni una orden interrumpida sin respuesta dejan un evento de recarga. La supervisión registra por separado las fallas del mundo.
+En `mu-world`, cada resultado de la [recarga de tasas y reglas](planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) tiene una respuesta por la salida estándar y un solo evento con los mismos datos. Un rechazo lleva un único `warn!`. Ni `usage: reload` ni una orden interrumpida sin respuesta dejan un evento de recarga. Si se publicó antes del cierre, se informa la aplicación aunque se cierre el canal de respuesta. La supervisión registra por separado las fallas del mundo.
 
 Solo una aplicación lleva `world`, `turn` (vueltas terminadas más una), `now_ms` (tiempo monotónico del mundo en milisegundos) y los seis valores decimales `previous_xp`, `previous_common_chance`, `previous_zen`, `applied_xp`, `applied_common_chance` y `applied_zen`. Si solo cambian las reglas, los valores anteriores y nuevos coinciden. Si hay cambios que requieren reinicio, la consola agrega `restart to apply: <lista>` y el mismo evento de nivel `info` lleva `restart_to_apply`. En `mu-login`, `reload` comunica el resultado solo por el registro.
 

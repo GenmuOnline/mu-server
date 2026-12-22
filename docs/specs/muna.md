@@ -290,20 +290,22 @@ Por ejemplo, si el primer módulo pide dos anillos sin lugar fijo y el último r
 
 La vista previa de kits de S3 cubre **la selección de módulos y su código**. El catálogo, las clases, los kits TOML, los límites y el perfil permanecen fijados al arranque. Esta decisión acota el cambio a los kits de altas futuras. Para extender la recarga al catálogo habrá que coordinar también las vistas del inventario, el ingreso y los jugadores conectados.
 
-La [recarga de la etapa 4](planes/2026-12-22-etapa-4-combate.md#15b-recargar-las-tasas-y-las-reglas-de-muna-sin-reiniciar-el-mundo) usa la misma preparación de módulos y el mismo mecanismo de publicación. Con `reload` se validan juntos la lista, el código y las tres tasas del mundo y se publica el conjunto al empezar una vuelta. Si algo falla, sigue vigente el conjunto anterior. Cada operación conserva la revisión que tomó antes de esperar. Las dos órdenes de S3 mantienen la vista previa y el alcance de kits para altas futuras.
+La [preparación del arranque](planes/2026-12-22-etapa-4-combate.md#15a-preparar-y-validar-las-reglas-del-mundo) reutiliza S2. La [recarga de la etapa 4](planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) valida juntas las tres tasas, la fórmula de XP y las reglas de kits, traslado y comisión del baúl. Solo el hilo del mundo publica al empezar una vuelta, tanto para `reload` como para `muna apply`. Cada operación conserva la revisión que tomó antes de esperar.
 
 | Orden propuesta | Resultado |
 |---|---|
 | `muna check` | Prepara una revisión y muestra qué suma, mueve o retira por clase, las posiciones y propiedades finales, los módulos sin aportes y un identificador para aplicarla |
 | `muna apply <revision>` | Activa el resultado preparado si todavía pertenece a este mundo, este arranque y esta versión de base |
 
-La consola de `mu-world` admite una sola preparación a la vez. Al iniciar otra se descarta la vista previa anterior. En `muna check`, `MunaSettings::reread_modules` vuelve a leer el archivo de ajustes y rechaza cambios semánticos fuera de la lista, incluida la eliminación de la sección. Para vaciarla se escribe `modules = []`. Los archivos de la generación ajenos a los módulos quedan fuera de esta lectura.
+La consola de `mu-world` reserva una operación por mundo hasta la respuesta. Mientras espera `check`, `apply` o `reload`, rechaza las otras órdenes de ese conjunto sin alterar la pendiente. Empezar una preparación aceptada (`check` o `reload`) descarta la vista previa anterior, incluso si falla. Una base vencida impide publicar.
+
+En `muna check`, `MunaSettings::reread_modules` relee el archivo de ajustes del mundo. Compara los ajustes fijos con el arranque y las tasas con la última publicación, usando las capas de generación y perfil que la sustentan. Si la XP pasó de 1,5 a 5, puede revisar kits conservando 5. Si encuentra una tasa distinta pide `reload`. Rechaza cambios semánticos en los ajustes fijos, incluida la eliminación de `[muna]`. Para vaciar la lista se escribe `modules = []`. Los archivos de la generación ajenos a los módulos de kits quedan fuera de esta lectura.
 
 El trabajo pesado corre fuera del hilo de simulación, de las transacciones y del ciclo que atiende admisión y apagado. Se lee una vez cada fuente elegida para esta preparación. Se recompone el conjunto entero porque dos módulos pueden competir por una misma casilla. Si falla una lectura, compilación, ejecución, comprobación del perfil o límite, se descarta el candidato y el mundo sigue con la revisión vigente. La consola identifica mundo, clase, módulo, archivo, línea cuando se dispone de ella y motivo.
 
 El identificador del candidato combina mundo, arranque y un número creciente. El candidato conserva además la revisión de la cual partió. Se rechaza un identificador vencido, ajeno o ya aplicado. Al comenzar el apagado se descartan las preparaciones pendientes y sus resultados tardíos.
 
-`apply` consume el candidato y sustituye en un paso la referencia compartida a los kits de todas las clases. Las altas solo necesitan copiar una referencia inmutable, por ejemplo `Arc`, sin conservar bloqueos durante esperas. Una edición hecha en disco después de `check` queda para el próximo ensayo. El servidor vuelve a leer los archivos al reiniciar. Conviene conservar en control de versiones las fuentes activadas para poder reproducir el arranque.
+`apply` consume el candidato sin releer archivos ni ejecutar Luau. El mismo publicador de `reload` sustituye en un paso la referencia compartida, cambiando solo los kits revisados de todas las clases, su lista y fuentes. Conserva las tasas y las demás reglas vigentes. Las altas copian una referencia inmutable antes de esperar. Una edición hecha en disco después de `check` queda para el próximo ensayo. El servidor vuelve a leer los archivos al reiniciar. Conviene conservar en control de versiones las fuentes activadas para poder reproducir el arranque.
 
 ### Cómo corregir una entrega antes de activarla
 
