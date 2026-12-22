@@ -452,6 +452,19 @@ async fn assert_committed_items(pool: &PgPool, operation: Operation, seed: &Fixt
             None,
         );
     }
+    if matches!(operation, Operation::ItemDeposit) {
+        let item = expected_items
+            .iter_mut()
+            .find(|item| item.0 == seed.changed_item)
+            .unwrap();
+        *item = (
+            seed.changed_item.clone(),
+            None,
+            "vault".into(),
+            Some(0),
+            Some(seed.extra_vault),
+        );
+    }
     expected_items.sort_by(|left, right| left.0.cmp(&right.0));
     assert_eq!(item_set(pool).await, expected_items);
     assert_eq!(item_options_set(pool).await, seed.before_options);
@@ -741,4 +754,48 @@ async fn vault_zen_process_cut_before_commit_with_obfuscation(pool: PgPool) {
 #[sqlx::test]
 async fn vault_zen_process_cut_after_commit_with_obfuscation(pool: PgPool) {
     process_cut_after_commit(pool, true, Operation::ZenWithdrawal).await;
+}
+
+#[sqlx::test]
+async fn vault_item_withdrawal_process_cut_before_commit_preserves_state(pool: PgPool) {
+    process_cut_before_commit(pool, false, Operation::ItemWithdrawal).await;
+}
+
+#[cfg(feature = "obfuscation")]
+#[sqlx::test]
+async fn vault_item_withdrawal_process_cut_before_commit_preserves_state_with_obfuscation(pool: PgPool) {
+    process_cut_before_commit(pool, true, Operation::ItemWithdrawal).await;
+}
+
+#[sqlx::test]
+async fn vault_zen_withdrawal_process_cut_before_commit_preserves_state(pool: PgPool) {
+    process_cut_before_commit(pool, false, Operation::ZenWithdrawal).await;
+}
+
+#[cfg(feature = "obfuscation")]
+#[sqlx::test]
+async fn vault_zen_withdrawal_process_cut_before_commit_preserves_state_with_obfuscation(pool: PgPool) {
+    process_cut_before_commit(pool, true, Operation::ZenWithdrawal).await;
+}
+
+#[sqlx::test]
+async fn vault_item_deposit_process_cut_after_commit_recovers_deposit(pool: PgPool) {
+    process_cut_after_commit(pool, false, Operation::ItemDeposit).await;
+}
+
+#[cfg(feature = "obfuscation")]
+#[sqlx::test]
+async fn vault_item_deposit_process_cut_after_commit_recovers_deposit_with_obfuscation(pool: PgPool) {
+    process_cut_after_commit(pool, true, Operation::ItemDeposit).await;
+}
+
+#[sqlx::test]
+async fn vault_zen_deposit_process_cut_after_commit_recovers_deposit(pool: PgPool) {
+    process_cut_after_commit(pool, false, Operation::ZenDeposit).await;
+}
+
+#[cfg(feature = "obfuscation")]
+#[sqlx::test]
+async fn vault_zen_deposit_process_cut_after_commit_recovers_deposit_with_obfuscation(pool: PgPool) {
+    process_cut_after_commit(pool, true, Operation::ZenDeposit).await;
 }
