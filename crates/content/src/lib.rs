@@ -20,7 +20,7 @@ use toml::Spanned;
 pub use classes::ClassData;
 pub use classes::grants::StarterAddition;
 pub use generation::{CharacterRules, Generation, load_for_world};
-pub use profile::{GameRules, LootAccess, LootRule, LootRules, RewardRates, valid_game_profile_name};
+pub use profile::{GameRules, LootAccess, LootRule, LootRules, RewardRate, RewardRates, validate_game_profile_name};
 pub use shops::{ShopEntry, ShopStock};
 pub use vip::{VipBonuses, VipCatalog, VipPackage};
 
@@ -31,8 +31,12 @@ pub struct ContentError(FileError);
 
 #[derive(Debug, Error)]
 enum FileError {
-    #[error("invalid world.game_profile name {0:?}")]
+    #[error(
+        "invalid game profile name {0:?}: start with an ASCII letter or digit, then use ASCII letters, digits or ._-"
+    )]
     InvalidProfile(String),
+    #[error("game profile {name:?} is absent from the generation ({})", path.display())]
+    MissingProfile { path: PathBuf, name: String },
     #[error("{}: {source}", path.display())]
     Read { path: PathBuf, source: io::Error },
     #[error("{}:{line}: {reason}", path.display())]
@@ -40,6 +44,11 @@ enum FileError {
 }
 
 impl ContentError {
+    /// A missing profile points back to the caller that selected its name.
+    pub fn is_missing_game_profile(&self) -> bool {
+        matches!(self.0, FileError::MissingProfile { .. })
+    }
+
     fn new(path: &Path, line: usize, reason: impl Into<String>) -> Self {
         Self(FileError::Invalid {
             path: path.to_owned(),
@@ -75,7 +84,7 @@ impl Source {
         toml::from_str(&self.text).map_err(|mut error: toml::de::Error| {
             let start = error.span().map_or(0, |span| span.start);
             error.set_input(None);
-            self.error_at(start, error.to_string().trim_end())
+            self.error_at(start, error.to_string().trim_end().replace('\n', " "))
         })
     }
 

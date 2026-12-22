@@ -1,8 +1,20 @@
+mod loot;
+mod rates;
+mod reload;
+mod selection;
+
 use content::{Generation, LootAccess};
 use game::items::{ItemInstance, ItemKey, OptionKind};
 
 use super::{Config, Scratch, example_config, load, without_obfuscation};
 
+const WINDOW: &str = r#"
+[[rewards.events]]
+key = "xp_doble"
+starts_at = 2026-12-26T00:00:00-03:00
+ends_at = 2026-12-28T00:00:00-03:00
+experience.monster_multiplier = 2.0
+"#;
 const PROFILE: &str = "profiles/repack-1.02i.toml";
 const EXPERIENCE: &str = "[rewards.experience]\nmonster_multiplier = 5.0\n";
 const CHANCE: &str = "[rewards.loot.monsters]\ncommon_chance_multiplier = 1.5\n";
@@ -21,6 +33,7 @@ fn a_world_overrides_rates_per_field_without_changing_another_world() {
     let mut fast = with_settings(inherited.clone(), &scratch, EXPERIENCE);
     fast.world.id = 1;
     fast.world.name = "Fast".to_owned();
+    // Changing XP must leave Zen at the scale of the server copy in use.
     check_rates(&fast, [5.0, 1.0, 2500.0]);
     check_rates(&inherited, [2500.0, 1.0, 2500.0]);
 }
@@ -48,7 +61,7 @@ fn a_zero_zen_rate_disables_the_amount() {
 }
 
 #[test]
-fn the_repack_uses_separate_multipliers_for_experience_chance_and_zen() {
+fn the_profile_keeps_the_xp_rate_of_the_server_copy_in_use() {
     check_rates(&example_config(), [2500.0, 1.0, 2500.0]);
 }
 
@@ -122,8 +135,10 @@ fn missing_rule(name: &str, settings: &str, field: &str) {
     let config = generation_copy(&scratch);
     scratch.write("generation.toml", "name = 'season-1'\nprotocol = 'custom-1.02.09'\n");
     scratch.write(PROFILE, "");
-    let world = with_settings(config, &scratch, settings);
+    let world = with_settings(config.clone(), &scratch, settings);
     refuses(&world, &[PROFILE, field, "no value configured"]);
+    append(&scratch, "generation.toml", settings);
+    refuses(&config, &[PROFILE, field, "no value configured"]);
 }
 
 #[test]
@@ -139,7 +154,7 @@ fn rejects_a_negative_common_chance() {
         &[
             "world-settings.toml",
             "rewards.loot.monsters.common_chance_multiplier",
-            "-1",
+            "got -1",
         ],
     );
 }
@@ -154,7 +169,7 @@ fn rejects_negative_generation_experience_even_when_the_profile_replaces_it() {
     );
     refuses(
         &world,
-        &["generation.toml", "rewards.experience.monster_multiplier", "-1"],
+        &["generation.toml", "rewards.experience.monster_multiplier", "got -1"],
     );
 }
 
@@ -165,7 +180,7 @@ fn rejects_negative_profile_experience_even_when_the_world_replaces_it() {
     scratch.write(PROFILE, "[rewards.experience]\nmonster_multiplier = -1.0");
     refuses(
         &with_settings(world, &scratch, EXPERIENCE),
-        &[PROFILE, "rewards.experience.monster_multiplier", "-1"],
+        &[PROFILE, "rewards.experience.monster_multiplier", "got -1"],
     );
 }
 
@@ -182,7 +197,7 @@ fn rejects_nan_in_world_settings() {
         &[
             "world-settings.toml",
             "rewards.loot.monsters.common_chance_multiplier",
-            "NaN",
+            "got NaN",
         ],
     );
 }
@@ -197,7 +212,11 @@ fn rejects_infinite_world_experience() {
     );
     refuses(
         &world,
-        &["world-settings.toml", "rewards.experience.monster_multiplier", "inf"],
+        &[
+            "world-settings.toml",
+            "rewards.experience.monster_multiplier",
+            "got inf",
+        ],
     );
 }
 
@@ -246,7 +265,7 @@ fn rejects_negative_rates_with_their_source() {
         &[
             "world-settings.toml",
             "rewards.loot.monsters.zen_amount_multiplier",
-            "-1",
+            "got -1",
         ],
     );
 }
@@ -257,7 +276,7 @@ fn rejects_non_finite_rates_even_if_the_world_would_replace_them() {
     let config = generation_copy(&scratch);
     scratch.write(PROFILE, "[rewards.experience]\nmonster_multiplier = inf\n");
     let config = with_settings(config, &scratch, RATES);
-    refuses(&config, &[PROFILE, "rewards.experience.monster_multiplier", "inf"]);
+    refuses(&config, &[PROFILE, "rewards.experience.monster_multiplier", "got inf"]);
 }
 
 #[test]
@@ -279,7 +298,7 @@ fn rejects_a_mistyped_rate_with_its_full_field() {
 }
 
 #[test]
-fn the_repack_gives_normal_and_excellent_drops_thirty_seconds_of_priority() {
+fn ordinary_and_excellent_items_have_30_seconds_of_priority_and_60_of_life() {
     let config = example_config();
     assert_eq!(loot(&config, "kris", false), (LootAccess::Group, 30, 60));
     assert_eq!(loot(&config, "kris", true), (LootAccess::Group, 30, 60));
@@ -297,6 +316,7 @@ fn worlds_of_the_same_profile_can_choose_different_loot_access() {
     public.world.id = 1;
     public.world.name = "Public".to_owned();
     assert_eq!(loot(&public, "kris", false), (LootAccess::Public, 0, 60));
+    assert_eq!(loot(&public, "kris", true), (LootAccess::Public, 0, 60));
     assert_eq!(loot(&group, "kris", false), (LootAccess::Group, 30, 60));
 }
 
@@ -306,6 +326,7 @@ fn the_profile_can_change_group_access_to_individual() {
     let world = generation_copy(&scratch);
     scratch.write(PROFILE, "[loot]\naccess = 'individual'");
     assert_eq!(loot(&world, "kris", false), (LootAccess::Individual, 30, 60));
+    assert_eq!(loot(&world, "kris", true), (LootAccess::Individual, 30, 60));
 }
 
 #[test]
@@ -313,6 +334,7 @@ fn a_world_can_reserve_loot_for_an_individual() {
     let scratch = Scratch::new("individual-access");
     let world = with_settings(example_config(), &scratch, "[loot]\naccess = 'individual'");
     assert_eq!(loot(&world, "kris", false), (LootAccess::Individual, 30, 60));
+    assert_eq!(loot(&world, "kris", true), (LootAccess::Individual, 30, 60));
 }
 
 fn overlapping_periods(scratch: &Scratch) -> Config {
@@ -514,60 +536,6 @@ fn rejects_an_unknown_item_in_the_generation() {
 }
 
 #[test]
-fn reload_enabling_excellent_applies_the_excellent_lifetime() {
-    let scratch = Scratch::new("excellent-reload");
-    let mut generation = ordinary_kris(
-        &scratch,
-        "[loot.excellent]\nlifetime_seconds = 120\n[loot.items.kris]\npriority_seconds = 0",
-    );
-    generation
-        .reload_items(&example_config().world.generation.join("content/items.toml"))
-        .expect("allow Excellent");
-    assert_eq!(periods(&generation, "kris", true), (LootAccess::Group, 0, 120));
-}
-
-#[test]
-fn invalid_excellent_periods_leave_the_previous_catalog_in_place() {
-    let scratch = Scratch::new("invalid-reload");
-    let mut generation = ordinary_kris(
-        &scratch,
-        "[loot.excellent]\nlifetime_seconds = 30\n[loot.items.kris]\npriority_seconds = 60",
-    );
-    let result = generation.reload_items(&example_config().world.generation.join("content/items.toml"));
-    let error = result.expect_err("Excellent priority exceeds lifetime").to_string();
-    for detail in [
-        "world-settings.toml",
-        "loot.items.kris.priority_seconds",
-        "loot.excellent.lifetime_seconds",
-        "exceeds",
-    ] {
-        assert!(error.contains(detail), "{error}");
-    }
-    let kris = generation.items.get("kris").expect("original Kris");
-    assert!(!kris.options.contains(&OptionKind::Excellent));
-    assert_eq!(periods(&generation, "kris", false), (LootAccess::Group, 60, 60));
-}
-
-fn ordinary_kris(scratch: &Scratch, settings: &str) -> Generation {
-    let world = generation_copy(scratch);
-    let file = "content/items.toml";
-    let items = std::fs::read_to_string(scratch.0.join(file)).expect("season items");
-    scratch.write(file, &items.replacen(", \"excellent\"", "", 1));
-    let generation = with_settings(world, scratch, settings)
-        .load_generation()
-        .expect("ordinary Kris");
-    assert!(
-        !generation
-            .items
-            .get("kris")
-            .expect("Kris")
-            .options
-            .contains(&OptionKind::Excellent)
-    );
-    generation
-}
-
-#[test]
 fn rejects_zero_loot_lifetime() {
     let scratch = Scratch::new("loot-zero");
     let config = with_settings(example_config(), &scratch, "[loot]\nlifetime_seconds = 0\n");
@@ -647,7 +615,14 @@ fn invalid_name(case: &str, name: &str) {
     let text = without_obfuscation().replace("\"repack-1.02i\"", &format!("{name:?}"));
     scratch.write("world.toml", &text);
     let result = load(&scratch.0.join("world.toml"));
-    let error = result.expect_err("invalid profile name accepted").to_string();
+    let Err(error) = result else {
+        panic!("invalid profile name accepted")
+    };
+    let error = error.to_string();
+    assert!(
+        error.contains("ASCII") && error.contains("start") && error.contains("._-"),
+        "{error}"
+    );
     assert!(
         error.contains("world.toml") && error.contains("world.game_profile") && error.contains(&format!("{name:?}")),
         "{error}"
@@ -683,13 +658,7 @@ fn a_world_can_select_another_profile_in_the_generation() {
 #[test]
 fn rejects_rate_events_with_their_origin() {
     let scratch = Scratch::new("rate-events");
-    let window = r#"[[rewards.events]]
-key = "xp_doble"
-starts_at = 2026-12-26T00:00:00-03:00
-ends_at = 2026-12-28T00:00:00-03:00
-experience.monster_multiplier = 2.0
-"#;
-    let world = with_settings(example_config(), &scratch, window);
+    let world = with_settings(example_config(), &scratch, WINDOW);
     refuses(&world, &["world-settings.toml", "rewards.events is not supported"]);
 }
 
@@ -705,9 +674,10 @@ fn the_content_example_resolves_against_the_repack_profile() {
     let mut world = example_config();
     world.world.content_settings =
         Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/content.example.toml"));
-    check_rates(&world, [5.0, 1.5, 1.0]);
-    assert_eq!(loot(&world, "kris", false), (LootAccess::Group, 0, 60));
-    assert_eq!(loot(&world, "kris", true), (LootAccess::Group, 0, 120));
+    let generation = world.load_generation().expect("content settings example");
+    assert_rates(&generation, [5.0, 1.5, 1.0]);
+    assert_eq!(periods(&generation, "kris", false), (LootAccess::Group, 0, 60));
+    assert_eq!(periods(&generation, "kris", true), (LootAccess::Group, 0, 120));
 }
 
 fn generation_copy(scratch: &Scratch) -> Config {
@@ -739,12 +709,15 @@ fn refuses(config: &Config, details: &[&str]) {
 }
 
 fn check_rates(config: &Config, expected: [f64; 3]) {
-    let generation = config.load_generation().expect("valid rates");
+    assert_rates(&config.load_generation().expect("valid rates"), expected);
+}
+
+fn assert_rates(generation: &Generation, expected: [f64; 3]) {
     let rates = generation.game_rules.rewards;
     let actual = [
-        rates.monster_multiplier,
-        rates.common_chance_multiplier,
-        rates.zen_amount_multiplier,
+        rates.monster_experience_multiplier.get(),
+        rates.common_chance_multiplier.get(),
+        rates.zen_amount_multiplier.get(),
     ];
     assert!(
         actual.map(f64::to_bits) == expected.map(f64::to_bits),
@@ -757,7 +730,11 @@ fn loot(config: &Config, key: &str, excellent: bool) -> (LootAccess, u64, u64) {
 }
 
 fn periods(generation: &Generation, key: &str, excellent: bool) -> (LootAccess, u64, u64) {
-    let rules = &generation.game_rules;
+    let rule = generation.game_rules.loot.for_item(&item(key, excellent));
+    (rule.access, rule.priority.as_secs(), rule.lifetime.as_secs())
+}
+
+fn item(key: &str, excellent: bool) -> ItemInstance {
     let mut item = ItemInstance {
         definition: ItemKey(key.to_owned()),
         level: 0,
@@ -767,6 +744,5 @@ fn periods(generation: &Generation, key: &str, excellent: bool) -> (LootAccess, 
     if excellent {
         item.options.insert(OptionKind::Excellent, 1);
     }
-    let rule = rules.loot.for_item(&item);
-    (rule.access, rule.priority.as_secs(), rule.lifetime.as_secs())
+    item
 }

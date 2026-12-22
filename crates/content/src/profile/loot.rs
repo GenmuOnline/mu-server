@@ -21,7 +21,7 @@ pub enum LootAccess {
     Public,
 }
 
-/// Pickup policy for one monster drop.
+/// Priority may last until expiration, but public drops must be available immediately.
 #[derive(Debug, Clone, Copy)]
 pub struct LootRule {
     /// The same access policy applies to ordinary, Excellent and item-specific drops.
@@ -32,7 +32,7 @@ pub struct LootRule {
     pub lifetime: Duration,
 }
 
-/// Resolved pickup policies for ordinary, Excellent and catalog-specific monster drops.
+/// A catalog reload replaces the per-item periods only after all newly available variants pass validation.
 #[derive(Debug)]
 pub struct LootRules {
     policy: LootPolicy,
@@ -46,7 +46,7 @@ impl LootRules {
         Ok(())
     }
 
-    /// Selects the effective policy using the item's catalog key and Excellent option.
+    /// Each item override takes precedence over the Excellent period, then the general period.
     pub fn for_item(&self, item: &ItemInstance) -> LootRule {
         let rules = self.items.get(&item.definition).unwrap_or(&self.general);
         if item.options.contains_key(&OptionKind::Excellent) {

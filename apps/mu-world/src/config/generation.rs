@@ -8,9 +8,11 @@ use crate::profile::items::{ItemWireError, creation_equipment};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GenerationError {
-    #[error("{}: {source}", path.display())]
-    Content {
-        path: PathBuf,
+    #[error(transparent)]
+    Content(content::ContentError),
+    #[error("{}: world.game_profile: {source}", config_file.display())]
+    MissingProfile {
+        config_file: PathBuf,
         source: content::ContentError,
     },
     #[error("{}: {problem}", path.display())]
@@ -54,9 +56,15 @@ impl Config {
             self.world.content_settings.as_deref(),
             self.world.vip_profile.as_deref(),
         )
-        .map_err(|source| GenerationError::Content {
-            path: self.source.clone(),
-            source,
+        .map_err(|source| {
+            if source.is_missing_game_profile() {
+                GenerationError::MissingProfile {
+                    config_file: self.config_file.clone(),
+                    source,
+                }
+            } else {
+                GenerationError::Content(source)
+            }
         })?;
         if generation.protocol == "webzen-1.02i" {
             generation.protocol = NAME.to_owned();

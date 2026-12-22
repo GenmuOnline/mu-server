@@ -17,24 +17,24 @@ const EXPERIENCE: &str = "rewards.experience.monster_multiplier";
 const COMMON_CHANCE: &str = "rewards.loot.monsters.common_chance_multiplier";
 const ZEN_AMOUNT: &str = "rewards.loot.monsters.zen_amount_multiplier";
 
-/// Effective game rules for a world with a selected profile.
+/// Each field uses the world override, then the selected profile, then the generation.
 #[derive(Debug)]
 pub struct GameRules {
-    /// Fixed rates for monster rewards.
+    /// All three rates must be declared somewhere, so a missing value cannot silently become 1.
     pub rewards: RewardRates,
-    /// Pickup access and expiration for monster drops.
+    /// Only period combinations valid for the current item catalog are published.
     pub loot: LootRules,
 }
 
-/// Multipliers applied to ordinary monster rewards.
+/// Overriding one reward leaves the other two rates unchanged.
 #[derive(Debug, Clone, Copy)]
 pub struct RewardRates {
     /// Scales experience awarded for monster kills independently of other XP sources.
-    pub monster_multiplier: f64,
+    pub monster_experience_multiplier: RewardRate,
     /// Scales the chance of an ordinary drop without changing item weights.
-    pub common_chance_multiplier: f64,
+    pub common_chance_multiplier: RewardRate,
     /// Scales the amount of Zen independently of monster experience.
-    pub zen_amount_multiplier: f64,
+    pub zen_amount_multiplier: RewardRate,
 }
 
 #[derive(Deserialize)]
@@ -76,33 +76,37 @@ fn reject_events<'de, D: Deserializer<'de>>(_: D) -> Result<(), D::Error> {
     Err(de::Error::custom("rewards.events is not supported"))
 }
 
-/// A profile name must select a single file inside the generation's profiles directory.
-pub fn valid_game_profile_name(name: &str) -> bool {
+/// Reject path components before looking up a profile relative to the generation.
+pub fn validate_game_profile_name(name: &str) -> Result<(), ContentError> {
     let mut bytes = name.bytes();
-    bytes.next().is_some_and(|byte| byte.is_ascii_alphanumeric())
+    if bytes.next().is_some_and(|byte| byte.is_ascii_alphanumeric())
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+    {
+        Ok(())
+    } else {
+        Err(ContentError(FileError::InvalidProfile(name.to_owned())))
+    }
 }
 
 pub(super) fn open(folder: &Path, name: &str) -> Result<Source, ContentError> {
-    if !valid_game_profile_name(name) {
-        return Err(ContentError(FileError::InvalidProfile(name.to_owned())));
-    }
+    validate_game_profile_name(name)?;
     let path = folder.join("profiles").join(format!("{name}.toml"));
-    Source::open(path.clone()).map_err(|error| match &error.0 {
-        FileError::Read { source, .. } if source.kind() == io::ErrorKind::NotFound => ContentError::new(
-            &path,
-            1,
-            format!("world.game_profile {name:?} is absent from the generation"),
-        ),
-        _ => error,
+    Source::open(path).map_err(|error| match error.0 {
+        FileError::Read { path, source } if source.kind() == io::ErrorKind::NotFound => {
+            ContentError(FileError::MissingProfile {
+                path,
+                name: name.to_owned(),
+            })
+        }
+        other => ContentError(other),
     })
 }
 
 #[derive(Default)]
 pub(super) struct GameRuleLayers {
-    experience: Option<f64>,
-    common_chance: Option<f64>,
-    zen_amount: Option<f64>,
+    experience: Option<RewardRate>,
+    common_chance: Option<RewardRate>,
+    zen_amount: Option<RewardRate>,
     loot: LootDraft,
 }
 
@@ -130,24 +134,24 @@ impl GameRuleLayers {
 
     fn apply_rewards(&mut self, source: &Source, rewards: RewardLayer) -> Result<(), ContentError> {
         if let Some(experience) = rewards.experience.and_then(|layer| layer.monster_multiplier) {
-            self.experience = Some(rate(source, experience, EXPERIENCE)?);
+            self.experience = Some(RewardRate::read(source, experience, EXPERIENCE)?);
         }
         if let Some(monsters) = rewards.loot.and_then(|layer| layer.monsters) {
             if let Some(chance) = monsters.common_chance_multiplier {
-                self.common_chance = Some(rate(source, chance, COMMON_CHANCE)?);
+                self.common_chance = Some(RewardRate::read(source, chance, COMMON_CHANCE)?);
             }
             if let Some(amount) = monsters.zen_amount_multiplier {
-                self.zen_amount = Some(rate(source, amount, ZEN_AMOUNT)?);
+                self.zen_amount = Some(RewardRate::read(source, amount, ZEN_AMOUNT)?);
             }
         }
         Ok(())
     }
 
     pub(super) fn resolve(self, profile: &Source, catalog: &ItemCatalog) -> Result<GameRules, ContentError> {
-        let required = |rate: Option<f64>, field| rate.ok_or_else(|| missing(profile, field));
+        let required = |rate: Option<RewardRate>, field| rate.ok_or_else(|| missing(profile, field));
         Ok(GameRules {
             rewards: RewardRates {
-                monster_multiplier: required(self.experience, EXPERIENCE)?,
+                monster_experience_multiplier: required(self.experience, EXPERIENCE)?,
                 common_chance_multiplier: required(self.common_chance, COMMON_CHANCE)?,
                 zen_amount_multiplier: required(self.zen_amount, ZEN_AMOUNT)?,
             },
@@ -156,12 +160,23 @@ impl GameRuleLayers {
     }
 }
 
-fn rate(source: &Source, value: Spanned<f64>, field: &str) -> Result<f64, ContentError> {
-    let rate = *value.get_ref();
-    if !rate.is_finite() || rate < 0.0 {
-        return Err(source.wrong(&value, format!("{field} must be finite and nonnegative, got {rate}")));
+/// Finite, nonnegative multiplier. Zero disables the corresponding reward.
+#[derive(Debug, Clone, Copy)]
+pub struct RewardRate(f64);
+
+impl RewardRate {
+    fn read(source: &Source, value: Spanned<f64>, field: &str) -> Result<Self, ContentError> {
+        let rate = *value.get_ref();
+        if !rate.is_finite() || rate < 0.0 {
+            return Err(source.wrong(&value, format!("{field} must be finite and nonnegative, got {rate}")));
+        }
+        Ok(Self(rate))
     }
-    Ok(rate)
+
+    /// Reward calculations can use the multiplier without repeating configuration checks.
+    pub fn get(self) -> f64 {
+        self.0
+    }
 }
 
 fn missing(profile: &Source, field: &str) -> ContentError {
