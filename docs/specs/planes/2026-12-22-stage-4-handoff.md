@@ -50,11 +50,14 @@ Son recomendaciones para precisar el plan. Las decisiones de juego pendientes se
 | 23 · Área | Emanuel pidió por ahora habilidades de área sin tope por blanco. [La tarea 23][area] aún lo exige. Revisar por separado el anuncio previo, los límites de la serie y los blancos repetidos con [la evidencia][evidencia-area]. |
 | 27 · XP de grupo | Emanuel pidió comparar el original con OpenMU. El [plan][decisiones] da por aprobadas reglas que [la evidencia][grupo] deja como propuestas. Confirmar si cuentan los muertos conectados a menos de 10 celdas, qué conserva el desconectado durante 60 s y qué porcentajes y combinaciones de clases se usan. |
 | 33 y 34 · Reputación y guardias | Resolver `PKTIME` (1 en D, 10 en la VM). Los [ocho guardias de tipo 249][guardias] que exige la tarea 34 son de la VM. D no los trae en Lorencia. Decidir cómo incorporarlos o ajustar la prueba. |
-| 35 y 37 · Velocidad y paridad | Definir tolerancias, descarte y registro, versiones de referencia y diferencias admitidas. Separar un banco histórico de otro jugable sigue siendo [una propuesta](../evidencia/etapa-4.md#propuestas-del-coordinador). |
+| 35 · Velocidad | La [prueba del plan](2026-12-22-etapa-4-combate.md#35-controlar-velocidad-y-alcance) exige desconectar a la tercera falta. La [propuesta del coordinador](https://github.com/GenmuOnline/mu-server/blob/6178fd0b4c49483f2d993859f0787372089e6057/docs/specs/evidencia/etapa-4.md#L644) conserva la conexión y registra los excesos sostenidos. Definir la respuesta y las tolerancias teniendo en cuenta los clientes de más de 30 FPS. |
+| 37 · Paridad | Elegir las versiones de referencia y las diferencias admitidas. Separar un banco histórico de otro jugable sigue siendo [una propuesta](../evidencia/etapa-4.md#propuestas-del-coordinador). |
 
 ## Qué está integrado y qué queda por alinear
 
 El [plan aprobado](2026-12-22-etapa-4-combate.md#decisiones) incluye PvP, penalidades por muerte, datos convertidos, bonos fijos de VIP e invocaciones de la elfa. El duelo queda para otra etapa. Al actualizar el plan, distinguir lo pedido por Emanuel, el comportamiento observado y las propuestas de implementación.
+
+En `6178fd0` siguen sin marcar las diez casillas del [bloque A](2026-12-22-etapa-4-combate.md#a-referencia-y-base), aunque los PR de las tareas 1 a 3 ya se integraron. Al actualizar el plan, contrastar cada casilla con la evidencia y las pruebas antes de marcarla. La [prueba del dado](../../../apps/mu-world/src/dice.rs#L49-L60), por ejemplo, incluye también 100 caras. La repetición de la simulación sigue prevista para la tarea 6.
 
 | Ya integrado en `6178fd0` | Resultado |
 |---|---|
