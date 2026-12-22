@@ -79,7 +79,9 @@ Antes de construir la propuesta, el adaptador de la tarea 14 exige para cada par
 2. Con la tasa de Zen `Z = kill.rates.zen_amount_multiplier`, calcular `M = trunc(B × Z)`. Si `B`, `Z` o `M` vale cero, no cae Zen ni se cuenta un fallo.
 3. Solo si `M > 0`, entregar `trunc(M + M × P / 100 + E)`. El orden sigue a F83–F84: después de multiplicar y truncar se suman el porcentaje adicional de dinero `P` (0 sin bono) y el extra fijo `E` (7 en el repack). Ambos son datos finitos y no negativos del perfil, configurables por mundo.
 
-**Decimal canónico.** La consola de 15b y el cálculo de `Z`, `P` y `E` siguen la misma regla. Entre los decimales con el menor número de cifras significativas que recuperan el mismo `f64` resuelto, elegir el más cercano al valor binario exacto. Si empatan, elegir el de última cifra significativa par. Para `2⁻²⁵` empatan `2.9802322387695312e-8` y `2.9802322387695313e-8`. Se usa el primero, incluso si el archivo contiene el segundo.
+#### Decimal canónico
+
+La consola de 15b y el cálculo de `Z`, `P` y `E` siguen la misma regla. Entre los decimales con el menor número de cifras significativas que recuperan el mismo `f64` resuelto, elegir el más cercano al valor binario exacto. Si empatan, elegir el de última cifra significativa par. Para `2⁻²⁵` empatan `2.9802322387695312e-8` y `2.9802322387695313e-8`. Se usa el primero, incluso si el archivo contiene el segundo.
 
 **Precisión.** Usar cada decimal canónico como fracción exacta. Conservar numerador y denominador enteros hasta cada uno de los dos truncamientos y allí dividir hacia cero. El bono porcentual conserva su fracción hasta sumar el extra fijo. Así, `100 × 0,29 = 2900 / 100 = 29`. Se evita que el redondeo binario quite o agregue Zen. Registrar esta diferencia con su prueba: con `M = 20.000.000`, sin bono y con extra 7, se entregan 20.000.007; el almacenamiento de 32 bits del ejemplo de [F83–F84](https://github.com/GenmuOnline/mu-server/blob/ad53f689710dce161f12ca40f1af9a1cc8ebc342/docs/specs/evidencia/etapa-4.md#L339-L340) daría 20.000.008 al redondear al par.
 
