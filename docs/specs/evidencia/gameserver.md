@@ -17,6 +17,8 @@ Cada afirmación lleva una de tres marcas. **Cable** quiere decir visto en una c
 
 **Cómo se descifró la captura.** Se ordenaron los segmentos TCP de cada sentido por número de secuencia, se sacaron los repetidos y se cortó con la gramática C1 a C4. Del servidor se deshizo el XOR `0xAA` sobre todo el flujo. Los C3 y C4 del cliente se descifraron con `Dec1.dat`, y los del servidor con la inversa de `Enc2.dat`; con el serial como primer byte, se rearmó el paquete con su largo verdadero y se deshizo el XOR32 del cliente. Resultado: los 553 y los 129 paquetes cortan sin sobrantes, todos los bloques cifrados tienen el checksum bien, y los seriales van de 0 a 22 (cliente) y de 0 a 16 (servidor) sin cortes. Son los mismos números que da la investigación del cliente, hecha por otro camino. **Los paquetes están en la forma que lee o escribe `main.exe`:** sin el XOR del servidor, sin SimpleModulus y sin los cambios de opcode de la capa (`A3` como `D3`, `A4` como `D7`).
 
+**Cable · Combate.** El [recorrido de la sesión completa](etapa-4.md#paquetes) numera también los paquetes que se omitieron en el extracto. De los dos `F3 11` al entrar, el primero es un alta y el segundo, la lista. Allí se distinguen el pedido de golpe `A4`, su resultado `D7` y las seis muertes de monstruos.
+
 ## El transporte
 
 ### Cortar paquetes
