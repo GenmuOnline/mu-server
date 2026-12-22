@@ -162,7 +162,7 @@ fn zero_item_and_money_divisors_load_as_one() -> io::Result<()> {
 
 #[test]
 fn only_an_ff_facing_rolls_once_per_birth() -> io::Result<()> {
-    for (byte, born, rolls) in [(255, 7, 15), (254, 254, 0), (6, 6, 0)] {
+    for (byte, born, rolls) in [(255, 7, 15), (254, 254, 0), (253, 253, 0), (6, 6, 0)] {
         let spawn = SPAWN.replace("facing = 254", &format!("facing = {byte}"));
         let fixture = Fixture::populated(MONSTER, &spawn)?;
         let generation = load(fixture.path()).expect("valid population");
@@ -182,6 +182,27 @@ fn a_monster_cannot_be_born_on_a_wall_water_or_safe_cell() -> io::Result<()> {
         assert!(error.contains("spawns.toml:"), "{error}");
         assert!(error.contains("\"bull_fighter\""), "{error}");
         assert!(error.contains("no cell to be born on"), "cell {x}: {error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn lorencia_rejects_a_single_wall_or_safe_cell_as_the_entire_birth_area() -> io::Result<()> {
+    let terrain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1/content/maps/lorencia.cells");
+    for cell in ["[8, 11]", "[77, 146]"] {
+        let spawn = SPAWN.replace("[4, 0]", cell);
+        let fixture = Fixture::populated(MONSTER, &spawn)?;
+        fixture.write(
+            "content/classes.toml",
+            &CLASSES.replace("x = 4, y = 0", "x = 133, y = 127"),
+        )?;
+        fs::copy(&terrain, fixture.path().join("content/maps/one.cells"))?;
+        let error = rejection(&fixture);
+        assert!(
+            error.contains("spawns.toml:") && error.contains("bull_fighter"),
+            "{cell}: {error}"
+        );
+        assert!(error.contains("no cell to be born on"), "{cell}: {error}");
     }
     Ok(())
 }
