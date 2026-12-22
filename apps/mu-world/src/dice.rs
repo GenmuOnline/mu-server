@@ -45,7 +45,7 @@ mod tests {
     use super::SystemDice;
 
     #[test]
-    fn system_dice_stays_below_the_number_of_sides() -> io::Result<()> {
+    fn system_dice_stay_below_the_number_of_sides() -> io::Result<()> {
         let mut dice = SystemDice::from_system()?;
         for sides in [1, 2, 32_768] {
             let sides = NonZeroU32::new(sides).expect("the dice have at least one side");
@@ -63,6 +63,17 @@ mod tests {
         let sides = NonZeroU32::new(2).expect("the dice have two sides");
         let rolled: BTreeSet<_> = (0..10_000).map(|_| dice.roll(sides)).collect();
         assert_eq!(rolled, BTreeSet::from([0, 1]));
+        Ok(())
+    }
+
+    #[test]
+    fn hundred_sided_system_dice_roll_above_one() -> io::Result<()> {
+        let mut dice = SystemDice::from_system()?;
+        let sides = NonZeroU32::new(100).expect("the dice have 100 sides");
+        assert!(
+            (0..10_000).any(|_| dice.roll(sides) > 1),
+            "100-sided dice never rolled above 1 in 10,000 rolls"
+        );
         Ok(())
     }
 
