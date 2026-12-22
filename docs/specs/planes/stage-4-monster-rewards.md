@@ -63,23 +63,28 @@ Con tasa de Zen cero se omite su sorteo. Si toca Zen se espera la primera respue
 
 ### Importe del Zen ordinario
 
-**Referencia.** En [F82–F84](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L301-L303) el original usa los abonos positivos de XP en individual y multiplica el total común de grupo por la tasa de XP antes de truncar. Con base positiva, sin ítem y superada la prueba de `MoneyRate`, suma el adicional porcentual `MonsterDieGetMoney` y 7. Para una parte de 24 sin bono de dinero, **una sola tasa** de 2500 daría 60.007 y una de 1500 daría 36.007. F83 describe también una oportunidad de cuatro montones extra, fuera del sorteo ordinario de esta etapa.
+**Referencia del 1.02i.** Según [F82–F84](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L301-L303), en individual el original suma los abonos positivos de XP ya otorgados antes del ajuste por subida de nivel. En grupo multiplica el total común por la tasa de XP y trunca. Con base positiva, sin ítem y superada la prueba de `MoneyRate`, suma el adicional porcentual `MonsterDieGetMoney` y 7. Para una parte de 24 sin bono de dinero, una tasa de 2500 daría 60.007 y una de 1500 daría 36.007.
 
-**Propuesta para aprobación.** Para un único montón ordinario, la [tarea 18](2026-12-22-etapa-4-combate.md#18-sortear-el-botín-ordinario-y-el-zen) usa estos pasos:
+**Diferencia deliberada.** El plan aprobado separa las tasas para que el operador pueda subir la XP sin aumentar el Zen. La [tarea 18](2026-12-22-etapa-4-combate.md#18-sortear-el-botín-ordinario-y-el-zen) lo comprueba con dos muertes de parte base 3: al subir solo la tasa de XP de 1,5 a 5, la XP pasa de 4 a 15 y el Zen a tasa 2500 sigue en 7.507. El PR de implementación registra la diferencia y su prueba en [differences.md](../../differences.md).
 
-1. En individual, `B` es la suma de los abonos positivos de XP de esa muerte, ya limitados, multiplicados con su bono de XP y truncados por destinatario, antes de ajustar la XP al subir de nivel. En grupo, `B` es `party_total`, previo al reparto y a cualquier bono. No se suma la XP de los miembros ni se elige una parte.
-2. Con la tasa de Zen `Z` de la muerte calcular `M = trunc(B × Z)`. Si `B`, `Z` o `M` vale cero, no cae Zen ni se cuenta un fallo. En individual cambiar la XP también cambia el Zen. En grupo, `Z` ocupa el lugar de la tasa original. La [alternativa independiente](2026-12-22-etapa-4-combate.md#propuestas-de-claude) evita acumular ambos factores en individual.
-3. Solo si `M > 0`, entregar `trunc(M + M × P / 100 + E)`. `P` es el porcentaje adicional de dinero (0 sin bono). `E` es la suma fija (7 en el repack). Ambos son datos finitos y no negativos del perfil, configurables por mundo. La división es real; se trunca hacia cero tras la suma. Comprobar sumas y productos antes de convertir: si la suma de abonos o el producto truncado no caben en `u64`, un resultado no es finito o el importe final supera `MAX_CARRIED_ZEN`, descartar el montón entero. Registrar `KillId`, operación y valores, contar una caída perdida y conservar los abonos válidos.
+**Cálculo del montón ordinario.** Solo quedan [dos decisiones de juego](2026-12-22-etapa-4-combate.md#qué-aprueba-este-plan): la base de grupo y si se reproduce también la oportunidad de cuatro montones extra de F83. Los ejemplos usan el total común y un único montón ordinario.
+
+1. En individual, `B` es la suma de las partes base positivas de `shares` de la propuesta válida, antes de la tasa y del bono de XP. En grupo, `B` es `party_total`, el total común antes de porcentajes, reparto, topes, tasas y bonos.
+2. Con la tasa de Zen `Z = kill.rates.zen_amount_multiplier`, calcular `M = trunc(B × Z)`. Si `B`, `Z` o `M` vale cero, no cae Zen ni se cuenta un fallo.
+3. Solo si `M > 0`, entregar `trunc(M + M × P / 100 + E)`. El orden sigue a F83–F84: después de multiplicar y truncar se suman el porcentaje adicional de dinero `P` (0 sin bono) y el extra fijo `E` (7 en el repack). Ambos son datos finitos y no negativos del perfil, configurables por mundo. La división es real y se trunca hacia cero después de sumar.
+
+Comprobar sumas y productos antes de convertir. Si la suma de partes base o el producto truncado no caben en `u64`, un resultado no es finito o el importe final supera `MAX_CARRIED_ZEN`, descartar el montón entero y conservar la XP válida. Registrar `KillId`, operación y valores y contar una caída perdida. Una tasa desmedida debe quedar a la vista del operador sin convertirse en un pago al jugador.
 
 | Ejemplo sin bono de dinero, salvo indicación | Base | Zen |
 |---|---|---|
-| A, parte 3, XP ×1,5, Zen ×1 | `trunc(3 × 1,5) = 4` | `4 + 7 = 11` |
-| B, parte 3, XP ×5, Zen ×2500 | `3 × 5 = 15` | `15 × 2500 + 7 = 37.507` |
-| Parte individual 24, XP ×1000, Zen ×2500 | `24 × 1000 = 24.000` | `60.000.007`; con tasas independientes serían `60.007` |
-| Dos abonos individuales de 3 y 5, Zen ×1 | `3 + 5 = 8` | `8 + 7 = 15` |
+| A, parte 3, XP ×1,5, Zen ×1 | `3` | `3 × 1 + 7 = 10` |
+| B, parte 3, XP ×5, Zen ×2500 | `3` | `3 × 2500 + 7 = 7.507` |
+| Parte individual 24, XP ×1000, Zen ×2500 | `24` | `24 × 2500 + 7 = 60.007` |
+| Dos partes base individuales de 3 y 5, Zen ×1 | `3 + 5 = 8` | `8 + 7 = 15` |
 | Grupo de [F51](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L235), partes de 14, Zen ×1 | `24` | `24 + 7 = 31`; con la parte del rematador serían `14 + 7 = 21` |
-| Base 3, Zen ×1,5, bono de dinero del 20 % | `M = trunc(4,5) = 4` | `trunc(4 + 0,8 + 7) = 11` |
-| Base 3, Zen ×0 o ×0,1 | `M = 0` | `0` |
+| Parte 3, Zen ×2 | `3` | `3 × 2 + 7 = 13` |
+| Parte 3, Zen ×1,5, bono de dinero del 40 % | `3` | `M = trunc(4,5) = 4`; `trunc(4 + 1,6 + 7) = 12` |
+| Parte 3, Zen ×0 o ×0,1 | `3` | `M = 0`, sin montón |
 
 ## Eventos de tasas y MUna en etapa 5
 

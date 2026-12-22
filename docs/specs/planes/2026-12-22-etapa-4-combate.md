@@ -90,7 +90,7 @@ La tarjeta decía, para la opción elegida: «Sumo al final un bloque de seis ta
 
 ### Propuestas de Claude
 
-Las propuestas del plan original se aprobaron sin discutirlas punto por punto. Se ajustan con las pruebas. Las de la recarga y la revisión de la cuenta del Zen quedan para aprobación.
+Las propuestas del plan original se aprobaron sin discutirlas punto por punto. Se ajustan con las pruebas. La recarga agrega propuestas técnicas. Las dos decisiones de juego pendientes sobre el Zen figuran en [Qué aprueba este plan](#qué-aprueba-este-plan).
 
 | Tema | Propuesta | La otra opción |
 |---|---|---|
@@ -109,11 +109,7 @@ Las propuestas del plan original se aprobaron sin discutirlas punto por punto. S
 | Cuenta regresiva de `shutdown N` | Al empezar, rechazar la recarga pendiente sin publicar y las que lleguen durante la cuenta | Dejar terminar la pendiente. Puede cambiar la economía justo antes del cierre |
 | Resultado de la recarga | Indicar si cambiaron las tasas, las reglas o ambas. Mostrar las tasas anteriores y nuevas, la vuelta y el tiempo del mundo. Se puede ubicar qué muertes alcanzó el cambio | Mostrar solo las tasas nuevas. Es más corto, pero obliga a buscar el valor anterior en el registro |
 | Tasas de cada muerte | Copiar los tres números en `Kill` y conservar la revisión de MUna en `mu-world` al confirmar la muerte. Sortear el botín en esa vuelta. Solo el importe de Zen espera la propuesta | Esperar a la XP para sortear. Una regla lenta demora también el ítem |
-| Propuesta ausente o inválida | Cerrar sin XP ni Zen al fallar o vencer el plazo configurado. Contar una vez el Zen sorteado que se perdió | Dar los 7 fijos aun sin base válida. Premia un fallo de la regla |
-| Zen individual | Sumar los abonos positivos de XP antes de subir de nivel, como en F82, y aplicar la tasa de Zen. Con parte 3, XP ×5 y Zen ×2500 da 37.507 | Mantener la independencia del plan original: calcular cada abono con la tasa de Zen en lugar de la de XP. Da 7.507 y cambiar solo la XP no cambia el Zen |
-| Zen de grupo | Usar el total común antes de repartir y bonificar, como en F82. Con total 24, partes de 14, tasa de Zen 1 y sin bono de dinero da 31 | Tomar la parte del rematador da 21 y deja sin base una muerte en que no participa del reparto |
-| Adicional de dinero | Sobre el importe positivo ya multiplicado y truncado, sumar el porcentaje y luego el extra fijo del perfil (7 en el repack), en el orden de F83. Con base 3, tasa 2 y sin bono da 13 | Multiplicar también el extra da 20. Con tasa cero ambas opciones desactivan el Zen |
-| Montones y desbordes | Un montón ordinario. Descartarlo si excede el máximo que se puede llevar, sin quitar la XP válida | Reproducir también la oportunidad de cuatro montones de F83 (cuatro de 24 sumarían 96 más). Ante un exceso, recortar el importe al máximo permitiría cobrarlo |
+| De dónde sale el Zen de un monstruo | **Aprobado.** De la XP base por `zen_amount_multiplier`. En individual se suman las partes base positivas antes de la tasa y del bono de XP. Así, subir la tasa de XP deja el Zen igual | El 1.02i usa la XP ya otorgada en individual. Cambiar la tasa de XP también cambia la cantidad de Zen |
 | Monstruos que nadie ve | No deciden ni caminan hasta que alguien los vea, como OpenMU y TrinityCore. El jugador no nota la diferencia | Siempre activos, como el 1.02i. Cuesta procesar todos los monstruos de todos los mapas en cada pulso |
 | Cómo busca caminos un monstruo | El caminante del 1.02i reescrito en `game`: voraz, con retroceso y 15 nodos como máximo. No se suma `pathfinding` | A* con `pathfinding`. Da mejores caminos, pero los monstruos se moverían distinto que en el original y es una dependencia más |
 | Ritmo de los monstruos | Deciden en un pulso de 500 ms y avanzan su camino en uno de 300 ms, como el 1.02i. Los dos números salen del perfil | Decidir en cada vuelta de 50 ms. Reaccionan hasta 450 ms antes que en el original |
@@ -137,7 +133,14 @@ Las propuestas del plan original se aprobaron sin discutirlas punto por punto. S
 
 Se propone además configurar los presupuestos de la fórmula y la espera de su respuesta en la tarea 14, el porcentaje y el extra de dinero en la 18 y los plazos propios del Zen en la 19. Sus valores de ensayo no fijan límites de producción.
 
-**Decisiones de juego que Emanuel debe aprobar.** Las [propuestas](#propuestas-de-claude) y las pruebas toman las bases de F82: en grupo, 31 de Zen en vez de 21 porque el total común existe aun si el rematador queda fuera; en individual, los abonos positivos ya truncados. Aplicarles además una tasa propia de Zen **acumula dos factores**. Con parte 24, XP ×1000 y Zen ×2500 serían 60.000.007 frente a 60.007 con tasas independientes. Falta aprobar ese efecto, el [orden del cálculo](stage-4-monster-rewards.md#importe-del-zen-ordinario), el alcance de un montón y qué se pierde ante una propuesta inválida, vencida o un importe excesivo. La recarga conjunta y el retiro en un paso ya están decididos.
+**Decisiones de juego que Emanuel debe aprobar.** Las pruebas usan las propuestas de la segunda columna.
+
+| Tema | Propuesta | La otra opción |
+|---|---|---|
+| Base del Zen de grupo | Usar `party_total` antes de porcentajes, reparto, topes, tasas y bonos, como en F82. Con total 24, partes de 14, tasa de Zen 1 y sin bono de dinero da 31. El total existe aunque el rematador quede fuera | Tomar la parte del rematador da 21 y deja sin base una muerte en que no participa del reparto |
+| Cantidad de montones | Como máximo un montón ordinario. Simplifica el sorteo y la recogida, pero se pierde el premio adicional de F83 | Reproducir también la oportunidad de cuatro montones extra, incluso si cayó un ítem. Con base de 24 y tasa 1 pueden sumar 96 más. Hay que sortear su ubicación y gestionar hasta cuatro caídas adicionales por muerte |
+
+El plan aprobado fija la independencia de las tasas, el cierre sin XP cuando falta una propuesta válida y el descarte completo si falta un destinatario elegible o se repite. El [cálculo del Zen](stage-4-monster-rewards.md#importe-del-zen-ordinario) conserva el orden de los adicionales del 1.02i.
 
 ## Reglas para todas las tareas
 
@@ -379,7 +382,7 @@ Al confirmar, el hilo de `mu-world` guarda por `KillId` el `Kill`, la revisión 
 
 **Interfaz.** El hilo del mundo acepta la primera respuesta en plazo con el `Kill` y la revisión guardados para ese pedido. `experience::grant(kill, proposal, vip)` exige exactamente una parte por destinatario elegible al confirmar, aun si vale cero: en individual los aportantes válidos con daño positivo; en grupo los de la tarea 27. El último golpe por sí solo no habilita. Omitir al rematador es correcto solo si quedó fuera. Un duplicado, una ausencia indebida, un total común que falta o sobra o un valor que no sea entero no negativo representable invalida toda la propuesta antes de abonar.
 
-Por cada parte, limita al tope del nivel, aplica una vez `kill.rates.monster_experience_multiplier` y el bono de VIP y trunca. Un desborde de XP invalida la propuesta antes de entregar nada. Para la tarea 18 conserva los abonos positivos efectivamente otorgados a la misma sesión, antes del ajuste de nivel. `World::apply_experience(grants, now)` suma, sube un nivel como máximo y emite `Fact::ExperienceGained` y `Fact::LeveledUp`. Un reintento conserva la misma resolución. El hilo suelta la muerte y su revisión al resolver XP y botín o al cerrar sin propuesta válida. El guardado periódico pasa a llevar XP, vida y maná reales. `Database::save_level_up` guarda el hito en el momento.
+Para la tarea 18 conserva las partes base validadas de `shares` en individual o `party_total` en grupo. Para otorgar XP, limita cada parte al tope del nivel, aplica una vez `kill.rates.monster_experience_multiplier` y el bono de VIP y trunca. Un desborde de XP invalida la propuesta antes de entregar nada. `World::apply_experience(grants, now)` suma, sube un nivel como máximo y emite `Fact::ExperienceGained` y `Fact::LeveledUp`. Un reintento conserva la misma resolución. El hilo suelta la muerte y su revisión al resolver XP y botín o al cerrar sin propuesta válida. El guardado periódico pasa a llevar XP, vida y maná reales. `Database::save_level_up` guarda el hito en el momento.
 
 - [ ] Las comprobaciones de «Entregar XP por monstruos» del plan de recompensas: `3 × 1.5 → 4`, `100 × 2500 → 250000`, tasa `0.0`, XP acumulada y desbordes intermedios.
 - [ ] Un personaje de nivel 1 que recibe 15.000 de XP sube a nivel 2 y queda con 100, con 5 puntos más y vida y maná completos. Un Magic Gladiator recibe 7. A nivel 400 no sube.
@@ -542,14 +545,15 @@ Los multiplicadores se escriben en decimal con punto y el mínimo de cifras para
 
 **Interfaz.** Al confirmar la muerte, en esa vuelta y sin esperar a MUna, `loot::roll(kill, monster, catalog, rules, dice) -> Option<Roll>` sortea una vez el ítem con `kill.rates.common_chance_multiplier` para la probabilidad común. Las listas por nivel se arman al cargar. `Roll::Item` da `Drop::Item { definition, level, options, excellent }`. Sin ítem válido y con tasa de Zen positiva se prueba `dado % money_rate < 10` en el perfil del repack. Exigir `money_rate` positivo. El dueño es quien más daño hizo.
 
-Para `Roll::Zen`, el hilo conserva el resultado hasta resolver ese `KillId`. Con propuesta válida, `loot::zen_amount` toma la [base y los adicionales](stage-4-monster-rewards.md#importe-del-zen-ordinario) de esa muerte: suma de abonos positivos de XP en individual o `party_total` en grupo. Aplica `kill.rates.zen_amount_multiplier` una vez. Sin propuesta válida se pierde el Zen sorteado y se cuenta una sola pérdida por muerte, también ante vencimiento. Ni una respuesta tardía ni un reintento vuelven a sortear. El PR registra en [differences.md](../../differences.md) la tasa propia, la pérdida sin propuesta y el alcance de un solo montón ordinario frente a F82–F84, con sus pruebas.
+Para `Roll::Zen`, el hilo conserva el resultado hasta resolver ese `KillId`. Con propuesta válida, `loot::zen_amount` toma la [base y los adicionales](stage-4-monster-rewards.md#importe-del-zen-ordinario) de esa muerte: suma de las partes base positivas de `shares` antes de la tasa y del bono de XP en individual o `party_total` en grupo. Aplica `kill.rates.zen_amount_multiplier` una vez, trunca y luego suma el porcentaje de dinero y el extra fijo, como en F83–F84. Sin propuesta válida se pierde el Zen sorteado y se cuenta una sola pérdida por muerte, también ante vencimiento. Ni una respuesta tardía ni un reintento vuelven a sortear. El PR registra en [differences.md](../../differences.md) la independencia de las tasas, la pérdida sin propuesta y las diferencias que resulten de las dos decisiones de juego, con sus pruebas.
 
 - [ ] Las comprobaciones de «Sortear el botín ordinario» del plan de recompensas: con umbral 70 y `item_rate` 100 pasa 69 y falla 70. `1/7 × 1.5 = 3/14` sin redondeo intermedio. Tope de 100 %.
 - [ ] Con el dado guionado: la ruta Excelente entra con 1 sobre 60. Un ítem común sale con suerte si el dado da menos de 6 sobre 100 y con habilidad si da menos de 4.
 - [ ] Un monstruo de nivel 6 solo deja caer ítems de su lista. Sin candidato válido y con `money_rate` de ensayo 20, el resto 9 permite Zen y 10 lo impide.
 - [ ] Con A y B de la tarea 15b, umbral común 40 sobre 100 y candidato válido, 39 pasa y 40 falla para A. El mismo 50 falla para A y pasa para B. Para B pasa 59 y falla 60.
-- [ ] Forzar en ambas muertes la ruta sin ítem y el sorteo favorable de Zen. Con parte individual 3 y sin bonos, los abonos de XP son 4 y 15. Aunque A se resuelva después del cambio, deja 11 de Zen y B deja 37.507.
-- [ ] Con abonos positivos de 3 y 5, tasa de Zen 1 y sin bono de dinero, caen 15 aunque haya rematado quien recibió 3. Una base de 3 a tasa 1,5 con bono del 20 % deja 11.
+- [ ] Forzar en ambas muertes la ruta sin ítem y el sorteo favorable de Zen. Con parte individual 3 y sin bonos, los abonos de XP son 4 y 15. Aunque A se resuelva después del cambio, deja `3 × 1 + 7 = 10` de Zen y B deja `3 × 2500 + 7 = 7.507`.
+- [ ] Repetir con la tasa de Zen fija en 2500. Subir solo la tasa de XP de 1,5 a 5 con `reload`: la XP pasa de 4 a 15 y ambas muertes dejan 7.507 de Zen. Agregar solo un bono de XP también conserva los 7.507.
+- [ ] Con partes base individuales de 3 y 5, tasa de Zen 1 y sin bono de dinero, caen 15 aunque haya rematado quien aportó 3. Una base de 3 a tasa 2 deja 13. Con tasa 1,5 y bono de dinero del 40 % deja 12.
 - [ ] Ni base cero, ni tasa `0.0`, ni producto truncado a cero generan un montón, aun con el extra de 7. Provocar por separado desborde en la suma, el producto y el importe final: un error identificado y una caída descartada por caso, sin perder la XP válida.
 - [ ] Con Zen sorteado, probar cola llena, propuesta inválida, error de la regla y vencimiento sin respuesta. En cada caso hay una muerte sin XP y una caída perdida. Dos respuestas posteriores cuentan un solo descarte y dejan el piso vacío.
 - [ ] Cada `KillId` sortea una vez, aunque no haya salido nada. Con el piso del mapa lleno, la caída se descarta y se cuenta.
