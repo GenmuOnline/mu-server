@@ -35,6 +35,26 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
 ];
 
+const KNOWN_RANDOMNESS_CRATES: &[&str] = &[
+    "fastrand",
+    "getrandom",
+    "nanorand",
+    "oorandom",
+    "quad-rand",
+    "rand",
+    "rand_chacha",
+    "rand_core",
+    "rand_distr",
+    "rand_hc",
+    "rand_isaac",
+    "rand_mt",
+    "rand_pcg",
+    "rand_xorshift",
+    "rand_xoshiro",
+    "tinyrand",
+    "wyrand",
+];
+
 #[derive(Deserialize)]
 struct Metadata {
     packages: Vec<Package>,
@@ -124,7 +144,7 @@ fn every_crate_in_the_table_exists() {
 }
 
 #[test]
-fn pure_crates_have_no_randomness_in_their_normal_dependencies() {
+fn pure_crates_exclude_known_randomness_crates_from_normal_dependencies() {
     let metadata = cargo_metadata(&["--all-features"]);
     let resolve = metadata
         .resolve
@@ -154,7 +174,7 @@ fn pure_crates_have_no_randomness_in_their_normal_dependencies() {
                 continue;
             }
             let name = names[id];
-            if matches!(name, "rand" | "rand_core" | "getrandom") {
+            if KNOWN_RANDOMNESS_CRATES.contains(&name) {
                 violations.push(format!("`{root}` reaches `{name}` through normal dependencies"));
             }
             pending.extend(
