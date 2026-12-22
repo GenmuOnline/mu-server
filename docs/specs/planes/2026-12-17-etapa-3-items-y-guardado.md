@@ -228,4 +228,4 @@ En `[vaults]`, `withdrawal_fee_zen` fija por mundo la tarifa en Zen para retirar
 | Antes de | Punto por resolver |
 |---|---|
 | Primer consumo o reparación | Definir la frecuencia de persistencia de consumibles, durabilidad y gastos pequeños contra el juego. Las transferencias y la creación de ítems siguen siendo inmediatas. |
-| 18 | Fijar los días de historial y revisar la política de base caída con mediciones reales. |
+| 18 | Días de historial y política de base caída: propuestos el 2026-12-21 en [caídas y respaldos](../caidas-y-respaldos.md), puntos 6 y 8 (30 días; seguir abierto). Falta medir el crecimiento del historial con piso, baúl y comercio, y el plan de la limpieza. |
