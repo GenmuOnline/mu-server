@@ -1,7 +1,7 @@
 use std::fs;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -14,6 +14,7 @@ use crate::support::{
 };
 
 const DATABASE_VARIABLE: &str = "MU_WORLD_BEHAVIOR_DATABASE_URL";
+const DIRECTORY_ATTEMPTS: usize = 64;
 const REGISTRY: &str = "[registry]\nrenew_seconds = 1\ntakeover_seconds = 3\n";
 const COUNTDOWN: &str = "[registry]\nrenew_seconds = 90\ntakeover_seconds = 120\n\n\
                          [shutdown]\nnotice = \"Cerrará en {seconds} s\"\n";
@@ -46,16 +47,34 @@ pub(super) fn spawn(name: &str, database_url: Option<&str>, config_text: impl Fn
     spawn_updating(name, database_url, "apply", config_text)
 }
 
-fn reserve_directory(name: &str, next: &AtomicUsize) -> std::io::Result<PathBuf> {
-    loop {
+fn directory_error(path: &Path, error: io::Error) -> io::Error {
+    io::Error::new(
+        error.kind(),
+        format!("cannot create directory {}: {error}", path.display()),
+    )
+}
+
+fn reserve_directory(name: &str, next: &AtomicUsize) -> io::Result<PathBuf> {
+    let parent = std::env::temp_dir();
+    fs::create_dir_all(&parent).map_err(|error| directory_error(&parent, error))?;
+    reserve_in(&parent, name, next)
+}
+
+fn reserve_in(parent: &Path, name: &str, next: &AtomicUsize) -> io::Result<PathBuf> {
+    let mut last = PathBuf::new();
+    for _ in 0..DIRECTORY_ATTEMPTS {
         let serial = next.fetch_add(1, Ordering::Relaxed);
-        let scratch = std::env::temp_dir().join(format!("mu-world-program-{}-{name}-{serial}", std::process::id()));
+        let scratch = parent.join(format!("mu-world-program-{}-{name}-{serial}", std::process::id()));
         match fs::create_dir(&scratch) {
             Ok(()) => return Ok(scratch),
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => last = scratch,
+            Err(error) => return Err(directory_error(&scratch, error)),
         }
     }
+    Err(io::Error::new(
+        ErrorKind::AlreadyExists,
+        format!("cannot reserve {} after {DIRECTORY_ATTEMPTS} attempts", last.display()),
+    ))
 }
 
 /// `schema_updates` is what the program is told to do with pending migrations; most tests are not about that.
@@ -197,6 +216,41 @@ fn a_new_run_leaves_an_existing_launch_directory_untouched() {
     fs::remove_dir(fresh).expect("the new directory is empty");
     assert_eq!(fs::read_to_string(witness).expect("read the witness"), "previous run");
     fs::remove_dir_all(previous).expect("remove the previous run");
+}
+
+#[cfg(unix)]
+#[test]
+fn launches_create_a_missing_temporary_parent() {
+    let root = reserve_directory("missing-parent", &AtomicUsize::new(0)).expect("reserve test root");
+    let parent = root.join("missing/tmp");
+    let output = Command::new(std::env::current_exe().expect("locate behavior tests"))
+        .args(["--exact", "program::same_named_launches_keep_their_own_configuration"])
+        .env("TMPDIR", &parent)
+        .output()
+        .expect("run the launcher test with a missing TMPDIR");
+    let created = parent.is_dir();
+    fs::remove_dir_all(root).expect("remove test root");
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(created, "the launcher did not create {}", parent.display());
+}
+
+#[test]
+fn repeated_collisions_report_the_path_and_attempt_count() {
+    let root = reserve_directory("collisions", &AtomicUsize::new(0)).expect("reserve test root");
+    let next = AtomicUsize::new(0);
+    let mut last = PathBuf::new();
+    for _ in 0..DIRECTORY_ATTEMPTS {
+        last = reserve_in(&root, "occupied", &next).expect("occupy a launch directory");
+    }
+    let result = reserve_in(&root, "occupied", &AtomicUsize::new(0));
+    fs::remove_dir_all(root).expect("remove test root");
+
+    let error = result.expect_err("stop after exhausting the directory attempts");
+    assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+    let message = error.to_string();
+    assert!(message.contains("64 attempts"), "{message}");
+    assert!(message.contains(&last.display().to_string()), "{message}");
 }
 
 #[sqlx::test]
