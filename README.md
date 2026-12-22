@@ -46,7 +46,7 @@ cargo test --locked -p game -p content --all-targets
 
 `game` runs movement and visibility in memory. The caller supplies elapsed time through `World::advance`. Each map has its own terrain, players and view grid. The tests run without a database or client.
 
-Use `content::load_for_world` to load [season-1](generations/season-1/) with a named game profile. Worlds can share terrain and choose separate [settings files](config/content.example.toml). Each call returns a fresh generation with the resolved rates and loot rules in `generation.game_rules`. The two optional paths select world settings and a VIP profile, respectively. Any supplied path must exist.
+Use `content::load_for_world` to load [season-1](generations/season-1/) with a named game profile. Worlds can share terrain and choose separate [settings files](config/content.example.toml). Each call returns a fresh generation with the resolved rates and loot rules in `generation.game_rules()`. The two optional paths select world settings and a VIP profile, respectively. Any supplied path must exist.
 
 ```rust
 let generation = content::load_for_world(folder, "repack-1.02i", Some(settings), None)?;
@@ -139,7 +139,7 @@ cp config/mu-world.example.toml config/mu-world.toml
 cargo run -p mu-world -- --config config/mu-world.toml
 ```
 
-**Existing world configurations must set `game_profile = "repack-1.02i"` under `[world]`.** The selected generation supplies that profile in `profiles/repack-1.02i.toml`. Set `content_settings` under `[world]` to override individual reward rates and monster loot rules for one world. See [the settings example](config/content.example.toml).
+**Every world must select a gameplay profile under `[world]`.** For the bundled `season-1` profile, add `game_profile = "repack-1.02i"` to existing configurations. Other generations supply their own names in `profiles/`. Set `content_settings` under `[world]` to override individual reward rates and monster loot rules for one world. See [the settings example](config/content.example.toml).
 
 **Upgrading a shared generation.** An older binary rejects the new tables and keys on restart even if its own world configuration is unchanged. Back up the generation, world configurations and settings. Stop all worlds that share the directory, upgrade all their binaries, install the matching generation and configuration files, then restart them. For a gradual rollout, keep separate generation directories and settings for each version and switch one world at a time. To roll back, restore the previous binary together with its generation, world configuration and settings before restarting.
 
@@ -170,7 +170,7 @@ An abrupt process kill skips cleanup. On restart the new owner waits for the pre
 
 ### Configure a world
 
-- Set `world.generation` to a generation directory. Under `[world]`, select the required gameplay profile with `game_profile`. Its name selects `profiles/<name>.toml` in that generation. Omit the `.toml` extension. Start with an ASCII letter or digit. Subsequent characters may also be `.`, `_` or `-`. For season 1, use `game_profile = "repack-1.02i"`. To override settings on one server, copy [content.example.toml](config/content.example.toml) and set `world.content_settings` to the copy. Both paths resolve relative to the world configuration file. A missing override file stops startup.
+- Set `world.generation` to a generation directory. Under `[world]`, select the required gameplay profile with `game_profile`. Its name selects `profiles/<name>.toml` in that generation. Omit the `.toml` extension. Start with an ASCII letter or digit. Subsequent characters may also be `.`, `_` or `-`. The bundled season 1 example uses `game_profile = "repack-1.02i"`. To override settings on one server, copy [content.example.toml](config/content.example.toml) and set `world.content_settings` to the copy. Both paths resolve relative to the world configuration file. A missing override file stops startup.
 - Use `custom-1.02.09` for the reference repack. `mu-world` also accepts `webzen-1.02i` as a startup alias. Upgrade every `mu-world` instance that reads a shared manifest before switching it to the canonical ID. Restore `webzen-1.02i` in that manifest before rolling back to a binary that requires it.
 - Define the VIP catalog in the generation manifest, in the VIP profile selected by `world.vip_profile`, or in the world content settings. An optional `world.required_vip` restricts access to the named package. See the [VIP configuration and operation guide](docs/specs/entrada-y-vip.md#configurar-y-operar-el-catálogo).
 - The `custom-1.02.09` profile supports five characters per account and ten bytes per name. Anchor the entire name, for example `^[A-Za-z0-9]{3,10}$`. Startup checks every alternative and repetition against the byte limit and rejects unbounded matches or characters the server cannot encode. The same name can take more bytes in UTF-8 than in Windows-1252.

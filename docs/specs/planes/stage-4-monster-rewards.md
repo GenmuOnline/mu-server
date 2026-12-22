@@ -29,7 +29,7 @@ common_chance_multiplier = 1.0
 zen_amount_multiplier = 1.0
 ```
 
-El perfil `repack-1.02i` configura multiplicadores de 2500 para la XP y el importe de Zen, y de 1,0 para la probabilidad de botín común. La tasa de Zen se mantiene independiente cuando un mundo ajusta la de XP.
+El perfil `repack-1.02i` usa los valores iniciales elegidos el 22 de diciembre de 2026. La XP se multiplica por 1000 y la probabilidad ordinaria de referencia se escala por `30/70` para pasar del umbral 70 al 30. Con `ItemRate = 100` corresponden 30 resultados favorables de 100. El multiplicador de Zen se mantiene en 2500 y es independiente de la XP.
 
 El mundo `Fast` puede declarar estos ajustes.
 
