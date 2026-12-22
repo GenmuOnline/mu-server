@@ -275,7 +275,7 @@ impl World {
         }
     }
 
-    /// Advances due steps and reports visibility changes. Takes dice for combat but makes no rolls yet.
+    /// Advances due steps and reports visibility changes. The dice for monster wandering are not rolled yet.
     pub fn advance(&mut self, now: Duration, _dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
         for map in self.maps.values_mut() {
             map.advance(now, facts);
