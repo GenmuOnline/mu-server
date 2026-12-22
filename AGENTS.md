@@ -2,7 +2,7 @@
 
 A MU Online server in Rust. It is a **recreation** based on what was recovered from 1.02i, not a copy: we keep what the player sees and plays, not how it was built.
 
-**Status: the design is approved and stage 1 is being written.** New here? Read the [stage 1 plan](docs/specs/planes/2026-12-15-etapa-1-lista-de-mundos.md): each task is marked done or pending.
+**Status: the design is approved and the server is built in stages.** New here? Start with the [documents index](docs/specs/README.md): it names the current stage and links its plan, where each task is marked done or pending.
 
 ## Workflow
 1. **Spec first.** Behavior is written in `docs/specs/` and approved before any code.
