@@ -215,8 +215,8 @@ En `[vaults]`, `withdrawal_fee_zen` fija por mundo la tarifa en Zen para retirar
 
 ### 18. Medir las caídas y el costo
 
-- [ ] Extender `apps/mu-world/tests/{load.rs,behavior/crashes.rs}` y registrar resultados en [la evidencia](../evidencia/etapa-3.md). Para 800 y 3000 jugadores medir guardados confirmados por segundo, antigüedad del más atrasado, latencia de movimiento, desconexiones y tiempo de vaciado. La estimación de 50 escrituras por segundo para 3000 personajes que cambian es solo una referencia.
-- [ ] Completar la [matriz de fallas](../caidas-y-respaldos.md#10-pruebas-que-tiene-que-pasar). Comparar saldos considerando cobros y entregas válidos. Medir crecimiento diario del historial y acordar su retención antes de activar limpieza. Revisar con el operador si se mantiene el juego abierto con la base caída.
+- [x] Extender `apps/mu-world/tests/{load.rs,behavior/crashes.rs}` y registrar resultados en [la evidencia](../evidencia/etapa-3.md). Para 800 y 3000 jugadores medir guardados confirmados por segundo, antigüedad del más atrasado, latencia de movimiento, desconexiones y tiempo de vaciado. La estimación de 50 escrituras por segundo para 3000 personajes que cambian es solo una referencia. Repetido sobre `a7eb64b` el 2026-12-22, con 800 y 3000 jugadores y un reinicio real de PostgreSQL: [repetición de las mediciones](../evidencia/etapa-3.md#repetición-de-las-mediciones-sobre-a7eb64b).
+- [ ] Completar la [matriz de fallas](../caidas-y-respaldos.md#10-pruebas-que-tiene-que-pasar). Comparar saldos considerando cobros y entregas válidos. Medir crecimiento diario del historial y acordar su retención antes de activar limpieza. Revisar con el operador si se mantiene el juego abierto con la base caída. Medido el 2026-12-22: el crecimiento va de 737 a 1092 bytes por operación y la limpieza de 5 millones de filas no frena las escrituras. Retención (30 días) y base caída (seguir abierto) quedaron elegidas el 2026-12-21. Las mediciones están hechas; queda abierta la matriz por las celdas de corte del baúl que faltan, que se tratan en el issue [#152](https://github.com/GenmuOnline/mu-server/issues/152), punto 3.
 
 ### 19. Comprobar con dos clientes originales
 
@@ -228,4 +228,4 @@ En `[vaults]`, `withdrawal_fee_zen` fija por mundo la tarifa en Zen para retirar
 | Antes de | Punto por resolver |
 |---|---|
 | Primer consumo o reparación | Definir la frecuencia de persistencia de consumibles, durabilidad y gastos pequeños contra el juego. Las transferencias y la creación de ítems siguen siendo inmediatas. |
-| 18 | Días de historial: 30, configurables, elegidos por el usuario el 2026-12-21 ([caídas y respaldos](../caidas-y-respaldos.md#8-poder-reparar-a-mano)). Falta medir el crecimiento con piso, baúl y comercio, y el plan de la limpieza. Política de base caída: seguir abierto, elegido por el usuario el mismo día ([punto 6](../caidas-y-respaldos.md#6-base-caída)). |
+| 18 | Días de historial: 30, configurables, elegidos por el usuario el 2026-12-21 ([caídas y respaldos](../caidas-y-respaldos.md#8-poder-reparar-a-mano)). Crecimiento medido el 2026-12-22 y limpieza programada en el [plan](2026-12-22-limpieza-del-historial.md) (#151). Política de base caída: seguir abierto, elegido por el usuario el mismo día ([punto 6](../caidas-y-respaldos.md#6-base-caída)). |
