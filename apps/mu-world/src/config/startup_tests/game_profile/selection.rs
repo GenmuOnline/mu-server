@@ -97,9 +97,10 @@ fn a_settings_error_starts_with_the_settings_file() {
     scratch.write("rules.toml", "[loot]\nlifetime_seconds = 0");
     let config = load(&scratch.0.join("world.toml")).expect("valid world");
     let error = config.load_generation().expect_err("invalid lifetime").to_string();
-    assert!(
-        error.starts_with(&format!("{}:2:", scratch.0.join("rules.toml").display())),
-        "{error}"
+    let path = content::diagnostic_path(&scratch.0.join("rules.toml"));
+    assert_eq!(
+        error,
+        format!("{path}:2: loot.lifetime_seconds must be positive, got 0")
     );
 }
 
@@ -141,7 +142,10 @@ fn an_unreadable_profile_reports_its_own_path() {
         .load_generation()
         .expect_err("a directory cannot be read as TOML")
         .to_string();
-    assert!(error.starts_with(&path.display().to_string()), "{error}");
+    assert!(
+        error.starts_with(&format!("{}: ", content::diagnostic_path(&path))),
+        "{error}"
+    );
 }
 
 #[test]
@@ -344,8 +348,11 @@ fn a_missing_profile_escapes_both_the_world_and_generation_paths() {
 #[test]
 fn a_missing_world_file_escapes_the_path_in_the_read_error() {
     let scratch = Scratch::new("world-read");
-    let error = load(&scratch.0.join("world\u{202e}\n.toml"))
+    let error = load(&scratch.0.join("world's\\copy\u{3164}\u{202e}\n.toml"))
         .expect_err("missing world")
         .to_string();
-    assert!(error.contains(r"world\u{202e}\n.toml: cannot read it:"), "{error:?}");
+    assert!(
+        error.contains(r"world\'s\\copy\u{3164}\u{202e}\n.toml: cannot read it:"),
+        "{error:?}"
+    );
 }

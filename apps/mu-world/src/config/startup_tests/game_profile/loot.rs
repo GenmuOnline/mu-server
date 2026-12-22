@@ -1,9 +1,18 @@
 use super::{
-    LootAccess, MANIFEST, PROFILE, Scratch, append, example_config, generation_copy, loot, policy, refuses,
+    Config, LootAccess, MANIFEST, PROFILE, Scratch, append, example_config, generation_copy, loot, policy, refuses,
     with_settings,
 };
 
 const TOO_LONG: &str = "exceeds the clock's supported duration, got 9223372036854775807";
+
+fn rejects_unreachable_period(world: &Config, file: &std::path::Path, line: usize, field: &str) {
+    let error = world
+        .load_generation()
+        .expect_err("unreachable loot period")
+        .to_string();
+    let path = content::diagnostic_path(file);
+    assert_eq!(error, format!("{path}:{line}: {field} {TOO_LONG}"));
+}
 
 #[test]
 fn refuses_loot_deadlines_the_clock_cannot_reach() {
@@ -12,7 +21,12 @@ fn refuses_loot_deadlines_the_clock_cannot_reach() {
         for field in ["lifetime_seconds", "priority_seconds"] {
             let settings = format!("[{table}]\n{field} = {}", i64::MAX);
             let world = with_settings(example_config(), &scratch, &settings);
-            refuses(&world, &[&format!("world-settings.toml:2: {table}.{field} {TOO_LONG}")]);
+            rejects_unreachable_period(
+                &world,
+                &scratch.0.join("world-settings.toml"),
+                2,
+                &format!("{table}.{field}"),
+            );
         }
     }
 }
@@ -25,10 +39,7 @@ fn a_profile_cannot_hide_an_unreachable_generation_priority() {
         "generation.toml",
         &format!("{MANIFEST}[loot]\npriority_seconds = {}", i64::MAX),
     );
-    refuses(
-        &world,
-        &[&format!("generation.toml:4: loot.priority_seconds {TOO_LONG}")],
-    );
+    rejects_unreachable_period(&world, &scratch.0.join("generation.toml"), 4, "loot.priority_seconds");
 }
 
 #[test]
@@ -37,10 +48,7 @@ fn world_settings_cannot_hide_an_unreachable_profile_lifetime() {
     let world = generation_copy(&scratch);
     scratch.write(PROFILE, &format!("[loot.excellent]\nlifetime_seconds = {}", i64::MAX));
     let world = with_settings(world, &scratch, "[loot.excellent]\nlifetime_seconds = 90");
-    refuses(
-        &world,
-        &[&format!("{PROFILE}:2: loot.excellent.lifetime_seconds {TOO_LONG}")],
-    );
+    rejects_unreachable_period(&world, &scratch.0.join(PROFILE), 2, "loot.excellent.lifetime_seconds");
 }
 
 #[test]

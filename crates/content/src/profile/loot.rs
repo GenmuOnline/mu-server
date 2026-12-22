@@ -352,6 +352,15 @@ mod tests {
 
     #[test]
     fn a_lifetime_must_fit_twice_from_the_load_instant() {
+        check_boundary("lifetime_seconds");
+    }
+
+    #[test]
+    fn a_priority_must_fit_twice_from_the_load_instant() {
+        check_boundary("priority_seconds");
+    }
+
+    fn check_boundary(field: &str) {
         let mut last = Instant::now();
         for bit in (0..u64::BITS).rev() {
             if let Some(later) = last.checked_add(Duration::from_secs(1 << bit)) {
@@ -363,16 +372,16 @@ mod tests {
         let check = |seconds| {
             let source = Source {
                 path: "profile.toml".into(),
-                text: format!("lifetime_seconds = {seconds}"),
+                text: format!("{field} = {seconds}"),
             };
-            let layer = source.parse().expect("valid lifetime");
+            let layer = source.parse().expect("valid period");
             PeriodDraft::default().apply(now, &source, "loot", layer)
         };
         check(30).expect("two 30-second periods fit");
         let error = check(31).expect_err("31 seconds fit once but not twice");
         assert_eq!(
             error.to_string(),
-            "profile.toml:1: loot.lifetime_seconds exceeds the clock's supported duration, got 31"
+            format!("profile.toml:1: loot.{field} exceeds the clock's supported duration, got 31")
         );
     }
 }

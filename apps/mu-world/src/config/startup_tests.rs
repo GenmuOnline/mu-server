@@ -506,7 +506,7 @@ fn assert_vault_fee_startup_error(path: &std::path::Path, memory_bytes: usize, r
         .err()
         .expect("a bad vault fee module must prevent startup");
     assert!(error.contains("vault withdrawal fees"), "{error}");
-    assert!(error.contains(&path.display().to_string()), "{error}");
+    assert!(error.contains(&content::diagnostic_path(path)), "{error}");
     assert!(error.contains(reason), "{error}");
 }
 
