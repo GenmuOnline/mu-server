@@ -330,7 +330,63 @@ Se usó `pg_total_relation_size` después de cargar la cuenta y el inventario de
 | `applied_operations` | 16.384 B | 196.608 B | 180.224 B |
 | Total | 49.152 B | 417.792 B | 368.640 B |
 
-El total incluye los índices. En esta muestra representa 737,28 bytes por operación. Con un ritmo hipotético de 10 operaciones por segundo, serían aproximadamente 607,5 MiB por día para esas dos tablas. La muestra empezó con las tablas vacías y el tamaño creció en bloques de PostgreSQL. Queda medir la mezcla de operaciones con piso, baúl y comercio antes de decidir la retención.
+El total incluye los índices. En esta muestra representa 737,28 bytes por operación. Con un ritmo hipotético de 10 operaciones por segundo, serían aproximadamente 607,5 MiB por día para esas dos tablas. La muestra empezó con las tablas vacías y el tamaño creció en bloques de PostgreSQL. La mezcla con piso, baúl y comercio se midió después, en la [repetición del cierre](#repetición-de-las-mediciones-sobre-a7eb64b).
+
+### Repetición de las mediciones sobre `a7eb64b`
+
+2026-12-22, sobre `main` en `a7eb64b` (con la limpieza del historial del #151). El #129 pedía repetir estas mediciones después del rebase. Se repitieron las cuatro que faltaban: carga con 800 y 3000 jugadores, crecimiento del historial con piso, baúl y comercio, costo de la limpieza con muchas filas y un reinicio real de PostgreSQL con el mundo andando.
+
+**Máquina.** Contenedor en la nube con 4 vCPU Intel Xeon a 2,10 GHz y 15 GB de memoria, Rust en modo `release`, PostgreSQL 18.7 de conda-forge con la configuración por defecto (`fsync` y `synchronous_commit` activos, `max_connections = 300`) en el mismo equipo. Servidor, generador de clientes y base comparten esas cuatro CPU. Es parecida a la de las corridas anteriores (4 vCPU y 2,3 GHz en la etapa 2, cuatro CPU de cuota en Codex Cloud en la etapa 3), pero no es la misma: los números sirven para comparar el orden de magnitud, no para promediar con los anteriores. Una corrida por caso. Los comandos son los de [la carga](#carga-de-movimiento-con-las-interacciones-integradas) y el reinicio y la limpieza se midieron con pruebas descartables, que no están en el repositorio.
+
+#### Carga con 800 y 3000 jugadores
+
+Con `encrypted_800_periodic_save_baseline` y `encrypted_3000_periodic_save_baseline`, movimiento espaciado y guardado periódico de 60 s. Entraron todos, coincidieron todos los ecos, no hubo desconexiones y se cotejaron las posiciones finales de todos los personajes.
+
+| Jugadores | Pasos / ecos | Movimiento p50 / p95 / p99 / máx | Guardados confirmados por segundo | Demora hasta confirmar p50 / p99 / máx | Vaciado | Hilo del mundo | Memoria del mundo |
+|---|---:|---|---:|---|---:|---:|---:|
+| 800 | 8800 / 8800 | 27,5 / 50,1 / 52,0 / 54,1 ms | 10,23 | 3,75 / 7,19 / 26,35 ms | 0,340 s | 1,07 % de un núcleo | 339 MiB |
+| 3000 | 33.000 / 33.000 | 33,9 / 57,2 / 61,5 / 71,7 ms | 36,73 | 3,64 / 17,37 / 40,95 ms | 1,493 s | 6,51 % de un núcleo | 962 MiB |
+
+Con 3000, los guardados confirmados por intervalo de 30 s fueron 1493, 1507, 1493 y 1507, y las 7978 revisiones tardaron 217 s. Ingreso con login cifrado hasta el resultado: p50 202 ms con 800 y 231 ms con 3000 (p99 372 y 443 ms). Frente a la última corrida de 3000 anterior (`76d7335`: p99 de movimiento 287,50 ms, demora máxima de guardado 602,65 ms, vaciado 5,2 s) esta salió mejor en latencia, demora de guardado y vaciado, y igual en guardados por segundo (35,0 antes, 36,7 ahora). Las máquinas no son las mismas, así que no se atribuye a un cambio del código. 3000 jugadores entraron en esta máquina; no hubo que estimar.
+
+#### Crecimiento del historial con piso, baúl y comercio
+
+Con el mundo real y un cliente por operación, sobre `a7eb64b`. Cada operación confirmada deja una entrada de historial y un recibo. Se sumó `pg_total_relation_size` de `item_history_entries` y `applied_operations` antes y después, con los índices. El tamaño crece en páginas de 8 KiB y las tablas empezaron vacías (48 KiB): con tan pocas filas el error por página puede ser de varias decenas de bytes por operación.
+
+| Operación | Cuántas | Entradas / recibos | Crecimiento total | Por operación |
+|---|---:|---|---:|---:|
+| Piso: tirar y levantar el mismo ítem | 300 | 300 / 300 | 229.376 B | 764 B |
+| Baúl: depositar y retirar el mismo ítem | 150 | 150 / 150 | 147.456 B | 983 B |
+| Comercio: un ítem pasa de un jugador a otro | 150 | 150 / 150 | 163.840 B | 1092 B |
+| Tienda (medida el 2026-12-17) | 500 | 500 / 500 | 368.640 B | 737 B |
+
+Son 737 a 1092 bytes por operación según el tipo. Con un ritmo hipotético de una operación por segundo sostenida, son entre 61 y 90 MiB por día y entre 1,8 y 2,6 GiB por 30 días de retención. Ese ritmo es hipotético; el real se sabrá al abrir. No se midieron operaciones con muchas opciones ni la compra de varios ítems en un recibo.
+
+#### Costo de la limpieza del historial
+
+Con `Database::purge_item_history_step` (el del #151), lotes de 1000 filas y sin pausa entre lotes (en `mu-login` el valor por defecto es 100 ms), una pasada completa sobre tablas de 100 mil, 1 millón y 5 millones de entradas, cada una con su recibo. Las edades bajan de 400 a 0 días siguiendo el orden de `id` y el 10 % de las entradas pertenece a 320 ítems vivos, así que cerca del 92 % vence. Las filas de la prueba son más angostas que las reales (sin comando en el recibo). Mientras corría la pasada, otra conexión hacía en bucle una transacción corta (una actualización de `characters`, un recibo y una entrada). No es `save_position`, pero compite por los mismos discos y bloqueos.
+
+| Filas por tabla | Borradas (entradas + recibos) | Lotes | Pasada completa | Lote p50 / p99 / máx | Escritura concurrente p50 / p99 / máx | Misma escritura sin limpieza p50 / p99 / máx |
+|---:|---:|---:|---:|---|---|---|
+| 100.000 | 185.000 | 186 | 2,5 s | 11,9 / 30,6 / 30,9 ms | 2,1 / 4,3 / 17,3 ms | 1,2 / 2,3 / 3,8 ms |
+| 1.000.000 | 1.850.002 | 1852 | 61,1 s | 22,7 / 84,7 / 102,8 ms | 2,0 / 5,1 / 58,4 ms | 1,0 / 3,7 / 4,1 ms |
+| 5.000.000 | 9.250.240 | 9252 | 856,1 s | 43,7 / 301,1 / 590,0 ms | 2,1 / 4,6 / 151,6 ms | 1,1 / 2,9 / 4,9 ms |
+
+- La pasada **no frenó las escrituras**: la mediana subió de 1 ms a 2 ms y el p99 quedó en 4 a 5 ms. El peor caso fue una escritura de 151,6 ms con 5 millones de filas.
+- **El costo no es lineal.** Con cinco veces más filas la pasada tardó 14 veces más y el lote mediano se duplicó. Con la pausa de 100 ms, la pasada de 5 millones suma otros 925 s (unos 30 min). Es la pasada que se hace una sola vez, al activar la limpieza sobre un historial viejo. Después cada pasada diaria solo borra el último día (la segunda pasada seguida tardó 10, 30 y 76 ms y no borró casi nada).
+- Con estos números, **no hace falta un índice por fecha** (lectura mía). Un cambio de esquema solo se justificaría si se quisiera acortar esa primera pasada.
+- No se midió el espacio que dejan las filas borradas (la prueba descarta la base) ni el volumen de WAL.
+
+#### Reinicio real de PostgreSQL con el mundo andando
+
+Se repitió la carga de guardado periódico y, a los 70 s de su ventana, se reinició PostgreSQL con `pg_ctl restart`. Los clientes seguían conectados y caminando; se vigiló la suma de revisiones cada segundo.
+
+| Caso | Parada y arranque (`pg_ctl`) | Revisiones por segundo después | Desconexiones | Ecos | Demora de guardado p99 / máx (sin reinicio) | Posiciones finales |
+|---|---:|---|---:|---|---|---|
+| 800 jugadores, `-m fast` | 0,235 s | siguieron: de +8 a +21 por segundo | 0 | 8800 / 8800 | 8,12 / 47,63 ms (7,19 / 26,35 ms) | 800 de 800 |
+| 3000 jugadores, `-m immediate` (corte sin apagado limpio, recuperación del registro de escrituras) | 0,324 s | siguieron: +63, +51 y +32 en los tres primeros segundos | 0 | 33.000 / 33.000 | 17,02 / 337,35 ms (17,37 / 40,95 ms) | 3000 de 3000 |
+
+En el registro de PostgreSQL consta el pedido de parada, la terminación de las conexiones y, en el caso inmediato, la recuperación (0,05 s de redo). El mundo reabrió sus conexiones solo y ningún cliente se desconectó. **Alcance:** la base de la prueba es chica y el reinicio dura menos de medio segundo. No se corrió con una caída larga: ese caso lo cubre el [minuto sin base con 3000 personajes](#un-minuto-sin-base-con-3000-personajes). No se leyeron los registros del mundo durante el reinicio.
 
 ### Cuánto conservan otros servidores el historial de ítems
 

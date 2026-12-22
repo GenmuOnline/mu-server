@@ -45,5 +45,5 @@
 
 ## Fuera de este plan
 
-- Medir el crecimiento con piso, baúl y comercio, y repetir las cargas de la etapa 3: siguen pendientes del cierre de etapa.
+- Medir el crecimiento con piso, baúl y comercio, y repetir las cargas de la etapa 3: hecho el 2026-12-22, en [la evidencia](../evidencia/etapa-3.md#repetición-de-las-mediciones-sobre-a7eb64b). Con 5 millones de filas la primera pasada tardó 14 min sin pausa y no frenó las escrituras: no hace falta un índice.
 - El respaldo con `pg_dump` (etapa 6).
