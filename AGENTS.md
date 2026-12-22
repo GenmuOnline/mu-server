@@ -18,13 +18,13 @@ Merge only when every check that started is green. Only the repository owner may
 
 | Task | Model | Reasoning effort |
 |---|---|---|
-| Code implementation | The Codex model closest to Claude Sonnet | — |
+| Code implementation | The Codex model closest to Claude Sonnet, or Claude Sonnet 5.5 | `medium` for Claude Sonnet 5.5 |
 | Code review | GPT-6.2 Sol | `high` for focused changes, `xhigh` for complex changes |
 | Batch reviews and stage closeout | GPT-6.2 Sol | `xhigh` |
 | Adversarial review | Claude Opus 5.5 | `high` for focused changes, `xhigh` for complex changes |
 | Research and deep analysis | Astra 6.3 | `xhigh` by default, `max` for unusually deep analysis or work that requires fine detail |
 
-Reserve Claude for adversarial reviews and use Opus 5.5 for that stage.
+Code can be written with Codex or with Claude. Adversarial reviews use Claude Opus 5.5.
 
 ### Review checkpoints
 

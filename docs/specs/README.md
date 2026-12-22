@@ -1,6 +1,6 @@
 # Documentos del servidor
 
-**Etapa 3 en curso.** El piso, la interacción con NPC, las tiendas y el baúl ya están en `main`. La etapa sigue en ramas de revisión. Sigue pendiente la [prueba con dos clientes originales de la etapa 2](evidencia/etapa-2-windows.md).
+**Etapa 3 en cierre.** El guardado, los ítems, el piso, la interacción con NPC, las tiendas, el baúl y el comercio ya están en `main`. El [plan](planes/2026-12-17-etapa-3-items-y-guardado.md) lista lo que falta para cerrarla. Siguen pendientes las pruebas con dos clientes originales de la [etapa 2](evidencia/etapa-2-windows.md) y la [etapa 3](evidencia/etapa-3-windows.md).
 
 ## Empezar por acá
 1. [Diseño](2026-12-15-servidor-rust-design.md): qué se hace y cómo. Dice quién decidió cada cosa.

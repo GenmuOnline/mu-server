@@ -2,7 +2,7 @@
 
 A MU Online server in Rust, for the 1.02i client.
 
-**Stage 3 has started with character position saves.** `mu-login` serves the world list. `mu-world` loads a generation, runs the simulation and accepts TCP connections. Automated clients can log in, create, select and delete characters, enter a map and see each other walk. Verification with two original Windows clients is pending.
+**The code of stage 3 (items and saves) is in `main` and its closeout is pending.** `mu-login` serves the world list. `mu-world` loads a generation, runs the simulation and accepts TCP connections. Automated clients can log in, create, select and delete characters, enter a map and see each other walk. They can also equip items, drop them and pick them up, use NPC shops and vaults, and trade with each other. Verification with two original Windows clients is pending.
 
 - [Documents](docs/specs/README.md) (in Spanish): design, decisions, plan and evidence.
 - [AGENTS.md](AGENTS.md): rules and commands, for people and agents.
