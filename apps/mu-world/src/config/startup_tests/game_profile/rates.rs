@@ -63,7 +63,7 @@ fn rejects_fractional_negative_rates() {
 #[test]
 fn rejects_nonfinite_zen_in_the_world() {
     let scratch = Scratch::new("zen-finiteness");
-    for (input, reason) in [("nan", "got NaN"), ("inf", "got inf")] {
+    for (input, reason) in [("nan", "got nan"), ("inf", "got inf")] {
         let world = with_settings(example_config(), &scratch, &format!("{ZEN} = {input}"));
         refuses(&world, &["world-settings.toml", ZEN, reason]);
     }
@@ -73,7 +73,7 @@ fn rejects_nonfinite_zen_in_the_world() {
 fn rejects_nonfinite_generation_rates_before_applying_the_profile() {
     let scratch = Scratch::new("generation-finiteness");
     let world = generation_copy(&scratch);
-    for (input, reason) in [("nan", "got NaN"), ("inf", "got inf")] {
+    for (input, reason) in [("nan", "got nan"), ("inf", "got inf")] {
         scratch.write("generation.toml", &format!("{MANIFEST}{ZEN} = {input}"));
         refuses(&world, &["generation.toml", ZEN, reason]);
     }
@@ -140,4 +140,115 @@ fn reward_sections_reject_positional_lists() {
         let world = with_settings(example_config(), &scratch, &format!("{field} = {list}"));
         refuses(&world, &["world-settings.toml:1", field, "table"]);
     }
+}
+
+#[test]
+fn a_rate_too_small_to_represent_cannot_silently_become_zero() {
+    let scratch = Scratch::new("rate-underflow");
+    for literal in ["-1e-400", "1e-400"] {
+        let world = with_settings(example_config(), &scratch, &format!("{ZEN} = {literal}"));
+        refuses(&world, &["world-settings.toml:1", ZEN, literal, "zero"]);
+    }
+}
+
+#[test]
+fn explicit_zero_experience_is_valid() {
+    let scratch = Scratch::new("zero-xp");
+    for zero in ["0.0", "-0.0", "0.0e-400"] {
+        let world = with_settings(
+            example_config(),
+            &scratch,
+            &format!("rewards.experience.monster_multiplier = {zero}"),
+        );
+        let generation = world.load_generation().expect("explicit zero");
+        assert_eq!(
+            generation
+                .game_rules
+                .rewards
+                .monster_experience_multiplier
+                .get()
+                .abs()
+                .to_bits(),
+            0
+        );
+    }
+}
+
+#[test]
+fn rejected_rates_report_the_original_literal() {
+    let scratch = Scratch::new("original-rate");
+    for literal in ["-9007199254740993", "-1e-300", "-inf"] {
+        let world = with_settings(example_config(), &scratch, &format!("{ZEN} = {literal}"));
+        refuses(&world, &["world-settings.toml:1", ZEN, &format!("got {literal}")]);
+    }
+}
+
+#[test]
+fn long_rate_literals_are_abbreviated_in_errors() {
+    let scratch = Scratch::new("large-rate");
+    let value = format!("-1.{}5", "0".repeat(512));
+    let world = with_settings(example_config(), &scratch, &format!("{ZEN} = {value}"));
+    let error = world.load_generation().expect_err("negative rate").to_string();
+    assert!(
+        error.contains("got -1.000") && error.ends_with("...") && !error.contains(&value),
+        "{error}"
+    );
+}
+
+#[test]
+fn all_three_rates_can_come_from_the_generation() {
+    let scratch = Scratch::new("distinct-base-rates");
+    let world = generation_copy(&scratch);
+    scratch.write(
+        "generation.toml",
+        &format!(
+            "{MANIFEST}[rewards.experience]\nmonster_multiplier = 5.0\n\
+        [rewards.loot.monsters]\ncommon_chance_multiplier = 0.25\nzen_amount_multiplier = 1.5"
+        ),
+    );
+    scratch.write(
+        PROFILE,
+        "[loot]\naccess = 'group'\npriority_seconds = 30\nlifetime_seconds = 60",
+    );
+    check_rates(&world, [5.0, 0.25, 1.5]);
+}
+
+#[test]
+fn a_boolean_zen_rate_reports_the_nested_field() {
+    let scratch = Scratch::new("boolean-rate");
+    let world = with_settings(example_config(), &scratch, &format!("{ZEN} = true"));
+    refuses(&world, &["world-settings.toml:1", ZEN, "true"]);
+}
+
+#[test]
+fn rejects_misspelled_experience_multiplier() {
+    let scratch = Scratch::new("unknown-xp");
+    let world = with_settings(
+        example_config(),
+        &scratch,
+        "[rewards.experience]\nmonster_multplier = 5.0",
+    );
+    refuses(&world, &["world-settings.toml:2", "unknown field `monster_multplier`"]);
+}
+
+#[test]
+fn rejects_misspelled_reward_sections() {
+    let scratch = Scratch::new("unknown-reward");
+    let world = with_settings(example_config(), &scratch, "[rewards]\nexperienc = {}");
+    refuses(&world, &["world-settings.toml:2", "unknown field `experienc`"]);
+}
+
+#[test]
+fn rejects_misspelled_reward_loot_sections() {
+    let scratch = Scratch::new("unknown-loot-reward");
+    let world = with_settings(example_config(), &scratch, "[rewards.loot]\nmonster = {}");
+    refuses(&world, &["world-settings.toml:2", "unknown field `monster`"]);
+}
+
+#[test]
+fn the_game_profile_rejects_vip_packages() {
+    let scratch = Scratch::new("profile-vip");
+    let world = generation_copy(&scratch);
+    scratch.write(PROFILE, "[vip]");
+    refuses(&world, &[PROFILE, "unknown field `vip`"]);
 }

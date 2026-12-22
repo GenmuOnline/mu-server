@@ -186,14 +186,30 @@ impl GameRuleLayers {
 }
 
 /// Finite, nonnegative multiplier. Zero disables the corresponding reward.
+#[doc = "\n```compile_fail\nlet _ = content::RewardRate(-1.0);\n```"]
 #[derive(Debug, Clone, Copy)]
 pub struct RewardRate(f64);
 
 impl RewardRate {
     fn read(source: &Source, value: Spanned<f64>, field: &str) -> Result<Self, ContentError> {
         let rate = *value.get_ref();
+        let literal = source
+            .text
+            .get(value.span())
+            .ok_or_else(|| source.wrong(&value, format!("cannot read {field}")))?;
         if !rate.is_finite() || rate < 0.0 {
-            return Err(source.wrong(&value, format!("{field} must be finite and nonnegative, got {rate}")));
+            let shown = display_literal(literal);
+            return Err(source.wrong(&value, format!("{field} must be finite and nonnegative, got {shown}")));
+        }
+        // A nonzero mantissa can round to signed zero before the sign check.
+        if rate == 0.0
+            && literal
+                .bytes()
+                .take_while(|byte| !matches!(byte, b'e' | b'E'))
+                .any(|byte| matches!(byte, b'1'..=b'9'))
+        {
+            let shown = display_literal(literal);
+            return Err(source.wrong(&value, format!("{field} rounds to zero, got {shown}")));
         }
         Ok(Self(rate))
     }
@@ -202,6 +218,15 @@ impl RewardRate {
     pub fn get(self) -> f64 {
         self.0
     }
+}
+
+fn display_literal(literal: &str) -> String {
+    let mut escaped = literal.escape_debug();
+    let mut shown: String = escaped.by_ref().take(64).collect();
+    if escaped.next().is_some() {
+        shown.push_str("...");
+    }
+    shown
 }
 
 fn missing(profile: &Source, field: &str) -> ContentError {

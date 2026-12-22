@@ -15,6 +15,7 @@ starts_at = 2026-12-26T00:00:00-03:00
 ends_at = 2026-12-28T00:00:00-03:00
 experience.monster_multiplier = 2.0
 "#;
+const REPACK_CHANCE: f64 = 30.0 / 70.0;
 const PROFILE: &str = "profiles/repack-1.02i.toml";
 const EXPERIENCE: &str = "[rewards.experience]\nmonster_multiplier = 5.0\n";
 const CHANCE: &str = "[rewards.loot.monsters]\ncommon_chance_multiplier = 1.5\n";
@@ -33,9 +34,9 @@ fn a_world_overrides_rates_per_field_without_changing_another_world() {
     let mut fast = with_settings(inherited.clone(), &scratch, EXPERIENCE);
     fast.world.id = 1;
     fast.world.name = "Fast".to_owned();
-    // Changing XP must leave Zen at the scale of the server copy in use.
-    check_rates(&fast, [5.0, 1.0, 2500.0]);
-    check_rates(&inherited, [2500.0, 1.0, 2500.0]);
+    // Changing XP must preserve the chosen drop threshold and the independent Zen rate.
+    check_rates(&fast, [5.0, REPACK_CHANCE, 2500.0]);
+    check_rates(&inherited, [1000.0, REPACK_CHANCE, 2500.0]);
 }
 
 #[test]
@@ -46,23 +47,23 @@ fn a_world_can_override_only_the_zen_amount() {
         &scratch,
         "[rewards.loot.monsters]\nzen_amount_multiplier = 1.5",
     );
-    check_rates(&world, [2500.0, 1.0, 1.5]);
+    check_rates(&world, [1000.0, REPACK_CHANCE, 1.5]);
 }
 
 #[test]
-fn a_zero_zen_rate_disables_the_amount() {
+fn a_world_can_select_a_zero_zen_rate() {
     let scratch = Scratch::new("zero-zen");
     let world = with_settings(
         example_config(),
         &scratch,
         "[rewards.loot.monsters]\nzen_amount_multiplier = 0.0",
     );
-    check_rates(&world, [2500.0, 1.0, 0.0]);
+    check_rates(&world, [1000.0, REPACK_CHANCE, 0.0]);
 }
 
 #[test]
-fn the_profile_keeps_the_xp_rate_of_the_server_copy_in_use() {
-    check_rates(&example_config(), [2500.0, 1.0, 2500.0]);
+fn the_repack_profile_sets_experience_drop_chance_and_zen_independently() {
+    check_rates(&example_config(), [1000.0, REPACK_CHANCE, 2500.0]);
 }
 
 #[test]
@@ -197,7 +198,7 @@ fn rejects_nan_in_world_settings() {
         &[
             "world-settings.toml",
             "rewards.loot.monsters.common_chance_multiplier",
-            "got NaN",
+            "got nan",
         ],
     );
 }
