@@ -1,9 +1,9 @@
 [rewards.experience]
-monster_multiplier = 2500.0
+monster_multiplier = 2500.0 # Matches the XP rate in the server copy in use.
 
 [rewards.loot.monsters]
 common_chance_multiplier = 1.0
-zen_amount_multiplier = 2500.0
+zen_amount_multiplier = 2500.0 # Preserve the scale of that server copy when a world changes XP.
 
 [loot]
 access = "group"
