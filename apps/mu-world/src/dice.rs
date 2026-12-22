@@ -145,6 +145,6 @@ mod tests {
     fn world_start_error_preserves_the_typed_entropy_error() {
         let error = StartError::WorldThread(seed_error());
         let mut sources = std::iter::successors(error.source(), |&source| source.source());
-        assert!(sources.any(|source| source.is::<EntropyUnavailable>()));
+        assert!(sources.any(<dyn Error>::is::<EntropyUnavailable>));
     }
 }
