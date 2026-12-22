@@ -186,7 +186,7 @@ impl GameRuleLayers {
 }
 
 /// Finite, nonnegative multiplier. Zero disables the corresponding reward.
-#[doc = "\n```compile_fail\nlet _ = content::RewardRate(-1.0);\n```"]
+#[doc = "\n```compile_fail,E0423\nlet _ = content::RewardRate(-1.0);\n```"]
 #[derive(Debug, Clone, Copy)]
 pub struct RewardRate(f64);
 

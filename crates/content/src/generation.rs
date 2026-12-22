@@ -19,8 +19,8 @@ use crate::{ContentError, Source, StarterAddition, VipCatalog};
 use crate::{npcs, shops};
 
 /// The catalog and its resolved loot rules must change together.
-#[doc = "\n```compile_fail\nfn replace(a: &mut content::Generation, b: content::Generation) { a.items = b.items; }\n```"]
-#[doc = "\n```compile_fail\nfn replace(a: &mut content::Generation, b: content::Generation) { a.game_rules = b.game_rules; }\n```"]
+#[doc = "\n```compile_fail,E0616\nfn replace(a: &mut content::Generation, b: content::Generation) { a.items = b.items; }\n```"]
+#[doc = "\n```compile_fail,E0616\nfn replace(a: &mut content::Generation, b: content::Generation) { a.game_rules = b.game_rules; }\n```"]
 #[derive(Debug)]
 pub struct Generation {
     /// Generation name.

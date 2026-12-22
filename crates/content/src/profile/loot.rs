@@ -33,7 +33,7 @@ impl<'de> Deserialize<'de> for LootAccess {
 }
 
 /// Priority may last until expiration, but public drops must be available immediately.
-#[doc = "\n```compile_fail\nfn invalidate(mut rule: content::LootRule) { rule.lifetime = std::time::Duration::ZERO; }\n```"]
+#[doc = "\n```compile_fail,E0616\nfn invalidate(mut rule: content::LootRule) { rule.lifetime = std::time::Duration::ZERO; }\n```"]
 #[derive(Debug, Clone, Copy)]
 pub struct LootRule {
     access: LootAccess,
