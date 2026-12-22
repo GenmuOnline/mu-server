@@ -42,7 +42,7 @@ pub enum StartError {
     #[error(transparent)]
     Generation(#[from] config::GenerationError),
     #[error("cannot configure {0}")]
-    SessionRules(String),
+    GameRules(String),
     #[error("cannot start the world thread: {0}")]
     WorldThread(#[source] std::io::Error),
     #[error("cannot start the watchdog: {0}")]
@@ -161,7 +161,7 @@ impl StopReason {
 pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let config = config::load(&config_path)?;
     let mut generation = config.load_generation()?;
-    let rules = GameServices::prepare_rules(&config, &generation).map_err(StartError::SessionRules)?;
+    let rules = GameServices::prepare_rules(&config, &generation).map_err(StartError::GameRules)?;
     let (console, log) = open_console_and_log(&config)?;
     let database = open_database(&config).await?;
     catalog::register(&database, generation.items()).await?;

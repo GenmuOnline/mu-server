@@ -9,7 +9,7 @@ use crate::profile::items::{ItemWireError, creation_equipment};
 #[derive(Debug, thiserror::Error)]
 pub enum GenerationError {
     #[error(transparent)]
-    Content(content::ContentError),
+    Content(#[from] content::ContentError),
     #[error("{}: world.game_profile: {source}", config_file.display())]
     MissingProfile {
         config_file: PathBuf,
@@ -63,7 +63,7 @@ impl Config {
                     source,
                 }
             } else {
-                GenerationError::Content(source)
+                GenerationError::from(source)
             }
         })?;
         if generation.protocol == "webzen-1.02i" {
