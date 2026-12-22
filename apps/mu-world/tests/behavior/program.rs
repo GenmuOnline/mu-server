@@ -46,6 +46,18 @@ pub(super) fn spawn(name: &str, database_url: Option<&str>, config_text: impl Fn
     spawn_updating(name, database_url, "apply", config_text)
 }
 
+fn reserve_directory(name: &str, next: &AtomicUsize) -> std::io::Result<PathBuf> {
+    loop {
+        let serial = next.fetch_add(1, Ordering::Relaxed);
+        let scratch = std::env::temp_dir().join(format!("mu-world-program-{}-{name}-{serial}", std::process::id()));
+        match fs::create_dir(&scratch) {
+            Ok(()) => return Ok(scratch),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 /// `schema_updates` is what the program is told to do with pending migrations; most tests are not about that.
 pub(super) fn spawn_updating(
     name: &str,
@@ -54,9 +66,7 @@ pub(super) fn spawn_updating(
     config_text: impl FnOnce(SocketAddr) -> String,
 ) -> Running {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
-    let scratch = std::env::temp_dir().join(format!("mu-world-program-{}-{name}-{serial}", std::process::id()));
-    fs::create_dir_all(&scratch).expect("temp dir");
+    let scratch = reserve_directory(name, &NEXT).expect("reserve world test directory");
     let config = scratch.join("mu-world.toml");
     let address = free_address();
     fs::write(
@@ -173,6 +183,20 @@ fn launches_on_different_threads_get_separate_directories() {
     let first = first.join().expect("launch on another thread");
 
     assert_ne!(first.scratch, second.scratch);
+}
+
+#[test]
+fn a_new_run_leaves_an_existing_launch_directory_untouched() {
+    let first_launch = || reserve_directory("reused-pid", &AtomicUsize::new(0)).expect("reserve launch directory");
+    let previous = first_launch();
+    let witness = previous.join("mu-world.toml");
+    fs::write(&witness, "previous run").expect("leave a witness");
+
+    let fresh = first_launch();
+    assert_ne!(fresh, previous);
+    fs::remove_dir(fresh).expect("the new directory is empty");
+    assert_eq!(fs::read_to_string(witness).expect("read the witness"), "previous run");
+    fs::remove_dir_all(previous).expect("remove the previous run");
 }
 
 #[sqlx::test]
