@@ -86,12 +86,13 @@ impl Source {
         toml::from_str(&self.text).map_err(|mut error: toml::de::Error| {
             let start = error.span().map_or(0, |span| span.start);
             error.set_input(None);
-            let reason = error.to_string();
-            let reason = reason
-                .trim_end()
-                .replace("\nin `", " in `")
-                .replace('\r', "\\r")
-                .replace('\n', "\\n");
+            let rendered = error.to_string();
+            let suffix = rendered.strip_prefix(error.message()).unwrap_or_default().trim();
+            let mut reason = escape_controls(error.message());
+            if !suffix.is_empty() {
+                reason.push(' ');
+                reason.push_str(&escape_controls(suffix));
+            }
             self.error_at(start, reason)
         })
     }
@@ -103,6 +104,18 @@ impl Source {
     fn error_at(&self, offset: usize, reason: impl Into<String>) -> ContentError {
         ContentError::new(&self.path, line_at(self.text.as_bytes(), offset), reason)
     }
+}
+
+fn escape_controls(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        if character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') {
+            escaped.extend(character.escape_debug());
+        } else {
+            escaped.push(character);
+        }
+    }
+    escaped
 }
 
 fn line_at(bytes: &[u8], offset: usize) -> usize {

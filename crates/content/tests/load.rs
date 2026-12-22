@@ -8,6 +8,18 @@ use content::{ContentError, Generation, load_for_world};
 use game::{Cell, MapNumber};
 use support::TestDirectory;
 
+#[test]
+fn invalid_pickup_access_is_safe_to_report_without_a_source_file() {
+    use serde::Deserialize;
+    use serde::de::value::{Error, StrDeserializer};
+
+    let input = StrDeserializer::<Error>::new("near\u{1b}[31m\u{8}by\u{2028}");
+    let error = content::LootAccess::deserialize(input)
+        .expect_err("invalid access")
+        .to_string();
+    assert!(error.contains(r"near\u{1b}[31m\u{8}by\u{2028}"), "{error:?}");
+}
+
 const MAPS: &str = "
 step_milliseconds = 100
 max_step_milliseconds = 5000

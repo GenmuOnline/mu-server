@@ -171,3 +171,44 @@ fn catalog_keys_cannot_split_a_diagnostic_across_lines() {
         );
     }
 }
+
+const UNSAFE_TEXT: &str = r"near\u001B[31m\b\r\nin `by\u0085\u2028\u2029";
+const ESCAPED_TEXT: &str = r"near\u{1b}[31m\u{8}\r\nin `by\u{85}\u{2028}\u{2029}";
+
+#[test]
+fn invalid_access_escapes_controls_and_preserves_path_like_text() {
+    let scratch = Scratch::new("access-controls");
+    let text = format!(r#"loot.access = "{UNSAFE_TEXT}""#);
+    let world = super::with_settings(example_config(), &scratch, &text);
+    let error = world.load_generation().expect_err("invalid access").to_string();
+    assert!(
+        error.contains(&format!("unknown variant `{ESCAPED_TEXT}`")),
+        "{error:?}"
+    );
+    assert!(error.ends_with(" in `loot.access`"), "{error:?}");
+}
+
+#[test]
+fn unknown_fields_escape_controls_in_the_reason() {
+    let scratch = Scratch::new("field-controls");
+    let text = format!(r#"loot."{UNSAFE_TEXT}" = 30"#);
+    let world = super::with_settings(example_config(), &scratch, &text);
+    let error = world.load_generation().expect_err("unknown field").to_string();
+    assert!(error.contains(&format!("unknown field `{ESCAPED_TEXT}`")), "{error:?}");
+    assert!(
+        !error.contains(char::is_control) && !error.contains(['\u{2028}', '\u{2029}']),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_mistyped_period_escapes_controls_in_the_toml_path() {
+    let scratch = Scratch::new("path-controls");
+    let text = format!(r#"loot.items."{UNSAFE_TEXT}".lifetime_seconds = 'late'"#);
+    let world = super::with_settings(example_config(), &scratch, &text);
+    let error = world.load_generation().expect_err("invalid period").to_string();
+    assert!(
+        error.ends_with(&format!(" in `loot.items.{ESCAPED_TEXT}.lifetime_seconds`")),
+        "{error:?}"
+    );
+}

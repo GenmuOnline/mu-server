@@ -27,7 +27,10 @@ impl<'de> Deserialize<'de> for LootAccess {
             "individual" => Ok(Self::Individual),
             "group" => Ok(Self::Group),
             "public" => Ok(Self::Public),
-            _ => Err(de::Error::unknown_variant(&value, &["individual", "group", "public"])),
+            _ => Err(de::Error::unknown_variant(
+                &crate::escape_controls(&value),
+                &["individual", "group", "public"],
+            )),
         }
     }
 }
