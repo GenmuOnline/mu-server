@@ -79,7 +79,9 @@ Antes de construir la propuesta, el adaptador de la tarea 14 exige para cada par
 2. Con la tasa de Zen `Z = kill.rates.zen_amount_multiplier`, calcular `M = trunc(B × Z)`. Si `B`, `Z` o `M` vale cero, no cae Zen ni se cuenta un fallo.
 3. Solo si `M > 0`, entregar `trunc(M + M × P / 100 + E)`. El orden sigue a F83–F84: después de multiplicar y truncar se suman el porcentaje adicional de dinero `P` (0 sin bono) y el extra fijo `E` (7 en el repack). Ambos son datos finitos y no negativos del perfil, configurables por mundo.
 
-**Precisión.** Para `Z`, `P` y `E` tomar como fracción exacta el decimal más corto que recupera el mismo valor resuelto, como en la salida de 15b. Conservar numerador y denominador enteros hasta cada uno de los dos truncamientos y allí dividir hacia cero. Así, `100 × 0,29 = 2900 / 100 = 29`. Se evita que el redondeo binario quite o agregue Zen. Registrar esta diferencia con su prueba: con `M = 20.000.000`, sin bono y con extra 7, se entregan 20.000.007; el almacenamiento de 32 bits del ejemplo de [F83–F84](https://github.com/GenmuOnline/mu-server/blob/ad53f689710dce161f12ca40f1af9a1cc8ebc342/docs/specs/evidencia/etapa-4.md#L339-L340) daría 20.000.008 al redondear al par.
+**Decimal canónico.** La consola de 15b y el cálculo de `Z`, `P` y `E` siguen la misma regla. Entre los decimales con el menor número de cifras significativas que recuperan el mismo `f64` resuelto, elegir el más cercano al valor binario exacto. Si empatan, elegir el de última cifra significativa par. Para `2⁻²⁵` empatan `2.9802322387695312e-8` y `2.9802322387695313e-8`. Se usa el primero, incluso si el archivo contiene el segundo.
+
+**Precisión.** Usar cada decimal canónico como fracción exacta. Conservar numerador y denominador enteros hasta cada uno de los dos truncamientos y allí dividir hacia cero. El bono porcentual conserva su fracción hasta sumar el extra fijo. Así, `100 × 0,29 = 2900 / 100 = 29`. Se evita que el redondeo binario quite o agregue Zen. Registrar esta diferencia con su prueba: con `M = 20.000.000`, sin bono y con extra 7, se entregan 20.000.007; el almacenamiento de 32 bits del ejemplo de [F83–F84](https://github.com/GenmuOnline/mu-server/blob/ad53f689710dce161f12ca40f1af9a1cc8ebc342/docs/specs/evidencia/etapa-4.md#L339-L340) daría 20.000.008 al redondear al par.
 
 Comprobar sumas y productos antes de convertir. Si la suma de partes base o el producto truncado no caben en `u64`, un resultado no es finito o el importe final supera `MAX_CARRIED_ZEN` (2.000.000.000), descartar el montón entero y conservar la XP válida. Registrar `KillId`, operación y valores y contar una caída perdida. Una tasa desmedida debe quedar a la vista del operador sin convertirse en un pago al jugador.
 
@@ -93,6 +95,8 @@ Comprobar sumas y productos antes de convertir. Si la suma de partes base o el p
 | Grupo de [F51](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L235), partes de 14, Zen ×1 | `24` | `24 + 7 = 31`; con la parte del rematador serían `14 + 7 = 21` |
 | Parte 3, Zen ×2 | `3` | `3 × 2 + 7 = 13` |
 | Parte 3, Zen ×1,5, bono de dinero del 40 % | `3` | `M = trunc(4,5) = 4`; `trunc(4 + 1,6 + 7) = 12` |
+| Parte 1, Zen ×1, bono del 50 % y extra 7,5 | `1` | `M = 1`; `trunc(1 + 0,5 + 7,5) = 9` |
+| Parte 33.554.432, Zen ×`2⁻²⁵` | `33.554.432` | `M = trunc(0,999999999999999983222784) = 0`, sin montón |
 | Parte 3, Zen ×0 o ×0,1 | `3` | `M = 0`, sin montón |
 
 ## Eventos de tasas y MUna en etapa 5
