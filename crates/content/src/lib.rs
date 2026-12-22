@@ -5,9 +5,11 @@ mod classes;
 mod generation;
 mod items;
 mod maps;
+mod monsters;
 mod npcs;
 mod profile;
 mod shops;
+mod spawns;
 mod vip;
 
 use std::path::{Path, PathBuf};

@@ -6,6 +6,7 @@ mod dice;
 mod ground;
 pub mod inventory;
 pub mod items;
+mod monster;
 mod npc;
 pub mod shop;
 mod terrain;
@@ -19,6 +20,7 @@ pub use cell::{Cell, Direction};
 pub use dice::Dice;
 pub use ground::GroundIndex;
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
+pub use monster::{Attribute, MonsterKind, Spawn, SpawnFacing};
 pub use npc::{Npc, NpcKind};
 pub use terrain::Terrain;
 pub use vault::{

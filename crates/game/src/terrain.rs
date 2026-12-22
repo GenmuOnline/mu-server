@@ -20,6 +20,11 @@ impl Terrain {
         self.attribute(cell) & WALL_OR_WATER == 0
     }
 
+    /// The birth search excludes safe zones, walls and water, but permits occupied cells.
+    pub fn can_spawn(&self, cell: Cell) -> bool {
+        self.attribute(cell) & (SAFE | WALL_OR_WATER) == 0
+    }
+
     /// Reports whether a cell has the safe-zone bit.
     pub fn is_safe(&self, cell: Cell) -> bool {
         self.attribute(cell) & SAFE != 0
