@@ -12,7 +12,7 @@ Pedido del usuario (2026-12-16): registrar todo, en la consola y en archivos, y 
 | Consola, por la salida de errores | Texto, con colores si es una terminal | Siempre |
 | Archivos `<programa>.<fecha>.jsonl` | Una línea JSON por evento, un archivo por día (UTC) | Si `[log] directory` está puesto |
 
-La salida estándar queda para lo que contestan las órdenes: `worlds`, `status` y `help`. Ver [La consola](#la-consola).
+La salida estándar queda para las respuestas de las órdenes, entre ellas `worlds`, `status`, `help` y el `reload` de `mu-world`. Ver [La consola](#la-consola).
 
 **JSON, porque es lo que leen sin traducir** los agentes de Grafana (Alloy, para Loki) y de AWS (CloudWatch). Mandar directo a esos sistemas, con OpenTelemetry, se suma cuando haya uno: no cambia los eventos, agrega una salida.
 
@@ -32,9 +32,15 @@ Cambiar `[log]` pide reinicio, y `reload` lo avisa. Un error que no deja arranca
 
 | Nivel | Evento |
 |---|---|
-| warn | el sistema deja abrir menos archivos que `connections`; `reload` falló y sigue la lista anterior; no se pudo aceptar una conexión; el servidor no pudo armar o mandar una respuesta (es un error suyo o de la configuración, no del cliente) |
-| info | escucha, en qué dirección y con cuántos mundos; `reload`, con cuántos mundos y qué pide reinicio; se apaga y por qué (`quit` o una señal); terminó |
+| warn | el sistema deja abrir menos archivos que `connections`; en `mu-login` falla la lectura de configuración (`reload failed`); por separado, si falla o se demora la consulta de mundos, se conserva la última lista y aumenta su antigüedad; no se pudo aceptar una conexión; el servidor no pudo armar o mandar una respuesta (es un error suyo o de la configuración, no del cliente) |
+| warn | `mu-world` rechaza la recarga de tasas y reglas de MUna (`reload refused`, con el motivo en `reason`) |
+| info | en `mu-login`, dirección de escucha (`listening`) y resultado de `reload`: qué cambios piden reinicio o si no hay ninguno; se apaga y por qué (`quit` o una señal); terminó |
+| info | `mu-world` aplicó las tasas (`reward rates applied`), las reglas (`MUna rules applied`) o ambas (`reward rates and MUna rules applied`), o mantuvo las vigentes (`the file is good; the reward rates did not change`) |
 | debug | cada conexión que se cierra, con el motivo; antes, si hubo un error, qué falló (`bad packet`, `cannot read`, `cannot write`); una conexión rechazada por los límites; cada pedido de lista y cada selección de mundo, incluida la que no tiene dirección disponible |
+
+En `mu-world`, cada resultado de la [recarga de tasas y reglas](planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) tiene una respuesta por la salida estándar y un solo evento con los mismos datos. Un rechazo lleva un único `warn!`. Ni `usage: reload` ni una orden interrumpida sin respuesta dejan un evento de recarga. Si se publicó antes del cierre, se informa la aplicación aunque se cierre el canal de respuesta. La supervisión registra por separado las fallas del mundo.
+
+Solo una aplicación lleva `world`, `turn` (vueltas terminadas más una), `now_ms` (tiempo monotónico del mundo en milisegundos) y los seis valores decimales `previous_xp`, `previous_common_chance`, `previous_zen`, `applied_xp`, `applied_common_chance` y `applied_zen`. Si solo cambian las reglas, los valores anteriores y nuevos coinciden. Si hay cambios que requieren reinicio, la consola agrega `restart to apply: <lista>` y el mismo evento de nivel `info` lleva `restart_to_apply`. En `mu-login`, `reload` comunica el resultado solo por el registro.
 
 En `mu-login`, `world list requested` y la selección comparten un `connection_id` numérico local al proceso. Cada lista incluye `request` desde 1 por conexión y `loads` con los pares públicos de código y carga enviados al cliente, incluido el 99 si se habilitó el reintento. Durante el arranque conjunto, `world list pending` identifica el pedido antes de esperar, incluso si el jugador se desconecta y no hay respuesta. La antigüedad de la lectura en milisegundos (`age_ms`) se omite hasta la primera lectura.
 

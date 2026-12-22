@@ -288,20 +288,28 @@ Por ejemplo, si el primer módulo pide dos anillos sin lugar fijo y el último r
 
 ### En caliente y por mundo
 
-La primera recarga cubre **la selección de módulos y su código**. El catálogo, las clases, los kits TOML, los límites y el perfil permanecen fijados al arranque. Esta decisión acota el cambio a los kits de altas futuras. Para extender la recarga al catálogo habrá que coordinar también las vistas del inventario, el ingreso y los jugadores conectados.
+La vista previa de kits de S3 cubre **la selección de módulos y su código**. El catálogo, las clases, los kits TOML, los límites y la selección del perfil permanecen fijados al arranque. Esta decisión acota el cambio a los kits de altas futuras. Para extender la recarga al catálogo habrá que coordinar también las vistas del inventario, el ingreso y los jugadores conectados.
+
+La [preparación del arranque](planes/2026-12-22-etapa-4-combate.md#15a-preparar-y-validar-las-reglas-del-mundo) reutiliza S2. La [recarga de la etapa 4](planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) valida juntas las tres tasas, la fórmula de XP y las reglas de kits, traslado y comisión del baúl. Solo el hilo del mundo publica al empezar una vuelta, tanto para `reload` como para `muna apply`. Cada operación conserva la revisión que tomó antes de esperar.
 
 | Orden propuesta | Resultado |
 |---|---|
 | `muna check` | Prepara una revisión y muestra qué suma, mueve o retira por clase, las posiciones y propiedades finales, los módulos sin aportes y un identificador para aplicarla |
 | `muna apply <revision>` | Activa el resultado preparado si todavía pertenece a este mundo, este arranque y esta versión de base |
 
-La consola de `mu-world` admite una sola preparación a la vez. Al iniciar otra se descarta la vista previa anterior. `MunaSettings::reread_modules` vuelve a leer el archivo de ajustes y rechaza cambios semánticos fuera de la lista, incluida la eliminación de la sección. Para vaciarla se escribe `modules = []`. Los archivos de la generación ajenos a los módulos quedan fuera de esta lectura.
+La consola de `mu-world` reserva una operación por mundo hasta la respuesta. Mientras espera `check`, `apply` o `reload`, rechaza las otras órdenes de ese conjunto sin alterar la pendiente. Empezar una preparación aceptada (`check` o `reload`) descarta la vista previa anterior, incluso si falla. Una base vencida impide publicar.
+
+`Program` guarda las capas de tasas de generación y perfil de la última lectura válida admitida para la selección en uso, aparte de la revisión de juego. Empiezan con las del arranque. Antes de liberar la reserva, `reload` las actualiza al confirmar una publicación o una lectura sin cambio por igualdad. En este último caso sigue la misma revisión. Un rechazo, una cancelación, otra selección o un conjunto retenido íntegro para reinicio dejan las capas intactas. `check` y `apply` tampoco las modifican.
+
+En `muna check`, `MunaSettings::reread_modules` relee el archivo de ajustes del mundo. Compara los ajustes fijos con el arranque y resuelve las tasas sobre las capas guardadas para compararlas con las vigentes. Por ejemplo, si el mundo fija XP ×5 y el perfil pasa de 1,5 a 5, `reload` guarda el 5 del perfil sin publicar. Quitar el reemplazo del mundo permite revisar y activar kits con XP ×5. Si las tasas difieren, pedir `reload` cuando ya exista 15b y reinicio hasta entonces. Se rechazan cambios semánticos en los ajustes fijos, incluida la eliminación de `[muna]`. Para vaciar la lista se escribe `modules = []`. Los archivos de la generación ajenos a los módulos de kits quedan fuera de esta lectura.
 
 El trabajo pesado corre fuera del hilo de simulación, de las transacciones y del ciclo que atiende admisión y apagado. Se lee una vez cada fuente elegida para esta preparación. Se recompone el conjunto entero porque dos módulos pueden competir por una misma casilla. Si falla una lectura, compilación, ejecución, comprobación del perfil o límite, se descarta el candidato y el mundo sigue con la revisión vigente. La consola identifica mundo, clase, módulo, archivo, línea cuando se dispone de ella y motivo.
 
-El identificador del candidato combina mundo, arranque y un número creciente. El candidato conserva además la revisión de la cual partió. Se rechaza un identificador vencido, ajeno o ya aplicado. Al comenzar el apagado se descartan las preparaciones pendientes y sus resultados tardíos.
+El identificador del candidato combina mundo, arranque y un número creciente. El candidato conserva además la revisión de la cual partió. Se rechaza un identificador vencido, ajeno o ya aplicado.
 
-`apply` consume el candidato y sustituye en un paso la referencia compartida a los kits de todas las clases. Las altas solo necesitan copiar una referencia inmutable, por ejemplo `Arc`, sin conservar bloqueos durante esperas. Una edición hecha en disco después de `check` queda para el próximo ensayo. El servidor vuelve a leer los archivos al reiniciar. Conviene conservar en control de versiones las fuentes activadas para poder reproducir el arranque.
+Al aceptar la parada, incluido `shutdown 0`, invalidar en el acto la vista previa y cancelar toda preparación o publicación pendiente. Durante la cuenta rechazar `reload`, `muna check` y `muna apply`, aun con un identificador antes válido. Un resultado tardío no puede restaurar la vista previa. Si la publicación ganó, conservar su resultado. Antes de cerrar el editor, imprimir una sola vez las respuestas pendientes, incluidas las ya encoladas. Una cuenta rechazada o una confirmación cancelada dejan todo como estaba. La [tabla de apagado de 15b](planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) distingue las respuestas de las salidas en silencio.
+
+`apply` consume el candidato sin releer archivos ni ejecutar Luau. El mismo publicador de `reload` sustituye en un paso la referencia compartida, cambiando solo los kits revisados de todas las clases, su lista y fuentes. Conserva las tasas y las demás reglas vigentes. Las altas copian una referencia inmutable antes de esperar. Una edición hecha en disco después de `check` queda para el próximo ensayo. El servidor vuelve a leer los archivos al reiniciar. Conviene conservar en control de versiones las fuentes activadas para poder reproducir el arranque.
 
 ### Cómo corregir una entrega antes de activarla
 
@@ -744,7 +752,7 @@ MUna.on_command("nivel", { aliases = { "lvl" } }, function(player, command)
 end)
 ```
 
-**Configuración por mundo.** La biblioteca recibe `CommandConfig` desde Rust. El siguiente TOML ilustra la entrada prevista del adaptador. La forma corta `MUna.on_command("reset", handle_reset)` sigue siendo válida y deja la lista inicial vacía. Un mundo puede heredar los alias del módulo omitiendo `aliases`, reemplazar la lista completa en su TOML o vaciarla con `[]`. El nombre original sigue disponible mientras el comando esté habilitado. Estos nombres son ejemplos.
+**Configuración por mundo.** La biblioteca recibe `CommandConfig` desde Rust. El siguiente TOML ilustra la entrada prevista del adaptador. La forma corta `MUna.on_command("reset", handle_reset)` sigue siendo válida y deja la lista inicial vacía. Un mundo puede heredar los alias del módulo omitiendo `aliases`, reemplazar la lista completa en su TOML o vaciarla con `[]`. El nombre original sigue disponible mientras el comando esté habilitado. Al recargar `/move` se respeta `commands.move.aliases` del TOML en uso, incluso al cambiar la fuente. Editar esa lista en disco pide reinicio (`commands`). Estos nombres son ejemplos.
 
 ```toml
 [commands.reset]
@@ -762,6 +770,8 @@ En ese mundo sirven `/reset` y `/rr`. Se retiran `/renacer` y `/lvl`. Si `/post`
 **Una sola ejecución por pedido.** Rust resuelve el nombre completo antes de verificar permisos y llamar a la función. M2 convierte a minúsculas las letras ASCII del nombre. El adaptador debe aplicar el mismo criterio a los nombres reservados. Conserva los argumentos según `command.arguments`. Así, `/rr ahora` recibe el mismo rechazo que `/reset ahora`. El servidor usa el nombre original para verificar permisos y límites, registrar la operación y controlar el cobro. Mientras haya un reset pendiente para el personaje, ni otro alias ni el NPC pueden iniciar un segundo reset. Un alias tampoco habilita un comando desactivado.
 
 **Al cargar o recargar.** Cada alias es un nombre sin barra, espacios ni argumentos. Se asocia directamente al comando original. Se rechazan los nombres vacíos, los reservados, los destinos desconocidos y los alias de otros alias. Se validan todas las listas efectivas del mundo contra los nombres originales y entre sí. Una repetición o colisión después de normalizar, incluso dentro de una lista, señala las dos declaraciones y deja vigente la revisión anterior. Una recarga válida retira los alias eliminados para los pedidos nuevos.
+
+La sesión reconoce `/vault` y `/wh` antes de consultar el registro de movimiento. Reservar `vault` y `wh` con cualquier combinación de mayúsculas ASCII, además de proteger `gm`, `post` y `reset`. Validar tanto la lista declarada en el TOML leído como la lista efectiva al aplicar a la fuente los ajustes vigentes. Una colisión con el baúl identifica el alias, el origen y el comando reservado; impide arrancar o rechaza toda la recarga.
 
 ## Colores del chat por generación
 
