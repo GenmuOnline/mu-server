@@ -301,8 +301,8 @@ pub struct ConfigError {
 pub enum ConfigProblem {
     #[error("cannot read it: {0}")]
     Read(#[source] std::io::Error),
-    #[error(transparent)]
-    Parse(#[from] toml::de::Error),
+    #[error("{}", content::diagnostic_toml(.0))]
+    Parse(toml::de::Error),
     #[error("world.id is {0}: a world number is 0 or more")]
     NegativeWorldId(i16),
     #[error("world.name is empty")]
@@ -359,6 +359,13 @@ pub enum ConfigProblem {
     EmptyDuplicateNotice,
     #[error("{field} exceeds the clock's supported duration")]
     ClockDuration { field: &'static str },
+}
+
+// Keep the original span without exposing the unsanitized excerpt as an error source.
+impl From<toml::de::Error> for ConfigProblem {
+    fn from(error: toml::de::Error) -> Self {
+        Self::Parse(error)
+    }
 }
 
 impl ConfigProblem {

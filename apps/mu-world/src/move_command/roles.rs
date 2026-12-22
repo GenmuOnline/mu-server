@@ -55,7 +55,7 @@ impl Roles {
             moderator,
             game_master,
             administrator,
-        } = toml::from_str(source).map_err(|error| error.to_string())?;
+        } = toml::from_str(source).map_err(|error| content::diagnostic_toml(&error))?;
 
         let moderator = moderator.grants_move(RoleName::Moderator, |_| false)?;
         let game_master = game_master.grants_move(RoleName::GameMaster, |_| moderator)?;
@@ -114,6 +114,21 @@ inherits = "game_master"
         assert!(roles.may_move(&[Moderator, GameMaster]));
         assert!(roles.may_move(&[Administrator]));
         assert!(!Roles::parse("").unwrap().may_move(&[Administrator]));
+    }
+
+    #[test]
+    fn a_role_parse_error_reports_the_location_and_escaped_key() {
+        let text = "[moderator]\n\"bad\\u001B[31m\u{202e}\u{200b}\\u3164\\\\n\" = 1";
+        let error = Roles::parse(text).err().expect("unknown role key");
+        let key = r"bad\u{1b}[31m\u{202e}\u{200b}\u{3164}\\n";
+        assert!(
+            error.starts_with(&format!("TOML parse error at line 2, column 1: unknown field `{key}`")),
+            "{error:?}"
+        );
+        assert!(
+            !error.contains(char::is_control) && !error.contains(['\u{202e}', '\u{200b}', '\u{3164}']),
+            "{error:?}"
+        );
     }
 
     #[test]

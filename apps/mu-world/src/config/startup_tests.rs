@@ -13,6 +13,29 @@ fn rejected_change(original: &str, replacement: &str) -> String {
 }
 
 #[test]
+fn a_world_parse_error_reports_the_location_and_escaped_key() {
+    let scratch = Scratch::new("world-key");
+    scratch.write(
+        "world.toml",
+        "[world]\n\"bad\\u001B[31m\u{202e}\u{200b}\\u3164\\\\n\" = 1",
+    );
+    let path = scratch.0.join("world.toml");
+    let error = load(&path).expect_err("unknown world key").to_string();
+    let file = content::diagnostic_path(&path);
+    let key = r"bad\u{1b}[31m\u{202e}\u{200b}\u{3164}\\n";
+    assert!(
+        error.starts_with(&format!(
+            "{file}: TOML parse error at line 2, column 1: unknown field `{key}`"
+        )),
+        "{error:?}"
+    );
+    assert!(
+        !error.contains(char::is_control) && !error.contains(['\u{202e}', '\u{200b}', '\u{3164}']),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn rejects_a_text_encoding_it_does_not_know() {
     let error = rejected_change("windows-1252", "latin1");
     assert!(error.contains("unsupported text encoding") && error.contains("latin1"));
