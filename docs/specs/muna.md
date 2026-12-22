@@ -288,14 +288,16 @@ Por ejemplo, si el primer módulo pide dos anillos sin lugar fijo y el último r
 
 ### En caliente y por mundo
 
-La primera recarga cubre **la selección de módulos y su código**. El catálogo, las clases, los kits TOML, los límites y el perfil permanecen fijados al arranque. Esta decisión acota el cambio a los kits de altas futuras. Para extender la recarga al catálogo habrá que coordinar también las vistas del inventario, el ingreso y los jugadores conectados.
+La vista previa de kits de S3 cubre **la selección de módulos y su código**. El catálogo, las clases, los kits TOML, los límites y el perfil permanecen fijados al arranque. Esta decisión acota el cambio a los kits de altas futuras. Para extender la recarga al catálogo habrá que coordinar también las vistas del inventario, el ingreso y los jugadores conectados.
+
+La [recarga de la etapa 4](planes/2026-12-22-etapa-4-combate.md#15b-recargar-las-tasas-y-las-reglas-de-muna-sin-reiniciar-el-mundo) usa la misma preparación de módulos y el mismo mecanismo de publicación. Con `reload` se validan juntos la lista, el código y las tres tasas del mundo y se publica el conjunto al empezar una vuelta. Si algo falla, sigue vigente el conjunto anterior. Cada operación conserva la revisión que tomó antes de esperar. Las dos órdenes de S3 mantienen la vista previa y el alcance de kits para altas futuras.
 
 | Orden propuesta | Resultado |
 |---|---|
 | `muna check` | Prepara una revisión y muestra qué suma, mueve o retira por clase, las posiciones y propiedades finales, los módulos sin aportes y un identificador para aplicarla |
 | `muna apply <revision>` | Activa el resultado preparado si todavía pertenece a este mundo, este arranque y esta versión de base |
 
-La consola de `mu-world` admite una sola preparación a la vez. Al iniciar otra se descarta la vista previa anterior. `MunaSettings::reread_modules` vuelve a leer el archivo de ajustes y rechaza cambios semánticos fuera de la lista, incluida la eliminación de la sección. Para vaciarla se escribe `modules = []`. Los archivos de la generación ajenos a los módulos quedan fuera de esta lectura.
+La consola de `mu-world` admite una sola preparación a la vez. Al iniciar otra se descarta la vista previa anterior. En `muna check`, `MunaSettings::reread_modules` vuelve a leer el archivo de ajustes y rechaza cambios semánticos fuera de la lista, incluida la eliminación de la sección. Para vaciarla se escribe `modules = []`. Los archivos de la generación ajenos a los módulos quedan fuera de esta lectura.
 
 El trabajo pesado corre fuera del hilo de simulación, de las transacciones y del ciclo que atiende admisión y apagado. Se lee una vez cada fuente elegida para esta preparación. Se recompone el conjunto entero porque dos módulos pueden competir por una misma casilla. Si falla una lectura, compilación, ejecución, comprobación del perfil o límite, se descarta el candidato y el mundo sigue con la revisión vigente. La consola identifica mundo, clase, módulo, archivo, línea cuando se dispone de ella y motivo.
 
