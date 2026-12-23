@@ -1,6 +1,9 @@
 use std::num::{NonZeroU8, NonZeroU32};
 
-use super::{CellOffset, ExtraZenRules, LootRules, ZenAmounts, ZenLoss, ZenRoll, zen_amount};
+use super::{
+    AdditionalTier, CellOffset, ExtraZenRules, LootNumbers, LootRules, OptionOdds, ZenAmounts, ZenLoss, ZenRoll,
+    zen_amount,
+};
 use crate::{ExactDecimal, ExperienceProposal, ExperienceShare, KillId, KillRates, PlayerId};
 
 const BOTH: ZenRoll = ZenRoll {
@@ -12,24 +15,42 @@ fn decimal(value: f64) -> ExactDecimal {
     ExactDecimal::canonical(value).unwrap()
 }
 
-fn rules(extra: f64) -> LootRules {
-    LootRules {
+/// The numbers of the original server.
+pub(super) fn numbers() -> LootNumbers {
+    LootNumbers {
         common_threshold: 70,
         excellent_one_in: NonZeroU32::new(60),
         zen_threshold: 10,
-        zen_extra: decimal(extra),
+        zen_extra: decimal(7.0),
         extra_zen: Some(ExtraZenRules {
             one_in: NonZeroU32::new(400).unwrap(),
             remainder: 1,
             offset_from: -2,
             offset_count: NonZeroU8::new(3).unwrap(),
         }),
+        common_options: OptionOdds {
+            skill_below: 6,
+            luck_below: 4,
+        },
+        excellent_options: OptionOdds {
+            skill_below: 100,
+            luck_below: 1,
+        },
+        additional: [(4, 3), (8, 2), (12, 1)].map(|(below, grade)| AdditionalTier { below, grade }),
     }
+}
+
+fn rules(extra: f64) -> LootRules {
+    LootRules::new(LootNumbers {
+        zen_extra: decimal(extra),
+        ..numbers()
+    })
+    .unwrap()
 }
 
 fn individual(shares: &[u64]) -> ExperienceProposal {
     ExperienceProposal {
-        kill: KillId(1),
+        kill: KillId::EXAMPLE,
         shares: shares
             .iter()
             .map(|&base_experience| ExperienceShare {
@@ -50,7 +71,7 @@ fn party(total: u64, shares: &[u64]) -> ExperienceProposal {
 
 fn amounts(proposal: &ExperienceProposal, rate: f64, percent: f64, extra: f64) -> ZenAmounts {
     let rates = KillRates::new(1.0, 1.0, rate).unwrap();
-    zen_amount(&BOTH, proposal, rates, &rules(extra), &decimal(percent))
+    zen_amount(&BOTH, proposal, rates, &rules(extra), decimal(percent))
 }
 
 fn paid(amount: u32) -> Option<Result<NonZeroU32, ZenLoss>> {
@@ -146,7 +167,7 @@ fn a_pile_that_was_not_drawn_has_no_amount() {
         ordinary: false,
         extra_offsets: None,
     };
-    pays_nothing(zen_amount(&none, &individual(&[24]), rates, &rules(7.0), &decimal(0.0)));
+    pays_nothing(zen_amount(&none, &individual(&[24]), rates, &rules(7.0), decimal(0.0)));
 }
 
 #[test]
@@ -175,6 +196,41 @@ fn the_cap_is_checked_pile_by_pile() {
     let above = ZenLoss::AboveCap { amount: 2_000_000_001 };
     assert_eq!(split.ordinary, Some(Err(above)));
     assert_eq!(split.extra, paid(1_999_999_994));
+}
+
+#[test]
+fn a_tenth_of_a_percent_keeps_its_decimal_place() {
+    // 1 + 0.05 + 7.9 = 8.95.
+    pays(amounts(&individual(&[1]), 1.0, 5.0, 7.9), 8, 1);
+}
+
+#[test]
+fn an_amount_above_thirty_two_bits_is_never_wrapped() {
+    let lost = amounts(&individual(&[4_294_967_297]), 1.0, 0.0, 7.0);
+    assert_eq!(lost.ordinary, Some(Err(ZenLoss::AboveCap { amount: 4_294_967_304 })));
+    assert_eq!(lost.extra, Some(Err(ZenLoss::AboveCap { amount: 4_294_967_297 })));
+}
+
+#[test]
+fn an_extra_beyond_every_integer_is_reported_as_an_overflow() {
+    let lost = amounts(&individual(&[1]), 1.0, 0.0, 1e40);
+    let overflow = ZenLoss::OrdinaryOverflow {
+        product: 1,
+        percent: decimal(0.0),
+        extra: decimal(1e40),
+    };
+    assert_eq!((lost.ordinary, lost.extra), (Some(Err(overflow)), paid(1)));
+}
+
+#[test]
+fn a_percent_beyond_every_integer_is_reported_as_an_overflow() {
+    let lost = amounts(&individual(&[1_000]), 1.0, 1e38, 7.0);
+    let overflow = ZenLoss::OrdinaryOverflow {
+        product: 1_000,
+        percent: decimal(1e38),
+        extra: decimal(7.0),
+    };
+    assert_eq!((lost.ordinary, lost.extra), (Some(Err(overflow)), paid(1_000)));
 }
 
 #[test]

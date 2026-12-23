@@ -2,13 +2,18 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::{NonZeroU8, NonZeroU32};
 use std::time::Duration;
 
+use super::zen_tests::numbers;
 use super::{
-    CellOffset, ExtraZenRules, LevelDrops, LootCandidate, LootDeath, LootRoll, LootRules, LootTables, ZenRoll, roll,
+    AdditionalTier, CellOffset, DropDurability, ExtraZenRules, LevelDrops, LootCandidate, LootDeath, LootNumbers,
+    LootRoll, LootRules, LootRulesError, LootTableError, LootTables, OptionOdds, ZenAmounts, ZenRoll, roll, zen_amount,
 };
 use crate::items::{
-    ClientItem, DurabilityRules, ItemCatalog, ItemDefinition, ItemInstance, ItemKey, OptionKind, Requirements,
+    CatalogError, ClientItem, DurabilityRules, EquipKind, ItemCatalog, ItemDefinition, ItemInstance, ItemKey,
+    ItemProblem, OptionKind, Requirements,
 };
-use crate::{Attribute, Cell, Dice, ExactDecimal, KillRates, MonsterKind};
+use crate::{
+    Attribute, Cell, Dice, ExactDecimal, ExperienceProposal, ExperienceShare, KillId, KillRates, MonsterKind, PlayerId,
+};
 
 /// Rolls in order, each with the number of sides the game is expected to ask for.
 struct Scripted(VecDeque<(u32, u32)>);
@@ -23,7 +28,6 @@ impl Dice for Scripted {
     }
 }
 
-const BILLION: u32 = 1_000_000_000;
 const SWORD_OPTIONS: [OptionKind; 4] = [
     OptionKind::Skill,
     OptionKind::Luck,
@@ -56,11 +60,21 @@ fn definition(key: &str, number: u8, options: &[OptionKind]) -> ItemDefinition {
 
 fn catalog() -> ItemCatalog {
     let mut catalog = ItemCatalog::new(DurabilityRules {
-        normal_bonus: [0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 17, 21, 26, 32, 39, 47],
+        normal_bonus: [0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 17, 21, 26, 32, 38, 44],
         excellent_bonus: 15,
     });
-    catalog.insert(definition("sword", 0, &SWORD_OPTIONS)).unwrap();
+    let sword = ItemDefinition {
+        equip: Some(EquipKind::OneHand),
+        ..definition("sword", 0, &SWORD_OPTIONS)
+    };
+    catalog.insert(sword).unwrap();
     catalog.insert(definition("orb", 1, &[])).unwrap();
+    let potion = ItemDefinition {
+        durability: 255,
+        max_level: 0,
+        ..definition("potion", 2, &[])
+    };
+    catalog.insert(potion).unwrap();
     catalog
 }
 
@@ -69,7 +83,7 @@ fn candidate(key: &str, level: u8) -> LootCandidate {
         definition: ItemKey(key.to_owned()),
         level,
         weight: NonZeroU32::MIN,
-        units: None,
+        durability: DropDurability::Full,
         evolves: false,
     }
 }
@@ -105,7 +119,8 @@ fn monster(item_rate: u32, money_rate: u32) -> MonsterKind {
 struct Death {
     monster: MonsterKind,
     drops: LevelDrops,
-    threshold: u32,
+    other_levels: Vec<(u16, LevelDrops)>,
+    numbers: LootNumbers,
     chance: f64,
     zen: f64,
     vip: u32,
@@ -119,7 +134,8 @@ impl Default for Death {
                 common: vec![candidate("sword", 2)],
                 excellent: vec![candidate("sword", 2)],
             },
-            threshold: 70,
+            other_levels: Vec::new(),
+            numbers: numbers(),
             chance: 1.0,
             zen: 1.0,
             vip: 0,
@@ -136,31 +152,35 @@ impl Death {
         loot
     }
 
+    fn rates(&self) -> KillRates {
+        KillRates::new(1.0, self.chance, self.zen).unwrap()
+    }
+
     fn rolls_from(&self, dice: &mut Scripted) -> LootRoll {
-        let tables = LootTables {
-            levels: BTreeMap::from([(6, self.drops.clone())]),
-        };
-        let catalog = catalog();
+        let mut levels = BTreeMap::from([(6, self.drops.clone())]);
+        levels.extend(self.other_levels.iter().cloned());
+        let tables = LootTables::new(&levels, &catalog()).unwrap();
         let death = LootDeath {
             monster: &self.monster,
-            rates: KillRates::new(1.0, self.chance, self.zen).unwrap(),
+            rates: self.rates(),
             vip_drop_bonus_percent: self.vip,
             tables: &tables,
-            catalog: &catalog,
         };
-        let rules = LootRules {
-            common_threshold: self.threshold,
-            excellent_one_in: NonZeroU32::new(60),
-            zen_threshold: 10,
-            zen_extra: ExactDecimal::canonical(7.0).unwrap(),
-            extra_zen: Some(ExtraZenRules {
-                one_in: NonZeroU32::new(400).unwrap(),
-                remainder: 1,
-                offset_from: -2,
-                offset_count: NonZeroU8::new(3).unwrap(),
-            }),
+        roll(&death, &LootRules::new(self.numbers).unwrap(), dice)
+    }
+
+    /// Prices what was rolled, with the same rates, over one share of `base`.
+    fn prices(&self, zen: &ZenRoll, base: u64) -> ZenAmounts {
+        let proposal = ExperienceProposal {
+            kill: KillId::EXAMPLE,
+            shares: vec![ExperienceShare {
+                recipient: PlayerId::default(),
+                base_experience: base,
+            }],
+            party_total: None,
         };
-        roll(&death, &rules, dice)
+        let rules = LootRules::new(self.numbers).unwrap();
+        zen_amount(zen, &proposal, self.rates(), &rules, ExactDecimal::ZERO)
     }
 
     /// Asserts that a common chance die of `value` lets an item through.
@@ -238,26 +258,37 @@ fn a_fractional_threshold_is_exact() {
 }
 
 #[test]
-fn a_fraction_of_a_face_is_settled_by_further_rolls() {
+fn a_face_on_the_whole_part_of_a_fractional_threshold_passes_on_its_own_roll() {
     // 70 × 0.42857142857142855 = 29.9999999999999985.
     let death = Death {
         monster: monster(130, 20),
         chance: 0.428_571_428_571_428_55,
         ..Death::default()
     };
-    death.gives_an_item(28);
-    death.gives_an_item_with(&[(130, 29), (BILLION, 0)]);
-    let tied_to_the_end = [
-        (60, 0),
-        (130, 29),
-        (BILLION, 999_999_999),
-        (BILLION, 999_998_500),
-        (20, 19),
-        (400, 0),
-    ];
-    assert_eq!(death.rolls(&tied_to_the_end).item, None);
+    death.gives_an_item(29);
     let above = [(60, 0), (130, 30), (20, 19), (400, 0)];
     assert_eq!(death.rolls(&above).item, None);
+}
+
+#[test]
+fn a_face_on_a_whole_threshold_fails() {
+    // 70 × 1.5 = 105 exactly, although its product carries a zero decimal.
+    let death = Death {
+        monster: monster(490, 20),
+        chance: 1.5,
+        ..Death::default()
+    };
+    assert_eq!(death.rolls(&[(60, 0), (490, 105), (20, 19), (400, 0)]).item, None);
+}
+
+#[test]
+fn a_world_without_common_drops_gives_no_item_even_with_a_vip_bonus() {
+    let death = Death {
+        chance: 0.0,
+        vip: 100,
+        ..Death::default()
+    };
+    assert_eq!(death.rolls(&[(60, 0), (100, 0), (20, 19), (400, 0)]).item, None);
 }
 
 #[test]
@@ -273,7 +304,7 @@ fn the_chance_never_passes_certainty() {
 fn a_vip_bonus_adds_to_the_world_rate() {
     // 40 × (1.5 + 0.1) = 64; multiplying the bonus would give 66.
     let death = Death {
-        threshold: 40,
+        numbers: forty(),
         chance: 1.5,
         vip: 10,
         ..Death::default()
@@ -399,9 +430,9 @@ fn weights_set_how_often_a_candidate_comes_out() {
     );
 }
 
-#[test]
-fn an_evolved_item_rarely_stays_excellent() {
-    let death = Death {
+/// A death whose Excellent reserve holds one item that needs an evolution.
+fn evolved_reserve() -> Death {
+    Death {
         drops: LevelDrops {
             common: Vec::new(),
             excellent: vec![LootCandidate {
@@ -410,7 +441,11 @@ fn an_evolved_item_rarely_stays_excellent() {
             }],
         },
         ..Death::default()
-    };
+    }
+}
+
+#[test]
+fn an_evolved_item_stays_excellent_on_face_one() {
     let kept = [
         (60, 1),
         (1, 0),
@@ -425,28 +460,32 @@ fn an_evolved_item_rarely_stays_excellent() {
         (100, 99),
         (400, 0),
     ];
-    assert!(
-        death
-            .rolls(&kept)
-            .item
-            .unwrap()
-            .options
-            .contains_key(&OptionKind::Excellent)
-    );
-    for face in [2, 0] {
-        let lowered = [
-            (60, 1),
-            (1, 0),
-            (100, face),
-            (100, 0),
-            (100, 99),
-            (3, 0),
-            (100, 99),
-            (100, 99),
-            (400, 0),
-        ];
-        assert_eq!(death.rolls(&lowered).item, Some(instance("sword", 0, 68, &[])));
-    }
+    let item = evolved_reserve().rolls(&kept).item.unwrap();
+    assert!(item.options.contains_key(&OptionKind::Excellent));
+}
+
+#[test]
+fn an_evolved_item_comes_out_common_on_other_faces() {
+    let lowered = [
+        (60, 1),
+        (1, 0),
+        (100, 2),
+        (100, 0),
+        (100, 99),
+        (3, 0),
+        (100, 99),
+        (100, 99),
+        (400, 0),
+    ];
+    let expected = instance("sword", 0, 68, &[]);
+    assert_eq!(evolved_reserve().rolls(&lowered).item, Some(expected));
+}
+
+#[test]
+fn an_evolved_item_is_lost_on_face_zero() {
+    let loot = evolved_reserve().rolls(&[(60, 1), (1, 0), (100, 0), (20, 9), (400, 0)]);
+    assert_eq!(loot.item, None);
+    assert!(loot.zen.ordinary);
 }
 
 #[test]
@@ -555,10 +594,10 @@ fn extra_zen_falls_beside_an_item() {
 }
 
 #[test]
-fn a_stack_drops_with_the_units_of_its_candidate() {
+fn a_dropped_potion_has_the_units_of_its_candidate() {
     let potion = LootCandidate {
-        units: NonZeroU8::new(1),
-        ..candidate("orb", 0)
+        durability: DropDurability::Units(NonZeroU8::MIN),
+        ..candidate("potion", 0)
     };
     let death = Death {
         drops: LevelDrops {
@@ -577,16 +616,159 @@ fn a_stack_drops_with_the_units_of_its_candidate() {
         (100, 99),
         (400, 0),
     ];
-    assert_eq!(death.rolls(&script).item, Some(instance("orb", 0, 1, &[])));
+    assert_eq!(death.rolls(&script).item, Some(instance("potion", 0, 1, &[])));
+}
+
+fn tables_of(common: Vec<LootCandidate>) -> Result<LootTables, LootTableError> {
+    let drops = LevelDrops {
+        common,
+        excellent: Vec::new(),
+    };
+    LootTables::new(&BTreeMap::from([(6, drops)]), &catalog())
+}
+
+fn rejected(candidate: LootCandidate) -> ItemProblem {
+    match tables_of(vec![candidate]) {
+        Err(LootTableError::InvalidItem {
+            level: 6,
+            source: CatalogError { problem, .. },
+        }) => problem,
+        other => panic!("expected an invalid item, got {other:?}"),
+    }
 }
 
 #[test]
-fn a_candidate_the_catalog_cannot_describe_counts_as_no_item() {
+fn a_list_cannot_name_an_unknown_item() {
+    let expected = LootTableError::UnknownItem {
+        level: 6,
+        definition: ItemKey("axe".to_owned()),
+    };
+    assert_eq!(tables_of(vec![candidate("axe", 0)]), Err(expected));
+}
+
+#[test]
+fn a_list_cannot_upgrade_past_the_item() {
+    assert_eq!(rejected(candidate("sword", 12)), ItemProblem::InvalidLevel);
+}
+
+#[test]
+fn a_weapon_cannot_hold_more_units_than_its_durability() {
+    let overfull = LootCandidate {
+        durability: DropDurability::Units(NonZeroU8::new(69).unwrap()),
+        ..candidate("sword", 0)
+    };
+    let expected = ItemProblem::InvalidDurability {
+        current: 69,
+        maximum: 68,
+    };
+    assert_eq!(rejected(overfull), expected);
+}
+
+#[test]
+fn the_weights_of_a_list_must_fit_one_roll() {
+    let weighing = |weight| LootCandidate {
+        weight: NonZeroU32::new(weight).unwrap(),
+        ..candidate("orb", 0)
+    };
+    assert!(tables_of(vec![weighing(u32::MAX - 1), weighing(1)]).is_ok());
+    let expected = LootTableError::WeightOverflow {
+        level: 6,
+        total: u32::MAX,
+        weight: 1,
+    };
+    assert_eq!(tables_of(vec![weighing(u32::MAX), weighing(1)]), Err(expected));
+}
+
+fn refused(numbers: LootNumbers) -> Option<LootRulesError> {
+    LootRules::new(numbers).err()
+}
+
+#[test]
+fn an_excellent_route_that_could_never_open_is_refused() {
+    let one_sided = LootNumbers {
+        excellent_one_in: Some(NonZeroU32::MIN),
+        ..numbers()
+    };
+    assert_eq!(refused(one_sided), Some(LootRulesError::ExcellentNeverDrops));
+}
+
+#[test]
+fn extra_piles_that_could_never_fall_or_land_are_refused() {
+    let extra = numbers().extra_zen.unwrap();
+    let with = |extra_zen| LootNumbers {
+        extra_zen: Some(extra_zen),
+        ..numbers()
+    };
+    let missed = with(ExtraZenRules {
+        remainder: 400,
+        ..extra
+    });
+    let expected = LootRulesError::ExtraRemainder {
+        remainder: 400,
+        one_in: extra.one_in,
+    };
+    assert_eq!(refused(missed), Some(expected));
+    let far = with(ExtraZenRules {
+        offset_from: 126,
+        ..extra
+    });
+    let expected = LootRulesError::ExtraOffsets {
+        from: 126,
+        count: extra.offset_count,
+    };
+    assert_eq!(refused(far), Some(expected));
+}
+
+#[test]
+fn option_odds_above_certainty_or_impossible_grades_are_refused() {
+    let mut above = numbers();
+    above.excellent_options.luck_below = 101;
+    assert_eq!(refused(above), Some(LootRulesError::OptionOdds { below: 101 }));
+    let mut grade = numbers();
+    grade.additional[2].grade = 8;
+    assert_eq!(refused(grade), Some(LootRulesError::AdditionalGrade { grade: 8 }));
+}
+
+#[test]
+fn option_odds_come_from_the_rules() {
     let death = Death {
-        drops: LevelDrops {
-            common: vec![candidate("sword", 12)],
-            excellent: Vec::new(),
+        numbers: LootNumbers {
+            common_options: OptionOdds {
+                skill_below: 0,
+                luck_below: 100,
+            },
+            additional: [(100, 1); 3].map(|(below, grade)| AdditionalTier { below, grade }),
+            ..numbers()
         },
+        ..Death::default()
+    };
+    let script = [
+        (60, 0),
+        (100, 0),
+        (1, 0),
+        (100, 99),
+        (3, 0),
+        (100, 0),
+        (100, 99),
+        (400, 0),
+    ];
+    let expected = BTreeMap::from([(OptionKind::Additional, 1), (OptionKind::Luck, 1)]);
+    assert_eq!(death.rolls(&script).item.unwrap().options, expected);
+}
+
+/// Another list at levels 5 and 7, around the level 6 of the sword.
+fn neighbours() -> Vec<(u16, LevelDrops)> {
+    let drops = LevelDrops {
+        common: vec![candidate("orb", 0)],
+        excellent: Vec::new(),
+    };
+    vec![(5, drops.clone()), (7, drops)]
+}
+
+#[test]
+fn a_monster_only_drops_from_the_list_of_its_level() {
+    let death = Death {
+        other_levels: neighbours(),
         ..Death::default()
     };
     let script = [
@@ -597,12 +779,116 @@ fn a_candidate_the_catalog_cannot_describe_counts_as_no_item() {
         (3, 0),
         (100, 99),
         (100, 99),
-        (20, 9),
         (400, 0),
     ];
-    let loot = death.rolls(&script);
-    assert_eq!(loot.item, None);
+    assert_eq!(death.rolls(&script).item, Some(instance("sword", 2, 70, &[])));
+}
+
+#[test]
+fn a_monster_of_a_level_without_list_drops_no_item() {
+    let mut death = Death {
+        other_levels: neighbours(),
+        ..Death::default()
+    };
+    death.monster.level = 8;
+    assert_eq!(death.rolls(&[(60, 0), (100, 0), (20, 19), (400, 0)]).item, None);
+}
+
+#[test]
+fn a_world_without_excellent_drops_or_extra_piles_rolls_for_neither() {
+    let death = Death {
+        numbers: LootNumbers {
+            excellent_one_in: None,
+            extra_zen: None,
+            ..numbers()
+        },
+        ..Death::default()
+    };
+    let loot = death.rolls(&[(100, 99), (20, 9)]);
     assert!(loot.zen.ordinary);
+    assert_eq!(loot.zen.extra_offsets, None);
+}
+
+/// A common threshold of 40, as in the plan's rate trial.
+fn forty() -> LootNumbers {
+    LootNumbers {
+        common_threshold: 40,
+        ..numbers()
+    }
+}
+
+#[test]
+fn each_death_is_compared_with_its_own_rate() {
+    let at = |chance| Death {
+        numbers: forty(),
+        chance,
+        ..Death::default()
+    };
+    let fails = |death: &Death, face| death.rolls(&[(60, 0), (100, face), (20, 19), (400, 0)]).item;
+    at(1.0).gives_an_item(39);
+    assert_eq!((fails(&at(1.0), 40), fails(&at(1.0), 50)), (None, None));
+    at(1.5).gives_an_item(50);
+    at(1.5).gives_an_item(59);
+    assert_eq!(fails(&at(1.5), 60), None);
+}
+
+const EIGHT_AXES: [(u32, u32); 8] = [(3, 0); 8];
+
+fn paid(amounts: ZenAmounts) -> (Option<u32>, Option<u32>) {
+    let value =
+        |pile: Option<Result<NonZeroU32, _>>| pile.and_then(Result::<_, super::ZenLoss>::ok).map(NonZeroU32::get);
+    (value(amounts.ordinary), value(amounts.extra))
+}
+
+/// What a death without item pays when both Zen gates open.
+fn both_piles(zen_rate: f64, base: u64) -> (Option<u32>, Option<u32>) {
+    let death = Death {
+        zen: zen_rate,
+        ..Death::default()
+    };
+    let mut gates = vec![(20, 9), (400, 1)];
+    gates.extend(EIGHT_AXES);
+    let zen = without_item(&death, &gates);
+    paid(death.prices(&zen, base))
+}
+
+#[test]
+fn a_death_pays_both_piles_with_its_zen_rate() {
+    assert_eq!(both_piles(1.0, 3), (Some(10), Some(3)));
+    assert_eq!(both_piles(2500.0, 3), (Some(7_507), Some(7_500)));
+    assert_eq!(both_piles(2500.0, 24), (Some(60_007), Some(60_000)));
+}
+
+#[test]
+fn a_death_whose_product_is_zero_still_spends_its_rolls() {
+    assert_eq!(both_piles(0.1, 3), (None, None));
+}
+
+#[test]
+fn an_item_leaves_its_extra_piles_and_no_ordinary_one() {
+    let mut script = vec![
+        (60, 0),
+        (100, 0),
+        (1, 0),
+        (100, 99),
+        (3, 0),
+        (100, 99),
+        (100, 99),
+        (400, 1),
+    ];
+    script.extend(EIGHT_AXES);
+    let death = Death::default();
+    let loot = death.rolls(&script);
+    assert_eq!(paid(death.prices(&loot.zen, 24)), (None, Some(24)));
+}
+
+#[test]
+fn a_failed_ordinary_gate_still_leaves_the_extra_piles() {
+    let mut gates = vec![(20, 10), (400, 1)];
+    gates.extend(EIGHT_AXES);
+    let death = Death::default();
+    let zen = without_item(&death, &gates);
+    assert_eq!(paid(death.prices(&zen, 24)), (None, Some(24)));
 }
 
 #[test]

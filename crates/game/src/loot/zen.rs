@@ -20,6 +20,16 @@ pub enum ZenLoss {
     /// The individual shares do not fit together.
     #[error("the sum of the base experience shares overflows")]
     BaseOverflow,
+    /// The percent and the extra push the ordinary pile past what can be computed.
+    #[error("Zen {product} plus {percent} percent and {extra} overflows")]
+    OrdinaryOverflow {
+        /// Base times the Zen rate.
+        product: u64,
+        /// The percent of whoever gave the last blow.
+        percent: ExactDecimal,
+        /// The fixed extra.
+        extra: ExactDecimal,
+    },
     /// The base times the Zen rate does not fit.
     #[error("base {base} times the Zen rate overflows")]
     ProductOverflow {
@@ -34,13 +44,13 @@ pub enum ZenLoss {
     },
 }
 
-/// Prices the drawn piles; `percent` is the money bonus of whoever gave the last blow, taken at the death.
+/// Prices the piles with the rates of the same death as `roll`; `percent` is the finisher's money bonus then.
 pub fn zen_amount(
     roll: &ZenRoll,
     proposal: &ExperienceProposal,
     rates: KillRates,
     rules: &LootRules,
-    percent: &ExactDecimal,
+    percent: ExactDecimal,
 ) -> ZenAmounts {
     let product = scaled_base(proposal, rates);
     if product == Ok(0) {
@@ -49,17 +59,29 @@ pub fn zen_amount(
             extra: None,
         };
     }
-    let ordinary = |product: u64| {
-        let bonus = percent.times(product).percent().split();
-        let added = bonus.plus(rules.zen_extra.times(1).split()).whole;
-        pile(added.saturating_add(u128::from(product)))
-    };
+    let extra = rules.numbers().zen_extra;
     ZenAmounts {
-        ordinary: roll.ordinary.then(|| product.and_then(ordinary)),
+        ordinary: roll
+            .ordinary
+            .then(|| product.and_then(|product| ordinary_pile(product, percent, extra))),
         extra: roll
             .extra_offsets
             .map(|_| product.and_then(|product| pile(u128::from(product)))),
     }
+}
+
+// Truncated once, after the percent and the extra have been added to the product.
+fn ordinary_pile(product: u64, percent: ExactDecimal, extra: ExactDecimal) -> Result<NonZeroU32, ZenLoss> {
+    let bonus = percent.times(product).percent().split();
+    let amount = bonus
+        .zip(extra.times(1).split())
+        .and_then(|(bonus, extra)| bonus.plus(extra))
+        .and_then(|added| added.whole.checked_add(u128::from(product)));
+    pile(amount.ok_or(ZenLoss::OrdinaryOverflow {
+        product,
+        percent,
+        extra,
+    })?)
 }
 
 // The base experience of the death times its Zen rate, truncated once.
@@ -72,8 +94,12 @@ fn scaled_base(proposal: &ExperienceProposal, rates: KillRates) -> Result<u64, Z
             .try_fold(0_u64, |sum, share| sum.checked_add(share.base_experience))
             .ok_or(ZenLoss::BaseOverflow)?,
     };
-    let scaled = rates.zen_amount_decimal().times(base).split().whole;
-    u64::try_from(scaled).map_err(|_| ZenLoss::ProductOverflow { base })
+    rates
+        .zen_amount_decimal()
+        .times(base)
+        .split()
+        .and_then(|scaled| u64::try_from(scaled.whole).ok())
+        .ok_or(ZenLoss::ProductOverflow { base })
 }
 
 fn pile(amount: u128) -> Result<NonZeroU32, ZenLoss> {

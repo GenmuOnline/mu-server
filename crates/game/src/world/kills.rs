@@ -17,6 +17,9 @@ pub struct KillRates {
     monster_experience_multiplier: f64,
     common_chance_multiplier: f64,
     zen_amount_multiplier: f64,
+    // Money follows these, computed once when the rates are accepted.
+    common_chance_decimal: ExactDecimal,
+    zen_amount_decimal: ExactDecimal,
 }
 
 // `new` refuses values that are not finite, so equality is reflexive.
@@ -25,11 +28,13 @@ impl Eq for KillRates {}
 impl KillRates {
     /// Accepts only finite multipliers that are not negative.
     pub fn new(experience: f64, common_chance: f64, zen_amount: f64) -> Option<Self> {
-        let valid = |rate: f64| rate.is_finite() && rate >= 0.0;
-        (valid(experience) && valid(common_chance) && valid(zen_amount)).then_some(Self {
+        let valid = experience.is_finite() && experience >= 0.0;
+        valid.then_some(Self {
             monster_experience_multiplier: experience,
             common_chance_multiplier: common_chance,
             zen_amount_multiplier: zen_amount,
+            common_chance_decimal: ExactDecimal::canonical(common_chance)?,
+            zen_amount_decimal: ExactDecimal::canonical(zen_amount)?,
         })
     }
 
@@ -49,11 +54,11 @@ impl KillRates {
     }
 
     pub(crate) fn common_chance_decimal(self) -> ExactDecimal {
-        decimal_of(self.common_chance_multiplier)
+        self.common_chance_decimal
     }
 
     pub(crate) fn zen_amount_decimal(self) -> ExactDecimal {
-        decimal_of(self.zen_amount_multiplier)
+        self.zen_amount_decimal
     }
 
     /// Keeps every reward at its base value.
@@ -61,12 +66,9 @@ impl KillRates {
         monster_experience_multiplier: 1.0,
         common_chance_multiplier: 1.0,
         zen_amount_multiplier: 1.0,
+        common_chance_decimal: ExactDecimal::ONE,
+        zen_amount_decimal: ExactDecimal::ONE,
     };
-}
-
-// `new` only lets finite, non-negative rates in, and every one of them has a decimal.
-fn decimal_of(rate: f64) -> ExactDecimal {
-    ExactDecimal::canonical(rate).unwrap_or(ExactDecimal::ZERO)
 }
 
 /// One monster life, as named by a request when it was admitted.
@@ -87,7 +89,12 @@ pub enum StrikeOutcome {
 
 /// Identifies one death until restart and cannot serve as a durable receipt key.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct KillId(pub(crate) u64);
+pub struct KillId(u64);
+
+#[cfg(test)]
+impl KillId {
+    pub(crate) const EXAMPLE: Self = Self(1);
+}
 
 /// How the experience of a kill is divided.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
