@@ -1,3 +1,4 @@
+mod death;
 mod equipment;
 
 use sqlx::PgConnection;
@@ -11,6 +12,8 @@ use crate::sessions::{SessionToken, lock_session_account, lock_session_account_f
 use crate::worlds::RunId;
 
 const MAX_CLIENT_SETTINGS_BYTES: usize = 64;
+
+pub use death::{DeathPenalty, DeathVaultLosses, DeathVaults, ZenLoss};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CharacterId(pub(crate) i64);

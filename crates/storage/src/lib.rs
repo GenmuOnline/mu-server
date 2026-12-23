@@ -20,8 +20,9 @@ mod worlds;
 pub use accounts::{AccountForLogin, AccountId, AccountSummary, Ban, NewAccount};
 pub use catalog::{InventoryCatalogError, InventoryCatalogLayout};
 pub use characters::{
-    CharacterCreationReceipt, CharacterCreationRecovery, CharacterId, CharacterSummary, Creation, Deletion,
-    NewCharacter, NewCharacterWithItems, Restoration, SaveVersion, StoredCharacter,
+    CharacterCreationReceipt, CharacterCreationRecovery, CharacterId, CharacterSummary, Creation, DeathPenalty,
+    DeathVaultLosses, DeathVaults, Deletion, NewCharacter, NewCharacterWithItems, Restoration, SaveVersion,
+    StoredCharacter, ZenLoss,
 };
 pub use database::{Database, PendingMigration, PoolLimits, SchemaState};
 pub use error::StorageError;
@@ -31,13 +32,13 @@ pub use items::{ItemId, ItemSlot, NewItem, StoredInventory, StoredItem, StoredIt
 pub use operations::{
     InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,
     InventoryRecovery, InventoryRejection, InventoryResult, ItemAttributes, ItemExpectation, ItemModification,
-    ItemMove, ItemPosition, OperationId, ZenChange,
+    ItemMove, ItemPosition, OperationId, VaultZenChange, ZenChange,
 };
 pub use population::Population;
 pub use roles::{AccountRole, LockedSessionRoles};
 pub use sessions::{
-    AfterSave, CharacterPosition, Opening, PaidTravel, PositionSave, Recovery, SaveResult, Selection,
-    SessionObservation, SessionToken, Takeover, TravelRecovery, TravelResult,
+    AfterSave, CharacterCondition, CharacterPosition, CharacterSave, Opening, PaidTravel, PositionSave, Recovery,
+    SaveResult, Selection, SessionObservation, SessionToken, Takeover, TravelRecovery, TravelResult,
 };
 pub use vaults::{
     GuardedVaultPinCheck, GuardedVaultPinRequest, VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource,

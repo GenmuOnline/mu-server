@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE vaults SET zen = wanted.balance\n         FROM characters, unnest($2::smallint[], $3::bigint[], $4::bigint[]) AS wanted(position, expected, balance)\n         WHERE characters.id = $1 AND vaults.account_id = characters.account_id\n           AND vaults.position = wanted.position AND vaults.zen = wanted.expected",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int2Array",
+        "Int8Array",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c4c6a5220e712da7df07dd1b95f1f13ed549f3caddf7ba2676e0a72404c58195"
+}

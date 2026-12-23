@@ -1,0 +1,113 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT save_version, map_number, position_x, position_y, facing_direction,\n                    experience, current_health, current_mana\n             FROM characters\n             WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "save_version",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "save_version"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "map_number",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "map_number"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "position_x",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "position_x"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "position_y",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "position_y"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "facing_direction",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "facing_direction"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "experience",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "experience"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "current_health",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "current_health"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "current_mana",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "current_mana"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9d294e334e0a1a857d1e4021da59d6cd4412d6e07f9c94c0c1c84426a2802b57"
+}

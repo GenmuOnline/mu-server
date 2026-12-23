@@ -8,6 +8,7 @@ use crate::{
     AfterSave, CharacterPosition, Database, PositionSave, Recovery, Renewal, SaveResult, SaveVersion, WorldId,
 };
 
+mod condition;
 mod paid;
 
 const EAST: CharacterPosition = CharacterPosition {
