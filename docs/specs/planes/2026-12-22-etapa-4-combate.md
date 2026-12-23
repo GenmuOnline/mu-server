@@ -78,7 +78,7 @@ Propongo además una revisión adversarial con Claude Opus 5.5 en siete tareas d
 | Elegir la opción mejor, reutilizable y escalable aunque sume código | 2026-12-16 |
 | **La pelea entre jugadores entra en esta etapa,** como bloque H. La recomendación de Claude era dejarla para un plan propio | 2026-12-22, por tarjeta |
 | **Penalidades por muerte ante un monstruo.** El perfil determina la pérdida de XP, Zen e ítems por reputación. De entrada se aplican los tramos del 1.02i a la mochila y se protegen los baúles. El TOML permite cobrar al principal. Una [regla de MUna](../perdida-de-zen.md) puede decidir los importes de la mochila y de todos los baúles disponibles. Ante una falla de evaluación se registra el error y se usan los valores del perfil | 2026-12-22, por tarjeta. Alcance de los baúles y regla de respaldo confirmados el 2026-12-23 |
-| **Las especies y las zonas se publican por versión en PostgreSQL** con el [editor visual](2026-12-23-editor-de-zonas.md). La conversión de `Monster.txt` y `MonsterSetBase.txt` de D en el repositorio permite comprobar la revisión inicial. Las habilidades y los ítems se convierten de `skill(Kor).txt` e `item(Kor).txt` a TOML. Se conservan las claves en inglés y se excluyen los originales | 2026-12-22 y 2026-12-23, Emanuel |
+| **Las especies y las zonas se publican por versión en PostgreSQL** con el [editor visual](2026-12-23-editor-de-zonas.md). La conversión de `Monster.txt` y `MonsterSetBase.txt` de D en el repositorio permite comprobar la revisión inicial. Las habilidades y los ítems se convierten de `skill(Kor).txt` e `item(Kor).txt` a TOML. Se conservan las claves en inglés y se excluyen los originales. La elección entre los datos D y V para habilidades e ítems sigue pendiente | 2026-12-22 y 2026-12-23, Emanuel |
 | **Mapas de la etapa: Lorencia y Noria.** Los demás entran después como PR de datos | 2026-12-22, por tarjeta |
 | **Los bonos fijos de XP y de botín de VIP V1 se aplican ya,** sumados a la tasa del mundo al resolver cada muerte | 2026-12-22, por tarjeta |
 | **Las invocaciones de la elfa entran, en la tarea 25. El cuervo y el caballo del Dark Lord quedan para un plan propio** | 2026-12-22, por tarjeta |
@@ -133,7 +133,7 @@ Las propuestas del plan original se aprobaron sin discutirlas punto por punto. S
 |---|---|
 | Programas y crates | Ninguno nuevo |
 | Dependencias | `rand` 0.10, solo en `mu-world`. `criterion` 0.8 como dependencia de desarrollo para las mediciones. Cada una pasa `cargo deny check` en el PR que la trae |
-| MUna | Un contrato nuevo de fórmula para la XP de monstruos y la actualización de la revisión fijada en `apps/mu-world/Cargo.toml`. El contrato se escribe primero en el repositorio de MUna |
+| MUna | Un contrato nuevo de fórmula para la XP de monstruos y la actualización de la revisión fijada en `apps/mu-world/Cargo.toml`. El contrato se escribe primero en el repositorio de MUna. Autorizado por Emanuel el 2026-12-23: el contrato separado `MUna.on_stat_points`, en un PR propio de MUna, con `class`, `level` y `default_points` como entradas |
 | Esquema | La tabla `character_skills` del [borrador](../sql/schema_draft.sql). Valores nuevos en las listas `CHECK` que ya existen en `applied_operations` e `item_history`, si los piden el botín, el consumo o la reparación. Cada cambio llega en la migración de su tarea. La reputación no pide esquema: `reputation`, `murder_count` y `reputation_progress` ya existen |
 | Tabla de `AGENTS.md` | La descripción de `game` suma monstruos, combate, habilidades y grupos. Las dependencias entre capas no cambian |
 | Configuración | Carpeta `profiles/` en la generación, y `game_profile` y `pvp` obligatorios en `[world]` |
@@ -184,7 +184,7 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 | XP base de un monstruo | `(nivel + 10) × nivel / 4`, con ajuste si el jugador lo supera por más de 10 niveles y un extra al azar de hasta la mitad | `user.cpp:5380-5424` |
 | Tasas de prueba de la VM | `AddExperience = 2500`, `ItemDropPer = 70` | `commonserver.cfg:10` y `:34` de la VM |
 | Perfil inicial `repack-1.02i` | XP ×1000, umbral de botín común 30 (factor `30/70`) y Zen ×2500 independiente | [Valores confirmados por Emanuel el 2026-12-22](stage-4-monster-rewards.md#configuración-de-etapa-4) |
-| Subida de nivel | Un nivel por muerte, la XP queda en el umbral. Tope 400. 5 puntos, 7 el Magic Gladiator. Vida y maná completos | `user.cpp:3457-3499` |
+| Subida de nivel | Un nivel por muerte, la XP queda en el umbral. Tope 400. 5 puntos, 7 el Magic Gladiator en la base; el perfil jugable usa la [tabla de la tarea 15](#15-entregar-xp-y-subir-de-nivel). Vida y maná completos | `user.cpp:3457-3499` |
 | Reaparición del personaje | Mínimo de 5 s en el perfil inicial. Un cobro de Zen pendiente demora el regreso | [Reaparición](#12-morir-y-reaparecer) y [confirmación del cobro](../perdida-de-zen.md#si-postgresql-no-confirma-el-cobro) |
 | XP que pierde al morir | 0 hasta el nivel 5. 2 % del tramo del nivel hasta el 220. 1 % después. Nunca baja de nivel. Es la fila de `ApplyHeroSystem = 1`, que carga la VM. Sin él son 4, 3, 2 y 1 % | `user.cpp:4330-4382`, `commonserver.cfg:140` |
 | Zen al morir por un monstruo | Mochila al 1 % en niveles 1–99, 2 % en 100–199, 0 % en 200 y 3 % desde 201. Los baúles empiezan en 0 % | `user.cpp:4387-4430` para los tramos y [perfil jugable](../../../generations/season-1/profiles/repack-1.02i.toml) para los saldos |
@@ -502,12 +502,21 @@ Al confirmar, el hilo de `mu-world` guarda por `KillId` el `Kill`, la revisión 
 
 Para otorgar XP, limita cada parte en `u64` al tope del nivel antes de reducir su representación, aplica una vez `kill.rates.monster_experience_multiplier` y el bono de VIP y trunca. Verifica todos los abonos y saldos acumulados antes de entregar nada. Un desborde de XP invalida toda la propuesta. Solo después de validar la XP, la tarea 18 puede sumar las partes base originales o usar `party_total`. Un desborde al calcular el Zen conserva la XP válida.
 
-Los puntos libres que da la subida salen de la tabla de progresión: un dato por clase y tramo de nivel, comparado con el nivel nuevo, con una regla opcional de MUna para lo complejo. Los números de la casilla de subida son los del perfil que se ensaye.
+Los puntos libres que da la subida salen de la tabla de progresión: un dato por clase y tramo de nivel, comparado con el nivel nuevo, con una regla opcional de MUna para lo complejo. El tramo se compara con el nivel nuevo y el nivel máximo inicial es 400. La tabla acordada es:
+
+| Clase | Base, según el GameServer original | Perfil `repack-1.02i` |
+|---|---:|---|
+| Dark Knight, Dark Wizard y elfa | 5 | 5 hasta alcanzar 220 y 6 desde 221 |
+| Magic Gladiator | 7 | 7 |
+| Dark Lord | 5 | 7 |
+
+La casilla de subida usa el tramo anterior a 221.
 
 `World::apply_experience(grants, now)` suma, sube un nivel como máximo y emite `Fact::ExperienceGained` y `Fact::LeveledUp`. Un reintento conserva la misma resolución. El hilo suelta la muerte y su revisión al resolver XP y botín o al cerrar sin propuesta válida. El guardado periódico pasa a llevar XP, vida y maná reales. `Database::save_level_up` guarda el hito en el momento.
 
 - [ ] Las comprobaciones de «Entregar XP por monstruos» del plan de recompensas: `3 × 1.5 → 4`, `100 × 2500 → 250000`, tasa `0.0`, XP acumulada y desbordes intermedios.
 - [ ] Un personaje de nivel 1 que recibe 15.000 de XP sube a nivel 2 y queda con 100, con los puntos que la tabla de progresión da a su clase al nivel alcanzado (5 en ese tramo) y vida y maná completos. Un Magic Gladiator recibe 7. A nivel 400 no sube.
+- [ ] Con el perfil `repack-1.02i`, un Dark Knight recibe 5 al alcanzar 220 y 6 al alcanzar 221. Un Dark Lord recibe 7 con ese perfil y 5 con la base.
 - [ ] Una propuesta con un destinatario que no está en la muerte, con una parte negativa o con una parte que no es un número se descarta entera y se cuenta. Una propuesta repetida para el mismo `KillId` no entrega dos veces.
 - [ ] Aceptar las partes de los 40 aportantes sin el atacante 41 que remató y quedó fuera. Si el rematador era elegible y falta o aparece dos veces, nadie recibe XP. Un segundo envío tras una entrega válida cuenta un descarte y conserva el primer abono.
 - [ ] Los [casos de revisión](#casos-para-la-revisión) de la XP tardía y de la caída entre el nivel y el hito.
@@ -521,9 +530,12 @@ Los puntos libres que da la subida salen de la tabla de progresión: un dato por
 
 Usar el cargador acotado de S2. Leer cada fuente una vez por preparación, compilarla y ejecutar el registro y las comprobaciones siguientes sobre esos mismos bytes, sin jugadores reales, escrituras ni sorteos del mundo. El adaptador aporta las entradas de ensayo y valida el contrato de salida. Los valores de paridad de la fórmula del repositorio se prueban aparte en la tarea 14.
 
+**Tabla de puntos por nivel.** Con un módulo de `MUna.on_stat_points` configurado, la preparación lo evalúa para todas las filas, por clase activa y nivel alcanzado de 2 a `maximum_level`, y publica una tabla inmutable. Recibe `class`, `level` (el alcanzado) y `default_points` (el valor del TOML resuelto) y retorna exactamente un entero entre 0 y el máximo configurado. Sin módulo se usa el TOML. Un error rechaza el conjunto completo. El módulo tiene sus propios presupuestos de fuente, memoria, tiempo por llamada y tiempo de toda la preparación. La subida solo consulta la tabla.
+
 | Origen | Comprobación mínima | Presupuesto |
 |---|---|---|
 | Fórmula obligatoria del perfil, `scripts/monster_experience.luau` de la generación, aun sin `[muna]` o con `modules = []` | Invocar con el Bull Fighter de nivel 6 y 120 de vida, daño completo, dado 0: un jugador de nivel 1 y, por separado, dos de nivel 10 en grupo. Validar partes y total con las tareas 14 y 15. Se admite otra fórmula válida | `[limits.monster_experience]` de 14: bytes de fuente, memoria por máquina, tiempo para compilación y registro y otro plazo igual por invocación |
+| Módulo opcional de `MUna.on_stat_points` | Validar el registro y evaluar cada clase activa en cada nivel de 2 a `maximum_level`. Exigir un entero dentro del rango | Los presupuestos propios del módulo |
 | `muna.modules` de `world.content_settings` | S2 compila la lista, ejecuta en orden por clase y reconstruye los kits desde la base. Comprueba catálogo, lugares, equipo, `inventory_bytes` y `creation_equipment` | `muna.limits`: cantidad de módulos, bytes totales, memoria por máquina, copias acumuladas por clase y `timeout_ms` para toda la preparación de kits |
 | `commands.move.module` si se habilitó viaje o traslado de personal | Validar registro, [alias efectivos](../muna.md#alias-por-comando) y filtro de `/move`. Invocar por modalidad habilitada con la primera clase, nivel 1, sin Zen y primer destino en orden de clave. Sin llegadas configuradas, usar una celda transitable de ensayo. Para personal usar un blanco de ensayo con permiso y modo GM en el actor. Admitir una denegación válida. No ejecutar el traslado | `commands.move.memory_bytes` para fuente y máquina, `execution_milliseconds` para compilar y registrar y de nuevo por llamada |
 | `vaults.fee_module.path` si la comisión es por regla | Validar el registro y cotizar por separado retiros de ítem y Zen, nivel 1 y sin PIN, como al arrancar. Exigir importes válidos, incluido cero | `vaults.fee_module.memory_bytes` para fuente y máquina, `execution_milliseconds` para compilar y registrar y de nuevo por cotización |
@@ -534,6 +546,8 @@ Para `/move`, `commands.move.aliases` del TOML en uso reemplaza la lista de la f
 
 **Diagnóstico.** Conservar el error de arranque, con archivo, motivo, campo y posición cuando existan. Para cada módulo configurado, conservar además archivo TOML, clave y línea de su declaración. Mostrar la ruta de la fuente y la línea de Luau si existe; si falta, agregar la ubicación de la declaración. Para la fórmula obligatoria sin declaración, dar perfil, ruta y fase sin inventar una línea. Identificar el módulo, la clase si corresponde y el nombre y valor del límite agotado.
 
+- [ ] Sin módulo de puntos, la tabla preparada es la del TOML: con `repack-1.02i`, un Dark Knight tiene 5 en el nivel 220 y 6 en el 221.
+- [ ] Con un módulo que suma 1 a `default_points` del Dark Knight desde el nivel 221, esa fila queda en 7 y la de 220 en 5. Un error que solo aparece en el nivel 400 impide arrancar.
 - [ ] Sin módulos de kits y con XP ×1, el Bull Fighter individual da 24 al arrancar con la fórmula del repositorio y 30 al arrancar con la modificada.
 - [ ] Una tasa negativa, infinita o `NaN` en cualquier capa impide arrancar aunque otra la reemplace. `zen_amount_multipler` en la línea 2 de `world-settings.toml` da la ruta, `:2:` y la clave desconocida.
 - [ ] Un perfil ausente señala archivo del mundo, `world.game_profile`, nombre y ruta ausente. Una tasa sin definir señala perfil y campo. Un `world.id` negativo o un archivo ilegible conservan su diagnóstico sin exigir línea.
@@ -559,6 +573,8 @@ Aceptar una nueva preparación (`check` o `reload`) invalida la vista previa ant
 **Tasas heredadas.** `Program` guarda aparte de la revisión de juego las capas de tasas de generación y perfil de la última lectura válida admitida para la selección en uso. Empiezan con las del arranque. Antes de liberar la reserva, actualizarlas al confirmar la publicación de `reload` o su resultado sin cambio por igualdad, incluso si un reemplazo del mundo ocultaba la edición. En el segundo caso la revisión de juego no avanza. Una lectura rechazada, cancelada, de otra selección o retenida íntegra para reinicio deja las capas intactas. `check` resuelve los ajustes del mundo sobre esas capas. Ni `check` ni `apply` las sustituyen.
 
 La primera tarea en integrarse, S3 o 15b, incorpora el publicador, la reserva y el cierre para sus órdenes. La segunda los amplía y ejecuta las pruebas cruzadas. Hasta que exista S3, 15b prueba la activación de kits mediante `reload`; hasta que exista 15b, S3 usa las capas del arranque y pide reinicio si las tasas difieren.
+
+**Tabla de puntos.** Cada `reload` vuelve a preparar la tabla completa de [15a](#15a-preparar-y-validar-las-reglas-del-mundo). El código válido de `MUna.on_stat_points` se publica con las demás reglas, en la misma revisión, y retirar el módulo vuelve al TOML del arranque. Una edición TOML de la progresión pide reinicio (`generation`). Si el módulo falla, se rechaza todo. Agregar por primera vez sus presupuestos pide reinicio. `muna apply` conserva la tabla publicada.
 
 **Qué pide reinicio.** En cada lectura válida comparar con el arranque y enumerar una vez cada nombre que corresponda, en este orden. Un aviso sigue mientras persista el cambio.
 
@@ -632,6 +648,8 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 - [ ] Quitar `small_axe` del puesto 1 de Lorencia o subir de 20 a 21 la durabilidad base de `kris`. Cada edición sola avisa `generation` sin aplicación. Siguen a la venta el hacha y la Kris de durabilidad 20. Restaurar los archivos quita el aviso.
 - [ ] Con jugadores en línea, cambiar a la vez esos dos archivos, la fórmula de 24 a 30 y la tasa de XP de 1 a 2. Una sola vez se ve `reward rates and MUna rules applied` y `restart to apply: generation`. A da 24, B da 60 y la tienda y la Kris siguen iguales. Registrar la [diferencia](stage-4-monster-rewards.md#recarga-de-tasas) y esta prueba en [differences.md](../../differences.md).
 - [ ] Con la misma edición de fórmula y XP ×1 sin otros cambios, `MUna rules applied` deja 24 de XP para A y 30 para B.
+- [ ] Con los presupuestos ya declarados, cambiar el módulo de puntos publica la tabla nueva y retirarlo vuelve al TOML. Un módulo que falla rechaza el conjunto y sigue la tabla anterior. Después, `muna apply` conserva la tabla publicada.
+- [ ] Editar solo los puntos por nivel del TOML avisa `restart to apply: generation` y la tabla no cambia.
 - [ ] Partir de XP ×1 y fórmula de 24. Repetir los errores de 15a junto con una fórmula válida de 30 si falla la configuración, o XP ×2 si falla un módulo. Aun subiendo los límites en disco, cada rechazo conserva el diagnóstico de 15a con el límite vigente cuando corresponda. El Bull Fighter sigue dando 24 de XP.
 - [ ] Agregar al catálogo un ítem y pedirlo en `welcome` junto con XP ×2. Se rechaza todo: se identifica la clave ausente del catálogo activo, el alta conserva su kit y la XP sigue en 24.
 - [ ] Quitar `player.move` del archivo de roles sin cambiar la ruta y publicar un filtro compatible. Se avisa `commands` y el personal autorizado conserva el traslado.
@@ -669,10 +687,11 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 
 **Archivos.** `crates/game/src/attributes.rs`. `protocols/custom-1.02.09/game/{add-stat-point.toml,add-stat-point-result.toml}`. `crates/storage/src/characters/progress.rs` y `.sqlx/`.
 
-**Interfaz.** `World::add_stat_point(player, stat) -> Result<StatAdded, StatRefusal>`. `Database::save_stat_point` guarda el hito en el momento. Los atributos de combate se recalculan en el mismo paso. Los puntos libres salen de la tabla de progresión de la [tarea 15](#15-entregar-xp-y-subir-de-nivel). El tipo 4 (mando) y un tipo desconocido se rechazan sin gastar: es una diferencia con el 1.02i ([F54](../evidencia/etapa-4.md#experiencia-nivel-y-puntos)) y se registra con su prueba en [differences.md](../../differences.md).
+**Interfaz.** `World::add_stat_point(player, stat) -> Result<StatAdded, StatRefusal>`. `Database::save_stat_point` guarda el hito en el momento. Los atributos de combate se recalculan en el mismo paso. Los puntos libres salen de la tabla de progresión de la [tarea 15](#15-entregar-xp-y-subir-de-nivel). Un tipo desconocido se rechaza sin gastar: es una diferencia con el 1.02i ([F54](../evidencia/etapa-4.md#experiencia-nivel-y-puntos)) y se registra con su prueba en [differences.md](../../differences.md). **Propuesta pendiente de aprobación:** rechazar también sin gastar el tipo 4 (mando).
 
 - [ ] Con 5 puntos libres, sumar uno a fuerza deja 4 y sube el daño según la tarea 7. Sumar a vitalidad o a energía sube la vida o el maná máximos con el coeficiente de la clase.
-- [ ] Sin puntos libres, con el tipo 4 (mando), con un tipo desconocido o al pasar el tope de la generación, se rechaza sin cambios y sin gastar.
+- [ ] Sin puntos libres, con un atributo desconocido o al pasar el tope de la generación, se rechaza sin cambios y sin gastar.
+- [ ] **Propuesta pendiente de aprobación.** Un Dark Lord que pide el tipo 4 (mando) recibe un rechazo y no gasta el punto.
 - [ ] Tras un reinicio del mundo, los puntos repartidos y los libres son los del último hito confirmado.
 
 ## E. Botín
@@ -681,7 +700,7 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 
 **Archivos.** `crates/content/src/items.rs`. `crates/content/examples/import_items.rs`. `generations/season-1/content/items.toml`.
 
-**Interfaz.** Cada definición suma su nivel de caída y si puede caer. El importador convierte los ítems de `item(Kor).txt` que el 1.02i deja caer, con claves en inglés, y respeta las definiciones que ya existen.
+**Interfaz.** Cada definición suma su nivel de caída y si puede caer. El importador convierte los ítems que el 1.02i deja caer, desde los datos que se elijan (D o V, todavía pendiente), con claves en inglés, y respeta las definiciones que ya existen.
 
 - [ ] El catálogo sigue cargando los ítems actuales con los mismos valores. Las tiendas y los kits de inicio no cambian.
 - [ ] Cada ítem nuevo valida tamaño, clases, requisitos y durabilidad con las reglas de la etapa 3. Una clave o un par grupo y número repetidos se rechazan.
