@@ -94,3 +94,30 @@ fn a_linked_subfolder_that_leaves_the_generation_scripts_is_refused() {
     let error = startup_error(config, &scratch.0.join("scripts/more/fee.luau")).expect("an escaping folder");
     assert!(error.contains("must be inside"), "{error}");
 }
+
+#[test]
+fn a_death_zen_rule_outside_the_generation_scripts_is_not_loaded() {
+    let (scratch, config) = scratch_world("scripts-death-zen");
+    let rule = "MUna.on_death_zen_loss(function() return 0 end)";
+    scratch.write("death_zen.luau", rule);
+    scratch.write("scripts/death_zen.luau", rule);
+    for (path, loaded) in [("scripts/death_zen.luau", true), ("death_zen.luau", false)] {
+        assert_eq!(death_zen_is_scripted(&config, &scratch.0.join(path)), loaded, "{path}");
+    }
+}
+
+fn death_zen_is_scripted(config: &Config, path: &Path) -> bool {
+    let generation = config.load_generation().expect("valid generation");
+    let module = crate::config::DeathZenModuleConfig {
+        path: path.to_owned(),
+        memory_bytes: 4_194_304.try_into().unwrap(),
+        execution_milliseconds: 2_000.try_into().unwrap(),
+        concurrent_evaluations: 1.try_into().unwrap(),
+        waiting_evaluations: 0,
+    };
+    let scripts = crate::luau_module::Scripts::of(&config.world.generation);
+    let rules = generation.game_rules().death.as_ref();
+    crate::death_zen::DeathZen::prepare(Some(&module), &scripts, rules, 3)
+        .expect("a rule problem never stops the world")
+        .is_scripted()
+}

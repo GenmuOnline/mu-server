@@ -38,7 +38,7 @@ pub(crate) struct Source {
     pub(crate) text: String,
 }
 
-/// The only folder a world's kits, `/move` and vault fee modules may come from.
+/// The only folder a world's modules may come from.
 pub(crate) struct Scripts {
     generation: PathBuf,
 }
@@ -106,13 +106,6 @@ fn read_bounded(file: File, maximum: usize) -> Result<String, SourceError> {
         return Err(SourceError::TooLarge(maximum));
     }
     Ok(String::from_utf8(bytes)?)
-}
-
-/// A rule read from any folder, within its budget.
-pub(crate) fn read_source(path: &Path, maximum: NonZeroUsize) -> Result<String, String> {
-    open_regular(path)
-        .and_then(|file| read_bounded(file, maximum.get()))
-        .map_err(|error| error.to_string())
 }
 
 #[cfg(all(test, target_os = "linux"))]

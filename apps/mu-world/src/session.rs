@@ -70,6 +70,7 @@ impl GameServices {
                 .map_err(|error| format!("vault withdrawal fees: {error}"))?,
             death_zen: DeathZen::prepare(
                 config.death_zen_module.as_ref(),
+                &scripts,
                 generation.game_rules().death.as_ref(),
                 config.vaults.extra_count,
             )

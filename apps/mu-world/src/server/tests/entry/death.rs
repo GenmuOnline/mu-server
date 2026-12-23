@@ -1,7 +1,7 @@
 //! Account penalties over TCP and PostgreSQL with the hit injected directly into the world.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use protocol::Packet;
@@ -14,6 +14,7 @@ use super::wire::Wire;
 use super::{Server, Simulation, WAIT, example, login, receive, send, start_with_config};
 use crate::config::{Config, DeathZenModuleConfig};
 use crate::death_zen::DeathZen;
+use crate::luau_module::Scripts;
 use crate::world_thread::{DamageOutcome, DeathCause, ToWorld};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -162,31 +163,51 @@ async fn refuse_charges(pool: &PgPool) -> TestResult {
     Ok(())
 }
 
-/// A Luau module that exists for one test.
+/// A copy of the generation that holds one Luau module for one test.
 struct RuleFile(PathBuf);
 
 impl RuleFile {
-    fn write(name: &str, source: &str) -> std::io::Result<Self> {
-        let file = format!("mu-death-e2e-{}-{name}.luau", std::process::id());
-        let path = std::env::temp_dir().join(file);
-        std::fs::write(&path, source)?;
-        Ok(Self(path))
+    fn write(name: &str, source: &str) -> TestResult<Self> {
+        let folder = std::env::temp_dir().join(format!("mu-death-e2e-{}-{name}", std::process::id()));
+        let rule = Self(folder);
+        copy_folder(&example()?.world.generation, &rule.0)?;
+        std::fs::write(rule.module(), source)?;
+        Ok(rule)
+    }
+
+    fn module(&self) -> PathBuf {
+        self.0.join("scripts/rule.luau")
     }
 }
 
 impl Drop for RuleFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 fn config_with(rule: &RuleFile) -> TestResult<Config> {
     let mut config = example()?;
+    config.world.generation = rule.0.clone();
     config.vaults.extra_count = EXTRA_VAULTS;
     // The knight stands in a safe zone: the cut has to outlive the offline test.
     config.presence.safe_zone_seconds = 60.try_into()?;
     config.death_zen_module = Some(DeathZenModuleConfig {
-        path: rule.0.clone(),
+        path: rule.module(),
         memory_bytes: 1_048_576.try_into()?,
         execution_milliseconds: 2_000.try_into()?,
         concurrent_evaluations: 1.try_into()?,
@@ -195,7 +216,8 @@ fn config_with(rule: &RuleFile) -> TestResult<Config> {
     // A rule that does not load charges the profile too, which would let a test pass for the wrong reason.
     let generation = config.load_database_generation()?;
     let rules = generation.game_rules().death.as_ref();
-    let loaded = DeathZen::prepare(config.death_zen_module.as_ref(), rules, EXTRA_VAULTS)?;
+    let scripts = Scripts::of(&config.world.generation);
+    let loaded = DeathZen::prepare(config.death_zen_module.as_ref(), &scripts, rules, EXTRA_VAULTS)?;
     assert!(loaded.is_scripted(), "the test rule did not load");
     Ok(config)
 }
