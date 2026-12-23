@@ -24,7 +24,7 @@ Cada publicación exige una clave por zona. `id` es una clave única de 1 a 64 c
 
 ## Aplicación al juego
 
-La migración instala el catálogo en PostgreSQL 18. El editor autónomo conserva una copia de ejemplo para trabajar sin conexión. El servidor nunca sustituye una revisión rota por los archivos. La tarea 5 debe crear las instancias con la vida de cada zona y la tarea 9 resolver su demora de reaparición. La recarga en caliente queda fuera de esta entrega. Requeriría reconciliar las instancias activas sin revivir muertos ni perder contribuciones o vencimientos.
+La migración instala el catálogo en PostgreSQL 18. El editor autónomo conserva una copia de ejemplo para trabajar sin conexión. El servidor nunca sustituye una revisión rota por los archivos. La tarea 5 crea las instancias con la vida de cada zona. La tarea 9 resolverá su demora de reaparición. La recarga en caliente queda fuera de esta entrega. Requeriría reconciliar las instancias activas sin revivir muertos ni perder contribuciones o vencimientos.
 
 ### Contrato de publicación
 

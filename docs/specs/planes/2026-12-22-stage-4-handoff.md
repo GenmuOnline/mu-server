@@ -1,11 +1,11 @@
 # Relevo de la etapa 4 · Combate
 
-**Corte del 23 de diciembre de 2026.** En [el commit `6178fd0` de `main`](https://github.com/GenmuOnline/mu-server/commit/6178fd0b4c49483f2d993859f0787372089e6057) están resueltas las tareas 1 a 3 de las 39 del [plan de combate](2026-12-22-etapa-4-combate.md). La tarea 4 tiene un [PR de catálogos](https://github.com/GenmuOnline/mu-server/pull/168) y un [ajuste de las áreas de nacimiento][areas]. Todavía falta colocar los monstruos en el mundo y hacerlos caminar.
+**Corte del 23 de diciembre de 2026.** En [`main` al integrar #170](https://github.com/GenmuOnline/mu-server/commit/1b08e4e203661c18dc42ff90ba987acc6d747721) están resueltas las tareas 1 a 4 del [plan de combate](2026-12-22-etapa-4-combate.md). [#168](https://github.com/GenmuOnline/mu-server/pull/168) agregó los catálogos y [#170](https://github.com/GenmuOnline/mu-server/pull/170) aplicó los extremos inclusivos y el terreno de OpenMU.
 
 ## Por dónde seguir
 
-1. Revisar primero [#168](https://github.com/GenmuOnline/mu-server/pull/168) y después el [ajuste que depende de él][areas]. El primero conserva los datos de D y la orientación. El segundo aplica los extremos inclusivos y el terreno de OpenMU al catálogo.
-2. En la tarea 5, usar el mismo criterio de terreno y límites para sortear las ubicaciones y validarlas. Conservar las 931 plazas, probar las altas y bajas de la vista y verificar el byte de orientación en `C2 13`.
+1. El [editor y la migración 0010](https://github.com/GenmuOnline/mu-server/pull/174) preceden a la tarea 5. Verificar `just spot-check` además del CI. Los TXT originales sirven para la conversión. El mundo lee la publicación de PostgreSQL al arrancar. Antes de migrar una instalación personalizada, preservar los cambios locales e [importarlos en el editor](../../../tools/spot-editor/README.md).
+2. La tarea 5 coloca los monstruos y envía las altas y bajas. [Las pruebas del mundo](../../../apps/mu-world/tests/behavior/monsters.rs) comprueban la primera publicación, una publicación posterior y la reconexión. Sigue pendiente ver la orientación en pantalla con el cliente.
 3. En la tarea 6, separar el avance de un camino de las decisiones nuevas. Comprobar que una simulación con el mismo dado, reloj y órdenes produce los mismos hechos. Después toca la primera [revisión de tramo](2026-12-22-etapa-4-combate.md#revisiones-por-tramos).
 4. Alinear cada bloque restante con las [correcciones al plan](../evidencia/etapa-4.md#correcciones-al-plan) antes de programarlo. Las líneas de ese índice corresponden a una versión anterior del plan. Buscar por tarea y por regla de evidencia.
 
@@ -70,7 +70,7 @@ En `6178fd0` siguen sin marcar las diez casillas del [bloque A](2026-12-22-etapa
 | [#158][pr158] y [#163][pr163] | Tarea 1. Evidencia, reglas y discrepancias con el plan. |
 | [#157][pr157], [#160][pr160] y [#162][pr162] | Tarea 2. La simulación recibe el azar como dato. Las pruebas controlan las dependencias y los errores al obtener la semilla. |
 | [#159][pr159] y [#164][pr164] | Tarea 3. Perfil de juego, tasas, control de plazos y diagnóstico de errores. En el [perfil inicial](../../../generations/season-1/profiles/repack-1.02i.toml) rigen XP ×1000, umbral común 30 y Zen ×2500 independiente. Con `ItemRate = 130` pasan 30 de 130. |
-| [#161][pr161] y [#165][pr165] | El plan suma 15a y 15b para preparar y recargar las reglas, y actualiza las tareas 4 a 6. El código de esas tareas sigue pendiente. |
+| [#161][pr161] y [#165][pr165] | El plan suma 15a y 15b para preparar y recargar las reglas, y actualiza las tareas 4 a 6. En ese corte aún faltaba implementarlas. |
 | [#167][pr167] | Cada lanzamiento de prueba de `mu-world` reserva su propio directorio. |
 
 Revisar el resto en PR separados por bloque, con la fila de evidencia que respalda cada cambio. Empezar por C (7–13), después D y E (14–19, incluidas 15a y 15b), F (20–25), G y H (26–34) e I (35–37). Estos casos orientan las primeras correcciones.
@@ -131,7 +131,6 @@ El [CI de `main` en `6178fd0`][ci] pasó, incluidos el saludo de `mu-login` y la
 [pr164]: https://github.com/GenmuOnline/mu-server/pull/164
 [pr165]: https://github.com/GenmuOnline/mu-server/pull/165
 [pr167]: https://github.com/GenmuOnline/mu-server/pull/167
-[areas]: https://github.com/GenmuOnline/mu-server/blob/0b4648a610f1d18e8e0c6c5116006eb6534abc13/docs/specs/planes/2026-12-22-etapa-4-combate.md#L264-L276
 [limites]: https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/NPC/NonPlayerCharacter.cs#L263-L287
 [caminante]: https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/NPC/Monster.cs#L143-L159
 [terreno]: https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/GameMapTerrain.cs#L364-L378

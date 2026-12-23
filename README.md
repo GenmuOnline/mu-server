@@ -81,7 +81,7 @@ cargo run --locked -p content --example import_terrain -- /path/to/Terrain1.att 
 
 The [visual editor](tools/spot-editor/README.md) works with the Season 1 catalog in PostgreSQL. Migration 0010 creates revision 1 from the repack conversion. Use `just spot-editor` after migrating the database. For a local copy without a database, run `python3 -B tools/spot-editor/build.py` and open `target/mu-spot-editor.html`.
 
-Each world reads the latest published revision of its generation at startup. Existing worlds keep their loaded revision. A missing Season 1 publication or an invalid revision stops startup. Other generations without a publication start without monsters. Placing monsters in the simulation and respawning them are separate steps in stage 4.
+Each world reads the latest published revision of its generation at startup. Existing worlds keep their loaded revision. A missing Season 1 publication or an invalid revision stops startup. Other generations without a publication start without monsters. Monsters appear at startup and remain stationary. The world reports any omitted birth with its zone, species, map, row and ordinal. Walking and respawning come later in stage 4.
 
 **Upgrading a customized installation?** The migration seeds the bundled data. The world ignores local `monsters.toml` and `spawns.toml`. Save your customizations first, import your areas and check species settings in the editor before publishing. Other generation files still supply terrain, NPCs and game settings.
 
