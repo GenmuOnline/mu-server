@@ -17,6 +17,11 @@ mod death_zen;
 mod dice;
 mod login;
 mod luau_module;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the world thread does not ask for experience yet")
+)]
+mod monster_experience;
 mod move_command;
 mod name_pattern;
 mod playing;
