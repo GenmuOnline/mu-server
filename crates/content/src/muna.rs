@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 
@@ -63,7 +63,7 @@ impl MunaSection {
             let reason = format!("muna.modules has more than muna.limits.modules ({maximum})");
             return Err(source.wrong(&self.modules, reason));
         }
-        let mut seen = BTreeSet::new();
+        let mut seen = BTreeMap::new();
         let modules = self
             .modules
             .get_ref()
@@ -87,19 +87,19 @@ impl MunaSection {
 }
 
 // A plain name cannot point anywhere outside the scripts folder.
-fn check_name<'a>(
-    source: &Source,
-    name: &'a Spanned<String>,
-    seen: &mut BTreeSet<&'a str>,
-) -> Result<(), ContentError> {
+fn check_name(source: &Source, name: &Spanned<String>, seen: &mut BTreeMap<String, usize>) -> Result<(), ContentError> {
     let text = name.get_ref().as_str();
     let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-';
     if text.is_empty() || !text.bytes().all(plain) {
         let reason = format!("invalid module name {text:?}: use letters, digits, _ or -, without a path or extension");
         return Err(source.wrong(name, reason));
     }
-    if !seen.insert(text) {
-        return Err(source.wrong(name, format!("duplicate module {text:?}")));
+    // Some filesystems ignore case, so a world must not depend on it.
+    let line = line_at(source.text.as_bytes(), name.span().start);
+    if let Some(first) = seen.insert(text.to_ascii_lowercase(), line) {
+        let file = crate::diagnostic_path(&source.path);
+        let reason = format!("duplicate module {text:?} (case is ignored): already declared at {file}:{first}");
+        return Err(source.wrong(name, reason));
     }
     Ok(())
 }

@@ -114,3 +114,13 @@ fn exactly_the_module_limit_is_accepted() {
     let text = with_modules("[\"a\", \"b\"]").replacen("modules = 8", "modules = 2", 1);
     assert_eq!(names(&muna(&text).expect("two modules")), ["a", "b"]);
 }
+
+#[test]
+fn names_that_differ_only_in_case_are_one_module() {
+    let text = with_modules("[\n    \"welcome\",\n    \"Welcome\",\n]");
+    let error = load(&text).expect_err("one file on some systems").to_string();
+    let first = line_of(&text, "    \"welcome\"").expect("first line");
+    for detail in [format!("world.toml:{}:", first + 1), format!("world.toml:{first}")] {
+        assert!(error.contains(&detail), "{error}");
+    }
+}
