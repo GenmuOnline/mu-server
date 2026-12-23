@@ -59,7 +59,9 @@ async fn ordinary_trade_invitation_can_be_declined_or_accepted_and_cancelled(poo
     send(&mut second, Packet::short(0xf3, b"\x03Squire\0\0\0\0").unwrap()).await;
     assert_eq!(&receive(&mut second).await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&receive(&mut second).await.as_bytes()[3..5], &[0xf3, 0x10]);
-    let (bob, target, _) = server.presence.trade_connection_for_test("Squire").await.unwrap();
+    let view = receive_code(&mut first, 0x12).await;
+    let target = u16::from_be_bytes([view.as_bytes()[5] & 0x7f, view.as_bytes()[6]]);
+    let (bob, connection, _) = server.presence.trade_connection_for_test("Squire").await.unwrap();
     send(&mut first, Packet::encrypted_short(0x30, &[0, 1]).unwrap()).await;
     assert_eq!(receive_code(&mut first, 0x30).await.as_bytes()[3], 0);
     send(
@@ -85,7 +87,7 @@ async fn ordinary_trade_invitation_can_be_declined_or_accepted_and_cancelled(poo
     );
     let identity = crate::world_thread::ConnectionIdentity {
         player: bob,
-        index: target,
+        index: connection,
     };
     let destination = simulation.handle.online_target(identity, None).await.unwrap().unwrap();
     assert!(
@@ -161,10 +163,11 @@ async fn ordinary_trade_invitation_can_be_declined_or_accepted_and_cancelled(poo
     send(&mut returned, Packet::short(0xf3, b"\x03Squire\0\0\0\0").unwrap()).await;
     assert_eq!(&receive(&mut returned).await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&receive(&mut returned).await.as_bytes()[3..5], &[0xf3, 0x10]);
-    let (_, returned_index, _) = server.presence.trade_connection_for_test("Squire").await.unwrap();
+    let (_, reconnected, _) = server.presence.trade_connection_for_test("Squire").await.unwrap();
+    assert_ne!(reconnected, target);
     send(
         &mut first,
-        Packet::encrypted_short(0x36, &returned_index.to_be_bytes()).unwrap(),
+        Packet::encrypted_short(0x36, &target.to_be_bytes()).unwrap(),
     )
     .await;
     receive_code(&mut returned, 0x36).await;
