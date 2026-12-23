@@ -1,11 +1,13 @@
 mod support;
 
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_database};
 use game::skills::SkillEffect;
-use game::{ClassKey, Support};
+use game::{Barrier, ClassKey, CriticalIncrease, Fortitude, Growth, Raise, Support};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -66,47 +68,6 @@ fn energy_ball_and_fire_ball_have_their_published_numbers() {
 }
 
 #[test]
-fn the_elfs_heal_has_its_published_numbers() {
-    let season = season().unwrap();
-
-    let heal = season.skills().find("heal").expect("heal");
-
-    assert_eq!(
-        (heal.number, heal.required_level, heal.mana, heal.ag, heal.range),
-        (26, 8, 20, 0, 6)
-    );
-    let SkillEffect::Support(Support::Heal(growth)) = &heal.effect else {
-        panic!("{:?}", heal.effect);
-    };
-    assert_eq!((growth.per_level, growth.energy_divisor.get()), (5, 5));
-}
-
-#[test]
-fn the_elfs_raises_last_a_minute_and_favor_the_knight() {
-    let season = season().unwrap();
-    for (key, number, per_level, divisor) in [("greater_defense", 27, 2, 8), ("greater_damage", 28, 3, 7)] {
-        let skill = season.skills().find(key).expect(key);
-        let SkillEffect::Support(Support::RaiseDefense(raise) | Support::RaiseDamage(raise)) = &skill.effect else {
-            panic!("{:?}", skill.effect);
-        };
-
-        assert_eq!(skill.number, number, "{key}");
-        assert_eq!(
-            (raise.growth.per_level, raise.growth.energy_divisor.get()),
-            (per_level, divisor)
-        );
-        assert_eq!(raise.lasting.as_secs(), 60, "{key}");
-        assert_eq!(
-            raise.class_percents,
-            [
-                (ClassKey("dark_knight".to_owned()), 110),
-                (ClassKey("dark_wizard".to_owned()), 90)
-            ]
-        );
-    }
-}
-
-#[test]
 fn a_raise_for_an_unknown_class_is_rejected_with_its_line() {
     let error = error_after("skills.toml", |text| {
         text.replace("dark_knight = 110", "summoner = 110")
@@ -119,38 +80,88 @@ fn a_raise_for_an_unknown_class_is_rejected_with_its_line() {
 }
 
 #[test]
-fn the_knights_fortitude_has_its_published_numbers() {
+fn every_support_skill_has_the_numbers_and_classes_of_the_table() {
     let season = season().unwrap();
+    // Number, required level, mana, AG, reach and the classes that can hold it.
+    let table: [(&str, (u8, u16, u16, u16, u8), &[&str]); 7] = [
+        ("soul_barrier", (16, 0, 70, 22, 6), &["dark_wizard"]),
+        ("defense", (18, 0, 30, 0, 0), &["dark_knight", "magic_gladiator"]),
+        ("heal", (26, 8, 20, 0, 6), &["fairy_elf"]),
+        ("greater_defense", (27, 13, 30, 0, 6), &["fairy_elf"]),
+        ("greater_damage", (28, 18, 40, 0, 6), &["fairy_elf"]),
+        ("greater_fortitude", (48, 120, 22, 24, 0), &["dark_knight"]),
+        ("critical_damage_increase", (64, 82, 50, 50, 0), &["dark_lord"]),
+    ];
+    for (key, numbers, holders) in table {
+        let skill = season.skills().find(key).expect(key);
+        let allowed: Vec<&str> = season
+            .classes
+            .iter()
+            .filter(|class| skill.allows(&class.key))
+            .map(|class| class.key.0.as_str())
+            .collect();
 
-    let skill = season.skills().find("greater_fortitude").expect("greater_fortitude");
-
-    assert_eq!(
-        (skill.number, skill.required_level, skill.mana, skill.ag),
-        (48, 120, 22, 24)
-    );
-    let SkillEffect::Support(Support::Fortitude(fortitude)) = &skill.effect else {
-        panic!("{:?}", skill.effect);
-    };
-    assert_eq!((fortitude.base_percent, fortitude.base_seconds), (12, 60));
+        assert_eq!(
+            (skill.number, skill.required_level, skill.mana, skill.ag, skill.range),
+            numbers,
+            "{key}"
+        );
+        assert_eq!((skill.damage, allowed.as_slice()), (0, holders), "{key}");
+    }
 }
 
 #[test]
-fn the_barrier_and_the_shield_defense_have_their_published_numbers() {
+fn the_support_skills_have_the_numbers_of_the_evidence() {
     let season = season().unwrap();
-    let skill = |key| season.skills().find(key).expect(key);
-
-    let barrier = skill("soul_barrier");
-    let SkillEffect::Support(Support::Barrier(numbers)) = &barrier.effect else {
-        panic!("{:?}", barrier.effect);
+    let support = |key| match &season.skills().find(key).expect(key).effect {
+        SkillEffect::Support(support) => support.clone(),
+        other => panic!("{key}: {other:?}"),
     };
-    let guard = skill("defense");
-    let SkillEffect::Support(Support::Halving(halving)) = &guard.effect else {
-        panic!("{:?}", guard.effect);
+    let divisor = |value| NonZeroU16::new(value).unwrap();
+    let growth = |per_level, energy| Growth {
+        per_level,
+        energy_divisor: divisor(energy),
+    };
+    let raise = |per_level, energy| Raise {
+        growth: growth(per_level, energy),
+        lasting: Duration::from_secs(60),
+        class_percents: vec![
+            (ClassKey("dark_knight".to_owned()), 110),
+            (ClassKey("dark_wizard".to_owned()), 90),
+        ],
     };
 
-    assert_eq!((barrier.number, barrier.mana, barrier.ag), (16, 70, 22));
-    assert_eq!((numbers.base_percent, numbers.mana_cost_percent), (5, 2));
-    assert_eq!((guard.number, guard.mana, halving.damage_percent), (18, 30, 50));
+    assert_eq!(support("heal"), Support::Heal(growth(5, 5)));
+    assert_eq!(support("greater_defense"), Support::RaiseDefense(raise(2, 8)));
+    assert_eq!(support("greater_damage"), Support::RaiseDamage(raise(3, 7)));
+    assert_eq!(
+        support("greater_fortitude"),
+        Support::Fortitude(Fortitude {
+            base_percent: 12,
+            vitality_divisor: divisor(100),
+            energy_divisor: divisor(60),
+            base_seconds: 60,
+            seconds_energy_divisor: divisor(10),
+        })
+    );
+    assert_eq!(
+        support("soul_barrier"),
+        Support::Barrier(Barrier {
+            base_percent: 5,
+            agility_divisor: divisor(2000),
+            energy_divisor: divisor(900),
+            base_seconds: 5,
+            seconds_energy_divisor: divisor(100),
+            mana_cost_percent: 2,
+        })
+    );
+    assert_eq!(
+        support("critical_damage_increase"),
+        Support::CriticalIncrease(CriticalIncrease {
+            left_max_percent: 150,
+            lasting: Duration::from_secs(60),
+        })
+    );
 }
 
 #[test]
