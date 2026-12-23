@@ -35,7 +35,12 @@ fn a_share_is_multiplied_once_and_truncated() {
     assert_eq!(granted(1.5, 1, 3, 0), Ok(4));
     assert_eq!(granted(2500.0, 1, 100, 0), Ok(250_000));
     assert_eq!(granted(0.0, 1, 100, 0), Ok(0));
-    assert_eq!(granted(5.0, 1, 10, 20), Ok(60));
+}
+
+#[test]
+fn a_vip_bonus_is_added_to_the_rate_of_the_world() {
+    assert_eq!(granted(5.0, 1, 10, 20), Ok(52));
+    assert_eq!(granted(1.5, 1, 3, 20), Ok(5));
 }
 
 #[test]
