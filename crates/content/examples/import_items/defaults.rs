@@ -1,0 +1,55 @@
+//! Our data for an item nobody has published yet, decided by the rules of the 1.02i server.
+
+use game::items::{EquipKind, OptionKind};
+
+use super::source::Row;
+
+const HIGHEST_UPGRADE: u8 = 13;
+
+// Crossbows, staffs and two-handed weapons have no equipment type here yet.
+pub(crate) fn equip(row: &Row) -> Option<EquipKind> {
+    let one_handed = row.size[0] < 2;
+    match (row.group, row.number) {
+        (0..=3, _) if one_handed => Some(EquipKind::OneHand),
+        (4, 0..=6 | 17 | 20 | 21) => Some(EquipKind::Bow),
+        (4, 15) => Some(EquipKind::Arrow),
+        (6, _) => Some(EquipKind::Shield),
+        // Only the second wings grow their required level by five per upgrade.
+        (12, 3..=6) => Some(EquipKind::Wings),
+        (13, 5) => Some(EquipKind::Raven),
+        (13, 8 | 9 | 20..=24) => Some(EquipKind::Ring),
+        _ => None,
+    }
+}
+
+pub(crate) fn options(row: &Row) -> Vec<OptionKind> {
+    use OptionKind::{Additional, Excellent, Luck, Skill, WingSpecial};
+    match equip(row) {
+        Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Shield) => {
+            let skill = has_skill(row).then_some(Skill);
+            skill.into_iter().chain([Luck, Additional, Excellent]).collect()
+        }
+        Some(EquipKind::Wings) => vec![Luck, Additional, WingSpecial],
+        _ => Vec::new(),
+    }
+}
+
+// The server grants the weapon skill by item type and by which classes may wear it.
+fn has_skill(row: &Row) -> bool {
+    let index = u16::from(row.group) * 32 + u16::from(row.number);
+    let [_, knight, elf, gladiator] = row.classes;
+    (gladiator != 0 && index == 18)
+        || (knight != 0 && matches!(index, 3..=17 | 34..=63 | 65 | 67..=70 | 96 | 100 | 103..=105 | 196..=223))
+        || (elf != 0 && matches!(index, 128..=159) && !matches!(index, 135 | 143))
+}
+
+pub(crate) fn max_level(row: &Row) -> u8 {
+    match (row.group, row.number) {
+        (4, 7 | 15) => 0,
+        (0..=11, _) | (12, 0..=6) => HIGHEST_UPGRADE,
+        // These two tell their variants apart by level.
+        (12, 11) => 6,
+        (13, 10) => 5,
+        _ => 0,
+    }
+}
