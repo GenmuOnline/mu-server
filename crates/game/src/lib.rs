@@ -18,6 +18,7 @@ pub mod inventory;
 pub mod items;
 mod monster;
 mod npc;
+mod progression;
 pub mod recovery;
 pub mod shop;
 mod terrain;
@@ -50,6 +51,7 @@ pub use monster::{
     accepts_destination, path,
 };
 pub use npc::{Npc, NpcKind};
+pub use progression::{LevelPoints, PointTier, ProgressionRules};
 pub use terrain::Terrain;
 pub use vault::{
     MAX_CARRIED_ZEN, MAX_VAULT_ZEN, VaultFee, VaultFeeSource, VaultPosition, VaultPositions, VaultTransfer,

@@ -54,7 +54,7 @@ pub struct GroundPickupReservation {
 }
 
 /// Identifies a character class.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ClassKey(pub String);
 
 /// Terrain and movement settings owned by a map.
