@@ -425,6 +425,61 @@ async fn next_code(client: &mut crate::support::Client, code: u8) -> Packet {
 }
 
 #[sqlx::test]
+async fn a_leaving_player_can_withdraw_a_trade_confirmation(pool: PgPool) {
+    use crate::login::start;
+    use crate::world::{Player, seed};
+
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    seed(&pool, "Second", "Watcher", [178, 117]).await;
+    sqlx::query("UPDATE characters SET zen = 100 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let running = start(&pool, "trade-withdraw-leaving", "", |config| config).await;
+    let mut first = Player::login(&running, "Player", false).await;
+    let mut second = Player::login(&running, "Second", false).await;
+    first.enter("Knight", OPEN_CELL).await;
+    second.enter("Watcher", [178, 117]).await;
+    assert_eq!(first.client.receive().await.code(), 0x12);
+    assert_eq!(second.client.receive().await.code(), 0x12);
+    first
+        .client
+        .send(Packet::encrypted_short(0x36, &second.key).unwrap())
+        .await;
+    assert_eq!(second.client.receive().await.code(), 0x36);
+    second.client.send(Packet::short(0x37, &[1]).unwrap()).await;
+    assert_eq!(first.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+    assert_eq!(second.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+    first.client.send(Packet::short(0x3a, &[0, 10, 0, 0, 0]).unwrap()).await;
+    assert_eq!(first.client.receive().await.code(), 0x22);
+    assert_eq!(first.client.receive().await.code(), 0x3a);
+    assert_eq!(second.client.receive().await.code(), 0x3b);
+    first.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
+    assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 1]);
+    first.client.send(Packet::encrypted_short(0xf1, &[2, 1]).unwrap()).await;
+    assert_eq!(first.client.receive().await.code(), 0x0d);
+
+    first.client.send(Packet::encrypted_short(0x3c, &[0]).unwrap()).await;
+    assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 0]);
+    second.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
+    assert_eq!(next_code(&mut first.client, 0x3c).await.as_bytes(), [0xc1, 4, 0x3c, 1]);
+    // The countdown still prevents a new approval. The next reply must be the cancellation.
+    first.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
+    first.client.send(Packet::encrypted_short(0x3d, &[]).unwrap()).await;
+    assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x3d, 0]);
+    let operations: i64 = sqlx::query_scalar("SELECT count(*) FROM applied_operations WHERE kind = 'inventory'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(operations, 0);
+    let balances: Vec<i64> = sqlx::query_scalar("SELECT zen FROM characters ORDER BY name")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(balances, [100, 0]);
+}
+
+#[sqlx::test]
 async fn open_vault_and_accepted_trade_are_exclusive(pool: PgPool) {
     use crate::login::start;
     use crate::world::{Player, seed};
