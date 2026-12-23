@@ -172,7 +172,11 @@ impl StopReason {
 
 /// The editor declarations of the configured generation, without opening or running anything.
 pub fn muna_types(config_path: &Path) -> Result<String, StartError> {
-    let content = config::load(config_path)?.read_content()?;
+    let config = config::load(config_path)?;
+    let content = config.read_content()?;
+    if let Some(settings) = &content.muna {
+        crate::muna::check_api(settings).map_err(|error| config.muna_closed(error))?;
+    }
     Ok(crate::muna::declarations(&content.generation))
 }
 

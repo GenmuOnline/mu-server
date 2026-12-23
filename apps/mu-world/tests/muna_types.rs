@@ -41,14 +41,21 @@ fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+const SETTINGS: &str = "[muna]\napi = 1\nmodules = ['broken']\n[muna.limits]\nmodules = 1\n\
+    source_bytes = 1024\nmemory_bytes = 4194304\ntimeout_ms = 500\nadditions_per_class = 1\n";
+
 /// Runs the program without a database address, so it cannot be opening one.
 fn types(scratch: &Scratch, generation: &Path) -> io::Result<Output> {
-    let settings = "[muna]\napi = 1\nmodules = ['broken']\n[muna.limits]\nmodules = 1\n\
-        source_bytes = 1024\nmemory_bytes = 4194304\ntimeout_ms = 500\nadditions_per_class = 1\n";
+    types_with(scratch, generation, SETTINGS)
+}
+
+fn types_with(scratch: &Scratch, generation: &Path, settings: &str) -> io::Result<Output> {
     fs::write(scratch.0.join("world-settings.toml"), settings)?;
+    // Written as TOML, so that a path with backslashes stays a path.
+    let generation = toml::Value::from(generation.display().to_string()).to_string();
     let config = EXAMPLE
         .replace("obfuscation = true", "obfuscation = false")
-        .replace("../generations/season-1", &generation.display().to_string())
+        .replace("\"../generations/season-1\"", &generation)
         .replace("[client]", "content_settings = \"world-settings.toml\"\n\n[client]");
     let path = scratch.0.join("world.toml");
     fs::write(&path, config)?;
@@ -96,4 +103,16 @@ fn muna_types_drop_the_keys_a_catalog_no_longer_has() {
     let declarations = declarations(types(&scratch, &generation)).expect("declarations");
     assert!(declarations.contains("read ring_of_the_brave: ItemDefinition"));
     assert!(!declarations.contains("ring_of_warrior_80"));
+}
+
+#[test]
+fn muna_types_refuse_the_api_version_a_start_would_refuse() {
+    let scratch = Scratch::new("old-api").expect("scratch folder");
+    let settings = SETTINGS.replace("api = 1", "api = 2");
+    let output = types_with(&scratch, &season_one(), &settings).expect("run mu-world");
+    assert!(!output.status.success() && output.stdout.is_empty());
+    let error = String::from_utf8_lossy(&output.stderr);
+    for detail in ["\"Main\"", "world-settings.toml:2:", "muna.api is 2"] {
+        assert!(error.contains(detail), "{error}");
+    }
 }
