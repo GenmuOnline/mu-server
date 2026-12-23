@@ -23,6 +23,11 @@ pub struct CharacterId(pub(crate) i64);
 pub struct SaveVersion(pub(crate) i64);
 
 impl SaveVersion {
+    /// The revision a committed `AdvanceVersion` leaves behind.
+    pub fn next(self) -> Option<Self> {
+        self.0.checked_add(1).map(Self)
+    }
+
     /// Checks whether exactly one save committed since the previous version.
     pub(crate) fn immediately_follows(self, previous: Self) -> bool {
         previous.0.checked_add(1) == Some(self.0)

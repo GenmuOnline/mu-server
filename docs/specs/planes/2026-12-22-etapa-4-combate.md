@@ -458,11 +458,11 @@ En ese instante `World` copia en `Kill.rates` las tasas vigentes de tipo `game::
 
 **Archivos.** `crates/game/src/durability.rs`. `protocols/custom-1.02.09/game/{repair-item.toml,repair-result.toml,item-durability.toml}`. `crates/storage/src/items/repair.rs` y `.sqlx/`.
 
-**Interfaz.** Cada golpe dado desgasta el arma y cada golpe recibido una pieza de armadura al azar, con las cuentas de la evidencia. Un ítem en 0 deja de aportar a los atributos. `World::repair(player, slot, at_npc)` cobra el precio de la evidencia y `Database::repair_item` lo confirma con el Zen en una transacción.
+**Interfaz.** El desgaste del arma exige daño físico base positivo antes del mínimo y las reducciones. El de una pieza de armadura al azar exige daño recibido positivo. Un ítem en 0 deja de aportar a los atributos. `plan_repairs` calcula el precio de la evidencia y `Database::repair_item` lo confirma con el Zen en una transacción.
 
-- [ ] Con el dado guionado, la pieza elegida pierde la durabilidad esperada. Al llegar a 0 los atributos del personaje se recalculan sin ella.
-- [ ] Reparar cobra el precio de la evidencia para un ítem de ejemplo, en el NPC y desde la mochila. Sin Zen suficiente se rechaza sin cambios.
-- [ ] La durabilidad viaja con el guardado periódico. La reparación se guarda en el momento. Un corte no cobra dos veces.
+- [x] Con el dado guionado, la pieza elegida pierde la durabilidad esperada. Al llegar a 0 los atributos del personaje se recalculan sin ella.
+- [x] Reparar cobra el precio de la evidencia para un ítem de ejemplo, en el NPC y desde la mochila. Sin Zen suficiente se rechaza sin cambios.
+- [x] La durabilidad viaja con el guardado periódico. La reparación se guarda en el momento. Un corte no cobra dos veces.
 
 ## D. Progreso
 

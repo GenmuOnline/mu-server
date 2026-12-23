@@ -130,6 +130,10 @@ impl Presence {
         let Some(_hold) = played.inventory.try_hold() else {
             return refused(ready.life);
         };
+        // Unsaved wear would make the rows differ from memory, and the spend would end the connection.
+        let Some(_wear) = self.flush_wear(played, token).await else {
+            return refused(ready.life);
+        };
         let Some(id) = self.spend_id().await else {
             return refused(ready.life);
         };

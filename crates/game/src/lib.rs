@@ -9,6 +9,7 @@ mod cell;
 mod combat;
 mod death;
 mod dice;
+pub mod durability;
 pub mod engagement;
 mod experience;
 mod ground;

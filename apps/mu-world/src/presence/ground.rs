@@ -164,7 +164,10 @@ impl PresenceSession {
             released,
         };
         let task = self.presence.0.jobs.spawn(async move {
-            let (flow, _) = presence.run_ground(&work_played, &work_request, attempt).await;
+            let flow = match presence.flush_wear(&work_played, token).await {
+                Some(_hold) => presence.run_ground(&work_played, &work_request, attempt).await.0,
+                None => work_request.refused(),
+            };
             // Freed before anyone waits to hear: an exit holds `playing` while it settles deaths.
             clear_pending(&work_played);
             if let Err(flow) = reply.send(flow) {
@@ -523,6 +526,7 @@ impl Presence {
         let mut state = played.inventory.state.lock().ok()?;
         let unchanged = state.matches(&stored);
         let mut latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
+        latest.adopt_wear(&state);
         latest.restored_equipment(&played.character).ok()?;
         self.refresh_equipment(played, &state, &latest)?;
         latest.ground_pending = state.ground_pending;
@@ -584,6 +588,11 @@ impl Presence {
             GroundStart::Pending | GroundStart::Refused => return DeathDrop::Busy,
             GroundStart::Unavailable => return DeathDrop::Abandoned("the inventory is unusable"),
         }
+        // The exit charges deaths while it holds the checkpoint, so this flush never waits for it.
+        let Some(_wear) = self.flush_wear_if_free(played, token).await else {
+            clear_pending(played);
+            return DeathDrop::Busy;
+        };
         match self.run_death_drop(played, token, (item, map, cell)).await {
             DeathAttempt::Over(outcome) => {
                 clear_pending(played);

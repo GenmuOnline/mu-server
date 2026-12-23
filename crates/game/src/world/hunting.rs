@@ -126,6 +126,11 @@ impl World {
         map.players.get_mut(id)
     }
 
+    /// Minimum damage used to wear the armor struck by this monster.
+    pub fn monster_min_damage(&self, monster: MonsterId) -> Option<u32> {
+        Some(self.monsters.get(monster)?.hunt.kind.min_damage)
+    }
+
     /// Resolves an ordered blow for a live target. The caller applies the resulting damage once.
     pub fn monster_strike(
         &mut self,

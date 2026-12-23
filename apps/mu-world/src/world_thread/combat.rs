@@ -47,7 +47,7 @@ impl Simulation {
     }
 
     /// A detached player is refitted too, so that the return shows the current values.
-    fn refit_player(&mut self, player: PlayerId, attributes: CombatAttributes) {
+    pub(super) fn refit_player(&mut self, player: PlayerId, attributes: CombatAttributes) {
         let Some(client) = self.clients.get_mut(&player) else {
             return;
         };

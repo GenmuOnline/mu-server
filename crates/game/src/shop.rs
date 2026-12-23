@@ -1,5 +1,9 @@
 //! Prices for supported shop items.
 
+mod purchase;
+
+pub use purchase::{PurchaseValueError, gear_purchase_value};
+
 /// The ordinary gear formula discounts only one-handed weapons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GearKind {

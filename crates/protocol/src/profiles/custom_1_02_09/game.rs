@@ -1665,6 +1665,54 @@ impl QuestState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepairItem {
+    pub slot: u8,
+    pub from_inventory: u8,
+}
+
+impl RepairItem {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("RepairItem", Kind::C3, 5, 0x34, None);
+        writer.u8(3, self.slot);
+        writer.u8(4, self.from_inventory);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x34, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "RepairItem", 5)?;
+        let slot = reader.u8(3);
+        let from_inventory = reader.u8(4);
+        Ok(Some(Self { slot, from_inventory }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepairResult {
+    pub zen: u32,
+}
+
+impl RepairResult {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("RepairResult", Kind::C1, 8, 0x34, None);
+        writer.u8(3, 0);
+        writer.u32_le(4, self.zen);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x34, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "RepairResult", 8)?;
+        let zen = reader.u32_le(4);
+        Ok(Some(Self { zen }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Respawn {
     pub x: u8,
     pub y: u8,
@@ -2309,6 +2357,7 @@ pub enum ClientMessage {
     PickUpItem(PickUpItem),
     PingReply(PingReply),
     QuestStateRequest(QuestStateRequest),
+    RepairItem(RepairItem),
     SaveClientSettings(SaveClientSettings),
     SelectCharacter(SelectCharacter),
     SellItem(SellItem),
@@ -2326,7 +2375,7 @@ pub enum ClientMessage {
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 30] = [
+const CLIENT_READERS: [ClientReader; 31] = [
     |packet, _| Ok(ActionRequest::read(packet)?.map(ClientMessage::ActionRequest)),
     |packet, _| Ok(Attack::read(packet)?.map(ClientMessage::Attack)),
     |packet, _| Ok(BuyItem::read(packet)?.map(ClientMessage::BuyItem)),
@@ -2349,6 +2398,7 @@ const CLIENT_READERS: [ClientReader; 30] = [
     |packet, _| Ok(PickUpItem::read(packet)?.map(ClientMessage::PickUpItem)),
     |packet, _| Ok(PingReply::read(packet)?.map(ClientMessage::PingReply)),
     |packet, _| Ok(QuestStateRequest::read(packet)?.map(ClientMessage::QuestStateRequest)),
+    |packet, _| Ok(RepairItem::read(packet)?.map(ClientMessage::RepairItem)),
     |packet, _| Ok(SaveClientSettings::read(packet)?.map(ClientMessage::SaveClientSettings)),
     |packet, client_encoding| Ok(SelectCharacter::read(packet, client_encoding)?.map(ClientMessage::SelectCharacter)),
     |packet, _| Ok(SellItem::read(packet)?.map(ClientMessage::SellItem)),

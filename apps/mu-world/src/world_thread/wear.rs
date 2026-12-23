@@ -1,0 +1,223 @@
+//! Wears the equipment of connected players as time passes.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use content::WearSettings;
+use game::durability::{Blow, HitWear, HitWearError, WearRules, armor_blow_wear, weapon_blow_wear};
+use game::items::CatalogError;
+use game::{CombatAttributes, CountedHands, Dice, PlayerId};
+use protocol::Packet;
+use runtime::Outbox;
+use storage::StoredCharacter;
+use tracing::warn;
+
+use super::{Attachment, Client, Simulation};
+use crate::character_inventory::{CharacterInventory, SharedInventory};
+use crate::wear::item_durability;
+
+const SECOND: Duration = Duration::from_secs(1);
+
+/// What the world needs to wear one player's equipment.
+pub struct GearTracking {
+    pub(crate) inventory: SharedInventory,
+    pub(crate) character: Arc<StoredCharacter>,
+}
+
+// No durability moves while an operation or a settlement is reading the same rows.
+fn is_frozen(state: &CharacterInventory) -> bool {
+    state.wear.is_held() || state.pending.is_some() || state.economic_operation_is_pending()
+}
+
+fn lose(state: &mut CharacterInventory, slot: u8, points: u32, limit: u32) -> Option<(u8, u8)> {
+    let item = state.slots.get_mut(&slot)?;
+    let durability = &mut item.instance.durability;
+    let lost = state.wear.take_unit(item.id, durability, points, limit);
+    lost.then_some((slot, *durability))
+}
+
+fn bank(state: &mut CharacterInventory, wear: HitWear) {
+    if let Some(item) = state.slots.get(&wear.slot) {
+        let durability = item.instance.durability;
+        state.wear.bank(item.id, durability, wear.points, wear.limit);
+    }
+}
+
+fn apply_hit(state: &mut CharacterInventory, wear: Option<HitWear>, frozen: bool) -> Vec<(u8, u8)> {
+    let Some(wear) = wear else {
+        return Vec::new();
+    };
+    if frozen {
+        bank(state, wear);
+        return Vec::new();
+    }
+    lose(state, wear.slot, wear.points, wear.limit).into_iter().collect()
+}
+
+fn wear_second(rules: &WearRules, state: &mut CharacterInventory, safe_zone: bool) -> Vec<(u8, u8)> {
+    let equipped = |slot: u8| {
+        let item = state.slots.get(&slot)?;
+        let definition = state.catalog.validate_instance(&item.instance).ok()?;
+        Some(definition.client)
+    };
+    let due = state.wear.second(rules, safe_zone, equipped);
+    due.into_iter()
+        .filter_map(|slot| {
+            let item = state.slots.get_mut(&slot)?;
+            let durability = &mut item.instance.durability;
+            let lost = state.wear.wear_periodically(rules, item.id, durability);
+            lost.then_some((slot, *durability))
+        })
+        .collect()
+}
+
+fn announce(outbox: &Outbox, lost: &[(u8, u8)]) {
+    let packets: Result<Vec<_>, _> = lost
+        .iter()
+        .map(|&(slot, durability)| item_durability(slot, durability))
+        .collect();
+    match packets {
+        // A full outbox closes the connection on its own.
+        Ok(packets) => drop(outbox.push_all(packets)),
+        Err(error) => warn!(%error, "cannot send equipment wear"),
+    }
+}
+
+impl Simulation {
+    pub(super) fn track_gear(&mut self, player: PlayerId, gear: GearTracking) {
+        if self.clients.contains_key(&player) {
+            self.gear.insert(player, gear);
+        }
+    }
+
+    pub(super) fn wear_due_gear(&mut self) {
+        if self.now < self.wear_due {
+            return;
+        }
+        self.wear_due = self.now.saturating_add(SECOND);
+        let players: Vec<_> = self.gear.keys().copied().collect();
+        for player in players {
+            self.wear_with_time(player);
+        }
+    }
+
+    /// Wears the weapon behind each blow of this turn that dealt damage.
+    pub(super) fn wear_weapons(&mut self, blows: Vec<(PlayerId, u32)>) {
+        for (player, target_defense) in blows {
+            self.wear_weapon(player, target_defense);
+        }
+    }
+
+    fn wear_with_time(&mut self, player: PlayerId) {
+        let online = |client: &Client| matches!(client.attachment, Attachment::Online(_));
+        if !self.clients.get(&player).is_some_and(online) {
+            return;
+        }
+        let safe_zone = self.world.is_in_a_safe_zone(player);
+        self.change_gear(
+            player,
+            move |rules: &WearSettings, state: &mut CharacterInventory, _: &mut dyn Dice, frozen: bool| {
+                if frozen {
+                    return Ok(Vec::new());
+                }
+                Ok(wear_second(&rules.wear, state, safe_zone))
+            },
+        );
+    }
+
+    fn wear_weapon(&mut self, player: PlayerId, target_defense: u32) {
+        let counted = self
+            .clients
+            .get(&player)
+            .and_then(|client| client.combat.as_ref())
+            .map(|combat| combat.attributes().counted_hands);
+        let Some(counted) = counted else {
+            return;
+        };
+        self.change_gear(
+            player,
+            move |rules: &WearSettings, state: &mut CharacterInventory, dice: &mut dyn Dice, frozen: bool| {
+                let catalog = state.catalog.clone();
+                let equipment = state.equipment_items()?;
+                let blow = Blow {
+                    both_hands: counted == CountedHands::Both,
+                    target_defense,
+                };
+                let wear = weapon_blow_wear(&rules.wear, catalog.durability_rules(), &equipment, blow, dice)?;
+                Ok(apply_hit(state, wear, frozen))
+            },
+        );
+    }
+
+    /// Wears the piece hit by a monster; call it once for every hit that damaged, the lethal one included.
+    pub(super) fn wear_received_hit(&mut self, player: PlayerId, attacker_min_damage: u32) {
+        self.change_gear(
+            player,
+            move |rules: &WearSettings, state: &mut CharacterInventory, dice: &mut dyn Dice, frozen: bool| {
+                let catalog = state.catalog.clone();
+                let equipment = state.equipment_items()?;
+                let wear = armor_blow_wear(
+                    &rules.wear,
+                    catalog.durability_rules(),
+                    &equipment,
+                    attacker_min_damage,
+                    dice,
+                )?;
+                Ok(apply_hit(state, wear, frozen))
+            },
+        );
+    }
+
+    /// The inventory packet with the durability of this moment, for a player whose gear is tracked.
+    pub(super) fn worn_inventory(&self, player: PlayerId) -> Option<Packet> {
+        let state = self.gear.get(&player)?.inventory.state.lock().ok()?;
+        state
+            .packet()
+            .inspect_err(|error| warn!(%error, "cannot send the worn inventory"))
+            .ok()
+    }
+
+    // Changes the live durability, tells the player and recalculates what depends on it.
+    fn change_gear(&mut self, player: PlayerId, change: impl GearChange) {
+        let Some(gear) = self.gear.get(&player) else {
+            return;
+        };
+        let Some((lost, attributes)) = changed(gear, &mut self.dice, change) else {
+            return;
+        };
+        // A player cut off mid fight keeps wearing and sees it on return.
+        if let Some(connection) = self.clients.get(&player).and_then(Client::connection) {
+            announce(&connection.outbox, &lost);
+        }
+        match attributes {
+            Ok(attributes) => self.refit_player(player, attributes),
+            Err(error) => warn!(%error, "cannot recompute worn equipment"),
+        }
+    }
+}
+
+/// Lowers durability in a player's inventory and says which slots lost units.
+trait GearChange:
+    FnOnce(&WearSettings, &mut CharacterInventory, &mut dyn Dice, bool) -> Result<Vec<(u8, u8)>, HitWearError>
+{
+}
+
+impl<Change> GearChange for Change where
+    Change: FnOnce(&WearSettings, &mut CharacterInventory, &mut dyn Dice, bool) -> Result<Vec<(u8, u8)>, HitWearError>
+{
+}
+
+type Worn = (Vec<(u8, u8)>, Result<CombatAttributes, CatalogError>);
+
+// The lost units and the values that follow from them, read under the same lock.
+fn changed(gear: &GearTracking, dice: &mut dyn Dice, change: impl GearChange) -> Option<Worn> {
+    let rules = gear.inventory.rules.as_ref()?;
+    let mut state = gear.inventory.state.lock().ok()?;
+    let frozen = is_frozen(&state);
+    let lost = change(rules, &mut state, dice, frozen)
+        .inspect_err(|error| warn!(%error, "cannot wear equipment"))
+        .ok()
+        .filter(|lost| !lost.is_empty())?;
+    let attributes = state.combat_attributes(&gear.inventory.class, &gear.character);
+    Some((lost, attributes))
+}

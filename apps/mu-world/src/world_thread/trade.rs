@@ -558,7 +558,8 @@ impl Simulation {
         for (side, player) in players.into_iter().enumerate() {
             let mut packets = Vec::new();
             if let Some((inventory, zen)) = reservation.and_then(|reservation| reservation.restore[side].as_ref()) {
-                packets.push(inventory.clone());
+                // Wear goes on while the window is open, so the captured inventory may be old.
+                packets.push(self.worn_inventory(player).unwrap_or_else(|| inventory.clone()));
                 packets.extend(
                     (protocol::profiles::custom_1_02_09::game::ZenBalance { zen: *zen })
                         .write()

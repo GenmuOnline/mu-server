@@ -1,0 +1,26 @@
+# Wear and repair numbers of GameServer 1.02i (docs/specs/evidencia/etapa-4.md, F38–F43 and F110–F112).
+[wear]
+normal_weapon_limit = 564
+bow_limit = 780
+staff_limit = 1050
+armor_limit = 69
+periodic_limit = 564
+periodic_interval = 10
+shield_factor = 5
+armor_factors = [["dark_wizard", 3], ["dark_knight", 3], ["fairy_elf", 2], ["magic_gladiator", 7]]
+# Companions numbered 0 to 3, per point of damage.
+companion_wear = [
+    { multiplier = 3, divisors = [10, 10] },
+    { multiplier = 2, divisors = [10, 10] },
+    { multiplier = 1, divisors = [10, 10] },
+    { multiplier = 1, divisors = [20, 10] },
+]
+transformation_wear = { multiplier = 1, divisors = [50, 1] }
+
+[repair]
+price_cap = 1000000000
+broken_percent = 40
+self_surcharge_percent = 5
+self_minimum_level = 50
+# NPC classes whose window offers repair in the 1.02i client.
+repairers = [243, 246, 251]

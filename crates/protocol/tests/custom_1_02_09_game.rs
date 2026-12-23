@@ -12,10 +12,11 @@ use protocol::profiles::custom_1_02_09::game::{
     GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory, InventoryItem, ItemDurability, ItemRemoved,
     Keepalive, Life, Login, LoginResult, Mana, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow, NpcsAppear,
     NpcsAppearNpc, ObjectDied, ObjectsDisappear, ObjectsDisappearObject, PickUpItem, Ping, PingReply, PlayersAppear,
-    PlayersAppearPlayer, QuestState, QuestStateRequest, Respawn, SaveClientSettings, SelectCharacter, SellItem,
-    SellItemResult, ShopTax, TalkToNpc, TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation,
-    TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer,
-    TradeZenResult, UseItem, VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
+    PlayersAppearPlayer, QuestState, QuestStateRequest, RepairItem, RepairResult, Respawn, SaveClientSettings,
+    SelectCharacter, SellItem, SellItemResult, ShopTax, TalkToNpc, TradeAnswer, TradeAnswerResult, TradeCancel,
+    TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen,
+    TradeResult, TradeZenOffer, TradeZenResult, UseItem, VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest,
+    VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -1738,6 +1739,54 @@ fn quest_state_example_2_reads_as_its_value() {
 fn quest_state_example_2_writes_as_its_bytes() {
     let value = QuestState { count: 0 };
     assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x04, 0xa0, 0x00]);
+}
+
+#[test]
+fn repair_item_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x05, 0x34, 0x0c, 0x01]).unwrap();
+    assert_eq!(
+        RepairItem::read(&packet),
+        Ok(Some(RepairItem {
+            slot: 12,
+            from_inventory: 1
+        }))
+    );
+}
+
+#[test]
+fn repair_item_example_1_writes_as_its_bytes() {
+    let value = RepairItem {
+        slot: 12,
+        from_inventory: 1,
+    };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x05, 0x34, 0x0c, 0x01]);
+}
+
+#[test]
+fn repair_item_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x05, 0x34, 0x0c, 0x01]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::RepairItem(RepairItem {
+            slot: 12,
+            from_inventory: 1
+        })))
+    );
+}
+
+#[test]
+fn repair_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x08, 0x34, 0x00, 0x78, 0x56, 0x34, 0x12]).unwrap();
+    assert_eq!(RepairResult::read(&packet), Ok(Some(RepairResult { zen: 305419896 })));
+}
+
+#[test]
+fn repair_result_example_1_writes_as_its_bytes() {
+    let value = RepairResult { zen: 305419896 };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x08, 0x34, 0x00, 0x78, 0x56, 0x34, 0x12]
+    );
 }
 
 #[test]

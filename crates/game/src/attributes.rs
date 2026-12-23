@@ -315,9 +315,8 @@ impl Piece {
         }
     }
 
-    /// A bonus added by an option; broken items give none.
     fn special(&self, value: u32) -> u32 {
-        if self.durability == 0 { 0 } else { self.worn(value) }
+        option_bonus(self.durability, self.stats.max_durability, value)
     }
 
     fn additional_damage(&self) -> u32 {
@@ -375,6 +374,14 @@ impl Piece {
 enum DamageKind {
     Physical,
     Magic,
+}
+
+/// A bonus added by an option, as it counts at this durability; broken items give none.
+pub(crate) fn option_bonus(current: u8, maximum: u16, value: u32) -> u32 {
+    if current == 0 {
+        return 0;
+    }
+    value - value * wear_percent(current, maximum) / 100
 }
 
 /// The original f32 threshold for 30% of 50 lies just above 15, so 15 already incurs this loss.

@@ -21,8 +21,14 @@ impl Simulation {
             let mut results = Vec::new();
             let outcome = self.roll_blow(monster, player, &mut results);
             self.send_facts(results, None);
-            if let Some(Hit::Damaged { amount, .. }) = outcome {
-                self.take_blow(player, amount);
+            let Some(Hit::Damaged { amount, .. }) = outcome else {
+                continue;
+            };
+            self.take_blow(player, amount);
+            if amount > 0
+                && let Some(minimum) = self.world.monster_min_damage(monster)
+            {
+                self.wear_received_hit(player, minimum);
             }
         }
     }

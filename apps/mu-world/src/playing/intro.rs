@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::combat::{PlayerCombat, ag_word, resource_word};
 use crate::profile::direction_byte;
-use content::{ClassData, Generation};
+use content::{ClassData, Generation, WearSettings};
 use game::recovery::RecoveryRules;
 use game::{ClassCombat, experience_to_leave};
 use protocol::Packet;
@@ -14,6 +14,7 @@ use crate::world_thread::PlayerPosition;
 
 pub(super) struct EntryPackets {
     classes: Vec<ClassData>,
+    wear: Option<Arc<WearSettings>>,
     /// Absent in a world that declares no recovery.
     recovery: Option<Arc<RecoveryRules>>,
 }
@@ -22,6 +23,7 @@ impl EntryPackets {
     pub(super) fn new(generation: &Generation) -> Self {
         Self {
             classes: generation.classes.clone(),
+            wear: generation.wear.clone().map(Arc::new),
             recovery: generation.game_rules().recovery.clone().map(Arc::new),
         }
     }
@@ -33,6 +35,10 @@ impl EntryPackets {
     pub(super) fn class_combat(&self, class: &str) -> Option<ClassCombat> {
         let data = self.classes.iter().find(|data| data.key.0 == class)?;
         data.class_combat()
+    }
+
+    pub(super) fn wear_rules(&self) -> Option<Arc<WearSettings>> {
+        self.wear.clone()
     }
 
     pub(super) fn write(

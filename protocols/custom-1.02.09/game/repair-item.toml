@@ -1,0 +1,25 @@
+message = "RepairItem"
+direction = "client-to-server"
+header = "C1"
+code = 0x34
+encrypted = true
+exact_length = true
+status = "inferred"
+sent_when = "El jugador pide reparar una pieza o todo lo que lleva."
+effect = "El lugar es absoluto, de 0 a 75, o 255 para reparar todo; de 76 a 254 no hay respuesta. El segundo byte vale 1 cuando repara sin un NPC."
+evidence = ["GameServer integrado 7253ea15 protocol.cpp CGModifyRequestItem", "docs/specs/evidencia/etapa-4.md P27 y F42"]
+
+[[field]]
+at = 3
+type = "u8"
+name = "slot"
+
+[[field]]
+at = 4
+type = "u8"
+name = "from_inventory"
+
+[[example]]
+source = "Ejemplo construido desde los campos leídos, antes del cifrado; no es una captura."
+bytes = "C1 05 34 0C 01"
+value = { slot = 12, from_inventory = 1 }

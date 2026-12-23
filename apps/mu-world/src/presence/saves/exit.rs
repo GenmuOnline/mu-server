@@ -92,6 +92,9 @@ impl Presence {
         if !self.settle_trip(played, token, checkpoint).await? {
             return Ok(None);
         }
+        if !played.progress.stale.is_completed() {
+            self.flush_wear_locked(played, token, checkpoint).await?;
+        }
         let writes = match self.settle_deaths(played, token).await {
             Settlement::Done => true,
             Settlement::Unpaid => false,

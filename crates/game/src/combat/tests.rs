@@ -569,3 +569,26 @@ fn a_range_wider_than_the_dice_names_its_hand() {
     };
     assert_eq!(refused_without_rolling(&attacker(1, 42, damage)), expected);
 }
+
+#[test]
+fn a_blow_only_the_floor_saves_has_no_base_damage() {
+    let mut dice = Scripted::new([(42, 3), (4, 0), (4, 0)]);
+    let outcome = swing(
+        &attacker(1, 42, unarmed()),
+        defender(BULL_FIGHTER_EVASION, BULL_FIGHTER_DEFENSE),
+        &mut dice,
+    );
+    assert_eq!((outcome.hit, outcome.base_damaged), (damaged(1), false));
+}
+
+#[test]
+fn a_blow_reduced_to_nothing_keeps_its_base_damage() {
+    // A lucky hit with one point over the defense, of which a fifth is nothing.
+    let mut dice = Scripted::new([(100, 2), (4, 0), (4, 3)]);
+    let outcome = swing(
+        &attacker(1, 5, unarmed()),
+        defender(BULL_FIGHTER_EVASION, BULL_FIGHTER_DEFENSE),
+        &mut dice,
+    );
+    assert_eq!((outcome.hit, outcome.base_damaged), (damaged(0), true));
+}

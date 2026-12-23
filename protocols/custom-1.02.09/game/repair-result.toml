@@ -1,0 +1,24 @@
+message = "RepairResult"
+direction = "server-to-client"
+header = "C1"
+code = 0x34
+exact_length = true
+status = "inferred"
+sent_when = "El servidor resuelve la reparación de una pieza."
+effect = "El Zen que queda, con el byte menor primero. Cero indica que esa pieza no se reparó. El byte 3 es relleno."
+evidence = ["GameServer integrado 7253ea15 protocol.cpp ItemDurRepaire y gs_protocol.h PMSG_ITEMDURREPAIR_RESULT", "docs/specs/evidencia/etapa-4.md P28 y F42"]
+
+[[field]]
+at = 3
+type = "const"
+value = 0
+
+[[field]]
+at = 4
+type = "u32-le"
+name = "zen"
+
+[[example]]
+source = "Ejemplo construido desde los campos leídos; no es una captura."
+bytes = "C1 08 34 00 78 56 34 12"
+value = { zen = 305419896 }

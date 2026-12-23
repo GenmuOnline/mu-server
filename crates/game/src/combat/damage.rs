@@ -153,14 +153,15 @@ impl Attacker {
         damage.check_boosted(highest.max(u64::from(self.level / 10).max(1)))
     }
 
-    /// Rolls wings, the formula's dice, and applies defense, floor and boosts.
-    pub(super) fn land(&self, landing: Landing, dice: &mut dyn Dice) -> Result<(Hit, f32), DamageError> {
+    /// Rolls wings and dice; returns the hit, whether it beat the defense and the life left.
+    pub(super) fn land(&self, landing: Landing, dice: &mut dyn Dice) -> Result<(Hit, bool, f32), DamageError> {
         // The original compares with "not above", one roll in a hundred more than the rate.
         let rate = self.damage.ignore_defense_rate;
         let ignored_defense = rate > 0 && dice.roll(PERCENT) <= rate.into();
         let rolled = self.roll_formula(landing.spell, dice);
         let defense = if ignored_defense { 0 } else { landing.defense };
         let mut damage = rolled.damage - i64::from(defense) + i64::from(rolled.bonus);
+        let base_damaged = damage > 0;
         if landing.reduced {
             damage = damage * REDUCED_PERCENT / 100;
         }
@@ -172,7 +173,7 @@ impl Attacker {
             excellent: matches!(rolled.peak, Some(Peak::Excellent)),
             ignored_defense,
         };
-        Ok((hit, life_left))
+        Ok((hit, base_damaged, life_left))
     }
 
     /// Magic damage only for a skill cast by a class that has it; anyone else swings.

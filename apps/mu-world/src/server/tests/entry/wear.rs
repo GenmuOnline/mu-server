@@ -1,0 +1,170 @@
+use std::net::SocketAddr;
+
+use protocol::Packet;
+use sqlx::PgPool;
+use tokio::time::timeout;
+
+use super::reentry::{expect_lumen, select_knight};
+use super::wire::Wire;
+use super::{WAIT, login, receive, send, start};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+const REFUSED: [u8; 8] = [0xc1, 8, 0x34, 0, 0, 0, 0, 0];
+const ZEN: i64 = 1_000_000;
+
+#[sqlx::test]
+async fn a_fallen_character_cannot_spend_on_self_repair(pool: PgPool) -> TestResult {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut client = armed(&pool, address).await?;
+    let death = server.presence.active_death_for_test().await;
+    let charges = death.hold_charges_for_test().await;
+    death.die_for_test();
+
+    assert_eq!(self_repair(&mut client).await?.as_bytes(), REFUSED);
+    assert_eq!(stored(&pool).await?, (ZEN, 12));
+
+    drop(charges);
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_repair_is_refused_while_another_writer_holds_the_inventory(pool: PgPool) -> TestResult {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut client = armed(&pool, address).await?;
+    let inventory = server.presence.active_inventory_for_test().await;
+    let held = inventory.hold().await;
+
+    assert_eq!(self_repair(&mut client).await?.as_bytes(), REFUSED);
+    assert_eq!(stored(&pool).await?, (ZEN, 12));
+
+    drop(held);
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_death_charge_does_not_take_twice_the_wear_of_a_save_that_lost_its_answer(pool: PgPool) -> TestResult {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let client = armed(&pool, address).await?;
+    server.presence.set_live_zen_for_test(1_000_000).await;
+    server.presence.wear_weapon_for_test().await;
+    // The row already holds the unit, but this session never heard so.
+    set_durability(&pool, 11).await?;
+
+    server.presence.active_death_for_test().await.die_for_test();
+    timeout(WAIT, async {
+        while stored(&pool).await?.0 == ZEN {
+            tokio::task::yield_now().await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await??;
+    let inventory = server.presence.active_inventory_for_test().await;
+    drop(inventory.hold().await);
+    assert_eq!(server.presence.weapon_durability_for_test().await, 11);
+
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn wear_refused_for_a_rotated_token_is_saved_under_the_current_one(pool: PgPool) -> TestResult {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let client = armed(&pool, address).await?;
+    server.presence.wear_weapon_for_test().await;
+    sqlx::raw_sql(
+        "CREATE TABLE current_token AS SELECT token FROM account_sessions;
+         UPDATE account_sessions SET token = gen_random_uuid();",
+    )
+    .execute(&pool)
+    .await?;
+    assert!(!server.presence.flush_active_wear_for_test().await);
+    assert_eq!(stored(&pool).await?.1, 12);
+
+    sqlx::query("UPDATE account_sessions SET token = (SELECT token FROM current_token)")
+        .execute(&pool)
+        .await?;
+    assert!(server.presence.flush_active_wear_for_test().await);
+    assert_eq!(stored(&pool).await?.1, 11);
+
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn wear_refused_for_changed_rows_is_saved_over_what_they_hold(pool: PgPool) -> TestResult {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let client = armed(&pool, address).await?;
+    server.presence.wear_weapon_for_test().await;
+    set_durability(&pool, 15).await?;
+
+    assert!(!server.presence.flush_active_wear_for_test().await);
+    assert!(server.presence.flush_active_wear_for_test().await);
+    assert_eq!(stored(&pool).await?.1, 14);
+
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+/// A level 50 knight in the world with a damaged axe in hand.
+async fn armed(pool: &PgPool, address: SocketAddr) -> Result<Wire, Box<dyn std::error::Error>> {
+    let mut client = login(address, "Player", 1).await;
+    send(&mut client, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(&mut client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    sqlx::query("UPDATE characters SET level = 50, strength = 100, zen = $1 WHERE name = 'Knight'")
+        .bind(ZEN)
+        .execute(pool)
+        .await?;
+    // Creation already puts an axe in hand, so the test adjusts that one.
+    let axe = sqlx::query(
+        "UPDATE items SET level = 0, durability = 12
+         WHERE location = 'equipment' AND slot = 0 AND definition = 'small_axe'
+           AND character_id = (SELECT id FROM characters WHERE name = 'Knight')",
+    )
+    .execute(pool)
+    .await?;
+    assert_eq!(axe.rows_affected(), 1);
+    select_knight(&mut client).await?;
+    expect_lumen(&mut client).await;
+    Ok(client)
+}
+
+async fn self_repair(client: &mut Wire) -> Result<Packet, protocol::PacketError> {
+    send(client, Packet::encrypted_short(0x34, &[0, 1])?).await;
+    loop {
+        let packet = receive(client).await;
+        if packet.code() == 0x34 {
+            return Ok(packet);
+        }
+    }
+}
+
+async fn set_durability(pool: &PgPool, units: i32) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE items SET durability = $1")
+        .bind(units)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Carried Zen and durability of the axe.
+async fn stored(pool: &PgPool) -> Result<(i64, i32), sqlx::Error> {
+    sqlx::query_as(
+        "SELECT c.zen, i.durability::int4 FROM characters c JOIN items i ON i.character_id = c.id
+         WHERE c.name = 'Knight'",
+    )
+    .fetch_one(pool)
+    .await
+}

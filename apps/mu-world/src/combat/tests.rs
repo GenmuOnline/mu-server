@@ -155,3 +155,15 @@ fn recalculating_an_oversized_ag_maximum_announces_the_packet_limit() {
     assert_eq!(bytes(&packets), [[0xc1, 8, 0x27, 0xfe, 0, 20, 0xff, 0xff]]);
     assert_eq!(combat.ag(), 12);
 }
+
+#[test]
+fn a_change_of_equipment_after_a_lethal_hit_keeps_the_character_fallen() {
+    let mut combat = PlayerCombat::entering(with_maxima(110.0, 20.0, 25), 110.0, 20.0);
+    assert!(combat.damage(500));
+
+    combat.refit(with_maxima(90.0, 20.0, 25)).unwrap();
+
+    assert_eq!(combat.life(), 0.0);
+    combat.revive();
+    assert_eq!(combat.life(), 90.0);
+}

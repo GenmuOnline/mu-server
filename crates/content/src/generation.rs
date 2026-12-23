@@ -19,7 +19,7 @@ use crate::profile::{
 };
 use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
-use crate::{npcs, shops, spawns};
+use crate::{WearSettings, npcs, shops, spawns, wear};
 
 /// The catalog and its resolved loot rules must change together.
 #[doc = "\n```compile_fail,E0616\nfn replace(a: &mut content::Generation, b: content::Generation) { a.items = b.items; }\n```"]
@@ -54,6 +54,8 @@ pub struct Generation {
     game_rules: GameRules,
     /// Character creation rules.
     pub characters: CharacterRules,
+    /// Wear and repair numbers, absent in a generation without them.
+    pub wear: Option<WearSettings>,
 }
 
 /// Rules for creating characters on an account.
@@ -174,6 +176,7 @@ pub fn load_for_database(
         characters: load_characters(&content)?,
         vip,
         game_rules,
+        wear: wear::load(&content)?,
     };
     if let Some((source, settings)) = settings {
         generation.apply_settings(&source, max_step_milliseconds, settings)?;

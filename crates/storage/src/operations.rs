@@ -91,6 +91,12 @@ pub enum InventoryChange {
         account: AccountId,
         expected: SaveVersion,
     },
+    /// Like `CheckVersion`, but also advances it so a delayed save of the old state is stale.
+    AdvanceVersion {
+        character: CharacterId,
+        account: AccountId,
+        expected: SaveVersion,
+    },
     CheckItem(ItemExpectation),
     Move(ItemMove),
     Create {
@@ -278,6 +284,14 @@ pub(crate) async fn lock_operation(connection: &mut PgConnection, id: OperationI
     .await
     .map_err(|error| classify("lock_item_operation", &error))?;
     Ok(())
+}
+
+pub(crate) async fn resolve_command(
+    connection: &mut PgConnection,
+    operation: &InventoryOperation,
+) -> Result<InventoryRecovery, StorageError> {
+    let command = command::encode(operation)?;
+    resolve(connection, operation.id, &command).await
 }
 
 async fn resolve(

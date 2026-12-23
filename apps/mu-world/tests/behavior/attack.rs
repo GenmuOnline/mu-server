@@ -5,6 +5,8 @@ use std::time::Duration;
 use protocol::Packet;
 use sqlx::PgPool;
 
+use crate::characters::Generation;
+use crate::inventory::request;
 use crate::login::{greet, start};
 use crate::program::Running;
 use crate::support::{Client, WAIT, database_of};
@@ -278,4 +280,128 @@ async fn a_limiting_world_drops_the_third_swing_even_after_returning(pool: PgPoo
     arrivals(&mut returned.client).await;
     returned.client.send(attack(0xd7, fight.monster, ACTION, EAST)).await;
     returned.client.expect_silence(Duration::from_millis(150)).await;
+}
+
+/// A generation where any damaging blow costs the weapon one unit of durability.
+fn brittle_weapons(label: &str) -> Generation {
+    let generation = Generation::copy(label);
+    let shipped = include_str!("../../../../generations/season-1/content/wear.toml");
+    let brittle = shipped.replacen("normal_weapon_limit = 564", "normal_weapon_limit = 0", 1);
+    generation.write("content/wear.toml", &brittle);
+    generation
+}
+
+#[sqlx::test]
+async fn a_damaging_blow_wears_the_axe_and_moving_it_saves_the_wear(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("UPDATE characters SET strength = 100 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'equipment', 0, 'small_axe', 0, 18 FROM characters WHERE name = 'Knight'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    still_monster(&pool).await;
+    let generation = brittle_weapons("weapon-wear");
+    let running = start(&pool, "weapon-wear", "", |config| generation.apply(config)).await;
+    let mut knight = Player::login(&running, "Player", false).await;
+    knight.select("Knight").await;
+    assert_eq!(knight.client.receive().await.code(), 0xf3);
+    let inventory = knight.client.receive().await;
+    let axe: [u8; 7] = inventory.as_bytes()[7..14].try_into().unwrap();
+    let monster = loop {
+        let packet = knight.client.receive().await;
+        if packet.code() == 0x13 {
+            break [packet.as_bytes()[5] & 0x7f, packet.as_bytes()[6]];
+        }
+    };
+
+    // Several swings, so that at least one connects.
+    let swing = || attack(0xd7, monster, ACTION, EAST);
+    knight
+        .client
+        .send_sequence([swing(), swing(), swing(), swing(), swing()])
+        .await;
+    let first = next(&mut knight.client, 0x2a).await;
+    assert_eq!(first.as_bytes(), [0xc1, 6, 0x2a, 0, 17, 0]);
+
+    request(&mut knight.client, 0, 12, axe).await;
+    let mut seen = 17;
+    loop {
+        let packet = knight.client.receive().await;
+        match packet.code() {
+            0x2a => seen = i32::from(packet.as_bytes()[4]),
+            0x24 => break,
+            _ => {}
+        }
+    }
+    let stored: i32 = sqlx::query_scalar("SELECT durability::int4 FROM items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, seen);
+}
+
+/// A Budge Dragon beside the knight that strikes often, rarely misses and always rolls ten.
+async fn tireless_monster(pool: &PgPool) {
+    still_monster(pool).await;
+    let database = database_of(pool).await;
+    let catalog = database.population("season-1", None).await.unwrap().unwrap();
+    let mut monsters = catalog.monsters.clone();
+    for (field, value) in [
+        (r#""attribute": ?\d+"#, r#""attribute":2"#),
+        (r#""damage": ?\[[^\]]*\]"#, r#""damage":[10,10]"#),
+        (r#""accuracy": ?\d+"#, r#""accuracy":1000"#),
+        (r#""attack_milliseconds": ?\d+"#, r#""attack_milliseconds":200"#),
+    ] {
+        let field = regex::Regex::new(field).unwrap();
+        monsters = field.replace_all(&monsters, value).into_owned();
+    }
+    let published = database
+        .publish_population("season-1", catalog.revision, &monsters, &catalog.rows)
+        .await
+        .unwrap();
+    assert_eq!(published, Some(catalog.revision + 1));
+}
+
+#[sqlx::test]
+async fn blows_that_take_no_life_leave_the_armor_alone(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    // Sixty agility and the small shield give ten defense, exactly the monster's roll.
+    sqlx::query("UPDATE characters SET strength = 100, agility = 60 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'equipment', 1, 'small_shield', 0, 22 FROM characters WHERE name = 'Knight'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    tireless_monster(&pool).await;
+    let generation = Generation::copy("harmless-blows");
+    let shipped = include_str!("../../../../generations/season-1/content/wear.toml");
+    generation.write(
+        "content/wear.toml",
+        &shipped.replacen("armor_limit = 69", "armor_limit = 0", 1),
+    );
+    let running = start(&pool, "harmless-blows", "", |config| generation.apply(config)).await;
+    let mut knight = Player::login(&running, "Player", false).await;
+    knight.select("Knight").await;
+
+    // Each blow picks the shield two times in seven, so thirty cannot all spare it by chance.
+    let mut blows = 0;
+    while blows < 30 {
+        let packet = knight.client.receive().await;
+        assert_ne!(packet.code(), 0x2a, "a harmless blow wore the shield");
+        if packet.code() == 0x26 && packet.as_bytes()[3] == 0xff {
+            assert_eq!(packet.as_bytes(), [0xc1, 7, 0x26, 0xff, 0, 110, 0]);
+            blows += 1;
+        }
+    }
 }

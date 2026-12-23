@@ -398,7 +398,8 @@ impl GameSession {
             | ClientMessage::PickUpItem(_)
             | ClientMessage::BuyItem(_)
             | ClientMessage::SellItem(_)
-            | ClientMessage::UseItem(_)) => self.item_request(message).await,
+            | ClientMessage::UseItem(_)
+            | ClientMessage::RepairItem(_)) => self.item_request(message).await,
             message @ (ClientMessage::TradeInvite(_)
             | ClientMessage::TradeAnswer(_)
             | ClientMessage::TradeCancel(_)
@@ -738,11 +739,17 @@ impl GameSession {
         presence.use_item(request, rules, slot.index(), open).await
     }
 
+    async fn repair_request(&self, request: game::RepairItem) -> Flow {
+        let (State::LoggedIn(presence, _, Some(_)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        let _request = presence.handling_character_request();
+        let open = self.services.presence.economy_open() && self.exit.deadline().is_none();
+        presence.repair_request(request, slot.index(), open).await
+    }
+
     async fn item_request(&self, message: ClientMessage) -> Flow {
         match message {
-            ClientMessage::MoveItem(request) if request.source_container == 2 || request.target_container == 2 => {
-                self.vault_item_move(request).await
-            }
             ClientMessage::MoveItem(request) => self.move_item(request).await,
             ClientMessage::DropItem(request) => self.drop_ground_item(request).await,
             ClientMessage::UseItem(request) => self.use_item(request).await,
@@ -755,11 +762,15 @@ impl GameSession {
                 self.shop_request(crate::presence::shop::ShopRequest::Sell(request.slot))
                     .await
             }
+            ClientMessage::RepairItem(request) => self.repair_request(request).await,
             _ => Flow::Close(CloseReason::BadPacket),
         }
     }
 
     async fn move_item(&self, request: game::MoveItem) -> Flow {
+        if request.source_container == 2 || request.target_container == 2 {
+            return self.vault_item_move(request).await;
+        }
         if request.source_container == 0 && request.target_container == 1 {
             return self.trade_item(request).await;
         }
