@@ -1120,13 +1120,7 @@ async fn a_player_receives_the_walk_of_a_wandering_monster() {
     let appearance = read_bytes(&mut socket, 21).await;
     assert_eq!(&appearance[..4], &[0xc2, 0, 21, 0x13]);
 
-    // The world rolls its own dice: a minute of decisions all but surely includes a walk.
-    for beat in 1..=120 {
-        server
-            .world
-            .send(ToWorld::Time(Duration::from_millis(500 * beat)))
-            .unwrap();
-    }
+    send_decision_pulses(&server, 1);
 
     let walk = read_bytes(&mut socket, 8).await;
     let target = Cell { x: walk[5], y: walk[6] };
@@ -1168,12 +1162,11 @@ async fn next_packet(socket: &mut TcpStream) -> Vec<u8> {
     packet
 }
 
-fn minutes_of_decisions(server: &Server, from: u64) {
+// The world rolls its own dice, so give the viewers a minute of chances to see a walk.
+fn send_decision_pulses(server: &Server, from: u64) {
     for beat in from..from + 120 {
-        server
-            .world
-            .send(ToWorld::Time(Duration::from_millis(500 * beat)))
-            .unwrap();
+        let now = Duration::from_millis(500 * beat);
+        assert_eq!(server.world.send(ToWorld::Time(now)), Ok(()));
     }
 }
 
@@ -1185,13 +1178,12 @@ async fn a_monster_does_not_start_a_walk_while_its_only_screen_is_disconnected()
     let appearance = next_packet(&mut socket).await;
     assert!(server.world.detach(player).await.is_some());
 
-    // The world rolls its own dice: a minute of watched decisions would all but surely move it.
-    minutes_of_decisions(&server, 1);
+    send_decision_pulses(&server, 1);
     let (mut returned, outbox) = server.connect().await;
     assert!(server.world.reattach(player, 1, outbox, |_, _| true).await.is_some());
 
     assert_eq!(next_packet(&mut returned).await, appearance);
-    minutes_of_decisions(&server, 121);
+    send_decision_pulses(&server, 121);
     assert_eq!(next_packet(&mut returned).await[..5], [0xc1, 8, 0xd3, 0, 1]);
     server.stop().await;
 }
@@ -1212,7 +1204,7 @@ async fn the_twenty_first_screen_receives_walks_after_the_first_twenty_disconnec
         assert!(server.world.detach(*player).await.is_some());
     }
 
-    minutes_of_decisions(&server, 1);
+    send_decision_pulses(&server, 1);
 
     let walk = loop {
         let packet = next_packet(&mut last).await;
