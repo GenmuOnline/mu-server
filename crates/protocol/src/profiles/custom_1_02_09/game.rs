@@ -937,6 +937,59 @@ fn read_inventory_item(reader: &Reader, base: usize) -> Result<InventoryItem, Re
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemDurability {
+    pub slot: u8,
+    pub durability: u8,
+    pub flag: u8,
+}
+
+impl ItemDurability {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("ItemDurability", Kind::C1, 6, 0x2a, None);
+        writer.u8(3, self.slot);
+        writer.u8(4, self.durability);
+        writer.u8(5, self.flag);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x2a, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "ItemDurability", 6)?;
+        let slot = reader.u8(3);
+        let durability = reader.u8(4);
+        let flag = reader.u8(5);
+        Ok(Some(Self { slot, durability, flag }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemRemoved {
+    pub slot: u8,
+    pub flag: u8,
+}
+
+impl ItemRemoved {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("ItemRemoved", Kind::C1, 5, 0x28, None);
+        writer.u8(3, self.slot);
+        writer.u8(4, self.flag);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x28, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "ItemRemoved", 5)?;
+        let slot = reader.u8(3);
+        let flag = reader.u8(4);
+        Ok(Some(Self { slot, flag }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keepalive {
     pub tick: u32,
     pub attack_speed: u16,
@@ -2049,6 +2102,34 @@ impl TradeZenResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UseItem {
+    pub slot: u8,
+    pub target: u8,
+    pub use_kind: u8,
+}
+
+impl UseItem {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("UseItem", Kind::C3, 6, 0x26, None);
+        writer.u8(3, self.slot);
+        writer.u8(4, self.target);
+        writer.u8(5, self.use_kind);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x26, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "UseItem", 6)?;
+        let slot = reader.u8(3);
+        let target = reader.u8(4);
+        let use_kind = reader.u8(5);
+        Ok(Some(Self { slot, target, use_kind }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VaultClosed;
 
 impl VaultClosed {
@@ -2179,6 +2260,7 @@ pub enum ClientMessage {
     TradeConfirm(TradeConfirm),
     TradeInvite(TradeInvite),
     TradeZenOffer(TradeZenOffer),
+    UseItem(UseItem),
     VaultPinAction(VaultPinAction),
     VaultZenRequest(VaultZenRequest),
     Walk(Walk),
@@ -2186,7 +2268,7 @@ pub enum ClientMessage {
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 29] = [
+const CLIENT_READERS: [ClientReader; 30] = [
     |packet, _| Ok(ActionRequest::read(packet)?.map(ClientMessage::ActionRequest)),
     |packet, _| Ok(Attack::read(packet)?.map(ClientMessage::Attack)),
     |packet, _| Ok(BuyItem::read(packet)?.map(ClientMessage::BuyItem)),
@@ -2218,6 +2300,7 @@ const CLIENT_READERS: [ClientReader; 29] = [
     |packet, _| Ok(TradeConfirm::read(packet)?.map(ClientMessage::TradeConfirm)),
     |packet, _| Ok(TradeInvite::read(packet)?.map(ClientMessage::TradeInvite)),
     |packet, _| Ok(TradeZenOffer::read(packet)?.map(ClientMessage::TradeZenOffer)),
+    |packet, _| Ok(UseItem::read(packet)?.map(ClientMessage::UseItem)),
     |packet, _| {
         if wire::is(packet, Kind::C3, 0x83, None) {
             return Ok(Some(ClientMessage::VaultPinAction(VaultPinAction::read(packet)?)));

@@ -9,13 +9,13 @@ use protocol::profiles::custom_1_02_09::game::{
     CharacterListRequest, ClientMessage, ClientSettings, CloseRequest, CloseResult, CloseShop, CloseVault,
     ContainerItems, ContainerItemsItem, CreateCharacter, CreateCharacterResult, DeleteCharacter, DeleteCharacterResult,
     DropItem, DropItemResult, EnterWorld, EquipmentShown, GroundItemsAppear, GroundItemsAppearItem,
-    GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory, InventoryItem, Keepalive, Life, Login,
-    LoginResult, Mana, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow, NpcsAppear, NpcsAppearNpc, ObjectDied,
-    ObjectsDisappear, ObjectsDisappearObject, PickUpItem, Ping, PingReply, PlayersAppear, PlayersAppearPlayer,
-    QuestState, QuestStateRequest, SaveClientSettings, SelectCharacter, SellItem, SellItemResult, ShopTax, TalkToNpc,
-    TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite,
-    TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, VaultClosed,
-    VaultPinAction, VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
+    GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory, InventoryItem, ItemDurability, ItemRemoved,
+    Keepalive, Life, Login, LoginResult, Mana, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow, NpcsAppear,
+    NpcsAppearNpc, ObjectDied, ObjectsDisappear, ObjectsDisappearObject, PickUpItem, Ping, PingReply, PlayersAppear,
+    PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings, SelectCharacter, SellItem, SellItemResult,
+    ShopTax, TalkToNpc, TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation,
+    TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, UseItem,
+    VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -890,6 +890,64 @@ fn inventory_example_2_writes_as_its_bytes() {
             0xc4, 0x00, 0x0e, 0xf3, 0x10, 0x01, 0x00, 0x10, 0xef, 0x73, 0x40, 0x00, 0x00, 0x00
         ]
     );
+}
+
+#[test]
+fn item_durability_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x06, 0x2a, 0x0a, 0x32, 0x00]).unwrap();
+    assert_eq!(
+        ItemDurability::read(&packet),
+        Ok(Some(ItemDurability {
+            slot: 10,
+            durability: 50,
+            flag: 0
+        }))
+    );
+}
+
+#[test]
+fn item_durability_example_1_writes_as_its_bytes() {
+    let value = ItemDurability {
+        slot: 10,
+        durability: 50,
+        flag: 0,
+    };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x06, 0x2a, 0x0a, 0x32, 0x00]);
+}
+
+#[test]
+fn item_durability_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x06, 0x2a, 0x2a, 0xfe, 0x01]).unwrap();
+    assert_eq!(
+        ItemDurability::read(&packet),
+        Ok(Some(ItemDurability {
+            slot: 42,
+            durability: 254,
+            flag: 1
+        }))
+    );
+}
+
+#[test]
+fn item_durability_example_2_writes_as_its_bytes() {
+    let value = ItemDurability {
+        slot: 42,
+        durability: 254,
+        flag: 1,
+    };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x06, 0x2a, 0x2a, 0xfe, 0x01]);
+}
+
+#[test]
+fn item_removed_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0x28, 0x2a, 0x01]).unwrap();
+    assert_eq!(ItemRemoved::read(&packet), Ok(Some(ItemRemoved { slot: 42, flag: 1 })));
+}
+
+#[test]
+fn item_removed_example_1_writes_as_its_bytes() {
+    let value = ItemRemoved { slot: 42, flag: 1 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0x28, 0x2a, 0x01]);
 }
 
 #[test]
@@ -2121,6 +2179,42 @@ fn trade_zen_result_example_1_reads_as_its_value() {
 fn trade_zen_result_example_1_writes_as_its_bytes() {
     let value = TradeZenResult;
     assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x04, 0x3a, 0x01]);
+}
+
+#[test]
+fn use_item_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x06, 0x26, 0x2a, 0x00, 0x00]).unwrap();
+    assert_eq!(
+        UseItem::read(&packet),
+        Ok(Some(UseItem {
+            slot: 42,
+            target: 0,
+            use_kind: 0
+        }))
+    );
+}
+
+#[test]
+fn use_item_example_1_writes_as_its_bytes() {
+    let value = UseItem {
+        slot: 42,
+        target: 0,
+        use_kind: 0,
+    };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x06, 0x26, 0x2a, 0x00, 0x00]);
+}
+
+#[test]
+fn use_item_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x06, 0x26, 0x2a, 0x00, 0x00]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::UseItem(UseItem {
+            slot: 42,
+            target: 0,
+            use_kind: 0
+        })))
+    );
 }
 
 #[test]
