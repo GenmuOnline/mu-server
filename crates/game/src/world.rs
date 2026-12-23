@@ -237,6 +237,7 @@ impl World {
                 cell: arrival.cell,
                 facing: arrival.facing,
                 walk: Walk::default(),
+                connected: true,
             },
             facts,
         );
@@ -298,20 +299,13 @@ impl World {
     /// Advances due steps, lets monsters in view wander and reports what players see.
     pub fn advance(&mut self, now: Duration, dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
         let pulses = self.due_pulses(now);
-        // A decision due before the monsters' step runs before it, and otherwise last.
-        let early = pulses
-            .step
-            .zip(pulses.decision)
-            .is_some_and(|(step, decision)| decision < step);
         if let Some(beat) = pulses.step {
             self.advance_players(beat.saturating_sub(Duration::from_nanos(1)), facts);
-            if early {
-                self.decide_monsters(now, dice, facts);
-            }
             self.step_monsters((beat, now), facts);
         }
         self.advance_players(now, facts);
-        if pulses.decision.is_some() && !early {
+        // A decision looks at the views as they stand when it runs, so every step comes first.
+        if pulses.decision {
             self.decide_monsters(now, dice, facts);
         }
     }
@@ -489,6 +483,8 @@ struct Player {
     cell: Cell,
     facing: Direction,
     walk: Walk,
+    /// False while a character outlives its connection.
+    connected: bool,
 }
 
 struct Map {
@@ -552,7 +548,7 @@ impl Map {
             self.due.remove(&(due, id));
         }
         self.grid.remove(player.cell, id);
-        self.release_view(id, std::mem::take(&mut player.view));
+        self.release_view(id, std::mem::take(&mut player.view), player.connected);
         for observer in self.nearby_players(id, player.cell) {
             if !self.players[observer].view.contains(Subject::Player(id)) {
                 continue;

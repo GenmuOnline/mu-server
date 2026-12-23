@@ -27,25 +27,23 @@ impl Wandering {
     }
 }
 
-/// The beats of the two pulses that are due, which only order and drop the work.
+/// Which pulses are due, with the beat that orders the steps.
 #[derive(Default)]
 pub(super) struct Beats {
     pub(super) step: Option<Duration>,
-    pub(super) decision: Option<Duration>,
+    pub(super) decision: bool,
 }
 
 /// What one decision pulse works with.
 struct Turn<'a> {
-    /// The moment the pulse ran, which steps are measured from.
+    /// The moment the pulse ran, which waits and steps are measured from.
     now: Duration,
-    /// The decision beat closest to it, which waits are measured from.
-    at: Duration,
     rules: MonsterRules,
     dice: &'a mut dyn Dice,
     facts: &'a mut Vec<Fact>,
 }
 
-/// A timer on the world's clock that drops the beats it missed.
+/// A timer on the world's clock that drops what it missed.
 struct Pulse {
     period: Duration,
     next: Duration,
@@ -56,13 +54,6 @@ impl Pulse {
         Self { period, next: period }
     }
 
-    /// The beat closest to `now`, so a turn a few milliseconds off keeps its place on the pulse.
-    fn nearest(&self, now: Duration) -> Duration {
-        let late = now.saturating_add(self.period / 2);
-        let past = late.as_nanos().checked_rem(self.period.as_nanos()).unwrap_or(0);
-        late.saturating_sub(Duration::from_nanos(u64::try_from(past).unwrap_or(0)))
-    }
-
     /// The latest beat up to `now` that has not run yet.
     fn due(&mut self, now: Duration) -> Option<Duration> {
         let behind = now.checked_sub(self.next)?;
@@ -70,6 +61,15 @@ impl Pulse {
         let beat = now.saturating_sub(Duration::from_nanos(u64::try_from(late).ok()?));
         self.next = beat.saturating_add(self.period);
         Some(beat)
+    }
+
+    /// Whether a whole period has passed; the next one counts from `now`, not from a fixed grid.
+    fn rearm(&mut self, now: Duration) -> bool {
+        let due = now >= self.next;
+        if due {
+            self.next = now.saturating_add(self.period);
+        }
+        due
     }
 }
 
@@ -127,7 +127,7 @@ impl World {
     pub(super) fn due_pulses(&mut self, now: Duration) -> Beats {
         self.wandering.as_mut().map_or_else(Beats::default, |wandering| Beats {
             step: wandering.steps.due(now),
-            decision: wandering.decisions.due(now),
+            decision: wandering.decisions.rearm(now),
         })
     }
 
@@ -137,7 +137,6 @@ impl World {
         };
         let mut turn = Turn {
             now,
-            at: wandering.decisions.nearest(now),
             rules: wandering.rules,
             dice,
             facts,
@@ -172,10 +171,10 @@ impl Map {
     }
 
     fn decide_one(&mut self, key: u16, routine: &mut Routine, turn: &mut Turn<'_>) {
-        if turn.at.saturating_sub(routine.acted_at) < routine.wait {
+        if turn.now.saturating_sub(routine.acted_at) < routine.wait {
             return;
         }
-        routine.acted_at = turn.at;
+        routine.acted_at = turn.now;
         let at = self.monsters[&key].cell;
         let attempts = turn.rules.destination_attempts;
         match idle(&routine.roaming, at, &self.rules.terrain, attempts, turn.dice) {

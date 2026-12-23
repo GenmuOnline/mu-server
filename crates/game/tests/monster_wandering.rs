@@ -793,14 +793,51 @@ fn the_profile_sets_how_much_longer_a_diagonal_step_takes() {
     assert_eq!(seen(&world, player).cell, cell(181, 128));
 }
 
-#[test]
-fn a_turn_two_milliseconds_off_the_pulse_loses_no_decision() {
+/// The pulse that ran at `first` next runs at `due`, a whole period later, and not at `too_soon`.
+fn decides_again(first: u64, too_soon: u64, due: u64) {
     let mut world = Stage::default().world(&[(cell(180, 127), 1)]);
     enter(&mut world, cell(100, 100));
     let mut dice = Scripted::default();
+    at(&mut world, dice.rest(), first);
 
-    at(&mut world, dice.rest(), 1003);
-    at(&mut world, dice.rest(), 1501);
+    at(&mut world, &mut dice, too_soon);
+    at(&mut world, dice.rest(), due);
+}
+
+#[test]
+fn a_late_turn_is_followed_by_a_whole_rest_and_no_more() {
+    decides_again(1003, 1501, 1503);
+    decides_again(1003, 1502, 1550);
+    decides_again(1249, 1500, 1749);
+    decides_again(1499, 1500, 1999);
+}
+
+/// A player walks into view of the monster at `due`, after the 500 ms decision was already due.
+fn newcomer_at(due: u64) -> World {
+    let stage = Stage {
+        view_cells: 1,
+        ..Stage::default()
+    };
+    let mut world = stage.world(&[(cell(11, 10), 1)]);
+    let player = enter(&mut world, cell(9, 10));
+    walk_one(&mut world, player, Direction::East, due - 10);
+    world
+}
+
+#[test]
+fn a_late_decision_uses_the_view_of_the_moment_it_runs() {
+    at(&mut newcomer_at(550), Scripted::default().rest(), 600);
+    // Also when the player's step falls after the 900 ms monster step pulse.
+    at(&mut newcomer_at(920), Scripted::default().rest(), 950);
+}
+
+#[test]
+fn a_decision_that_ran_on_time_is_not_repeated_for_a_later_newcomer() {
+    let mut world = newcomer_at(550);
+    let mut dice = Scripted::default();
+
+    at(&mut world, &mut dice, 500);
+    at(&mut world, &mut dice, 600);
 }
 
 #[test]
@@ -814,12 +851,91 @@ fn a_late_turn_still_updates_views_in_the_order_the_steps_fell_due() {
     let mut dice = Scripted::default();
     // The route prepared at 700 ms is first due at the 1200 ms pulse.
     at(&mut world, dice.walk_by(-1, 0), 700);
-    at(&mut world, dice.rest(), 1000);
     assert_eq!(seen(&world, player).cell, cell(11, 10));
     walk_one(&mut world, player, Direction::West, 1220);
 
-    let facts = at(&mut world, &mut dice, 1250);
+    let facts = at(&mut world, dice.rest(), 1250);
 
     assert_eq!(view_changes(&facts, player), []);
     assert_eq!(seen(&world, player).cell, cell(10, 10));
+}
+
+#[test]
+fn a_walk_in_progress_ends_without_new_decisions_while_the_only_screen_is_gone() {
+    let mut world = Stage::default().world(&[(cell(180, 127), 1)]);
+    let player = enter(&mut world, cell(100, 100));
+    let mut dice = Scripted::default();
+    at(&mut world, dice.walk_by(3, 0), 500);
+    run(&mut world, dice.rest(), 550, 1200);
+    world.set_connected(player, false);
+
+    run(&mut world, &mut dice, 1250, 60_000);
+
+    assert_eq!(seen(&world, player).cell, cell(183, 127));
+    world.set_connected(player, true);
+    run(&mut world, dice.rest(), 60_050, 60_500);
+}
+
+#[test]
+fn a_disconnected_player_keeps_the_view_that_monsters_target() {
+    let mut world = Stage::default().world(&[(cell(180, 127), 1)]);
+    let player = enter(&mut world, cell(100, 100));
+    let monster = seen(&world, player).monster;
+
+    world.set_connected(player, false);
+
+    assert_eq!(seen(&world, player).monster, monster);
+    assert_eq!(world.monster_observers(monster), [player]);
+}
+
+#[test]
+fn the_twenty_first_screen_keeps_a_monster_wandering_until_it_disconnects() {
+    let mut world = Stage::default().world(&[(cell(180, 127), 1)]);
+    let players: Vec<_> = (0..21).map(|_| enter(&mut world, cell(100, 100))).collect();
+    for &player in &players[..20] {
+        world.set_connected(player, false);
+    }
+    let mut dice = Scripted::default();
+    at(&mut world, dice.rest(), 500);
+
+    world.set_connected(players[20], false);
+    world.set_connected(players[20], false);
+    at(&mut world, &mut dice, 1000);
+
+    world.set_connected(players[20], true);
+    at(&mut world, dice.rest(), 1500);
+}
+
+#[test]
+fn a_disconnected_player_who_leaves_does_not_take_another_screen_along() {
+    let mut world = Stage::default().world(&[(cell(180, 127), 1)]);
+    let gone = enter(&mut world, cell(100, 100));
+    enter(&mut world, cell(101, 100));
+    world.set_connected(gone, false);
+
+    world.leave(gone, &mut Vec::new());
+
+    at(&mut world, Scripted::default().rest(), 500);
+}
+
+#[test]
+fn monsters_crossing_a_disconnected_view_are_not_counted_as_watched() {
+    let stage = Stage {
+        view_cells: 5,
+        ..Stage::default()
+    };
+    let mut world = stage.world(&[(cell(106, 100), 1)]);
+    let held = enter(&mut world, cell(100, 100));
+    let other = enter(&mut world, cell(110, 100));
+    world.set_connected(held, false);
+    let mut dice = Scripted::default();
+    at(&mut world, dice.walk_by(-1, 0), 500);
+    run(&mut world, dice.rest(), 550, 1200);
+    assert_eq!(seen(&world, held).cell, cell(105, 100));
+    world.leave(other, &mut Vec::new());
+
+    run(&mut world, &mut dice, 1250, 3000);
+
+    world.set_connected(held, true);
+    run(&mut world, dice.rest(), 3050, 3500);
 }

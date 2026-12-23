@@ -1155,6 +1155,76 @@ fn wire_direction(facing: Direction) -> Option<u8> {
         .find_map(|(byte, way)| (way == facing).then_some(byte))
 }
 
+/// The next whole packet on the socket.
+async fn next_packet(socket: &mut TcpStream) -> Vec<u8> {
+    let mut packet = read_bytes(socket, 2).await;
+    let length = if packet[0] == 0xc1 {
+        usize::from(packet[1])
+    } else {
+        packet.extend(read_bytes(socket, 1).await);
+        usize::from(u16::from_be_bytes([packet[1], packet[2]]))
+    };
+    packet.extend(read_bytes(socket, length - packet.len()).await);
+    packet
+}
+
+fn minutes_of_decisions(server: &Server, from: u64) {
+    for beat in from..from + 120 {
+        server
+            .world
+            .send(ToWorld::Time(Duration::from_millis(500 * beat)))
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_monster_does_not_start_a_walk_while_its_only_screen_is_disconnected() {
+    let world = world_with_a_monster_at(Cell { x: 145, y: 74 });
+    let mut server = Server::start_with_world(world, TextEncoding::Windows1252, service()).await;
+    let (player, mut socket) = server.enter("Alice", 1).await;
+    let appearance = next_packet(&mut socket).await;
+    assert!(server.world.detach(player).await.is_some());
+
+    // The world rolls its own dice: a minute of watched decisions would all but surely move it.
+    minutes_of_decisions(&server, 1);
+    let (mut returned, outbox) = server.connect().await;
+    assert!(server.world.reattach(player, 1, outbox, |_, _| true).await.is_some());
+
+    assert_eq!(next_packet(&mut returned).await, appearance);
+    minutes_of_decisions(&server, 121);
+    assert_eq!(next_packet(&mut returned).await[..5], [0xc1, 8, 0xd3, 0, 1]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn the_twenty_first_screen_receives_walks_after_the_first_twenty_disconnect() {
+    let world = world_with_a_monster_at(Cell { x: 145, y: 74 });
+    let mut settings = service();
+    settings.limits.connections = 21;
+    settings.limits.connections_per_address = 21;
+    let mut server = Server::start_with_world(world, TextEncoding::Windows1252, settings).await;
+    let mut entered = Vec::new();
+    for index in 1..=21 {
+        entered.push(server.enter(&format!("Player{index}"), index).await);
+    }
+    let (_, mut last) = entered.pop().unwrap();
+    for (player, _) in &entered {
+        assert!(server.world.detach(*player).await.is_some());
+    }
+
+    minutes_of_decisions(&server, 1);
+
+    let walk = loop {
+        let packet = next_packet(&mut last).await;
+        if packet[0] == 0xc1 {
+            break packet;
+        }
+        assert!(matches!(packet[3], 0x12 | 0x13));
+    };
+    assert_eq!(walk[..5], [0xc1, 8, 0xd3, 0, 1]);
+    server.stop().await;
+}
+
 struct IdleSession;
 
 impl Session for IdleSession {

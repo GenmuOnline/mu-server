@@ -1324,6 +1324,7 @@ impl Simulation {
     fn detach(&mut self, player: PlayerId) -> Option<bool> {
         self.cancel_trade(player);
         self.clients.get_mut(&player)?.take_connection();
+        self.world.set_connected(player, false);
         self.stop_walking(player);
         Some(self.world.is_in_a_safe_zone(player))
     }
@@ -1377,6 +1378,7 @@ impl Simulation {
             return;
         }
         client.attachment = Attachment::Online(connection);
+        self.world.set_connected(player, true);
         self.send_facts(
             vec![
                 Fact::GroundAppeared {

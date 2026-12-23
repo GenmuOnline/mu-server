@@ -81,7 +81,7 @@ cargo run --locked -p content --example import_terrain -- /path/to/Terrain1.att 
 
 The [visual editor](tools/spot-editor/README.md) works with the Season 1 catalog in PostgreSQL. Migration 0010 creates revision 1 from the repack conversion. Use `just spot-editor` after migrating the database. For a local copy without a database, run `python3 -B tools/spot-editor/build.py` and open `target/mu-spot-editor.html`.
 
-Each world reads the latest published revision of its generation at startup. Existing worlds keep their loaded revision. A missing Season 1 publication or an invalid revision stops startup. Other generations without a publication start without monsters. Monsters appear at startup and remain stationary. The world reports any omitted birth with its zone, species, map, row and ordinal. Walking and respawning come later in stage 4.
+Each world reads the latest published revision of its generation at startup. Existing worlds keep their loaded revision. A missing Season 1 publication or an invalid revision stops startup. Other generations without a publication start without monsters. Monsters appear at startup, and idle ones wander while a connected player has them on screen. The world reports any omitted birth with its zone, species, map, row and ordinal. Respawning comes later in stage 4.
 
 **Upgrading a customized installation?** The migration seeds the bundled data. The world ignores local `monsters.toml` and `spawns.toml`. Save your customizations first, import your areas and check species settings in the editor before publishing. Other generation files still supply terrain, NPCs and game settings.
 
@@ -193,6 +193,24 @@ An abrupt process kill skips cleanup. On restart the new owner waits for the pre
 - Set `client.text_encoding` to `windows-1252`, `ascii` or `utf-8`. Startup checks the version, serial and longest shutdown notice. If you build with `cargo build -p mu-world --no-default-features`, set `client.obfuscation = false`.
 - In the example, a turn runs every 50 ms. Each player can use 20 movement requests per turn. Further requests wait in order. Exceeding `limits.pending_messages_per_player` (50) closes that player's connection. The generation controls the time per step independently.
 - Keep `supervision.watchdog_seconds` longer than the interval set by `limits.turn_milliseconds`. Otherwise startup logs a warning and the watchdog can stop a healthy world before the next turn.
+
+#### Add `[monsters]` before upgrading a customized generation
+
+A world does not start unless every monster rule has a value, even if its generation has no monsters. If you maintain your own generation, add this table to its `generation.toml` before upgrading:
+
+```toml
+[monsters]
+decision_milliseconds = 500
+path_step_milliseconds = 300
+path_nodes = 14
+path_retreats = 9
+rest_milliseconds = 500
+stuck_milliseconds = 1000
+destination_attempts = 10
+diagonal_percent = 130
+```
+
+A game profile and the world's content settings may override any of these keys. The bundled generation and profile already include them. The values are read at startup, so restart the world after changing them.
 
 ### Operate a world
 
