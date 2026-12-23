@@ -15,6 +15,7 @@ use tracing::info;
 use crate::command::{self, Command};
 use crate::config::{self, Config, ConfigError};
 use crate::countdown::Countdown;
+use crate::preparation::PreparedWorld;
 use crate::registry::{Outcome, Presence, Registration, Registry};
 use crate::report::{self, WorldState};
 use crate::server::Server;
@@ -183,8 +184,7 @@ pub fn muna_types(config_path: &Path) -> Result<String, StartError> {
 /// Runs until it is asked to stop, another `mu-world` takes its number or the database refuses the world.
 pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let config = config::load(&config_path)?;
-    let mut generation = config.load_database_generation()?;
-    let rules = GameServices::prepare_rules(&config, &generation).map_err(StartError::GameRules)?;
+    let PreparedWorld { mut generation, rules } = PreparedWorld::of(&config)?;
     let (console, log) = open_console_and_log(&config)?;
     let database = open_database(&config).await?;
     load_population(&database, &mut generation, &config.world.generation).await?;

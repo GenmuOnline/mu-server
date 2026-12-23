@@ -21,6 +21,7 @@ mod move_command;
 mod muna;
 mod name_pattern;
 mod playing;
+mod preparation;
 mod presence;
 pub mod profile;
 mod server;
