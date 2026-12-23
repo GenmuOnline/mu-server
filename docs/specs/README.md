@@ -31,6 +31,7 @@
 | Motor de Lua | [motor-de-lua.md](motor-de-lua.md) |
 | MUna · Reglas por mundo | [Decisiones y estado](muna.md#decisiones-y-estado) · [Diseño](muna.md) · [Plan por PR](planes/2026-12-18-muna.md) · [Fuentes y pruebas](evidencia/muna.md) · [Resets en varios mundos](evidencia/resets-mundos-rapidos.md) |
 | Comisión de retiro del baúl | [Diseño](comision-de-baul.md) · [Plan](planes/2026-12-21-comision-de-baul.md) |
+| Zen que se pierde al morir | [Reglas y configuración](perdida-de-zen.md) |
 | Limpieza del historial de ítems | [Spec](caidas-y-respaldos.md#8-poder-reparar-a-mano) · [Plan](planes/2026-12-22-limpieza-del-historial.md) |
 | Librerías que ahorran trabajo, por etapa | [librerias.md](librerias.md) |
 | Administradores y GM | [administradores.md](administradores.md) |

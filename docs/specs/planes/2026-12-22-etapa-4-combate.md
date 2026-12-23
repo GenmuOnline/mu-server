@@ -444,12 +444,15 @@ En ese instante `World` copia en `Kill.rates` las tasas vigentes de tipo `game::
 
 **Archivos.** `crates/game/src/death.rs`. `protocols/custom-1.02.09/game/respawn.toml`. `crates/storage/src/characters/death.rs` y `.sqlx/`. `apps/mu-world/src/world_thread/death.rs`.
 
-**Interfaz.** `GameRules.death` lleva el tiempo de reaparición, los tramos de pérdida de XP y de Zen, si alcanza al baúl y la probabilidad de tirar un ítem, todo por reputación. El perfil del repack carga para el personaje común los números de héroe, porque la VM usa `ApplyHeroSystem = 1`. Al morir, el personaje deja de ser blanco, se cierran sus ventanas y a los 5 s reaparece con vida y maná completos en la zona segura que la evidencia asigna a su mapa. `Database::apply_death_penalty` descuenta el Zen de mochila y baúl en una transacción.
+**Interfaz.** `GameRules.death` lleva el tiempo de reaparición, los tramos de pérdida de XP y de Zen, la pérdida opcional del baúl principal y la probabilidad de tirar un ítem, todo por reputación. El perfil del repack carga para el personaje común los números de héroe, porque la VM usa `ApplyHeroSystem = 1`. Al morir, el personaje deja de ser blanco, se cierran sus ventanas y a los 5 s reaparece con vida y maná completos en la zona segura que la evidencia asigna a su mapa. `Database::apply_death_penalty` descuenta el Zen de la mochila y de los baúles que correspondan en una transacción.
 
-- [ ] Un personaje de nivel 50 con la mitad del tramo de XP pierde el 2 % del tramo. Uno de nivel 5 no pierde. Uno con menos XP que la pérdida queda en el mínimo de su nivel y no baja.
-- [ ] Con 10.000 de Zen en la mochila y 50.000 en el baúl: nivel 50 pierde 100 y 500, nivel 150 pierde 200 y 1.000, nivel 200 no pierde y nivel 250 pierde 300 y 1.500.
-- [ ] Con el dado en 0 sobre 32, el ítem de la casilla sorteada pasa al piso con la transferencia de la etapa 3. Con cualquier otro valor no cae nada.
-- [ ] Con cada número del perfil en cero no hay penalidad. Morir con una tienda, el baúl o un comercio abiertos los cierra sin perder ni duplicar. Un personaje sin conexión muere igual y su guardado de salida lo refleja.
+- [x] Un personaje de nivel 50 con la mitad del tramo de XP pierde el 2 % del tramo. Uno de nivel 5 no pierde. Uno con menos XP que la pérdida queda en el mínimo de su nivel y no baja.
+- [x] Con 10.000 de Zen en la mochila, el perfil inicial cobra 100 a nivel 50, 200 a nivel 150, nada a nivel 200 y 300 a nivel 250. Ningún baúl pierde Zen por defecto. Si el operador configura los mismos tramos en `main_vault_zen`, sobre 50.000 del principal se cobran 500, 1.000, 0 y 1.500 respectivamente.
+- [x] Una [regla de MUna](../perdida-de-zen.md) recibe todos los baúles disponibles de la cuenta y permite cobrar combinaciones distintas, incluso eximirlos a todos. Si falla, se registra el error y se aplica el TOML completo. La decisión se toma una vez por muerte y el cobro se confirma en una sola transacción.
+- [x] Con el dado en 0 sobre 32, el ítem de la casilla sorteada pasa al piso con la transferencia de la etapa 3. Con cualquier otro valor no cae nada.
+- [x] Con cada número del perfil en cero no hay penalidad. Morir con una tienda, el baúl o un comercio abiertos los cierra sin perder ni duplicar. Un personaje sin conexión muere igual y su guardado de salida lo refleja.
+
+**Confirmación del cobro.** El plazo de reaparición es un mínimo. El mundo espera a que se resuelva el cobro de Zen y conserva el mismo recibo al reintentar. Mientras se deba Zen, el guardado periódico omite la condición del personaje. Si el rechazo es definitivo o vence el plazo de conciliación, se registra el incidente y se descarta ese guardado final.
 
 ### 13. Desgastar y reparar el equipo
 
