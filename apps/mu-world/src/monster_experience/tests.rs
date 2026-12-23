@@ -9,8 +9,9 @@ use game::{
 };
 
 use super::request::{Participant, RequestError};
-use super::{ExperienceRequest, MonsterExperienceRule};
+use super::{EvaluationError, ExperienceRequest, MonsterExperienceRule, answer};
 use crate::config::MonsterExperienceLimits;
+use muna::{ExperienceRecipient, MonsterExperienceProposal};
 
 /// Raw draws in the order the rule must ask for them.
 struct Scripted(VecDeque<u32>);
@@ -37,7 +38,11 @@ fn budget() -> MonsterExperienceLimits {
 
 pub(crate) fn season_one() -> MonsterExperienceRule {
     let generation = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    MonsterExperienceRule::load(&generation, &budget()).expect("the rule of the repository")
+    MonsterExperienceRule::load(&generation, &budget(), classes()).expect("the rule of the repository")
+}
+
+fn classes() -> Vec<String> {
+    ["dark_wizard", "dark_knight", "fairy_elf"].map(String::from).into()
 }
 
 /// A generation folder holding one rule of the test's own.
@@ -63,9 +68,9 @@ pub(crate) fn custom(
     body: &str,
     budget: &MonsterExperienceLimits,
 ) -> Result<MonsterExperienceRule, String> {
-    let source = format!("MUna.on_monster_experience(function(kill)\n{body}\nend)\n");
+    let source = format!("MUna.on_monster_experience(function(kill, classes)\n{body}\nend)\n");
     let generation = Generation::new(name, &source);
-    MonsterExperienceRule::load(&generation.0, budget).map_err(|error| error.to_string())
+    MonsterExperienceRule::load(&generation.0, budget, classes()).map_err(|error| error.to_string())
 }
 
 /// A confirmed death by one player, with as many others in the world.
@@ -434,11 +439,95 @@ fn a_death_with_an_unknown_recipient_is_not_lent_to_the_rule() {
 #[test]
 fn a_module_without_the_registration_is_refused() {
     let generation = Generation::new("unregistered", "local nothing = 1");
-    let failure = MonsterExperienceRule::load(&generation.0, &budget())
+    let failure = MonsterExperienceRule::load(&generation.0, &budget(), classes())
         .err()
         .expect("refused");
     assert!(
         failure.to_string().contains("missing on_monster_experience"),
         "{failure}"
     );
+}
+
+#[test]
+fn the_rule_compares_classes_with_the_catalog_of_the_generation() {
+    let rule = custom(
+        "catalog",
+        "local knight = kill.contributions[1].class == classes.dark_knight
+         return { shares = { { recipient = 1, base_experience = if knight then 1 else 0 } } }",
+        &budget(),
+    )
+    .expect("a valid rule");
+    for (class, part) in [("dark_knight", 1), ("fairy_elf", 0)] {
+        let hero = Hero {
+            class,
+            ..knight(1, 120)
+        };
+        let (request, _) = request(&BULL_FIGHTER, &[hero], None);
+        assert_eq!(bases(&propose(&rule, &request, []).expect(class)), [part], "{class}");
+    }
+
+    let stranger = Hero {
+        class: "dark_lord",
+        ..knight(1, 120)
+    };
+    let (request, _) = request(&BULL_FIGHTER, &[stranger], None);
+    let failure = propose(&rule, &request, []).expect_err("no proposal");
+    assert!(failure.contains("validation: "), "{failure}");
+    assert!(failure.contains("dark_lord"), "{failure}");
+}
+
+fn lent_shares(shares: &[(u16, u64)], party_total: Option<u64>) -> MonsterExperienceProposal {
+    let shares = shares
+        .iter()
+        .map(|&(ordinal, base_experience)| muna::ExperienceShare {
+            recipient: ExperienceRecipient(NonZeroU16::new(ordinal).expect("positive ordinal")),
+            base_experience,
+        })
+        .collect();
+    MonsterExperienceProposal { shares, party_total }
+}
+
+#[test]
+fn each_share_goes_to_its_recipient_whatever_its_position() {
+    let (request, players) = request(&BULL_FIGHTER, &[knight(1, 60), knight(1, 60)], None);
+
+    let proposal = answer(&request, lent_shares(&[(2, 20), (1, 10)], None)).expect("a proposal");
+
+    let paid: Vec<_> = proposal
+        .shares
+        .iter()
+        .map(|share| (share.recipient, share.base_experience))
+        .collect();
+    assert_eq!(paid, [(players[1], 20), (players[0], 10)]);
+}
+
+#[test]
+fn a_total_without_recipients_is_refused() {
+    let (request, _) = request(&BULL_FIGHTER, &[knight(1, 120)], Some(&[]));
+
+    let refused = answer(&request, lent_shares(&[], Some(1)));
+
+    assert!(matches!(refused, Err(EvaluationError::TotalWithoutRecipients)));
+    let empty = answer(&request, lent_shares(&[], Some(0))).expect("nothing to share");
+    assert_eq!(empty.party_total, Some(0));
+}
+
+#[test]
+fn one_player_is_lent_once_with_the_same_level_and_class_in_both_lists() {
+    let heroes = [knight(7, 60), knight(9, 60)];
+    let (request, players) = request(&BULL_FIGHTER, &heroes, Some(&[1, 0]));
+
+    let contributors = request.contributions().expect("contributors");
+    let members = request.members().expect("members");
+
+    for member in &members {
+        let same = contributors
+            .iter()
+            .find(|contribution| contribution.member.recipient == member.recipient)
+            .expect("the same ordinal in both lists");
+        assert_eq!((same.member.level, same.member.class), (member.level, member.class));
+    }
+    let lent: Vec<_> = members.iter().map(|member| request.player(member.recipient)).collect();
+    assert_eq!(lent, [Some(players[1]), Some(players[0])]);
+    assert_ne!(contributors[0].member.recipient, contributors[1].member.recipient);
 }

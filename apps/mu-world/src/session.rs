@@ -81,10 +81,17 @@ impl GameServices {
                 config.vaults.extra_count,
             )
             .map_err(|error| format!("death Zen loss: {error}"))?,
-            experience: MonsterExperienceRule::load(&config.world.generation, &config.limits.monster_experience)
-                .map(Arc::new)
+            experience: Self::prepare_experience(config, generation)
                 .map_err(|error| format!("monster experience: {error}"))?,
         })
+    }
+
+    fn prepare_experience(
+        config: &Config,
+        generation: &content::Generation,
+    ) -> Result<Arc<MonsterExperienceRule>, crate::monster_experience::LoadError> {
+        let classes = generation.classes.iter().map(|class| class.key.0.clone()).collect();
+        MonsterExperienceRule::load(&config.world.generation, &config.limits.monster_experience, classes).map(Arc::new)
     }
 
     fn prepare_moves(config: &Config, generation: &content::Generation) -> Result<Option<MoveService>, String> {
