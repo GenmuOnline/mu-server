@@ -1,5 +1,7 @@
 //! What skills exist and which ones a character holds.
 
+mod learning;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
@@ -10,6 +12,8 @@ use crate::items::{ClassRequirement, OptionKind};
 
 /// The highest level a skill can have: F3 11 packs it in five bits.
 pub const HIGHEST_SKILL_LEVEL: u8 = 31;
+
+pub use learning::{LearningRefusal, plan_learning};
 
 /// How a skill acts once cast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,11 +284,15 @@ impl SkillBook {
             .any(|entry| entry.number == number && entry.origin != Origin::Unreadable)
     }
 
+    fn free_place(&self) -> Option<u8> {
+        (0..self.places).find(|position| !self.entries.contains_key(position))
+    }
+
     fn add(&mut self, number: u8, level: u8, origin: Origin) -> Option<SkillPlace> {
         if self.holds(number) {
             return None;
         }
-        let position = (0..self.places).find(|position| !self.entries.contains_key(position))?;
+        let position = self.free_place()?;
         let entry = Entry { number, level, origin };
         self.entries.insert(position, entry);
         Some(entry.place(position))
