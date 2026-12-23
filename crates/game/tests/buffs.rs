@@ -8,8 +8,8 @@ use game::items::Requirements;
 use game::recovery::{Amount, Pool, Vitals};
 use game::{
     Aid, Arrival, Attribute, Barrier, Cell, ClassKey, CombatAttributes, CountedHands, CriticalIncrease, Dice,
-    Direction, Fact, Fortitude, Growth, Halving, Hit, MapNumber, MapRules, MonsterKind, PlayerId, Raise, Spawn,
-    SpawnFacing, Substitutions, Support, SupportCast, SupportRefusal, Terrain, Victim, WeaponReach, World,
+    Direction, Fact, Fortitude, Growth, Halving, Hit, Location, MapNumber, MapRules, MonsterKind, PlayerId, Raise,
+    Spawn, SpawnFacing, Substitutions, Support, SupportCast, SupportRefusal, Terrain, Victim, WeaponReach, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -505,4 +505,45 @@ fn a_critical_increase_raises_the_left_hand_once_until_the_last_cast_ends() {
     assert!(!world.expire_buffs(lord, millis(89_999)));
     assert!(world.expire_buffs(lord, seconds(90)));
     assert_eq!(left_hand(&world), [40, 100]);
+}
+
+#[test]
+fn buffs_end_with_death() {
+    let mut world = world();
+    let elf = enter(&mut world, ELF, 100);
+    cast(&mut world, &greater_defense(), (elf, elf), 40).expect("self");
+
+    world.set_fallen(elf, true);
+    world.set_fallen(elf, false);
+
+    assert_eq!(boosted(&world, elf).defense, 10);
+}
+
+#[test]
+fn buffs_do_not_follow_a_character_out_of_the_world() {
+    let mut world = world();
+    let elf = enter(&mut world, ELF, 100);
+    cast(&mut world, &greater_defense(), (elf, elf), 40).expect("self");
+
+    world.leave(elf, &mut Vec::new());
+    let back = enter(&mut world, ELF, 100);
+
+    assert!(world.buffs(elf).is_none());
+    assert_eq!(boosted(&world, back).defense, 10);
+}
+
+#[test]
+fn buffs_survive_a_move_inside_the_world() {
+    let mut world = world();
+    let elf = enter(&mut world, ELF, 100);
+    cast(&mut world, &greater_defense(), (elf, elf), 40).expect("self");
+    let there = Location {
+        map: MAP,
+        cell: Cell { x: 20, y: 20 },
+        facing: Direction::South,
+    };
+
+    world.relocate(elf, there, &mut Vec::new()).expect("open terrain");
+
+    assert_eq!(boosted(&world, elf).defense, 17);
 }
