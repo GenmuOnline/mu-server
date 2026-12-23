@@ -1,12 +1,12 @@
 # Relevo de la etapa 4 · Combate
 
-**Corte del 22 de diciembre de 2026.** En [el commit `6178fd0` de `main`](https://github.com/GenmuOnline/mu-server/commit/6178fd0b4c49483f2d993859f0787372089e6057) están resueltas las tareas 1 a 3 de las 39 del [plan de combate](2026-12-22-etapa-4-combate.md). Sigue la [tarea 4, cargar monstruos y apariciones](2026-12-22-etapa-4-combate.md#4-cargar-monstruos-y-apariciones). Emanuel confirmó usar los catálogos del repack y conservar `FE` al importar. La creación de los monstruos en el mundo y sus movimientos corresponden a las tareas 5 y 6.
+**Corte del 23 de diciembre de 2026.** En [el commit `6178fd0` de `main`](https://github.com/GenmuOnline/mu-server/commit/6178fd0b4c49483f2d993859f0787372089e6057) están resueltas las tareas 1 a 3 de las 39 del [plan de combate](2026-12-22-etapa-4-combate.md). La tarea 4 tiene un [PR de catálogos](https://github.com/GenmuOnline/mu-server/pull/168) y un [ajuste de las áreas de nacimiento][areas]. Todavía falta colocar los monstruos en el mundo y hacerlos caminar.
 
 ## Por dónde seguir
 
-1. Pasar las dos decisiones de este relevo al [bloque B del plan](2026-12-22-etapa-4-combate.md#b-monstruos) y a la [evidencia de orientación](../evidencia/etapa-4.md#nacimiento-y-reserva-de-celdas). En `6178fd0` todavía figuran como pendientes. Aclarar en el plan qué filas se importan y cómo se valida el terreno antes de escribir las pruebas.
-2. Hacer la tarea 4 en su propio PR. Seguir el ejemplo de [importación de terrenos](../../../crates/content/examples/import_terrain.rs). Versionar los TOML convertidos y conservar los originales fuera del repositorio. Probar la carga en `Generation` y el rechazo de datos inválidos con archivo y clave.
-3. Antes de las tareas 5 y 6, resolver la superposición y la reserva de celdas. Comprobar en la 6 que una simulación con el mismo dado, reloj y órdenes produce los mismos hechos. Después toca la primera [revisión de tramo](2026-12-22-etapa-4-combate.md#revisiones-por-tramos).
+1. Revisar primero [#168](https://github.com/GenmuOnline/mu-server/pull/168) y después el [ajuste que depende de él][areas]. El primero conserva los datos de D y la orientación. El segundo aplica los extremos inclusivos y el terreno de OpenMU al catálogo.
+2. En la tarea 5, usar el mismo criterio de terreno y límites para sortear las ubicaciones y validarlas. Conservar las 931 plazas, probar las altas y bajas de la vista y verificar el byte de orientación en `C2 13`.
+3. En la tarea 6, separar el avance de un camino de las decisiones nuevas. Comprobar que una simulación con el mismo dado, reloj y órdenes produce los mismos hechos. Después toca la primera [revisión de tramo](2026-12-22-etapa-4-combate.md#revisiones-por-tramos).
 4. Alinear cada bloque restante con las [correcciones al plan](../evidencia/etapa-4.md#correcciones-al-plan) antes de programarlo. Las líneas de ese índice corresponden a una versión anterior del plan. Buscar por tarea y por regla de evidencia.
 
 Antes de trabajar, leer [AGENTS.md](../../../AGENTS.md) y el [índice](../README.md), y comprobar el estado actual de la rama y los PR. Mantener una tarea por PR y hacer una revisión adversarial antes de presentar cada uno. Solo fusionar por pedido expreso de Emanuel.
@@ -28,22 +28,28 @@ La referencia histórica sigue siendo el proceso que atendió la captura C. La [
 
 ## Comprobaciones del importador
 
-Son recomendaciones para precisar el plan. Las decisiones de juego pendientes se enumeran aparte.
+Para interpretar los resultados, distinguir la reconstrucción histórica del criterio que se eligió para el mundo jugable.
 
 | Caso | Qué comprobar |
 |---|---|
-| Población ordinaria | Contar solo la sección 1 de D para estos dos mapas. Sumando las [nueve filas de una celda][filas] a las demás de [Lorencia][lorencia] y [Noria][noria] se obtienen **516 y 415** altas ordinarias, respectivamente. Verificar también los subtotales por tipo de F02. |
+| Población ordinaria | Contar solo la sección 1 de D para estos dos mapas. Sumando las [nueve filas de quince altas][filas] a las demás de [Lorencia][lorencia] y [Noria][noria] se obtienen **516 y 415** altas ordinarias, respectivamente. Verificar también los subtotales por tipo de F02. |
 | Dorados | El [alcance del plan](2026-12-22-etapa-4-combate.md#orden-y-alcance) los reserva para la etapa 5. La [sección 3][dorados] añade 25 altas en Lorencia y 3 en Noria. Las 25 de Lorencia empiezan inactivas en el [GameServer][activacion]. El tipo 43 de Noria queda fuera de ese filtro. Mantener separadas las 28 del total ordinario y documentar la diferencia de esas tres al implementar. |
 | Lectura de datos | La [fila 54 del catálogo][goblin] contiene el byte `B0` en el nombre del Goblin. Leer el archivo como UTF-8 estricto falla. Conservar una prueba con esa fila. El [Red Dragon][dragon] de la fila de aparición 329 tiene 9.999.999 de vida y daño 99.999–200.000 en el archivo. Verificar que los campos admitan esos valores. |
-| Área de nacimiento | En el área del Hound de [D:326][lorencia], el [selector de F128][posicion] admite 17.990 de 20.038 celdas. [`can_walk`](../../../crates/game/src/terrain.rs#L19-L26) solo excluye los bits 4 y 8 y daría 18.035. Para nacer exigir también que falte el bit 1. Probar un área de una sola celda segura, por ejemplo [(77,146) de Lorencia](../../../generations/season-1/content/maps/lorencia.cells#L147), y otra con bit 4. El bit 2 por sí solo se admite. |
-| Ejes y azar | En D:298 y D:299 el intervalo invertido se reduce a una celda. Separar la validación del área de los 100 intentos de ubicación del Hound. El fallo al arrancar y el reintento al reaparecer tienen resultados distintos en [F128 y F09](../evidencia/etapa-4.md#nacimiento-y-reserva-de-celdas). |
+| Área de nacimiento | En el área del Hound de [D:326][lorencia], el [selector de F128][posicion] admite 17.990 de 20.038 celdas. Con extremos inclusivos hay 18.266 de 20.358 celdas válidas. Probar puntos en pared y zona segura y el `02` de [Noria](../../../generations/season-1/content/maps/noria.cells#L44) en (63,43). |
+| Ejes y azar | El original reduce cada intervalo invertido a un punto. En el mundo jugable conservar los extremos de D:298 y D:299 y ordenarlos al usarlos. Separar la validación del área de los intentos de ubicación. Con 100 pares fallidos al arrancar, informar y omitir el alta. Al reaparecer, mantener el reintento de [F09](../evidencia/etapa-4.md#nacimiento-y-reserva-de-celdas). |
+
+## Criterio para las tareas 5 y 6
+
+**Decisión de Emanuel, 23 de diciembre de 2026.** Seguir a OpenMU en estos tres puntos. Los datos siguen siendo los del repack y se conserva la decisión sobre `FE`.
+
+- **Nacimiento.** [Sortear dentro del área][limites] con los dos extremos incluidos. En ocho grupos de 15 hay cuatro celdas posibles por grupo. El Elite Bull Fighter tiene 68 por el intervalo de Y entre 94 y 127. Se permiten coincidencias.
+- **Ocupación.** El [caminante][caminante] consulta el [terreno fijo][terreno]. No reservar celdas por actor. Cuando uno se va, los demás conservan sus posiciones y la transitabilidad queda igual.
+- **Fuera de vista.** Al salir el último observador, [pausar las decisiones][pausa]. El [camino activo][pasos] puede terminar y la [reaparición][reaparece] sigue contando. Probar una primera visita tras 60 s sin jugadores y una salida a mitad del recorrido.
 
 ## Decisiones que siguen abiertas
 
 | Antes de | Qué falta acordar con Emanuel |
 |---|---|
-| 5 · Nacimiento | Las nueve filas de 15 altas permiten 135 monstruos en nueve celdas. El coordinador propone apilarlos como el original. Repartirlos o reducir la población cambiaría la vista o las claves. |
-| 6 · Movimiento | El original borra la reserva de la celda compartida cuando el primero reserva otro destino, antes del primer paso. Mantenerla hasta que salga el último requiere contar reservas. Ver [las dos opciones](2026-12-22-etapa-4-combate.md#b-monstruos). |
 | 14 y 18 · Zen | Elegir la [base de grupo y la cantidad de montones](2026-12-22-etapa-4-combate.md#qué-aprueba-este-plan). Con tasa 1 y sin bono, el total común de 24 deja 31 y la parte de 14 del rematador deja 21. Los ensayos proponen el total común y un montón ordinario. El original puede agregar cuatro montones incluso si cayó un ítem. |
 | 15 · Nivel y VIP | Elegir la regla de puntos tras el nivel 220 y los importes de los bonos por paquete. El bono fijo de XP configurable está confirmado. |
 | 15b · Recarga | Emanuel pidió una orden que incluya los scripts de MUna. El [plan][decisiones] también da por decidida la publicación conjunta de tasas y módulos sin vigilancia automática. La [evidencia](../evidencia/etapa-4.md#tasas-y-reglas-con-jugadores-en-línea) la identifica como propuesta. Aclarar el alcance antes de implementarla. |
@@ -125,3 +131,10 @@ El [CI de `main` en `6178fd0`][ci] pasó, incluidos el saludo de `mu-login` y la
 [pr164]: https://github.com/GenmuOnline/mu-server/pull/164
 [pr165]: https://github.com/GenmuOnline/mu-server/pull/165
 [pr167]: https://github.com/GenmuOnline/mu-server/pull/167
+[areas]: https://github.com/GenmuOnline/mu-server/blob/0b4648a610f1d18e8e0c6c5116006eb6534abc13/docs/specs/planes/2026-12-22-etapa-4-combate.md#L264-L276
+[limites]: https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/NPC/NonPlayerCharacter.cs#L263-L287
+[caminante]: https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/NPC/Monster.cs#L143-L159
+[terreno]: https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/GameMapTerrain.cs#L364-L378
+[pausa]: https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/NPC/Monster.cs#L307-L318
+[pasos]: https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/Walker.cs#L456-L481
+[reaparece]: https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/NPC/AttackableNpcBase.cs#L336-L350
