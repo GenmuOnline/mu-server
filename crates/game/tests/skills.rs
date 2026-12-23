@@ -1,6 +1,9 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use game::ClassKey;
-use game::items::ClassRequirement;
-use game::skills::{SkillBook, SkillCatalog, SkillChange, SkillEffect, SkillKind, SkillPlace};
+use game::inventory::equipment::EquipmentItem;
+use game::items::{ClassRequirement, ItemDefinition, ItemInstance, ItemKey, OptionKind};
+use game::skills::{SkillBook, SkillCatalog, SkillChange, SkillEffect, SkillKind, SkillPlace, worn_skills};
 
 const ENERGY_BALL: u8 = 17;
 const CYCLONE: u8 = 22;
@@ -30,6 +33,71 @@ fn place(position: u8, number: u8, level: u8) -> SkillPlace {
     }
 }
 
+fn book() -> SkillBook {
+    SkillBook::new(
+        20,
+        BTreeSet::from([ENERGY_BALL, CYCLONE])
+            .into_iter()
+            .chain(100..120)
+            .collect(),
+    )
+}
+
+fn bow_definition() -> ItemDefinition {
+    ItemDefinition {
+        key: ItemKey("bow".to_owned()),
+        client: game::items::ClientItem {
+            group: 4,
+            number: 0,
+            level: None,
+        },
+        size: [2, 3],
+        durability: 20,
+        base_level: 2,
+        requirements: Default::default(),
+        classes: Vec::new(),
+        equip: None,
+        weapon: None,
+        defense: None,
+        blocking: 0,
+        max_level: 13,
+        options: BTreeSet::from([OptionKind::Skill]),
+        resistance: [0; 4],
+        skill: Some(CYCLONE),
+    }
+}
+
+fn bow(level: u8, options: BTreeMap<OptionKind, u8>) -> ItemInstance {
+    ItemInstance {
+        definition: ItemKey("bow".to_owned()),
+        level,
+        durability: 20,
+        options,
+    }
+}
+
+#[test]
+fn a_worn_item_with_the_skill_option_gives_its_skill_at_the_items_level() {
+    let definition = bow_definition();
+    let with_option = bow(13, BTreeMap::from([(OptionKind::Skill, 1)]));
+    let without = bow(13, BTreeMap::new());
+    let worn = |instance| {
+        worn_skills(&[Some(EquipmentItem {
+            definition: &definition,
+            instance,
+        })])
+    };
+
+    assert_eq!(worn(&with_option), [(CYCLONE, 13)]);
+    assert_eq!(worn(&without), []);
+}
+
+#[test]
+fn equipment_cannot_give_a_skill_the_class_cannot_hold() {
+    let mut book = SkillBook::new(20, BTreeSet::from([ENERGY_BALL]));
+    assert_eq!(book.equip(&[(CYCLONE, 0)]), []);
+}
+
 #[test]
 fn a_skill_number_or_key_cannot_repeat_in_the_catalog() {
     let mut catalog = SkillCatalog::default();
@@ -40,8 +108,8 @@ fn a_skill_number_or_key_cannot_repeat_in_the_catalog() {
 
 #[test]
 fn a_weapon_skill_takes_the_first_place_after_the_learned_ones() {
-    let mut book = SkillBook::new(20);
-    book.restore(place(0, ENERGY_BALL, 0), true);
+    let mut book = book();
+    book.restore(place(0, ENERGY_BALL, 0));
     let changes = book.equip(&[(CYCLONE, 13)]);
     assert_eq!(changes, [SkillChange::Added(place(1, CYCLONE, 13))]);
     assert_eq!(book.listed(), [place(0, ENERGY_BALL, 0), place(1, CYCLONE, 13)]);
@@ -50,7 +118,7 @@ fn a_weapon_skill_takes_the_first_place_after_the_learned_ones() {
 
 #[test]
 fn taking_off_the_weapon_frees_its_place() {
-    let mut book = SkillBook::new(20);
+    let mut book = book();
     book.equip(&[(CYCLONE, 0)]);
     assert_eq!(book.equip(&[]), [SkillChange::Removed(place(0, CYCLONE, 0))]);
     assert_eq!(book.listed(), []);
@@ -58,14 +126,14 @@ fn taking_off_the_weapon_frees_its_place() {
 
 #[test]
 fn keeping_the_weapon_changes_nothing() {
-    let mut book = SkillBook::new(20);
+    let mut book = book();
     book.equip(&[(CYCLONE, 0)]);
     assert_eq!(book.equip(&[(CYCLONE, 0)]), []);
 }
 
 #[test]
 fn an_upgraded_weapon_replaces_its_skill_in_the_same_place() {
-    let mut book = SkillBook::new(20);
+    let mut book = book();
     book.equip(&[(CYCLONE, 0)]);
     assert_eq!(
         book.equip(&[(CYCLONE, 1)]),
@@ -78,8 +146,8 @@ fn an_upgraded_weapon_replaces_its_skill_in_the_same_place() {
 
 #[test]
 fn a_learned_skill_stays_when_a_weapon_that_gives_it_comes_off() {
-    let mut book = SkillBook::new(20);
-    book.restore(place(0, CYCLONE, 0), true);
+    let mut book = book();
+    book.restore(place(0, CYCLONE, 0));
     assert_eq!(book.equip(&[(CYCLONE, 3)]), []);
     assert_eq!(book.equip(&[]), []);
     assert_eq!(book.listed(), [place(0, CYCLONE, 0)]);
@@ -87,23 +155,23 @@ fn a_learned_skill_stays_when_a_weapon_that_gives_it_comes_off() {
 
 #[test]
 fn two_weapons_with_one_skill_give_it_once() {
-    let mut book = SkillBook::new(20);
+    let mut book = book();
     assert_eq!(book.equip(&[(CYCLONE, 0), (CYCLONE, 5)]).len(), 1);
 }
 
 #[test]
 fn a_skill_of_another_class_keeps_its_place_but_is_not_listed() {
-    let mut book = SkillBook::new(20);
-    book.restore(place(0, 41, 0), false);
+    let mut book = book();
+    book.restore(place(0, 41, 0));
     assert_eq!(book.listed(), []);
     assert_eq!(book.learn(ENERGY_BALL, 0), Some(place(1, ENERGY_BALL, 0)));
 }
 
 #[test]
 fn a_full_book_does_not_recover_energy_ball() {
-    let mut book = SkillBook::new(20);
+    let mut book = book();
     for position in 0..20 {
-        book.restore(place(position, position + 100, 0), true);
+        book.restore(place(position, position + 100, 0));
     }
     assert_eq!(book.learn(ENERGY_BALL, 0), None);
     assert_eq!(book.equip(&[(CYCLONE, 0)]), []);
@@ -112,7 +180,7 @@ fn a_full_book_does_not_recover_energy_ball() {
 
 #[test]
 fn a_known_skill_is_not_learned_twice() {
-    let mut book = SkillBook::new(20);
+    let mut book = book();
     book.learn(ENERGY_BALL, 0);
     assert_eq!(book.learn(ENERGY_BALL, 0), None);
 }
