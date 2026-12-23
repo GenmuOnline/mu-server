@@ -491,6 +491,8 @@ dual_wield_percent = 55
         "content/items.toml",
         "[durability]\nnormal_bonus = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\nexcellent_bonus = 0\n",
     );
+    // The copied skills name classes this generation no longer declares.
+    generation.write("content/skills.toml", "places = 0\n");
     // An empty item catalog has no keys for the profile's potion rules.
     let profile = include_str!("../../../../generations/season-1/profiles/repack-1.02i.toml");
     let mut rules = profile.parse::<toml::Table>().unwrap();
