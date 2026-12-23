@@ -1,4 +1,4 @@
-# 1.02i values (Muserver 1.2i 2020) for skills in use; `promoted` is a 2 in that table's class column.
+# 1.02i values (Muserver 1.2i 2020) for skills in use; in the DW, DK and ELF columns a 2 means `promoted`.
 places = 20
 
 [[skill]]
@@ -9,7 +9,7 @@ damage = 8
 mana = 3
 ag = 0
 range = 6
-classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 effect = "targeted"
 
 [[skill]]
@@ -33,3 +33,4 @@ ag = 0
 range = 6
 classes = [{ key = "fairy_elf" }]
 effect = "area"
+equipment_only = true
