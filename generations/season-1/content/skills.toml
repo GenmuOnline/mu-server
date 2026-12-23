@@ -1,5 +1,4 @@
-# Values from the 1.02i skill table of the Muserver 1.2i 2020 package, only the skills in use so far.
-# A class entry marked `promoted` needs the evolved class: a 2 in the table's class column.
+# From the 1.02i skill table of Muserver 1.2i 2020; `promoted` is a 2 in its class column: the evolved class.
 places = 20
 
 [[skill]]
