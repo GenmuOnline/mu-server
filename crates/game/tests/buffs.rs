@@ -1,5 +1,7 @@
 //! Support skills: what they give, who may receive it and how long it lasts.
 
+#![allow(clippy::expect_used, reason = "test helpers fail loudly")]
+
 use std::collections::BTreeMap;
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
