@@ -2,13 +2,15 @@
 
 > Para ejecutar el plan con agentes, usar `superpowers:subagent-driven-development` o `superpowers:executing-plans` por tarea. Las casillas indican resultados comprobados.
 
-**Plan original aprobado. Emanuel lo mergeó el 2026-12-22 ([PR 155](https://github.com/GenmuOnline/mu-server/pull/155)).** La etapa empieza por la tarea 1. Lo escribió Claude ese día con lo ya decidido. Ese día Emanuel tomó por tarjeta las [seis decisiones](#decisiones) que el plan le traía y sumó la pelea entre jugadores. Las propuestas nuevas para las tareas 15a y 15b y el Zen se distinguen de las decisiones ya tomadas.
+**Estado al 23 de diciembre de 2026.** En [`main` tras #183](https://github.com/GenmuOnline/mu-server/commit/832b4f2cdbad93345ae41136cbc823b6c7d5d769) están integrados los bloques A, B y C, tareas 1 a 13. La primera tarea pendiente es la 14, sobre la fórmula de XP. El [relevo](2026-12-22-stage-4-handoff.md) separa las entregas de las comprobaciones pendientes con el cliente.
+
+Emanuel aprobó el [plan original](https://github.com/GenmuOnline/mu-server/pull/155) el 22 de diciembre, tomó por tarjeta las [seis decisiones](#decisiones) y sumó la pelea entre jugadores. Las propuestas nuevas para las tareas 15a y 15b y el Zen se distinguen de las decisiones ya tomadas.
 
 **Objetivo.** Un personaje sale de la ciudad y encuentra monstruos que deambulan, lo persiguen y lo atacan. Les pega con golpes y habilidades, muere y reaparece, gana experiencia, sube de nivel, reparte puntos, junta botín y Zen, y comparte todo eso en un grupo. Donde el mundo lo permite, pelea con otros jugadores y carga con su reputación. Cada mundo aplica sus tasas.
 
 **Arquitectura.** `game` suma monstruos, combate, habilidades y grupos como lógica pura: el reloj y el azar le llegan como datos. `content` carga los catálogos y el perfil de juego de cada mundo. `mu-world` sigue con un solo hilo dueño del juego, que nunca espera. El daño se calcula en Rust. La fórmula base de XP corre en Luau con MUna, y Rust valida su resultado y aplica la tasa una vez. `storage` guarda los hitos en el momento y el progreso con el guardado periódico.
 
-**Tecnología.** La de la etapa 3. Se suman `rand` y `criterion` si este plan se aprueba. Ver [Qué aprueba este plan](#qué-aprueba-este-plan).
+**Tecnología.** A la base de la etapa 3 se sumó `rand` en `mu-world`. El plan contempla `criterion` para las mediciones. Ver [Qué aprueba este plan](#qué-aprueba-este-plan).
 
 **Diseño aprobado.** [Servidor](../2026-12-15-servidor-rust-design.md#etapas) · [Caídas y guardado](../caidas-y-respaldos.md) · [Reconexión](../reconexion.md) · [Subservidores](../subservidores.md) · [Errores del 1.02i](../errores-del-1.02i.md) · [MUna](../muna.md) · [Motor de Lua](../motor-de-lua.md) · [Ítems](../items.md) · [Librerías](../librerias.md) · [Paquetes](../paquetes.md).
 
@@ -36,7 +38,7 @@ Entonces la etapa incluye **habilidades y grupos**, además de monstruos, experi
 |---|---|---|
 | A. Referencia y base | 1–3 | Qué está capturado, leído o deducido del 1.02i. Dos mundos con tasas distintas |
 | B. Monstruos | 4–6 | Los monstruos de Lorencia y Noria aparecen y deambulan por su zona |
-| C. Pelear | 7–13 | Matar un monstruo, que reaparezca, que ataque, curarse, morir y reaparecer |
+| C. Pelear | 7–13 | Atacar a un monstruo, verlo perseguir y reaparecer, curarse, morir, volver a la zona segura y reparar equipo |
 | D. Progreso | 14, 15, 15a, 15b y 16 | Ganar XP, subir de nivel, validar las reglas al arrancar, recargarlas con las tasas sin desconectar a nadie y repartir puntos |
 | E. Botín | 17–19 | Ver caer equipo y Zen. En el perfil del repack, la prioridad y la vida son 30 y 60 s para equipo y 0 y 30 s para Zen |
 | F. Habilidades | 20–25 | Aprender y usar las habilidades de cada clase |
@@ -49,7 +51,7 @@ Entonces la etapa incluye **habilidades y grupos**, además de monstruos, experi
 | Monstruos de Lorencia y Noria, con sus zonas de aparición | Los demás mapas: PR de datos después de la etapa |
 | Golpe básico, habilidades con blanco, de área, mejoras, curación, teletransporte e invocaciones | Cuervo y caballo del Dark Lord: plan propio |
 | Muerte por monstruos y sus penalidades | |
-| Pelea entre jugadores, defensa propia, reputación, guardias y caída de ítems | Duelo: el 1.02i no lo tiene. Guerra de clanes y mapas donde siempre se pelea: etapa 5 |
+| Pelea entre jugadores, defensa propia, reputación, guardias y caída de ítems | El duelo queda fuera de esta etapa. La guerra de clanes y los mapas de pelea permanente quedan para la etapa 5 |
 | XP por monstruos con tasa fija por mundo hasta la próxima recarga. Bono fijo de VIP V1 | Ventanas de tasas y condiciones de MUna: etapa 5 |
 | Una preparación común al arrancar (15a) y una orden local `reload` (15b) para XP, probabilidad de botín común e importe de Zen junto con la fórmula, los módulos de kits, `/move` y la comisión del baúl | Recargar el catálogo y las tiendas más adelante, según el [diseño](../2026-12-15-servidor-rust-design.md#datos-y-reglas-en-caliente). Los permisos, límites y demás ajustes requieren reinicio |
 | Botín ordinario, Excelente y Zen, con plazos propios para el Zen | Monstruos dorados, premios de evento y de misión, cajas: etapa 5 |
@@ -75,7 +77,7 @@ Propongo además una revisión adversarial con Claude Opus 5.5 en siete tareas d
 | En un mundo sin PvP los asesinos juegan normal y nadie ataca a otro jugador | [Subservidores](../subservidores.md), 2026-12-15 |
 | Elegir la opción mejor, reutilizable y escalable aunque sume código | 2026-12-16 |
 | **La pelea entre jugadores entra en esta etapa,** como bloque H. La recomendación de Claude era dejarla para un plan propio | 2026-12-22, por tarjeta |
-| **Penalidades al morir por un monstruo: las del 1.02i, como datos del perfil de juego.** Pierde 2 % de la XP del nivel hasta el nivel 220 y 1 % después, entre 1 y 3 % del Zen de la mochila y del baúl, y en 1 de cada 32 muertes tira un ítem de la mochila. Un mundo puede bajar cada número a cero | 2026-12-22, por tarjeta |
+| **Penalidades por muerte ante un monstruo.** El perfil determina la pérdida de XP, Zen e ítems por reputación. De entrada se aplican los tramos del 1.02i a la mochila y se protegen los baúles. El TOML permite cobrar al principal. Una [regla de MUna](../perdida-de-zen.md) puede decidir los importes de la mochila y de todos los baúles disponibles. Ante una falla de evaluación se registra el error y se usan los valores del perfil | 2026-12-22, por tarjeta. Alcance de los baúles y regla de respaldo confirmados el 2026-12-23 |
 | **Las especies y las zonas se publican por versión en PostgreSQL** con el [editor visual](2026-12-23-editor-de-zonas.md). La conversión de `Monster.txt` y `MonsterSetBase.txt` de D en el repositorio permite comprobar la revisión inicial. Las habilidades y los ítems se convierten de `skill(Kor).txt` e `item(Kor).txt` a TOML. Se conservan las claves en inglés y se excluyen los originales | 2026-12-22 y 2026-12-23, Emanuel |
 | **Mapas de la etapa: Lorencia y Noria.** Los demás entran después como PR de datos | 2026-12-22, por tarjeta |
 | **Los bonos fijos de XP y de botín de VIP V1 se aplican ya,** sumados a la tasa del mundo al resolver cada muerte | 2026-12-22, por tarjeta |
@@ -86,7 +88,7 @@ Propongo además una revisión adversarial con Claude Opus 5.5 en siete tareas d
 
 La tarjeta decía, para la opción elegida: «Sumo al final un bloque de seis tareas de pelea entre jugadores. Las otras cinco quedan como las recomiendo». Las otras opciones de cada decisión eran: dejar sin efecto de entrada el baúl o la caída del ítem al morir, tener los datos fuera del repositorio, sumar Devias y Dungeon, esperar a la etapa 5 para los bonos de VIP, y dejar afuera o adentro a la vez invocaciones y mascotas.
 
-**Pedido, sin urgencia.** La captura que hay tiene cuatro golpes, tres usos de una habilidad de área y ninguna muerte, grupo ni poción. Una captura nueva de cinco minutos contra el servidor viejo con una habilidad con blanco, un grupo de dos, una muerte, una poción y una pelea entre dos jugadores cerraría lo que hoy queda como leído. Sin ella la etapa avanza igual y esos paquetes quedan marcados `inferred`.
+**Evidencia pendiente.** La [captura completa](../evidencia/etapa-4.md#paquetes) incluye cuatro pedidos de golpe, tres de área, seis muertes de monstruos y tres usos de la casilla 42, compatibles con una poción grande de vida. Siguen pendientes una muerte del personaje, grupo, habilidad con blanco y combate entre jugadores. Las [preguntas para Windows](../evidencia/etapa-4.md#preguntas-para-la-guía-de-windows) separan lo que falta observar de lo leído en los ejecutables.
 
 ### Propuestas de Claude
 
@@ -114,7 +116,7 @@ Las propuestas del plan original se aprobaron sin discutirlas punto por punto. S
 | Cómo busca caminos un monstruo | El caminante del 1.02i reescrito en `game`: voraz, con retroceso y 15 nodos como máximo. No se suma `pathfinding` | A* con `pathfinding`. Da mejores caminos, pero los monstruos se moverían distinto que en el original y es una dependencia más |
 | Ritmo de los monstruos | Deciden en un pulso de 500 ms y avanzan su camino en uno de 300 ms, como el 1.02i. Los dos números salen del perfil | Decidir en cada vuelta de 50 ms. Reaccionan hasta 450 ms antes que en el original |
 | Cuántos niveles sube una muerte | Uno, y la XP que sobra se pierde, como el 1.02i | Subir todos los niveles que alcance la XP. Con tasas altas cambia el ritmo del juego |
-| Guardado de consumibles y desgaste | Lo que crea o destruye un ítem se guarda en el momento: botín levantado, poción gastada, flechas agotadas, habilidad aprendida. La durabilidad y las unidades restantes van con el guardado periódico | Todo en el momento. Es una escritura por golpe |
+| Guardado de consumibles y desgaste | Se confirma cada unidad de poción o munición antes de aplicar el efecto. El desgaste se guarda con el progreso periódico y las reparaciones se confirman en el momento | La propuesta inicial difería el guardado de las unidades restantes |
 | Tope de nivel y puntos por nivel | Datos de la generación: 400, 5 puntos y 7 el Magic Gladiator | Constantes en Rust |
 
 ## Qué aprueba este plan
@@ -169,17 +171,17 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 | Orientación al nacer en el 1.02i | **Leído.** Solo con `FF` (−1) se sortea `r % 8` para la primera alta y de nuevo para cada réplica. Cualquier otro byte se copia, incluido `FE` (−2) | [F128, dirección](../evidencia/etapa-4.md#nacimiento-y-reserva-de-celdas), I (integrado) `MonsterSetBase.cpp:214–218,220–231,247–248` |
 | Reaparición de un monstruo | Su tiempo de reaparición más 1 s | `user.cpp:1979` y `:9256` |
 | Lista de atacantes de un monstruo | 40 | `gObjMonster.cpp:291-356` |
-| Fallo cuando la puntería supera al esquive | `rand() % puntería < esquive`. El repack parchea esta comparación y la tarea 1 anota su versión | `ObjAttack.cpp:376` |
+| Fallo con puntería positiva mayor o igual al esquive | `(2 × r) % puntería < esquive` | [F21 y F22](../evidencia/etapa-4.md#atributos-y-golpe) y [cálculo de acierto](../../../crates/game/src/combat/hit.rs) |
 | Fallo cuando la puntería es menor | 97 %. El 3 % que acierta hace el 20 % del daño | `ObjAttack.cpp:359-365` y `:443-445` |
-| OpenMU, la misma cuenta | Acierto de `1 − esquive / puntería`, con 3 % como mínimo | [`AttackableExtensions.cs`](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/AttackableExtensions.cs#L939-L966) |
+| OpenMU, la misma cuenta | 3 % si defensa ≥ ataque. En otro caso, `1 − defensa / ataque` | [`AttackableExtensions.cs`](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/AttackableExtensions.cs#L939-L966) |
 | Daño base del Dark Knight | Entre fuerza / 7 y fuerza / 4 | `ObjCalCharacter.cpp:14-200` |
 | XP base de un monstruo | `(nivel + 10) × nivel / 4`, con ajuste si el jugador lo supera por más de 10 niveles y un extra al azar de hasta la mitad | `user.cpp:5380-5424` |
 | Tasas de prueba de la VM | `AddExperience = 2500`, `ItemDropPer = 70` | `commonserver.cfg:10` y `:34` de la VM |
 | Perfil inicial `repack-1.02i` | XP ×1000, umbral de botín común 30 (factor `30/70`) y Zen ×2500 independiente | [Valores confirmados por Emanuel el 2026-12-22](stage-4-monster-rewards.md#configuración-de-etapa-4) |
 | Subida de nivel | Un nivel por muerte, la XP queda en el umbral. Tope 400. 5 puntos, 7 el Magic Gladiator. Vida y maná completos | `user.cpp:3457-3499` |
-| Reaparición del personaje | 5 s | `user.cpp:1387` y `:9256` |
+| Reaparición del personaje | Mínimo de 5 s en el perfil inicial. Un cobro de Zen pendiente demora el regreso | [Reaparición](#12-morir-y-reaparecer) y [confirmación del cobro](../perdida-de-zen.md#si-postgresql-no-confirma-el-cobro) |
 | XP que pierde al morir | 0 hasta el nivel 5. 2 % del tramo del nivel hasta el 220. 1 % después. Nunca baja de nivel. Es la fila de `ApplyHeroSystem = 1`, que carga la VM. Sin él son 4, 3, 2 y 1 % | `user.cpp:4330-4382`, `commonserver.cfg:140` |
-| Zen que pierde al morir | 1 % hasta el nivel 99, 2 % del 100 al 199, 3 % desde el 201. De la mochila y del baúl. El nivel 200 exacto no pierde | `user.cpp:4387-4430` |
+| Zen al morir por un monstruo | Mochila al 1 % en niveles 1–99, 2 % en 100–199, 0 % en 200 y 3 % desde 201. Los baúles empiezan en 0 % | `user.cpp:4387-4430` para los tramos y [perfil jugable](../../../generations/season-1/profiles/repack-1.02i.toml) para los saldos |
 | Ítem que tira al morir | 1 de cada 32 muertes, de una casilla al azar de la mochila. Sin `ApplyHeroSystem`, 1 de cada 16 | `user.cpp:4240-4326` |
 | Ruta Excelente del botín | Entra 1 de cada 60 muertes | `gObjMonster.cpp:3218` |
 | Opciones de un ítem común | Suerte 6 %, habilidad 4 %, adicional 4, 8 o 12 % según un sorteo de tres | `gObjMonster.cpp:3305-3336` |
@@ -188,7 +190,7 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 | Grupo | Cinco miembros. Diferencia de nivel de 130 como máximo. Invitación de 5 s | `Party.cpp`, `protocol.cpp:4101-4284` |
 | XP de grupo, por miembros cerca | 120, 150, 170 y 190 % para 2, 3, 4 y 5. Con Dark Wizard, Dark Knight y elfa juntos: 200, 230 y 260 % para 3, 4 y 5 | `user.cpp:5571-5632` |
 | Alcance del grupo para la XP | Mismo mapa y menos de 10 celdas | `user.cpp:5551-5693` |
-| TrinityCore, las mismas dos cosas | Reparto por nivel entre los miembros vivos a menos de 74 metros. Bono de 1,166 con 3 y 1,3 con 4 | [`KillRewarder.cpp`](https://github.com/TrinityCore/TrinityCore/blob/41e42a9a5ad63d17bcae82ed60138f0354720aa6/src/server/game/Entities/Player/KillRewarder.cpp#L86-L99), [`Formulas.h`](https://github.com/TrinityCore/TrinityCore/blob/41e42a9a5ad63d17bcae82ed60138f0354720aa6/src/server/game/Miscellaneous/Formulas.h#L207-L229) |
+| TrinityCore, las mismas dos cosas | Incluye al autor y a los compañeros vivos dentro del radio, con el límite incluido. El valor inicial es 74 y las mazmorras tienen una regla propia. Bono de 1,166 con 3 y 1,3 con 4 | [`KillRewarder.cpp`](https://github.com/TrinityCore/TrinityCore/blob/41e42a9a5ad63d17bcae82ed60138f0354720aa6/src/server/game/Entities/Player/KillRewarder.cpp#L86-L99), [`Formulas.h`](https://github.com/TrinityCore/TrinityCore/blob/41e42a9a5ad63d17bcae82ed60138f0354720aa6/src/server/game/Miscellaneous/Formulas.h#L207-L229) |
 | Quiénes pueden pelear entre sí | Los dos por encima del nivel 5, fuera de zona segura y en un mundo con PvP | `ObjAttack.cpp:167-241` |
 | Defensa propia | 30 s desde el último golpe del agresor. Hasta 5 a la vez | `user.cpp:5266-5345` |
 | Reputación por asesinatos | 1 advertido, 2 forajido, 3 o más asesino, con tope de 100. Matar a un asesino de nivel mayor que 20 resta uno, hasta −3 | `user.cpp:4048-4162` |
@@ -197,9 +199,9 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 | Quien muere por otro jugador | No pierde XP ni Zen | `user.cpp:4327-4328` |
 | Guardias | Atacan a forajidos y asesinos a su vista y fuera de zona segura | `gObjMonster.cpp:761-800` |
 | Forajidos y asesinos ante un NPC | Al asesino no lo atiende, y al forajido según el tiempo que le falte limpiar. El asesino tampoco se traslada por comando | `NpcTalk.cpp:173-190`, `GMMng.cpp:400` |
-| Duelo | No existe en este GameServer: ninguna fuente lo nombra | Búsqueda en todo `win32-vc6` |
-| Control de velocidad de ataque | Límite de 800 ms menos 5,33 por punto de velocidad, mínimo 200 ms, tres faltas | `commonserver.cfg:102-106` de la VM |
-| XP y daño en sus paquetes | 2 bytes cada uno. El daño usa 3 bits para las marcas | `protocol.cpp:6639-6694` |
+| Duelo | El repack incluye código de duelo. Falta comprobar su activación. Queda fuera de la etapa | [F71](../evidencia/etapa-4.md#muerte-reputación-y-defensa-propia) |
+| Control de velocidad de ataque | Dos golpes de reserva. Intervalo de 800 ms menos 5,33 por punto, mínimo de 200 ms. `observe` registra los excesos y `limit` descarta los golpes sin saldo | [Decisión sobre la cadencia](../evidencia/etapa-4.md#control-de-velocidad-del-golpe-básico) |
+| XP y daño en sus paquetes | En el original, el aviso de XP transmite los 16 bits bajos. `D7` solo conserva el daño hasta 4095. En [nuestro servidor](../../differences.md) el daño se limita a 65 535 al enviarlo y el tipo ocupa otro byte | [P02, P03 y P07](../evidencia/etapa-4.md#paquetes) |
 
 **Tres precisiones de la tarea 1.**
 
@@ -232,11 +234,11 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 
 **Archivos.** `docs/specs/evidencia/etapa-4.md`, `tests/fixtures/gameserver/` y, si hace falta, una nota en [`gameserver.md`](../evidencia/gameserver.md). Sin código.
 
-- [ ] Anotar, por paquete, función del GameServer, código en el fuente, código en el cable, largos, cifrado y si está capturado, leído o deducido. Cubrir aparición de monstruos, golpe y su resultado, acción, muerte, XP, reaparición, vida, maná, uso de ítem, subida de nivel, reparto de puntos, lista de habilidades, habilidad con blanco, habilidad de área y sus golpes, teletransporte, reparación y los cinco paquetes de grupo.
-- [ ] Traer de la captura de 553 paquetes los ejemplos de combate que hoy no están en este repositorio, sin cuentas ni nombres reales.
-- [ ] Anotar con archivo y línea las cuentas de [Números iniciales](#números-iniciales) y las que faltan: defensa y esquive por clase, velocidad de ataque, daño mágico, recuperación de vida, maná y AG, pociones, desgaste, efectos de cada habilidad y borrado de la lista de atacantes.
-- [ ] Cerrar las tres cosas abiertas de [Números iniciales](#números-iniciales) leyendo el fuente integrado y MyDll. Lo que no cierre queda escrito como pregunta para la guía de Windows.
-- [ ] Sumar al documento lo que hacen OpenMU, TrinityCore y AzerothCore en inteligencia de monstruos, reparto de XP y penalidad por muerte, con enlaces fijados a un commit. De TrinityCore y AzerothCore solo ideas.
+- [x] La [tabla P01–P47](../evidencia/etapa-4.md#paquetes) identifica función, sentido, códigos, largos, cifrado y respaldo de cada variante.
+- [x] La captura C contiene 553 envíos del servidor y 129 del cliente. Se incorporaron [44 archivos de ejemplo](../../../tests/fixtures/gameserver/) para 54 envíos de combate.
+- [x] Las [cuentas para las pruebas](../evidencia/etapa-4.md#cuentas-para-las-pruebas) documentan las fuentes y las deducciones sobre combate, recuperación, equipo, contribuciones y habilidades.
+- [x] Las [tres preguntas del plan](../evidencia/etapa-4.md#las-tres-preguntas-del-plan) tienen respuesta hasta donde permiten las fuentes. Las mediciones faltantes están en la lista para Windows.
+- [x] La [comparación con otros servidores](../evidencia/etapa-4.md#comparación-con-otros-servidores) enlaza revisiones concretas de OpenMU, TrinityCore y AzerothCore.
 
 ### 2. Recibir el azar como dato
 
@@ -244,20 +246,20 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 
 **Interfaz.** `pub trait Dice { fn roll(&mut self, sides: NonZeroU32) -> u32; }` devuelve un valor entre 0 y `sides − 1`, igual que `rand() % sides`. `World::advance` recibe `&mut dyn Dice`. `mu-world` lo implementa con `rand::rngs::StdRng` sembrado por el sistema. Cada crate define dentro de sus pruebas los dados que necesita: en esta tarea, el que entra en pánico si lo tiran; el guionado, en la primera prueba que pida valores fijos.
 
-Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas órdenes se comprueba en la [tarea 6](#6-hacerlos-deambular), la primera en la que `World::advance` tira el dado. Acá ninguna llamada lo tira todavía.
+La [prueba de la tarea 6](../../../crates/game/tests/monster_wandering.rs#L332) reproduce los mismos hechos con el mismo dado guionado, reloj y órdenes.
 
-- [ ] El dado de `mu-world` nunca devuelve un valor igual o mayor que `sides` en 10.000 tiradas de 1, 2 y 32.768 caras.
-- [ ] `game`, `protocol` y `obfuscation` siguen sin depender de `rand`. Si `tests/architecture` no lo comprueba hoy, esta tarea suma la comprobación.
+- [x] El [dado de `mu-world`](../../../apps/mu-world/src/dice.rs#L49-L60) respeta el intervalo en 10.000 tiradas de 1, 2, 100 y 32.768 caras.
+- [x] Las [pruebas de arquitectura](../../../tests/architecture/tests/dependencies.rs#L151-L169) comprueban que `game`, `protocol` y `obfuscation` siguen sin depender de `rand`.
 
 ### 3. Resolver el perfil de juego y las tasas
 
 **Archivos.** `crates/content/src/profile.rs` y `generation.rs`. `generations/season-1/profiles/repack-1.02i.toml`. `apps/mu-world/src/config.rs`. `config/mu-world.example.toml` y `config/content.example.toml`.
 
-**Interfaz.** `[world] game_profile = "repack-1.02i"` es obligatorio. `content::GameRules` reúne `rewards` (las tres tasas del [plan de recompensas](stage-4-monster-rewards.md#configuración-de-etapa-4)), `loot` (acceso, prioridad y vida, con las reglas Excelente y por clave de catálogo del [plan de botín](botin-de-monstruos.md#configuración-por-generación-perfil-y-mundo)) y las secciones que agregan las tareas siguientes: `monsters`, `death`, `recovery` y `controls`. Cada campo se resuelve en el orden generación, perfil y mundo.
+**Interfaz.** Cada mundo declara `world.game_profile`. El ejemplo usa `repack-1.02i`. [`GameRules`](../../../crates/content/src/profile.rs) reúne las tasas, el botín, los monstruos, el ataque, la recuperación y la muerte. Cada campo se resuelve en el orden generación, perfil y ajustes del mundo.
 
-- [ ] Las comprobaciones de «Resolver las tasas» del plan de recompensas: dos mundos con la misma generación y perfil, uno que reemplaza una tasa y otro que la hereda. Un valor negativo o no finito se rechaza con su archivo y campo.
-- [ ] Las comprobaciones de «Resolver la configuración» del plan de botín: 30 y 60 s para equipo en el perfil del repack, regla Excelente y regla por ítem que coinciden, y los cuatro rechazos que lista. La tarea 19 agrega los plazos del Zen.
-- [ ] Un mundo sin `game_profile`, o con uno que la generación no declara, no arranca y dice cuál falta. `rewards.events` se rechaza con su origen.
+- [x] Las [pruebas de tasas](../../../apps/mu-world/src/config/startup_tests/game_profile.rs#L64-L114) comprueban herencia y reemplazos por campo entre mundos. Los valores negativos o no finitos se rechazan con su origen.
+- [x] Las [pruebas de botín](../../../apps/mu-world/src/config/startup_tests/game_profile.rs#L335-L417) cubren los plazos de 30 y 60 s, el acceso por mundo y la coincidencia de reglas Excelente y por ítem. También se validan los [plazos y sus límites](../../../apps/mu-world/src/config/startup_tests/game_profile/loot.rs). Los plazos propios del Zen corresponden a la tarea 19.
+- [x] El [arranque](../../../apps/mu-world/src/config/startup_tests/game_profile.rs#L633-L720) rechaza perfiles ausentes o desconocidos e identifica el origen de `rewards.events`.
 
 ## B. Monstruos
 
@@ -402,7 +404,7 @@ Los [mensajes de 74 y 75 monstruos](../../../crates/protocol/tests/npcs_appear_w
 
 En ese instante `World` copia en `Kill.rates` las tasas vigentes de tipo `game::KillRates`, con tres números `f64` finitos y no negativos (`monster_experience_multiplier`, `common_chance_multiplier` y `zen_amount_multiplier`). `mu-world` los obtiene con `RewardRate::get` de `generation.game_rules().rewards` y se los pasa a `World` al arrancar. El monstruo deja de ser blanco, sale de la vista y reaparece en su zona cuando vence su tiempo, con la vida llena y la lista vacía. El plazo efectivo se obtiene con `spawn.respawn(kind)` y la vida máxima con `spawn.life(kind)`.
 
-- [x] Dos golpes que llegan en la misma vuelta sobre un monstruo con 1 de vida producen un solo `Kill`. El segundo golpe se rechaza como blanco muerto. Esta es la comprobación «Fijar la resolución por muerte» del plan de recompensas.
+- [x] Dos golpes que llegan en la misma vuelta sobre un monstruo con 1 de vida producen un solo `Kill`. El segundo golpe se rechaza como blanco muerto. Esto garantiza una sola baja. El cálculo y la entrega de recompensas siguen pendientes.
 - [x] Un Bull Fighter reaparece pasados los 11 s y no antes, incluso sin observadores. Si agota los intentos, sigue muerto y espera otro período completo antes de volver a probar en la misma fila. Tras reaparecer, una muerte nueva produce otro `KillId`.
 - [x] Con 41 atacantes, la lista conserva 40. Si la limpieza no libera un lugar, el 41 queda fuera aunque remate ([F11–F12](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L169-L170)). `Kill` conserva su identidad, nivel y modo de reparto. Un atacante que sale del mapa deja de contar según esa misma regla.
 - [x] Los observadores reciben la muerte una vez y dejan de ver al monstruo.

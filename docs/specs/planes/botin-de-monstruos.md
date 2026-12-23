@@ -2,6 +2,8 @@
 
 **Objetivo.** Definir quién puede levantar un ítem caído de un monstruo y cuándo desaparece. Este plan acompaña el trabajo de monstruos y grupos de la etapa 4.
 
+**Estado tras la tarea 13.** El mundo ya valida el acceso y los plazos de botín al cargar el perfil. Quedan pendientes la generación de las caídas, la aplicación de los plazos y la recogida del botín de monstruos. Ver las [pruebas de configuración](../../../apps/mu-world/src/config/startup_tests/game_profile.rs) y el [relevo de combate](2026-12-22-stage-4-handoff.md).
+
 **Base.** El [modelo de ítems](../items.md) define el catálogo y los ejemplares. La [etapa 3](2026-12-17-etapa-3-items-y-guardado.md#13-tirar-y-levantar) aporta la interacción con el piso y la transacción de inventario. El servidor decide el destinatario, el instante de vencimiento y la única recogida que puede confirmarse.
 
 El [plan de recompensas de etapa 4](stage-4-monster-rewards.md) define la tasa de XP y el sorteo del botín antes de aplicar estas reglas de recogida.
@@ -42,6 +44,6 @@ Si el ítem vence sin recogida o el mundo se reinicia, la caída generada se des
 
 ## Tareas y comprobaciones
 
-- [ ] **Resolver la configuración.** Probar dos mundos de la misma generación con modos de acceso distintos. Verificar 30 y 60 segundos para equipo normal y Excelente en el perfil 1.02i. Probar una regla Excelente y un ajuste de ítem especial que coincidan, incluida la herencia de un plazo que la regla especial omite. Rechazar vida cero, prioridad mayor que la vida, prioridad positiva con acceso público y una clave de catálogo inexistente.
+- [x] **Resolver la configuración.** Probar dos mundos de la misma generación con modos de acceso distintos. Verificar 30 y 60 segundos para equipo normal y Excelente en el perfil 1.02i. Probar una regla Excelente y un ajuste de ítem especial que coincidan, incluida la herencia de un plazo que la regla especial omite. Rechazar vida cero, prioridad mayor que la vida, prioridad positiva con acceso público y una clave de catálogo inexistente.
 - [ ] **Aplicar los dos plazos.** Con un reloj controlado, comprobar a 29,999 s, 30 s, 59,999 s y 60 s qué ocurre con el personaje premiado, su grupo y un tercero. Probar los tres modos, al personaje sin grupo y prioridad igual a vida total. Comprobar que el vencimiento retira la caída y que los observadores ven su desaparición.
 - [ ] **Confirmar una sola recogida.** Probar dos pedidos sobre la misma caída, una recogida reservada antes del vencimiento y un pedido nuevo al cumplirse. Cortar el mundo antes de confirmar y comprobar que la caída generada queda fuera del inventario. Cortarlo después y comprobar que el ejemplar con sus opciones ya está guardado, que el reintento devuelve el resultado original y que un vencimiento atrasado no retira un ítem recogido.

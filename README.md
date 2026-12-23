@@ -2,7 +2,9 @@
 
 A MU Online server in Rust, for the 1.02i client.
 
-**The code of stage 3 (items and saves) is in `main` and its closeout is pending.** `mu-login` serves the world list. `mu-world` loads a generation, runs the simulation and accepts TCP connections. Automated clients can log in, create, select and delete characters, enter a map and see each other walk. They can also equip items, drop them and pick them up, use NPC shops and vaults, and trade with each other. Verification with two original Windows clients is pending.
+**Stage 4 is in progress. Tasks 1–13 are on `main`.** `mu-login` serves the world list. `mu-world` handles characters, movement, equipment, ground items, shops, vaults and trade. In Lorencia and Noria, monsters roam, pursue players, attack and respawn. Players can use basic attacks, consume potions and ammunition, die, return to safety and repair worn equipment.
+
+Monster kills do not yet award XP or generate loot. The [stage 4 plan](docs/specs/planes/2026-12-22-etapa-4-combate.md) and [handoff](docs/specs/planes/2026-12-22-stage-4-handoff.md) track the remaining work. Stage 3 closeout and verification with two original Windows clients are still pending.
 
 - [Documents](docs/specs/README.md) (in Spanish): design, decisions, plan and evidence.
 - [AGENTS.md](AGENTS.md): rules and commands, for people and agents.
@@ -44,9 +46,9 @@ For an individual build, `SQLX_OFFLINE=false cargo build` checks queries online 
 cargo test --locked -p game -p content --all-targets
 ```
 
-`game` runs movement and visibility in memory. The caller supplies elapsed time through `World::advance`. Each map has its own terrain, players and view grid. The tests run without a database or client.
+`game` runs movement, visibility and combat in memory. The caller passes elapsed time and a source of random rolls to `World::advance`. Each map has its own terrain, players and view grid. The tests run without a database or client.
 
-Use `content::load_for_world` to load [season-1](generations/season-1/) with a named game profile. Worlds can share terrain and choose separate [settings files](config/content.example.toml). Each call returns a fresh generation with the resolved rates and loot rules in `generation.game_rules()`. The two optional paths select world settings and a VIP profile, respectively. Any supplied path must exist.
+For file-based tests and imports, use `content::load_for_world` to load [season-1](generations/season-1/) with a named game profile. Worlds can share terrain and choose separate [settings files](config/content.example.toml). Each call returns a fresh generation with the resolved rates and loot rules in `generation.game_rules()`. The two optional paths select world settings and a VIP profile, respectively. Any supplied path must exist. At startup, `mu-world` uses `content::load_for_database` and loads the [published monster catalog](#edit-monsters-and-spawn-areas) from PostgreSQL.
 
 ```rust
 let generation = content::load_for_world(folder, "repack-1.02i", Some(settings), None)?;
@@ -70,6 +72,9 @@ let world = game::World::with_visibility(generation.maps, generation.visibility_
 | `start_map`, `start_cell` | Class | Set both together. The cell must be walkable on that map |
 | `[attack_speed]` | Generation, profile, server | Required at world startup. In `observe`, excess swings land and are counted. In `limit`, swings without credit are dropped. `credits` stores 1 or 2 swings. The interval is `base_interval_milliseconds` minus `milliseconds_per_speed` per point of speed, down to `minimum_interval_milliseconds`. |
 | `[attack_reach]` | Generation, profile, server | How far a basic attack reaches, a straight line in tenths of a cell: `hand_tenths`, `spear_tenths` and `bow_tenths` (bows and crossbows). Each value can be overridden alone and a partial table is rejected. `mu-world` does not start without this table and `[attack_speed]` |
+| `[recovery]` | Generation, profile, server | Recovery timers, mana and AG gains, rest and potion effects. Each potion key must exist in the item catalog |
+| `[death]` | Generation, profile, server | Respawn delay and areas, XP loss, Zen tiers and item loss by reputation. The bundled profile protects vaults by default |
+| `[wear]` and `[repair]` | Generation | Equipment wear, repair prices and NPC classes that can repair equipment. See [wear.toml](generations/season-1/content/wear.toml) |
 
 Two players walking in parallel just outside each other's view keep their distance. With `simultaneous` they stay out of view. With `sequential` they can briefly see each other if the trailing player moves first. Both modes process different step times separately.
 
@@ -159,7 +164,9 @@ cp config/mu-world.example.toml config/mu-world.toml
 cargo run -p mu-world -- --config config/mu-world.toml
 ```
 
-**Every world must select a gameplay profile under `[world]`.** For the bundled `season-1` profile, add `game_profile = "repack-1.02i"` to existing configurations. Other generations supply their own names in `profiles/`. Set `content_settings` under `[world]` to override individual reward rates and monster loot rules for one world. See [the settings example](config/content.example.toml).
+**Every world must select a gameplay profile under `[world]`.** For the bundled `season-1` generation, add `game_profile = "repack-1.02i"` to existing configurations. Other generations supply their own names in `profiles/`. Use [content settings](config/content.example.toml) to override individual rules for one world.
+
+The [bundled profile](generations/season-1/profiles/repack-1.02i.toml) uses `observe` for attack timing and allows two swing credits. The earliest return after a monster kills a player is five seconds. A pending Zen charge delays the return. The default loss applies to carried Zen. Set `main_vault_zen` per rank to charge the main vault, or configure [a MUna rule](docs/specs/perdida-de-zen.md) under `[death_zen_module]` to choose amounts for the backpack and any available vaults. If evaluation fails, the world logs the error and uses the configured TOML amounts.
 
 **Upgrading a shared generation.** An older binary rejects the new tables and keys on restart even if its own world configuration is unchanged. Back up the generation, world configurations and settings. Stop all worlds that share the directory, upgrade all their binaries, install the matching generation and configuration files, then restart them. For a gradual rollout, keep separate generation directories and settings for each version and switch one world at a time. To roll back, restore the previous binary together with its generation, world configuration and settings before restarting.
 
@@ -198,9 +205,11 @@ An abrupt process kill skips cleanup. On restart the new owner waits for the pre
 - In the example, a turn runs every 50 ms. Each player can use 20 movement requests per turn. Further requests wait in order. Exceeding `limits.pending_messages_per_player` (50) closes that player's connection. The generation controls the time per step independently.
 - Keep `supervision.watchdog_seconds` longer than the interval set by `limits.turn_milliseconds`. Otherwise startup logs a warning and the watchdog can stop a healthy world before the next turn.
 
-#### Add `[monsters]` before upgrading a customized generation
+#### Upgrade a customized generation for combat
 
-A world does not start unless every monster rule has a value, even if its generation has no monsters. If you maintain your own generation, add this table to its `generation.toml` before upgrading:
+Check each class for `[class.combat]` and supply `[attack_speed]` and `[attack_reach]` in the generation or gameplay profile. Use the [Season 1 profile](generations/season-1/profiles/repack-1.02i.toml) as a reference for recovery and death rules. Adapt potion keys and respawn maps to your catalog.
+
+The world also requires all monster rules, even in a generation with no monsters. The bundled `generation.toml` uses these values.
 
 ```toml
 [monsters]
@@ -217,6 +226,10 @@ respawn_grace_milliseconds = 1000
 contribution_lapse_milliseconds = 20000
 contribution_slots = 40
 contribution_reach_cells = 20
+chase_milliseconds = 400
+blocked_milliseconds = 400
+flee_milliseconds = 800
+reaction_milliseconds = 100
 ```
 
 A game profile and the world's content settings may override any of these keys. The bundled generation and profile already include them. The values are read at startup, so restart the world after changing them.
