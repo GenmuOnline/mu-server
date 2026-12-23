@@ -29,12 +29,18 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// The message of loading season 1 with one content file changed.
-fn error_after(file: &str, change: impl FnOnce(String) -> String) -> io::Result<String> {
+/// A copy of season 1 with one content file changed.
+fn changed(file: &str, change: impl FnOnce(String) -> String) -> io::Result<TestDirectory> {
     let directory = TestDirectory::new()?;
     copy(&season_one(), directory.path())?;
     let path = directory.path().join("content").join(file);
     fs::write(&path, change(fs::read_to_string(&path)?))?;
+    Ok(directory)
+}
+
+/// The message of loading that copy.
+fn error_after(file: &str, change: impl FnOnce(String) -> String) -> io::Result<String> {
+    let directory = changed(file, change)?;
     Ok(match load_for_database(directory.path(), "repack-1.02i", None, None) {
         Ok(_) => String::from("the generation loaded"),
         Err(error) => error.to_string(),
@@ -133,6 +139,34 @@ fn an_item_cannot_give_a_missing_skill() {
     let error = error_after("items.toml", |text| text.replace("\"triple_shot\"", "\"nova\"")).unwrap();
     assert!(
         error.contains("items.toml:") && error.contains("unknown skill \"nova\""),
+        "{error}"
+    );
+}
+
+const ELF: &str = "{ key = \"fairy_elf\" }";
+const EVOLVED_ELF: &str = "{ key = \"fairy_elf\", promoted = true }";
+
+#[test]
+fn a_skill_of_the_evolved_class_is_out_of_reach_of_the_base_class() {
+    let directory = changed("skills.toml", |text| text.replace(ELF, EVOLVED_ELF)).unwrap();
+    let season = load_for_database(directory.path(), "repack-1.02i", None, None).unwrap();
+
+    let triple_shot = season.skills().find("triple_shot").unwrap();
+
+    assert!(!triple_shot.allows(&ClassKey("fairy_elf".to_owned())));
+}
+
+#[test]
+fn a_class_cannot_start_with_a_skill_of_its_evolved_class() {
+    let error = error_after("skills.toml", |text| {
+        text.replace(
+            "{ key = \"dark_wizard\" }]\neffect",
+            "{ key = \"dark_wizard\", promoted = true }]\neffect",
+        )
+    })
+    .unwrap();
+    assert!(
+        error.contains("classes.toml:") && error.contains("energy_ball"),
         "{error}"
     );
 }

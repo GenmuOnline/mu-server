@@ -1,12 +1,11 @@
-use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
-use game::items::ClassRequirement;
 use game::skills::{SkillCatalog, SkillEffect, SkillKind};
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::requirements::{self, ClassRecord};
 use crate::{ClassData, ContentError, FileError, Source};
 
 // Five bytes of header and count plus three per skill must fit a packet of 255 bytes.
@@ -37,7 +36,7 @@ struct SkillRecord {
     mana: u16,
     ag: u16,
     range: u8,
-    classes: Vec<Spanned<String>>,
+    classes: Vec<Spanned<ClassRecord>>,
     effect: EffectRecord,
 }
 
@@ -82,32 +81,11 @@ impl SkillRecord {
             mana: self.mana,
             ag: self.ag,
             range: self.range,
-            classes: self.classes(source, classes)?,
+            classes: requirements::resolve(source, classes, &self.classes)?,
             effect: match self.effect {
                 EffectRecord::Targeted => SkillEffect::Targeted,
                 EffectRecord::Area => SkillEffect::Area,
             },
         })
-    }
-
-    fn classes(&self, source: &Source, classes: &[ClassData]) -> Result<Vec<ClassRequirement>, ContentError> {
-        let mut seen = BTreeSet::new();
-        self.classes
-            .iter()
-            .map(|entry| {
-                let name = entry.get_ref();
-                if !seen.insert(name) {
-                    return Err(source.wrong(entry, format!("duplicate class {name:?}")));
-                }
-                let class = classes
-                    .iter()
-                    .find(|class| class.key.0 == *name)
-                    .ok_or_else(|| source.wrong(entry, format!("unknown class {name:?}")))?;
-                Ok(ClassRequirement {
-                    key: class.key.clone(),
-                    promoted: false,
-                })
-            })
-            .collect()
     }
 }
