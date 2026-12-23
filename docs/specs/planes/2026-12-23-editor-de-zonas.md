@@ -1,6 +1,6 @@
 # Editor visual de zonas de monstruos
 
-Emanuel pidió el 23 de diciembre de 2026 adelantar el editor visual. Complementa las [tareas 4 y 5](2026-12-22-etapa-4-combate.md#b-monstruos). El editor es una herramienta local separada de la consola del servidor. No abre puertos ni se conecta a una base. La versión revisable de las zonas queda en Git junto con su generación.
+El 23 de diciembre de 2026 Emanuel adelantó el [editor visual](../../../tools/spot-editor/README.md) y aprobó PostgreSQL como fuente de especies y zonas, sin intervenir en Santiago. Complementa las [tareas 4 y 5](2026-12-22-etapa-4-combate.md#b-monstruos). Un programa local del operador publica una revisión completa. El juego la lee al arrancar.
 
 ## Qué tomamos de cada proyecto
 
@@ -12,23 +12,19 @@ Emanuel pidió el 23 de diciembre de 2026 adelantar el editor visual. Complement
 
 Partir de las 18 especies y 26 zonas del repack en Lorencia y Noria, con 516 y 415 plazas. Mantener el orden, los extremos originales aunque estén invertidos, la orientación fija 254 y el sorteo 255. Cada extremo se incluye. Una zona válida tiene al menos una celda de atributo cero. Mostrar cuántas son aptas y permitir superposición. La ubicación individual se sortea en el juego.
 
-En cada bloque de `spawns.toml` se admiten tres campos opcionales. `id` es una clave única de 1 a 64 caracteres de a a z, dígitos o guion bajo. `life` y `respawn_seconds` son enteros positivos de 32 bits sin signo que reemplazan el valor de la especie solo en esa zona. Al borrar un ajuste se hereda de nuevo. Cargar sin esos campos sigue siendo válido. Al importar un archivo antiguo se asignan claves en orden para que la primera exportación las fije. Mover, redimensionar y cambiar especie mantienen la clave. Duplicar o crear genera otra. Los datos incluidos conservan sus valores originales.
+Cada publicación exige una clave por zona. `id` es una clave única de 1 a 64 caracteres de a a z, dígitos o guion bajo. `life` y `respawn_seconds` son enteros positivos de 32 bits sin signo que reemplazan el valor de la especie solo en esa zona. Al borrar un ajuste se hereda de nuevo. El importador admite archivos anteriores sin esos tres campos. Al importar un archivo antiguo se asignan claves en orden para que la primera exportación las fije. Mover, redimensionar y cambiar especie mantienen la clave. Duplicar o crear genera otra. Los datos incluidos conservan sus valores originales.
 
 ## Plan de entrega y comprobación
 
 1. **Compatibilidad.** Probar primero los opcionales, duplicados, límites y herencia en `crates/content/tests/monsters.rs`. Ampliar `crates/content/src/spawns.rs` y `crates/game/src/monster.rs`. Ejecutar las pruebas de ambos crates. El cargador conserva el contrato anterior para catálogos sin claves.
 2. **Catálogo.** En `tools/spot-editor` generar un HTML autónomo con Python 3.11 y los datos de la generación. Probar en Node la lectura del subconjunto TOML del importador, la validación de referencias, los extremos invertidos, los IDs y la vuelta de archivo a archivo. Rechazar expresamente sintaxis desconocida para evitar perder datos.
 3. **Mapa.** Representar la cuadrícula real de 256 por 256, con zonas seleccionables, zoom y desplazamiento. Dibujar y mover por arrastre. Editar las coordenadas por teclado. Verificar una esquina, la zona invertida de Elite Bull Fighter y dos zonas superpuestas.
-4. **Publicación local.** Preparar una versión con validación del conjunto, resumen y descarga de TOML. Cambiar de mapa conserva ediciones. Deshacer y rehacer incluyen importación, creación, duplicado y baja. Un error de lectura deja la versión anterior intacta. Recuperar una versión mediante la importación del archivo anterior. Comprobar que el cargador de Rust acepta el resultado.
-5. **Entrega.** Revisar el flujo en escritorio y en pantalla angosta, los errores y las regresiones. Documentar cómo generar, editar, comprobar y volver atrás. Probar las dos orientaciones especiales y que un cambio local no modifica la ficha de otra zona.
+4. **Borradores.** Al cambiar de mapa conservar la edición. Incluir en el historial local importación, creación, duplicado y baja. Los respaldos JSON guardan zonas, especies y revisión de origen, incluso si todavía falta corregir el terreno. El formato TOML se ofrece para intercambio de zonas heredadas. Un error de lectura conserva la edición anterior.
+5. **Publicación y recuperación.** Mostrar cantidades y cambios antes de publicar. Si otro editor publicó, conservar el trabajo, recargar y comparar el respaldo con la última revisión. Exigir confirmación para reemplazar el borrador. Si el editor no puede interpretar la revisión actual, permitir recuperar una anterior sin perder el número de la última publicación.
 
 ## Aplicación al juego
 
-El operador incorpora el archivo exportado a la generación tras revisar la diferencia. Hasta la tarea 5 se puede comprobar la carga y la resolución de ajustes. La creación de instancias y la reaparición efectiva corresponden a las tareas 5 y 9. Para publicar con el mundo en marcha haría falta reconciliar zonas por clave sin revivir muertos, duplicar altas, perder contribuciones ni adelantar vencimientos. Se mantiene la activación al arrancar prevista por el plan. Evaluar PostgreSQL si varios operadores necesitan editar concurrentemente. Mantener una única fuente de datos por generación.
-
-## Decisión posterior de Emanuel · PostgreSQL en esta entrega
-
-Emanuel aprobó ahora la migración y el editor sin tocar Santiago. Esta decisión reemplaza la publicación mediante el archivo y la postergación de PostgreSQL descritas arriba. La instalación persistente usa PostgreSQL 18. El editor autónomo conserva una copia de ejemplo para trabajar sin conexión y permite importar y exportar copias. Al arrancar, el servidor consulta la publicación de su generación. Nunca sustituye una revisión rota por los archivos.
+La migración instala el catálogo en PostgreSQL 18. El editor autónomo conserva una copia de ejemplo para trabajar sin conexión. El servidor nunca sustituye una revisión rota por los archivos. La tarea 5 debe crear las instancias con la vida de cada zona y la tarea 9 resolver su demora de reaparición. La recarga en caliente queda fuera de esta entrega. Requeriría reconciliar las instancias activas sin revivir muertos ni perder contribuciones o vencimientos.
 
 ### Contrato de publicación
 
