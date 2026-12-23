@@ -49,6 +49,9 @@ struct ItemRecord {
     #[serde(default)]
     max_level: u8,
     options: Option<Spanned<Vec<Spanned<String>>>>,
+    /// Ice, poison, lightning and fire resistance per upgrade level.
+    #[serde(default)]
+    resistance: [u8; 4],
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -169,6 +172,7 @@ impl ItemRecord {
             blocking: self.blocking,
             max_level: self.max_level,
             options: self.options(source, equip)?,
+            resistance: self.resistance,
         })
     }
 

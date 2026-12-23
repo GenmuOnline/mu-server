@@ -2,14 +2,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use game::items::{ItemCatalog, ItemInstance};
-use game::{Cell, ClassKey, MapNumber, MapRules};
+use game::{Cell, ClassCombat, ClassKey, CombatRules, MapNumber, MapRules};
 use serde::Deserialize;
 use toml::Spanned;
 
 use crate::{ContentError, Source};
 
+mod combat;
 pub(crate) mod grants;
 mod items;
+use combat::CombatRecord;
 use grants::{StarterAddition, StarterRecords};
 use items::KitPlacement;
 
@@ -42,6 +44,8 @@ pub struct ClassData {
     pub mana_per_energy: f32,
     /// BP percentages for strength, agility, vitality, energy and command, in that order.
     pub bp_weights: [u32; 5],
+    /// Combat coefficients; a generation without them cannot calculate combat attributes.
+    pub combat: Option<CombatRules>,
     /// The initial map.
     pub start_map: MapNumber,
     /// The initial cell on that map.
@@ -58,6 +62,22 @@ pub struct ClassData {
 }
 
 impl ClassData {
+    /// Data for [`game::CombatAttributes::of`], with the growth values currently in force.
+    pub fn class_combat(&self) -> Option<ClassCombat> {
+        Some(ClassCombat {
+            rules: self.combat.clone()?,
+            initial_vitality: self.vitality,
+            initial_energy: self.energy,
+            health: self.health,
+            mana: self.mana,
+            health_per_level: self.health_per_level,
+            mana_per_level: self.mana_per_level,
+            health_per_vitality: self.health_per_vitality,
+            mana_per_energy: self.mana_per_energy,
+            bp_weights: self.bp_weights,
+        })
+    }
+
     /// Source file and one-based line of the item starting at this slot.
     pub fn starter_origin(&self, slot: u8) -> Option<(&Path, usize)> {
         self.starter_origins
@@ -101,6 +121,7 @@ struct ClassRecord {
     health_per_vitality: Spanned<f32>,
     mana_per_energy: Spanned<f32>,
     bp_weights: [u32; 5],
+    combat: Option<Spanned<CombatRecord>>,
     start_map: Spanned<u8>,
     start_cell: Spanned<CellRecord>,
     needs_a_character_of_level: Option<u16>,
@@ -183,6 +204,11 @@ impl ClassRecord {
             health_per_vitality: nonnegative(source, "health_per_vitality", &self.health_per_vitality)?,
             mana_per_energy: nonnegative(source, "mana_per_energy", &self.mana_per_energy)?,
             bp_weights: self.bp_weights,
+            combat: self
+                .combat
+                .as_ref()
+                .map(|table| CombatRecord::rules(source, table))
+                .transpose()?,
             start_map,
             start_cell,
             needs_a_character_of_level: self.needs_a_character_of_level.filter(|&level| level != 0),

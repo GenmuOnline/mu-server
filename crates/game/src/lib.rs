@@ -1,6 +1,7 @@
 //! Terrain, movement, visibility and item placement without I/O.
 #![deny(missing_docs)]
 
+mod attributes;
 mod cell;
 mod dice;
 mod ground;
@@ -16,6 +17,7 @@ mod view;
 mod walk;
 mod world;
 
+pub use attributes::{ClassCombat, CombatAttributes, CombatRules, CountedHands};
 pub use cell::{Cell, Direction};
 pub use dice::Dice;
 pub use ground::GroundIndex;
