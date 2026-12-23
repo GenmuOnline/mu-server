@@ -18,6 +18,7 @@ mod dice;
 mod login;
 mod luau_module;
 mod move_command;
+mod muna;
 mod name_pattern;
 mod playing;
 mod presence;

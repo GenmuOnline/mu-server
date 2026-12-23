@@ -24,6 +24,10 @@ impl Scripts {
         Self(generation.join("scripts"))
     }
 
+    pub(crate) fn module(&self, name: &str) -> PathBuf {
+        self.0.join(format!("{name}.luau"))
+    }
+
     /// Resolves links and `..` first, so what is read is what was checked.
     pub(crate) fn read(&self, path: &Path, maximum: NonZeroUsize) -> Result<String, String> {
         let file = path.canonicalize().map_err(|error| error.to_string())?;
