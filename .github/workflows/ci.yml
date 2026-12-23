@@ -30,7 +30,7 @@ jobs:
           files=$(git diff --name-only HEAD^1 HEAD)
           touched() { grep -qE "$1" <<< "$files" && echo true || echo false; }
           {
-            echo "rust=$(touched '\.(rs|toml|sql|sh|js|yml)$|^Cargo\.lock$|^\.sqlx/|^protocols/|^docs/protocols/')"
+            echo "rust=$(touched '\.(rs|toml|sql|sh|js|yml|txt)$|^Cargo\.lock$|^\.sqlx/|^protocols/|^docs/protocols/')"
             echo "licenses=$(touched '(^|/)Cargo\.(toml|lock)$|^deny\.toml$|^\.github/workflows/')"
             echo "schema=$(touched '^docs/specs/sql/|^crates/storage/migrations/|^\.github/workflows/')"
           } | tee -a "$GITHUB_OUTPUT"
