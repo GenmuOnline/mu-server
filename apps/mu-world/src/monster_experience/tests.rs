@@ -35,7 +35,7 @@ fn budget() -> MonsterExperienceLimits {
     }
 }
 
-fn season_one() -> MonsterExperienceRule {
+pub(crate) fn season_one() -> MonsterExperienceRule {
     let generation = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
     MonsterExperienceRule::load(&generation, &budget()).expect("the rule of the repository")
 }
@@ -58,7 +58,11 @@ impl Drop for Generation {
     }
 }
 
-fn custom(name: &str, body: &str, budget: &MonsterExperienceLimits) -> Result<MonsterExperienceRule, String> {
+pub(crate) fn custom(
+    name: &str,
+    body: &str,
+    budget: &MonsterExperienceLimits,
+) -> Result<MonsterExperienceRule, String> {
     let source = format!("MUna.on_monster_experience(function(kill)\n{body}\nend)\n");
     let generation = Generation::new(name, &source);
     MonsterExperienceRule::load(&generation.0, budget).map_err(|error| error.to_string())

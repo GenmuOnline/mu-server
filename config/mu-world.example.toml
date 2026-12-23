@@ -43,6 +43,8 @@ trade_balance_max = 2000000000 # maximum carried Zen after a trade, at most 2000
 source_bytes = 65536
 memory_bytes = 4194304
 execution_milliseconds = 50     # to compile and register, and again for each evaluation
+queue_capacity = 256            # kills waiting for the worker; beyond this a kill gives no experience
+proposal_milliseconds = 200     # from the death until the kill is closed without experience
 
 [login]
 timeout_seconds = 30             # time from connecting to logging in

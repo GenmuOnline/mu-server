@@ -4,6 +4,7 @@ use crate::characters::CharacterSession;
 use crate::config::Config;
 use crate::death_zen::DeathZen;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
+use crate::monster_experience::MonsterExperienceRule;
 use crate::move_command::{ChatCommand, MoveService};
 use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession, VaultPlayerUnavailable};
 use crate::registry::Presence as RegistryPresence;
@@ -58,6 +59,14 @@ pub(super) struct SessionRules {
     moves: Option<MoveService>,
     vault_fees: VaultFees,
     death_zen: DeathZen,
+    experience: Arc<MonsterExperienceRule>,
+}
+
+impl SessionRules {
+    /// The mandatory rule, which the simulation owns.
+    pub(super) fn experience_rule(&self) -> Arc<MonsterExperienceRule> {
+        Arc::clone(&self.experience)
+    }
 }
 
 impl GameServices {
@@ -72,6 +81,9 @@ impl GameServices {
                 config.vaults.extra_count,
             )
             .map_err(|error| format!("death Zen loss: {error}"))?,
+            experience: MonsterExperienceRule::load(&config.world.generation, &config.limits.monster_experience)
+                .map(Arc::new)
+                .map_err(|error| format!("monster experience: {error}"))?,
         })
     }
 
