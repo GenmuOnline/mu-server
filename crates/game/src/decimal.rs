@@ -18,9 +18,7 @@ impl ExactDecimal {
         exponent: 0,
     };
 
-    /// The shortest decimal that reads back as `value`, or `None` unless it is finite and not negative.
-    ///
-    /// Among the shortest ones it takes the closest to `value`, and on a tie the one ending in an even digit.
+    /// The closest of the shortest decimals reading back as `value`, ties to even; `None` if negative or not finite.
     pub fn canonical(value: f64) -> Option<Self> {
         if !value.is_finite() || value < 0.0 {
             return None;
@@ -73,6 +71,15 @@ impl ExactDecimal {
             self.exponent += 1;
         }
         self
+    }
+}
+
+impl From<u32> for ExactDecimal {
+    fn from(integer: u32) -> Self {
+        Self {
+            coefficient: u64::from(integer),
+            exponent: 0,
+        }
     }
 }
 

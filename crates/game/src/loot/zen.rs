@@ -34,9 +34,7 @@ pub enum ZenLoss {
     },
 }
 
-/// Prices the drawn piles from the accepted proposal and the rates of its death.
-///
-/// `percent` is the money bonus of whoever gave the last blow, taken at the death.
+/// Prices the drawn piles; `percent` is the money bonus of whoever gave the last blow, taken at the death.
 pub fn zen_amount(
     roll: &ZenRoll,
     proposal: &ExperienceProposal,

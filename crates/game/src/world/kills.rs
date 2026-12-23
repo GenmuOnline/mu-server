@@ -48,6 +48,10 @@ impl KillRates {
         self.zen_amount_multiplier
     }
 
+    pub(crate) fn common_chance_decimal(self) -> ExactDecimal {
+        decimal_of(self.common_chance_multiplier)
+    }
+
     pub(crate) fn zen_amount_decimal(self) -> ExactDecimal {
         decimal_of(self.zen_amount_multiplier)
     }

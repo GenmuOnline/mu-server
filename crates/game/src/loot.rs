@@ -1,14 +1,20 @@
 //! What one death leaves on the floor: the draws made at once and the Zen priced later.
 
+mod chance;
+mod item;
+#[cfg(test)]
+mod roll_tests;
 mod zen;
 #[cfg(test)]
 mod zen_tests;
 
+pub use item::{LevelDrops, LootCandidate, LootTables};
 pub use zen::{ZenAmounts, ZenLoss, zen_amount};
 
 use std::num::{NonZeroU8, NonZeroU32};
 
-use crate::{Cell, ExactDecimal};
+use crate::items::{ItemCatalog, ItemInstance};
+use crate::{Cell, Dice, ExactDecimal, KillRates, MonsterKind};
 
 /// The configured numbers of monster drops.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,6 +44,18 @@ pub struct ExtraZenRules {
     pub offset_count: NonZeroU8,
 }
 
+impl ExtraZenRules {
+    fn offset(self, dice: &mut dyn Dice) -> CellOffset {
+        let mut axis = || {
+            let step = dice.roll(self.offset_count.into());
+            self.offset_from
+                .saturating_add_unsigned(u8::try_from(step).unwrap_or(u8::MAX))
+        };
+        let x = axis();
+        CellOffset { x, y: axis() }
+    }
+}
+
 /// The piles that wait for the base experience of their death.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ZenRoll {
@@ -63,5 +81,55 @@ impl CellOffset {
             x: cell.x.checked_add_signed(self.x)?,
             y: cell.y.checked_add_signed(self.y)?,
         })
+    }
+}
+
+/// Everything about one death that its draws depend on.
+#[derive(Clone, Copy, Debug)]
+pub struct LootDeath<'a> {
+    /// Species of the monster.
+    pub monster: &'a MonsterKind,
+    /// Rates in force when it died.
+    pub rates: KillRates,
+    /// VIP bonus to the chance of an item, added to the world's rate.
+    pub vip_drop_bonus_percent: u32,
+    /// Candidates of each monster level.
+    pub tables: &'a LootTables,
+    /// Definitions of the candidates.
+    pub catalog: &'a ItemCatalog,
+}
+
+/// What one death leaves, drawn once in its own turn.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LootRoll {
+    /// The item, if any.
+    pub item: Option<ItemInstance>,
+    /// The Zen piles still to be priced.
+    pub zen: ZenRoll,
+}
+
+/// Draws everything a death leaves; call it once for each death.
+pub fn roll(death: &LootDeath<'_>, rules: &LootRules, dice: &mut dyn Dice) -> LootRoll {
+    let item = item::draw(death, rules, dice);
+    let zen = draw_zen(death, rules, item.is_some(), dice);
+    LootRoll { item, zen }
+}
+
+// A zero Zen rate spends no rolls, so those that follow stay as they were.
+fn draw_zen(death: &LootDeath<'_>, rules: &LootRules, has_item: bool, dice: &mut dyn Dice) -> ZenRoll {
+    if death.rates.zen_amount_multiplier() == 0.0 {
+        return ZenRoll {
+            ordinary: false,
+            extra_offsets: None,
+        };
+    }
+    let ordinary = !has_item && dice.roll(death.monster.money_rate) < rules.zen_threshold;
+    let extra_offsets = rules
+        .extra_zen
+        .filter(|extra| dice.roll(extra.one_in) == extra.remainder)
+        .map(|extra| std::array::from_fn(|_| extra.offset(dice)));
+    ZenRoll {
+        ordinary,
+        extra_offsets,
     }
 }

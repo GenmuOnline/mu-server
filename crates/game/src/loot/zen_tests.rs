@@ -73,6 +73,7 @@ fn individual_shares_are_added_before_the_rate() {
 
 #[test]
 fn the_rate_is_applied_once_and_truncated() {
+    pays(amounts(&individual(&[3]), 1.0, 0.0, 7.0), 10, 3);
     pays(amounts(&individual(&[3]), 2.0, 0.0, 7.0), 13, 6);
     pays(amounts(&individual(&[3]), 1.5, 40.0, 7.0), 12, 4);
 }
