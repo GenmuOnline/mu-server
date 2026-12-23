@@ -77,6 +77,19 @@ pub enum Fact {
         /// Animation the client asked for.
         action: u8,
     },
+    /// A player in view used a skill on a monster; also told to the caster.
+    SkillCast {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Casting player.
+        who: PlayerId,
+        /// Skill number.
+        skill: u8,
+        /// Object number of the target.
+        target: u16,
+        /// Whether it connected.
+        landed: bool,
+    },
     /// The outcome of the recipient's own swing on a monster that survived it.
     AttackResult {
         /// The attacker.

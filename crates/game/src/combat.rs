@@ -116,27 +116,70 @@ pub fn resolve_hit(attacker: &Attacker, defender: Defender, dice: &mut dyn Dice)
     let (spell, ailment) = attacker
         .substitutions
         .roll(defender.resistances, defender.running, dice);
-    let mut outcome = AttackOutcome {
-        pace: Pace::default(),
-        hit: Hit::Missed,
-        base_damaged: false,
+    let landing = Landing {
+        magic: attacker.substituted(spell),
+        replaced: spell.is_some(),
+        defense: defender.defense,
+        reduced: false,
+    };
+    let unresolved = AttackOutcome {
         spell,
         ailment,
-        life_left: attacker.life,
-        provokes: false,
+        ..AttackOutcome::missed(attacker)
     };
-    let reduced = match roll_accuracy(attacker.attack_rating, defender.evasion, dice) {
+    strike(attacker, defender.evasion, landing, unresolved, dice)
+}
+
+/// The blow of a cast skill: `magic` is its damage range, or absent to hit with the hands.
+pub(crate) fn resolve_skill_hit(
+    attacker: &Attacker,
+    magic: Option<DamageRange>,
+    defender: Defender,
+    dice: &mut dyn Dice,
+) -> Result<AttackOutcome, DamageError> {
+    attacker.check_damage()?;
+    if let Some(range) = magic {
+        attacker.check_magic(range)?;
+    }
+    let landing = Landing {
+        magic: magic.map(|range| (range, 0)),
+        replaced: true,
+        defense: defender.defense,
+        reduced: false,
+    };
+    let unresolved = AttackOutcome::missed(attacker);
+    strike(attacker, defender.evasion, landing, unresolved, dice)
+}
+
+/// Accuracy, damage and the target's reaction, in that order.
+fn strike(
+    attacker: &Attacker,
+    evasion: u32,
+    mut landing: Landing,
+    mut outcome: AttackOutcome,
+    dice: &mut dyn Dice,
+) -> Result<AttackOutcome, DamageError> {
+    landing.reduced = match roll_accuracy(attacker.attack_rating, evasion, dice) {
         Accuracy::Miss => return Ok(outcome),
         Accuracy::Full => false,
         Accuracy::Reduced => true,
-    };
-    let landing = Landing {
-        spell,
-        defense: defender.defense,
-        reduced,
     };
     (outcome.hit, outcome.base_damaged, outcome.life_left) = attacker.land(landing, dice)?;
     outcome.provokes = matches!(outcome.hit, Hit::Damaged { amount, .. } if amount >= PROVOKING_DAMAGE)
         && dice.roll(PROVOCATION_SIDES) == 0;
     Ok(outcome)
+}
+
+impl AttackOutcome {
+    fn missed(attacker: &Attacker) -> Self {
+        Self {
+            pace: Pace::default(),
+            hit: Hit::Missed,
+            base_damaged: false,
+            spell: None,
+            ailment: None,
+            life_left: attacker.life,
+            provokes: false,
+        }
+    }
 }

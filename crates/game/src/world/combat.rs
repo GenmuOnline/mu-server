@@ -5,9 +5,10 @@ use thiserror::Error;
 use super::hunting::Message;
 use super::viewport::Subject;
 use super::wandering;
-use super::{Map, MonsterTarget, PlayerId, Strike, World};
+use super::{Map, MapNumber, MonsterTarget, PlayerId, Strike, World};
 use crate::{
-    AttackOutcome, Attacker, Cell, DamageError, Defender, Dice, Direction, Fact, Hit, Pace, Terrain, resolve_hit,
+    AttackOutcome, Attacker, Cell, DamageError, Defender, Dice, Direction, Fact, Hit, Pace, ShareMode, Terrain,
+    resolve_hit,
 };
 
 /// Monster species the original never lets anyone attack.
@@ -15,11 +16,22 @@ const UNTARGETABLE: std::ops::RangeInclusive<u16> = 100..=110;
 
 /// What an admitted swing needs to know about its target.
 #[derive(Clone, Copy)]
-struct Aim {
-    index: u16,
-    species: u16,
-    defender: Defender,
-    pace: Pace,
+pub(super) struct Aim {
+    pub(super) index: u16,
+    pub(super) species: u16,
+    pub(super) defender: Defender,
+    pub(super) pace: Pace,
+}
+
+/// Who struck which monster, for applying what the dice decided.
+#[derive(Clone, Copy)]
+pub(super) struct Blow {
+    pub(super) player: PlayerId,
+    pub(super) level: u16,
+    pub(super) share: ShareMode,
+    pub(super) target: MonsterTarget,
+    pub(super) index: u16,
+    pub(super) now: Duration,
 }
 
 /// One attack request of a player.
@@ -92,41 +104,60 @@ impl World {
         let aim = self.admit_swing(order, attacker, judges.pace, facts)?;
         let mut outcome = resolve_hit(attacker, aim.defender, judges.dice)?;
         outcome.pace = aim.pace;
+        let blow = Blow {
+            player: order.player,
+            level: attacker.level,
+            share: attacker.share,
+            target: order.target,
+            index: aim.index,
+            now: order.now,
+        };
+        self.settle(blow, &outcome, facts)?;
+        Ok(outcome)
+    }
+
+    /// Takes the damage from the monster and tells the attacker, unless the blow killed it.
+    pub(super) fn settle(
+        &mut self,
+        blow: Blow,
+        outcome: &AttackOutcome,
+        facts: &mut Vec<Fact>,
+    ) -> Result<(), AttackRefusal> {
         match outcome.hit {
             Hit::Damaged { amount, .. } if amount > 0 => {
                 let strike = Strike {
-                    attacker: order.player,
-                    level: attacker.level,
-                    mode: attacker.share,
+                    attacker: blow.player,
+                    level: blow.level,
+                    mode: blow.share,
                     damage: amount,
                 };
-                self.strike_monster(order.target, strike, order.now, facts)
+                self.strike_monster(blow.target, strike, blow.now, facts)
                     .map_err(|_| AttackRefusal::TargetDead)?;
             }
             Hit::Missed | Hit::Damaged { .. } => {}
         }
         // A killing blow is told by the death alone.
-        if self.living(order.target).is_some() {
+        if self.living(blow.target).is_some() {
             if matches!(outcome.hit, Hit::Damaged { .. }) {
-                self.queue_reaction(order, outcome.provokes);
+                self.queue_reaction(blow, outcome.provokes);
             }
             facts.push(Fact::AttackResult {
-                to: order.player,
-                target: aim.index,
+                to: blow.player,
+                target: blow.index,
                 hit: outcome.hit,
             });
         }
-        Ok(outcome)
+        Ok(())
     }
 
     /// The monster answers any hit that did not miss, and a provoking one also interrupts it.
-    fn queue_reaction(&mut self, order: AttackOrder, provokes: bool) {
+    fn queue_reaction(&mut self, blow: Blow, provokes: bool) {
         let Some(delay) = self.wandering.as_ref().map(wandering::Wandering::reaction) else {
             return;
         };
-        if let Some(monster) = self.monsters.get_mut(order.target.monster) {
-            let due = order.now.saturating_add(delay);
-            monster.hunt.queue(Message::Reaction(order.player), due);
+        if let Some(monster) = self.monsters.get_mut(blow.target.monster) {
+            let due = blow.now.saturating_add(delay);
+            monster.hunt.queue(Message::Reaction(blow.player), due);
             if provokes {
                 monster.hunt.queue(Message::Interruption, due);
             }
@@ -144,24 +175,10 @@ impl World {
         if !attacker.alive {
             return Err(AttackRefusal::AttackerDead);
         }
-        let monster = self.living(order.target).ok_or(AttackRefusal::TargetDead)?;
-        let (map_of_target, aim) = (
-            monster.map,
-            Aim {
-                index: monster.index,
-                species: monster.number,
-                defender: monster.defender,
-                pace: Pace::default(),
-            },
-        );
+        let (at, aim) = self.aim_at(order.target)?;
         attacker.check_damage()?;
-        let number = *self.player_maps.get(order.player).ok_or(AttackRefusal::AttackerDead)?;
-        let map = self.maps.get_mut(&number).ok_or(AttackRefusal::AttackerDead)?;
-        let reached = if number == map_of_target {
-            map.check_reach(order.player, aim, attacker.reach)
-        } else {
-            Err(AttackRefusal::OutOfView)
-        };
+        let (number, map) = self.map_of_player(order.player)?;
+        let reached = map.check_aim(number == at, order.player, aim, attacker.reach);
         if let Err(refusal) = reached {
             map.swing(order, facts);
             return Err(refusal);
@@ -173,6 +190,24 @@ impl World {
         }
         map.swing(order, facts);
         Ok(Aim { pace, ..aim })
+    }
+
+    /// The map and the defense of the monster life the target names.
+    pub(super) fn aim_at(&self, target: MonsterTarget) -> Result<(MapNumber, Aim), AttackRefusal> {
+        let monster = self.living(target).ok_or(AttackRefusal::TargetDead)?;
+        let aim = Aim {
+            index: monster.index,
+            species: monster.number,
+            defender: monster.defender,
+            pace: Pace::default(),
+        };
+        Ok((monster.map, aim))
+    }
+
+    pub(super) fn map_of_player(&mut self, player: PlayerId) -> Result<(MapNumber, &mut Map), AttackRefusal> {
+        let number = *self.player_maps.get(player).ok_or(AttackRefusal::AttackerDead)?;
+        let map = self.maps.get_mut(&number).ok_or(AttackRefusal::AttackerDead)?;
+        Ok((number, map))
     }
 
     /// Physical defense of the monster life the target names, while it lives.
@@ -191,6 +226,14 @@ impl World {
 }
 
 impl Map {
+    /// The monster has to stand on this map, be in view and be within reach.
+    pub(super) fn check_aim(&self, same_map: bool, player: PlayerId, aim: Aim, reach: u8) -> Result<(), AttackRefusal> {
+        if !same_map {
+            return Err(AttackRefusal::OutOfView);
+        }
+        self.check_reach(player, aim, reach)
+    }
+
     fn check_reach(&self, player: PlayerId, aim: Aim, reach: u8) -> Result<(), AttackRefusal> {
         let player = self.players.get(player).ok_or(AttackRefusal::AttackerDead)?;
         if !player.view.contains(Subject::Monster(aim.index)) {

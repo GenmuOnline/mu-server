@@ -49,6 +49,8 @@ pub enum DamageSource {
     PoisonSpell,
     /// Ice spell.
     IceSpell,
+    /// A cast skill.
+    Skill,
 }
 
 /// The damage of an attacker cannot be calculated.
@@ -110,7 +112,10 @@ enum Peak {
 /// A swing that connected, with what decides its formula.
 #[derive(Clone, Copy)]
 pub(super) struct Landing {
-    pub(super) spell: Option<Spell>,
+    /// Range and flat bonus of a magic blow; absent, the hands are rolled.
+    pub(super) magic: Option<(DamageRange, u32)>,
+    /// A skill took the place of the plain swing.
+    pub(super) replaced: bool,
     pub(super) defense: u32,
     pub(super) reduced: bool,
 }
@@ -158,7 +163,7 @@ impl Attacker {
         // The original compares with "not above", one roll in a hundred more than the rate.
         let rate = self.damage.ignore_defense_rate;
         let ignored_defense = rate > 0 && dice.roll(PERCENT) <= rate.into();
-        let rolled = self.roll_formula(landing.spell, dice);
+        let rolled = self.roll_formula(landing.magic, dice);
         let defense = if ignored_defense { 0 } else { landing.defense };
         let mut damage = rolled.damage - i64::from(defense) + i64::from(rolled.bonus);
         let base_damaged = damage > 0;
@@ -166,7 +171,7 @@ impl Attacker {
             damage = damage * REDUCED_PERCENT / 100;
         }
         let damage = floored(damage, self.level);
-        let (amount, life_left) = self.damage.boosted(damage, self.life, landing.spell.is_some())?;
+        let (amount, life_left) = self.damage.boosted(damage, self.life, landing.replaced)?;
         let hit = Hit::Damaged {
             amount,
             critical: matches!(rolled.peak, Some(Peak::Critical)),
@@ -176,9 +181,9 @@ impl Attacker {
         Ok((hit, base_damaged, life_left))
     }
 
-    /// Magic damage only for a skill cast by a class that has it; anyone else swings.
-    fn roll_formula(&self, spell: Option<Spell>, dice: &mut dyn Dice) -> Rolled {
-        let Some((spell, casting)) = spell.zip(self.spellcasting) else {
+    /// A magic blow rolls its range; anything else rolls the hands.
+    fn roll_formula(&self, magic: Option<(DamageRange, u32)>, dice: &mut dyn Dice) -> Rolled {
+        let Some((range, bonus)) = magic else {
             let peak = self.damage.roll_peak(dice);
             return Rolled {
                 peak,
@@ -188,17 +193,31 @@ impl Attacker {
         };
         // The original draws once and discards it before the range.
         dice.roll(NonZeroU32::MIN);
-        let range = match spell {
-            Spell::Poison => casting.poison,
-            Spell::Ice => casting.ice,
-        };
         let damage = range.roll(dice);
         let peak = self.damage.roll_peak(dice);
         Rolled {
             peak,
             damage: peak.map_or(damage, |peak| peak.of(range)),
-            bonus: casting.bonus,
+            bonus,
         }
+    }
+
+    /// The range of the magic blow that replaced a swing, for a class that has one.
+    pub(super) fn substituted(&self, spell: Option<Spell>) -> Option<(DamageRange, u32)> {
+        let (spell, casting) = spell.zip(self.spellcasting)?;
+        let range = match spell {
+            Spell::Poison => casting.poison,
+            Spell::Ice => casting.ice,
+        };
+        Some((range, casting.bonus))
+    }
+
+    /// Refuses a skill range that cannot be rolled or would not fit.
+    pub(super) fn check_magic(&self, range: DamageRange) -> Result<(), DamageError> {
+        range.check(DamageSource::Skill)?;
+        let max = u64::from(range.max);
+        let extra = max * EXCELLENT_PERCENT.unsigned_abs() / 100;
+        self.damage.check_boosted(max + extra + u64::from(self.damage.bonus))
     }
 }
 
