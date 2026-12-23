@@ -3,7 +3,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use muna::Limits;
@@ -14,6 +14,29 @@ pub(crate) mod captured_warnings;
 pub(crate) fn limits(memory_bytes: NonZeroUsize, duration: Duration) -> Option<Limits> {
     let deadline = Instant::now().checked_add(duration)?;
     Some(Limits { memory_bytes, deadline })
+}
+
+/// The only folder a world's modules may come from.
+pub(crate) struct Scripts(PathBuf);
+
+impl Scripts {
+    pub(crate) fn of(generation: &Path) -> Self {
+        Self(generation.join("scripts"))
+    }
+
+    /// Resolves links and `..` first, so what is read is what was checked.
+    pub(crate) fn read(&self, path: &Path, maximum: NonZeroUsize) -> Result<String, String> {
+        let file = path.canonicalize().map_err(|error| error.to_string())?;
+        let folder = self.0.canonicalize().map_err(|error| {
+            let folder = content::diagnostic_path(&self.0);
+            format!("Luau modules must be inside {folder}: {error}")
+        })?;
+        if !file.starts_with(&folder) {
+            let folder = content::diagnostic_path(&self.0);
+            return Err(format!("Luau modules must be inside {folder}"));
+        }
+        read_source(&file, maximum)
+    }
 }
 
 /// Reads at most one byte past the budget, so a huge file cannot fill memory.

@@ -1,8 +1,5 @@
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::Read;
 use std::num::NonZeroUsize;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use content::ClassData;
@@ -11,6 +8,7 @@ use muna::{CommandConfig, CommandRegistry, Limits, Module};
 
 use super::roles::Roles;
 use crate::config::{MoveConfig, TravelConfig};
+use crate::luau_module::Scripts;
 
 pub(super) struct MoveRules {
     pub(super) registry: CommandRegistry,
@@ -33,6 +31,7 @@ pub(super) struct Destinations {
 impl MoveRules {
     pub(super) fn prepare(
         config: &MoveConfig,
+        scripts: &Scripts,
         maps: &BTreeMap<MapNumber, MapRules>,
         map_keys: &BTreeMap<String, MapNumber>,
         classes: &[ClassData],
@@ -52,7 +51,7 @@ impl MoveRules {
             memory_bytes: config.memory_bytes,
             duration: Duration::from_millis(config.execution_milliseconds.get()),
         };
-        let registry = prepare_registry(config, classes, &budget)?;
+        let registry = prepare_registry(config, scripts, classes, &budget)?;
         Ok(Self {
             registry,
             routes,
@@ -63,9 +62,16 @@ impl MoveRules {
     }
 }
 
-fn prepare_registry(config: &MoveConfig, classes: &[ClassData], budget: &Budget) -> Result<CommandRegistry, String> {
+fn prepare_registry(
+    config: &MoveConfig,
+    scripts: &Scripts,
+    classes: &[ClassData],
+    budget: &Budget,
+) -> Result<CommandRegistry, String> {
     let name = content::diagnostic_path(&config.module);
-    let source = read_module(&config.module, config.memory_bytes).map_err(|error| format!("{name}: {error}"))?;
+    let source = scripts
+        .read(&config.module, config.memory_bytes)
+        .map_err(|error| format!("{name}: {error}"))?;
     let limits = budget.start()?;
     let module = Module::compile(&name, &source, limits.deadline).map_err(|error| error.to_string())?;
     let classes: Vec<_> = classes.iter().map(|class| class.key.0.as_str()).collect();
@@ -85,20 +91,6 @@ fn prepare_registry(config: &MoveConfig, classes: &[ClassData], budget: &Budget)
         return Err(format!("{name}: expected a Luau filter for /move"));
     }
     Ok(registry)
-}
-
-fn read_module(path: &Path, memory_bytes: NonZeroUsize) -> Result<String, String> {
-    let max_size = memory_bytes.get();
-    let limit = u64::try_from(max_size).unwrap_or(u64::MAX).saturating_add(1);
-    let file = File::open(path).map_err(|error| error.to_string())?;
-    let mut source = Vec::new();
-    file.take(limit)
-        .read_to_end(&mut source)
-        .map_err(|error| error.to_string())?;
-    if source.len() > max_size {
-        return Err(format!("Luau source exceeds the {max_size}-byte budget"));
-    }
-    String::from_utf8(source).map_err(|error| error.to_string())
 }
 
 impl Budget {
@@ -173,6 +165,7 @@ mod tests {
 
     use super::{Destinations, MoveRules};
     use crate::config::{MoveConfig, TravelConfig};
+    use crate::luau_module::Scripts;
 
     const MOVE_FILTER: &str = "MUna.on_command('move', {aliases = {'travel'}}, function() end)";
 
@@ -228,10 +221,11 @@ mod tests {
         let (directory, config) = fixture("filter");
 
         fs::write(&config.module, "MUna.on_command('example', function() end)").unwrap();
-        assert!(MoveRules::prepare(&config, &maps(), &map_keys(), &[]).is_err());
+        assert!(MoveRules::prepare(&config, &Scripts::of(&directory), &maps(), &map_keys(), &[]).is_err());
 
         fs::write(&config.module, MOVE_FILTER).unwrap();
-        let rules = MoveRules::prepare(&config, &maps(), &map_keys(), &[]).expect("valid move rules");
+        let rules =
+            MoveRules::prepare(&config, &Scripts::of(&directory), &maps(), &map_keys(), &[]).expect("valid move rules");
         assert!(rules.registry.resolve("/travel 0").unwrap().has_filter());
         assert!(rules.travel_enabled);
         assert!(rules.staff.unwrap().may_move(&[AccountRole::GameMaster]));
@@ -244,12 +238,14 @@ mod tests {
     fn explicit_alias_settings_replace_the_luau_aliases() {
         let (directory, mut config) = fixture("aliases");
         config.aliases = Some(vec!["viajar".into()]);
-        let rules = MoveRules::prepare(&config, &maps(), &map_keys(), &[]).expect("valid move rules");
+        let rules =
+            MoveRules::prepare(&config, &Scripts::of(&directory), &maps(), &map_keys(), &[]).expect("valid move rules");
         assert!(rules.registry.resolve("/travel 0").is_none());
         assert_eq!(rules.registry.resolve("/viajar 0").unwrap().name(), "move");
 
         config.aliases = Some(vec![]);
-        let rules = MoveRules::prepare(&config, &maps(), &map_keys(), &[]).expect("valid move rules");
+        let rules =
+            MoveRules::prepare(&config, &Scripts::of(&directory), &maps(), &map_keys(), &[]).expect("valid move rules");
         assert!(rules.registry.resolve("/travel 0").is_none());
         assert!(rules.registry.resolve("/move 0").is_some());
         fs::remove_dir_all(directory).unwrap();
@@ -258,21 +254,22 @@ mod tests {
     #[test]
     fn move_aliases_cannot_claim_other_native_commands() {
         let (directory, mut config) = fixture("native");
-        let rules = MoveRules::prepare(&config, &maps(), &map_keys(), &[]).expect("valid move rules");
+        let rules =
+            MoveRules::prepare(&config, &Scripts::of(&directory), &maps(), &map_keys(), &[]).expect("valid move rules");
         assert!(rules.registry.resolve("/post").is_none());
         assert!(rules.registry.resolve("/reset").is_none());
         for alias in ["gm", "post", "reset"] {
             config.aliases = Some(vec![alias.into()]);
-            assert!(MoveRules::prepare(&config, &maps(), &map_keys(), &[]).is_err());
+            assert!(MoveRules::prepare(&config, &Scripts::of(&directory), &maps(), &map_keys(), &[]).is_err());
         }
         fs::remove_dir_all(directory).unwrap();
     }
 
     fn fixture(name: &str) -> (PathBuf, MoveConfig) {
         let directory = std::env::temp_dir().join(format!("mu-world-move-{name}-{}", std::process::id()));
-        fs::create_dir_all(&directory).unwrap();
+        fs::create_dir_all(directory.join("scripts")).unwrap();
         let mut config = toml::from_str::<MoveConfig>(
-            "module = 'move.luau'\nmemory_bytes = 4194304\nexecution_milliseconds = 2000\n\
+            "module = 'scripts/move.luau'\nmemory_bytes = 4194304\nexecution_milliseconds = 2000\n\
              [travel]\nenabled = true\n[staff]\nenabled = true\nroles = 'roles.toml'\n",
         )
         .unwrap();
