@@ -20,6 +20,9 @@ mod wire;
 
 mod admission;
 mod creation;
+mod death;
+mod death_drop;
+mod death_receipts;
 mod facing;
 mod moves;
 mod periodic;

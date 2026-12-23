@@ -4,6 +4,7 @@ use sqlx::PgConnection;
 
 use super::{
     InventoryChange, InventoryOperation, InventoryRejection, ItemModification, ItemMove, ItemPosition, ZenChange,
+    vault_zen,
 };
 use crate::error::classify;
 use crate::items::{insert_item, insert_options};
@@ -14,6 +15,9 @@ pub(super) fn validate(changes: &[InventoryChange], inventories: &[StoredInvento
     let mut balances = BTreeSet::new();
     let mut versions = BTreeSet::new();
     let mut snapshots = BTreeSet::new();
+    if vault_zen::repeats_owner(changes) {
+        return Err(InventoryRejection::InvalidChange);
+    }
     for change in changes {
         if change.item_id().is_some_and(|id| !items.insert(id)) {
             return Err(InventoryRejection::InvalidChange);
@@ -44,7 +48,11 @@ impl InventoryChange {
             Self::Move(movement) => Some(movement.id),
             Self::Destroy { id, .. } => Some(*id),
             Self::Modify(modification) => Some(modification.id),
-            Self::Create { .. } | Self::SetZen(_) | Self::CheckVersion { .. } | Self::CheckItem(_) => None,
+            Self::Create { .. }
+            | Self::SetZen(_)
+            | Self::SetVaultZen(_)
+            | Self::CheckVersion { .. }
+            | Self::CheckItem(_) => None,
         }
     }
 }
@@ -84,6 +92,10 @@ fn validate_change(change: &InventoryChange, inventories: &[StoredInventory]) ->
         }
         InventoryChange::SetZen(change) => {
             validate_balance(*change, inventories)?;
+        }
+        InventoryChange::SetVaultZen(change) => {
+            inventory(inventories, change.character)?;
+            vault_zen::validate(change)?;
         }
     }
     Ok(())
@@ -205,6 +217,7 @@ pub(super) async fn write(
             InventoryChange::Destroy { id, .. } => destroy_item(connection, operation.id, *id).await?,
             InventoryChange::Modify(modification) => modify_item(connection, operation.id, modification).await?,
             InventoryChange::SetZen(balance) => set_zen(connection, *balance).await?,
+            InventoryChange::SetVaultZen(change) => vault_zen::write(connection, change).await?,
         }
     }
     Ok(created)

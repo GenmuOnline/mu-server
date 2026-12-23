@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use game::Cell;
 use game::inventory::{CharacterSlot, Grid, Size};
 use game::items::ItemInstance;
+use game::{Cell, MapNumber};
 use protocol::profiles::custom_1_02_09::game::{DropItem, DropItemResult, PickUpItem, PickUpResult};
 use runtime::{CloseReason, Flow};
 use storage::{
@@ -13,10 +13,12 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
-use super::{Link, Played, Playing, Presence, PresenceSession, SessionToken, database_deadline};
+use super::{Link, Played, Playing, Presence, PresenceSession, SessionToken, ToWorld, database_deadline};
 use crate::character_inventory::{CharacterInventory, GroundRequestKind, item_instance};
 use crate::profile::items::{Item, inventory_bytes};
 use crate::world_thread::{GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
+
+const UNCONFIRMED: &str = "shut down before the transfer was confirmed";
 
 #[derive(Clone)]
 enum Request {
@@ -60,6 +62,32 @@ struct GroundAttempt {
     index: u16,
     cancel: CancellationToken,
     released: oneshot::Sender<()>,
+}
+
+/// What became of the item a death owes the floor.
+#[derive(Debug)]
+pub(super) enum DeathDrop {
+    Left,
+    /// Another operation holds the inventory.
+    Busy,
+    /// Nothing moved, and asking again may work.
+    Retry(&'static str),
+    /// Nothing more will be tried for this death.
+    Abandoned(&'static str),
+    /// The transfer may have committed; the answer comes once its receipt is read.
+    InDoubt(oneshot::Receiver<DeathDrop>),
+}
+
+/// A death's transfer, with its reservation, until its receipt is read.
+struct DeathTransfer {
+    item: ItemId,
+    request: Request,
+    pending: PendingGround,
+}
+
+enum DeathAttempt {
+    Over(DeathDrop),
+    InDoubt(Box<DeathTransfer>),
 }
 
 enum GroundStart {
@@ -137,10 +165,11 @@ impl PresenceSession {
         };
         let task = self.presence.0.jobs.spawn(async move {
             let (flow, _) = presence.run_ground(&work_played, &work_request, attempt).await;
+            // Freed before anyone waits to hear: an exit holds `playing` while it settles deaths.
+            clear_pending(&work_played);
             if let Err(flow) = reply.send(flow) {
                 deliver_late(&link, &work_played, flow).await;
             }
-            clear_pending(&work_played);
         });
         if task.is_none() {
             clear_pending(&played);
@@ -216,7 +245,7 @@ impl Presence {
             let _ = attempt.released.send(());
             return (request.refused(), false);
         };
-        self.attempt_ground(played, &plan, &operation, (&attempt.cancel, attempt.token))
+        self.attempt_ground(played, &plan, &operation, (&attempt.cancel, attempt.token, false))
             .await;
         let _ = self.0.world.release_ground_movement(played.player, lease.movement());
         let _ = attempt.released.send(());
@@ -229,7 +258,8 @@ impl Presence {
         played: &Played,
         plan: &ItemPlan,
         operation: &GroundOperation,
-        (cancel, token): (&CancellationToken, SessionToken),
+        // A death being settled is owed even after the world stops admitting new operations.
+        (cancel, token, settling): (&CancellationToken, SessionToken, bool),
     ) {
         let participant = InventoryParticipant {
             character: played.character.id,
@@ -240,7 +270,7 @@ impl Presence {
             .0
             .database
             .apply_ground_operation(operation, participant, |inventory, ground| {
-                self.economy_open()
+                (settling || self.economy_open())
                     && !played.progress.stale.is_completed()
                     && played
                         .inventory
@@ -346,6 +376,16 @@ impl Presence {
         let Some(result) = self.wait_ground_receipt(&pending.operation).await else {
             return (Flow::Close(CloseReason::Shutdown), false);
         };
+        self.conclude_ground(played, request, pending, result).await
+    }
+
+    async fn conclude_ground(
+        &self,
+        played: &Played,
+        request: &Request,
+        pending: PendingGround,
+        result: GroundReconciliation,
+    ) -> (Flow, bool) {
         match result {
             GroundReconciliation::NotCommitted => self.uncommitted_ground(played, request, pending).await,
             GroundReconciliation::Resolved {
@@ -385,15 +425,21 @@ impl Presence {
 
     async fn wait_ground_receipt(&self, operation: &GroundOperation) -> Option<GroundReconciliation> {
         loop {
-            let query = self.0.database.reconcile_ground_operation(operation);
-            match database_deadline(self.0.limits.database_timeout, "recover ground transfer", query).await {
-                Ok(receipt) => return Some(receipt),
-                Err(error) => warn!(%error, id = ?operation.id, "ground transfer is still uncertain"),
+            if let Some(receipt) = self.ground_receipt(operation).await {
+                return Some(receipt);
             }
             if !self.ground_retry_wait().await {
                 return None;
             }
         }
+    }
+
+    async fn ground_receipt(&self, operation: &GroundOperation) -> Option<GroundReconciliation> {
+        let query = self.0.database.reconcile_ground_operation(operation);
+        database_deadline(self.0.limits.database_timeout, "recover ground transfer", query)
+            .await
+            .inspect_err(|error| warn!(%error, id = ?operation.id, "ground transfer is still uncertain"))
+            .ok()
     }
 
     async fn ground_retry_wait(&self) -> bool {
@@ -520,6 +566,144 @@ impl Presence {
             None => false,
         }
     }
+}
+
+impl Presence {
+    /// Leaves one item where the character died, on the map of the death even if it has moved since.
+    pub(super) async fn drop_on_death(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        (item, map, cell): (ItemId, MapNumber, Cell),
+    ) -> DeathDrop {
+        if played.progress.stale.is_completed() {
+            return DeathDrop::Abandoned("the local inventory was discarded");
+        }
+        match mark_pending(played, true, GroundRequestKind::Drop) {
+            GroundStart::Started => {}
+            GroundStart::Pending | GroundStart::Refused => return DeathDrop::Busy,
+            GroundStart::Unavailable => return DeathDrop::Abandoned("the inventory is unusable"),
+        }
+        match self.run_death_drop(played, token, (item, map, cell)).await {
+            DeathAttempt::Over(outcome) => {
+                clear_pending(played);
+                outcome
+            }
+            DeathAttempt::InDoubt(transfer) => self.reconcile_later(played, *transfer),
+        }
+    }
+
+    // One look at the receipt: the death settles inside an exit, which must not wait for it.
+    async fn run_death_drop(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        owed: (ItemId, MapNumber, Cell),
+    ) -> DeathAttempt {
+        let transfer = match self.start_death_drop(played, token, owed).await {
+            Ok(transfer) => transfer,
+            Err(outcome) => return DeathAttempt::Over(outcome),
+        };
+        match self.ground_receipt(&transfer.pending.operation).await {
+            Some(receipt) => DeathAttempt::Over(self.finish_death_drop(played, transfer, receipt).await),
+            None => DeathAttempt::InDoubt(Box::new(transfer)),
+        }
+    }
+
+    // The inventory stays marked and the floor reserved until the same operation is accounted for.
+    fn reconcile_later(&self, played: &Played, transfer: DeathTransfer) -> DeathDrop {
+        let (answer, doubt) = oneshot::channel();
+        let presence = self.clone();
+        let owner = played.clone();
+        let task = self.0.jobs.spawn(async move {
+            let outcome = match presence.wait_ground_receipt(&transfer.pending.operation).await {
+                Some(receipt) => presence.finish_death_drop(&owner, transfer, receipt).await,
+                None => DeathDrop::Abandoned(UNCONFIRMED),
+            };
+            clear_pending(&owner);
+            let _ = answer.send(outcome);
+        });
+        if task.is_none() {
+            clear_pending(played);
+            return DeathDrop::Abandoned(UNCONFIRMED);
+        }
+        DeathDrop::InDoubt(doubt)
+    }
+
+    async fn start_death_drop(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        (item, map, cell): (ItemId, MapNumber, Cell),
+    ) -> Result<DeathTransfer, DeathDrop> {
+        let Some(slot) = slot_of(played, item) else {
+            return Err(DeathDrop::Abandoned("the item is no longer in the inventory"));
+        };
+        let query = self.0.database.new_operation_id();
+        let Ok(id) = database_deadline(self.0.limits.database_timeout, "death drop id", query).await else {
+            return Err(DeathDrop::Retry("no operation id from the database"));
+        };
+        let Some(plan) = drop_plan(played, slot) else {
+            return Err(DeathDrop::Abandoned("the item cannot be dropped"));
+        };
+        let Some(reservation) = self.0.world.reserve_death_drop(map, item.as_u128(), cell).await else {
+            return Err(DeathDrop::Retry("no room on the floor of the map of the death"));
+        };
+        let operation = GroundOperation {
+            id,
+            item: plan.id,
+            ground: self.ground_location(reservation.map.0, cell),
+            transfer: GroundTransfer::Drop(plan.position),
+        };
+        self.attempt_ground(played, &plan, &operation, (&CancellationToken::new(), token, true))
+            .await;
+        let request = Request::Drop(DropItem {
+            x: cell.x,
+            y: cell.y,
+            slot: plan.wire_slot,
+        });
+        let lease = Lease::Drop(GroundDropLease {
+            reservation,
+            movement: 0,
+        });
+        let pending = PendingGround { lease, plan, operation };
+        Ok(DeathTransfer { item, request, pending })
+    }
+
+    async fn finish_death_drop(
+        &self,
+        played: &Played,
+        transfer: DeathTransfer,
+        receipt: GroundReconciliation,
+    ) -> DeathDrop {
+        let DeathTransfer { item, request, pending } = transfer;
+        let wire_slot = pending.plan.wire_slot;
+        // The reply is for a client request; here the item itself says whether it left.
+        let _ = self.conclude_ground(played, &request, pending, receipt).await;
+        if played.progress.stale.is_completed() {
+            return DeathDrop::Abandoned("the transfer left the local inventory unusable");
+        }
+        // A new session token, a failed write or a refusal leave it where it was.
+        if slot_of(played, item).is_some() {
+            return DeathDrop::Retry("the transfer was not recorded");
+        }
+        let lost = ToWorld::ItemLost {
+            player: played.player,
+            slot: wire_slot,
+        };
+        let _ = self.0.world.send(lost);
+        DeathDrop::Left
+    }
+}
+
+/// Where an item is now; it may have been moved since it was chosen.
+fn slot_of(played: &Played, item: ItemId) -> Option<u8> {
+    let state = played.inventory.state.lock().ok()?;
+    state
+        .slots
+        .iter()
+        .find(|(_, held)| held.id == item)
+        .map(|(&slot, _)| slot)
 }
 
 async fn cancellable_attempt<T>(

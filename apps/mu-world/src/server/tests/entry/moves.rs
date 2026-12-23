@@ -195,6 +195,107 @@ async fn paid_travel_saturates_the_displayed_zen_after_debiting_the_full_balance
 }
 
 #[sqlx::test]
+async fn a_death_during_a_paid_move_is_saved_and_charged_after_a_failed_write(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_moves(&pool).await?;
+    let (mut traveler, _) = enter(address).await?;
+    return_to_selection(&mut traveler).await?;
+    qualify_for_travel(&pool, 5000).await?;
+    select_knight(&mut traveler).await?;
+    expect_lumen(&mut traveler).await;
+    let (player, _, _) = server
+        .presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("expected the Knight")?;
+    // A sequence is not rolled back, so only the first write of the condition fails.
+    sqlx::raw_sql(
+        "CREATE SEQUENCE condition_writes;
+         CREATE FUNCTION refuse_first_condition() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF nextval('condition_writes') = 1 THEN RAISE EXCEPTION 'not yet'; END IF;
+             RETURN NEW;
+         END $$;
+         CREATE TRIGGER refuse_first_condition BEFORE UPDATE OF experience ON characters
+             FOR EACH ROW EXECUTE FUNCTION refuse_first_condition();",
+    )
+    .execute(&pool)
+    .await?;
+
+    let (lock, blocker) = lock_traveler(&pool).await?;
+    command(&mut traveler, KNIGHT_SENDER, "/move noria").await?;
+    wait_for_session_lock(&pool, blocker).await;
+    server.presence.kill_for_test(player).await?;
+    lock.commit().await?;
+    wait_for_release(&pool).await?;
+
+    // The trip cost 2000 and the death 1 % of what was left; the fallen stand up on the map they died on.
+    let (map, _, _, zen) = saved_character(&pool, "Knight").await?;
+    assert_eq!((map, zen), (0, 2970));
+
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_death_during_an_unconfirmed_payment_is_still_charged(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_moves(&pool).await?;
+    let (mut traveler, _) = enter(address).await?;
+    return_to_selection(&mut traveler).await?;
+    qualify_for_travel(&pool, 5000).await?;
+    // Far enough into level 50 that the death stays above the floor of the level.
+    sqlx::query("UPDATE characters SET experience = 1400000 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await?;
+    select_knight(&mut traveler).await?;
+    expect_lumen(&mut traveler).await;
+    let (player, _, _) = server
+        .presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("expected the Knight")?;
+
+    let (lock, blocker) = lock_traveler(&pool).await?;
+    command(&mut traveler, KNIGHT_SENDER, "/move noria").await?;
+    wait_for_session_lock(&pool, blocker).await;
+    server.presence.kill_for_test(player).await?;
+    // Past the deadlines of both the payment and the question of what happened to it.
+    tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+    lock.commit().await?;
+    wait_for_release(&pool).await?;
+
+    let (map, _, _, zen) = saved_character(&pool, "Knight").await?;
+    assert_eq!((map, zen), (0, 4950));
+    // A hero loses 2 % of the 82420 experience of level 50.
+    let experience: i64 = sqlx::query_scalar("SELECT experience FROM characters WHERE name = 'Knight'")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(experience, 1_398_352);
+
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn wait_for_release(pool: &PgPool) -> TestResult<()> {
+    timeout(std::time::Duration::from_secs(40), async {
+        while sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT FROM account_sessions WHERE character_id IS NOT NULL)",
+        )
+        .fetch_one(pool)
+        .await?
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await??;
+    Ok(())
+}
+
+#[sqlx::test]
 async fn a_tcp_cut_during_a_blocked_payment_preserves_the_paid_destination_on_reconnect(
     pool: PgPool,
 ) -> TestResult<()> {

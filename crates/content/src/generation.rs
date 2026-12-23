@@ -14,8 +14,8 @@ use crate::classes::{self, ClassContent, ClassData, ClassOverride};
 use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
 use crate::profile::{
-    self, AttackReachLayer, AttackSpeedLayer, GameRuleLayers, GameRules, LootLayer, MonsterLayer, RecoveryLayer,
-    RewardLayer, Table,
+    self, AttackReachLayer, AttackSpeedLayer, DeathLayer, GameRuleLayers, GameRules, LootLayer, MonsterLayer,
+    RecoveryLayer, RewardLayer, Table,
 };
 use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
@@ -77,6 +77,7 @@ struct Manifest {
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
+    death: Option<Table<DeathLayer>>,
 }
 
 #[derive(Deserialize)]
@@ -96,6 +97,7 @@ struct ServerSettings {
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
+    death: Option<Table<DeathLayer>>,
     step_milliseconds: Option<Spanned<u64>>,
     walk_receive_milliseconds: Option<u64>,
     visibility_update: Option<VisibilitySetting>,
@@ -127,13 +129,7 @@ pub fn load_for_database(
     let source = Source::open(folder.join("generation.toml"))?;
     let manifest: Manifest = source.parse()?;
     let game_profile_source = profile::open(folder, game_profile)?;
-    let mut vip = VipCatalog::default();
-    vip.apply(&source, manifest.vip)?;
-    if let Some(vip_path) = vip_profile {
-        let source = Source::open(vip_path.to_owned())?;
-        let packages: VipProfile = source.parse()?;
-        vip.apply(&source, packages.vip)?;
-    }
+    let vip = vip_catalog(&source, manifest.vip, vip_profile)?;
     let name = required_text(&source, manifest.name, "name")?;
     let protocol = required_text(&source, manifest.protocol, "protocol")?;
     let content = folder.join("content");
@@ -155,11 +151,13 @@ pub fn load_for_database(
     rules.apply_attack_speed(&source, manifest.attack_speed)?;
     rules.apply_attack_reach(manifest.attack_reach);
     rules.apply_recovery(&source, manifest.recovery, &items)?;
+    rules.apply_death(&source, manifest.death)?;
     rules.apply_profile(&game_profile_source, &items)?;
     let settings = settings
         .map(|path| ServerSettings::load(path, &mut rules, &items))
         .transpose()?;
     let game_rules = rules.resolve(&game_profile_source, &items)?;
+    check_respawn_areas(&game_profile_source, &game_rules, &maps)?;
     let mut generation = Generation {
         name,
         protocol,
@@ -184,6 +182,21 @@ pub fn load_for_database(
     Ok(generation)
 }
 
+fn vip_catalog(
+    source: &Source,
+    layer: Option<VipLayer>,
+    vip_profile: Option<&Path>,
+) -> Result<VipCatalog, ContentError> {
+    let mut vip = VipCatalog::default();
+    vip.apply(source, layer)?;
+    if let Some(vip_path) = vip_profile {
+        let source = Source::open(vip_path.to_owned())?;
+        let packages: VipProfile = source.parse()?;
+        vip.apply(&source, packages.vip)?;
+    }
+    Ok(vip)
+}
+
 impl ServerSettings {
     fn load(path: &Path, rules: &mut GameRuleLayers, items: &ItemCatalog) -> Result<(Source, Self), ContentError> {
         let source = Source::open(path.to_owned())?;
@@ -193,7 +206,27 @@ impl ServerSettings {
         rules.apply_attack_reach(settings.attack_reach.take());
         rules.apply_monsters(&source, settings.monsters.take())?;
         rules.apply_recovery(&source, settings.recovery.take(), items)?;
+        rules.apply_death(&source, settings.death.take())?;
         Ok((source, settings))
+    }
+}
+
+// A map without an area would leave its dead there for good.
+fn check_respawn_areas(
+    profile: &Source,
+    rules: &GameRules,
+    maps: &BTreeMap<MapNumber, MapRules>,
+) -> Result<(), ContentError> {
+    let Some(death) = &rules.death else {
+        return Ok(());
+    };
+    match maps.keys().find(|map| !death.respawn_areas.contains_key(map)) {
+        Some(map) => Err(ContentError::new(
+            &profile.path,
+            1,
+            format!("death.respawn_areas: no respawn area for map {}", map.0),
+        )),
+        None => Ok(()),
     }
 }
 

@@ -136,6 +136,10 @@ impl Presence {
         if !self.economy_open() || !ready.is_some_and(|ready| ready.alive && !ready.busy) {
             return Spend::Refused;
         }
+        // Kept until the outcome is installed, so no death charge takes this write for abandoned.
+        let Some(_hold) = played.inventory.try_hold() else {
+            return Spend::Refused;
+        };
         let Some(operation) = self.reserve_shot(played, unit).await else {
             return Spend::Refused;
         };

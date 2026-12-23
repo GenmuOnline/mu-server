@@ -1665,6 +1665,64 @@ impl QuestState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Respawn {
+    pub x: u8,
+    pub y: u8,
+    pub map: u8,
+    pub facing: u8,
+    pub life: u16,
+    pub mana: u16,
+    pub ability_points: u16,
+    pub experience: u32,
+    pub zen: u32,
+}
+
+impl Respawn {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("Respawn", Kind::C3, 24, 0xf3, Some(0x04));
+        writer.u8(4, self.x);
+        writer.u8(5, self.y);
+        writer.u8(6, self.map);
+        writer.u8(7, self.facing);
+        writer.u16_le(8, self.life);
+        writer.u16_le(10, self.mana);
+        writer.u16_le(12, self.ability_points);
+        writer.u8(14, 0);
+        writer.u8(15, 0);
+        writer.u32_le(16, self.experience);
+        writer.u32_le(20, self.zen);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0xf3, Some(0x04)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "Respawn", 24)?;
+        let x = reader.u8(4);
+        let y = reader.u8(5);
+        let map = reader.u8(6);
+        let facing = reader.u8(7);
+        let life = reader.u16_le(8);
+        let mana = reader.u16_le(10);
+        let ability_points = reader.u16_le(12);
+        let experience = reader.u32_le(16);
+        let zen = reader.u32_le(20);
+        Ok(Some(Self {
+            x,
+            y,
+            map,
+            facing,
+            life,
+            mana,
+            ability_points,
+            experience,
+            zen,
+        }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SaveClientSettings {
     pub settings: Vec<u8>,
 }

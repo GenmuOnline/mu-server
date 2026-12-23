@@ -1,5 +1,6 @@
 mod attack_reach;
 mod attack_speed;
+mod death;
 mod loot;
 mod recovery;
 
@@ -10,6 +11,7 @@ use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::path::Path;
 use std::time::Duration;
 
+use game::DeathRules;
 use game::items::ItemCatalog;
 use game::recovery::RecoveryRules;
 use game::{LifecycleRules, MonsterRules};
@@ -22,6 +24,8 @@ use attack_reach::AttackReachDraft;
 pub(super) use attack_reach::AttackReachLayer;
 use attack_speed::AttackSpeedDraft;
 pub(super) use attack_speed::AttackSpeedLayer;
+use death::DeathDraft;
+pub(super) use death::DeathLayer;
 use loot::LootDraft;
 pub(super) use loot::LootLayer;
 pub use loot::{LootAccess, LootRule, LootRules};
@@ -49,6 +53,8 @@ pub struct GameRules {
     pub attack_reach: Option<game::AttackReachRules>,
     /// Absent when no layer declares `[recovery]`.
     pub recovery: Option<RecoveryRules>,
+    /// Absent when no layer declares `[death]`; the world decides whether it can run without it.
+    pub death: Option<DeathRules>,
 }
 
 /// Overriding one reward leaves the other two rates unchanged.
@@ -90,6 +96,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Table<T> {
 struct Profile {
     rewards: Option<Table<RewardLayer>>,
     loot: Option<Table<LootLayer>>,
+    death: Option<Table<DeathLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
     monsters: Option<Table<MonsterLayer>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
@@ -182,6 +189,7 @@ pub(super) struct GameRuleLayers {
     common_chance: Option<RewardRate>,
     zen_amount: Option<RewardRate>,
     loot: LootDraft,
+    death: DeathDraft,
     recovery: RecoveryDraft,
     monsters: MonsterDraft,
     attack_speed: AttackSpeedDraft,
@@ -257,7 +265,8 @@ impl GameRuleLayers {
         self.apply_attack_reach(profile.attack_reach);
         self.apply_monsters(source, profile.monsters)?;
         self.apply(source, profile.rewards, profile.loot, catalog)?;
-        self.apply_recovery(source, profile.recovery, catalog)
+        self.apply_recovery(source, profile.recovery, catalog)?;
+        self.apply_death(source, profile.death)
     }
 
     pub(super) fn apply_recovery(
@@ -326,6 +335,14 @@ impl GameRuleLayers {
         }
     }
 
+    pub(super) fn apply_death(
+        &mut self,
+        source: &Source,
+        death: Option<Table<DeathLayer>>,
+    ) -> Result<(), ContentError> {
+        death.map_or(Ok(()), |Table(death)| self.death.apply(source, death))
+    }
+
     pub(super) fn apply(
         &mut self,
         source: &Source,
@@ -374,6 +391,7 @@ impl GameRuleLayers {
             attack_speed: self.attack_speed.resolve(profile)?,
             attack_reach: self.attack_reach.resolve(profile)?,
             recovery: self.recovery.resolve(profile)?,
+            death: self.death.resolve(profile)?,
         })
     }
 }

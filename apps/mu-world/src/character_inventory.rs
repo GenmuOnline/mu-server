@@ -51,11 +51,34 @@ pub(crate) struct SharedInventory {
     pub(crate) state: Arc<Mutex<CharacterInventory>>,
     pub(crate) trade: Arc<TradeGate>,
     pub(crate) class: Arc<ClassCombat>,
+    /// Held by whoever writes this inventory, from before the write until its outcome is installed.
+    pub(crate) economy: Arc<tokio::sync::Mutex<()>>,
 }
 
-/// Whether the mark in `pending` is the one of `id`.
+impl SharedInventory {
+    /// For requests of the client, which are refused rather than made to wait.
+    pub(crate) fn try_hold(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        Arc::clone(&self.economy).try_lock_owned().ok()
+    }
+
+    /// For background writes, which wait their turn.
+    pub(crate) async fn hold(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        Arc::clone(&self.economy).lock_owned().await
+    }
+}
+
+/// Whether the operation `id` is the one whose outcome `pending` awaits.
 pub(crate) fn awaits(pending: &Option<InventoryOperation>, id: OperationId) -> bool {
     pending.as_ref().is_some_and(|held| held.id == id)
+}
+
+/// Marks `operation` as awaited. `false` leaves another operation's mark as it was.
+pub(crate) fn claim(pending: &mut Option<InventoryOperation>, operation: InventoryOperation) -> bool {
+    let free = pending.is_none() || awaits(pending, operation.id);
+    if free {
+        *pending = Some(operation);
+    }
+    free
 }
 
 /// Removes the mark of `id` and no other.
@@ -327,6 +350,25 @@ pub(crate) fn wearer<'a>(character: &StoredCharacter, class: &'a ClassKey) -> We
 mod trade_reservation_tests {
     use super::*;
     use game::trade::TradeBook;
+
+    fn operation(id: u128) -> InventoryOperation {
+        InventoryOperation {
+            id: OperationId::from_u128(id),
+            changes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_pending_operation_is_neither_replaced_nor_released_by_another() {
+        let mut pending = None;
+        assert!(claim(&mut pending, operation(1)));
+        assert!(!claim(&mut pending, operation(2)));
+        release(&mut pending, OperationId::from_u128(2));
+        assert!(awaits(&pending, OperationId::from_u128(1)));
+        assert!(claim(&mut pending, operation(1)));
+        release(&mut pending, OperationId::from_u128(1));
+        assert!(pending.is_none());
+    }
 
     #[test]
     fn stale_trade_release_cannot_unlock_a_new_reservation() {

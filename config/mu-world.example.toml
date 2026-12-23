@@ -87,6 +87,8 @@ locked_notice = "WareHouse"
 
 # withdrawal_fee_zen = 0  # fixed fee (zero is free); for a MUna rule see [vaults.fee_module] in docs/specs/comision-de-baul.md
 
+# MUna rule for the Zen lost to a monster: [death_zen_module] in docs/specs/perdida-de-zen.md
+
 [supervision]
 watchdog_seconds = 60           # maximum time without a completed turn, longer than limits.turn_milliseconds
 crash_drain_seconds = 15        # time for pending work after a failure

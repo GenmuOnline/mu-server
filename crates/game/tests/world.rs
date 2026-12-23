@@ -1663,3 +1663,18 @@ fn walking_out_of_npc_interaction_range_reports_the_loss() {
             .any(|fact| matches!(fact, Fact::NpcRangeLost { to, keys } if *to == player && keys == &[1]))
     );
 }
+
+#[test]
+fn a_death_drop_is_reserved_on_its_own_map_wherever_the_player_is_by_then() {
+    let mut world = world(3, &[]);
+    let gone = enter(&mut world, "Gone", cell(10, 10));
+    let witness = enter(&mut world, "Witness", cell(10, 10));
+    world.leave(gone, &mut Vec::new());
+    assert!(world.reserve_ground_drop_on(MapNumber(200), 42, cell(11, 10)).is_none());
+    let drop = world.reserve_ground_drop_on(MAP, 42, cell(11, 10)).unwrap();
+    let mut facts = Vec::new();
+    assert!(world.confirm_ground_drop(drop, &mut facts));
+    assert!(facts.iter().any(
+        |fact| matches!(fact, Fact::GroundAppeared { to, items, new: true } if *to == witness && items[0].key == drop.key)
+    ));
+}

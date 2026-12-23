@@ -7,8 +7,10 @@ mod attack_speed;
 mod attributes;
 mod cell;
 mod combat;
+mod death;
 mod dice;
 pub mod engagement;
+mod experience;
 mod ground;
 pub mod inventory;
 pub mod items;
@@ -32,7 +34,12 @@ pub use combat::{
     Accuracy, Ailment, Ailments, AttackOutcome, Attacker, Boost, DamageError, DamageRange, DamageSource, Defender, Hit,
     Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, resolve_hit, roll_accuracy,
 };
+pub use death::{
+    DeathRules, ExperienceBand, ItemDrop, LevelTier, LevelTiers, PenaltyReply, PenaltySettlement, RankPenalty,
+    Reputation, RespawnArea,
+};
 pub use dice::Dice;
+pub use experience::experience_to_leave;
 pub use ground::GroundIndex;
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 pub use monster::{

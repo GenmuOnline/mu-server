@@ -1,4 +1,4 @@
-use super::{InventoryChange, InventoryOperation, ItemPosition};
+use super::{InventoryChange, InventoryOperation, ItemPosition, vault_zen};
 use crate::{ItemSlot, StorageError, StoredItemOption};
 
 pub(super) fn owners(operation: &InventoryOperation) -> Vec<i64> {
@@ -12,6 +12,7 @@ pub(super) fn owners(operation: &InventoryOperation) -> Vec<i64> {
             InventoryChange::Destroy { at, .. } => owners.push(at.character.0),
             InventoryChange::Modify(modification) => owners.push(modification.at.character.0),
             InventoryChange::SetZen(balance) => owners.push(balance.character.0),
+            InventoryChange::SetVaultZen(change) => owners.push(change.character.0),
         }
     }
     owners.sort_unstable();
@@ -83,6 +84,7 @@ fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), 
             command.extend(balance.expected.to_be_bytes());
             command.extend(balance.balance.to_be_bytes());
         }
+        InventoryChange::SetVaultZen(change) => vault_zen::encode(command, change)?,
     }
     Ok(())
 }

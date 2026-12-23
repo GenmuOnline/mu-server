@@ -126,6 +126,10 @@ impl Presence {
         let Some(rules) = drink.rules.filter(|_| usable) else {
             return refused(ready.life);
         };
+        // Kept until the outcome is installed, so no death charge takes this write for abandoned.
+        let Some(_hold) = played.inventory.try_hold() else {
+            return refused(ready.life);
+        };
         let Some(id) = self.spend_id().await else {
             return refused(ready.life);
         };

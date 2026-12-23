@@ -18,6 +18,7 @@ use crate::session::PlayerSlot;
 mod attack;
 mod combat;
 mod consume;
+mod death;
 mod delivery;
 mod ground;
 mod monster_strikes;
@@ -25,20 +26,24 @@ mod monsters;
 mod movement;
 mod relocation;
 pub(crate) mod shop;
+mod snapshot;
 mod trade;
 mod trade_offers;
 pub use crate::combat::PlayerCombat;
+pub use crate::death::{DeathCause, DeathHandle};
 pub use attack::AttackRequest;
 pub(crate) use attack::AttackRules;
 use attack::{Actor, Attacks, Swing};
 pub use combat::{EquipmentChange, Reentry};
 pub use consume::{ConsumeRequest, Readiness};
+pub use death::DamageOutcome;
 use delivery::Deliveries;
 pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 pub use shop::ShopCommand;
 use shop::{ActiveShop, ShopSnapshot};
+pub use snapshot::SaveSnapshot;
 pub use trade::{TradeBalanceCandidate, TradeCommand, TradeItemCandidate, TradeItemSnapshot, TradePeers};
 
 /// Commits the player's presence before publishing their initial packets.
@@ -78,6 +83,8 @@ pub enum ToWorld {
         equipment: [u8; 17],
         combat: PlayerCombat,
         trade_link: TradeLink,
+        /// Absent when the world has no death rules.
+        death: Option<DeathHandle>,
         game_master: bool,
         introduce: Introduction<PlayerId>,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
@@ -144,6 +151,22 @@ pub enum ToWorld {
         require_unlocked: bool,
         reply: oneshot::Sender<Result<VaultWindowLease, VaultActionRefusal>>,
     },
+    /// The stored carried balance changed outside a request of the client.
+    ZenChanged {
+        player: PlayerId,
+        zen: u32,
+    },
+    /// An item left the inventory without a request of the client.
+    ItemLost {
+        player: PlayerId,
+        slot: u8,
+    },
+    Damage {
+        player: PlayerId,
+        amount: u32,
+        cause: DeathCause,
+        outcome: oneshot::Sender<DamageOutcome>,
+    },
     Position {
         player: PlayerId,
         reply: oneshot::Sender<PlayerPosition>,
@@ -151,6 +174,11 @@ pub enum ToWorld {
     StopForExit {
         player: PlayerId,
         reply: oneshot::Sender<PlayerPosition>,
+    },
+    Snapshot {
+        player: PlayerId,
+        exiting: bool,
+        reply: oneshot::Sender<SaveSnapshot>,
     },
     Relocation(RelocationRequest),
     Leave {
@@ -186,8 +214,12 @@ impl ToWorld {
             Self::TalkToNpc { .. } => "talk to npc",
             Self::VaultControl { .. } => "vault interaction",
             Self::VaultAction { .. } => "vault operation",
+            Self::Damage { .. } => "damage",
+            Self::ZenChanged { .. } => "zen change",
+            Self::ItemLost { .. } => "item loss",
             Self::Position { .. } => "position",
             Self::StopForExit { .. } => "stop for exit",
+            Self::Snapshot { .. } => "save snapshot",
             Self::Relocation(_) => "relocation",
             Self::Leave { .. } => "leave",
             Self::FinishExit { .. } => "finish exit",
@@ -493,6 +525,20 @@ pub(crate) fn spawn_world_with_shops(
     dice: SystemDice,
     attacks: Option<AttackRules>,
 ) -> std::io::Result<(WorldHandle, JoinHandle<()>)> {
+    let (handle, simulation, receiver) = simulation(world, limits, shops, dice, attacks);
+    let thread = thread::Builder::new()
+        .name("mu-simulation".to_owned())
+        .spawn(move || simulation.run(receiver))?;
+    Ok((handle, thread))
+}
+
+fn simulation(
+    world: World,
+    limits: WorldLimits,
+    shops: BTreeMap<String, Arc<ShopSnapshot>>,
+    dice: SystemDice,
+    attacks: Option<AttackRules>,
+) -> (WorldHandle, Simulation, mpsc::UnboundedReceiver<ToWorld>) {
     let (inbox, receiver) = mpsc::unbounded_channel();
     let (active_names, names) = watch::channel(Vec::new());
     let (active_count, count) = watch::channel(0);
@@ -529,6 +575,7 @@ pub(crate) fn spawn_world_with_shops(
         trade_reservations: BTreeMap::new(),
         trade_invitations: BTreeMap::new(),
         next_ground_hold: 0,
+        next_death: 0,
         pending: BTreeMap::new(),
         now: Duration::ZERO,
         stopping: Arc::clone(&handle.stopping),
@@ -536,10 +583,7 @@ pub(crate) fn spawn_world_with_shops(
         active_names,
         active_count,
     };
-    let thread = thread::Builder::new()
-        .name("mu-simulation".to_owned())
-        .spawn(move || simulation.run(receiver))?;
-    Ok((handle, thread))
+    (handle, simulation, receiver)
 }
 
 enum VisibleIndex {
@@ -566,6 +610,8 @@ struct Client {
     attachment: Attachment,
     equipment: [u8; 17],
     combat: Option<PlayerCombat>,
+    death: Option<DeathHandle>,
+    fallen: Option<death::Fallen>,
 }
 
 enum Attachment {
@@ -607,6 +653,7 @@ struct JoiningOutput {
     equipment: [u8; 17],
     combat: Option<PlayerCombat>,
     trade_link: Option<TradeLink>,
+    death: Option<DeathHandle>,
     game_master: bool,
 }
 
@@ -618,6 +665,7 @@ impl JoiningOutput {
             equipment,
             combat: None,
             trade_link: None,
+            death: None,
             game_master: false,
         }
     }
@@ -828,6 +876,7 @@ struct Simulation {
     trade_reservations: BTreeMap<PlayerId, TradeReservation>,
     trade_invitations: BTreeMap<PlayerId, trade::PublishedInvitation>,
     next_ground_hold: u64,
+    next_death: u64,
     pending: BTreeMap<PlayerId, VecDeque<Movement>>,
     now: Duration,
     stopping: Arc<AtomicBool>,
@@ -924,6 +973,7 @@ impl Simulation {
                 equipment,
                 combat,
                 trade_link,
+                death,
                 game_master,
                 introduce,
                 entered,
@@ -934,8 +984,12 @@ impl Simulation {
                     combat
                 });
                 output.trade_link = Some(trade_link);
+                output.death = death;
                 output.game_master = game_master;
                 self.enter(arrival, output, entered, introduce);
+            }
+            ToWorld::Snapshot { player, exiting, reply } => {
+                reply_if_present(reply, self.save_snapshot(player, exiting))
             }
             other => self.handle_remaining(other),
         }
@@ -968,7 +1022,7 @@ impl Simulation {
     fn handle_remaining(&mut self, message: ToWorld) {
         match message {
             enter @ ToWorld::Enter { .. } => self.handle(enter),
-            join @ ToWorld::Join { .. } => self.handle(join),
+            message @ (ToWorld::Join { .. } | ToWorld::Snapshot { .. }) => self.handle(message),
             ToWorld::ValidateArrival { map, cell, checked } => {
                 reply_if_present(checked, Some(self.world.validate_arrival(map, cell)))
             }
@@ -1000,6 +1054,9 @@ impl Simulation {
             }) => self.reserve_shop((player, world), index, slot, reply),
             message @ (ToWorld::TalkToNpc { .. } | ToWorld::VaultControl { .. } | ToWorld::VaultAction { .. }) => {
                 self.handle_vault_message(message)
+            }
+            message @ (ToWorld::ZenChanged { .. } | ToWorld::ItemLost { .. } | ToWorld::Damage { .. }) => {
+                self.handle_death_message(message)
             }
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
@@ -1063,8 +1120,23 @@ impl Simulation {
         }
     }
 
+    /// A trading or fallen player opens nothing.
+    fn occupied(&self, player: PlayerId) -> bool {
+        self.trades.participants(player).is_some() || self.is_dead(player)
+    }
+
+    fn has_open_vault(&self, player: PlayerId) -> bool {
+        matches!(
+            self.clients.get(&player).and_then(Client::connection),
+            Some(Connection {
+                interaction: Some(NpcInteraction::VaultOpening { .. } | NpcInteraction::VaultOpen(_)),
+                ..
+            })
+        )
+    }
+
     fn talk_to_npc(&mut self, player: PlayerId, index: u16, key: u16) -> NpcTalkResult {
-        if self.trades.participants(player).is_some() {
+        if self.occupied(player) {
             return NpcTalkResult::Rejected;
         }
         let Some(position) = self.position(player) else {
@@ -1136,7 +1208,7 @@ impl Simulation {
     }
 
     fn vault_control(&mut self, player: PlayerId, index: u16, control: VaultControl) -> bool {
-        if matches!(&control, VaultControl::ReserveSelection) && self.trades.participants(player).is_some() {
+        if matches!(&control, VaultControl::ReserveSelection) && self.occupied(player) {
             return false;
         }
         let reachable_vault = match &control {
@@ -1275,7 +1347,8 @@ impl Simulation {
     }
 
     fn queue_movement(&mut self, player: PlayerId, movement: Movement, index: Option<u16>) {
-        if self.ground_holds.contains_key(&player) || self.trades.participants(player).is_some() {
+        if self.ground_holds.contains_key(&player) || self.trades.participants(player).is_some() || self.is_dead(player)
+        {
             self.movements.release(player, 1);
             let current = self.clients.get(&player).and_then(Client::connection);
             if matches!(movement, Movement::Walk(_))
@@ -1326,6 +1399,7 @@ impl Simulation {
             equipment,
             combat,
             trade_link,
+            death,
             game_master,
         }: JoiningOutput,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
@@ -1366,6 +1440,8 @@ impl Simulation {
                 attachment: Attachment::Online(connection),
                 equipment,
                 combat,
+                death,
+                fallen: None,
             },
         );
         self.publish_presence();
@@ -1396,6 +1472,8 @@ impl Simulation {
 
     fn stop_for_exit(&mut self, player: PlayerId) -> Option<PlayerPosition> {
         self.cancel_trade(player);
+        // A character never leaves fallen: the saved position is the respawn one.
+        self.stand_up(player, None);
         let client = self.clients.get_mut(&player)?;
         client.attachment = Attachment::Leaving(client.take_connection());
         self.stop_walking(player);
@@ -1445,6 +1523,9 @@ impl Simulation {
         }
         client.attachment = Attachment::Online(connection);
         self.world.set_connected(player, true);
+        if client.fallen.is_some() {
+            self.show_own_death(player);
+        }
         self.send_facts(
             vec![
                 Fact::GroundAppeared {
@@ -1531,17 +1612,14 @@ impl Simulation {
             }
         }
         self.recover_players();
+        self.respawn_due();
         let mut facts = Vec::new();
         let mut closed_interactions = Vec::new();
         let mut lost_npcs = Vec::new();
         self.world.advance(self.now, &mut self.dice, &mut facts);
-        let life_left = self.land_monster_blows(&mut facts);
-        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
         collect_npc_losses(&facts, &mut lost_npcs);
-        deliveries.queue(&self.world, facts, None);
-        for (player, packet) in life_left {
-            deliveries.push(player, packet);
-        }
+        self.land_monster_blows(facts);
+        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
         for (player, mut movements) in std::mem::take(&mut self.pending) {
             let count = movements.len().min(self.limits.messages_per_player_per_turn.get());
             self.movements.release(player, count);

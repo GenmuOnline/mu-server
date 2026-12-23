@@ -3,8 +3,8 @@ use std::sync::Arc;
 use crate::combat::{PlayerCombat, ag_word, resource_word};
 use crate::profile::direction_byte;
 use content::{ClassData, Generation};
-use game::ClassCombat;
 use game::recovery::RecoveryRules;
+use game::{ClassCombat, experience_to_leave};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::EnterWorld;
@@ -54,7 +54,7 @@ fn entry_packet(character: &StoredCharacter, position: PlayerPosition, zen: u64,
         y: position.cell.y,
         map: position.map.0,
         direction: direction_byte(position.facing),
-        experience: u32::try_from(character.experience).unwrap_or(u32::MAX),
+        experience: u32::try_from(combat.experience().unwrap_or(character.experience)).unwrap_or(u32::MAX),
         next_level_experience: next_level_experience(character.level),
         points_to_assign: character.unspent_stat_points,
         strength: character.strength,
@@ -77,10 +77,7 @@ fn entry_packet(character: &StoredCharacter, position: PlayerPosition, zen: u64,
 }
 
 fn next_level_experience(level: u16) -> u32 {
-    let level = u64::from(level);
-    let over = level.saturating_sub(350);
-    let experience = 10 * level * level * (level + 9) + 1000 * over * over * (over + 9);
-    u32::try_from(experience).unwrap_or(u32::MAX)
+    u32::try_from(experience_to_leave(level)).unwrap_or(u32::MAX)
 }
 
 fn pk_level(reputation: &str) -> u8 {

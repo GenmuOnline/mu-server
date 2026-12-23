@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use game::{Cell, Fact, GroundDropReservation, GroundPickupReservation, PlayerId};
+use game::{Cell, Fact, GroundDropReservation, GroundPickupReservation, MapNumber, PlayerId};
 use tokio::sync::oneshot;
 
 use super::{Attachment, Simulation, ToWorld, WorldGone, WorldHandle};
@@ -64,6 +64,13 @@ pub enum GroundCommand {
         cell: Cell,
         reply: oneshot::Sender<GroundDropLease>,
     },
+    /// The item a death leaves on the floor: no connection and no movement to hold.
+    DeathDrop {
+        map: MapNumber,
+        item: u128,
+        cell: Cell,
+        reply: oneshot::Sender<GroundDropReservation>,
+    },
     PickUp {
         player: PlayerId,
         index: u16,
@@ -112,6 +119,18 @@ impl WorldHandle {
             reply,
         }))
         .ok()?;
+        received.await.ok()
+    }
+
+    pub(crate) async fn reserve_death_drop(
+        &self,
+        map: MapNumber,
+        item: u128,
+        cell: Cell,
+    ) -> Option<GroundDropReservation> {
+        let (reply, received) = oneshot::channel();
+        self.send(ToWorld::Ground(GroundCommand::DeathDrop { map, item, cell, reply }))
+            .ok()?;
         received.await.ok()
     }
 
@@ -185,6 +204,7 @@ impl Simulation {
                 cell,
                 reply,
             } => self.reserve_drop(player, index, (item, cell), reply),
+            GroundCommand::DeathDrop { map, item, cell, reply } => self.reserve_death_drop(map, (item, cell), reply),
             GroundCommand::PickUp {
                 player,
                 index,
@@ -256,6 +276,7 @@ impl Simulation {
         connection.index == index
             && !connection.outbox.is_closed()
             && !self.ground_holds.contains_key(&player)
+            && !self.is_dead(player)
             && self.trades.participants(player).is_none()
     }
 
@@ -285,6 +306,23 @@ impl Simulation {
         if reply.send(GroundDropLease { reservation, movement }).is_err() {
             self.world.cancel_ground_drop(reservation);
             self.release_ground_hold(player, movement);
+        }
+    }
+
+    fn reserve_death_drop(
+        &mut self,
+        map: MapNumber,
+        (item, cell): (u128, Cell),
+        reply: oneshot::Sender<GroundDropReservation>,
+    ) {
+        if reply.is_closed() {
+            return;
+        }
+        let Some(reservation) = self.world.reserve_ground_drop_on(map, item, cell) else {
+            return;
+        };
+        if reply.send(reservation).is_err() {
+            self.world.cancel_ground_drop(reservation);
         }
     }
 

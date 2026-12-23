@@ -172,7 +172,8 @@ impl Simulation {
         let connection = self.bound_connection(&snapshot.target)?;
         self.world.validate_arrival(map, cell).ok()?;
         let player = snapshot.target.identity.player;
-        if self.ground_holds.contains_key(&player) || self.trades.participants(player).is_some() {
+        if self.ground_holds.contains_key(&player) || self.trades.participants(player).is_some() || self.is_dead(player)
+        {
             return None;
         }
         self.world.facing(player)?;

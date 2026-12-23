@@ -105,6 +105,45 @@ async fn two_deadlines_during_one_write_save_only_the_latest_turn_as_soon_as_it_
 }
 
 #[sqlx::test]
+async fn life_that_differs_from_the_stored_one_is_saved_without_moving(pool: PgPool) {
+    let (server, simulation, address, _) = start(&pool).await.unwrap();
+    let mut player = login(address, "Player", 1).await;
+    send(&mut player, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10").unwrap()).await;
+    assert_eq!(&receive(&mut player).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    // More than any maximum, so the live life is the maximum and differs from the stored one.
+    let prepared = sqlx::query("UPDATE characters SET current_health = 5000, experience = 77 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(prepared.rows_affected(), 1);
+    select_knight(&mut player).await.unwrap();
+    expect_lumen(&mut player).await;
+
+    block_first_save(&pool).await.unwrap().commit().await.unwrap();
+
+    let saved = timeout(WAIT, async {
+        loop {
+            let row: (f32, i64, i64) =
+                sqlx::query_as("SELECT current_health, experience, save_version FROM characters WHERE name = 'Knight'")
+                    .fetch_one(&pool)
+                    .await?;
+            if row.2 == 1 {
+                return Ok::<_, sqlx::Error>(row);
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the live values must be saved")
+    .unwrap();
+    assert!(saved.0 < 5000.0, "stored life is still {}", saved.0);
+    assert_eq!(saved.1, 77);
+    drop(player);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}
+
+#[sqlx::test]
 async fn reconnecting_keeps_the_next_deadline_and_an_idle_interval_does_not_bump_the_version(pool: PgPool) {
     let (server, simulation, address, account) = start(&pool).await.unwrap();
     let (mut player, _) = enter(address).await.unwrap();
