@@ -401,6 +401,10 @@ fn a_full_kit_identifies_the_module_that_reserved_the_missing_space() {
     assert!(error.contains("12") && error.contains("welcome.luau:7"), "{error}");
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
+)]
 fn season_items() -> String {
     let season = load_for_world(Path::new(SEASON), "repack-1.02i", None, None).expect("season 1");
     fs::read_to_string(season.items_file()).expect("season items")

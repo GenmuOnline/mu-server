@@ -2,6 +2,10 @@ use super::{
     Generation, LootAccess, OptionKind, Scratch, example_config, generation_copy, item, periods, policy, with_settings,
 };
 
+#[allow(
+    clippy::expect_used,
+    reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
+)]
 fn season_items_file() -> std::path::PathBuf {
     let season = example_config().load_generation().expect("season 1");
     season.items_file().to_owned()

@@ -58,6 +58,10 @@ fn source(sections: &[(u8, &[&str])]) -> String {
         .collect()
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
+)]
 fn import(sections: &[(u8, &[&str])]) -> Imported {
     let conversion = convert(&source(sections), PUBLISHED, "feed").unwrap_or_else(|error| panic!("{error}"));
     Imported {
@@ -68,8 +72,7 @@ fn import(sections: &[(u8, &[&str])]) -> Imported {
 
 fn refused(sections: &[(u8, &[&str])]) -> String {
     convert(&source(sections), PUBLISHED, "feed")
-        .err()
-        .expect("refused source")
+        .expect_err("refused source")
         .to_string()
 }
 

@@ -13,6 +13,10 @@ fn load_season(settings: Option<&Path>) -> content::Generation {
     }
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
+)]
 fn season_items() -> String {
     std::fs::read_to_string(load_season(None).items_file()).expect("season items")
 }

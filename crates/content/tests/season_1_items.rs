@@ -26,6 +26,10 @@ fn load(folder: &Path) -> Generation {
     load_for_world(folder, "repack-1.02i", None, None).unwrap_or_else(|error| panic!("{error}"))
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
+)]
 fn with_catalog(catalog: &str) -> Generation {
     let folder = TestDirectory::new().expect("folder");
     let season = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
@@ -37,6 +41,10 @@ fn with_catalog(catalog: &str) -> Generation {
     load(folder.path())
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
+)]
 fn copy(from: &Path, to: &Path) {
     fs::create_dir_all(to).expect("folder");
     for entry in fs::read_dir(from).expect("season") {
