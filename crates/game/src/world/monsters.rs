@@ -4,6 +4,7 @@ use std::num::NonZeroU32;
 use slotmap::new_key_type;
 use thiserror::Error;
 
+use super::wandering::Routine;
 use super::{MapNumber, World};
 use crate::{Cell, Dice, MonsterKind, Spawn, Terrain};
 
@@ -29,7 +30,7 @@ pub struct MonsterSighting {
     pub cell: Cell,
     /// End of the current walk, or the current position when standing.
     pub target: Cell,
-    /// Direction byte as configured, which may lie outside the eight directions.
+    /// The configured byte, which may lie outside the eight directions, until a route turns it.
     pub facing: u8,
 }
 
@@ -81,6 +82,7 @@ pub(super) struct Monster {
     life: NonZeroU32,
     zone: Option<String>,
     ordinal: u16,
+    pub(super) routine: Routine,
 }
 
 struct Birth<'a> {
@@ -103,6 +105,7 @@ impl World {
         self.monsters.clear();
         for map in self.maps.values_mut() {
             map.monsters.clear();
+            map.walking.clear();
             map.monster_grid = crate::view::Grid::default();
         }
 
@@ -197,6 +200,7 @@ impl World {
             life: birth.spawn.life(birth.kind),
             zone: birth.spawn.id.clone(),
             ordinal: birth.ordinal,
+            routine: Routine::new(birth.spawn, birth.kind, cell),
         });
         map.monster_grid.insert(cell, birth.index);
         map.monsters.insert(

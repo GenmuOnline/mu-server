@@ -1,6 +1,7 @@
 use crate::Cell;
 
 const SAFE: u8 = 0x01;
+const HIGHEST_CROSSABLE: u8 = SAFE;
 const WALL_OR_WATER: u8 = 0x04 | 0x08;
 
 /// The fixed terrain attributes for one map.
@@ -22,7 +23,17 @@ impl Terrain {
 
     /// Monster births require a fixed terrain attribute of zero.
     pub fn can_spawn(&self, cell: Cell) -> bool {
+        self.is_open(cell)
+    }
+
+    /// Whether the cell has no attribute at all.
+    pub(crate) fn is_open(&self, cell: Cell) -> bool {
         self.attribute(cell) == 0
+    }
+
+    /// A monster's route may pass through open and safe cells only.
+    pub(crate) fn can_be_crossed_by_monsters(&self, cell: Cell) -> bool {
+        self.attribute(cell) <= HIGHEST_CROSSABLE
     }
 
     /// Reports whether a cell has the safe-zone bit.

@@ -9,20 +9,17 @@ pub struct Cell {
 
 impl Cell {
     pub(crate) fn step(self, direction: Direction) -> Option<Self> {
-        let (x, y) = match direction {
-            Direction::NorthWest => (-1, -1),
-            Direction::North => (0, -1),
-            Direction::NorthEast => (1, -1),
-            Direction::East => (1, 0),
-            Direction::SouthEast => (1, 1),
-            Direction::South => (0, 1),
-            Direction::SouthWest => (-1, 1),
-            Direction::West => (-1, 0),
-        };
+        let (x, y) = direction.offset();
         Some(Self {
             x: self.x.checked_add_signed(x)?,
             y: self.y.checked_add_signed(y)?,
         })
+    }
+
+    pub(crate) fn distance_squared(self, other: Self) -> u32 {
+        let x = u32::from(self.x.abs_diff(other.x));
+        let y = u32::from(self.y.abs_diff(other.y));
+        x * x + y * y
     }
 
     pub(crate) fn within(self, other: Self, radius: u8) -> bool {
@@ -30,10 +27,8 @@ impl Cell {
     }
 
     pub(crate) fn within_distance(self, other: Self, radius: u8) -> bool {
-        let x = u32::from(self.x.abs_diff(other.x));
-        let y = u32::from(self.y.abs_diff(other.y));
         let radius = u32::from(radius);
-        x * x + y * y <= radius * radius
+        self.distance_squared(other) <= radius * radius
     }
 
     pub(crate) fn cells_to(self, end: Self) -> impl Iterator<Item = Self> {
@@ -89,4 +84,33 @@ pub enum Direction {
     SouthWest = 6,
     /// Left.
     West = 7,
+}
+
+impl Direction {
+    pub(crate) fn offset(self) -> (i8, i8) {
+        match self {
+            Self::NorthWest => (-1, -1),
+            Self::North => (0, -1),
+            Self::NorthEast => (1, -1),
+            Self::East => (1, 0),
+            Self::SouthEast => (1, 1),
+            Self::South => (0, 1),
+            Self::SouthWest => (-1, 1),
+            Self::West => (-1, 0),
+        }
+    }
+
+    /// The number the client gives this direction.
+    pub(crate) fn number(self) -> u8 {
+        match self {
+            Self::NorthWest => 0,
+            Self::North => 1,
+            Self::NorthEast => 2,
+            Self::East => 3,
+            Self::SouthEast => 4,
+            Self::South => 5,
+            Self::SouthWest => 6,
+            Self::West => 7,
+        }
+    }
 }

@@ -1,9 +1,12 @@
 use std::net::SocketAddr;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU16, NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
 use std::time::Duration;
 
-use game::{Arrival, Cell, ClassKey, Direction, MapNumber, MapRules, Path, PlayerId, Terrain, World};
+use game::{
+    Arrival, Attribute, Cell, ClassKey, Dice, Direction, MapNumber, MapRules, MonsterKind, MonsterRules, Path,
+    PlayerId, Spawn, SpawnFacing, Terrain, World, path,
+};
 use mu_world::world_thread::{
     ConnectionIdentity, GroundDropCompletion, PlayerPosition, PublishedGroundItem, ToWorld, WorldHandle, WorldLimits,
     spawn_world,
@@ -897,15 +900,12 @@ impl Server {
     }
 
     async fn start_with_service(text_encoding: TextEncoding, settings: Service) -> Self {
-        let rules = MapRules {
-            terrain: Terrain::new(Box::new([0; 65_536])),
-            view_cells: 15,
-            step: Duration::from_millis(300),
-            start_tolerance_cells: 1,
-            longest_path_steps: 14,
-        };
+        Self::start_with_world(open_world(), text_encoding, settings).await
+    }
+
+    async fn start_with_world(world: World, text_encoding: TextEncoding, settings: Service) -> Self {
         let (world, thread) = spawn_world(
-            World::new([(MapNumber(0), rules)].into()),
+            world,
             WorldLimits {
                 pending_messages_per_player: NonZeroUsize::new(2).unwrap_or_else(|| panic!("positive queue limit")),
                 messages_per_player_per_turn: NonZeroUsize::MIN,
@@ -1036,6 +1036,185 @@ fn service() -> Service {
         },
         stats: Stats::default(),
     }
+}
+
+fn open_world() -> World {
+    let rules = MapRules {
+        terrain: Terrain::new(Box::new([0; 65_536])),
+        view_cells: 15,
+        step: Duration::from_millis(300),
+        start_tolerance_cells: 1,
+        longest_path_steps: 14,
+    };
+    World::new([(MapNumber(0), rules)].into())
+}
+
+/// A point birth with a fixed facing asks for no roll.
+struct NoRolls;
+
+impl Dice for NoRolls {
+    fn roll(&mut self, sides: NonZeroU32) -> u32 {
+        panic!("unexpected roll with {sides} sides");
+    }
+}
+
+fn world_with_a_monster_at(cell: Cell) -> World {
+    let kind = MonsterKind {
+        key: "bull_fighter".into(),
+        number: 0,
+        attribute: Attribute(2),
+        level: 6,
+        life: NonZeroU32::MIN,
+        min_damage: 1,
+        max_damage: 2,
+        defense: 0,
+        magic_defense: 0,
+        accuracy: 1,
+        evasion: 1,
+        move_range: 3,
+        attack_type: 0,
+        attack_range: 1,
+        view_range: 5,
+        move_interval: Duration::from_millis(400),
+        attack_interval: Duration::from_millis(1600),
+        respawn: Duration::from_secs(10),
+        item_rate: NonZeroU32::MIN,
+        money_rate: NonZeroU32::MIN,
+        max_item_level: 0,
+        skill: 0,
+        resistances: [0; 4],
+    };
+    let spawn = Spawn {
+        id: None,
+        monster: "bull_fighter".into(),
+        map: MapNumber(0),
+        start: cell,
+        end: cell,
+        distance: 5,
+        facing: SpawnFacing::from(254),
+        count: NonZeroU16::MIN,
+        life: None,
+        respawn: None,
+    };
+    let mut world = open_world();
+    assert_eq!(world.set_monsters(&[kind], &[spawn], &mut NoRolls), Ok(Vec::new()));
+    world.set_monster_rules(MonsterRules {
+        decision: Duration::from_millis(500),
+        path_step: Duration::from_millis(300),
+        path_nodes: 14,
+        path_retreats: 9,
+        rest: Duration::from_millis(500),
+        stuck_rest: Duration::from_millis(1000),
+        destination_attempts: std::num::NonZeroU8::MIN.saturating_add(9),
+        diagonal_percent: std::num::NonZeroU16::MIN.saturating_add(129),
+    });
+    world
+}
+
+#[tokio::test]
+async fn a_player_receives_the_walk_of_a_wandering_monster() {
+    let birth = Cell { x: 145, y: 74 };
+    let world = world_with_a_monster_at(birth);
+    let mut server = Server::start_with_world(world, TextEncoding::Windows1252, service()).await;
+    let (_, mut socket) = server.enter("Alice", 1).await;
+    let appearance = read_bytes(&mut socket, 21).await;
+    assert_eq!(&appearance[..4], &[0xc2, 0, 21, 0x13]);
+
+    send_decision_pulses(&server, 1);
+
+    let walk = read_bytes(&mut socket, 8).await;
+    let target = Cell { x: walk[5], y: walk[6] };
+    assert!(target != birth && target.x.abs_diff(birth.x) <= 3 && target.y.abs_diff(birth.y) <= 3);
+    let limits = path::Limits { nodes: 14, retreats: 9 };
+    let route = path::walk(&Terrain::new(Box::new([0; 65_536])), birth, target, limits).unwrap();
+    let facing = wire_direction(route.facing).map(|byte| byte << 4);
+    assert_eq!(walk[..7], [0xc1, 8, 0xd3, 0, 1, target.x, target.y]);
+    assert_eq!(walk.last().copied(), facing);
+    server.stop().await;
+}
+
+fn wire_direction(facing: Direction) -> Option<u8> {
+    let clockwise = [
+        Direction::NorthWest,
+        Direction::North,
+        Direction::NorthEast,
+        Direction::East,
+        Direction::SouthEast,
+        Direction::South,
+        Direction::SouthWest,
+        Direction::West,
+    ];
+    (0..)
+        .zip(clockwise)
+        .find_map(|(byte, way)| (way == facing).then_some(byte))
+}
+
+/// The next whole packet on the socket.
+async fn next_packet(socket: &mut TcpStream) -> Vec<u8> {
+    let mut packet = read_bytes(socket, 2).await;
+    let length = if packet[0] == 0xc1 {
+        usize::from(packet[1])
+    } else {
+        packet.extend(read_bytes(socket, 1).await);
+        usize::from(u16::from_be_bytes([packet[1], packet[2]]))
+    };
+    packet.extend(read_bytes(socket, length - packet.len()).await);
+    packet
+}
+
+// The world rolls its own dice, so give the viewers a minute of chances to see a walk.
+fn send_decision_pulses(server: &Server, from: u64) {
+    for beat in from..from + 120 {
+        let now = Duration::from_millis(500 * beat);
+        assert_eq!(server.world.send(ToWorld::Time(now)), Ok(()));
+    }
+}
+
+#[tokio::test]
+async fn a_monster_does_not_start_a_walk_while_its_only_screen_is_disconnected() {
+    let world = world_with_a_monster_at(Cell { x: 145, y: 74 });
+    let mut server = Server::start_with_world(world, TextEncoding::Windows1252, service()).await;
+    let (player, mut socket) = server.enter("Alice", 1).await;
+    let appearance = next_packet(&mut socket).await;
+    assert!(server.world.detach(player).await.is_some());
+
+    send_decision_pulses(&server, 1);
+    let (mut returned, outbox) = server.connect().await;
+    assert!(server.world.reattach(player, 1, outbox, |_, _| true).await.is_some());
+
+    assert_eq!(next_packet(&mut returned).await, appearance);
+    send_decision_pulses(&server, 121);
+    assert_eq!(next_packet(&mut returned).await[..5], [0xc1, 8, 0xd3, 0, 1]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn the_twenty_first_screen_receives_walks_after_the_first_twenty_disconnect() {
+    let world = world_with_a_monster_at(Cell { x: 145, y: 74 });
+    let mut settings = service();
+    settings.limits.connections = 21;
+    settings.limits.connections_per_address = 21;
+    let mut server = Server::start_with_world(world, TextEncoding::Windows1252, settings).await;
+    let mut entered = Vec::new();
+    for index in 1..=21 {
+        entered.push(server.enter(&format!("Player{index}"), index).await);
+    }
+    let (_, mut last) = entered.pop().unwrap();
+    for (player, _) in &entered {
+        assert!(server.world.detach(*player).await.is_some());
+    }
+
+    send_decision_pulses(&server, 1);
+
+    let walk = loop {
+        let packet = next_packet(&mut last).await;
+        if packet[0] == 0xc1 {
+            break packet;
+        }
+        assert!(matches!(packet[3], 0x12 | 0x13));
+    };
+    assert_eq!(walk[..5], [0xc1, 8, 0xd3, 0, 1]);
+    server.stop().await;
 }
 
 struct IdleSession;

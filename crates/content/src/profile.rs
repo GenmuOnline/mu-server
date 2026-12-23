@@ -3,8 +3,11 @@ mod loot;
 use std::fmt;
 use std::io;
 use std::marker::PhantomData;
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::path::Path;
+use std::time::Duration;
 
+use game::MonsterRules;
 use game::items::ItemCatalog;
 use serde::{Deserialize, Deserializer, de};
 use toml::Spanned;
@@ -26,6 +29,8 @@ pub struct GameRules {
     pub rewards: RewardRates,
     /// Only period combinations valid for the current item catalog are published.
     pub loot: LootRules,
+    /// How often monsters think and walk, and how far a route reaches.
+    pub monsters: MonsterRules,
 }
 
 /// Overriding one reward leaves the other two rates unchanged.
@@ -67,6 +72,20 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Table<T> {
 struct Profile {
     rewards: Option<Table<RewardLayer>>,
     loot: Option<Table<LootLayer>>,
+    monsters: Option<Table<MonsterLayer>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MonsterLayer {
+    decision_milliseconds: Option<NonZeroU32>,
+    path_step_milliseconds: Option<NonZeroU32>,
+    path_nodes: Option<Spanned<u8>>,
+    path_retreats: Option<u8>,
+    rest_milliseconds: Option<NonZeroU32>,
+    stuck_milliseconds: Option<NonZeroU32>,
+    destination_attempts: Option<NonZeroU8>,
+    diagonal_percent: Option<NonZeroU16>,
 }
 
 #[derive(Deserialize)]
@@ -133,12 +152,78 @@ pub(super) struct GameRuleLayers {
     common_chance: Option<RewardRate>,
     zen_amount: Option<RewardRate>,
     loot: LootDraft,
+    monsters: MonsterDraft,
+}
+
+#[derive(Default)]
+struct MonsterDraft {
+    decision: Option<NonZeroU32>,
+    path_step: Option<NonZeroU32>,
+    path_nodes: Option<u8>,
+    path_retreats: Option<u8>,
+    rest: Option<NonZeroU32>,
+    stuck_rest: Option<NonZeroU32>,
+    destination_attempts: Option<NonZeroU8>,
+    diagonal_percent: Option<NonZeroU16>,
+}
+
+impl MonsterDraft {
+    fn resolve(self, profile: &Source) -> Result<MonsterRules, ContentError> {
+        let absent = |field| missing(profile, field);
+        let period = |value: Option<NonZeroU32>, field| {
+            let milliseconds = value.ok_or_else(|| missing(profile, field))?;
+            Ok::<_, ContentError>(Duration::from_millis(milliseconds.get().into()))
+        };
+        Ok(MonsterRules {
+            decision: period(self.decision, "monsters.decision_milliseconds")?,
+            path_step: period(self.path_step, "monsters.path_step_milliseconds")?,
+            path_nodes: self.path_nodes.ok_or_else(|| absent("monsters.path_nodes"))?,
+            path_retreats: self.path_retreats.ok_or_else(|| absent("monsters.path_retreats"))?,
+            rest: period(self.rest, "monsters.rest_milliseconds")?,
+            stuck_rest: period(self.stuck_rest, "monsters.stuck_milliseconds")?,
+            destination_attempts: self
+                .destination_attempts
+                .ok_or_else(|| absent("monsters.destination_attempts"))?,
+            diagonal_percent: self
+                .diagonal_percent
+                .ok_or_else(|| absent("monsters.diagonal_percent"))?,
+        })
+    }
 }
 
 impl GameRuleLayers {
     pub(super) fn apply_profile(&mut self, source: &Source, catalog: &ItemCatalog) -> Result<(), ContentError> {
         let profile: Profile = source.parse()?;
+        self.apply_monsters(source, profile.monsters)?;
         self.apply(source, profile.rewards, profile.loot, catalog)
+    }
+
+    pub(super) fn apply_monsters(
+        &mut self,
+        source: &Source,
+        layer: Option<Table<MonsterLayer>>,
+    ) -> Result<(), ContentError> {
+        let Some(Table(layer)) = layer else {
+            return Ok(());
+        };
+        let draft = &mut self.monsters;
+        draft.decision = layer.decision_milliseconds.or(draft.decision);
+        draft.path_step = layer.path_step_milliseconds.or(draft.path_step);
+        draft.path_retreats = layer.path_retreats.or(draft.path_retreats);
+        draft.rest = layer.rest_milliseconds.or(draft.rest);
+        draft.stuck_rest = layer.stuck_milliseconds.or(draft.stuck_rest);
+        draft.destination_attempts = layer.destination_attempts.or(draft.destination_attempts);
+        draft.diagonal_percent = layer.diagonal_percent.or(draft.diagonal_percent);
+        if let Some(nodes) = layer.path_nodes {
+            let count = *nodes.get_ref();
+            // A route holds at least where it starts and where it ends.
+            if count < 2 {
+                let reason = format!("monsters.path_nodes must be at least 2, got {count}");
+                return Err(source.wrong(&nodes, reason));
+            }
+            draft.path_nodes = Some(count);
+        }
+        Ok(())
     }
 
     pub(super) fn apply(
@@ -181,6 +266,7 @@ impl GameRuleLayers {
                 zen_amount_multiplier: required(self.zen_amount, ZEN_AMOUNT)?,
             },
             loot: self.loot.resolve(profile, catalog)?,
+            monsters: self.monsters.resolve(profile)?,
         })
     }
 }

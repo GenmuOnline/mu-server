@@ -43,6 +43,17 @@ pub struct GroundSighting {
 /// A movement or visibility change addressed to a player.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Fact {
+    /// A monster in view has set off towards a cell.
+    MonsterWalking {
+        /// Recipient of the update.
+        to: PlayerId,
+        /// Object number of the monster.
+        key: u16,
+        /// Destination of the walk.
+        target: Cell,
+        /// Facing on arrival.
+        facing: Direction,
+    },
     /// Monsters newly admitted to the recipient's view.
     MonstersAppeared {
         /// Recipient of the change.

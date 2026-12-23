@@ -22,6 +22,7 @@ const PROFILE: &str = "profiles/repack-1.02i.toml";
 const MANIFEST: &str = "name = 'season-1'\nprotocol = 'custom-1.02.09'\n";
 const EXPERIENCE: &str = "[rewards.experience]\nmonster_multiplier = 5.0\n";
 const CHANCE: &str = "[rewards.loot.monsters]\ncommon_chance_multiplier = 1.5\n";
+const MONSTERS: &str = "monsters = { decision_milliseconds = 500, path_step_milliseconds = 300, path_nodes = 14, path_retreats = 9, rest_milliseconds = 500, stuck_milliseconds = 1000, destination_attempts = 10, diagonal_percent = 130 }\n";
 const RATES: &str = "
 [rewards.experience]
 monster_multiplier = 5.0
@@ -44,7 +45,7 @@ fn partial_profile_and_world_keep_unmodified_generation_rates_and_periods() {
     );
     scratch.write(
         PROFILE,
-        "rewards.loot.monsters.common_chance_multiplier = 0.5\nloot.priority_seconds = 17",
+        &format!("rewards.loot.monsters.common_chance_multiplier = 0.5\nloot.priority_seconds = 17\n{MONSTERS}"),
     );
     let world = with_settings(
         world,

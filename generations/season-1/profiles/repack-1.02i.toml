@@ -9,3 +9,13 @@ zen_amount_multiplier = 2500.0 # Keep the VM Zen scale independent of XP.
 access = "group"
 priority_seconds = 30
 lifetime_seconds = 60
+
+[monsters]
+decision_milliseconds = 500 # How often a monster may decide, as 1.02i does.
+path_step_milliseconds = 300 # How often walks in progress are checked.
+path_nodes = 14 # Longest route, counting both ends.
+path_retreats = 9 # Steps back a route search may take out of dead ends.
+rest_milliseconds = 500 # Wait after resting or choosing a destination.
+stuck_milliseconds = 1000 # Wait after finding no destination.
+destination_attempts = 10 # Destinations drawn before giving up.
+diagonal_percent = 130 # A diagonal step against a straight one.

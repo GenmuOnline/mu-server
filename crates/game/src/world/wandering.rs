@@ -1,0 +1,288 @@
+//! The two monster pulses: deciding where to go and walking there.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::num::NonZeroU16;
+use std::time::Duration;
+
+use slotmap::SlotMap;
+
+use super::monsters::Monster;
+use super::{Map, MonsterId, World};
+use crate::monster::behavior::{Idle, Roaming, idle};
+use crate::{Cell, Dice, Direction, Fact, MonsterKind, MonsterRules, PlayerId, Spawn, VisibilityUpdate, path};
+
+pub(super) struct Wandering {
+    decisions: Pulse,
+    steps: Pulse,
+    rules: MonsterRules,
+}
+
+impl Wandering {
+    pub(super) fn new(rules: MonsterRules) -> Self {
+        Self {
+            decisions: Pulse::new(rules.decision),
+            steps: Pulse::new(rules.path_step),
+            rules,
+        }
+    }
+}
+
+/// Which pulses are due, with the beat that orders the steps.
+#[derive(Default)]
+pub(super) struct Beats {
+    pub(super) step: Option<Duration>,
+    pub(super) decision: bool,
+}
+
+/// What one decision pulse works with.
+struct Turn<'a> {
+    /// The moment the pulse ran, which waits and steps are measured from.
+    now: Duration,
+    rules: MonsterRules,
+    dice: &'a mut dyn Dice,
+    facts: &'a mut Vec<Fact>,
+}
+
+/// A timer on the world's clock that drops what it missed.
+struct Pulse {
+    period: Duration,
+    next: Duration,
+}
+
+impl Pulse {
+    fn new(period: Duration) -> Self {
+        Self { period, next: period }
+    }
+
+    /// The latest beat up to `now` that has not run yet.
+    fn due(&mut self, now: Duration) -> Option<Duration> {
+        let behind = now.checked_sub(self.next)?;
+        let late = behind.as_nanos().checked_rem(self.period.as_nanos())?;
+        let beat = now.saturating_sub(Duration::from_nanos(u64::try_from(late).ok()?));
+        self.next = beat.saturating_add(self.period);
+        Some(beat)
+    }
+
+    /// Whether a whole period has passed; the next one counts from `now`, not from a fixed grid.
+    fn rearm(&mut self, now: Duration) -> bool {
+        let due = now >= self.next;
+        if due {
+            self.next = now.saturating_add(self.period);
+        }
+        due
+    }
+}
+
+/// What a monster remembers between pulses.
+pub(super) struct Routine {
+    roaming: Roaming,
+    move_interval: Duration,
+    acted_at: Duration,
+    wait: Duration,
+    path: VecDeque<Direction>,
+    /// When the path was prepared or last walked.
+    path_time: Duration,
+}
+
+impl Routine {
+    pub(super) fn new(spawn: &Spawn, kind: &MonsterKind, birthplace: Cell) -> Self {
+        Self {
+            roaming: Roaming {
+                attribute: kind.attribute,
+                birthplace,
+                distance: spawn.distance,
+                move_range: kind.move_range,
+            },
+            move_interval: kind.move_interval,
+            acted_at: Duration::ZERO,
+            wait: Duration::ZERO,
+            path: VecDeque::new(),
+            path_time: Duration::ZERO,
+        }
+    }
+
+    /// The next step, once more than its interval has passed.
+    fn take_step(&mut self, now: Duration, diagonal_percent: NonZeroU16) -> Option<Direction> {
+        let &next = self.path.front()?;
+        let diagonal = next.number().is_multiple_of(2);
+        let interval = if diagonal {
+            let slowed = self
+                .move_interval
+                .as_millis()
+                .saturating_mul(diagonal_percent.get().into())
+                / 100;
+            Duration::from_millis(u64::try_from(slowed).unwrap_or(u64::MAX))
+        } else {
+            self.move_interval
+        };
+        if now.saturating_sub(self.path_time) <= interval {
+            return None;
+        }
+        self.path_time = now;
+        self.path.pop_front()
+    }
+}
+
+impl World {
+    pub(super) fn due_pulses(&mut self, now: Duration) -> Beats {
+        self.wandering.as_mut().map_or_else(Beats::default, |wandering| Beats {
+            step: wandering.steps.due(now),
+            decision: wandering.decisions.rearm(now),
+        })
+    }
+
+    pub(super) fn decide_monsters(&mut self, now: Duration, dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
+        let Some(wandering) = &self.wandering else {
+            return;
+        };
+        let mut turn = Turn {
+            now,
+            rules: wandering.rules,
+            dice,
+            facts,
+        };
+        for map in self.maps.values_mut() {
+            map.decide(&mut self.monsters, &mut turn);
+        }
+    }
+
+    /// Moves the monsters and the players due at the same `beat` before anyone's view is compared.
+    pub(super) fn step_monsters(&mut self, (beat, now): (Duration, Duration), facts: &mut Vec<Fact>) {
+        let Some(rules) = self.wandering.as_ref().map(|wandering| wandering.rules) else {
+            return;
+        };
+        let turn = (beat, now, rules.diagonal_percent);
+        for map in self.maps.values_mut() {
+            map.step_monsters(&mut self.monsters, turn, facts);
+        }
+    }
+}
+
+impl Map {
+    /// Only monsters on somebody's screen decide, in object number order.
+    fn decide(&mut self, monsters: &mut SlotMap<MonsterId, Monster>, turn: &mut Turn<'_>) {
+        let watched: Vec<u16> = self.watched.keys().copied().collect();
+        for key in watched {
+            let Some(monster) = monsters.get_mut(self.monsters[&key].monster) else {
+                continue;
+            };
+            self.decide_one(key, &mut monster.routine, turn);
+        }
+    }
+
+    fn decide_one(&mut self, key: u16, routine: &mut Routine, turn: &mut Turn<'_>) {
+        if turn.now.saturating_sub(routine.acted_at) < routine.wait {
+            return;
+        }
+        routine.acted_at = turn.now;
+        let at = self.monsters[&key].cell;
+        let attempts = turn.rules.destination_attempts;
+        match idle(&routine.roaming, at, &self.rules.terrain, attempts, turn.dice) {
+            Idle::Rest => routine.wait = turn.rules.rest,
+            Idle::Immobile => {}
+            Idle::NowhereToGo => routine.wait = turn.rules.stuck_rest,
+            Idle::Head(to) => {
+                routine.wait = turn.rules.rest;
+                self.set_off(key, routine, to, turn);
+            }
+        }
+    }
+
+    /// Replaces the route and tells the watchers; without a route the previous one goes on.
+    fn set_off(&mut self, key: u16, routine: &mut Routine, to: Cell, turn: &mut Turn<'_>) {
+        let at = self.monsters[&key].cell;
+        let limits = path::Limits {
+            nodes: turn.rules.path_nodes,
+            retreats: turn.rules.path_retreats,
+        };
+        let Some(route) = path::walk(&self.rules.terrain, at, to, limits) else {
+            return;
+        };
+        let target = route
+            .steps
+            .iter()
+            .fold(at, |cell, &direction| cell.step(direction).unwrap_or(cell));
+        routine.path = route.steps.into();
+        routine.path_time = turn.now;
+        self.walking.insert(key);
+        if let Some(monster) = self.monsters.get_mut(&key) {
+            monster.target = target;
+            monster.facing = route.facing.number();
+        }
+        for to in self.monster_watchers(key) {
+            turn.facts.push(Fact::MonsterWalking {
+                to,
+                key,
+                target,
+                facing: route.facing,
+            });
+        }
+    }
+
+    /// Every player with the monster on screen, in object number order.
+    fn monster_watchers(&self, key: u16) -> Vec<PlayerId> {
+        let cell = self.monsters[&key].cell;
+        let mut players: Vec<_> = self
+            .grid
+            .in_view(cell, self.rules.view_cells)
+            .filter(|&id| self.players[id].view.contains(super::viewport::Subject::Monster(key)))
+            .collect();
+        self.order_players(&mut players);
+        players
+    }
+
+    fn step_monsters(
+        &mut self,
+        monsters: &mut SlotMap<MonsterId, Monster>,
+        (beat, now, diagonal_percent): (Duration, Duration, NonZeroU16),
+        facts: &mut Vec<Fact>,
+    ) {
+        let together = self.visibility_update == VisibilityUpdate::Simultaneous;
+        let moved = if together {
+            self.take_steps(beat)
+        } else {
+            self.advance(beat, facts);
+            Vec::new()
+        };
+        let mut affected = BTreeSet::new();
+        for key in self.walking.clone() {
+            let Some(monster) = monsters.get_mut(self.monsters[&key].monster) else {
+                continue;
+            };
+            let Some(direction) = monster.routine.take_step(now, diagonal_percent) else {
+                continue;
+            };
+            if monster.routine.path.is_empty() {
+                self.walking.remove(&key);
+            }
+            self.move_monster(key, direction, &mut affected);
+            if !together {
+                self.update_visibility(&[], std::mem::take(&mut affected), facts);
+            }
+        }
+        if together {
+            self.update_visibility(&moved, affected, facts);
+        }
+    }
+
+    /// Moves the monster one cell and collects the players whose view it entered or left.
+    fn move_monster(&mut self, key: u16, direction: Direction, affected: &mut BTreeSet<PlayerId>) {
+        let Some(monster) = self.monsters.get_mut(&key) else {
+            return;
+        };
+        let from = monster.cell;
+        let Some(to) = from.step(direction) else {
+            return;
+        };
+        monster.cell = to;
+        monster.facing = direction.number();
+        self.monster_grid.remove(from, key);
+        self.monster_grid.insert(to, key);
+        let radius = self.rules.view_cells;
+        affected.extend(
+            self.grid
+                .near_boundary(from, radius, 1)
+                .filter_map(|(player, at)| (from.within(at, radius) != to.within(at, radius)).then_some(player)),
+        );
+    }
+}

@@ -56,6 +56,15 @@ impl World {
         self.maps.get(self.player_maps.get(player)?)
     }
 
+    /// Says whether the player has a connection; one kept through its grace period has none.
+    pub fn set_connected(&mut self, player: PlayerId, connected: bool) {
+        if let Some(number) = self.player_maps.get(player)
+            && let Some(map) = self.maps.get_mut(number)
+        {
+            map.set_connected(player, connected);
+        }
+    }
+
     /// Players admitted to this player's view, including when reconnecting.
     pub fn sightings(&self, player: PlayerId) -> Vec<Sighting> {
         let Some(map) = self.viewing_map(player) else {
@@ -142,7 +151,7 @@ impl Map {
         snapshot
     }
 
-    fn order_players(&self, players: &mut [PlayerId]) {
+    pub(super) fn order_players(&self, players: &mut [PlayerId]) {
         players.sort_unstable_by_key(|&id| (self.players[id].index, id));
     }
 
@@ -210,6 +219,11 @@ impl Map {
         if !self.players[to].view.admit(object) {
             return false;
         }
+        if let Subject::Monster(key) = object
+            && self.players[to].connected
+        {
+            self.watch(key);
+        }
         if !matches!(object, Subject::Ground(_)) {
             let list = self.observers.entry(object).or_default();
             let capacity = if matches!(object, Subject::Monster(_)) {
@@ -226,7 +240,12 @@ impl Map {
         true
     }
 
-    fn forget(&mut self, player: PlayerId, object: Subject) {
+    fn forget(&mut self, player: PlayerId, object: Subject, connected: bool) {
+        if let Subject::Monster(key) = object
+            && connected
+        {
+            self.unwatch(key);
+        }
         if let Some(list) = self.observers.get_mut(&object) {
             if let Some(slot) = list.iter_mut().find(|slot| **slot == Some(player)) {
                 *slot = None;
@@ -237,9 +256,48 @@ impl Map {
         }
     }
 
-    pub(super) fn release_view(&mut self, player: PlayerId, view: Viewport) {
+    /// Only connected screens keep monsters wandering; the view and its targets stay as they were.
+    fn set_connected(&mut self, id: PlayerId, connected: bool) {
+        let Some(player) = self.players.get_mut(id) else {
+            return;
+        };
+        if player.connected == connected {
+            return;
+        }
+        player.connected = connected;
+        let monsters: Vec<u16> = player
+            .view
+            .entries()
+            .filter_map(|subject| match subject {
+                Subject::Monster(key) => Some(key),
+                _ => None,
+            })
+            .collect();
+        for key in monsters {
+            if connected {
+                self.watch(key);
+            } else {
+                self.unwatch(key);
+            }
+        }
+    }
+
+    fn watch(&mut self, key: u16) {
+        *self.watched.entry(key).or_default() += 1;
+    }
+
+    fn unwatch(&mut self, key: u16) {
+        if let Some(watchers) = self.watched.get_mut(&key) {
+            *watchers -= 1;
+            if *watchers == 0 {
+                self.watched.remove(&key);
+            }
+        }
+    }
+
+    pub(super) fn release_view(&mut self, player: PlayerId, view: Viewport, connected: bool) {
         for subject in view.entries() {
-            self.forget(player, subject)
+            self.forget(player, subject, connected)
         }
     }
 
@@ -296,7 +354,7 @@ impl Map {
         let mut removed = Changes::default();
         for object in lost {
             self.players[to].view.remove(object);
-            self.forget(to, object);
+            self.forget(to, object, self.players[to].connected);
             removed.push(object);
         }
         removed.disappear(to, facts);

@@ -85,6 +85,7 @@ fn populated_world(config: &Config, generation: &mut Generation, dice: &mut Syst
     let omitted = world
         .set_monsters(&generation.monsters, &generation.spawns, dice)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    world.set_monster_rules(generation.game_rules().monsters);
     for birth in omitted {
         let area = &generation.spawns[birth.row - 1];
         tracing::warn!(
@@ -112,6 +113,41 @@ async fn tick(world: WorldHandle, every: Duration) {
 mod tests {
     use super::*;
     use crate::config;
+
+    /// Every monster looks for a destination three cells south east.
+    struct FarthestRoll;
+
+    impl game::Dice for FarthestRoll {
+        fn roll(&mut self, sides: std::num::NonZeroU32) -> u32 {
+            sides.get() - 1
+        }
+    }
+
+    #[test]
+    fn the_monsters_of_the_bundled_profile_wander_near_a_player() -> std::io::Result<()> {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mu-world.example.toml");
+        let config = config::load(&file).expect("the example configuration should load");
+        let mut generation = config.load_generation().expect("the example generation should load");
+        let mut world = populated_world(&config, &mut generation, &mut SystemDice::from_system()?)?;
+        let arrival = game::Arrival {
+            name: "observer".into(),
+            class: game::ClassKey("dark_knight".into()),
+            map: game::MapNumber(0),
+            cell: game::Cell { x: 180, y: 127 },
+            facing: game::Direction::South,
+        };
+        let mut facts = Vec::new();
+        world.enter(arrival, &mut facts).expect("a walkable cell of Lorencia");
+
+        world.advance(Duration::from_millis(500), &mut FarthestRoll, &mut facts);
+
+        assert!(
+            facts
+                .iter()
+                .any(|fact| matches!(fact, game::Fact::MonsterWalking { .. }))
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn dropping_the_program_stops_the_world_even_if_the_clock_was_live() {

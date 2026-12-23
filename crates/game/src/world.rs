@@ -7,6 +7,7 @@ use thiserror::Error;
 
 mod monsters;
 mod viewport;
+mod wandering;
 
 use crate::view::Grid;
 use crate::walk::Walk;
@@ -129,6 +130,7 @@ pub struct World {
     player_maps: SlotMap<PlayerId, MapNumber>,
     npcs: BTreeMap<u16, crate::Npc>,
     monsters: SlotMap<MonsterId, monsters::Monster>,
+    wandering: Option<wandering::Wandering>,
 }
 
 impl World {
@@ -147,6 +149,7 @@ impl World {
             player_maps: SlotMap::with_key(),
             npcs: BTreeMap::new(),
             monsters: SlotMap::with_key(),
+            wandering: None,
         }
     }
 
@@ -172,6 +175,11 @@ impl World {
             self.npcs.insert(index, npc);
         }
         true
+    }
+
+    /// Sets how monsters wander; without it they stand where they were born.
+    pub fn set_monster_rules(&mut self, rules: crate::MonsterRules) {
+        self.wandering = Some(wandering::Wandering::new(rules));
     }
 
     /// Looks up a stationary NPC by its wire index.
@@ -229,6 +237,7 @@ impl World {
                 cell: arrival.cell,
                 facing: arrival.facing,
                 walk: Walk::default(),
+                connected: true,
             },
             facts,
         );
@@ -287,10 +296,23 @@ impl World {
         }
     }
 
-    /// Advances due steps and reports visibility changes. The dice for monster wandering are not rolled yet.
-    pub fn advance(&mut self, now: Duration, _dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
+    /// Advances due steps, lets monsters in view wander and reports what players see.
+    pub fn advance(&mut self, now: Duration, dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
+        let pulses = self.due_pulses(now);
+        if let Some(beat) = pulses.step {
+            self.advance_players(beat.saturating_sub(Duration::from_nanos(1)), facts);
+            self.step_monsters((beat, now), facts);
+        }
+        self.advance_players(now, facts);
+        // A decision looks at the views as they stand when it runs, so every step comes first.
+        if pulses.decision {
+            self.decide_monsters(now, dice, facts);
+        }
+    }
+
+    fn advance_players(&mut self, until: Duration, facts: &mut Vec<Fact>) {
         for map in self.maps.values_mut() {
-            map.advance(now, facts);
+            map.advance(until, facts);
         }
     }
 
@@ -461,6 +483,8 @@ struct Player {
     cell: Cell,
     facing: Direction,
     walk: Walk,
+    /// False while a character outlives its connection.
+    connected: bool,
 }
 
 struct Map {
@@ -472,6 +496,10 @@ struct Map {
     ground: GroundIndex<u128>,
     npcs: BTreeMap<u16, (Cell, u8)>,
     monsters: BTreeMap<u16, MonsterSighting>,
+    /// Players who have each monster on screen; the inverse list is too short to tell.
+    watched: BTreeMap<u16, usize>,
+    /// Monsters with steps left to take.
+    walking: BTreeSet<u16>,
     observers: BTreeMap<Subject, Vec<Option<PlayerId>>>,
     due: BTreeSet<(Duration, PlayerId)>,
     visibility_update: VisibilityUpdate,
@@ -488,6 +516,8 @@ impl Map {
             ground: GroundIndex::default(),
             npcs: BTreeMap::new(),
             monsters: BTreeMap::new(),
+            watched: BTreeMap::new(),
+            walking: BTreeSet::new(),
             observers: BTreeMap::new(),
             due: BTreeSet::new(),
             visibility_update,
@@ -518,7 +548,7 @@ impl Map {
             self.due.remove(&(due, id));
         }
         self.grid.remove(player.cell, id);
-        self.release_view(id, std::mem::take(&mut player.view));
+        self.release_view(id, std::mem::take(&mut player.view), player.connected);
         for observer in self.nearby_players(id, player.cell) {
             if !self.players[observer].view.contains(Subject::Player(id)) {
                 continue;
@@ -558,7 +588,7 @@ impl Map {
         player.facing = path.facing;
         if cell != origin {
             self.move_cell(id, cell, origin);
-            self.update_visibility(&[(id, cell)], facts);
+            self.update_visibility(&[(id, cell)], BTreeSet::new(), facts);
         }
         for to in std::iter::once(id).chain(self.player_observers(id, origin)) {
             facts.push(Fact::Walking {
@@ -625,12 +655,18 @@ impl Map {
                 continue;
             }
             if let Some(from) = self.step(due, id) {
-                self.update_visibility(&[(id, from)], facts);
+                self.update_visibility(&[(id, from)], BTreeSet::new(), facts);
             }
         }
     }
 
     fn advance_together(&mut self, deadline: Duration, facts: &mut Vec<Fact>) {
+        let moved = self.take_steps(deadline);
+        self.update_visibility(&moved, BTreeSet::new(), facts);
+    }
+
+    /// Takes every player step due at `deadline`, leaving their views to the caller.
+    fn take_steps(&mut self, deadline: Duration) -> Vec<(PlayerId, Cell)> {
         let mut moved = Vec::new();
         while let Some(&(due, id)) = self.due.first().filter(|(due, _)| *due == deadline) {
             if let Some(from) = self.step(due, id) {
@@ -640,7 +676,7 @@ impl Map {
 
         // The scheduler orders a deadline by player, including repeated steps at zero step time.
         moved.dedup_by_key(|(id, _)| *id);
-        self.update_visibility(&moved, facts);
+        moved
     }
 
     fn step(&mut self, due: Duration, id: PlayerId) -> Option<Cell> {
@@ -662,8 +698,13 @@ impl Map {
         self.grid.insert(next, id);
     }
 
-    fn update_visibility(&mut self, moved: &[(PlayerId, Cell)], facts: &mut Vec<Fact>) {
-        let mut affected = BTreeSet::new();
+    /// Refreshes the views of the walkers, their neighbors and the players already `affected`.
+    fn update_visibility(
+        &mut self,
+        moved: &[(PlayerId, Cell)],
+        mut affected: BTreeSet<PlayerId>,
+        facts: &mut Vec<Fact>,
+    ) {
         let radius = self.rules.view_cells;
         for &(id, from) in moved {
             let to = self.players[id].cell;
