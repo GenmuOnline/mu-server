@@ -43,6 +43,16 @@ async fn a_second_cut_renews_the_reservation_even_if_the_return_reply_is_lost(po
     assert!(simulation.stop().await);
 }
 
+/// Every entry ends with the skill list; a Dark Knight starts with none.
+pub(super) async fn expect_no_skills(client: &mut Wire) {
+    assert_eq!(receive(client).await.as_bytes(), [0xc1, 5, 0xf3, 0x11, 0]);
+}
+
+pub(super) async fn expect_inventory(client: &mut Wire) {
+    assert_eq!(&receive(client).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    expect_no_skills(client).await;
+}
+
 pub(super) async fn expect_lumen(client: &mut Wire) {
     assert_eq!(receive(client).await.as_bytes(), LUMEN_VIEW);
 }
@@ -66,6 +76,7 @@ pub(super) async fn select_knight(client: &mut Wire) -> Result<Vec<Packet>, prot
     let packets = vec![receive(client).await, receive(client).await];
     assert_eq!(&packets[0].as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&packets[1].as_bytes()[3..5], &[0xf3, 0x10]);
+    expect_no_skills(client).await;
     Ok(packets)
 }
 
@@ -228,8 +239,8 @@ async fn interrupt_return(
 
 #[sqlx::test]
 async fn a_rejected_return_keeps_the_original_deadline_and_sends_no_partial_entry(pool: sqlx::PgPool) {
-    // Entry and inventory take 66 bytes and the saved options 19 more; an NPC view would not fit.
-    let (server, simulation, address, account) = start_without_npcs(pool.clone(), 66).await.unwrap();
+    // Entry, inventory and skill list take 71 bytes, which the saved options' 19 more would overflow.
+    let (server, simulation, address, account) = start_without_npcs(pool.clone(), 71).await.unwrap();
     let (mut first, _) = create_and_select(address).await.unwrap();
     save_options(&mut first, &pool).await.unwrap();
     drop(first);
@@ -308,6 +319,7 @@ async fn queued_return_introduces_the_inventory_installed_before_world_publicati
     send(&mut other, Packet::short(0xf3, b"\x03Squire\0\0\0\0").unwrap()).await;
     assert_eq!(&receive(&mut other).await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&receive(&mut other).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    expect_no_skills(&mut other).await;
     let (other_player, _, _) = server.presence.trade_connection_for_test("Squire").await.unwrap();
     let mut returned = login(address, "Player", 1).await;
     let count = simulation.handle.subscribe_player_count();

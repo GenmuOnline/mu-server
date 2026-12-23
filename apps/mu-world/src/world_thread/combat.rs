@@ -12,6 +12,8 @@ pub struct EquipmentChange {
     pub equipment: [u8; 17],
     pub changes: Vec<[u8; 7]>,
     pub attributes: CombatAttributes,
+    /// Number and level of each skill the worn items give.
+    pub skills: Vec<(u8, u8)>,
 }
 
 /// What the world kept of a player who is coming back.
@@ -24,7 +26,25 @@ pub struct Reentry {
 impl Simulation {
     pub(super) fn change_equipment(&mut self, player: PlayerId, change: EquipmentChange) {
         self.refit_player(player, change.attributes);
+        self.wear_skills(player, &change.skills);
         self.show_equipment(player, change.equipment, change.changes);
+    }
+
+    fn wear_skills(&mut self, player: PlayerId, worn: &[(u8, u8)]) {
+        let Some(client) = self.clients.get_mut(&player) else {
+            return;
+        };
+        let Some(combat) = client.combat.as_mut() else {
+            return;
+        };
+        match combat.wear_skills(worn) {
+            Ok(packets) => {
+                if let Some(connection) = client.connection() {
+                    let _ = connection.outbox.push_all(packets);
+                }
+            }
+            Err(error) => tracing::warn!(%error, "cannot send the new skills"),
+        }
     }
 
     /// Applies the change at once, but the shots already paid for keep the loaded values.

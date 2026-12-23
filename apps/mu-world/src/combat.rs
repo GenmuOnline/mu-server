@@ -5,10 +5,13 @@ use std::time::Duration;
 
 use game::CombatAttributes;
 use game::recovery::{Amount, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, Surroundings, Vitals};
+use game::skills::SkillBook;
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{Life, Mana};
 use storage::CharacterCondition;
+
+use crate::profile::skills::{skill_addition, skill_change, skill_list};
 
 #[cfg(test)]
 mod recovery_tests;
@@ -34,6 +37,8 @@ pub struct PlayerCombat {
     base_ag: u32,
     knight: bool,
     rules: Option<Arc<RecoveryRules>>,
+    /// Learned skills and those the equipment gives.
+    skills: SkillBook,
 }
 
 /// The only copy of what the character has, with or without a running recovery clock.
@@ -58,6 +63,7 @@ impl PlayerCombat {
             base_ag: attributes.max_ag,
             knight: false,
             rules: None,
+            skills: SkillBook::new(0, Default::default()),
             revision: 0,
             attributes,
             experience: None,
@@ -67,6 +73,26 @@ impl PlayerCombat {
     pub(crate) fn with_experience(mut self, experience: u64) -> Self {
         self.experience = Some(experience);
         self
+    }
+
+    pub(crate) fn with_skills(mut self, skills: SkillBook) -> Self {
+        self.skills = skills;
+        self
+    }
+
+    /// The alta of each skill the equipment gives, sent ahead of the inventory.
+    pub(crate) fn granted_skills(&self) -> Result<Vec<Packet>, WriteError> {
+        self.skills.granted().into_iter().map(skill_addition).collect()
+    }
+
+    /// Every skill the character has.
+    pub(crate) fn skill_list(&self) -> Result<Packet, WriteError> {
+        skill_list(&self.skills.listed())
+    }
+
+    /// Follows a change of equipment, given as number and level of each worn skill.
+    pub(crate) fn wear_skills(&mut self, worn: &[(u8, u8)]) -> Result<Vec<Packet>, WriteError> {
+        self.skills.equip(worn).into_iter().map(skill_change).collect()
     }
 
     /// Experience accumulated until now.
