@@ -70,6 +70,7 @@ impl Dice for NoRolls {
 const LOST: Cell = cell(91, 100);
 const NEAR: Cell = cell(99, 100);
 const FOUND: Cell = cell(117, 100);
+const KEPT: Cell = cell(103, 100);
 
 struct Furniture {
     near_npc: u16,
@@ -77,6 +78,8 @@ struct Furniture {
     found_npc: u16,
     lost_monster: u16,
     lost_item: u16,
+    kept_monster: u16,
+    kept_item: u16,
 }
 
 fn npc(at: Cell) -> Npc {
@@ -142,14 +145,24 @@ fn drop_item(world: &mut World, owner: PlayerId, item: u128, at: Cell) -> u16 {
     reservation.key
 }
 
-/// A wizard with an NPC beside them, and an NPC, a monster and an item behind and ahead.
+fn monster_on(world: &World, viewer: PlayerId, at: Cell) -> u16 {
+    let seen = world.monster_sightings(viewer);
+    let Some(monster) = seen.iter().find(|monster| monster.cell == at) else {
+        panic!("no monster in view at {at:?}");
+    };
+    monster.index
+}
+
+/// A wizard with an NPC, a monster and an item beside them, behind them and ahead.
 fn furnished_world() -> (World, PlayerId, Furniture) {
     let mut world = world(&[]);
     assert!(world.set_npcs(vec![npc(NEAR), npc(LOST), npc(FOUND)]));
-    let spawns = [dragon_at(LOST), dragon_at(FOUND)];
+    let spawns = [dragon_at(LOST), dragon_at(FOUND), dragon_at(KEPT)];
     assert_eq!(world.set_monsters(&[dragon()], &spawns, &mut NoRolls), Ok(Vec::new()));
     let wizard = enter(&mut world, "wizard", START);
-    let lost_monster = world.monster_sightings(wizard)[0].index;
+    let lost_monster = monster_on(&world, wizard, LOST);
+    let kept_monster = monster_on(&world, wizard, KEPT);
+    let kept_item = drop_item(&mut world, wizard, 3, KEPT);
     let lost_item = drop_item(&mut world, wizard, 1, LOST);
     drop_item(&mut world, wizard, 2, FOUND);
     let furniture = Furniture {
@@ -158,6 +171,8 @@ fn furnished_world() -> (World, PlayerId, Furniture) {
         found_npc: 3,
         lost_monster,
         lost_item,
+        kept_monster,
+        kept_item,
     };
     (world, wizard, furniture)
 }
@@ -318,6 +333,19 @@ fn a_teleport_keeps_the_monsters_npcs_and_items_still_in_view() {
     assert!(facts.iter().any(|fact| matches!(fact,
         Fact::GroundAppeared { items, new: false, .. } if items.len() == 1 && items[0].cell == FOUND)));
     assert_eq!(facts.len(), expected.len() + 2, "{facts:?}");
+    // Seven facts in all, none of them about what stayed in view.
+    assert!(
+        world
+            .monster_sightings(wizard)
+            .iter()
+            .any(|seen| seen.index == cast.kept_monster)
+    );
+    assert!(
+        world
+            .ground_sightings(wizard)
+            .iter()
+            .any(|seen| seen.key == cast.kept_item)
+    );
 }
 
 #[test]
