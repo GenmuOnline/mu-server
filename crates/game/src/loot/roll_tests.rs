@@ -664,6 +664,55 @@ fn a_weapon_cannot_hold_more_units_than_its_durability() {
     assert_eq!(rejected(overfull), expected);
 }
 
+/// A sword of `units`, alone in the Excellent reserve.
+fn reserve_of(units: u8, evolves: bool) -> LevelDrops {
+    LevelDrops {
+        common: Vec::new(),
+        excellent: vec![LootCandidate {
+            durability: DropDurability::Units(NonZeroU8::new(units).unwrap()),
+            evolves,
+            ..candidate("sword", 0)
+        }],
+    }
+}
+
+fn reserve_tables(units: u8, evolves: bool) -> Result<LootTables, LootTableError> {
+    LootTables::new(&BTreeMap::from([(6, reserve_of(units, evolves))]), &catalog())
+}
+
+#[test]
+fn a_reserve_that_only_drops_excellent_holds_up_to_the_excellent_durability() {
+    // The sword holds 68, or 83 when Excellent.
+    let death = Death {
+        drops: reserve_of(83, false),
+        ..Death::default()
+    };
+    let script = [
+        (60, 1),
+        (1, 0),
+        (100, 0),
+        (100, 99),
+        (3, 0),
+        (100, 0),
+        (6, 0),
+        (100, 32),
+        (100, 99),
+        (100, 99),
+        (400, 0),
+    ];
+    let item = death.rolls(&script).item.unwrap();
+    assert_eq!(item.durability, 83);
+    assert!(catalog().validate_instance(&item).is_ok());
+    assert!(reserve_tables(69, false).is_ok());
+    assert!(reserve_tables(84, false).is_err());
+}
+
+#[test]
+fn a_reserve_that_may_turn_common_holds_up_to_the_common_durability() {
+    assert!(reserve_tables(68, true).is_ok());
+    assert!(reserve_tables(69, true).is_err());
+}
+
 #[test]
 fn the_weights_of_a_list_must_fit_one_roll() {
     let weighing = |weight| LootCandidate {

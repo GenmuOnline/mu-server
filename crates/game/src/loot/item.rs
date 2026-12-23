@@ -169,12 +169,19 @@ impl Source<'_> {
                 }
             })
         };
+        // Only the reserve can make a candidate Excellent, and only an evolving one can turn common.
+        let can_be_excellent = self.reserve && definition.options.contains(&OptionKind::Excellent);
+        let excellent_durability = durability(can_be_excellent)?;
+        let plain_durability = match can_be_excellent && candidate.evolves {
+            true => durability(false)?,
+            false => excellent_durability,
+        };
         Ok(Entry {
             definition: definition.key.clone(),
             level,
             weight: candidate.weight,
-            plain_durability: durability(false)?,
-            excellent_durability: durability(true)?,
+            plain_durability,
+            excellent_durability,
             options: definition.options.clone(),
             evolves: candidate.evolves,
         })
