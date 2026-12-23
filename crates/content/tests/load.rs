@@ -1176,9 +1176,7 @@ fn only_selectable_catalogs_are_offered() -> io::Result<()> {
     fs::create_dir_all(fixture.path().join("content/catalogs/empty"))?;
     select_catalog(&fixture, "missing")?;
 
-    let error = load_fixture(fixture.path())
-        .expect_err("unknown catalog")
-        .to_string();
+    let error = load_fixture(fixture.path()).expect_err("unknown catalog").to_string();
 
     assert!(error.ends_with("available: none"), "{error}");
     Ok(())

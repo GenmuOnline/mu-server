@@ -569,6 +569,13 @@ async fn nothing_is_created_or_deleted_while_the_database_does_not_answer(pool: 
     expect_record(&reply.as_bytes()[7..], 0, b"Tester", 1, (0, EMPTY_EQUIPMENT));
 }
 
+/// The item file the season selects today.
+pub(super) fn selected_items() -> String {
+    let generation = concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1");
+    let season = content::load_for_world(generation.as_ref(), "repack-1.02i", None, None).unwrap();
+    fs::read_to_string(season.items_file()).unwrap()
+}
+
 pub(super) struct Generation(PathBuf);
 
 impl Generation {
@@ -592,7 +599,6 @@ impl Generation {
             "profiles/repack-1.02i.toml",
             "content/characters.toml",
             "content/classes.toml",
-            "content/items.toml",
             "content/maps.toml",
             "content/wear.toml",
             "content/maps/lorencia.cells",
@@ -600,6 +606,12 @@ impl Generation {
         ] {
             fs::copy(generation.join(file), scratch.join(file)).unwrap();
         }
+        // The copy holds the selected items as its own, so tests can edit one file whatever the season selects.
+        fs::write(scratch.join("content/items.toml"), selected_items()).unwrap();
+        let manifest = fs::read_to_string(scratch.join("generation.toml")).unwrap();
+        let kept = manifest.lines().filter(|line| !line.starts_with("catalog"));
+        let manifest: String = kept.map(|line| format!("{line}\n")).collect();
+        fs::write(scratch.join("generation.toml"), manifest).unwrap();
         Self(scratch)
     }
 

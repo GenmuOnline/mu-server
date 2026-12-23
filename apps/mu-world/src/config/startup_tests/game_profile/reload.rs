@@ -11,6 +11,17 @@ fn season_items_file() -> std::path::PathBuf {
     season.items_file().to_owned()
 }
 
+// The catalog a season selects decides the order, so each edit names its item.
+#[allow(
+    clippy::expect_used,
+    reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
+)]
+fn edit_item(items: &str, key: &str, from: &str, to: &str) -> String {
+    let start = items.find(&format!("key = \"{key}\"")).expect("item in the catalog");
+    let (before, item) = items.split_at(start);
+    format!("{before}{}", item.replacen(from, to, 1))
+}
+
 #[test]
 fn reload_enabling_excellent_applies_the_excellent_lifetime() {
     let scratch = Scratch::new("excellent-reload");
@@ -38,7 +49,10 @@ fn invalid_excellent_periods_leave_the_previous_catalog_in_place() {
         "[loot.excellent]\nlifetime_seconds = 30\n[loot.items.kris]\npriority_seconds = 60",
     );
     let next = std::fs::read_to_string(season_items_file()).expect("catalog");
-    scratch.write("next.toml", &next.replacen("durability = 18", "durability = 19", 1));
+    scratch.write(
+        "next.toml",
+        &edit_item(&next, "small_axe", "durability = 18", "durability = 19"),
+    );
     let result = generation.reload_items(&scratch.0.join("next.toml"));
     let error = result.expect_err("Excellent priority exceeds lifetime").to_string();
     for detail in [
@@ -64,7 +78,8 @@ fn ordinary_weapons(scratch: &Scratch, settings: &str) -> Generation {
     let world = generation_copy(scratch);
     let file = "content/items.toml";
     let items = std::fs::read_to_string(scratch.0.join(file)).expect("season items");
-    scratch.write(file, &items.replacen(", \"excellent\"", "", 2));
+    let items = edit_item(&items, "kris", ", \"excellent\"", "");
+    scratch.write(file, &edit_item(&items, "small_axe", ", \"excellent\"", ""));
     let generation = with_settings(world, scratch, settings)
         .load_generation()
         .expect("ordinary Kris");
@@ -132,9 +147,8 @@ fn a_compatible_reload_after_the_first_rule_fails_enables_the_second_weapon() {
         error.to_string().contains("loot.items.kris.priority_seconds"),
         "{error}"
     );
-    let compatible = std::fs::read_to_string(full)
-        .expect("catalog")
-        .replacen(", \"excellent\"", "", 1);
+    let compatible = std::fs::read_to_string(full).expect("catalog");
+    let compatible = edit_item(&compatible, "kris", ", \"excellent\"", "");
     scratch.write("compatible.toml", &compatible);
     generation
         .reload_items(&scratch.0.join("compatible.toml"))
@@ -181,7 +195,7 @@ fn a_compatible_reload_after_rejection_uses_the_original_policy() {
 
 fn enable_only_excellent_kris(generation: &mut Generation, scratch: &Scratch) {
     let original = std::fs::read_to_string(scratch.0.join("content/items.toml")).expect("ordinary catalog");
-    let compatible = original.replacen("\"additional\"]", "\"additional\", \"excellent\"]", 1);
+    let compatible = edit_item(&original, "kris", "\"additional\"]", "\"additional\", \"excellent\"]");
     scratch.write("compatible.toml", &compatible);
     generation
         .reload_items(&scratch.0.join("compatible.toml"))

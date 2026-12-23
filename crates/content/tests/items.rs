@@ -1,13 +1,13 @@
 use std::path::{Path, PathBuf};
 
+use season_copy::season_copy;
+
 use game::items::EquipKind;
 
-fn season() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1")
-}
-
 fn load_season(settings: Option<&Path>) -> content::Generation {
-    match content::load_for_world(&season(), "repack-1.02i", settings, None) {
+    // These tests edit the published items, so their season selects no package.
+    let season = season_copy(None);
+    match content::load_for_world(season.path(), "repack-1.02i", settings, None) {
         Ok(generation) => generation,
         Err(error) => panic!("{error}"),
     }
@@ -18,7 +18,8 @@ fn load_season(settings: Option<&Path>) -> content::Generation {
     reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
 )]
 fn season_items() -> String {
-    std::fs::read_to_string(load_season(None).items_file()).expect("season items")
+    let season = season_copy(None);
+    std::fs::read_to_string(season.path().join("content/items.toml")).expect("season items")
 }
 
 #[test]
@@ -73,6 +74,8 @@ fn box_level_selects_a_distinct_definition() {
     );
 }
 
+#[path = "support/season_copy.rs"]
+mod season_copy;
 mod support;
 
 use std::fs;

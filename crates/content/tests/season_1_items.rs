@@ -1,13 +1,14 @@
 //! The two item packages of season 1, loaded the way a generation that selects them would.
 
+#[path = "support/season_copy.rs"]
+mod season_copy;
 mod support;
 
-use std::fs;
 use std::path::Path;
 
 use content::{Generation, load_for_world};
 use game::items::{EquipKind, ItemCatalog, ItemDefinition, ItemInstance, ItemKey, OptionKind};
-use support::TestDirectory;
+use season_copy::season_copy;
 
 const EXTRACTED: &str = "repack-extracted";
 const VM: &str = "repack-vm";
@@ -25,40 +26,8 @@ fn load(folder: &Path) -> Generation {
     load_for_world(folder, "repack-1.02i", None, None).unwrap_or_else(|error| panic!("{error}"))
 }
 
-#[allow(
-    clippy::expect_used,
-    reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
-)]
 fn selecting(catalog: Option<&str>) -> Generation {
-    let folder = TestDirectory::new().expect("folder");
-    let season = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    copy(&season, folder.path());
-    let manifest = folder.path().join("generation.toml");
-    let text = fs::read_to_string(&manifest).expect("manifest");
-    let mut table: toml::Table = text.parse().expect("manifest");
-    table.remove("catalog");
-    if let Some(catalog) = catalog {
-        table.insert("catalog".to_owned(), catalog.into());
-    }
-    fs::write(manifest, toml::to_string(&table).expect("manifest")).expect("manifest");
-    load(folder.path())
-}
-
-#[allow(
-    clippy::expect_used,
-    reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
-)]
-fn copy(from: &Path, to: &Path) {
-    fs::create_dir_all(to).expect("folder");
-    for entry in fs::read_dir(from).expect("season") {
-        let entry = entry.expect("entry");
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).expect("copy");
-        }
-    }
+    load(season_copy(catalog).path())
 }
 
 fn droppable_by_group(catalog: &ItemCatalog) -> [usize; 16] {
@@ -288,5 +257,51 @@ fn every_catalog_has_bolts_and_the_weapon_skill_of_the_archangel_blades() {
             let blade = generation.items().get(key).expect("blade");
             assert!(blade.options.contains(&OptionKind::Skill), "{catalog} {key}");
         }
+    }
+}
+
+#[allow(
+    clippy::expect_used,
+    reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
+)]
+fn highest_upgrade(generation: &Generation, key: &str) -> u8 {
+    generation.items().get(key).expect("item").max_level
+}
+
+#[test]
+fn the_extracted_weapons_stop_at_the_last_upgrade_that_fits() {
+    let generation = with_catalog(EXTRACTED);
+
+    for (key, highest) in [("explosion_blade", 7), ("grand_viper_staff", 11)] {
+        assert_eq!(highest_upgrade(&generation, key), highest, "{key}");
+        let above = generation.items().validate_instance(&upgraded(key, highest + 1));
+        assert!(above.is_err(), "{key}");
+    }
+}
+
+#[test]
+fn the_wizard_ring_has_no_upgrades() {
+    for catalog in [VM, EXTRACTED] {
+        assert_eq!(highest_upgrade(&with_catalog(catalog), "wizard_ring"), 0, "{catalog}");
+    }
+}
+
+#[test]
+fn the_companions_have_no_upgrades() {
+    let generation = with_catalog(EXTRACTED);
+
+    for key in ["guardian_angel", "imp", "horn_of_uniria", "dark_horse", "dark_raven"] {
+        assert_eq!(highest_upgrade(&generation, key), 0, "{key}");
+    }
+}
+
+#[test]
+fn an_upgraded_server_ring_asks_more_levels() {
+    let generation = with_catalog(EXTRACTED);
+    let ring = generation.items().get("ring_of_fire").expect("ring");
+
+    for (level, required) in [(0, 94), (1, 98), (5, 114)] {
+        let found = ring.requirements(&upgraded("ring_of_fire", level)).expect("ring");
+        assert_eq!(found.level, required, "+{level}");
     }
 }

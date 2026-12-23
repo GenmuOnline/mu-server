@@ -623,17 +623,25 @@ impl Scratch {
             "profiles/repack-1.02i.toml",
             "content/characters.toml",
             "content/classes.toml",
-            "content/items.toml",
             "content/maps.toml",
             "content/maps/lorencia.cells",
             "content/maps/noria.cells",
         ] {
             std::fs::copy(generation.join(file), self.0.join(file)).expect("copy generation file");
         }
-        // A test profile declares only what it tests, so the copy itself carries the attack tables.
+        let season = content::load_for_world(generation, "repack-1.02i", None, None).expect("load the generation");
+        std::fs::copy(season.items_file(), self.0.join("content/items.toml")).expect("copy the selected items");
+        // The copy holds the selected items as its own, so tests can edit one file whatever the season selects.
         let manifest = std::fs::read_to_string(self.0.join("generation.toml")).expect("read the manifest");
+        let manifest = without_catalog(&manifest);
+        // A test profile declares only what it tests, so the copy itself carries the attack tables.
         self.write("generation.toml", &format!("{ATTACK_TABLES}{manifest}"));
     }
+}
+
+fn without_catalog(manifest: &str) -> String {
+    let kept = manifest.lines().filter(|line| !line.starts_with("catalog"));
+    kept.map(|line| format!("{line}\n")).collect()
 }
 
 impl Drop for Scratch {
@@ -795,7 +803,8 @@ fn rejects_a_game_profile_without_its_attack_tables() {
         scratch.copy_generation(&config.world.generation);
         // Without the tables the copy adds, so that the profile is the only one declaring them.
         let manifest = config.world.generation.join("generation.toml");
-        std::fs::copy(manifest, scratch.0.join("generation.toml")).expect("restore the manifest");
+        let manifest = std::fs::read_to_string(manifest).expect("read the manifest");
+        scratch.write("generation.toml", &without_catalog(&manifest));
         let path = scratch.0.join("profiles/repack-1.02i.toml");
         let profile = std::fs::read_to_string(&path).expect("read the profile");
         let (before, rest) = profile.split_once(&format!("[{table}]")).expect("the table");

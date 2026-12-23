@@ -108,7 +108,7 @@ async fn seed_kris(pool: &PgPool) -> String {
 }
 
 fn set_kris_requirements(generation: &Generation, requirements: &str) {
-    let items = include_str!("../../../../generations/season-1/content/items.toml");
+    let items = crate::characters::selected_items();
     generation.write(
         "content/items.toml",
         &items.replacen(
