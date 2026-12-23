@@ -212,7 +212,10 @@ async fn a_server_kit_can_start_a_knight_with_the_axe_in_the_backpack(pool: PgPo
     let generation = Generation::copy("starter-axe-in-backpack");
     generation.write(
         "starter-kit.toml",
-        "[[class]]\nkey = 'dark_knight'\nstarter_items = [{ slot = 24, item = 'small_axe' }]\n",
+        &format!(
+            "[[class]]\nkey = 'dark_knight'\nstarter_items = [{{ slot = 24, item = 'small_axe' }}]\n{}",
+            crate::support::DELAYED_RESOURCES
+        ),
     );
     let settings = generation.0.join("starter-kit.toml");
     let running = start(&pool, "starter-axe-in-backpack", "", |config| {
@@ -243,8 +246,11 @@ async fn a_knight_keeps_both_warrior_rings_on_reentry(pool: PgPool) {
     let generation = Generation::copy("warrior-rings");
     generation.write(
         "rings.toml",
-        "[[starter_grant]]\nenabled = true\nclasses = ['dark_knight']\n\
-         items = [{ item = 'ring_of_warrior_40' }, { item = 'ring_of_warrior_80' }]\n",
+        &format!(
+            "[[starter_grant]]\nenabled = true\nclasses = ['dark_knight']\n\
+             items = [{{ item = 'ring_of_warrior_40' }}, {{ item = 'ring_of_warrior_80' }}]\n{}",
+            crate::support::DELAYED_RESOURCES
+        ),
     );
     let settings = generation.0.join("rings.toml");
     let running = start(&pool, "warrior-rings", "", |config| {
