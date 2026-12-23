@@ -601,7 +601,7 @@ fn example_config() -> Config {
     config
 }
 
-// What the copied profile does not declare of the levelling rules.
+// What the copied profile does not declare of the leveling rules.
 const PROGRESSION: &str = "[progression]\nmaximum_level = 400\nmaximum_stat_value = 64000\n\
 [progression.stat_points.magic_gladiator]\nby_level = [{ from_level = 2, points = 7 }]\n";
 

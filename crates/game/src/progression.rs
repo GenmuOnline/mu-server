@@ -32,7 +32,7 @@ impl LevelPoints {
     }
 }
 
-/// Everything a world configures about levelling up.
+/// Everything a world configures about leveling up.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProgressionRules {
     /// A character of this level levels up no further.
