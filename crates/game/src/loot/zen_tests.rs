@@ -1,8 +1,8 @@
 use std::num::{NonZeroU8, NonZeroU32};
 
 use super::{
-    AdditionalTier, CellOffset, ExtraZenRules, LootNumbers, LootRules, OptionOdds, ZenAmounts, ZenLoss, ZenRoll,
-    zen_amount,
+    AdditionalTier, CellOffset, ExtraZenRules, MonsterDropNumbers, MonsterDropRules, OptionOdds, ZenAmounts, ZenLoss,
+    ZenRoll, zen_amount,
 };
 use crate::{ExactDecimal, ExperienceProposal, ExperienceShare, KillId, KillRates, PlayerId};
 
@@ -16,8 +16,8 @@ fn decimal(value: f64) -> ExactDecimal {
 }
 
 /// The numbers of the original server.
-pub(super) fn numbers() -> LootNumbers {
-    LootNumbers {
+pub(super) fn numbers() -> MonsterDropNumbers {
+    MonsterDropNumbers {
         common_threshold: 70,
         excellent_one_in: NonZeroU32::new(60),
         zen_threshold: 10,
@@ -40,8 +40,8 @@ pub(super) fn numbers() -> LootNumbers {
     }
 }
 
-fn rules(extra: f64) -> LootRules {
-    LootRules::new(LootNumbers {
+fn rules(extra: f64) -> MonsterDropRules {
+    MonsterDropRules::new(MonsterDropNumbers {
         zen_extra: decimal(extra),
         ..numbers()
     })

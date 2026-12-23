@@ -2,7 +2,7 @@ use std::num::NonZeroU32;
 
 use thiserror::Error;
 
-use super::{LootRules, ZenRoll};
+use super::{MonsterDropRules, ZenRoll};
 use crate::{ExactDecimal, ExperienceProposal, KillRates, MAX_CARRIED_ZEN};
 
 /// What each drawn pile is worth, or why it is lost.
@@ -49,7 +49,7 @@ pub fn zen_amount(
     roll: &ZenRoll,
     proposal: &ExperienceProposal,
     rates: KillRates,
-    rules: &LootRules,
+    rules: &MonsterDropRules,
     percent: ExactDecimal,
 ) -> ZenAmounts {
     let product = scaled_base(proposal, rates);

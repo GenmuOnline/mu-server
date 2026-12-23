@@ -3,7 +3,7 @@ use std::num::{NonZeroU8, NonZeroU32};
 
 use thiserror::Error;
 
-use super::{LootDeath, LootNumbers, LootRules, chance};
+use super::{LootDeath, MonsterDropNumbers, MonsterDropRules, chance};
 use crate::Dice;
 use crate::items::{CatalogError, ItemCatalog, ItemDefinition, ItemInstance, ItemKey, ItemProblem, OptionKind};
 
@@ -48,7 +48,7 @@ pub struct LootCandidate {
 
 /// Why a list cannot be drawn from.
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
-pub enum LootTableError {
+pub enum MonsterDropTableError {
     /// The catalog has no item of this name.
     #[error("monster level {level}: unknown item {definition:?}")]
     UnknownItem {
@@ -79,7 +79,7 @@ pub enum LootTableError {
 
 /// The candidates of each monster level, checked against the catalog they will drop from.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct LootTables(BTreeMap<u16, Lists>);
+pub struct MonsterDropTables(BTreeMap<u16, Lists>);
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct Lists {
@@ -113,9 +113,9 @@ struct Source<'a> {
     reserve: bool,
 }
 
-impl LootTables {
+impl MonsterDropTables {
     /// Checks every candidate, keyed by the level of the monster that dies.
-    pub fn new(levels: &BTreeMap<u16, LevelDrops>, catalog: &ItemCatalog) -> Result<Self, LootTableError> {
+    pub fn new(levels: &BTreeMap<u16, LevelDrops>, catalog: &ItemCatalog) -> Result<Self, MonsterDropTableError> {
         levels
             .iter()
             .map(|(&monster_level, drops)| {
@@ -134,12 +134,12 @@ impl LootTables {
 }
 
 impl Source<'_> {
-    fn list(self, candidates: &[LootCandidate]) -> Result<List, LootTableError> {
+    fn list(self, candidates: &[LootCandidate]) -> Result<List, MonsterDropTableError> {
         let mut total = 0_u32;
         let mut entries = Vec::with_capacity(candidates.len());
         for candidate in candidates {
             let weight = candidate.weight.get();
-            total = total.checked_add(weight).ok_or(LootTableError::WeightOverflow {
+            total = total.checked_add(weight).ok_or(MonsterDropTableError::WeightOverflow {
                 level: self.monster_level,
                 total,
                 weight,
@@ -152,18 +152,18 @@ impl Source<'_> {
         })
     }
 
-    fn entry(self, candidate: &LootCandidate) -> Result<Entry, LootTableError> {
-        let definition = self
-            .catalog
-            .get(&candidate.definition.0)
-            .ok_or_else(|| LootTableError::UnknownItem {
-                level: self.monster_level,
-                definition: candidate.definition.clone(),
-            })?;
+    fn entry(self, candidate: &LootCandidate) -> Result<Entry, MonsterDropTableError> {
+        let definition =
+            self.catalog
+                .get(&candidate.definition.0)
+                .ok_or_else(|| MonsterDropTableError::UnknownItem {
+                    level: self.monster_level,
+                    definition: candidate.definition.clone(),
+                })?;
         let level = if self.reserve { 0 } else { candidate.level };
         let durability = |excellent| {
             full_or_units(self.catalog, definition, level, candidate.durability, excellent).map_err(|source| {
-                LootTableError::InvalidItem {
+                MonsterDropTableError::InvalidItem {
                     level: self.monster_level,
                     source,
                 }
@@ -221,7 +221,7 @@ struct Picked<'a> {
     excellent: bool,
 }
 
-pub(super) fn draw(death: &LootDeath<'_>, rules: &LootRules, dice: &mut dyn Dice) -> Option<ItemInstance> {
+pub(super) fn draw(death: &LootDeath<'_>, rules: &MonsterDropRules, dice: &mut dyn Dice) -> Option<ItemInstance> {
     let lists = death.tables.0.get(&death.monster.level);
     let excellent_route = rules
         .numbers()
@@ -243,7 +243,7 @@ pub(super) fn draw(death: &LootDeath<'_>, rules: &LootRules, dice: &mut dyn Dice
 // Face zero of the evolution roll leaves no item and asks for no chance, as the original does.
 fn pick_from_reserve<'a>(
     death: &LootDeath<'_>,
-    rules: &LootRules,
+    rules: &MonsterDropRules,
     reserve: &'a List,
     dice: &mut dyn Dice,
 ) -> Option<Picked<'a>> {
@@ -266,7 +266,7 @@ fn choose<'a>(list: &'a List, dice: &mut dyn Dice) -> Option<&'a Entry> {
 }
 
 // Every option is rolled before filtering, so the rolls do not depend on the item.
-fn build(picked: &Picked<'_>, numbers: &LootNumbers, dice: &mut dyn Dice) -> ItemInstance {
+fn build(picked: &Picked<'_>, numbers: &MonsterDropNumbers, dice: &mut dyn Dice) -> ItemInstance {
     let entry = picked.entry;
     let mut options = roll_options(picked.excellent, numbers, dice);
     options.retain(|option, _| entry.options.contains(option));
@@ -283,7 +283,7 @@ fn build(picked: &Picked<'_>, numbers: &LootNumbers, dice: &mut dyn Dice) -> Ite
     }
 }
 
-fn roll_options(excellent: bool, numbers: &LootNumbers, dice: &mut dyn Dice) -> BTreeMap<OptionKind, u8> {
+fn roll_options(excellent: bool, numbers: &MonsterDropNumbers, dice: &mut dyn Dice) -> BTreeMap<OptionKind, u8> {
     let additional = roll_additional(numbers, dice);
     let mask = excellent.then(|| roll_excellent_mask(dice));
     let odds = if excellent {
@@ -304,7 +304,7 @@ fn roll_options(excellent: bool, numbers: &LootNumbers, dice: &mut dyn Dice) -> 
     .collect()
 }
 
-fn roll_additional(numbers: &LootNumbers, dice: &mut dyn Dice) -> Option<u8> {
+fn roll_additional(numbers: &MonsterDropNumbers, dice: &mut dyn Dice) -> Option<u8> {
     let face = dice.roll(HUNDRED);
     let tier = usize::try_from(dice.roll(TIERS)).ok()?;
     let tier = numbers.additional.get(tier)?;

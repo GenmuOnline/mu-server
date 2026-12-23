@@ -1,8 +1,8 @@
-use super::{LootDeath, LootRules};
+use super::{LootDeath, MonsterDropRules};
 use crate::{Dice, ExactDecimal};
 
 /// Whether a roll of the species divisor stays below `threshold × (rate + bonus / 100)`, without rounding.
-pub(super) fn passes(death: &LootDeath<'_>, rules: &LootRules, dice: &mut dyn Dice) -> bool {
+pub(super) fn passes(death: &LootDeath<'_>, rules: &MonsterDropRules, dice: &mut dyn Dice) -> bool {
     let face = u128::from(dice.roll(death.monster.item_rate));
     // A world without common drops gives none to anyone, whatever the bonus.
     if death.rates.common_chance_multiplier() == 0.0 {

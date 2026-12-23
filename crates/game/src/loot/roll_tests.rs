@@ -4,8 +4,9 @@ use std::time::Duration;
 
 use super::zen_tests::numbers;
 use super::{
-    AdditionalTier, CellOffset, DropDurability, ExtraZenRules, LevelDrops, LootCandidate, LootDeath, LootNumbers,
-    LootRoll, LootRules, LootRulesError, LootTableError, LootTables, OptionOdds, ZenAmounts, ZenRoll, roll, zen_amount,
+    AdditionalTier, CellOffset, DropDurability, ExtraZenRules, LevelDrops, LootCandidate, LootDeath, LootRoll,
+    MonsterDropNumbers, MonsterDropRules, MonsterDropRulesError, MonsterDropTableError, MonsterDropTables, OptionOdds,
+    ZenAmounts, ZenRoll, roll, zen_amount,
 };
 use crate::items::{
     CatalogError, ClientItem, DurabilityRules, EquipKind, ItemCatalog, ItemDefinition, ItemInstance, ItemKey,
@@ -120,7 +121,7 @@ struct Death {
     monster: MonsterKind,
     drops: LevelDrops,
     other_levels: Vec<(u16, LevelDrops)>,
-    numbers: LootNumbers,
+    numbers: MonsterDropNumbers,
     chance: f64,
     zen: f64,
     vip: u32,
@@ -159,14 +160,14 @@ impl Death {
     fn rolls_from(&self, dice: &mut Scripted) -> LootRoll {
         let mut levels = BTreeMap::from([(6, self.drops.clone())]);
         levels.extend(self.other_levels.iter().cloned());
-        let tables = LootTables::new(&levels, &catalog()).unwrap();
+        let tables = MonsterDropTables::new(&levels, &catalog()).unwrap();
         let death = LootDeath {
             monster: &self.monster,
             rates: self.rates(),
             vip_drop_bonus_percent: self.vip,
             tables: &tables,
         };
-        roll(&death, &LootRules::new(self.numbers).unwrap(), dice)
+        roll(&death, &MonsterDropRules::new(self.numbers).unwrap(), dice)
     }
 
     /// Prices what was rolled, with the same rates, over one share of `base`.
@@ -179,7 +180,7 @@ impl Death {
             }],
             party_total: None,
         };
-        let rules = LootRules::new(self.numbers).unwrap();
+        let rules = MonsterDropRules::new(self.numbers).unwrap();
         zen_amount(zen, &proposal, self.rates(), &rules, ExactDecimal::ZERO)
     }
 
@@ -619,17 +620,17 @@ fn a_dropped_potion_has_the_units_of_its_candidate() {
     assert_eq!(death.rolls(&script).item, Some(instance("potion", 0, 1, &[])));
 }
 
-fn tables_of(common: Vec<LootCandidate>) -> Result<LootTables, LootTableError> {
+fn tables_of(common: Vec<LootCandidate>) -> Result<MonsterDropTables, MonsterDropTableError> {
     let drops = LevelDrops {
         common,
         excellent: Vec::new(),
     };
-    LootTables::new(&BTreeMap::from([(6, drops)]), &catalog())
+    MonsterDropTables::new(&BTreeMap::from([(6, drops)]), &catalog())
 }
 
 fn rejected(candidate: LootCandidate) -> ItemProblem {
     match tables_of(vec![candidate]) {
-        Err(LootTableError::InvalidItem {
+        Err(MonsterDropTableError::InvalidItem {
             level: 6,
             source: CatalogError { problem, .. },
         }) => problem,
@@ -639,7 +640,7 @@ fn rejected(candidate: LootCandidate) -> ItemProblem {
 
 #[test]
 fn a_list_cannot_name_an_unknown_item() {
-    let expected = LootTableError::UnknownItem {
+    let expected = MonsterDropTableError::UnknownItem {
         level: 6,
         definition: ItemKey("axe".to_owned()),
     };
@@ -676,8 +677,8 @@ fn reserve_of(units: u8, evolves: bool) -> LevelDrops {
     }
 }
 
-fn reserve_tables(units: u8, evolves: bool) -> Result<LootTables, LootTableError> {
-    LootTables::new(&BTreeMap::from([(6, reserve_of(units, evolves))]), &catalog())
+fn reserve_tables(units: u8, evolves: bool) -> Result<MonsterDropTables, MonsterDropTableError> {
+    MonsterDropTables::new(&BTreeMap::from([(6, reserve_of(units, evolves))]), &catalog())
 }
 
 #[test]
@@ -727,7 +728,7 @@ fn a_death_without_extras_pays_the_ordinary_pile() {
 #[test]
 fn the_excellent_route_takes_its_skill_and_luck_odds_from_the_rules() {
     let death = Death {
-        numbers: LootNumbers {
+        numbers: MonsterDropNumbers {
             excellent_options: OptionOdds {
                 skill_below: 0,
                 luck_below: 100,
@@ -770,7 +771,7 @@ fn the_weights_of_a_list_must_fit_one_roll() {
         ..candidate("orb", 0)
     };
     assert!(tables_of(vec![weighing(u32::MAX - 1), weighing(1)]).is_ok());
-    let expected = LootTableError::WeightOverflow {
+    let expected = MonsterDropTableError::WeightOverflow {
         level: 6,
         total: u32::MAX,
         weight: 1,
@@ -778,23 +779,23 @@ fn the_weights_of_a_list_must_fit_one_roll() {
     assert_eq!(tables_of(vec![weighing(u32::MAX), weighing(1)]), Err(expected));
 }
 
-fn refused(numbers: LootNumbers) -> Option<LootRulesError> {
-    LootRules::new(numbers).err()
+fn refused(numbers: MonsterDropNumbers) -> Option<MonsterDropRulesError> {
+    MonsterDropRules::new(numbers).err()
 }
 
 #[test]
 fn an_excellent_route_that_could_never_open_is_refused() {
-    let one_sided = LootNumbers {
+    let one_sided = MonsterDropNumbers {
         excellent_one_in: Some(NonZeroU32::MIN),
         ..numbers()
     };
-    assert_eq!(refused(one_sided), Some(LootRulesError::ExcellentNeverDrops));
+    assert_eq!(refused(one_sided), Some(MonsterDropRulesError::ExcellentNeverDrops));
 }
 
 #[test]
 fn extra_piles_that_could_never_fall_or_land_are_refused() {
     let extra = numbers().extra_zen.unwrap();
-    let with = |extra_zen| LootNumbers {
+    let with = |extra_zen| MonsterDropNumbers {
         extra_zen: Some(extra_zen),
         ..numbers()
     };
@@ -802,7 +803,7 @@ fn extra_piles_that_could_never_fall_or_land_are_refused() {
         remainder: 400,
         ..extra
     });
-    let expected = LootRulesError::ExtraRemainder {
+    let expected = MonsterDropRulesError::ExtraRemainder {
         remainder: 400,
         one_in: extra.one_in,
     };
@@ -811,7 +812,7 @@ fn extra_piles_that_could_never_fall_or_land_are_refused() {
         offset_from: 126,
         ..extra
     });
-    let expected = LootRulesError::ExtraOffsets {
+    let expected = MonsterDropRulesError::ExtraOffsets {
         from: 126,
         count: extra.offset_count,
     };
@@ -822,16 +823,19 @@ fn extra_piles_that_could_never_fall_or_land_are_refused() {
 fn option_odds_above_certainty_or_impossible_grades_are_refused() {
     let mut above = numbers();
     above.excellent_options.luck_below = 101;
-    assert_eq!(refused(above), Some(LootRulesError::OptionOdds { below: 101 }));
+    assert_eq!(refused(above), Some(MonsterDropRulesError::OptionOdds { below: 101 }));
     let mut grade = numbers();
     grade.additional[2].grade = 8;
-    assert_eq!(refused(grade), Some(LootRulesError::AdditionalGrade { grade: 8 }));
+    assert_eq!(
+        refused(grade),
+        Some(MonsterDropRulesError::AdditionalGrade { grade: 8 })
+    );
 }
 
 #[test]
 fn option_odds_come_from_the_rules() {
     let death = Death {
-        numbers: LootNumbers {
+        numbers: MonsterDropNumbers {
             common_options: OptionOdds {
                 skill_below: 0,
                 luck_below: 100,
@@ -896,7 +900,7 @@ fn a_monster_of_a_level_without_list_drops_no_item() {
 #[test]
 fn a_world_without_excellent_drops_or_extra_piles_rolls_for_neither() {
     let death = Death {
-        numbers: LootNumbers {
+        numbers: MonsterDropNumbers {
             excellent_one_in: None,
             extra_zen: None,
             ..numbers()
@@ -909,8 +913,8 @@ fn a_world_without_excellent_drops_or_extra_piles_rolls_for_neither() {
 }
 
 /// A common threshold of 40, as in the plan's rate trial.
-fn forty() -> LootNumbers {
-    LootNumbers {
+fn forty() -> MonsterDropNumbers {
+    MonsterDropNumbers {
         common_threshold: 40,
         ..numbers()
     }

@@ -12,7 +12,7 @@ const HIGHEST_ADDITIONAL: u8 = 7;
 
 /// The configured numbers of monster drops, before they are checked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LootNumbers {
+pub struct MonsterDropNumbers {
     /// The common chance is this over the species divisor, before rates and bonuses.
     pub common_threshold: u32,
     /// The Excellent route is face one of a roll this wide; without it there is none.
@@ -64,7 +64,7 @@ pub struct ExtraZenRules {
 
 /// Why drop numbers cannot be used.
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
-pub enum LootRulesError {
+pub enum MonsterDropRulesError {
     /// Face one never comes out of a one-sided roll.
     #[error("the Excellent route needs a roll of at least two sides")]
     ExcellentNeverDrops,
@@ -100,13 +100,13 @@ pub enum LootRulesError {
 
 /// Drop numbers that every roll can honour.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LootRules(LootNumbers);
+pub struct MonsterDropRules(MonsterDropNumbers);
 
-impl LootRules {
+impl MonsterDropRules {
     /// Refuses numbers that could never come out or would build an invalid item.
-    pub fn new(numbers: LootNumbers) -> Result<Self, LootRulesError> {
+    pub fn new(numbers: MonsterDropNumbers) -> Result<Self, MonsterDropRulesError> {
         if numbers.excellent_one_in == Some(NonZeroU32::MIN) {
-            return Err(LootRulesError::ExcellentNeverDrops);
+            return Err(MonsterDropRulesError::ExcellentNeverDrops);
         }
         if let Some(extra) = numbers.extra_zen {
             extra.check()?;
@@ -115,29 +115,29 @@ impl LootRules {
         Ok(Self(numbers))
     }
 
-    pub(super) fn numbers(&self) -> &LootNumbers {
+    pub(super) fn numbers(&self) -> &MonsterDropNumbers {
         &self.0
     }
 }
 
-fn check_options(numbers: &LootNumbers) -> Result<(), LootRulesError> {
+fn check_options(numbers: &MonsterDropNumbers) -> Result<(), MonsterDropRulesError> {
     let odds = [numbers.common_options, numbers.excellent_options];
     let faces = odds.iter().flat_map(|odds| [odds.skill_below, odds.luck_below]);
     let mut faces = faces.chain(numbers.additional.iter().map(|tier| tier.below));
     if let Some(below) = faces.find(|&below| below > CERTAINTY) {
-        return Err(LootRulesError::OptionOdds { below });
+        return Err(MonsterDropRulesError::OptionOdds { below });
     }
     let mut grades = numbers.additional.iter().map(|tier| tier.grade);
     match grades.find(|grade| !(1..=HIGHEST_ADDITIONAL).contains(grade)) {
-        Some(grade) => Err(LootRulesError::AdditionalGrade { grade }),
+        Some(grade) => Err(MonsterDropRulesError::AdditionalGrade { grade }),
         None => Ok(()),
     }
 }
 
 impl ExtraZenRules {
-    fn check(self) -> Result<(), LootRulesError> {
+    fn check(self) -> Result<(), MonsterDropRulesError> {
         if self.remainder >= self.one_in.get() {
-            return Err(LootRulesError::ExtraRemainder {
+            return Err(MonsterDropRulesError::ExtraRemainder {
                 remainder: self.remainder,
                 one_in: self.one_in,
             });
@@ -145,7 +145,7 @@ impl ExtraZenRules {
         let farthest = self.offset_from.checked_add_unsigned(self.offset_count.get() - 1);
         match farthest {
             Some(_) => Ok(()),
-            None => Err(LootRulesError::ExtraOffsets {
+            None => Err(MonsterDropRulesError::ExtraOffsets {
                 from: self.offset_from,
                 count: self.offset_count,
             }),

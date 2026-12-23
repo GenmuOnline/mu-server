@@ -9,8 +9,10 @@ mod zen;
 #[cfg(test)]
 mod zen_tests;
 
-pub use item::{DropDurability, LevelDrops, LootCandidate, LootTableError, LootTables};
-pub use rules::{AdditionalTier, ExtraZenRules, LootNumbers, LootRules, LootRulesError, OptionOdds};
+pub use item::{DropDurability, LevelDrops, LootCandidate, MonsterDropTableError, MonsterDropTables};
+pub use rules::{
+    AdditionalTier, ExtraZenRules, MonsterDropNumbers, MonsterDropRules, MonsterDropRulesError, OptionOdds,
+};
 pub use zen::{ZenAmounts, ZenLoss, zen_amount};
 
 use crate::items::ItemInstance;
@@ -54,7 +56,7 @@ pub struct LootDeath<'a> {
     /// VIP bonus to the chance of an item, added to the world's rate.
     pub vip_drop_bonus_percent: u32,
     /// Candidates of each monster level.
-    pub tables: &'a LootTables,
+    pub tables: &'a MonsterDropTables,
 }
 
 /// What one death leaves, drawn once in its own turn.
@@ -67,14 +69,14 @@ pub struct LootRoll {
 }
 
 /// Draws everything a death leaves; call it once for each death.
-pub fn roll(death: &LootDeath<'_>, rules: &LootRules, dice: &mut dyn Dice) -> LootRoll {
+pub fn roll(death: &LootDeath<'_>, rules: &MonsterDropRules, dice: &mut dyn Dice) -> LootRoll {
     let item = item::draw(death, rules, dice);
     let zen = draw_zen(death, rules, item.is_some(), dice);
     LootRoll { item, zen }
 }
 
 // A zero Zen rate spends no rolls, so those that follow stay as they were.
-fn draw_zen(death: &LootDeath<'_>, rules: &LootRules, has_item: bool, dice: &mut dyn Dice) -> ZenRoll {
+fn draw_zen(death: &LootDeath<'_>, rules: &MonsterDropRules, has_item: bool, dice: &mut dyn Dice) -> ZenRoll {
     if death.rates.zen_amount_multiplier() == 0.0 {
         return ZenRoll {
             ordinary: false,
