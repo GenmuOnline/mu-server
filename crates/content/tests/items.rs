@@ -453,10 +453,19 @@ fn two_droppable_variants_of_one_pair_are_rejected() {
         .replace("number = 0", "number = 0, level = 0");
     let other = plain.replace("'kris'", "'knife'").replace("level = 0", "level = 1");
     let file = catalog_file(&folder, &format!("{plain}{other}")).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let identity = text.lines().position(|line| line.contains("level = 1")).unwrap() + 1;
 
     let error = load_season(None).reload_items(&file).unwrap_err().to_string();
 
-    assert!(error.contains("knife") && error.contains("droppable"), "{error}");
+    for part in [
+        format!("items.toml:{identity}:"),
+        "group 0 number 0".to_owned(),
+        "\"knife\"".to_owned(),
+        "\"kris\"".to_owned(),
+    ] {
+        assert!(error.contains(&part), "{part}: {error}");
+    }
 }
 
 #[test]

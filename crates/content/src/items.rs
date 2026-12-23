@@ -117,6 +117,13 @@ pub(crate) fn load(
         let record = entry.get_ref();
         let item = record.definition(&source, classes)?;
         catalog.insert(item).map_err(|error| match error.problem {
+            ItemProblem::AmbiguousDrop { group, number } => {
+                let first = catalog
+                    .definitions()
+                    .find(|other| other.drops && (other.client.group, other.client.number) == (group, number));
+                let first = first.map_or("", |first| first.key.0.as_str());
+                source.wrong(&record.client, format!("{error}; {first:?} already drops it"))
+            }
             ItemProblem::Duplicate | ItemProblem::InvalidKey => source.wrong(&record.key, error.to_string()),
             ItemProblem::AmbiguousClient => source.wrong(&record.client, error.to_string()),
             ItemProblem::DurabilityOutOfRange(_) => source.wrong(&record.durability, error.to_string()),

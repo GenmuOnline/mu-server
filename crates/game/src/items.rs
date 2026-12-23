@@ -183,8 +183,13 @@ pub enum ItemProblem {
     #[error("ambiguous client representation")]
     AmbiguousClient,
     /// A second variant of one client group and number can drop.
-    #[error("another variant of this group and number is already droppable")]
-    AmbiguousDrop,
+    #[error("another variant of group {group} number {number} is already droppable")]
+    AmbiguousDrop {
+        /// Client group the two variants share.
+        group: u8,
+        /// Client number the two variants share.
+        number: u8,
+    },
     /// A definition is absent from this catalog.
     #[error("unknown definition")]
     UnknownDefinition,
@@ -329,7 +334,8 @@ impl ItemCatalog {
             return Err(item.error(ItemProblem::InvalidLevel));
         }
         if item.drops && self.drops_pair(item.client) {
-            return Err(item.error(ItemProblem::AmbiguousDrop));
+            let ClientItem { group, number, .. } = item.client;
+            return Err(item.error(ItemProblem::AmbiguousDrop { group, number }));
         }
         let excellent = item.options.contains(&OptionKind::Excellent);
         for level in 0..=item.max_level {
