@@ -81,23 +81,9 @@ impl<'a> Deliveries<'a> {
         let encoding = self.encoding;
         let mut previous = None;
         for fact in facts {
-            let to = match &fact {
-                Fact::NpcRangeLost { to, .. }
-                | Fact::NpcsAppeared { to, .. }
-                | Fact::NpcsDisappeared { to, .. }
-                | Fact::MonstersAppeared { to, .. }
-                | Fact::MonsterDied { to, .. }
-                | Fact::MonstersDisappeared { to, .. }
-                | Fact::MonsterWalking { to, .. }
-                | Fact::Appeared { to, .. }
-                | Fact::GroundAppeared { to, .. }
-                | Fact::GroundDisappeared { to, .. }
-                | Fact::Disappeared { to, .. }
-                | Fact::Walking { to, .. }
-                | Fact::Turned { to, .. } => *to,
-                Fact::WalkRefused { player, .. } => *player,
-                // Rewards resolve from the kill; no client is told about this fact itself.
-                Fact::MonsterKilled(_) => continue,
+            // A kill is resolved by the game; no client is told about that fact itself.
+            let Some(to) = addressee(&fact) else {
+                continue;
             };
             let Some(recipient) = self.recipient(to) else {
                 continue;
@@ -128,6 +114,28 @@ impl<'a> Deliveries<'a> {
             }
             recipient.queue(packets);
         }
+    }
+}
+
+fn addressee(fact: &Fact) -> Option<PlayerId> {
+    match fact {
+        Fact::NpcRangeLost { to, .. }
+        | Fact::NpcsAppeared { to, .. }
+        | Fact::NpcsDisappeared { to, .. }
+        | Fact::MonstersAppeared { to, .. }
+        | Fact::MonsterDied { to, .. }
+        | Fact::MonstersDisappeared { to, .. }
+        | Fact::MonsterWalking { to, .. }
+        | Fact::Appeared { to, .. }
+        | Fact::GroundAppeared { to, .. }
+        | Fact::GroundDisappeared { to, .. }
+        | Fact::Disappeared { to, .. }
+        | Fact::Walking { to, .. }
+        | Fact::Turned { to, .. }
+        | Fact::Attacked { to, .. }
+        | Fact::AttackResult { to, .. } => Some(*to),
+        Fact::WalkRefused { player, .. } => Some(*player),
+        Fact::MonsterKilled(_) => None,
     }
 }
 

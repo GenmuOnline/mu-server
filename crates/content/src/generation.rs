@@ -13,7 +13,9 @@ use crate::classes::grants::StarterGrant;
 use crate::classes::{self, ClassContent, ClassData, ClassOverride};
 use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
-use crate::profile::{self, GameRuleLayers, GameRules, LootLayer, MonsterLayer, RewardLayer, Table};
+use crate::profile::{
+    self, AttackReachLayer, AttackSpeedLayer, GameRuleLayers, GameRules, LootLayer, MonsterLayer, RewardLayer, Table,
+};
 use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
 use crate::{npcs, shops, spawns};
@@ -71,6 +73,8 @@ struct Manifest {
     rewards: Option<Table<RewardLayer>>,
     loot: Option<Table<LootLayer>>,
     monsters: Option<Table<MonsterLayer>>,
+    attack_speed: Option<Table<AttackSpeedLayer>>,
+    attack_reach: Option<Table<AttackReachLayer>>,
 }
 
 #[derive(Deserialize)]
@@ -87,6 +91,8 @@ struct ServerSettings {
     rewards: Option<Table<RewardLayer>>,
     loot: Option<Table<LootLayer>>,
     monsters: Option<Table<MonsterLayer>>,
+    attack_speed: Option<Table<AttackSpeedLayer>>,
+    attack_reach: Option<Table<AttackReachLayer>>,
     step_milliseconds: Option<Spanned<u64>>,
     walk_receive_milliseconds: Option<u64>,
     visibility_update: Option<VisibilitySetting>,
@@ -143,6 +149,8 @@ pub fn load_for_database(
     let mut rules = GameRuleLayers::default();
     rules.apply(&source, manifest.rewards, manifest.loot, &items)?;
     rules.apply_monsters(&source, manifest.monsters)?;
+    rules.apply_attack_speed(&source, manifest.attack_speed)?;
+    rules.apply_attack_reach(manifest.attack_reach);
     rules.apply_profile(&game_profile_source, &items)?;
     let settings = settings
         .map(|path| ServerSettings::load(path, &mut rules, &items))
@@ -177,6 +185,8 @@ impl ServerSettings {
         let source = Source::open(path.to_owned())?;
         let mut settings: Self = source.parse()?;
         rules.apply(&source, settings.rewards.take(), settings.loot.take(), items)?;
+        rules.apply_attack_speed(&source, settings.attack_speed.take())?;
+        rules.apply_attack_reach(settings.attack_reach.take());
         rules.apply_monsters(&source, settings.monsters.take())?;
         Ok((source, settings))
     }

@@ -8,8 +8,8 @@ use game::{
     PlayerId, Spawn, SpawnFacing, Terrain, World, path,
 };
 use mu_world::world_thread::{
-    ConnectionIdentity, GroundDropCompletion, PlayerPosition, PublishedGroundItem, ToWorld, WorldHandle, WorldLimits,
-    spawn_world,
+    AttackRequest, ConnectionIdentity, GroundDropCompletion, PlayerPosition, PublishedGroundItem, ToWorld, WorldHandle,
+    WorldLimits, spawn_world,
 };
 use protocol::{Packet, Plain, TextEncoding};
 use runtime::{CloseReason, Flow, Limits, Outbox, Service, Session, Stats, Transport};
@@ -296,6 +296,43 @@ async fn standing_turns_and_walks_share_the_pending_movement_budget() {
     assert!(!outbox.is_closed());
     server.world.send(turn()).unwrap();
     assert!(outbox.is_closed());
+    server.stop().await;
+}
+
+fn attack(player: PlayerId, player_index: u16) -> ToWorld {
+    ToWorld::Attack(AttackRequest {
+        player,
+        player_index,
+        target: 5,
+        action: 0x78,
+        facing: Direction::West,
+        received: std::time::Instant::now(),
+    })
+}
+
+#[tokio::test]
+async fn attacks_and_walks_share_the_pending_movement_budget() {
+    let mut server = Server::start().await;
+    let (alice, _socket, outbox) = server.enter_with_outbox("Alice", 1).await;
+
+    server.world.send(attack(alice, 1)).unwrap();
+    server.walk(alice, Direction::East);
+    assert!(!outbox.is_closed());
+    server.world.send(attack(alice, 1)).unwrap();
+    assert!(outbox.is_closed());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn attacks_of_another_connection_take_no_room_in_the_queue() {
+    let mut server = Server::start().await;
+    let (alice, _socket, outbox) = server.enter_with_outbox("Alice", 1).await;
+
+    for _ in 0..3 {
+        server.world.send(attack(alice, 2)).unwrap();
+    }
+
+    assert!(!outbox.is_closed());
     server.stop().await;
 }
 

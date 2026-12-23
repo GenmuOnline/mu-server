@@ -58,6 +58,62 @@ impl ActionShown {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttackResult {
+    pub key: u16,
+    pub damage: u16,
+    pub kind: u8,
+}
+
+impl AttackResult {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("AttackResult", Kind::C1, 8, 0xd7, None);
+        writer.u16_be(3, self.key);
+        writer.u16_be(5, self.damage);
+        writer.u8(7, self.kind);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xd7, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "AttackResult", 8)?;
+        let key = reader.u16_be(3);
+        let damage = reader.u16_be(5);
+        let kind = reader.u8(7);
+        Ok(Some(Self { key, damage, kind }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attack {
+    pub target: u16,
+    pub action: u8,
+    pub facing: u8,
+}
+
+impl Attack {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("Attack", Kind::C1, 7, 0xd7, None);
+        writer.u16_be(3, self.target);
+        writer.u8(5, self.action);
+        writer.u8(6, self.facing);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xd7, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "Attack", 7)?;
+        let target = reader.u16_be(3);
+        let action = reader.u8(5);
+        let facing = reader.u8(6);
+        Ok(Some(Self { target, action, facing }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuyItemResult {
     pub result: u8,
     pub item: Vec<u8>,
@@ -2098,6 +2154,7 @@ pub use super::zen_balance::ZenBalance;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientMessage {
     ActionRequest(ActionRequest),
+    Attack(Attack),
     BuyItem(BuyItem),
     CharacterListRequest(CharacterListRequest),
     Chat(Chat),
@@ -2129,8 +2186,9 @@ pub enum ClientMessage {
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 28] = [
+const CLIENT_READERS: [ClientReader; 29] = [
     |packet, _| Ok(ActionRequest::read(packet)?.map(ClientMessage::ActionRequest)),
+    |packet, _| Ok(Attack::read(packet)?.map(ClientMessage::Attack)),
     |packet, _| Ok(BuyItem::read(packet)?.map(ClientMessage::BuyItem)),
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
     |packet, client_encoding| {

@@ -31,6 +31,12 @@ impl Cell {
         self.distance_squared(other) <= radius * radius
     }
 
+    /// Straight line distance against a reach in tenths of a cell.
+    pub(crate) fn within_tenths(self, other: Self, reach: u8) -> bool {
+        let reach = u32::from(reach);
+        self.distance_squared(other) * 100 <= reach * reach
+    }
+
     pub(crate) fn cells_to(self, end: Self) -> impl Iterator<Item = Self> {
         let mut cell = self;
         let width = u32::from(cell.x.abs_diff(end.x));

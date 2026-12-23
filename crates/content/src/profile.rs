@@ -1,3 +1,5 @@
+mod attack_reach;
+mod attack_speed;
 mod loot;
 
 use std::fmt;
@@ -14,6 +16,10 @@ use toml::Spanned;
 
 use crate::{ContentError, FileError, Source};
 
+use attack_reach::AttackReachDraft;
+pub(super) use attack_reach::AttackReachLayer;
+use attack_speed::AttackSpeedDraft;
+pub(super) use attack_speed::AttackSpeedLayer;
 use loot::LootDraft;
 pub(super) use loot::LootLayer;
 pub use loot::{LootAccess, LootRule, LootRules};
@@ -33,6 +39,10 @@ pub struct GameRules {
     pub monsters: MonsterRules,
     /// When dead monsters return and which attackers still count.
     pub monster_lifecycle: LifecycleRules,
+    /// Attack pace control; absent when no layer declares it.
+    pub attack_speed: Option<game::AttackSpeedRules>,
+    /// How far each kind of weapon reaches; absent when no layer declares it.
+    pub attack_reach: Option<game::AttackReachRules>,
 }
 
 /// Overriding one reward leaves the other two rates unchanged.
@@ -75,6 +85,8 @@ struct Profile {
     rewards: Option<Table<RewardLayer>>,
     loot: Option<Table<LootLayer>>,
     monsters: Option<Table<MonsterLayer>>,
+    attack_speed: Option<Table<AttackSpeedLayer>>,
+    attack_reach: Option<Table<AttackReachLayer>>,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +172,8 @@ pub(super) struct GameRuleLayers {
     zen_amount: Option<RewardRate>,
     loot: LootDraft,
     monsters: MonsterDraft,
+    attack_speed: AttackSpeedDraft,
+    attack_reach: AttackReachDraft,
 }
 
 #[derive(Default)]
@@ -219,6 +233,8 @@ impl MonsterDraft {
 impl GameRuleLayers {
     pub(super) fn apply_profile(&mut self, source: &Source, catalog: &ItemCatalog) -> Result<(), ContentError> {
         let profile: Profile = source.parse()?;
+        self.apply_attack_speed(source, profile.attack_speed)?;
+        self.apply_attack_reach(profile.attack_reach);
         self.apply_monsters(source, profile.monsters)?;
         self.apply(source, profile.rewards, profile.loot, catalog)
     }
@@ -254,6 +270,23 @@ impl GameRuleLayers {
             draft.path_nodes = Some(count);
         }
         Ok(())
+    }
+
+    pub(super) fn apply_attack_speed(
+        &mut self,
+        source: &Source,
+        layer: Option<Table<AttackSpeedLayer>>,
+    ) -> Result<(), ContentError> {
+        match layer {
+            Some(Table(layer)) => self.attack_speed.apply(source, layer),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn apply_attack_reach(&mut self, layer: Option<Table<AttackReachLayer>>) {
+        if let Some(Table(layer)) = layer {
+            self.attack_reach.apply(layer);
+        }
     }
 
     pub(super) fn apply(
@@ -301,6 +334,8 @@ impl GameRuleLayers {
             loot,
             monsters,
             monster_lifecycle,
+            attack_speed: self.attack_speed.resolve(profile)?,
+            attack_reach: self.attack_reach.resolve(profile)?,
         })
     }
 }

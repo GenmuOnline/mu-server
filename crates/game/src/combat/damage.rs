@@ -1,0 +1,300 @@
+use std::num::NonZeroU32;
+
+use thiserror::Error;
+
+use super::{Attacker, CountedHands, Hit, PERCENT, Spell};
+use crate::Dice;
+
+const REDUCED_PERCENT: i64 = 20;
+const EXCELLENT_PERCENT: i64 = 20;
+
+/// Inclusive physical damage of one hand.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DamageRange {
+    /// Lowest roll.
+    pub min: u32,
+    /// Highest roll.
+    pub max: u32,
+}
+
+/// Physical damage of a character with everything that modifies it already resolved.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PhysicalDamage {
+    /// Right hand.
+    pub right: DamageRange,
+    /// Left hand.
+    pub left: DamageRange,
+    /// Which rolls count.
+    pub counted: CountedHands,
+    /// Flat damage added after defense by buffs and drinks.
+    pub bonus: u32,
+    /// Pets and wings, applied in order after the floor.
+    pub boosts: Vec<Boost>,
+    /// Wing option that ignores defense when a roll in 100 does not exceed it; zero for none.
+    pub ignore_defense_rate: u8,
+    /// Chance in 100 of a critical hit.
+    pub critical_rate: u8,
+    /// Chance in 100 of an excellent hit.
+    pub excellent_rate: u8,
+}
+
+/// Which range of an attacker could not be rolled.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DamageSource {
+    /// Right hand.
+    RightHand,
+    /// Left hand.
+    LeftHand,
+    /// Poison spell.
+    PoisonSpell,
+    /// Ice spell.
+    IceSpell,
+}
+
+/// The damage of an attacker cannot be calculated.
+#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+pub enum DamageError {
+    /// The lowest roll is above the highest.
+    #[error("{hand:?} damage runs from {min} down to {max}")]
+    InvertedRange {
+        /// Offending range.
+        hand: DamageSource,
+        /// Lowest roll.
+        min: u32,
+        /// Highest roll.
+        max: u32,
+    },
+    /// The range has more values than one roll can cover.
+    #[error("{hand:?} damage from {min} to {max} is too wide to roll")]
+    RangeTooWide {
+        /// Offending range.
+        hand: DamageSource,
+        /// Lowest roll.
+        min: u32,
+        /// Highest roll.
+        max: u32,
+    },
+    /// The highest possible hit does not fit in 32 bits.
+    #[error("the highest possible hit does not fit in 32 bits")]
+    Overflow,
+}
+
+/// One effect of a pet or wings on the damage, paid with life.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Boost {
+    /// Percentage of the damage it leaves.
+    pub percent: u32,
+    /// Life it takes; without enough of it the damage is not scaled.
+    pub life_cost: u8,
+    /// Applies only when no skill replaced the swing.
+    pub plain_swing_only: bool,
+}
+
+/// Magic damage already raised by the skill and the staff.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Spellcasting {
+    /// Damage of the poison skill.
+    pub poison: DamageRange,
+    /// Damage of the ice skill.
+    pub ice: DamageRange,
+    /// Flat damage added after defense by buffs and drinks.
+    pub bonus: u32,
+}
+
+#[derive(Clone, Copy)]
+enum Peak {
+    Critical,
+    Excellent,
+}
+
+/// A swing that connected, with what decides its formula.
+#[derive(Clone, Copy)]
+pub(super) struct Landing {
+    pub(super) spell: Option<Spell>,
+    pub(super) defense: u32,
+    pub(super) reduced: bool,
+}
+
+/// What the dice gave before defense.
+struct Rolled {
+    peak: Option<Peak>,
+    damage: i64,
+    bonus: u32,
+}
+
+impl Attacker {
+    /// Refuses ranges that cannot be rolled and hits that would not fit, whatever the dice say.
+    pub(crate) fn check_damage(&self) -> Result<(), DamageError> {
+        let damage = &self.damage;
+        damage.right.check(DamageSource::RightHand)?;
+        damage.left.check(DamageSource::LeftHand)?;
+        let excellent = damage.excellent_rate > 0;
+        let top = |range: DamageRange| {
+            let max = u64::from(range.max);
+            let extra = if excellent {
+                max * EXCELLENT_PERCENT.unsigned_abs() / 100
+            } else {
+                0
+            };
+            max + extra
+        };
+        let hands = match damage.counted {
+            CountedHands::Right => top(damage.right),
+            CountedHands::Left => top(damage.left),
+            CountedHands::Both => top(damage.right) + top(damage.left),
+        };
+        let mut highest = hands + u64::from(damage.bonus);
+        if let Some(casting) = self.spellcasting {
+            casting.poison.check(DamageSource::PoisonSpell)?;
+            casting.ice.check(DamageSource::IceSpell)?;
+            let spell = top(casting.poison).max(top(casting.ice));
+            highest = highest.max(spell + u64::from(casting.bonus));
+        }
+        damage.check_boosted(highest.max(u64::from(self.level / 10).max(1)))
+    }
+
+    /// Rolls wings, the formula's dice, and applies defense, floor and boosts.
+    pub(super) fn land(&self, landing: Landing, dice: &mut dyn Dice) -> Result<(Hit, f32), DamageError> {
+        // The original compares with "not above", one roll in a hundred more than the rate.
+        let rate = self.damage.ignore_defense_rate;
+        let ignored_defense = rate > 0 && dice.roll(PERCENT) <= rate.into();
+        let rolled = self.roll_formula(landing.spell, dice);
+        let defense = if ignored_defense { 0 } else { landing.defense };
+        let mut damage = rolled.damage - i64::from(defense) + i64::from(rolled.bonus);
+        if landing.reduced {
+            damage = damage * REDUCED_PERCENT / 100;
+        }
+        let damage = floored(damage, self.level);
+        let (amount, life_left) = self.damage.boosted(damage, self.life, landing.spell.is_some())?;
+        let hit = Hit::Damaged {
+            amount,
+            critical: matches!(rolled.peak, Some(Peak::Critical)),
+            excellent: matches!(rolled.peak, Some(Peak::Excellent)),
+            ignored_defense,
+        };
+        Ok((hit, life_left))
+    }
+
+    /// Magic damage only for a skill cast by a class that has it; anyone else swings.
+    fn roll_formula(&self, spell: Option<Spell>, dice: &mut dyn Dice) -> Rolled {
+        let Some((spell, casting)) = spell.zip(self.spellcasting) else {
+            let peak = self.damage.roll_peak(dice);
+            return Rolled {
+                peak,
+                damage: self.damage.roll_hands(peak, dice),
+                bonus: self.damage.bonus,
+            };
+        };
+        // The original draws once and discards it before the range.
+        dice.roll(NonZeroU32::MIN);
+        let range = match spell {
+            Spell::Poison => casting.poison,
+            Spell::Ice => casting.ice,
+        };
+        let damage = range.roll(dice);
+        let peak = self.damage.roll_peak(dice);
+        Rolled {
+            peak,
+            damage: peak.map_or(damage, |peak| peak.of(range)),
+            bonus: casting.bonus,
+        }
+    }
+}
+
+impl Peak {
+    fn of(self, range: DamageRange) -> i64 {
+        let top = i64::from(range.max);
+        match self {
+            Self::Critical => top,
+            Self::Excellent => top + top * EXCELLENT_PERCENT / 100,
+        }
+    }
+}
+
+impl PhysicalDamage {
+    /// A zero rate is not rolled; excellent is rolled last and wins.
+    fn roll_peak(&self, dice: &mut dyn Dice) -> Option<Peak> {
+        let mut peak = None;
+        for (rate, won) in [
+            (self.critical_rate, Peak::Critical),
+            (self.excellent_rate, Peak::Excellent),
+        ] {
+            if rate > 0 && dice.roll(PERCENT) < rate.into() {
+                peak = Some(won);
+            }
+        }
+        peak
+    }
+
+    /// Both hands are always rolled, whichever of them counts.
+    fn roll_hands(&self, peak: Option<Peak>, dice: &mut dyn Dice) -> i64 {
+        let [right, left] = [self.right, self.left].map(|hand| {
+            let rolled = hand.roll(dice);
+            peak.map_or(rolled, |peak| peak.of(hand))
+        });
+        match self.counted {
+            CountedHands::Right => right,
+            CountedHands::Left => left,
+            CountedHands::Both => right + left,
+        }
+    }
+
+    /// Only boosts that raise damage can push it past the limit.
+    fn check_boosted(&self, highest: u64) -> Result<(), DamageError> {
+        let mut raising = self.boosts.iter().filter(|boost| boost.percent > 100);
+        let boosted = raising.try_fold(highest, |damage, boost| {
+            damage.checked_mul(boost.percent.into()).map(|scaled| scaled / 100)
+        });
+        boosted
+            .and_then(|damage| u32::try_from(damage).ok())
+            .map(|_| ())
+            .ok_or(DamageError::Overflow)
+    }
+
+    /// Pays each pet or wing from what the previous one left; unpaid life empties it and adds nothing.
+    fn boosted(&self, damage: i64, life: f32, replaced: bool) -> Result<(u32, f32), DamageError> {
+        let (mut damage, mut life) = (damage, life);
+        for boost in &self.boosts {
+            if boost.plain_swing_only && replaced {
+                continue;
+            }
+            if boost.life_cost > 0 && !pay(&mut life, boost.life_cost) {
+                continue;
+            }
+            damage = damage.checked_mul(boost.percent.into()).ok_or(DamageError::Overflow)? / 100;
+        }
+        let damage = u32::try_from(damage).map_err(|_| DamageError::Overflow)?;
+        Ok((damage, life))
+    }
+}
+
+/// Takes the cost; a life that cannot cover it is emptied instead.
+fn pay(life: &mut f32, cost: u8) -> bool {
+    let left = *life - f32::from(cost);
+    *life = left.max(0.0);
+    left >= 0.0
+}
+
+impl DamageRange {
+    fn check(self, hand: DamageSource) -> Result<(), DamageError> {
+        let (min, max) = (self.min, self.max);
+        let width = max
+            .checked_sub(min)
+            .ok_or(DamageError::InvertedRange { hand, min, max })?;
+        match width.checked_add(1) {
+            Some(_) => Ok(()),
+            None => Err(DamageError::RangeTooWide { hand, min, max }),
+        }
+    }
+
+    fn roll(self, dice: &mut dyn Dice) -> i64 {
+        let sides = NonZeroU32::MIN.saturating_add(self.max.saturating_sub(self.min));
+        i64::from(self.min) + i64::from(dice.roll(sides))
+    }
+}
+
+/// Damage under a tenth of the attacker's level becomes that tenth, or one.
+fn floored(damage: i64, level: u16) -> i64 {
+    let floor = i64::from(level / 10);
+    if damage < floor { floor.max(1) } else { damage }
+}

@@ -1,5 +1,6 @@
 //! Wire projection for the configured client profile.
 
+mod attack;
 pub mod items;
 
 use game::{Cell, ClassKey, Direction, Fact, PlayerId, Sighting, World};
@@ -55,6 +56,7 @@ pub(crate) fn packets(
         | Fact::MonstersDisappeared { .. }
         | Fact::MonsterWalking { .. }
         | Fact::NpcRangeLost { .. } => Vec::new(),
+        Fact::Attacked { .. } | Fact::AttackResult { .. } => attack::packets(&fact, appearance),
         Fact::Appeared { who, .. } => {
             let players = who
                 .into_iter()

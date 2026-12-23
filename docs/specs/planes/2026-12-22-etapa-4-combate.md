@@ -381,14 +381,18 @@ Los [mensajes de 74 y 75 monstruos](../../../crates/protocol/tests/npcs_appear_w
 
 ### 8. Pegarle a un monstruo
 
-**Archivos.** `crates/game/src/combat/{hit.rs,damage.rs}`. `protocols/custom-1.02.09/game/{attack.toml,attack-result.toml}`. `apps/mu-world/src/world_thread/combat.rs` y `playing.rs`.
+**Archivos.** `crates/game/src/combat/{hit.rs,damage.rs}`. `protocols/custom-1.02.09/game/{attack.toml,attack-result.toml}`. `apps/mu-world/src/world_thread/attack.rs` y `playing.rs`.
 
-**Interfaz.** `World::attack(player, target: MonsterId, now, dice) -> Result<Hit, AttackRefusal>`. `Hit` es `Missed` o `Damaged { amount, critical, excellent }`. `AttackRefusal` distingue fuera de alcance, fuera de la vista, blanco muerto, atacante muerto, zona segura y demasiado pronto. `Fact::Attacked` lleva la acción a los observadores con el `ActionShown` que ya existe, y el resultado al atacante.
+**Interfaz.** `World::attack(order, attacker, judges, facts) -> Result<AttackOutcome, AttackRefusal>`. `Hit` es `Missed` o `Damaged { amount, critical, excellent }`. `AttackRefusal` distingue fuera de alcance, fuera de la vista, blanco muerto, atacante muerto, zona segura y demasiado pronto. `Fact::Attacked` lleva la acción a los observadores con el `ActionShown` que ya existe, y el resultado al atacante.
 
-- [ ] Los bytes del golpe y de su resultado salen de la captura. El fallo viaja como daño 0 con su marca.
-- [ ] Contra el Bull Fighter (esquive 6) con puntería 42, el dado 5 falla y el 6 acierta. Con puntería menor que el esquive, el dado 2 acierta con el 20 % del daño y el 3 falla.
-- [ ] El daño nunca baja del mínimo de la evidencia. Crítico y excelente usan el daño máximo y su extra.
-- [ ] Se rechazan sin daño un blanco a dos celdas con alcance 1, un blanco fuera de la vista, un monstruo muerto y un golpe desde o hacia zona segura. Hasta la tarea 29, un jugador no puede dañar a otro jugador.
+- [x] Los bytes del golpe y de su resultado salen de la captura. El fallo viaja como daño 0 con su marca.
+- [x] Contra el Bull Fighter (esquive 6) con puntería 42, el dado bruto 2 falla y el 3 acierta. Los restos son 4 y 6, porque primero se duplica el dado (F21 y F22). Con puntería menor que el esquive, el dado 2 acierta con el 20 % del daño y el 3 falla.
+- [x] El daño nunca baja del mínimo de la evidencia. Crítico y excelente usan el daño máximo y su extra.
+- [x] Se rechazan sin daño un blanco a dos celdas con alcance 1, un blanco fuera de la vista, un monstruo muerto y un golpe desde o hacia zona segura. Hasta la tarea 29, un jugador no puede dañar a otro jugador.
+
+**Decisión del dueño sobre la cadencia.** Seguir el enfoque de OpenMU. Cada personaje conserva hasta dos golpes disponibles. Se mide el tiempo de llegada a la sesión y se conserva el saldo al reingresar durante la gracia. Con `observe`, el mundo registra los excesos y procesa el golpe. Con `limit`, descarta el golpe sin crédito sin mostrarlo ni dejarlo en espera. El perfil inicial usa `observe`. Las sanciones corresponden a la tarea 35.
+
+**Alcance.** Se usa la distancia en línea recta del cliente, de 1,8 celdas en general, 2,2 con lanza y 6 con arco o ballesta. Es una decisión de implementación. El servidor original carecía de este control. Falta identificar la condición del alcance 7 y medir el ritmo del puño antes de recomendar el modo estricto.
 
 ### 9. Matar al monstruo y hacerlo reaparecer
 

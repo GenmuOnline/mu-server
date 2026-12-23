@@ -45,7 +45,10 @@ fn partial_profile_and_world_keep_unmodified_generation_rates_and_periods() {
     );
     scratch.write(
         PROFILE,
-        &format!("rewards.loot.monsters.common_chance_multiplier = 0.5\nloot.priority_seconds = 17\n{MONSTERS}"),
+        &format!(
+            "rewards.loot.monsters.common_chance_multiplier = 0.5\nloot.priority_seconds = 17\n{MONSTERS}{}",
+            super::ATTACK_TABLES
+        ),
     );
     let world = with_settings(
         world,

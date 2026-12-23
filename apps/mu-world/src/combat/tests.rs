@@ -53,6 +53,7 @@ fn knight_with(bp_weights: [u32; 5]) -> CombatAttributes {
 
 fn with_maxima(life: f32, mana: f32, ag: u32) -> CombatAttributes {
     CombatAttributes {
+        level: 1,
         max_health: life,
         max_mana: mana,
         max_ag: ag,

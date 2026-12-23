@@ -15,6 +15,7 @@ use crate::dice::SystemDice;
 pub use crate::presence::{TradeLink, TradeReservation};
 use crate::session::PlayerSlot;
 
+mod attack;
 mod combat;
 mod delivery;
 mod ground;
@@ -25,6 +26,9 @@ pub(crate) mod shop;
 mod trade;
 mod trade_offers;
 pub use crate::combat::PlayerCombat;
+pub use attack::AttackRequest;
+pub(crate) use attack::AttackRules;
+use attack::{Actor, Attacks, Swing};
 pub use combat::{EquipmentChange, Reentry};
 use delivery::Deliveries;
 pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
@@ -105,6 +109,8 @@ pub enum ToWorld {
         player_index: u16,
         facing: Direction,
     },
+    /// A basic attack, ordered with the movement of the same player.
+    Attack(AttackRequest),
     EquipmentChanged {
         player: PlayerId,
         change: EquipmentChange,
@@ -164,6 +170,7 @@ impl ToWorld {
             Self::Reattach { .. } => "reattach",
             Self::Walk { .. } | Self::WalkFrom { .. } => "walk",
             Self::TurnFrom { .. } => "standing turn",
+            Self::Attack(_) => "attack",
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Ground(_) => "ground interaction",
             Self::Trade(_) => "trade",
@@ -221,8 +228,10 @@ impl WorldHandle {
         if self.stopping.load(Ordering::Acquire) {
             return Err(WorldGone);
         }
-        if let ToWorld::Walk { player, .. } | ToWorld::WalkFrom { player, .. } | ToWorld::TurnFrom { player, .. } =
-            message
+        if let ToWorld::Walk { player, .. }
+        | ToWorld::WalkFrom { player, .. }
+        | ToWorld::TurnFrom { player, .. }
+        | ToWorld::Attack(AttackRequest { player, .. }) = message
         {
             return self
                 .movements
@@ -465,8 +474,9 @@ impl WorldHandle {
     }
 }
 
+/// A world without attack rules, which resolves no basic attack.
 pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldHandle, JoinHandle<()>)> {
-    spawn_world_with_shops(world, limits, BTreeMap::new(), SystemDice::from_system()?)
+    spawn_world_with_shops(world, limits, BTreeMap::new(), SystemDice::from_system()?, None)
 }
 
 pub(crate) fn spawn_world_with_shops(
@@ -474,6 +484,7 @@ pub(crate) fn spawn_world_with_shops(
     limits: WorldLimits,
     shops: BTreeMap<String, Arc<ShopSnapshot>>,
     dice: SystemDice,
+    attacks: Option<AttackRules>,
 ) -> std::io::Result<(WorldHandle, JoinHandle<()>)> {
     let (inbox, receiver) = mpsc::unbounded_channel();
     let (active_names, names) = watch::channel(Vec::new());
@@ -502,6 +513,7 @@ pub(crate) fn spawn_world_with_shops(
         limits,
         shops,
         movements,
+        attacks: Attacks::new(attacks),
         clients: BTreeMap::new(),
         ground_items: BTreeMap::new(),
         ground_instances: BTreeMap::new(),
@@ -792,6 +804,7 @@ struct Simulation {
     limits: WorldLimits,
     shops: BTreeMap<String, Arc<ShopSnapshot>>,
     movements: Arc<MovementSlots>,
+    attacks: Attacks,
     clients: BTreeMap<PlayerId, Client>,
     ground_items: BTreeMap<u128, [u8; 7]>,
     ground_instances: BTreeMap<u128, ground::GroundInstance>,
@@ -939,6 +952,7 @@ impl Simulation {
                 player_index,
                 facing,
             } => self.queue_movement(player, Movement::Turn(facing), Some(player_index)),
+            ToWorld::Attack(request) => self.queue_attack(request),
             ToWorld::EquipmentChanged { player, change } => self.change_equipment(player, change),
             ToWorld::Ground(command) => self.handle_ground(command),
             ToWorld::Trade(command) => self.handle_trade(command),
@@ -1260,6 +1274,12 @@ impl Simulation {
         self.pending.entry(player).or_default().push_back(movement);
     }
 
+    /// The target is bound on arrival, before the turns that may replace the monster.
+    fn queue_attack(&mut self, request: AttackRequest) {
+        let swing = Swing::admit(&self.world, &request);
+        self.queue_movement(request.player, Movement::Attack(swing), Some(request.player_index));
+    }
+
     fn enter(
         &mut self,
         arrival: Arrival,
@@ -1445,6 +1465,7 @@ impl Simulation {
         self.send_facts(facts, None);
         self.movements.disconnect(player);
         self.clients.remove(&player);
+        self.attacks.forget(player);
         self.pending.remove(&player);
     }
 
@@ -1481,8 +1502,15 @@ impl Simulation {
             self.movements.release(player, count);
             for movement in movements.drain(..count) {
                 let mut facts = Vec::new();
+                let actor = Actor {
+                    player,
+                    now: self.now,
+                    combat: self.clients.get(&player).and_then(|client| client.combat.as_ref()),
+                    dice: &mut self.dice,
+                    attacks: &mut self.attacks,
+                };
                 closed_interactions
-                    .extend(movement::apply(&mut self.world, player, movement, self.now, &mut facts).then_some(player));
+                    .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
                 collect_npc_losses(&facts, &mut lost_npcs);
                 deliveries.queue(&self.world, facts, None);
             }
@@ -1494,6 +1522,13 @@ impl Simulation {
         for player in closed_interactions {
             self.clear_npc_interaction(player);
         }
+        self.forget_lost_npcs(lost_npcs);
+        let finished = Instant::now();
+        self.completion.send_replace((finished, Some(finished - started)));
+        self.turns.fetch_add(1, Ordering::Release);
+    }
+
+    fn forget_lost_npcs(&mut self, lost_npcs: Vec<(PlayerId, Vec<u16>)>) {
         for (player, keys) in lost_npcs {
             if let Some(Client {
                 attachment: Attachment::Online(connection),
@@ -1507,9 +1542,6 @@ impl Simulation {
                 connection.interaction = None;
             }
         }
-        let finished = Instant::now();
-        self.completion.send_replace((finished, Some(finished - started)));
-        self.turns.fetch_add(1, Ordering::Release);
     }
 
     fn publish_presence(&self) {

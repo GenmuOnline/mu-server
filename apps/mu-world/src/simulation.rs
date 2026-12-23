@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::dice::SystemDice;
 use crate::profile::items::{Item, inventory_bytes};
 use crate::world_thread::shop::ShopSnapshot;
-use crate::world_thread::{ToWorld, WorldHandle, WorldLimits, spawn_world_with_shops};
+use crate::world_thread::{AttackRules, ToWorld, WorldHandle, WorldLimits, spawn_world_with_shops};
 use protocol::profiles::custom_1_02_09::game::{ContainerItems, ContainerItemsItem};
 
 pub(super) struct Simulation {
@@ -32,7 +32,8 @@ impl Simulation {
             trade_invite_duration: Duration::from_secs(config.limits.trade_invite_seconds.get()),
         };
         let shops = shop_packets(generation)?;
-        let (handle, thread) = spawn_world_with_shops(world, limits, shops, dice)?;
+        let attacks = attack_rules(generation);
+        let (handle, thread) = spawn_world_with_shops(world, limits, shops, dice, attacks)?;
         let turn_milliseconds = config.limits.turn_milliseconds.get();
         let every = Duration::from_millis(turn_milliseconds);
         let watchdog_seconds = config.supervision.watchdog_seconds.get();
@@ -104,6 +105,15 @@ fn populated_world(config: &Config, generation: &mut Generation, dice: &mut Syst
         );
     }
     Ok(world)
+}
+
+/// Loading the generation already requires both tables of the game profile.
+fn attack_rules(generation: &Generation) -> Option<AttackRules> {
+    let rules = generation.game_rules();
+    Some(AttackRules {
+        speed: rules.attack_speed?,
+        reach: rules.attack_reach?,
+    })
 }
 
 async fn tick(world: WorldHandle, every: Duration) {

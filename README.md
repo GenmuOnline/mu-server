@@ -68,6 +68,8 @@ let world = game::World::with_visibility(generation.maps, generation.visibility_
 | `[class.combat]` | Generation, per class | Combat coefficients: damage and agility divisors, dual-weapon share and armor set slots. A class without it cannot calculate combat attributes. The minimum damage divisor cannot be below the maximum one, `dual_wield_percent` is from 1 to 100, and `set_first_slot` is 2 or 3. Maximum health, mana and AG stop at 65,535, the largest value their packets carry |
 | `resistance` | Generation, per item | Ice, poison, lightning and fire resistance per upgrade level of rings and pendants. Defaults to zero |
 | `start_map`, `start_cell` | Class | Set both together. The cell must be walkable on that map |
+| `[attack_speed]` | Generation, profile, server | Required at world startup. In `observe`, excess swings land and are counted. In `limit`, swings without credit are dropped. `credits` stores 1 or 2 swings. The interval is `base_interval_milliseconds` minus `milliseconds_per_speed` per point of speed, down to `minimum_interval_milliseconds`. |
+| `[attack_reach]` | Generation, profile, server | How far a basic attack reaches, a straight line in tenths of a cell: `hand_tenths`, `spear_tenths` and `bow_tenths` (bows and crossbows). Each value can be overridden alone and a partial table is rejected. `mu-world` does not start without this table and `[attack_speed]` |
 
 Two players walking in parallel just outside each other's view keep their distance. With `simultaneous` they stay out of view. With `sequential` they can briefly see each other if the trailing player moves first. Both modes process different step times separately.
 
