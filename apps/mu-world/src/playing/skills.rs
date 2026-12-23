@@ -27,7 +27,7 @@ impl SkillRules {
                 number: skill.number,
                 level: skill.level,
             });
-            if !restored {
+            if restored != game::skills::Restored::Listed {
                 warn!(?skill, "a saved skill has no place in the list");
             }
         }

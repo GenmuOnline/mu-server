@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use game::ClassKey;
 use game::inventory::equipment::EquipmentItem;
 use game::items::{ClassRequirement, ItemDefinition, ItemInstance, ItemKey, OptionKind};
-use game::skills::{SkillBook, SkillCatalog, SkillChange, SkillEffect, SkillKind, SkillPlace, worn_skills};
+use game::skills::{
+    Restored, SkillBook, SkillCatalog, SkillCatalogError, SkillChange, SkillEffect, SkillKind, SkillPlace, worn_skills,
+};
 
 const ENERGY_BALL: u8 = 17;
 const CYCLONE: u8 = 22;
@@ -22,6 +24,7 @@ fn kind(key: &str, number: u8) -> SkillKind {
             promoted: false,
         }],
         effect: SkillEffect::Targeted,
+        equipment_only: false,
     }
 }
 
@@ -92,6 +95,19 @@ fn a_worn_item_with_the_skill_option_gives_its_skill_at_the_items_level() {
     assert_eq!(worn(&without), []);
 }
 
+// 1.02i removes the skill only when the item leaves its slot.
+#[test]
+fn a_worn_out_weapon_still_gives_its_skill() {
+    let definition = bow_definition();
+    let mut worn_out = bow(3, BTreeMap::from([(OptionKind::Skill, 1)]));
+    worn_out.durability = 0;
+    let skills = worn_skills(&[Some(EquipmentItem {
+        definition: &definition,
+        instance: &worn_out,
+    })]);
+    assert_eq!(skills, [(CYCLONE, 3)]);
+}
+
 #[test]
 fn equipment_cannot_give_a_skill_the_class_cannot_hold() {
     let mut book = SkillBook::new(20, BTreeSet::from([ENERGY_BALL]));
@@ -102,8 +118,14 @@ fn equipment_cannot_give_a_skill_the_class_cannot_hold() {
 fn a_skill_number_or_key_cannot_repeat_in_the_catalog() {
     let mut catalog = SkillCatalog::default();
     catalog.insert(kind("energy_ball", ENERGY_BALL)).unwrap();
-    assert!(catalog.insert(kind("other", ENERGY_BALL)).is_err());
-    assert!(catalog.insert(kind("energy_ball", 4)).is_err());
+    assert_eq!(
+        catalog.insert(kind("other", ENERGY_BALL)),
+        Err(SkillCatalogError::DuplicateNumber(ENERGY_BALL))
+    );
+    assert_eq!(
+        catalog.insert(kind("energy_ball", 4)),
+        Err(SkillCatalogError::DuplicateKey("energy_ball".to_owned()))
+    );
 }
 
 #[test]
@@ -156,7 +178,26 @@ fn a_learned_skill_stays_when_a_weapon_that_gives_it_comes_off() {
 #[test]
 fn two_weapons_with_one_skill_give_it_once() {
     let mut book = book();
-    assert_eq!(book.equip(&[(CYCLONE, 0), (CYCLONE, 5)]).len(), 1);
+    assert_eq!(
+        book.equip(&[(CYCLONE, 0), (CYCLONE, 5)]),
+        [SkillChange::Added(place(0, CYCLONE, 0))]
+    );
+}
+
+#[test]
+fn the_first_weapon_sets_the_level_whatever_was_worn_before() {
+    let mut fresh = book();
+    fresh.equip(&[(CYCLONE, 0), (CYCLONE, 5)]);
+    let mut changed = book();
+    changed.equip(&[(CYCLONE, 5)]);
+    assert_eq!(
+        changed.equip(&[(CYCLONE, 0), (CYCLONE, 5)]),
+        [
+            SkillChange::Removed(place(0, CYCLONE, 5)),
+            SkillChange::Added(place(0, CYCLONE, 0))
+        ]
+    );
+    assert_eq!(changed.listed(), fresh.listed());
 }
 
 #[test]
@@ -183,4 +224,34 @@ fn a_known_skill_is_not_learned_twice() {
     let mut book = book();
     book.learn(ENERGY_BALL, 0);
     assert_eq!(book.learn(ENERGY_BALL, 0), None);
+}
+
+#[test]
+fn a_skill_the_class_cannot_use_is_not_learned() {
+    let mut book = SkillBook::new(20, BTreeSet::from([ENERGY_BALL]));
+    assert_eq!(book.learn(CYCLONE, 0), None);
+    assert_eq!(book.learn(ENERGY_BALL, 0), Some(place(0, ENERGY_BALL, 0)));
+}
+
+#[test]
+fn an_equipment_only_skill_is_never_learned() {
+    let mut book = book().with_equipment_only(BTreeSet::from([CYCLONE]));
+    assert_eq!(book.learn(CYCLONE, 0), None);
+    assert_eq!(book.restore(place(0, CYCLONE, 0)), Restored::EquipmentOnly);
+    assert_eq!(book.listed(), []);
+    // The saved row keeps its place, and the worn item still gives the skill.
+    assert_eq!(book.equip(&[(CYCLONE, 2)]), [SkillChange::Added(place(1, CYCLONE, 2))]);
+    book.equip(&[]);
+    assert_eq!(book.listed(), []);
+}
+
+#[test]
+fn a_saved_skill_says_why_it_is_not_listed() {
+    let mut book = book();
+    assert_eq!(book.restore(place(20, ENERGY_BALL, 0)), Restored::NoPlace);
+    assert_eq!(book.restore(place(0, ENERGY_BALL, 32)), Restored::LevelTooHigh);
+    assert_eq!(book.restore(place(1, 41, 0)), Restored::OfAnotherClass);
+    assert_eq!(book.restore(place(2, CYCLONE, 31)), Restored::Listed);
+    assert_eq!(book.listed(), [place(2, CYCLONE, 31)]);
+    assert_eq!(book.learn(100, 0), Some(place(3, 100, 0)));
 }

@@ -8,6 +8,9 @@ use crate::ClassKey;
 use crate::inventory::equipment::EquipmentItem;
 use crate::items::{ClassRequirement, OptionKind};
 
+/// The highest level a skill can have: F3 11 packs it in five bits.
+pub const HIGHEST_SKILL_LEVEL: u8 = 31;
+
 /// How a skill acts once cast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkillEffect {
@@ -24,7 +27,7 @@ pub struct SkillKind {
     pub key: String,
     /// Number the client knows it by.
     pub number: u8,
-    /// Level required to learn it.
+    /// The skill table's level column, from which the energy requirement derives.
     pub required_level: u16,
     /// Base damage.
     pub damage: u16,
@@ -38,6 +41,8 @@ pub struct SkillKind {
     pub classes: Vec<ClassRequirement>,
     /// How it acts.
     pub effect: SkillEffect,
+    /// Only a worn item gives it, so it is never learned.
+    pub equipment_only: bool,
 }
 
 impl SkillKind {
@@ -98,9 +103,18 @@ impl SkillCatalog {
             .map(|skill| skill.number)
             .collect()
     }
+
+    /// Numbers of the skills only a worn item gives.
+    pub fn equipment_only(&self) -> BTreeSet<u8> {
+        self.skills
+            .values()
+            .filter(|skill| skill.equipment_only)
+            .map(|skill| skill.number)
+            .collect()
+    }
 }
 
-/// Number and level of each skill the worn items give.
+/// Number and level of each skill the worn items give; as in 1.02i, durability does not matter.
 pub fn worn_skills(worn: &[Option<EquipmentItem<'_>>]) -> Vec<(u8, u8)> {
     worn.iter()
         .flatten()
@@ -129,11 +143,27 @@ pub enum SkillChange {
     Removed(SkillPlace),
 }
 
+/// What became of a saved skill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restored {
+    /// The character sees it.
+    Listed,
+    /// Kept in its place and hidden.
+    OfAnotherClass,
+    /// Kept in its place and hidden.
+    EquipmentOnly,
+    /// Kept in its place and hidden.
+    LevelTooHigh,
+    /// Its place or number is taken or out of range, so the book leaves it out.
+    NoPlace,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Origin {
     Learned,
-    // Saved, but the character's class cannot use it.
-    Unusable,
+    // Saved, but not shown; only another class's skill blocks its number.
+    OfAnotherClass,
+    Unreadable,
     Equipment,
 }
 
@@ -150,6 +180,7 @@ pub struct SkillBook {
     places: u8,
     // What the character's class can use.
     usable: BTreeSet<u8>,
+    equipment_only: BTreeSet<u8>,
     entries: BTreeMap<u8, Entry>,
 }
 
@@ -159,44 +190,64 @@ impl SkillBook {
         Self {
             places,
             usable,
+            equipment_only: BTreeSet::new(),
             entries: BTreeMap::new(),
         }
     }
 
-    /// Puts a saved skill back; false when its place or number is taken or out of range.
-    pub fn restore(&mut self, saved: SkillPlace) -> bool {
-        if saved.position >= self.places || self.entries.contains_key(&saved.position) || self.holds(saved.number) {
-            return false;
-        }
-        let origin = if self.usable.contains(&saved.number) {
-            Origin::Learned
-        } else {
-            Origin::Unusable
-        };
-        self.entries.insert(saved.position, Entry::new(saved, origin));
-        true
+    /// Names the skills only a worn item gives.
+    pub fn with_equipment_only(mut self, numbers: BTreeSet<u8>) -> Self {
+        self.equipment_only = numbers;
+        self
     }
 
-    /// Takes the first free place for a new skill; nothing when known or full.
+    /// Puts a saved skill back in its place, listed only when the character may have it.
+    pub fn restore(&mut self, saved: SkillPlace) -> Restored {
+        if saved.position >= self.places || self.entries.contains_key(&saved.position) || self.holds(saved.number) {
+            return Restored::NoPlace;
+        }
+        let (restored, origin) = if saved.level > HIGHEST_SKILL_LEVEL {
+            (Restored::LevelTooHigh, Origin::Unreadable)
+        } else if self.equipment_only.contains(&saved.number) {
+            (Restored::EquipmentOnly, Origin::Unreadable)
+        } else if !self.usable.contains(&saved.number) {
+            (Restored::OfAnotherClass, Origin::OfAnotherClass)
+        } else {
+            (Restored::Listed, Origin::Learned)
+        };
+        self.entries.insert(saved.position, Entry::new(saved, origin));
+        restored
+    }
+
+    /// Takes the first free place for a new skill; nothing when it cannot be learned or the list is full.
     pub fn learn(&mut self, number: u8, level: u8) -> Option<SkillPlace> {
+        let learnable = self.usable.contains(&number) && !self.equipment_only.contains(&number);
+        if !learnable || level > HIGHEST_SKILL_LEVEL {
+            return None;
+        }
         self.add(number, level, Origin::Learned)
     }
 
     /// Makes the equipment's skills match what is worn, given as number and level.
     pub fn equip(&mut self, worn: &[(u8, u8)]) -> Vec<SkillChange> {
+        // The first piece that gives a skill sets its level, whatever was worn before.
+        let mut wanted: Vec<(u8, u8)> = Vec::with_capacity(worn.len());
+        for &(number, level) in worn {
+            if self.usable.contains(&number) && wanted.iter().all(|&(kept, _)| kept != number) {
+                wanted.push((number, level));
+            }
+        }
         let dropped: Vec<SkillPlace> = self
             .granted()
             .into_iter()
-            .filter(|held| !worn.contains(&(held.number, held.level)))
+            .filter(|held| !wanted.contains(&(held.number, held.level)))
             .collect();
         for held in &dropped {
             self.entries.remove(&held.position);
         }
         let mut changes: Vec<SkillChange> = dropped.into_iter().map(SkillChange::Removed).collect();
-        for &(number, level) in worn {
-            if self.usable.contains(&number)
-                && let Some(added) = self.add(number, level, Origin::Equipment)
-            {
+        for (number, level) in wanted {
+            if let Some(added) = self.add(number, level, Origin::Equipment) {
                 changes.push(SkillChange::Added(added));
             }
         }
@@ -205,7 +256,7 @@ impl SkillBook {
 
     /// Every skill the player sees, in place order.
     pub fn listed(&self) -> Vec<SkillPlace> {
-        self.places_from(|origin| origin != Origin::Unusable)
+        self.places_from(|origin| matches!(origin, Origin::Learned | Origin::Equipment))
     }
 
     /// The skills the equipment gives, in place order.
@@ -222,7 +273,9 @@ impl SkillBook {
     }
 
     fn holds(&self, number: u8) -> bool {
-        self.entries.values().any(|entry| entry.number == number)
+        self.entries
+            .values()
+            .any(|entry| entry.number == number && entry.origin != Origin::Unreadable)
     }
 
     fn add(&mut self, number: u8, level: u8, origin: Origin) -> Option<SkillPlace> {

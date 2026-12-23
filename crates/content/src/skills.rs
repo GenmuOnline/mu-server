@@ -82,6 +82,7 @@ impl SkillRecord {
             ag: self.ag,
             range: self.range,
             classes: requirements::resolve(source, classes, &self.classes)?,
+            equipment_only: false,
             effect: match self.effect {
                 EffectRecord::Targeted => SkillEffect::Targeted,
                 EffectRecord::Area => SkillEffect::Area,
