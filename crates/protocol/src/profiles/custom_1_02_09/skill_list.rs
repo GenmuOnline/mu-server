@@ -22,7 +22,7 @@ pub struct ListedSkill {
 pub enum SkillList {
     Full(Vec<ListedSkill>),
     Added(ListedSkill),
-    Removed { position: u8, skill: u8 },
+    Removed(ListedSkill),
 }
 
 impl SkillList {
@@ -36,7 +36,7 @@ impl SkillList {
                 }
             }
             Self::Added(listed) => body.extend([ADDED, listed.position, listed.skill, level_byte(listed)?]),
-            Self::Removed { position, skill } => body.extend([REMOVED, *position, *skill, 0]),
+            Self::Removed(listed) => body.extend([REMOVED, listed.position, listed.skill, level_byte(listed)?]),
         }
         Ok(Packet::short(CODE, &body)?)
     }
