@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use game::ClassKey;
 use game::inventory::equipment::{EquipmentItem, Wearer};
 use game::items::{ClassRequirement, ClientItem, ItemDefinition, ItemInstance, ItemKey, Requirements};
-use game::skills::{LearningRefusal, SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace, plan_learning};
+use game::skills::{
+    LearningRefusal, Restored, SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace, plan_learning,
+};
 
 const FIRE_BALL: u8 = 4;
 
@@ -14,7 +16,7 @@ fn class(key: &str) -> ClassRequirement {
     }
 }
 
-/// Fire Ball as the season declares it: level 5 and 40 energy.
+/// Fire Ball as the season declares it: its table says level 5 and it asks 40 energy.
 fn catalog() -> SkillCatalog {
     let mut catalog = SkillCatalog::default();
     let fire_ball = SkillKind {
@@ -70,12 +72,14 @@ fn scroll() -> ItemDefinition {
 
 struct Student {
     class: ClassKey,
+    promoted: bool,
     stats: Requirements,
 }
 
 fn wizard() -> Student {
     Student {
         class: ClassKey("dark_wizard".to_owned()),
+        promoted: false,
         stats: Requirements {
             level: 5,
             energy: 40,
@@ -85,24 +89,25 @@ fn wizard() -> Student {
 }
 
 fn study(item: &ItemDefinition, student: &Student, book: &SkillBook) -> Result<SkillPlace, LearningRefusal> {
-    study_from(&catalog(), item, student, book)
+    study_from(&catalog(), 0, item, student, book)
 }
 
 fn study_from(
     skills: &SkillCatalog,
+    upgrade: u8,
     item: &ItemDefinition,
     student: &Student,
     book: &SkillBook,
 ) -> Result<SkillPlace, LearningRefusal> {
     let instance = ItemInstance {
         definition: item.key.clone(),
-        level: 0,
+        level: upgrade,
         durability: 1,
         options: BTreeMap::new(),
     };
     let wearer = Wearer {
         class: &student.class,
-        promoted: false,
+        promoted: student.promoted,
         stats: student.stats,
     };
     let held = EquipmentItem {
@@ -150,13 +155,28 @@ fn a_class_the_item_does_not_admit_cannot_learn_from_it() {
 }
 
 #[test]
-fn learning_asks_for_the_level_of_the_skill() {
+fn fire_ball_asks_for_no_level() {
     let mut student = wizard();
-    student.stats.level = 4;
+    student.stats.level = 1;
 
     let outcome = study(&scroll(), &student, &new_book());
 
-    assert_eq!(outcome, Err(LearningRefusal::LevelTooLow));
+    assert_eq!(outcome, Ok(place(0, FIRE_BALL)));
+}
+
+#[test]
+fn learning_asks_for_the_level_of_the_item() {
+    let mut orb = scroll();
+    orb.requirements.level = 80;
+    let mut student = wizard();
+
+    student.stats.level = 79;
+    let below = study(&orb, &student, &new_book());
+    student.stats.level = 80;
+    let at_level = study(&orb, &student, &new_book());
+
+    assert_eq!(below, Err(LearningRefusal::LevelTooLow));
+    assert_eq!(at_level, Ok(place(0, FIRE_BALL)));
 }
 
 #[test]
@@ -169,25 +189,86 @@ fn learning_asks_for_the_energy_of_the_skill() {
     assert_eq!(outcome, Err(LearningRefusal::NotEnoughEnergy));
 }
 
+/// Strength and agility at item level 60: coefficient x 60 / 100 x 3 + 20.
+fn heavy(strength: u16, agility: u16) -> ItemDefinition {
+    let mut item = scroll();
+    item.base_level = 60;
+    item.requirements = Requirements {
+        strength,
+        agility,
+        ..Requirements::default()
+    };
+    item
+}
+
 #[test]
-fn learning_asks_for_the_strength_and_agility_of_the_item() {
-    for requirements in [
-        Requirements {
-            strength: 10,
-            ..Requirements::default()
-        },
-        Requirements {
-            agility: 10,
-            ..Requirements::default()
-        },
-    ] {
-        let mut item = scroll();
-        item.requirements = requirements;
+fn learning_asks_for_the_strength_of_the_item() {
+    let item = heavy(320, 0);
+    let mut student = wizard();
 
-        let outcome = study(&item, &wizard(), &new_book());
+    student.stats.strength = 595;
+    let below = study(&item, &student, &new_book());
+    student.stats.strength = 596;
+    let enough = study(&item, &student, &new_book());
 
-        assert_eq!(outcome, Err(LearningRefusal::NotStrongEnough));
-    }
+    assert_eq!(below, Err(LearningRefusal::NotStrongEnough));
+    assert_eq!(enough, Ok(place(0, FIRE_BALL)));
+}
+
+#[test]
+fn learning_asks_for_the_agility_of_the_item() {
+    let item = heavy(0, 100);
+    let mut student = wizard();
+
+    student.stats.agility = 199;
+    let below = study(&item, &student, &new_book());
+    student.stats.agility = 200;
+    let enough = study(&item, &student, &new_book());
+
+    assert_eq!(below, Err(LearningRefusal::NotStrongEnough));
+    assert_eq!(enough, Ok(place(0, FIRE_BALL)));
+}
+
+#[test]
+fn an_item_for_the_evolved_class_waits_for_the_promotion() {
+    let mut item = scroll();
+    item.classes = vec![ClassRequirement {
+        promoted: true,
+        ..class("dark_wizard")
+    }];
+    let mut student = wizard();
+
+    let base = study(&item, &student, &new_book());
+    student.promoted = true;
+    let evolved = study(&item, &student, &new_book());
+
+    assert_eq!(base, Err(LearningRefusal::WrongClass));
+    assert_eq!(evolved, Ok(place(0, FIRE_BALL)));
+}
+
+#[test]
+fn an_item_the_catalog_cannot_describe_is_refused() {
+    let mut item = scroll();
+    item.max_level = 0;
+    let mut book = new_book();
+
+    let outcome = study_from(&catalog(), 1, &item, &wizard(), &book);
+
+    assert!(matches!(outcome, Err(LearningRefusal::InvalidItem(_))), "{outcome:?}");
+    assert!(book.learn(FIRE_BALL, 0).is_some());
+}
+
+#[test]
+fn the_planned_place_is_the_one_the_list_takes() {
+    let mut book = new_book();
+    book.equip(&[(22, 0)]);
+    let planned = study(&scroll(), &wizard(), &book).expect("the wizard meets everything");
+
+    // The weapon comes off while the learning is being saved.
+    book.equip(&[]);
+    assert_eq!(book.restore(planned), Restored::Listed);
+
+    assert_eq!(book.listed(), [place(1, FIRE_BALL)]);
 }
 
 #[test]
@@ -225,7 +306,7 @@ fn a_skill_only_equipment_gives_is_never_learned() {
     from_equipment.equipment_only = true;
     assert_eq!(skills.insert(from_equipment), Ok(()));
 
-    let outcome = study_from(&skills, &scroll(), &wizard(), &new_book());
+    let outcome = study_from(&skills, 0, &scroll(), &wizard(), &new_book());
 
     assert_eq!(outcome, Err(LearningRefusal::NotTeaching));
 }

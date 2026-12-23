@@ -15,8 +15,8 @@ pub enum LearningRefusal {
     /// The item or the skill does not admit the class.
     #[error("character class cannot learn the skill")]
     WrongClass,
-    /// The character is below the level the skill asks for.
-    #[error("character level is below the skill's")]
+    /// The character is below the level the item asks for.
+    #[error("character level is below the item's")]
     LevelTooLow,
     /// The character has less energy than the skill asks for.
     #[error("character energy is below the skill's")]
@@ -35,7 +35,7 @@ pub enum LearningRefusal {
     InvalidItem(#[from] CatalogError),
 }
 
-/// Where the taught skill would go; the caller saves it before changing the list.
+/// Where the skill would go, given a live, unreserved backpack use with no window open; `restore` it once saved.
 pub fn plan_learning(
     item: EquipmentItem<'_>,
     skills: &SkillCatalog,
@@ -57,13 +57,14 @@ pub fn plan_learning(
     if !item_admits || !skill.allows(student.class) {
         return Err(LearningRefusal::WrongClass);
     }
-    if student.stats.level < skill.required_level {
+    // The client reads the level from the item's own row, before any upgrade.
+    if student.stats.level < definition.requirements.level {
         return Err(LearningRefusal::LevelTooLow);
     }
     if student.stats.energy < skill.required_energy {
         return Err(LearningRefusal::NotEnoughEnergy);
     }
-    // The item's own level and energy would turn away players the original client lets through.
+    // The item's scaled energy, 170 for Fire Ball, is far above what the client asks.
     let required = definition.requirements(item.instance)?;
     if u32::from(student.stats.strength) < required.strength || u32::from(student.stats.agility) < required.agility {
         return Err(LearningRefusal::NotStrongEnough);
