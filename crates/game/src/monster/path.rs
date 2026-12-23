@@ -16,9 +16,7 @@ const DIRECTIONS: [Direction; 8] = [
 ];
 const MAX_RETREATS: usize = 9;
 
-/// A route of at most `limit` cells, counting both ends, or nothing if the walker cannot leave.
-///
-/// It first backs out of dead ends and, failing that, returns the way up to where it gets stuck.
+/// A route of at most `limit` cells, both ends included; it may stop short of `to` where it gets stuck.
 pub fn walk(terrain: &Terrain, from: Cell, to: Cell, limit: u8) -> Option<Path> {
     let search = |retreats| {
         Search {
