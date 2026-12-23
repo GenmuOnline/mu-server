@@ -89,12 +89,30 @@ pub enum ExperienceError {
     /// The death was already resolved, or was never awaiting experience.
     #[error("death {0:?} is not awaiting experience")]
     NotAwaited(KillId),
+    /// The answer came when the death no longer accepts one.
+    #[error("death {0:?} waited too long for its experience")]
+    Expired(KillId),
+    /// The answer cannot be priced.
+    #[error(transparent)]
+    Refused(#[from] GrantError),
+    /// The host never recorded what a present recipient has grown.
+    #[error("no progress is recorded for {0:?}")]
+    MissingProgress(PlayerId),
     /// The accumulated experience of a recipient does not fit.
     #[error("the accumulated experience of {0:?} overflows")]
     ExperienceOverflow(PlayerId),
     /// The free points of a recipient do not fit.
-    #[error("the stat points of {0:?} overflow")]
-    PointsOverflow(PlayerId),
+    #[error("{points} points of level {level} do not fit on the {balance} of {player:?}")]
+    PointsOverflow {
+        /// The recipient.
+        player: PlayerId,
+        /// Level being reached.
+        level: u16,
+        /// Free points already held.
+        balance: u16,
+        /// Points that level is worth.
+        points: u16,
+    },
     /// No points are configured for a recipient's class.
     #[error("no stat points are configured for class {0:?}")]
     NoStatPoints(ClassKey),

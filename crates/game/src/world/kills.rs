@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use super::experience::Ledger;
 use super::monsters::{Monster, birth_cell};
 use super::viewport::Subject;
 use super::{Map, MapNumber, MonsterId, MonsterSighting, PlayerId, World};
@@ -236,9 +237,8 @@ impl World {
         monster.facing = sighting.facing;
         self.respawns
             .insert((self.lifecycle.respawn_deadline(now, monster.respawn), target));
-        let awaiting = self.progression.is_some().then_some(&mut self.awaiting_experience);
         facts.push(Fact::MonsterKilled(Kill {
-            id: confirm_death(&mut self.confirmed_kills, awaiting),
+            id: confirm_death(&mut self.confirmed_kills, self.experience.as_mut(), now),
             monster: target,
             number: monster.number,
             monster_level: monster.level,
@@ -264,11 +264,11 @@ impl World {
 }
 
 // Without rules nothing could ever resolve the death, so it is not kept.
-fn confirm_death(confirmed: &mut u64, awaiting_experience: Option<&mut BTreeSet<KillId>>) -> KillId {
+fn confirm_death(confirmed: &mut u64, experience: Option<&mut Ledger>, at: Duration) -> KillId {
     *confirmed += 1;
     let id = KillId(*confirmed);
-    if let Some(awaiting) = awaiting_experience {
-        awaiting.insert(id);
+    if let Some(ledger) = experience {
+        ledger.admit(id, at);
     }
     id
 }

@@ -204,9 +204,11 @@ pub enum Fact {
         /// Damage of the last blow, as this recipient is told it.
         finishing_damage: u32,
     },
-    /// The recipient reached a new level; the game refills life and mana.
+    /// A death closed because nobody answered in time about its experience.
+    ExperienceExpired(crate::KillId),
+    /// The recipient reached a new level; the host has to refill life and mana.
     LeveledUp {
-        /// The character who levelled.
+        /// The character who leveled.
         to: PlayerId,
         /// Level reached.
         level: u16,
