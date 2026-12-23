@@ -138,6 +138,17 @@ impl Vitals {
     }
 }
 
+impl Vitals {
+    /// A new level restores life and mana to their maxima without additions, and leaves AG.
+    pub fn refilled_by_level_up(self, maxima: Maxima) -> Self {
+        Self {
+            life: maxima.life.base,
+            mana: maxima.mana.base,
+            ag: self.ag,
+        }
+    }
+}
+
 /// Mana and AG that return on their own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResourceRules {

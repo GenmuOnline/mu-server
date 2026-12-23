@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
 
-use crate::{ExperienceProposal, Kill, KillId, PlayerId, ShareMode};
+use crate::{ClassKey, ExperienceProposal, Kill, KillId, PlayerId, ShareMode};
 
 /// Experience that leaves `level` behind; level zero asks for none.
 pub fn experience_to_leave(level: u16) -> u64 {
@@ -59,6 +59,37 @@ pub enum GrantError {
     /// The amount of a share does not fit.
     #[error("the experience of {0:?} overflows")]
     Overflow(PlayerId),
+}
+
+/// What a character has grown so far.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Progress {
+    /// Current level.
+    pub level: u16,
+    /// Accumulated experience.
+    pub experience: u64,
+    /// Points not yet spent on attributes.
+    pub unspent_stat_points: u16,
+}
+
+/// Largest experience a character can hold, which storage keeps as a signed column.
+pub const MAXIMUM_EXPERIENCE: u64 = i64::MAX.unsigned_abs();
+
+/// A grant was not applied, and nobody received anything.
+#[derive(Clone, Debug, Eq, Error, PartialEq)]
+pub enum ExperienceError {
+    /// The death was already resolved, or was never awaiting experience.
+    #[error("death {0:?} is not awaiting experience")]
+    NotAwaited(KillId),
+    /// The accumulated experience of a recipient does not fit.
+    #[error("the accumulated experience of {0:?} overflows")]
+    ExperienceOverflow(PlayerId),
+    /// The free points of a recipient do not fit.
+    #[error("the stat points of {0:?} overflow")]
+    PointsOverflow(PlayerId),
+    /// No points are configured for a recipient's class.
+    #[error("no stat points are configured for class {0:?}")]
+    NoStatPoints(ClassKey),
 }
 
 /// The experience one player is about to receive.

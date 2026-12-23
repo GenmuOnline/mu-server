@@ -6,6 +6,7 @@ use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 use thiserror::Error;
 
 mod combat;
+mod experience;
 mod hunting;
 mod kills;
 mod monsters;
@@ -143,6 +144,9 @@ pub struct World {
     lifecycle: crate::LifecycleRules,
     kill_rates: KillRates,
     confirmed_kills: u64,
+    progression: Option<crate::ProgressionRules>,
+    /// Deaths whose experience has been neither granted nor given up.
+    awaiting_experience: BTreeSet<KillId>,
 }
 
 impl World {
@@ -168,6 +172,8 @@ impl World {
             lifecycle,
             kill_rates: KillRates::NEUTRAL,
             confirmed_kills: 0,
+            progression: None,
+            awaiting_experience: BTreeSet::new(),
         }
     }
 
@@ -265,6 +271,7 @@ impl World {
                 fallen: false,
                 game_master: false,
                 last_swing: None,
+                progress: None,
             },
             facts,
         );
@@ -533,6 +540,7 @@ struct Player {
     last_swing: Option<Duration>,
     fallen: bool,
     game_master: bool,
+    progress: Option<crate::experience::Progress>,
 }
 
 struct Map {
