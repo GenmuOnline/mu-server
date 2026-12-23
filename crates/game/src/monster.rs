@@ -3,6 +3,11 @@ use std::time::Duration;
 
 use crate::{Cell, Dice, MapNumber};
 
+mod behavior;
+pub mod path;
+
+pub use behavior::{Emotion, accepts_destination};
+
 const ROLLED_FACING: u8 = 0xFF;
 const DIRECTIONS: NonZeroU32 = NonZeroU32::MIN.saturating_add(7);
 
