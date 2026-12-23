@@ -2,13 +2,14 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use game::items::{
-    ClassRequirement, ClientItem, DurabilityRules, EquipKind, ItemCatalog, ItemDefinition, ItemKey, ItemProblem,
-    OptionKind, Requirements, Weapon,
+    ClientItem, DurabilityRules, EquipKind, ItemCatalog, ItemDefinition, ItemKey, ItemProblem, OptionKind,
+    Requirements, Weapon,
 };
 use game::skills::SkillCatalog;
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::requirements::{self, ClassRecord};
 use crate::{ClassData, ContentError, Source};
 
 const INVENTORY_EDGE: u8 = 8;
@@ -73,14 +74,6 @@ struct RequirementRecord {
     vitality: u16,
     energy: u16,
     command: u16,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ClassRecord {
-    key: String,
-    #[serde(default)]
-    promoted: bool,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -171,7 +164,7 @@ impl ItemRecord {
             durability: *self.durability.get_ref(),
             base_level: self.base_level,
             requirements: self.requirements.unwrap_or_default().into(),
-            classes: self.classes(source, classes)?,
+            classes: requirements::resolve(source, classes, &self.classes)?,
             equip,
             weapon: self.weapon(source)?,
             defense: self.defense,
@@ -206,27 +199,6 @@ impl ItemRecord {
             return Err(source.wrong(&self.client, "item identity or upgrade level exceeds the client format"));
         }
         Ok(ClientItem { group, number, level })
-    }
-
-    fn classes(&self, source: &Source, classes: &[ClassData]) -> Result<Vec<ClassRequirement>, ContentError> {
-        let mut seen = BTreeSet::new();
-        self.classes
-            .iter()
-            .map(|entry| {
-                let ClassRecord { key, promoted } = entry.get_ref();
-                if !seen.insert(key) {
-                    return Err(source.wrong(entry, format!("duplicate class {key:?}")));
-                }
-                let class = classes
-                    .iter()
-                    .find(|class| class.key.0 == *key)
-                    .ok_or_else(|| source.wrong(entry, format!("unknown class {key:?}")))?;
-                Ok(ClassRequirement {
-                    key: class.key.clone(),
-                    promoted: *promoted,
-                })
-            })
-            .collect()
     }
 
     fn weapon(&self, source: &Source) -> Result<Option<Weapon>, ContentError> {
