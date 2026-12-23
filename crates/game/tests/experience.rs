@@ -60,6 +60,27 @@ fn an_amount_too_large_to_hold_refuses_the_grant() {
     assert_eq!(granted(1e300, 1, 0, 0), Ok(0));
 }
 
+#[test]
+fn an_amount_that_storage_cannot_hold_refuses_the_grant() {
+    assert_eq!(granted(1e17, 1, 92, 0), Ok(9_200_000_000_000_000_000));
+    assert!(matches!(granted(1e17, 1, 93, 0), Err(GrantError::Overflow(_))));
+}
+
+#[test]
+fn a_rate_is_the_decimal_the_operator_wrote() {
+    assert_eq!(granted(1.2, 1, 35, 0), Ok(42));
+    assert_eq!(granted(1.2, 1, 5, 0), Ok(6));
+    assert_eq!(granted(0.29, 1, 100, 0), Ok(29));
+    assert_eq!(granted(0.7, 1, 10, 30), Ok(10));
+}
+
+#[test]
+fn a_rate_of_zero_turns_experience_off_even_with_a_vip_bonus() {
+    for rate in [0.0, -0.0] {
+        assert_eq!(granted(rate, 1, 100, 20), Ok(0), "{rate}");
+    }
+}
+
 fn refused(kill: &Kill, proposal: &ExperienceProposal) -> ProposalError {
     let Err(refusal) = validate_proposal(kill, &[], proposal) else {
         panic!("accepted {proposal:?}");
@@ -108,7 +129,11 @@ fn a_proposal_for_another_death_is_refused() {
     let (mut world, first, a, b) = duo(1.0);
     let second = kill(&mut world, 1.0, ShareMode::Individual, &[(a, 5), (b, 5)]);
     let answer = proposal(&second, &[(a, 1), (b, 1)]);
-    assert_eq!(refused(&first, &answer), ProposalError::OtherDeath);
+    let other = ProposalError::OtherDeath {
+        death: first.id,
+        answered: second.id,
+    };
+    assert_eq!(refused(&first, &answer), other);
 }
 
 #[test]
@@ -131,6 +156,30 @@ fn a_party_death_needs_its_total_and_a_share_for_each_member() {
     );
     answer.party_total = Some(24);
     assert_eq!(validate_proposal(&kill, party, &answer), Ok(()));
+
+    let mut short = proposal(&kill, &[(players[0], 14)]);
+    short.party_total = Some(24);
+    let absent = validate_proposal(&kill, party, &short);
+    assert_eq!(absent, Err(ProposalError::Missing(players[1])));
+    short.shares = proposal(&kill, &[(players[2], 14)]).shares;
+    let outsider = validate_proposal(&kill, party, &short);
+    assert_eq!(outsider, Err(ProposalError::Stranger(players[2])));
+}
+
+#[test]
+fn a_party_death_without_eligible_members_takes_a_total_of_zero_only() {
+    let (mut world, players) = arena(10, &["dark_knight"]);
+    let kill = kill(&mut world, 1.0, ShareMode::Party, &[(players[0], 10)]);
+    let mut answer = proposal(&kill, &[]);
+    assert_eq!(validate_proposal(&kill, &[], &answer), Err(ProposalError::MissingTotal));
+    answer.party_total = Some(24);
+    let refused = validate_proposal(&kill, &[], &answer);
+    assert_eq!(refused, Err(ProposalError::TotalWithoutMembers(24)));
+    answer.party_total = Some(0);
+    assert_eq!(validate_proposal(&kill, &[], &answer), Ok(()));
+    answer.shares = proposal(&kill, &[(players[0], 0)]).shares;
+    let outsider = validate_proposal(&kill, &[], &answer);
+    assert_eq!(outsider, Err(ProposalError::Stranger(players[0])));
 }
 
 #[test]
