@@ -1,6 +1,24 @@
 //! What an idle monster decides to do.
 
-use crate::{Cell, Terrain};
+use std::num::NonZeroU32;
+use std::time::Duration;
+
+use crate::{Cell, Dice, Terrain};
+
+pub(crate) const REST: Duration = Duration::from_millis(500);
+pub(crate) const NOWHERE_TO_GO: Duration = Duration::from_millis(1000);
+const DESTINATION_ATTEMPTS: usize = 10;
+
+/// The pulses and limits a world's monsters wander with.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MonsterRules {
+    /// Time between two chances to decide.
+    pub decision: Duration,
+    /// Time between two checks of the walks in progress.
+    pub path_step: Duration,
+    /// Most cells a route may hold, counting both ends.
+    pub path_nodes: u8,
+}
 
 /// Whether a monster is still tied to its birthplace.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,4 +35,40 @@ pub fn accepts_destination(terrain: &Terrain, birthplace: Cell, distance: u8, ce
     let reach = u32::from(distance) + 1;
     let near = distance > 0 && birthplace.distance_squared(cell) < reach * reach;
     (near || emotion == Emotion::Provoked) && terrain.is_open(cell)
+}
+
+/// The values that bound where an idle monster goes.
+pub(crate) struct Roaming {
+    pub(crate) birthplace: Cell,
+    pub(crate) distance: u8,
+    pub(crate) move_range: u8,
+}
+
+/// What an idle monster chose.
+pub(crate) enum Idle {
+    Rest,
+    /// It cannot move, so its previous wait stands.
+    Immobile,
+    NowhereToGo,
+    Head(Cell),
+}
+
+pub(crate) fn idle(roaming: &Roaming, at: Cell, terrain: &Terrain, dice: &mut dyn Dice) -> Idle {
+    if dice.roll(NonZeroU32::MIN.saturating_add(1)) == 0 {
+        return Idle::Rest;
+    }
+    if roaming.move_range == 0 {
+        return Idle::Immobile;
+    }
+    let range = roaming.move_range;
+    let sides = NonZeroU32::MIN.saturating_add(u32::from(range) * 2);
+    // The original keeps the low byte, so an offset past the edge of the map wraps around.
+    let mut axis = |from: u8| from.wrapping_add(dice.roll(sides).to_le_bytes()[0]).wrapping_sub(range);
+    std::iter::repeat_with(|| Cell {
+        x: axis(at.x),
+        y: axis(at.y),
+    })
+    .take(DESTINATION_ATTEMPTS)
+    .find(|&cell| accepts_destination(terrain, roaming.birthplace, roaming.distance, cell, Emotion::Calm))
+    .map_or(Idle::NowhereToGo, Idle::Head)
 }

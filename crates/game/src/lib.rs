@@ -20,7 +20,7 @@ pub use cell::{Cell, Direction};
 pub use dice::Dice;
 pub use ground::GroundIndex;
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
-pub use monster::{Attribute, Emotion, MonsterKind, Spawn, SpawnFacing, accepts_destination, path};
+pub use monster::{Attribute, Emotion, MonsterKind, MonsterRules, Spawn, SpawnFacing, accepts_destination, path};
 pub use npc::{Npc, NpcKind};
 pub use terrain::Terrain;
 pub use vault::{

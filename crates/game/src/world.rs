@@ -7,6 +7,7 @@ use thiserror::Error;
 
 mod monsters;
 mod viewport;
+mod wandering;
 
 use crate::view::Grid;
 use crate::walk::Walk;
@@ -129,6 +130,7 @@ pub struct World {
     player_maps: SlotMap<PlayerId, MapNumber>,
     npcs: BTreeMap<u16, crate::Npc>,
     monsters: SlotMap<MonsterId, monsters::Monster>,
+    wandering: Option<wandering::Wandering>,
 }
 
 impl World {
@@ -147,6 +149,7 @@ impl World {
             player_maps: SlotMap::with_key(),
             npcs: BTreeMap::new(),
             monsters: SlotMap::with_key(),
+            wandering: None,
         }
     }
 
@@ -172,6 +175,11 @@ impl World {
             self.npcs.insert(index, npc);
         }
         true
+    }
+
+    /// Sets how monsters wander; without it they stand where they were born.
+    pub fn set_monster_rules(&mut self, rules: crate::MonsterRules) {
+        self.wandering = Some(wandering::Wandering::new(rules));
     }
 
     /// Looks up a stationary NPC by its wire index.
@@ -287,11 +295,12 @@ impl World {
         }
     }
 
-    /// Advances due steps and reports visibility changes. The dice for monster wandering are not rolled yet.
-    pub fn advance(&mut self, now: Duration, _dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
+    /// Advances due steps, lets monsters in view wander and reports what players see.
+    pub fn advance(&mut self, now: Duration, dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
         for map in self.maps.values_mut() {
             map.advance(now, facts);
         }
+        self.advance_monsters(now, dice, facts);
     }
 
     /// Removes a player and notifies players who could see them.
@@ -472,6 +481,10 @@ struct Map {
     ground: GroundIndex<u128>,
     npcs: BTreeMap<u16, (Cell, u8)>,
     monsters: BTreeMap<u16, MonsterSighting>,
+    /// Players who have each monster on screen; the inverse list is too short to tell.
+    watched: BTreeMap<u16, usize>,
+    /// Monsters with steps left to take.
+    walking: BTreeSet<u16>,
     observers: BTreeMap<Subject, Vec<Option<PlayerId>>>,
     due: BTreeSet<(Duration, PlayerId)>,
     visibility_update: VisibilityUpdate,
@@ -488,6 +501,8 @@ impl Map {
             ground: GroundIndex::default(),
             npcs: BTreeMap::new(),
             monsters: BTreeMap::new(),
+            watched: BTreeMap::new(),
+            walking: BTreeSet::new(),
             observers: BTreeMap::new(),
             due: BTreeSet::new(),
             visibility_update,

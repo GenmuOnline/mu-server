@@ -142,7 +142,7 @@ impl Map {
         snapshot
     }
 
-    fn order_players(&self, players: &mut [PlayerId]) {
+    pub(super) fn order_players(&self, players: &mut [PlayerId]) {
         players.sort_unstable_by_key(|&id| (self.players[id].index, id));
     }
 
@@ -210,6 +210,9 @@ impl Map {
         if !self.players[to].view.admit(object) {
             return false;
         }
+        if let Subject::Monster(key) = object {
+            *self.watched.entry(key).or_default() += 1;
+        }
         if !matches!(object, Subject::Ground(_)) {
             let list = self.observers.entry(object).or_default();
             let capacity = if matches!(object, Subject::Monster(_)) {
@@ -227,12 +230,24 @@ impl Map {
     }
 
     fn forget(&mut self, player: PlayerId, object: Subject) {
+        if let Subject::Monster(key) = object {
+            self.unwatch(key);
+        }
         if let Some(list) = self.observers.get_mut(&object) {
             if let Some(slot) = list.iter_mut().find(|slot| **slot == Some(player)) {
                 *slot = None;
             }
             if list.iter().all(Option::is_none) {
                 self.observers.remove(&object);
+            }
+        }
+    }
+
+    fn unwatch(&mut self, key: u16) {
+        if let Some(watchers) = self.watched.get_mut(&key) {
+            *watchers -= 1;
+            if *watchers == 0 {
+                self.watched.remove(&key);
             }
         }
     }
