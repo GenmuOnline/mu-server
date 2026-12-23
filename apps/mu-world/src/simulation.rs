@@ -91,6 +91,9 @@ fn populated_world(config: &Config, generation: &mut Generation, dice: &mut Syst
     )
     .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid reward rates"))?;
     world.set_kill_rates(rates);
+    if let Some(progression) = &generation.game_rules().progression {
+        world.set_maximum_stat_value(progression.maximum_stat_value);
+    }
     let omitted = world
         .set_monsters(&generation.monsters, &generation.spawns, dice)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;

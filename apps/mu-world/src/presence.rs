@@ -21,6 +21,7 @@ pub(crate) use trade_settlement::TradeSubmission;
 pub(crate) use vault::{VaultActionGuard, VaultPlayerUnavailable};
 mod schedule;
 pub(crate) mod shop;
+mod stats;
 
 #[cfg(test)]
 mod tests;

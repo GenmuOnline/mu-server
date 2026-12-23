@@ -98,6 +98,13 @@ impl PlayerCombat {
         self
     }
 
+    /// Takes the maximums of the same character without equipment, after its attributes change.
+    pub(crate) fn rebase(&mut self, base: &CombatAttributes) {
+        self.base_life = base.max_health;
+        self.base_mana = base.max_mana;
+        self.base_ag = base.max_ag;
+    }
+
     /// Starts the recovery clock on entering the world, so that earlier time gives nothing.
     pub(crate) fn start_clock(&mut self, now: Duration) {
         if let (Resources::Still(vitals), Some(rules)) = (&self.resources, &self.rules) {

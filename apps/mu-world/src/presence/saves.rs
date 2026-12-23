@@ -3,7 +3,7 @@ use std::sync::{Arc, Once, Weak};
 use game::PlayerId;
 use storage::{
     AfterSave, CharacterCondition, CharacterPosition, CharacterSave, PositionSave, Recovery, SaveResult, SaveVersion,
-    SessionToken, StorageError, StoredCharacter,
+    SessionToken, StatPoints, StorageError, StoredCharacter,
 };
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::{Instant, sleep_until, timeout};
@@ -40,14 +40,23 @@ pub(super) struct Checkpoint {
     condition: Option<CharacterCondition>,
     pub(super) uncertain: Option<CharacterSave>,
     pub(super) gear: Option<GearAttempt>,
+    /// Spent points not yet confirmed; every save carries them until one is.
+    pub(super) unsaved_points: Option<StatPoints>,
     exit: exit::ExitState,
 }
 
 impl Checkpoint {
     /// A confirmed write of everything in `save`; what it left out stays as stored.
-    fn confirm(&mut self, version: SaveVersion, save: CharacterSave) {
+    pub(super) fn confirm(&mut self, version: SaveVersion, save: CharacterSave) {
         self.condition = save.condition.or(self.condition);
+        if save.stat_points == self.unsaved_points {
+            self.unsaved_points = None;
+        }
         self.moved(version, save.position.position);
+    }
+
+    pub(super) fn position(&self) -> CharacterPosition {
+        self.position
     }
 
     /// A confirmed write that changed only where the character is.
@@ -59,6 +68,7 @@ impl Checkpoint {
 
     fn holds(&self, save: CharacterSave) -> bool {
         self.position == save.position.position
+            && save.stat_points.is_none()
             && save.condition.is_none_or(|condition| self.condition == Some(condition))
     }
 }
@@ -126,6 +136,7 @@ impl PresenceSession {
                 condition: Some(stored_condition(character)),
                 uncertain: None,
                 gear: None,
+                unsaved_points: None,
                 exit: exit::ExitState::default(),
             }),
             stopped: stopped.clone(),
@@ -376,7 +387,7 @@ impl Presence {
                 position: sample.position,
             },
             condition: played.storable(sample.condition, periodic),
-            stat_points: None,
+            stat_points: checkpoint.unsaved_points,
         };
         let result = if periodic && checkpoint.holds(save) {
             if pending.is_some() || matches!(timing.idle, IdlePosition::Skip) {

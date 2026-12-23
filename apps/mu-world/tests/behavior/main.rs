@@ -37,6 +37,8 @@ mod presence;
 #[cfg(test)]
 mod program;
 #[cfg(test)]
+mod progress;
+#[cfg(test)]
 mod registration;
 #[cfg(test)]
 mod repair;

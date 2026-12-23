@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use content::WearSettings;
 use game::durability::{Blow, HitWear, HitWearError, WearRules, armor_blow_wear, weapon_blow_wear};
+use game::experience::Progress;
 use game::items::CatalogError;
-use game::{CombatAttributes, CountedHands, Dice, PlayerId};
+use game::{CombatAttributes, CountedHands, Dice, PlayerId, Stats};
 use protocol::Packet;
 use runtime::Outbox;
 use storage::StoredCharacter;
@@ -86,8 +87,26 @@ fn announce(outbox: &Outbox, lost: &[(u8, u8)]) {
 impl Simulation {
     pub(super) fn track_gear(&mut self, player: PlayerId, gear: GearTracking) {
         if self.clients.contains_key(&player) {
+            self.record_attributes(player, &gear.character);
             self.gear.insert(player, gear);
         }
+    }
+
+    /// What the rules of free points read, taken from the stored character.
+    fn record_attributes(&mut self, player: PlayerId, character: &StoredCharacter) {
+        let progress = Progress {
+            level: character.level,
+            experience: character.experience,
+            unspent_stat_points: character.unspent_stat_points,
+        };
+        self.world.set_progress(player, progress);
+        let stats = Stats {
+            strength: character.strength,
+            agility: character.agility,
+            vitality: character.vitality,
+            energy: character.energy,
+        };
+        self.world.set_stats(player, stats);
     }
 
     pub(super) fn wear_due_gear(&mut self) {

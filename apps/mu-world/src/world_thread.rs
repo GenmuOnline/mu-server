@@ -27,6 +27,7 @@ mod movement;
 mod relocation;
 pub(crate) mod shop;
 mod snapshot;
+pub(crate) mod stats;
 mod trade;
 mod trade_offers;
 pub(crate) mod wear;
@@ -129,6 +130,7 @@ pub enum ToWorld {
     },
     /// Items spent by their owner, and what comes of it.
     Consume(ConsumeRequest),
+    AddStatPoint(stats::StatRequest),
     Ground(GroundCommand),
     Trade(TradeCommand),
     Npc(NpcRequest),
@@ -213,6 +215,7 @@ impl ToWorld {
             Self::Attack(_) => "attack",
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Consume(_) => "item use",
+            Self::AddStatPoint(_) => "stat point",
             Self::Ground(_) => "ground interaction",
             Self::Trade(_) => "trade",
             Self::Npc(_) => "npc interaction",
@@ -1053,6 +1056,7 @@ impl Simulation {
             ToWorld::Attack(request) => self.queue_attack(request),
             ToWorld::EquipmentChanged { player, change } => self.change_equipment(player, change),
             ToWorld::Consume(request) => self.handle_consume(request),
+            ToWorld::AddStatPoint(request) => self.handle_stat_point(request),
             ToWorld::Ground(command) => self.handle_ground(command),
             ToWorld::Trade(command) => self.handle_trade(command),
             ToWorld::Npc(request) => self.npc_command(request.player, request.player_index, request.command),
