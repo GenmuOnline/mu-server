@@ -18,9 +18,9 @@ pub struct PointTier {
 pub struct LevelPoints(Vec<PointTier>);
 
 impl LevelPoints {
-    /// Requires strictly increasing levels, the first one covering level 2.
+    /// Requires strictly increasing levels from 1 on, the first one covering level 2.
     pub fn new(tiers: Vec<PointTier>) -> Option<Self> {
-        let covers_first = tiers.first().is_some_and(|tier| tier.from_level <= 2);
+        let covers_first = tiers.first().is_some_and(|tier| (1..=2).contains(&tier.from_level));
         let ordered = tiers.windows(2).all(|pair| pair[0].from_level < pair[1].from_level);
         (covers_first && ordered).then_some(Self(tiers))
     }

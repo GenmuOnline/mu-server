@@ -39,3 +39,8 @@ fn tiers_must_cover_the_first_level_up_and_increase() {
         assert_eq!(LevelPoints::new(refused.clone()), None, "{refused:?}");
     }
 }
+
+#[test]
+fn level_zero_is_not_a_level_a_tier_can_start_at() {
+    assert_eq!(LevelPoints::new(vec![tier(0, 5)]), None);
+}
