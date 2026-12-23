@@ -204,7 +204,7 @@ pub enum Fact {
         /// Damage of the last blow, as this recipient is told it.
         finishing_damage: u32,
     },
-    /// A death closed because nobody answered in time about its experience.
+    /// A death closed for waiting too long, told once whether a pulse, a blow or a late answer noticed it.
     ExperienceExpired(crate::KillId),
     /// The recipient reached a new level; the host has to refill life and mana.
     LeveledUp {

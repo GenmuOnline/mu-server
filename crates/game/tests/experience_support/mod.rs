@@ -92,6 +92,17 @@ fn monster(life: u32) -> MonsterKind {
 
 /// Each blow is one attacker and its damage; the last one must end the monster.
 pub fn kill(world: &mut World, rate: f64, mode: ShareMode, blows: &[(PlayerId, u32)]) -> Kill {
+    kill_at(world, rate, mode, blows, Duration::from_secs(1)).0
+}
+
+/// The same death struck at `now`, with everything the blows told.
+pub fn kill_at(
+    world: &mut World,
+    rate: f64,
+    mode: ShareMode,
+    blows: &[(PlayerId, u32)],
+    now: Duration,
+) -> (Kill, Vec<Fact>) {
     let Some(rates) = KillRates::new(rate, 1.0, 1.0) else {
         panic!("invalid rate {rate}");
     };
@@ -108,14 +119,14 @@ pub fn kill(world: &mut World, rate: f64, mode: ShareMode, blows: &[(PlayerId, u
             mode,
             damage,
         };
-        let struck = world.strike_monster(target, strike, Duration::from_secs(1), &mut facts);
+        let struck = world.strike_monster(target, strike, now, &mut facts);
         assert!(struck.is_ok(), "{struck:?}");
     }
-    let death = facts.into_iter().find_map(|fact| match fact {
-        Fact::MonsterKilled(kill) => Some(kill),
+    let death = facts.iter().find_map(|fact| match fact {
+        Fact::MonsterKilled(kill) => Some(kill.clone()),
         _ => None,
     });
-    death.unwrap_or_else(|| panic!("the blows did not kill"))
+    (death.unwrap_or_else(|| panic!("the blows did not kill")), facts)
 }
 
 pub fn proposal(kill: &Kill, shares: &[(PlayerId, u64)]) -> ExperienceProposal {

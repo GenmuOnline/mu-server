@@ -237,8 +237,9 @@ impl World {
         monster.facing = sighting.facing;
         self.respawns
             .insert((self.lifecycle.respawn_deadline(now, monster.respawn), target));
+        let id = confirm_death(&mut self.confirmed_kills, self.experience.as_mut(), now, facts);
         facts.push(Fact::MonsterKilled(Kill {
-            id: confirm_death(&mut self.confirmed_kills, self.experience.as_mut(), now),
+            id,
             monster: target,
             number: monster.number,
             monster_level: monster.level,
@@ -264,11 +265,11 @@ impl World {
 }
 
 // Without rules nothing could ever resolve the death, so it is not kept.
-fn confirm_death(confirmed: &mut u64, experience: Option<&mut Ledger>, at: Duration) -> KillId {
+fn confirm_death(confirmed: &mut u64, experience: Option<&mut Ledger>, at: Duration, facts: &mut Vec<Fact>) -> KillId {
     *confirmed += 1;
     let id = KillId(*confirmed);
     if let Some(ledger) = experience {
-        ledger.admit(id, at);
+        ledger.admit(id, at, facts);
     }
     id
 }
