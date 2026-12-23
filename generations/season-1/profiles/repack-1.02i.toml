@@ -10,6 +10,10 @@ access = "group"
 priority_seconds = 30
 lifetime_seconds = 60
 
+[loot.zen]
+priority_seconds = 0
+lifetime_seconds = 30
+
 [monsters]
 decision_milliseconds = 500 # How often a monster may decide, as 1.02i does.
 path_step_milliseconds = 300 # How often walks in progress are checked.
