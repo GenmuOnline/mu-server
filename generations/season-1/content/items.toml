@@ -85,6 +85,7 @@ classes = [{ key = "fairy_elf" }]
 weapon = { damage = [3, 5], attack_speed = 30 }
 max_level = 13
 options = ["skill", "luck", "additional", "excellent"]
+skill = "triple_shot"
 
 [[item]]
 key = "short_sword"

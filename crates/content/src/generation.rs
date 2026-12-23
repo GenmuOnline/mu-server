@@ -150,7 +150,7 @@ pub fn load_for_database(
     let mut classes = class_content.data(&maps)?;
     let skills = skills::load(&content, &classes)?;
     class_content.assign_starting_skills(&mut classes, (&skills.catalog, skills.places))?;
-    let items = items::load(&content.join("items.toml"), &classes, None)?;
+    let items = items::load(&content.join("items.toml"), (&classes, &skills.catalog), None)?;
     let shops = shops::load(&content, &items, &npcs)?;
     let mut rules = GameRuleLayers::default();
     rules.apply(&source, manifest.rewards, manifest.loot, &items)?;
@@ -289,7 +289,7 @@ impl Generation {
 
     /// Publish the replacement only if both starter kits and newly available loot variants are valid.
     pub fn reload_items(&mut self, file: &Path) -> Result<(), ContentError> {
-        let items = items::load(file, &self.classes, Some(&self.items))?;
+        let items = items::load(file, (&self.classes, &self.skills), Some(&self.items))?;
         let mut classes = self.classes.clone();
         rebuild_kits(&mut classes, &items)?;
         self.game_rules.loot.reload_items(&items)?;
@@ -353,7 +353,8 @@ fn season_one_has_neutral_rates_and_group_loot_before_any_overrides() -> Result<
     let content = folder.join("content");
     let maps = maps::load(&content)?;
     let classes = ClassContent::load(&content)?.data(&maps.maps)?;
-    let catalog = items::load(&content.join("items.toml"), &classes, None)?;
+    let skills = skills::load(&content, &classes)?;
+    let catalog = items::load(&content.join("items.toml"), (&classes, &skills.catalog), None)?;
     let mut layers = GameRuleLayers::default();
     layers.apply(&source, manifest.rewards, manifest.loot, &catalog)?;
     layers.apply_monsters(&source, manifest.monsters)?;
