@@ -17,21 +17,20 @@ fn class(key: &str) -> ClassRequirement {
 /// Fire Ball as the season declares it: level 5 and 40 energy.
 fn catalog() -> SkillCatalog {
     let mut catalog = SkillCatalog::default();
-    catalog
-        .insert(SkillKind {
-            key: "fire_ball".to_owned(),
-            number: FIRE_BALL,
-            required_level: 5,
-            required_energy: 40,
-            damage: 8,
-            mana: 3,
-            ag: 0,
-            range: 6,
-            classes: vec![class("dark_wizard"), class("magic_gladiator")],
-            effect: SkillEffect::Targeted,
-            equipment_only: false,
-        })
-        .unwrap();
+    let fire_ball = SkillKind {
+        key: "fire_ball".to_owned(),
+        number: FIRE_BALL,
+        required_level: 5,
+        required_energy: 40,
+        damage: 8,
+        mana: 3,
+        ag: 0,
+        range: 6,
+        classes: vec![class("dark_wizard"), class("magic_gladiator")],
+        effect: SkillEffect::Targeted,
+        equipment_only: false,
+    };
+    assert_eq!(catalog.insert(fire_ball), Ok(()));
     catalog
 }
 
