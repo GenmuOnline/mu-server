@@ -837,7 +837,7 @@ El Zen levantado se suma al saldo con su propia operación. Si el saldo resultan
 
 ### 25. Teletransportarse e invocar
 
-**Archivos.** `crates/game/src/skill/{teleport.rs,summon.rs}`. `protocols/custom-1.02.09/game/teleport.toml`.
+**Archivos.** `crates/game/src/world/teleport.rs`, `crates/game/src/skill/summon.rs`. `protocols/custom-1.02.09/game/teleport.toml`.
 
 **Interfaz.** El teletransporte usa `World::relocate` dentro de la vista y solo a una celda caminable. Una invocación es un monstruo del catálogo con dueño: lo sigue y ataca a lo que el dueño ataca. Si queda a más de 14 celdas aparece a su lado, como en `gObjMonster.cpp:1624-1640`. Desaparece cuando el dueño muere o sale del mundo.
 
