@@ -1,3 +1,6 @@
+mod contributions;
+mod life;
+
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
@@ -7,6 +10,10 @@ pub(crate) mod behavior;
 pub mod path;
 
 pub use behavior::{Emotion, MonsterRules, accepts_destination};
+pub use contributions::Contribution;
+pub(crate) use contributions::{Contributions, Moment};
+pub(crate) use life::Life;
+pub use life::LifecycleRules;
 
 const ROLLED_FACING: u8 = 0xFF;
 const DIRECTIONS: NonZeroU32 = NonZeroU32::MIN.saturating_add(7);

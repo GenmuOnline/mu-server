@@ -5,6 +5,7 @@ use std::time::Duration;
 use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 use thiserror::Error;
 
+mod kills;
 mod monsters;
 mod viewport;
 mod wandering;
@@ -12,6 +13,7 @@ mod wandering;
 use crate::view::Grid;
 use crate::walk::Walk;
 use crate::{Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate};
+pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
 use viewport::{Subject, Viewport};
 
@@ -131,6 +133,12 @@ pub struct World {
     npcs: BTreeMap<u16, crate::Npc>,
     monsters: SlotMap<MonsterId, monsters::Monster>,
     wandering: Option<wandering::Wandering>,
+    /// Dead monsters by the instant their wait must exceed.
+    respawns: BTreeSet<(Duration, MonsterId)>,
+    states: wandering::Pulse,
+    lifecycle: crate::LifecycleRules,
+    kill_rates: KillRates,
+    confirmed_kills: u64,
 }
 
 impl World {
@@ -141,6 +149,7 @@ impl World {
 
     /// Creates a world with empty maps and the selected visibility update mode.
     pub fn with_visibility(maps: BTreeMap<MapNumber, MapRules>, visibility_update: VisibilityUpdate) -> Self {
+        let lifecycle = crate::LifecycleRules::default();
         Self {
             maps: maps
                 .into_iter()
@@ -150,6 +159,11 @@ impl World {
             npcs: BTreeMap::new(),
             monsters: SlotMap::with_key(),
             wandering: None,
+            respawns: BTreeSet::new(),
+            states: wandering::Pulse::new(lifecycle.state_pulse),
+            lifecycle,
+            kill_rates: KillRates::NEUTRAL,
+            confirmed_kills: 0,
         }
     }
 
@@ -180,6 +194,12 @@ impl World {
     /// Sets how monsters wander; without it they stand where they were born.
     pub fn set_monster_rules(&mut self, rules: crate::MonsterRules) {
         self.wandering = Some(wandering::Wandering::new(rules));
+    }
+
+    /// Sets the timings of death and return; call it before the world first advances.
+    pub fn set_lifecycle_rules(&mut self, rules: crate::LifecycleRules) {
+        self.states = wandering::Pulse::new(rules.state_pulse);
+        self.lifecycle = rules;
     }
 
     /// Looks up a stationary NPC by its wire index.
@@ -296,7 +316,7 @@ impl World {
         }
     }
 
-    /// Advances due steps, lets monsters in view wander and reports what players see.
+    /// Advances due steps, brings back due monsters, lets those in view wander and reports what players see.
     pub fn advance(&mut self, now: Duration, dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
         let pulses = self.due_pulses(now);
         if let Some(beat) = pulses.step {
@@ -308,6 +328,7 @@ impl World {
         if pulses.decision {
             self.decide_monsters(now, dice, facts);
         }
+        self.respawn_monsters(now, dice, facts);
     }
 
     fn advance_players(&mut self, until: Duration, facts: &mut Vec<Fact>) {

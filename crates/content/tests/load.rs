@@ -138,7 +138,7 @@ impl Fixture {
             "[rewards.experience]\nmonster_multiplier = 1.0\n\
              [rewards.loot.monsters]\ncommon_chance_multiplier = 1.0\nzen_amount_multiplier = 1.0\n\
              [loot]\naccess = 'group'\npriority_seconds = 0\nlifetime_seconds = 60\n\
-             [monsters]\ndecision_milliseconds = 500\npath_step_milliseconds = 300\npath_nodes = 14\npath_retreats = 9\nrest_milliseconds = 500\nstuck_milliseconds = 1000\ndestination_attempts = 10\ndiagonal_percent = 130",
+             [monsters]\ndecision_milliseconds = 500\npath_step_milliseconds = 300\npath_nodes = 14\npath_retreats = 9\nrest_milliseconds = 500\nstuck_milliseconds = 1000\ndestination_attempts = 10\ndiagonal_percent = 130\nstate_pulse_milliseconds = 1000\nrespawn_grace_milliseconds = 1000\ncontribution_lapse_milliseconds = 20000\ncontribution_slots = 40\ncontribution_reach_cells = 20",
         )?;
         fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n")?;
         fixture.write(
@@ -174,6 +174,17 @@ fn reads_a_generation_from_disk() -> io::Result<()> {
     assert_eq!(generation.protocol, "example");
     assert_eq!(generation.characters.per_account, 5);
     assert_eq!(generation.maps[&MapNumber(0)].step, Duration::from_millis(100));
+    Ok(())
+}
+
+#[test]
+fn an_incomplete_death_timing_names_the_missing_setting() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let path = "profiles/fixture.toml";
+    let profile = fs::read_to_string(fixture.path().join(path))?;
+    fixture.write(path, &profile.replace("respawn_grace_milliseconds = 1000", ""))?;
+    let error = load_fixture(fixture.path()).expect_err("no respawn grace");
+    assert!(error.to_string().contains("monsters.respawn_grace_milliseconds"));
     Ok(())
 }
 

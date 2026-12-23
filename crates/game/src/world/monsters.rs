@@ -1,11 +1,14 @@
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
+use std::sync::Arc;
+use std::time::Duration;
 
 use slotmap::new_key_type;
 use thiserror::Error;
 
 use super::wandering::Routine;
-use super::{MapNumber, World};
+use super::{Map, MapNumber, World};
+use crate::monster::{Contributions, Life};
 use crate::{Cell, Dice, MonsterKind, Spawn, Terrain};
 
 /// Object numbers from 4800 on belong to players.
@@ -32,6 +35,8 @@ pub struct MonsterSighting {
     pub target: Cell,
     /// The configured byte, which may lie outside the eight directions, until a route turns it.
     pub facing: u8,
+    /// Set only in the appearance that announces a return to life; views never keep it.
+    pub newborn: bool,
 }
 
 /// A monster that found no cell to be born on.
@@ -79,14 +84,20 @@ pub enum SpawnError {
 pub(super) struct Monster {
     pub(super) map: MapNumber,
     pub(super) index: u16,
-    life: NonZeroU32,
-    zone: Option<String>,
+    pub(super) number: u16,
+    pub(super) life: Life,
+    pub(super) respawn: Duration,
+    /// The spawn it returns to, shared by all its monsters.
+    pub(super) spawn: Arc<Spawn>,
     ordinal: u16,
     pub(super) routine: Routine,
+    /// Direction byte kept while dead.
+    pub(super) facing: u8,
+    pub(super) contributions: Contributions,
 }
 
 struct Birth<'a> {
-    spawn: &'a Spawn,
+    spawn: &'a Arc<Spawn>,
     kind: &'a MonsterKind,
     ordinal: u16,
     index: u16,
@@ -103,6 +114,7 @@ impl World {
     ) -> Result<Vec<OmittedBirth>, SpawnError> {
         let rows = self.checked_rows(kinds, spawns)?;
         self.monsters.clear();
+        self.respawns.clear();
         for map in self.maps.values_mut() {
             map.monsters.clear();
             map.walking.clear();
@@ -114,9 +126,10 @@ impl World {
         let mut indexes = (1_u16..).skip(self.npcs.len());
         for (row, (spawn, kind)) in (1..).zip(rows) {
             let facings: Vec<u8> = spawn.birth_facings(dice).collect();
+            let spawn = Arc::new(spawn.clone());
             for ((ordinal, facing), index) in (1..).zip(facings).zip(indexes.by_ref()) {
                 let birth = Birth {
-                    spawn,
+                    spawn: &spawn,
                     kind,
                     ordinal,
                     index,
@@ -131,13 +144,13 @@ impl World {
 
     /// Maximum life the monster was born with.
     pub fn monster_life(&self, monster: MonsterId) -> Option<NonZeroU32> {
-        Some(self.monsters.get(monster)?.life)
+        Some(self.monsters.get(monster)?.life.max())
     }
 
     /// The key of the monster's spawn, if it has one, and the monster's position within it, from 1.
     pub fn monster_zone(&self, monster: MonsterId) -> Option<(Option<&str>, u16)> {
         let monster = self.monsters.get(monster)?;
-        Some((monster.zone.as_deref(), monster.ordinal))
+        Some((monster.spawn.id.as_deref(), monster.ordinal))
     }
 
     fn checked_rows<'a>(
@@ -197,29 +210,37 @@ impl World {
         let monster = self.monsters.insert(Monster {
             map: birth.spawn.map,
             index: birth.index,
-            life: birth.spawn.life(birth.kind),
-            zone: birth.spawn.id.clone(),
+            number: birth.kind.number,
+            life: Life::full(birth.spawn.life(birth.kind)),
+            respawn: birth.spawn.respawn(birth.kind),
+            spawn: Arc::clone(birth.spawn),
             ordinal: birth.ordinal,
             routine: Routine::new(birth.spawn, birth.kind, cell),
+            facing: birth.facing,
+            contributions: Contributions::default(),
         });
-        map.monster_grid.insert(cell, birth.index);
-        map.monsters.insert(
-            birth.index,
-            MonsterSighting {
-                monster,
-                index: birth.index,
-                number: birth.kind.number,
-                cell,
-                target: cell,
-                facing: birth.facing,
-            },
-        );
+        map.place_monster(MonsterSighting {
+            monster,
+            index: birth.index,
+            number: birth.kind.number,
+            cell,
+            target: cell,
+            facing: birth.facing,
+            newborn: false,
+        });
         true
     }
 }
 
+impl Map {
+    pub(super) fn place_monster(&mut self, sighting: MonsterSighting) {
+        self.monster_grid.insert(sighting.cell, sighting.index);
+        self.monsters.insert(sighting.index, sighting);
+    }
+}
+
 /// A point is tried once without rolling. An area rolls both axes for every attempt.
-fn birth_cell(spawn: &Spawn, terrain: &Terrain, dice: &mut dyn Dice) -> Option<Cell> {
+pub(super) fn birth_cell(spawn: &Spawn, terrain: &Terrain, dice: &mut dyn Dice) -> Option<Cell> {
     if spawn.start == spawn.end {
         return Some(spawn.start).filter(|&cell| terrain.can_spawn(cell));
     }
