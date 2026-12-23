@@ -148,7 +148,7 @@ pub fn validate_proposal(kill: &Kill, party: &[PlayerId], proposal: &ExperienceP
     }
 }
 
-/// Caps each share at its level, then applies rate and VIP bonus once; any failure refuses all.
+/// Caps each share at its level, then applies the rate plus the VIP bonus once; all or nothing.
 pub fn grant(
     kill: &Kill,
     party: &[PlayerId],
@@ -179,8 +179,15 @@ pub fn grant(
     })
 }
 
-/// `base * rate * (100 + bonus) / 100` without intermediate rounding, truncated once.
+/// `base * (rate + bonus / 100)` without intermediate rounding, truncated once.
 fn scaled(base: u64, rate: f64, bonus_percent: u32) -> Option<u64> {
+    let bonus = u128::from(base).checked_mul(u128::from(bonus_percent))?;
+    let total = hundredths(base, rate)?.checked_add(bonus)?;
+    u64::try_from(total / 100).ok()
+}
+
+/// Whole hundredths of `base * rate`; dropping the rest cannot change the truncated result.
+fn hundredths(base: u64, rate: f64) -> Option<u128> {
     let bits = rate.to_bits();
     let (exponent, fraction) = ((bits >> 52) & 0x7ff, bits & ((1 << 52) - 1));
     // The rate is `mantissa * 2^(exponent - 1075)`.
@@ -188,19 +195,14 @@ fn scaled(base: u64, rate: f64, bonus_percent: u32) -> Option<u64> {
         0 => (fraction, 1),
         _ => (fraction | (1 << 52), exponent),
     };
-    let product = u128::from(base)
-        .checked_mul(u128::from(mantissa))?
-        .checked_mul(u128::from(bonus_percent) + 100)?;
+    let product = u128::from(base).checked_mul(u128::from(mantissa))?.checked_mul(100)?;
     if product == 0 {
         return Some(0);
     }
-    let exact = match exponent.checked_sub(1075) {
-        Some(up) => product.checked_mul(1_u128.checked_shl(u32::try_from(up).ok()?)?)? / 100,
-        None => (product / 100)
-            .checked_shr(u32::try_from(1075 - exponent).ok()?)
-            .unwrap_or(0),
-    };
-    u64::try_from(exact).ok()
+    match exponent.checked_sub(1075) {
+        Some(up) => product.checked_mul(1_u128.checked_shl(u32::try_from(up).ok()?)?),
+        None => Some(product.checked_shr(u32::try_from(1075 - exponent).ok()?).unwrap_or(0)),
+    }
 }
 
 #[cfg(test)]
