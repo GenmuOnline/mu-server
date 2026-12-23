@@ -6,7 +6,7 @@ const SAFE: u8 = 0x01;
 const OCCUPIED: u8 = 0x02;
 const WALL: u8 = 0x04;
 const WATER: u8 = 0x08;
-const NODES: u8 = 14;
+const LIMITS: path::Limits = path::Limits { nodes: 14, retreats: 9 };
 
 fn cell(x: u8, y: u8) -> Cell {
     Cell { x, y }
@@ -24,7 +24,11 @@ fn terrain(attributes: &[(Cell, u8)]) -> Terrain {
 
 /// Every cell the route visits, starting cell included.
 fn nodes(terrain: &Terrain, from: Cell, to: Cell) -> Option<Vec<Cell>> {
-    let route = path::walk(terrain, from, to, NODES)?;
+    nodes_within(terrain, from, to, LIMITS)
+}
+
+fn nodes_within(terrain: &Terrain, from: Cell, to: Cell, limits: path::Limits) -> Option<Vec<Cell>> {
+    let route = path::walk(terrain, from, to, limits)?;
     let mut at = route.from;
     let mut cells = vec![at];
     for direction in route.steps {
@@ -110,7 +114,7 @@ fn a_walker_crosses_a_safe_cell_on_its_way() {
 
 #[test]
 fn a_route_faces_the_way_its_last_step_goes() {
-    let route = path::walk(&corridor_with_an_obstacle(WALL), cell(10, 10), cell(14, 10), NODES);
+    let route = path::walk(&corridor_with_an_obstacle(WALL), cell(10, 10), cell(14, 10), LIMITS);
 
     assert_eq!(route.map(|route| route.facing), Some(Direction::NorthEast));
 }
@@ -204,4 +208,20 @@ fn a_walker_may_wander_as_far_as_the_limit_before_backing_out() {
             cell(15, 17),
         ])
     );
+}
+
+#[test]
+fn a_search_allowed_no_step_back_stops_where_it_first_gets_stuck() {
+    let border = (9..=16)
+        .flat_map(|x| [cell(x, 9), cell(x, 15)])
+        .chain((9..=15).flat_map(|y| [cell(9, y), cell(16, y)]));
+    let walls: Vec<_> = border
+        .chain([cell(11, 12), cell(13, 12)])
+        .map(|at| (at, WALL))
+        .collect();
+    let limits = path::Limits { retreats: 0, ..LIMITS };
+    let end = |limits| nodes_within(&terrain(&walls), cell(13, 14), cell(11, 11), limits)?.pop();
+
+    assert_eq!(end(LIMITS), Some(cell(11, 11)));
+    assert_eq!(end(limits), Some(cell(12, 13)));
 }

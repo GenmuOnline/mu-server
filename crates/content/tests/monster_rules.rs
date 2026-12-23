@@ -2,6 +2,7 @@
 
 mod support;
 
+use std::num::{NonZeroU8, NonZeroU16};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
@@ -38,6 +39,11 @@ fn the_repack_profile_wanders_at_the_original_pace() {
             decision: Duration::from_millis(500),
             path_step: Duration::from_millis(300),
             path_nodes: 14,
+            path_retreats: 9,
+            rest: Duration::from_millis(500),
+            stuck_rest: Duration::from_millis(1000),
+            destination_attempts: NonZeroU8::MIN.saturating_add(9),
+            diagonal_percent: NonZeroU16::MIN.saturating_add(129),
         }
     );
 }
@@ -52,6 +58,11 @@ fn a_world_overrides_one_monster_rule_without_changing_the_others() -> io::Resul
             decision: Duration::from_millis(750),
             path_step: Duration::from_millis(300),
             path_nodes: 14,
+            path_retreats: 9,
+            rest: Duration::from_millis(500),
+            stuck_rest: Duration::from_millis(1000),
+            destination_attempts: NonZeroU8::MIN.saturating_add(9),
+            diagonal_percent: NonZeroU16::MIN.saturating_add(129),
         }
     );
     Ok(())
@@ -75,5 +86,42 @@ fn a_route_must_be_able_to_hold_both_of_its_ends() -> io::Result<()> {
         error.contains("world.toml:2: monsters.path_nodes must be at least 2, got 1"),
         "{error}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_world_overrides_the_rests_and_search_limits() -> io::Result<()> {
+    let generation = load_with(
+        "[monsters]\npath_retreats = 0\nrest_milliseconds = 700\nstuck_milliseconds = 1400\n\
+         destination_attempts = 3\ndiagonal_percent = 100\n",
+    )?
+    .expect("valid settings");
+
+    let rules = generation.game_rules().monsters;
+
+    assert_eq!(rules.path_retreats, 0);
+    assert_eq!(
+        (rules.rest, rules.stuck_rest),
+        (Duration::from_millis(700), Duration::from_millis(1400))
+    );
+    assert_eq!(
+        (rules.destination_attempts.get(), rules.diagonal_percent.get()),
+        (3, 100)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_monster_limit_of_zero_is_rejected_where_it_is_written() -> io::Result<()> {
+    for field in [
+        "rest_milliseconds",
+        "stuck_milliseconds",
+        "destination_attempts",
+        "diagonal_percent",
+    ] {
+        let error = rejection(&format!("[monsters]\n{field} = 0\n"))?;
+
+        assert!(error.contains("world.toml:2: "), "{error}");
+    }
     Ok(())
 }

@@ -1102,6 +1102,11 @@ fn world_with_a_monster_at(cell: Cell) -> World {
         decision: Duration::from_millis(500),
         path_step: Duration::from_millis(300),
         path_nodes: 14,
+        path_retreats: 9,
+        rest: Duration::from_millis(500),
+        stuck_rest: Duration::from_millis(1000),
+        destination_attempts: std::num::NonZeroU8::MIN.saturating_add(9),
+        diagonal_percent: std::num::NonZeroU16::MIN.saturating_add(129),
     });
     world
 }

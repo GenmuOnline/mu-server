@@ -1,7 +1,7 @@
 //! How idle monsters wander, as the players around them see it.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::num::{NonZeroU16, NonZeroU32};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use game::{
@@ -62,6 +62,11 @@ fn rules() -> MonsterRules {
         decision: Duration::from_millis(500),
         path_step: Duration::from_millis(300),
         path_nodes: 14,
+        path_retreats: 9,
+        rest: Duration::from_millis(500),
+        stuck_rest: Duration::from_millis(1000),
+        destination_attempts: NonZeroU8::MIN.saturating_add(9),
+        diagonal_percent: NonZeroU16::MIN.saturating_add(129),
     }
 }
 
@@ -757,4 +762,67 @@ fn monsters_on_different_maps_roll_in_object_number_order() {
     let facts = at(&mut world, dice.walk_by(1, 0).rest(), 500);
 
     assert_eq!(facts, [walking(first, cell(181, 127), Direction::East)]);
+}
+
+fn one_monster(rules: MonsterRules, distance: u8) -> (World, PlayerId) {
+    let stage = Stage {
+        rules,
+        distance,
+        ..Stage::default()
+    };
+    let mut world = stage.world(&[(cell(180, 127), 1)]);
+    let player = enter(&mut world, cell(100, 100));
+    (world, player)
+}
+
+#[test]
+fn each_world_rests_as_long_as_its_rules_say() {
+    let patient = MonsterRules {
+        rest: Duration::from_millis(1500),
+        ..rules()
+    };
+    let (mut slow, _) = one_monster(patient, 5);
+    let (mut usual, _) = one_monster(rules(), 5);
+    let mut dice = Scripted::default();
+
+    at(&mut slow, dice.rest(), 500);
+    at(&mut usual, dice.rest(), 500);
+
+    assert_eq!(run(&mut slow, &mut dice, 550, 1950), []);
+    run(&mut usual, dice.rest().rest(), 550, 1950);
+    at(&mut slow, dice.rest(), 2000);
+}
+
+#[test]
+fn the_profile_sets_how_many_destinations_are_tried_and_how_long_it_then_waits() {
+    let hurried = MonsterRules {
+        destination_attempts: NonZeroU8::MIN.saturating_add(1),
+        stuck_rest: Duration::from_millis(2000),
+        ..rules()
+    };
+    let (mut world, _) = one_monster(hurried, 0);
+    let mut dice = Scripted::default();
+
+    at(&mut world, dice.wander().towards(1, 0).towards(1, 0), 500);
+
+    assert_eq!(run(&mut world, &mut dice, 550, 2450), []);
+    at(&mut world, dice.rest(), 2500);
+}
+
+#[test]
+fn the_profile_sets_how_much_longer_a_diagonal_step_takes() {
+    let level = MonsterRules {
+        path_step: Duration::from_millis(20),
+        diagonal_percent: NonZeroU16::MIN.saturating_add(99),
+        ..rules()
+    };
+    let (mut world, player) = one_monster(level, 5);
+    let mut dice = Scripted::default();
+    at(&mut world, dice.walk_by(1, 1), 500);
+
+    at(&mut world, &mut dice, 900);
+    assert_eq!(seen(&world, player).cell, cell(180, 127));
+    at(&mut world, &mut dice, 920);
+
+    assert_eq!(seen(&world, player).cell, cell(181, 128));
 }

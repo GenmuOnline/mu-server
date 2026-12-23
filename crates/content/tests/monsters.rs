@@ -405,7 +405,7 @@ impl Fixture {
             "[rewards.experience]\nmonster_multiplier = 1.0\n\
              [rewards.loot.monsters]\ncommon_chance_multiplier = 1.0\nzen_amount_multiplier = 1.0\n\
              [loot]\naccess = 'group'\npriority_seconds = 0\nlifetime_seconds = 60\n\
-             [monsters]\ndecision_milliseconds = 500\npath_step_milliseconds = 300\npath_nodes = 14",
+             [monsters]\ndecision_milliseconds = 500\npath_step_milliseconds = 300\npath_nodes = 14\npath_retreats = 9\nrest_milliseconds = 500\nstuck_milliseconds = 1000\ndestination_attempts = 10\ndiagonal_percent = 130",
         )?;
         fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n")?;
         fixture.write(

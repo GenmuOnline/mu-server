@@ -14,10 +14,18 @@ const DIRECTIONS: [Direction; 8] = [
     Direction::SouthWest,
     Direction::West,
 ];
-const MAX_RETREATS: usize = 9;
 
-/// A route of at most `limit` cells, both ends included; it may stop short of `to` where it gets stuck.
-pub fn walk(terrain: &Terrain, from: Cell, to: Cell, limit: u8) -> Option<Path> {
+/// What bounds a route search.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Limits {
+    /// Most cells a route may hold, counting both ends.
+    pub nodes: u8,
+    /// Most times the search may step back out of a dead end.
+    pub retreats: u8,
+}
+
+/// A route of at most `limits.nodes` cells, both ends included; it may stop short of `to` where it gets stuck.
+pub fn walk(terrain: &Terrain, from: Cell, to: Cell, limits: Limits) -> Option<Path> {
     let search = |retreats| {
         Search {
             terrain,
@@ -26,7 +34,7 @@ pub fn walk(terrain: &Terrain, from: Cell, to: Cell, limit: u8) -> Option<Path> 
             cells: Vec::new(),
             headings: Vec::new(),
         }
-        .run(from, usize::from(limit), retreats)
+        .run(from, limits, retreats)
     };
     let steps = search(true).or_else(|| search(false))?;
     let facing = *steps.last()?;
@@ -43,7 +51,8 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    fn run(mut self, from: Cell, limit: usize, may_retreat: bool) -> Option<Vec<Direction>> {
+    fn run(mut self, from: Cell, limits: Limits, may_retreat: bool) -> Option<Vec<Direction>> {
+        let limit = usize::from(limits.nodes);
         let mut at = from;
         // Only the first step looks all around.
         let mut ahead = None;
@@ -61,7 +70,7 @@ impl Search<'_> {
                 ahead = Some(DIRECTIONS.len() - 1);
                 at = self.cells.pop()?;
                 self.headings.pop();
-                (retreats < MAX_RETREATS).then_some(())?;
+                (retreats < limits.retreats).then_some(())?;
                 retreats += 1;
             } else {
                 break;

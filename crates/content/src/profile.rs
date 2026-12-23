@@ -3,7 +3,7 @@ mod loot;
 use std::fmt;
 use std::io;
 use std::marker::PhantomData;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::path::Path;
 use std::time::Duration;
 
@@ -81,6 +81,11 @@ pub(super) struct MonsterLayer {
     decision_milliseconds: Option<NonZeroU32>,
     path_step_milliseconds: Option<NonZeroU32>,
     path_nodes: Option<Spanned<u8>>,
+    path_retreats: Option<u8>,
+    rest_milliseconds: Option<NonZeroU32>,
+    stuck_milliseconds: Option<NonZeroU32>,
+    destination_attempts: Option<NonZeroU8>,
+    diagonal_percent: Option<NonZeroU16>,
 }
 
 #[derive(Deserialize)]
@@ -155,10 +160,16 @@ struct MonsterDraft {
     decision: Option<NonZeroU32>,
     path_step: Option<NonZeroU32>,
     path_nodes: Option<u8>,
+    path_retreats: Option<u8>,
+    rest: Option<NonZeroU32>,
+    stuck_rest: Option<NonZeroU32>,
+    destination_attempts: Option<NonZeroU8>,
+    diagonal_percent: Option<NonZeroU16>,
 }
 
 impl MonsterDraft {
     fn resolve(self, profile: &Source) -> Result<MonsterRules, ContentError> {
+        let absent = |field| missing(profile, field);
         let period = |value: Option<NonZeroU32>, field| {
             let milliseconds = value.ok_or_else(|| missing(profile, field))?;
             Ok::<_, ContentError>(Duration::from_millis(milliseconds.get().into()))
@@ -166,7 +177,16 @@ impl MonsterDraft {
         Ok(MonsterRules {
             decision: period(self.decision, "monsters.decision_milliseconds")?,
             path_step: period(self.path_step, "monsters.path_step_milliseconds")?,
-            path_nodes: self.path_nodes.ok_or_else(|| missing(profile, "monsters.path_nodes"))?,
+            path_nodes: self.path_nodes.ok_or_else(|| absent("monsters.path_nodes"))?,
+            path_retreats: self.path_retreats.ok_or_else(|| absent("monsters.path_retreats"))?,
+            rest: period(self.rest, "monsters.rest_milliseconds")?,
+            stuck_rest: period(self.stuck_rest, "monsters.stuck_milliseconds")?,
+            destination_attempts: self
+                .destination_attempts
+                .ok_or_else(|| absent("monsters.destination_attempts"))?,
+            diagonal_percent: self
+                .diagonal_percent
+                .ok_or_else(|| absent("monsters.diagonal_percent"))?,
         })
     }
 }
@@ -189,6 +209,11 @@ impl GameRuleLayers {
         let draft = &mut self.monsters;
         draft.decision = layer.decision_milliseconds.or(draft.decision);
         draft.path_step = layer.path_step_milliseconds.or(draft.path_step);
+        draft.path_retreats = layer.path_retreats.or(draft.path_retreats);
+        draft.rest = layer.rest_milliseconds.or(draft.rest);
+        draft.stuck_rest = layer.stuck_milliseconds.or(draft.stuck_rest);
+        draft.destination_attempts = layer.destination_attempts.or(draft.destination_attempts);
+        draft.diagonal_percent = layer.diagonal_percent.or(draft.diagonal_percent);
         if let Some(nodes) = layer.path_nodes {
             let count = *nodes.get_ref();
             // A route holds at least where it starts and where it ends.

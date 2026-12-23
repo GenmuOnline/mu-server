@@ -1,13 +1,10 @@
 //! What an idle monster decides to do.
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use crate::{Attribute, Cell, Dice, Terrain};
 
-pub(crate) const REST: Duration = Duration::from_millis(500);
-pub(crate) const NOWHERE_TO_GO: Duration = Duration::from_millis(1000);
-const DESTINATION_ATTEMPTS: usize = 10;
 const NEVER_ACTS: Attribute = Attribute(0);
 const SUMMON: Attribute = Attribute(100);
 
@@ -20,6 +17,16 @@ pub struct MonsterRules {
     pub path_step: Duration,
     /// Most cells a route may hold, counting both ends.
     pub path_nodes: u8,
+    /// Most times a route search may step back out of a dead end.
+    pub path_retreats: u8,
+    /// Wait after resting or choosing a destination.
+    pub rest: Duration,
+    /// Wait after finding no acceptable destination.
+    pub stuck_rest: Duration,
+    /// Destinations drawn before giving up.
+    pub destination_attempts: NonZeroU8,
+    /// How long a diagonal step takes, as a percentage of a straight one.
+    pub diagonal_percent: NonZeroU16,
 }
 
 /// Whether a monster is still tied to its birthplace.
@@ -56,7 +63,7 @@ pub(crate) enum Idle {
     Head(Cell),
 }
 
-pub(crate) fn idle(roaming: &Roaming, at: Cell, terrain: &Terrain, dice: &mut dyn Dice) -> Idle {
+pub(crate) fn idle(roaming: &Roaming, at: Cell, terrain: &Terrain, attempts: NonZeroU8, dice: &mut dyn Dice) -> Idle {
     if roaming.attribute == NEVER_ACTS {
         return Idle::Immobile;
     }
@@ -79,7 +86,7 @@ pub(crate) fn idle(roaming: &Roaming, at: Cell, terrain: &Terrain, dice: &mut dy
         x: axis(at.x),
         y: axis(at.y),
     })
-    .take(DESTINATION_ATTEMPTS)
+    .take(attempts.get().into())
     .find(|&cell| accepts_destination(terrain, roaming.birthplace, roaming.distance, cell, Emotion::Calm))
     .map_or(Idle::NowhereToGo, Idle::Head)
 }

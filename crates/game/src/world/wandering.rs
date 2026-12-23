@@ -1,19 +1,20 @@
 //! The two monster pulses: deciding where to go and walking there.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::num::NonZeroU16;
 use std::time::Duration;
 
 use slotmap::SlotMap;
 
 use super::monsters::Monster;
 use super::{Map, MapNumber, MonsterId, World};
-use crate::monster::behavior::{Idle, NOWHERE_TO_GO, REST, Roaming, idle};
+use crate::monster::behavior::{Idle, Roaming, idle};
 use crate::{Cell, Dice, Direction, Fact, MonsterKind, MonsterRules, PlayerId, Spawn, VisibilityUpdate, path};
 
 pub(super) struct Wandering {
     decisions: Pulse,
     steps: Pulse,
-    path_nodes: u8,
+    rules: MonsterRules,
 }
 
 impl Wandering {
@@ -21,7 +22,7 @@ impl Wandering {
         Self {
             decisions: Pulse::new(rules.decision),
             steps: Pulse::new(rules.path_step),
-            path_nodes: rules.path_nodes,
+            rules,
         }
     }
 }
@@ -37,7 +38,7 @@ pub(super) struct Beats {
 struct Turn<'a> {
     /// The moment the pulse ran, which waits and steps are measured from.
     now: Duration,
-    path_nodes: u8,
+    rules: MonsterRules,
     dice: &'a mut dyn Dice,
     facts: &'a mut Vec<Fact>,
 }
@@ -92,11 +93,15 @@ impl Routine {
     }
 
     /// The next step, once more than its interval has passed.
-    fn take_step(&mut self, now: Duration) -> Option<Direction> {
+    fn take_step(&mut self, now: Duration, diagonal_percent: NonZeroU16) -> Option<Direction> {
         let &next = self.path.front()?;
         let diagonal = next.number().is_multiple_of(2);
         let interval = if diagonal {
-            let slowed = self.move_interval.as_millis().saturating_mul(13) / 10;
+            let slowed = self
+                .move_interval
+                .as_millis()
+                .saturating_mul(diagonal_percent.get().into())
+                / 100;
             Duration::from_millis(u64::try_from(slowed).unwrap_or(u64::MAX))
         } else {
             self.move_interval
@@ -119,7 +124,7 @@ impl World {
 
     /// Only monsters on somebody's screen decide, in object number order across the maps.
     pub(super) fn decide_monsters(&mut self, now: Duration, dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
-        let Some(path_nodes) = self.wandering.as_ref().map(|wandering| wandering.path_nodes) else {
+        let Some(rules) = self.wandering.as_ref().map(|wandering| wandering.rules) else {
             return;
         };
         let watched: BTreeMap<u16, MapNumber> = self
@@ -129,7 +134,7 @@ impl World {
             .collect();
         let mut turn = Turn {
             now,
-            path_nodes,
+            rules,
             dice,
             facts,
         };
@@ -142,8 +147,12 @@ impl World {
 
     /// Moves the monsters and the players due at the same `beat` before anyone's view is compared.
     pub(super) fn step_monsters(&mut self, (beat, now): (Duration, Duration), facts: &mut Vec<Fact>) {
+        let Some(rules) = self.wandering.as_ref().map(|wandering| wandering.rules) else {
+            return;
+        };
+        let turn = (beat, now, rules.diagonal_percent);
         for map in self.maps.values_mut() {
-            map.step_monsters(&mut self.monsters, (beat, now), facts);
+            map.step_monsters(&mut self.monsters, turn, facts);
         }
     }
 }
@@ -159,12 +168,13 @@ impl Map {
         }
         routine.acted_at = turn.now;
         let at = self.monsters[&key].cell;
-        match idle(&routine.roaming, at, &self.rules.terrain, turn.dice) {
-            Idle::Rest => routine.wait = REST,
+        let attempts = turn.rules.destination_attempts;
+        match idle(&routine.roaming, at, &self.rules.terrain, attempts, turn.dice) {
+            Idle::Rest => routine.wait = turn.rules.rest,
             Idle::Immobile => {}
-            Idle::NowhereToGo => routine.wait = NOWHERE_TO_GO,
+            Idle::NowhereToGo => routine.wait = turn.rules.stuck_rest,
             Idle::Head(to) => {
-                routine.wait = REST;
+                routine.wait = turn.rules.rest;
                 self.set_off(key, routine, to, turn);
             }
         }
@@ -173,7 +183,11 @@ impl Map {
     /// Replaces the route and tells the watchers; without a route the previous one goes on.
     fn set_off(&mut self, key: u16, routine: &mut Routine, to: Cell, turn: &mut Turn<'_>) {
         let at = self.monsters[&key].cell;
-        let Some(route) = path::walk(&self.rules.terrain, at, to, turn.path_nodes) else {
+        let limits = path::Limits {
+            nodes: turn.rules.path_nodes,
+            retreats: turn.rules.path_retreats,
+        };
+        let Some(route) = path::walk(&self.rules.terrain, at, to, limits) else {
             return;
         };
         let target = route
@@ -212,7 +226,7 @@ impl Map {
     fn step_monsters(
         &mut self,
         monsters: &mut SlotMap<MonsterId, Monster>,
-        (beat, now): (Duration, Duration),
+        (beat, now, diagonal_percent): (Duration, Duration, NonZeroU16),
         facts: &mut Vec<Fact>,
     ) {
         let together = self.visibility_update == VisibilityUpdate::Simultaneous;
@@ -227,7 +241,7 @@ impl Map {
             let Some(monster) = monsters.get_mut(self.monsters[&key].monster) else {
                 continue;
             };
-            let Some(direction) = monster.routine.take_step(now) else {
+            let Some(direction) = monster.routine.take_step(now, diagonal_percent) else {
                 continue;
             };
             if monster.routine.path.is_empty() {
