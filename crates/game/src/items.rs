@@ -133,6 +133,8 @@ pub struct ItemDefinition {
     pub max_level: u8,
     /// Allowed options for an instance of this definition.
     pub options: BTreeSet<OptionKind>,
+    /// Ice, poison, lightning and fire resistance per upgrade level.
+    pub resistance: [u8; 4],
 }
 
 /// Mutable attributes of an item instance, independent of ownership and placement.

@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use game::ClassKey;
 use game::inventory::equipment::{EquipmentError, EquipmentItem, Wearer, validate_saved_equipment};
 use game::inventory::{CharacterSlot, Grid, Inventory, InventoryError, Size};
 use game::items::Requirements;
 use game::items::{CatalogError, ItemCatalog, ItemInstance, ItemKey, OptionKind};
+use game::{ClassCombat, ClassKey, CombatAttributes};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{Inventory as InventoryPacket, InventoryItem};
@@ -49,6 +49,7 @@ pub(crate) struct SharedInventory {
     pub(crate) character: CharacterId,
     pub(crate) state: Arc<Mutex<CharacterInventory>>,
     pub(crate) trade: Arc<TradeGate>,
+    pub(crate) class: Arc<ClassCombat>,
 }
 
 #[derive(Clone)]
@@ -189,14 +190,20 @@ impl CharacterInventory {
 
     pub(crate) fn restored_equipment(&self, character: &StoredCharacter) -> Result<Equipment<'_>, InventoryLoadError> {
         let equipped = self.equipment()?;
-        let pieces = equipped.map(|item| {
-            item.map(|item| EquipmentItem {
-                definition: item.definition,
-                instance: item.instance,
-            })
-        });
-        validate_saved_equipment(&pieces, &wearer(character, &ClassKey(character.class.clone())))?;
+        let class = ClassKey(character.class.clone());
+        validate_saved_equipment(&pieces(equipped), &wearer(character, &class))?;
         Ok(equipped)
+    }
+
+    /// The one calculation of what this equipment gives the character.
+    pub(crate) fn combat_attributes(
+        &self,
+        class: &ClassCombat,
+        character: &StoredCharacter,
+    ) -> Result<CombatAttributes, CatalogError> {
+        let stats = wearer(character, &ClassKey(character.class.clone())).stats;
+        let durability = self.catalog.durability_rules();
+        CombatAttributes::of(class, stats, &pieces(self.equipment()?), durability)
     }
 
     pub(crate) fn packet(&self) -> Result<Packet, InventoryLoadError> {
@@ -222,6 +229,15 @@ impl CharacterInventory {
             item: item.to_vec(),
         })
     }
+}
+
+fn pieces(equipped: Equipment<'_>) -> [Option<EquipmentItem<'_>>; 12] {
+    equipped.map(|item| {
+        item.map(|item| EquipmentItem {
+            definition: item.definition,
+            instance: item.instance,
+        })
+    })
 }
 
 pub(crate) fn equipment<'a>(

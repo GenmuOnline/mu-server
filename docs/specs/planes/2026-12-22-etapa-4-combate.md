@@ -369,11 +369,15 @@ Los [mensajes de 74 y 75 monstruos](../../../crates/protocol/tests/npcs_appear_w
 
 **Archivos.** `crates/game/src/attributes.rs`. `crates/content/src/classes.rs` y `generations/season-1/content/classes.toml`.
 
-**Interfaz.** `CombatAttributes::of(class, level, stats, equipment) -> CombatAttributes` devuelve daño mínimo y máximo por mano, daño mágico, puntería, defensa, esquive, velocidad de ataque, y vida, maná y AG máximos. Los coeficientes por clase son datos de `classes.toml`.
+**Interfaz.** `CombatAttributes::of(class, stats, equipment, durability) -> Result<CombatAttributes, CatalogError>` devuelve daño mínimo y máximo por mano, daño mágico, puntería, defensa, esquive, velocidad de ataque, y vida, maná y AG máximos. Los coeficientes por clase son datos de `classes.toml`.
 
-- [ ] Un Dark Knight recién creado (fuerza 28, agilidad 20) sin arma tiene daño 4 a 7 y puntería 42 a nivel 1. Un Dark Wizard (fuerza 18, energía 30) tiene daño 2 a 4 y daño mágico 3 a 7. Una elfa (fuerza 22, agilidad 25) con arco tiene daño 3 a 6.
-- [ ] Equipar o sacar un arma o una armadura cambia los atributos en el mismo paso, con los valores de la evidencia para la Kris y el Small Axe.
-- [ ] La vida, el maná y el AG máximos que ve el cliente al entrar coinciden con los calculados.
+- [x] Un Dark Knight recién creado (fuerza 28, agilidad 20) sin arma tiene daño 4 a 7 y puntería 42 a nivel 1. Un Dark Wizard (fuerza 18, energía 30) tiene daño 2 a 4 y daño mágico 3 a 7. Una elfa (fuerza 22, agilidad 25) con arco parte de 3 a 6. Con Short Bow +0 y flechas sin bono da 6 a 11 (F22).
+- [x] Equipar o sacar un arma o una armadura cambia los atributos en el mismo paso, con los valores de la evidencia para la Kris y el Small Axe.
+- [x] La vida, el maná y el AG máximos que ve el cliente al entrar coinciden con los calculados.
+
+**Comprobado.** Las pruebas de atributos y de catálogo separan la base de cada clase del aporte de cada pieza. La Kris y el Small Axe se comparan con los atributos de F23. Las pruebas de `mu-world` verifican los máximos en el paquete de entrada, el cambio al mover un escudo Excelente, la reentrada durante la gracia y la recarga de los dos equipos cuando se rechaza un intercambio. Después de una recarga se vuelven a calcular los valores con las piezas que efectivamente quedaron guardadas.
+
+**Límites.** Las palabras del cliente admiten hasta 65.535 puntos. El mundo aplica ese límite al máximo antes de tomar su mitad para el AG inicial. La suma de los aportes al AG se trunca al final y supone precisión de 53 bits. La precisión efectiva del proceso original sigue sin medir. El porcentaje por mano al llevar dos armas se valida entre 1 y 100.
 
 ### 8. Pegarle a un monstruo
 

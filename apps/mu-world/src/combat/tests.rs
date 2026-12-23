@@ -1,0 +1,156 @@
+use std::num::NonZeroU16;
+
+use game::items::{DurabilityRules, Requirements};
+use game::{ClassCombat, CombatAttributes, CombatRules};
+use protocol::Packet;
+
+use super::PlayerCombat;
+
+/// A level 1 Dark Knight without equipment (evidence F14 and F22): 110 life, 20 mana, 25 AG.
+fn knight() -> CombatAttributes {
+    knight_with([15, 20, 30, 100, 0])
+}
+
+fn knight_with(bp_weights: [u32; 5]) -> CombatAttributes {
+    let divisor = |value| NonZeroU16::new(value).expect("divisor");
+    let class = ClassCombat {
+        rules: CombatRules {
+            damage_uses_agility: false,
+            damage_divisors: [divisor(7), divisor(4)],
+            defense_agility_divisor: divisor(3),
+            dodge_agility_divisor: divisor(3),
+            attack_speed_agility_divisor: divisor(15),
+            magic_speed_agility_divisor: divisor(20),
+            interval_uses_magic_speed: false,
+            dual_wield_percent: Some(55),
+            set_first_slot: 2,
+            set_numbers: Vec::new(),
+        },
+        initial_vitality: 25,
+        initial_energy: 10,
+        health: 110.0,
+        mana: 20.0,
+        health_per_level: 2.0,
+        mana_per_level: 0.5,
+        health_per_vitality: 3.0,
+        mana_per_energy: 1.0,
+        bp_weights,
+    };
+    let stats = Requirements {
+        level: 1,
+        strength: 28,
+        agility: 20,
+        vitality: 25,
+        energy: 10,
+        command: 0,
+    };
+    let durability = DurabilityRules {
+        normal_bonus: [0; 16],
+        excellent_bonus: 0,
+    };
+    CombatAttributes::of(&class, stats, &[None; 12], &durability).expect("no items")
+}
+
+fn with_maxima(life: f32, mana: f32, ag: u32) -> CombatAttributes {
+    CombatAttributes {
+        max_health: life,
+        max_mana: mana,
+        max_ag: ag,
+        ..knight()
+    }
+}
+
+fn bytes(packets: &[Packet]) -> Vec<&[u8]> {
+    packets.iter().map(Packet::as_bytes).collect()
+}
+
+#[test]
+fn entering_keeps_saved_values_below_the_maximum_and_starts_with_half_the_ag() {
+    let combat = PlayerCombat::entering(knight(), 60.5, 7.0);
+    assert_eq!((combat.life(), combat.mana(), combat.ag()), (60.5, 7.0, 12));
+}
+
+#[test]
+fn entering_trims_saved_values_to_what_the_equipment_allows() {
+    let combat = PlayerCombat::entering(knight(), 500.0, 90.0);
+    assert_eq!((combat.life(), combat.mana()), (110.0, 20.0));
+}
+
+#[test]
+fn entering_raises_empty_life_and_mana_to_one_point() {
+    let combat = PlayerCombat::entering(knight(), 0.0, 0.0);
+    assert_eq!((combat.life(), combat.mana()), (1.0, 1.0));
+}
+
+#[test]
+fn a_change_that_leaves_the_resources_alone_sends_nothing() {
+    let mut combat = PlayerCombat::entering(knight(), 110.0, 20.0);
+    let stronger = CombatAttributes {
+        right_hand: [10, 18],
+        ..knight()
+    };
+    let packets = combat.refit(stronger).expect("packets");
+    assert!(packets.is_empty(), "{:?}", bytes(&packets));
+    assert_eq!(combat.attributes().right_hand, [10, 18]);
+}
+
+#[test]
+fn a_higher_life_maximum_is_announced_without_healing() {
+    let mut combat = PlayerCombat::entering(knight(), 110.0, 20.0);
+    let packets = combat.refit(with_maxima(140.0, 20.0, 25)).expect("packets");
+    assert_eq!(bytes(&packets), [[0xc1, 7, 0x26, 0xfe, 0, 140, 0]]);
+    assert_eq!(combat.life(), 110.0);
+}
+
+#[test]
+fn a_lower_maximum_is_announced_and_trims_life_and_mana() {
+    let mut combat = PlayerCombat::entering(with_maxima(140.0, 50.0, 25), 140.0, 50.0);
+    let packets = combat.refit(knight()).expect("packets");
+    assert_eq!(
+        bytes(&packets),
+        [
+            &[0xc1, 7, 0x26, 0xff, 0, 110, 0][..],
+            &[0xc1, 7, 0x26, 0xfe, 0, 110, 0][..],
+            &[0xc1, 8, 0x27, 0xfe, 0, 20, 0, 25][..],
+            &[0xc1, 8, 0x27, 0xff, 0, 20, 0, 12][..],
+        ]
+    );
+    assert_eq!((combat.life(), combat.mana()), (110.0, 20.0));
+}
+
+#[test]
+fn a_trimmed_value_does_not_come_back_when_the_maximum_returns() {
+    let mut combat = PlayerCombat::entering(with_maxima(140.0, 20.0, 25), 140.0, 20.0);
+    combat.refit(knight()).expect("packets");
+    let packets = combat.refit(with_maxima(140.0, 20.0, 25)).expect("packets");
+    assert_eq!(bytes(&packets), [[0xc1, 7, 0x26, 0xfe, 0, 140, 0]]);
+    assert_eq!(combat.life(), 110.0);
+}
+
+#[test]
+fn a_lower_ag_maximum_trims_the_gauge() {
+    let mut combat = PlayerCombat::entering(with_maxima(110.0, 20.0, 40), 110.0, 20.0);
+    let packets = combat.refit(with_maxima(110.0, 20.0, 15)).expect("packets");
+    assert_eq!(
+        bytes(&packets),
+        [[0xc1, 8, 0x27, 0xfe, 0, 20, 0, 15], [0xc1, 8, 0x27, 0xff, 0, 20, 0, 15]]
+    );
+    assert_eq!(combat.ag(), 15);
+}
+
+/// Strength 28 alone gives 280,000 AG, far beyond the packet word.
+const HEAVY_AG: [u32; 5] = [1_000_000, 0, 0, 0, 0];
+
+#[test]
+fn an_oversized_ag_maximum_enters_with_half_of_what_the_packet_shows() {
+    let combat = PlayerCombat::entering(knight_with(HEAVY_AG), 110.0, 20.0);
+    assert_eq!((combat.attributes().max_ag, combat.ag()), (65_535, 32_767));
+}
+
+#[test]
+fn recalculating_an_oversized_ag_maximum_announces_the_packet_limit() {
+    let mut combat = PlayerCombat::entering(knight(), 110.0, 20.0);
+    let packets = combat.refit(knight_with(HEAVY_AG)).expect("packets");
+    assert_eq!(bytes(&packets), [[0xc1, 8, 0x27, 0xfe, 0, 20, 0xff, 0xff]]);
+    assert_eq!(combat.ag(), 12);
+}

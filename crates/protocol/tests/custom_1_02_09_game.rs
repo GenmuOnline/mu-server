@@ -9,9 +9,9 @@ use protocol::profiles::custom_1_02_09::game::{
     ClientMessage, ClientSettings, CloseRequest, CloseResult, CloseShop, CloseVault, ContainerItems,
     ContainerItemsItem, CreateCharacter, CreateCharacterResult, DeleteCharacter, DeleteCharacterResult, DropItem,
     DropItemResult, EnterWorld, EquipmentShown, GroundItemsAppear, GroundItemsAppearItem, GroundItemsDisappear,
-    GroundItemsDisappearItem, Hello, Inventory, InventoryItem, Keepalive, Login, LoginResult, MapChange, MoveItem,
-    MoveItemResult, Moved, NpcWindow, NpcsAppear, NpcsAppearNpc, ObjectsDisappear, ObjectsDisappearObject, PickUpItem,
-    Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings,
+    GroundItemsDisappearItem, Hello, Inventory, InventoryItem, Keepalive, Life, Login, LoginResult, Mana, MapChange,
+    MoveItem, MoveItemResult, Moved, NpcWindow, NpcsAppear, NpcsAppearNpc, ObjectsDisappear, ObjectsDisappearObject,
+    PickUpItem, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings,
     SelectCharacter, SellItem, SellItemResult, ShopTax, TalkToNpc, TradeAnswer, TradeAnswerResult, TradeCancel,
     TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen,
     TradeResult, TradeZenOffer, TradeZenResult, VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest,
@@ -880,6 +880,54 @@ fn keepalive_example_2_is_found_by_its_code() {
 }
 
 #[test]
+fn life_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x07, 0x26, 0xff, 0x12, 0x5a, 0x00]).unwrap();
+    assert_eq!(
+        Life::read(&packet),
+        Ok(Some(Life {
+            slot: 255,
+            amount: 4698
+        }))
+    );
+}
+
+#[test]
+fn life_example_1_writes_as_its_bytes() {
+    let value = Life {
+        slot: 255,
+        amount: 4698,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x07, 0x26, 0xff, 0x12, 0x5a, 0x00]
+    );
+}
+
+#[test]
+fn life_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x07, 0x26, 0xfe, 0x79, 0x9b, 0x00]).unwrap();
+    assert_eq!(
+        Life::read(&packet),
+        Ok(Some(Life {
+            slot: 254,
+            amount: 31131
+        }))
+    );
+}
+
+#[test]
+fn life_example_2_writes_as_its_bytes() {
+    let value = Life {
+        slot: 254,
+        amount: 31131,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x07, 0x26, 0xfe, 0x79, 0x9b, 0x00]
+    );
+}
+
+#[test]
 fn login_result_example_1_reads_as_its_value() {
     let packet = packet_of(&[0xc1, 0x05, 0xf1, 0x01, 0x01]).unwrap();
     assert_eq!(LoginResult::read(&packet), Ok(Some(LoginResult { result: 1 })));
@@ -947,6 +995,58 @@ fn login_example_1_is_found_by_its_code() {
             version: "10209".to_owned(),
             serial: "MULORDSVERSAO102".to_owned()
         })))
+    );
+}
+
+#[test]
+fn mana_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x08, 0x27, 0xff, 0x11, 0x64, 0x26, 0x22]).unwrap();
+    assert_eq!(
+        Mana::read(&packet),
+        Ok(Some(Mana {
+            kind: 255,
+            mana: 4452,
+            ag: 9762
+        }))
+    );
+}
+
+#[test]
+fn mana_example_1_writes_as_its_bytes() {
+    let value = Mana {
+        kind: 255,
+        mana: 4452,
+        ag: 9762,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x08, 0x27, 0xff, 0x11, 0x64, 0x26, 0x22]
+    );
+}
+
+#[test]
+fn mana_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x08, 0x27, 0xfe, 0x29, 0x75, 0x45, 0x52]).unwrap();
+    assert_eq!(
+        Mana::read(&packet),
+        Ok(Some(Mana {
+            kind: 254,
+            mana: 10613,
+            ag: 17746
+        }))
+    );
+}
+
+#[test]
+fn mana_example_2_writes_as_its_bytes() {
+    let value = Mana {
+        kind: 254,
+        mana: 10613,
+        ag: 17746,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x08, 0x27, 0xfe, 0x29, 0x75, 0x45, 0x52]
     );
 }
 

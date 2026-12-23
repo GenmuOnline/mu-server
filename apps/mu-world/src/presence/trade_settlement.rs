@@ -11,6 +11,7 @@ use storage::{
 };
 use tokio::time::timeout;
 
+use super::inventory::equipment_refresh;
 use super::{Played, Playing, TradeLink};
 use crate::character_inventory::{CharacterInventory, InventorySnapshot};
 use crate::world_thread::{TradeItemSnapshot, TradePeers};
@@ -83,24 +84,36 @@ impl PreparedTradeOperation {
         };
         let (first, first_packets) = load(0)?;
         let (second, second_packets) = load(1)?;
-        if self.players[0] < self.players[1] {
-            let mut a = self.played[0].inventory.state.lock().ok()?;
-            let mut b = self.played[1].inventory.state.lock().ok()?;
-            if self.installed.swap(true, Ordering::AcqRel) {
-                return None;
-            }
-            *a = first;
-            *b = second;
-        } else {
-            let mut b = self.played[1].inventory.state.lock().ok()?;
-            let mut a = self.played[0].inventory.state.lock().ok()?;
-            if self.installed.swap(true, Ordering::AcqRel) {
-                return None;
-            }
-            *a = first;
-            *b = second;
-        }
+        self.publish([first, second])?;
         Some([first_packets, second_packets])
+    }
+
+    /// Installs both inventories or neither, and tells the world once what the reload changed.
+    fn publish(&self, [first, second]: [CharacterInventory; 2]) -> Option<()> {
+        let presence = super::Presence(self.links[0].2.upgrade()?);
+        let state = |side: usize| self.played[side].inventory.state.lock().ok();
+        let (mut a, mut b) = if self.players[0] < self.players[1] {
+            let a = state(0)?;
+            (a, state(1)?)
+        } else {
+            let b = state(1)?;
+            (state(0)?, b)
+        };
+        let changes = [
+            equipment_refresh(&self.played[0], &a, &first)?,
+            equipment_refresh(&self.played[1], &b, &second)?,
+        ];
+        if self.installed.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        *a = first;
+        *b = second;
+        for (played, change) in self.played.iter().zip(changes) {
+            if let Some(change) = change {
+                presence.send_equipment(played.player, change)?;
+            }
+        }
+        Some(())
     }
 
     fn authorize(&self, peers: &TradePeers, stored: &[storage::StoredInventory]) -> bool {

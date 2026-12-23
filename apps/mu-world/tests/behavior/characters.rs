@@ -472,7 +472,7 @@ async fn a_name_with_an_accent_is_refused_by_the_pattern(pool: PgPool) {
 async fn a_magic_gladiator_needs_its_level_220_character(pool: PgPool) {
     account(&pool, "Player").await;
     let generation = Generation::copy("locked-dark-lord");
-    generation.append_class_rule("needs_a_character_of_level = 300\n");
+    generation.require_dark_lord_level(300);
     let running = start(&pool, "gladiator-unlock", "", |config| generation.apply(config)).await;
     let mut client = signed_in(&running).await;
     create(&mut client, b"Knight", 1, 1).await;
@@ -601,10 +601,13 @@ impl Generation {
         Self(scratch)
     }
 
-    fn append_class_rule(&self, rule: &str) {
+    fn require_dark_lord_level(&self, level: u16) {
         let classes = self.0.join("content/classes.toml");
         let original = fs::read_to_string(&classes).unwrap();
-        fs::write(classes, format!("{original}\n{rule}")).unwrap();
+        let key = r#"key = "dark_lord""#;
+        let (before, after) = original.split_once(key).expect("the generation has a Dark Lord");
+        let updated = format!("{before}{key}\nneeds_a_character_of_level = {level}{after}");
+        fs::write(classes, updated).unwrap();
     }
 
     pub(super) fn write(&self, file: &str, text: &str) {

@@ -913,6 +913,32 @@ impl Keepalive {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Life {
+    pub slot: u8,
+    pub amount: u16,
+}
+
+impl Life {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("Life", Kind::C1, 7, 0x26, None);
+        writer.u8(3, self.slot);
+        writer.u16_be(4, self.amount);
+        writer.u8(6, 0);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x26, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "Life", 7)?;
+        let slot = reader.u8(3);
+        let amount = reader.u16_be(4);
+        Ok(Some(Self { slot, amount }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginResult {
     pub result: u8,
 }
@@ -995,6 +1021,34 @@ impl Login {
             version,
             serial,
         }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mana {
+    pub kind: u8,
+    pub mana: u16,
+    pub ag: u16,
+}
+
+impl Mana {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("Mana", Kind::C1, 8, 0x27, None);
+        writer.u8(3, self.kind);
+        writer.u16_be(4, self.mana);
+        writer.u16_be(6, self.ag);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x27, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "Mana", 8)?;
+        let kind = reader.u8(3);
+        let mana = reader.u16_be(4);
+        let ag = reader.u16_be(6);
+        Ok(Some(Self { kind, mana, ag }))
     }
 }
 

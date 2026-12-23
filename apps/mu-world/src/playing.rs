@@ -27,6 +27,7 @@ use tokio::time::Instant;
 use tracing::{error, warn};
 
 use crate::character_inventory::{CharacterInventory, InventoryLoadError, SharedInventory};
+use crate::combat::PlayerCombat;
 use crate::config::{Config, FEE_PLACEHOLDER, render_notice};
 use crate::presence::VaultActionGuard;
 use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, settings_packet};
@@ -66,6 +67,8 @@ mod facing;
 mod intro;
 #[cfg(test)]
 mod tests;
+
+type LoadedInventory = (SharedInventory, (Packet, u64), [u8; 17]);
 
 pub(crate) struct PlayingService {
     database: Database,
@@ -128,9 +131,9 @@ impl PlayingService {
     ) -> Result<Playing, Flow> {
         let intro = self.intro.clone();
         match presence
-            .resume(name, move |character, position, inventory| {
+            .resume(name, move |character, position, inventory, combat| {
                 intro
-                    .write(character, position, inventory)?
+                    .write(character, position, inventory, combat)
                     .inspect_err(log_write_failure)
                     .ok()
             })
@@ -181,11 +184,11 @@ impl PlayingService {
             cell: arrival.cell,
             facing: arrival.facing,
         };
-        let (inventory, packet, equipment) = self.load_inventory(&character).await?;
+        let (loaded, combat) = self.load_inventory(&character).await?;
+        let (inventory, packet, equipment) = loaded;
         let mut intro = self
             .intro
-            .write(&character, position, packet)
-            .ok_or(Flow::Close(CloseReason::Refused))?
+            .write(&character, position, packet, &combat)
             .inspect_err(log_write_failure)
             .map_err(|_| Flow::Close(CloseReason::CannotSend))?;
         let settings = self
@@ -212,6 +215,7 @@ impl PlayingService {
                 slot,
                 outbox,
                 equipment,
+                combat,
                 trade_link: presence.trade_link(),
                 introduce,
                 entered,
@@ -229,10 +233,11 @@ impl PlayingService {
         })
     }
 
-    async fn load_inventory(
-        &self,
-        character: &StoredCharacter,
-    ) -> Result<(SharedInventory, (Packet, u64), [u8; 17]), Flow> {
+    async fn load_inventory(&self, character: &StoredCharacter) -> Result<(LoadedInventory, PlayerCombat), Flow> {
+        let class = self
+            .intro
+            .class_combat(&character.class)
+            .ok_or(Flow::Close(CloseReason::Refused))?;
         let stored = self
             .query(self.database.load_inventory(character.id))
             .await?
@@ -243,12 +248,15 @@ impl PlayingService {
             let packet = state.packet()?;
             let equipment = appearance_equipment(&equipped)?;
             let zen = state.zen;
+            let attributes = state.combat_attributes(&class, character)?;
+            let combat = PlayerCombat::entering(attributes, character.current_health, character.current_mana);
             let inventory = SharedInventory {
                 character: character.id,
                 state: Arc::new(Mutex::new(state)),
                 trade: Arc::default(),
+                class: Arc::new(class),
             };
-            Ok::<_, InventoryLoadError>((inventory, (packet, zen), equipment))
+            Ok::<_, InventoryLoadError>(((inventory, (packet, zen), equipment), combat))
         })();
         inventory.map_err(|error| {
             error!(character = ?character.id, %error, "cannot load character inventory");

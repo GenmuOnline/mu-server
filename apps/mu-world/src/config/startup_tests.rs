@@ -755,4 +755,29 @@ fn required_vip_must_exist_in_the_effective_catalog() {
     );
 }
 
+#[test]
+fn rejects_a_class_without_combat_coefficients() {
+    let scratch = Scratch::new("class-without-combat");
+    let mut config = example_config();
+    scratch.copy_generation(&config.world.generation);
+    let path = scratch.0.join("content/classes.toml");
+    let classes = std::fs::read_to_string(&path).expect("read classes");
+    let incomplete: Vec<_> = classes
+        .split("[[class]]")
+        .map(|class| match class.split_once("[class.combat]") {
+            Some((rest, _)) if class.contains("\"dark_knight\"") => rest,
+            _ => class,
+        })
+        .collect();
+    std::fs::write(&path, incomplete.join("[[class]]")).expect("write classes");
+    config.world.generation = scratch.0.clone();
+    let error = config
+        .load_generation()
+        .expect_err("a knight could not fight")
+        .to_string();
+    for detail in ["classes.toml", "dark_knight", "[class.combat]"] {
+        assert!(error.contains(detail), "{error}");
+    }
+}
+
 mod game_profile;

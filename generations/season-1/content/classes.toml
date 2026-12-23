@@ -14,6 +14,14 @@ mana_per_energy = 2.0
 bp_weights = [20, 30, 30, 20, 0]
 start_map = 0
 start_cell = { x = 133, y = 127 }
+[class.combat]
+damage_uses_agility = false
+damage_divisors = [8, 4]
+defense_agility_divisor = 4
+dodge_agility_divisor = 3
+attack_speed_agility_divisor = 20
+magic_speed_agility_divisor = 10
+interval_uses_magic_speed = true
 
 [[class]]
 key = "dark_knight"
@@ -32,6 +40,14 @@ mana_per_energy = 1.0
 bp_weights = [15, 20, 30, 100, 0]
 start_map = 0
 start_cell = { x = 133, y = 127 }
+[class.combat]
+damage_uses_agility = false
+damage_divisors = [7, 4]
+defense_agility_divisor = 3
+dodge_agility_divisor = 3
+attack_speed_agility_divisor = 15
+magic_speed_agility_divisor = 20
+dual_wield_percent = 55
 
 [[class]]
 key = "fairy_elf"
@@ -50,6 +66,13 @@ mana_per_energy = 1.5
 bp_weights = [30, 20, 30, 20, 0]
 start_map = 3
 start_cell = { x = 175, y = 112 }
+[class.combat]
+damage_uses_agility = true
+damage_divisors = [7, 4]
+defense_agility_divisor = 10
+dodge_agility_divisor = 4
+attack_speed_agility_divisor = 50
+magic_speed_agility_divisor = 50
 
 [[class]]
 key = "magic_gladiator"
@@ -69,6 +92,16 @@ bp_weights = [20, 25, 30, 15, 0]
 start_map = 0
 start_cell = { x = 133, y = 127 }
 needs_a_character_of_level = 220
+[class.combat]
+damage_uses_agility = false
+damage_divisors = [7, 4]
+defense_agility_divisor = 4
+dodge_agility_divisor = 3
+attack_speed_agility_divisor = 15
+magic_speed_agility_divisor = 20
+dual_wield_percent = 55
+set_first_slot = 3
+set_numbers = [15, 20]
 
 [[class]]
 key = "dark_lord"
@@ -87,3 +120,10 @@ mana_per_energy = 1.5
 bp_weights = [30, 20, 10, 15, 30]
 start_map = 0
 start_cell = { x = 133, y = 127 }
+[class.combat]
+damage_uses_agility = false
+damage_divisors = [8, 4]
+defense_agility_divisor = 4
+dodge_agility_divisor = 3
+attack_speed_agility_divisor = 20
+magic_speed_agility_divisor = 10
