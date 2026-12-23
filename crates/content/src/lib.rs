@@ -12,6 +12,7 @@ mod profile;
 mod shops;
 mod spawns;
 mod vip;
+mod wear;
 
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -26,6 +27,7 @@ pub use generation::{CharacterRules, Generation, load_for_database, load_for_wor
 pub use profile::{GameRules, LootAccess, LootRule, LootRules, RewardRate, RewardRates, validate_game_profile_name};
 pub use shops::{ShopEntry, ShopStock};
 pub use vip::{VipBonuses, VipCatalog, VipPackage};
+pub use wear::WearSettings;
 
 /// A generation or settings file could not be read or contained invalid data.
 #[derive(Debug, Error)]

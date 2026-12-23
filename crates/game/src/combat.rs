@@ -96,6 +96,8 @@ pub struct AttackOutcome {
     pub pace: Pace,
     /// Whether it connected and for how much.
     pub hit: Hit,
+    /// The roll beat the defense, before reductions, floor and boosts; this wears the weapon.
+    pub base_damaged: bool,
     /// Skill that replaced the plain swing, resisted or not.
     pub spell: Option<Spell>,
     /// State put on the target, which stays even if the swing misses.
@@ -115,6 +117,7 @@ pub fn resolve_hit(attacker: &Attacker, defender: Defender, dice: &mut dyn Dice)
     let mut outcome = AttackOutcome {
         pace: Pace::default(),
         hit: Hit::Missed,
+        base_damaged: false,
         spell,
         ailment,
         life_left: attacker.life,
@@ -130,7 +133,7 @@ pub fn resolve_hit(attacker: &Attacker, defender: Defender, dice: &mut dyn Dice)
         defense: defender.defense,
         reduced,
     };
-    (outcome.hit, outcome.life_left) = attacker.land(landing, dice)?;
+    (outcome.hit, outcome.base_damaged, outcome.life_left) = attacker.land(landing, dice)?;
     outcome.provokes = matches!(outcome.hit, Hit::Damaged { amount, .. } if amount >= PROVOKING_DAMAGE)
         && dice.roll(PROVOCATION_SIDES) == 0;
     Ok(outcome)
