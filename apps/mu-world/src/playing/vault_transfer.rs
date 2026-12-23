@@ -66,6 +66,20 @@ impl PlayingService {
         player_index: u16,
         request: MoveItem,
     ) -> Flow {
+        // Wear is saved before the rows are read and stays frozen until the transfer ends.
+        let Some(_hold) = presence.hold_wear().await else {
+            return rejected_move();
+        };
+        self.held_vault_transfer(presence, playing, player_index, request).await
+    }
+
+    async fn held_vault_transfer(
+        &self,
+        presence: &PresenceSession,
+        playing: &Playing,
+        player_index: u16,
+        request: MoveItem,
+    ) -> Flow {
         let prepared = match self.prepare_vault_item(presence, playing, player_index, &request).await {
             Ok(prepared) => prepared,
             Err(flow) => return flow,

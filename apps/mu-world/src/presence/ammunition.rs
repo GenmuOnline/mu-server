@@ -140,6 +140,10 @@ impl Presence {
         let Some(_hold) = played.inventory.try_hold() else {
             return Spend::Refused;
         };
+        // Unsaved wear would make the rows differ from memory, and the spend would end the connection.
+        let Some(_wear) = self.flush_wear(played, token).await else {
+            return Spend::Refused;
+        };
         let Some(operation) = self.reserve_shot(played, unit).await else {
             return Spend::Refused;
         };

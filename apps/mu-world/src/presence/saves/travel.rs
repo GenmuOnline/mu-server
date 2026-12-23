@@ -128,6 +128,9 @@ impl TravelSession {
         {
             return Err(TravelError::NotPlaying);
         }
+        let Some(_wear) = self.presence.flush_wear(played, self.token).await else {
+            return Err(TravelError::Unavailable);
+        };
         let progress = played.progress.clone();
         let mut checkpoint = timeout(limit, progress.checkpoint.lock())
             .await

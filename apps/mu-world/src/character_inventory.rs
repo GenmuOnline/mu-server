@@ -17,6 +17,7 @@ use storage::{
 use thiserror::Error;
 
 use crate::profile::items::{Equipment, Item, ItemWireError, inventory_bytes};
+use crate::wear::Ledger;
 
 #[derive(Default)]
 pub(crate) struct TradeGate(AtomicU64);
@@ -51,6 +52,8 @@ pub(crate) struct SharedInventory {
     pub(crate) state: Arc<Mutex<CharacterInventory>>,
     pub(crate) trade: Arc<TradeGate>,
     pub(crate) class: Arc<ClassCombat>,
+    /// Absent when the generation has no wear numbers.
+    pub(crate) rules: Option<Arc<content::WearSettings>>,
     /// Held by whoever writes this inventory, from before the write until its outcome is installed.
     pub(crate) economy: Arc<tokio::sync::Mutex<()>>,
 }
@@ -118,6 +121,8 @@ pub(crate) struct CharacterInventory {
     pub(crate) pending: Option<InventoryOperation>,
     pub(crate) ground_pending: Option<GroundRequestKind>,
     pub(crate) vault_pending: Option<VaultOperation>,
+    pub(crate) wear: Ledger<ItemId>,
+    pub(crate) repair_unsettled: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -159,7 +164,16 @@ pub(crate) enum InventoryLoadError {
 
 impl CharacterInventory {
     pub(crate) fn economic_operation_is_pending(&self) -> bool {
-        self.ground_pending.is_some() || self.vault_pending.is_some()
+        self.ground_pending.is_some() || self.vault_pending.is_some() || self.repair_unsettled
+    }
+
+    /// Keeps the meters and any unsaved wear of the items that survive a reload.
+    pub(crate) fn adopt_wear(&mut self, previous: &Self) {
+        let rows = self
+            .slots
+            .values_mut()
+            .map(|item| (item.id, &mut item.instance.durability));
+        self.wear = previous.wear.reloaded(rows);
     }
 
     pub(crate) fn snapshot(&self, character: CharacterId) -> InventorySnapshot {
@@ -203,6 +217,8 @@ impl CharacterInventory {
             pending: None,
             ground_pending: None,
             vault_pending: None,
+            wear: Ledger::default(),
+            repair_unsettled: false,
         })
     }
 
@@ -239,7 +255,12 @@ impl CharacterInventory {
     ) -> Result<CombatAttributes, CatalogError> {
         let stats = wearer(character, &ClassKey(character.class.clone())).stats;
         let durability = self.catalog.durability_rules();
-        CombatAttributes::of(class, stats, &pieces(self.equipment()?), durability)
+        CombatAttributes::of(class, stats, &self.equipment_items()?, durability)
+    }
+
+    /// The worn items as the game rules read them, by equipment slot.
+    pub(crate) fn equipment_items(&self) -> Result<[Option<EquipmentItem<'_>>; 12], CatalogError> {
+        Ok(pieces(self.equipment()?))
     }
 
     /// The same calculation without equipment: the maximums that potions tell apart.

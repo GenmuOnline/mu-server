@@ -56,7 +56,10 @@ impl PresenceSession {
             if played.is_dead() {
                 return refused();
             }
-            let Some(_hold) = played.inventory.try_hold() else {
+            let Some(_economy) = played.inventory.try_hold() else {
+                return refused();
+            };
+            let Some(_wear) = presence.flush_wear(played, token).await else {
                 return refused();
             };
             let Some(plan) = prepare(played, &request, !open) else {
@@ -210,10 +213,13 @@ impl Presence {
             return None;
         }
         let unchanged = state.matches(&stored);
-        let latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
-        latest.restored_equipment(&played.character).ok()?;
-        self.refresh_equipment(played, &state, &latest)?;
-        *state = latest;
+        if takes_only_zen(operation) {
+            // The rows may lag a wear save in doubt, so rereading them would take that wear twice.
+            state.zen = stored.zen;
+            state.pending = None;
+        } else {
+            self.install_inventory(played, &mut state, stored)?;
+        }
         Some(match outcome {
             Some(InventoryOutcome::Applied { .. }) => Resolution::Applied,
             _ if unchanged => Resolution::Unchanged,
@@ -221,7 +227,21 @@ impl Presence {
         })
     }
 
-    async fn stored_inventory(&self, played: &Played) -> Option<StoredInventory> {
+    fn install_inventory(
+        &self,
+        played: &Played,
+        state: &mut CharacterInventory,
+        stored: StoredInventory,
+    ) -> Option<()> {
+        let mut latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
+        latest.adopt_wear(state);
+        latest.restored_equipment(&played.character).ok()?;
+        self.refresh_equipment(played, state, &latest)?;
+        *state = latest;
+        Some(())
+    }
+
+    pub(super) async fn stored_inventory(&self, played: &Played) -> Option<StoredInventory> {
         database_deadline(
             self.0.limits.database_timeout,
             "reload inventory",
@@ -257,7 +277,8 @@ impl Presence {
                 {
                     return None;
                 }
-                let latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
+                let mut latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
+                latest.adopt_wear(&state);
                 latest.restored_equipment(&played.character).ok()?;
                 self.refresh_equipment(played, &state, &latest)?;
                 *state = latest;
@@ -338,6 +359,14 @@ pub(super) fn combat_attributes(played: &Played, inventory: &CharacterInventory)
         .combat_attributes(&played.inventory.class, &played.character)
         .inspect_err(|error| warn!(character = ?played.character.id, %error, "cannot calculate combat values"))
         .ok()
+}
+
+// Only a death charge changes balances and nothing else.
+fn takes_only_zen(operation: &InventoryOperation) -> bool {
+    operation
+        .changes
+        .iter()
+        .all(|change| matches!(change, InventoryChange::SetZen(_) | InventoryChange::SetVaultZen(_)))
 }
 
 pub(super) enum Resolution {

@@ -246,18 +246,29 @@ impl Duel {
             .advance(Duration::from_secs(12), &mut Scripted::new([]), &mut Vec::new());
     }
 
-    fn resolve(&mut self, swing: Swing, combat: Option<&PlayerCombat>, mut dice: Scripted) -> Vec<Fact> {
+    fn resolve(&mut self, swing: Swing, combat: Option<&PlayerCombat>, dice: Scripted) -> Vec<Fact> {
+        self.resolve_struck(swing, combat, dice).0
+    }
+
+    fn resolve_struck(
+        &mut self,
+        swing: Swing,
+        combat: Option<&PlayerCombat>,
+        mut dice: Scripted,
+    ) -> (Vec<Fact>, Option<u32>) {
         let mut facts = Vec::new();
+        let mut struck = None;
         let actor = Actor {
             player: self.player,
             now: Duration::from_secs(20),
             combat,
             dice: &mut dice,
             attacks: &mut self.attacks,
+            struck: &mut struck,
         };
         resolve(&mut self.world, actor, swing, &mut facts);
         assert!(dice.0.is_empty(), "rolls left over: {:?}", dice.0);
-        facts
+        (facts, struck)
     }
 
     /// One swing at the monster, received that long after the world started.
@@ -593,6 +604,45 @@ fn a_world_without_attack_rules_resolves_no_swing() {
     assert_eq!(duel.strike(0, knight(), Scripted::new([])), []);
 }
 
+#[test]
+fn a_blow_that_deals_damage_reports_the_defense_that_wears_the_weapon() {
+    let mut duel = duel();
+    let swing = duel.admit(duel.monster);
+    let dice = Scripted::new([(42, 3), (4, 3), (4, 3)]);
+
+    let (_, struck) = duel.resolve_struck(swing, Some(&combat(knight())), dice);
+
+    assert_eq!(struck, Some(6));
+}
+
+#[test]
+fn a_blow_without_damage_wears_nothing() {
+    let mut duel = duel();
+    let swing = duel.admit(duel.monster);
+    // No attack rating against six evasion: a roll of 99 misses.
+    let weak = CombatAttributes {
+        attack_rating: 0,
+        ..knight()
+    };
+    let dice = Scripted::new([(100, 99)]);
+
+    let (_, struck) = duel.resolve_struck(swing, Some(&combat(weak)), dice);
+
+    assert_eq!(struck, None);
+}
+
+#[test]
+fn a_blow_that_only_the_level_floor_saves_wears_nothing() {
+    let mut duel = duel();
+    let swing = duel.admit(duel.monster);
+    // Four damage against six defense, raised to one by the floor.
+    let dice = Scripted::new([(42, 3), (4, 0), (4, 0)]);
+
+    let (_, struck) = duel.resolve_struck(swing, Some(&combat(knight())), dice);
+
+    assert_eq!(struck, None);
+}
+
 /// Values that hit for fifty, where an unarmed knight hits for one.
 fn loaded() -> CombatAttributes {
     CombatAttributes {
@@ -836,4 +886,18 @@ fn gear_changes_cannot_pay_an_older_queued_swing() {
     assert_eq!(duel.strike(793, gear, Scripted::new([])), []);
     duel.attacks.before_refit(duel.player, gear.attack_interval_speed, None);
     assert!(duel.attacks.paces[&duel.player].changes.is_empty());
+}
+
+#[test]
+fn a_swing_turned_into_a_skill_wears_no_sword() {
+    let sword = wearing(&[(0, CRYSTAL_SWORD, 0)]);
+    for (roll, expected) in [(0, None), (1, Some(6))] {
+        let mut duel = duel();
+        let swing = duel.admit(duel.monster);
+        let dice = Scripted::new([(20, roll), (42, 3), (4, 3), (4, 3)]);
+
+        let (_, struck) = duel.resolve_struck(swing, Some(&combat(sword)), dice);
+
+        assert_eq!(struck, expected, "roll {roll}");
+    }
 }

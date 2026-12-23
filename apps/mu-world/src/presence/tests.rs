@@ -155,6 +155,23 @@ impl super::Presence {
         None
     }
 
+    pub(crate) async fn wear_held_for_test(&self, name: &str) -> Option<bool> {
+        for account in self.0.accounts.live() {
+            let owner = account.owner.lock().await;
+            let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+                continue;
+            };
+            let playing = link.playing.lock().await;
+            let Some(super::Playing::Active(played)) = playing.as_ref() else {
+                continue;
+            };
+            if played.character.name == name {
+                return Some(played.inventory.state.lock().unwrap().wear.is_held());
+            }
+        }
+        None
+    }
+
     /// Ends the grace of the retained character and disarms the alarm that would release it.
     pub(crate) async fn end_grace_for_test(&self) {
         let link = self.only_online_link().await;
@@ -203,6 +220,33 @@ impl super::Presence {
             Ok(crate::world_thread::DamageOutcome::Killed) => Ok(()),
             _ => Err("the hit did not kill"),
         }
+    }
+
+    /// Takes one unit from the weapon in hand, as a blow would.
+    pub(crate) async fn wear_weapon_for_test(&self) {
+        let inventory = self.active_inventory_for_test().await;
+        let mut guard = inventory.state.lock().unwrap();
+        let state = &mut *guard;
+        let item = state.slots.get_mut(&0).expect("a weapon in hand");
+        assert!(state.wear.take_unit(item.id, &mut item.instance.durability, 2, 1));
+    }
+
+    pub(crate) async fn weapon_durability_for_test(&self) -> u8 {
+        let inventory = self.active_inventory_for_test().await;
+        let state = inventory.state.lock().unwrap();
+        state.slots.get(&0).expect("a weapon in hand").instance.durability
+    }
+
+    /// Whether the pending wear of the playing character could be written now.
+    pub(crate) async fn flush_active_wear_for_test(&self) -> bool {
+        let link = self.only_online_link().await;
+        let accounts = self.0.accounts.live();
+        let token = accounts[0].owner.lock().await.as_ref().expect("an owner").token;
+        let playing = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = playing.as_ref() else {
+            panic!("expected an active character");
+        };
+        self.flush_wear(played, token).await.is_some()
     }
 
     pub(crate) async fn set_live_zen_for_test(&self, zen: u64) {

@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use game::{
-    AttackBudget, AttackJudges, AttackOrder, AttackReachRules, AttackRefusal, AttackSpeedRules, AttackVerdict,
-    Attacker, CombatAttributes, DamageRange, Dice, Direction, Fact, MonsterTarget, Pace, PhysicalDamage, PlayerId,
-    ShareMode, SwingPace, World,
+    AttackBudget, AttackJudges, AttackOrder, AttackOutcome, AttackReachRules, AttackRefusal, AttackSpeedRules,
+    AttackVerdict, Attacker, CombatAttributes, DamageRange, Dice, Direction, Fact, MonsterTarget, Pace, PhysicalDamage,
+    PlayerId, ShareMode, SwingPace, World,
 };
 
 use super::EquipmentChange;
@@ -214,6 +214,8 @@ pub(super) struct Actor<'a> {
     pub combat: Option<&'a PlayerCombat>,
     pub dice: &'a mut dyn Dice,
     pub attacks: &'a mut Attacks,
+    /// Filled with the target's defense when the swing beat it, which wears the weapon.
+    pub struck: &'a mut Option<u32>,
 }
 
 /// The world decides whether the swing lands; a refusal tells the client nothing more.
@@ -243,14 +245,35 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
         dice: actor.dice,
         pace: &mut paced,
     };
+    // Read first: a killing blow removes the monster.
+    let defense = world.monster_defense(target);
     let attacker = attacker(combat.life(), &attributes, rules.reach);
-    // Other refusals are ordinary play; damage that cannot be calculated is a fault of the data.
-    if let Err(refusal @ AttackRefusal::InvalidDamage(_)) = world.attack(order, &attacker, judges, facts) {
-        tracing::warn!(%refusal, "attack refused");
-    }
+    let result = world.attack(order, &attacker, judges, facts);
+    *actor.struck = judged(result).and(defense);
 }
 
-/// Builds an attacker from the current life and the equipment applied to the shot.
+/// Logs a refusal and keeps only the swings that wear the weapon.
+fn judged(result: Result<AttackOutcome, AttackRefusal>) -> Option<()> {
+    result.inspect_err(report).ok().and_then(wearing_blow)
+}
+
+fn report(refusal: &AttackRefusal) {
+    if matches!(refusal, AttackRefusal::InvalidDamage(_)) {
+        return report_invalid(refusal);
+    }
+    tracing::debug!(%refusal, "attack refused");
+}
+
+fn report_invalid(refusal: &AttackRefusal) {
+    tracing::warn!(%refusal, "attack refused");
+}
+
+// Only a physical blow that beat the defense wears; a swing replaced by a skill wears no melee weapon.
+fn wearing_blow(outcome: AttackOutcome) -> Option<()> {
+    (outcome.base_damaged && outcome.spell.is_none()).then_some(())
+}
+
+/// Life is always the current one; `attributes` are those that paid for the swing.
 fn attacker(life: f32, attributes: &CombatAttributes, reach: AttackReachRules) -> Attacker {
     let range = |[min, max]: [u32; 2]| DamageRange { min, max };
     let chance = |percent: u32| u8::try_from(percent).unwrap_or(u8::MAX);

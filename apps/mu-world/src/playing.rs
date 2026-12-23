@@ -61,6 +61,7 @@ use crate::death::{DeathHandle, reputation_of};
 use crate::death_zen::DeathZen;
 use crate::presence::death::DeathSession;
 use crate::session::PlayerSlot;
+use crate::world_thread::wear::GearTracking;
 use crate::world_thread::{
     ConnectionIdentity, PlayerPosition, ToWorld, VaultActionRefusal, VaultPublication, WorldHandle,
 };
@@ -210,6 +211,7 @@ impl PlayingService {
         let game_master = self.claim_character(presence, &character).await?;
         let death = self.death_session(&inventory, &character);
         let death_handle = death.as_ref().map(|session| session.handle.clone());
+        let tracked = Arc::new(character.clone());
         let (_request, introduce) = presence
             .prepare_entry(character, inventory.clone(), (settings, death), intro)
             .await;
@@ -232,6 +234,7 @@ impl PlayingService {
             .await
             .map_err(|_| Flow::Close(CloseReason::Shutdown))?
             .map_err(refuse_arrival)?;
+        self.track_gear(player, &inventory, tracked)?;
         Ok(Playing {
             player,
             inventory,
@@ -259,6 +262,21 @@ impl PlayingService {
         let rank = rules.rank_on_load(reputation_of(&character.reputation));
         let handle = DeathHandle::new(rules, carried, character.level).ranked(rank);
         Some(Arc::new(DeathSession::new(handle, Arc::clone(&self.death_zen))))
+    }
+
+    fn track_gear(
+        &self,
+        player: PlayerId,
+        inventory: &SharedInventory,
+        character: Arc<StoredCharacter>,
+    ) -> Result<(), Flow> {
+        let gear = Box::new(GearTracking {
+            inventory: inventory.clone(),
+            character,
+        });
+        self.world
+            .send(ToWorld::Wear { player, gear })
+            .map_err(|_| Flow::Close(CloseReason::Shutdown))
     }
 
     /// Binds the session to the character and returns whether monsters must ignore its account.
@@ -303,6 +321,7 @@ impl PlayingService {
                 state: Arc::new(Mutex::new(state)),
                 trade: Arc::default(),
                 class: Arc::new(class),
+                rules: self.intro.wear_rules(),
                 economy: Arc::default(),
             };
             Ok::<_, InventoryLoadError>(((inventory, (packet, zen), equipment), combat))

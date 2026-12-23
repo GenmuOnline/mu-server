@@ -124,6 +124,9 @@ impl Presence {
         else {
             return request.refused();
         };
+        let Some(_wear) = self.flush_wear(played, session.0).await else {
+            return request.refused();
+        };
         let result = self.start_shop(played, session, request, &lease).await;
         drop(lease);
         let Some((operation, plan)) = result else {
@@ -206,9 +209,10 @@ impl Presence {
             storage::InventoryOutcome::Applied { created } => receipt_matches(&stored, request, plan, created),
             storage::InventoryOutcome::Rejected(_) => unchanged,
         };
-        let Ok(latest) = CharacterInventory::load(state.catalog.clone(), stored) else {
+        let Ok(mut latest) = CharacterInventory::load(state.catalog.clone(), stored) else {
             return Flow::Close(CloseReason::Refused);
         };
+        latest.adopt_wear(&state);
         if latest.restored_equipment(&played.character).is_err()
             || self.refresh_equipment(played, &state, &latest).is_none()
         {

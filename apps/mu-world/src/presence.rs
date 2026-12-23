@@ -3,6 +3,7 @@ mod consume;
 mod creation;
 mod cuts;
 pub(crate) mod death;
+mod gear;
 mod ground;
 mod ground_expiry;
 mod heartbeats;

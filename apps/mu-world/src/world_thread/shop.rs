@@ -37,6 +37,7 @@ pub struct ShopLease {
     world: WorldHandle,
     pub(crate) valid: Arc<AtomicBool>,
     pub(crate) entry: Option<ShopEntry>,
+    pub(crate) npc_class: u16,
 }
 
 impl Drop for ShopLease {
@@ -116,6 +117,7 @@ impl Simulation {
             None => None,
         };
         let valid = active.valid.clone();
+        let npc_class = npc.class;
         let Some(movement) = self.hold_ground_player(player, index) else {
             return;
         };
@@ -125,6 +127,7 @@ impl Simulation {
             world,
             valid,
             entry,
+            npc_class,
         });
     }
 }
@@ -201,6 +204,7 @@ mod tests {
             world,
             valid: Arc::new(AtomicBool::new(true)),
             entry: None,
+            npc_class: 251,
         };
         assert!(send.send(lease).is_ok());
         drop(receive);

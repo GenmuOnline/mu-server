@@ -29,6 +29,7 @@ pub(crate) mod shop;
 mod snapshot;
 mod trade;
 mod trade_offers;
+pub(crate) mod wear;
 pub use crate::combat::PlayerCombat;
 pub use crate::death::{DeathCause, DeathHandle};
 pub use attack::AttackRequest;
@@ -184,6 +185,11 @@ pub enum ToWorld {
     Leave {
         player: PlayerId,
     },
+    /// Starts wearing the equipment of a player who entered with a character.
+    Wear {
+        player: PlayerId,
+        gear: Box<wear::GearTracking>,
+    },
     FinishExit {
         player: PlayerId,
         response: Packet,
@@ -222,6 +228,7 @@ impl ToWorld {
             Self::Snapshot { .. } => "save snapshot",
             Self::Relocation(_) => "relocation",
             Self::Leave { .. } => "leave",
+            Self::Wear { .. } => "wear tracking",
             Self::FinishExit { .. } => "finish exit",
             Self::Time(_) => "turn",
             Self::Stop => "stop",
@@ -577,6 +584,8 @@ fn simulation(
         next_ground_hold: 0,
         next_death: 0,
         pending: BTreeMap::new(),
+        gear: BTreeMap::new(),
+        wear_due: Duration::ZERO,
         now: Duration::ZERO,
         stopping: Arc::clone(&handle.stopping),
         turns,
@@ -878,6 +887,8 @@ struct Simulation {
     next_ground_hold: u64,
     next_death: u64,
     pending: BTreeMap<PlayerId, VecDeque<Movement>>,
+    gear: BTreeMap<PlayerId, wear::GearTracking>,
+    wear_due: Duration,
     now: Duration,
     stopping: Arc<AtomicBool>,
     turns: Arc<AtomicU64>,
@@ -1061,6 +1072,7 @@ impl Simulation {
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
+            ToWorld::Wear { player, gear } => self.track_gear(player, *gear),
             ToWorld::Leave { player } => self.leave(player),
             ToWorld::FinishExit {
                 player,
@@ -1588,6 +1600,7 @@ impl Simulation {
         self.clients.remove(&player);
         self.attacks.forget(player);
         self.pending.remove(&player);
+        self.gear.remove(&player);
     }
 
     fn prune_disconnected(&mut self) {
@@ -1613,6 +1626,7 @@ impl Simulation {
         }
         self.recover_players();
         self.respawn_due();
+        self.wear_due_gear();
         let mut facts = Vec::new();
         let mut closed_interactions = Vec::new();
         let mut lost_npcs = Vec::new();
@@ -1620,20 +1634,24 @@ impl Simulation {
         collect_npc_losses(&facts, &mut lost_npcs);
         self.land_monster_blows(facts);
         let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
+        let mut struck = Vec::new();
         for (player, mut movements) in std::mem::take(&mut self.pending) {
             let count = movements.len().min(self.limits.messages_per_player_per_turn.get());
             self.movements.release(player, count);
             for movement in movements.drain(..count) {
                 let mut facts = Vec::new();
+                let mut landed = None;
                 let actor = Actor {
                     player,
                     now: self.now,
                     combat: self.clients.get(&player).and_then(|client| client.combat.as_ref()),
                     dice: &mut self.dice,
                     attacks: &mut self.attacks,
+                    struck: &mut landed,
                 };
                 closed_interactions
                     .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
+                struck.extend(landed.map(|defense| (player, defense)));
                 collect_npc_losses(&facts, &mut lost_npcs);
                 deliveries.queue(&self.world, facts, None);
             }
@@ -1642,6 +1660,7 @@ impl Simulation {
             }
         }
         drop(deliveries);
+        self.wear_weapons(struck);
         for player in closed_interactions {
             self.clear_npc_interaction(player);
         }

@@ -5,6 +5,7 @@ use std::time::Duration;
 use protocol::Packet;
 use sqlx::PgPool;
 
+use crate::characters::Generation;
 use crate::login::start;
 use crate::program::Running;
 use crate::support::WAIT;
@@ -201,6 +202,52 @@ async fn a_cut_in_the_middle_of_a_use_spends_one_unit_and_the_return_shows_it(po
     assert_eq!(inventory.as_bytes()[9], 2);
     assert_eq!(stored_units(&pool).await, Some(2));
     assert_eq!(history(&pool, "modified").await, 1);
+}
+
+/// A ring that loses one unit of durability every second.
+pub(super) fn wearing_ring(label: &str) -> Generation {
+    let generation = Generation::copy(label);
+    let shipped = include_str!("../../../../generations/season-1/content/wear.toml");
+    let fast = shipped
+        .replacen("periodic_limit = 564", "periodic_limit = 1", 1)
+        .replacen("periodic_interval = 10", "periodic_interval = 1", 1);
+    generation.write("content/wear.toml", &fast);
+    generation
+}
+
+#[sqlx::test]
+async fn a_potion_after_unsaved_wear_saves_the_wear_and_keeps_the_connection(pool: PgPool) {
+    seed_stack(&pool, "large_healing_potion", 3).await;
+    sqlx::query("UPDATE characters SET level = 100 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'equipment', 10, 'wizard_ring', 0, 30 FROM characters WHERE name = 'Knight'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let generation = wearing_ring("drink-worn");
+    let running = start(&pool, "drink-worn", "", |config| generation.apply(config)).await;
+    let mut player = enter(&running).await;
+    while next_item_or_life(&mut player).await[2..4] != [0x2a, 10] {}
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    loop {
+        let packet = next_item_or_life(&mut player).await;
+        if packet[2..4] == [0x2a, FIRST_CELL] {
+            assert_eq!(packet, [0xc1, 6, 0x2a, FIRST_CELL, 2, 1]);
+            break;
+        }
+    }
+    let stored: i32 = sqlx::query_scalar("SELECT durability::int4 FROM items WHERE definition = 'wizard_ring'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(stored < 30, "the wear was written before the potion was spent");
 }
 
 async fn wait_until_blocked(pool: &PgPool) {

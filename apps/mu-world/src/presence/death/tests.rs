@@ -589,6 +589,11 @@ impl DeathSession {
         die(self, 1, DeathCause::Monster);
     }
 
+    /// Keeps the charge of every death from starting while it lives.
+    pub(crate) async fn hold_charges_for_test(&self) -> impl Drop + '_ {
+        self.ledger.lock().await
+    }
+
     pub(crate) async fn wait_until_charging_for_test(&self) {
         tokio::time::timeout(Duration::from_secs(10), async {
             while self.ledger.try_lock().is_ok() {

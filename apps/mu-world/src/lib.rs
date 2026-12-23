@@ -27,6 +27,7 @@ mod session;
 mod simulation;
 mod vault_command;
 mod vault_fee;
+mod wear;
 pub mod world_thread;
 
 #[cfg(test)]

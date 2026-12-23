@@ -855,3 +855,88 @@ async fn trade_invitation_reaches_a_returning_player_by_the_shown_key(pool: PgPo
 async fn trade_invitation_reaches_a_returning_player_by_the_shown_key_with_obfuscation(pool: PgPool) {
     invitation_reaches_a_returning_player(pool, true).await;
 }
+
+async fn seed_ring_trade(pool: &PgPool) {
+    use crate::world::seed;
+    seed(pool, "Player", "Knight", OPEN_CELL).await;
+    seed(pool, "Second", "Watcher", [178, 117]).await;
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name = 'Knight'
+         UNION ALL
+         SELECT id, 'equipment', 10, 'wizard_ring', 0, 30 FROM characters WHERE name = 'Knight'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn accept_ring_trade(first: &mut crate::world::Player, second: &mut crate::world::Player) {
+    first
+        .client
+        .send(Packet::encrypted_short(0x36, &second.key).unwrap())
+        .await;
+    next_code(&mut second.client, 0x36).await;
+    second.client.send(Packet::short(0x37, &[1]).unwrap()).await;
+    next_code(&mut first.client, 0x37).await;
+    next_code(&mut second.client, 0x37).await;
+}
+
+/// The knight carries a kris and wears a ring that loses a unit every second, in an accepted trade.
+async fn trading_with_a_wearing_ring(
+    pool: &PgPool,
+    label: &str,
+) -> (crate::program::Running, crate::world::Player, crate::world::Player) {
+    use crate::login::start;
+    use crate::world::Player;
+
+    seed_ring_trade(pool).await;
+    let generation = crate::potions::wearing_ring(label);
+    let running = start(pool, label, "", |config| generation.apply(config)).await;
+    let mut first = Player::login(&running, "Player", false).await;
+    let mut second = Player::login(&running, "Second", false).await;
+    first.select("Knight").await;
+    second.enter("Watcher", [178, 117]).await;
+    next_code(&mut first.client, 0x12).await;
+    accept_ring_trade(&mut first, &mut second).await;
+    (running, first, second)
+}
+
+#[sqlx::test]
+async fn time_wear_goes_on_while_the_trade_window_is_open(pool: PgPool) {
+    let (_running, mut first, _second) = trading_with_a_wearing_ring(&pool, "trade-wear-open").await;
+
+    let seen = next_code(&mut first.client, 0x2a).await.as_bytes()[4];
+    let later = next_code(&mut first.client, 0x2a).await.as_bytes()[4];
+
+    assert_eq!(later, seen - 1);
+}
+
+#[sqlx::test]
+async fn cancelling_a_trade_restores_the_inventory_as_worn_by_then(pool: PgPool) {
+    let (_running, mut first, mut second) = trading_with_a_wearing_ring(&pool, "trade-wear-cancel").await;
+    let movement = [0, 12, 0, 0, 20, 0, 0, 0, 0, 1, 0];
+    first
+        .client
+        .send(Packet::encrypted_short(0x24, &movement).unwrap())
+        .await;
+    next_code(&mut second.client, 0x39).await;
+    next_code(&mut first.client, 0x24).await;
+    // Two steps, so that the ring is below what it was when the kris was offered.
+    next_code(&mut first.client, 0x2a).await;
+    let mut worn = next_code(&mut first.client, 0x2a).await.as_bytes()[4];
+    first.client.send(Packet::encrypted_short(0x3d, &[]).unwrap()).await;
+
+    let restored = loop {
+        let packet = first.client.receive().await;
+        match packet.code() {
+            0x2a => worn = packet.as_bytes()[4],
+            0xf3 => break packet,
+            _ => {}
+        }
+    };
+
+    // Entries of one slot and seven item bytes follow the count; durability is the third byte.
+    let ring = restored.as_bytes()[6..].chunks_exact(8).find(|entry| entry[0] == 10);
+    assert_eq!(ring.expect("the ring is listed")[3], worn);
+}

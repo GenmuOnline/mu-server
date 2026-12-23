@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
 use super::death::{DeathSession, Untrusted};
+use super::gear::GearAttempt;
 use super::schedule::{first_save, next_save};
 use super::{Account, OwnerState, Played, Presence, PresenceSession, database_deadline};
 use crate::profile::direction_byte;
@@ -38,6 +39,7 @@ pub(super) struct Checkpoint {
     position: CharacterPosition,
     condition: Option<CharacterCondition>,
     pub(super) uncertain: Option<CharacterSave>,
+    pub(super) gear: Option<GearAttempt>,
     exit: exit::ExitState,
 }
 
@@ -102,7 +104,7 @@ impl Played {
         false
     }
 
-    fn stale_position(&self) -> SaveResult {
+    pub(super) fn stale_position(&self) -> SaveResult {
         self.progress.stale.call_once(|| {
             warn!(character = %self.character.name, "discarding local position because the stored revision changed");
         });
@@ -123,6 +125,7 @@ impl PresenceSession {
                 position: stored_position(character),
                 condition: Some(stored_condition(character)),
                 uncertain: None,
+                gear: None,
                 exit: exit::ExitState::default(),
             }),
             stopped: stopped.clone(),
@@ -356,6 +359,11 @@ impl Presence {
         let pending = checkpoint.uncertain;
         if let Some(result) = self.settle_position(played, token, &mut checkpoint).await? {
             return Ok(Some(result));
+        }
+        // Wear is written first: an exit closes the session with its position.
+        let wear = self.flush_wear_locked(played, token, &mut checkpoint).await?;
+        if let Some(refusal) = wear.refusal() {
+            return Ok(Some(refusal));
         }
         // The player may have finished leaving while recovery waited for the session lock.
         if periodic && played.progress.stopped.is_cancelled() {

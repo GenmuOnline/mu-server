@@ -30,6 +30,7 @@ mod reconcile;
 mod reentry;
 mod staff;
 mod vaults;
+mod wear;
 
 const WAIT: Duration = Duration::from_secs(10);
 // The town shop (key 1, class 251) and Lumen (key 7, class 255), seen together from around (116, 141).
@@ -295,6 +296,13 @@ async fn accepted_trade_reservation_releases_both_current_selections(pool: sqlx:
         revision: 2,
     };
     let operation_id = server.presence.trade_operation_id_for_test().await;
+    for name in ["Knight", "Squire"] {
+        assert_eq!(
+            server.presence.wear_held_for_test(name).await,
+            Some(false),
+            "open window"
+        );
+    }
     let prepared = peers
         .prepare_operation(&plan, operation_id, 2_000_000_000, WAIT)
         .await
@@ -334,6 +342,13 @@ async fn accepted_trade_reservation_releases_both_current_selections(pool: sqlx:
             .await
             .is_err()
     );
+    for name in ["Knight", "Squire"] {
+        assert_eq!(server.presence.wear_held_for_test(name).await, Some(true), "settling");
+    }
+    drop(prepared);
+    for name in ["Knight", "Squire"] {
+        assert_eq!(server.presence.wear_held_for_test(name).await, Some(false), "settled");
+    }
     send(&mut first, Packet::encrypted_short(0x23, &[133, 127, 12]).unwrap()).await;
     assert_eq!(receive_code(&mut first, 0x23).await.as_bytes()[3], 0);
     assert_eq!(move_kris(&mut first).await, 0xff);

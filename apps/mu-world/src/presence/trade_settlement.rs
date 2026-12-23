@@ -11,9 +11,12 @@ use storage::{
 };
 use tokio::time::timeout;
 
+use super::gear::Settled;
 use super::inventory::equipment_refresh;
+use super::saves::Checkpoint;
 use super::{Played, Playing, TradeLink};
 use crate::character_inventory::{CharacterInventory, InventorySnapshot};
+use crate::wear::Hold;
 use crate::world_thread::{TradeItemSnapshot, TradePeers};
 
 pub(crate) struct PreparedTradeOperation {
@@ -27,6 +30,8 @@ pub(crate) struct PreparedTradeOperation {
     submitted: AtomicU8,
     installed: AtomicBool,
     known_committed: AtomicBool,
+    /// Stops the wear of both sides until the settlement is over.
+    _wear_holds: [Hold; 2],
 }
 
 pub(crate) struct TradeReceipt {
@@ -76,8 +81,10 @@ impl PreparedTradeOperation {
                 .iter()
                 .find(|row| row.character == played.character.id)?
                 .clone();
-            let catalog = played.inventory.state.lock().ok()?.catalog.clone();
-            let state = CharacterInventory::load(catalog, row).ok()?;
+            let previous = played.inventory.state.lock().ok()?;
+            let mut state = CharacterInventory::load(previous.catalog.clone(), row).ok()?;
+            state.adopt_wear(&previous);
+            drop(previous);
             state.restored_equipment(&played.character).ok()?;
             let packets = receipt_packets(&state, &outcome)?;
             Some((state, packets))
@@ -314,10 +321,19 @@ impl TradePeers {
     ) -> Option<PreparedTradeOperation> {
         let first_low = self.players[0] < self.players[1];
         let (low, high) = ordered(first_low, first, second);
-        let low_checkpoint = timeout(wait, low.progress.checkpoint.lock()).await.ok()?;
-        let high_checkpoint = timeout(wait, high.progress.checkpoint.lock()).await.ok()?;
+        let mut low_checkpoint = timeout(wait, low.progress.checkpoint.lock()).await.ok()?;
+        let mut high_checkpoint = timeout(wait, high.progress.checkpoint.lock()).await.ok()?;
+        // Held before the save, so no wear arrives between it and the end of the settlement.
+        let wear_holds = [hold_wear(low)?, hold_wear(high)?];
+        let (first_link, second_link) = (&self.links[0], &self.links[1]);
+        let (low_link, high_link) = ordered(first_low, first_link, second_link);
+        self.save_wear_for_trade(low, low_link, &mut low_checkpoint).await?;
+        self.save_wear_for_trade(high, high_link, &mut high_checkpoint).await?;
         let (first_checkpoint, second_checkpoint) = ordered(first_low, &low_checkpoint, &high_checkpoint);
-        if first_checkpoint.uncertain.is_some() || second_checkpoint.uncertain.is_some() {
+        if [first_checkpoint, second_checkpoint]
+            .iter()
+            .any(|save| save.uncertain.is_some())
+        {
             return None;
         }
         let first_state = first.inventory.state.lock().ok()?;
@@ -339,12 +355,24 @@ impl TradePeers {
                 version: second_checkpoint.version,
             },
         ];
-        make_operation(plan, sides, id, balance_limit, no_room)
+        make_operation(plan, sides, (id, wear_holds), balance_limit, no_room)
+    }
+}
+
+impl TradePeers {
+    async fn save_wear_for_trade(&self, played: &Played, link: &TradeLink, checkpoint: &mut Checkpoint) -> Option<()> {
+        let presence = super::Presence(link.2.upgrade()?);
+        let settled = presence.flush_wear_locked(played, link.1, checkpoint).await;
+        matches!(settled, Ok(Settled::Clean)).then_some(())
     }
 }
 
 fn ordered<T>(first_low: bool, first: T, second: T) -> (T, T) {
     if first_low { (first, second) } else { (second, first) }
+}
+
+fn hold_wear(played: &Played) -> Option<Hold> {
+    Some(played.inventory.state.lock().ok()?.wear.hold())
 }
 
 fn available_inventory(state: &CharacterInventory) -> bool {
@@ -405,7 +433,7 @@ fn same_offers(plan: &TradePlan<PlayerId, u128, TradeItemSnapshot>, sides: &[Sid
 fn make_operation(
     plan: &TradePlan<PlayerId, u128, TradeItemSnapshot>,
     sides: [Side<'_>; 2],
-    id: OperationId,
+    (id, wear_holds): (OperationId, [Hold; 2]),
     limit: u64,
     no_room: &mut bool,
 ) -> Option<PreparedTradeOperation> {
@@ -453,6 +481,7 @@ fn make_operation(
         submitted: AtomicU8::new(0),
         installed: AtomicBool::new(false),
         known_committed: AtomicBool::new(false),
+        _wear_holds: wear_holds,
     })
 }
 
