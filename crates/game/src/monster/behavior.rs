@@ -9,7 +9,7 @@ pub(crate) const REST: Duration = Duration::from_millis(500);
 pub(crate) const NOWHERE_TO_GO: Duration = Duration::from_millis(1000);
 const DESTINATION_ATTEMPTS: usize = 10;
 const NEVER_ACTS: Attribute = Attribute(0);
-const NEVER_RESTS: Attribute = Attribute(100);
+const SUMMON: Attribute = Attribute(100);
 
 /// The pulses and limits a world's monsters wander with.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,7 +61,11 @@ pub(crate) fn idle(roaming: &Roaming, at: Cell, terrain: &Terrain, dice: &mut dy
         return Idle::Immobile;
     }
     let rest = dice.roll(NonZeroU32::MIN.saturating_add(1)) == 0;
-    if rest && roaming.attribute != NEVER_RESTS {
+    // The original sends a summon only after its owner, and no monster has one yet.
+    if roaming.attribute == SUMMON {
+        return Idle::Immobile;
+    }
+    if rest {
         return Idle::Rest;
     }
     if roaming.move_range == 0 {

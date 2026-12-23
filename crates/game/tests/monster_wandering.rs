@@ -585,7 +585,7 @@ fn a_species_without_attribute_neither_rolls_nor_moves() {
 }
 
 #[test]
-fn attribute_one_hundred_looks_for_a_destination_whatever_it_rolls() {
+fn attribute_one_hundred_without_an_owner_tosses_the_coin_and_stays() {
     let stage = Stage {
         attribute: 100,
         ..Stage::default()
@@ -594,9 +594,10 @@ fn attribute_one_hundred_looks_for_a_destination_whatever_it_rolls() {
     let player = enter(&mut world, cell(100, 100));
     let mut dice = Scripted::default();
 
-    at(&mut world, dice.rest().towards(1, 0), 500);
+    assert_eq!(at(&mut world, dice.rest(), 500), []);
+    assert_eq!(at(&mut world, dice.wander(), 1000), []);
 
-    assert_eq!(seen(&world, player).target, cell(181, 127));
+    assert_eq!(seen(&world, player).target, cell(180, 127));
 }
 
 #[test]
