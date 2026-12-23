@@ -49,6 +49,8 @@ pub(crate) fn packets(
         | Fact::GroundDisappeared { .. }
         | Fact::NpcsAppeared { .. }
         | Fact::NpcsDisappeared { .. }
+        | Fact::MonstersAppeared { .. }
+        | Fact::MonstersDisappeared { .. }
         | Fact::NpcRangeLost { .. } => Vec::new(),
         Fact::Appeared { who, .. } => {
             let players = who
@@ -65,22 +67,10 @@ pub(crate) fn packets(
                 })
                 .collect()
         }
-        Fact::Disappeared { who, .. } => {
-            let objects = who
-                .into_iter()
-                .filter_map(|player| appearance(player).map(|(index, _)| index))
-                .map(|key| ObjectsDisappearObject { key })
-                .collect::<Vec<_>>();
-            objects
-                .chunks(DISAPPEAR_COUNT_LIMIT)
-                .map(|group| {
-                    ObjectsDisappear {
-                        objects: group.to_vec(),
-                    }
-                    .write()
-                })
-                .collect()
-        }
+        Fact::Disappeared { who, .. } => disappearances(
+            who.into_iter()
+                .filter_map(|player| appearance(player).map(|(index, _)| index)),
+        ),
         Fact::Walking {
             who, target, facing, ..
         } => moved(appearance(who).map(|(index, _)| index), target, facing)
@@ -103,6 +93,19 @@ pub(crate) fn packets(
             .into_iter()
             .collect(),
     }
+}
+
+pub(crate) fn disappearances(keys: impl Iterator<Item = u16>) -> Vec<Result<Packet, WriteError>> {
+    let entries: Vec<_> = keys.map(|key| ObjectsDisappearObject { key }).collect();
+    entries
+        .chunks(DISAPPEAR_COUNT_LIMIT)
+        .map(|chunk| {
+            ObjectsDisappear {
+                objects: chunk.to_vec(),
+            }
+            .write()
+        })
+        .collect()
 }
 
 fn moved(key: Option<u16>, target: Cell, facing: Direction) -> Option<Result<Packet, WriteError>> {

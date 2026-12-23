@@ -17,6 +17,7 @@ use crate::session::PlayerSlot;
 
 mod delivery;
 mod ground;
+mod monsters;
 mod movement;
 mod relocation;
 pub(crate) mod shop;
@@ -852,8 +853,8 @@ impl Simulation {
                 return;
             }
         };
-        for neighbor in self.world.sightings(player) {
-            if let Some(connection) = self.clients.get(&neighbor.player).and_then(Client::connection) {
+        for neighbor in self.world.player_observers(player) {
+            if let Some(connection) = self.clients.get(&neighbor).and_then(Client::connection) {
                 let _ = connection.outbox.push_all(packets.clone());
             }
         }
@@ -1273,7 +1274,7 @@ impl Simulation {
         self.prune_disconnected();
         let name = arrival.name.clone();
         let mut facts = Vec::new();
-        let player = match self.world.enter(arrival, &mut facts) {
+        let player = match self.world.enter_indexed(arrival, index.number(), &mut facts) {
             Ok(player) => player,
             Err(error) => {
                 let _ = entered.send(Err(error));
@@ -1378,18 +1379,22 @@ impl Simulation {
         client.attachment = Attachment::Online(connection);
         self.send_facts(
             vec![
-                Fact::Appeared {
+                Fact::GroundAppeared {
                     to: player,
-                    who: self.world.sightings(player),
+                    items: self.world.ground_sightings(player),
+                    new: false,
                 },
                 Fact::NpcsAppeared {
                     to: player,
                     npcs: self.world.npc_sightings(player),
                 },
-                Fact::GroundAppeared {
+                Fact::MonstersAppeared {
                     to: player,
-                    items: self.world.ground_sightings(player),
-                    new: false,
+                    monsters: self.world.monster_sightings(player),
+                },
+                Fact::Appeared {
+                    to: player,
+                    who: self.world.sightings(player),
                 },
             ],
             None,

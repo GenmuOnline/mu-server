@@ -4,14 +4,13 @@ use std::collections::{BTreeMap, HashMap};
 use game::{Cell, Direction, Fact, GroundSighting, PlayerId, World};
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{
-    GroundItemsAppear, GroundItemsAppearItem, GroundItemsDisappear, GroundItemsDisappearItem, NpcsAppear,
-    NpcsAppearNpc, ObjectsDisappear, ObjectsDisappearObject,
+    GroundItemsAppear, GroundItemsAppearItem, GroundItemsDisappear, GroundItemsDisappearItem, NpcsAppear, NpcsAppearNpc,
 };
 use protocol::{Packet, TextEncoding};
 use runtime::OutboxBatch;
 use tracing::warn;
 
-use super::Client;
+use super::{Client, monsters};
 use crate::profile;
 
 struct Recipient<'a> {
@@ -86,6 +85,8 @@ impl<'a> Deliveries<'a> {
                 Fact::NpcRangeLost { to, .. }
                 | Fact::NpcsAppeared { to, .. }
                 | Fact::NpcsDisappeared { to, .. }
+                | Fact::MonstersAppeared { to, .. }
+                | Fact::MonstersDisappeared { to, .. }
                 | Fact::Appeared { to, .. }
                 | Fact::GroundAppeared { to, .. }
                 | Fact::GroundDisappeared { to, .. }
@@ -97,11 +98,10 @@ impl<'a> Deliveries<'a> {
             let Some(recipient) = self.recipient(to) else {
                 continue;
             };
-            if let Some(packets) = npc_packets(&fact, world) {
-                recipient.queue(packets);
-                continue;
-            }
-            if let Some(packets) = ground_packets(&fact, ground_items) {
+            if let Some(packets) = npc_packets(&fact, world)
+                .or_else(|| monsters::packets(&fact))
+                .or_else(|| ground_packets(&fact, ground_items))
+            {
                 recipient.queue(packets);
                 continue;
             }
@@ -153,20 +153,7 @@ fn npc_packets(fact: &Fact, world: &World) -> Option<Vec<Result<Packet, WriteErr
                     .collect(),
             )
         }
-        Fact::NpcsDisappeared { keys, .. } => {
-            let entries: Vec<_> = keys.iter().map(|&key| ObjectsDisappearObject { key }).collect();
-            Some(
-                entries
-                    .chunks(125)
-                    .map(|chunk| {
-                        ObjectsDisappear {
-                            objects: chunk.to_vec(),
-                        }
-                        .write()
-                    })
-                    .collect(),
-            )
-        }
+        Fact::NpcsDisappeared { keys, .. } => Some(profile::disappearances(keys.iter().copied())),
         _ => None,
     }
 }
@@ -240,6 +227,24 @@ mod tests {
         let existing = ground_appearances(&visible, false, &items).remove(0).unwrap();
         assert_eq!(&new.as_bytes()[5..7], &[0x80, 42]);
         assert_eq!(&existing.as_bytes()[5..7], &[0, 42]);
+    }
+
+    #[test]
+    fn a_ground_item_and_a_zen_stack_each_take_sixteen_bytes_separate_from_monsters() {
+        let visible = [GroundSighting {
+            key: 0,
+            cell: Cell { x: 225, y: 48 },
+            item: 7,
+        }];
+        // The ordinary record is from capture 605. The Zen marker exercises the same wire width.
+        for item in [[7, 0, 0x33, 0x28, 0, 0x70, 0], [0xcf, 0, 1, 0x80, 0, 0, 0]] {
+            let items = BTreeMap::from([(7, item)]);
+            let packets = ground_appearances(&visible, true, &items);
+            assert_eq!(packets.len(), 1);
+            let bytes = packets[0].as_ref().unwrap().as_bytes();
+            assert_eq!(&bytes[..9], &[0xc2, 0, 16, 0x20, 1, 0x80, 0, 225, 48]);
+            assert_eq!(&bytes[9..], &item);
+        }
     }
 
     #[test]
