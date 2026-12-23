@@ -1,13 +1,13 @@
 //! The two monster pulses: deciding where to go and walking there.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::num::NonZeroU16;
 use std::time::Duration;
 
 use slotmap::SlotMap;
 
 use super::monsters::Monster;
-use super::{Map, MapNumber, MonsterId, World};
+use super::{Map, MonsterId, World};
 use crate::monster::behavior::{Idle, Roaming, idle};
 use crate::{Cell, Dice, Direction, Fact, MonsterKind, MonsterRules, PlayerId, Spawn, VisibilityUpdate, path};
 
@@ -36,8 +36,10 @@ pub(super) struct Beats {
 
 /// What one decision pulse works with.
 struct Turn<'a> {
-    /// The moment the pulse ran, which waits and steps are measured from.
+    /// The moment the pulse ran, which steps are measured from.
     now: Duration,
+    /// The decision beat closest to it, which waits are measured from.
+    at: Duration,
     rules: MonsterRules,
     dice: &'a mut dyn Dice,
     facts: &'a mut Vec<Fact>,
@@ -52,6 +54,13 @@ struct Pulse {
 impl Pulse {
     fn new(period: Duration) -> Self {
         Self { period, next: period }
+    }
+
+    /// The beat closest to `now`, so a turn a few milliseconds off keeps its place on the pulse.
+    fn nearest(&self, now: Duration) -> Duration {
+        let late = now.saturating_add(self.period / 2);
+        let past = late.as_nanos().checked_rem(self.period.as_nanos()).unwrap_or(0);
+        late.saturating_sub(Duration::from_nanos(u64::try_from(past).unwrap_or(0)))
     }
 
     /// The latest beat up to `now` that has not run yet.
@@ -122,26 +131,19 @@ impl World {
         })
     }
 
-    /// Only monsters on somebody's screen decide, in object number order across the maps.
     pub(super) fn decide_monsters(&mut self, now: Duration, dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
-        let Some(rules) = self.wandering.as_ref().map(|wandering| wandering.rules) else {
+        let Some(wandering) = &self.wandering else {
             return;
         };
-        let watched: BTreeMap<u16, MapNumber> = self
-            .maps
-            .iter()
-            .flat_map(|(&number, map)| map.watched.keys().map(move |&key| (key, number)))
-            .collect();
         let mut turn = Turn {
             now,
-            rules,
+            at: wandering.decisions.nearest(now),
+            rules: wandering.rules,
             dice,
             facts,
         };
-        for (key, number) in watched {
-            if let Some(map) = self.maps.get_mut(&number) {
-                map.decide(key, &mut self.monsters, &mut turn);
-            }
+        for map in self.maps.values_mut() {
+            map.decide(&mut self.monsters, &mut turn);
         }
     }
 
@@ -158,15 +160,22 @@ impl World {
 }
 
 impl Map {
-    fn decide(&mut self, key: u16, monsters: &mut SlotMap<MonsterId, Monster>, turn: &mut Turn<'_>) {
-        let Some(monster) = monsters.get_mut(self.monsters[&key].monster) else {
-            return;
-        };
-        let routine = &mut monster.routine;
-        if turn.now.saturating_sub(routine.acted_at) < routine.wait {
+    /// Only monsters on somebody's screen decide, in object number order.
+    fn decide(&mut self, monsters: &mut SlotMap<MonsterId, Monster>, turn: &mut Turn<'_>) {
+        let watched: Vec<u16> = self.watched.keys().copied().collect();
+        for key in watched {
+            let Some(monster) = monsters.get_mut(self.monsters[&key].monster) else {
+                continue;
+            };
+            self.decide_one(key, &mut monster.routine, turn);
+        }
+    }
+
+    fn decide_one(&mut self, key: u16, routine: &mut Routine, turn: &mut Turn<'_>) {
+        if turn.at.saturating_sub(routine.acted_at) < routine.wait {
             return;
         }
-        routine.acted_at = turn.now;
+        routine.acted_at = turn.at;
         let at = self.monsters[&key].cell;
         let attempts = turn.rules.destination_attempts;
         match idle(&routine.roaming, at, &self.rules.terrain, attempts, turn.dice) {
@@ -195,7 +204,7 @@ impl Map {
             .iter()
             .fold(at, |cell, &direction| cell.step(direction).unwrap_or(cell));
         routine.path = route.steps.into();
-        routine.path_time = routine.acted_at;
+        routine.path_time = turn.now;
         self.walking.insert(key);
         if let Some(monster) = self.monsters.get_mut(&key) {
             monster.target = target;

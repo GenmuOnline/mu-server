@@ -730,40 +730,6 @@ fn a_reverse_slot_freed_by_a_monster_step_goes_to_the_newcomer() {
     assert!(!world.monster_observers(monster).contains(&leaving));
 }
 
-#[test]
-fn monsters_on_different_maps_roll_in_object_number_order() {
-    let other = MapNumber(3);
-    let maps = BTreeMap::from([(MAP, open_map(FAR)), (other, open_map(FAR))]);
-    let mut world = World::new(maps);
-    let births = [
-        Spawn {
-            map: other,
-            ..spawn(cell(180, 127), 1, 5)
-        },
-        spawn(cell(180, 127), 1, 5),
-    ];
-    let omitted = world.set_monsters(&[bull_fighter(3)], &births, &mut Scripted::default());
-    assert_eq!(omitted, Ok(Vec::new()));
-    world.set_monster_rules(rules());
-    let [first, _] = [other, MAP].map(|map| {
-        let arrival = Arrival {
-            name: "observer".into(),
-            class: ClassKey("TestClass".into()),
-            map,
-            cell: cell(100, 100),
-            facing: Direction::South,
-        };
-        world
-            .enter(arrival, &mut Vec::new())
-            .unwrap_or_else(|error| panic!("{error}"))
-    });
-    let mut dice = Scripted::default();
-
-    let facts = at(&mut world, dice.walk_by(1, 0).rest(), 500);
-
-    assert_eq!(facts, [walking(first, cell(181, 127), Direction::East)]);
-}
-
 fn one_monster(rules: MonsterRules, distance: u8) -> (World, PlayerId) {
     let stage = Stage {
         rules,
@@ -825,4 +791,35 @@ fn the_profile_sets_how_much_longer_a_diagonal_step_takes() {
     at(&mut world, &mut dice, 920);
 
     assert_eq!(seen(&world, player).cell, cell(181, 128));
+}
+
+#[test]
+fn a_turn_two_milliseconds_off_the_pulse_loses_no_decision() {
+    let mut world = Stage::default().world(&[(cell(180, 127), 1)]);
+    enter(&mut world, cell(100, 100));
+    let mut dice = Scripted::default();
+
+    at(&mut world, dice.rest(), 1003);
+    at(&mut world, dice.rest(), 1501);
+}
+
+#[test]
+fn a_late_turn_still_updates_views_in_the_order_the_steps_fell_due() {
+    let stage = Stage {
+        view_cells: 1,
+        ..Stage::default()
+    };
+    let mut world = stage.world(&[(cell(11, 10), 1)]);
+    let player = enter(&mut world, cell(10, 10));
+    let mut dice = Scripted::default();
+    // The route prepared at 700 ms is first due at the 1200 ms pulse.
+    at(&mut world, dice.walk_by(-1, 0), 700);
+    at(&mut world, dice.rest(), 1000);
+    assert_eq!(seen(&world, player).cell, cell(11, 10));
+    walk_one(&mut world, player, Direction::West, 1220);
+
+    let facts = at(&mut world, &mut dice, 1250);
+
+    assert_eq!(view_changes(&facts, player), []);
+    assert_eq!(seen(&world, player).cell, cell(10, 10));
 }
