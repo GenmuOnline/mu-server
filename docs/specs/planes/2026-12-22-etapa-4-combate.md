@@ -341,7 +341,7 @@ Los [mensajes de 74 y 75 monstruos](../../../crates/protocol/tests/npcs_appear_w
 
 **Contraste histórico.** En el 1.02i la orden del personaje actualiza `m_LastMoveTime` y deja intacto `PathTime`. Con el último paso en 0 ms y la orden a los 500 ms, el personaje podía avanzar a los 600 ms ([F129](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L260-L262)). Para el personaje se conserva la [regla del proyecto](../../differences.md#L29): el primer paso vence un intervalo del mapa después de la orden.
 
-- [ ] En reposo ordinario, con movimiento habilitado, `r % 2 = 0` da 500 ms de descanso. Con 1 intenta hasta 10 destinos. Si todos fallan queda quieto con plazo de 1000 ms. Si elige uno borra el blanco, desactiva el ataque, deja emoción 0 y fija 500 ms ([F04](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L191)).
+- [x] En reposo ordinario, con movimiento habilitado, `r % 2 = 0` da 500 ms de descanso. Con 1 intenta hasta 10 destinos. Si todos fallan queda quieto con plazo de 1000 ms. Si elige uno borra el blanco, desactiva el ataque, deja emoción 0 y fija 500 ms ([F04](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L191)).
 - [x] Con el Bull Fighter de [D:300](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L191) en (183,127) y origen (180,127), el radio 3 permite sortear (185,129) y (186,127). En reposo y con terreno libre, el primero pasa por distancia truncada 5 y el segundo falla por 6.
 - [x] Con `m_Dis = 0` ningún destino pasa en reposo. En emoción 1 pasa el control de distancia y sigue vigente el de terreno ([F04](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L191), [distancia en emoción 1](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L206)).
 - [x] En un corredor recto libre, 13 pasos devuelven 14 nodos. Con 14 pasos se obtiene `None` aunque el último nodo sea el destino ([F03](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L190)).
@@ -411,14 +411,18 @@ En ese instante `World` copia en `Kill.rates` las tasas vigentes de tipo `game::
 
 ### 10. Hacer que el monstruo persiga y ataque
 
-**Archivos.** `crates/game/src/monster/behavior.rs` y `combat/`. `protocols/custom-1.02.09/game/life.toml`.
+**Archivos.** `crates/game/src/engagement.rs` y `world/hunting.rs`. `apps/mu-world/src/world_thread/monster_strikes.rs`.
 
 **Interfaz.** El monstruo en reposo busca al jugador vivo más cercano dentro de su vista. Lo persigue con el caminante, lo ataca cuando está en alcance y sin pared en medio, y lo abandona si sale de la vista, muere o entra a zona segura. Al recibir daño puede cambiar de blanco con la regla de la evidencia. `Fact::PlayerDamaged` lleva el daño al jugador y a los observadores.
 
-- [ ] Un jugador que entra a 5 celdas de un Bull Fighter es elegido en el pulso siguiente. A 6 celdas no. La evidencia fija a quién saltea: el 1.02i no elige a un GM ni a quien se está teletransportando.
-- [ ] El monstruo pega con el ritmo que fije la tarea 1 para un ataque de 1600 ms y hace entre 19 y 26 menos la defensa del jugador, con la misma cuenta de acierto que la tarea 8.
-- [ ] Si el jugador entra a zona segura, el monstruo deja de perseguirlo y vuelve a deambular. Nunca entra a la zona.
-- [ ] A un personaje sin conexión le pegan igual. No ataca ni se mueve.
+- [x] Con vista 5, un Bull Fighter detecta al jugador a 4 celdas y lo excluye a 5. F05 usa distancia truncada estrictamente menor que la vista. La evidencia fija a quién saltea: el 1.02i no elige a un GM ni a quien se está teletransportando.
+- [x] El monstruo pega con el ritmo que fije la tarea 1 para un ataque de 1600 ms y hace entre 19 y 26 menos la defensa del jugador, con la misma cuenta de acierto que la tarea 8.
+- [x] Si el blanco pasa a zona segura, el monstruo lo suelta en el siguiente pulso y corta la persecución. Si ya estaba a salvo cuando lo vio por primera vez, puede acercarse hasta tenerlo a tiro (F05). Nunca lo golpea ahí. La persecución evita las celdas seguras.
+- [x] A un personaje sin conexión le pegan igual. No ataca ni se mueve.
+
+**Comportamiento observado en las pruebas.** Con pulsos regulares de 500 ms, un intervalo de 1600 ms da un golpe cada 2000 ms (F08). Los testigos reciben la animación y la víctima recibe el daño y el cambio de vida. La gracia de reconexión conserva al personaje como blanco aunque se haya desconectado su único observador. El monstruo pierde el blanco cuando el personaje cae. Un impacto de 5 o más puede interrumpir dos decisiones con probabilidad 1 en 26 si queda lugar en la cola de reacciones. Una ruta en curso puede continuar.
+
+**Límites.** Se lee el rol de GM al entrar y al reconectar. Si la consulta falla se usa el trato ordinario. Un cambio de rol mientras juega se ve en el siguiente ingreso. El rol de moderador no da inmunidad. Un GM puede provocar una reacción al golpear a distancia. El traslado actual es instantáneo. El estado intermedio de la habilidad de teletransporte queda para esa habilidad.
 
 ### 11. Recuperar vida y maná, y usar pociones
 
