@@ -149,6 +149,19 @@ fn rejects_invalid_monster_values_naming_the_monster() -> io::Result<()> {
 }
 
 #[test]
+fn rejects_a_respawn_delay_the_clock_cannot_reach() -> io::Result<()> {
+    let monster = MONSTER.replace("respawn_seconds = 10", &format!("respawn_seconds = {}", i64::MAX));
+    let fixture = Fixture::populated(&monster, SPAWN)?;
+    let error = rejection(&fixture);
+    assert!(error.contains("monsters.toml:"), "{error}");
+    assert!(
+        error.contains("respawn_seconds exceeds the clock's supported duration"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
 fn rejects_invalid_spawns_naming_the_monster() -> io::Result<()> {
     for (from, to, key, reason) in [
         ("'bull_fighter'", "'hound'", "hound", "unknown monster"),

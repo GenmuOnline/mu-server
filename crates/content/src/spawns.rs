@@ -44,7 +44,15 @@ pub(crate) fn load(
         (None, Some(source)) => return Err(source.error_at(0, "missing monsters.toml")),
         (Some(catalog), None) => return Err(catalog.error_at(0, "missing spawns.toml")),
     };
-    let kinds = monsters::load(&catalog)?;
+    parse(&catalog, &source, maps)
+}
+
+pub(crate) fn parse(
+    catalog: &Source,
+    source: &Source,
+    maps: &BTreeMap<MapNumber, MapRules>,
+) -> Result<(Vec<MonsterKind>, Vec<Spawn>), ContentError> {
+    let kinds = monsters::load(catalog)?;
     let file: File = source.parse()?;
     let keys: BTreeSet<&str> = kinds.iter().map(|kind| kind.key.as_str()).collect();
     let mut ids = BTreeSet::new();
@@ -52,8 +60,8 @@ pub(crate) fn load(
         .spawns
         .into_iter()
         .map(|record| {
-            record.claim_id(&source, &mut ids)?;
-            record.into_spawn(&source, &keys, maps)
+            record.claim_id(source, &mut ids)?;
+            record.into_spawn(source, &keys, maps)
         })
         .collect::<Result<_, _>>()?;
     Ok((kinds, spawns))

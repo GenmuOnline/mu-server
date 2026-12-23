@@ -101,6 +101,18 @@ pub fn load_for_world(
     settings: Option<&Path>,
     vip_profile: Option<&Path>,
 ) -> Result<Generation, ContentError> {
+    let mut generation = load_for_database(folder, game_profile, settings, vip_profile)?;
+    (generation.monsters, generation.spawns) = spawns::load(&folder.join("content"), &generation.maps)?;
+    Ok(generation)
+}
+
+/// Like [`load_for_world`], without reading the monster files: the population arrives later.
+pub fn load_for_database(
+    folder: &Path,
+    game_profile: &str,
+    settings: Option<&Path>,
+    vip_profile: Option<&Path>,
+) -> Result<Generation, ContentError> {
     let source = Source::open(folder.join("generation.toml"))?;
     let manifest: Manifest = source.parse()?;
     let game_profile_source = profile::open(folder, game_profile)?;
@@ -122,7 +134,6 @@ pub fn load_for_world(
         max_step_milliseconds,
     } = maps::load(&content)?;
     let npcs = npcs::load(&content, &maps)?;
-    let (monsters, spawns) = spawns::load(&content, &maps)?;
     let class_content = ClassContent::load(&content)?;
     let classes = class_content.data(&maps)?;
     let items = items::load(&content.join("items.toml"), &classes, None)?;
@@ -144,8 +155,8 @@ pub fn load_for_world(
         classes,
         items,
         npcs,
-        monsters,
-        spawns,
+        monsters: Vec::new(),
+        spawns: Vec::new(),
         shops,
         characters: load_characters(&content)?,
         vip,

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::num::{NonZeroU32, NonZeroU64};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use game::{Attribute, MonsterKind};
 use serde::Deserialize;
@@ -75,6 +75,7 @@ fn is_key(key: &str) -> bool {
 
 impl Record {
     fn into_kind(self, source: &Source) -> Result<MonsterKind, ContentError> {
+        let [move_interval, attack_interval, respawn] = self.periods(source, self.key.get_ref())?;
         let key = self.key.into_inner();
         let life = NonZeroU32::new(*self.life.get_ref())
             .ok_or_else(|| source.wrong(&self.life, format!("monster {key:?}: life must be positive")))?;
@@ -83,14 +84,6 @@ impl Record {
             let reason = format!("monster {key:?}: damage minimum exceeds maximum");
             return Err(source.wrong(&self.damage, reason));
         }
-        let interval = |value: &Spanned<u64>, field: &str| {
-            NonZeroU64::new(*value.get_ref())
-                .map(NonZeroU64::get)
-                .ok_or_else(|| source.wrong(value, format!("monster {key:?}: {field} must be positive")))
-        };
-        let move_interval = Duration::from_millis(interval(&self.move_milliseconds, "move_milliseconds")?);
-        let attack_interval = Duration::from_millis(interval(&self.attack_milliseconds, "attack_milliseconds")?);
-        let respawn = Duration::from_secs(interval(&self.respawn_seconds, "respawn_seconds")?);
         Ok(MonsterKind {
             key,
             number: self.number.into_inner(),
@@ -116,6 +109,42 @@ impl Record {
             skill: self.skill,
             resistances: self.resistances,
         })
+    }
+
+    fn periods(&self, source: &Source, key: &str) -> Result<[Duration; 3], ContentError> {
+        let now = Instant::now();
+        let period = |value: &Spanned<u64>, field: &str, unit: fn(u64) -> Duration, margin: Duration| {
+            let wrong = |reason: &str| source.wrong(value, format!("monster {key:?}: {field} {reason}"));
+            let amount = NonZeroU64::new(*value.get_ref()).ok_or_else(|| wrong("must be positive"))?;
+            let period = unit(amount.get());
+            // Same headroom as the loot periods: twice the delay must fit in the clock.
+            match now.checked_add(period.saturating_add(margin).saturating_mul(2)) {
+                Some(_) => Ok(period),
+                None => Err(wrong("exceeds the clock's supported duration")),
+            }
+        };
+        let milliseconds = Duration::from_millis;
+        Ok([
+            period(
+                &self.move_milliseconds,
+                "move_milliseconds",
+                milliseconds,
+                Duration::ZERO,
+            )?,
+            period(
+                &self.attack_milliseconds,
+                "attack_milliseconds",
+                milliseconds,
+                Duration::ZERO,
+            )?,
+            // A respawn may wait one second more than configured.
+            period(
+                &self.respawn_seconds,
+                "respawn_seconds",
+                Duration::from_secs,
+                Duration::from_secs(1),
+            )?,
+        ])
     }
 }
 
