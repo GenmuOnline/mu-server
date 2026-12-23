@@ -810,10 +810,16 @@ El Zen levantado se suma al saldo con su propia operación. Si el saldo resultan
 
 **Archivos.** `crates/game/src/combat/area.rs`. `protocols/custom-1.02.09/game/{area-skill.toml,area-skill-shown.toml,area-skill-hits.toml}`.
 
-**Interfaz.** El cliente anuncia la habilidad y después manda la lista de blancos. `World::cast_area(player, skill, cell, now)` abre una ventana con su número de serie y `World::area_hits(hits: AreaHits, now, dice)` resuelve cada golpe con la cuenta de la tarea 22. `AreaHits` reúne jugador, serie y blancos.
+**Interfaz.** El cliente anuncia la habilidad. Hay dos mecánicas, como en el 1.02i ([F91](../evidencia/etapa-4.md#habilidades)):
+
+- **El servidor elige** en las habilidades 38 a 42, 56 y 65. Al recibir el anuncio toma los monstruos vivos, del mismo mapa y en la vista, con `dx² + dy² ≤ radio²` desde la celda anunciada, y da un golpe a cada uno en esa vuelta. El radio es 4 para 38, 39, 41, 42 y 65, 5 para 56 y 10 para 40. No hay tope de blancos. El cliente no manda lista y una lista para estas habilidades se ignora.
+- **El cliente lista** en las demás: después del anuncio manda la lista de blancos.
+
+`World::cast_area(player, skill, cell, now)` cobra una vez y, en las que lista el cliente, abre una ventana con su número de serie. `World::area_hits(hits: AreaHits, now, dice)` resuelve cada golpe de la lista. `AreaHits` reúne jugador, serie y blancos. Las dos mecánicas usan la cuenta de la tarea 22.
 
 - [ ] Los bytes del anuncio salen de la captura, que trae tres `A6` cuyo primer dato es `0x29`. La tarea 1 confirma que ese byte es el número de la habilidad, la 41.
-- [ ] Cada blanco tiene que estar en la vista, vivo y dentro del alcance desde la celda anunciada. Los que no cumplen no reciben daño y los demás sí.
+- [ ] Con solo el anuncio de Twisting Slash (41) y dos monstruos dentro del radio 4, los dos reciben un golpe y el costo se cobra una vez. Un monstruo en (4,1) desde la celda anunciada queda fuera y uno en (4,0), dentro.
+- [ ] En las que lista el cliente, cada blanco tiene que estar en la vista, vivo y dentro del alcance desde la celda anunciada. Los que no cumplen no reciben daño y los demás sí.
 - [ ] Sin tope por blanco: cada entrada válida es un golpe, aunque el blanco se repita. Se conservan el anuncio y los límites de tiempo, listas y entradas del perfil. Es una diferencia deliberada que se registra en [differences.md](../../differences.md) con su prueba.
 - [ ] Una lista sin anuncio previo o con una serie vencida se ignora.
 
