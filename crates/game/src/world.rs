@@ -9,6 +9,7 @@ mod combat;
 mod hunting;
 mod kills;
 mod monsters;
+mod support;
 mod viewport;
 mod wandering;
 
@@ -19,6 +20,7 @@ pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
 pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
+pub use support::{Aid, SupportCast, SupportRefusal};
 use viewport::{Subject, Viewport};
 
 /// Identifies a map within the world.

@@ -136,6 +136,13 @@ impl Vitals {
             ag: Amount::from_units(ag),
         }
     }
+
+    /// Gives back life up to the maximum; the dead stay dead.
+    pub fn heal(&mut self, amount: u32, life: Pool) {
+        if self.life > Amount::default() {
+            add(&mut self.life, Amount::from_units(amount), life);
+        }
+    }
 }
 
 /// Mana and AG that return on their own.

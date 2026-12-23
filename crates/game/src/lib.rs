@@ -31,6 +31,7 @@ pub use attack_reach::{AttackReachRules, WeaponReach};
 pub use attack_speed::{AttackBudget, AttackSpeedError, AttackSpeedMode, AttackSpeedRules, AttackVerdict};
 pub use attributes::{ClassCombat, CombatAttributes, CombatRules, CountedHands};
 pub use cell::{Cell, Direction};
+pub use combat::buffs::{Growth, Support};
 pub(crate) use combat::resolve_monster_hit;
 pub use combat::{
     Accuracy, Ailment, Ailments, AttackOutcome, Attacker, Boost, DamageError, DamageRange, DamageSource, Defender, Hit,
@@ -57,8 +58,8 @@ pub use vault::{
 pub use view::{Fact, GroundSighting, Sighting, VisibilityUpdate};
 pub use walk::Path;
 pub use world::{
-    Arrival, AttackJudges, AttackOrder, AttackRefusal, ClassKey, EnterError, Finisher, GroundDropReservation,
+    Aid, Arrival, AttackJudges, AttackOrder, AttackRefusal, ClassKey, EnterError, Finisher, GroundDropReservation,
     GroundPickupReservation, Kill, KillId, KillRates, Location, MapNumber, MapRules, MonsterId, MonsterSighting,
     MonsterTarget, OmittedBirth, PlayerId, RelocateError, ShareMode, SpawnError, Strike, StrikeOutcome, StrikeRefusal,
-    SwingPace, Victim, World,
+    SupportCast, SupportRefusal, SwingPace, Victim, World,
 };

@@ -2,6 +2,7 @@
 
 use std::num::NonZeroU32;
 
+pub(crate) mod buffs;
 mod damage;
 mod hit;
 mod substitution;

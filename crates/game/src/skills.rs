@@ -4,16 +4,18 @@ use std::collections::BTreeMap;
 
 use thiserror::Error;
 
-use crate::ClassKey;
 use crate::items::ClassRequirement;
+use crate::{ClassKey, Support};
 
 /// How a skill acts once cast.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkillEffect {
     /// Hits the target the caster names.
     Targeted,
     /// Hits several targets around a cell.
     Area,
+    /// Helps a player instead of hitting.
+    Support(Support),
 }
 
 /// What a skill is, whoever holds it.

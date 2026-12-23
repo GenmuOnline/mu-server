@@ -1,7 +1,9 @@
 use std::io;
+use std::num::NonZeroU16;
 use std::path::Path;
 
 use game::skills::{SkillCatalog, SkillEffect, SkillKind};
+use game::{Growth, Support};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -40,11 +42,28 @@ struct SkillRecord {
     effect: EffectRecord,
 }
 
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum EffectRecord {
     Targeted,
     Area,
+    Heal { per_level: u16, energy_divisor: NonZeroU16 },
+}
+
+impl EffectRecord {
+    fn effect(&self) -> SkillEffect {
+        match *self {
+            Self::Targeted => SkillEffect::Targeted,
+            Self::Area => SkillEffect::Area,
+            Self::Heal {
+                per_level,
+                energy_divisor,
+            } => SkillEffect::Support(Support::Heal(Growth {
+                per_level,
+                energy_divisor,
+            })),
+        }
+    }
 }
 
 // A generation without the file has no skills.
@@ -82,10 +101,7 @@ impl SkillRecord {
             ag: self.ag,
             range: self.range,
             classes: requirements::resolve(source, classes, &self.classes)?,
-            effect: match self.effect {
-                EffectRecord::Targeted => SkillEffect::Targeted,
-                EffectRecord::Area => SkillEffect::Area,
-            },
+            effect: self.effect.effect(),
         })
     }
 }

@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_database};
-use game::ClassKey;
+use game::skills::SkillEffect;
+use game::{ClassKey, Support};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -62,6 +63,22 @@ fn energy_ball_and_fire_ball_have_their_published_numbers() {
     };
     assert_eq!(skill("energy_ball"), (17, 2, 3, 1, 6));
     assert_eq!(skill("fire_ball"), (4, 5, 8, 3, 6));
+}
+
+#[test]
+fn the_elfs_heal_has_its_published_numbers() {
+    let season = season().unwrap();
+
+    let heal = season.skills().find("heal").expect("heal");
+
+    assert_eq!(
+        (heal.number, heal.required_level, heal.mana, heal.ag, heal.range),
+        (26, 8, 20, 0, 6)
+    );
+    let SkillEffect::Support(Support::Heal(growth)) = &heal.effect else {
+        panic!("{:?}", heal.effect);
+    };
+    assert_eq!((growth.per_level, growth.energy_divisor.get()), (5, 5));
 }
 
 #[test]
