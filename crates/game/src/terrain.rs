@@ -20,9 +20,9 @@ impl Terrain {
         self.attribute(cell) & WALL_OR_WATER == 0
     }
 
-    /// The birth search excludes safe zones, walls and water, but permits occupied cells.
+    /// Monster births require a fixed terrain attribute of zero.
     pub fn can_spawn(&self, cell: Cell) -> bool {
-        self.attribute(cell) & (SAFE | WALL_OR_WATER) == 0
+        self.attribute(cell) == 0
     }
 
     /// Reports whether a cell has the safe-zone bit.

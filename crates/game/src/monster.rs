@@ -87,7 +87,7 @@ pub struct Spawn {
     pub map: MapNumber,
     /// First corner of the area.
     pub start: Cell,
-    /// Exclusive opposite corner; an axis that does not exceed `start` covers only `start`.
+    /// Inclusive opposite corner, which may be lower than `start` on either axis.
     pub end: Cell,
     /// How far from its birthplace a monster wanders.
     pub distance: u8,
@@ -115,5 +115,5 @@ impl Spawn {
 }
 
 fn axis(start: u8, end: u8) -> std::ops::RangeInclusive<u8> {
-    start..=start.max(end.saturating_sub(1))
+    start.min(end)..=start.max(end)
 }
