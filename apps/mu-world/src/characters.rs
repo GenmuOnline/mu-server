@@ -149,7 +149,7 @@ impl CharacterService {
         })?;
         let result = session
             .presence
-            .create_character(character, self.slots, items)
+            .create_character(character, self.slots, (items, class.starting_skills()))
             .await
             .map_err(|failure| match failure {
                 CreationFailure::NotCommitted(error) => {

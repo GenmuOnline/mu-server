@@ -84,6 +84,10 @@ impl CreationClass {
         }
     }
 
+    pub(super) fn starting_skills(&self) -> Vec<u8> {
+        self.data.starting_skills.clone()
+    }
+
     pub(super) fn starter_items(&self, catalog: &ItemCatalog) -> Result<(Vec<NewItem>, [u8; 24]), ItemWireError> {
         let configured = &self.data.starter_items;
         let preview = creation_equipment(&equipment(

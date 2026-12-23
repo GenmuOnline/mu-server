@@ -7,7 +7,7 @@ use crate::characters::tests::{account, create};
 use crate::{Database, SchemaState};
 
 // SQLx refuses to start an existing installation if a released migration changes.
-const RELEASED: [(i64, &str); 10] = [
+const RELEASED: [(i64, &str); 11] = [
     (
         1,
         "2c3cfb59c96bfcd2b79a1a489f61fbf912521cc5afa14689a276e1468223275f6d65338eb3e36ae50bd9cc36c6c62173",
@@ -47,6 +47,10 @@ const RELEASED: [(i64, &str); 10] = [
     (
         10,
         "473e7b5b1ec072d498490ac8fbf94f4f2eaa0a49b370bd93e23f1740c8b348eb0575fc535e51128159a5f4335304db44",
+    ),
+    (
+        11,
+        "5b292c38a396f6bd03801021438c6d84047fbd57cd4eb2d13edafdfed5437142f1fb3e1b9b475025eacb85880be19413",
     ),
 ];
 

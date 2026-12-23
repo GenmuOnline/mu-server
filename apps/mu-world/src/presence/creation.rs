@@ -14,7 +14,7 @@ impl PresenceSession {
         &self,
         character: NewCharacter,
         slots: u8,
-        items: Vec<NewItem>,
+        (items, skills): (Vec<NewItem>, Vec<u8>),
     ) -> Result<Creation, CreationFailure> {
         let database = self.presence.0.database.clone();
         let recovery_timeout = self.presence.0.limits.database_timeout;
@@ -37,6 +37,7 @@ impl PresenceSession {
                         character: &character,
                         slots,
                         items: &items,
+                        skills: &skills,
                         receipt,
                     },
                 );
