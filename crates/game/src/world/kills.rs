@@ -237,6 +237,10 @@ impl World {
         self.respawns
             .insert((self.lifecycle.respawn_deadline(now, monster.respawn), target));
         self.confirmed_kills += 1;
+        // Without rules nothing could ever resolve the death, so it is not kept.
+        if self.progression.is_some() {
+            self.awaiting_experience.insert(KillId(self.confirmed_kills));
+        }
         facts.push(Fact::MonsterKilled(Kill {
             id: KillId(self.confirmed_kills),
             monster: target,

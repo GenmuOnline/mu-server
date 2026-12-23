@@ -56,7 +56,9 @@ pub(crate) fn packets(
         | Fact::MonsterDied { .. }
         | Fact::MonstersDisappeared { .. }
         | Fact::MonsterWalking { .. }
-        | Fact::NpcRangeLost { .. } => Vec::new(),
+        | Fact::NpcRangeLost { .. }
+        | Fact::ExperienceGained { .. }
+        | Fact::LeveledUp { .. } => Vec::new(),
         Fact::Attacked { .. }
         | Fact::AttackResult { .. }
         | Fact::MonsterAttacked { .. }
