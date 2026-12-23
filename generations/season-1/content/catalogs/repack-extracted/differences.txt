@@ -2,10 +2,8 @@ kris requirements.strength: published 39, source 40
 kris requirements.agility: published 39, source 40
 wings_of_dragon durability: published 210, source 200
 wings_of_dragon defense: published 30, source 45
-wings_of_dragon classes: published dark_knight+/dark_lord, source dark_knight+
 box_of_luck base_level: published 0, source 80
 dark_raven base_level: published 50, source 0
-dark_raven classes: published dark_lord, source 
 small_axe requirements.strength: published 33, source 50
 short_bow requirements.strength: published 17, source 20
 short_bow requirements.agility: published 67, source 80
@@ -13,7 +11,6 @@ short_sword requirements.strength: published 56, source 60
 small_shield requirements.strength: published 67, source 70
 wizard_ring base_level: published 0, source 50
 wizard_ring durability: published 30, source 50
-wizard_ring classes: published dark_knight/dark_lord/dark_wizard/fairy_elf/magic_gladiator, source dark_knight/dark_wizard/fairy_elf/magic_gladiator
 apple base_level: published 5, source 1
 healing_potion base_level: published 20, source 25
 large_healing_potion base_level: published 30, source 40

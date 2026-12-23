@@ -2,24 +2,23 @@
 
 mod support;
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
 use content::{Generation, load_for_world};
-use game::ClassKey;
-use game::items::{ClassRequirement, ItemCatalog, ItemDefinition, ItemInstance, ItemKey};
+use game::items::{EquipKind, ItemCatalog, ItemDefinition, ItemInstance, ItemKey, OptionKind};
 use support::TestDirectory;
 
 const EXTRACTED: &str = "repack-extracted";
 const VM: &str = "repack-vm";
 
-fn season() -> Generation {
-    load(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../generations/season-1")
-            .as_path(),
-    )
+// What characters hold today, whether or not the generation comes to select a package.
+fn published() -> Generation {
+    selecting(None)
+}
+
+fn with_catalog(catalog: &str) -> Generation {
+    selecting(Some(catalog))
 }
 
 fn load(folder: &Path) -> Generation {
@@ -30,14 +29,18 @@ fn load(folder: &Path) -> Generation {
     clippy::expect_used,
     reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
 )]
-fn with_catalog(catalog: &str) -> Generation {
+fn selecting(catalog: Option<&str>) -> Generation {
     let folder = TestDirectory::new().expect("folder");
     let season = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
     copy(&season, folder.path());
     let manifest = folder.path().join("generation.toml");
     let text = fs::read_to_string(&manifest).expect("manifest");
-    let selected = text.replacen('\n', &format!("\ncatalog = \"{catalog}\"\n"), 1);
-    fs::write(manifest, selected).expect("manifest");
+    let mut table: toml::Table = text.parse().expect("manifest");
+    table.remove("catalog");
+    if let Some(catalog) = catalog {
+        table.insert("catalog".to_owned(), catalog.into());
+    }
+    fs::write(manifest, toml::to_string(&table).expect("manifest")).expect("manifest");
     load(folder.path())
 }
 
@@ -80,103 +83,112 @@ fn each_catalog_counts_its_droppable_items_by_group() {
     }
 }
 
-#[test]
-fn the_kris_requirements_follow_the_selected_catalog() {
-    for (catalog, expected) in [(VM, [26, 35, 53, 71]), (EXTRACTED, [26, 38, 56, 74])] {
-        let generation = with_catalog(catalog);
-        let kris = generation.items().get("kris").expect("kris");
-        let strength = [0, 3, 8, 13].map(|level| {
-            let instance = ItemInstance {
-                definition: ItemKey("kris".to_owned()),
-                level,
-                durability: 1,
-                options: Default::default(),
-            };
-            kris.requirements(&instance).expect("kris").strength
-        });
-        assert_eq!(strength, expected, "{catalog}");
-    }
-}
-
-#[test]
-fn published_items_keep_their_identity_in_every_catalog() {
-    let published = season();
-    for catalog in [VM, EXTRACTED] {
-        let generation = with_catalog(catalog);
-        for old in published.items().definitions() {
-            let new = generation.items().get(&old.key.0).expect("published key");
-            assert_eq!(
-                (new.client, new.size, new.equip, new.max_level, &new.options),
-                (old.client, old.size, old.equip, old.max_level, &old.options),
-                "{catalog} {}",
-                old.key.0
-            );
-        }
-    }
-}
-
-// The numbers each package changes on published items, as reviewed from the importer's report.
-fn reviewed(catalog: &str, item: &mut ItemDefinition) {
-    let extracted = catalog == EXTRACTED;
-    match item.key.0.as_str() {
-        "apple" => item.base_level = 1,
-        "healing_potion" | "mana_potion" => item.base_level = 25,
-        "large_healing_potion" | "large_mana_potion" => item.base_level = 40,
-        "wings_of_dragon" => item.classes.retain(|class| class.key.0 != "dark_lord"),
-        _ => {}
-    }
-    if extracted {
-        reviewed_extracted(item);
-    } else if item.key.0 == "dark_raven" {
-        item.requirements.level = 50;
-        item.classes.push(ClassRequirement {
-            key: ClassKey("magic_gladiator".to_owned()),
-            promoted: false,
-        });
-    }
-}
-
-fn reviewed_extracted(item: &mut ItemDefinition) {
-    let requirements = &mut item.requirements;
-    match item.key.0.as_str() {
-        "kris" => (requirements.strength, requirements.agility) = (40, 40),
-        "short_bow" => (requirements.strength, requirements.agility) = (20, 80),
-        "small_axe" => requirements.strength = 50,
-        "short_sword" => requirements.strength = 60,
-        "small_shield" => requirements.strength = 70,
-        "wings_of_dragon" => (item.durability, item.defense) = (200, Some(45)),
-        "box_of_luck" => item.base_level = 80,
-        "dark_raven" => {
-            item.base_level = 0;
-            item.classes.clear();
-        }
-        "wizard_ring" => {
-            (item.base_level, item.durability) = (50, 50);
-            item.classes.retain(|class| class.key.0 != "dark_lord");
-        }
-        _ => {}
-    }
-}
-
-// The order classes are written in carries no rule, and no published item says whether it drops.
-fn comparable(mut item: ItemDefinition) -> ItemDefinition {
-    item.classes.sort_by(|first, second| first.key.0.cmp(&second.key.0));
+// No published item says whether it drops, so that flag alone comes from the source.
+fn without_drop_flag(mut item: ItemDefinition) -> ItemDefinition {
     item.drops = false;
     item
 }
 
 #[test]
-fn the_reviewed_differences_are_the_only_ones() {
-    let published = season();
+fn every_published_definition_is_carried_whole() {
+    let published = published();
     for catalog in [VM, EXTRACTED] {
         let generation = with_catalog(catalog);
         for old in published.items().definitions() {
-            let mut expected = old.clone();
-            reviewed(catalog, &mut expected);
             let new = generation.items().get(&old.key.0).expect("published key").clone();
-            assert_eq!(comparable(new), comparable(expected), "{catalog} {}", old.key.0);
+            assert_eq!(without_drop_flag(new), old.clone(), "{catalog} {}", old.key.0);
         }
     }
+}
+
+const VM_PUBLISHED_DROPS: &str = "apple arrow dark_raven healing_potion kris large_healing_potion \
+    large_mana_potion mana_potion short_bow short_sword small_axe small_healing_potion small_mana_potion \
+    small_shield";
+
+const EXTRACTED_PUBLISHED_DROPS: &str = "apple box_of_luck dark_raven healing_potion kris large_healing_potion \
+    large_mana_potion mana_potion short_bow short_sword small_axe small_healing_potion small_mana_potion \
+    small_shield wizard_ring";
+
+#[test]
+fn the_published_items_that_drop_follow_each_source() {
+    let published = published();
+    for (catalog, expected) in [(VM, VM_PUBLISHED_DROPS), (EXTRACTED, EXTRACTED_PUBLISHED_DROPS)] {
+        let generation = with_catalog(catalog);
+        let dropping: Vec<_> = published
+            .items()
+            .definitions()
+            .filter(|old| generation.items().get(&old.key.0).is_some_and(|new| new.drops))
+            .map(|old| old.key.0.as_str())
+            .collect();
+        let expected: Vec<_> = expected.split_whitespace().collect();
+        assert_eq!(dropping, expected, "{catalog}");
+    }
+}
+
+/// Every upgrade and excellent state of a definition, at the fullest condition it allows.
+#[allow(
+    clippy::expect_used,
+    reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
+)]
+fn fullest_copies(item: &ItemDefinition, catalog: &ItemCatalog) -> Vec<ItemInstance> {
+    let excellent = item.options.contains(&OptionKind::Excellent);
+    (0..=item.max_level)
+        .flat_map(|level| {
+            let states = [Some(false), excellent.then_some(true)];
+            states.into_iter().flatten().map(move |excellent| (level, excellent))
+        })
+        .map(|(level, excellent)| {
+            let mut copy = ItemInstance {
+                definition: item.key.clone(),
+                level,
+                durability: 0,
+                options: Default::default(),
+            };
+            if excellent {
+                copy.options.insert(OptionKind::Excellent, 1);
+            }
+            let worn = !matches!(item.equip, None | Some(EquipKind::Arrow | EquipKind::Raven));
+            copy.durability = if worn && item.durability > 0 {
+                let attributes = item
+                    .attributes(&copy, catalog.durability_rules())
+                    .expect("published copy");
+                u8::try_from(attributes.max_durability).expect("client byte")
+            } else {
+                u8::MAX
+            };
+            copy
+        })
+        .collect()
+}
+
+#[test]
+fn everything_a_character_can_hold_today_stays_valid_in_every_catalog() {
+    let published = published();
+    for catalog in [VM, EXTRACTED] {
+        let generation = with_catalog(catalog);
+        for old in published.items().definitions() {
+            let new = generation.items().get(&old.key.0).expect("published key");
+            assert_eq!((new.client, new.size, new.equip), (old.client, old.size, old.equip));
+            assert!(covers_classes(new, old), "{catalog} {}", old.key.0);
+            for copy in fullest_copies(old, published.items()) {
+                let found = generation.items().validate_instance(&copy);
+                assert!(found.is_ok(), "{catalog} {}: {found:?}", old.key.0);
+            }
+        }
+        assert!(
+            incompatible(published.items(), generation.items()).is_empty(),
+            "{catalog}"
+        );
+    }
+}
+
+// Whoever could wear the old definition must still be able to wear the new one.
+fn covers_classes(new: &ItemDefinition, old: &ItemDefinition) -> bool {
+    old.classes.iter().all(|old| {
+        new.classes
+            .iter()
+            .any(|new| new.key == old.key && (old.promoted || !new.promoted))
+    })
 }
 
 /// Keys whose saved copies could be refused after moving from one catalog to the other.
@@ -188,30 +200,23 @@ fn incompatible(from: &ItemCatalog, to: &ItemCatalog) -> Vec<String> {
 }
 
 fn refuses(old: &ItemDefinition, new: &ItemDefinition) -> bool {
-    let classes = |item: &ItemDefinition| -> BTreeSet<_> {
-        item.classes
-            .iter()
-            .map(|class| (class.key.0.clone(), class.promoted))
-            .collect()
-    };
     let worn = old.equip.is_some();
     (new.client, new.size, new.equip) != (old.client, old.size, old.equip)
         || new.max_level < old.max_level
         || !new.options.is_superset(&old.options)
-        || (worn && (new.durability < old.durability || !classes(new).is_superset(&classes(old))))
+        || (worn && (new.durability < old.durability || !covers_classes(new, old)))
 }
 
 // Moving saved items between catalogs is a coordinated migration for every key listed here.
-const VM_TO_EXTRACTED: &str = "bolt bone_blade bronze_shield chaos_dragon_axe chaos_lightning_staff dark_raven \
-    dragon_shield explosion_blade grand_viper_staff knight_blade ring_of_ice ring_of_poison sylph_wind_bow \
-    transformation_ring wings_of_dragon wizard_ring";
+const VM_TO_EXTRACTED: &str = "bronze_shield chaos_dragon_axe chaos_lightning_staff dragon_shield explosion_blade \
+    grand_viper_staff knight_blade sylph_wind_bow transformation_ring";
 
 const EXTRACTED_TO_VM: &str = "antidote armor_of_guardman battle_scepter blade blood_bone bone_blade \
     divine_sword_of_archangel double_axe falchion flail fruit gladius great_lord_scepter great_scepter \
     jewel_of_guardian katana lord_scepter lost_map mace master_scepter morning_star pendant_of_ability \
     pendant_of_ice pendant_of_water pendant_of_wind ring_of_earth ring_of_fire ring_of_magic ring_of_wind \
     scroll_of_archangel serpent_sword siege_potion solei_scepter sword_of_assassin sylphid_ray_helm \
-    symbol_of_kundun tomahawk wizard_ring xin_hua";
+    symbol_of_kundun tomahawk xin_hua";
 
 #[test]
 fn switching_catalogs_names_every_incompatible_definition() {
@@ -236,6 +241,52 @@ fn a_dropped_ring_or_pendant_can_come_upgraded_in_every_catalog() {
             };
             let found = generation.items().validate_instance(&dropped);
             assert!(found.is_ok(), "{catalog} {key}: {found:?}");
+        }
+    }
+}
+
+fn upgraded(key: &str, level: u8) -> ItemInstance {
+    ItemInstance {
+        definition: ItemKey(key.to_owned()),
+        level,
+        durability: 0,
+        options: Default::default(),
+    }
+}
+
+#[test]
+fn a_dropped_fruit_can_come_upgraded_up_to_five() {
+    let generation = with_catalog(EXTRACTED);
+
+    for level in [1, 5] {
+        assert!(generation.items().validate_instance(&upgraded("fruit", level)).is_ok());
+    }
+    assert!(generation.items().validate_instance(&upgraded("fruit", 6)).is_err());
+}
+
+#[test]
+fn the_server_wear_table_sets_the_level_of_the_extracted_rings() {
+    let generation = with_catalog(EXTRACTED);
+
+    for (key, level) in [
+        ("ring_of_fire", 94),
+        ("ring_of_earth", 102),
+        ("ring_of_wind", 108),
+        ("ring_of_magic", 111),
+    ] {
+        let ring = generation.items().get(key).expect("ring");
+        assert_eq!((ring.requirements.level, ring.classes.len()), (level, 5), "{key}");
+    }
+}
+
+#[test]
+fn every_catalog_has_bolts_and_the_weapon_skill_of_the_archangel_blades() {
+    for catalog in [VM, EXTRACTED] {
+        let generation = with_catalog(catalog);
+        assert!(generation.items().get("bolt").is_some(), "{catalog}");
+        for key in ["knight_blade", "divine_sword_of_archangel"] {
+            let blade = generation.items().get(key).expect("blade");
+            assert!(blade.options.contains(&OptionKind::Skill), "{catalog} {key}");
         }
     }
 }

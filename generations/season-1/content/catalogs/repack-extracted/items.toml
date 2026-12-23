@@ -1,4 +1,4 @@
-# Written by import_items from item(Kor).txt, SHA-256 1770bcc5b49798ac7bed6b525902f77f4b81f14277310a1909ec1270baf83318: 390 rows, 362 definitions, 349 droppable, 15 skipped above number 31.
+# Written by import_items from item(Kor).txt, SHA-256 1770bcc5b49798ac7bed6b525902f77f4b81f14277310a1909ec1270baf83318: 390 rows, 363 definitions, 349 droppable, 15 skipped above number 31.
 [durability]
 normal_bonus = [0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 17, 21, 26, 32, 38, 44]
 excellent_bonus = 15
@@ -9,7 +9,7 @@ client = { group = 0, number = 0 }
 size = [1, 2]
 durability = 20
 base_level = 6
-requirements = { strength = 40, agility = 40 }
+requirements = { strength = 39, agility = 39 }
 equip = "one_hand"
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 weapon = { damage = [6, 11], attack_speed = 50 }
@@ -23,7 +23,7 @@ client = { group = 0, number = 1 }
 size = [1, 3]
 durability = 22
 base_level = 3
-requirements = { strength = 60 }
+requirements = { strength = 56 }
 equip = "one_hand"
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 weapon = { damage = [3, 7], attack_speed = 20 }
@@ -266,7 +266,7 @@ equip = "one_hand"
 classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 weapon = { damage = [120, 130], attack_speed = 35 }
 max_level = 13
-options = ["luck", "additional", "excellent"]
+options = ["skill", "luck", "additional", "excellent"]
 drops = true
 
 [[item]]
@@ -280,7 +280,7 @@ equip = "one_hand"
 classes = [{ key = "dark_knight", promoted = true }]
 weapon = { damage = [107, 115], attack_speed = 35 }
 max_level = 13
-options = ["luck", "additional", "excellent"]
+options = ["skill", "luck", "additional", "excellent"]
 drops = true
 
 [[item]]
@@ -339,7 +339,7 @@ client = { group = 1, number = 0 }
 size = [1, 3]
 durability = 18
 base_level = 1
-requirements = { strength = 50 }
+requirements = { strength = 33 }
 equip = "one_hand"
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 weapon = { damage = [1, 6], attack_speed = 20 }
@@ -779,7 +779,7 @@ client = { group = 4, number = 0 }
 size = [2, 3]
 durability = 20
 base_level = 2
-requirements = { strength = 20, agility = 80 }
+requirements = { strength = 17, agility = 67 }
 equip = "bow"
 classes = [{ key = "fairy_elf" }]
 weapon = { damage = [3, 5], attack_speed = 30 }
@@ -870,6 +870,14 @@ weapon = { damage = [88, 106], attack_speed = 35 }
 max_level = 13
 options = ["skill", "luck", "additional", "excellent"]
 drops = true
+
+[[item]]
+key = "bolt"
+client = { group = 4, number = 7 }
+size = [1, 1]
+durability = 255
+base_level = 0
+classes = [{ key = "fairy_elf" }]
 
 [[item]]
 key = "crossbow"
@@ -1201,7 +1209,7 @@ client = { group = 6, number = 0 }
 size = [2, 2]
 durability = 22
 base_level = 3
-requirements = { strength = 70 }
+requirements = { strength = 67 }
 equip = "shield"
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 defense = 1
@@ -3338,12 +3346,12 @@ drops = true
 key = "wings_of_dragon"
 client = { group = 12, number = 5 }
 size = [3, 3]
-durability = 200
+durability = 210
 base_level = 150
 requirements = { level = 215 }
 equip = "wings"
-classes = [{ key = "dark_knight", promoted = true }]
-defense = 45
+classes = [{ key = "dark_knight", promoted = true }, { key = "dark_lord" }]
+defense = 30
 max_level = 13
 options = ["luck", "additional", "wing_special"]
 
@@ -3354,7 +3362,7 @@ size = [1, 1]
 durability = 0
 base_level = 47
 requirements = { level = 80 }
-classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3364,7 +3372,7 @@ size = [1, 1]
 durability = 0
 base_level = 8
 requirements = { energy = 10 }
-classes = [{ key = "fairy_elf" }]
+classes = [{ key = "fairy_elf" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3374,7 +3382,7 @@ size = [1, 1]
 durability = 0
 base_level = 13
 requirements = { energy = 10 }
-classes = [{ key = "fairy_elf" }]
+classes = [{ key = "fairy_elf" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3384,7 +3392,7 @@ size = [1, 1]
 durability = 0
 base_level = 18
 requirements = { energy = 10 }
-classes = [{ key = "fairy_elf" }]
+classes = [{ key = "fairy_elf" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3394,7 +3402,7 @@ size = [1, 1]
 durability = 0
 base_level = 3
 requirements = { energy = 10 }
-classes = [{ key = "fairy_elf" }]
+classes = [{ key = "fairy_elf" }, { key = "dark_lord" }]
 max_level = 6
 drops = true
 
@@ -3405,7 +3413,7 @@ size = [1, 1]
 durability = 0
 base_level = 78
 requirements = { level = 170 }
-classes = [{ key = "dark_knight", promoted = true }]
+classes = [{ key = "dark_knight", promoted = true }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3415,7 +3423,7 @@ size = [1, 1]
 durability = 0
 base_level = 20
 requirements = { level = 28 }
-classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3425,7 +3433,7 @@ size = [1, 1]
 durability = 0
 base_level = 60
 requirements = { level = 120 }
-classes = [{ key = "dark_knight" }]
+classes = [{ key = "dark_knight" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3434,7 +3442,7 @@ client = { group = 12, number = 15 }
 size = [1, 1]
 durability = 0
 base_level = 12
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3444,7 +3452,7 @@ size = [1, 1]
 durability = 0
 base_level = 60
 requirements = { strength = 320 }
-classes = [{ key = "magic_gladiator" }]
+classes = [{ key = "magic_gladiator" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3454,7 +3462,7 @@ size = [1, 1]
 durability = 0
 base_level = 64
 requirements = { level = 130 }
-classes = [{ key = "fairy_elf" }]
+classes = [{ key = "fairy_elf" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3464,7 +3472,7 @@ size = [1, 1]
 durability = 0
 base_level = 81
 requirements = { agility = 258 }
-classes = [{ key = "fairy_elf", promoted = true }]
+classes = [{ key = "fairy_elf", promoted = true }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3474,7 +3482,7 @@ size = [1, 1]
 durability = 0
 base_level = 72
 requirements = { level = 160 }
-classes = [{ key = "dark_knight", promoted = true }]
+classes = [{ key = "dark_knight", promoted = true }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3484,7 +3492,7 @@ size = [1, 2]
 durability = 0
 base_level = 74
 requirements = { energy = 79 }
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3494,7 +3502,7 @@ size = [1, 2]
 durability = 0
 base_level = 98
 requirements = { energy = 153 }
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3504,7 +3512,7 @@ size = [1, 2]
 durability = 0
 base_level = 82
 requirements = { energy = 103 }
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3514,7 +3522,7 @@ size = [1, 2]
 durability = 0
 base_level = 92
 requirements = { energy = 126 }
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3524,7 +3532,7 @@ size = [1, 1]
 durability = 255
 base_level = 23
 requirements = { level = 23 }
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3534,7 +3542,7 @@ size = [1, 1]
 durability = 255
 base_level = 28
 requirements = { level = 28 }
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3544,7 +3552,7 @@ size = [1, 1]
 durability = 255
 base_level = 25
 requirements = { level = 25 }
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3554,6 +3562,7 @@ size = [1, 1]
 durability = 255
 base_level = 218
 requirements = { level = 218 }
+classes = [{ key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3561,8 +3570,9 @@ key = "dark_raven"
 client = { group = 13, number = 5 }
 size = [1, 1]
 durability = 255
-base_level = 0
+base_level = 50
 equip = "raven"
+classes = [{ key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3571,7 +3581,7 @@ client = { group = 13, number = 7 }
 size = [1, 1]
 durability = 255
 base_level = 0
-classes = [{ key = "dark_knight" }]
+classes = [{ key = "dark_knight" }, { key = "dark_lord" }]
 
 [[item]]
 key = "ring_of_ice"
@@ -3581,7 +3591,7 @@ durability = 50
 base_level = 20
 requirements = { level = 20 }
 equip = "ring"
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 max_level = 5
 resistance = [1, 0, 0, 0]
 drops = true
@@ -3594,7 +3604,7 @@ durability = 50
 base_level = 17
 requirements = { level = 17 }
 equip = "ring"
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 max_level = 5
 resistance = [0, 1, 0, 0]
 drops = true
@@ -3606,7 +3616,7 @@ size = [1, 1]
 durability = 50
 base_level = 21
 requirements = { level = 21 }
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 max_level = 5
 resistance = [0, 0, 1, 0]
 drops = true
@@ -3618,7 +3628,7 @@ size = [1, 1]
 durability = 50
 base_level = 13
 requirements = { level = 13 }
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 max_level = 5
 resistance = [0, 0, 0, 1]
 drops = true
@@ -3630,7 +3640,8 @@ size = [1, 2]
 durability = 0
 base_level = 78
 requirements = { level = 78 }
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+max_level = 5
 drops = true
 
 [[item]]
@@ -3640,7 +3651,8 @@ size = [1, 1]
 durability = 0
 base_level = 120
 requirements = { level = 120 }
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+max_level = 5
 drops = true
 
 [[item]]
@@ -3649,7 +3661,7 @@ client = { group = 13, number = 16 }
 size = [1, 2]
 durability = 128
 base_level = 0
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3658,18 +3670,18 @@ client = { group = 13, number = 17 }
 size = [1, 2]
 durability = 128
 base_level = 0
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
 key = "wizard_ring"
 client = { group = 13, number = 20, level = 0 }
 size = [1, 1]
-durability = 50
-base_level = 50
+durability = 30
+base_level = 0
 requirements = { level = 94 }
 equip = "ring"
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3698,9 +3710,9 @@ client = { group = 13, number = 21 }
 size = [1, 1]
 durability = 50
 base_level = 30
-requirements = { level = 30 }
+requirements = { level = 94 }
 equip = "ring"
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 max_level = 5
 drops = true
 
@@ -3710,9 +3722,9 @@ client = { group = 13, number = 22 }
 size = [1, 1]
 durability = 50
 base_level = 38
-requirements = { level = 38 }
+requirements = { level = 102 }
 equip = "ring"
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 max_level = 5
 drops = true
 
@@ -3722,9 +3734,9 @@ client = { group = 13, number = 23 }
 size = [1, 1]
 durability = 50
 base_level = 44
-requirements = { level = 44 }
+requirements = { level = 108 }
 equip = "ring"
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 max_level = 5
 resistance = [0, 1, 0, 1]
 drops = true
@@ -3735,9 +3747,9 @@ client = { group = 13, number = 24 }
 size = [1, 1]
 durability = 50
 base_level = 47
-requirements = { level = 47 }
+requirements = { level = 111 }
 equip = "ring"
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 max_level = 5
 drops = true
 
@@ -3748,7 +3760,7 @@ size = [1, 1]
 durability = 50
 base_level = 34
 requirements = { level = 34 }
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 max_level = 5
 resistance = [1, 0, 0, 0]
 drops = true
@@ -3760,7 +3772,7 @@ size = [1, 1]
 durability = 50
 base_level = 42
 requirements = { level = 42 }
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 max_level = 5
 resistance = [0, 1, 0, 1]
 drops = true
@@ -3772,7 +3784,7 @@ size = [1, 1]
 durability = 50
 base_level = 46
 requirements = { level = 46 }
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 max_level = 5
 resistance = [1, 1, 0, 0]
 drops = true
@@ -3784,7 +3796,7 @@ size = [1, 1]
 durability = 50
 base_level = 50
 requirements = { level = 50 }
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 max_level = 5
 resistance = [1, 0, 0, 1]
 drops = true
@@ -3795,7 +3807,7 @@ client = { group = 13, number = 29 }
 size = [2, 2]
 durability = 0
 base_level = 0
-classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 drops = true
 
 [[item]]
@@ -3803,7 +3815,7 @@ key = "apple"
 client = { group = 14, number = 0 }
 size = [1, 1]
 durability = 255
-base_level = 1
+base_level = 5
 drops = true
 
 [[item]]
@@ -3826,7 +3838,7 @@ key = "healing_potion"
 client = { group = 14, number = 2 }
 size = [1, 1]
 durability = 255
-base_level = 25
+base_level = 20
 drops = true
 
 [[item]]
@@ -3841,7 +3853,7 @@ key = "large_healing_potion"
 client = { group = 14, number = 3 }
 size = [1, 1]
 durability = 255
-base_level = 40
+base_level = 30
 drops = true
 
 [[item]]
@@ -3871,7 +3883,7 @@ key = "mana_potion"
 client = { group = 14, number = 5 }
 size = [1, 1]
 durability = 255
-base_level = 25
+base_level = 20
 drops = true
 
 [[item]]
@@ -3886,7 +3898,7 @@ key = "large_mana_potion"
 client = { group = 14, number = 6 }
 size = [1, 1]
 durability = 255
-base_level = 40
+base_level = 30
 drops = true
 
 [[item]]
@@ -3933,7 +3945,7 @@ key = "box_of_luck"
 client = { group = 14, number = 11, level = 0 }
 size = [1, 1]
 durability = 1
-base_level = 80
+base_level = 0
 drops = true
 
 [[item]]

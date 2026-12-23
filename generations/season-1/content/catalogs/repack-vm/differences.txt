@@ -1,6 +1,3 @@
-wings_of_dragon classes: published dark_knight+/dark_lord, source dark_knight+
-dark_raven requirements.level: published 0, source 50
-dark_raven classes: published dark_lord, source dark_lord/magic_gladiator
 apple base_level: published 5, source 1
 healing_potion base_level: published 20, source 25
 large_healing_potion base_level: published 30, source 40
