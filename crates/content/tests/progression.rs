@@ -1,0 +1,109 @@
+//! The levelling rules a world gets from the generation, the profile and its overrides.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use game::{ClassKey, ProgressionRules};
+
+mod support;
+
+use support::TestDirectory;
+
+fn season_one() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1")
+}
+
+fn load(profile: &str, settings: Option<&str>) -> Result<ProgressionRules, content::ContentError> {
+    let directory = TestDirectory::new().unwrap();
+    let path = settings.map(|text| {
+        let path = directory.path().join("world.toml");
+        fs::write(&path, text).unwrap();
+        path
+    });
+    let generation = content::load_for_database(&season_one(), profile, path.as_deref(), None)?;
+    Ok(generation.game_rules().progression.clone().expect("progression rules"))
+}
+
+fn repack(settings: &str) -> Result<ProgressionRules, content::ContentError> {
+    load("repack-1.02i", Some(settings))
+}
+
+fn points(rules: &ProgressionRules, class: &str, level: u16) -> u16 {
+    rules.points_at(&ClassKey(class.into()), level).expect("a table")
+}
+
+#[test]
+fn the_repack_gives_six_points_from_level_221_and_seven_to_two_classes() {
+    let rules = load("repack-1.02i", None).unwrap();
+    assert_eq!((rules.maximum_level, rules.maximum_stat_value), (400, 64_000));
+    for class in ["dark_knight", "dark_wizard", "fairy_elf"] {
+        let earned = [2, 220, 221, 400].map(|level| points(&rules, class, level));
+        assert_eq!(earned, [5, 5, 6, 6], "{class}");
+    }
+    for class in ["magic_gladiator", "dark_lord"] {
+        let earned = [2, 220, 221].map(|level| points(&rules, class, level));
+        assert_eq!(earned, [7, 7, 7], "{class}");
+    }
+}
+
+#[test]
+fn a_world_override_replaces_the_tiers_of_one_class_only() {
+    let rules = repack("[progression.stat_points.dark_knight]\nby_level = [{ from_level = 2, points = 9 }]\n").unwrap();
+    assert_eq!(points(&rules, "dark_knight", 221), 9);
+    assert_eq!(points(&rules, "dark_wizard", 221), 6);
+    assert_eq!(rules.maximum_level, 400);
+}
+
+#[test]
+fn each_limit_is_overridden_on_its_own() {
+    let rules = repack("[progression]\nmaximum_level = 300\n").unwrap();
+    assert_eq!((rules.maximum_level, rules.maximum_stat_value), (300, 64_000));
+}
+
+fn refusal(settings: &str) -> String {
+    repack(settings).unwrap_err().to_string()
+}
+
+#[test]
+fn broken_tiers_are_refused_with_their_class() {
+    for by_level in [
+        "[]",
+        "[{ from_level = 3, points = 5 }]",
+        "[{ from_level = 2, points = 5 }, { from_level = 2, points = 6 }]",
+    ] {
+        let error = refusal(&format!(
+            "[progression.stat_points.dark_knight]\nby_level = {by_level}\n"
+        ));
+        assert!(error.contains("progression.stat_points.dark_knight"), "{error}");
+        assert!(error.contains("world.toml:"), "{error}");
+    }
+}
+
+#[test]
+fn points_that_do_not_fit_the_balance_are_refused() {
+    for points in ["65536", "-1", "2.5"] {
+        let error = refusal(&format!(
+            "[progression.stat_points.dark_knight]\nby_level = [{{ from_level = 2, points = {points} }}]\n"
+        ));
+        assert!(error.contains("world.toml:2"), "{error}");
+    }
+}
+
+#[test]
+fn an_unknown_class_is_refused() {
+    let error = refusal("[progression.stat_points.summoner]\nby_level = [{ from_level = 2, points = 5 }]\n");
+    assert!(error.contains("summoner"), "{error}");
+}
+
+#[test]
+fn an_unknown_field_is_refused() {
+    let error = refusal("[progression]\nmax_level = 300\n");
+    assert!(error.contains("max_level"), "{error}");
+}
+
+#[test]
+fn a_lower_cap_that_strands_an_inherited_tier_names_both_files() {
+    let error = refusal("[progression]\nmaximum_level = 200\n");
+    assert!(error.contains("repack-1.02i.toml:"), "{error}");
+    assert!(error.contains("world.toml:2"), "{error}");
+}
