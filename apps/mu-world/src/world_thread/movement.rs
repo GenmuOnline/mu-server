@@ -133,6 +133,7 @@ mod tests {
             counted_hands: CountedHands::Left,
             reach: WeaponReach::Hand,
             magic_damage: [1, 2],
+            magic_rise: 0,
             attack_rating: 1,
             defense: 1,
             dodge: 1,

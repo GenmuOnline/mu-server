@@ -34,7 +34,7 @@ pub use cell::{Cell, Direction};
 pub(crate) use combat::resolve_monster_hit;
 pub use combat::{
     Accuracy, Ailment, Ailments, AttackOutcome, Attacker, Boost, DamageError, DamageRange, DamageSource, Defender, Hit,
-    Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, resolve_hit, roll_accuracy,
+    Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, Wizardry, resolve_hit, roll_accuracy,
 };
 pub use death::{
     DeathRules, ExperienceBand, ItemDrop, LevelTier, LevelTiers, PenaltyReply, PenaltySettlement, RankPenalty,

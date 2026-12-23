@@ -5,7 +5,7 @@ use game::inventory::equipment::EquipmentItem;
 use game::items::{
     ClientItem, DurabilityRules, EquipKind, ItemDefinition, ItemInstance, ItemKey, OptionKind, Requirements, Weapon,
 };
-use game::{ClassCombat, CombatAttributes, CombatRules, CountedHands, Substitutions};
+use game::{ClassCombat, CombatAttributes, CombatRules, CountedHands, DamageRange, Substitutions};
 use std::num::NonZeroU16;
 
 fn nz(value: u16) -> NonZeroU16 {
@@ -743,4 +743,43 @@ fn the_first_transformation_ring_with_condition_decides() {
         let got = substitutions(&[(10, &first), (11, &eighth)]).transformation_eight;
         assert_eq!(got, expected, "{:?}", first.1);
     }
+}
+
+fn staff(durability: u8) -> Piece {
+    let mut staff = weapon((5, 0), [11, 14], 30, 20, EquipKind::OneHand);
+    staff.1.level = 3;
+    staff.1.durability = durability;
+    staff
+}
+
+/// The ends a Fire Ball, of damage 8, rolls between for a wizard of energy 40.
+fn fire_ball_with(pieces: &[(usize, &Piece)]) -> DamageRange {
+    of(&wizard(), stats(1, 18, 18, 15, 40), pieces)
+        .wizardry()
+        .skill_damage(8)
+}
+
+#[test]
+fn energy_ball_adds_its_damage_and_half_more_at_the_top() {
+    let wizard = of(&wizard(), stats(1, 18, 18, 15, 30), &[]).wizardry();
+    assert_eq!(wizard.skill_damage(3), DamageRange { min: 6, max: 11 });
+}
+
+#[test]
+fn an_empty_right_hand_leaves_the_skill_damage_as_it_is() {
+    assert_eq!(fire_ball_with(&[]), DamageRange { min: 12, max: 22 });
+}
+
+#[test]
+fn a_staff_raises_each_end_by_its_magic_and_level() {
+    // Magic 20 at +3 raises by 20 / 2 + 2 x 3 = 16 percent.
+    let staff = staff(23);
+    assert_eq!(fire_ball_with(&[(0, &staff)]), DamageRange { min: 13, max: 25 });
+}
+
+#[test]
+fn a_worn_staff_raises_less() {
+    // Under half of its 23 durability it loses a fifth of the 16, truncated.
+    let staff = staff(8);
+    assert_eq!(fire_ball_with(&[(0, &staff)]), DamageRange { min: 13, max: 24 });
 }
