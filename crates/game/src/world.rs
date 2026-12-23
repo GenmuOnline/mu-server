@@ -297,10 +297,29 @@ impl World {
 
     /// Advances due steps, lets monsters in view wander and reports what players see.
     pub fn advance(&mut self, now: Duration, dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
-        for map in self.maps.values_mut() {
-            map.advance(now, facts);
+        let pulses = self.due_pulses(now);
+        // A decision due before the monsters' step runs before it, and otherwise last.
+        let early = pulses
+            .step
+            .zip(pulses.decision)
+            .is_some_and(|(step, decision)| decision < step);
+        if let Some(beat) = pulses.step {
+            self.advance_players(beat.saturating_sub(Duration::from_nanos(1)), facts);
+            if early {
+                self.decide_monsters(now, dice, facts);
+            }
+            self.step_monsters((beat, now), facts);
         }
-        self.advance_monsters(now, dice, facts);
+        self.advance_players(now, facts);
+        if pulses.decision.is_some() && !early {
+            self.decide_monsters(now, dice, facts);
+        }
+    }
+
+    fn advance_players(&mut self, until: Duration, facts: &mut Vec<Fact>) {
+        for map in self.maps.values_mut() {
+            map.advance(until, facts);
+        }
     }
 
     /// Removes a player and notifies players who could see them.
@@ -573,7 +592,7 @@ impl Map {
         player.facing = path.facing;
         if cell != origin {
             self.move_cell(id, cell, origin);
-            self.update_visibility(&[(id, cell)], facts);
+            self.update_visibility(&[(id, cell)], BTreeSet::new(), facts);
         }
         for to in std::iter::once(id).chain(self.player_observers(id, origin)) {
             facts.push(Fact::Walking {
@@ -640,12 +659,18 @@ impl Map {
                 continue;
             }
             if let Some(from) = self.step(due, id) {
-                self.update_visibility(&[(id, from)], facts);
+                self.update_visibility(&[(id, from)], BTreeSet::new(), facts);
             }
         }
     }
 
     fn advance_together(&mut self, deadline: Duration, facts: &mut Vec<Fact>) {
+        let moved = self.take_steps(deadline);
+        self.update_visibility(&moved, BTreeSet::new(), facts);
+    }
+
+    /// Takes every player step due at `deadline`, leaving their views to the caller.
+    fn take_steps(&mut self, deadline: Duration) -> Vec<(PlayerId, Cell)> {
         let mut moved = Vec::new();
         while let Some(&(due, id)) = self.due.first().filter(|(due, _)| *due == deadline) {
             if let Some(from) = self.step(due, id) {
@@ -655,7 +680,7 @@ impl Map {
 
         // The scheduler orders a deadline by player, including repeated steps at zero step time.
         moved.dedup_by_key(|(id, _)| *id);
-        self.update_visibility(&moved, facts);
+        moved
     }
 
     fn step(&mut self, due: Duration, id: PlayerId) -> Option<Cell> {
@@ -677,8 +702,13 @@ impl Map {
         self.grid.insert(next, id);
     }
 
-    fn update_visibility(&mut self, moved: &[(PlayerId, Cell)], facts: &mut Vec<Fact>) {
-        let mut affected = BTreeSet::new();
+    /// Refreshes the views of the walkers, their neighbors and the players already `affected`.
+    fn update_visibility(
+        &mut self,
+        moved: &[(PlayerId, Cell)],
+        mut affected: BTreeSet<PlayerId>,
+        facts: &mut Vec<Fact>,
+    ) {
         let radius = self.rules.view_cells;
         for &(id, from) in moved {
             let to = self.players[id].cell;

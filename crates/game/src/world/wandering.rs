@@ -1,14 +1,14 @@
 //! The two monster pulses: deciding where to go and walking there.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
 use slotmap::SlotMap;
 
 use super::monsters::Monster;
-use super::{Map, MonsterId, World};
+use super::{Map, MapNumber, MonsterId, World};
 use crate::monster::behavior::{Idle, NOWHERE_TO_GO, REST, Roaming, idle};
-use crate::{Cell, Dice, Direction, Fact, MonsterKind, MonsterRules, PlayerId, Spawn, path};
+use crate::{Cell, Dice, Direction, Fact, MonsterKind, MonsterRules, PlayerId, Spawn, VisibilityUpdate, path};
 
 pub(super) struct Wandering {
     decisions: Pulse,
@@ -24,6 +24,22 @@ impl Wandering {
             path_nodes: rules.path_nodes,
         }
     }
+}
+
+/// The beats of the two pulses that are due, which only order and drop the work.
+#[derive(Default)]
+pub(super) struct Beats {
+    pub(super) step: Option<Duration>,
+    pub(super) decision: Option<Duration>,
+}
+
+/// What one decision pulse works with.
+struct Turn<'a> {
+    /// The moment the pulse ran, which waits and steps are measured from.
+    now: Duration,
+    path_nodes: u8,
+    dice: &'a mut dyn Dice,
+    facts: &'a mut Vec<Fact>,
 }
 
 /// A timer on the world's clock that drops the beats it missed.
@@ -94,69 +110,70 @@ impl Routine {
 }
 
 impl World {
-    pub(super) fn advance_monsters(&mut self, now: Duration, dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
-        let Some(wandering) = &mut self.wandering else {
+    pub(super) fn due_pulses(&mut self, now: Duration) -> Beats {
+        self.wandering.as_mut().map_or_else(Beats::default, |wandering| Beats {
+            step: wandering.steps.due(now),
+            decision: wandering.decisions.due(now),
+        })
+    }
+
+    /// Only monsters on somebody's screen decide, in object number order across the maps.
+    pub(super) fn decide_monsters(&mut self, now: Duration, dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
+        let Some(path_nodes) = self.wandering.as_ref().map(|wandering| wandering.path_nodes) else {
             return;
         };
-        let (step, decision) = (wandering.steps.due(now), wandering.decisions.due(now));
-        let path_nodes = wandering.path_nodes;
-        let decides_first = matches!((decision, step), (Some(decision), Some(step)) if decision < step);
-        if let Some(beat) = step.filter(|_| !decides_first) {
-            self.step_monsters(beat, facts);
-        }
-        if let Some(beat) = decision {
-            for map in self.maps.values_mut() {
-                map.decide(&mut self.monsters, (beat, path_nodes), dice, facts);
+        let watched: BTreeMap<u16, MapNumber> = self
+            .maps
+            .iter()
+            .flat_map(|(&number, map)| map.watched.keys().map(move |&key| (key, number)))
+            .collect();
+        let mut turn = Turn {
+            now,
+            path_nodes,
+            dice,
+            facts,
+        };
+        for (key, number) in watched {
+            if let Some(map) = self.maps.get_mut(&number) {
+                map.decide(key, &mut self.monsters, &mut turn);
             }
-        }
-        if let Some(beat) = step.filter(|_| decides_first) {
-            self.step_monsters(beat, facts);
         }
     }
 
-    fn step_monsters(&mut self, now: Duration, facts: &mut Vec<Fact>) {
+    /// Moves the monsters and the players due at the same `beat` before anyone's view is compared.
+    pub(super) fn step_monsters(&mut self, (beat, now): (Duration, Duration), facts: &mut Vec<Fact>) {
         for map in self.maps.values_mut() {
-            map.step_monsters(&mut self.monsters, now, facts);
+            map.step_monsters(&mut self.monsters, (beat, now), facts);
         }
     }
 }
 
 impl Map {
-    /// Only monsters on somebody's screen decide, in object number order.
-    fn decide(
-        &mut self,
-        monsters: &mut SlotMap<MonsterId, Monster>,
-        (now, path_nodes): (Duration, u8),
-        dice: &mut dyn Dice,
-        facts: &mut Vec<Fact>,
-    ) {
-        let watched: Vec<u16> = self.watched.keys().copied().collect();
-        for key in watched {
-            let Some(monster) = monsters.get_mut(self.monsters[&key].monster) else {
-                continue;
-            };
-            let routine = &mut monster.routine;
-            if now.saturating_sub(routine.acted_at) < routine.wait {
-                continue;
-            }
-            routine.acted_at = now;
-            let at = self.monsters[&key].cell;
-            match idle(&routine.roaming, at, &self.rules.terrain, dice) {
-                Idle::Rest => routine.wait = REST,
-                Idle::Immobile => {}
-                Idle::NowhereToGo => routine.wait = NOWHERE_TO_GO,
-                Idle::Head(to) => {
-                    routine.wait = REST;
-                    self.set_off(key, routine, (to, path_nodes), facts);
-                }
+    fn decide(&mut self, key: u16, monsters: &mut SlotMap<MonsterId, Monster>, turn: &mut Turn<'_>) {
+        let Some(monster) = monsters.get_mut(self.monsters[&key].monster) else {
+            return;
+        };
+        let routine = &mut monster.routine;
+        if turn.now.saturating_sub(routine.acted_at) < routine.wait {
+            return;
+        }
+        routine.acted_at = turn.now;
+        let at = self.monsters[&key].cell;
+        match idle(&routine.roaming, at, &self.rules.terrain, turn.dice) {
+            Idle::Rest => routine.wait = REST,
+            Idle::Immobile => {}
+            Idle::NowhereToGo => routine.wait = NOWHERE_TO_GO,
+            Idle::Head(to) => {
+                routine.wait = REST;
+                self.set_off(key, routine, to, turn);
             }
         }
     }
 
     /// Replaces the route and tells the watchers; without a route the previous one goes on.
-    fn set_off(&mut self, key: u16, routine: &mut Routine, (to, path_nodes): (Cell, u8), facts: &mut Vec<Fact>) {
+    fn set_off(&mut self, key: u16, routine: &mut Routine, to: Cell, turn: &mut Turn<'_>) {
         let at = self.monsters[&key].cell;
-        let Some(route) = path::walk(&self.rules.terrain, at, to, path_nodes) else {
+        let Some(route) = path::walk(&self.rules.terrain, at, to, turn.path_nodes) else {
             return;
         };
         let target = route
@@ -171,7 +188,7 @@ impl Map {
             monster.facing = route.facing.number();
         }
         for to in self.monster_watchers(key) {
-            facts.push(Fact::MonsterWalking {
+            turn.facts.push(Fact::MonsterWalking {
                 to,
                 key,
                 target,
@@ -192,7 +209,19 @@ impl Map {
         players
     }
 
-    fn step_monsters(&mut self, monsters: &mut SlotMap<MonsterId, Monster>, now: Duration, facts: &mut Vec<Fact>) {
+    fn step_monsters(
+        &mut self,
+        monsters: &mut SlotMap<MonsterId, Monster>,
+        (beat, now): (Duration, Duration),
+        facts: &mut Vec<Fact>,
+    ) {
+        let together = self.visibility_update == VisibilityUpdate::Simultaneous;
+        let moved = if together {
+            self.take_steps(beat)
+        } else {
+            self.advance(beat, facts);
+            Vec::new()
+        };
         let mut affected = BTreeSet::new();
         for key in self.walking.clone() {
             let Some(monster) = monsters.get_mut(self.monsters[&key].monster) else {
@@ -205,11 +234,12 @@ impl Map {
                 self.walking.remove(&key);
             }
             self.move_monster(key, direction, &mut affected);
+            if !together {
+                self.update_visibility(&[], std::mem::take(&mut affected), facts);
+            }
         }
-        let mut affected: Vec<_> = affected.into_iter().collect();
-        self.order_players(&mut affected);
-        for player in affected {
-            self.refresh_view(player, None, facts);
+        if together {
+            self.update_visibility(&moved, affected, facts);
         }
     }
 

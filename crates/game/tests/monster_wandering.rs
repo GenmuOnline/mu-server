@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use game::{
     Arrival, Attribute, Cell, ClassKey, Dice, Direction, Fact, MapNumber, MapRules, MonsterKind, MonsterRules,
-    MonsterSighting, Npc, NpcKind, PlayerId, Spawn, SpawnFacing, Terrain, World,
+    MonsterSighting, Npc, NpcKind, Path, PlayerId, Spawn, SpawnFacing, Terrain, VisibilityUpdate, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -72,6 +72,7 @@ struct Stage {
     move_range: u8,
     distance: u8,
     npcs: Vec<Npc>,
+    visibility: VisibilityUpdate,
 }
 
 impl Default for Stage {
@@ -83,6 +84,7 @@ impl Default for Stage {
             move_range: 3,
             distance: 5,
             npcs: Vec::new(),
+            visibility: VisibilityUpdate::Simultaneous,
         }
     }
 }
@@ -90,17 +92,8 @@ impl Default for Stage {
 impl Stage {
     /// A world with one Bull Fighter per birthplace and count.
     fn world(self, births: &[(Cell, u16)]) -> World {
-        let Ok(cells): Result<Box<[u8; 65_536]>, _> = vec![0; 65_536].into_boxed_slice().try_into() else {
-            panic!("terrain must have 65,536 cells");
-        };
-        let map = MapRules {
-            terrain: Terrain::new(cells),
-            view_cells: self.view_cells,
-            step: Duration::from_millis(10),
-            start_tolerance_cells: 3,
-            longest_path_steps: 14,
-        };
-        let mut world = World::new(BTreeMap::from([(MAP, map)]));
+        let maps = BTreeMap::from([(MAP, open_map(self.view_cells))]);
+        let mut world = World::with_visibility(maps, self.visibility);
         assert!(world.set_npcs(self.npcs));
         let spawns: Vec<_> = births
             .iter()
@@ -114,6 +107,19 @@ impl Stage {
         assert_eq!(omitted, Ok(Vec::new()));
         world.set_monster_rules(self.rules);
         world
+    }
+}
+
+fn open_map(view_cells: u8) -> MapRules {
+    let Ok(cells): Result<Box<[u8; 65_536]>, _> = vec![0; 65_536].into_boxed_slice().try_into() else {
+        panic!("terrain must have 65,536 cells");
+    };
+    MapRules {
+        terrain: Terrain::new(cells),
+        view_cells,
+        step: Duration::from_millis(10),
+        start_tolerance_cells: 3,
+        longest_path_steps: 14,
     }
 }
 
@@ -336,6 +342,7 @@ fn first_step(path_step: u64, offset: (i8, i8), still_at: u64, moved_at: u64) {
         dice.rest();
     }
     run(&mut world, &mut dice, 550, still_at);
+    at(&mut world, &mut dice, still_at);
     assert_eq!(seen(&world, player).cell, cell(180, 127));
 
     if moved_at / 500 > still_at / 500 {
@@ -352,7 +359,7 @@ fn a_straight_step_needs_more_than_the_move_interval() {
 
 #[test]
 fn a_diagonal_step_needs_more_than_thirteen_tenths_of_the_move_interval() {
-    first_step(20, (1, 1), 1000, 1040);
+    first_step(20, (1, 1), 1020, 1040);
 }
 
 #[test]
@@ -590,4 +597,163 @@ fn attribute_one_hundred_looks_for_a_destination_whatever_it_rolls() {
     at(&mut world, dice.rest().towards(1, 0), 500);
 
     assert_eq!(seen(&world, player).target, cell(181, 127));
+}
+
+#[test]
+fn a_late_turn_measures_waits_and_steps_from_the_moment_it_ran() {
+    let mut world = Stage::default().world(&[(cell(180, 127), 1)]);
+    let player = enter(&mut world, cell(100, 100));
+    let mut dice = Scripted::default();
+    at(&mut world, dice.walk_by(1, 0), 1499);
+
+    assert_eq!(at(&mut world, &mut dice, 1500), []);
+
+    assert_eq!(seen(&world, player).cell, cell(180, 127));
+    run(&mut world, dice.rest(), 2000, 2000);
+    run(&mut world, &mut dice, 2100, 2100);
+    assert_eq!(seen(&world, player).cell, cell(181, 127));
+}
+
+fn walk_one(world: &mut World, player: PlayerId, direction: Direction, now: u64) {
+    let Some((_, from)) = world.where_is(player) else {
+        panic!("walker must be present");
+    };
+    let path = Path {
+        from,
+        steps: vec![direction],
+        facing: direction,
+    };
+    world.walk(player, path, Duration::from_millis(now), &mut Vec::new());
+}
+
+/// Who entered or left a player's view, in the order it was reported.
+fn view_changes(facts: &[Fact], viewer: PlayerId) -> Vec<(bool, Vec<u16>)> {
+    facts
+        .iter()
+        .filter_map(|fact| match fact {
+            Fact::MonstersAppeared { to, monsters } if *to == viewer => {
+                Some((true, monsters.iter().map(|monster| monster.index).collect()))
+            }
+            Fact::MonstersDisappeared { to, keys } if *to == viewer => Some((false, keys.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_player_and_the_monsters_stepping_together_are_compared_once() {
+    let stage = Stage {
+        view_cells: 1,
+        ..Stage::default()
+    };
+    let mut world = stage.world(&[(cell(11, 10), 1), (cell(10, 10), 930)]);
+    let player = enter(&mut world, cell(10, 10));
+    let mut dice = Scripted::default();
+    for _ in 0..75 {
+        dice.walk_by(-1, 0);
+    }
+    at(&mut world, &mut dice, 500);
+    for _ in 0..75 {
+        dice.rest();
+    }
+    at(&mut world, &mut dice, 1000);
+    walk_one(&mut world, player, Direction::West, 1190);
+
+    let facts = at(&mut world, &mut dice, 1200);
+
+    assert_eq!(view_changes(&facts, player), []);
+    let seen: Vec<_> = world
+        .monster_sightings(player)
+        .iter()
+        .map(|monster| monster.index)
+        .collect();
+    assert_eq!(seen, (1..=75).collect::<Vec<u16>>());
+}
+
+/// Monster 1 walks into the view of the player at (10, 10) as monster 2 walks out of it.
+fn swapping_monsters(visibility: VisibilityUpdate) -> Vec<(bool, Vec<u16>)> {
+    let stage = Stage {
+        view_cells: 1,
+        visibility,
+        ..Stage::default()
+    };
+    let mut world = stage.world(&[(cell(12, 10), 1), (cell(9, 10), 1)]);
+    let viewer = enter(&mut world, cell(10, 10));
+    enter(&mut world, cell(12, 10));
+    let mut dice = Scripted::default();
+    at(&mut world, dice.walk_by(-1, 0).walk_by(-1, 0), 500);
+    let facts = run(&mut world, dice.rest().rest(), 550, 1200);
+    view_changes(&facts, viewer)
+}
+
+#[test]
+fn simultaneous_monster_steps_report_departures_before_arrivals() {
+    let changes = swapping_monsters(VisibilityUpdate::Simultaneous);
+
+    assert_eq!(changes, [(false, vec![2]), (true, vec![1])]);
+}
+
+#[test]
+fn sequential_monster_steps_report_each_change_in_object_order() {
+    let changes = swapping_monsters(VisibilityUpdate::Sequential);
+
+    assert_eq!(changes, [(true, vec![1]), (false, vec![2])]);
+}
+
+#[test]
+fn a_reverse_slot_freed_by_a_monster_step_goes_to_the_newcomer() {
+    let stage = Stage {
+        view_cells: 1,
+        ..Stage::default()
+    };
+    let mut world = stage.world(&[(cell(10, 10), 1)]);
+    let coming = enter(&mut world, cell(12, 10));
+    let leaving = enter(&mut world, cell(9, 10));
+    for _ in 0..19 {
+        enter(&mut world, cell(10, 10));
+    }
+    let monster = seen(&world, leaving).monster;
+    let mut dice = Scripted::default();
+    at(&mut world, dice.walk_by(1, 0), 500);
+
+    run(&mut world, dice.rest(), 550, 1200);
+
+    assert_eq!(seen(&world, coming).cell, cell(11, 10));
+    assert_eq!(world.monster_observers(monster).len(), 20);
+    assert!(world.monster_observers(monster).contains(&coming));
+    assert!(!world.monster_observers(monster).contains(&leaving));
+}
+
+#[test]
+fn monsters_on_different_maps_roll_in_object_number_order() {
+    let other = MapNumber(3);
+    let maps = BTreeMap::from([(MAP, open_map(FAR)), (other, open_map(FAR))]);
+    let mut world = World::new(maps);
+    let births = [
+        Spawn {
+            map: other,
+            ..spawn(cell(180, 127), 1, 5)
+        },
+        spawn(cell(180, 127), 1, 5),
+    ];
+    let omitted = world.set_monsters(&[bull_fighter(3)], &births, &mut Scripted::default());
+    assert_eq!(omitted, Ok(Vec::new()));
+    world.set_monster_rules(rules());
+    let [first, _] = [other, MAP].map(|map| {
+        let arrival = Arrival {
+            name: "observer".into(),
+            class: ClassKey("TestClass".into()),
+            map,
+            cell: cell(100, 100),
+            facing: Direction::South,
+        };
+        world
+            .enter(arrival, &mut Vec::new())
+            .unwrap_or_else(|error| panic!("{error}"))
+    });
+    let mut dice = Scripted::default();
+
+    let facts = at(&mut world, dice.walk_by(1, 0).rest(), 500);
+
+    assert_eq!(facts, [walking(first, cell(181, 127), Direction::East)]);
 }
