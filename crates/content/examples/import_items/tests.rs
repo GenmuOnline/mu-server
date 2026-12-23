@@ -196,3 +196,17 @@ fn a_published_item_missing_from_the_source_is_refused() {
 
     assert!(error.contains("healing_potion_11"), "{error}");
 }
+
+#[test]
+fn a_weapon_too_durable_for_the_client_byte_stops_at_the_last_upgrade_that_fits() {
+    let imported = import(&[(
+        0,
+        &[
+            KRIS_ROW,
+            "23 2 4 1 1 1 \"Explosion Blade\" 140 134 155 45 110 134 144 70 0 0 0 1",
+        ],
+    )]);
+
+    let blade = imported.item("explosion_blade");
+    assert_eq!((blade.durability, blade.max_level), (244, 7));
+}

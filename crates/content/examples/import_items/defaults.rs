@@ -2,6 +2,7 @@
 
 use game::items::{EquipKind, OptionKind};
 
+use super::definition::{Definition, Durability};
 use super::source::Row;
 
 const HIGHEST_UPGRADE: u8 = 13;
@@ -41,6 +42,18 @@ fn has_skill(row: &Row) -> bool {
     (gladiator != 0 && index == 18)
         || (knight != 0 && matches!(index, 3..=17 | 34..=63 | 65 | 67..=70 | 96 | 100 | 103..=105 | 196..=223))
         || (elf != 0 && matches!(index, 128..=159) && !matches!(index, 135 | 143))
+}
+
+// The client shows durability in one byte: an upgrade that would pass it cannot exist.
+pub(crate) fn fitting_level(definition: &Definition, rules: &Durability) -> u8 {
+    let excellent = definition.options.iter().any(|name| name == "excellent");
+    let bonus = if excellent { rules.excellent_bonus } else { 0 };
+    let fits = |level: &u8| {
+        let upgrade = rules.normal_bonus.get(usize::from(*level)).copied().unwrap_or(0);
+        definition.durability == 0
+            || definition.durability + u16::from(upgrade) + u16::from(bonus) <= u16::from(u8::MAX)
+    };
+    (0..=definition.max_level).rev().find(fits).unwrap_or(0)
 }
 
 pub(crate) fn max_level(row: &Row) -> u8 {

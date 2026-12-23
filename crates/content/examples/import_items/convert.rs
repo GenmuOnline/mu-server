@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::defaults;
-use super::definition::{Class, Client, Definition, Published, Requirements, Weapon, equip_name, option_name};
+use super::definition::{
+    Class, Client, Definition, Durability, Published, Requirements, Weapon, equip_name, option_name,
+};
 use super::source::Row;
 use crate::importing::LineError;
 
@@ -49,7 +51,9 @@ pub(crate) fn merge(
             let key = keys
                 .get(&(group, number))
                 .ok_or_else(|| LineError::new(row.line, format!("no key for group {group} number {number}")))?;
-            report.definitions.push(new_definition(row, key)?);
+            report
+                .definitions
+                .push(new_definition(row, key, &published.durability)?);
         }
     }
     report.check_keys()?;
@@ -131,7 +135,7 @@ fn take_source_numbers(definition: &mut Definition, row: &Row) -> Result<(), Lin
     Ok(())
 }
 
-fn new_definition(row: &Row, key: &str) -> Result<Definition, LineError> {
+fn new_definition(row: &Row, key: &str, rules: &Durability) -> Result<Definition, LineError> {
     let mut definition = Definition {
         key: key.to_owned(),
         client: Client {
@@ -157,6 +161,7 @@ fn new_definition(row: &Row, key: &str) -> Result<Definition, LineError> {
         drops: false,
     };
     take_source_numbers(&mut definition, row)?;
+    definition.max_level = defaults::fitting_level(&definition, rules);
     Ok(definition)
 }
 
