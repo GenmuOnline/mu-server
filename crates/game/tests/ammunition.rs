@@ -21,6 +21,7 @@ fn definition(group: u8, number: u8) -> ItemDefinition {
         defense: None,
         blocking: 0,
         resistance: [0; 4],
+        drops: false,
         max_level: 0,
         options: BTreeSet::new(),
     }

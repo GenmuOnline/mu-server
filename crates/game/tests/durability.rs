@@ -436,6 +436,7 @@ fn piece(group: u8, classes: &[&str]) -> ItemDefinition {
         max_level: 11,
         options: Default::default(),
         resistance: [0; 4],
+        drops: false,
     }
 }
 

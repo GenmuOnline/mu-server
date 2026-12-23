@@ -135,6 +135,8 @@ pub struct ItemDefinition {
     pub options: BTreeSet<OptionKind>,
     /// Ice, poison, lightning and fire resistance per upgrade level.
     pub resistance: [u8; 4],
+    /// Whether monsters can drop this variant.
+    pub drops: bool,
 }
 
 /// Mutable attributes of an item instance, independent of ownership and placement.
@@ -180,6 +182,9 @@ pub enum ItemProblem {
     /// Two item definitions map to the same client identity.
     #[error("ambiguous client representation")]
     AmbiguousClient,
+    /// A second variant of one client group and number can drop.
+    #[error("another variant of this group and number is already droppable")]
+    AmbiguousDrop,
     /// A definition is absent from this catalog.
     #[error("unknown definition")]
     UnknownDefinition,
@@ -323,6 +328,9 @@ impl ItemCatalog {
         if item.client.level.is_some() && item.max_level != 0 {
             return Err(item.error(ItemProblem::InvalidLevel));
         }
+        if item.drops && self.drops_pair(item.client) {
+            return Err(item.error(ItemProblem::AmbiguousDrop));
+        }
         let excellent = item.options.contains(&OptionKind::Excellent);
         for level in 0..=item.max_level {
             let maximum = item.maximum_durability(&self.durability, level, excellent)?;
@@ -340,6 +348,13 @@ impl ItemCatalog {
         }
         self.definitions.insert(item.key.0.clone(), item);
         Ok(())
+    }
+
+    // A pair that could drop twice would weigh double in the draw.
+    fn drops_pair(&self, client: ClientItem) -> bool {
+        self.definitions
+            .values()
+            .any(|other| other.drops && other.client.group == client.group && other.client.number == client.number)
     }
 
     /// Iterates over the definitions in stable key order.

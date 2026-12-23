@@ -85,6 +85,7 @@ fn definition(group: u8, equip: EquipKind, damage: Option<[u16; 2]>, defense: Op
         max_level: 13,
         options: BTreeSet::from([OptionKind::Additional]),
         resistance: [0; 4],
+        drops: false,
     }
 }
 

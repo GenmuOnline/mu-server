@@ -440,3 +440,31 @@ fn plain_kris(level: u8, durability: u8) -> ItemInstance {
         options: Default::default(),
     }
 }
+
+#[test]
+fn two_droppable_variants_of_one_pair_are_rejected() {
+    let folder = TestDirectory::new().unwrap();
+    let plain = KRIS
+        .replace("max_level = 13", "drops = true")
+        .replace("number = 0", "number = 0, level = 0");
+    let other = plain.replace("'kris'", "'knife'").replace("level = 0", "level = 1");
+    let file = catalog_file(&folder, &format!("{plain}{other}")).unwrap();
+
+    let error = load_season(None).reload_items(&file).unwrap_err().to_string();
+
+    assert!(error.contains("knife") && error.contains("droppable"), "{error}");
+}
+
+#[test]
+fn a_droppable_item_without_level_loads() {
+    let folder = TestDirectory::new().unwrap();
+    let seed = season_items();
+    let bolt = "[[item]]\nkey = 'bolt'\nclient = { group = 4, number = 7 }\nsize = [1, 1]\ndurability = 255\nbase_level = 0\ndrops = true\n";
+    let file = catalog_file(&folder, &format!("{seed}{bolt}")).unwrap();
+    let mut generation = load_season(None);
+
+    generation.reload_items(&file).unwrap();
+
+    assert!(generation.items().get("bolt").expect("bolt").drops);
+    assert!(!generation.items().get("kris").expect("kris").drops);
+}

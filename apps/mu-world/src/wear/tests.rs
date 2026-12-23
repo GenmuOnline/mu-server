@@ -48,6 +48,7 @@ fn sword() -> ItemDefinition {
         defense: None,
         blocking: 0,
         resistance: [0; 4],
+        drops: false,
         max_level: 11,
         options: Default::default(),
     }

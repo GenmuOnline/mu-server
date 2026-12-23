@@ -37,6 +37,7 @@ fn kris() -> ItemDefinition {
         max_level: 13,
         options: [OptionKind::Luck, OptionKind::Excellent, OptionKind::Additional].into(),
         resistance: [0; 4],
+        drops: false,
     }
 }
 

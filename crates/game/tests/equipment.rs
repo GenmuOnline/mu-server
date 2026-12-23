@@ -32,6 +32,7 @@ fn item(key: &str, kind: EquipKind, class: &ClassKey) -> (ItemDefinition, ItemIn
         max_level: 15,
         options: Default::default(),
         resistance: [0; 4],
+        drops: false,
     };
     (definition, instance)
 }

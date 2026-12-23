@@ -41,6 +41,7 @@ fn definition(
         defense: None,
         blocking: 0,
         resistance: [0; 4],
+        drops: false,
         max_level: 13,
         options: BTreeSet::from([Skill, Luck, Additional, Excellent, WingSpecial]),
     }

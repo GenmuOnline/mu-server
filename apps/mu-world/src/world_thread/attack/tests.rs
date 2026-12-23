@@ -769,6 +769,7 @@ fn test_item((group, number): (u8, u8), level: u8) -> (ItemDefinition, ItemInsta
         max_level: 15,
         options: Default::default(),
         resistance: [0; 4],
+        drops: false,
     };
     let instance = ItemInstance {
         definition: key,

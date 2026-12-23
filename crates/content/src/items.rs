@@ -52,6 +52,8 @@ struct ItemRecord {
     /// Ice, poison, lightning and fire resistance per upgrade level.
     #[serde(default)]
     resistance: [u8; 4],
+    #[serde(default)]
+    drops: bool,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -173,6 +175,7 @@ impl ItemRecord {
             max_level: self.max_level,
             options: self.options(source, equip)?,
             resistance: self.resistance,
+            drops: self.drops,
         })
     }
 
