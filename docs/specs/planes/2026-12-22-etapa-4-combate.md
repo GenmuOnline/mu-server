@@ -271,7 +271,7 @@ Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas ór
 |---|---|---|
 | Nacimiento | Ordenar cada eje e incluir sus dos extremos. Sortear cada alta por separado. Pueden coincidir varias en la misma celda | D:295–303 sigue dando 135 altas. En vez de nueve puntos hay ocho áreas de 2 × 2 y una de 2 × 34 |
 | Ocupación | Consultar el terreno fijo. Un monstruo puede elegir o cruzar una celda donde haya un personaje, un NPC u otro monstruo | El original marca el destino y borra el bit del origen aunque queden otros |
-| Observadores | Al perder el último, suspender las decisiones nuevas. Un camino activo puede terminar. Al recuperar uno, reanudar sin acumular turnos | En el original puede haber nuevos recorridos antes de que llegue un jugador |
+| Observadores | Al perder el último, suspender las decisiones nuevas. Un camino activo puede terminar. Al recuperar uno, reanudar sin acumular turnos. Para el primer turno se conserva el pulso de F07. OpenMU usa la demora de ataque más 0–99 ms | En el original puede haber nuevos recorridos antes de que llegue un jugador |
 
 Ver [nacimiento y reserva](../evidencia/etapa-4.md#nacimiento-y-reserva-de-celdas) y [efecto sobre las claves](https://github.com/GenmuOnline/mu-server/blob/81c8c78424922f812f38e1468f1b59c5f0a1f8e9/docs/specs/evidencia/etapa-4.md#L156). Cada diferencia se anota con su prueba en [differences.md](../../differences.md) en el PR que la implemente.
 
