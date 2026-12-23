@@ -16,28 +16,32 @@ pub(crate) fn limits(memory_bytes: NonZeroUsize, duration: Duration) -> Option<L
     Some(Limits { memory_bytes, deadline })
 }
 
-/// The only folder a world's modules may come from.
-pub(crate) struct Scripts(PathBuf);
+/// The only folder a world's kits, `/move` and vault fee modules may come from.
+pub(crate) struct Scripts {
+    generation: PathBuf,
+}
 
 impl Scripts {
     pub(crate) fn of(generation: &Path) -> Self {
-        Self(generation.join("scripts"))
+        Self {
+            generation: generation.to_owned(),
+        }
     }
 
     pub(crate) fn module(&self, name: &str) -> PathBuf {
-        self.0.join(format!("{name}.luau"))
+        self.generation.join("scripts").join(format!("{name}.luau"))
     }
 
-    /// Resolves links and `..` first, so what is read is what was checked.
+    /// Resolves links and `..` first, then compares with where the folder has to be.
     pub(crate) fn read(&self, path: &Path, maximum: NonZeroUsize) -> Result<String, String> {
+        let allowed = content::diagnostic_path(&self.generation.join("scripts"));
+        let outside = |detail: String| format!("Luau modules must be inside {allowed}{detail}");
         let file = path.canonicalize().map_err(|error| error.to_string())?;
-        let folder = self.0.canonicalize().map_err(|error| {
-            let folder = content::diagnostic_path(&self.0);
-            format!("Luau modules must be inside {folder}: {error}")
-        })?;
-        if !file.starts_with(&folder) {
-            let folder = content::diagnostic_path(&self.0);
-            return Err(format!("Luau modules must be inside {folder}"));
+        // A literal `scripts` under the real generation: a linked folder cannot move the boundary.
+        let generation = self.generation.canonicalize();
+        let generation = generation.map_err(|error| outside(format!(": {error}")))?;
+        if !file.starts_with(generation.join("scripts")) {
+            return Err(outside(String::new()));
         }
         read_source(&file, maximum)
     }

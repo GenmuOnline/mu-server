@@ -68,3 +68,29 @@ fn a_move_module_outside_the_generation_scripts_is_refused() {
         .expect("a module outside scripts");
     assert!(error.contains("/move") && error.contains("must be inside"), "{error}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_scripts_folder_linked_out_of_the_generation_is_refused() {
+    let world = Scratch::new("scripts-folder-link");
+    world.copy_generation(&example_config().world.generation);
+    let outside = Scratch::new("scripts-folder-target");
+    outside.write("fee.luau", FEE);
+    std::os::unix::fs::symlink(&outside.0, world.0.join("scripts")).expect("link the folder");
+    let mut config = example_config();
+    config.world.generation = world.0.clone();
+    config.commands.movement = None;
+    let error = startup_error(config, &world.0.join("scripts/fee.luau")).expect("a folder outside the generation");
+    assert!(error.contains("must be inside"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_subfolder_that_leaves_the_generation_scripts_is_refused() {
+    let (scratch, config) = scratch_world("scripts-subfolder-link");
+    let outside = Scratch::new("scripts-subfolder-target");
+    outside.write("fee.luau", FEE);
+    std::os::unix::fs::symlink(&outside.0, scratch.0.join("scripts/more")).expect("link the folder");
+    let error = startup_error(config, &scratch.0.join("scripts/more/fee.luau")).expect("an escaping folder");
+    assert!(error.contains("must be inside"), "{error}");
+}
