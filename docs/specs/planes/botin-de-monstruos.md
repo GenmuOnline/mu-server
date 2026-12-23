@@ -2,7 +2,7 @@
 
 **Objetivo.** Definir quién puede levantar un ítem caído de un monstruo y cuándo desaparece. Este plan acompaña el trabajo de monstruos y grupos de la etapa 4.
 
-**Estado tras la tarea 13.** El mundo ya valida el acceso y los plazos de botín al cargar el perfil. Quedan pendientes la generación de las caídas, la aplicación de los plazos y la recogida del botín de monstruos. Ver las [pruebas de configuración](../../../apps/mu-world/src/config/startup_tests/game_profile.rs) y el [relevo de combate](2026-12-22-stage-4-handoff.md).
+**Estado tras la tarea 13.** El mundo ya valida el acceso y los plazos de botín al cargar el perfil, también los del Zen. Quedan pendientes la generación de las caídas, la aplicación de los plazos y la recogida del botín de monstruos. Ver las [pruebas de configuración](../../../apps/mu-world/src/config/startup_tests/game_profile.rs) y el [relevo de combate](2026-12-22-stage-4-handoff.md).
 
 **Base.** El [modelo de ítems](../items.md) define el catálogo y los ejemplares. La [etapa 3](2026-12-17-etapa-3-items-y-guardado.md#13-tirar-y-levantar) aporta la interacción con el piso y la transacción de inventario. El servidor decide el destinatario, el instante de vencimiento y la única recogida que puede confirmarse.
 
@@ -35,6 +35,16 @@ Al cargar la generación, el perfil y los ajustes del mundo se usa un único ins
 Los ítems normales y Excelentes usan 30 y 60 segundos en el perfil 1.02i, salvo que se configure una regla para los Excelentes o para un ítem especial. Después de resolver los ajustes de generación, perfil y mundo, la regla de una definición especial, identificada por su clave de catálogo, tiene prioridad para los plazos que declare. Los demás se toman de la regla Excelente si corresponde y luego de la regla general. Una combinación inválida se rechaza antes de poner el mundo en servicio.
 
 La tabla `[loot]` recibe `access` (`"individual"`, `"group"` o `"public"`), `priority_seconds` y `lifetime_seconds`. Las tablas `[loot.excellent]` y `[loot.items.<clave>]` reciben los dos plazos y heredan el acceso general. Por ejemplo, `[loot.items.kris]` ajusta los plazos de la Kris.
+
+## Plazos del Zen
+
+Los montones de Zen tienen sus propios plazos en `[loot.zen]`, con `priority_seconds` y `lifetime_seconds`. Se resuelven como los del equipo, valor por valor: generación, perfil y mundo. El perfil 1.02i usa **0 segundos de prioridad y 30 de vida**: cualquiera puede levantar un montón desde que aparece.
+
+El Zen no hereda ningún plazo del equipo, ni el general, ni el Excelente, ni el de un ítem. Si ninguna capa declara alguno de sus dos plazos, el mundo no arranca y el error nombra el perfil y el campo. El acceso es el general de `[loot]`, y rigen las mismas comprobaciones: la vida es positiva, la prioridad no la supera, el acceso público exige prioridad cero y el reloj admite el doble de cada plazo.
+
+## Caídas sin titular
+
+Una caída que nace sin titular es de todos desde que aparece, cualquiera sea el acceso configurado. En cambio, si el titular sale del mundo, la caída conserva sus plazos hasta vencer. En un reparto de grupo sin elegibles no hay montones de Zen ni se cuenta una pérdida; el ítem conserva su titular.
 
 ## Identidad y persistencia
 
