@@ -4,8 +4,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use content::Generation;
 use runtime::{Console, Lines, Stats};
-use storage::{Database, PoolLimits, StorageError};
+use storage::{Database, PoolLimits, Population, StorageError};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -31,6 +32,9 @@ use panel::WorldPanel;
 mod vip;
 use vip::{VipConsole, wait_vip_job};
 
+// The migrations publish its first revision, so finding none means the database is wrong.
+const SEEDED_GENERATION: &str = "season-1";
+
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
     #[error(transparent)]
@@ -41,6 +45,15 @@ pub enum StartError {
     Log(#[from] runtime::LogError),
     #[error(transparent)]
     Generation(#[from] config::GenerationError),
+    #[error("generation {SEEDED_GENERATION} has no published population in the database")]
+    MissingPopulation,
+    #[error("cannot activate population revision {revision}: {SEEDED_GENERATION} needs species and spawn areas")]
+    EmptyPopulation { revision: i64 },
+    #[error("cannot activate population revision {revision}: {source}")]
+    Population {
+        revision: i64,
+        source: content::ContentError,
+    },
     #[error("cannot configure {0}")]
     GameRules(String),
     #[error("cannot start the world thread: {0}")]
@@ -160,10 +173,11 @@ impl StopReason {
 /// Runs until it is asked to stop, another `mu-world` takes its number or the database refuses the world.
 pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let config = config::load(&config_path)?;
-    let mut generation = config.load_generation()?;
+    let mut generation = config.load_database_generation()?;
     let rules = GameServices::prepare_rules(&config, &generation).map_err(StartError::GameRules)?;
     let (console, log) = open_console_and_log(&config)?;
     let database = open_database(&config).await?;
+    load_population(&database, &mut generation, &config.world.generation).await?;
     catalog::register(&database, generation.items()).await?;
     let simulation = Simulation::start(&config, &mut generation).map_err(StartError::WorldThread)?;
     let limit = Duration::from_secs(config.supervision.watchdog_seconds.get());
@@ -252,6 +266,48 @@ async fn open_database(config: &Config) -> Result<Database, StartError> {
     let database = Database::connect(&url, PoolLimits::from(&config.database)).await?;
     ::config::bring_up_to_date(&database, config.database.schema_updates, ::config::When::AtStart).await?;
     Ok(database)
+}
+
+/// Reads the publication once, before the simulation exists.
+async fn load_population(
+    database: &Database,
+    generation: &mut Generation,
+    folder: &std::path::Path,
+) -> Result<(), StartError> {
+    let content = folder.join("content");
+    if content.join("monsters.toml").is_file() || content.join("spawns.toml").is_file() {
+        info!("using PostgreSQL for monsters and spawn areas, ignoring monsters.toml and spawns.toml");
+    }
+    let published = database.population(&generation.name, None).await?;
+    activate_population(generation, published)
+}
+
+fn activate_population(generation: &mut Generation, published: Option<Population>) -> Result<(), StartError> {
+    let Some(Population {
+        revision,
+        monsters,
+        rows,
+    }) = published
+    else {
+        if generation.name == SEEDED_GENERATION {
+            return Err(StartError::MissingPopulation);
+        }
+        info!(generation = %generation.name, "no published monsters for this generation");
+        return Ok(());
+    };
+    generation
+        .apply_population(&monsters, &rows)
+        .map_err(|source| StartError::Population { revision, source })?;
+    if generation.name == SEEDED_GENERATION && (generation.monsters.is_empty() || generation.spawns.is_empty()) {
+        return Err(StartError::EmptyPopulation { revision });
+    }
+    info!(
+        revision,
+        species = generation.monsters.len(),
+        zones = generation.spawns.len(),
+        "published population loaded"
+    );
+    Ok(())
 }
 
 type Registering = (
@@ -576,5 +632,50 @@ mod tests {
         ] {
             assert!(end.into_result().is_err());
         }
+    }
+
+    #[cfg(feature = "obfuscation")]
+    fn database_generation() -> Generation {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mu-world.example.toml");
+        let config = config::load(&file).expect("the example configuration should load");
+        config
+            .load_database_generation()
+            .expect("the example generation should load")
+    }
+
+    #[cfg(feature = "obfuscation")]
+    #[test]
+    fn only_the_seeded_generation_cannot_start_without_a_publication() {
+        let mut generation = database_generation();
+        let error = activate_population(&mut generation, None).expect_err("season-1 is seeded");
+        assert!(error.to_string().contains("season-1"), "{error}");
+        generation.name = "another".to_owned();
+        activate_population(&mut generation, None).expect("a generation without monsters");
+        assert!(generation.monsters.is_empty());
+        assert!(generation.spawns.is_empty());
+    }
+
+    #[cfg(feature = "obfuscation")]
+    #[test]
+    fn an_empty_publication_cannot_silently_remove_all_season_one_monsters() {
+        let empty = Population {
+            revision: 8,
+            monsters: "[]".to_owned(),
+            rows: "[]".to_owned(),
+        };
+        let error = activate_population(&mut database_generation(), Some(empty)).expect_err("empty catalog");
+        assert!(error.to_string().contains("revision 8"), "{error}");
+    }
+
+    #[cfg(feature = "obfuscation")]
+    #[test]
+    fn a_broken_publication_stops_the_start_naming_its_revision() {
+        let broken = Population {
+            revision: 7,
+            monsters: "[]".to_owned(),
+            rows: "not json".to_owned(),
+        };
+        let error = activate_population(&mut database_generation(), Some(broken)).expect_err("broken rows");
+        assert!(error.to_string().contains("revision 7"), "{error}");
     }
 }

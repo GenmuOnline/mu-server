@@ -6,6 +6,8 @@ use protocol::profiles::custom_1_02_09::{MAX_CHARACTER_NAME_BYTES, MAX_CHARACTER
 use super::Config;
 use crate::profile::items::{ItemWireError, creation_equipment};
 
+type Loader = fn(&Path, &str, Option<&Path>, Option<&Path>) -> Result<Generation, content::ContentError>;
+
 #[derive(Debug, thiserror::Error)]
 pub enum GenerationError {
     #[error(transparent)]
@@ -52,8 +54,17 @@ pub enum ProfileProblem {
 
 impl Config {
     pub fn load_generation(&self) -> Result<Generation, GenerationError> {
+        self.load_with(content::load_for_world)
+    }
+
+    /// The server's start: monsters and spawns come from the database, not from the files.
+    pub fn load_database_generation(&self) -> Result<Generation, GenerationError> {
+        self.load_with(content::load_for_database)
+    }
+
+    fn load_with(&self, load: Loader) -> Result<Generation, GenerationError> {
         let path = &self.world.generation;
-        let mut generation = content::load_for_world(
+        let mut generation = load(
             path,
             &self.world.game_profile,
             self.world.content_settings.as_deref(),
