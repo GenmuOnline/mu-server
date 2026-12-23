@@ -617,10 +617,10 @@ impl SummaryRow {
     fn read(self) -> Result<CharacterSummary, StorageError> {
         Ok(CharacterSummary {
             id: CharacterId(self.id),
-            slot: read_integer("slot", self.slot)?,
+            slot: read_integer("characters.slot", self.slot)?,
             name: self.name,
             class: self.class,
-            level: read_integer("level", self.level)?,
+            level: read_integer("characters.level", self.level)?,
             is_blocked: self.is_blocked,
         })
     }
@@ -658,21 +658,21 @@ impl CharacterRow {
             save_version: SaveVersion(self.save_version),
             name: self.name,
             class: self.class,
-            level: read_integer("level", self.level)?,
-            experience: read_integer("experience", self.experience)?,
-            unspent_stat_points: read_integer("unspent_stat_points", self.unspent_stat_points)?,
-            strength: read_integer("strength", self.strength)?,
-            agility: read_integer("agility", self.agility)?,
-            vitality: read_integer("vitality", self.vitality)?,
-            energy: read_integer("energy", self.energy)?,
-            command: read_integer("command", self.command)?,
+            level: read_integer("characters.level", self.level)?,
+            experience: read_integer("characters.experience", self.experience)?,
+            unspent_stat_points: read_integer("characters.unspent_stat_points", self.unspent_stat_points)?,
+            strength: read_integer("characters.strength", self.strength)?,
+            agility: read_integer("characters.agility", self.agility)?,
+            vitality: read_integer("characters.vitality", self.vitality)?,
+            energy: read_integer("characters.energy", self.energy)?,
+            command: read_integer("characters.command", self.command)?,
             current_health: self.current_health,
             current_mana: self.current_mana,
-            zen: read_integer("zen", self.zen)?,
-            map_number: read_integer("map_number", self.map_number)?,
-            position_x: read_integer("position_x", self.position_x)?,
-            position_y: read_integer("position_y", self.position_y)?,
-            facing_direction: read_integer("facing_direction", self.facing_direction)?,
+            zen: read_integer("characters.zen", self.zen)?,
+            map_number: read_integer("characters.map_number", self.map_number)?,
+            position_x: read_integer("characters.position_x", self.position_x)?,
+            position_y: read_integer("characters.position_y", self.position_y)?,
+            facing_direction: read_integer("characters.facing_direction", self.facing_direction)?,
             reputation: self.reputation,
             is_blocked: self.is_blocked,
             has_items_locked: self.has_items_locked,
@@ -681,8 +681,7 @@ impl CharacterRow {
 }
 
 fn read_integer<T: TryFrom<N>, N: Copy + std::fmt::Display>(column: &str, value: N) -> Result<T, StorageError> {
-    T::try_from(value)
-        .map_err(|_| StorageError::Failed(format!("characters.{column} holds {value}, which is out of range")))
+    T::try_from(value).map_err(|_| StorageError::Failed(format!("{column} holds {value}, which is out of range")))
 }
 
 #[cfg(test)]

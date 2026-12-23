@@ -49,9 +49,9 @@ impl Database {
         .into_iter()
         .map(|row| {
             Ok(StoredSkill {
-                number: read_integer("skill_number", row.skill_number)?,
-                position: read_integer("position", row.position)?,
-                level: read_integer("level", row.level)?,
+                number: read_integer("character_skills.skill_number", row.skill_number)?,
+                position: read_integer("character_skills.position", row.position)?,
+                level: read_integer("character_skills.level", row.level)?,
             })
         })
         .collect()
@@ -72,9 +72,43 @@ impl Database {
             i16::from(skill.level),
         )
         .execute(&self.pool)
+        .await;
+        match inserted {
+            Ok(inserted) => Ok(inserted.rows_affected() == 1),
+            // Another writer committed the skill or the place after the check saw them free.
+            Err(sqlx::Error::Database(refusal)) if refusal.is_unique_violation() => Ok(false),
+            Err(error) => Err(classify("learn_skill", &error)),
+        }
+    }
+
+    /// Saved skills at or beyond `places`, or among `unlearnable`, with their owners.
+    pub async fn misfit_skills(
+        &self,
+        places: u8,
+        unlearnable: &[u8],
+    ) -> Result<Vec<(CharacterId, StoredSkill)>, StorageError> {
+        let unlearnable: Vec<i16> = unlearnable.iter().copied().map(i16::from).collect();
+        sqlx::query!(
+            "SELECT character_id, skill_number, position, level FROM character_skills
+             WHERE position >= $1 OR skill_number = ANY($2)
+             ORDER BY character_id, position
+             LIMIT 20",
+            i16::from(places),
+            &unlearnable,
+        )
+        .fetch_all(&self.pool)
         .await
-        .map_err(|error| classify("learn_skill", &error))?;
-        Ok(inserted.rows_affected() == 1)
+        .map_err(|error| classify("misfit_skills", &error))?
+        .into_iter()
+        .map(|row| {
+            let skill = StoredSkill {
+                number: read_integer("character_skills.skill_number", row.skill_number)?,
+                position: read_integer("character_skills.position", row.position)?,
+                level: read_integer("character_skills.level", row.level)?,
+            };
+            Ok((CharacterId(row.character_id), skill))
+        })
+        .collect()
     }
 
     /// Every skill number some character has saved, in order.
@@ -84,7 +118,7 @@ impl Database {
             .await
             .map_err(|error| classify("saved_skill_numbers", &error))?
             .into_iter()
-            .map(|number| read_integer("skill_number", number))
+            .map(|number| read_integer("character_skills.skill_number", number))
             .collect()
     }
 }
