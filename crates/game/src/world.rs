@@ -394,11 +394,17 @@ impl World {
 
     /// Reserves a key at a traversable cell on the player's current map.
     pub fn reserve_ground_drop(&mut self, player: PlayerId, item: u128, cell: Cell) -> Option<GroundDropReservation> {
-        if !self.can_drop_at(player, cell) {
+        let map = *self.player_maps.get(player)?;
+        self.reserve_ground_drop_on(map, item, cell)
+    }
+
+    /// Reserves a key at a traversable cell of a map, for an item no player there has to be holding.
+    pub fn reserve_ground_drop_on(&mut self, map: MapNumber, item: u128, cell: Cell) -> Option<GroundDropReservation> {
+        let target = self.maps.get_mut(&map)?;
+        if !target.rules.terrain.can_walk(cell) {
             return None;
         }
-        let map = *self.player_maps.get(player)?;
-        let (key, ticket) = self.maps.get_mut(&map)?.ground.reserve_drop(item, cell)?;
+        let (key, ticket) = target.ground.reserve_drop(item, cell)?;
         Some(GroundDropReservation { map, key, ticket, item })
     }
 
@@ -490,6 +496,11 @@ impl World {
     pub fn facing(&self, player: PlayerId) -> Option<Direction> {
         let map = self.maps.get(self.player_maps.get(player)?)?;
         Some(map.players.get(player)?.facing)
+    }
+
+    /// The terrain of a map, to choose cells on it.
+    pub fn terrain(&self, map: MapNumber) -> Option<&Terrain> {
+        self.maps.get(&map).map(|map| &map.rules.terrain)
     }
 
     /// Reports whether a player is standing in a safe zone.

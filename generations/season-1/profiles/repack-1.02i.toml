@@ -73,3 +73,58 @@ mana_potion = { resource = "mana", flat = 200, per_level = 1, percent = 30 }
 mana_potion_11 = { resource = "mana", flat = 200, per_level = 1, percent = 30 }
 large_mana_potion = { resource = "mana", flat = 300, per_level = 1, percent = 40 }
 large_mana_potion_11 = { resource = "mana", flat = 300, per_level = 1, percent = 40 }
+
+
+[death]
+respawn_milliseconds = 5000 # A character comes back on the first pulse after this.
+respawn_pulse_milliseconds = 1000
+respawn_attempts = 50
+hero_system = true # Loading raises great hero and commoner to hero.
+# `to` is excluded, so the original rectangles reach one cell short of it.
+respawn_areas = [
+    { map = 0, from = [130, 116], to = [151, 137] },
+    { map = 3, from = [174, 101], to = [187, 125] },
+]
+# Each rank sets zen for the backpack. Optional main_vault_zen uses the same tiers and defaults to zero.
+
+[death.ranks.great_hero]
+experience = [{ from_level = 6, percent = 2 }, { from_level = 221, percent = 1 }]
+zen = [{ from_level = 1, percent = 1 }, { from_level = 100, percent = 2 }, { from_level = 200, percent = 0 }, { from_level = 201, percent = 3 }]
+item_one_in = 64
+equipment_attempts = 0
+backpack_attempts = 64
+
+[death.ranks.hero]
+experience = [{ from_level = 6, percent = 2 }, { from_level = 221, percent = 1 }]
+zen = [{ from_level = 1, percent = 1 }, { from_level = 100, percent = 2 }, { from_level = 200, percent = 0 }, { from_level = 201, percent = 3 }]
+item_one_in = 32
+equipment_attempts = 0
+backpack_attempts = 64
+
+[death.ranks.commoner]
+experience = [{ from_level = 6, percent = 4 }, { from_level = 151, percent = 3 }, { from_level = 221, percent = 2 }, { from_level = 300, percent = 1 }]
+zen = [{ from_level = 1, percent = 1 }, { from_level = 100, percent = 2 }, { from_level = 200, percent = 0 }, { from_level = 201, percent = 3 }]
+item_one_in = 16
+equipment_attempts = 0
+backpack_attempts = 64
+
+[death.ranks.warned]
+experience = [{ from_level = 6, percent = 6 }, { from_level = 151, percent = 5 }, { from_level = 221, percent = 4 }, { from_level = 300, percent = 3 }]
+zen = [{ from_level = 1, percent = 1 }, { from_level = 100, percent = 2 }, { from_level = 200, percent = 0 }, { from_level = 201, percent = 3 }]
+item_one_in = 8
+equipment_attempts = 24
+backpack_attempts = 64
+
+[death.ranks.outlaw]
+experience = [{ from_level = 6, percent = 8 }, { from_level = 151, percent = 7 }, { from_level = 221, percent = 5 }, { from_level = 300, percent = 4 }]
+zen = [{ from_level = 1, percent = 1 }, { from_level = 100, percent = 2 }, { from_level = 200, percent = 0 }, { from_level = 201, percent = 3 }]
+item_one_in = 4
+equipment_attempts = 24
+backpack_attempts = 64
+
+[death.ranks.murderer]
+experience = [{ from_level = 6, percent = 10 }, { from_level = 151, percent = 8 }, { from_level = 221, percent = 6 }, { from_level = 300, percent = 5 }]
+zen = [{ from_level = 1, percent = 1 }, { from_level = 100, percent = 2 }, { from_level = 200, percent = 0 }, { from_level = 201, percent = 3 }]
+item_one_in = 2
+equipment_attempts = 24
+backpack_attempts = 64
