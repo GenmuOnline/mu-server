@@ -280,6 +280,9 @@ impl Barrier {
 impl Support {
     /// Whether only the caster can receive it; without parties nobody else is one of theirs.
     pub(crate) fn only_on_self(&self) -> bool {
-        matches!(self, Self::Barrier(_) | Self::Halving(_) | Self::CriticalIncrease(_))
+        matches!(
+            self,
+            Self::Fortitude(_) | Self::Barrier(_) | Self::Halving(_) | Self::CriticalIncrease(_)
+        )
     }
 }

@@ -82,15 +82,18 @@ fn cast_with(
     stats: Requirements,
     now: Duration,
 ) -> Result<Aid, SupportRefusal> {
-    let order = SupportCast {
+    world.support(order(support, (caster, receiver), stats), now)
+}
+
+fn order(support: &Support, (caster, receiver): (PlayerId, PlayerId), stats: Requirements) -> SupportCast<'_> {
+    SupportCast {
         caster,
         receiver,
         support,
         stats,
         skill_level: 0,
-        receiver_max_health: bare().max_health,
-    };
-    world.support(order, now)
+        receiver_base_health: bare().max_health,
+    }
 }
 
 #[test]
@@ -548,4 +551,54 @@ fn buffs_survive_a_move_inside_the_world() {
     world.relocate(elf, there, &mut Vec::new()).expect("open terrain");
 
     assert_eq!(boosted(&world, elf).defense, 17);
+}
+
+#[test]
+fn fortitude_only_reaches_its_caster_without_a_party() {
+    let mut world = world();
+    let knight = enter(&mut world, "dark_knight", 100);
+    let stranger = enter(&mut world, "dark_knight", 101);
+    cast_fortitude(&mut world, stranger, Duration::ZERO);
+
+    let taken = cast(&mut world, &greater_fortitude(), (knight, stranger), 0);
+
+    assert_eq!(taken, Err(SupportRefusal::OnlyOnSelf));
+    assert_eq!(boosted(&world, stranger).max_health, 1140.0);
+}
+
+#[test]
+fn fortitude_is_a_share_of_the_base_health_not_of_the_total() {
+    let mut world = world();
+    let knight = enter(&mut world, "dark_knight", 100);
+    cast_fortitude(&mut world, knight, Duration::ZERO);
+    let geared = CombatAttributes {
+        max_health: 1100.0,
+        ..bare()
+    };
+
+    let buffs = world.buffs(knight).expect("in the world");
+
+    assert_eq!(buffs.boost(geared).max_health, 1240.0);
+}
+
+#[test]
+fn fortitude_needs_a_real_base_health() {
+    let mut world = world();
+    let knight = enter(&mut world, "dark_knight", 100);
+    cast_fortitude(&mut world, knight, Duration::ZERO);
+
+    for health in [f32::NAN, f32::INFINITY, 0.0, -1.0] {
+        let fortitude = greater_fortitude();
+        let order = SupportCast {
+            receiver_base_health: health,
+            ..order(&fortitude, (knight, knight), stats(0))
+        };
+
+        assert_eq!(
+            world.support(order, seconds(1)),
+            Err(SupportRefusal::NoBaseHealth),
+            "{health}"
+        );
+    }
+    assert_eq!(boosted(&world, knight).max_health, 1140.0);
 }

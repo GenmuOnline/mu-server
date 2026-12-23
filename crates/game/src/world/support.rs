@@ -22,8 +22,8 @@ pub struct SupportCast<'a> {
     pub stats: Requirements,
     /// Level of the skill.
     pub skill_level: u8,
-    /// Maximum life of the receiver before any buff.
-    pub receiver_max_health: f32,
+    /// Maximum life of the receiver from class, level and vitality alone, without gear or buffs.
+    pub receiver_base_health: f32,
 }
 
 /// What an accepted support cast gives.
@@ -47,6 +47,9 @@ pub enum SupportRefusal {
     /// The receiver is not on the caster's screen.
     #[error("the receiver is out of view")]
     OutOfView,
+    /// The base health cannot be used.
+    #[error("the base health is not a positive number")]
+    NoBaseHealth,
     /// This support is only for the caster.
     #[error("the support is only for its caster")]
     OnlyOnSelf,
@@ -70,7 +73,10 @@ impl World {
                 self.buff(cast.receiver, Buff::Damage(points), now.saturating_add(raise.lasting))
             }
             Support::Fortitude(fortitude) => {
-                let points = fortitude.points(cast.stats, cast.receiver_max_health);
+                if !(cast.receiver_base_health.is_finite() && cast.receiver_base_health > 0.0) {
+                    return Err(SupportRefusal::NoBaseHealth);
+                }
+                let points = fortitude.points(cast.stats, cast.receiver_base_health);
                 let until = now.saturating_add(fortitude.lasting(cast.stats));
                 self.buff(cast.receiver, Buff::Life(points), until)
             }
