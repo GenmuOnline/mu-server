@@ -78,7 +78,7 @@ Propongo además una revisión adversarial con Claude Opus 5.5 en siete tareas d
 | Elegir la opción mejor, reutilizable y escalable aunque sume código | 2026-12-16 |
 | **La pelea entre jugadores entra en esta etapa,** como bloque H. La recomendación de Claude era dejarla para un plan propio | 2026-12-22, por tarjeta |
 | **Penalidades por muerte ante un monstruo.** El perfil determina la pérdida de XP, Zen e ítems por reputación. De entrada se aplican los tramos del 1.02i a la mochila y se protegen los baúles. El TOML permite cobrar al principal. Una [regla de MUna](../perdida-de-zen.md) puede decidir los importes de la mochila y de todos los baúles disponibles. Ante una falla de evaluación se registra el error y se usan los valores del perfil | 2026-12-22, por tarjeta. Alcance de los baúles y regla de respaldo confirmados el 2026-12-23 |
-| **Las especies y las zonas se publican por versión en PostgreSQL** con el [editor visual](2026-12-23-editor-de-zonas.md). La conversión de `Monster.txt` y `MonsterSetBase.txt` de D en el repositorio permite comprobar la revisión inicial. Las habilidades y los ítems se convierten de `skill(Kor).txt` e `item(Kor).txt` a TOML. Se conservan las claves en inglés y se excluyen los originales. La elección entre los datos D y V para habilidades e ítems sigue pendiente | 2026-12-22 y 2026-12-23, Emanuel |
+| **Las especies y las zonas se publican por versión en PostgreSQL** con el [editor visual](2026-12-23-editor-de-zonas.md). La conversión de `Monster.txt` y `MonsterSetBase.txt` de D en el repositorio permite comprobar la revisión inicial. Las habilidades y los ítems se convierten de `skill(Kor).txt` e `item(Kor).txt` de la instalación que se elija a TOML; esos nombres designan el formato. Se conservan las claves en inglés y se excluyen los originales. La elección entre los datos D y V para habilidades e ítems sigue pendiente | 2026-12-22 y 2026-12-23, Emanuel |
 | **Mapas de la etapa: Lorencia y Noria.** Los demás entran después como PR de datos | 2026-12-22, por tarjeta |
 | **Los bonos fijos de XP y de botín de VIP V1 se aplican ya,** sumados a la tasa del mundo al resolver cada muerte. Con base 10, XP ×5 y +20 % dan 52 | 2026-12-22, por tarjeta |
 | **Las invocaciones de la elfa entran, en la tarea 25. El cuervo y el caballo del Dark Lord quedan para un plan propio** | 2026-12-22, por tarjeta |
@@ -139,7 +139,7 @@ Las propuestas del plan original se aprobaron sin discutirlas punto por punto. S
 | Configuración | Carpeta `profiles/` en la generación, y `game_profile` y `pvp` obligatorios en `[world]` |
 | Datos del juego en el repositorio | Lo que Emanuel [decidió](#decisiones) el 2026-12-22: monstruos y apariciones de Lorencia y Noria, habilidades de las clases del 1.02i y los ítems que pueden caer |
 
-Se propone además configurar los presupuestos de la fórmula y la espera de su respuesta en la tarea 14, el porcentaje y el extra de dinero en la 18 y los plazos propios del Zen en la 19. Sus valores de ensayo no fijan límites de producción.
+Se propone además configurar los presupuestos de la fórmula y la espera de su respuesta en la tarea 14, el extra fijo de dinero en la 18 y los plazos propios del Zen en la 19. El porcentaje adicional de dinero no se configura: sale del equipo del rematador. Sus valores de ensayo no fijan límites de producción.
 
 **Decisiones de juego aprobadas por Emanuel el 2026-12-23.** La base quedó como se propuso. En la cantidad de montones se eligió la otra opción.
 
@@ -710,7 +710,7 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 
 **Archivos.** `crates/game/src/loot.rs`. `crates/content/src/{loot.rs,profile/loot.rs}`. `generations/season-1/profiles/repack-1.02i.toml`. `apps/mu-world/src/world_thread/loot.rs`. `docs/differences.md`.
 
-**Interfaz.** Al confirmar la muerte, en esa vuelta y sin esperar a MUna, `loot::roll` sortea una vez todo lo que puede dejar y devuelve `LootRoll { item: Option<DropItem>, zen: ZenRoll }`, con `ZenRoll { ordinary: bool, extra_offsets: Option<[CellOffset; 4]> }` y `CellOffset { x: i8, y: i8 }`. El ítem usa `kill.rates.common_chance_multiplier` para la probabilidad común. Las listas por nivel se arman al cargar. Un ítem da `Drop::Item { definition, level, options, excellent }`. El dueño es quien más daño hizo.
+**Interfaz.** Al confirmar la muerte, en esa vuelta y sin esperar a MUna, `loot::roll` sortea una vez todo lo que puede dejar y devuelve `LootRoll { item: Option<DropItem>, zen: ZenRoll }`, con `ZenRoll { ordinary: bool, extra_offsets: Option<[CellOffset; 4]> }` y `CellOffset { x: i8, y: i8 }`. El ítem usa `kill.rates.common_chance_multiplier` para la probabilidad común. Las listas por nivel se arman al cargar. Un ítem da `Drop::Item { definition, level, options, excellent }`. El dueño es quien más daño hizo. La baja conserva también el bono de botín de VIP vigente al confirmarse la muerte; se suma a `common_chance_multiplier` igual que el bono de XP se suma a la tasa de XP, y el umbral efectivo se topa en el 100 %. Hoy V1 está en +0.
 
 Hay dos compuertas de Zen, las dos solo con tasa de Zen positiva:
 
@@ -754,6 +754,8 @@ Sin propuesta válida se pierde el Zen sorteado y se cuenta una sola pérdida po
 - [ ] Con Zen sorteado, probar cola llena, propuesta inválida, error de la regla y vencimiento sin respuesta. En cada caso hay una muerte sin XP y una pérdida de Zen. Dos respuestas posteriores cuentan un solo descarte y dejan el piso vacío.
 - [ ] Con ítem válido en el piso y sin extras, dejar vencer la espera del trabajador de XP. El ítem sigue disponible, se cuenta una muerte sin XP y ninguna pérdida de Zen.
 - [ ] Cada `KillId` sortea una vez, aunque no haya salido nada. Con el piso del mapa lleno, la caída se descarta y se cuenta.
+
+- [ ] Con un paquete de ensayo con bono de botín de +0,2, umbral común 40 sobre 100 y multiplicador 1, pasa 47 y falla 48. Con V1, que está en +0, el umbral efectivo no cambia y sigue la regla del umbral del plan de recompensas.
 
 ### 19. Aplicar prioridad, vida y recogida única
 
