@@ -85,6 +85,12 @@ Propongo además una revisión adversarial con Claude Opus 5.5 en siete tareas d
 | **El operador edita los archivos y da una sola orden `reload` en la consola local de `mu-world`.** Se publican juntas las tres tasas (XP por monstruos, probabilidad de botín común e importe de Zen) y las reglas de MUna del mundo (lista y código). Sin vigilancia automática. La consola avisa qué queda para el reinicio | 2026-12-22 |
 | **Retirar la caída en un paso, como en OpenMU.** Ante un pedido nuevo simultáneo gana el vencimiento. Se respeta la reserva anterior. Plazos configurables por mundo, separados para equipo y Zen | 2026-12-22 |
 | **XP de grupo al confirmar la muerte.** Cuenta el miembro conectado en el mismo mapa a menos de 10 celdas del monstruo, aunque esté muerto. El desconectado conserva su lugar 60 s y lo ganado con la misma sesión antes del corte | 2026-12-22 |
+| **El Zen de grupo se calcula sobre el total común `party_total`,** antes de porcentajes, reparto, topes, tasas y bonos | 2026-12-23, Emanuel |
+| **Además del montón ordinario puede haber hasta cuatro montones extra de Zen, también si cayó un ítem,** como en el 1.02i | 2026-12-23, Emanuel |
+| **Los puntos por nivel son un dato configurable por clase y tramo de nivel,** con una regla opcional de MUna para lo complejo | 2026-12-23, Emanuel |
+| **Los bonos de VIP son configurables por paquete.** V1 arranca en +0 de XP y +0 de botín | 2026-12-23, Emanuel |
+| **El alcance de `reload` queda confirmado** como lo describe la [tarea 15b](#15b-publicar-las-tasas-y-las-reglas-en-caliente) | 2026-12-23, Emanuel |
+| **Las habilidades de área van sin tope de golpes por blanco por ahora.** Se conservan el anuncio y los límites de tiempo, listas y entradas | 2026-12-23, Emanuel |
 
 La tarjeta decía, para la opción elegida: «Sumo al final un bloque de seis tareas de pelea entre jugadores. Las otras cinco quedan como las recomiendo». Las otras opciones de cada decisión eran: dejar sin efecto de entrada el baúl o la caída del ítem al morir, tener los datos fuera del repositorio, sumar Devias y Dungeon, esperar a la etapa 5 para los bonos de VIP, y dejar afuera o adentro a la vez invocaciones y mascotas.
 
@@ -92,7 +98,7 @@ La tarjeta decía, para la opción elegida: «Sumo al final un bloque de seis ta
 
 ### Propuestas de Claude
 
-Las propuestas del plan original se aprobaron sin discutirlas punto por punto. Se ajustan con las pruebas. La recarga agrega propuestas técnicas. Las dos decisiones de juego pendientes sobre el Zen figuran en [Qué aprueba este plan](#qué-aprueba-este-plan).
+Las propuestas del plan original se aprobaron sin discutirlas punto por punto. Se ajustan con las pruebas. La recarga agrega propuestas técnicas. Las dos decisiones de juego sobre el Zen, aprobadas el 2026-12-23, figuran en [Qué aprueba este plan](#qué-aprueba-este-plan).
 
 | Tema | Propuesta | La otra opción |
 |---|---|---|
@@ -117,7 +123,7 @@ Las propuestas del plan original se aprobaron sin discutirlas punto por punto. S
 | Ritmo de los monstruos | Deciden en un pulso de 500 ms y avanzan su camino en uno de 300 ms, como el 1.02i. Los dos números salen del perfil | Decidir en cada vuelta de 50 ms. Reaccionan hasta 450 ms antes que en el original |
 | Cuántos niveles sube una muerte | Uno, y la XP que sobra se pierde, como el 1.02i | Subir todos los niveles que alcance la XP. Con tasas altas cambia el ritmo del juego |
 | Guardado de consumibles y desgaste | Se confirma cada unidad de poción o munición antes de aplicar el efecto. El desgaste se guarda con el progreso periódico y las reparaciones se confirman en el momento | La propuesta inicial difería el guardado de las unidades restantes |
-| Tope de nivel y puntos por nivel | Datos de la generación: 400, 5 puntos y 7 el Magic Gladiator | Constantes en Rust |
+| Tope de nivel y puntos por nivel | **Decidido el 2026-12-23.** Los puntos son un dato configurable por clase y tramo de nivel, con una regla opcional de MUna para lo complejo. El tope de nivel también es un dato: 400 de entrada | Constantes en Rust |
 
 ## Qué aprueba este plan
 
@@ -135,12 +141,12 @@ Las propuestas del plan original se aprobaron sin discutirlas punto por punto. S
 
 Se propone además configurar los presupuestos de la fórmula y la espera de su respuesta en la tarea 14, el porcentaje y el extra de dinero en la 18 y los plazos propios del Zen en la 19. Sus valores de ensayo no fijan límites de producción.
 
-**Decisiones de juego que Emanuel debe aprobar.** Las pruebas usan las propuestas de la segunda columna.
+**Decisiones de juego aprobadas por Emanuel el 2026-12-23.** La base quedó como se propuso. En la cantidad de montones se eligió la otra opción.
 
 | Tema | Propuesta | La otra opción |
 |---|---|---|
-| Base del Zen de grupo | Usar `party_total` antes de porcentajes, reparto, topes, tasas y bonos, como en F82. Con total 24, partes de 14, tasa de Zen 1 y sin bono de dinero da 31. El total existe aunque el rematador quede fuera | Tomar la parte del rematador da 21 y deja sin base una muerte en que no participa del reparto |
-| Cantidad de montones | Como máximo un montón ordinario. Simplifica el sorteo y la recogida, pero se pierde el premio adicional de F83 | Reproducir también la oportunidad de cuatro montones extra, incluso si cayó un ítem. Con base de 24 y tasa 1 pueden sumar 96 más. Hay que sortear su ubicación y gestionar hasta cuatro caídas adicionales por muerte |
+| Base del Zen de grupo | **Aprobada el 2026-12-23.** Usar `party_total` antes de porcentajes, reparto, topes, tasas y bonos, como en F82. Con total 24, partes de 14, tasa de Zen 1 y sin bono de dinero da 31. El total existe aunque el rematador quede fuera | Tomar la parte del rematador da 21 y deja sin base una muerte en que no participa del reparto |
+| Cantidad de montones | Como máximo un montón ordinario. Simplifica el sorteo y la recogida, pero se pierde el premio adicional de F83 | **Aprobada el 2026-12-23, distinto de lo propuesto.** Reproducir también la oportunidad de cuatro montones extra, incluso si cayó un ítem. Con base de 24 y tasa 1 pueden sumar 96 más. Hay que sortear su ubicación y gestionar hasta cuatro caídas adicionales por muerte |
 
 El plan aprobado separa las tasas y deja la muerte sin XP si falla la regla o se llena la cola. Exige [descartar la propuesta entera](https://github.com/GenmuOnline/mu-server/blob/3a430d53a1e597c739aaa30a6faedc33b5331239/docs/specs/planes/2026-12-22-etapa-4-combate.md#L354-L358) si aparece un destinatario ajeno a la muerte o una parte negativa o no numérica, y [entregar XP una vez por destinatario elegible](https://github.com/GenmuOnline/mu-server/blob/3a430d53a1e597c739aaa30a6faedc33b5331239/docs/specs/planes/stage-4-monster-rewards.md#L50). Esta revisión concreta ese contrato: también se descarta la propuesta entera si falta un elegible o se repite un destinatario. El [cálculo del Zen](stage-4-monster-rewards.md#importe-del-zen-ordinario) conserva el orden de los adicionales del 1.02i.
 
@@ -496,10 +502,12 @@ Al confirmar, el hilo de `mu-world` guarda por `KillId` el `Kill`, la revisión 
 
 Para otorgar XP, limita cada parte en `u64` al tope del nivel antes de reducir su representación, aplica una vez `kill.rates.monster_experience_multiplier` y el bono de VIP y trunca. Verifica todos los abonos y saldos acumulados antes de entregar nada. Un desborde de XP invalida toda la propuesta. Solo después de validar la XP, la tarea 18 puede sumar las partes base originales o usar `party_total`. Un desborde al calcular el Zen conserva la XP válida.
 
+Los puntos libres que da la subida salen de la tabla de progresión: un dato por clase y tramo de nivel, comparado con el nivel nuevo, con una regla opcional de MUna para lo complejo. Los números de la casilla de subida son los del perfil que se ensaye.
+
 `World::apply_experience(grants, now)` suma, sube un nivel como máximo y emite `Fact::ExperienceGained` y `Fact::LeveledUp`. Un reintento conserva la misma resolución. El hilo suelta la muerte y su revisión al resolver XP y botín o al cerrar sin propuesta válida. El guardado periódico pasa a llevar XP, vida y maná reales. `Database::save_level_up` guarda el hito en el momento.
 
 - [ ] Las comprobaciones de «Entregar XP por monstruos» del plan de recompensas: `3 × 1.5 → 4`, `100 × 2500 → 250000`, tasa `0.0`, XP acumulada y desbordes intermedios.
-- [ ] Un personaje de nivel 1 que recibe 15.000 de XP sube a nivel 2 y queda con 100, con 5 puntos más y vida y maná completos. Un Magic Gladiator recibe 7. A nivel 400 no sube.
+- [ ] Un personaje de nivel 1 que recibe 15.000 de XP sube a nivel 2 y queda con 100, con los puntos que la tabla de progresión da a su clase al nivel alcanzado (5 en ese tramo) y vida y maná completos. Un Magic Gladiator recibe 7. A nivel 400 no sube.
 - [ ] Una propuesta con un destinatario que no está en la muerte, con una parte negativa o con una parte que no es un número se descarta entera y se cuenta. Una propuesta repetida para el mismo `KillId` no entrega dos veces.
 - [ ] Aceptar las partes de los 40 aportantes sin el atacante 41 que remató y quedó fuera. Si el rematador era elegible y falta o aparece dos veces, nadie recibe XP. Un segundo envío tras una entrega válida cuenta un descarte y conserva el primer abono.
 - [ ] Los [casos de revisión](#casos-para-la-revisión) de la XP tardía y de la caída entre el nivel y el hito.
@@ -661,10 +669,10 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 
 **Archivos.** `crates/game/src/attributes.rs`. `protocols/custom-1.02.09/game/{add-stat-point.toml,add-stat-point-result.toml}`. `crates/storage/src/characters/progress.rs` y `.sqlx/`.
 
-**Interfaz.** `World::add_stat_point(player, stat) -> Result<StatAdded, StatRefusal>`. `Database::save_stat_point` guarda el hito en el momento. Los atributos de combate se recalculan en el mismo paso.
+**Interfaz.** `World::add_stat_point(player, stat) -> Result<StatAdded, StatRefusal>`. `Database::save_stat_point` guarda el hito en el momento. Los atributos de combate se recalculan en el mismo paso. Los puntos libres salen de la tabla de progresión de la [tarea 15](#15-entregar-xp-y-subir-de-nivel). El tipo 4 (mando) y un tipo desconocido se rechazan sin gastar: es una diferencia con el 1.02i ([F54](../evidencia/etapa-4.md#experiencia-nivel-y-puntos)) y se registra con su prueba en [differences.md](../../differences.md).
 
 - [ ] Con 5 puntos libres, sumar uno a fuerza deja 4 y sube el daño según la tarea 7. Sumar a vitalidad o a energía sube la vida o el maná máximos con el coeficiente de la clase.
-- [ ] Sin puntos libres, con un atributo desconocido o al pasar el tope de la generación, se rechaza sin cambios.
+- [ ] Sin puntos libres, con el tipo 4 (mando), con un tipo desconocido o al pasar el tope de la generación, se rechaza sin cambios y sin gastar.
 - [ ] Tras un reinicio del mundo, los puntos repartidos y los libres son los del último hito confirmado.
 
 ## E. Botín
@@ -683,31 +691,41 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 
 **Archivos.** `crates/game/src/loot.rs`. `crates/content/src/{loot.rs,profile/loot.rs}`. `generations/season-1/profiles/repack-1.02i.toml`. `apps/mu-world/src/world_thread/loot.rs`. `docs/differences.md`.
 
-**Interfaz.** Al confirmar la muerte, en esa vuelta y sin esperar a MUna, `loot::roll(kill, monster, catalog, rules, dice) -> Option<Roll>` sortea una vez el ítem con `kill.rates.common_chance_multiplier` para la probabilidad común. Las listas por nivel se arman al cargar. `Roll::Item` da `Drop::Item { definition, level, options, excellent }`. Sin ítem válido y con tasa de Zen positiva se prueba `dado % money_rate < 10` en el perfil del repack. El divisor ya viene con el mínimo de 1 de la tarea 4. Con ítem válido o `zen_amount_multiplier = 0.0` se omite el dado de Zen. El dueño es quien más daño hizo.
+**Interfaz.** Al confirmar la muerte, en esa vuelta y sin esperar a MUna, `loot::roll` sortea una vez todo lo que puede dejar y devuelve `LootRoll { item: Option<DropItem>, zen: ZenRoll }`, con `ZenRoll { ordinary: bool, extra_offsets: Option<[CellOffset; 4]> }` y `CellOffset { x: i8, y: i8 }`. El ítem usa `kill.rates.common_chance_multiplier` para la probabilidad común. Las listas por nivel se arman al cargar. Un ítem da `Drop::Item { definition, level, options, excellent }`. El dueño es quien más daño hizo.
 
-Para `Roll::Zen`, el hilo conserva el resultado hasta resolver ese `KillId`. Con propuesta válida, `loot::zen_amount` toma la [base y los adicionales](stage-4-monster-rewards.md#importe-del-zen-ordinario) de esa muerte: suma en `u64` de las partes base positivas de `shares` antes de la tasa y del bono de XP en individual o `party_total` en grupo.
+Hay dos compuertas de Zen, las dos solo con tasa de Zen positiva:
 
-Usar el [decimal canónico](stage-4-monster-rewards.md#decimal-canónico) de cada factor como fracción exacta: el del multiplicador de Zen es el mismo que muestra la consola en `applied_zen`. Multiplicar la base una vez por `kill.rates.zen_amount_multiplier` y truncar a `u64`. Si da cero, no hay montón. Si es positivo, sumar el porcentaje de dinero y el extra fijo antes de truncar el total, en el orden de F83–F84. En ambos truncamientos dividir enteros hacia cero. El importe final debe caber en `MAX_CARRIED_ZEN` (2.000.000.000).
+- **Ordinario.** Solo sin ítem válido, si `dado % max(1, money_rate) < 10` en el perfil del repack. El divisor ya viene con el mínimo de 1 de la tarea 4.
+- **Extra.** También con ítem, si `dado % 400 == 1`. `None` es que la compuerta falló o se omitió. `Some` conserva cuatro intentos, con dos dados módulo 3 por ubicación, en el orden X, Y. Cada eje vale `celda de la baja − 2 + resto`. Dos montones pueden coincidir.
 
-Sin propuesta válida se pierde el Zen sorteado y se cuenta una sola pérdida por muerte, también ante vencimiento. Un ítem válido queda en el piso. Ni una respuesta tardía ni un reintento vuelven a sortear. El PR registra en [differences.md](../../differences.md) la independencia de las tasas, la precisión del importe, la pérdida sin propuesta y las diferencias que resulten de las dos decisiones de juego, con sus pruebas.
+El divisor, el resto ganador y la geometría se declaran en las reglas de botín del perfil. Los valores 400, 1, cuatro y los desplazamientos de −2 a 0 salen de F83. Con la ruta Excelente y la reserva vacía no queda nada: ni ítem ni Zen ([F79](../evidencia/etapa-4.md#ítems-y-zen-de-monstruos)).
+
+Con alguna compuerta de Zen favorable, el hilo conserva el resultado hasta resolver ese `KillId`. Los dados y las ubicaciones quedan fijados en la vuelta de la muerte y solo el importe espera. Con propuesta válida, `loot::zen_amounts` toma la [base y los adicionales](stage-4-monster-rewards.md#importe-del-zen-ordinario) de esa muerte: suma en `u64` de las partes base positivas de `shares` antes de la tasa y del bono de XP en individual, o `party_total` en grupo. Con `M` igual a la base por la tasa de Zen, truncada, el ordinario vale `trunc(M + M × P / 100 + E)` y cada extra vale `M`, sin `P` ni `E`.
+
+Usar el [decimal canónico](stage-4-monster-rewards.md#decimal-canónico) de cada factor como fracción exacta: el del multiplicador de Zen es el mismo que muestra la consola en `applied_zen`. Multiplicar la base una vez por `kill.rates.zen_amount_multiplier` y truncar a `u64`. Si da cero, no hay montones. Si es positivo, para el ordinario sumar el porcentaje de dinero y el extra fijo antes de truncar el total, en el orden de F83–F84. En ambos truncamientos dividir enteros hacia cero. Cada importe debe caber en `MAX_CARRIED_ZEN` (2.000.000.000). Una base o un `M` que desbordan descartan todo el Zen de la muerte. Si solo desborda el ordinario por su adicional, los extras de importe válido conservan su oportunidad. Se intenta en orden el ítem, el ordinario y los cuatro extras, y cada montón creado tiene identidad propia.
+
+Sin propuesta válida se pierde el Zen sorteado y se cuenta una sola pérdida por muerte, sean uno o varios montones y también si solo era la oportunidad extra, incluso ante vencimiento. Las fallas de colocación se cuentan por cada objeto que debía caer. Un ítem válido queda en el piso. Ni una respuesta tardía ni un reintento vuelven a sortear. El PR registra en [differences.md](../../differences.md) la independencia de las tasas, la precisión del importe, la pérdida sin propuesta, la base individual sin tope ni tasa también para los extras, el sorteo anticipado y la política de colocación donde cambie frente al 1.02i, con sus pruebas.
 
 - [ ] Las comprobaciones de «Sortear el botín ordinario» del plan de recompensas: con umbral 70 y `item_rate` 100 pasa 69 y falla 70. `1/7 × 1.5 = 3/14` sin redondeo intermedio. Tope de 100 %.
 - [ ] Con el dado guionado: la ruta Excelente entra con 1 sobre 60. Un ítem común sale con suerte si el dado da menos de 6 sobre 100 y con habilidad si da menos de 4.
 - [ ] Un monstruo de nivel 6 solo deja caer ítems de su lista. Sin candidato válido y con `money_rate` de ensayo 20, el resto 9 permite Zen y 10 lo impide.
 - [ ] Cargar `money_rate = 0` como en la tarea 4. Sin ítem, con base 3, Zen ×1 y sin bono, el resto con divisor 1 siempre es 0 y caen 10 de Zen.
-- [ ] Con el mismo catálogo y `zen_amount_multiplier = 0.0`, no cae Zen. Comprobar con el dado guionado que la tirada siguiente sigue disponible.
+- [ ] Con el mismo catálogo y `zen_amount_multiplier = 0.0`, no cae Zen y no se consume el dado de ninguna de las dos compuertas. Comprobar con el dado guionado que la tirada siguiente sigue disponible.
+- [ ] Con ítem válido, parte o total 24, Zen ×1, dado del extra 1 y los pares `(0,0)`, `(0,1)`, `(1,2)`, `(2,2)` desde `(100,100)`, caen el ítem y cuatro montones de 24 en `(98,98)`, `(98,99)`, `(99,100)` y `(100,100)`.
+- [ ] Con los mismos datos, sin ítem y con el ordinario favorable, caen 31 y cuatro de 24: 127 en total. Con resto extra 0 o 2 queda solo el ordinario.
+- [ ] Forzar los extras con ítem, vencer la espera de XP y devolver dos respuestas: un ítem, ningún montón, una muerte sin XP, una pérdida de Zen y un descarte.
 - [ ] Con A y B de la tarea 15b, umbral común 40 sobre 100 y candidato válido, 39 pasa y 40 falla para A. El mismo 50 falla para A y pasa para B. Para B pasa 59 y falla 60.
 - [ ] Forzar en ambas muertes la ruta sin ítem y el sorteo favorable de Zen. Con parte individual 3 y sin bonos, los abonos de XP son 4 y 15. Aunque A se resuelva después del cambio, deja `3 × 1 + 7 = 10` de Zen y B deja `3 × 2500 + 7 = 7.507`.
 - [ ] Repetir con la tasa de Zen fija en 2500. Subir solo la tasa de XP de 1,5 a 5 con `reload`: la XP pasa de 4 a 15 y ambas muertes dejan 7.507 de Zen. Agregar solo un bono de XP también conserva los 7.507.
-- [ ] Con partes base individuales de 3 y 5, tasa de Zen 1 y sin bono de dinero, caen 15 aunque haya rematado quien aportó 3. Una base de 3 a tasa 2 deja 13. Con tasa 1,5 y bono de dinero del 40 % deja 12.
+- [ ] Con partes base individuales de 3 y 5, tasa de Zen 1 y sin bono de dinero, el ordinario es de 15 aunque haya rematado quien aportó 3. Una base de 3 a tasa 2 deja 13. Con tasa 1,5 y bono de dinero del 40 % deja 12.
 - [ ] Dos partes individuales de 1 a tasa de Zen 0,5, sin bono, dejan `trunc((1 + 1) × 0,5) + 7 = 8`. Truncar cada parte por separado perdería el montón.
 - [ ] Con base 100 y Zen ×0,29, sin bono, el producto truncado es 29 y caen 36. Con base 20.000.000 y Zen ×1 caen exactamente 20.000.007.
 - [ ] En dos ensayos desde Zen ×1, aplicar con `reload` las tasas `2.9802322387695312e-8` y `2.9802322387695313e-8`, una por ensayo. Ambas recuperan `2⁻²⁵` con 17 cifras significativas y están a igual distancia. En ambos casos la consola muestra `applied_zen=2.9802322387695312e-8` por la última cifra par. Con Zen sorteado, `B = 33.554.432`, `P = 0` y `E = 7`, la misma tasa da `M = trunc(0,999999999999999983222784) = 0` y no aparece ningún montón. Elegir la otra daría 8 de Zen.
 - [ ] Con `M = 1`, `P = 50` y `E = 7,5`, caen `trunc(1 + 0,5 + 7,5) = 9` de Zen. Truncar el bono antes de sumar el extra daría 8.
 - [ ] Ni base cero, ni tasa `0.0`, ni producto truncado a cero generan un montón, aun con el extra de 7.
 - [ ] Con Zen sorteado, usar propuestas individuales de ensayo para jugadores de nivel 1 con XP inicial 0, XP ×1, sin bonos y extra 7. Probar por separado cuatro partes de `2^62` y Zen ×1 (suma `2^64`), una de `2^62` y Zen ×4 (producto `2^64`) y una de 1.999.999.994 y Zen ×1 (importe 2.000.000.001). En cada caso registrar la operación y los valores con `KillId`, perder un solo montón y conservar 100 de XP por destinatario tras el tope.
-- [ ] Con Zen sorteado, probar cola llena, propuesta inválida, error de la regla y vencimiento sin respuesta. En cada caso hay una muerte sin XP y una caída perdida. Dos respuestas posteriores cuentan un solo descarte y dejan el piso vacío.
-- [ ] Con ítem válido en el piso, dejar vencer la espera del trabajador de XP. El ítem sigue disponible, se cuenta una muerte sin XP y ninguna pérdida de Zen.
+- [ ] Con Zen sorteado, probar cola llena, propuesta inválida, error de la regla y vencimiento sin respuesta. En cada caso hay una muerte sin XP y una pérdida de Zen. Dos respuestas posteriores cuentan un solo descarte y dejan el piso vacío.
+- [ ] Con ítem válido en el piso y sin extras, dejar vencer la espera del trabajador de XP. El ítem sigue disponible, se cuenta una muerte sin XP y ninguna pérdida de Zen.
 - [ ] Cada `KillId` sortea una vez, aunque no haya salido nada. Con el piso del mapa lleno, la caída se descarta y se cuenta.
 
 ### 19. Aplicar prioridad, vida y recogida única
@@ -766,7 +784,8 @@ El Zen levantado se suma al saldo con su propia operación. Si el saldo resultan
 
 - [ ] Los bytes del anuncio salen de la captura, que trae tres `A6` cuyo primer dato es `0x29`. La tarea 1 confirma que ese byte es el número de la habilidad, la 41.
 - [ ] Cada blanco tiene que estar en la vista, vivo y dentro del alcance desde la celda anunciada. Los que no cumplen no reciben daño y los demás sí.
-- [ ] Una misma serie no puede golpear más de las veces que fija la evidencia al mismo blanco. Una lista sin anuncio previo o con una serie vencida se ignora.
+- [ ] Sin tope por blanco: cada entrada válida es un golpe, aunque el blanco se repita. Se conservan el anuncio y los límites de tiempo, listas y entradas del perfil. Es una diferencia deliberada que se registra en [differences.md](../../differences.md) con su prueba.
+- [ ] Una lista sin anuncio previo o con una serie vencida se ignora.
 
 ### 24. Aplicar mejoras y curación
 
@@ -903,7 +922,7 @@ Emanuel sumó este bloque el 2026-12-22. **El 1.02i no tiene duelo:** ninguna fu
 - [ ] Un golpe que llega antes del intervalo permitido no hace daño. A la tercera falta dentro de la ventana se corta la conexión con su motivo en el registro.
 - [ ] Un cliente con la demora normal de red no acumula faltas en una pelea de cinco minutos contra el servidor de prueba.
 - [ ] Caminar más rápido que el paso del personaje, o declarar un origen distinto de la celda actual una y otra vez, devuelve al personaje a su celda y cuenta una falta. Es el [error 21](../errores-del-1.02i.md).
-- [ ] Una habilidad no puede repetirse antes de su intervalo ni un anuncio de área dar más golpes que su tope.
+- [ ] Una habilidad no puede repetirse antes de su intervalo ni un anuncio de área aceptar más listas o entradas que las del perfil.
 
 ### 36. Medir la carga con monstruos
 

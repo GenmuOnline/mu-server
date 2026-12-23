@@ -51,10 +51,10 @@ Para interpretar los resultados, distinguir la reconstrucción histórica del cr
 
 | Antes de | Qué falta acordar con Emanuel |
 |---|---|
-| 14 y 18 · Zen | Elegir la [base de grupo y la cantidad de montones](2026-12-22-etapa-4-combate.md#qué-aprueba-este-plan). Con tasa 1 y sin bono, el total común de 24 deja 31 y la parte de 14 del rematador deja 21. Los ensayos proponen el total común y un montón ordinario. El original puede agregar cuatro montones incluso si cayó un ítem. |
-| 15 · Nivel y VIP | Elegir la regla de puntos tras el nivel 220 y los importes de los bonos por paquete. El bono fijo de XP configurable está confirmado. |
-| 15b · Recarga | Emanuel pidió una orden que incluya los scripts de MUna. El [plan][decisiones] también da por decidida la publicación conjunta de tasas y módulos sin vigilancia automática. La [evidencia](../evidencia/etapa-4.md#tasas-y-reglas-con-jugadores-en-línea) la identifica como propuesta. Aclarar el alcance antes de implementarla. |
-| 23 · Área | Emanuel pidió por ahora habilidades de área sin tope por blanco. [La tarea 23][area] aún lo exige. Revisar por separado el anuncio previo, los límites de la serie y los blancos repetidos con [la evidencia][evidencia-area]. |
+| 14 y 18 · Zen | **Resuelta el 2026-12-23.** La base de grupo es el total común `party_total` y, además del montón ordinario, puede haber hasta [cuatro montones extra](2026-12-22-etapa-4-combate.md#qué-aprueba-este-plan), incluso si cayó un ítem. |
+| 15 · Nivel y VIP | Elegir los importes de los bonos por paquete. V1 arranca en +0 de XP y +0 de botín. |
+| 15b · Recarga | **Resuelta el 2026-12-23.** El alcance de `reload` es el que describe la [tarea 15b](2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente). |
+| 23 · Área | **Resuelta el 2026-12-23.** Sin tope de golpes por blanco por ahora. Se conservan el anuncio y los límites de tiempo, listas y entradas. |
 | 27 · XP de grupo | Emanuel pidió comparar el original con OpenMU. El [plan][decisiones] da por aprobadas reglas que [la evidencia][grupo] deja como propuestas. Confirmar si cuentan los muertos conectados a menos de 10 celdas, qué conserva el desconectado durante 60 s y qué porcentajes y combinaciones de clases se usan. |
 | 33 y 34 · Reputación y guardias | Resolver `PKTIME` (1 en D, 10 en la VM). Los [ocho guardias de tipo 249][guardias] que exige la tarea 34 son de la VM. D no los trae en Lorencia. Decidir cómo incorporarlos o ajustar la prueba. |
 | 35 · Velocidad | [Emanuel eligió](../evidencia/etapa-4.md#control-de-velocidad-del-golpe-básico) observar por defecto y permitir limitar los golpes básicos sin expulsar ni encolar. La [prueba de la tarea 35](2026-12-22-etapa-4-combate.md#35-controlar-velocidad-y-alcance) todavía propone desconectar a la tercera falta. Revisar ese criterio y las tolerancias con clientes de más de 30 FPS antes de implementarlo. |
