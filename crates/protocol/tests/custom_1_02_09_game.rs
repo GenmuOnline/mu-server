@@ -12,10 +12,10 @@ use protocol::profiles::custom_1_02_09::game::{
     GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory, InventoryItem, ItemDurability, ItemRemoved,
     Keepalive, Life, Login, LoginResult, Mana, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow, NpcsAppear,
     NpcsAppearNpc, ObjectDied, ObjectsDisappear, ObjectsDisappearObject, PickUpItem, Ping, PingReply, PlayersAppear,
-    PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings, SelectCharacter, SellItem, SellItemResult,
-    ShopTax, TalkToNpc, TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation,
-    TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, UseItem,
-    VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
+    PlayersAppearPlayer, QuestState, QuestStateRequest, Respawn, SaveClientSettings, SelectCharacter, SellItem,
+    SellItemResult, ShopTax, TalkToNpc, TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation,
+    TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer,
+    TradeZenResult, UseItem, VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -1738,6 +1738,51 @@ fn quest_state_example_2_reads_as_its_value() {
 fn quest_state_example_2_writes_as_its_bytes() {
     let value = QuestState { count: 0 };
     assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x04, 0xa0, 0x00]);
+}
+
+#[test]
+fn respawn_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc3, 0x18, 0xf3, 0x04, 0x8c, 0x7e, 0x00, 0x03, 0x3c, 0x00, 0x1e, 0x00, 0x14, 0x00, 0x00, 0x00, 0xa0, 0x86,
+        0x01, 0x00, 0xac, 0x26, 0x00, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        Respawn::read(&packet),
+        Ok(Some(Respawn {
+            x: 140,
+            y: 126,
+            map: 0,
+            facing: 3,
+            life: 60,
+            mana: 30,
+            ability_points: 20,
+            experience: 100000,
+            zen: 9900
+        }))
+    );
+}
+
+#[test]
+fn respawn_example_1_writes_as_its_bytes() {
+    let value = Respawn {
+        x: 140,
+        y: 126,
+        map: 0,
+        facing: 3,
+        life: 60,
+        mana: 30,
+        ability_points: 20,
+        experience: 100000,
+        zen: 9900,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [
+            0xc3, 0x18, 0xf3, 0x04, 0x8c, 0x7e, 0x00, 0x03, 0x3c, 0x00, 0x1e, 0x00, 0x14, 0x00, 0x00, 0x00, 0xa0, 0x86,
+            0x01, 0x00, 0xac, 0x26, 0x00, 0x00
+        ]
+    );
 }
 
 #[test]
