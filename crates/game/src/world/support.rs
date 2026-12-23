@@ -71,10 +71,16 @@ impl World {
         if cast.caster != cast.receiver && cast.support.only_on_self() {
             return Err(SupportRefusal::OnlyOnSelf);
         }
-        match gift(&cast, &class)? {
-            Gift::Heal(points) => Ok(Aid::Heal(points)),
-            Gift::Lasting(buff, lasting) => self.buff(cast.receiver, buff, now, lasting),
+        let aid = match gift(&cast, &class)? {
+            Gift::Heal(points) => Aid::Heal(points),
+            Gift::Lasting(buff, lasting) => self.buff(cast.receiver, buff, now, lasting)?,
+        };
+        if cast.support.ends_guard()
+            && let Some(caster) = self.player_mut(cast.caster)
+        {
+            caster.buffs.end_guard();
         }
+        Ok(aid)
     }
 
     /// What is active on a player in the world.

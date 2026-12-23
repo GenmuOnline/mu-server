@@ -635,3 +635,27 @@ fn a_buff_that_would_last_no_time_is_not_applied() {
     assert_eq!(refused, Err(SupportRefusal::NoDuration));
     assert_eq!(softened(&world, knight, 9, 0).0, 4);
 }
+
+#[test]
+fn casting_another_support_ends_the_shield_defense() {
+    let mut world = world();
+    let knight = enter(&mut world, "dark_knight", 100);
+    cast(&mut world, &shield_defense(), (knight, knight), 0).expect("self");
+
+    cast_fortitude(&mut world, knight, seconds(1));
+
+    assert_eq!(softened(&world, knight, 9, 0).0, 9);
+}
+
+#[test]
+fn a_refused_cast_and_a_received_support_keep_the_shield_defense() {
+    let mut world = world();
+    let knight = enter(&mut world, "dark_knight", 100);
+    let elf = enter(&mut world, ELF, 101);
+    cast(&mut world, &shield_defense(), (knight, knight), 0).expect("self");
+
+    cast(&mut world, &greater_fortitude(), (knight, elf), 0).expect_err("only on self");
+    cast(&mut world, &greater_defense(), (elf, knight), 40).expect("in view");
+
+    assert_eq!(softened(&world, knight, 9, 0).0, 4);
+}

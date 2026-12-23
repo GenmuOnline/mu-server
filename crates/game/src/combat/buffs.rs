@@ -140,6 +140,11 @@ impl Buffs {
         self.running.push(Running { buff, until });
     }
 
+    /// Drops the shield defense, which another skill interrupts.
+    pub(crate) fn end_guard(&mut self) {
+        self.running.retain(|running| !matches!(running.buff, Buff::Halving(_)));
+    }
+
     /// Drops what is over at `now`; true when something was.
     pub(crate) fn expire(&mut self, now: Duration) -> bool {
         let before = self.running.len();
@@ -278,6 +283,11 @@ impl Barrier {
 }
 
 impl Support {
+    /// Whether casting it lowers the caster's shield; the critical increase takes its own route.
+    pub(crate) fn ends_guard(&self) -> bool {
+        !matches!(self, Self::Halving(_) | Self::CriticalIncrease(_))
+    }
+
     /// Whether only the caster can receive it; without parties nobody else is one of theirs.
     pub(crate) fn only_on_self(&self) -> bool {
         matches!(
