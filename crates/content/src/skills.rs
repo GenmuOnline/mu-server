@@ -49,13 +49,24 @@ struct SkillRecord {
 enum EffectRecord {
     Targeted,
     Area,
-    Heal { per_level: u16, energy_divisor: NonZeroU16 },
+    Heal {
+        per_level: u16,
+        energy_divisor: NonZeroU16,
+    },
     DefenseRaise(RaiseRecord),
     DamageRaise(RaiseRecord),
     Fortitude(FortitudeRecord),
     Barrier(BarrierRecord),
-    Halving { damage_percent: u16, seconds: NonZeroU64 },
-    CriticalIncrease { left_max_percent: u16, seconds: NonZeroU64 },
+    Halving {
+        damage_percent: u16,
+        seconds: NonZeroU64,
+        shield_group: u8,
+        lowest_shield_number: u8,
+    },
+    CriticalIncrease {
+        left_max_percent: u16,
+        seconds: NonZeroU64,
+    },
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -153,9 +164,13 @@ impl EffectRecord {
             Self::Halving {
                 damage_percent,
                 seconds,
+                shield_group,
+                lowest_shield_number,
             } => SkillEffect::Support(Support::Halving(Halving {
                 damage_percent,
                 lasting: Duration::from_secs(seconds.get()),
+                shield_group,
+                lowest_shield_number,
             })),
             Self::CriticalIncrease {
                 left_max_percent,

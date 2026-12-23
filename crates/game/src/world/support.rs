@@ -6,6 +6,7 @@ use thiserror::Error;
 
 use super::viewport::Subject;
 use super::{PlayerId, World};
+use crate::inventory::equipment::EquipmentItem;
 use crate::items::Requirements;
 use crate::{Buff, Buffs, ClassKey, Support};
 
@@ -24,6 +25,8 @@ pub struct SupportCast<'a> {
     pub skill_level: u8,
     /// Maximum life of the receiver from class, level and vitality alone, without gear or buffs.
     pub receiver_base_health: f32,
+    /// What the caster wears in the left hand, which the shield defense asks for.
+    pub left_hand: Option<EquipmentItem<'a>>,
 }
 
 /// What an accepted support cast gives.
@@ -56,6 +59,9 @@ pub enum SupportRefusal {
     /// The buff would be over as it starts.
     #[error("the support would last no time")]
     NoDuration,
+    /// The shield defense needs a shield with its skill.
+    #[error("the left hand holds no shield that can guard")]
+    NoShield,
     /// The base health cannot be used.
     #[error("the base health is not a positive number")]
     NoBaseHealth,
@@ -158,7 +164,12 @@ fn gift(cast: &SupportCast<'_>, receiver: &ClassKey) -> Result<Gift, SupportRefu
             Gift::Lasting(Buff::Life(fortitude.points(stats, base)), fortitude.lasting(stats))
         }
         Support::Barrier(barrier) => Gift::Lasting(barrier.buff(stats), barrier.lasting(stats)),
-        Support::Halving(halving) => Gift::Lasting(Buff::Halving(halving.damage_percent.into()), halving.lasting),
+        Support::Halving(halving) => {
+            if !halving.admits(cast.left_hand) {
+                return Err(SupportRefusal::NoShield);
+            }
+            Gift::Lasting(Buff::Halving(halving.damage_percent.into()), halving.lasting)
+        }
         Support::CriticalIncrease(increase) => {
             Gift::Lasting(Buff::LeftMaximum(increase.left_max_percent.into()), increase.lasting)
         }

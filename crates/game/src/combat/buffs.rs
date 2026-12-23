@@ -5,7 +5,8 @@ use std::num::NonZeroU16;
 use std::time::Duration;
 
 use crate::attributes::truncate_to_u32;
-use crate::items::Requirements;
+use crate::inventory::equipment::EquipmentItem;
+use crate::items::{OptionKind, Requirements};
 use crate::recovery::Amount;
 use crate::{ClassKey, CombatAttributes};
 
@@ -68,6 +69,25 @@ pub struct Halving {
     pub damage_percent: u16,
     /// How long it lasts.
     pub lasting: Duration,
+    /// Item group of shields.
+    pub shield_group: u8,
+    /// Lowest item number of that group that can guard.
+    pub lowest_shield_number: u8,
+}
+
+impl Halving {
+    /// Whether what the left hand holds is a shield with its skill that can guard.
+    pub(crate) fn admits(self, left_hand: Option<EquipmentItem<'_>>) -> bool {
+        left_hand.is_some_and(|item| {
+            let client = item.definition.client;
+            let skilled = item
+                .instance
+                .options
+                .get(&OptionKind::Skill)
+                .is_some_and(|&grade| grade != 0);
+            skilled && client.group == self.shield_group && client.number >= self.lowest_shield_number
+        })
+    }
 }
 
 /// A rise of the top damage of the left hand.

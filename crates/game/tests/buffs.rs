@@ -4,9 +4,11 @@
 
 use std::collections::BTreeMap;
 use std::num::{NonZeroU16, NonZeroU32};
+use std::sync::LazyLock;
 use std::time::Duration;
 
-use game::items::Requirements;
+use game::inventory::equipment::EquipmentItem;
+use game::items::{ClientItem, ItemDefinition, ItemInstance, ItemKey, OptionKind, Requirements};
 use game::recovery::{Amount, Pool, Vitals};
 use game::{
     Aid, Arrival, Attribute, Barrier, Cell, ClassKey, CombatAttributes, CountedHands, CriticalIncrease, Dice,
@@ -93,7 +95,51 @@ fn order(support: &Support, (caster, receiver): (PlayerId, PlayerId), stats: Req
         stats,
         skill_level: 0,
         receiver_base_health: bare().max_health,
+        left_hand: Some(worn(&SKILLED_SHIELD)),
     }
+}
+
+static SKILLED_SHIELD: LazyLock<Held> = LazyLock::new(|| held((6, 4), true));
+
+type Held = (ItemDefinition, ItemInstance);
+
+fn worn(held: &Held) -> EquipmentItem<'_> {
+    EquipmentItem {
+        definition: &held.0,
+        instance: &held.1,
+    }
+}
+
+fn held((group, number): (u8, u8), skill: bool) -> Held {
+    let key = ItemKey(format!("item_{group}_{number}"));
+    let definition = ItemDefinition {
+        key: key.clone(),
+        client: ClientItem {
+            group,
+            number,
+            level: None,
+        },
+        size: [2, 2],
+        durability: 20,
+        base_level: 1,
+        requirements: Requirements::default(),
+        classes: Vec::new(),
+        equip: None,
+        weapon: None,
+        defense: None,
+        blocking: 0,
+        max_level: 15,
+        options: Default::default(),
+        resistance: [0; 4],
+        skill: None,
+    };
+    let instance = ItemInstance {
+        definition: key,
+        level: 0,
+        durability: 20,
+        options: BTreeMap::from_iter(skill.then_some((OptionKind::Skill, 1))),
+    };
+    (definition, instance)
 }
 
 #[test]
@@ -412,6 +458,8 @@ fn shield_defense() -> Support {
     Support::Halving(Halving {
         damage_percent: 50,
         lasting: seconds(4),
+        shield_group: 6,
+        lowest_shield_number: 4,
     })
 }
 
@@ -628,6 +676,8 @@ fn a_buff_that_would_last_no_time_is_not_applied() {
     let instant = Support::Halving(Halving {
         damage_percent: 0,
         lasting: Duration::ZERO,
+        shield_group: 6,
+        lowest_shield_number: 4,
     });
 
     let refused = cast(&mut world, &instant, (knight, knight), 0);
@@ -658,4 +708,27 @@ fn a_refused_cast_and_a_received_support_keep_the_shield_defense() {
     cast(&mut world, &greater_defense(), (elf, knight), 40).expect("in view");
 
     assert_eq!(softened(&world, knight, 9, 0).0, 4);
+}
+
+#[test]
+fn the_shield_defense_needs_a_skilled_shield_in_the_left_hand() {
+    let mut world = world();
+    let knight = enter(&mut world, "dark_knight", 100);
+    let unfit = [held((6, 0), true), held((6, 4), false), held((0, 5), true)];
+    let defense = shield_defense();
+
+    for left_hand in std::iter::once(None).chain(unfit.iter().map(|item| Some(worn(item)))) {
+        let order = SupportCast {
+            left_hand,
+            ..order(&defense, (knight, knight), stats(0))
+        };
+
+        assert_eq!(
+            world.support(order, Duration::ZERO),
+            Err(SupportRefusal::NoShield),
+            "{left_hand:?}"
+        );
+    }
+    assert_eq!(softened(&world, knight, 9, 0).0, 9);
+    assert_eq!(cast(&mut world, &defense, (knight, knight), 0), Ok(Aid::Buffed));
 }

@@ -98,7 +98,7 @@ mana = 30
 ag = 0
 range = 0
 classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
-effect = { halving = { damage_percent = 50, seconds = 4 } }
+effect = { halving = { damage_percent = 50, seconds = 4, shield_group = 6, lowest_shield_number = 4 } }
 
 [[skill]]
 key = "critical_damage_increase"

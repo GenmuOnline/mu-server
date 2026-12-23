@@ -7,7 +7,7 @@ use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_database};
 use game::skills::SkillEffect;
-use game::{Barrier, ClassKey, CriticalIncrease, Fortitude, Growth, Raise, Support};
+use game::{Barrier, ClassKey, CriticalIncrease, Fortitude, Growth, Halving, Raise, Support};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -153,6 +153,15 @@ fn the_support_skills_have_the_numbers_of_the_evidence() {
             base_seconds: 5,
             seconds_energy_divisor: divisor(100),
             mana_cost_percent: 2,
+        })
+    );
+    assert_eq!(
+        support("defense"),
+        Support::Halving(Halving {
+            damage_percent: 50,
+            lasting: Duration::from_secs(4),
+            shield_group: 6,
+            lowest_shield_number: 4,
         })
     );
     assert_eq!(
