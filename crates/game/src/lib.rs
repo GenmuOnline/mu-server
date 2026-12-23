@@ -60,5 +60,5 @@ pub use world::{
     Arrival, AttackJudges, AttackOrder, AttackRefusal, ClassKey, EnterError, Finisher, GroundDropReservation,
     GroundPickupReservation, Kill, KillId, KillRates, Location, MapNumber, MapRules, MonsterId, MonsterSighting,
     MonsterTarget, OmittedBirth, PlayerId, RelocateError, ShareMode, SpawnError, Strike, StrikeOutcome, StrikeRefusal,
-    SwingPace, Victim, World,
+    SwingPace, TeleportOrder, TeleportRefusal, Victim, World,
 };
