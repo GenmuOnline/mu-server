@@ -1,4 +1,4 @@
-# Append to world.content_settings. Without [muna] there is no MUna. Measure before choosing real limits.
+# Append to world.content_settings. Without [muna], only the TOML starter kits apply. Measure before choosing real limits.
 [muna]
 api = 1
 modules = []   # names of scripts/<name>.luau in the generation, run in this order

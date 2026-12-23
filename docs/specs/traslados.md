@@ -6,7 +6,7 @@ Un GM que haya activado `/gm on` y tenga `player.move` puede usar `/move Ana lor
 
 ## Configuración del mundo
 
-Copiá las secciones de `commands.move` del ejemplo de configuración y elegí las formas que querés habilitar. Cada mundo define sus llegadas, alias, límites de ejecución y módulo Luau. El alias tiene los mismos permisos que el comando original. El módulo tiene que estar dentro de `scripts/` de la generación del mundo. `mu-world` verifica al arrancar que el módulo registra `move` y que las llegadas existen. [Ejemplo de configuración](../../config/mu-world.example.toml)
+Copiá las secciones de `commands.move` del ejemplo de configuración y elegí las formas que querés habilitar. Cada mundo define sus llegadas, alias, límites de ejecución y módulo Luau. El alias tiene los mismos permisos que el comando original. El módulo tiene que estar dentro de `scripts/` de la generación del mundo. Con el viaje o el traslado de personal habilitado, `mu-world` verifica al arrancar que el módulo registra `move` y que las llegadas existen. Con ambos apagados no lee el módulo, así que tampoco comprueba su ruta. [Ejemplo de configuración](../../config/mu-world.example.toml)
 
 El módulo de Season 1 pide nivel 50 y cobra 2.000 Zen por un viaje a Lorencia o Noria. Magic Gladiator puede viajar desde nivel 32, según la división entera del GameServer de referencia. Para agregar otro destino de viaje propio, definí su celda de llegada en el mundo y sus condiciones en el módulo. El traslado administrativo conserva el saldo. Para aplicar un cambio de módulo en esta entrega hay que reiniciar el mundo. [Regla de Season 1](../../generations/season-1/scripts/move.luau)
 
