@@ -1,21 +1,83 @@
 //! Experience reaching the characters in the world, and the levels it brings.
 
+use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+use std::time::Duration;
+
 use super::{PlayerId, World};
-use crate::experience::{ExperienceError, ExperienceGrant, MAXIMUM_EXPERIENCE, Progress, Share};
-use crate::{Fact, KillId, ProgressionRules, ShareMode, experience_to_leave};
+use crate::experience::{ExperienceError, ExperienceGrant, MAXIMUM_EXPERIENCE, Progress, Recipient, Share, grant};
+use crate::{ExperienceProposal, Fact, Kill, KillId, ProgressionRules, ShareMode, experience_to_leave};
+
+/// How many deaths may await their experience at once, and for how long.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExperienceWaiting {
+    /// Further deaths are not awaited while the list is this long.
+    pub capacity: NonZeroUsize,
+    /// Time after a death during which an answer is accepted.
+    pub wait: Duration,
+}
+
+/// What the host answers about one death.
+#[derive(Clone, Copy, Debug)]
+pub struct ExperienceAnswer<'a> {
+    /// Eligible members when the death is a party one.
+    pub party: &'a [PlayerId],
+    /// Base amounts of each share.
+    pub proposal: &'a ExperienceProposal,
+    /// Level and bonus held by each recipient at the death.
+    pub recipients: &'a [Recipient],
+}
+
+/// How an accepted death was settled.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Settlement {
+    /// Recipients who received nothing because they are no longer in the world.
+    pub left: Vec<PlayerId>,
+}
+
+/// The rules of the world and the deaths still awaiting their experience.
+pub(super) struct Ledger {
+    rules: Arc<ProgressionRules>,
+    waiting: ExperienceWaiting,
+    deaths: BTreeMap<KillId, Awaited>,
+}
+
+/// One death, with the rules it will be settled with.
+struct Awaited {
+    deadline: Duration,
+    rules: Arc<ProgressionRules>,
+}
+
+impl Ledger {
+    pub(super) fn admit(&mut self, kill: KillId, at: Duration) {
+        if self.deaths.len() < self.waiting.capacity.get() {
+            let awaited = Awaited {
+                deadline: at.saturating_add(self.waiting.wait),
+                rules: Arc::clone(&self.rules),
+            };
+            self.deaths.insert(kill, awaited);
+        }
+    }
+}
 
 /// The state a recipient will have once every share is known to fit.
-struct Change {
+struct Award {
     player: PlayerId,
     gained: u64,
     progress: Progress,
-    levelled: bool,
+    leveled: bool,
 }
 
 impl World {
-    /// Sets the levelling rules; only deaths confirmed afterwards await experience.
-    pub fn set_progression_rules(&mut self, rules: ProgressionRules) {
-        self.progression = Some(rules);
+    /// Sets the rules of the deaths confirmed afterwards; those already awaiting keep theirs.
+    pub fn set_progression_rules(&mut self, rules: ProgressionRules, waiting: ExperienceWaiting) {
+        let deaths = self.experience.take().map(|ledger| ledger.deaths);
+        self.experience = Some(Ledger {
+            rules: Arc::new(rules),
+            waiting,
+            deaths: deaths.unwrap_or_default(),
+        });
     }
 
     /// Records what a character in the world has grown; `false` when it is absent.
@@ -37,45 +99,88 @@ impl World {
         map.players.get(player)?.progress
     }
 
-    /// Gives up the experience of a death; `false` when it was not awaiting any.
-    pub fn close_experience(&mut self, kill: KillId) -> bool {
-        self.awaiting_experience.remove(&kill)
+    /// Whether a death still accepts an answer; one confirmed with a full list never does.
+    pub fn awaits_experience(&self, kill: KillId) -> bool {
+        let ledger = self.experience.as_ref();
+        ledger.is_some_and(|ledger| ledger.deaths.contains_key(&kill))
     }
 
-    /// Resolves a death once: every recipient still present receives their share, or nobody does.
-    pub fn apply_experience(&mut self, grant: ExperienceGrant, facts: &mut Vec<Fact>) -> Result<(), ExperienceError> {
-        if !self.awaiting_experience.remove(&grant.kill) {
-            return Err(ExperienceError::NotAwaited(grant.kill));
+    /// How many deaths are awaiting their experience.
+    pub fn awaiting_experience_count(&self) -> usize {
+        self.experience.as_ref().map_or(0, |ledger| ledger.deaths.len())
+    }
+
+    /// Gives up the experience of a death; `false` when it was not awaiting any.
+    pub fn close_experience(&mut self, kill: KillId) -> bool {
+        self.take_awaited(kill).is_some()
+    }
+
+    /// Settles a death once: any answer closes it, and every present recipient is paid or nobody is.
+    pub fn apply_experience(
+        &mut self,
+        kill: &Kill,
+        answer: ExperienceAnswer<'_>,
+        now: Duration,
+        facts: &mut Vec<Fact>,
+    ) -> Result<Settlement, ExperienceError> {
+        let awaited = self.take_awaited(kill.id).ok_or(ExperienceError::NotAwaited(kill.id))?;
+        if now >= awaited.deadline {
+            return Err(ExperienceError::Expired(kill.id));
         }
-        let mut changes = Vec::with_capacity(grant.shares.len());
-        for &share in &grant.shares {
-            changes.extend(self.change(share)?);
+        let priced = grant(kill, answer.party, answer.proposal, answer.recipients)?;
+        self.settle(&priced, &awaited.rules, facts)
+    }
+
+    pub(super) fn expire_experience(&mut self, now: Duration, facts: &mut Vec<Fact>) {
+        let Some(ledger) = &mut self.experience else {
+            return;
+        };
+        ledger.deaths.retain(|&kill, awaited| {
+            let waits = now < awaited.deadline;
+            if !waits {
+                facts.push(Fact::ExperienceExpired(kill));
+            }
+            waits
+        });
+    }
+
+    fn take_awaited(&mut self, kill: KillId) -> Option<Awaited> {
+        self.experience.as_mut()?.deaths.remove(&kill)
+    }
+
+    fn settle(
+        &mut self,
+        priced: &ExperienceGrant,
+        rules: &ProgressionRules,
+        facts: &mut Vec<Fact>,
+    ) -> Result<Settlement, ExperienceError> {
+        let mut awards = Vec::with_capacity(priced.shares.len());
+        let mut settled = Settlement::default();
+        for &share in &priced.shares {
+            match self.award(share, rules)? {
+                Some(award) => awards.push(award),
+                None => settled.left.push(share.player),
+            }
         }
-        for change in changes {
-            self.set_progress(change.player, change.progress);
-            report(&grant, &change, facts);
+        for award in awards {
+            self.set_progress(award.player, award.progress);
+            report(priced, &award, facts);
         }
-        Ok(())
+        Ok(settled)
     }
 
     /// `None` for a recipient who has left.
-    fn change(&self, share: Share) -> Result<Option<Change>, ExperienceError> {
+    fn award(&self, share: Share, rules: &ProgressionRules) -> Result<Option<Award>, ExperienceError> {
         let Share {
             player,
             experience: gained,
         } = share;
-        let Some(rules) = &self.progression else {
+        let map = self.player_maps.get(player).and_then(|number| self.maps.get(number));
+        let Some(character) = map.and_then(|map| map.players.get(player)) else {
             return Ok(None);
         };
-        let Some(map) = self.player_maps.get(player).and_then(|number| self.maps.get(number)) else {
-            return Ok(None);
-        };
-        let Some(character) = map.players.get(player) else {
-            return Ok(None);
-        };
-        let Some(mut progress) = character.progress else {
-            return Ok(None);
-        };
+        // A present character the host never described is its error, not a share to drop.
+        let mut progress = character.progress.ok_or(ExperienceError::MissingProgress(player))?;
         progress.experience = progress
             .experience
             .checked_add(gained)
@@ -83,45 +188,48 @@ impl World {
             .ok_or(ExperienceError::ExperienceOverflow(player))?;
         let threshold = experience_to_leave(progress.level);
         // One level for each death; the excess is lost.
-        let levelled = gained > 0 && progress.level < rules.maximum_level && progress.experience >= threshold;
-        if levelled {
+        let leveled = gained > 0 && progress.level < rules.maximum_level && progress.experience >= threshold;
+        if leveled {
             progress.experience = threshold;
             progress.level += 1;
             let points = rules
                 .points_at(&character.class, progress.level)
                 .ok_or_else(|| ExperienceError::NoStatPoints(character.class.clone()))?;
-            progress.unspent_stat_points = progress
-                .unspent_stat_points
-                .checked_add(points)
-                .ok_or(ExperienceError::PointsOverflow(player))?;
+            let balance = progress.unspent_stat_points;
+            progress.unspent_stat_points = balance.checked_add(points).ok_or(ExperienceError::PointsOverflow {
+                player,
+                level: progress.level,
+                balance,
+                points,
+            })?;
         }
-        Ok(Some(Change {
+        Ok(Some(Award {
             player,
             gained,
             progress,
-            levelled,
+            leveled,
         }))
     }
 }
 
-fn report(grant: &ExperienceGrant, change: &Change, facts: &mut Vec<Fact>) {
-    let party = grant.mode == ShareMode::Party;
+fn report(priced: &ExperienceGrant, award: &Award, facts: &mut Vec<Fact>) {
+    let party = priced.mode == ShareMode::Party;
     // Alone, a share of nothing is silent and only the finisher hears the damage.
-    if party || change.gained > 0 {
-        let told = party || change.player == grant.finisher;
+    if party || award.gained > 0 {
+        let told = party || award.player == priced.finisher;
         facts.push(Fact::ExperienceGained {
-            to: change.player,
-            kill: grant.kill,
-            monster: grant.monster,
-            experience: change.gained,
-            finishing_damage: if told { grant.finishing_damage } else { 0 },
+            to: award.player,
+            kill: priced.kill,
+            monster: priced.monster,
+            experience: award.gained,
+            finishing_damage: if told { priced.finishing_damage } else { 0 },
         });
     }
-    if change.levelled {
+    if award.leveled {
         facts.push(Fact::LeveledUp {
-            to: change.player,
-            level: change.progress.level,
-            unspent_stat_points: change.progress.unspent_stat_points,
+            to: award.player,
+            level: award.progress.level,
+            unspent_stat_points: award.progress.unspent_stat_points,
         });
     }
 }

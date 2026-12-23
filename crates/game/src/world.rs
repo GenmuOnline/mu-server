@@ -17,6 +17,7 @@ use crate::view::Grid;
 use crate::walk::Walk;
 use crate::{Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate};
 pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
+pub use experience::{ExperienceAnswer, ExperienceWaiting, Settlement};
 pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
@@ -144,9 +145,7 @@ pub struct World {
     lifecycle: crate::LifecycleRules,
     kill_rates: KillRates,
     confirmed_kills: u64,
-    progression: Option<crate::ProgressionRules>,
-    /// Deaths whose experience has been neither granted nor given up.
-    awaiting_experience: BTreeSet<KillId>,
+    experience: Option<experience::Ledger>,
 }
 
 impl World {
@@ -172,8 +171,7 @@ impl World {
             lifecycle,
             kill_rates: KillRates::NEUTRAL,
             confirmed_kills: 0,
-            progression: None,
-            awaiting_experience: BTreeSet::new(),
+            experience: None,
         }
     }
 
@@ -343,6 +341,7 @@ impl World {
             self.decide_monsters(now, dice, facts);
         }
         self.respawn_monsters(now, dice, facts);
+        self.expire_experience(now, facts);
     }
 
     fn advance_players(&mut self, until: Duration, facts: &mut Vec<Fact>) {

@@ -58,6 +58,7 @@ pub(crate) fn packets(
         | Fact::MonsterWalking { .. }
         | Fact::NpcRangeLost { .. }
         | Fact::ExperienceGained { .. }
+        | Fact::ExperienceExpired(_)
         | Fact::LeveledUp { .. } => Vec::new(),
         Fact::Attacked { .. }
         | Fact::AttackResult { .. }
