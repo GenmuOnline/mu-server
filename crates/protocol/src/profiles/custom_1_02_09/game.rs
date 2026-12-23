@@ -1886,7 +1886,60 @@ impl ShopTax {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAttack {
+    pub skill: u8,
+    pub target: u16,
+}
+
+impl SkillAttack {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("SkillAttack", Kind::C3, 6, 0x19, None);
+        writer.u8(3, self.skill);
+        writer.u16_be(4, self.target);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x19, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "SkillAttack", 6)?;
+        let skill = reader.u8(3);
+        let target = reader.u16_be(4);
+        Ok(Some(Self { skill, target }))
+    }
+}
+
 pub use super::skill_list::SkillList;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillShown {
+    pub skill: u8,
+    pub source: u16,
+    pub target: u16,
+}
+
+impl SkillShown {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("SkillShown", Kind::C3, 8, 0x19, None);
+        writer.u8(3, self.skill);
+        writer.u16_be(4, self.source);
+        writer.u16_be(6, self.target);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x19, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "SkillShown", 8)?;
+        let skill = reader.u8(3);
+        let source = reader.u16_be(4);
+        let target = reader.u16_be(6);
+        Ok(Some(Self { skill, source, target }))
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TalkToNpc {
@@ -2363,6 +2416,7 @@ pub enum ClientMessage {
     SaveClientSettings(SaveClientSettings),
     SelectCharacter(SelectCharacter),
     SellItem(SellItem),
+    SkillAttack(SkillAttack),
     TalkToNpc(TalkToNpc),
     TradeAnswer(TradeAnswer),
     TradeCancel(TradeCancel),
@@ -2377,7 +2431,7 @@ pub enum ClientMessage {
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 31] = [
+const CLIENT_READERS: [ClientReader; 32] = [
     |packet, _| Ok(ActionRequest::read(packet)?.map(ClientMessage::ActionRequest)),
     |packet, _| Ok(Attack::read(packet)?.map(ClientMessage::Attack)),
     |packet, _| Ok(BuyItem::read(packet)?.map(ClientMessage::BuyItem)),
@@ -2404,6 +2458,7 @@ const CLIENT_READERS: [ClientReader; 31] = [
     |packet, _| Ok(SaveClientSettings::read(packet)?.map(ClientMessage::SaveClientSettings)),
     |packet, client_encoding| Ok(SelectCharacter::read(packet, client_encoding)?.map(ClientMessage::SelectCharacter)),
     |packet, _| Ok(SellItem::read(packet)?.map(ClientMessage::SellItem)),
+    |packet, _| Ok(SkillAttack::read(packet)?.map(ClientMessage::SkillAttack)),
     |packet, _| Ok(TalkToNpc::read(packet)?.map(ClientMessage::TalkToNpc)),
     |packet, _| Ok(TradeAnswer::read(packet)?.map(ClientMessage::TradeAnswer)),
     |packet, _| Ok(TradeCancel::read(packet)?.map(ClientMessage::TradeCancel)),

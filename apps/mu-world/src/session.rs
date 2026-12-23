@@ -414,6 +414,8 @@ impl GameSession {
             ClientMessage::QuestStateRequest(_) => self.quest_state(),
 
             ClientMessage::PingReply(_) => self.ping_reply(),
+            // Casting is not wired yet, so the request is dropped like any unknown one.
+            ClientMessage::SkillAttack(_) => Flow::Ignore,
             _ => Flow::Close(CloseReason::BadPacket),
         }
     }
