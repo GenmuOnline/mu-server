@@ -157,12 +157,16 @@ fn reject_events<'de, D: Deserializer<'de>>(_: D) -> Result<(), D::Error> {
     Err(de::Error::custom("rewards.events is not supported"))
 }
 
+/// A name that stays inside the folder it is looked up in.
+pub(crate) fn is_file_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes.next().is_some_and(|byte| byte.is_ascii_alphanumeric())
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
+
 /// Reject path components before looking up a profile relative to the generation.
 pub fn validate_game_profile_name(name: &str) -> Result<(), ContentError> {
-    let mut bytes = name.bytes();
-    if bytes.next().is_some_and(|byte| byte.is_ascii_alphanumeric())
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
-    {
+    if is_file_name(name) {
         Ok(())
     } else {
         Err(ContentError(FileError::InvalidProfile(name.to_owned())))

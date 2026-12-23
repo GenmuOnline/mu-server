@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU8;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use game::items::ItemCatalog;
@@ -9,6 +9,7 @@ use regex::Regex;
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::catalog;
 use crate::classes::grants::StarterGrant;
 use crate::classes::{self, ClassContent, ClassData, ClassOverride};
 use crate::items;
@@ -41,6 +42,7 @@ pub struct Generation {
     /// Enabled classes and their starting data.
     pub classes: Vec<ClassData>,
     items: ItemCatalog,
+    items_file: PathBuf,
     /// Validated stationary actors.
     pub npcs: Vec<game::Npc>,
     /// Monster species in catalog order.
@@ -72,6 +74,7 @@ pub struct CharacterRules {
 struct Manifest {
     name: Spanned<String>,
     protocol: Spanned<String>,
+    catalog: Option<Spanned<String>>,
     vip: Option<VipLayer>,
     rewards: Option<Table<RewardLayer>>,
     loot: Option<Table<LootLayer>>,
@@ -145,7 +148,8 @@ pub fn load_for_database(
     let npcs = npcs::load(&content, &maps)?;
     let class_content = ClassContent::load(&content)?;
     let classes = class_content.data(&maps)?;
-    let items = items::load(&content.join("items.toml"), &classes, None)?;
+    let items_file = catalog::items_file(&source, &content, manifest.catalog.as_ref())?;
+    let items = items::load(&items_file, &classes, None)?;
     let shops = shops::load(&content, &items, &npcs)?;
     let mut rules = GameRuleLayers::default();
     rules.apply(&source, manifest.rewards, manifest.loot, &items)?;
@@ -169,6 +173,7 @@ pub fn load_for_database(
         walk_receive_interval,
         classes,
         items,
+        items_file,
         npcs,
         monsters: Vec::new(),
         spawns: Vec::new(),
@@ -244,6 +249,11 @@ impl Generation {
     /// Use reload_items to replace definitions together with their kits and loot variants.
     pub fn items(&self) -> &ItemCatalog {
         &self.items
+    }
+
+    /// The file the definitions were read from, inside the selected catalog.
+    pub fn items_file(&self) -> &Path {
+        &self.items_file
     }
 
     /// A world's rules are resolved against its own catalog even when worlds share a generation.
@@ -336,7 +346,8 @@ fn season_one_has_neutral_rates_and_group_loot_before_any_overrides() -> Result<
     let content = folder.join("content");
     let maps = maps::load(&content)?;
     let classes = ClassContent::load(&content)?.data(&maps.maps)?;
-    let catalog = items::load(&content.join("items.toml"), &classes, None)?;
+    let file = catalog::items_file(&source, &content, manifest.catalog.as_ref())?;
+    let catalog = items::load(&file, &classes, None)?;
     let mut layers = GameRuleLayers::default();
     layers.apply(&source, manifest.rewards, manifest.loot, &catalog)?;
     layers.apply_monsters(&source, manifest.monsters)?;

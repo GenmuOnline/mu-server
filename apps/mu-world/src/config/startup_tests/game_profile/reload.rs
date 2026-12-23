@@ -2,6 +2,11 @@ use super::{
     Generation, LootAccess, OptionKind, Scratch, example_config, generation_copy, item, periods, policy, with_settings,
 };
 
+fn season_items_file() -> std::path::PathBuf {
+    let season = example_config().load_generation().expect("season 1");
+    season.items_file().to_owned()
+}
+
 #[test]
 fn reload_enabling_excellent_applies_the_excellent_lifetime() {
     let scratch = Scratch::new("excellent-reload");
@@ -9,9 +14,7 @@ fn reload_enabling_excellent_applies_the_excellent_lifetime() {
         &scratch,
         "[loot.excellent]\nlifetime_seconds = 120\n[loot.items.kris]\npriority_seconds = 0",
     );
-    generation
-        .reload_items(&example_config().world.generation.join("content/items.toml"))
-        .expect("allow Excellent");
+    generation.reload_items(&season_items_file()).expect("allow Excellent");
     generation
         .items()
         .validate_instance(&item("kris", true))
@@ -30,7 +33,7 @@ fn invalid_excellent_periods_leave_the_previous_catalog_in_place() {
         &scratch,
         "[loot.excellent]\nlifetime_seconds = 30\n[loot.items.kris]\npriority_seconds = 60",
     );
-    let next = std::fs::read_to_string(example_config().world.generation.join("content/items.toml")).expect("catalog");
+    let next = std::fs::read_to_string(season_items_file()).expect("catalog");
     scratch.write("next.toml", &next.replacen("durability = 18", "durability = 19", 1));
     let result = generation.reload_items(&scratch.0.join("next.toml"));
     let error = result.expect_err("Excellent priority exceeds lifetime").to_string();
@@ -89,7 +92,7 @@ fn rejected_axe_reload(scratch: &Scratch) -> Generation {
         "[loot.excellent]\nlifetime_seconds = 30\n[loot.items.kris]\npriority_seconds = 0\n[loot.items.small_axe]\npriority_seconds = 60",
     );
     let error = generation
-        .reload_items(&example_config().world.generation.join("content/items.toml"))
+        .reload_items(&season_items_file())
         .expect_err("incompatible axe periods");
     assert!(
         error.to_string().contains("loot.items.small_axe.priority_seconds"),
@@ -119,7 +122,7 @@ fn a_compatible_reload_after_the_first_rule_fails_enables_the_second_weapon() {
         &scratch,
         "[loot.excellent]\nlifetime_seconds = 30\n[loot.items.kris]\npriority_seconds = 60\n[loot.items.small_axe]\npriority_seconds = 10",
     );
-    let full = example_config().world.generation.join("content/items.toml");
+    let full = season_items_file();
     let error = generation.reload_items(&full).expect_err("incompatible Kris periods");
     assert!(
         error.to_string().contains("loot.items.kris.priority_seconds"),
@@ -154,7 +157,7 @@ fn a_compatible_reload_after_rejection_uses_the_original_policy() {
         &scratch,
         "[loot.excellent]\nlifetime_seconds = 30\n[loot.items.kris]\npriority_seconds = 0\n[loot.items.small_axe]\npriority_seconds = 60",
     );
-    let full = example_config().world.generation.join("content/items.toml");
+    let full = season_items_file();
     generation
         .reload_items(&full)
         .expect_err("Excellent axe would expire during priority");
@@ -198,7 +201,7 @@ fn two_successful_reloads_enable_excellent_weapons_in_turn() {
     );
 
     generation
-        .reload_items(&example_config().world.generation.join("content/items.toml"))
+        .reload_items(&season_items_file())
         .expect("enable both Excellent weapons");
     assert_eq!(periods(&generation, "kris", true), policy(LootAccess::Group, 0, 120));
     assert_eq!(

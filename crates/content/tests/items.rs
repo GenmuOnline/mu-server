@@ -13,6 +13,10 @@ fn load_season(settings: Option<&Path>) -> content::Generation {
     }
 }
 
+fn season_items() -> String {
+    std::fs::read_to_string(load_season(None).items_file()).expect("season items")
+}
+
 #[test]
 fn loads_reference_definitions_and_starter_gear() {
     let season = load_season(None);
@@ -146,7 +150,7 @@ fn validates_options_on_an_instance_against_its_definition() {
 #[test]
 fn invalid_reload_preserves_the_active_catalog() {
     let folder = TestDirectory::new().unwrap();
-    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let seed = season_items();
     let file = catalog_file(&folder, &seed.replacen("[1, 2]", "[1, 3]", 1)).unwrap();
     let mut generation = load_season(None);
     let error = generation.reload_items(&file).unwrap_err().to_string();
@@ -170,7 +174,7 @@ fn a_catalog_reload_recomputes_only_default_starter_durability() {
     )
     .unwrap();
     let mut generation = load_season(Some(&settings));
-    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let seed = season_items();
     let file = catalog_file(&folder, &seed.replacen("durability = 18", "durability = 19", 1)).unwrap();
 
     generation.reload_items(&file).unwrap();
@@ -194,7 +198,7 @@ fn a_catalog_reload_cannot_make_the_server_starter_kit_unwearable() {
     )
     .unwrap();
     let mut generation = load_season(Some(&settings));
-    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let seed = season_items();
     let file = catalog_file(&folder, &seed.replacen("strength = 56", "strength = 500", 1)).unwrap();
 
     let error = generation.reload_items(&file).unwrap_err().to_string();
@@ -220,7 +224,7 @@ fn a_server_override_does_not_hide_an_invalid_generation_kit_during_reload() {
     let settings = folder.path().join("world.toml");
     fs::write(&settings, "[[class]]\nkey = 'dark_knight'\nstarter_items = []\n").unwrap();
     let mut generation = load_season(Some(&settings));
-    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let seed = season_items();
     let file = catalog_file(&folder, &seed.replacen("strength = 33", "strength = 500", 1)).unwrap();
 
     let error = generation.reload_items(&file).unwrap_err().to_string();
@@ -250,7 +254,7 @@ fn shared_vault_requires_both_worlds_to_understand_its_items() {
     let mut first = load_season(Some(&first));
     let mut second = load_season(Some(&second));
 
-    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let seed = season_items();
     let tagged = KRIS
         .replace("'kris'", "'new_knife'")
         .replace("number = 0", "number = 16");
@@ -293,7 +297,7 @@ fn shared_vault_requires_both_worlds_to_understand_its_items() {
 #[test]
 fn rejects_durability_that_would_overflow_the_client() {
     let folder = TestDirectory::new().unwrap();
-    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let seed = season_items();
     let file = catalog_file(&folder, &seed.replacen("normal_bonus = [0,", "normal_bonus = [1,", 1)).unwrap();
     let mut generation = load_season(None);
 
@@ -336,7 +340,7 @@ fn generation_kris_uses_the_repack_durability_curve() {
 #[test]
 fn reload_applies_new_kris_requirements_and_a_higher_durability_bonus() {
     let folder = TestDirectory::new().unwrap();
-    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let seed = season_items();
     let next = seed
         .replacen("strength = 39, agility = 39", "strength = 40, agility = 40", 1)
         .replacen("17, 21, 26, 32", "17, 21, 27, 32", 1);
@@ -379,7 +383,7 @@ fn a_normal_kris_cannot_have_more_than_its_calculated_maximum_durability() {
 #[test]
 fn reload_cannot_lower_the_maximum_durability_at_a_published_upgrade() {
     let folder = TestDirectory::new().unwrap();
-    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let seed = season_items();
     let next = seed
         .replacen("0, 1, 2, 3, 4", "0, 1, 2, 2, 4", 1)
         .replacen("17, 21, 26, 32", "17, 21, 26, 33", 1)
@@ -406,7 +410,7 @@ fn reload_cannot_lower_the_maximum_durability_at_a_published_upgrade() {
 #[test]
 fn arrow_quantity_can_exceed_the_base_durability() {
     let folder = TestDirectory::new().unwrap();
-    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let seed = season_items();
     let next = seed.replace("durability = 255\nbase_level = 0", "durability = 1\nbase_level = 0");
     let file = catalog_file(&folder, &next).unwrap();
     let mut generation = load_season(None);

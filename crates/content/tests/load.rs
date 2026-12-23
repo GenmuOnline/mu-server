@@ -1091,3 +1091,95 @@ fn mistyped_keys_in_array_tables_name_the_field() -> io::Result<()> {
     }
     Ok(())
 }
+
+const NO_BONUS: &str =
+    "[durability]\nnormal_bonus = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\nexcellent_bonus = 0\n";
+
+fn one_item_catalog(key: &str) -> String {
+    format!(
+        "{NO_BONUS}[[item]]\nkey = '{key}'\nclient = {{ group = 14, number = 0 }}\nsize = [1, 1]\ndurability = 1\nbase_level = 0\n"
+    )
+}
+
+fn add_catalog(fixture: &Fixture, name: &str, items: &str) -> io::Result<()> {
+    fs::create_dir_all(fixture.path().join("content/catalogs").join(name))?;
+    fixture.write(&format!("content/catalogs/{name}/items.toml"), items)
+}
+
+fn select_catalog(fixture: &Fixture, name: &str) -> io::Result<()> {
+    fixture.write(
+        "generation.toml",
+        &format!("name = 'fixture'\nprotocol = 'example'\ncatalog = '{name}'\n"),
+    )
+}
+
+#[test]
+fn the_selected_catalog_replaces_the_content_folder() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    add_catalog(&fixture, "other-source", &one_item_catalog("chosen"))?;
+    select_catalog(&fixture, "other-source")?;
+
+    let generation = load_fixture(fixture.path()).expect("selected catalog");
+
+    assert!(generation.items().get("chosen").is_some());
+    Ok(())
+}
+
+#[test]
+fn without_a_catalog_the_content_folder_is_read() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    add_catalog(&fixture, "other-source", &one_item_catalog("chosen"))?;
+    fixture.write("content/items.toml", &one_item_catalog("plain"))?;
+
+    let generation = load_fixture(fixture.path()).expect("content folder");
+
+    assert!(generation.items().get("plain").is_some());
+    assert!(generation.items().get("chosen").is_none());
+    Ok(())
+}
+
+#[test]
+fn the_other_catalog_is_never_read() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    add_catalog(&fixture, "chosen", &one_item_catalog("chosen"))?;
+    add_catalog(&fixture, "broken", "not a catalog")?;
+    fixture.write("content/items.toml", "not a catalog")?;
+    select_catalog(&fixture, "chosen")?;
+
+    load_fixture(fixture.path()).expect("only the chosen catalog is read");
+
+    Ok(())
+}
+
+#[test]
+fn an_unknown_catalog_names_the_available_ones() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    add_catalog(&fixture, "second", &one_item_catalog("b"))?;
+    add_catalog(&fixture, "first", &one_item_catalog("a"))?;
+    select_catalog(&fixture, "missing")?;
+
+    let error = load_fixture(fixture.path()).expect_err("unknown catalog");
+
+    let path = content::diagnostic_path(&fixture.path().join("generation.toml"));
+    assert_eq!(
+        error.to_string(),
+        format!("{path}:3: unknown catalog \"missing\"; available: first, second")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_catalog_name_cannot_leave_the_catalog_folder() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    select_catalog(&fixture, "..")?;
+
+    let error = load_fixture(fixture.path())
+        .expect_err("path as a catalog name")
+        .to_string();
+
+    assert!(
+        error.contains("generation.toml:3:") && error.contains("invalid catalog name"),
+        "{error}"
+    );
+    Ok(())
+}

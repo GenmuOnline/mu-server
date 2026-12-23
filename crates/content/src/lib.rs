@@ -1,6 +1,7 @@
 //! Generation data and server content settings.
 #![deny(missing_docs)]
 
+mod catalog;
 mod classes;
 mod generation;
 mod items;

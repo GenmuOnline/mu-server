@@ -161,7 +161,7 @@ starter_items = []
     .unwrap();
     let root = TestDirectory::new().unwrap();
     let path = root.path().join("items.toml");
-    let catalog = fs::read_to_string(Path::new(SEASON).join("content/items.toml")).unwrap();
+    let catalog = season_items();
     fs::write(&path, catalog.replacen("strength = 39", "strength = 999", 1)).unwrap();
     assert!(world.reload_items(&path).is_err());
     assert_eq!(
@@ -339,7 +339,7 @@ fn catalog_reloads_recheck_additions_and_keep_explicit_durability() {
     base.classes = base.starter_classes(&[weapon, spare]).unwrap();
     let dir = TestDirectory::new().unwrap();
     let path = dir.path().join("items.toml");
-    let catalog = fs::read_to_string(Path::new(SEASON).join("content/items.toml")).unwrap();
+    let catalog = season_items();
     let changed = catalog.replacen("durability = 20", "durability = 23", 1);
     fs::write(&path, &changed).unwrap();
     base.reload_items(&path).unwrap();
@@ -399,4 +399,9 @@ fn a_full_kit_identifies_the_module_that_reserved_the_missing_space() {
     let error = base.starter_classes(&[ring]).unwrap_err().to_string();
     assert!(error.contains("rewards.toml:3") && error.contains("space"), "{error}");
     assert!(error.contains("12") && error.contains("welcome.luau:7"), "{error}");
+}
+
+fn season_items() -> String {
+    let season = load_for_world(Path::new(SEASON), "repack-1.02i", None, None).expect("season 1");
+    fs::read_to_string(season.items_file()).expect("season items")
 }
