@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO character_skills (character_id, skill_number, position, level)\n             SELECT $1, $2, $3, $4\n             WHERE NOT EXISTS (\n                 SELECT 1 FROM character_skills\n                 WHERE character_id = $1 AND (skill_number = $2 OR position = $3)\n             )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int2",
+        "Int2",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bea5842c5d98f2083223a4614667e3914a414014df22933b4e422f34024b2264"
+}
