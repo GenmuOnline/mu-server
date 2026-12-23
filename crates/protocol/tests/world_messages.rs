@@ -1,8 +1,9 @@
 use protocol::profiles::WriteError;
-use protocol::profiles::custom_1_02_09::MAX_CHARACTER_NAME_BYTES;
 use protocol::profiles::custom_1_02_09::game::{
-    CharacterList, CharacterListCharacter, Chat, ClientMessage, Notice, PickUpResult, PlayersAppear, ZenBalance, read,
+    CharacterList, CharacterListCharacter, Chat, ClientMessage, Notice, PickUpResult, PlayersAppear, SkillList,
+    ZenBalance, read,
 };
+use protocol::profiles::custom_1_02_09::{ListedSkill, MAX_CHARACTER_NAME_BYTES};
 use protocol::{Packet, TextEncoding};
 
 #[test]
@@ -32,6 +33,50 @@ fn writes_the_client_facing_zen_balance() {
     let fixture = include_str!("../../../tests/fixtures/gameserver/server-zen-balance-22-fe.hex");
     let balance = ZenBalance { zen: 19_088_743 };
     assert_eq!(balance.write().unwrap().as_bytes(), fixture_bytes(fixture).unwrap());
+}
+
+fn listed(position: u8, skill: u8, level: u8) -> ListedSkill {
+    ListedSkill { position, skill, level }
+}
+
+#[test]
+fn the_captured_skill_list_is_written_byte_by_byte() {
+    let fixture = include_str!("../../../tests/fixtures/gameserver/server-skill-list-f311.hex");
+    let list = SkillList::Full(vec![
+        listed(0, 44, 0),
+        listed(1, 47, 0),
+        listed(2, 48, 0),
+        listed(3, 41, 0),
+        listed(4, 22, 13),
+    ]);
+    assert_eq!(list.write().unwrap().as_bytes(), fixture_bytes(fixture).unwrap());
+}
+
+#[test]
+fn the_captured_skill_addition_is_written_byte_by_byte() {
+    let fixture = include_str!("../../../tests/fixtures/gameserver/server-skill-learned-f311.hex");
+    let added = SkillList::Added(listed(4, 22, 13));
+    assert_eq!(added.write().unwrap().as_bytes(), fixture_bytes(fixture).unwrap());
+}
+
+#[test]
+fn an_empty_skill_list_has_only_its_count() {
+    let packet = SkillList::Full(Vec::new()).write().unwrap();
+    assert_eq!(packet.as_bytes(), [0xC1, 5, 0xF3, 0x11, 0]);
+}
+
+#[test]
+fn a_removed_skill_names_its_place_and_number() {
+    let removed = SkillList::Removed { position: 4, skill: 22 };
+    assert_eq!(
+        removed.write().unwrap().as_bytes(),
+        [0xC1, 8, 0xF3, 0x11, 0xFF, 4, 22, 0]
+    );
+}
+
+#[test]
+fn a_skill_level_that_does_not_fit_its_byte_is_refused() {
+    assert!(SkillList::Added(listed(0, 22, 32)).write().is_err());
 }
 
 #[test]
