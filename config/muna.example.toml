@@ -1,5 +1,4 @@
-# Append to the file named by world.content_settings. Without [muna] the world runs without MUna.
-# The limits are for trying it out; measure before choosing real ones.
+# Append to world.content_settings. Without [muna] there is no MUna. Measure before choosing real limits.
 [muna]
 api = 1
 modules = []   # names of scripts/<name>.luau in the generation, run in this order
