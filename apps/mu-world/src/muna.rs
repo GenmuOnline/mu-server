@@ -68,11 +68,17 @@ fn load_one<'a>(
 ) -> Result<Loaded<'a>, String> {
     let total = settings.limits.source_bytes;
     let file = scripts.module(&selected.name);
-    let budget = |error| format!("{error} (muna.limits.source_bytes = {total} for all modules)");
-    let source = scripts.read(&file, total).map_err(budget)?;
+    let budget = |error: &str| format!("{error} (muna.limits.source_bytes = {total} for all modules)");
+    let source = scripts.read(&file, total).map_err(|error| {
+        if error.contains("-byte budget") {
+            budget(&error)
+        } else {
+            error
+        }
+    })?;
     *used = used.saturating_add(source.len());
     if *used > total.get() {
-        return Err(budget("the modules together are too large".to_owned()));
+        return Err(budget("the modules together are too large"));
     }
     let name = content::diagnostic_path(&file);
     let module = Module::compile(&name, &source, deadline)
@@ -93,7 +99,7 @@ fn declared(settings: &MunaSettings, line: usize) -> String {
 fn exhausted_limit(problem: &str, limits: MunaLimits) -> String {
     let (name, value) = if problem.contains("time limit exceeded") {
         ("timeout_ms", limits.timeout_ms.to_string())
-    } else if problem.contains("memory") {
+    } else if problem.contains("not enough memory") || problem.contains("memory budget") {
         ("memory_bytes", limits.memory_bytes.to_string())
     } else if problem.contains("starter copy limit exceeded") {
         ("additions_per_class", limits.additions_per_class.to_string())

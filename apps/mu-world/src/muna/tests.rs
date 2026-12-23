@@ -200,6 +200,7 @@ fn a_missing_or_escaping_module_names_its_declaration() {
     for detail in ["world-settings.toml:3:", "\"welcome\"", "No such file"] {
         assert!(error.contains(detail), "{error}");
     }
+    assert!(!error.contains("source_bytes"), "no budget was exhausted: {error}");
 }
 
 #[cfg(unix)]
