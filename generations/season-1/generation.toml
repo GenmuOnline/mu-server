@@ -27,3 +27,7 @@ respawn_grace_milliseconds = 1000
 contribution_lapse_milliseconds = 20000
 contribution_slots = 40
 contribution_reach_cells = 20
+chase_milliseconds = 400 # Wait after setting off towards a quarry.
+blocked_milliseconds = 400 # Wait when the way to a quarry is blocked.
+flee_milliseconds = 800 # Wait after running from an attacker.
+reaction_milliseconds = 100 # Delay between a hit and the answer to it.

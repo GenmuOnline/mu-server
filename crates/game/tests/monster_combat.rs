@@ -1,0 +1,588 @@
+//! Monsters notice, chase, strike and answer players inside a running world.
+
+#![allow(clippy::expect_used, reason = "test helpers fail loudly")]
+
+use std::collections::{BTreeMap, VecDeque};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
+use std::time::Duration;
+
+use game::{
+    Arrival, AttackJudges, AttackOrder, Attacker, Attribute, Cell, ClassKey, CountedHands, DamageRange, Dice,
+    Direction, Fact, Hit, MapNumber, MapRules, MonsterId, MonsterKind, MonsterRules, Pace, Path, PhysicalDamage,
+    PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Substitutions, SwingPace, Terrain, Victim, World,
+};
+
+const MAP: MapNumber = MapNumber(0);
+const SAFE: u8 = 0x01;
+const WALL: u8 = 0x04;
+const DEN: Cell = Cell { x: 101, y: 100 };
+const BESIDE: Cell = Cell { x: 100, y: 100 };
+
+/// Every coin says rest and every other die shows its lowest face, unless a script is queued.
+#[derive(Default)]
+struct Quiet(VecDeque<(u32, u32)>);
+
+impl Quiet {
+    fn script(rolls: impl IntoIterator<Item = (u32, u32)>) -> Self {
+        Self(rolls.into_iter().collect())
+    }
+}
+
+impl Dice for Quiet {
+    fn roll(&mut self, sides: NonZeroU32) -> u32 {
+        let Some((expected, value)) = self.0.pop_front() else {
+            return 0;
+        };
+        assert_eq!(sides.get(), expected, "sides of the roll");
+        value
+    }
+}
+
+struct Unmeasured;
+
+impl SwingPace for Unmeasured {
+    fn admit(&mut self, _player: PlayerId, _now: Duration) -> Pace {
+        Pace::OnTime
+    }
+}
+
+fn millis(value: u64) -> Duration {
+    Duration::from_millis(value)
+}
+
+fn rules() -> MonsterRules {
+    MonsterRules {
+        decision: millis(500),
+        path_step: millis(300),
+        path_nodes: 14,
+        path_retreats: 9,
+        rest: millis(500),
+        stuck_rest: millis(1000),
+        destination_attempts: NonZeroU8::MIN.saturating_add(9),
+        diagonal_percent: NonZeroU16::MIN.saturating_add(129),
+        chase: millis(400),
+        blocked: millis(400),
+        flee: millis(800),
+        reaction: millis(100),
+    }
+}
+
+fn bull_fighter() -> MonsterKind {
+    MonsterKind {
+        key: "bull_fighter".into(),
+        number: 0,
+        attribute: Attribute(2),
+        level: 6,
+        life: NonZeroU32::MIN.saturating_add(119),
+        min_damage: 19,
+        max_damage: 26,
+        defense: 6,
+        magic_defense: 0,
+        accuracy: 30,
+        evasion: 6,
+        move_range: 3,
+        attack_type: 0,
+        attack_range: 1,
+        view_range: 5,
+        move_interval: millis(400),
+        attack_interval: millis(1600),
+        respawn: Duration::from_secs(10),
+        item_rate: NonZeroU32::MIN,
+        money_rate: NonZeroU32::MIN,
+        max_item_level: 5,
+        skill: 0,
+        resistances: [0; 4],
+    }
+}
+
+struct Arena {
+    world: World,
+    now: u64,
+    dice: Quiet,
+}
+
+impl Arena {
+    fn new(cells: &[(u8, u8, u8)]) -> Self {
+        Self::with_kind(cells, bull_fighter())
+    }
+
+    fn with_kind(cells: &[(u8, u8, u8)], kind: MonsterKind) -> Self {
+        let mut terrain: Box<[u8; 65_536]> = Box::new([0; 65_536]);
+        for &(x, y, attribute) in cells {
+            terrain[usize::from(y) * 256 + usize::from(x)] = attribute;
+        }
+        let map = MapRules {
+            terrain: Terrain::new(terrain),
+            view_cells: 15,
+            step: millis(10),
+            start_tolerance_cells: 3,
+            longest_path_steps: 14,
+        };
+        let spawn = Spawn {
+            id: None,
+            monster: "bull_fighter".into(),
+            map: MAP,
+            start: DEN,
+            end: DEN,
+            distance: 5,
+            facing: SpawnFacing::from(0),
+            count: NonZeroU16::MIN,
+            life: None,
+            respawn: None,
+        };
+        let mut world = World::new(BTreeMap::from([(MAP, map)]));
+        assert_eq!(
+            world.set_monsters(&[kind], &[spawn], &mut Quiet::default()),
+            Ok(Vec::new())
+        );
+        world.set_monster_rules(rules());
+        Self {
+            world,
+            now: 0,
+            dice: Quiet::default(),
+        }
+    }
+
+    fn enter(&mut self, name: &str, cell: Cell) -> PlayerId {
+        let arrival = Arrival {
+            name: name.into(),
+            class: ClassKey("dark_knight".into()),
+            map: MAP,
+            cell,
+            facing: Direction::North,
+        };
+        self.world.enter(arrival, &mut Vec::new()).expect("the player enters")
+    }
+
+    /// Runs one decision pulse and returns what it produced.
+    fn pulse(&mut self) -> Vec<Fact> {
+        self.now += 500;
+        let mut facts = Vec::new();
+        self.world.advance(millis(self.now), &mut self.dice, &mut facts);
+        facts
+    }
+
+    /// The instants, up to `until`, at which any monster struck `victim`.
+    fn strikes_on(&mut self, victim: PlayerId, until: u64) -> Vec<u64> {
+        let mut strikes = Vec::new();
+        while self.now < until {
+            let struck = self
+                .pulse()
+                .iter()
+                .any(|fact| matches!(fact, Fact::MonsterStrike { player, .. } if *player == victim));
+            strikes.extend(struck.then_some(self.now));
+        }
+        strikes
+    }
+
+    fn monster(&self, viewer: PlayerId) -> (MonsterId, u16, Cell) {
+        let sighting = self.world.monster_sightings(viewer)[0];
+        (sighting.monster, sighting.index, sighting.cell)
+    }
+
+    fn hit_monster(&mut self, player: PlayerId, at: u64) {
+        self.swing(player, at, (20, 1));
+    }
+
+    fn step_to(&mut self, player: PlayerId, facing: Direction) {
+        let (_, from) = self.world.where_is(player).expect("in the world");
+        let path = Path {
+            from,
+            steps: vec![facing],
+            facing,
+        };
+        self.world.walk(player, path, millis(self.now), &mut Vec::new());
+    }
+
+    /// The cells the monster stands on after each pulse up to `until`.
+    fn trail(&mut self, viewer: PlayerId, until: u64) -> Vec<Cell> {
+        let mut cells = Vec::new();
+        while self.now < until {
+            self.pulse();
+            cells.push(self.monster(viewer).2);
+        }
+        cells
+    }
+
+    /// One swing of fixed weapon damage; `provocation` is the face of the die rolled from 5 damage up.
+    fn swing(&mut self, player: PlayerId, at: u64, (weapon, provocation): (u32, u32)) {
+        let (_, index, _) = self.monster(player);
+        let order = AttackOrder {
+            player,
+            target: self.world.monster_at(player, index).expect("alive"),
+            action: 0x78,
+            facing: Direction::West,
+            now: millis(at),
+        };
+        let range = DamageRange {
+            min: weapon,
+            max: weapon,
+        };
+        let archer = Attacker {
+            alive: true,
+            life: 100.0,
+            level: 1,
+            attack_rating: 42,
+            reach: 80,
+            share: ShareMode::Individual,
+            damage: PhysicalDamage {
+                right: range,
+                left: range,
+                counted: CountedHands::Right,
+                bonus: 0,
+                boosts: Vec::new(),
+                ignore_defense_rate: 0,
+                critical_rate: 0,
+                excellent_rate: 0,
+            },
+            spellcasting: None,
+            substitutions: Substitutions::default(),
+        };
+        let mut dice = Quiet::script([(42, 3), (1, 0), (1, 0), (26, provocation)]);
+        let judges = AttackJudges {
+            dice: &mut dice,
+            pace: &mut Unmeasured,
+        };
+        self.world
+            .attack(order, &archer, judges, &mut Vec::new())
+            .expect("the hit lands");
+    }
+}
+
+#[test]
+fn a_bull_fighter_strikes_an_adjacent_player_every_two_seconds() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", BESIDE);
+
+    assert_eq!(arena.strikes_on(player, 5_000), [1_000, 3_000, 5_000]);
+}
+
+#[test]
+fn everyone_watching_sees_the_monster_turn_and_swing() {
+    let mut arena = Arena::new(&[]);
+    let victim = arena.enter("Alice", BESIDE);
+    let witness = arena.enter("Bobby", Cell { x: 101, y: 108 });
+    let (monster, key, _) = arena.monster(victim);
+
+    arena.pulse();
+    let facts = arena.pulse();
+
+    for to in [victim, witness] {
+        let swing = Fact::MonsterAttacked {
+            to,
+            key,
+            facing: Direction::West,
+        };
+        assert!(facts.contains(&swing), "{to:?} did not see the swing: {facts:?}");
+    }
+    let order = Fact::MonsterStrike {
+        monster,
+        player: victim,
+    };
+    assert!(facts.contains(&order));
+    assert_eq!(arena.world.monster_sightings(victim)[0].facing, 7);
+}
+
+#[test]
+fn a_strike_uses_the_shared_accuracy_and_takes_defense_from_19_to_26() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", BESIDE);
+    let (monster, ..) = arena.monster(player);
+    let knight = Victim { evasion: 6, defense: 3 };
+    let mut judge = |rolls: &[(u32, u32)]| {
+        let mut dice = Quiet::script(rolls.iter().copied());
+        let mut facts = Vec::new();
+        let hit = arena
+            .world
+            .monster_strike((monster, player), knight, &mut dice, &mut facts);
+        assert!(dice.0.is_empty(), "rolls left over: {:?}", dice.0);
+        (hit, facts)
+    };
+    let damaged = |amount| Hit::Damaged {
+        amount,
+        critical: false,
+        excellent: false,
+        ignored_defense: false,
+    };
+
+    for (rolls, expected) in [
+        (vec![(30, 3), (8, 0)], damaged(16)),
+        (vec![(30, 3), (8, 7)], damaged(23)),
+        (vec![(30, 2)], Hit::Missed),
+    ] {
+        let (hit, facts) = judge(&rolls);
+        assert_eq!(hit, Some(expected));
+        let told = Fact::PlayerDamaged {
+            to: player,
+            hit: expected,
+        };
+        assert_eq!(facts, [told]);
+    }
+}
+
+#[test]
+fn a_player_in_view_is_chased_until_within_reach() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", Cell { x: 105, y: 100 });
+
+    arena.pulse();
+    let chase = arena.pulse();
+    let strikes = arena.strikes_on(player, 4_000);
+
+    assert!(
+        chase
+            .iter()
+            .any(|fact| matches!(fact, Fact::MonsterWalking { target, .. } if *target == Cell { x: 104, y: 100 })),
+        "{chase:?}"
+    );
+    assert!(!strikes.is_empty());
+    assert_eq!(arena.monster(player).2, Cell { x: 104, y: 100 });
+}
+
+#[test]
+fn a_player_in_grace_is_noticed_and_struck_with_nobody_else_watching() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", BESIDE);
+    arena.world.set_connected(player, false);
+
+    assert_eq!(arena.strikes_on(player, 3_000), [1_000, 3_000]);
+}
+
+#[test]
+fn a_player_in_grace_is_chased_with_nobody_else_watching() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", Cell { x: 105, y: 100 });
+    arena.world.set_connected(player, false);
+
+    assert!(!arena.strikes_on(player, 8_000).is_empty());
+    assert_eq!(arena.monster(player).2, Cell { x: 104, y: 100 });
+}
+
+#[test]
+fn a_player_who_loses_the_connection_stays_the_quarry() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", BESIDE);
+    assert_eq!(arena.strikes_on(player, 1_000), [1_000]);
+
+    arena.world.set_connected(player, false);
+
+    assert_eq!(arena.strikes_on(player, 5_000), [3_000, 5_000]);
+}
+
+#[test]
+fn a_fallen_player_is_released_until_they_stand_again() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", BESIDE);
+    assert_eq!(arena.strikes_on(player, 1_000), [1_000]);
+
+    arena.world.set_fallen(player, true);
+    assert_eq!(arena.strikes_on(player, 6_000), []);
+    let (monster, ..) = arena.monster(player);
+    let knight = Victim { evasion: 6, defense: 3 };
+    let refused = arena
+        .world
+        .monster_strike((monster, player), knight, &mut Quiet::default(), &mut Vec::new());
+    assert_eq!(refused, None);
+
+    arena.world.set_fallen(player, false);
+    assert!(!arena.strikes_on(player, 9_000).is_empty());
+}
+
+#[test]
+fn a_game_master_is_never_noticed() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Admin", BESIDE);
+    arena.world.set_game_master(player, true);
+
+    assert_eq!(arena.strikes_on(player, 6_000), []);
+}
+
+#[test]
+fn a_game_master_whose_role_is_gone_is_noticed_again() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Admin", BESIDE);
+    arena.world.set_game_master(player, true);
+    assert_eq!(arena.strikes_on(player, 3_000), []);
+
+    arena.world.set_game_master(player, false);
+
+    assert!(!arena.strikes_on(player, 8_000).is_empty());
+}
+
+#[test]
+fn a_role_granted_to_a_hunted_player_releases_them() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", BESIDE);
+    assert_eq!(arena.strikes_on(player, 1_000), [1_000]);
+
+    arena.world.set_game_master(player, true);
+
+    assert_eq!(arena.strikes_on(player, 8_000), []);
+}
+
+#[test]
+fn a_player_on_safe_ground_is_never_struck() {
+    let mut arena = Arena::new(&[(BESIDE.x, BESIDE.y, SAFE)]);
+    let player = arena.enter("Alice", BESIDE);
+
+    assert_eq!(arena.strikes_on(player, 8_000), []);
+}
+
+#[test]
+fn a_wall_between_them_stops_the_strikes() {
+    // A rooted monster reaching two cells, so only the wall can stand between the blow and the player.
+    let spearman = || MonsterKind {
+        attack_range: 2,
+        move_range: 0,
+        ..bull_fighter()
+    };
+    let two_away = Cell { x: 99, y: 100 };
+    let mut open = Arena::with_kind(&[], spearman());
+    let mut walled = Arena::with_kind(&[(100, 100, WALL)], spearman());
+    let seen = open.enter("Alice", two_away);
+    let hidden = walled.enter("Alice", two_away);
+
+    assert!(!open.strikes_on(seen, 8_000).is_empty());
+    assert_eq!(walled.strikes_on(hidden, 8_000), []);
+}
+
+#[test]
+fn a_hit_from_beyond_its_sight_is_answered_after_the_reaction_delay() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Archer", Cell { x: 108, y: 100 });
+    arena.pulse();
+    arena.hit_monster(player, 950);
+
+    // The reaction falls due at 1050, so the pulse at 1000 still finds nothing to answer.
+    let early = arena.pulse();
+    assert!(!early.iter().any(|fact| matches!(fact, Fact::MonsterWalking { .. })));
+    let strikes = arena.strikes_on(player, 8_000);
+
+    assert!(!strikes.is_empty());
+    assert_eq!(arena.monster(player).2, Cell { x: 107, y: 100 });
+}
+
+#[test]
+fn a_hit_changes_nothing_before_it_is_due() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Archer", Cell { x: 108, y: 100 });
+    arena.pulse();
+    arena.hit_monster(player, 900);
+
+    // Due exactly at 1000: the original waits until the clock is past it.
+    let exact = arena.pulse();
+
+    assert!(!exact.iter().any(|fact| matches!(fact, Fact::MonsterWalking { .. })));
+}
+
+#[test]
+fn a_reborn_monster_has_forgotten_whom_it_was_after() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", BESIDE);
+    assert_eq!(arena.strikes_on(player, 1_000), [1_000]);
+    let (_, index, _) = arena.monster(player);
+    let target = arena.world.monster_at(player, index).expect("alive");
+    let lethal = Strike {
+        attacker: player,
+        level: 1,
+        mode: ShareMode::Individual,
+        damage: 120,
+    };
+    arena
+        .world
+        .strike_monster(target, lethal, millis(1_000), &mut Vec::new())
+        .expect("it dies");
+    // The death leaves it nowhere to strike from.
+    while arena.world.monster_at(player, index).is_none() {
+        assert!(arena.strikes_on(player, arena.now + 500).is_empty());
+    }
+    let reborn = arena.now;
+
+    let strikes = arena.strikes_on(player, reborn + 2_000);
+
+    // The first turn only notices the player again.
+    assert_eq!(strikes, [reborn + 1_000]);
+}
+
+#[test]
+fn a_provoking_hit_interrupts_the_first_attack() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", BESIDE);
+    arena.pulse();
+    arena.swing(player, 550, (20, 0));
+
+    assert_eq!(arena.strikes_on(player, 4_000), [2_500]);
+}
+
+#[test]
+fn an_interruption_needs_one_of_the_ten_places_its_hit_also_uses() {
+    // Seven damage deals one point past the defense of 6, too little to provoke.
+    for (earlier, first_strike) in [(8, 2_500), (9, 1_000)] {
+        let mut arena = Arena::new(&[]);
+        let player = arena.enter("Alice", BESIDE);
+        arena.pulse();
+        for _ in 0..earlier {
+            arena.swing(player, 550, (7, 1));
+        }
+        arena.swing(player, 550, (20, 0));
+
+        let strikes = arena.strikes_on(player, 3_000);
+
+        assert_eq!(strikes.first(), Some(&first_strike), "{earlier} earlier hits");
+    }
+}
+
+#[test]
+fn a_chase_goes_around_a_safe_cell() {
+    let safe = Cell { x: 103, y: 100 };
+    let mut arena = Arena::new(&[(safe.x, safe.y, SAFE)]);
+    let player = arena.enter("Alice", Cell { x: 105, y: 100 });
+
+    let trail = arena.trail(player, 6_000);
+
+    assert!(!trail.contains(&safe), "{trail:?}");
+    assert_eq!(trail.last(), Some(&Cell { x: 104, y: 100 }));
+}
+
+#[test]
+fn a_quarry_that_flees_to_safety_ends_a_chase_already_walking() {
+    let mut arena = Arena::new(&[(106, 100, SAFE)]);
+    let player = arena.enter("Alice", Cell { x: 105, y: 100 });
+    arena.pulse();
+    arena.pulse();
+    arena.step_to(player, Direction::East);
+    arena.pulse();
+    let (.., stopped) = arena.monster(player);
+
+    let trail = arena.trail(player, 6_000);
+
+    assert_ne!(stopped, Cell { x: 104, y: 100 });
+    assert!(trail.iter().all(|&cell| cell == stopped), "{stopped:?} then {trail:?}");
+}
+
+#[test]
+fn a_quarry_that_leaves_safety_again_is_hunted_again() {
+    let mut arena = Arena::new(&[(106, 100, SAFE)]);
+    let player = arena.enter("Alice", Cell { x: 105, y: 100 });
+    arena.pulse();
+    arena.pulse();
+    arena.step_to(player, Direction::East);
+    assert_eq!(arena.strikes_on(player, 4_000), []);
+
+    arena.step_to(player, Direction::West);
+
+    assert!(!arena.strikes_on(player, 9_000).is_empty());
+}
+
+#[test]
+fn a_wandering_route_over_safe_ground_is_dropped_on_noticing_a_player() {
+    let safe = Cell { x: 103, y: 100 };
+    let mut arena = Arena::new(&[(safe.x, safe.y, SAFE)]);
+    let player = arena.enter("Alice", Cell { x: 101, y: 103 });
+    // Not resting, then the destination three cells east.
+    arena.dice = Quiet::script([(2, 1), (7, 6), (7, 3)]);
+
+    let trail = arena.trail(player, 4_000);
+
+    assert!(!trail.contains(&safe), "{trail:?}");
+}

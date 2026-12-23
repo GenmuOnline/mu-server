@@ -93,6 +93,10 @@ struct Profile {
 #[serde(deny_unknown_fields)]
 pub(super) struct MonsterLayer {
     decision_milliseconds: Option<NonZeroU32>,
+    chase_milliseconds: Option<NonZeroU32>,
+    blocked_milliseconds: Option<NonZeroU32>,
+    flee_milliseconds: Option<NonZeroU32>,
+    reaction_milliseconds: Option<NonZeroU32>,
     path_step_milliseconds: Option<NonZeroU32>,
     path_nodes: Option<Spanned<u8>>,
     path_retreats: Option<u8>,
@@ -179,6 +183,10 @@ pub(super) struct GameRuleLayers {
 #[derive(Default)]
 struct MonsterDraft {
     decision: Option<NonZeroU32>,
+    chase: Option<NonZeroU32>,
+    blocked: Option<NonZeroU32>,
+    flee: Option<NonZeroU32>,
+    reaction: Option<NonZeroU32>,
     path_step: Option<NonZeroU32>,
     path_nodes: Option<u8>,
     path_retreats: Option<u8>,
@@ -202,6 +210,10 @@ impl MonsterDraft {
         };
         let movement = MonsterRules {
             decision: period(self.decision, "monsters.decision_milliseconds")?,
+            chase: period(self.chase, "monsters.chase_milliseconds")?,
+            blocked: period(self.blocked, "monsters.blocked_milliseconds")?,
+            flee: period(self.flee, "monsters.flee_milliseconds")?,
+            reaction: period(self.reaction, "monsters.reaction_milliseconds")?,
             path_step: period(self.path_step, "monsters.path_step_milliseconds")?,
             path_nodes: self.path_nodes.ok_or_else(|| absent("monsters.path_nodes"))?,
             path_retreats: self.path_retreats.ok_or_else(|| absent("monsters.path_retreats"))?,
@@ -249,6 +261,10 @@ impl GameRuleLayers {
         };
         let draft = &mut self.monsters;
         draft.decision = layer.decision_milliseconds.or(draft.decision);
+        draft.chase = layer.chase_milliseconds.or(draft.chase);
+        draft.blocked = layer.blocked_milliseconds.or(draft.blocked);
+        draft.flee = layer.flee_milliseconds.or(draft.flee);
+        draft.reaction = layer.reaction_milliseconds.or(draft.reaction);
         draft.path_step = layer.path_step_milliseconds.or(draft.path_step);
         draft.path_retreats = layer.path_retreats.or(draft.path_retreats);
         draft.rest = layer.rest_milliseconds.or(draft.rest);

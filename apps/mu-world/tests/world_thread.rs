@@ -1111,7 +1111,8 @@ fn world_with_a_monster_at(cell: Cell) -> World {
         move_range: 3,
         attack_type: 0,
         attack_range: 1,
-        view_range: 5,
+        // Notices nobody, so that it wanders instead of going after the player.
+        view_range: 0,
         move_interval: Duration::from_millis(400),
         attack_interval: Duration::from_millis(1600),
         respawn: Duration::from_secs(10),
@@ -1144,6 +1145,10 @@ fn world_with_a_monster_at(cell: Cell) -> World {
         stuck_rest: Duration::from_millis(1000),
         destination_attempts: std::num::NonZeroU8::MIN.saturating_add(9),
         diagonal_percent: std::num::NonZeroU16::MIN.saturating_add(129),
+        chase: Duration::from_millis(400),
+        blocked: Duration::from_millis(400),
+        flee: Duration::from_millis(800),
+        reaction: Duration::from_millis(100),
     });
     world
 }

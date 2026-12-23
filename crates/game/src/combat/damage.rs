@@ -2,8 +2,8 @@ use std::num::NonZeroU32;
 
 use thiserror::Error;
 
-use super::{Attacker, CountedHands, Hit, PERCENT, Spell};
-use crate::Dice;
+use super::{Accuracy, Attacker, CountedHands, Hit, PERCENT, Spell, roll_accuracy};
+use crate::{Dice, MonsterKind, Victim};
 
 const REDUCED_PERCENT: i64 = 20;
 const EXCELLENT_PERCENT: i64 = 20;
@@ -273,6 +273,31 @@ fn pay(life: &mut f32, cost: u8) -> bool {
     let left = *life - f32::from(cost);
     *life = left.max(0.0);
     left >= 0.0
+}
+
+/// A monster's blow: the shared accuracy, one damage roll against defense and the level floor.
+pub(crate) fn resolve_monster_hit(kind: &MonsterKind, victim: Victim, dice: &mut dyn Dice) -> Option<Hit> {
+    let range = DamageRange {
+        min: kind.min_damage,
+        max: kind.max_damage,
+    };
+    if range.max < range.min {
+        return None;
+    }
+    let accuracy = roll_accuracy(kind.accuracy, victim.evasion, dice);
+    if accuracy == Accuracy::Miss {
+        return Some(Hit::Missed);
+    }
+    let mut damage = range.roll(dice) - i64::from(victim.defense);
+    if accuracy == Accuracy::Reduced {
+        damage = damage * REDUCED_PERCENT / 100;
+    }
+    Some(Hit::Damaged {
+        amount: u32::try_from(floored(damage, kind.level)).unwrap_or(u32::MAX),
+        critical: false,
+        excellent: false,
+        ignored_defense: false,
+    })
 }
 
 impl DamageRange {

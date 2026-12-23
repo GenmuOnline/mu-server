@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
-use storage::StorageError;
+use storage::{AccountRole, StorageError};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use super::jobs::{Jobs, database_deadline, retry_close};
 use super::owners::grace_is_open;
 use super::probe::{Answer, Probe};
-use super::{PresenceLimits, admit_walk, stale_world};
+use super::{PresenceLimits, admit_walk, game_master, stale_world};
 
 #[cfg(feature = "obfuscation")]
 impl super::Presence {
@@ -404,4 +404,21 @@ fn trade_cancellation_and_receipt_publication_have_one_winner() {
     assert!(authorized.seal());
     assert!(authorized.claim_publication());
     assert!(!authorized.cancel());
+}
+
+#[test]
+fn only_the_game_master_role_hides_a_player_from_monsters() {
+    use AccountRole::{Administrator, GameMaster, Moderator};
+
+    assert!(game_master(Ok(Some(vec![GameMaster]))));
+    assert!(game_master(Ok(Some(vec![Moderator, GameMaster]))));
+    assert!(!game_master(Ok(Some(vec![Moderator]))));
+    assert!(!game_master(Ok(Some(vec![Administrator]))));
+    assert!(!game_master(Ok(Some(Vec::new()))));
+    assert!(!game_master(Ok(None)));
+}
+
+#[test]
+fn an_unreadable_role_leaves_an_ordinary_player() {
+    assert!(!game_master(Err(StorageError::Unavailable("gone".to_owned()))));
 }

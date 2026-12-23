@@ -41,6 +41,17 @@ impl Terrain {
         self.attribute(cell) & SAFE != 0
     }
 
+    pub(crate) fn is_wall(&self, cell: Cell) -> bool {
+        const WALL: u8 = 0x04;
+        self.attribute(cell) & WALL != 0
+    }
+
+    /// Cells the map marks as taken from the start.
+    pub(crate) fn is_reserved(&self, cell: Cell) -> bool {
+        const RESERVED: u8 = 0x02;
+        self.attribute(cell) & RESERVED != 0
+    }
+
     fn attribute(&self, cell: Cell) -> u8 {
         self.cells[usize::from(cell.y) * 256 + usize::from(cell.x)]
     }

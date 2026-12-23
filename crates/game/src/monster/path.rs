@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use crate::{Cell, Direction, Path, Terrain};
 
-const DIRECTIONS: [Direction; 8] = [
+pub(crate) const DIRECTIONS: [Direction; 8] = [
     Direction::NorthWest,
     Direction::North,
     Direction::NorthEast,
@@ -24,11 +24,24 @@ pub struct Limits {
     pub retreats: u8,
 }
 
+/// Whether a route may pass over safe ground.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SafeGround {
+    Crossed,
+    Avoided,
+}
+
 /// A route of at most `limits.nodes` cells, both ends included; it may stop short of `to` where it gets stuck.
 pub fn walk(terrain: &Terrain, from: Cell, to: Cell, limits: Limits) -> Option<Path> {
+    route(terrain, from, to, limits, SafeGround::Crossed)
+}
+
+/// The route of `walk`, with the choice of keeping out of safe ground.
+pub(crate) fn route(terrain: &Terrain, from: Cell, to: Cell, limits: Limits, safe: SafeGround) -> Option<Path> {
     let search = |retreats| {
         Search {
             terrain,
+            safe,
             to,
             marked: BTreeSet::new(),
             cells: Vec::new(),
@@ -43,6 +56,7 @@ pub fn walk(terrain: &Terrain, from: Cell, to: Cell, limits: Limits) -> Option<P
 
 struct Search<'a> {
     terrain: &'a Terrain,
+    safe: SafeGround,
     to: Cell,
     marked: BTreeSet<Cell>,
     /// Cells left behind, one for each heading taken.
@@ -122,7 +136,8 @@ impl Search<'_> {
     }
 
     fn enter(&mut self, cell: Cell) -> Option<Cell> {
-        if self.terrain.can_be_crossed_by_monsters(cell) && !self.marked.contains(&cell) {
+        let kept_out = self.safe == SafeGround::Avoided && self.terrain.is_safe(cell);
+        if self.terrain.can_be_crossed_by_monsters(cell) && !kept_out && !self.marked.contains(&cell) {
             return Some(cell);
         }
         self.marked.insert(cell);

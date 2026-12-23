@@ -1,0 +1,32 @@
+use std::num::NonZeroU32;
+use std::time::Duration;
+
+use game::{Attribute, MonsterKind};
+
+pub(crate) fn bull_fighter() -> MonsterKind {
+    MonsterKind {
+        key: "bull_fighter".into(),
+        number: 0,
+        attribute: Attribute(2),
+        level: 6,
+        life: NonZeroU32::MIN.saturating_add(119),
+        min_damage: 19,
+        max_damage: 26,
+        defense: 6,
+        magic_defense: 0,
+        accuracy: 30,
+        evasion: 6,
+        move_range: 0,
+        attack_type: 0,
+        attack_range: 1,
+        view_range: 5,
+        move_interval: Duration::from_millis(400),
+        attack_interval: Duration::from_millis(1600),
+        respawn: Duration::from_secs(10),
+        item_rate: NonZeroU32::MIN,
+        money_rate: NonZeroU32::MIN,
+        max_item_level: 5,
+        skill: 0,
+        resistances: [0; 4],
+    }
+}

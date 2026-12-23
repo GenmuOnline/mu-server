@@ -12,8 +12,10 @@ const DEFENSE_IGNORED: u8 = 1;
 const EXCELLENT: u8 = 2;
 const CRITICAL: u8 = 3;
 const MISSED: u8 = 4;
+/// The action 1.02i sends for any monster attack, once its hook has rewritten it.
+const MONSTER_SWING: u8 = 0x78;
 
-/// The swing for observers or the result for the attacker; any other fact gives nothing.
+/// The swing for observers or the result of a blow; any other fact gives nothing.
 pub(super) fn packets(
     fact: &Fact,
     appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
@@ -33,6 +35,19 @@ pub(super) fn packets(
             .into_iter()
             .collect(),
         Fact::AttackResult { target, hit, .. } => vec![result(target, hit).write()],
+        Fact::MonsterAttacked { key, facing, .. } => vec![
+            ActionShown {
+                key,
+                facing: direction_byte(facing),
+                action: MONSTER_SWING,
+            }
+            .write(),
+        ],
+        // The blow is told to the victim alone, under their own object number.
+        Fact::PlayerDamaged { to, hit } => appearance(to)
+            .map(|(key, _)| result(key, hit).write())
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -64,6 +79,8 @@ fn result(key: u16, hit: Hit) -> AttackResult {
 
 #[cfg(test)]
 mod tests {
+    use game::Direction;
+
     use super::*;
 
     fn wire(hit: Hit) -> Vec<u8> {
@@ -111,5 +128,34 @@ mod tests {
             assert_eq!((&bytes[5..7], bytes[7]), (&field[..], 0), "damage {amount}");
         }
         assert_eq!(wire(damaged(4096, true, false, false))[5..8], [0x10, 0x00, 3]);
+    }
+
+    #[test]
+    fn a_monster_swing_is_shown_with_the_attack_action() {
+        let fact = Fact::MonsterAttacked {
+            to: PlayerId::default(),
+            key: 7,
+            facing: Direction::East,
+        };
+        assert_eq!(wires(&fact), [vec![0xc1, 7, 0x18, 0, 7, 3, 0x78]]);
+    }
+
+    #[test]
+    fn a_blow_on_a_player_is_addressed_to_their_own_number() {
+        let fact = Fact::PlayerDamaged {
+            to: PlayerId::default(),
+            hit: damaged(16, false, false, false),
+        };
+        let expected = result(0x12c0, damaged(16, false, false, false))
+            .write()
+            .expect("the result fits");
+        assert_eq!(wires(&fact), [expected.as_bytes().to_vec()]);
+    }
+
+    fn wires(fact: &Fact) -> Vec<Vec<u8>> {
+        packets(fact, |_| Some((0x12c0, [0; 17])))
+            .into_iter()
+            .map(|packet| packet.expect("fits").as_bytes().to_vec())
+            .collect()
     }
 }

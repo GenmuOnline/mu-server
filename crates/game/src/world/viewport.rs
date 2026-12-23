@@ -18,7 +18,7 @@ pub(super) struct Viewport {
 }
 
 impl Viewport {
-    fn entries(&self) -> impl Iterator<Item = Subject> + '_ {
+    pub(super) fn entries(&self) -> impl Iterator<Item = Subject> + '_ {
         self.slots.iter().flatten().copied()
     }
 

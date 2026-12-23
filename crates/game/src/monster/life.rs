@@ -58,6 +58,10 @@ impl Life {
         self.max
     }
 
+    pub(crate) fn left(&self) -> u32 {
+        self.left
+    }
+
     pub(crate) fn is_dead(&self) -> bool {
         self.left == 0
     }

@@ -27,6 +27,14 @@ pub struct MonsterRules {
     pub destination_attempts: NonZeroU8,
     /// How long a diagonal step takes, as a percentage of a straight one.
     pub diagonal_percent: NonZeroU16,
+    /// Wait after setting off towards a quarry.
+    pub chase: Duration,
+    /// Wait when the way to a quarry is blocked.
+    pub blocked: Duration,
+    /// Wait after running from an attacker.
+    pub flee: Duration,
+    /// Delay between a hit and the monster's answer to it.
+    pub reaction: Duration,
 }
 
 /// Whether a monster is still tied to its birthplace.
@@ -38,11 +46,16 @@ pub enum Emotion {
     Provoked,
 }
 
-/// Whether a monster born at `birthplace` with a spawn `distance` may head for `cell`.
-pub fn accepts_destination(terrain: &Terrain, birthplace: Cell, distance: u8, cell: Cell, emotion: Emotion) -> bool {
+/// Whether `cell` is as close to `birthplace` as the spawn lets a calm monster go.
+pub(crate) fn within_leash(birthplace: Cell, distance: u8, cell: Cell) -> bool {
     // A truncated square root is within the limit while the square stays below the next one.
     let reach = u32::from(distance) + 1;
-    let near = distance > 0 && birthplace.distance_squared(cell) < reach * reach;
+    distance > 0 && birthplace.distance_squared(cell) < reach * reach
+}
+
+/// Whether a monster born at `birthplace` with a spawn `distance` may head for `cell`.
+pub fn accepts_destination(terrain: &Terrain, birthplace: Cell, distance: u8, cell: Cell, emotion: Emotion) -> bool {
+    let near = within_leash(birthplace, distance, cell);
     (near || emotion == Emotion::Provoked) && terrain.is_open(cell)
 }
 
@@ -78,6 +91,21 @@ pub(crate) fn idle(roaming: &Roaming, at: Cell, terrain: &Terrain, attempts: Non
     if roaming.move_range == 0 {
         return Idle::Immobile;
     }
+    let draw = Draw {
+        emotion: Emotion::Calm,
+        attempts,
+    };
+    wander(roaming, at, terrain, draw, dice)
+}
+
+/// How a destination is drawn.
+pub(crate) struct Draw {
+    pub(crate) emotion: Emotion,
+    pub(crate) attempts: NonZeroU8,
+}
+
+/// Draws a destination without the rest toss, as a monster that found no way to its quarry does.
+pub(crate) fn wander(roaming: &Roaming, at: Cell, terrain: &Terrain, draw: Draw, dice: &mut dyn Dice) -> Idle {
     let range = roaming.move_range;
     let sides = NonZeroU32::MIN.saturating_add(u32::from(range) * 2);
     // The original keeps the low byte, so an offset past the edge of the map wraps around.
@@ -86,7 +114,41 @@ pub(crate) fn idle(roaming: &Roaming, at: Cell, terrain: &Terrain, attempts: Non
         x: axis(at.x),
         y: axis(at.y),
     })
-    .take(attempts.get().into())
-    .find(|&cell| accepts_destination(terrain, roaming.birthplace, roaming.distance, cell, Emotion::Calm))
+    .take(draw.attempts.get().into())
+    .find(|&cell| accepts_destination(terrain, roaming.birthplace, roaming.distance, cell, draw.emotion))
     .map_or(Idle::NowhereToGo, Idle::Head)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Script(std::vec::IntoIter<u32>);
+
+    impl Dice for Script {
+        fn roll(&mut self, sides: NonZeroU32) -> u32 {
+            self.0.next().expect("unscripted roll") % sides
+        }
+    }
+
+    #[test]
+    fn a_detour_draws_its_destination_without_tossing_for_rest() {
+        let roaming = Roaming {
+            attribute: Attribute(2),
+            birthplace: Cell { x: 180, y: 127 },
+            distance: 5,
+            move_range: 3,
+        };
+        let terrain = Terrain::new(Box::new([0; 65_536]));
+        let mut dice = Script(vec![0, 3].into_iter());
+
+        let draw = Draw {
+            emotion: Emotion::Provoked,
+            attempts: NonZeroU8::MIN,
+        };
+
+        let chosen = wander(&roaming, roaming.birthplace, &terrain, draw, &mut dice);
+
+        assert!(matches!(chosen, Idle::Head(Cell { x: 177, y: 127 })));
+    }
 }

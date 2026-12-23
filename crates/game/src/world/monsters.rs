@@ -6,6 +6,7 @@ use std::time::Duration;
 use slotmap::new_key_type;
 use thiserror::Error;
 
+use super::hunting::Hunt;
 use super::wandering::Routine;
 use super::{Map, MapNumber, World};
 use crate::monster::{Contributions, Life};
@@ -95,11 +96,12 @@ pub(super) struct Monster {
     /// Direction byte kept while dead.
     pub(super) facing: u8,
     pub(super) contributions: Contributions,
+    pub(super) hunt: Hunt,
 }
 
 struct Birth<'a> {
     spawn: &'a Arc<Spawn>,
-    kind: &'a MonsterKind,
+    kind: &'a Arc<MonsterKind>,
     ordinal: u16,
     index: u16,
     facing: u8,
@@ -128,10 +130,11 @@ impl World {
         for (row, (spawn, kind)) in (1..).zip(rows) {
             let facings: Vec<u8> = spawn.birth_facings(dice).collect();
             let spawn = Arc::new(spawn.clone());
+            let kind = Arc::new(kind.clone());
             for ((ordinal, facing), index) in (1..).zip(facings).zip(indexes.by_ref()) {
                 let birth = Birth {
                     spawn: &spawn,
-                    kind,
+                    kind: &kind,
                     ordinal,
                     index,
                     facing,
@@ -220,6 +223,7 @@ impl World {
             routine: Routine::new(birth.spawn, birth.kind, cell),
             facing: birth.facing,
             contributions: Contributions::default(),
+            hunt: Hunt::new(Arc::clone(birth.kind)),
         });
         map.place_monster(MonsterSighting {
             monster,

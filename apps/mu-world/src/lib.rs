@@ -25,3 +25,6 @@ mod simulation;
 mod vault_command;
 mod vault_fee;
 pub mod world_thread;
+
+#[cfg(test)]
+mod test_monsters;
