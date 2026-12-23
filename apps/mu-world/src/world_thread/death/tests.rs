@@ -19,7 +19,7 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-use super::super::{JoiningOutput, PlayerCombat, Simulation, VisibleIndex, WorldLimits, simulation};
+use super::super::{Features, JoiningOutput, PlayerCombat, Simulation, VisibleIndex, WorldLimits, simulation};
 use super::DamageOutcome;
 use crate::death::{DeathCause, DeathHandle};
 use crate::dice::SystemDice;
@@ -265,7 +265,7 @@ impl Arena {
         };
         let dice = SystemDice::from_system().expect("dice");
         let world = World::new([(MapNumber(0), map)].into());
-        let (_, sim, _) = simulation(world, limits, BTreeMap::new(), dice, None);
+        let (_, sim, _) = simulation(world, limits, dice, Features::default());
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let address = listener.local_addr().expect("address");
         let (send, outboxes) = unbounded_channel();

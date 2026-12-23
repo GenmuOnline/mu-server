@@ -643,6 +643,23 @@ impl Drop for Scratch {
 }
 
 #[test]
+fn a_broken_experience_rule_stops_the_start_naming_its_file() {
+    let scratch = Scratch::new("broken-experience");
+    std::fs::create_dir_all(scratch.0.join("scripts")).expect("scripts folder");
+    scratch.write("scripts/monster_experience.luau", "local =");
+    let mut config = example_config();
+    config.commands.movement = None;
+    let generation = config.load_generation().expect("the example generation");
+    config.world.generation = scratch.0.clone();
+
+    let error = crate::session::GameServices::prepare_rules(&config, &generation)
+        .map(drop)
+        .expect_err("the rule is mandatory");
+
+    assert!(error.contains("monster_experience.luau:1:"), "{error}");
+}
+
+#[test]
 fn rejects_a_starter_the_creation_preview_cannot_show() {
     let scratch = Scratch::new("unsupported-starter");
     let mut config = example_config();

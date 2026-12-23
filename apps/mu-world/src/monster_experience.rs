@@ -13,9 +13,11 @@ use crate::luau_module::{limits, read_source};
 
 mod request;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
+mod worker;
 
-pub(crate) use request::ExperienceRequest;
+pub(crate) use request::{ExperienceRequest, Participant};
+pub(crate) use worker::{Job, Reply, Ticket, spawn as spawn_worker};
 
 /// Where every generation keeps the rule, which each world must have.
 const SOURCE: &str = "scripts/monster_experience.luau";

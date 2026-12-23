@@ -593,6 +593,7 @@ impl Generation {
         let scratch = std::env::temp_dir().join(format!("mu-world-{label}-{}", std::process::id()));
         fs::create_dir_all(scratch.join("content/maps")).unwrap();
         fs::create_dir_all(scratch.join("profiles")).expect("create profiles directory");
+        fs::create_dir_all(scratch.join("scripts")).expect("create scripts directory");
         for file in [
             "generation.toml",
             "profiles/repack-1.02i.toml",
@@ -603,6 +604,7 @@ impl Generation {
             "content/wear.toml",
             "content/maps/lorencia.cells",
             "content/maps/noria.cells",
+            "scripts/monster_experience.luau",
         ] {
             fs::copy(generation.join(file), scratch.join(file)).unwrap();
         }
