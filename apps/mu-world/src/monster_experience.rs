@@ -27,6 +27,8 @@ const DRAW_SIDES: NonZeroU32 = NonZeroU32::MIN.saturating_add(32_767);
 pub(crate) struct MonsterExperienceRule {
     module: Module,
     budget: MonsterExperienceLimits,
+    /// Class keys of the generation, which the rule receives as objects.
+    classes: Vec<String>,
 }
 
 /// The rule of the world cannot be used.
@@ -51,10 +53,16 @@ pub(crate) enum EvaluationError {
     Rule(#[from] ListenerError),
     #[error("the request has no recipient for an ordinal")]
     UnknownRecipient,
+    #[error("the proposal has a party total without recipients")]
+    TotalWithoutRecipients,
 }
 
 impl MonsterExperienceRule {
-    pub(crate) fn load(generation: &Path, budget: &MonsterExperienceLimits) -> Result<Self, LoadError> {
+    pub(crate) fn load(
+        generation: &Path,
+        budget: &MonsterExperienceLimits,
+        classes: Vec<String>,
+    ) -> Result<Self, LoadError> {
         let path = generation.join(SOURCE);
         let name = content::diagnostic_path(&path);
         let source = read_source(&path, budget.source_bytes).map_err(|reason| LoadError::Source {
@@ -68,6 +76,7 @@ impl MonsterExperienceRule {
         Ok(Self {
             module,
             budget: budget.clone(),
+            classes,
         })
     }
 
@@ -93,8 +102,9 @@ impl MonsterExperienceRule {
         };
         // A draw too wide for the contract is passed on as the widest value, which MUna refuses.
         let roll = |_| u16::try_from(dice.roll(DRAW_SIDES)).unwrap_or(u16::MAX);
-        let proposal = self.module.monster_experience(&kill, roll, budget)?;
-        answer(request, proposal).ok_or(EvaluationError::UnknownRecipient)
+        let classes: Vec<&str> = self.classes.iter().map(String::as_str).collect();
+        let proposal = self.module.monster_experience(&kill, &classes, roll, budget)?;
+        answer(request, proposal)
     }
 }
 
@@ -103,7 +113,13 @@ fn duration(budget: &MonsterExperienceLimits) -> Duration {
 }
 
 /// Translates the ordinals of one call back into the players of the request.
-fn answer(request: &ExperienceRequest, proposal: MonsterExperienceProposal) -> Option<ExperienceProposal> {
+fn answer(
+    request: &ExperienceRequest,
+    proposal: MonsterExperienceProposal,
+) -> Result<ExperienceProposal, EvaluationError> {
+    if proposal.shares.is_empty() && proposal.party_total.is_some_and(|total| total != 0) {
+        return Err(EvaluationError::TotalWithoutRecipients);
+    }
     let shares = proposal
         .shares
         .into_iter()
@@ -114,8 +130,9 @@ fn answer(request: &ExperienceRequest, proposal: MonsterExperienceProposal) -> O
                 base_experience: share.base_experience,
             })
         })
-        .collect::<Option<Vec<_>>>()?;
-    Some(ExperienceProposal {
+        .collect::<Option<Vec<_>>>()
+        .ok_or(EvaluationError::UnknownRecipient)?;
+    Ok(ExperienceProposal {
         kill: request.kill(),
         shares,
         party_total: proposal.party_total,

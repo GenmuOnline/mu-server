@@ -71,7 +71,7 @@ fn fixed_rule(name: &str) -> MonsterExperienceRule {
     custom(
         name,
         "local member = kill.contributions[1]
-         assert(member.level == 7 and member.class_key == 'dark_knight', 'not the living hero')
+         assert(member.level == 7 and member.class == classes.dark_knight, 'not the living hero')
          return { shares = { { recipient = member.recipient, base_experience = 24 } } }",
         &budget(1),
     )

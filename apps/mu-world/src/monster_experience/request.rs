@@ -123,7 +123,7 @@ impl ExperienceRequest {
         Some(ExperienceMember {
             recipient,
             level: person.level,
-            class_key: &person.class.0,
+            class: &person.class.0,
         })
     }
 
