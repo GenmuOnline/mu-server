@@ -119,6 +119,7 @@ pub fn resolve_hit(attacker: &Attacker, defender: Defender, dice: &mut dyn Dice)
     let landing = Landing {
         magic: attacker.substituted(spell),
         replaced: spell.is_some(),
+        percent: 100,
         defense: defender.defense,
         reduced: false,
     };
@@ -130,19 +131,36 @@ pub fn resolve_hit(attacker: &Attacker, defender: Defender, dice: &mut dyn Dice)
     strike(attacker, defender.evasion, landing, unresolved, dice)
 }
 
-/// The blow of a cast skill: `magic` is its damage range, or absent to hit with the hands.
+/// What a cast skill hits with.
+#[derive(Clone, Copy)]
+pub(crate) enum SkillForce {
+    /// The magic damage range of the skill.
+    Magic(DamageRange),
+    /// The hands, scaled after defense.
+    Hands { percent: u32 },
+}
+
+/// The blow of a cast skill.
 pub(crate) fn resolve_skill_hit(
     attacker: &Attacker,
-    magic: Option<DamageRange>,
+    force: SkillForce,
     defender: Defender,
     dice: &mut dyn Dice,
 ) -> Result<AttackOutcome, DamageError> {
     attacker.check_damage()?;
-    if let Some(range) = magic {
-        attacker.check_magic(range)?;
-    }
+    let (magic, percent) = match force {
+        SkillForce::Magic(range) => {
+            attacker.check_magic(range)?;
+            (Some((range, 0)), 100)
+        }
+        SkillForce::Hands { percent } => {
+            attacker.check_scaled(percent)?;
+            (None, percent)
+        }
+    };
     let landing = Landing {
-        magic: magic.map(|range| (range, 0)),
+        magic,
+        percent,
         replaced: true,
         defense: defender.defense,
         reduced: false,

@@ -8,7 +8,7 @@ use super::combat::{Aim, Blow};
 use super::{AttackJudges, AttackRefusal, MonsterTarget, PlayerId, World};
 use crate::recovery::{Shortage, Vitals};
 use crate::skills::{SkillBook, SkillCatalog, SkillEffect, SkillKind};
-use crate::{AttackOutcome, Attacker, Fact, Hit, Pace, Wizardry, resolve_skill_hit};
+use crate::{AttackOutcome, Attacker, Fact, Hit, Pace, SkillForce, Wizardry, resolve_skill_hit};
 
 const TENTHS_PER_CELL: u8 = 10;
 
@@ -32,6 +32,10 @@ pub struct Caster<'a> {
     pub attacker: &'a Attacker,
     /// Magic damage of a Dark Wizard or Magic Gladiator; absent, a skill hits with the hands.
     pub wizardry: Option<Wizardry>,
+    /// Energy, which raises the weapon skills.
+    pub energy: u16,
+    /// Whether the weapon skills scale as a Magic Gladiator's.
+    pub magic_gladiator: bool,
     /// What the player has to pay with.
     pub vitals: Vitals,
     /// The skills the player holds.
@@ -77,9 +81,9 @@ impl World {
     ) -> Result<CastOutcome, CastRefusal> {
         let skill = caster.targeted(cast.skill)?;
         let (aim, paid) = self.admit_cast(cast, caster, skill, judges.pace)?;
-        let magic = caster.wizardry.map(|wizardry| wizardry.skill_damage(skill.damage));
+        let force = caster.force(skill);
         let mut attack =
-            resolve_skill_hit(caster.attacker, magic, aim.defender, judges.dice).map_err(AttackRefusal::from)?;
+            resolve_skill_hit(caster.attacker, force, aim.defender, judges.dice).map_err(AttackRefusal::from)?;
         attack.pace = aim.pace;
         self.show_cast(cast, aim.index, attack.hit, facts);
         let blow = Blow {
@@ -135,6 +139,17 @@ impl World {
 }
 
 impl<'a> Caster<'a> {
+    /// A weapon skill hits with the hands whatever the class; any other uses the magic count if there is one.
+    fn force(&self, skill: &SkillKind) -> SkillForce {
+        match (skill.weapon_scaling, self.wizardry) {
+            (Some(scaling), _) => SkillForce::Hands {
+                percent: scaling.percent_for(self.energy, self.magic_gladiator),
+            },
+            (None, Some(wizardry)) => SkillForce::Magic(wizardry.skill_damage(skill.damage)),
+            (None, None) => SkillForce::Hands { percent: 100 },
+        }
+    }
+
     fn targeted(&self, number: u8) -> Result<&'a SkillKind, CastRefusal> {
         let held = self.book.listed().iter().any(|place| place.number == number);
         let skill = self

@@ -35,7 +35,7 @@ pub use combat::{
     Accuracy, Ailment, Ailments, AttackOutcome, Attacker, Boost, DamageError, DamageRange, DamageSource, Defender, Hit,
     Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, Wizardry, resolve_hit, roll_accuracy,
 };
-pub(crate) use combat::{resolve_monster_hit, resolve_skill_hit};
+pub(crate) use combat::{SkillForce, resolve_monster_hit, resolve_skill_hit};
 pub use death::{
     DeathRules, ExperienceBand, ItemDrop, LevelTier, LevelTiers, PenaltyReply, PenaltySettlement, RankPenalty,
     Reputation, RespawnArea,

@@ -1,7 +1,8 @@
 use std::io;
+use std::num::NonZeroU16;
 use std::path::Path;
 
-use game::skills::{SkillCatalog, SkillEffect, SkillKind};
+use game::skills::{SkillCatalog, SkillEffect, SkillKind, WeaponScaling};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -42,6 +43,15 @@ struct SkillRecord {
     effect: EffectRecord,
     #[serde(default)]
     equipment_only: bool,
+    weapon_scaling: Option<ScalingRecord>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScalingRecord {
+    percent: u16,
+    energy_divisor: NonZeroU16,
+    magic_gladiator_energy_divisor: NonZeroU16,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -94,6 +104,11 @@ impl SkillRecord {
                 EffectRecord::Targeted => SkillEffect::Targeted,
                 EffectRecord::Area => SkillEffect::Area,
             },
+            weapon_scaling: self.weapon_scaling.map(|scaling| WeaponScaling {
+                percent: scaling.percent,
+                energy_divisor: scaling.energy_divisor,
+                magic_gladiator_energy_divisor: scaling.magic_gladiator_energy_divisor,
+            }),
         })
     }
 }

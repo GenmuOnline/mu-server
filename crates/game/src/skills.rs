@@ -1,6 +1,7 @@
 //! What skills exist and which ones a character holds.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU16;
 
 use thiserror::Error;
 
@@ -18,6 +19,29 @@ pub enum SkillEffect {
     Targeted,
     /// Hits several targets around a cell.
     Area,
+}
+
+/// How a skill that hits with the weapon scales the damage left after defense.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeaponScaling {
+    /// Percentage before energy.
+    pub percent: u16,
+    /// Energy per extra point of percentage.
+    pub energy_divisor: NonZeroU16,
+    /// The same for a Magic Gladiator.
+    pub magic_gladiator_energy_divisor: NonZeroU16,
+}
+
+impl WeaponScaling {
+    /// The percentage a caster with this energy deals.
+    pub fn percent_for(self, energy: u16, magic_gladiator: bool) -> u32 {
+        let divisor = if magic_gladiator {
+            self.magic_gladiator_energy_divisor
+        } else {
+            self.energy_divisor
+        };
+        u32::from(self.percent) + u32::from(energy / divisor)
+    }
 }
 
 /// What a skill is, whoever holds it.
@@ -43,6 +67,8 @@ pub struct SkillKind {
     pub effect: SkillEffect,
     /// Only a worn item gives it, so it is never learned.
     pub equipment_only: bool,
+    /// Present when it hits with the weapon instead of using the magic count.
+    pub weapon_scaling: Option<WeaponScaling>,
 }
 
 impl SkillKind {

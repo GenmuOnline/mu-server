@@ -247,3 +247,49 @@ fn a_class_cannot_start_with_a_skill_of_its_evolved_class() {
         "{error}"
     );
 }
+
+/// Number, level, damage, mana, AG and range, then the percentage with 300 energy.
+fn published(season: &Generation, key: &str) -> ([u16; 6], Option<(u32, u32)>) {
+    let Some(skill) = season.skills().find(key) else {
+        panic!("missing skill {key}");
+    };
+    let numbers = [
+        skill.number.into(),
+        skill.required_level,
+        skill.damage,
+        skill.mana,
+        skill.ag,
+        skill.range.into(),
+    ];
+    let scaling = skill
+        .weapon_scaling
+        .map(|scaling| (scaling.percent_for(300, false), scaling.percent_for(300, true)));
+    (numbers, scaling)
+}
+
+#[test]
+fn the_weapon_skills_have_their_published_numbers_and_percentages() {
+    let season = season().unwrap();
+    for (key, numbers) in [
+        ("falling_slash", [19, 0, 0, 9, 0, 3]),
+        ("lunge", [20, 0, 0, 9, 0, 2]),
+        ("uppercut", [21, 0, 0, 8, 0, 2]),
+        ("cyclone", [22, 0, 0, 9, 0, 2]),
+        ("slash", [23, 0, 0, 10, 0, 2]),
+    ] {
+        // 200 + 300 / 10, or 300 / 30 for a Magic Gladiator.
+        assert_eq!(published(&season, key), (numbers, Some((230, 210))), "{key}");
+    }
+    assert_eq!(
+        published(&season, "death_stab"),
+        ([43, 160, 70, 15, 12, 2], Some((260, 260)))
+    );
+}
+
+#[test]
+fn death_stab_is_out_of_reach_of_a_knight_who_has_not_evolved() {
+    let season = season().unwrap();
+    let death_stab = season.skills().find("death_stab").unwrap();
+
+    assert!(!death_stab.allows(&ClassKey("dark_knight".to_owned())));
+}

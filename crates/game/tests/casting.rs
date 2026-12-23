@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use game::items::ClassRequirement;
 use game::recovery::{Shortage, Vitals};
-use game::skills::{SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace};
+use game::skills::{SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace, WeaponScaling};
 use game::{
     Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal, Caster, Cell, ClassKey,
     CountedHands, DamageRange, Dice, Direction, Fact, Hit, MapNumber, MapRules, MonsterKind, MonsterTarget, Pace,
@@ -21,6 +21,8 @@ const FIRE_BALL: u8 = 4;
 const TWISTING_SLASH: u8 = 41;
 const ENERGY_BALL: u8 = 17;
 const METEORITE: u8 = 2;
+const FALLING_SLASH: u8 = 19;
+const DEATH_STAB: u8 = 43;
 
 /// Rolls in order, each with the number of sides the game is expected to ask for.
 struct Scripted(VecDeque<(u32, u32)>);
@@ -65,6 +67,19 @@ fn kind(key: &str, number: u8, damage: u16, [mana, ag]: [u16; 2], effect: SkillE
             promoted: false,
         }],
         effect,
+        weapon_scaling: None,
+    }
+}
+
+fn weapon_skill(key: &str, number: u8, percent: u16, [energy, gladiator]: [u16; 2]) -> SkillKind {
+    let divisor = |value| NonZeroU16::new(value).expect("divisor");
+    SkillKind {
+        weapon_scaling: Some(WeaponScaling {
+            percent,
+            energy_divisor: divisor(energy),
+            magic_gladiator_energy_divisor: divisor(gladiator),
+        }),
+        ..kind(key, number, 0, [0, 0], SkillEffect::Targeted)
     }
 }
 
@@ -75,6 +90,8 @@ fn catalog() -> SkillCatalog {
         kind("fire_ball", FIRE_BALL, 8, [3, 0], SkillEffect::Targeted),
         kind("meteorite", METEORITE, 21, [12, 0], SkillEffect::Targeted),
         kind("twisting_slash", TWISTING_SLASH, 0, [10, 10], SkillEffect::Area),
+        weapon_skill("falling_slash", FALLING_SLASH, 200, [10, 30]),
+        weapon_skill("death_stab", DEATH_STAB, 230, [10, 10]),
     ] {
         catalog.insert(skill).expect("distinct skills");
     }
@@ -84,7 +101,13 @@ fn catalog() -> SkillCatalog {
 /// Knows every skill of the catalog except Meteorite.
 fn book() -> SkillBook {
     let mut book = SkillBook::new(20);
-    for (position, number) in [(0, ENERGY_BALL), (1, FIRE_BALL), (2, TWISTING_SLASH)] {
+    for (position, number) in [
+        (0, ENERGY_BALL),
+        (1, FIRE_BALL),
+        (2, TWISTING_SLASH),
+        (3, FALLING_SLASH),
+        (4, DEATH_STAB),
+    ] {
         let place = SkillPlace {
             position,
             number,
@@ -172,6 +195,8 @@ struct Duel {
     index: u16,
     attacker: Attacker,
     wizardry: Option<Wizardry>,
+    energy: u16,
+    magic_gladiator: bool,
     vitals: Vitals,
 }
 
@@ -214,6 +239,8 @@ impl Duel {
             index,
             attacker: wizard(),
             wizardry: Some(ENERGY_30),
+            energy: 30,
+            magic_gladiator: false,
             vitals: Vitals::new(60, 60, 20),
         }
     }
@@ -233,6 +260,8 @@ impl Duel {
         let caster = Caster {
             attacker: &self.attacker,
             wizardry: self.wizardry,
+            energy: self.energy,
+            magic_gladiator: self.magic_gladiator,
             vitals: self.vitals,
             book: &book,
             skills: &skills,
@@ -456,4 +485,48 @@ fn a_cast_that_comes_too_soon_is_refused() {
         CastRefusal::Attack(AttackRefusal::TooFast)
     );
     assert_eq!(duel.world.last_swing(duel.player), None);
+}
+
+/// A weapon hand that always leaves 100 damage after the Bull Fighter's defense.
+fn swordsman(energy: u16) -> Duel {
+    let mut duel = Duel::beside();
+    let hand = DamageRange { min: 106, max: 106 };
+    duel.attacker.damage.left = hand;
+    duel.attacker.damage.right = hand;
+    duel.energy = energy;
+    duel
+}
+
+/// Accuracy, both hands and the reaction of the monster.
+fn weapon_hit() -> Scripted {
+    Scripted::new([(42, 3), (1, 0), (1, 0), (26, 1)])
+}
+
+#[test]
+fn a_weapon_skill_scales_the_damage_after_defense() {
+    // 230 + 50 / 10 = 235 percent.
+    let outcome = swordsman(50).cast(DEATH_STAB, &mut weapon_hit()).expect("cast");
+
+    assert_eq!(outcome.attack.hit, hit_for(235));
+}
+
+#[test]
+fn a_wizard_with_a_weapon_skill_hits_with_the_hands() {
+    let mut duel = swordsman(60);
+    assert!(duel.wizardry.is_some());
+
+    let outcome = duel.cast(FALLING_SLASH, &mut weapon_hit()).expect("cast");
+
+    assert_eq!(outcome.attack.hit, hit_for(206));
+}
+
+#[test]
+fn a_magic_gladiator_gains_less_from_energy() {
+    let mut duel = swordsman(60);
+    duel.magic_gladiator = true;
+
+    let outcome = duel.cast(FALLING_SLASH, &mut weapon_hit()).expect("cast");
+
+    // 200 + 60 / 30 = 202 percent.
+    assert_eq!(outcome.attack.hit, hit_for(202));
 }

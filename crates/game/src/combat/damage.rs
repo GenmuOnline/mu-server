@@ -114,6 +114,8 @@ enum Peak {
 pub(super) struct Landing {
     /// Range and flat bonus of a magic blow; absent, the hands are rolled.
     pub(super) magic: Option<(DamageRange, u32)>,
+    /// Percentage a weapon skill leaves of the finished damage.
+    pub(super) percent: u32,
     /// A skill took the place of the plain swing.
     pub(super) replaced: bool,
     pub(super) defense: u32,
@@ -130,6 +132,15 @@ struct Rolled {
 impl Attacker {
     /// Refuses ranges that cannot be rolled and hits that would not fit, whatever the dice say.
     pub(crate) fn check_damage(&self) -> Result<(), DamageError> {
+        self.highest_swing().map(|_| ())
+    }
+
+    /// Refuses a weapon skill whose highest hit would not fit.
+    pub(super) fn check_scaled(&self, percent: u32) -> Result<(), DamageError> {
+        scaled(self.highest_swing()?.into(), percent).map(|_| ())
+    }
+
+    fn highest_swing(&self) -> Result<u32, DamageError> {
         let damage = &self.damage;
         damage.right.check(DamageSource::RightHand)?;
         damage.left.check(DamageSource::LeftHand)?;
@@ -172,6 +183,7 @@ impl Attacker {
         }
         let damage = floored(damage, self.level);
         let (amount, life_left) = self.damage.boosted(damage, self.life, landing.replaced)?;
+        let amount = scaled(amount.into(), landing.percent)?;
         let hit = Hit::Damaged {
             amount,
             critical: matches!(rolled.peak, Some(Peak::Critical)),
@@ -217,7 +229,9 @@ impl Attacker {
         range.check(DamageSource::Skill)?;
         let max = u64::from(range.max);
         let extra = max * EXCELLENT_PERCENT.unsigned_abs() / 100;
-        self.damage.check_boosted(max + extra + u64::from(self.damage.bonus))
+        self.damage
+            .check_boosted(max + extra + u64::from(self.damage.bonus))
+            .map(|_| ())
     }
 }
 
@@ -260,14 +274,13 @@ impl PhysicalDamage {
     }
 
     /// Only boosts that raise damage can push it past the limit.
-    fn check_boosted(&self, highest: u64) -> Result<(), DamageError> {
+    fn check_boosted(&self, highest: u64) -> Result<u32, DamageError> {
         let mut raising = self.boosts.iter().filter(|boost| boost.percent > 100);
         let boosted = raising.try_fold(highest, |damage, boost| {
             damage.checked_mul(boost.percent.into()).map(|scaled| scaled / 100)
         });
         boosted
             .and_then(|damage| u32::try_from(damage).ok())
-            .map(|_| ())
             .ok_or(DamageError::Overflow)
     }
 
@@ -286,6 +299,11 @@ impl PhysicalDamage {
         let damage = u32::try_from(damage).map_err(|_| DamageError::Overflow)?;
         Ok((damage, life))
     }
+}
+
+fn scaled(damage: u64, percent: u32) -> Result<u32, DamageError> {
+    let scaled = damage.checked_mul(percent.into()).ok_or(DamageError::Overflow)?;
+    u32::try_from(scaled / 100).map_err(|_| DamageError::Overflow)
 }
 
 /// Takes the cost; a life that cannot cover it is emptied instead.

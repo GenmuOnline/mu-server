@@ -34,3 +34,76 @@ range = 6
 classes = [{ key = "fairy_elf" }]
 effect = "area"
 equipment_only = true
+
+# A skill with `weapon_scaling` hits with the weapon and ignores its own damage.
+[[skill]]
+key = "falling_slash"
+number = 19
+required_level = 0
+damage = 0
+mana = 9
+ag = 0
+range = 3
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = "targeted"
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "lunge"
+number = 20
+required_level = 0
+damage = 0
+mana = 9
+ag = 0
+range = 2
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = "targeted"
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "uppercut"
+number = 21
+required_level = 0
+damage = 0
+mana = 8
+ag = 0
+range = 2
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = "targeted"
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "cyclone"
+number = 22
+required_level = 0
+damage = 0
+mana = 9
+ag = 0
+range = 2
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = "targeted"
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "slash"
+number = 23
+required_level = 0
+damage = 0
+mana = 10
+ag = 0
+range = 2
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = "targeted"
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "death_stab"
+number = 43
+required_level = 160
+damage = 70
+mana = 15
+ag = 12
+range = 2
+classes = [{ key = "dark_knight", promoted = true }]
+effect = "targeted"
+weapon_scaling = { percent = 230, energy_divisor = 10, magic_gladiator_energy_divisor = 10 }
