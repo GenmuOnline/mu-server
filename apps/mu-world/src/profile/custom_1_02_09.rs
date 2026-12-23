@@ -52,11 +52,15 @@ pub(crate) fn packets(
         | Fact::NpcsDisappeared { .. }
         | Fact::MonstersAppeared { .. }
         | Fact::MonsterKilled(_)
+        | Fact::MonsterStrike { .. }
         | Fact::MonsterDied { .. }
         | Fact::MonstersDisappeared { .. }
         | Fact::MonsterWalking { .. }
         | Fact::NpcRangeLost { .. } => Vec::new(),
-        Fact::Attacked { .. } | Fact::AttackResult { .. } => attack::packets(&fact, appearance),
+        Fact::Attacked { .. }
+        | Fact::AttackResult { .. }
+        | Fact::MonsterAttacked { .. }
+        | Fact::PlayerDamaged { .. } => attack::packets(&fact, appearance),
         Fact::Appeared { who, .. } => {
             let players = who
                 .into_iter()

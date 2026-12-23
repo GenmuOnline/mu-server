@@ -19,6 +19,7 @@ mod attack;
 mod combat;
 mod delivery;
 mod ground;
+mod monster_strikes;
 mod monsters;
 mod movement;
 mod relocation;
@@ -75,6 +76,7 @@ pub enum ToWorld {
         equipment: [u8; 17],
         combat: PlayerCombat,
         trade_link: TradeLink,
+        game_master: bool,
         introduce: Introduction<PlayerId>,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
     },
@@ -91,7 +93,7 @@ pub enum ToWorld {
         player: PlayerId,
         player_index: u16,
         outbox: Outbox,
-        trade_link: Option<TradeLink>,
+        session: Option<ReturningSession>,
         introduce: Introduction<Reentry>,
         attached: oneshot::Sender<PlayerPosition>,
     },
@@ -411,17 +413,17 @@ impl WorldHandle {
         &self,
         player: PlayerId,
         connection: (u16, Outbox),
-        link: TradeLink,
+        session: ReturningSession,
         introduce: impl FnOnce(Reentry, &Outbox) -> bool + Send + 'static,
     ) -> Option<PlayerPosition> {
-        self.reattach_inner(player, connection, Some(link), introduce).await
+        self.reattach_inner(player, connection, Some(session), introduce).await
     }
 
     async fn reattach_inner(
         &self,
         player: PlayerId,
         (player_index, outbox): (u16, Outbox),
-        trade_link: Option<TradeLink>,
+        session: Option<ReturningSession>,
         introduce: impl FnOnce(Reentry, &Outbox) -> bool + Send + 'static,
     ) -> Option<PlayerPosition> {
         let (_request, introduce) = pending_introduction(introduce);
@@ -430,7 +432,7 @@ impl WorldHandle {
             player,
             player_index,
             outbox,
-            trade_link,
+            session,
             introduce,
             attached,
         })
@@ -588,12 +590,19 @@ impl Client {
     }
 }
 
+/// What a returning connection brings with it, read before the simulation hears of it.
+pub struct ReturningSession {
+    pub(crate) trade_link: TradeLink,
+    pub(crate) game_master: bool,
+}
+
 struct JoiningOutput {
     index: VisibleIndex,
     outbox: Outbox,
     equipment: [u8; 17],
     combat: Option<PlayerCombat>,
     trade_link: Option<TradeLink>,
+    game_master: bool,
 }
 
 impl JoiningOutput {
@@ -604,6 +613,7 @@ impl JoiningOutput {
             equipment,
             combat: None,
             trade_link: None,
+            game_master: false,
         }
     }
 }
@@ -909,15 +919,41 @@ impl Simulation {
                 equipment,
                 combat,
                 trade_link,
+                game_master,
                 introduce,
                 entered,
             } => {
                 let mut output = JoiningOutput::new(VisibleIndex::Reserved(slot), outbox, equipment);
                 output.combat = Some(combat);
                 output.trade_link = Some(trade_link);
+                output.game_master = game_master;
                 self.enter(arrival, output, entered, introduce);
             }
             other => self.handle_remaining(other),
+        }
+    }
+
+    fn handle_reattach(&mut self, message: ToWorld) {
+        let ToWorld::Reattach {
+            player,
+            player_index,
+            outbox,
+            session,
+            introduce,
+            attached,
+        } = message
+        else {
+            return;
+        };
+        let mut connection = Connection::new(player_index, outbox);
+        let game_master = session.map(|session| {
+            connection.trade_link = Some(session.trade_link);
+            session.game_master
+        });
+        let returned = self.reattach(player, connection, introduce, attached);
+        // No tick runs before this, so no monster sees the player with the previous role.
+        if let Some(game_master) = game_master.filter(|_| returned) {
+            self.world.set_game_master(player, game_master);
         }
     }
 
@@ -929,18 +965,7 @@ impl Simulation {
                 reply_if_present(checked, Some(self.world.validate_arrival(map, cell)))
             }
             ToWorld::Detach { player, safe } => reply_if_present(safe, self.detach(player)),
-            ToWorld::Reattach {
-                player,
-                player_index: index,
-                outbox,
-                trade_link,
-                introduce,
-                attached,
-            } => {
-                let mut connection = Connection::new(index, outbox);
-                connection.trade_link = trade_link;
-                self.reattach(player, connection, introduce, attached);
-            }
+            reattach @ ToWorld::Reattach { .. } => self.handle_reattach(reattach),
             ToWorld::Walk { player, path } => self.queue_movement(player, Movement::Walk(path), None),
             ToWorld::WalkFrom {
                 player,
@@ -1289,6 +1314,7 @@ impl Simulation {
             equipment,
             combat,
             trade_link,
+            game_master,
         }: JoiningOutput,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
         introduce: impl FnOnce(PlayerId, &Outbox) -> bool,
@@ -1313,6 +1339,7 @@ impl Simulation {
             self.world.leave(player, &mut Vec::new());
             return;
         }
+        self.world.set_game_master(player, game_master);
         self.movements.connect(
             player,
             connection.index,
@@ -1377,22 +1404,22 @@ impl Simulation {
         connection: Connection,
         introduce: Introduction<Reentry>,
         attached: oneshot::Sender<PlayerPosition>,
-    ) {
+    ) -> bool {
         if self.trades.participants(player).is_some() {
-            return;
+            return false;
         }
         let Some(position) = self.position(player) else {
-            return;
+            return false;
         };
         let Some(client) = self.clients.get_mut(&player) else {
-            return;
+            return false;
         };
         if !matches!(client.attachment, Attachment::Detached) || connection.outbox.is_closed() || attached.is_closed() {
-            return;
+            return false;
         }
         let combat = client.combat;
         if !introduce(Reentry { position, combat }, &connection.outbox) {
-            return;
+            return false;
         }
         self.movements.connect(
             player,
@@ -1402,7 +1429,7 @@ impl Simulation {
         );
         if attached.send(position).is_err() {
             self.movements.disconnect(player);
-            return;
+            return false;
         }
         client.attachment = Attachment::Online(connection);
         self.world.set_connected(player, true);
@@ -1428,6 +1455,7 @@ impl Simulation {
             ],
             None,
         );
+        true
     }
 
     fn disconnect(&mut self, player: PlayerId) {
@@ -1493,10 +1521,14 @@ impl Simulation {
         let mut facts = Vec::new();
         let mut closed_interactions = Vec::new();
         let mut lost_npcs = Vec::new();
-        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
         self.world.advance(self.now, &mut self.dice, &mut facts);
+        let life_left = self.land_monster_blows(&mut facts);
+        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
         collect_npc_losses(&facts, &mut lost_npcs);
         deliveries.queue(&self.world, facts, None);
+        for (player, packet) in life_left {
+            deliveries.push(player, packet);
+        }
         for (player, mut movements) in std::mem::take(&mut self.pending) {
             let count = movements.len().min(self.limits.messages_per_player_per_turn.get());
             self.movements.release(player, count);

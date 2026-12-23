@@ -75,6 +75,13 @@ impl<'a> Deliveries<'a> {
         }
     }
 
+    /// Adds a packet after whatever the facts queued for that player.
+    pub(super) fn push(&mut self, to: PlayerId, packet: Result<Packet, WriteError>) {
+        if let Some(recipient) = self.recipient(to) {
+            recipient.queue(vec![packet]);
+        }
+    }
+
     pub(super) fn queue(&mut self, world: &World, facts: Vec<Fact>, newcomer: Option<PlayerId>) {
         let clients = self.clients;
         let ground_items = self.ground_items;
@@ -133,9 +140,11 @@ fn addressee(fact: &Fact) -> Option<PlayerId> {
         | Fact::Walking { to, .. }
         | Fact::Turned { to, .. }
         | Fact::Attacked { to, .. }
+        | Fact::MonsterAttacked { to, .. }
+        | Fact::PlayerDamaged { to, .. }
         | Fact::AttackResult { to, .. } => Some(*to),
         Fact::WalkRefused { player, .. } => Some(*player),
-        Fact::MonsterKilled(_) => None,
+        Fact::MonsterKilled(_) | Fact::MonsterStrike { .. } => None,
     }
 }
 

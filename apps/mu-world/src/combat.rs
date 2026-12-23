@@ -52,6 +52,22 @@ impl PlayerCombat {
         self.ag
     }
 
+    /// Takes a blow's damage, never below zero, and says whether no life is left.
+    pub(crate) fn hurt(&mut self, damage: u32) -> bool {
+        let damage = f32::from(u16::try_from(damage).unwrap_or(u16::MAX));
+        self.life = (self.life - damage).max(0.0);
+        self.life <= 0.0
+    }
+
+    /// The current life as the client is told it.
+    pub(crate) fn life_packet(&self) -> Result<Packet, WriteError> {
+        Life {
+            slot: CURRENT,
+            amount: resource_word(self.life),
+        }
+        .write()
+    }
+
     /// Takes the attributes of new equipment and returns what the client has to be told.
     pub(crate) fn refit(&mut self, attributes: CombatAttributes) -> Result<Vec<Packet>, WriteError> {
         let before = Shown::of(self);

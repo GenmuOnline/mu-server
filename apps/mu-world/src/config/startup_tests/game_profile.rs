@@ -22,7 +22,7 @@ const PROFILE: &str = "profiles/repack-1.02i.toml";
 const MANIFEST: &str = "name = 'season-1'\nprotocol = 'custom-1.02.09'\n";
 const EXPERIENCE: &str = "[rewards.experience]\nmonster_multiplier = 5.0\n";
 const CHANCE: &str = "[rewards.loot.monsters]\ncommon_chance_multiplier = 1.5\n";
-const MONSTERS: &str = "monsters = { decision_milliseconds = 500, path_step_milliseconds = 300, path_nodes = 14, path_retreats = 9, rest_milliseconds = 500, stuck_milliseconds = 1000, destination_attempts = 10, diagonal_percent = 130, state_pulse_milliseconds = 1000, respawn_grace_milliseconds = 1000, contribution_lapse_milliseconds = 20000, contribution_slots = 40, contribution_reach_cells = 20 }\n";
+const MONSTERS: &str = "monsters = { decision_milliseconds = 500, path_step_milliseconds = 300, path_nodes = 14, path_retreats = 9, rest_milliseconds = 500, stuck_milliseconds = 1000, destination_attempts = 10, diagonal_percent = 130, state_pulse_milliseconds = 1000, respawn_grace_milliseconds = 1000, contribution_lapse_milliseconds = 20000, contribution_slots = 40, contribution_reach_cells = 20, chase_milliseconds = 400, blocked_milliseconds = 400, flee_milliseconds = 800, reaction_milliseconds = 100 }\n";
 const RATES: &str = "
 [rewards.experience]
 monster_multiplier = 5.0

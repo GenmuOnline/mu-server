@@ -25,6 +25,7 @@ mod moves;
 mod periodic;
 mod reconcile;
 mod reentry;
+mod staff;
 mod vaults;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -597,8 +598,19 @@ async fn start_with_config(
 async fn start_with_admission(
     pool: sqlx::PgPool,
     outbox_bytes: usize,
+    config: super::Config,
+    registry: watch::Sender<Presence>,
+) -> Result<(Server, Simulation, SocketAddr, storage::AccountId), Box<dyn std::error::Error>> {
+    start_arranged(pool, outbox_bytes, config, registry, |_| {}).await
+}
+
+/// Like `start_with_admission`, letting a test rearrange the content before the world starts.
+async fn start_arranged(
+    pool: sqlx::PgPool,
+    outbox_bytes: usize,
     mut config: super::Config,
     registry: watch::Sender<Presence>,
+    arrange: impl FnOnce(&mut content::Generation),
 ) -> Result<(Server, Simulation, SocketAddr, storage::AccountId), Box<dyn std::error::Error>> {
     config.limits.outbox_bytes = outbox_bytes;
     assert!(config.client.obfuscation);
@@ -631,6 +643,7 @@ async fn start_with_admission(
     for map in generation.maps.values_mut() {
         map.step = Duration::ZERO;
     }
+    arrange(&mut generation);
     let simulation = Simulation::start(&config, &mut generation)?;
     let world = simulation.handle.clone();
     let game = GameServices::new(&config, &generation, database.clone(), world.clone(), rules)?;

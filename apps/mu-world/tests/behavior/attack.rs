@@ -22,6 +22,9 @@ async fn still_monster(pool: &PgPool) {
         .unwrap()
         .replace_all(&catalog.monsters, r#""move_range": 0"#)
         .into_owned();
+    let monsters = regex::Regex::new(r#""attribute": ?\d+"#)
+        .unwrap()
+        .replace_all(&monsters, r#""attribute": 0"#);
     let rows = r#"[{"id":"still","monster":"budge_dragon","map":0,"distance":5,"start":[179,116],"end":[179,116],"facing":254,"count":1}]"#;
     let published = database
         .publish_population("season-1", catalog.revision, &monsters, rows)

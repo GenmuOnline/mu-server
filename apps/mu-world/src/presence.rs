@@ -31,8 +31,8 @@ use protocol::Packet;
 use protocol::profiles::custom_1_02_09::game::{ClientSettings, Ping};
 use runtime::{CloseReason, Outbox};
 use storage::{
-    AccountId, AfterSave, CharacterId, Database, Opening, RunId, Selection, SessionObservation, SessionToken,
-    StorageError, StoredCharacter, Takeover, WorldId,
+    AccountId, AccountRole, AfterSave, CharacterId, Database, Opening, RunId, Selection, SessionObservation,
+    SessionToken, StorageError, StoredCharacter, Takeover, WorldId,
 };
 use tokio::sync::{Semaphore, watch};
 use tokio::time::{Instant, sleep_until};
@@ -43,7 +43,9 @@ use crate::character_inventory::SharedInventory;
 use crate::combat::PlayerCombat;
 use crate::registry::Presence as RegistryPresence;
 use crate::session::Place;
-use crate::world_thread::{Introduction, PlayerPosition, Reentry, ToWorld, WorldHandle, pending_introduction};
+use crate::world_thread::{
+    Introduction, PlayerPosition, Reentry, ReturningSession, ToWorld, WorldHandle, pending_introduction,
+};
 
 pub(crate) use self::creation::CreationFailure;
 use self::cuts::Cuts;
@@ -1098,7 +1100,7 @@ impl PresenceSession {
         self.presence.0.run
     }
 
-    pub(crate) async fn move_roles(&self) -> Result<Option<Vec<storage::AccountRole>>, StorageError> {
+    pub(crate) async fn move_roles(&self) -> Result<Option<Vec<AccountRole>>, StorageError> {
         let world = &self.presence.0;
         database_deadline(
             world.limits.database_timeout,
@@ -1108,6 +1110,11 @@ impl PresenceSession {
                 .active_session_roles(self.account_id(), world.world_id, world.run, self.token),
         )
         .await
+    }
+
+    /// Whether monsters must ignore this account here. Read on entry and on return, never in a tick.
+    pub(crate) async fn is_game_master(&self) -> bool {
+        game_master(self.move_roles().await)
     }
 
     pub(crate) async fn write_character<T: Send + 'static>(
@@ -1168,9 +1175,9 @@ impl PresenceSession {
         if !detached.in_grace() {
             return Resume::Missing;
         }
-        if !self.prepare_return(detached).await {
+        let Some(session) = self.prepare_return(detached).await else {
             return Resume::Unavailable;
-        }
+        };
         if !detached.in_grace() {
             return Resume::Missing;
         }
@@ -1188,7 +1195,7 @@ impl PresenceSession {
             .reattach_for_trade(
                 played.player,
                 (self.link.player_index, self.link.outbox.clone()),
-                self.trade_link(),
+                session,
                 move |Reentry { position, combat }, outbox| {
                     let (Some(packet), Some(combat)) = (resume_inventory(&played.inventory), combat) else {
                         return false;
@@ -1215,9 +1222,9 @@ impl PresenceSession {
         }
     }
 
-    async fn prepare_return(&self, detached: &mut Detached) -> bool {
+    async fn prepare_return(&self, detached: &mut Detached) -> Option<ReturningSession> {
         if self.link.gone.is_cancelled() {
-            return false;
+            return None;
         }
         if !matches!(
             self.presence
@@ -1226,15 +1233,17 @@ impl PresenceSession {
             Ok(Selection::Selected)
         ) || self.link.gone.is_cancelled()
         {
-            return false;
+            return None;
         }
-        if self.presence.reconcile_inventory(&detached.played).await.is_none() {
-            return false;
-        }
+        self.presence.reconcile_inventory(&detached.played).await?;
         self.presence
             .recover_settings(&mut detached.played, detached.expires)
             .await;
-        !self.link.gone.is_cancelled()
+        let game_master = self.is_game_master().await;
+        (!self.link.gone.is_cancelled()).then(|| ReturningSession {
+            trade_link: self.trade_link(),
+            game_master,
+        })
     }
 
     pub(crate) async fn release_expired(&self) -> RetainedSelection {
@@ -1428,6 +1437,17 @@ async fn exit_result(task: tokio::task::JoinHandle<Result<bool, StorageError>>) 
         Err(error) => {
             warn!(%error, "exit task stopped before reporting its result");
             Ok(false)
+        }
+    }
+}
+
+/// Only the `GameMaster` role hides a player; an unreadable role leaves an ordinary one.
+fn game_master(roles: Result<Option<Vec<AccountRole>>, StorageError>) -> bool {
+    match roles {
+        Ok(roles) => roles.is_some_and(|roles| roles.contains(&AccountRole::GameMaster)),
+        Err(problem) => {
+            warn!(%problem, "cannot read account roles; the player enters as an ordinary one");
+            false
         }
     }
 }

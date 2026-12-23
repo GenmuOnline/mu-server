@@ -197,15 +197,7 @@ impl PlayingService {
             .await?
             .and_then(|settings| settings_packet(character.id, &settings));
         intro.extend(settings.iter().cloned());
-        if !presence.release_retained().await {
-            return Err(Flow::Close(CloseReason::Refused));
-        }
-        let selection = self
-            .query(self.database.play_character(presence.token(), Some(character.id)))
-            .await?;
-        if selection != Selection::Selected {
-            return Err(Flow::Close(CloseReason::Refused));
-        }
+        let game_master = self.claim_character(presence, &character).await?;
         let (_request, introduce) = presence
             .prepare_entry(character, inventory.clone(), settings, intro)
             .await;
@@ -218,6 +210,7 @@ impl PlayingService {
                 equipment,
                 combat,
                 trade_link: presence.trade_link(),
+                game_master,
                 introduce,
                 entered,
             })
@@ -232,6 +225,20 @@ impl PlayingService {
             gm_active: false,
             level,
         })
+    }
+
+    /// Binds the session to the character and returns whether monsters must ignore its account.
+    async fn claim_character(&self, presence: &PresenceSession, character: &StoredCharacter) -> Result<bool, Flow> {
+        if !presence.release_retained().await {
+            return Err(Flow::Close(CloseReason::Refused));
+        }
+        let selection = self
+            .query(self.database.play_character(presence.token(), Some(character.id)))
+            .await?;
+        if selection != Selection::Selected {
+            return Err(Flow::Close(CloseReason::Refused));
+        }
+        Ok(presence.is_game_master().await)
     }
 
     async fn load_inventory(&self, character: &StoredCharacter) -> Result<(LoadedInventory, PlayerCombat), Flow> {
