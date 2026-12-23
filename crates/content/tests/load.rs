@@ -1169,6 +1169,22 @@ fn an_unknown_catalog_names_the_available_ones() -> io::Result<()> {
 }
 
 #[test]
+fn only_selectable_catalogs_are_offered() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fs::create_dir_all(fixture.path().join("content/catalogs/.hidden"))?;
+    fs::create_dir_all(fixture.path().join("content/catalogs/two words"))?;
+    fs::create_dir_all(fixture.path().join("content/catalogs/empty"))?;
+    select_catalog(&fixture, "missing")?;
+
+    let error = load_fixture(fixture.path())
+        .expect_err("unknown catalog")
+        .to_string();
+
+    assert!(error.ends_with("available: none"), "{error}");
+    Ok(())
+}
+
+#[test]
 fn a_catalog_name_cannot_leave_the_catalog_folder() -> io::Result<()> {
     let fixture = Fixture::new()?;
     select_catalog(&fixture, "..")?;

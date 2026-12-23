@@ -23,18 +23,24 @@ pub(crate) fn items_file(
     if folder.is_dir() {
         return Ok(folder.join("items.toml"));
     }
-    let available = folder_names(&catalogs).join(", ");
+    let found = selectable(&catalogs);
+    let available = if found.is_empty() {
+        "none".to_owned()
+    } else {
+        found.join(", ")
+    };
     Err(manifest.wrong(catalog, format!("unknown catalog {name:?}; available: {available}")))
 }
 
 // A missing or unreadable folder offers nothing, and the error still names the bad value.
-fn folder_names(folder: &Path) -> Vec<String> {
+fn selectable(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(folder)
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
-        .filter(|entry| entry.path().is_dir())
+        .filter(|entry| entry.path().join("items.toml").is_file())
         .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| profile::is_file_name(name))
         .collect();
     names.sort();
     names

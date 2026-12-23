@@ -288,6 +288,7 @@ impl Generation {
         self.game_rules.loot.reload_items(&items)?;
         self.classes = classes;
         self.items = items;
+        file.clone_into(&mut self.items_file);
         Ok(())
     }
 

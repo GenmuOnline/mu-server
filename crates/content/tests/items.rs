@@ -481,3 +481,14 @@ fn a_droppable_item_without_level_loads() {
     assert!(generation.items().get("bolt").expect("bolt").drops);
     assert!(!generation.items().get("kris").expect("kris").drops);
 }
+
+#[test]
+fn a_successful_reload_reports_the_file_it_read() {
+    let folder = TestDirectory::new().unwrap();
+    let file = catalog_file(&folder, &season_items()).unwrap();
+    let mut generation = load_season(None);
+
+    generation.reload_items(&file).unwrap();
+
+    assert_eq!(generation.items_file(), file);
+}
