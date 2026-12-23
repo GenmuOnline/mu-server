@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
 use std::io;
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU64};
 use std::path::Path;
+use std::time::Duration;
 
 use game::skills::{SkillCatalog, SkillEffect, SkillKind};
-use game::{Growth, Support};
+use game::{ClassKey, Growth, Raise, Support};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -48,11 +50,54 @@ enum EffectRecord {
     Targeted,
     Area,
     Heal { per_level: u16, energy_divisor: NonZeroU16 },
+    DefenseRaise(RaiseRecord),
+    DamageRaise(RaiseRecord),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RaiseRecord {
+    per_level: u16,
+    energy_divisor: NonZeroU16,
+    seconds: NonZeroU64,
+    #[serde(default)]
+    class_percents: BTreeMap<String, u16>,
+}
+
+impl RaiseRecord {
+    fn raise(&self) -> Raise {
+        Raise {
+            growth: Growth {
+                per_level: self.per_level,
+                energy_divisor: self.energy_divisor,
+            },
+            lasting: Duration::from_secs(self.seconds.get()),
+            class_percents: self
+                .class_percents
+                .iter()
+                .map(|(class, &percent)| (ClassKey(class.clone()), percent))
+                .collect(),
+        }
+    }
+
+    fn classes(&self) -> impl Iterator<Item = &String> {
+        self.class_percents.keys()
+    }
 }
 
 impl EffectRecord {
+    fn named_classes(&self) -> impl Iterator<Item = &String> {
+        let raise = match self {
+            Self::DefenseRaise(raise) | Self::DamageRaise(raise) => Some(raise),
+            _ => None,
+        };
+        raise.into_iter().flat_map(RaiseRecord::classes)
+    }
+
     fn effect(&self) -> SkillEffect {
         match *self {
+            Self::DefenseRaise(ref raise) => SkillEffect::Support(Support::RaiseDefense(raise.raise())),
+            Self::DamageRaise(ref raise) => SkillEffect::Support(Support::RaiseDamage(raise.raise())),
             Self::Targeted => SkillEffect::Targeted,
             Self::Area => SkillEffect::Area,
             Self::Heal {
@@ -82,6 +127,10 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
     }
     let mut catalog = SkillCatalog::default();
     for entry in &file.skills {
+        entry
+            .get_ref()
+            .check_named_classes(classes)
+            .map_err(|class| source.wrong(entry, format!("unknown class {class:?}")))?;
         let skill = entry.get_ref().kind(&source, classes)?;
         catalog
             .insert(skill)
@@ -91,6 +140,14 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
 }
 
 impl SkillRecord {
+    fn check_named_classes(&self, classes: &[ClassData]) -> Result<(), &String> {
+        let unknown = self
+            .effect
+            .named_classes()
+            .find(|named| !classes.iter().any(|class| class.key.0 == **named));
+        unknown.map_or(Ok(()), Err)
+    }
+
     fn kind(&self, source: &Source, classes: &[ClassData]) -> Result<SkillKind, ContentError> {
         Ok(SkillKind {
             key: self.key.clone(),

@@ -1,14 +1,15 @@
 //! Support skills: what they give, who may receive it and how long it lasts.
 
 use std::collections::BTreeMap;
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use game::items::Requirements;
 use game::recovery::{Amount, Pool, Vitals};
 use game::{
-    Aid, Arrival, Cell, ClassKey, Direction, Growth, MapNumber, MapRules, PlayerId, Support, SupportCast,
-    SupportRefusal, Terrain, World,
+    Aid, Arrival, Attribute, Cell, ClassKey, CombatAttributes, CountedHands, Dice, Direction, Fact, Growth, Hit,
+    MapNumber, MapRules, MonsterKind, PlayerId, Raise, Spawn, SpawnFacing, Substitutions, Support, SupportCast,
+    SupportRefusal, Terrain, Victim, WeaponReach, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -58,19 +59,25 @@ fn heal() -> Support {
     })
 }
 
-fn cast(
+fn cast(world: &mut World, support: &Support, pair: (PlayerId, PlayerId), energy: u16) -> Result<Aid, SupportRefusal> {
+    cast_at(world, support, pair, energy, Duration::ZERO)
+}
+
+fn cast_at(
     world: &mut World,
     support: &Support,
     (caster, receiver): (PlayerId, PlayerId),
     energy: u16,
+    now: Duration,
 ) -> Result<Aid, SupportRefusal> {
-    world.support(SupportCast {
+    let order = SupportCast {
         caster,
         receiver,
         support,
         stats: stats(energy),
         skill_level: 0,
-    })
+    };
+    world.support(order, now)
 }
 
 #[test]
@@ -135,4 +142,199 @@ fn a_dead_caster_supports_nobody() {
         cast(&mut world, &heal(), (elf, elf), 50),
         Err(SupportRefusal::CasterDead)
     );
+}
+
+fn raise(per_level: u16, energy_divisor: u16) -> Raise {
+    Raise {
+        growth: Growth {
+            per_level,
+            energy_divisor: divisor(energy_divisor),
+        },
+        lasting: seconds(60),
+        class_percents: vec![
+            (ClassKey("dark_wizard".to_owned()), 90),
+            (ClassKey("dark_knight".to_owned()), 110),
+        ],
+    }
+}
+
+fn greater_defense() -> Support {
+    Support::RaiseDefense(raise(2, 8))
+}
+
+fn greater_damage() -> Support {
+    Support::RaiseDamage(raise(3, 7))
+}
+
+fn seconds(value: u64) -> Duration {
+    Duration::from_secs(value)
+}
+
+fn millis(value: u64) -> Duration {
+    Duration::from_millis(value)
+}
+
+fn bare() -> CombatAttributes {
+    CombatAttributes {
+        level: 1,
+        right_hand: [0; 2],
+        left_hand: [0; 2],
+        counted_hands: CountedHands::Left,
+        reach: WeaponReach::Hand,
+        magic_damage: [0; 2],
+        attack_rating: 0,
+        defense: 10,
+        dodge: 0,
+        attack_speed: 0,
+        magic_speed: 0,
+        attack_interval_speed: 0,
+        critical_rate: 0,
+        excellent_rate: 0,
+        damage_reduction: 0,
+        damage_reflect: 0,
+        damage_bonus: 0,
+        resistances: [0; 4],
+        substitutions: Substitutions::default(),
+        max_health: 1000.0,
+        max_mana: 100.0,
+        max_ag: 10,
+    }
+}
+
+fn boosted(world: &World, player: PlayerId) -> CombatAttributes {
+    world.buffs(player).expect("in the world").boost(bare())
+}
+
+#[test]
+fn greater_defense_depends_on_the_receiver() {
+    for (class, raised) in [(ELF, 7), ("dark_wizard", 6), ("dark_knight", 7)] {
+        let mut world = world();
+        let elf = enter(&mut world, ELF, 100);
+        let receiver = enter(&mut world, class, 101);
+
+        assert_eq!(
+            cast(&mut world, &greater_defense(), (elf, receiver), 40),
+            Ok(Aid::Buffed)
+        );
+
+        assert_eq!(boosted(&world, receiver).defense, 10 + raised, "{class}");
+    }
+}
+
+#[test]
+fn greater_damage_keeps_the_fraction_until_the_end() {
+    let mut world = world();
+    let elf = enter(&mut world, ELF, 100);
+    let knight = enter(&mut world, "dark_knight", 101);
+
+    cast(&mut world, &greater_damage(), (elf, knight), 40).expect("in view");
+
+    assert_eq!(boosted(&world, knight).damage_bonus, 9);
+}
+
+#[test]
+fn an_expired_buff_stops_counting() {
+    let mut world = world();
+    let elf = enter(&mut world, ELF, 100);
+    cast(&mut world, &greater_defense(), (elf, elf), 40).expect("self");
+
+    assert!(!world.expire_buffs(elf, millis(59_999)));
+    assert_eq!(boosted(&world, elf).defense, 17);
+    assert!(world.expire_buffs(elf, seconds(60)));
+    assert_eq!(boosted(&world, elf).defense, 10);
+}
+
+#[test]
+fn a_repeated_buff_renews_and_never_adds() {
+    let mut world = world();
+    let elf = enter(&mut world, ELF, 100);
+    cast(&mut world, &greater_defense(), (elf, elf), 40).expect("self");
+    cast_at(&mut world, &greater_defense(), (elf, elf), 40, seconds(30)).expect("self");
+
+    assert_eq!(boosted(&world, elf).defense, 17);
+    assert!(!world.expire_buffs(elf, millis(89_999)));
+    assert!(world.expire_buffs(elf, seconds(90)));
+}
+
+/// Every die shows its highest face.
+struct Highest;
+
+impl Dice for Highest {
+    fn roll(&mut self, sides: NonZeroU32) -> u32 {
+        sides.get() - 1
+    }
+}
+
+fn bull_fighter() -> MonsterKind {
+    MonsterKind {
+        key: "bull_fighter".into(),
+        number: 0,
+        attribute: Attribute(2),
+        level: 6,
+        life: NonZeroU32::MIN.saturating_add(119),
+        min_damage: 19,
+        max_damage: 26,
+        defense: 6,
+        magic_defense: 0,
+        accuracy: 30,
+        evasion: 6,
+        move_range: 3,
+        attack_type: 0,
+        attack_range: 1,
+        view_range: 5,
+        move_interval: millis(400),
+        attack_interval: millis(1600),
+        respawn: seconds(10),
+        item_rate: NonZeroU32::MIN,
+        money_rate: NonZeroU32::MIN,
+        max_item_level: 5,
+        skill: 0,
+        resistances: [0; 4],
+    }
+}
+
+fn blow(world: &mut World, victim: PlayerId) -> Option<Hit> {
+    let monster = world.monster_sightings(victim)[0].monster;
+    let attributes = boosted(world, victim);
+    let opposed = Victim {
+        evasion: attributes.dodge,
+        defense: attributes.defense,
+    };
+    let mut facts: Vec<Fact> = Vec::new();
+    world.monster_strike((monster, victim), opposed, &mut Highest, &mut facts)
+}
+
+fn damage_of(hit: Option<Hit>) -> u32 {
+    match hit {
+        Some(Hit::Damaged { amount, .. }) => amount,
+        other => panic!("expected damage, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_defense_buff_lowers_the_damage_received_while_it_lasts() {
+    let mut world = world();
+    let den = Cell { x: 101, y: 100 };
+    let spawn = Spawn {
+        id: None,
+        monster: "bull_fighter".into(),
+        map: MAP,
+        start: den,
+        end: den,
+        distance: 5,
+        facing: SpawnFacing::from(0),
+        count: NonZeroU16::MIN,
+        life: None,
+        respawn: None,
+    };
+    world
+        .set_monsters(&[bull_fighter()], &[spawn], &mut Highest)
+        .expect("a free cell");
+    let elf = enter(&mut world, ELF, 100);
+
+    assert_eq!(damage_of(blow(&mut world, elf)), 16);
+    cast(&mut world, &greater_defense(), (elf, elf), 40).expect("self");
+    assert_eq!(damage_of(blow(&mut world, elf)), 9);
+    world.expire_buffs(elf, seconds(60));
+    assert_eq!(damage_of(blow(&mut world, elf)), 16);
 }

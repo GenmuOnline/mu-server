@@ -15,7 +15,9 @@ mod wandering;
 
 use crate::view::Grid;
 use crate::walk::Walk;
-use crate::{Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate};
+use crate::{
+    Buffs, Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate,
+};
 pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
 pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
@@ -267,6 +269,7 @@ impl World {
                 fallen: false,
                 game_master: false,
                 last_swing: None,
+                buffs: Buffs::default(),
             },
             facts,
         );
@@ -529,6 +532,7 @@ struct Player {
     last_swing: Option<Duration>,
     fallen: bool,
     game_master: bool,
+    buffs: Buffs,
 }
 
 struct Map {

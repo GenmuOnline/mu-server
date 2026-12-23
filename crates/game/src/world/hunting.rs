@@ -121,7 +121,7 @@ impl World {
         }
     }
 
-    fn player_mut(&mut self, id: PlayerId) -> Option<&mut super::Player> {
+    pub(super) fn player_mut(&mut self, id: PlayerId) -> Option<&mut super::Player> {
         let map = self.maps.get_mut(self.player_maps.get(id)?)?;
         map.players.get_mut(id)
     }

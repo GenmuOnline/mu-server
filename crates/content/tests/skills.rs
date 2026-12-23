@@ -82,6 +82,43 @@ fn the_elfs_heal_has_its_published_numbers() {
 }
 
 #[test]
+fn the_elfs_raises_last_a_minute_and_favor_the_knight() {
+    let season = season().unwrap();
+    for (key, number, per_level, divisor) in [("greater_defense", 27, 2, 8), ("greater_damage", 28, 3, 7)] {
+        let skill = season.skills().find(key).expect(key);
+        let SkillEffect::Support(Support::RaiseDefense(raise) | Support::RaiseDamage(raise)) = &skill.effect else {
+            panic!("{:?}", skill.effect);
+        };
+
+        assert_eq!(skill.number, number, "{key}");
+        assert_eq!(
+            (raise.growth.per_level, raise.growth.energy_divisor.get()),
+            (per_level, divisor)
+        );
+        assert_eq!(raise.lasting.as_secs(), 60, "{key}");
+        assert_eq!(
+            raise.class_percents,
+            [
+                (ClassKey("dark_knight".to_owned()), 110),
+                (ClassKey("dark_wizard".to_owned()), 90)
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_raise_for_an_unknown_class_is_rejected_with_its_line() {
+    let error = error_after("skills.toml", |text| {
+        text.replace("dark_knight = 110", "summoner = 110")
+    })
+    .unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("unknown class \"summoner\""),
+        "{error}"
+    );
+}
+
+#[test]
 fn only_the_dark_wizard_is_born_with_a_skill() {
     let season = season().unwrap();
     for class in &season.classes {

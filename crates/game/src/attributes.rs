@@ -113,6 +113,8 @@ pub struct CombatAttributes {
     pub damage_reduction: u32,
     /// Percentage of received damage returned to the attacker.
     pub damage_reflect: u32,
+    /// Flat damage added after defense by the buffs that are active.
+    pub damage_bonus: u32,
     /// Ice, poison, lightning and fire resistance.
     pub resistances: [u8; 4],
     /// Worn items that replace a basic swing with a skill.
@@ -174,6 +176,7 @@ impl CombatAttributes {
             excellent_rate: excellent.rate,
             damage_reduction: armor.damage_reduction,
             damage_reflect: armor.damage_reflect,
+            damage_bonus: 0,
             resistances: resistances(&gear),
             substitutions: substitutions(&gear),
             max_health: max_health.min(f32::from(RESOURCE_LIMIT)),

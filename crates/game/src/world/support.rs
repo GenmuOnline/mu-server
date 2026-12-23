@@ -1,11 +1,13 @@
 //! Support skills cast from one player on another.
 
+use std::time::Duration;
+
 use thiserror::Error;
 
 use super::viewport::Subject;
 use super::{PlayerId, World};
-use crate::Support;
 use crate::items::Requirements;
+use crate::{Buff, Buffs, ClassKey, Raise, Support};
 
 /// One support cast, with what the caller knows about the caster.
 #[derive(Clone, Copy, Debug)]
@@ -27,6 +29,8 @@ pub struct SupportCast<'a> {
 pub enum Aid {
     /// Life the caller has to give back to the receiver.
     Heal(u32),
+    /// A buff now runs on the receiver, whose attributes have to be calculated again.
+    Buffed,
 }
 
 /// Why a support cast did nothing, so that nothing is spent.
@@ -44,15 +48,40 @@ pub enum SupportRefusal {
 }
 
 impl World {
-    /// Checks who may receive the support and says what it gives.
-    pub fn support(&mut self, cast: SupportCast<'_>) -> Result<Aid, SupportRefusal> {
-        self.check_receiver(cast.caster, cast.receiver)?;
+    /// Checks who may receive the support, puts what lasts and says what it gives.
+    pub fn support(&mut self, cast: SupportCast<'_>, now: Duration) -> Result<Aid, SupportRefusal> {
+        let class = self.check_receiver(cast.caster, cast.receiver)?.clone();
         match cast.support {
             Support::Heal(growth) => Ok(Aid::Heal(growth.truncated(cast.stats, cast.skill_level))),
+            Support::RaiseDefense(raise) => {
+                let points = raise.defense(cast.stats, cast.skill_level, &class);
+                self.buff(cast.receiver, Buff::Defense(points), now, raise)
+            }
+            Support::RaiseDamage(raise) => {
+                let points = raise.damage(cast.stats, cast.skill_level, &class);
+                self.buff(cast.receiver, Buff::Damage(points), now, raise)
+            }
         }
     }
 
-    fn check_receiver(&self, caster: PlayerId, receiver: PlayerId) -> Result<(), SupportRefusal> {
+    /// What is active on a player in the world.
+    pub fn buffs(&self, player: PlayerId) -> Option<&Buffs> {
+        let map = self.maps.get(self.player_maps.get(player)?)?;
+        Some(&map.players.get(player)?.buffs)
+    }
+
+    /// Ends what is over on a player; true when their attributes changed.
+    pub fn expire_buffs(&mut self, player: PlayerId, now: Duration) -> bool {
+        self.player_mut(player).is_some_and(|player| player.buffs.expire(now))
+    }
+
+    fn buff(&mut self, receiver: PlayerId, buff: Buff, now: Duration, raise: &Raise) -> Result<Aid, SupportRefusal> {
+        let player = self.player_mut(receiver).ok_or(SupportRefusal::OutOfView)?;
+        player.buffs.put(buff, now.saturating_add(raise.lasting));
+        Ok(Aid::Buffed)
+    }
+
+    fn check_receiver(&self, caster: PlayerId, receiver: PlayerId) -> Result<&ClassKey, SupportRefusal> {
         let map = self
             .player_maps
             .get(caster)
@@ -70,6 +99,6 @@ impl World {
         if target.fallen {
             return Err(SupportRefusal::ReceiverDead);
         }
-        Ok(())
+        Ok(&target.class)
     }
 }
