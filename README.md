@@ -210,6 +210,11 @@ rest_milliseconds = 500
 stuck_milliseconds = 1000
 destination_attempts = 10
 diagonal_percent = 130
+state_pulse_milliseconds = 1000
+respawn_grace_milliseconds = 1000
+contribution_lapse_milliseconds = 20000
+contribution_slots = 40
+contribution_reach_cells = 20
 ```
 
 A game profile and the world's content settings may override any of these keys. The bundled generation and profile already include them. The values are read at startup, so restart the world after changing them.

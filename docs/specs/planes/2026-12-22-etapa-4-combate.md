@@ -394,14 +394,16 @@ Los [mensajes de 74 y 75 monstruos](../../../crates/protocol/tests/npcs_appear_w
 
 **Archivos.** `crates/game/src/monster/{life.rs,contributions.rs}` y `world.rs`. `apps/mu-world/src/simulation.rs`. `protocols/custom-1.02.09/game/object-died.toml`.
 
-**Interfaz.** Cada monstruo lleva hasta 40 atacantes con su daño acumulado. Al llegar la vida a cero, `World` emite una sola vez `Fact::MonsterKilled(Kill)`. `Kill` fija `KillId`, monstruo, mapa, celda, instante, quién dio el último golpe, el que más daño hizo y las contribuciones. Al confirmar guarda por separado el modo de reparto (individual o en grupo) y la identidad y el nivel del rematador efectivo (el dueño si remató su invocación, F45), aunque falte en ambas listas.
+**Interfaz.** El perfil inicial guarda hasta 40 atacantes por monstruo con su daño acumulado. Al llegar la vida a cero, `World` emite una sola vez `Fact::MonsterKilled(Kill)`. `Kill` fija `KillId`, monstruo, mapa, celda, instante, quién dio el último golpe, el que más daño hizo y las contribuciones. Al confirmar guarda por separado el modo de reparto (individual o en grupo) y la identidad y el nivel del rematador efectivo (el dueño si remató su invocación, F45), aunque falte en ambas listas.
 
 En ese instante `World` copia en `Kill.rates` las tasas vigentes de tipo `game::KillRates`, con tres números `f64` finitos y no negativos (`monster_experience_multiplier`, `common_chance_multiplier` y `zen_amount_multiplier`). `mu-world` los obtiene con `RewardRate::get` de `generation.game_rules().rewards` y se los pasa a `World` al arrancar. El monstruo deja de ser blanco, sale de la vista y reaparece en su zona cuando vence su tiempo, con la vida llena y la lista vacía. El plazo efectivo se obtiene con `spawn.respawn(kind)` y la vida máxima con `spawn.life(kind)`.
 
-- [ ] Dos golpes que llegan en la misma vuelta sobre un monstruo con 1 de vida producen un solo `Kill`. El segundo golpe se rechaza como blanco muerto. Esta es la comprobación «Fijar la resolución por muerte» del plan de recompensas.
-- [ ] Un Bull Fighter reaparece pasados los 11 s y no antes, incluso sin observadores. Si agota los intentos, sigue muerto y espera otro período completo antes de volver a probar en la misma fila. Tras reaparecer, una muerte nueva produce otro `KillId`.
-- [ ] Con 41 atacantes, la lista conserva 40. Si la limpieza no libera un lugar, el 41 queda fuera aunque remate ([F11–F12](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L169-L170)). `Kill` conserva su identidad, nivel y modo de reparto. Un atacante que sale del mapa deja de contar según esa misma regla.
-- [ ] Los observadores reciben la muerte una vez y dejan de ver al monstruo.
+- [x] Dos golpes que llegan en la misma vuelta sobre un monstruo con 1 de vida producen un solo `Kill`. El segundo golpe se rechaza como blanco muerto. Esta es la comprobación «Fijar la resolución por muerte» del plan de recompensas.
+- [x] Un Bull Fighter reaparece pasados los 11 s y no antes, incluso sin observadores. Si agota los intentos, sigue muerto y espera otro período completo antes de volver a probar en la misma fila. Tras reaparecer, una muerte nueva produce otro `KillId`.
+- [x] Con 41 atacantes, la lista conserva 40. Si la limpieza no libera un lugar, el 41 queda fuera aunque remate ([F11–F12](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L169-L170)). `Kill` conserva su identidad, nivel y modo de reparto. Un atacante que sale del mapa deja de contar según esa misma regla.
+- [x] Los observadores reciben la muerte una vez y dejan de ver al monstruo.
+
+**Identidad y tiempos.** `monster_at` identifica la vida que el jugador tiene en vista. `strike_monster` rechaza una orden de otra vida aunque vuelva a usarse el mismo índice. El perfil declara el pulso, la demora adicional, el plazo de los aportes, la capacidad de la lista y su alcance. El pulso coloca primero todos los nacimientos vencidos y después actualiza cada vista una vez. Así, en una pantalla casi llena los índices conservan su prioridad. El bit alto del índice anuncia la reaparición solo a quienes la ven en ese instante.
 
 ### 10. Hacer que el monstruo persiga y ataque
 

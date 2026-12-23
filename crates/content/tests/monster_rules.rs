@@ -8,7 +8,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_world};
-use game::MonsterRules;
+use game::{LifecycleRules, MonsterRules};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -46,6 +46,70 @@ fn the_repack_profile_wanders_at_the_original_pace() {
             diagonal_percent: NonZeroU16::MIN.saturating_add(129),
         }
     );
+}
+
+#[test]
+fn the_repack_profile_keeps_the_original_death_timings() {
+    let generation = load_for_world(&season_one(), "repack-1.02i", None, None).expect("the bundled generation");
+
+    assert_eq!(
+        generation.game_rules().monster_lifecycle,
+        LifecycleRules {
+            state_pulse: Duration::from_millis(1000),
+            respawn_grace: Duration::from_millis(1000),
+            contribution_lapse: Duration::from_millis(20_000),
+            contribution_slots: NonZeroU8::MIN.saturating_add(39),
+            contribution_reach: 20,
+        }
+    );
+}
+
+#[test]
+fn a_world_overrides_the_death_timings() -> io::Result<()> {
+    let generation = load_with(
+        "[monsters]\nstate_pulse_milliseconds = 250\nrespawn_grace_milliseconds = 3000\n\
+         contribution_lapse_milliseconds = 7000\n\
+         contribution_slots = 3\ncontribution_reach_cells = 5\n",
+    )?
+    .expect("valid settings");
+
+    assert_eq!(
+        generation.game_rules().monster_lifecycle,
+        LifecycleRules {
+            state_pulse: Duration::from_millis(250),
+            respawn_grace: Duration::from_millis(3000),
+            contribution_lapse: Duration::from_millis(7000),
+            contribution_slots: NonZeroU8::MIN.saturating_add(2),
+            contribution_reach: 5,
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn a_death_timing_of_zero_is_rejected_where_it_is_written() -> io::Result<()> {
+    for field in [
+        "state_pulse_milliseconds",
+        "respawn_grace_milliseconds",
+        "contribution_lapse_milliseconds",
+    ] {
+        let error = rejection(&format!("[monsters]\n{field} = 0\n"))?;
+
+        assert!(error.contains("world.toml:2: "), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_contribution_limit_outside_one_to_255_is_rejected_where_it_is_written() -> io::Result<()> {
+    for field in ["contribution_slots", "contribution_reach_cells"] {
+        for value in [0, 256] {
+            let error = rejection(&format!("[monsters]\n{field} = {value}\n"))?;
+
+            assert!(error.contains("world.toml:2: "), "{error}");
+        }
+    }
+    Ok(())
 }
 
 #[test]

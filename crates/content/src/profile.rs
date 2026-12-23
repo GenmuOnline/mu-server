@@ -7,8 +7,8 @@ use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::path::Path;
 use std::time::Duration;
 
-use game::MonsterRules;
 use game::items::ItemCatalog;
+use game::{LifecycleRules, MonsterRules};
 use serde::{Deserialize, Deserializer, de};
 use toml::Spanned;
 
@@ -31,6 +31,8 @@ pub struct GameRules {
     pub loot: LootRules,
     /// How often monsters think and walk, and how far a route reaches.
     pub monsters: MonsterRules,
+    /// When dead monsters return and which attackers still count.
+    pub monster_lifecycle: LifecycleRules,
 }
 
 /// Overriding one reward leaves the other two rates unchanged.
@@ -86,6 +88,11 @@ pub(super) struct MonsterLayer {
     stuck_milliseconds: Option<NonZeroU32>,
     destination_attempts: Option<NonZeroU8>,
     diagonal_percent: Option<NonZeroU16>,
+    state_pulse_milliseconds: Option<NonZeroU32>,
+    respawn_grace_milliseconds: Option<NonZeroU32>,
+    contribution_lapse_milliseconds: Option<NonZeroU32>,
+    contribution_slots: Option<NonZeroU8>,
+    contribution_reach_cells: Option<NonZeroU8>,
 }
 
 #[derive(Deserialize)]
@@ -165,16 +172,21 @@ struct MonsterDraft {
     stuck_rest: Option<NonZeroU32>,
     destination_attempts: Option<NonZeroU8>,
     diagonal_percent: Option<NonZeroU16>,
+    state_pulse: Option<NonZeroU32>,
+    respawn_grace: Option<NonZeroU32>,
+    contribution_lapse: Option<NonZeroU32>,
+    contribution_slots: Option<NonZeroU8>,
+    contribution_reach: Option<NonZeroU8>,
 }
 
 impl MonsterDraft {
-    fn resolve(self, profile: &Source) -> Result<MonsterRules, ContentError> {
+    fn resolve(self, profile: &Source) -> Result<(MonsterRules, LifecycleRules), ContentError> {
         let absent = |field| missing(profile, field);
         let period = |value: Option<NonZeroU32>, field| {
             let milliseconds = value.ok_or_else(|| missing(profile, field))?;
             Ok::<_, ContentError>(Duration::from_millis(milliseconds.get().into()))
         };
-        Ok(MonsterRules {
+        let movement = MonsterRules {
             decision: period(self.decision, "monsters.decision_milliseconds")?,
             path_step: period(self.path_step, "monsters.path_step_milliseconds")?,
             path_nodes: self.path_nodes.ok_or_else(|| absent("monsters.path_nodes"))?,
@@ -187,7 +199,20 @@ impl MonsterDraft {
             diagonal_percent: self
                 .diagonal_percent
                 .ok_or_else(|| absent("monsters.diagonal_percent"))?,
-        })
+        };
+        let lifecycle = LifecycleRules {
+            state_pulse: period(self.state_pulse, "monsters.state_pulse_milliseconds")?,
+            respawn_grace: period(self.respawn_grace, "monsters.respawn_grace_milliseconds")?,
+            contribution_lapse: period(self.contribution_lapse, "monsters.contribution_lapse_milliseconds")?,
+            contribution_slots: self
+                .contribution_slots
+                .ok_or_else(|| absent("monsters.contribution_slots"))?,
+            contribution_reach: self
+                .contribution_reach
+                .ok_or_else(|| absent("monsters.contribution_reach_cells"))?
+                .get(),
+        };
+        Ok((movement, lifecycle))
     }
 }
 
@@ -214,6 +239,11 @@ impl GameRuleLayers {
         draft.stuck_rest = layer.stuck_milliseconds.or(draft.stuck_rest);
         draft.destination_attempts = layer.destination_attempts.or(draft.destination_attempts);
         draft.diagonal_percent = layer.diagonal_percent.or(draft.diagonal_percent);
+        draft.state_pulse = layer.state_pulse_milliseconds.or(draft.state_pulse);
+        draft.respawn_grace = layer.respawn_grace_milliseconds.or(draft.respawn_grace);
+        draft.contribution_lapse = layer.contribution_lapse_milliseconds.or(draft.contribution_lapse);
+        draft.contribution_slots = layer.contribution_slots.or(draft.contribution_slots);
+        draft.contribution_reach = layer.contribution_reach_cells.or(draft.contribution_reach);
         if let Some(nodes) = layer.path_nodes {
             let count = *nodes.get_ref();
             // A route holds at least where it starts and where it ends.
@@ -259,14 +289,18 @@ impl GameRuleLayers {
 
     pub(super) fn resolve(self, profile: &Source, catalog: &ItemCatalog) -> Result<GameRules, ContentError> {
         let required = |rate: Option<RewardRate>, field| rate.ok_or_else(|| missing(profile, field));
+        let rewards = RewardRates {
+            monster_experience_multiplier: required(self.experience, EXPERIENCE)?,
+            common_chance_multiplier: required(self.common_chance, COMMON_CHANCE)?,
+            zen_amount_multiplier: required(self.zen_amount, ZEN_AMOUNT)?,
+        };
+        let loot = self.loot.resolve(profile, catalog)?;
+        let (monsters, monster_lifecycle) = self.monsters.resolve(profile)?;
         Ok(GameRules {
-            rewards: RewardRates {
-                monster_experience_multiplier: required(self.experience, EXPERIENCE)?,
-                common_chance_multiplier: required(self.common_chance, COMMON_CHANCE)?,
-                zen_amount_multiplier: required(self.zen_amount, ZEN_AMOUNT)?,
-            },
-            loot: self.loot.resolve(profile, catalog)?,
-            monsters: self.monsters.resolve(profile)?,
+            rewards,
+            loot,
+            monsters,
+            monster_lifecycle,
         })
     }
 }

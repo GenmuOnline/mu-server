@@ -10,12 +10,12 @@ use protocol::profiles::custom_1_02_09::game::{
     ContainerItemsItem, CreateCharacter, CreateCharacterResult, DeleteCharacter, DeleteCharacterResult, DropItem,
     DropItemResult, EnterWorld, EquipmentShown, GroundItemsAppear, GroundItemsAppearItem, GroundItemsDisappear,
     GroundItemsDisappearItem, Hello, Inventory, InventoryItem, Keepalive, Life, Login, LoginResult, Mana, MapChange,
-    MoveItem, MoveItemResult, Moved, NpcWindow, NpcsAppear, NpcsAppearNpc, ObjectsDisappear, ObjectsDisappearObject,
-    PickUpItem, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, SaveClientSettings,
-    SelectCharacter, SellItem, SellItemResult, ShopTax, TalkToNpc, TradeAnswer, TradeAnswerResult, TradeCancel,
-    TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen,
-    TradeResult, TradeZenOffer, TradeZenResult, VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest,
-    VaultZenResult, Walk, read,
+    MoveItem, MoveItemResult, Moved, NpcWindow, NpcsAppear, NpcsAppearNpc, ObjectDied, ObjectsDisappear,
+    ObjectsDisappearObject, PickUpItem, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState,
+    QuestStateRequest, SaveClientSettings, SelectCharacter, SellItem, SellItemResult, ShopTax, TalkToNpc, TradeAnswer,
+    TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd,
+    TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, VaultClosed, VaultPinAction,
+    VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -1346,6 +1346,78 @@ fn npcs_appear_example_2_writes_as_its_bytes() {
             0x00
         ]
     );
+}
+
+#[test]
+fn object_died_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0x17, 0x02, 0xb4]).unwrap();
+    assert_eq!(ObjectDied::read(&packet), Ok(Some(ObjectDied { key: 692 })));
+}
+
+#[test]
+fn object_died_example_1_writes_as_its_bytes() {
+    let value = ObjectDied { key: 692 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0x17, 0x02, 0xb4]);
+}
+
+#[test]
+fn object_died_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0x17, 0x02, 0xc3]).unwrap();
+    assert_eq!(ObjectDied::read(&packet), Ok(Some(ObjectDied { key: 707 })));
+}
+
+#[test]
+fn object_died_example_2_writes_as_its_bytes() {
+    let value = ObjectDied { key: 707 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0x17, 0x02, 0xc3]);
+}
+
+#[test]
+fn object_died_example_3_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0x17, 0x03, 0x2b]).unwrap();
+    assert_eq!(ObjectDied::read(&packet), Ok(Some(ObjectDied { key: 811 })));
+}
+
+#[test]
+fn object_died_example_3_writes_as_its_bytes() {
+    let value = ObjectDied { key: 811 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0x17, 0x03, 0x2b]);
+}
+
+#[test]
+fn object_died_example_4_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0x17, 0x09, 0xa4]).unwrap();
+    assert_eq!(ObjectDied::read(&packet), Ok(Some(ObjectDied { key: 2468 })));
+}
+
+#[test]
+fn object_died_example_4_writes_as_its_bytes() {
+    let value = ObjectDied { key: 2468 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0x17, 0x09, 0xa4]);
+}
+
+#[test]
+fn object_died_example_5_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0x17, 0x09, 0xa9]).unwrap();
+    assert_eq!(ObjectDied::read(&packet), Ok(Some(ObjectDied { key: 2473 })));
+}
+
+#[test]
+fn object_died_example_5_writes_as_its_bytes() {
+    let value = ObjectDied { key: 2473 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0x17, 0x09, 0xa9]);
+}
+
+#[test]
+fn object_died_example_6_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0x17, 0x09, 0xc7]).unwrap();
+    assert_eq!(ObjectDied::read(&packet), Ok(Some(ObjectDied { key: 2503 })));
+}
+
+#[test]
+fn object_died_example_6_writes_as_its_bytes() {
+    let value = ObjectDied { key: 2503 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0x17, 0x09, 0xc7]);
 }
 
 #[test]

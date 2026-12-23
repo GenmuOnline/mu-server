@@ -374,6 +374,22 @@ impl Map {
         added
     }
 
+    /// Refreshes, once each, every view that can reach any of the cells.
+    pub(super) fn refresh_around(&mut self, mut cells: Vec<Cell>, facts: &mut Vec<Fact>) {
+        // A stack of births on one cell looks its viewers up once.
+        cells.sort_unstable_by_key(|cell| (cell.x, cell.y));
+        cells.dedup();
+        let mut players: Vec<_> = cells
+            .into_iter()
+            .flat_map(|at| self.grid.in_view(at, self.rules.view_cells))
+            .collect();
+        self.order_players(&mut players);
+        players.dedup();
+        for to in players {
+            self.refresh_view(to, None, facts);
+        }
+    }
+
     pub(super) fn ground_changed(&mut self, at: Cell, dropped: Option<u16>, facts: &mut Vec<Fact>) {
         let observers: Vec<_> = self.grid.in_view(at, self.rules.view_cells).collect();
         for to in observers {

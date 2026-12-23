@@ -50,6 +50,8 @@ pub(crate) fn packets(
         | Fact::NpcsAppeared { .. }
         | Fact::NpcsDisappeared { .. }
         | Fact::MonstersAppeared { .. }
+        | Fact::MonsterKilled(_)
+        | Fact::MonsterDied { .. }
         | Fact::MonstersDisappeared { .. }
         | Fact::MonsterWalking { .. }
         | Fact::NpcRangeLost { .. } => Vec::new(),

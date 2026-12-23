@@ -61,6 +61,15 @@ pub enum Fact {
         /// Admitted monsters in object number order.
         monsters: Vec<crate::MonsterSighting>,
     },
+    /// A monster died. It addresses no player: the game resolves its rewards.
+    MonsterKilled(crate::Kill),
+    /// A monster in the recipient's view died.
+    MonsterDied {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Object number of the dead monster.
+        key: u16,
+    },
     /// Monsters that left the recipient's view.
     MonstersDisappeared {
         /// Recipient of the change.

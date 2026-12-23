@@ -22,7 +22,10 @@ pub use cell::{Cell, Direction};
 pub use dice::Dice;
 pub use ground::GroundIndex;
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
-pub use monster::{Attribute, Emotion, MonsterKind, MonsterRules, Spawn, SpawnFacing, accepts_destination, path};
+pub use monster::{
+    Attribute, Contribution, Emotion, LifecycleRules, MonsterKind, MonsterRules, Spawn, SpawnFacing,
+    accepts_destination, path,
+};
 pub use npc::{Npc, NpcKind};
 pub use terrain::Terrain;
 pub use vault::{
@@ -32,6 +35,7 @@ pub use vault::{
 pub use view::{Fact, GroundSighting, Sighting, VisibilityUpdate};
 pub use walk::Path;
 pub use world::{
-    Arrival, ClassKey, EnterError, GroundDropReservation, GroundPickupReservation, Location, MapNumber, MapRules,
-    MonsterId, MonsterSighting, OmittedBirth, PlayerId, RelocateError, SpawnError, World,
+    Arrival, ClassKey, EnterError, Finisher, GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates,
+    Location, MapNumber, MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlayerId, RelocateError,
+    ShareMode, SpawnError, Strike, StrikeOutcome, StrikeRefusal, World,
 };

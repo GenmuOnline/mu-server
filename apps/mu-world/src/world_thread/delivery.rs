@@ -86,6 +86,7 @@ impl<'a> Deliveries<'a> {
                 | Fact::NpcsAppeared { to, .. }
                 | Fact::NpcsDisappeared { to, .. }
                 | Fact::MonstersAppeared { to, .. }
+                | Fact::MonsterDied { to, .. }
                 | Fact::MonstersDisappeared { to, .. }
                 | Fact::MonsterWalking { to, .. }
                 | Fact::Appeared { to, .. }
@@ -95,6 +96,8 @@ impl<'a> Deliveries<'a> {
                 | Fact::Walking { to, .. }
                 | Fact::Turned { to, .. } => *to,
                 Fact::WalkRefused { player, .. } => *player,
+                // Rewards resolve from the kill; no client is told about this fact itself.
+                Fact::MonsterKilled(_) => continue,
             };
             let Some(recipient) = self.recipient(to) else {
                 continue;

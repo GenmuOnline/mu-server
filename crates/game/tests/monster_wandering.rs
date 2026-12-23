@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use game::{
     Arrival, Attribute, Cell, ClassKey, Dice, Direction, Fact, MapNumber, MapRules, MonsterKind, MonsterRules,
-    MonsterSighting, Npc, NpcKind, Path, PlayerId, Spawn, SpawnFacing, Terrain, VisibilityUpdate, World,
+    MonsterSighting, Npc, NpcKind, Path, PlayerId, ShareMode, Spawn, SpawnFacing, Strike, StrikeOutcome, Terrain,
+    VisibilityUpdate, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -938,4 +939,45 @@ fn monsters_crossing_a_disconnected_view_are_not_counted_as_watched() {
 
     world.set_connected(held, true);
     run(&mut world, dice.rest(), 3050, 3500);
+}
+
+fn kill_the_only_monster(world: &mut World, player: PlayerId, now: u64) {
+    let index = world.monster_sightings(player)[0].index;
+    let monster = world
+        .monster_at(player, index)
+        .unwrap_or_else(|| panic!("no living monster at {index} for {player:?}"));
+    let strike = Strike {
+        attacker: player,
+        level: 1,
+        mode: ShareMode::Individual,
+        damage: 1,
+    };
+    let now = Duration::from_millis(now);
+    let outcome = world.strike_monster(monster, strike, now, &mut Vec::new());
+    assert_eq!(outcome, Ok(StrikeOutcome::Killed));
+}
+
+#[test]
+fn a_monster_killed_while_walking_takes_no_more_steps() {
+    let mut world = Stage::default().world(&[(cell(100, 100), 1)]);
+    let player = enter(&mut world, cell(105, 100));
+    run(&mut world, Scripted::default().walk_by(3, 0), 0, 500);
+    kill_the_only_monster(&mut world, player, 600);
+    assert!(run(&mut world, &mut Scripted::default(), 650, 2000).is_empty());
+}
+
+#[test]
+fn a_returned_monster_stands_at_its_new_origin_without_the_old_route() {
+    let mut world = Stage::default().world(&[(cell(100, 100), 1)]);
+    let player = enter(&mut world, cell(105, 100));
+    run(&mut world, Scripted::default().walk_by(3, 0), 0, 500);
+    kill_the_only_monster(&mut world, player, 600);
+    run(&mut world, &mut Scripted::default(), 650, 4600);
+    let back = run(&mut world, &mut Scripted::default(), 4650, 5000);
+    assert!(matches!(&back[..], [Fact::MonstersAppeared { .. }]), "{back:?}");
+    let seen = world.monster_sightings(player)[0];
+    assert_eq!((seen.cell, seen.target), (cell(100, 100), cell(100, 100)));
+    assert_eq!(world.monster_origin(seen.monster), Some(cell(100, 100)));
+    // It decides again at the next decision pulse.
+    run(&mut world, Scripted::default().rest(), 5050, 5500);
 }

@@ -1475,6 +1475,8 @@ fn apply_visibility_fact(views: &mut PlayerViews, fact: Fact) {
         | Fact::GroundAppeared { .. }
         | Fact::GroundDisappeared { .. }
         | Fact::MonstersAppeared { .. }
+        | Fact::MonsterKilled(_)
+        | Fact::MonsterDied { .. }
         | Fact::MonstersDisappeared { .. }
         | Fact::MonsterWalking { .. }
         | Fact::NpcsAppeared { .. }

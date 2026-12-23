@@ -44,18 +44,18 @@ struct Turn<'a> {
 }
 
 /// A timer on the world's clock that drops what it missed.
-struct Pulse {
+pub(super) struct Pulse {
     period: Duration,
     next: Duration,
 }
 
 impl Pulse {
-    fn new(period: Duration) -> Self {
+    pub(super) fn new(period: Duration) -> Self {
         Self { period, next: period }
     }
 
     /// The latest beat up to `now` that has not run yet.
-    fn due(&mut self, now: Duration) -> Option<Duration> {
+    pub(super) fn due(&mut self, now: Duration) -> Option<Duration> {
         let behind = now.checked_sub(self.next)?;
         let late = behind.as_nanos().checked_rem(self.period.as_nanos())?;
         let beat = now.saturating_sub(Duration::from_nanos(u64::try_from(late).ok()?));
@@ -99,6 +99,17 @@ impl Routine {
             path: VecDeque::new(),
             path_time: Duration::ZERO,
         }
+    }
+
+    /// Starts over from a new birthplace. The clock of the last action is not renewed, as in 1.02i.
+    pub(super) fn reborn(&mut self, birthplace: Cell) {
+        self.roaming.birthplace = birthplace;
+        self.wait = Duration::ZERO;
+        self.path.clear();
+    }
+
+    pub(super) fn birthplace(&self) -> Cell {
+        self.roaming.birthplace
     }
 
     /// The next step, once more than its interval has passed.
@@ -220,7 +231,7 @@ impl Map {
     }
 
     /// Every player with the monster on screen, in object number order.
-    fn monster_watchers(&self, key: u16) -> Vec<PlayerId> {
+    pub(super) fn monster_watchers(&self, key: u16) -> Vec<PlayerId> {
         let cell = self.monsters[&key].cell;
         let mut players: Vec<_> = self
             .grid

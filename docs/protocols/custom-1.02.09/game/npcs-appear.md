@@ -8,8 +8,8 @@
 | Cabecera y código | `C2 13` |
 | Estado | deducido |
 | Se manda cuando | Uno o más NPC o monstruos entran en la vista del jugador. |
-| Qué provoca | El cliente dibuja cada NPC o monstruo con un registro de 16 bytes que indica la orientación en el byte 12. |
-| Evidencia | `docs/specs/evidencia/gameserver-wire.json:27,41,49`, `MuRet Protocol/Actors/Viewport.cpp:143-165`, `docs/specs/evidencia/etapa-4.md:88` |
+| Qué provoca | El cliente dibuja cada NPC o monstruo con un registro de 16 bytes que indica la orientación en el byte 12. El bit 15 de `key` marca un monstruo que acaba de reaparecer. |
+| Evidencia | `docs/specs/evidencia/gameserver-wire.json:27,41,49`, `MuRet Protocol/Actors/Viewport.cpp:143-165`, `docs/specs/evidencia/etapa-4.md:88`, `GameServer user.cpp:10999-11000` |
 
 ## Campos
 
