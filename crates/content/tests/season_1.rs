@@ -235,6 +235,9 @@ fn configured_npcs_are_on_walkable_cells_on_both_maps() {
         ("lorencia_vault", 0, 147, 145, 240),
         ("noria_shop", 3, 173, 125, 242),
         ("noria_vault", 3, 172, 96, 240),
+        ("lorencia_potions", 0, 127, 86, 253),
+        ("noria_craftsman", 3, 195, 124, 243),
+        ("lorencia_bar", 0, 123, 133, 255),
     ];
     assert_eq!(generation.npcs.len(), expected.len());
     for (key, map, x, y, class) in expected {

@@ -142,3 +142,103 @@ base_level = 0
 requirements = { level = 94 }
 equip = "ring"
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+
+[[item]]
+key = "apple"
+client = { group = 14, number = 0 }
+size = [1, 1]
+durability = 255
+base_level = 5
+
+[[item]]
+key = "small_healing_potion"
+client = { group = 14, number = 1 }
+size = [1, 1]
+durability = 255
+base_level = 10
+
+[[item]]
+key = "healing_potion"
+client = { group = 14, number = 2 }
+size = [1, 1]
+durability = 255
+base_level = 20
+
+[[item]]
+key = "large_healing_potion"
+client = { group = 14, number = 3 }
+size = [1, 1]
+durability = 255
+base_level = 30
+
+[[item]]
+key = "small_mana_potion"
+client = { group = 14, number = 4 }
+size = [1, 1]
+durability = 255
+base_level = 10
+
+[[item]]
+key = "mana_potion"
+client = { group = 14, number = 5 }
+size = [1, 1]
+durability = 255
+base_level = 20
+
+[[item]]
+key = "large_mana_potion"
+client = { group = 14, number = 6 }
+size = [1, 1]
+durability = 255
+base_level = 30
+
+[[item]]
+key = "small_healing_potion_11"
+client = { group = 14, number = 1, level = 11 }
+size = [1, 1]
+durability = 255
+base_level = 10
+
+[[item]]
+key = "healing_potion_11"
+client = { group = 14, number = 2, level = 11 }
+size = [1, 1]
+durability = 255
+base_level = 20
+
+[[item]]
+key = "large_healing_potion_11"
+client = { group = 14, number = 3, level = 11 }
+size = [1, 1]
+durability = 255
+base_level = 30
+
+[[item]]
+key = "small_mana_potion_11"
+client = { group = 14, number = 4, level = 11 }
+size = [1, 1]
+durability = 255
+base_level = 10
+
+[[item]]
+key = "mana_potion_11"
+client = { group = 14, number = 5, level = 11 }
+size = [1, 1]
+durability = 255
+base_level = 20
+
+[[item]]
+key = "large_mana_potion_11"
+client = { group = 14, number = 6, level = 11 }
+size = [1, 1]
+durability = 255
+base_level = 30
+
+[[item]]
+key = "arrow_plus_4"
+client = { group = 4, number = 15, level = 4 }
+size = [1, 1]
+durability = 255
+base_level = 0
+equip = "arrow"
+classes = [{ key = "fairy_elf" }]

@@ -40,3 +40,36 @@ minimum_interval_milliseconds = 200
 hand_tenths = 18
 spear_tenths = 22
 bow_tenths = 60
+
+
+[recovery]
+pulse_milliseconds = 1000
+equipment_every_pulses = 7
+potion_pulse_percent = 30
+
+[recovery.resources]
+every_pulses = 3
+mana_per_mille = 37
+ag_safe_base = 5
+ag_open_base = 2
+ag_knight_percent = 5
+ag_other_percent = 3
+
+[recovery.rest]
+every_pulses = 5
+percent = 3
+
+[recovery.potions]
+apple = { resource = "life", flat = 50, per_level = 2, percent = 10 }
+small_healing_potion = { resource = "life", flat = 100, per_level = 2, percent = 20 }
+small_healing_potion_11 = { resource = "life", flat = 100, per_level = 2, percent = 20 }
+healing_potion = { resource = "life", flat = 200, per_level = 2, percent = 30 }
+healing_potion_11 = { resource = "life", flat = 200, per_level = 2, percent = 30 }
+large_healing_potion = { resource = "life", flat = 300, per_level = 2, percent = 40 }
+large_healing_potion_11 = { resource = "life", flat = 300, per_level = 2, percent = 40 }
+small_mana_potion = { resource = "mana", flat = 100, per_level = 1, percent = 20 }
+small_mana_potion_11 = { resource = "mana", flat = 100, per_level = 1, percent = 20 }
+mana_potion = { resource = "mana", flat = 200, per_level = 1, percent = 30 }
+mana_potion_11 = { resource = "mana", flat = 200, per_level = 1, percent = 30 }
+large_mana_potion = { resource = "mana", flat = 300, per_level = 1, percent = 40 }
+large_mana_potion_11 = { resource = "mana", flat = 300, per_level = 1, percent = 40 }

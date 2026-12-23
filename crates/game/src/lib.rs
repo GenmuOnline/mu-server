@@ -1,6 +1,7 @@
 //! Terrain, movement, visibility, combat and item placement without I/O.
 #![deny(missing_docs)]
 
+pub mod ammunition;
 mod attack_reach;
 mod attack_speed;
 mod attributes;
@@ -13,6 +14,7 @@ pub mod inventory;
 pub mod items;
 mod monster;
 mod npc;
+pub mod recovery;
 pub mod shop;
 mod terrain;
 pub mod trade;

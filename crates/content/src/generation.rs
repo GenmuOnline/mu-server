@@ -14,7 +14,8 @@ use crate::classes::{self, ClassContent, ClassData, ClassOverride};
 use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
 use crate::profile::{
-    self, AttackReachLayer, AttackSpeedLayer, GameRuleLayers, GameRules, LootLayer, MonsterLayer, RewardLayer, Table,
+    self, AttackReachLayer, AttackSpeedLayer, GameRuleLayers, GameRules, LootLayer, MonsterLayer, RecoveryLayer,
+    RewardLayer, Table,
 };
 use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
@@ -75,6 +76,7 @@ struct Manifest {
     monsters: Option<Table<MonsterLayer>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
+    recovery: Option<Table<RecoveryLayer>>,
 }
 
 #[derive(Deserialize)]
@@ -93,6 +95,7 @@ struct ServerSettings {
     monsters: Option<Table<MonsterLayer>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
+    recovery: Option<Table<RecoveryLayer>>,
     step_milliseconds: Option<Spanned<u64>>,
     walk_receive_milliseconds: Option<u64>,
     visibility_update: Option<VisibilitySetting>,
@@ -151,6 +154,7 @@ pub fn load_for_database(
     rules.apply_monsters(&source, manifest.monsters)?;
     rules.apply_attack_speed(&source, manifest.attack_speed)?;
     rules.apply_attack_reach(manifest.attack_reach);
+    rules.apply_recovery(&source, manifest.recovery, &items)?;
     rules.apply_profile(&game_profile_source, &items)?;
     let settings = settings
         .map(|path| ServerSettings::load(path, &mut rules, &items))
@@ -188,6 +192,7 @@ impl ServerSettings {
         rules.apply_attack_speed(&source, settings.attack_speed.take())?;
         rules.apply_attack_reach(settings.attack_reach.take());
         rules.apply_monsters(&source, settings.monsters.take())?;
+        rules.apply_recovery(&source, settings.recovery.take(), items)?;
         Ok((source, settings))
     }
 }
@@ -299,6 +304,7 @@ fn season_one_has_neutral_rates_and_group_loot_before_any_overrides() -> Result<
     let mut layers = GameRuleLayers::default();
     layers.apply(&source, manifest.rewards, manifest.loot, &catalog)?;
     layers.apply_monsters(&source, manifest.monsters)?;
+    layers.apply_recovery(&source, manifest.recovery, &catalog)?;
     let rules = layers.resolve(&source, &catalog)?;
 
     let rates = rules.rewards;
