@@ -15,8 +15,6 @@ pub struct TeleportOrder {
     pub to: Cell,
     /// Longest allowed jump along each axis.
     pub reach: u8,
-    /// Whether the character holds the skill.
-    pub skill_known: bool,
 }
 
 /// Why a character stays where it is.
@@ -28,9 +26,6 @@ pub enum TeleportRefusal {
     /// The character is dead.
     #[error("a dead character cannot teleport")]
     Dead,
-    /// The character does not hold the skill.
-    #[error("the character does not know the skill")]
-    UnknownSkill,
     /// The character stands in a safe zone.
     #[error("cannot teleport out of a safe zone")]
     FromSafeZone,
@@ -43,7 +38,7 @@ pub enum TeleportRefusal {
 }
 
 impl World {
-    /// Moves a player within its map; only what enters or leaves a view is reported, plus the new cell.
+    /// Moves a player within its map; views report only changes, and observers who keep it see it again.
     pub fn teleport(
         &mut self,
         player: PlayerId,
@@ -66,8 +61,6 @@ impl Map {
         let player = self.players.get(id).ok_or(TeleportRefusal::UnknownPlayer)?;
         if player.fallen {
             Err(TeleportRefusal::Dead)
-        } else if !order.skill_known {
-            Err(TeleportRefusal::UnknownSkill)
         } else if self.rules.terrain.is_safe(player.cell) {
             Err(TeleportRefusal::FromSafeZone)
         } else if !player.cell.within(order.to, order.reach) {
@@ -89,9 +82,13 @@ impl Map {
         let holders = self.player_observers(id, from);
         self.move_cell(id, from, to);
         self.update_visibility(&[(id, from)], BTreeSet::new(), facts);
-        // Those who keep the traveller on screen only learn the new cell from a fresh sighting.
+        // Those who keep the traveller on screen learn the new cell from a removal and a fresh sighting.
         for observer in holders {
             if self.players[observer].view.contains(Subject::Player(id)) {
+                facts.push(Fact::Disappeared {
+                    to: observer,
+                    who: vec![id],
+                });
                 self.admit_player(observer, id, facts);
             }
         }

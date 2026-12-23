@@ -597,7 +597,7 @@ impl Map {
             if !self.players[observer].view.contains(Subject::Player(id)) {
                 continue;
             }
-            // A teleport resets the sprite, but an observer of both cells keeps the slot.
+            // A relocation resets the sprite, but an observer of both cells keeps the slot.
             if local.is_some_and(|at| self.players[observer].cell.within(at, self.rules.view_cells)) {
                 facts.push(Fact::Disappeared {
                     to: observer,

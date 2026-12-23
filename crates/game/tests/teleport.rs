@@ -1,11 +1,12 @@
 //! The jump of a character within its map, as players see it.
 
 use std::collections::BTreeMap;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use game::{
-    Arrival, Cell, ClassKey, Direction, Fact, MapNumber, MapRules, Path, PlayerId, Sighting, TeleportOrder,
-    TeleportRefusal, Terrain, World,
+    Arrival, Attribute, Cell, ClassKey, Dice, Direction, Fact, MapNumber, MapRules, MonsterKind, Npc, NpcKind, Path,
+    PlayerId, Sighting, Spawn, SpawnFacing, TeleportOrder, TeleportRefusal, Terrain, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -58,12 +59,111 @@ fn sighting(player: PlayerId, name: &str, at: Cell) -> Sighting {
     }
 }
 
-fn to(at: Cell) -> TeleportOrder {
-    TeleportOrder {
-        to: at,
-        reach: REACH,
-        skill_known: true,
+struct NoRolls;
+
+impl Dice for NoRolls {
+    fn roll(&mut self, sides: NonZeroU32) -> u32 {
+        panic!("unexpected roll with {sides} sides");
     }
+}
+
+const LOST: Cell = cell(91, 100);
+const NEAR: Cell = cell(99, 100);
+const FOUND: Cell = cell(117, 100);
+
+struct Furniture {
+    near_npc: u16,
+    lost_npc: u16,
+    found_npc: u16,
+    lost_monster: u16,
+    lost_item: u16,
+}
+
+fn npc(at: Cell) -> Npc {
+    Npc {
+        key: "vault".into(),
+        kind: NpcKind::Vault,
+        map: MAP,
+        cell: at,
+        facing: Direction::South,
+        class: 240,
+        interaction_range: 5,
+    }
+}
+
+fn dragon_at(at: Cell) -> Spawn {
+    Spawn {
+        id: None,
+        monster: "dragon".into(),
+        map: MAP,
+        start: at,
+        end: at,
+        distance: 0,
+        facing: SpawnFacing::from(0),
+        count: NonZeroU16::MIN,
+        life: None,
+        respawn: None,
+    }
+}
+
+fn dragon() -> MonsterKind {
+    MonsterKind {
+        key: "dragon".into(),
+        number: 2,
+        attribute: Attribute(0),
+        level: 1,
+        life: NonZeroU32::MIN,
+        min_damage: 1,
+        max_damage: 1,
+        defense: 0,
+        magic_defense: 0,
+        accuracy: 1,
+        evasion: 1,
+        move_range: 0,
+        attack_type: 0,
+        attack_range: 1,
+        view_range: 1,
+        move_interval: Duration::from_secs(1),
+        attack_interval: Duration::from_secs(1),
+        respawn: Duration::from_secs(10),
+        item_rate: NonZeroU32::MIN,
+        money_rate: NonZeroU32::MIN,
+        max_item_level: 0,
+        skill: 0,
+        resistances: [0; 4],
+    }
+}
+
+fn drop_item(world: &mut World, owner: PlayerId, item: u128, at: Cell) -> u16 {
+    let Some(reservation) = world.reserve_ground_drop(owner, item, at) else {
+        panic!("could not reserve a drop at {at:?}");
+    };
+    assert!(world.confirm_ground_drop(reservation, &mut Vec::new()));
+    reservation.key
+}
+
+/// A wizard with an NPC beside them, and an NPC, a monster and an item behind and ahead.
+fn furnished_world() -> (World, PlayerId, Furniture) {
+    let mut world = world(&[]);
+    assert!(world.set_npcs(vec![npc(NEAR), npc(LOST), npc(FOUND)]));
+    let spawns = [dragon_at(LOST), dragon_at(FOUND)];
+    assert_eq!(world.set_monsters(&[dragon()], &spawns, &mut NoRolls), Ok(Vec::new()));
+    let wizard = enter(&mut world, "wizard", START);
+    let lost_monster = world.monster_sightings(wizard)[0].index;
+    let lost_item = drop_item(&mut world, wizard, 1, LOST);
+    drop_item(&mut world, wizard, 2, FOUND);
+    let furniture = Furniture {
+        near_npc: 1,
+        lost_npc: 2,
+        found_npc: 3,
+        lost_monster,
+        lost_item,
+    };
+    (world, wizard, furniture)
+}
+
+fn to(at: Cell) -> TeleportOrder {
+    TeleportOrder { to: at, reach: REACH }
 }
 
 fn assert_refused(world: &mut World, player: PlayerId, order: TeleportOrder, refusal: TeleportRefusal) {
@@ -91,7 +191,7 @@ fn a_teleport_nine_cells_away_is_refused() {
     let mut world = world(&[]);
     let wizard = enter(&mut world, "wizard", START);
 
-    for destination in [cell(109, 100), cell(100, 91)] {
+    for destination in [cell(109, 100), cell(91, 100), cell(100, 109), cell(100, 91)] {
         assert_refused(&mut world, wizard, to(destination), TeleportRefusal::OutOfReach);
     }
 }
@@ -116,24 +216,31 @@ fn a_teleport_out_of_a_safe_zone_is_refused() {
 }
 
 #[test]
+fn a_teleport_out_of_an_occupied_origin_is_allowed() {
+    let mut world = world(&[(START, 0x02)]);
+    let wizard = enter(&mut world, "wizard", START);
+
+    assert_eq!(world.teleport(wizard, to(cell(104, 100)), &mut Vec::new()), Ok(()));
+}
+
+#[test]
+fn a_teleport_may_land_where_another_player_stands() {
+    let mut world = world(&[]);
+    let wizard = enter(&mut world, "wizard", START);
+    let other = enter(&mut world, "other", cell(104, 100));
+
+    assert_eq!(world.teleport(wizard, to(cell(104, 100)), &mut Vec::new()), Ok(()));
+
+    assert_eq!(world.where_is(wizard), world.where_is(other));
+}
+
+#[test]
 fn a_dead_character_does_not_teleport() {
     let mut world = world(&[]);
     let wizard = enter(&mut world, "wizard", START);
     world.set_fallen(wizard, true);
 
     assert_refused(&mut world, wizard, to(cell(104, 100)), TeleportRefusal::Dead);
-}
-
-#[test]
-fn a_character_without_the_skill_does_not_teleport() {
-    let mut world = world(&[]);
-    let wizard = enter(&mut world, "wizard", START);
-    let order = TeleportOrder {
-        skill_known: false,
-        ..to(cell(104, 100))
-    };
-
-    assert_refused(&mut world, wizard, order, TeleportRefusal::UnknownSkill);
 }
 
 #[test]
@@ -145,8 +252,14 @@ fn a_character_who_left_does_not_teleport() {
     assert_refused(&mut world, wizard, to(cell(104, 100)), TeleportRefusal::UnknownPlayer);
 }
 
+fn told(facts: &[Fact], player: PlayerId) -> Vec<Fact> {
+    let addressed =
+        |fact: &&Fact| matches!(fact, Fact::Appeared { to, .. } | Fact::Disappeared { to, .. } if *to == player);
+    facts.iter().filter(addressed).cloned().collect()
+}
+
 #[test]
-fn a_teleport_keeps_the_view() {
+fn a_teleport_tells_each_player_only_what_changed_for_them() {
     let mut world = world(&[]);
     let wizard = enter(&mut world, "wizard", START);
     let kept = enter(&mut world, "kept", cell(103, 100));
@@ -157,47 +270,78 @@ fn a_teleport_keeps_the_view() {
 
     assert_eq!(world.teleport(wizard, to(destination), &mut facts), Ok(()));
 
+    let gone = |to, who| Fact::Disappeared { to, who: vec![who] };
+    let seen = |to, who| Fact::Appeared { to, who: vec![who] };
     let arrived = sighting(wizard, "wizard", destination);
+    let found_there = sighting(found, "found", cell(118, 100));
+    assert_eq!(told(&facts, wizard), [gone(wizard, lost), seen(wizard, found_there)]);
+    assert_eq!(told(&facts, kept), [gone(kept, wizard), seen(kept, arrived.clone())]);
+    assert_eq!(told(&facts, lost), [gone(lost, wizard)]);
+    assert_eq!(told(&facts, found), [seen(found, arrived)]);
+    assert_eq!(facts.len(), 6, "{facts:?}");
+}
+
+#[test]
+fn a_teleport_keeps_the_monsters_npcs_and_items_still_in_view() {
+    let (mut world, wizard, cast) = furnished_world();
+    let mut facts = Vec::new();
+
+    assert_eq!(world.teleport(wizard, to(cell(108, 100)), &mut facts), Ok(()));
+
     let expected = [
-        Fact::Disappeared {
-            to: lost,
-            who: vec![wizard],
-        },
-        Fact::Disappeared {
+        Fact::NpcRangeLost {
             to: wizard,
-            who: vec![lost],
+            keys: vec![cast.near_npc],
         },
-        Fact::Appeared {
-            to: found,
-            who: vec![arrived.clone()],
-        },
-        Fact::Appeared {
+        Fact::NpcsDisappeared {
             to: wizard,
-            who: vec![sighting(found, "found", cell(118, 100))],
+            keys: vec![cast.lost_npc],
         },
-        Fact::Appeared {
-            to: kept,
-            who: vec![arrived],
+        Fact::MonstersDisappeared {
+            to: wizard,
+            keys: vec![cast.lost_monster],
+        },
+        Fact::GroundDisappeared {
+            to: wizard,
+            keys: vec![cast.lost_item],
+        },
+        Fact::NpcsAppeared {
+            to: wizard,
+            npcs: vec![cast.found_npc],
         },
     ];
-    assert_eq!(facts.len(), expected.len(), "{facts:?}");
-    for fact in expected {
-        assert!(facts.contains(&fact), "missing {fact:?} in {facts:?}");
+    for fact in &expected {
+        assert!(facts.contains(fact), "missing {fact:?} in {facts:?}");
     }
+    assert!(facts.iter().any(|fact| matches!(fact,
+        Fact::MonstersAppeared { monsters, .. } if monsters.len() == 1 && monsters[0].cell == FOUND)));
+    assert!(facts.iter().any(|fact| matches!(fact,
+        Fact::GroundAppeared { items, new: false, .. } if items.len() == 1 && items[0].cell == FOUND)));
+    assert_eq!(facts.len(), expected.len() + 2, "{facts:?}");
 }
 
 #[test]
 fn a_teleport_drops_the_walk_in_progress() {
     let mut world = world(&[]);
     let wizard = enter(&mut world, "wizard", START);
+    let witness = enter(&mut world, "witness", cell(102, 100));
     let path = Path {
         from: START,
         steps: vec![Direction::South; 3],
         facing: Direction::South,
     };
     world.walk(wizard, path, Duration::ZERO, &mut Vec::new());
+    assert!(world.is_walking(wizard));
+    let destination = cell(104, 100);
+    let mut facts = Vec::new();
 
-    assert_eq!(world.teleport(wizard, to(cell(104, 100)), &mut Vec::new()), Ok(()));
+    assert_eq!(world.teleport(wizard, to(destination), &mut facts), Ok(()));
+    world.advance(Duration::from_secs(1), &mut NoRolls, &mut facts);
 
-    assert!(!world.is_walking(wizard));
+    assert_eq!(world.where_is(wizard), Some((MAP, destination)));
+    let arrived = Fact::Appeared {
+        to: witness,
+        who: vec![sighting(wizard, "wizard", destination)],
+    };
+    assert!(facts.contains(&arrived), "{facts:?}");
 }
