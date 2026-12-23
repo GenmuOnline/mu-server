@@ -8,6 +8,7 @@ mod attributes;
 mod cell;
 mod combat;
 mod death;
+mod decimal;
 mod dice;
 pub mod durability;
 pub mod engagement;
@@ -40,6 +41,7 @@ pub use death::{
     DeathRules, ExperienceBand, ItemDrop, LevelTier, LevelTiers, PenaltyReply, PenaltySettlement, RankPenalty,
     Reputation, RespawnArea,
 };
+pub use decimal::ExactDecimal;
 pub use dice::Dice;
 pub use experience::experience_to_leave;
 pub use experience_proposal::{ExperienceProposal, ExperienceShare};
