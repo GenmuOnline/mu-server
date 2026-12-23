@@ -9,6 +9,7 @@ mod monsters;
 mod npcs;
 mod population;
 mod profile;
+mod requirements;
 mod shops;
 mod skills;
 mod spawns;

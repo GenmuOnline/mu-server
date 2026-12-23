@@ -1,4 +1,5 @@
 # Values from the 1.02i skill table of the Muserver 1.2i 2020 package, only the skills in use so far.
+# A class entry marked `promoted` needs the evolved class: a 2 in the table's class column.
 places = 20
 
 [[skill]]
@@ -9,7 +10,7 @@ damage = 8
 mana = 3
 ag = 0
 range = 6
-classes = ["dark_wizard", "magic_gladiator"]
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
 effect = "targeted"
 
 [[skill]]
@@ -20,7 +21,7 @@ damage = 3
 mana = 1
 ag = 0
 range = 6
-classes = ["dark_wizard"]
+classes = [{ key = "dark_wizard" }]
 effect = "targeted"
 
 [[skill]]
@@ -31,5 +32,5 @@ damage = 0
 mana = 5
 ag = 0
 range = 6
-classes = ["fairy_elf"]
+classes = [{ key = "fairy_elf" }]
 effect = "area"
