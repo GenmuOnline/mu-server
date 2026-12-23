@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use game::ClassKey;
 use game::inventory::equipment::EquipmentItem;
 use game::items::{ClassRequirement, ItemDefinition, ItemInstance, ItemKey, OptionKind};
-use game::skills::{Restored, SkillBook, SkillCatalog, SkillChange, SkillEffect, SkillKind, SkillPlace, worn_skills};
+use game::skills::{
+    Restored, SkillBook, SkillCatalog, SkillCatalogError, SkillChange, SkillEffect, SkillKind, SkillPlace, worn_skills,
+};
 
 const ENERGY_BALL: u8 = 17;
 const CYCLONE: u8 = 22;
@@ -116,8 +118,14 @@ fn equipment_cannot_give_a_skill_the_class_cannot_hold() {
 fn a_skill_number_or_key_cannot_repeat_in_the_catalog() {
     let mut catalog = SkillCatalog::default();
     catalog.insert(kind("energy_ball", ENERGY_BALL)).unwrap();
-    assert!(catalog.insert(kind("other", ENERGY_BALL)).is_err());
-    assert!(catalog.insert(kind("energy_ball", 4)).is_err());
+    assert_eq!(
+        catalog.insert(kind("other", ENERGY_BALL)),
+        Err(SkillCatalogError::DuplicateNumber(ENERGY_BALL))
+    );
+    assert_eq!(
+        catalog.insert(kind("energy_ball", 4)),
+        Err(SkillCatalogError::DuplicateKey("energy_ball".to_owned()))
+    );
 }
 
 #[test]
