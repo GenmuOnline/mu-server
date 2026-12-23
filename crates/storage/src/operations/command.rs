@@ -13,6 +13,7 @@ pub(super) fn owners(operation: &InventoryOperation) -> Vec<i64> {
             InventoryChange::Create { character, .. } => owners.push(character.0),
             InventoryChange::Destroy { at, .. } => owners.push(at.character.0),
             InventoryChange::Modify(modification) => owners.push(modification.at.character.0),
+            InventoryChange::LearnSkill { character, .. } => owners.push(character.0),
             InventoryChange::SetZen(balance) => owners.push(balance.character.0),
             InventoryChange::SetVaultZen(change) => owners.push(change.character.0),
         }
@@ -87,6 +88,11 @@ fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), 
             command.extend(balance.balance.to_be_bytes());
         }
         InventoryChange::SetVaultZen(change) => vault_zen::encode(command, change)?,
+        InventoryChange::LearnSkill { character, skill } => {
+            command.push(9);
+            command.extend(character.0.to_be_bytes());
+            command.extend([skill.number, skill.position, skill.level]);
+        }
     }
     Ok(())
 }

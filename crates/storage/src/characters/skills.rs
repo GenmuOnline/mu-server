@@ -1,8 +1,11 @@
+use std::collections::BTreeSet;
+
 use sqlx::PgConnection;
 
 use super::{CharacterId, read_integer};
 use crate::database::Database;
 use crate::error::{StorageError, classify};
+use crate::{InventoryChange, InventoryOperation, ItemId, ItemPosition, OperationId};
 
 /// A learned skill as it is saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +35,75 @@ pub(super) async fn grant_starting_skills(
     .execute(connection)
     .await
     .map_err(|error| classify("grant_starting_skills", &error))?;
+    Ok(())
+}
+
+impl InventoryOperation {
+    /// Spends the item that teaches a skill and saves the skill, both or neither.
+    pub fn learn_from_item(id: OperationId, item: ItemId, at: ItemPosition, skill: StoredSkill) -> Self {
+        Self {
+            id,
+            changes: vec![
+                InventoryChange::Destroy { id: item, at },
+                InventoryChange::LearnSkill {
+                    character: at.character,
+                    skill,
+                },
+            ],
+        }
+    }
+}
+
+/// Whether one command teaches a character more than once, which its free-place check cannot see.
+pub(crate) fn repeats_student(changes: &[InventoryChange]) -> bool {
+    let mut students = BTreeSet::new();
+    changes
+        .iter()
+        .any(|change| matches!(change, InventoryChange::LearnSkill { character, .. } if !students.insert(character.0)))
+}
+
+/// Whether every skill to learn is still unknown and its place empty.
+pub(crate) async fn places_free(
+    connection: &mut PgConnection,
+    changes: &[InventoryChange],
+) -> Result<bool, StorageError> {
+    for change in changes {
+        let InventoryChange::LearnSkill { character, skill } = change else {
+            continue;
+        };
+        let taken = sqlx::query_scalar!(
+            r#"SELECT EXISTS (
+                   SELECT 1 FROM character_skills WHERE character_id = $1 AND (skill_number = $2 OR position = $3)
+               ) AS "taken!""#,
+            character.0,
+            i16::from(skill.number),
+            i16::from(skill.position),
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(|error| classify("check_skill_place", &error))?;
+        if taken {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(crate) async fn insert_skill(
+    connection: &mut PgConnection,
+    character: CharacterId,
+    skill: StoredSkill,
+) -> Result<(), StorageError> {
+    sqlx::query!(
+        "INSERT INTO character_skills (character_id, skill_number, position, level) VALUES ($1, $2, $3, $4)",
+        character.0,
+        i16::from(skill.number),
+        i16::from(skill.position),
+        i16::from(skill.level),
+    )
+    .execute(connection)
+    .await
+    .map_err(|error| classify("insert_skill", &error))?;
     Ok(())
 }
 
@@ -122,3 +194,6 @@ impl Database {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests;
