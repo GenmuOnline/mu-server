@@ -1,10 +1,16 @@
 //! The combat values of a playing character, derived from one calculation.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use game::CombatAttributes;
+use game::recovery::{Amount, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, Surroundings, Vitals};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{Life, Mana};
 
+#[cfg(test)]
+mod recovery_tests;
 #[cfg(test)]
 mod tests;
 
@@ -13,22 +19,61 @@ const MAXIMUM: u8 = 0xfe;
 const CURRENT: u8 = 0xff;
 
 /// Attributes of the worn equipment and the life, mana and AG the character has now.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct PlayerCombat {
     attributes: CombatAttributes,
-    life: f32,
-    mana: f32,
-    ag: u32,
+    /// Counts the changes of `attributes`, so that values kept aside can be told apart.
+    revision: u64,
+    resources: Resources,
+    /// Maximums of the same character without equipment, which potions and pools tell apart.
+    base_life: f32,
+    base_mana: f32,
+    base_ag: u32,
+    knight: bool,
+    rules: Option<Arc<RecoveryRules>>,
+}
+
+/// The only copy of what the character has, with or without a running recovery clock.
+#[derive(Debug, Clone)]
+enum Resources {
+    Still(Vitals),
+    Recovering(Recovery),
 }
 
 impl PlayerCombat {
     /// Entry keeps the saved life and mana within the maximums and fills half of the AG.
     pub(crate) fn entering(attributes: CombatAttributes, life: f32, mana: f32) -> Self {
+        let vitals = Vitals {
+            life: Amount::from_single(life.max(1.0).min(attributes.max_health)),
+            mana: Amount::from_single(mana.max(1.0).min(attributes.max_mana)),
+            ag: Amount::from_units(attributes.max_ag / 2),
+        };
         Self {
-            life: life.max(1.0).min(attributes.max_health),
-            mana: mana.max(1.0).min(attributes.max_mana),
-            ag: attributes.max_ag / 2,
+            resources: Resources::Still(vitals),
+            base_life: attributes.max_health,
+            base_mana: attributes.max_mana,
+            base_ag: attributes.max_ag,
+            knight: false,
+            rules: None,
+            revision: 0,
             attributes,
+        }
+    }
+
+    /// Adds the world's recovery numbers; `base` is the same character without equipment.
+    pub(crate) fn recovering(mut self, rules: Arc<RecoveryRules>, base: &CombatAttributes, knight: bool) -> Self {
+        self.base_life = base.max_health;
+        self.base_mana = base.max_mana;
+        self.base_ag = base.max_ag;
+        self.knight = knight;
+        self.rules = Some(rules);
+        self
+    }
+
+    /// Starts the recovery clock on entering the world, so that earlier time gives nothing.
+    pub(crate) fn start_clock(&mut self, now: Duration) {
+        if let (Resources::Still(vitals), Some(rules)) = (&self.resources, &self.rules) {
+            self.resources = Resources::Recovering(Recovery::new(*vitals, now, rules));
         }
     }
 
@@ -37,33 +82,44 @@ impl PlayerCombat {
         &self.attributes
     }
 
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Current life.
     pub fn life(&self) -> f32 {
-        self.life
+        self.vitals().life.to_single()
     }
 
     /// Current mana.
     pub fn mana(&self) -> f32 {
-        self.mana
+        self.vitals().mana.to_single()
     }
 
     /// Current AG.
     pub fn ag(&self) -> u32 {
-        self.ag
+        self.vitals().ag.units()
     }
 
-    /// Takes a blow's damage, never below zero, and says whether no life is left.
-    pub(crate) fn hurt(&mut self, damage: u32) -> bool {
-        let damage = f32::from(u16::try_from(damage).unwrap_or(u16::MAX));
-        self.life = (self.life - damage).max(0.0);
-        self.life <= 0.0
+    /// Lowers life and reports whether nothing is left.
+    pub(crate) fn hurt(&mut self, amount: u32) -> bool {
+        let amount = u16::try_from(amount).unwrap_or(u16::MAX);
+        let mut vitals = self.vitals();
+        let left = vitals.life.to_single() - f32::from(amount);
+        vitals.life = if left < 1.0 {
+            Amount::default()
+        } else {
+            Amount::from_single(left)
+        };
+        self.put(vitals);
+        vitals.life == Amount::default()
     }
 
     /// The current life as the client is told it.
     pub(crate) fn life_packet(&self) -> Result<Packet, WriteError> {
         Life {
             slot: CURRENT,
-            amount: resource_word(self.life),
+            amount: resource_word(self.life()),
         }
         .write()
     }
@@ -71,11 +127,84 @@ impl PlayerCombat {
     /// Takes the attributes of new equipment and returns what the client has to be told.
     pub(crate) fn refit(&mut self, attributes: CombatAttributes) -> Result<Vec<Packet>, WriteError> {
         let before = Shown::of(self);
+        if self.attributes != attributes {
+            self.revision = self.revision.wrapping_add(1);
+        }
         self.attributes = attributes;
-        self.life = self.life.min(attributes.max_health);
-        self.mana = self.mana.min(attributes.max_mana);
-        self.ag = self.ag.min(attributes.max_ag);
+        let mut vitals = self.vitals();
+        vitals.life = vitals.life.min(Amount::from_single(attributes.max_health));
+        vitals.mana = vitals.mana.min(Amount::from_single(attributes.max_mana));
+        vitals.ag = vitals.ag.min(Amount::from_units(attributes.max_ag));
+        self.put(vitals);
         Shown::of(self).changes_since(before)
+    }
+
+    /// Applies every recovery pulse due by `now` and returns what changed for the client.
+    pub(crate) fn advance(&mut self, now: Duration, safe_zone: bool) -> Result<Vec<Packet>, WriteError> {
+        let before = Shown::of(self);
+        let maxima = self.maxima();
+        let surroundings = Surroundings {
+            safe_zone,
+            knight: self.knight,
+            // Sitting and recovery options of equipment are not known to the server yet.
+            posture: Posture::Standing { equipment_percent: 0 },
+        };
+        if let (Resources::Recovering(recovery), Some(rules)) = (&mut self.resources, &self.rules) {
+            recovery.advance(now, maxima, surroundings, rules);
+        }
+        Shown::of(self).changes_since(before)
+    }
+
+    /// Gives a spent potion to a living character. Mana is always told, as the original does.
+    pub(crate) fn drink(&mut self, potion: Potion, level: u16) -> Result<Vec<Packet>, WriteError> {
+        let maxima = self.maxima();
+        let Resources::Recovering(recovery) = &mut self.resources else {
+            return Ok(Vec::new());
+        };
+        if recovery.vitals().life == Amount::default() {
+            return Ok(Vec::new());
+        }
+        recovery.drink(potion, level, maxima);
+        match potion {
+            Potion::Life { .. } => Ok(Vec::new()),
+            Potion::Mana { .. } => {
+                let shown = Shown::of(self);
+                Ok(vec![
+                    Mana {
+                        kind: CURRENT,
+                        mana: shown.mana,
+                        ag: shown.ag,
+                    }
+                    .write()?,
+                ])
+            }
+        }
+    }
+
+    fn vitals(&self) -> Vitals {
+        match &self.resources {
+            Resources::Still(vitals) => *vitals,
+            Resources::Recovering(recovery) => recovery.vitals(),
+        }
+    }
+
+    fn put(&mut self, vitals: Vitals) {
+        match &mut self.resources {
+            Resources::Still(still) => *still = vitals,
+            Resources::Recovering(recovery) => {
+                recovery.set_life(vitals.life);
+                recovery.set_mana(vitals.mana);
+                recovery.set_ag(vitals.ag);
+            }
+        }
+    }
+
+    fn maxima(&self) -> Maxima {
+        Maxima {
+            life: Pool::from_total(self.base_life, self.attributes.max_health),
+            mana: Pool::from_total(self.base_mana, self.attributes.max_mana),
+            ag: Pool::whole(self.base_ag, self.attributes.max_ag.saturating_sub(self.base_ag)),
+        }
     }
 }
 
@@ -96,9 +225,9 @@ impl Shown {
             max_life: resource_word(combat.attributes.max_health),
             max_mana: resource_word(combat.attributes.max_mana),
             max_ag: ag_word(combat.attributes.max_ag),
-            life: resource_word(combat.life),
-            mana: resource_word(combat.mana),
-            ag: ag_word(combat.ag),
+            life: resource_word(combat.life()),
+            mana: resource_word(combat.mana()),
+            ag: ag_word(combat.ag()),
         }
     }
 

@@ -34,7 +34,8 @@ async fn shop_visibility_interaction_and_admitted_movement(pool: PgPool) {
     assert_eq!(
         appearance.as_bytes(),
         [
-            0xc2, 0, 21, 0x13, 1, 0, 1, 0, 251, 0, 0, 0, 0, 116, 141, 116, 141, 0x30, 0, 0, 0
+            0xc2, 0, 37, 0x13, 2, 0, 1, 0, 251, 0, 0, 0, 0, 116, 141, 116, 141, 0x30, 0, 0, 0, 0, 7, 0, 255, 0, 0, 0,
+            0, 123, 133, 123, 133, 0x10, 0, 0, 0
         ]
     );
     talk(&mut player, 2).await;
@@ -431,7 +432,7 @@ async fn an_uncertain_purchase_waits_for_its_receipt_before_replying(pool: PgPoo
         .execute(&pool)
         .await
         .unwrap();
-    let world = start(&pool, "shop-uncertain", "", |config| config).await;
+    let world = start(&pool, "shop-uncertain", "", crate::support::delay_resources).await;
     let mut player = Player::login(&world, "Player", false).await;
     player.enter("Knight", [116, 141]).await;
     player.client.receive().await;
@@ -554,4 +555,50 @@ async fn a_large_balance_is_saturated_in_the_purchase_reply(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(balance, 4_999_999_760);
+}
+#[sqlx::test]
+async fn purchased_potions_keep_the_displayed_level_and_count_after_reentry(pool: PgPool) {
+    seed(&pool, "Player", "Knight", [127, 86]).await;
+    sqlx::query("UPDATE characters SET zen = 200000 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let world = start(&pool, "potion-reentry", "", |config| config).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    player.enter("Knight", [127, 86]).await;
+    let visible = player.client.receive().await;
+    assert_eq!(visible.code(), 0x13);
+    let vendor = visible.as_bytes()[5..]
+        .chunks_exact(16)
+        .find(|npc| npc[2..4] == [0, 253])
+        .expect("Potion Girl at her shop in Lorencia");
+    talk(&mut player, u16::from_be_bytes([vendor[0], vendor[1]])).await;
+    shop_window(&mut player).await;
+    let stock = player.client.receive().await;
+    assert_eq!(stock.code(), 0x31);
+    let potion = [3, 11 << 3, 255, 0, 0, 14 << 4, 0];
+    assert!(
+        stock.as_bytes()[6..]
+            .chunks_exact(8)
+            .any(|row| row[0] == 12 && row[1..] == potion)
+    );
+    player.client.send(Packet::encrypted_short(0x32, &[12]).unwrap()).await;
+    assert_eq!(player.client.receive().await.code(), 0x22);
+    let purchase = player.client.receive().await;
+    assert_eq!(&purchase.as_bytes()[..4], &[0xc1, 11, 0x32, 12]);
+    assert_eq!(&purchase.as_bytes()[4..], &potion);
+    drop(player);
+    let mut returned = Player::login(&world, "Player", false).await;
+    returned.select("Knight").await;
+    assert_eq!(returned.client.receive().await.code(), 0xf3);
+    let inventory = returned.client.receive().await;
+    assert_eq!(&inventory.as_bytes()[..7], &[0xc4, 0, 14, 0xf3, 0x10, 1, 12]);
+    assert_eq!(&inventory.as_bytes()[7..], &potion);
+    let saved: (i64, i32) = sqlx::query_as(
+        "SELECT c.zen, i.durability FROM characters c JOIN items i ON i.character_id = c.id WHERE c.name = 'Knight'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(saved, (8800, 255));
 }

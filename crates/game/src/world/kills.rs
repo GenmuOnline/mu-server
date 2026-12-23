@@ -6,6 +6,7 @@ use std::time::Duration;
 use thiserror::Error;
 
 use super::monsters::{Monster, birth_cell};
+use super::viewport::Subject;
 use super::{Map, MapNumber, MonsterId, MonsterSighting, PlayerId, World};
 use crate::monster::Moment;
 use crate::{Cell, Contribution, Dice, Fact};
@@ -156,6 +157,15 @@ impl World {
         let monster = map.monsters.get(&index)?.monster;
         let generation = self.monsters.get(monster)?.life.generation();
         Some(MonsterTarget { monster, generation })
+    }
+
+    /// The living monster with this number that the player has on screen, for costs paid before a swing.
+    pub fn living_monster_in_view(&self, player: PlayerId, index: u16) -> Option<MonsterTarget> {
+        let target = self.monster_at(player, index)?;
+        self.living(target)?;
+        let map = self.maps.get(self.player_maps.get(player)?)?;
+        let view = &map.players.get(player)?.view;
+        view.contains(Subject::Monster(index)).then_some(target)
     }
 
     /// The monster, only while it is still in the life the target names.

@@ -1,6 +1,7 @@
 mod attack_reach;
 mod attack_speed;
 mod loot;
+mod recovery;
 
 use std::fmt;
 use std::io;
@@ -10,6 +11,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use game::items::ItemCatalog;
+use game::recovery::RecoveryRules;
 use game::{LifecycleRules, MonsterRules};
 use serde::{Deserialize, Deserializer, de};
 use toml::Spanned;
@@ -23,6 +25,8 @@ pub(super) use attack_speed::AttackSpeedLayer;
 use loot::LootDraft;
 pub(super) use loot::LootLayer;
 pub use loot::{LootAccess, LootRule, LootRules};
+use recovery::RecoveryDraft;
+pub(super) use recovery::RecoveryLayer;
 
 const EXPERIENCE: &str = "rewards.experience.monster_multiplier";
 const COMMON_CHANCE: &str = "rewards.loot.monsters.common_chance_multiplier";
@@ -43,6 +47,8 @@ pub struct GameRules {
     pub attack_speed: Option<game::AttackSpeedRules>,
     /// How far each kind of weapon reaches; absent when no layer declares it.
     pub attack_reach: Option<game::AttackReachRules>,
+    /// Absent when no layer declares `[recovery]`.
+    pub recovery: Option<RecoveryRules>,
 }
 
 /// Overriding one reward leaves the other two rates unchanged.
@@ -84,6 +90,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Table<T> {
 struct Profile {
     rewards: Option<Table<RewardLayer>>,
     loot: Option<Table<LootLayer>>,
+    recovery: Option<Table<RecoveryLayer>>,
     monsters: Option<Table<MonsterLayer>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
@@ -175,6 +182,7 @@ pub(super) struct GameRuleLayers {
     common_chance: Option<RewardRate>,
     zen_amount: Option<RewardRate>,
     loot: LootDraft,
+    recovery: RecoveryDraft,
     monsters: MonsterDraft,
     attack_speed: AttackSpeedDraft,
     attack_reach: AttackReachDraft,
@@ -248,7 +256,20 @@ impl GameRuleLayers {
         self.apply_attack_speed(source, profile.attack_speed)?;
         self.apply_attack_reach(profile.attack_reach);
         self.apply_monsters(source, profile.monsters)?;
-        self.apply(source, profile.rewards, profile.loot, catalog)
+        self.apply(source, profile.rewards, profile.loot, catalog)?;
+        self.apply_recovery(source, profile.recovery, catalog)
+    }
+
+    pub(super) fn apply_recovery(
+        &mut self,
+        source: &Source,
+        layer: Option<Table<RecoveryLayer>>,
+        catalog: &ItemCatalog,
+    ) -> Result<(), ContentError> {
+        match layer {
+            Some(Table(layer)) => self.recovery.apply(source, layer, catalog),
+            None => Ok(()),
+        }
     }
 
     pub(super) fn apply_monsters(
@@ -352,6 +373,7 @@ impl GameRuleLayers {
             monster_lifecycle,
             attack_speed: self.attack_speed.resolve(profile)?,
             attack_reach: self.attack_reach.resolve(profile)?,
+            recovery: self.recovery.resolve(profile)?,
         })
     }
 }

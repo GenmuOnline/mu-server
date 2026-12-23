@@ -16,7 +16,7 @@ const SETTINGS: &str = "[registry]\nrenew_seconds = 1\nclose_after_seconds = 3\n
 async fn admissions_close_while_a_renewal_is_blocked_and_reopen_when_it_succeeds(pool: PgPool) {
     seed(&pool, "Playing", "Knight", OPEN_CELL).await;
     account(&pool, "Arriving").await;
-    let world = start(&pool, "blocked-renewal", SETTINGS, |config| config).await;
+    let world = start(&pool, "blocked-renewal", SETTINGS, crate::support::delay_resources).await;
     let mut player = Player::login(&world, "Playing", false).await;
     player.enter("Knight", OPEN_CELL).await;
     let mut waiting = greet(&world).await;

@@ -10,7 +10,7 @@ use tokio::sync::watch;
 use tokio::time::timeout;
 
 use super::reconcile::wait_for_session_lock;
-use super::reentry::{enter, select_knight, walk_east};
+use super::reentry::{enter, expect_lumen, select_knight, walk_east};
 use super::wire::Wire;
 use super::{
     Presence, Server, Simulation, WAIT, example, login, receive, send, start_with_admission, start_with_config,
@@ -36,6 +36,7 @@ async fn luau_travel_charges_the_selected_character_and_saves_its_destination(po
     return_to_selection(&mut traveler).await?;
     qualify_for_travel(&pool, 5000).await?;
     select_knight(&mut traveler).await?;
+    expect_lumen(&mut traveler).await;
 
     let chat = Packet::short(0x00, b"Imposter\0\0/warp 3\0unused")?;
     send(&mut traveler, chat).await;
@@ -103,6 +104,7 @@ async fn paid_travel_preserves_the_balance_and_destination_until_admission_reope
     return_to_selection(&mut traveler).await?;
     qualify_for_travel(&pool, 5000).await?;
     select_knight(&mut traveler).await?;
+    expect_lumen(&mut traveler).await;
 
     registry.send_modify(|row| row.is_accepting_players = false);
     command(&mut traveler, KNIGHT_SENDER, "/move noria").await?;
@@ -128,6 +130,7 @@ async fn paid_travel_checks_admission_again_after_waiting_for_the_database(pool:
     return_to_selection(&mut traveler).await?;
     qualify_for_travel(&pool, 5000).await?;
     select_knight(&mut traveler).await?;
+    expect_lumen(&mut traveler).await;
 
     let (lock, blocker) = lock_traveler(&pool).await?;
     command(&mut traveler, KNIGHT_SENDER, "/move noria").await?;
@@ -151,6 +154,7 @@ async fn luau_travel_uses_the_live_inventory_balance(pool: PgPool) -> TestResult
     return_to_selection(&mut traveler).await?;
     qualify_for_travel(&pool, 1000).await?;
     select_knight(&mut traveler).await?;
+    expect_lumen(&mut traveler).await;
 
     qualify_for_travel(&pool, 5000).await?;
     server.presence.set_live_zen_for_test(5000).await;
@@ -171,6 +175,7 @@ async fn paid_travel_saturates_the_displayed_zen_after_debiting_the_full_balance
     return_to_selection(&mut traveler).await?;
     qualify_for_travel(&pool, i64::from(u32::MAX) + 3000).await?;
     select_knight(&mut traveler).await?;
+    expect_lumen(&mut traveler).await;
 
     command(&mut traveler, KNIGHT_SENDER, "/move noria").await?;
     assert_eq!(receive(&mut traveler).await.as_bytes(), NORIA_MOVE);
@@ -198,6 +203,7 @@ async fn a_tcp_cut_during_a_blocked_payment_preserves_the_paid_destination_on_re
     return_to_selection(&mut traveler).await?;
     qualify_for_travel(&pool, 5000).await?;
     select_knight(&mut traveler).await?;
+    expect_lumen(&mut traveler).await;
     walk_east(&mut traveler).await?;
 
     let (lock, blocker) = lock_traveler(&pool).await?;
@@ -274,6 +280,7 @@ async fn start_moves_with_admission(
     registry: watch::Sender<Presence>,
 ) -> TestResult<(Server, Simulation, SocketAddr)> {
     let mut config = example()?;
+    super::delay_resource_updates(&mut config);
     config.client.text_encoding = TextEncoding::Utf8;
     config.world.max_players = 2.try_into()?;
     config.presence.leave_seconds = 1.try_into()?;
@@ -310,12 +317,18 @@ fn open_registry() -> watch::Sender<Presence> {
 
 async fn enter_target(address: SocketAddr) -> Result<Wire, protocol::PacketError> {
     let mut client = login(address, "Other", 1).await;
-    send(&mut client, Packet::short(0xf3, b"\x01Second\0\0\0\0\x10")?).await;
-    assert_eq!(&receive(&mut client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    create_target(&mut client).await?;
     send(&mut client, Packet::short(0xf3, b"\x03Second\0\0\0\0")?).await;
     assert_eq!(&receive(&mut client).await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&receive(&mut client).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    expect_lumen(&mut client).await;
     Ok(client)
+}
+
+async fn create_target(client: &mut Wire) -> Result<(), protocol::PacketError> {
+    send(client, Packet::short(0xf3, b"\x01Second\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    Ok(())
 }
 
 async fn seen_player(client: &mut Wire, name: &str) -> TestResult<u16> {

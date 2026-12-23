@@ -16,3 +16,54 @@ entries = [
   { slot = 0, item = "kris", raw_price = 245 },
   { slot = 1, item = "small_axe", raw_price = 84 },
 ]
+
+[[shop]]
+key = "lorencia_potions"
+entries = [
+  { slot = 0, item = "apple", raw_price = 20, durability = 1 },
+  { slot = 2, item = "small_healing_potion", raw_price = 83, durability = 1 },
+  { slot = 3, item = "healing_potion", raw_price = 333, durability = 1 },
+  { slot = 4, item = "large_healing_potion", raw_price = 750, durability = 1 },
+  { slot = 5, item = "small_mana_potion", raw_price = 83, durability = 1 },
+  { slot = 6, item = "mana_potion", raw_price = 333, durability = 1 },
+  { slot = 7, item = "large_mana_potion", raw_price = 750, durability = 1 },
+  { slot = 10, item = "small_healing_potion_11", raw_price = 21165, durability = 255 },
+  { slot = 11, item = "healing_potion_11", raw_price = 84915, durability = 255 },
+  { slot = 12, item = "large_healing_potion_11", raw_price = 191250, durability = 255 },
+  { slot = 13, item = "small_mana_potion_11", raw_price = 21165, durability = 255 },
+  { slot = 14, item = "mana_potion_11", raw_price = 84915, durability = 255 },
+  { slot = 15, item = "large_mana_potion_11", raw_price = 191250, durability = 255 },
+]
+
+[[shop]]
+key = "noria_craftsman"
+entries = [
+  { slot = 0, item = "apple", raw_price = 20, durability = 1 },
+  { slot = 2, item = "small_healing_potion_11", raw_price = 21165, durability = 255 },
+  { slot = 3, item = "healing_potion_11", raw_price = 84915, durability = 255 },
+  { slot = 4, item = "large_healing_potion_11", raw_price = 191250, durability = 255 },
+  { slot = 5, item = "small_mana_potion_11", raw_price = 21165, durability = 255 },
+  { slot = 6, item = "mana_potion_11", raw_price = 84915, durability = 255 },
+  { slot = 7, item = "large_mana_potion_11", raw_price = 191250, durability = 255 },
+  { slot = 15, item = "arrow_plus_4", raw_price = 70, durability = 255 },
+]
+
+[[shop]]
+key = "lorencia_bar"
+entries = [
+  { slot = 0, item = "apple", raw_price = 20, durability = 1 },
+  { slot = 2, item = "small_healing_potion", raw_price = 83, durability = 1 },
+  { slot = 3, item = "healing_potion", raw_price = 333, durability = 1 },
+  { slot = 4, item = "large_healing_potion", raw_price = 750, durability = 1 },
+  { slot = 5, item = "small_mana_potion", raw_price = 83, durability = 1 },
+  { slot = 6, item = "mana_potion", raw_price = 333, durability = 1 },
+  { slot = 7, item = "large_mana_potion", raw_price = 750, durability = 1 },
+  { slot = 10, item = "small_healing_potion_11", raw_price = 21165, durability = 255 },
+  { slot = 11, item = "healing_potion_11", raw_price = 84915, durability = 255 },
+  { slot = 12, item = "large_healing_potion_11", raw_price = 191250, durability = 255 },
+  { slot = 13, item = "small_mana_potion_11", raw_price = 21165, durability = 255 },
+  { slot = 14, item = "mana_potion_11", raw_price = 84915, durability = 255 },
+  { slot = 15, item = "large_mana_potion_11", raw_price = 191250, durability = 255 },
+  { slot = 28, item = "arrow", raw_price = 70, durability = 255 },
+  { slot = 29, item = "arrow_plus_4", raw_price = 70, durability = 255 },
+]

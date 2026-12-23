@@ -1,0 +1,167 @@
+//! The arrow or bolt that a ranged attack spends before the world resolves it.
+
+use game::MonsterTarget;
+use game::ammunition::{Weapon, plan_shot};
+use runtime::Outbox;
+use storage::{InventoryOperation, SessionToken};
+use tracing::warn;
+
+use super::consume::{Spend, Unit, inventory_reserved, spend_operation, unit_packet};
+use super::inventory::{combat_attributes, equipment_change};
+use super::{Played, Playing, Presence, PresenceSession};
+use crate::character_inventory::CharacterInventory;
+use crate::profile::items::shown_equipment;
+use crate::world_thread::EquipmentChange;
+
+/// The mark the original puts on ammunition spent by shooting it.
+const SHOT: u8 = 0;
+const RIGHT_HAND: u8 = 0;
+const LEFT_HAND: u8 = 1;
+
+/// What the weapons in hand ask for before an attack.
+enum Aim {
+    /// Neither hand holds a ranged weapon.
+    Melee,
+    /// A ranged weapon without ammunition, or an inventory that cannot change now.
+    Held,
+    Ranged(Unit),
+}
+
+fn aim(state: &CharacterInventory) -> Aim {
+    let weapon = |slot: u8| {
+        let item = state.slots.get(&slot)?;
+        let definition = state.catalog.validate_instance(&item.instance).ok()?;
+        Some(Weapon {
+            definition,
+            units: item.instance.durability,
+        })
+    };
+    match plan_shot(weapon(RIGHT_HAND), weapon(LEFT_HAND)) {
+        Ok(None) => Aim::Melee,
+        Ok(Some(shot)) => Aim::Ranged(Unit {
+            slot: shot.slot,
+            remaining: shot.remaining,
+        }),
+        Err(_) => Aim::Held,
+    }
+}
+
+impl PresenceSession {
+    /// Spend the shot under the playing lock. Never hold the inventory state lock across an await.
+    pub(crate) async fn shoot<T: Send + 'static>(
+        &self,
+        index: u16,
+        target: u16,
+        swing: impl FnOnce(Option<MonsterTarget>, Option<EquipmentChange>) -> T + Send + 'static,
+    ) -> Option<T> {
+        let wait = self.presence.0.limits.database_timeout;
+        let session = tokio::time::timeout(wait, self.link.playing.clone().lock_owned())
+            .await
+            .ok()?;
+        let presence = self.presence.clone();
+        let token = self.token;
+        let outbox = self.link.outbox.clone();
+        let task = self.presence.0.jobs.spawn(async move {
+            let Some(Playing::Active(played)) = session.as_ref() else {
+                return None;
+            };
+            let aimed = aim(&*played.inventory.state.lock().ok()?);
+            match aimed {
+                Aim::Melee => Some(swing(None, None)),
+                Aim::Held => None,
+                Aim::Ranged(unit) => {
+                    // Asked before the spend: only a living monster on screen is worth an arrow.
+                    let sighted = presence.sight(played, target).await?;
+                    let spend = presence.load_shot(played, token, index, &unit).await;
+                    let swing = move |emptied| swing(Some(sighted), emptied);
+                    settle_shot(spend, played, &unit, &outbox, swing)
+                }
+            }
+        });
+        task?.await.ok()?
+    }
+}
+
+/// Shows what was spent and lets the attack go; a lost write ends the connection.
+fn settle_shot<T>(
+    spend: Spend,
+    played: &Played,
+    unit: &Unit,
+    outbox: &Outbox,
+    swing: impl FnOnce(Option<EquipmentChange>) -> T,
+) -> Option<T> {
+    match spend {
+        Spend::Spent => {
+            if let Some(packet) = unit_packet_for_shot(unit) {
+                let _ = outbox.push_all(packet);
+            }
+            Some(swing(emptied_hand(played, unit)))
+        }
+        Spend::Refused => None,
+        Spend::Lost => {
+            outbox.close();
+            None
+        }
+    }
+}
+
+/// The original counts the last shot down to nothing before it takes the item away.
+fn unit_packet_for_shot(unit: &Unit) -> Option<Vec<protocol::Packet>> {
+    let mut packets = Vec::new();
+    if unit.remaining == 0 {
+        let empty = protocol::profiles::custom_1_02_09::game::ItemDurability {
+            slot: unit.slot,
+            durability: 0,
+            flag: SHOT,
+        };
+        packets.push(
+            empty
+                .write()
+                .inspect_err(|error| warn!(%error, "cannot tell a spent item"))
+                .ok()?,
+        );
+    }
+    packets.push(unit_packet(unit, SHOT)?);
+    Some(packets)
+}
+
+impl Presence {
+    async fn sight(&self, played: &Played, number: u16) -> Option<MonsterTarget> {
+        let asked = self.0.world.sight(played.player, number);
+        tokio::time::timeout(self.0.limits.database_timeout, asked).await.ok()?
+    }
+
+    async fn load_shot(&self, played: &Played, token: SessionToken, index: u16, unit: &Unit) -> Spend {
+        let ready = self.readiness(played, index).await;
+        if !self.economy_open() || !ready.is_some_and(|ready| ready.alive && !ready.busy) {
+            return Spend::Refused;
+        }
+        let Some(operation) = self.reserve_shot(played, unit).await else {
+            return Spend::Refused;
+        };
+        self.spend(played, token, operation, unit).await
+    }
+
+    async fn reserve_shot(&self, played: &Played, unit: &Unit) -> Option<InventoryOperation> {
+        let id = self.spend_id().await?;
+        let mut state = played.inventory.state.lock().ok()?;
+        if inventory_reserved(played, &state) {
+            return None;
+        }
+        let operation = spend_operation(id, played, state.slots.get(&unit.slot)?, unit)?;
+        state.pending = Some(operation.clone());
+        Some(operation)
+    }
+}
+
+/// An emptied hand changes what others see and what the character is worth.
+fn emptied_hand(played: &Played, unit: &Unit) -> Option<EquipmentChange> {
+    if unit.remaining > 0 {
+        return None;
+    }
+    let state = played.inventory.state.lock().ok()?;
+    let equipped = state.equipment().ok()?;
+    let changes = vec![shown_equipment(unit.slot, equipped[usize::from(unit.slot)]).ok()?];
+    let attributes = combat_attributes(played, &state)?;
+    equipment_change(&equipped, changes, attributes)
+}

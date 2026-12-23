@@ -7,6 +7,7 @@ use std::time::Duration;
 use content::Generation;
 use game::inventory::{Grid, Inventory, Size};
 use game::items::{ItemCatalog, ItemInstance, ItemKey, OptionKind};
+use game::recovery::RecoveryRules;
 use game::{Arrival, Cell, ClassKey, EnterError, MapNumber, Path, PlayerId};
 use game::{VaultFee, VaultTransfer, VaultTransferError};
 use muna::VaultWithdrawalKind;
@@ -257,7 +258,12 @@ impl PlayingService {
             let equipment = appearance_equipment(&equipped)?;
             let zen = state.zen;
             let attributes = state.combat_attributes(&class, character)?;
-            let combat = PlayerCombat::entering(attributes, character.current_health, character.current_mana);
+            let mut combat = PlayerCombat::entering(attributes, character.current_health, character.current_mana);
+            if let Some(rules) = self.intro.recovery() {
+                let base = state.bare_attributes(&class, character)?;
+                // Only the Knight gets AG back by a share of the total.
+                combat = combat.recovering(rules, &base, character.class == "dark_knight");
+            }
             let inventory = SharedInventory {
                 character: character.id,
                 state: Arc::new(Mutex::new(state)),
@@ -270,6 +276,11 @@ impl PlayingService {
             error!(character = ?character.id, %error, "cannot load character inventory");
             Flow::Close(CloseReason::Refused)
         })
+    }
+
+    /// The recovery numbers that decide what a potion gives.
+    pub(crate) fn recovery(&self) -> Option<Arc<RecoveryRules>> {
+        self.intro.recovery()
     }
 
     pub(crate) async fn save_settings(

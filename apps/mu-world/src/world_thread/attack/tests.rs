@@ -219,8 +219,31 @@ impl Duel {
             action: ACTION,
             facing: Direction::South,
             received: self.attacks.epoch + Duration::from_millis(milliseconds),
+            aimed: None,
+            emptied: None,
         };
         Swing::admit(&self.world, &request)
+    }
+
+    fn kill(&mut self) {
+        let victim = self
+            .world
+            .monster_at(self.player, self.monster)
+            .expect("a living monster");
+        let lethal = Strike {
+            attacker: self.observer,
+            level: 1,
+            mode: ShareMode::Individual,
+            damage: 120,
+        };
+        self.world
+            .strike_monster(victim, lethal, Duration::ZERO, &mut Vec::new())
+            .expect("the monster dies");
+    }
+
+    fn respawn(&mut self) {
+        self.world
+            .advance(Duration::from_secs(12), &mut Scripted::new([]), &mut Vec::new());
     }
 
     fn resolve(&mut self, swing: Swing, combat: Option<&PlayerCombat>, mut dice: Scripted) -> Vec<Fact> {
@@ -568,6 +591,107 @@ fn a_world_without_attack_rules_resolves_no_swing() {
     };
 
     assert_eq!(duel.strike(0, knight(), Scripted::new([])), []);
+}
+
+/// Values that hit for fifty, where an unarmed knight hits for one.
+fn loaded() -> CombatAttributes {
+    CombatAttributes {
+        right_hand: [20, 23],
+        left_hand: [30, 33],
+        counted_hands: CountedHands::Both,
+        ..knight()
+    }
+}
+
+/// What the world does when a shot empties the hand: change the values, then mark the swings.
+fn empty_hand(combat: &mut PlayerCombat, swings: &mut [&mut Swing]) {
+    let armed = *combat.attributes();
+    combat.refit(knight()).expect("packets");
+    for swing in swings {
+        swing.keep(armed, combat.revision());
+    }
+}
+
+#[test]
+fn the_shots_paid_before_the_hand_emptied_keep_its_values() {
+    let mut duel = duel();
+    let mut earlier = duel.admit(duel.monster);
+    let mut last = duel.admit(duel.monster);
+    let mut character = combat(loaded());
+    empty_hand(&mut character, &mut [&mut earlier, &mut last]);
+
+    for swing in [earlier, last] {
+        let dice = Scripted::new([(42, 3), (4, 3), (4, 3), (26, 1)]);
+        let facts = duel.resolve(swing, Some(&character), dice);
+        assert_eq!(facts, [duel.swung(), duel.result(50, false)]);
+    }
+}
+
+#[test]
+fn a_later_change_of_equipment_replaces_the_values_the_shot_kept() {
+    let mut duel = duel();
+    let mut swing = duel.admit(duel.monster);
+    let mut character = combat(loaded());
+    empty_hand(&mut character, &mut [&mut swing]);
+    let stronger = CombatAttributes {
+        critical_rate: 100,
+        ..knight()
+    };
+    character.refit(stronger).expect("packets");
+
+    let dice = Scripted::new([(42, 3), (100, 99), (4, 0), (4, 0)]);
+    let facts = duel.resolve(swing, Some(&character), dice);
+
+    assert_eq!(facts, [duel.swung(), duel.result(1, true)]);
+}
+
+#[test]
+fn only_a_living_monster_on_screen_can_be_paid_for() {
+    let mut duel = duel();
+    let sighted = |duel: &Duel, number| duel.world.living_monster_in_view(duel.player, number);
+
+    assert_eq!(
+        sighted(&duel, duel.monster),
+        duel.world.monster_at(duel.player, duel.monster)
+    );
+    assert!(sighted(&duel, duel.monster).is_some());
+    // Player numbers start above every monster number.
+    assert_eq!(sighted(&duel, 4800), None);
+    duel.kill();
+    assert_eq!(sighted(&duel, duel.monster), None);
+}
+
+#[test]
+fn a_monster_off_screen_cannot_be_paid_for() {
+    let number = duel().monster;
+    let mut world = world_with_monster(cell(140, 100));
+    let player = enter(&mut world, "Attacker", cell(100, 100));
+
+    assert!(world.monster_at(player, number).is_some());
+    assert_eq!(world.living_monster_in_view(player, number), None);
+}
+
+#[test]
+fn a_life_that_ended_while_the_arrow_was_paid_is_not_replaced_by_the_next() {
+    let mut duel = duel();
+    let aimed = duel.world.living_monster_in_view(duel.player, duel.monster);
+    duel.kill();
+    duel.respawn();
+
+    let request = AttackRequest {
+        player: duel.player,
+        player_index: 1,
+        target: duel.monster,
+        action: ACTION,
+        facing: Direction::South,
+        received: duel.attacks.epoch,
+        aimed,
+        emptied: None,
+    };
+    let swing = Swing::admit(&duel.world, &request);
+    let facts = duel.resolve(swing, Some(&combat(knight())), Scripted::new([]));
+
+    assert_eq!(facts, []);
 }
 
 const CRYSTAL_SWORD: (u8, u8) = (2, 5);

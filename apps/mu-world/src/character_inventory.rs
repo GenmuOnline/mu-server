@@ -11,7 +11,8 @@ use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{Inventory as InventoryPacket, InventoryItem};
 use storage::{
-    CharacterId, InventoryOperation, ItemId, ItemSlot, StoredCharacter, StoredInventory, StoredItem, VaultOperation,
+    CharacterId, InventoryOperation, ItemId, ItemSlot, OperationId, StoredCharacter, StoredInventory, StoredItem,
+    VaultOperation,
 };
 use thiserror::Error;
 
@@ -50,6 +51,18 @@ pub(crate) struct SharedInventory {
     pub(crate) state: Arc<Mutex<CharacterInventory>>,
     pub(crate) trade: Arc<TradeGate>,
     pub(crate) class: Arc<ClassCombat>,
+}
+
+/// Whether the mark in `pending` is the one of `id`.
+pub(crate) fn awaits(pending: &Option<InventoryOperation>, id: OperationId) -> bool {
+    pending.as_ref().is_some_and(|held| held.id == id)
+}
+
+/// Removes the mark of `id` and no other.
+pub(crate) fn release(pending: &mut Option<InventoryOperation>, id: OperationId) {
+    if awaits(pending, id) {
+        *pending = None;
+    }
 }
 
 #[derive(Clone)]
@@ -206,6 +219,16 @@ impl CharacterInventory {
         CombatAttributes::of(class, stats, &pieces(self.equipment()?), durability)
     }
 
+    /// The same calculation without equipment: the maximums that potions tell apart.
+    pub(crate) fn bare_attributes(
+        &self,
+        class: &ClassCombat,
+        character: &StoredCharacter,
+    ) -> Result<CombatAttributes, CatalogError> {
+        let stats = wearer(character, &ClassKey(character.class.clone())).stats;
+        CombatAttributes::of(class, stats, &[None; 12], self.catalog.durability_rules())
+    }
+
     pub(crate) fn packet(&self) -> Result<Packet, InventoryLoadError> {
         let items = self
             .slots
@@ -321,5 +344,27 @@ mod trade_reservation_tests {
         assert!(!gate.release(first));
         assert!(gate.is_reserved());
         assert!(gate.release(second));
+    }
+}
+
+#[cfg(test)]
+mod pending_tests {
+    use storage::{InventoryOperation, OperationId};
+
+    use super::release;
+
+    #[test]
+    fn a_mark_is_released_only_by_its_own_operation() {
+        let held = InventoryOperation {
+            id: OperationId::from_u128(1),
+            changes: Vec::new(),
+        };
+        let mut pending = Some(held.clone());
+
+        release(&mut pending, OperationId::from_u128(2));
+        assert_eq!(pending, Some(held));
+
+        release(&mut pending, OperationId::from_u128(1));
+        assert_eq!(pending, None);
     }
 }

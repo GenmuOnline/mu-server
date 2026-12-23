@@ -105,6 +105,7 @@ async fn shop_player(pool: &PgPool, name: &str, protected: bool) -> (Running, Pl
 async fn start_test_shop(pool: &PgPool, name: &str, protected: bool) -> Running {
     let name = format!("{name}-{}", if protected { "protected" } else { "plain" });
     let running = start(pool, &name, REGISTRY, |config| {
+        let config = crate::support::delay_resources(config);
         if protected {
             config.replace("obfuscation = false", "obfuscation = true")
         } else {
@@ -549,7 +550,7 @@ async fn second_ground_world(pool: &PgPool) -> (Running, Player, String) {
     let mut world = crate::program::spawn("two-world-ground-second", Some(&url), |address| {
         format!(
             "{}\n{REGISTRY}",
-            crate::support::config_text(address)
+            crate::support::delay_resources(crate::support::config_text(address))
                 .replacen("id = 0", "id = 1", 1)
                 .replacen("name = \"Main\"", "name = \"Second\"", 1)
         )

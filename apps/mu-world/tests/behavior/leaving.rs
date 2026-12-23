@@ -76,7 +76,7 @@ async fn back_to_the_selection_answers_after_5_seconds_and_lists_again(pool: PgP
 
 async fn exit_and_log_back_in(pool: &PgPool, name: &str, mode: u8) {
     seed(pool, "Player", "Knight", OPEN_CELL).await;
-    let running = start(pool, name, "", |config| config).await;
+    let running = start(pool, name, "", crate::support::delay_resources).await;
     let mut player = Player::login(&running, "Player", false).await;
     player.enter("Knight", OPEN_CELL).await;
 
@@ -150,7 +150,7 @@ async fn stored_settings(pool: &PgPool, name: &str) -> Option<Vec<u8>> {
 #[sqlx::test]
 async fn the_settings_come_back_after_entering_again(pool: PgPool) {
     seed(&pool, "Player", "Knight", OPEN_CELL).await;
-    let running = start(&pool, "saved-client-settings", "", |config| config).await;
+    let running = start(&pool, "saved-client-settings", "", crate::support::delay_resources).await;
     let mut player = Player::login(&running, "Player", false).await;
     player.enter("Knight", OPEN_CELL).await;
 
@@ -356,7 +356,7 @@ async fn the_exit_countdown_continues_while_a_settings_write_waits(pool: PgPool)
         &pool,
         "leave-settings-waiting",
         "[presence]\nleave_seconds = 3",
-        |config| config,
+        crate::support::delay_resources,
     )
     .await;
     let mut player = Player::login(&running, "Player", false).await;

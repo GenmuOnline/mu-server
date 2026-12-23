@@ -16,6 +16,12 @@ pub(super) fn free_address() -> SocketAddr {
         .expect("read the local address")
 }
 
+/// A long grace period or a second login can outlast the first automatic resource update.
+pub(super) fn delay_resources(config: String) -> String {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shared/delayed-resources.toml");
+    config.replacen("[world]", &format!("[world]\ncontent_settings = '{path}'"), 1)
+}
+
 pub(super) fn config_text(address: SocketAddr) -> String {
     let generation = concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1");
     format!(

@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::num::NonZeroU32;
 
 use protocol::Packet;
 use storage::AccountId;
@@ -6,11 +7,15 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout};
 
 use super::wire::Wire;
-use super::{Server, WAIT, login, receive, send, start};
+use super::{Server, Simulation, WAIT, login, receive, send, start};
 use crate::presence::{Candidate, OpenPresence, PresenceSession};
 
 const SPAWN: [u8; 4] = [133, 127, 0, 0];
 const WALKED: [u8; 4] = [134, 127, 0, 7];
+// Lumen, key 7 and class 255 at (123, 133): the only NPC in view around the default spawn.
+const LUMEN_VIEW: [u8; 21] = [
+    0xc2, 0, 21, 0x13, 1, 0, 7, 0, 255, 0, 0, 0, 0, 123, 133, 123, 133, 0x10, 0, 0, 0,
+];
 
 #[sqlx::test]
 async fn a_second_cut_renews_the_reservation_even_if_the_return_reply_is_lost(pool: sqlx::PgPool) {
@@ -37,7 +42,17 @@ async fn a_second_cut_renews_the_reservation_even_if_the_return_reply_is_lost(po
     assert!(simulation.stop().await);
 }
 
+pub(super) async fn expect_lumen(client: &mut Wire) {
+    assert_eq!(receive(client).await.as_bytes(), LUMEN_VIEW);
+}
+
 pub(super) async fn enter(address: SocketAddr) -> Result<(Wire, Vec<Packet>), Box<dyn std::error::Error>> {
+    let (mut client, packets) = create_and_select(address).await?;
+    expect_lumen(&mut client).await;
+    Ok((client, packets))
+}
+
+async fn create_and_select(address: SocketAddr) -> Result<(Wire, Vec<Packet>), Box<dyn std::error::Error>> {
     let mut client = login(address, "Player", 1).await;
     send(&mut client, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
     assert_eq!(&receive(&mut client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
@@ -212,9 +227,9 @@ async fn interrupt_return(
 
 #[sqlx::test]
 async fn a_rejected_return_keeps_the_original_deadline_and_sends_no_partial_entry(pool: sqlx::PgPool) {
-    // The entry and the knight's inventory fit in 66 bytes, but the saved options require another 19.
-    let (server, simulation, address, account) = start(pool.clone(), 66).await.unwrap();
-    let (mut first, _) = enter(address).await.unwrap();
+    // Entry and inventory take 66 bytes and the saved options 19 more; an NPC view would not fit.
+    let (server, simulation, address, account) = start_without_npcs(pool.clone(), 66).await.unwrap();
+    let (mut first, _) = create_and_select(address).await.unwrap();
     save_options(&mut first, &pool).await.unwrap();
     drop(first);
     let before = reservation(&server, account).await;
@@ -226,6 +241,23 @@ async fn a_rejected_return_keeps_the_original_deadline_and_sends_no_partial_entr
     drop(login(address, "Other", 4).await);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
+}
+
+async fn start_without_npcs(
+    pool: sqlx::PgPool,
+    outbox_bytes: usize,
+) -> Result<(Server, Simulation, SocketAddr, AccountId), Box<dyn std::error::Error>> {
+    let mut config = super::example()?;
+    config.world.max_players = NonZeroU32::MIN;
+    let registry = tokio::sync::watch::channel(crate::registry::Presence {
+        player_count: 0,
+        is_accepting_players: true,
+    })
+    .0;
+    super::start_arranged(pool, outbox_bytes, config, registry, |generation| {
+        generation.npcs.clear()
+    })
+    .await
 }
 
 async fn save_options(first: &mut Wire, pool: &sqlx::PgPool) -> Result<(), Box<dyn std::error::Error>> {

@@ -70,6 +70,16 @@ impl Player {
         assert_eq!(self.client.receive().await.as_bytes(), [0xc4, 0, 6, 0xf3, 0x10, 0]);
     }
 
+    pub(super) async fn expect_lumen(&mut self) {
+        let lumen = self.client.receive().await;
+        assert_eq!(
+            lumen.as_bytes(),
+            [
+                0xc2, 0, 21, 0x13, 1, 0, 7, 0, 255, 0, 0, 0, 0, 123, 133, 123, 133, 0x10, 0, 0, 0
+            ]
+        );
+    }
+
     pub(super) async fn step_east(&mut self, [x, y]: [u8; 2], obfuscated: bool) {
         let opcode = if obfuscated { 0xa3 } else { 0xd3 };
         self.client
@@ -103,6 +113,7 @@ impl Player {
 async fn one_player(pool: &PgPool, name: &str, cell: [u8; 2], obfuscated: bool) -> (Running, Player) {
     seed(pool, "Player", "Knight", cell).await;
     let running = start(pool, name, "", |config| {
+        let config = crate::support::delay_resources(config);
         if obfuscated {
             config.replace("obfuscation = false", "obfuscation = true")
         } else {
@@ -130,9 +141,17 @@ pub(super) async fn neighbors_with_mode(
     let mut second = Player::login(&running, "Second", obfuscated).await;
     first.enter("Knight", first_cell).await;
     second.enter("Watcher", watcher_cell).await;
+    expect_neighbors(&mut first, &mut second, first_cell, watcher_cell).await;
+    (running, first, second)
+}
+
+async fn expect_neighbors(first: &mut Player, second: &mut Player, first_cell: [u8; 2], watcher_cell: [u8; 2]) {
+    if first_cell == SAFE_CELL {
+        first.expect_lumen().await;
+        second.expect_lumen().await;
+    }
     first.sees(second.key, "Watcher", watcher_cell).await;
     second.sees(first.key, "Knight", first_cell).await;
-    (running, first, second)
 }
 
 #[sqlx::test]
@@ -472,6 +491,11 @@ dual_wield_percent = 55
         "content/items.toml",
         "[durability]\nnormal_bonus = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\nexcellent_bonus = 0\n",
     );
+    // An empty item catalog has no keys for the profile's potion rules.
+    let profile = include_str!("../../../../generations/season-1/profiles/repack-1.02i.toml");
+    let mut rules = profile.parse::<toml::Table>().unwrap();
+    rules["recovery"].as_table_mut().unwrap().remove("potions");
+    generation.write("profiles/repack-1.02i.toml", &toml::to_string(&rules).unwrap());
     seed(&pool, "Player", "Knight", OPEN_CELL).await;
     sqlx::query("UPDATE characters SET level = 3, vitality = 29, energy = 12 WHERE name = 'Knight'")
         .execute(&pool)

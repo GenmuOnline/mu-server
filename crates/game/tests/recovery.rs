@@ -1,0 +1,384 @@
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use game::items::ItemKey;
+use game::recovery::{
+    Amount, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, ResourceRules, RestRules, Stack, Surroundings,
+    UseRefusal, UseState, Vitals, plan_use,
+};
+
+const SECOND: Duration = Duration::from_secs(1);
+
+fn large_healing() -> Potion {
+    Potion::Life {
+        flat: 300,
+        per_level: 2,
+        percent: 40,
+    }
+}
+
+fn large_mana() -> Potion {
+    Potion::Mana {
+        flat: 300,
+        per_level: 1,
+        percent: 40,
+    }
+}
+
+fn rules() -> RecoveryRules {
+    RecoveryRules {
+        pulse: SECOND,
+        resources: ResourceRules {
+            every_pulses: 3,
+            mana_per_mille: 37,
+            ag_safe_base: 5,
+            ag_open_base: 2,
+            ag_knight_percent: 5,
+            ag_other_percent: 3,
+        },
+        rest: RestRules {
+            every_pulses: 5,
+            percent: 3,
+        },
+        equipment_every_pulses: 7,
+        potion_pulse_percent: 30,
+        potions: BTreeMap::from([(ItemKey("large_healing_potion".to_owned()), large_healing())]),
+    }
+}
+
+fn maxima(life: u32, mana: u32, ag: u32) -> Maxima {
+    let pool = |base| Pool::whole(base, 0);
+    Maxima {
+        life: pool(life),
+        mana: pool(mana),
+        ag: pool(ag),
+    }
+}
+
+const OPEN_ELF: Surroundings = Surroundings {
+    safe_zone: false,
+    knight: false,
+    posture: Posture::Standing { equipment_percent: 0 },
+};
+
+fn hurt(life: u32, mana: u32, ag: u32) -> Recovery {
+    Recovery::new(Vitals::new(life, mana, ag), Duration::ZERO, &rules())
+}
+
+fn run(recovery: &mut Recovery, seconds: u64, maxima: Maxima, surroundings: Surroundings) {
+    recovery.advance(
+        SECOND * u32::try_from(seconds).unwrap_or_else(|_| panic!("invalid test duration {seconds}")),
+        maxima,
+        surroundings,
+        &rules(),
+    );
+}
+
+fn thousandths(value: u64) -> Amount {
+    Amount::from_thousandths(value)
+}
+
+#[test]
+fn mana_comes_back_on_the_third_second_and_not_before() {
+    let mut elf = hurt(1, 0, 0);
+    run(&mut elf, 2, maxima(100, 1000, 500), OPEN_ELF);
+    assert_eq!(elf.vitals().mana, thousandths(0));
+    run(&mut elf, 3, maxima(100, 1000, 500), OPEN_ELF);
+    assert_eq!(elf.vitals().mana, thousandths(37_000));
+}
+
+#[test]
+fn a_knight_in_the_open_recovers_more_ag_than_an_elf() {
+    let knight = Surroundings {
+        knight: true,
+        ..OPEN_ELF
+    };
+    let mut first = hurt(1, 0, 0);
+    let mut second = hurt(1, 0, 0);
+    run(&mut first, 3, maxima(100, 100, 99), knight);
+    run(&mut second, 3, maxima(100, 100, 99), OPEN_ELF);
+    assert_eq!(first.vitals().ag.units(), 6);
+    assert_eq!(second.vitals().ag.units(), 2);
+}
+
+#[test]
+fn ag_comes_back_faster_in_a_safe_zone() {
+    let safe = Surroundings {
+        safe_zone: true,
+        ..OPEN_ELF
+    };
+    let mut elf = hurt(1, 0, 0);
+    run(&mut elf, 3, maxima(100, 100, 200), safe);
+    assert_eq!(elf.vitals().ag.units(), 11);
+}
+
+#[test]
+fn nothing_passes_the_maximum() {
+    let mut elf = hurt(1, 99, 99);
+    run(&mut elf, 30, maxima(100, 100, 100), OPEN_ELF);
+    assert_eq!(elf.vitals().mana.units(), 100);
+    assert_eq!(elf.vitals().ag.units(), 100);
+}
+
+#[test]
+fn a_dead_character_recovers_nothing() {
+    let mut elf = hurt(0, 0, 0);
+    run(&mut elf, 30, maxima(100, 100, 100), OPEN_ELF);
+    assert_eq!(elf.vitals(), Vitals::new(0, 0, 0));
+}
+
+#[test]
+fn large_healing_potion_heals_in_the_captured_portions() {
+    let mut player = hurt(100, 0, 0);
+    let max = maxima(31_131, 100, 100);
+    player.drink(large_healing(), 387, max);
+    let mut life = Vec::new();
+    for second in 1..=5 {
+        run(&mut player, second, max, OPEN_ELF);
+        life.push(player.vitals().life);
+    }
+    assert_eq!(
+        life,
+        [3_835_600, 7_571_200, 11_306_800, 12_552_000, 12_552_000].map(thousandths)
+    );
+}
+
+#[test]
+fn a_level_hundred_potion_delivers_ninety_ninety_ninety_thirty() {
+    let mut player = hurt(10, 0, 0);
+    let max = maxima(500, 100, 100);
+    player.drink(large_healing(), 100, max);
+    let mut life = Vec::new();
+    for second in 1..=4 {
+        run(&mut player, second, max, OPEN_ELF);
+        life.push(player.vitals().life.units());
+    }
+    assert_eq!(life, [100, 190, 280, 310]);
+}
+
+#[test]
+fn a_second_potion_replaces_the_pending_cure() {
+    let mut player = hurt(10, 0, 0);
+    let max = maxima(500, 100, 100);
+    player.drink(large_healing(), 100, max);
+    run(&mut player, 1, max, OPEN_ELF);
+    player.drink(large_healing(), 100, max);
+    run(&mut player, 10, max, OPEN_ELF);
+    assert_eq!(player.vitals().life.units(), 100 + 300);
+}
+
+#[test]
+fn life_stops_at_the_maximum_and_the_rest_of_the_cure_is_lost() {
+    let mut player = hurt(450, 0, 0);
+    let max = maxima(500, 100, 100);
+    player.drink(large_healing(), 100, max);
+    run(&mut player, 1, max, OPEN_ELF);
+    assert_eq!(player.vitals().life.units(), 500);
+    player.set_life(Amount::from_units(100));
+    run(&mut player, 5, max, OPEN_ELF);
+    assert_eq!(player.vitals().life.units(), 100);
+}
+
+#[test]
+fn death_drops_the_pending_cure() {
+    let mut player = hurt(10, 0, 0);
+    let max = maxima(500, 100, 100);
+    player.drink(large_healing(), 100, max);
+    player.set_life(Amount::from_units(0));
+    player.set_life(Amount::from_units(1));
+    run(&mut player, 5, max, OPEN_ELF);
+    assert_eq!(player.vitals().life.units(), 1);
+}
+
+#[test]
+fn large_mana_potion_restores_at_once() {
+    let mut player = hurt(1, 0, 0);
+    player.drink(large_mana(), 100, maxima(1, 500, 1));
+    assert_eq!(player.vitals().mana.units(), 400);
+}
+
+#[test]
+fn mana_potion_within_one_point_of_the_maximum_fills_the_pool() {
+    let mut player = hurt(1, 0, 0);
+    player.set_mana(Amount::from_thousandths(99_500));
+    player.drink(large_mana(), 100, maxima(1, 500, 1));
+    assert_eq!(player.vitals().mana.units(), 500);
+}
+
+#[test]
+fn resting_heals_every_fifth_second() {
+    let resting = Surroundings {
+        posture: Posture::Resting { option_percent: 0 },
+        ..OPEN_ELF
+    };
+    let mut player = hurt(100, 0, 0);
+    run(&mut player, 4, maxima(1000, 100, 100), resting);
+    assert_eq!(player.vitals().life.units(), 100);
+    run(&mut player, 5, maxima(1000, 100, 100), resting);
+    assert_eq!(player.vitals().life.units(), 130);
+}
+
+#[test]
+fn recovery_equipment_heals_every_seventh_second() {
+    let equipped = Surroundings {
+        posture: Posture::Standing { equipment_percent: 4 },
+        ..OPEN_ELF
+    };
+    let mut player = hurt(100, 0, 0);
+    run(&mut player, 6, maxima(1000, 100, 100), equipped);
+    assert_eq!(player.vitals().life.units(), 100);
+    run(&mut player, 7, maxima(1000, 100, 100), equipped);
+    assert_eq!(player.vitals().life.units(), 140);
+}
+
+const READY: UseState = UseState {
+    alive: true,
+    locked: false,
+    reserved: false,
+};
+
+fn large_healing_key() -> ItemKey {
+    ItemKey("large_healing_potion".to_owned())
+}
+
+fn stack(definition: &ItemKey, units: u8) -> Option<Stack<'_>> {
+    Some(Stack { definition, units })
+}
+
+#[test]
+fn using_a_stack_spends_one_unit() {
+    let key = large_healing_key();
+    let used = plan_use(stack(&key, 255), READY, &rules()).unwrap();
+    assert_eq!((used.potion, used.remaining), (large_healing(), 254));
+}
+
+#[test]
+fn two_uses_before_a_save_spend_two_units_and_a_third_is_refused() {
+    let (key, rules) = (large_healing_key(), rules());
+    let mut live = 2;
+    for left in [1, 0] {
+        live = plan_use(stack(&key, live), READY, &rules).unwrap().remaining;
+        assert_eq!(live, left);
+    }
+    assert_eq!(plan_use(stack(&key, live), READY, &rules), Err(UseRefusal::EmptySlot));
+}
+
+#[test]
+fn use_is_refused_without_a_usable_item_or_while_it_cannot_change() {
+    let (key, sword) = (large_healing_key(), ItemKey("kris".to_owned()));
+    let dead = UseState { alive: false, ..READY };
+    let locked = UseState { locked: true, ..READY };
+    let reserved = UseState {
+        reserved: true,
+        ..READY
+    };
+    let cases = [
+        (None, READY, UseRefusal::EmptySlot),
+        (stack(&sword, 20), READY, UseRefusal::NotUsable),
+        (stack(&key, 3), dead, UseRefusal::Dead),
+        (stack(&key, 3), locked, UseRefusal::Locked),
+        (stack(&key, 3), reserved, UseRefusal::Reserved),
+    ];
+    for (item, state, refusal) in cases {
+        assert_eq!(plan_use(item, state, &rules()), Err(refusal));
+    }
+}
+
+const EQUIPPED_ELF: Surroundings = Surroundings {
+    posture: Posture::Standing { equipment_percent: 4 },
+    ..OPEN_ELF
+};
+
+#[test]
+fn rest_and_equipment_advance_one_life_count() {
+    let resting = Surroundings {
+        posture: Posture::Resting { option_percent: 0 },
+        ..OPEN_ELF
+    };
+    let mut player = hurt(100, 0, 0);
+    run(&mut player, 4, maxima(1000, 100, 100), EQUIPPED_ELF);
+    run(&mut player, 5, maxima(1000, 100, 100), resting);
+    assert_eq!(player.vitals().life.units(), 130);
+    run(&mut player, 11, maxima(1000, 100, 100), EQUIPPED_ELF);
+    assert_eq!(player.vitals().life.units(), 130);
+    run(&mut player, 12, maxima(1000, 100, 100), EQUIPPED_ELF);
+    assert_eq!(player.vitals().life.units(), 170);
+}
+
+#[test]
+fn a_fractional_maximum_counts_its_fraction() {
+    let max = Maxima {
+        mana: Pool::from_total(20.5, 20.5),
+        ..maxima(100, 0, 100)
+    };
+    let mut elf = hurt(1, 1, 0);
+    run(&mut elf, 12, max, OPEN_ELF);
+    assert_eq!(elf.vitals().mana, thousandths(4_032));
+}
+
+#[test]
+fn a_maximum_split_from_a_total_keeps_equipment_out_of_the_life_potion() {
+    let max = Maxima {
+        life: Pool::from_total(500.0, 600.0),
+        ..maxima(0, 100, 100)
+    };
+    let mut player = hurt(10, 0, 0);
+    player.drink(large_healing(), 100, max);
+    run(&mut player, 10, max, OPEN_ELF);
+    assert_eq!(player.vitals().life.units(), 310);
+}
+
+#[test]
+fn huge_configured_percentages_stop_at_the_maximum() {
+    let mut rules = rules();
+    rules.rest.percent = 4_000_000_000;
+    rules.potion_pulse_percent = 4_000_000_000;
+    rules.resources.mana_per_mille = 4_000_000_000;
+    rules.resources.ag_knight_percent = 4_000_000_000;
+    rules.resources.ag_other_percent = 4_000_000_000;
+    let max = maxima(5_000_000, 5_000_000, 5_000_000);
+    let resting = Surroundings {
+        knight: true,
+        posture: Posture::Resting {
+            option_percent: u32::MAX,
+        },
+        ..OPEN_ELF
+    };
+    let mut player = Recovery::new(Vitals::new(1, 0, 0), Duration::ZERO, &rules);
+    player.drink(
+        Potion::Life {
+            flat: u32::MAX,
+            per_level: 0,
+            percent: u32::MAX,
+        },
+        1,
+        max,
+    );
+    player.advance(SECOND * 5, max, resting, &rules);
+    assert_eq!(player.vitals(), Vitals::new(5_000_000, 5_000_000, 5_000_000));
+}
+
+#[test]
+fn resources_above_the_maximum_are_left_alone() {
+    let mut elf = hurt(1, 150, 150);
+    run(&mut elf, 3, maxima(100, 100, 100), OPEN_ELF);
+    assert_eq!((elf.vitals().mana.units(), elf.vitals().ag.units()), (150, 150));
+}
+
+#[test]
+fn amounts_convert_to_and_from_the_single_precision_maxima() {
+    let cases = [
+        (20.5, 20_500),
+        (0.0, 0),
+        (-3.0, 0),
+        (f32::NAN, 0),
+        (31_131.25, 31_131_250),
+        (1.0e-9, 0),
+    ];
+    for (single, expected) in cases {
+        assert_eq!(Amount::from_single(single), thousandths(expected), "{single}");
+    }
+    assert_eq!(Amount::from_single(f32::INFINITY), thousandths(u64::MAX));
+    assert_eq!(thousandths(20_500).to_single().to_bits(), 20.5_f32.to_bits());
+    assert_eq!(thousandths(70_000_250).to_single().to_bits(), 70_000.25_f32.to_bits());
+}

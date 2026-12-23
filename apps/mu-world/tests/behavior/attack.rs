@@ -15,7 +15,7 @@ const ACTION: u8 = 0x78;
 const EAST: u8 = 3;
 
 /// One Budge Dragon that never wanders, one cell east of the knight.
-async fn still_monster(pool: &PgPool) {
+pub(crate) async fn still_monster(pool: &PgPool) {
     let database = database_of(pool).await;
     let catalog = database.population("season-1", None).await.unwrap().unwrap();
     let monsters = regex::Regex::new(r#""move_range": ?\d+"#)
@@ -41,7 +41,7 @@ struct Fight {
 }
 
 /// Skips what entering shows until a packet with `code` arrives.
-async fn next(client: &mut Client, code: u8) -> Packet {
+pub(crate) async fn next(client: &mut Client, code: u8) -> Packet {
     loop {
         let packet = client.receive().await;
         if packet.code() == code {

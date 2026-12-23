@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
 use crate::combat::{PlayerCombat, ag_word, resource_word};
 use crate::profile::direction_byte;
 use content::{ClassData, Generation};
 use game::ClassCombat;
+use game::recovery::RecoveryRules;
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::EnterWorld;
@@ -9,15 +12,26 @@ use storage::StoredCharacter;
 
 use crate::world_thread::PlayerPosition;
 
-pub(super) struct EntryPackets(Vec<ClassData>);
+pub(super) struct EntryPackets {
+    classes: Vec<ClassData>,
+    /// Absent in a world that declares no recovery.
+    recovery: Option<Arc<RecoveryRules>>,
+}
 
 impl EntryPackets {
     pub(super) fn new(generation: &Generation) -> Self {
-        Self(generation.classes.clone())
+        Self {
+            classes: generation.classes.clone(),
+            recovery: generation.game_rules().recovery.clone().map(Arc::new),
+        }
+    }
+
+    pub(super) fn recovery(&self) -> Option<Arc<RecoveryRules>> {
+        self.recovery.clone()
     }
 
     pub(super) fn class_combat(&self, class: &str) -> Option<ClassCombat> {
-        let data = self.0.iter().find(|data| data.key.0 == class)?;
+        let data = self.classes.iter().find(|data| data.key.0 == class)?;
         data.class_combat()
     }
 

@@ -1,0 +1,3 @@
+# Tests of other messages can advance the clock without receiving automatic mana and AG updates.
+[recovery.resources]
+every_pulses = 86400

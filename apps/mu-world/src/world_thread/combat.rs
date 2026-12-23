@@ -5,7 +5,7 @@ use std::time::Instant;
 use game::{CombatAttributes, PlayerId};
 
 use super::movement::Movement;
-use super::{PlayerCombat, PlayerPosition, Simulation};
+use super::{PlayerCombat, PlayerPosition, Simulation, Swing};
 
 /// What a confirmed change of equipment means for the player and for those who see them.
 pub struct EquipmentChange {
@@ -25,6 +25,25 @@ impl Simulation {
     pub(super) fn change_equipment(&mut self, player: PlayerId, change: EquipmentChange) {
         self.refit_player(player, change.attributes);
         self.show_equipment(player, change.equipment, change.changes);
+    }
+
+    /// Applies the change at once, but the shots already paid for keep the loaded values.
+    pub(super) fn empty_hand(&mut self, player: PlayerId, swing: &mut Swing, change: EquipmentChange) {
+        let armed = self.combat_of(player).map(|combat| *combat.attributes());
+        self.change_equipment(player, change);
+        let (Some(armed), Some(revision)) = (armed, self.combat_of(player).map(PlayerCombat::revision)) else {
+            return;
+        };
+        swing.keep(armed, revision);
+        for queued in self.pending.get_mut(&player).into_iter().flatten() {
+            if let Movement::Attack(queued) = queued {
+                queued.keep(armed, revision);
+            }
+        }
+    }
+
+    fn combat_of(&self, player: PlayerId) -> Option<&PlayerCombat> {
+        self.clients.get(&player)?.combat.as_ref()
     }
 
     /// A detached player is refitted too, so that the return shows the current values.

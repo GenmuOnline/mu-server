@@ -9,6 +9,7 @@ use game::{
     ShareMode, SwingPace, World,
 };
 
+use super::EquipmentChange;
 use crate::combat::PlayerCombat;
 
 #[cfg(test)]
@@ -30,6 +31,10 @@ pub struct AttackRequest {
     pub facing: Direction,
     /// When the session received it; the pace is measured on arrivals, not on turns.
     pub received: Instant,
+    /// The monster life already paid for; without one the number is bound on arrival.
+    pub aimed: Option<MonsterTarget>,
+    /// The hand whose last ammunition paid for this attack; it changes even if the swing is dropped.
+    pub emptied: Option<EquipmentChange>,
 }
 
 /// A request waiting for its turn, already bound to the monster life it named.
@@ -39,16 +44,39 @@ pub(super) struct Swing {
     action: u8,
     facing: Direction,
     pub(super) received: Instant,
+    loaded: Option<Loaded>,
+}
+
+/// What the weapons were worth while still loaded, good until the next change of equipment.
+#[derive(Clone, Copy)]
+struct Loaded {
+    attributes: CombatAttributes,
+    revision: u64,
 }
 
 impl Swing {
+    /// Keeps the values that paid for this swing after `revision` emptied the hand.
+    pub(super) fn keep(&mut self, attributes: CombatAttributes, revision: u64) {
+        self.loaded = Some(Loaded { attributes, revision });
+    }
+
+    fn attributes(&self, combat: &PlayerCombat) -> CombatAttributes {
+        match self.loaded {
+            Some(loaded) if loaded.revision == combat.revision() => loaded.attributes,
+            _ => *combat.attributes(),
+        }
+    }
+
     /// Binds the object number now, so that a monster born while this waits is never hit.
     pub(super) fn admit(world: &World, request: &AttackRequest) -> Self {
         Self {
-            target: world.monster_at(request.player, request.target),
+            target: request
+                .aimed
+                .or_else(|| world.monster_at(request.player, request.target)),
             action: request.action,
             facing: request.facing,
             received: request.received,
+            loaded: None,
         }
     }
 }
@@ -200,12 +228,14 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
         facing: swing.facing,
         now: actor.now,
     };
+    let attributes = swing.attributes(combat);
+
     let received = swing.received.saturating_duration_since(actor.attacks.epoch);
     let pace = actor.attacks.paces.entry(actor.player).or_default();
     pace.catch_up(&rules.speed, received);
     let mut paced = Paced {
         received,
-        speed: pace.speed_for(combat.attributes().attack_interval_speed),
+        speed: pace.speed_for(attributes.attack_interval_speed),
         pace,
         rules: rules.speed,
     };
@@ -213,22 +243,20 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
         dice: actor.dice,
         pace: &mut paced,
     };
+    let attacker = attacker(combat.life(), &attributes, rules.reach);
     // Other refusals are ordinary play; damage that cannot be calculated is a fault of the data.
-    if let Err(refusal @ AttackRefusal::InvalidDamage(_)) =
-        world.attack(order, &attacker(combat, rules.reach), judges, facts)
-    {
+    if let Err(refusal @ AttackRefusal::InvalidDamage(_)) = world.attack(order, &attacker, judges, facts) {
         tracing::warn!(%refusal, "attack refused");
     }
 }
 
-/// Read from the current combat values at the instant of the swing, never stored.
-fn attacker(combat: &PlayerCombat, reach: AttackReachRules) -> Attacker {
-    let attributes = combat.attributes();
+/// Builds an attacker from the current life and the equipment applied to the shot.
+fn attacker(life: f32, attributes: &CombatAttributes, reach: AttackReachRules) -> Attacker {
     let range = |[min, max]: [u32; 2]| DamageRange { min, max };
     let chance = |percent: u32| u8::try_from(percent).unwrap_or(u8::MAX);
     Attacker {
-        alive: combat.life() > 0.0,
-        life: combat.life(),
+        alive: life > 0.0,
+        life,
         level: attributes.level,
         attack_rating: attributes.attack_rating,
         reach: reach.of(attributes.reach),

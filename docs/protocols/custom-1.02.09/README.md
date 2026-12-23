@@ -6,7 +6,7 @@ Perfil del repack 1.02i con versión anunciada 10209. Los ejecutables de referen
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**81 mensajes descritos · 45 comprobados.**
+**84 mensajes descritos · 47 comprobados.**
 
 ## connect
 
@@ -51,6 +51,8 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C2 21` | [GroundItemsDisappear](game/ground-items-disappear.md) | servidor a cliente | comprobado |
 | `C1 F1 00` | [Hello](game/hello.md) | servidor a cliente | comprobado |
 | `C2 F3 10` | [Inventory](game/inventory.md) | servidor a cliente | comprobado |
+| `C1 2A` | [ItemDurability](game/item-durability.md) | servidor a cliente | comprobado |
+| `C1 28` | [ItemRemoved](game/item-removed.md) | servidor a cliente | deducido |
 | `C1 0E` | [Keepalive](game/keepalive.md) | cliente a servidor | comprobado |
 | `C1 26` | [Life](game/life.md) | servidor a cliente | comprobado |
 | `C1 F1 01` | [LoginResult](game/login-result.md) | servidor a cliente | comprobado |
@@ -91,6 +93,7 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 3D` | [TradeResult](game/trade-result.md) | servidor a cliente | deducido |
 | `C1 3A 00` | [TradeZenOffer](game/trade-zen-offer.md) | cliente a servidor | deducido |
 | `C1 3A 01` | [TradeZenResult](game/trade-zen-result.md) | servidor a cliente | deducido |
+| `C1 26` | [UseItem](game/use-item.md) | cliente a servidor | comprobado |
 | `C1 82` | [VaultClosed](game/vault-closed.md) | servidor a cliente | deducido |
 | `C1 83` | [VaultPinAction](game/vault-pin-action.md) | cliente a servidor | deducido |
 | `C1 83` | [VaultPinResult](game/vault-pin-result.md) | servidor a cliente | deducido |

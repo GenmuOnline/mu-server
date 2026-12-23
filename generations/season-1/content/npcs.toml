@@ -31,3 +31,30 @@ map = 3
 cell = { x = 172, y = 96 }
 facing = 3
 class = 240
+
+[[npc]]
+key = "lorencia_potions"
+kind = "shop"
+shop = "lorencia_potions"
+map = 0
+cell = { x = 127, y = 86 }
+facing = 2
+class = 253
+
+[[npc]]
+key = "noria_craftsman"
+kind = "shop"
+shop = "noria_craftsman"
+map = 3
+cell = { x = 195, y = 124 }
+facing = 2
+class = 243
+
+[[npc]]
+key = "lorencia_bar"
+kind = "shop"
+shop = "lorencia_bar"
+map = 0
+cell = { x = 123, y = 133 }
+facing = 1
+class = 255
