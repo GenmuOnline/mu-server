@@ -10,6 +10,7 @@ mod npcs;
 mod population;
 mod profile;
 mod shops;
+mod skills;
 mod spawns;
 mod vip;
 mod wear;

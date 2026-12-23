@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use game::items::ItemCatalog;
+use game::skills::SkillCatalog;
 use game::{MapNumber, MapRules, VisibilityUpdate};
 use regex::Regex;
 use serde::Deserialize;
@@ -19,7 +20,7 @@ use crate::profile::{
 };
 use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
-use crate::{WearSettings, npcs, shops, spawns, wear};
+use crate::{WearSettings, npcs, shops, skills, spawns, wear};
 
 /// The catalog and its resolved loot rules must change together.
 #[doc = "\n```compile_fail,E0616\nfn replace(a: &mut content::Generation, b: content::Generation) { a.items = b.items; }\n```"]
@@ -41,6 +42,8 @@ pub struct Generation {
     /// Enabled classes and their starting data.
     pub classes: Vec<ClassData>,
     items: ItemCatalog,
+    skills: SkillCatalog,
+    skill_places: u8,
     /// Validated stationary actors.
     pub npcs: Vec<game::Npc>,
     /// Monster species in catalog order.
@@ -144,7 +147,9 @@ pub fn load_for_database(
     } = maps::load(&content)?;
     let npcs = npcs::load(&content, &maps)?;
     let class_content = ClassContent::load(&content)?;
-    let classes = class_content.data(&maps)?;
+    let mut classes = class_content.data(&maps)?;
+    let skills = skills::load(&content, &classes)?;
+    class_content.assign_starting_skills(&mut classes, (&skills.catalog, skills.places))?;
     let items = items::load(&content.join("items.toml"), &classes, None)?;
     let shops = shops::load(&content, &items, &npcs)?;
     let mut rules = GameRuleLayers::default();
@@ -169,6 +174,8 @@ pub fn load_for_database(
         walk_receive_interval,
         classes,
         items,
+        skills: skills.catalog,
+        skill_places: skills.places,
         npcs,
         monsters: Vec::new(),
         spawns: Vec::new(),
@@ -244,6 +251,16 @@ impl Generation {
     /// Use reload_items to replace definitions together with their kits and loot variants.
     pub fn items(&self) -> &ItemCatalog {
         &self.items
+    }
+
+    /// Every skill of the generation.
+    pub fn skills(&self) -> &SkillCatalog {
+        &self.skills
+    }
+
+    /// How many skills a character can hold.
+    pub fn skill_places(&self) -> u8 {
+        self.skill_places
     }
 
     /// A world's rules are resolved against its own catalog even when worlds share a generation.

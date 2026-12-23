@@ -1,5 +1,6 @@
 [[class]]
 key = "dark_wizard"
+starting_skills = ["energy_ball"]
 strength = 18
 agility = 18
 vitality = 15
