@@ -1,11 +1,12 @@
 //! What skills exist and which ones a character holds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
 
 use crate::ClassKey;
-use crate::items::ClassRequirement;
+use crate::inventory::equipment::EquipmentItem;
+use crate::items::{ClassRequirement, OptionKind};
 
 /// How a skill acts once cast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +89,24 @@ impl SkillCatalog {
     pub fn find(&self, key: &str) -> Option<&SkillKind> {
         self.skills.values().find(|skill| skill.key == key)
     }
+
+    /// Numbers of the skills a character of this class can hold.
+    pub fn usable_by(&self, class: &ClassKey) -> BTreeSet<u8> {
+        self.skills
+            .values()
+            .filter(|skill| skill.allows(class))
+            .map(|skill| skill.number)
+            .collect()
+    }
+}
+
+/// Number and level of each skill the worn items give.
+pub fn worn_skills(worn: &[Option<EquipmentItem<'_>>]) -> Vec<(u8, u8)> {
+    worn.iter()
+        .flatten()
+        .filter(|item| item.instance.options.contains_key(&OptionKind::Skill))
+        .filter_map(|item| Some((item.definition.skill?, item.instance.level)))
+        .collect()
 }
 
 /// One occupied place of a character's list.
@@ -129,24 +148,31 @@ struct Entry {
 #[derive(Debug, Clone)]
 pub struct SkillBook {
     places: u8,
+    // What the character's class can use.
+    usable: BTreeSet<u8>,
     entries: BTreeMap<u8, Entry>,
 }
 
 impl SkillBook {
-    /// An empty list with this many places.
-    pub fn new(places: u8) -> Self {
+    /// An empty list with this many places, for a class that can use these skills.
+    pub fn new(places: u8, usable: BTreeSet<u8>) -> Self {
         Self {
             places,
+            usable,
             entries: BTreeMap::new(),
         }
     }
 
     /// Puts a saved skill back; false when its place or number is taken or out of range.
-    pub fn restore(&mut self, saved: SkillPlace, usable: bool) -> bool {
+    pub fn restore(&mut self, saved: SkillPlace) -> bool {
         if saved.position >= self.places || self.entries.contains_key(&saved.position) || self.holds(saved.number) {
             return false;
         }
-        let origin = if usable { Origin::Learned } else { Origin::Unusable };
+        let origin = if self.usable.contains(&saved.number) {
+            Origin::Learned
+        } else {
+            Origin::Unusable
+        };
         self.entries.insert(saved.position, Entry::new(saved, origin));
         true
     }
@@ -168,7 +194,9 @@ impl SkillBook {
         }
         let mut changes: Vec<SkillChange> = dropped.into_iter().map(SkillChange::Removed).collect();
         for &(number, level) in worn {
-            if let Some(added) = self.add(number, level, Origin::Equipment) {
+            if self.usable.contains(&number)
+                && let Some(added) = self.add(number, level, Origin::Equipment)
+            {
                 changes.push(SkillChange::Added(added));
             }
         }
