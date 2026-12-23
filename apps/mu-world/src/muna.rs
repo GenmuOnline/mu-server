@@ -13,6 +13,9 @@ mod additions;
 mod bindings;
 #[cfg(test)]
 mod tests;
+mod types;
+
+pub(crate) use types::declarations;
 
 /// The classes every new character is created from; `base` is left as it was.
 pub(crate) fn prepare(folder: &Path, base: &Generation, settings: &MunaSettings) -> Result<Vec<ClassData>, String> {

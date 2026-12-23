@@ -67,10 +67,14 @@ impl Config {
         self.load_with(content::load_for_database)
     }
 
-    fn load_with(&self, load: Loader) -> Result<Generation, GenerationError> {
-        let path = &self.world.generation;
-        let ServerContent { mut generation, muna } = load(
-            path,
+    /// The content as configured, before any rule runs or anything is checked.
+    pub(crate) fn read_content(&self) -> Result<ServerContent, GenerationError> {
+        self.read_with(content::load_for_database)
+    }
+
+    fn read_with(&self, load: Loader) -> Result<ServerContent, GenerationError> {
+        load(
+            &self.world.generation,
             &self.world.game_profile,
             self.world.content_settings.as_deref(),
             self.world.vip_profile.as_deref(),
@@ -84,7 +88,12 @@ impl Config {
             } else {
                 GenerationError::from(source)
             }
-        })?;
+        })
+    }
+
+    fn load_with(&self, load: Loader) -> Result<Generation, GenerationError> {
+        let path = &self.world.generation;
+        let ServerContent { mut generation, muna } = self.read_with(load)?;
         if generation.protocol == "webzen-1.02i" {
             generation.protocol = NAME.to_owned();
         }

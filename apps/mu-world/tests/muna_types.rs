@@ -1,0 +1,99 @@
+//! `--muna-types` helps a module author without starting a world.
+
+use std::error::Error;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::{fs, io};
+
+const EXAMPLE: &str = include_str!("../../../config/mu-world.example.toml");
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(label: &str) -> io::Result<Self> {
+        let folder = std::env::temp_dir().join(format!("mu-world-types-{label}-{}", std::process::id()));
+        fs::create_dir_all(&folder)?;
+        Ok(Self(folder))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn season_one() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1")
+}
+
+fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Runs the program without a database address, so it cannot be opening one.
+fn types(scratch: &Scratch, generation: &Path) -> io::Result<Output> {
+    let settings = "[muna]\napi = 1\nmodules = ['broken']\n[muna.limits]\nmodules = 1\n\
+        source_bytes = 1024\nmemory_bytes = 4194304\ntimeout_ms = 500\nadditions_per_class = 1\n";
+    fs::write(scratch.0.join("world-settings.toml"), settings)?;
+    let config = EXAMPLE
+        .replace("obfuscation = true", "obfuscation = false")
+        .replace("../generations/season-1", &generation.display().to_string())
+        .replace("[client]", "content_settings = \"world-settings.toml\"\n\n[client]");
+    let path = scratch.0.join("world.toml");
+    fs::write(&path, config)?;
+    Command::new(env!("CARGO_BIN_EXE_mu-world"))
+        .arg("--config")
+        .arg(&path)
+        .arg("--muna-types")
+        .env_remove("DATABASE_URL")
+        .output()
+}
+
+fn declarations(output: io::Result<Output>) -> Result<String, Box<dyn Error>> {
+    let output = output?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
+    }
+    Ok(String::from_utf8(output.stdout)?)
+}
+
+#[test]
+fn muna_types_follow_the_generation() {
+    let scratch = Scratch::new("bundled").expect("scratch folder");
+    let declarations = declarations(types(&scratch, &season_one())).expect("declarations");
+    for expected in [
+        "read dark_lord: CharacterClass",
+        "read ring_of_warrior_40: ItemDefinition",
+        "read ring_of_warrior_80: ItemDefinition",
+        "required_strength",
+        "StarterOptions",
+        "on_starter",
+    ] {
+        assert!(declarations.contains(expected), "{expected}: {declarations}");
+    }
+}
+
+#[test]
+fn muna_types_drop_the_keys_a_catalog_no_longer_has() {
+    let scratch = Scratch::new("trimmed").expect("scratch folder");
+    let generation = scratch.0.join("generation");
+    copy_folder(&season_one(), &generation).expect("copy the generation");
+    let items = generation.join("content/items.toml");
+    let catalog = fs::read_to_string(&items).expect("read the catalog");
+    let renamed = catalog.replace("ring_of_warrior_80", "ring_of_the_brave");
+    fs::write(&items, renamed).expect("write the catalog");
+    let declarations = declarations(types(&scratch, &generation)).expect("declarations");
+    assert!(declarations.contains("read ring_of_the_brave: ItemDefinition"));
+    assert!(!declarations.contains("ring_of_warrior_80"));
+}
