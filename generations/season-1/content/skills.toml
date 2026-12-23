@@ -100,3 +100,14 @@ ag = 0
 range = 0
 classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
 effect = { halving = { damage_percent = 50, seconds = 4 } }
+
+[[skill]]
+key = "critical_damage_increase"
+number = 64
+required_level = 82
+damage = 0
+mana = 50
+ag = 50
+range = 0
+classes = [{ key = "magic_gladiator", promoted = true }]
+effect = { critical_increase = { left_max_percent = 150, seconds = 60 } }

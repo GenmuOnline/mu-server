@@ -82,6 +82,10 @@ impl World {
                 let buff = Buff::Halving(halving.damage_percent.into());
                 self.buff(cast.receiver, buff, now.saturating_add(halving.lasting))
             }
+            Support::CriticalIncrease(increase) => {
+                let buff = Buff::LeftMaximum(increase.left_max_percent.into());
+                self.buff(cast.receiver, buff, now.saturating_add(increase.lasting))
+            }
         }
     }
 

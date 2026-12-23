@@ -7,9 +7,9 @@ use std::time::Duration;
 use game::items::Requirements;
 use game::recovery::{Amount, Pool, Vitals};
 use game::{
-    Aid, Arrival, Attribute, Barrier, Cell, ClassKey, CombatAttributes, CountedHands, Dice, Direction, Fact, Fortitude,
-    Growth, Halving, Hit, MapNumber, MapRules, MonsterKind, PlayerId, Raise, Spawn, SpawnFacing, Substitutions,
-    Support, SupportCast, SupportRefusal, Terrain, Victim, WeaponReach, World,
+    Aid, Arrival, Attribute, Barrier, Cell, ClassKey, CombatAttributes, CountedHands, CriticalIncrease, Dice,
+    Direction, Fact, Fortitude, Growth, Halving, Hit, MapNumber, MapRules, MonsterKind, PlayerId, Raise, Spawn,
+    SpawnFacing, Substitutions, Support, SupportCast, SupportRefusal, Terrain, Victim, WeaponReach, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -482,4 +482,27 @@ fn defense_halves_damage_above_one() {
     assert_eq!(softened(&world, knight, 9, 0).0, 4);
     assert!(!world.expire_buffs(knight, millis(3_999)));
     assert!(world.expire_buffs(knight, seconds(4)));
+}
+
+#[test]
+fn a_critical_increase_raises_the_left_hand_once_until_the_last_cast_ends() {
+    let mut world = world();
+    let lord = enter(&mut world, "dark_lord", 100);
+    let increase = Support::CriticalIncrease(CriticalIncrease {
+        left_max_percent: 150,
+        lasting: seconds(60),
+    });
+    let armed = CombatAttributes {
+        left_hand: [40, 100],
+        ..bare()
+    };
+    let left_hand = |world: &World| world.buffs(lord).expect("in the world").boost(armed).left_hand;
+
+    cast(&mut world, &increase, (lord, lord), 0).expect("self");
+    cast_at(&mut world, &increase, (lord, lord), 0, seconds(30)).expect("self");
+
+    assert_eq!(left_hand(&world), [40, 150]);
+    assert!(!world.expire_buffs(lord, millis(89_999)));
+    assert!(world.expire_buffs(lord, seconds(90)));
+    assert_eq!(left_hand(&world), [40, 100]);
 }

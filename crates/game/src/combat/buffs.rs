@@ -70,6 +70,15 @@ pub struct Halving {
     pub lasting: Duration,
 }
 
+/// A rise of the top damage of the left hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CriticalIncrease {
+    /// Percentage of the left hand's maximum damage that results.
+    pub left_max_percent: u16,
+    /// How long it lasts.
+    pub lasting: Duration,
+}
+
 /// What a support skill does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Support {
@@ -85,6 +94,8 @@ pub enum Support {
     Barrier(Barrier),
     /// Guards behind the shield.
     Halving(Halving),
+    /// Raises the top damage of the left hand.
+    CriticalIncrease(CriticalIncrease),
 }
 
 /// What an active support adds to its holder.
@@ -105,6 +116,8 @@ pub enum Buff {
     },
     /// Percentage of each blow that gets through.
     Halving(u32),
+    /// Percentage of the left hand's maximum damage that results.
+    LeftMaximum(u32),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -155,6 +168,7 @@ impl Buffs {
                 Buff::Defense(points) => boosted.defense = boosted.defense.saturating_add(points),
                 Buff::Damage(points) => boosted.damage_bonus = boosted.damage_bonus.saturating_add(points),
                 Buff::Life(points) => boosted.max_health = raised_life(boosted.max_health, points),
+                Buff::LeftMaximum(percent) => boosted.left_hand[1] = share(boosted.left_hand[1], percent),
                 Buff::Barrier { .. } | Buff::Halving(_) => {}
             }
             boosted
@@ -266,6 +280,6 @@ impl Barrier {
 impl Support {
     /// Whether only the caster can receive it; without parties nobody else is one of theirs.
     pub(crate) fn only_on_self(&self) -> bool {
-        matches!(self, Self::Barrier(_) | Self::Halving(_))
+        matches!(self, Self::Barrier(_) | Self::Halving(_) | Self::CriticalIncrease(_))
     }
 }

@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use game::skills::{SkillCatalog, SkillEffect, SkillKind};
-use game::{Barrier, ClassKey, Fortitude, Growth, Halving, Raise, Support};
+use game::{Barrier, ClassKey, CriticalIncrease, Fortitude, Growth, Halving, Raise, Support};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -55,6 +55,7 @@ enum EffectRecord {
     Fortitude(FortitudeRecord),
     Barrier(BarrierRecord),
     Halving { damage_percent: u16, seconds: NonZeroU64 },
+    CriticalIncrease { left_max_percent: u16, seconds: NonZeroU64 },
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -154,6 +155,13 @@ impl EffectRecord {
                 seconds,
             } => SkillEffect::Support(Support::Halving(Halving {
                 damage_percent,
+                lasting: Duration::from_secs(seconds.get()),
+            })),
+            Self::CriticalIncrease {
+                left_max_percent,
+                seconds,
+            } => SkillEffect::Support(Support::CriticalIncrease(CriticalIncrease {
+                left_max_percent,
                 lasting: Duration::from_secs(seconds.get()),
             })),
             Self::Targeted => SkillEffect::Targeted,
