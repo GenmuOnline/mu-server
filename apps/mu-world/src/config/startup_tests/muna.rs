@@ -83,3 +83,18 @@ fn a_misspelled_item_names_the_world_module_class_line_and_suggestion() {
         assert!(error.contains(detail), "{error}");
     }
 }
+
+#[test]
+fn a_selected_module_without_a_file_names_its_declaration_and_source() {
+    let settings = selecting_welcome().replace("\"welcome\"", "\"absent\"");
+    let (scratch, config) = world_with("muna-no-file", "", &settings);
+    let error = config
+        .load_generation()
+        .expect_err("there is no such module")
+        .to_string();
+    let source = content::diagnostic_path(&scratch.0.join("scripts/absent.luau"));
+    assert!(
+        error.contains("muna.modules: module \"absent\"") && error.contains(&source),
+        "{error}"
+    );
+}
