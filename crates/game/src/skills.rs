@@ -29,6 +29,8 @@ pub struct SkillKind {
     pub number: u8,
     /// The skill table's level column, from which the energy requirement derives.
     pub required_level: u16,
+    /// Energy required to learn it.
+    pub required_energy: u16,
     /// Base damage.
     pub damage: u16,
     /// Mana spent on each use.

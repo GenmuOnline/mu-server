@@ -88,6 +88,24 @@ fn the_loaded_skills_have_their_published_values() {
 }
 
 #[test]
+fn fire_ball_asks_for_the_energy_the_client_asks() {
+    let season = season().unwrap();
+    assert_eq!(
+        season.skills().find("fire_ball").expect("fire_ball").required_energy,
+        40
+    );
+}
+
+#[test]
+fn a_skill_without_its_required_energy_is_rejected_with_its_line() {
+    let error = error_after("skills.toml", |text| text.replacen("required_energy = 40\n", "", 1)).unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("required_energy"),
+        "{error}"
+    );
+}
+
+#[test]
 fn only_the_dark_wizard_is_born_with_a_skill() {
     let season = season().unwrap();
     for class in &season.classes {

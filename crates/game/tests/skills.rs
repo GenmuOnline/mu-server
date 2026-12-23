@@ -15,6 +15,7 @@ fn kind(key: &str, number: u8) -> SkillKind {
         key: key.to_owned(),
         number,
         required_level: 1,
+        required_energy: 0,
         damage: 3,
         mana: 1,
         ag: 0,
