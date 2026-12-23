@@ -1,0 +1,45 @@
+message      = "ObjectDied"
+direction    = "server-to-client"
+header       = "C1"
+code         = 0x17
+exact_length = true
+status       = "verified"
+sent_when    = "Muere un monstruo que el jugador tiene en su vista."
+effect       = "El cliente muestra la muerte del objeto de esa clave."
+# El cliente también lee `pkt[5]` como habilidad; el GameServer manda solo estos 5 bytes, así que no se agrega.
+evidence     = ["GameServer GCDiePlayerSend 0x425bb0, protocol.cpp:6695-6704", "main.exe 0x4d0a30, L04:714-717", "docs/specs/evidencia/etapa-4.md P06-P07"]
+
+[[field]]
+at   = 3
+type = "u16-be"
+name = "key"
+
+[[example]]
+source = "tests/fixtures/gameserver/server-object-died-17.hex"
+bytes  = "C1 05 17 02 B4"
+value  = { key = 0x02B4 }
+
+[[example]]
+source = "tests/fixtures/gameserver/server-object-died-repeat-17.hex"
+bytes  = "C1 05 17 02 C3"
+value  = { key = 0x02C3 }
+
+[[example]]
+source = "tests/fixtures/gameserver/server-object-died-last-17.hex"
+bytes  = "C1 05 17 03 2B"
+value  = { key = 0x032B }
+
+[[example]]
+source = "tests/fixtures/gameserver/server-object-died-area-first-17.hex"
+bytes  = "C1 05 17 09 A4"
+value  = { key = 0x09A4 }
+
+[[example]]
+source = "tests/fixtures/gameserver/server-object-died-area-second-17.hex"
+bytes  = "C1 05 17 09 A9"
+value  = { key = 0x09A9 }
+
+[[example]]
+source = "tests/fixtures/gameserver/server-object-died-area-third-17.hex"
+bytes  = "C1 05 17 09 C7"
+value  = { key = 0x09C7 }

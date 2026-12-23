@@ -1290,6 +1290,28 @@ fn read_npcs_appear_npc(reader: &Reader, base: usize) -> Result<NpcsAppearNpc, R
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectDied {
+    pub key: u16,
+}
+
+impl ObjectDied {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("ObjectDied", Kind::C1, 5, 0x17, None);
+        writer.u16_be(3, self.key);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x17, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "ObjectDied", 5)?;
+        let key = reader.u16_be(3);
+        Ok(Some(Self { key }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectsDisappear {
     pub objects: Vec<ObjectsDisappearObject>,
 }
