@@ -9,7 +9,7 @@ use tokio::time::{Duration, timeout};
 
 use crate::config::{Config, VaultFeeModuleConfig};
 
-use super::reentry::select_knight;
+use super::reentry::{expect_lumen, select_knight};
 use super::wire::Wire;
 use super::{WAIT, example, login, receive, send, start, start_with_config};
 
@@ -111,6 +111,7 @@ async fn malformed_and_unconfigured_vault_selectors_leave_the_account_selection_
     send(&mut traveler, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
     assert_eq!(&receive(&mut traveler).await.as_bytes()[2..5], &[0xf3, 1, 1]);
     select_knight(&mut traveler).await?;
+    expect_lumen(&mut traveler).await;
 
     command(&mut traveler, "/vault 2").await?;
     expect_notice(&mut traveler, "That vault is not available.").await?;
@@ -866,7 +867,9 @@ async fn a_zen_withdrawal_fee_notice_quotes_the_fee_at_the_players_level(pool: P
 
 #[sqlx::test]
 async fn vault_pin_actions_unlock_and_set_pin_with_verified_personal_code(pool: PgPool) -> TestResult<()> {
-    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut config = example()?;
+    super::delay_resource_updates(&mut config);
+    let (server, simulation, address, _) = start_with_config(pool.clone(), 65_536, config).await?;
     let mut traveler = login(address, "Player", 1).await;
     send(&mut traveler, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
     assert_eq!(&receive(&mut traveler).await.as_bytes()[2..5], &[0xf3, 1, 1]);

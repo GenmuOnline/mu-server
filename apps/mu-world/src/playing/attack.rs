@@ -31,16 +31,27 @@ impl PlayingService {
         if !presence.admit_turn(playing.player).await {
             return Flow::Ignore;
         }
-        match self.world.send(ToWorld::Attack(AttackRequest {
+        let world = self.world.clone();
+        let attack = AttackRequest {
             player: playing.player,
             player_index: index,
             target: request.target,
             action: request.action,
             facing,
             received,
-        })) {
-            Ok(()) => Flow::Reply(Vec::new()),
-            Err(_) => Flow::Close(CloseReason::Shutdown),
+            aimed: None,
+            emptied: None,
+        };
+        let swing = move |aimed, emptied| {
+            world.send(ToWorld::Attack(AttackRequest {
+                aimed,
+                emptied,
+                ..attack
+            }))
+        };
+        match presence.shoot(index, request.target, swing).await {
+            Some(Err(_)) => Flow::Close(CloseReason::Shutdown),
+            Some(Ok(())) | None => Flow::Reply(Vec::new()),
         }
     }
 }

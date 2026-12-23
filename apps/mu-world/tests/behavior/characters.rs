@@ -394,9 +394,10 @@ async fn item_ids(pool: &PgPool) -> Vec<String> {
 async fn other_players_see_the_knights_equipped_axe(pool: PgPool) {
     account(&pool, "Player").await;
     crate::world::seed(&pool, "Second", "Watcher", [134, 127]).await;
-    let running = start(&pool, "starter-axe-appearance", "", |config| config).await;
+    let running = start(&pool, "starter-axe-appearance", "", crate::support::delay_resources).await;
     let mut watcher = Player::login(&running, "Second", false).await;
     watcher.enter("Watcher", [134, 127]).await;
+    watcher.expect_lumen().await;
     let mut knight = Player::login(&running, "Player", false).await;
     create(&mut knight.client, b"Tester", 1, 1).await;
     knight.select("Tester").await;

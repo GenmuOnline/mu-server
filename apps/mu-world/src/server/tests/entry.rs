@@ -29,6 +29,11 @@ mod staff;
 mod vaults;
 
 const WAIT: Duration = Duration::from_secs(10);
+// The town shop (key 1, class 251) and Lumen (key 7, class 255), seen together from around (116, 141).
+const TOWN_VIEW: [u8; 37] = [
+    0xc2, 0, 37, 0x13, 2, 0, 1, 0, 251, 0, 0, 0, 0, 116, 141, 116, 141, 0x30, 0, 0, 0, 0, 7, 0, 255, 0, 0, 0, 0, 123,
+    133, 123, 133, 0x10, 0, 0, 0,
+];
 
 #[sqlx::test]
 async fn ordinary_trade_invitation_can_be_declined_or_accepted_and_cancelled(pool: sqlx::PgPool) {
@@ -50,6 +55,7 @@ async fn ordinary_trade_invitation_can_be_declined_or_accepted_and_cancelled(poo
         .await
         .unwrap();
     reentry::select_knight(&mut first).await.unwrap();
+    assert_eq!(receive(&mut first).await.as_bytes(), TOWN_VIEW);
     let mut second = login(address, "Other", 1).await;
     send(&mut second, Packet::short(0xf3, b"\x01Squire\0\0\0\0\x10").unwrap()).await;
     assert_eq!(&receive(&mut second).await.as_bytes()[2..5], &[0xf3, 1, 1]);
@@ -60,6 +66,7 @@ async fn ordinary_trade_invitation_can_be_declined_or_accepted_and_cancelled(poo
     send(&mut second, Packet::short(0xf3, b"\x03Squire\0\0\0\0").unwrap()).await;
     assert_eq!(&receive(&mut second).await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&receive(&mut second).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    assert_eq!(receive(&mut second).await.as_bytes(), TOWN_VIEW);
     let view = receive_code(&mut first, 0x12).await;
     let target = u16::from_be_bytes([view.as_bytes()[5] & 0x7f, view.as_bytes()[6]]);
     let (bob, connection, _) = server.presence.trade_connection_for_test("Squire").await.unwrap();
@@ -164,6 +171,7 @@ async fn ordinary_trade_invitation_can_be_declined_or_accepted_and_cancelled(poo
     send(&mut returned, Packet::short(0xf3, b"\x03Squire\0\0\0\0").unwrap()).await;
     assert_eq!(&receive(&mut returned).await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&receive(&mut returned).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    assert_eq!(receive(&mut returned).await.as_bytes(), TOWN_VIEW);
     let (_, reconnected, _) = server.presence.trade_connection_for_test("Squire").await.unwrap();
     assert_ne!(reconnected, target);
     send(
@@ -210,12 +218,14 @@ async fn accepted_trade_reservation_releases_both_current_selections(pool: sqlx:
         .await
         .unwrap();
     reentry::select_knight(&mut first).await.unwrap();
+    reentry::expect_lumen(&mut first).await;
     let mut second = login(address, "Other", 1).await;
     send(&mut second, Packet::short(0xf3, b"\x01Squire\0\0\0\0\x10").unwrap()).await;
     assert_eq!(&receive(&mut second).await.as_bytes()[2..5], &[0xf3, 1, 1]);
     send(&mut second, Packet::short(0xf3, b"\x03Squire\0\0\0\0").unwrap()).await;
     assert_eq!(&receive(&mut second).await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&receive(&mut second).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    reentry::expect_lumen(&mut second).await;
     let (alice, a_index, a_outbox) = server.presence.trade_connection_for_test("Knight").await.unwrap();
     let (bob, b_index, b_outbox) = server.presence.trade_connection_for_test("Squire").await.unwrap();
     let world = &simulation.handle;
@@ -572,6 +582,11 @@ async fn login(address: SocketAddr, name: &str, result: u8) -> wire::Wire {
     send(&mut client, request).await;
     assert_eq!(receive(&mut client).await.as_bytes(), [0xc1, 5, 0xf1, 1, result]);
     client
+}
+
+fn delay_resource_updates(config: &mut super::Config) {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/shared/delayed-resources.toml");
+    config.world.content_settings = Some(file);
 }
 
 async fn start(

@@ -45,7 +45,7 @@ async fn the_published_monster_appears_once_on_entry_and_return_then_leaves_at_t
     at_boundary(&pool, 1).await;
     let world = start(&pool, "monster-boundary", "", |config| config).await;
     let appearance = [
-        0xc2, 0, 21, 0x13, 1, 0, 5, 0, 2, 0, 0, 0, 0, 178, 116, 178, 116, 0xe0, 0, 0, 0,
+        0xc2, 0, 21, 0x13, 1, 0, 8, 0, 2, 0, 0, 0, 0, 178, 116, 178, 116, 0xe0, 0, 0, 0,
     ];
     let mut player = Player::login(&world, "Player", false).await;
     player.enter("Knight", cell).await;
@@ -58,7 +58,7 @@ async fn the_published_monster_appears_once_on_entry_and_return_then_leaves_at_t
     assert_eq!(returned.client.receive().await.as_bytes(), appearance);
     returned.step_east(cell, false).await;
     returned.sees_move(returned.key, [194, 116], 0x70).await;
-    returned.sees_leave([0, 5], WAIT).await;
+    returned.sees_leave([0, 8], WAIT).await;
     returned.client.expect_silence(Duration::from_millis(120)).await;
 }
 
@@ -142,7 +142,7 @@ async fn the_first_nine_published_areas_each_allow_fifteen_monsters_on_the_same_
         }
         assert!(ordinals.into_iter().eq(1..=15));
     }
-    assert!(indices.into_iter().eq(5..=139));
+    assert!(indices.into_iter().eq(8..=142));
 }
 
 #[sqlx::test]
@@ -162,7 +162,7 @@ async fn the_first_hound_fails_on_the_wall_and_leaves_its_number_unused(pool: Pg
         Err(game::EnterError::BlockedCell { .. })
     ));
     let seen = inspect_area(&mut world, map, game::Cell { x: 9, y: 11 });
-    assert!(seen.iter().map(|s| s.index).eq(461..=535));
+    assert!(seen.iter().map(|s| s.index).eq(464..=538));
     assert_eq!(world.monster_zone(seen[0].monster), Some((Some("spot_016"), 2)));
     assert_eq!(world.monster_zone(seen[44].monster), Some((Some("spot_017"), 1)));
 }

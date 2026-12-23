@@ -387,7 +387,7 @@ async fn an_unavailable_database_refuses_a_drop_and_leaves_walking_usable(pool: 
 async fn a_timed_out_ground_write_releases_movement_while_the_item_is_unresolved(pool: PgPool) {
     seed(&pool, "Player", "Knight", OPEN_CELL).await;
     sqlx::query("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name = 'Knight'").execute(&pool).await.unwrap();
-    let world = start(&pool, "ground-timeout-walk", "", |config| config).await;
+    let world = start(&pool, "ground-timeout-walk", "", crate::support::delay_resources).await;
     let mut player = Player::login(&world, "Player", false).await;
     player.select("Knight").await;
     player.client.receive().await;
@@ -459,7 +459,13 @@ async fn a_committed_drop_waits_for_its_receipt_without_sending_failure(pool: Pg
     let settings = format!(
         "[commands.move]\nmodule='{script}'\nmemory_bytes=1048576\nexecution_milliseconds=1000\n[commands.move.travel]\nenabled=true\n[commands.move.travel.arrivals]\nnoria={{x=175,y=112}}\n"
     );
-    let world = start(&pool, "ground-receipt-delay", &settings, |config| config).await;
+    let world = start(
+        &pool,
+        "ground-receipt-delay",
+        &settings,
+        crate::support::delay_resources,
+    )
+    .await;
     let mut player = Player::login(&world, "Player", false).await;
     player.select("Knight").await;
     player.client.receive().await;
@@ -684,7 +690,7 @@ async fn expiry_claimed_before_pickup_refuses_it_until_cleanup_commits(pool: PgP
 
 async fn start_with_ground_lifetime(pool: &PgPool, name: &str, seconds: u64) -> crate::program::Running {
     start(pool, name, "", |config| {
-        config.replace(
+        crate::support::delay_resources(config).replace(
             "max_players = 100",
             &format!("max_players = 100\nground_item_lifetime_seconds = {seconds}"),
         )
@@ -782,7 +788,7 @@ async fn a_late_ground_result_does_not_close_a_new_character_selection(pool: PgP
         &pool,
         "ground-selection-change",
         "[presence]\nleave_seconds=1",
-        |config| config,
+        crate::support::delay_resources,
     )
     .await;
     let mut player = Player::login(&world, "Player", false).await;

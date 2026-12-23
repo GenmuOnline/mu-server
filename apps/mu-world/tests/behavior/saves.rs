@@ -34,7 +34,10 @@ async fn playing_with_step(pool: &PgPool, label: &str, presence: &str, step_ms: 
     generation.write("content/maps.toml", &toml::to_string(&rules).unwrap());
     seed(pool, "Player", "Knight", OPEN_CELL).await;
     let settings = format!("[presence]\nleave_seconds = 1\n{presence}");
-    let running = start(pool, label, &settings, |config| generation.apply(config)).await;
+    let running = start(pool, label, &settings, |config| {
+        generation.apply(crate::support::delay_resources(config))
+    })
+    .await;
     let mut player = Player::login(&running, "Player", false).await;
     player.enter("Knight", OPEN_CELL).await;
     (running, player)

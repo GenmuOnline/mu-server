@@ -7,7 +7,7 @@ use protocol::Packet;
 use super::PlayerCombat;
 
 /// A level 1 Dark Knight without equipment (evidence F14 and F22): 110 life, 20 mana, 25 AG.
-fn knight() -> CombatAttributes {
+pub(super) fn knight() -> CombatAttributes {
     knight_with([15, 20, 30, 100, 0])
 }
 
@@ -51,7 +51,7 @@ fn knight_with(bp_weights: [u32; 5]) -> CombatAttributes {
     CombatAttributes::of(&class, stats, &[None; 12], &durability).expect("no items")
 }
 
-fn with_maxima(life: f32, mana: f32, ag: u32) -> CombatAttributes {
+pub(super) fn with_maxima(life: f32, mana: f32, ag: u32) -> CombatAttributes {
     CombatAttributes {
         level: 1,
         max_health: life,

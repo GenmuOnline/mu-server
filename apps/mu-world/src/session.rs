@@ -382,7 +382,8 @@ impl GameSession {
             | ClientMessage::DropItem(_)
             | ClientMessage::PickUpItem(_)
             | ClientMessage::BuyItem(_)
-            | ClientMessage::SellItem(_)) => self.item_request(message).await,
+            | ClientMessage::SellItem(_)
+            | ClientMessage::UseItem(_)) => self.item_request(message).await,
             message @ (ClientMessage::TradeInvite(_)
             | ClientMessage::TradeAnswer(_)
             | ClientMessage::TradeCancel(_)
@@ -711,6 +712,17 @@ impl GameSession {
         presence.shop_request(request, slot.index(), open).await
     }
 
+    async fn use_item(&self, request: game::UseItem) -> Flow {
+        let (State::LoggedIn(presence, _, Some(_)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        let _request = presence.handling_character_request();
+        // A player on the way out is told that nothing was used.
+        let open = self.services.presence.economy_open() && self.exit.deadline().is_none();
+        let rules = self.services.game.playing.recovery();
+        presence.use_item(request, rules, slot.index(), open).await
+    }
+
     async fn item_request(&self, message: ClientMessage) -> Flow {
         match message {
             ClientMessage::MoveItem(request) if request.source_container == 2 || request.target_container == 2 => {
@@ -718,6 +730,7 @@ impl GameSession {
             }
             ClientMessage::MoveItem(request) => self.move_item(request).await,
             ClientMessage::DropItem(request) => self.drop_ground_item(request).await,
+            ClientMessage::UseItem(request) => self.use_item(request).await,
             ClientMessage::PickUpItem(request) => self.pick_up_ground_item(request).await,
             ClientMessage::BuyItem(request) => {
                 self.shop_request(crate::presence::shop::ShopRequest::Buy(request.slot))

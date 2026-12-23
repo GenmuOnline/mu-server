@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod admission;
 #[cfg(test)]
+mod ammunition;
+#[cfg(test)]
 mod attack;
 #[cfg(test)]
 mod characters;
@@ -28,6 +30,8 @@ mod login;
 mod monsters;
 #[cfg(test)]
 mod npc;
+#[cfg(test)]
+mod potions;
 #[cfg(test)]
 mod presence;
 #[cfg(test)]

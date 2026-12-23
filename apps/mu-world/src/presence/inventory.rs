@@ -315,7 +315,7 @@ pub(super) fn equipment_refresh(
     equipment_change(&after, changes, attributes).map(Some)
 }
 
-fn equipment_change(
+pub(super) fn equipment_change(
     equipped: &crate::profile::items::Equipment<'_>,
     changes: Vec<[u8; 7]>,
     attributes: CombatAttributes,
@@ -327,7 +327,7 @@ fn equipment_change(
     })
 }
 
-fn combat_attributes(played: &Played, inventory: &CharacterInventory) -> Option<CombatAttributes> {
+pub(super) fn combat_attributes(played: &Played, inventory: &CharacterInventory) -> Option<CombatAttributes> {
     inventory
         .combat_attributes(&played.inventory.class, &played.character)
         .inspect_err(|error| warn!(character = ?played.character.id, %error, "cannot calculate combat values"))

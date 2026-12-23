@@ -17,6 +17,7 @@ use crate::session::PlayerSlot;
 
 mod attack;
 mod combat;
+mod consume;
 mod delivery;
 mod ground;
 mod monster_strikes;
@@ -31,6 +32,7 @@ pub use attack::AttackRequest;
 pub(crate) use attack::AttackRules;
 use attack::{Actor, Attacks, Swing};
 pub use combat::{EquipmentChange, Reentry};
+pub use consume::{ConsumeRequest, Readiness};
 use delivery::Deliveries;
 pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
 use movement::{Movement, MovementSlots};
@@ -117,6 +119,8 @@ pub enum ToWorld {
         player: PlayerId,
         change: EquipmentChange,
     },
+    /// Items spent by their owner, and what comes of it.
+    Consume(ConsumeRequest),
     Ground(GroundCommand),
     Trade(TradeCommand),
     Npc(NpcRequest),
@@ -174,6 +178,7 @@ impl ToWorld {
             Self::TurnFrom { .. } => "standing turn",
             Self::Attack(_) => "attack",
             Self::EquipmentChanged { .. } => "equipment change",
+            Self::Consume(_) => "item use",
             Self::Ground(_) => "ground interaction",
             Self::Trade(_) => "trade",
             Self::Npc(_) => "npc interaction",
@@ -924,7 +929,10 @@ impl Simulation {
                 entered,
             } => {
                 let mut output = JoiningOutput::new(VisibleIndex::Reserved(slot), outbox, equipment);
-                output.combat = Some(combat);
+                output.combat = Some(combat).map(|mut combat| {
+                    combat.start_clock(self.now);
+                    combat
+                });
                 output.trade_link = Some(trade_link);
                 output.game_master = game_master;
                 self.enter(arrival, output, entered, introduce);
@@ -979,6 +987,7 @@ impl Simulation {
             } => self.queue_movement(player, Movement::Turn(facing), Some(player_index)),
             ToWorld::Attack(request) => self.queue_attack(request),
             ToWorld::EquipmentChanged { player, change } => self.change_equipment(player, change),
+            ToWorld::Consume(request) => self.handle_consume(request),
             ToWorld::Ground(command) => self.handle_ground(command),
             ToWorld::Trade(command) => self.handle_trade(command),
             ToWorld::Npc(request) => self.npc_command(request.player, request.player_index, request.command),
@@ -1300,8 +1309,11 @@ impl Simulation {
     }
 
     /// The target is bound on arrival, before the turns that may replace the monster.
-    fn queue_attack(&mut self, request: AttackRequest) {
-        let swing = Swing::admit(&self.world, &request);
+    fn queue_attack(&mut self, mut request: AttackRequest) {
+        let mut swing = Swing::admit(&self.world, &request);
+        if let Some(change) = request.emptied.take() {
+            self.empty_hand(request.player, &mut swing, change);
+        }
         self.queue_movement(request.player, Movement::Attack(swing), Some(request.player_index));
     }
 
@@ -1417,7 +1429,7 @@ impl Simulation {
         if !matches!(client.attachment, Attachment::Detached) || connection.outbox.is_closed() || attached.is_closed() {
             return false;
         }
-        let combat = client.combat;
+        let combat = client.combat.clone();
         if !introduce(Reentry { position, combat }, &connection.outbox) {
             return false;
         }
@@ -1518,6 +1530,7 @@ impl Simulation {
                 self.trade_result(players, 3);
             }
         }
+        self.recover_players();
         let mut facts = Vec::new();
         let mut closed_interactions = Vec::new();
         let mut lost_npcs = Vec::new();

@@ -154,7 +154,10 @@ impl Presence {
         }
     }
 
-    async fn wait_shop_receipt(&self, operation: &InventoryOperation) -> Option<storage::InventoryReconciliation> {
+    pub(super) async fn wait_shop_receipt(
+        &self,
+        operation: &InventoryOperation,
+    ) -> Option<storage::InventoryReconciliation> {
         loop {
             let result = database_deadline(
                 self.0.limits.database_timeout,

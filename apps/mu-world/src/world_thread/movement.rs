@@ -53,7 +53,7 @@ impl MovementSlots {
     ) -> Result<(), WorldGone> {
         let mut players = self.players();
         let Some(available) = players.get_mut(&player) else {
-            return Ok(());
+            return undelivered(inbox, message);
         };
         if matches!(message,
             ToWorld::WalkFrom { player_index, .. }
@@ -61,11 +61,11 @@ impl MovementSlots {
             | ToWorld::Attack(AttackRequest { player_index, .. })
             if player_index != available.index)
         {
-            return Ok(());
+            return undelivered(inbox, message);
         }
         if available.slots == 0 {
             available.outbox.close_for_full_inbox();
-            return Ok(());
+            return undelivered(inbox, message);
         }
         inbox.send(message).map_err(|_| WorldGone)?;
         available.slots -= 1;
@@ -76,6 +76,20 @@ impl MovementSlots {
         if let Some(available) = self.players().get_mut(&player) {
             available.slots += count;
         }
+    }
+}
+
+/// An attack that gets no turn still changes the hand it emptied, which is already stored.
+fn undelivered(inbox: &UnboundedSender<ToWorld>, message: ToWorld) -> Result<(), WorldGone> {
+    match message {
+        ToWorld::Attack(AttackRequest {
+            player,
+            emptied: Some(change),
+            ..
+        }) => inbox
+            .send(ToWorld::EquipmentChanged { player, change })
+            .map_err(|_| WorldGone),
+        _ => Ok(()),
     }
 }
 
@@ -99,5 +113,68 @@ pub(super) fn apply(world: &mut World, actor: Actor<'_>, movement: Movement, fac
             attack::resolve(world, actor, swing, facts);
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use game::{CombatAttributes, CountedHands, WeaponReach};
+
+    use super::*;
+    use crate::world_thread::EquipmentChange;
+
+    fn bare() -> CombatAttributes {
+        CombatAttributes {
+            level: 1,
+            right_hand: [1, 2],
+            left_hand: [1, 2],
+            counted_hands: CountedHands::Left,
+            reach: WeaponReach::Hand,
+            magic_damage: [1, 2],
+            attack_rating: 1,
+            defense: 1,
+            dodge: 1,
+            attack_speed: 1,
+            magic_speed: 1,
+            attack_interval_speed: 1,
+            critical_rate: 0,
+            excellent_rate: 0,
+            damage_reduction: 0,
+            damage_reflect: 0,
+            resistances: [0; 4],
+            substitutions: Default::default(),
+            max_health: 1.0,
+            max_mana: 1.0,
+            max_ag: 1,
+        }
+    }
+
+    #[test]
+    fn a_swing_of_a_lost_connection_still_empties_the_hand() {
+        let slots = MovementSlots::default();
+        let (inbox, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let player = PlayerId::default();
+        let attack = ToWorld::Attack(AttackRequest {
+            player,
+            player_index: 1,
+            target: 5,
+            action: 0x78,
+            facing: Direction::West,
+            received: Instant::now(),
+            aimed: None,
+            emptied: Some(EquipmentChange {
+                equipment: [0; 17],
+                changes: Vec::new(),
+                attributes: bare(),
+            }),
+        });
+
+        slots.send(&inbox, player, attack).expect("the world listens");
+
+        let sent = received.try_recv().expect("the change of the hand");
+        assert!(matches!(sent, ToWorld::EquipmentChanged { player: changed, .. } if changed == player));
+        assert!(received.try_recv().is_err());
     }
 }

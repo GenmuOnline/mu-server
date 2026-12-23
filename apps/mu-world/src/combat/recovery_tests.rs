@@ -1,0 +1,147 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use game::recovery::{Amount, Potion, RecoveryRules, ResourceRules, RestRules, Vitals};
+use protocol::Packet;
+
+use super::PlayerCombat;
+use super::tests::{knight, with_maxima};
+
+/// Entry into a world that is already this old, so that no pulse from before it counts.
+const ENTRY: Duration = Duration::from_secs(100);
+const APPLE: Potion = Potion::Life {
+    flat: 50,
+    per_level: 2,
+    percent: 10,
+};
+const SMALL_MANA: Potion = Potion::Mana {
+    flat: 5,
+    per_level: 1,
+    percent: 20,
+};
+
+fn rules() -> Arc<RecoveryRules> {
+    Arc::new(RecoveryRules {
+        pulse: Duration::from_secs(1),
+        resources: ResourceRules {
+            every_pulses: 3,
+            mana_per_mille: 100,
+            ag_safe_base: 5,
+            ag_open_base: 2,
+            ag_knight_percent: 4,
+            ag_other_percent: 3,
+        },
+        rest: RestRules {
+            every_pulses: 5,
+            percent: 3,
+        },
+        equipment_every_pulses: 7,
+        potion_pulse_percent: 30,
+        potions: BTreeMap::new(),
+    })
+}
+
+fn after(seconds: u64) -> Duration {
+    ENTRY + Duration::from_secs(seconds)
+}
+
+fn hurt(life: f32, mana: f32) -> PlayerCombat {
+    let mut combat = PlayerCombat::entering(knight(), life, mana).recovering(rules(), &knight(), true);
+    combat.start_clock(ENTRY);
+    combat
+}
+
+fn bytes(packets: &[Packet]) -> Vec<&[u8]> {
+    packets.iter().map(Packet::as_bytes).collect()
+}
+
+#[test]
+fn a_life_potion_reaches_the_life_the_client_is_told_about_over_the_next_pulses() {
+    let mut combat = hurt(40.0, 20.0);
+    let drunk = combat.drink(APPLE, 1).expect("packets");
+    assert!(drunk.is_empty(), "{:?}", bytes(&drunk));
+    // 48 and a tenth of 110 are 59, delivered 17.7 at a time.
+    let first = combat.advance(after(1), false).expect("packets");
+    assert_eq!(bytes(&first), [[0xc1, 7, 0x26, 0xff, 0, 57, 0]]);
+    combat.advance(after(10), false).expect("packets");
+    assert!((combat.life() - 99.0).abs() < 0.01, "{}", combat.life());
+}
+
+#[test]
+fn a_mana_potion_is_told_at_once_even_when_the_mana_is_full() {
+    let mut combat = hurt(110.0, 1.0);
+    let packets = combat.drink(SMALL_MANA, 1).expect("packets");
+    // 4 and a fifth of 20 are 8.
+    assert_eq!(bytes(&packets), [[0xc1, 8, 0x27, 0xff, 0, 9, 0, 12]]);
+    combat.drink(SMALL_MANA, 1).expect("packets");
+    combat.drink(SMALL_MANA, 1).expect("packets");
+    let full = combat.drink(SMALL_MANA, 1).expect("packets");
+    assert_eq!(bytes(&full), [[0xc1, 8, 0x27, 0xff, 0, 20, 0, 12]]);
+}
+
+#[test]
+fn nothing_recovers_for_the_time_before_entering_the_world() {
+    let mut combat = hurt(40.0, 1.0);
+    let packets = combat
+        .advance(ENTRY + Duration::from_millis(999), false)
+        .expect("packets");
+    assert!(packets.is_empty(), "{:?}", bytes(&packets));
+    assert_eq!((combat.mana(), combat.ag()), (1.0, 12));
+}
+
+#[test]
+fn mana_and_ag_come_back_on_their_own() {
+    let mut combat = hurt(40.0, 1.0);
+    let packets = combat.advance(after(3), true).expect("packets");
+    // A tenth of 20 mana, and in a safe zone 5 AG and 4% of 25.
+    assert_eq!(bytes(&packets), [[0xc1, 8, 0x27, 0xff, 0, 3, 0, 18]]);
+}
+
+#[test]
+fn a_dead_character_gets_nothing_from_a_potion_or_from_time() {
+    let mut combat = hurt(40.0, 1.0);
+    combat.drink(APPLE, 1).expect("packets");
+    let vitals = combat.vitals();
+    combat.put(Vitals {
+        life: Amount::default(),
+        ..vitals
+    });
+    combat.drink(SMALL_MANA, 1).expect("packets");
+    let packets = combat.advance(after(30), true).expect("packets");
+    assert!(packets.is_empty(), "{:?}", bytes(&packets));
+    assert_eq!((combat.life(), combat.mana()), (0.0, 1.0));
+}
+
+#[test]
+fn equipment_that_lowers_the_maximum_trims_what_recovery_left() {
+    let mut combat =
+        PlayerCombat::entering(with_maxima(140.0, 20.0, 25), 100.0, 20.0).recovering(rules(), &knight(), true);
+    combat.start_clock(ENTRY);
+    combat.drink(APPLE, 1).expect("packets");
+    combat.advance(after(10), false).expect("packets");
+    assert!(combat.life() > 110.0);
+    combat.refit(knight()).expect("packets");
+    assert_eq!(combat.life(), 110.0);
+    let later = combat.advance(after(20), false).expect("packets");
+    assert!(later.iter().all(|packet| packet.code() != 0x26), "{:?}", bytes(&later));
+}
+
+#[test]
+fn a_return_keeps_the_cure_that_was_still_pending() {
+    let mut combat = hurt(40.0, 20.0);
+    combat.drink(APPLE, 1).expect("packets");
+    combat.advance(after(1), false).expect("packets");
+    let mut returned = combat.clone();
+    returned.advance(after(10), false).expect("packets");
+    assert!((returned.life() - 99.0).abs() < 0.01, "{}", returned.life());
+}
+
+#[test]
+fn a_world_without_recovery_rules_keeps_the_values_still() {
+    let mut combat = PlayerCombat::entering(knight(), 40.0, 1.0);
+    combat.start_clock(ENTRY);
+    let packets = combat.advance(after(60), true).expect("packets");
+    assert!(packets.is_empty(), "{:?}", bytes(&packets));
+    assert_eq!((combat.life(), combat.mana()), (40.0, 1.0));
+}

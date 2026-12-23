@@ -42,7 +42,7 @@ impl World {
         let (connected, state) = watch::channel(true);
         let relay = AbortOnDropHandle::new(tokio::spawn(forward_database(listener, destination, state)));
         let process = spawn(label, Some(url.as_str()), |address| {
-            let config = config_text(address)
+            let config = crate::support::delay_resources(config_text(address))
                 .replace("id = 0", &format!("id = {id}"))
                 .replace("Main", label);
             format!("{config}\n{SETTINGS}")

@@ -5,7 +5,7 @@ use protocol::Packet;
 use sqlx::{PgPool, Postgres, Transaction};
 use tokio::time::{advance, pause, resume, sleep, timeout};
 
-use super::reentry::{enter, reservation, select_knight, walk_east};
+use super::reentry::{enter, expect_lumen, reservation, select_knight, walk_east};
 use super::wire::Wire;
 use super::{Server, Simulation, WAIT, example, login, receive, send, start_with_config};
 
@@ -21,6 +21,7 @@ async fn start(
     pool: &PgPool,
 ) -> Result<(Server, Simulation, SocketAddr, storage::AccountId), Box<dyn std::error::Error>> {
     let mut config = example()?;
+    super::delay_resource_updates(&mut config);
     config.database.acquire_seconds = 300.try_into()?;
     config.limits.idle_seconds = 600;
     start_with_config(pool.clone(), 65_536, config).await
@@ -115,6 +116,7 @@ async fn reconnecting_keeps_the_next_deadline_and_an_idle_interval_does_not_bump
     reservation(&server, account).await;
     let mut returned = login(address, "Player", 1).await;
     select_knight(&mut returned).await.unwrap();
+    expect_lumen(&mut returned).await;
     turn(&mut returned, 3).await.unwrap();
     // The original deadline passes before even the earliest new draw at 30 seconds.
     jump(5).await;
