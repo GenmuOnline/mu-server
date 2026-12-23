@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use crate::{Cell, ClassKey, Direction, PlayerId};
+use crate::{Cell, ClassKey, Direction, Hit, PlayerId};
 
 /// Controls when visibility is updated for scheduled steps with the same deadline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -43,6 +43,26 @@ pub struct GroundSighting {
 /// A movement or visibility change addressed to a player.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Fact {
+    /// A player in view swung at something.
+    Attacked {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Attacking player.
+        who: PlayerId,
+        /// Direction the attacker turned to.
+        facing: Direction,
+        /// Animation the client asked for.
+        action: u8,
+    },
+    /// The outcome of the recipient's own swing on a monster that survived it.
+    AttackResult {
+        /// The attacker.
+        to: PlayerId,
+        /// Object number of the target.
+        target: u16,
+        /// How the swing ended.
+        hit: Hit,
+    },
     /// A monster in view has set off towards a cell.
     MonsterWalking {
         /// Recipient of the update.

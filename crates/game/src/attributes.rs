@@ -4,6 +4,7 @@ use std::num::NonZeroU16;
 
 use crate::inventory::equipment::EquipmentItem;
 use crate::items::{CatalogError, DurabilityRules, ItemAttributes, OptionKind, Requirements};
+use crate::{Substitutions, WeaponReach};
 
 const RIGHT: usize = 0;
 const LEFT: usize = 1;
@@ -80,12 +81,16 @@ pub enum CountedHands {
 /// Values used by combat and shown to the client.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CombatAttributes {
+    /// Character level of the calculation, which sets the lowest damage.
+    pub level: u16,
     /// Minimum and maximum physical damage of equipment slot 0.
     pub right_hand: [u32; 2],
     /// Minimum and maximum physical damage of equipment slot 1.
     pub left_hand: [u32; 2],
     /// Which of the two hands a physical hit uses, from the item types alone.
     pub counted_hands: CountedHands,
+    /// The kind of weapon that fixes the reach of a basic attack, from the item types alone.
+    pub reach: WeaponReach,
     /// Minimum and maximum magic damage, before the skill and the staff percentage.
     pub magic_damage: [u32; 2],
     /// Hit rating.
@@ -110,6 +115,8 @@ pub struct CombatAttributes {
     pub damage_reflect: u32,
     /// Ice, poison, lightning and fire resistance.
     pub resistances: [u8; 4],
+    /// Worn items that replace a basic swing with a skill.
+    pub substitutions: Substitutions,
     /// Maximum health, with equipment bonuses, up to 65,535.
     pub max_health: f32,
     /// Maximum mana, with equipment bonuses, up to 65,535.
@@ -140,8 +147,10 @@ impl CombatAttributes {
         let max_mana = class.base_mana(stats) + armor.mana + wing_bonus(&gear, 0x02);
         let max_ag = class.base_ag(stats).saturating_add(ag_bonus(&gear));
         Ok(Self {
+            level: stats.level,
             right_hand,
             left_hand,
+            reach: weapon_reach(&gear),
             counted_hands: counted_hands(&class.rules, &gear),
             magic_damage: magic,
             attack_rating: 5 * u32::from(stats.level)
@@ -166,6 +175,7 @@ impl CombatAttributes {
             damage_reduction: armor.damage_reduction,
             damage_reflect: armor.damage_reflect,
             resistances: resistances(&gear),
+            substitutions: substitutions(&gear),
             max_health: max_health.min(f32::from(RESOURCE_LIMIT)),
             max_mana: max_mana.min(f32::from(RESOURCE_LIMIT)),
             max_ag: max_ag.min(u32::from(RESOURCE_LIMIT)),
@@ -384,6 +394,19 @@ fn wear_percent(current: u8, maximum: u16) -> u32 {
     }
 }
 
+/// The kind of weapon that fixes the reach, as Main picks it from the item types.
+fn weapon_reach(gear: &Gear) -> WeaponReach {
+    let crossbow = gear.is(RIGHT, 4, |number| matches!(number, 8..=14 | 16 | 18..));
+    let bow = gear.is(LEFT, 4, |number| matches!(number, 0..=6 | 17 | 20 | 21));
+    if crossbow || bow {
+        WeaponReach::Bow
+    } else if gear.at(RIGHT).is_some_and(|piece| piece.group == 3) {
+        WeaponReach::Spear
+    } else {
+        WeaponReach::Hand
+    }
+}
+
 /// The hand a physical hit uses. Only item types matter, so a broken weapon still counts.
 fn counted_hands(rules: &CombatRules, gear: &Gear) -> CountedHands {
     let melee = |slot| gear.at(slot).is_some_and(|piece| piece.group < 4);
@@ -588,13 +611,28 @@ fn percent_of(value: f32, percent: u8) -> f32 {
     (value * f32::from(percent) / 100.0).trunc()
 }
 
-/// Health from the transformation ring, the guardian angel and second wings.
-fn resource_bonus(class: &ClassCombat, stats: Requirements, gear: &Gear) -> f32 {
-    let transformation = RINGS
+/// The first transformation ring with condition decides, whatever its level.
+fn transformation_level(gear: &Gear) -> Option<u8> {
+    RINGS
         .into_iter()
         .filter_map(|slot| gear.at(slot))
         .find(|ring| (ring.group, ring.number) == (13, 10) && ring.durability >= 1)
-        .is_some_and(|ring| ring.level == 5);
+        .map(|ring| ring.level)
+}
+
+/// The Crystal Sword counts by its type alone, so a broken one still does.
+fn substitutions(gear: &Gear) -> Substitutions {
+    Substitutions {
+        transformation_eight: transformation_level(gear) == Some(3),
+        crystal_sword: [RIGHT, LEFT]
+            .into_iter()
+            .any(|slot| gear.is(slot, 2, |number| number == 5)),
+    }
+}
+
+/// Health from the transformation ring, the guardian angel and second wings.
+fn resource_bonus(class: &ClassCombat, stats: Requirements, gear: &Gear) -> f32 {
+    let transformation = transformation_level(gear) == Some(5);
     let mut bonus = wing_bonus(gear, 0x01);
     if transformation {
         // trunc(maximum * 20) / 100, as the original computes it.

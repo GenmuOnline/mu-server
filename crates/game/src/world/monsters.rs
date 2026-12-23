@@ -9,7 +9,7 @@ use thiserror::Error;
 use super::wandering::Routine;
 use super::{Map, MapNumber, World};
 use crate::monster::{Contributions, Life};
-use crate::{Cell, Dice, MonsterKind, Spawn, Terrain};
+use crate::{Ailments, Cell, Defender, Dice, MonsterKind, Resistances, Spawn, Terrain};
 
 /// Object numbers from 4800 on belong to players.
 const LAST_OBJECT: usize = 4799;
@@ -86,6 +86,7 @@ pub(super) struct Monster {
     pub(super) index: u16,
     pub(super) number: u16,
     pub(super) life: Life,
+    pub(super) defender: Defender,
     pub(super) respawn: Duration,
     /// The spawn it returns to, shared by all its monsters.
     pub(super) spawn: Arc<Spawn>,
@@ -212,6 +213,7 @@ impl World {
             index: birth.index,
             number: birth.kind.number,
             life: Life::full(birth.spawn.life(birth.kind)),
+            defender: defender(birth.kind),
             respawn: birth.spawn.respawn(birth.kind),
             spawn: Arc::clone(birth.spawn),
             ordinal: birth.ordinal,
@@ -236,6 +238,17 @@ impl Map {
     pub(super) fn place_monster(&mut self, sighting: MonsterSighting) {
         self.monster_grid.insert(sighting.cell, sighting.index);
         self.monsters.insert(sighting.index, sighting);
+    }
+}
+
+fn defender(kind: &MonsterKind) -> Defender {
+    // The catalog order is ice, poison, lightning and fire.
+    let [ice, poison, ..] = kind.resistances;
+    Defender {
+        evasion: kind.evasion,
+        defense: kind.defense,
+        resistances: Resistances { ice, poison },
+        running: Ailments::default(),
     }
 }
 

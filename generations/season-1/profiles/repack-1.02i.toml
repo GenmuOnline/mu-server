@@ -24,3 +24,15 @@ respawn_grace_milliseconds = 1000 # Added to the respawn period of a dead monste
 contribution_lapse_milliseconds = 20000 # Damage older than this no longer counts.
 contribution_slots = 40 # Attackers a monster remembers at once.
 contribution_reach_cells = 20 # Attackers farther than this on either axis no longer count.
+
+[attack_speed] # V speed values; a burst of two replaces its fault counters, and nothing is punished.
+mode = "observe"
+credits = 2
+base_interval_milliseconds = 800
+milliseconds_per_speed = 5.33
+minimum_interval_milliseconds = 200
+
+[attack_reach] # Straight line distances of Main, in tenths of a cell.
+hand_tenths = 18
+spear_tenths = 22
+bow_tenths = 60

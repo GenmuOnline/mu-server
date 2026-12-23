@@ -1,0 +1,136 @@
+//! Basic physical attacks, decided from values the caller already computed.
+
+use std::num::NonZeroU32;
+
+mod damage;
+mod hit;
+mod substitution;
+#[cfg(test)]
+mod tests;
+
+use crate::CountedHands;
+use damage::Landing;
+pub use damage::{Boost, DamageError, DamageRange, DamageSource, PhysicalDamage, Spellcasting};
+pub use hit::{Accuracy, roll_accuracy};
+pub use substitution::{Ailment, Ailments, Resistances, Spell, Substitutions};
+
+use crate::{Dice, ShareMode};
+
+/// The monster reacts to one in this many hits worth reacting to.
+const PROVOCATION_SIDES: NonZeroU32 = NonZeroU32::MIN.saturating_add(25);
+const PROVOKING_DAMAGE: u32 = 5;
+
+const PERCENT: NonZeroU32 = NonZeroU32::MIN.saturating_add(99);
+
+/// What the attacker brings to one swing, read at the instant it is resolved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attacker {
+    /// A dead character cannot swing.
+    pub alive: bool,
+    /// Current life, from which pets and wings are paid.
+    pub life: f32,
+    /// Character level, which sets the lowest damage.
+    pub level: u16,
+    /// Attack success rate.
+    pub attack_rating: u32,
+    /// Straight line the weapon reaches, in tenths of a cell.
+    pub reach: u8,
+    /// How a kill by this swing would be divided.
+    pub share: ShareMode,
+    /// Damage of the hands and what changes it.
+    pub damage: PhysicalDamage,
+    /// Magic damage of a Dark Wizard or Magic Gladiator, for swings replaced by a skill.
+    pub spellcasting: Option<Spellcasting>,
+    /// Equipment that replaces the swing with a skill.
+    pub substitutions: Substitutions,
+}
+
+/// What the target opposes to one swing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Defender {
+    /// Block success rate.
+    pub evasion: u32,
+    /// Physical defense.
+    pub defense: u32,
+    /// Resistances to the ailments.
+    pub resistances: Resistances,
+    /// Ailments already running.
+    pub running: Ailments,
+}
+
+/// How a swing that was allowed ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Hit {
+    /// The swing did not connect.
+    Missed,
+    /// The swing connected.
+    Damaged {
+        /// Damage dealt, which may be zero.
+        amount: u32,
+        /// The roll used the top of the range.
+        critical: bool,
+        /// Top of the range plus a fifth; never set together with `critical`.
+        excellent: bool,
+        /// Wings ignored the target's defense.
+        ignored_defense: bool,
+    },
+}
+
+/// What the timing policy says about one swing.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Pace {
+    /// Within the allowed rate, or nothing measures it.
+    #[default]
+    OnTime,
+    /// Faster than allowed; under observation the swing still counts.
+    Excess,
+    /// Faster than allowed and dropped.
+    Refused,
+}
+
+/// Everything one resolved swing decides.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AttackOutcome {
+    /// The timing verdict, set by the world whether the swing connects or not.
+    pub pace: Pace,
+    /// Whether it connected and for how much.
+    pub hit: Hit,
+    /// Skill that replaced the plain swing, resisted or not.
+    pub spell: Option<Spell>,
+    /// State put on the target, which stays even if the swing misses.
+    pub ailment: Option<Ailment>,
+    /// Attacker life left after paying for pets and wings.
+    pub life_left: f32,
+    /// The damage makes the monster react.
+    pub provokes: bool,
+}
+
+/// Validates the attack before rolling substitutions, accuracy, damage and the target's reaction in order.
+pub fn resolve_hit(attacker: &Attacker, defender: Defender, dice: &mut dyn Dice) -> Result<AttackOutcome, DamageError> {
+    attacker.check_damage()?;
+    let (spell, ailment) = attacker
+        .substitutions
+        .roll(defender.resistances, defender.running, dice);
+    let mut outcome = AttackOutcome {
+        pace: Pace::default(),
+        hit: Hit::Missed,
+        spell,
+        ailment,
+        life_left: attacker.life,
+        provokes: false,
+    };
+    let reduced = match roll_accuracy(attacker.attack_rating, defender.evasion, dice) {
+        Accuracy::Miss => return Ok(outcome),
+        Accuracy::Full => false,
+        Accuracy::Reduced => true,
+    };
+    let landing = Landing {
+        spell,
+        defense: defender.defense,
+        reduced,
+    };
+    (outcome.hit, outcome.life_left) = attacker.land(landing, dice)?;
+    outcome.provokes = matches!(outcome.hit, Hit::Damaged { amount, .. } if amount >= PROVOKING_DAMAGE)
+        && dice.roll(PROVOCATION_SIDES) == 0;
+    Ok(outcome)
+}

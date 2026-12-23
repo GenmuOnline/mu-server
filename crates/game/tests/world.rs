@@ -1481,7 +1481,9 @@ fn apply_visibility_fact(views: &mut PlayerViews, fact: Fact) {
         | Fact::MonsterWalking { .. }
         | Fact::NpcsAppeared { .. }
         | Fact::NpcsDisappeared { .. }
-        | Fact::NpcRangeLost { .. } => {}
+        | Fact::NpcRangeLost { .. }
+        | Fact::Attacked { .. }
+        | Fact::AttackResult { .. } => {}
     }
 }
 

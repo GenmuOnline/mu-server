@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 
+use game::WeaponReach;
 use game::inventory::equipment::EquipmentItem;
 use game::items::{
     ClientItem, DurabilityRules, EquipKind, ItemDefinition, ItemInstance, ItemKey, OptionKind, Requirements, Weapon,
 };
-use game::{ClassCombat, CombatAttributes, CombatRules, CountedHands};
+use game::{ClassCombat, CombatAttributes, CombatRules, CountedHands, Substitutions};
 use std::num::NonZeroU16;
 
 fn nz(value: u16) -> NonZeroU16 {
@@ -194,6 +195,11 @@ fn a_new_knight_without_a_weapon_matches_the_reference() {
     assert_eq!((got.right_hand, got.left_hand), ([4, 7], [4, 7]));
     assert_eq!((got.attack_rating, got.defense, got.dodge), (42, 3, 6));
     assert_eq!((got.max_health, got.max_mana, got.max_ag), (110.0, 20.0, 25));
+}
+
+#[test]
+fn the_values_keep_the_level_they_were_calculated_for() {
+    assert_eq!(of(&knight(), stats(37, 28, 20, 25, 10), &[]).level, 37);
 }
 
 #[test]
@@ -648,4 +654,92 @@ fn an_extreme_weapon_share_does_not_wrap_the_damage_range() {
     let got = of(&knight, knight_stats(), &[(0, &axe), (1, &axe)]);
     assert_eq!(got.right_hand, [6_553, 42_952_949]);
     assert_eq!(got.left_hand, got.right_hand);
+}
+
+#[test]
+fn bows_and_crossbows_use_the_long_reach() {
+    let reach = |pieces: &[(usize, &Piece)]| of(&elf(), knight_stats(), pieces).reach;
+    let plain = |number| weapon(number, [1, 2], 20, 20, EquipKind::OneHand);
+    let arrow = arrows(0);
+    for number in [0, 6, 17, 20, 21] {
+        assert_eq!(
+            reach(&[(0, &arrow), (1, &plain((4, number)))]),
+            WeaponReach::Bow,
+            "bow 4,{number}"
+        );
+    }
+    for number in [8, 14, 16, 18] {
+        assert_eq!(
+            reach(&[(0, &plain((4, number)))]),
+            WeaponReach::Bow,
+            "crossbow 4,{number}"
+        );
+    }
+}
+
+#[test]
+fn the_reach_of_a_weapon_follows_its_item_type() {
+    let reach = |pieces: &[(usize, &Piece)]| of(&elf(), knight_stats(), pieces).reach;
+    let plain = |number| weapon(number, [1, 2], 20, 20, EquipKind::OneHand);
+    let arrow = arrows(0);
+    let mut broken = plain((4, 8));
+    broken.1.durability = 0;
+    assert_eq!(reach(&[(0, &broken)]), WeaponReach::Bow);
+    assert_eq!(reach(&[(0, &plain((3, 0)))]), WeaponReach::Spear);
+    assert_eq!(reach(&[(0, &plain((0, 0)))]), WeaponReach::Hand);
+    assert_eq!(reach(&[(0, &arrow)]), WeaponReach::Hand, "arrows alone");
+    assert_eq!(
+        reach(&[(1, &plain((3, 0)))]),
+        WeaponReach::Hand,
+        "a spear counts in the right hand"
+    );
+    assert_eq!(reach(&[]), WeaponReach::Hand);
+}
+
+fn substitutions(pieces: &[(usize, &Piece)]) -> Substitutions {
+    of(&knight(), knight_stats(), pieces).substitutions
+}
+
+fn transformation_ring(level: u8, durability: u8) -> Piece {
+    let mut ring = piece(13, 10, 200);
+    ring.1.level = level;
+    ring.1.durability = durability;
+    ring
+}
+
+#[test]
+fn a_crystal_sword_in_either_hand_substitutes_even_when_broken() {
+    let sword = piece(2, 5, 39);
+    let mut broken = sword.clone();
+    broken.1.durability = 0;
+    for slot in [0, 1] {
+        assert!(substitutions(&[(slot, &sword)]).crystal_sword, "slot {slot}");
+        assert!(substitutions(&[(slot, &broken)]).crystal_sword, "broken in slot {slot}");
+    }
+    let other = piece(2, 4, 39);
+    assert_eq!(substitutions(&[(0, &other)]), Substitutions::default());
+}
+
+#[test]
+fn only_a_ring_of_level_three_is_the_eighth_transformation() {
+    for level in [0, 2, 3, 4, 5] {
+        let ring = transformation_ring(level, 200);
+        for slot in [10, 11] {
+            let got = substitutions(&[(slot, &ring)]).transformation_eight;
+            assert_eq!(got, level == 3, "level {level} in slot {slot}");
+        }
+    }
+}
+
+#[test]
+fn the_first_transformation_ring_with_condition_decides() {
+    let eighth = transformation_ring(3, 200);
+    for (first, expected) in [
+        (transformation_ring(0, 200), false),
+        (transformation_ring(5, 1), false),
+        (transformation_ring(5, 0), true),
+    ] {
+        let got = substitutions(&[(10, &first), (11, &eighth)]).transformation_eight;
+        assert_eq!(got, expected, "{:?}", first.1);
+    }
 }

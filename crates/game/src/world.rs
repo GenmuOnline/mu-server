@@ -5,6 +5,7 @@ use std::time::Duration;
 use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 use thiserror::Error;
 
+mod combat;
 mod kills;
 mod monsters;
 mod viewport;
@@ -13,6 +14,7 @@ mod wandering;
 use crate::view::Grid;
 use crate::walk::Walk;
 use crate::{Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate};
+pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
 use viewport::{Subject, Viewport};
@@ -258,6 +260,7 @@ impl World {
                 facing: arrival.facing,
                 walk: Walk::default(),
                 connected: true,
+                last_swing: None,
             },
             facts,
         );
@@ -506,6 +509,7 @@ struct Player {
     walk: Walk,
     /// False while a character outlives its connection.
     connected: bool,
+    last_swing: Option<Duration>,
 }
 
 struct Map {

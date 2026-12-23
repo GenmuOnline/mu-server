@@ -1,8 +1,11 @@
-//! Terrain, movement, visibility and item placement without I/O.
+//! Terrain, movement, visibility, combat and item placement without I/O.
 #![deny(missing_docs)]
 
+mod attack_reach;
+mod attack_speed;
 mod attributes;
 mod cell;
+mod combat;
 mod dice;
 mod ground;
 pub mod inventory;
@@ -17,8 +20,14 @@ mod view;
 mod walk;
 mod world;
 
+pub use attack_reach::{AttackReachRules, WeaponReach};
+pub use attack_speed::{AttackBudget, AttackSpeedError, AttackSpeedMode, AttackSpeedRules, AttackVerdict};
 pub use attributes::{ClassCombat, CombatAttributes, CombatRules, CountedHands};
 pub use cell::{Cell, Direction};
+pub use combat::{
+    Accuracy, Ailment, Ailments, AttackOutcome, Attacker, Boost, DamageError, DamageRange, DamageSource, Defender, Hit,
+    Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, resolve_hit, roll_accuracy,
+};
 pub use dice::Dice;
 pub use ground::GroundIndex;
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
@@ -35,7 +44,8 @@ pub use vault::{
 pub use view::{Fact, GroundSighting, Sighting, VisibilityUpdate};
 pub use walk::Path;
 pub use world::{
-    Arrival, ClassKey, EnterError, Finisher, GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates,
-    Location, MapNumber, MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlayerId, RelocateError,
-    ShareMode, SpawnError, Strike, StrikeOutcome, StrikeRefusal, World,
+    Arrival, AttackJudges, AttackOrder, AttackRefusal, ClassKey, EnterError, Finisher, GroundDropReservation,
+    GroundPickupReservation, Kill, KillId, KillRates, Location, MapNumber, MapRules, MonsterId, MonsterSighting,
+    MonsterTarget, OmittedBirth, PlayerId, RelocateError, ShareMode, SpawnError, Strike, StrikeOutcome, StrikeRefusal,
+    SwingPace, World,
 };
