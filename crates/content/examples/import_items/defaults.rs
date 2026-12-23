@@ -39,8 +39,9 @@ pub(crate) fn options(row: &Row) -> Vec<OptionKind> {
 fn has_skill(row: &Row) -> bool {
     let index = u16::from(row.group) * 32 + u16::from(row.number);
     let [_, knight, elf, gladiator] = row.classes;
-    (gladiator != 0 && index == 18)
-        || (knight != 0 && matches!(index, 3..=17 | 34..=63 | 65 | 67..=70 | 96 | 100 | 103..=105 | 196..=223))
+    (gladiator != 0 && matches!(index, 18 | 21 | 31))
+        || (knight != 0
+            && matches!(index, 3..=17 | 19 | 20 | 34..=63 | 65 | 67..=70 | 96 | 100 | 103..=106 | 196..=223))
         || (elf != 0 && matches!(index, 128..=159) && !matches!(index, 135 | 143))
 }
 
