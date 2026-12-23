@@ -174,6 +174,16 @@ fn the_remaining_rows_keep_their_order_after_the_first_nine() {
 }
 
 #[test]
+fn the_single_red_dragon_can_be_born_on_any_of_four_cells() {
+    let generation = load_season();
+    let dragon = spawn_at(&generation, LORENCIA, 42, Cell { x: 198, y: 108 });
+    let terrain = &generation.maps[&LORENCIA].terrain;
+    let cells: Vec<_> = dragon.birth_cells().filter(|&cell| terrain.can_spawn(cell)).collect();
+    assert_eq!(dragon.count.get(), 1);
+    assert_eq!(cells, square(198, 108));
+}
+
+#[test]
 fn the_wide_hound_area_keeps_its_bounds_and_cells() {
     let generation = load_season();
     let hound = spawn_at(&generation, LORENCIA, 1, Cell { x: 8, y: 11 });
@@ -192,6 +202,7 @@ fn the_written_occupancy_bit_in_noria_is_walkable_but_admits_no_birth() {
     let terrain = &generation.maps[&NORIA].terrain;
     let occupied = Cell { x: 63, y: 43 };
     assert!(terrain.can_walk(occupied));
+    assert!(!terrain.is_safe(occupied));
     assert!(!terrain.can_spawn(occupied));
 }
 

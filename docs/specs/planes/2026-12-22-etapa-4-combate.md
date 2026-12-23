@@ -265,7 +265,7 @@ Una vuelta del mundo con el mismo dado guionado, el mismo reloj y las mismas ór
 
 **Mundo jugable.** El 2026-12-22 Emanuel eligió por ahora `Monster.txt` y `MonsterSetBase.txt` de D para Lorencia y Noria. También decidió conservar `FE` al importar las 120 altas de D:296–303. En cada anuncio P01 se envía `E0` mientras conserven la orientación inicial y la nueva dirección cuando cambie. Ver [la lectura de ambos ejecutables](../evidencia/etapa-4.md#nacimiento-y-reserva-de-celdas). La elección de ítems y habilidades queda aparte.
 
-**Decisión del 2026-12-23.** Emanuel eligió seguir a [OpenMU](../evidencia/etapa-4.md#openmu) en la ubicación al nacer, la ocupación durante el movimiento y la actividad fuera de vista. Se mantienen el catálogo de D, el orden, las cantidades, la orientación y los tiempos del perfil.
+**Decisión del 2026-12-23.** Emanuel eligió seguir a [OpenMU](../evidencia/etapa-4.md#openmu) en la ubicación al nacer, la ocupación durante el movimiento y la actividad fuera de vista. Se mantienen el catálogo de D, el orden, las cantidades, la orientación y los tiempos del perfil. La misma regla de área alcanza las 26 filas. Por ejemplo, el único Red Dragon de D:329 tiene cuatro posiciones posibles.
 
 | Tema | Mundo jugable | Contraste con el 1.02i |
 |---|---|---|
@@ -305,7 +305,7 @@ Los campos `item_rate` y `money_rate` del TOML admiten enteros sin signo de 32 b
 
 **Archivos.** `crates/game/src/{monster.rs,world.rs,view.rs}`. [`protocols/custom-1.02.09/game/npcs-appear.toml`](../../../protocols/custom-1.02.09/game/npcs-appear.toml). `apps/mu-world/src/world_thread/monsters.rs`.
 
-**Interfaz.** `MonsterId` es una clave de `slotmap`. `World::set_monsters(kinds, spawns, dice) -> bool` ubica los monstruos al arrancar. `mu-world` reserva sus números de objeto por debajo de los de jugadores. El alta usa `Fact::MonstersAppeared { to, monsters }` y la salida de la vista, `ObjectsDisappear`.
+**Interfaz.** `MonsterId` es una clave de `slotmap`. `World::set_monsters(kinds, spawns, dice)` ubica los monstruos al arrancar y devuelve la lista de altas omitidas. Cada omisión identifica la fila del catálogo y el número de ejemplar dentro de la fila para que `mu-world` pueda informar el fallo. `mu-world` reserva sus números de objeto por debajo de los de jugadores. El alta usa `Fact::MonstersAppeared { to, monsters }` y la salida de la vista, `ObjectsDisappear`.
 
 **Paquete.** Generalizar la definición existente de `NpcsAppear`. NPC y monstruos comparten un único mensaje `C2 13` del servidor al cliente, con registros de 16 bytes y orientación en +12. Conservar el ejemplo de NPC y agregar [la captura #20](../../../tests/fixtures/gameserver/server-monsters-appear-13.hex) como ejemplo de monstruos. Probar la lectura y la escritura de ambos. El [generador](../../../tools/protocol-gen/src/check.rs#L201-L233) rechaza dos listas de largo variable con ese mismo código y sentido.
 
