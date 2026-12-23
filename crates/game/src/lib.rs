@@ -11,7 +11,7 @@ mod death;
 mod dice;
 pub mod durability;
 pub mod engagement;
-mod experience;
+pub mod experience;
 mod experience_proposal;
 mod ground;
 pub mod inventory;
