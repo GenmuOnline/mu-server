@@ -12,3 +12,8 @@ zen_amount_multiplier = 1.0
 access = "group"
 priority_seconds = 30
 lifetime_seconds = 60
+
+[monsters]
+decision_milliseconds = 500
+path_step_milliseconds = 300
+path_nodes = 14

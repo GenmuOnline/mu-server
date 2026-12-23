@@ -106,6 +106,26 @@ fn a_profile_error_without_a_position_does_not_blame_the_first_line() -> io::Res
     Ok(())
 }
 
+#[test]
+fn a_generation_without_monster_rules_is_rejected_by_name() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write(
+        "profiles/fixture.toml",
+        "[rewards.experience]\nmonster_multiplier = 1.0\n\
+         [rewards.loot.monsters]\ncommon_chance_multiplier = 1.0\nzen_amount_multiplier = 1.0\n\
+         [loot]\naccess = 'group'\npriority_seconds = 0\nlifetime_seconds = 60",
+    )?;
+
+    let error = load_fixture(fixture.path()).expect_err("no monster rules");
+
+    let path = content::diagnostic_path(&fixture.path().join("profiles/fixture.toml"));
+    assert_eq!(
+        error.to_string(),
+        format!("{path}: no value configured for monsters.decision_milliseconds")
+    );
+    Ok(())
+}
+
 struct Fixture(TestDirectory);
 
 impl Fixture {
@@ -117,7 +137,8 @@ impl Fixture {
             "profiles/fixture.toml",
             "[rewards.experience]\nmonster_multiplier = 1.0\n\
              [rewards.loot.monsters]\ncommon_chance_multiplier = 1.0\nzen_amount_multiplier = 1.0\n\
-             [loot]\naccess = 'group'\npriority_seconds = 0\nlifetime_seconds = 60",
+             [loot]\naccess = 'group'\npriority_seconds = 0\nlifetime_seconds = 60\n\
+             [monsters]\ndecision_milliseconds = 500\npath_step_milliseconds = 300\npath_nodes = 14",
         )?;
         fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n")?;
         fixture.write(
