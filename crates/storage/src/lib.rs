@@ -9,6 +9,7 @@ mod ground;
 mod item_history;
 mod items;
 mod operations;
+mod population;
 mod roles;
 mod sessions;
 mod vaults;
@@ -32,6 +33,7 @@ pub use operations::{
     InventoryRecovery, InventoryRejection, InventoryResult, ItemAttributes, ItemExpectation, ItemModification,
     ItemMove, ItemPosition, OperationId, ZenChange,
 };
+pub use population::Population;
 pub use roles::{AccountRole, LockedSessionRoles};
 pub use sessions::{
     AfterSave, CharacterPosition, Opening, PaidTravel, PositionSave, Recovery, SaveResult, Selection,

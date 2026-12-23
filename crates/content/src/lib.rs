@@ -7,6 +7,7 @@ mod items;
 mod maps;
 mod monsters;
 mod npcs;
+mod population;
 mod profile;
 mod shops;
 mod spawns;
@@ -21,7 +22,7 @@ use toml::Spanned;
 
 pub use classes::ClassData;
 pub use classes::grants::StarterAddition;
-pub use generation::{CharacterRules, Generation, load_for_world};
+pub use generation::{CharacterRules, Generation, load_for_database, load_for_world};
 pub use profile::{GameRules, LootAccess, LootRule, LootRules, RewardRate, RewardRates, validate_game_profile_name};
 pub use shops::{ShopEntry, ShopStock};
 pub use vip::{VipBonuses, VipCatalog, VipPackage};

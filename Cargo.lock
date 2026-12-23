@@ -277,6 +277,7 @@ dependencies = [
  "game",
  "regex",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "toml",
 ]
@@ -1191,6 +1192,7 @@ dependencies = [
  "regex-syntax",
  "runtime",
  "serde",
+ "serde_json",
  "sqlx",
  "storage",
  "thiserror 2.0.21",

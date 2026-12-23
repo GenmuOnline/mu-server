@@ -34,7 +34,12 @@ tracing.workspace = true
 workspace = true
 
 [dev-dependencies]
+serde_json = { workspace = true, features = ["raw_value"] }
 portable-pty.workspace = true
 protocol = { workspace = true, features = ["client"] }
 sqlx = { workspace = true, features = ["postgres", "migrate", "macros", "runtime-tokio"] }
 tokio = { workspace = true, features = ["time", "io-util", "rt", "macros", "test-util"] }
+
+[[example]]
+name = "spot_editor"
+test = true

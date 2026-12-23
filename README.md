@@ -77,15 +77,21 @@ To convert a terrain file you supply, run the importer with an input path and a 
 cargo run --locked -p content --example import_terrain -- /path/to/Terrain1.att /path/to/lorencia.cells
 ```
 
-To convert the repack's monster data, supply both original files and an existing empty directory on a filesystem that supports hard links. Keep the inputs outside the repository.
+## Edit monsters and spawn areas
+
+The [visual editor](tools/spot-editor/README.md) works with the Season 1 catalog in PostgreSQL. Migration 0010 creates revision 1 from the repack conversion. Use `just spot-editor` after migrating the database. For a local copy without a database, run `python3 -B tools/spot-editor/build.py` and open `target/mu-spot-editor.html`.
+
+Each world reads the latest published revision of its generation at startup. Existing worlds keep their loaded revision. A missing Season 1 publication or an invalid revision stops startup. Other generations without a publication start without monsters. Placing monsters in the simulation and respawning them are separate steps in stage 4.
+
+**Upgrading a customized installation?** The migration seeds the bundled data. The world ignores local `monsters.toml` and `spawns.toml`. Save your customizations first, import your areas and check species settings in the editor before publishing. Other generation files still supply terrain, NPCs and game settings.
+
+To reproduce the original conversion, supply both inputs outside the repository and an empty output directory on a filesystem that supports hard links.
 
 ```sh
 cargo run --locked -p content --example import_monsters -- /path/to/Monster.txt /path/to/MonsterSetBase.txt /path/to/output
 ```
 
-The importer preserves the order of ordinary spawns in section 1 for Lorencia and Noria and includes the species they reference. Compare the resulting `monsters.toml` and `spawns.toml` with [the bundled files](generations/season-1/content/) before replacing them together. Existing outputs are never overwritten.
-
-A generation can omit both files. If either is present, the loader requires both and checks every spawn against its monster, map and terrain. Loading this data does not yet place monsters in the world.
+The importer preserves the order of ordinary section 1 spawns for Lorencia and Noria. The [converted files](generations/season-1/content/) remain fixtures for the offline editor and the seed comparison. Running the importer leaves the database unchanged.
 
 ## Run `mu-login`
 

@@ -48,6 +48,20 @@ test-without-obfuscation:
     cargo test -p mu-login --no-default-features --lib
     cargo test -p mu-world --no-default-features --locked
 
+# Open the local Season 1 editor against a migrated database
+[env("DATABASE_URL", database_url)]
+spot-editor:
+    cargo build -p mu-world --example spot_editor --locked
+    python3 -B tools/spot-editor/serve.py
+
+# Check the editor and the first database revision against the repack
+[env("DATABASE_URL", database_url)]
+spot-check:
+    node --test tools/spot-editor/*.test.mjs
+    python3 -B -m unittest discover -s tools/spot-editor
+    cargo build -p mu-world --example spot_editor --locked
+    python3 -B tools/spot-editor/check_seed.py
+
 # Check that storage builds offline and picks up changed inputs
 storage-builds:
     bash crates/storage/tests/builds.sh
