@@ -1,7 +1,7 @@
 //! The hello index belongs to a connection until it leaves, including during a countdown.
 
 use crate::characters::CharacterSession;
-use crate::config::Config;
+use crate::config::{Config, RuleModule};
 use crate::death_zen::DeathZen;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
 use crate::luau_module::Scripts;
@@ -65,17 +65,30 @@ impl GameServices {
     pub(super) fn prepare_rules(config: &Config, generation: &content::Generation) -> Result<SessionRules, String> {
         let scripts = Scripts::of(&config.world.generation);
         Ok(SessionRules {
-            moves: Self::prepare_moves(config, &scripts, generation).map_err(|error| format!("/move: {error}"))?,
-            vault_fees: VaultFees::prepare(&config.vaults, &scripts)
-                .map_err(|error| format!("vault withdrawal fees: {error}"))?,
-            death_zen: DeathZen::prepare(
-                config.death_zen_module.as_ref(),
-                &scripts,
-                generation.game_rules().death.as_ref(),
-                config.vaults.extra_count,
-            )
-            .map_err(|error| format!("death Zen loss: {error}"))?,
+            moves: Self::prepare_moves(config, &scripts, generation)
+                .map_err(|error| format!("/move: {}{error}", config.move_origin(&error)))?,
+            vault_fees: VaultFees::prepare(&config.vaults, &scripts).map_err(|error| {
+                let origin = config.module_origin(RuleModule::VaultFee);
+                format!("vault withdrawal fees: {origin}{error}")
+            })?,
+            death_zen: Self::prepare_death_zen(config, &scripts, generation)?,
         })
+    }
+
+    fn prepare_death_zen(
+        config: &Config,
+        scripts: &Scripts,
+        generation: &content::Generation,
+    ) -> Result<DeathZen, String> {
+        let origin = config.module_origin(RuleModule::DeathZen);
+        DeathZen::prepare(
+            config.death_zen_module.as_ref(),
+            scripts,
+            generation.game_rules().death.as_ref(),
+            config.vaults.extra_count,
+        )
+        .map(|rule| rule.declared_at(&origin))
+        .map_err(|error| format!("death Zen loss: {origin}{error}"))
     }
 
     fn prepare_moves(

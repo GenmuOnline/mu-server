@@ -18,6 +18,7 @@ mod execute;
 mod request;
 mod roles;
 mod rules;
+mod startup;
 
 use execute::Outcome;
 use request::{MoveRequest, StaffRequest};
@@ -90,11 +91,13 @@ impl MoveService {
             .filter(|class| class.command != 0 || class.bp_weights[4] != 0)
             .map(|class| class.key.0.clone())
             .collect();
-        Ok(Some(Self {
+        let service = Self {
             rules,
             world_id,
             command_classes,
-        }))
+        };
+        service.try_filter(generation)?;
+        Ok(Some(service))
     }
 
     pub(crate) async fn chat(&self, world: &WorldHandle, presence: &PresenceSession, command: ChatCommand<'_>) -> Flow {

@@ -845,5 +845,6 @@ fn rejects_a_game_profile_without_its_attack_tables() {
 mod death_zen;
 mod declarations;
 mod game_profile;
+mod move_filter;
 mod muna;
 mod scripts;

@@ -16,6 +16,26 @@ pub(crate) fn limits(memory_bytes: NonZeroUsize, duration: Duration) -> Option<L
     Some(Limits { memory_bytes, deadline })
 }
 
+/// Names the setting behind a budget failure, so the operator knows what to raise.
+pub(crate) fn exhausted_budget(problem: &str, table: &str, memory_bytes: NonZeroUsize, duration: Duration) -> String {
+    // A script's own `error` puts its position before the text, so only whole causes count.
+    let mut causes = problem
+        .lines()
+        .map(|line| line.rsplit_once("): ").map_or(line, |(_, cause)| cause));
+    let found = causes.find_map(|cause| match cause {
+        "time limit exceeded" | "execution time limit exceeded" | "runtime error: time limit exceeded" => Some(true),
+        "memory error: not enough memory"
+        | "runtime error: memory budget is too small for a Luau state"
+        | "memory budget exceeded" => Some(false),
+        _ => cause.ends_with("-byte budget").then_some(false),
+    });
+    match found {
+        Some(true) => format!(" ({table}.execution_milliseconds = {})", duration.as_millis()),
+        Some(false) => format!(" ({table}.memory_bytes = {memory_bytes})"),
+        None => String::new(),
+    }
+}
+
 /// Why a module's source could not be taken.
 #[derive(Debug, thiserror::Error)]
 pub enum SourceError {
