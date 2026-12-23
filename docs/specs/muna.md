@@ -755,6 +755,8 @@ end)
 
 **Configuración por mundo.** La biblioteca recibe `CommandConfig` desde Rust. El siguiente TOML ilustra la entrada prevista del adaptador. La forma corta `MUna.on_command("reset", handle_reset)` sigue siendo válida y deja la lista inicial vacía. Un mundo puede heredar los alias del módulo omitiendo `aliases`, reemplazar la lista completa en su TOML o vaciarla con `[]`. El nombre original sigue disponible mientras el comando esté habilitado. Al recargar `/move` se respeta `commands.move.aliases` del TOML en uso, incluso al cambiar la fuente. Editar esa lista en disco pide reinicio (`commands`). Estos nombres son ejemplos.
 
+En `/move` no sirven como alias `gm`, `post`, `reset`, `vault` ni `wh`, sin distinguir mayúsculas. Antes de anunciarse, el mundo llama al filtro una vez por modalidad habilitada con un personaje de ensayo de nivel 1 y sin Zen: no mueve a nadie y una denegación es válida. Si el filtro no puede decidir, el mundo no abre.
+
 ```toml
 [commands.reset]
 aliases = ["rr"]
