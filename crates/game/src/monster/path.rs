@@ -15,9 +15,6 @@ const DIRECTIONS: [Direction; 8] = [
     Direction::West,
 ];
 const MAX_RETREATS: usize = 9;
-// Squared distances this close to the previous heading keep it, once still far from the end.
-const HEADING_SLACK: i32 = 6;
-const HEADING_FROM: i32 = 25;
 
 /// A route of at most `limit` cells, counting both ends, or nothing if the walker cannot leave.
 ///
@@ -50,20 +47,20 @@ struct Search<'a> {
 impl Search<'_> {
     fn run(mut self, from: Cell, limit: usize, may_retreat: bool) -> Option<Vec<Direction>> {
         let mut at = from;
-        // The original remembers no heading after a failed step, and starts off remembering the first one.
-        let mut heading = Some(Direction::NorthWest);
-        let mut first = true;
+        // Only the first step looks all around.
+        let mut ahead = None;
         let mut retreats = 0;
         while at != self.to {
-            let next = self.step(at, heading, first, may_retreat);
-            first = false;
-            heading = next.map(|(direction, _)| direction);
-            if let Some((direction, cell)) = next {
+            if let Some((direction, cell)) = self.step(at, ahead, may_retreat) {
+                ahead = Some(index(direction));
                 self.cells.push(at);
                 self.headings.push(direction);
                 at = cell;
-                (self.cells.len() < limit).then_some(())?;
+                // The search may hold one cell more than the route it returns.
+                (self.cells.len() <= limit).then_some(())?;
             } else if may_retreat {
+                // After a failed step the original counts its turns from the one before north west.
+                ahead = Some(DIRECTIONS.len() - 1);
                 at = self.cells.pop()?;
                 self.headings.pop();
                 (retreats < MAX_RETREATS).then_some(())?;
@@ -76,14 +73,8 @@ impl Search<'_> {
     }
 
     /// Picks the next cell, forgetting any loop that led back to `at`.
-    fn step(&mut self, at: Cell, heading: Option<Direction>, first: bool, beside: bool) -> Option<(Direction, Cell)> {
-        let (mut best, distance) = self.nearest(at, heading, first)?;
-        if let Some(heading) = heading
-            && (self.distance(at, heading) - distance).abs() < HEADING_SLACK
-            && distance >= HEADING_FROM
-        {
-            best = heading;
-        }
+    fn step(&mut self, at: Cell, ahead: Option<usize>, beside: bool) -> Option<(Direction, Cell)> {
+        let best = self.nearest(at, ahead)?;
         let sides: &[usize] = if beside { &[0, 7, 1] } else { &[0] };
         let found = sides.iter().find_map(|&turn| {
             let direction = turned(best, turn);
@@ -98,24 +89,21 @@ impl Search<'_> {
         found
     }
 
-    /// The unmarked neighbor closest to the destination, looking ahead of the heading first.
-    fn nearest(&self, at: Cell, heading: Option<Direction>, first: bool) -> Option<(Direction, i32)> {
-        if first {
+    /// The unmarked neighbor closest to the destination, looking ahead first.
+    fn nearest(&self, at: Cell, ahead: Option<usize>) -> Option<Direction> {
+        let Some(ahead) = ahead else {
             return self.closest(at, DIRECTIONS);
-        }
-        // Without a heading the turns count from the one before north west.
-        let ahead = heading.map_or(7, index);
+        };
         let turns = |offsets: std::ops::RangeInclusive<usize>| offsets.map(move |turn| DIRECTIONS[(ahead + turn) % 8]);
         self.closest(at, turns(7..=9))
             .or_else(|| self.closest(at, turns(2..=6)))
     }
 
-    fn closest(&self, at: Cell, directions: impl IntoIterator<Item = Direction>) -> Option<(Direction, i32)> {
+    fn closest(&self, at: Cell, directions: impl IntoIterator<Item = Direction>) -> Option<Direction> {
         directions
             .into_iter()
             .filter(|&direction| at.step(direction).is_some_and(|cell| !self.marked.contains(&cell)))
-            .map(|direction| (direction, self.distance(at, direction)))
-            .min_by_key(|&(_, distance)| distance)
+            .min_by_key(|&direction| self.distance(at, direction))
     }
 
     /// Squared distance left after one step, even a step off the map.

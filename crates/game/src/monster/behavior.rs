@@ -3,11 +3,13 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use crate::{Cell, Dice, Terrain};
+use crate::{Attribute, Cell, Dice, Terrain};
 
 pub(crate) const REST: Duration = Duration::from_millis(500);
 pub(crate) const NOWHERE_TO_GO: Duration = Duration::from_millis(1000);
 const DESTINATION_ATTEMPTS: usize = 10;
+const NEVER_ACTS: Attribute = Attribute(0);
+const NEVER_RESTS: Attribute = Attribute(100);
 
 /// The pulses and limits a world's monsters wander with.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,6 +41,7 @@ pub fn accepts_destination(terrain: &Terrain, birthplace: Cell, distance: u8, ce
 
 /// The values that bound where an idle monster goes.
 pub(crate) struct Roaming {
+    pub(crate) attribute: Attribute,
     pub(crate) birthplace: Cell,
     pub(crate) distance: u8,
     pub(crate) move_range: u8,
@@ -47,14 +50,18 @@ pub(crate) struct Roaming {
 /// What an idle monster chose.
 pub(crate) enum Idle {
     Rest,
-    /// It cannot move, so its previous wait stands.
+    /// It does not act or cannot move, so its previous wait stands.
     Immobile,
     NowhereToGo,
     Head(Cell),
 }
 
 pub(crate) fn idle(roaming: &Roaming, at: Cell, terrain: &Terrain, dice: &mut dyn Dice) -> Idle {
-    if dice.roll(NonZeroU32::MIN.saturating_add(1)) == 0 {
+    if roaming.attribute == NEVER_ACTS {
+        return Idle::Immobile;
+    }
+    let rest = dice.roll(NonZeroU32::MIN.saturating_add(1)) == 0;
+    if rest && roaming.attribute != NEVER_RESTS {
         return Idle::Rest;
     }
     if roaming.move_range == 0 {

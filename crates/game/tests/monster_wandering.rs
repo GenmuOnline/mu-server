@@ -68,6 +68,7 @@ fn rules() -> MonsterRules {
 struct Stage {
     view_cells: u8,
     rules: MonsterRules,
+    attribute: u8,
     move_range: u8,
     distance: u8,
     npcs: Vec<Npc>,
@@ -78,6 +79,7 @@ impl Default for Stage {
         Self {
             view_cells: FAR,
             rules: rules(),
+            attribute: 2,
             move_range: 3,
             distance: 5,
             npcs: Vec::new(),
@@ -104,7 +106,11 @@ impl Stage {
             .iter()
             .map(|&(at, count)| spawn(at, count, self.distance))
             .collect();
-        let omitted = world.set_monsters(&[bull_fighter(self.move_range)], &spawns, &mut Scripted::default());
+        let kind = MonsterKind {
+            attribute: Attribute(self.attribute),
+            ..bull_fighter(self.move_range)
+        };
+        let omitted = world.set_monsters(&[kind], &spawns, &mut Scripted::default());
         assert_eq!(omitted, Ok(Vec::new()));
         world.set_monster_rules(self.rules);
         world
@@ -516,4 +522,72 @@ fn actors_never_keep_a_monster_from_crossing_or_reaching_their_cell() {
     let monsters = world.monster_sightings(player);
     assert_eq!(monsters.len(), 16);
     assert!(monsters.iter().all(|monster| monster.cell == cell(181, 127)));
+}
+
+#[test]
+fn a_new_route_turns_the_monster_the_way_it_will_arrive() {
+    let mut world = Stage::default().world(&[(cell(180, 127), 1)]);
+    let player = enter(&mut world, cell(100, 100));
+    let mut dice = Scripted::default();
+    assert_eq!(seen(&world, player).facing, 254);
+
+    at(&mut world, dice.walk_by(2, 1), 500);
+    assert_eq!(seen(&world, player).facing, 3);
+
+    run(&mut world, dice.rest(), 550, 1200);
+    assert_eq!(
+        (seen(&world, player).cell, seen(&world, player).facing),
+        (cell(181, 128), 4)
+    );
+
+    run(&mut world, dice.rest(), 1250, 1800);
+    assert_eq!(
+        (seen(&world, player).cell, seen(&world, player).facing),
+        (cell(182, 128), 3)
+    );
+}
+
+#[test]
+fn a_route_chosen_mid_walk_starts_from_the_cell_reached_and_waits_anew() {
+    let mut world = Stage::default().world(&[(cell(180, 127), 1)]);
+    let player = enter(&mut world, cell(100, 100));
+    let mut dice = Scripted::default();
+    at(&mut world, dice.walk_by(3, 0), 500);
+    run(&mut world, dice.rest(), 550, 1450);
+
+    let facts = at(&mut world, dice.walk_by(0, 2), 1500);
+
+    assert_eq!(facts, [walking(player, cell(181, 129), Direction::South)]);
+    // The replaced route would have stepped at 1800.
+    run(&mut world, &mut dice, 1550, 1800);
+    assert_eq!(seen(&world, player).cell, cell(181, 127));
+    run(&mut world, dice.rest(), 1850, 2100);
+    assert_eq!(seen(&world, player).cell, cell(181, 128));
+}
+
+#[test]
+fn a_species_without_attribute_neither_rolls_nor_moves() {
+    let stage = Stage {
+        attribute: 0,
+        ..Stage::default()
+    };
+    let mut world = stage.world(&[(cell(180, 127), 1)]);
+    enter(&mut world, cell(100, 100));
+
+    assert_eq!(run(&mut world, &mut Scripted::default(), 0, 2000), []);
+}
+
+#[test]
+fn attribute_one_hundred_looks_for_a_destination_whatever_it_rolls() {
+    let stage = Stage {
+        attribute: 100,
+        ..Stage::default()
+    };
+    let mut world = stage.world(&[(cell(180, 127), 1)]);
+    let player = enter(&mut world, cell(100, 100));
+    let mut dice = Scripted::default();
+
+    at(&mut world, dice.rest().towards(1, 0), 500);
+
+    assert_eq!(seen(&world, player).target, cell(181, 127));
 }

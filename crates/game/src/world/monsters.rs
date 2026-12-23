@@ -30,7 +30,7 @@ pub struct MonsterSighting {
     pub cell: Cell,
     /// End of the current walk, or the current position when standing.
     pub target: Cell,
-    /// Direction byte as configured, which may lie outside the eight directions.
+    /// The configured byte, which may lie outside the eight directions, until a route turns it.
     pub facing: u8,
 }
 

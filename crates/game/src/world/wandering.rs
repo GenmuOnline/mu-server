@@ -62,6 +62,7 @@ impl Routine {
     pub(super) fn new(spawn: &Spawn, kind: &MonsterKind, birthplace: Cell) -> Self {
         Self {
             roaming: Roaming {
+                attribute: kind.attribute,
                 birthplace,
                 distance: spawn.distance,
                 move_range: kind.move_range,
@@ -167,6 +168,7 @@ impl Map {
         self.walking.insert(key);
         if let Some(monster) = self.monsters.get_mut(&key) {
             monster.target = target;
+            monster.facing = route.facing.number();
         }
         for to in self.monster_watchers(key) {
             facts.push(Fact::MonsterWalking {

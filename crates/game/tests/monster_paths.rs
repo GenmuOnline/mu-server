@@ -154,3 +154,54 @@ fn an_ordinary_destination_needs_open_terrain() {
         );
     }
 }
+
+#[test]
+fn a_walker_heads_for_the_cell_closest_to_the_destination_at_every_step() {
+    let route = nodes(&terrain(&[]), cell(10, 10), cell(20, 11));
+
+    let mut expected = vec![cell(10, 10)];
+    expected.extend(row(11, 11..=20));
+    assert_eq!(route, Some(expected));
+}
+
+/// Walls at these offsets from (10,10), inside a closed 12 by 8 room.
+fn room(walls: &[(u8, u8)]) -> Terrain {
+    let border = (9..=22)
+        .flat_map(|x| [cell(x, 9), cell(x, 18)])
+        .chain((9..=18).flat_map(|y| [cell(9, y), cell(22, y)]));
+    let inside = walls.iter().map(|&(x, y)| cell(10 + x, 10 + y));
+    terrain(&border.chain(inside).map(|at| (at, WALL)).collect::<Vec<_>>())
+}
+
+#[test]
+fn a_walker_may_wander_as_far_as_the_limit_before_backing_out() {
+    let maze = room(&[
+        (7, 0),
+        (10, 0),
+        (11, 1),
+        (8, 2),
+        (0, 3),
+        (5, 3),
+        (8, 3),
+        (0, 4),
+        (0, 5),
+        (6, 5),
+        (0, 6),
+        (6, 7),
+    ]);
+
+    let route = nodes(&maze, cell(20, 16), cell(15, 17));
+
+    assert_eq!(
+        route,
+        Some(vec![
+            cell(20, 16),
+            cell(19, 17),
+            cell(18, 17),
+            cell(17, 17),
+            cell(16, 16),
+            cell(15, 16),
+            cell(15, 17),
+        ])
+    );
+}
