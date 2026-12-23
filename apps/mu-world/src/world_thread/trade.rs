@@ -454,10 +454,12 @@ impl Simulation {
             return;
         }
         let peer = self.clients.iter().find_map(|(&id, client)| match &client.attachment {
-            Attachment::Online(connection) if connection.index == target && !connection.outbox.is_closed() => Some(id),
+            Attachment::Online(connection) if client.index.number() == target && !connection.outbox.is_closed() => {
+                Some((id, connection.index))
+            }
             _ => None,
         });
-        if let Some(peer) = peer
+        if let Some((peer, _)) = peer
             && self.trade_connection_matches(player, index, &outbox)
             && peer != player
             && self.nearby(player, peer)
@@ -467,7 +469,7 @@ impl Simulation {
             return;
         }
         let invited = self.bound(player, index, &outbox)
-            && peer.is_some_and(|peer| self.invite_trade(player, index, peer, target));
+            && peer.is_some_and(|(peer, peer_index)| self.invite_trade(player, index, peer, peer_index));
         if reply.send(invited).is_err() && invited {
             self.cancel_trade(player);
         }

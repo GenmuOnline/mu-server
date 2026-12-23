@@ -1,7 +1,7 @@
 use protocol::Packet;
 use sqlx::PgPool;
 
-use crate::world::{OPEN_CELL, neighbors};
+use crate::world::{OPEN_CELL, neighbors, neighbors_with_mode};
 
 #[sqlx::test]
 async fn nearby_players_open_and_cancel_a_trade(pool: PgPool) {
@@ -600,4 +600,57 @@ async fn invitation_stops_a_walker_at_the_same_cell_seen_by_the_neighbor(pool: P
     assert_eq!(&peer_stop.as_bytes()[5..7], &OPEN_CELL);
     assert_eq!(&own_stop.as_bytes()[3..7], &peer_stop.as_bytes()[3..7]);
     assert_eq!(next_code(&mut second.client, 0x36).await.code(), 0x36);
+}
+
+async fn invitation_reaches_a_returning_player(pool: PgPool, obfuscated: bool) {
+    use crate::world::Player;
+
+    let (running, mut first, second) = neighbors_with_mode(&pool, "trade-reentry", OPEN_CELL, obfuscated).await;
+    let shown_key = second.key;
+    drop(second);
+    let mut returned = Player::login(&running, "Second", obfuscated).await;
+    assert_ne!(returned.key, shown_key);
+    returned.enter("Watcher", [178, 117]).await;
+    assert_eq!(returned.client.receive().await.code(), 0x12);
+    first.client.expect_silence(std::time::Duration::from_millis(200)).await;
+    invite_by_shown_key(&mut first, &mut returned, shown_key).await;
+    accept_and_cancel_after_reentry(&mut first, &mut returned).await;
+}
+
+async fn invite_by_shown_key(
+    first: &mut crate::world::Player,
+    returned: &mut crate::world::Player,
+    shown_key: [u8; 2],
+) {
+    first
+        .client
+        .send(Packet::encrypted_short(0x36, &shown_key).unwrap())
+        .await;
+    let invitation = returned.client.receive().await;
+    assert_eq!(invitation.code(), 0x36);
+    assert_eq!(&invitation.as_bytes()[3..9], b"Knight");
+}
+
+async fn accept_and_cancel_after_reentry(first: &mut crate::world::Player, returned: &mut crate::world::Player) {
+    returned.client.send(Packet::short(0x37, &[1]).unwrap()).await;
+    assert_eq!(first.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+    assert_eq!(returned.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+    cancel_after_reentry(first, returned).await;
+}
+
+async fn cancel_after_reentry(first: &mut crate::world::Player, returned: &mut crate::world::Player) {
+    returned.client.send(Packet::encrypted_short(0x3d, &[]).unwrap()).await;
+    assert_eq!(first.client.receive().await.as_bytes(), [0xc1, 4, 0x3d, 0]);
+    assert_eq!(returned.client.receive().await.as_bytes(), [0xc1, 4, 0x3d, 0]);
+}
+
+#[sqlx::test]
+async fn trade_invitation_reaches_a_returning_player_by_the_shown_key(pool: PgPool) {
+    invitation_reaches_a_returning_player(pool, false).await;
+}
+
+#[cfg(feature = "obfuscation")]
+#[sqlx::test]
+async fn trade_invitation_reaches_a_returning_player_by_the_shown_key_with_obfuscation(pool: PgPool) {
+    invitation_reaches_a_returning_player(pool, true).await;
 }
