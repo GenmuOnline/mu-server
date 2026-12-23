@@ -72,6 +72,7 @@ struct Award {
 impl World {
     /// Sets the rules of the deaths confirmed afterwards; those already awaiting keep theirs.
     pub fn set_progression_rules(&mut self, rules: ProgressionRules, waiting: ExperienceWaiting) {
+        self.set_maximum_stat_value(rules.maximum_stat_value);
         let deaths = self.experience.take().map(|ledger| ledger.deaths);
         self.experience = Some(Ledger {
             rules: Arc::new(rules),
