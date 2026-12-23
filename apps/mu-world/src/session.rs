@@ -505,7 +505,9 @@ impl GameSession {
         let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
             return Flow::Ignore;
         };
-        if confirmed > 1 || self.exit.deadline().is_some() || !self.services.presence.economy_open() {
+        // Withdrawing adds no commitment, so it stays open while leaving or with the economy suspended.
+        let blocked = self.exit.deadline().is_some() || !self.services.presence.economy_open();
+        if confirmed > 1 || (confirmed == 1 && blocked) {
             return Flow::Ignore;
         }
         let world = &self.services.game.playing.world;
