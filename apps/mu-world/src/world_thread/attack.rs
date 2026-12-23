@@ -1,0 +1,250 @@
+//! A player's basic attack, from the request the world admits to the swing it resolves.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::time::{Duration, Instant};
+
+use game::{
+    AttackBudget, AttackJudges, AttackOrder, AttackReachRules, AttackRefusal, AttackSpeedRules, AttackVerdict,
+    Attacker, CombatAttributes, DamageRange, Dice, Direction, Fact, MonsterTarget, Pace, PhysicalDamage, PlayerId,
+    ShareMode, SwingPace, World,
+};
+
+use crate::combat::PlayerCombat;
+
+#[cfg(test)]
+mod tests;
+
+/// What the game profile says about attacks; a world started without it resolves none.
+#[derive(Clone, Copy)]
+pub(crate) struct AttackRules {
+    pub speed: AttackSpeedRules,
+    pub reach: AttackReachRules,
+}
+
+/// A basic attack as the session sends it, naming the target by its object number.
+pub struct AttackRequest {
+    pub player: PlayerId,
+    pub player_index: u16,
+    pub target: u16,
+    pub action: u8,
+    pub facing: Direction,
+    /// When the session received it; the pace is measured on arrivals, not on turns.
+    pub received: Instant,
+}
+
+/// A request waiting for its turn, already bound to the monster life it named.
+#[derive(Clone, Copy)]
+pub(super) struct Swing {
+    target: Option<MonsterTarget>,
+    action: u8,
+    facing: Direction,
+    pub(super) received: Instant,
+}
+
+impl Swing {
+    /// Binds the object number now, so that a monster born while this waits is never hit.
+    pub(super) fn admit(world: &World, request: &AttackRequest) -> Self {
+        Self {
+            target: world.monster_at(request.player, request.target),
+            action: request.action,
+            facing: request.facing,
+            received: request.received,
+        }
+    }
+}
+
+/// The swing credit of one player, kept from their entry until they leave the world.
+#[derive(Default)]
+struct AttackPace {
+    budget: AttackBudget,
+    /// Swings beyond the allowed pace, whether they landed or were dropped.
+    excess: u64,
+    /// The speed the credit is earned at; absent until a swing asks for some.
+    speed: Option<u32>,
+    /// Changes of speed that no swing has reached yet, oldest first.
+    changes: VecDeque<SpeedChange>,
+}
+
+#[derive(Clone, Copy)]
+struct SpeedChange {
+    at: Duration,
+    speed: u32,
+}
+
+impl AttackPace {
+    /// The speed after every change so far.
+    fn latest_speed(&self) -> Option<u32> {
+        self.changes.back().map(|change| change.speed).or(self.speed)
+    }
+
+    /// Applies the changes made up to `until`, so that no wait after it earns any credit yet.
+    fn catch_up(&mut self, rules: &AttackSpeedRules, until: Duration) {
+        while let Some(&change) = self.changes.front().filter(|change| change.at <= until) {
+            self.changes.pop_front();
+            self.budget.retime(rules, change.speed, change.at);
+            self.speed = Some(change.speed);
+        }
+    }
+
+    /// Keep changes only while a swing can still need the previous speed.
+    fn change_speed(&mut self, change: SpeedChange) {
+        if self.latest_speed().is_none_or(|latest| latest == change.speed) {
+            return;
+        }
+        self.changes.push_back(change);
+    }
+
+    /// A swing that arrived before a change still runs at the speed from before it.
+    fn speed_for(&self, worn: u32) -> u32 {
+        match self.speed {
+            Some(earlier) if !self.changes.is_empty() => earlier,
+            _ => worn,
+        }
+    }
+}
+
+/// The attack rules and what each player has spent of them.
+pub(super) struct Attacks {
+    rules: Option<AttackRules>,
+    /// Zero of the clock the swings are timed on.
+    epoch: Instant,
+    paces: BTreeMap<PlayerId, AttackPace>,
+}
+
+impl Attacks {
+    pub(super) fn new(rules: Option<AttackRules>) -> Self {
+        Self {
+            rules,
+            epoch: Instant::now(),
+            paces: BTreeMap::new(),
+        }
+    }
+
+    /// Keep only the speed changes that the oldest swing in the inbox has not reached.
+    pub(super) fn before_refit(&mut self, player: PlayerId, speed: u32, oldest: Option<Instant>) {
+        let Some(rules) = self.rules else { return };
+        let pace = self.paces.entry(player).or_default();
+        pace.speed.get_or_insert(speed);
+        let until = oldest.map_or(Duration::MAX, |time| time.saturating_duration_since(self.epoch));
+        pace.catch_up(&rules.speed, until);
+    }
+
+    pub(super) fn retime(&mut self, player: PlayerId, attributes: &CombatAttributes, at: Instant) {
+        if let Some(pace) = self.paces.get_mut(&player) {
+            pace.change_speed(SpeedChange {
+                at: at.saturating_duration_since(self.epoch),
+                speed: attributes.attack_interval_speed,
+            });
+        }
+    }
+
+    pub(super) fn forget(&mut self, player: PlayerId) {
+        let excess = self.excess(player);
+        if excess > 0 {
+            tracing::info!(?player, excess, "attacks faster than the weapon, in total");
+        }
+        self.paces.remove(&player);
+    }
+
+    fn excess(&self, player: PlayerId) -> u64 {
+        self.paces.get(&player).map_or(0, |pace| pace.excess)
+    }
+}
+
+/// The pace of one swing, asked by the game once the swing can reach.
+struct Paced<'a> {
+    pace: &'a mut AttackPace,
+    rules: AttackSpeedRules,
+    speed: u32,
+    received: Duration,
+}
+
+impl SwingPace for Paced<'_> {
+    /// The instant of the turn is ignored: several arrivals share it.
+    fn admit(&mut self, player: PlayerId, _turn: Duration) -> Pace {
+        self.pace.speed = Some(self.speed);
+        let verdict = self.pace.budget.swing(&self.rules, self.speed, self.received);
+        let pace = match verdict {
+            AttackVerdict::Paid => return Pace::OnTime,
+            AttackVerdict::ExcessAllowed => Pace::Excess,
+            AttackVerdict::Refused => Pace::Refused,
+        };
+        self.pace.excess = self.pace.excess.saturating_add(1);
+        // Each doubling is logged, so that a flood of swings writes only a few lines.
+        if self.pace.excess.is_power_of_two() {
+            tracing::info!(?player, excess = self.pace.excess, "attacks faster than the weapon");
+        }
+        pace
+    }
+}
+
+/// Who acts in a turn and what the world thread lends to resolve it.
+pub(super) struct Actor<'a> {
+    pub player: PlayerId,
+    pub now: Duration,
+    /// Absent for a player who entered without a character session.
+    pub combat: Option<&'a PlayerCombat>,
+    pub dice: &'a mut dyn Dice,
+    pub attacks: &'a mut Attacks,
+}
+
+/// The world decides whether the swing lands; a refusal tells the client nothing more.
+pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: &mut Vec<Fact>) {
+    let (Some(target), Some(combat), Some(rules)) = (swing.target, actor.combat, actor.attacks.rules) else {
+        return;
+    };
+    let order = AttackOrder {
+        player: actor.player,
+        target,
+        action: swing.action,
+        facing: swing.facing,
+        now: actor.now,
+    };
+    let received = swing.received.saturating_duration_since(actor.attacks.epoch);
+    let pace = actor.attacks.paces.entry(actor.player).or_default();
+    pace.catch_up(&rules.speed, received);
+    let mut paced = Paced {
+        received,
+        speed: pace.speed_for(combat.attributes().attack_interval_speed),
+        pace,
+        rules: rules.speed,
+    };
+    let judges = AttackJudges {
+        dice: actor.dice,
+        pace: &mut paced,
+    };
+    // Other refusals are ordinary play; damage that cannot be calculated is a fault of the data.
+    if let Err(refusal @ AttackRefusal::InvalidDamage(_)) =
+        world.attack(order, &attacker(combat, rules.reach), judges, facts)
+    {
+        tracing::warn!(%refusal, "attack refused");
+    }
+}
+
+/// Read from the current combat values at the instant of the swing, never stored.
+fn attacker(combat: &PlayerCombat, reach: AttackReachRules) -> Attacker {
+    let attributes = combat.attributes();
+    let range = |[min, max]: [u32; 2]| DamageRange { min, max };
+    let chance = |percent: u32| u8::try_from(percent).unwrap_or(u8::MAX);
+    Attacker {
+        alive: combat.life() > 0.0,
+        life: combat.life(),
+        level: attributes.level,
+        attack_rating: attributes.attack_rating,
+        reach: reach.of(attributes.reach),
+        // Parties do not exist yet, so every kill is divided by damage.
+        share: ShareMode::Individual,
+        spellcasting: None,
+        substitutions: attributes.substitutions,
+        damage: PhysicalDamage {
+            right: range(attributes.right_hand),
+            left: range(attributes.left_hand),
+            counted: attributes.counted_hands,
+            bonus: 0,
+            boosts: Vec::new(),
+            ignore_defense_rate: 0,
+            critical_rate: chance(attributes.critical_rate),
+            excellent_rate: chance(attributes.excellent_rate),
+        },
+    }
+}

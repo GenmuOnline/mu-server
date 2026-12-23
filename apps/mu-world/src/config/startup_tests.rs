@@ -598,6 +598,10 @@ fn example_config() -> Config {
     config
 }
 
+const ATTACK_TABLES: &str = "attack_speed = { mode = 'observe', credits = 2, base_interval_milliseconds = 800, \
+    milliseconds_per_speed = 5.33, minimum_interval_milliseconds = 200 }\n\
+    attack_reach = { hand_tenths = 18, spear_tenths = 22, bow_tenths = 60 }\n";
+
 pub(crate) struct Scratch(std::path::PathBuf);
 
 impl Scratch {
@@ -626,6 +630,9 @@ impl Scratch {
         ] {
             std::fs::copy(generation.join(file), self.0.join(file)).expect("copy generation file");
         }
+        // A test profile declares only what it tests, so the copy itself carries the attack tables.
+        let manifest = std::fs::read_to_string(self.0.join("generation.toml")).expect("read the manifest");
+        self.write("generation.toml", &format!("{ATTACK_TABLES}{manifest}"));
     }
 }
 
@@ -777,6 +784,28 @@ fn rejects_a_class_without_combat_coefficients() {
         .to_string();
     for detail in ["classes.toml", "dark_knight", "[class.combat]"] {
         assert!(error.contains(detail), "{error}");
+    }
+}
+
+#[test]
+fn rejects_a_game_profile_without_its_attack_tables() {
+    for table in ["attack_speed", "attack_reach"] {
+        let scratch = Scratch::new(table);
+        let mut config = example_config();
+        scratch.copy_generation(&config.world.generation);
+        // Without the tables the copy adds, so that the profile is the only one declaring them.
+        let manifest = config.world.generation.join("generation.toml");
+        std::fs::copy(manifest, scratch.0.join("generation.toml")).expect("restore the manifest");
+        let path = scratch.0.join("profiles/repack-1.02i.toml");
+        let profile = std::fs::read_to_string(&path).expect("read the profile");
+        let (before, rest) = profile.split_once(&format!("[{table}]")).expect("the table");
+        let after = rest
+            .split_once("\n[")
+            .map_or(String::new(), |(_, next)| format!("[{next}"));
+        std::fs::write(&path, format!("{before}{after}")).expect("write the profile");
+        config.world.generation = scratch.0.clone();
+        let error = config.load_generation().expect_err("nobody could attack").to_string();
+        assert!(error.contains(&format!("[{table}]")), "{error}");
     }
 }
 

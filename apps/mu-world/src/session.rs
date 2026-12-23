@@ -371,7 +371,7 @@ impl GameSession {
 
     async fn dispatch_game_message(&mut self, message: ClientMessage) -> Flow {
         match message {
-            message @ (ClientMessage::ActionRequest(_) | ClientMessage::Walk(_)) => {
+            message @ (ClientMessage::ActionRequest(_) | ClientMessage::Walk(_) | ClientMessage::Attack(_)) => {
                 self.movement_message(message).await
             }
             ClientMessage::Keepalive(_) => Flow::Reply(Vec::new()),
@@ -405,6 +405,7 @@ impl GameSession {
         match message {
             ClientMessage::ActionRequest(request) => self.turn(request).await,
             ClientMessage::Walk(request) => self.walk(request).await,
+            ClientMessage::Attack(request) => self.attack(request).await,
             _ => Flow::Ignore,
         }
     }
@@ -829,6 +830,17 @@ impl GameSession {
             .game
             .playing
             .turn(presence, playing, slot.index(), request)
+            .await
+    }
+
+    async fn attack(&self, request: game::Attack) -> Flow {
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        self.services
+            .game
+            .playing
+            .attack(presence, playing, slot.index(), request)
             .await
     }
 

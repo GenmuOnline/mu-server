@@ -1,7 +1,10 @@
 //! Keeps each player's combat values in step with what they wear.
 
+use std::time::Instant;
+
 use game::{CombatAttributes, PlayerId};
 
+use super::movement::Movement;
 use super::{PlayerCombat, PlayerPosition, Simulation};
 
 /// What a confirmed change of equipment means for the player and for those who see them.
@@ -32,6 +35,15 @@ impl Simulation {
         let Some(combat) = client.combat.as_mut() else {
             return;
         };
+        let oldest = self.pending.get(&player).and_then(|queue| {
+            queue.iter().find_map(|movement| match movement {
+                Movement::Attack(swing) => Some(swing.received),
+                _ => None,
+            })
+        });
+        self.attacks
+            .before_refit(player, combat.attributes().attack_interval_speed, oldest);
+        self.attacks.retime(player, &attributes, Instant::now());
         match combat.refit(attributes) {
             Ok(packets) => {
                 if let Some(connection) = client.connection() {

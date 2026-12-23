@@ -41,6 +41,8 @@ pub enum ProfileProblem {
     },
     #[error("class {0:?} has no class number in {NAME}")]
     Class(String),
+    #[error("the game profile has no [{0}] table")]
+    AttackRules(&'static str),
     #[error("class {0:?} has no [class.combat] table")]
     Combat(String),
     #[error(
@@ -95,6 +97,7 @@ impl Config {
         }
         self.check_generation(&generation, path)?;
         check_combat_data(&generation, path)?;
+        check_attack_rules(&generation, path)?;
         Ok(generation)
     }
 
@@ -165,5 +168,19 @@ fn check_combat_data(generation: &Generation, path: &Path) -> Result<(), Generat
             path: path.join("content/classes.toml"),
             problem: ProfileProblem::Combat(class.key.0.clone()),
         })
+    })
+}
+
+/// Without these tables no swing could be timed or reach anything.
+fn check_attack_rules(generation: &Generation, path: &Path) -> Result<(), GenerationError> {
+    let rules = generation.game_rules();
+    let missing = match (rules.attack_speed, rules.attack_reach) {
+        (None, _) => "attack_speed",
+        (_, None) => "attack_reach",
+        _ => return Ok(()),
+    };
+    Err(GenerationError::Incompatible {
+        path: path.join("generation.toml"),
+        problem: ProfileProblem::AttackRules(missing),
     })
 }

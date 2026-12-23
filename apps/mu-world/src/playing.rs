@@ -63,6 +63,7 @@ use crate::world_thread::{
 
 use self::intro::EntryPackets;
 
+mod attack;
 mod facing;
 mod intro;
 #[cfg(test)]

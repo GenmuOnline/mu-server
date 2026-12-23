@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod admission;
 #[cfg(test)]
+mod attack;
+#[cfg(test)]
 mod characters;
 #[cfg(test)]
 mod combat;

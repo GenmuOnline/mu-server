@@ -4,9 +4,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use game::{Direction, Fact, Path, PlayerId, World};
 use runtime::Outbox;
-use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::attack::{self, Actor, AttackRequest, Swing};
 use super::{ToWorld, WorldGone};
 
 struct Available {
@@ -18,6 +18,7 @@ struct Available {
 pub(super) enum Movement {
     Walk(Path),
     Turn(Direction),
+    Attack(Swing),
 }
 
 /// A movement request occupies a slot until the world takes it for a turn.
@@ -54,7 +55,11 @@ impl MovementSlots {
         let Some(available) = players.get_mut(&player) else {
             return Ok(());
         };
-        if matches!(message, ToWorld::WalkFrom { player_index, .. } | ToWorld::TurnFrom { player_index, .. } if player_index != available.index)
+        if matches!(message,
+            ToWorld::WalkFrom { player_index, .. }
+            | ToWorld::TurnFrom { player_index, .. }
+            | ToWorld::Attack(AttackRequest { player_index, .. })
+            if player_index != available.index)
         {
             return Ok(());
         }
@@ -74,13 +79,8 @@ impl MovementSlots {
     }
 }
 
-pub(super) fn apply(
-    world: &mut World,
-    player: PlayerId,
-    movement: Movement,
-    now: Duration,
-    facts: &mut Vec<Fact>,
-) -> bool {
+pub(super) fn apply(world: &mut World, actor: Actor<'_>, movement: Movement, facts: &mut Vec<Fact>) -> bool {
+    let (player, now) = (actor.player, actor.now);
     match movement {
         Movement::Walk(path) => {
             let from = world.where_is(player);
@@ -93,6 +93,10 @@ pub(super) fn apply(
         }
         Movement::Turn(facing) => {
             world.turn(player, facing, facts);
+            false
+        }
+        Movement::Attack(swing) => {
+            attack::resolve(world, actor, swing, facts);
             false
         }
     }
