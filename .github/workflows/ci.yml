@@ -30,7 +30,7 @@ jobs:
           files=$(git diff --name-only HEAD^1 HEAD)
           touched() { grep -qE "$1" <<< "$files" && echo true || echo false; }
           {
-            echo "rust=$(touched '\.(rs|toml|sql|sh|js|yml)$|^Cargo\.lock$|^\.sqlx/|^protocols/|^docs/protocols/')"
+            echo "rust=$(touched '\.(rs|toml|sql|sh|js|yml)$|^Cargo\.lock$|^\.sqlx/|^protocols/|^docs/protocols/|^tools/spot-editor/')"
             echo "licenses=$(touched '(^|/)Cargo\.(toml|lock)$|^deny\.toml$|^\.github/workflows/')"
             echo "schema=$(touched '^docs/specs/sql/|^crates/storage/migrations/|^\.github/workflows/')"
           } | tee -a "$GITHUB_OUTPUT"
@@ -61,6 +61,12 @@ jobs:
           sqlx database create
           sqlx migrate run --source crates/storage/migrations
           cargo sqlx prepare --check --workspace -- --all-targets
+      - name: check the editor and compare the initial publication with the repack
+        run: |
+          node --test tools/spot-editor/*.test.mjs
+          python3 -B -m unittest discover -s tools/spot-editor
+          cargo build -p mu-world --example spot_editor --locked
+          python3 -B tools/spot-editor/check_seed.py
       - name: storage builds offline and picks up changed inputs
         run: bash crates/storage/tests/builds.sh
       - run: cargo clippy --all-targets --locked -- -D warnings
