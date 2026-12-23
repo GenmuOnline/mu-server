@@ -12,6 +12,7 @@ mod dice;
 pub mod durability;
 pub mod engagement;
 mod experience;
+mod experience_proposal;
 mod ground;
 pub mod inventory;
 pub mod items;
@@ -41,6 +42,7 @@ pub use death::{
 };
 pub use dice::Dice;
 pub use experience::experience_to_leave;
+pub use experience_proposal::{ExperienceProposal, ExperienceShare};
 pub use ground::GroundIndex;
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 pub use monster::{
