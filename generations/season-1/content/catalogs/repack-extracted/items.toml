@@ -1,0 +1,4226 @@
+# Written by import_items from item(Kor).txt, SHA-256 1770bcc5b49798ac7bed6b525902f77f4b81f14277310a1909ec1270baf83318: 390 rows, 362 definitions, 349 droppable, 15 skipped above number 31.
+[durability]
+normal_bonus = [0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 17, 21, 26, 32, 38, 44]
+excellent_bonus = 15
+
+[[item]]
+key = "kris"
+client = { group = 0, number = 0 }
+size = [1, 2]
+durability = 20
+base_level = 6
+requirements = { strength = 40, agility = 40 }
+equip = "one_hand"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [6, 11], attack_speed = 50 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "short_sword"
+client = { group = 0, number = 1 }
+size = [1, 3]
+durability = 22
+base_level = 3
+requirements = { strength = 60 }
+equip = "one_hand"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [3, 7], attack_speed = 20 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "rapier"
+client = { group = 0, number = 2 }
+size = [1, 3]
+durability = 23
+base_level = 9
+requirements = { strength = 50, agility = 40 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [9, 15], attack_speed = 40 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "katana"
+client = { group = 0, number = 3 }
+size = [1, 3]
+durability = 27
+base_level = 16
+requirements = { strength = 80, agility = 40 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [16, 26], attack_speed = 35 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "sword_of_assassin"
+client = { group = 0, number = 4 }
+size = [1, 3]
+durability = 24
+base_level = 12
+requirements = { strength = 60, agility = 40 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [12, 18], attack_speed = 30 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "blade"
+client = { group = 0, number = 5 }
+size = [1, 3]
+durability = 39
+base_level = 36
+requirements = { strength = 80, agility = 50 }
+equip = "one_hand"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [36, 47], attack_speed = 30 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "gladius"
+client = { group = 0, number = 6 }
+size = [1, 3]
+durability = 30
+base_level = 20
+requirements = { strength = 110 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [20, 30], attack_speed = 20 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "falchion"
+client = { group = 0, number = 7 }
+size = [1, 3]
+durability = 34
+base_level = 24
+requirements = { strength = 120 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [24, 34], attack_speed = 25 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "serpent_sword"
+client = { group = 0, number = 8 }
+size = [1, 3]
+durability = 36
+base_level = 30
+requirements = { strength = 130 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [30, 40], attack_speed = 20 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "salamander_sword"
+client = { group = 0, number = 9 }
+size = [2, 3]
+durability = 40
+base_level = 32
+requirements = { strength = 103 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+weapon = { damage = [32, 46], attack_speed = 30 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "light_saber"
+client = { group = 0, number = 10 }
+size = [2, 4]
+durability = 50
+base_level = 40
+requirements = { strength = 80, agility = 60 }
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [47, 61], attack_speed = 25 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "legendary_sword"
+client = { group = 0, number = 11 }
+size = [2, 3]
+durability = 54
+base_level = 44
+requirements = { strength = 120 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+weapon = { damage = [56, 72], attack_speed = 20 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "heliacal_sword"
+client = { group = 0, number = 12 }
+size = [2, 3]
+durability = 66
+base_level = 56
+requirements = { strength = 140 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+weapon = { damage = [73, 98], attack_speed = 25 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "double_blade"
+client = { group = 0, number = 13 }
+size = [1, 3]
+durability = 43
+base_level = 48
+requirements = { strength = 70, agility = 70 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [48, 56], attack_speed = 30 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "lightning_sword"
+client = { group = 0, number = 14 }
+size = [1, 3]
+durability = 50
+base_level = 59
+requirements = { strength = 90, agility = 50 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [59, 67], attack_speed = 30 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "great_sword"
+client = { group = 0, number = 15 }
+size = [2, 3]
+durability = 60
+base_level = 52
+requirements = { strength = 140 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+weapon = { damage = [60, 85], attack_speed = 20 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "sword_of_destruction"
+client = { group = 0, number = 16 }
+size = [1, 4]
+durability = 84
+base_level = 82
+requirements = { strength = 160, agility = 60 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+weapon = { damage = [82, 90], attack_speed = 35 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "dark_breaker"
+client = { group = 0, number = 17 }
+size = [2, 4]
+durability = 89
+base_level = 104
+requirements = { strength = 180, agility = 50 }
+classes = [{ key = "dark_knight", promoted = true }]
+weapon = { damage = [128, 153], attack_speed = 40 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "thunder_blade"
+client = { group = 0, number = 18 }
+size = [2, 3]
+durability = 86
+base_level = 105
+requirements = { strength = 180, agility = 50 }
+classes = [{ key = "magic_gladiator" }]
+weapon = { damage = [140, 168], attack_speed = 40 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "divine_sword_of_archangel"
+client = { group = 0, number = 19 }
+size = [1, 4]
+durability = 168
+base_level = 86
+requirements = { strength = 140, agility = 50 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [120, 130], attack_speed = 35 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "knight_blade"
+client = { group = 0, number = 20 }
+size = [1, 4]
+durability = 90
+base_level = 140
+requirements = { strength = 116, agility = 38 }
+equip = "one_hand"
+classes = [{ key = "dark_knight", promoted = true }]
+weapon = { damage = [107, 115], attack_speed = 35 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "dark_reign_blade"
+client = { group = 0, number = 21 }
+size = [2, 4]
+durability = 215
+base_level = 140
+requirements = { strength = 116, agility = 53 }
+classes = [{ key = "magic_gladiator" }]
+weapon = { damage = [115, 142], attack_speed = 40 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "bone_blade"
+client = { group = 0, number = 22 }
+size = [1, 4]
+durability = 95
+base_level = 140
+requirements = { strength = 147, agility = 51 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }]
+weapon = { damage = [122, 135], attack_speed = 40 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "explosion_blade"
+client = { group = 0, number = 23 }
+size = [2, 4]
+durability = 244
+base_level = 140
+requirements = { strength = 144, agility = 70 }
+classes = [{ key = "magic_gladiator" }]
+weapon = { damage = [134, 155], attack_speed = 45 }
+max_level = 7
+drops = true
+
+[[item]]
+key = "rune_blade"
+client = { group = 0, number = 31 }
+size = [2, 4]
+durability = 197
+base_level = 100
+requirements = { strength = 135, agility = 62 }
+classes = [{ key = "magic_gladiator" }]
+weapon = { damage = [104, 130], attack_speed = 35 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "small_axe"
+client = { group = 1, number = 0 }
+size = [1, 3]
+durability = 18
+base_level = 1
+requirements = { strength = 50 }
+equip = "one_hand"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [1, 6], attack_speed = 20 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "hand_axe"
+client = { group = 1, number = 1 }
+size = [1, 3]
+durability = 20
+base_level = 4
+requirements = { strength = 70 }
+equip = "one_hand"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [4, 9], attack_speed = 30 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "double_axe"
+client = { group = 1, number = 2 }
+size = [1, 3]
+durability = 26
+base_level = 14
+requirements = { strength = 90 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [14, 24], attack_speed = 20 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "tomahawk"
+client = { group = 1, number = 3 }
+size = [1, 3]
+durability = 28
+base_level = 18
+requirements = { strength = 100 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [18, 28], attack_speed = 30 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "elven_axe"
+client = { group = 1, number = 4 }
+size = [1, 3]
+durability = 32
+base_level = 26
+requirements = { strength = 50, agility = 70 }
+equip = "one_hand"
+classes = [{ key = "dark_wizard" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [26, 38], attack_speed = 40 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "battle_axe"
+client = { group = 1, number = 5 }
+size = [2, 3]
+durability = 36
+base_level = 30
+requirements = { strength = 120 }
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [36, 44], attack_speed = 20 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "nikea_axe"
+client = { group = 1, number = 6 }
+size = [2, 3]
+durability = 44
+base_level = 34
+requirements = { strength = 130 }
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [38, 50], attack_speed = 30 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "larkan_axe"
+client = { group = 1, number = 7 }
+size = [2, 3]
+durability = 55
+base_level = 46
+requirements = { strength = 140 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+weapon = { damage = [54, 67], attack_speed = 25 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "crescent_axe"
+client = { group = 1, number = 8 }
+size = [2, 3]
+durability = 65
+base_level = 54
+requirements = { strength = 100, agility = 40 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "magic_gladiator" }]
+weapon = { damage = [69, 89], attack_speed = 30 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "mace"
+client = { group = 2, number = 0 }
+size = [1, 3]
+durability = 21
+base_level = 7
+requirements = { strength = 100 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [7, 13], attack_speed = 15 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "morning_star"
+client = { group = 2, number = 1 }
+size = [1, 3]
+durability = 25
+base_level = 13
+requirements = { strength = 100 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [13, 22], attack_speed = 15 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "flail"
+client = { group = 2, number = 2 }
+size = [1, 3]
+durability = 32
+base_level = 22
+requirements = { strength = 80, agility = 50 }
+equip = "one_hand"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [22, 32], attack_speed = 15 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "great_hammer"
+client = { group = 2, number = 3 }
+size = [2, 3]
+durability = 50
+base_level = 38
+requirements = { strength = 150 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+weapon = { damage = [45, 56], attack_speed = 15 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "crystal_morning_star"
+client = { group = 2, number = 4 }
+size = [2, 3]
+durability = 72
+base_level = 66
+requirements = { strength = 130 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [78, 107], attack_speed = 30 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "crystal_sword"
+client = { group = 2, number = 5 }
+size = [2, 4]
+durability = 76
+base_level = 72
+requirements = { strength = 130, agility = 70 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [89, 120], attack_speed = 40 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "elemental_mace"
+client = { group = 2, number = 7 }
+size = [1, 3]
+durability = 50
+base_level = 90
+requirements = { strength = 15, agility = 42 }
+equip = "one_hand"
+classes = [{ key = "fairy_elf", promoted = true }]
+weapon = { damage = [62, 80], attack_speed = 50 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "battle_scepter"
+client = { group = 2, number = 8 }
+size = [1, 3]
+durability = 43
+base_level = 54
+requirements = { strength = 80, agility = 17 }
+equip = "one_hand"
+classes = [{ key = "dark_lord" }]
+weapon = { damage = [41, 52], attack_speed = 45 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "master_scepter"
+client = { group = 2, number = 9 }
+size = [1, 3]
+durability = 65
+base_level = 72
+requirements = { strength = 87, agility = 18 }
+equip = "one_hand"
+classes = [{ key = "dark_lord" }]
+weapon = { damage = [57, 68], attack_speed = 45 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "great_scepter"
+client = { group = 2, number = 10 }
+size = [1, 4]
+durability = 100
+base_level = 82
+requirements = { strength = 100, agility = 21 }
+equip = "one_hand"
+classes = [{ key = "dark_lord" }]
+weapon = { damage = [74, 85], attack_speed = 45 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "lord_scepter"
+client = { group = 2, number = 11 }
+size = [1, 4]
+durability = 124
+base_level = 98
+requirements = { strength = 105, agility = 23 }
+equip = "one_hand"
+classes = [{ key = "dark_lord" }]
+weapon = { damage = [91, 102], attack_speed = 40 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "great_lord_scepter"
+client = { group = 2, number = 12 }
+size = [1, 4]
+durability = 151
+base_level = 140
+requirements = { strength = 90, agility = 20 }
+equip = "one_hand"
+classes = [{ key = "dark_lord" }]
+weapon = { damage = [108, 120], attack_speed = 40 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "xin_hua"
+client = { group = 2, number = 13 }
+size = [1, 4]
+durability = 168
+base_level = 140
+requirements = { strength = 75, agility = 16 }
+equip = "one_hand"
+classes = [{ key = "dark_lord" }]
+weapon = { damage = [120, 143], attack_speed = 40 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "solei_scepter"
+client = { group = 2, number = 14 }
+size = [1, 4]
+durability = 184
+base_level = 140
+requirements = { strength = 116, agility = 21 }
+equip = "one_hand"
+classes = [{ key = "dark_lord" }]
+weapon = { damage = [130, 153], attack_speed = 40 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "light_spear"
+client = { group = 3, number = 0 }
+size = [2, 4]
+durability = 56
+base_level = 42
+requirements = { strength = 60, agility = 70 }
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [50, 63], attack_speed = 25 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "spear"
+client = { group = 3, number = 1 }
+size = [2, 4]
+durability = 42
+base_level = 23
+requirements = { strength = 70, agility = 50 }
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [30, 41], attack_speed = 30 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "dragon_lance"
+client = { group = 3, number = 2 }
+size = [2, 4]
+durability = 34
+base_level = 15
+requirements = { strength = 70, agility = 50 }
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [21, 33], attack_speed = 30 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "great_trident"
+client = { group = 3, number = 3 }
+size = [2, 4]
+durability = 44
+base_level = 29
+requirements = { strength = 90, agility = 30 }
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [35, 43], attack_speed = 25 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "serpent_spear"
+client = { group = 3, number = 4 }
+size = [2, 4]
+durability = 58
+base_level = 46
+requirements = { strength = 90, agility = 30 }
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [58, 80], attack_speed = 20 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "double_poleaxe"
+client = { group = 3, number = 5 }
+size = [2, 4]
+durability = 38
+base_level = 13
+requirements = { strength = 70, agility = 50 }
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [19, 31], attack_speed = 30 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "halberd"
+client = { group = 3, number = 6 }
+size = [2, 4]
+durability = 40
+base_level = 19
+requirements = { strength = 70, agility = 50 }
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [25, 35], attack_speed = 30 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "berdysh"
+client = { group = 3, number = 7 }
+size = [2, 4]
+durability = 54
+base_level = 37
+requirements = { strength = 80, agility = 50 }
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [42, 54], attack_speed = 30 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "great_scythe"
+client = { group = 3, number = 8 }
+size = [2, 4]
+durability = 68
+base_level = 54
+requirements = { strength = 90, agility = 50 }
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [71, 92], attack_speed = 25 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "bill_of_balrog"
+client = { group = 3, number = 9 }
+size = [2, 4]
+durability = 74
+base_level = 63
+requirements = { strength = 80, agility = 50 }
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+weapon = { damage = [76, 102], attack_speed = 25 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "dragon_spear"
+client = { group = 3, number = 10 }
+size = [2, 4]
+durability = 85
+base_level = 92
+requirements = { strength = 170, agility = 60 }
+classes = [{ key = "dark_knight", promoted = true }]
+weapon = { damage = [112, 140], attack_speed = 35 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "short_bow"
+client = { group = 4, number = 0 }
+size = [2, 3]
+durability = 20
+base_level = 2
+requirements = { strength = 20, agility = 80 }
+equip = "bow"
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [3, 5], attack_speed = 30 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "bow"
+client = { group = 4, number = 1 }
+size = [2, 3]
+durability = 24
+base_level = 8
+requirements = { strength = 30, agility = 90 }
+equip = "bow"
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [9, 13], attack_speed = 30 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "elven_bow"
+client = { group = 4, number = 2 }
+size = [2, 3]
+durability = 28
+base_level = 16
+requirements = { strength = 30, agility = 90 }
+equip = "bow"
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [17, 24], attack_speed = 30 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "battle_bow"
+client = { group = 4, number = 3 }
+size = [2, 3]
+durability = 36
+base_level = 26
+requirements = { strength = 30, agility = 90 }
+equip = "bow"
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [28, 37], attack_speed = 30 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "tiger_bow"
+client = { group = 4, number = 4 }
+size = [2, 4]
+durability = 43
+base_level = 40
+requirements = { strength = 30, agility = 100 }
+equip = "bow"
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [42, 52], attack_speed = 30 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "silver_bow"
+client = { group = 4, number = 5 }
+size = [2, 4]
+durability = 48
+base_level = 56
+requirements = { strength = 30, agility = 100 }
+equip = "bow"
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [59, 71], attack_speed = 40 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "chaos_nature_bow"
+client = { group = 4, number = 6 }
+size = [2, 4]
+durability = 68
+base_level = 75
+requirements = { strength = 40, agility = 150 }
+equip = "bow"
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [88, 106], attack_speed = 35 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "crossbow"
+client = { group = 4, number = 8 }
+size = [2, 2]
+durability = 22
+base_level = 4
+requirements = { strength = 20, agility = 90 }
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [5, 8], attack_speed = 40 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "golden_crossbow"
+client = { group = 4, number = 9 }
+size = [2, 2]
+durability = 26
+base_level = 12
+requirements = { strength = 30, agility = 90 }
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [13, 19], attack_speed = 40 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "arquebus"
+client = { group = 4, number = 10 }
+size = [2, 2]
+durability = 31
+base_level = 20
+requirements = { strength = 30, agility = 90 }
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [22, 30], attack_speed = 40 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "light_crossbow"
+client = { group = 4, number = 11 }
+size = [2, 3]
+durability = 40
+base_level = 32
+requirements = { strength = 30, agility = 90 }
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [35, 44], attack_speed = 40 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "serpent_crossbow"
+client = { group = 4, number = 12 }
+size = [2, 3]
+durability = 45
+base_level = 48
+requirements = { strength = 30, agility = 100 }
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [50, 61], attack_speed = 40 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "bluewing_crossbow"
+client = { group = 4, number = 13 }
+size = [2, 3]
+durability = 56
+base_level = 68
+requirements = { strength = 40, agility = 110 }
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [68, 82], attack_speed = 40 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "aquagold_crossbow"
+client = { group = 4, number = 14 }
+size = [2, 3]
+durability = 60
+base_level = 72
+requirements = { strength = 50, agility = 130 }
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [78, 92], attack_speed = 30 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "arrow"
+client = { group = 4, number = 15 }
+size = [1, 1]
+durability = 255
+base_level = 0
+equip = "arrow"
+classes = [{ key = "fairy_elf" }]
+
+[[item]]
+key = "arrow_plus_4"
+client = { group = 4, number = 15, level = 4 }
+size = [1, 1]
+durability = 255
+base_level = 0
+equip = "arrow"
+classes = [{ key = "fairy_elf" }]
+
+[[item]]
+key = "saint_crossbow"
+client = { group = 4, number = 16 }
+size = [2, 4]
+durability = 72
+base_level = 84
+requirements = { strength = 50, agility = 160 }
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [102, 127], attack_speed = 35 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "celestial_bow"
+client = { group = 4, number = 17 }
+size = [2, 4]
+durability = 76
+base_level = 92
+requirements = { strength = 54, agility = 198 }
+equip = "bow"
+classes = [{ key = "fairy_elf", promoted = true }]
+weapon = { damage = [127, 155], attack_speed = 35 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "divine_crossbow_of_archangel"
+client = { group = 4, number = 18 }
+size = [2, 3]
+durability = 200
+base_level = 100
+requirements = { strength = 40, agility = 110 }
+classes = [{ key = "fairy_elf" }]
+weapon = { damage = [144, 166], attack_speed = 35 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "great_reign_crossbow"
+client = { group = 4, number = 19 }
+size = [2, 3]
+durability = 80
+base_level = 100
+requirements = { strength = 61, agility = 29 }
+classes = [{ key = "fairy_elf", promoted = true }]
+weapon = { damage = [150, 172], attack_speed = 40 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "arrow_viper_bow"
+client = { group = 4, number = 20 }
+size = [2, 4]
+durability = 86
+base_level = 135
+requirements = { strength = 52, agility = 245 }
+equip = "bow"
+classes = [{ key = "fairy_elf", promoted = true }]
+weapon = { damage = [166, 190], attack_speed = 45 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "sylph_wind_bow"
+client = { group = 4, number = 21 }
+size = [2, 4]
+durability = 45
+base_level = 140
+requirements = { strength = 67, agility = 52 }
+equip = "bow"
+classes = [{ key = "fairy_elf", promoted = true }]
+weapon = { damage = [177, 200], attack_speed = 45 }
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "skull_staff"
+client = { group = 5, number = 0 }
+size = [1, 3]
+durability = 6
+base_level = 6
+requirements = { strength = 40 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+weapon = { damage = [3, 4], attack_speed = 20 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "angelic_staff"
+client = { group = 5, number = 1 }
+size = [2, 3]
+durability = 20
+base_level = 18
+requirements = { strength = 50 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+weapon = { damage = [10, 12], attack_speed = 25 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "serpent_staff"
+client = { group = 5, number = 2 }
+size = [2, 3]
+durability = 34
+base_level = 30
+requirements = { strength = 50 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+weapon = { damage = [17, 18], attack_speed = 25 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "thunder_staff"
+client = { group = 5, number = 3 }
+size = [2, 4]
+durability = 46
+base_level = 42
+requirements = { strength = 40, agility = 10 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+weapon = { damage = [23, 25], attack_speed = 25 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "gorgon_staff"
+client = { group = 5, number = 4 }
+size = [2, 4]
+durability = 58
+base_level = 52
+requirements = { strength = 50 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+weapon = { damage = [29, 32], attack_speed = 25 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "legendary_staff"
+client = { group = 5, number = 5 }
+size = [1, 4]
+durability = 59
+base_level = 59
+requirements = { strength = 50 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+weapon = { damage = [29, 31], attack_speed = 20 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "staff_of_resurrection"
+client = { group = 5, number = 6 }
+size = [1, 4]
+durability = 70
+base_level = 70
+requirements = { strength = 60, agility = 10 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+weapon = { damage = [35, 39], attack_speed = 20 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "staff_of_destruction"
+client = { group = 5, number = 8 }
+size = [2, 4]
+durability = 101
+base_level = 90
+requirements = { strength = 60, agility = 10 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+weapon = { damage = [50, 54], attack_speed = 30 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "grand_soul_staff"
+client = { group = 5, number = 9 }
+size = [1, 4]
+durability = 92
+base_level = 100
+requirements = { strength = 52, agility = 16 }
+classes = [{ key = "dark_wizard", promoted = true }]
+weapon = { damage = [46, 48], attack_speed = 30 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "divine_staff_of_archangel"
+client = { group = 5, number = 10 }
+size = [1, 4]
+durability = 106
+base_level = 104
+requirements = { strength = 36, agility = 4 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+weapon = { damage = [53, 55], attack_speed = 20 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "staff_of_kundun"
+client = { group = 5, number = 11 }
+size = [1, 4]
+durability = 110
+base_level = 140
+requirements = { strength = 45, agility = 16 }
+classes = [{ key = "dark_wizard", promoted = true }]
+weapon = { damage = [55, 61], attack_speed = 30 }
+max_level = 13
+drops = true
+
+[[item]]
+key = "grand_viper_staff"
+client = { group = 5, number = 12 }
+size = [1, 4]
+durability = 230
+base_level = 140
+requirements = { strength = 57, agility = 19 }
+classes = [{ key = "dark_wizard", promoted = true }]
+weapon = { damage = [66, 74], attack_speed = 30 }
+max_level = 11
+drops = true
+
+[[item]]
+key = "small_shield"
+client = { group = 6, number = 0 }
+size = [2, 2]
+durability = 22
+base_level = 3
+requirements = { strength = 70 }
+equip = "shield"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 1
+blocking = 3
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "horn_shield"
+client = { group = 6, number = 1 }
+size = [2, 2]
+durability = 28
+base_level = 9
+requirements = { strength = 100 }
+equip = "shield"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 3
+blocking = 9
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "kite_shield"
+client = { group = 6, number = 2 }
+size = [2, 2]
+durability = 32
+base_level = 12
+requirements = { strength = 110 }
+equip = "shield"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 4
+blocking = 12
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "elven_shield"
+client = { group = 6, number = 3 }
+size = [2, 2]
+durability = 36
+base_level = 21
+requirements = { strength = 30, agility = 100 }
+equip = "shield"
+classes = [{ key = "fairy_elf" }]
+defense = 8
+blocking = 21
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "buckler"
+client = { group = 6, number = 4 }
+size = [2, 2]
+durability = 24
+base_level = 6
+requirements = { strength = 80 }
+equip = "shield"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 2
+blocking = 6
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "dragon_slayer_shield"
+client = { group = 6, number = 5 }
+size = [2, 2]
+durability = 44
+base_level = 35
+requirements = { strength = 100, agility = 40 }
+equip = "shield"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 10
+blocking = 35
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "skull_shield"
+client = { group = 6, number = 6 }
+size = [2, 2]
+durability = 34
+base_level = 15
+requirements = { strength = 110 }
+equip = "shield"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 5
+blocking = 15
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "spiked_shield"
+client = { group = 6, number = 7 }
+size = [2, 2]
+durability = 40
+base_level = 30
+requirements = { strength = 130 }
+equip = "shield"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 9
+blocking = 30
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "tower_shield"
+client = { group = 6, number = 8 }
+size = [2, 2]
+durability = 46
+base_level = 40
+requirements = { strength = 130 }
+equip = "shield"
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 11
+blocking = 40
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "plate_shield"
+client = { group = 6, number = 9 }
+size = [2, 2]
+durability = 38
+base_level = 25
+requirements = { strength = 120 }
+equip = "shield"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 8
+blocking = 25
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "large_round_shield"
+client = { group = 6, number = 10 }
+size = [2, 2]
+durability = 35
+base_level = 18
+requirements = { strength = 120 }
+equip = "shield"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 6
+blocking = 18
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "serpent_shield"
+client = { group = 6, number = 11 }
+size = [2, 2]
+durability = 48
+base_level = 45
+requirements = { strength = 130 }
+equip = "shield"
+classes = [{ key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 12
+blocking = 45
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "bronze_shield"
+client = { group = 6, number = 12 }
+size = [2, 2]
+durability = 52
+base_level = 54
+requirements = { strength = 140 }
+equip = "shield"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+defense = 13
+blocking = 54
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "dragon_shield"
+client = { group = 6, number = 13 }
+size = [2, 2]
+durability = 60
+base_level = 60
+requirements = { strength = 120, agility = 40 }
+equip = "shield"
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+defense = 14
+blocking = 60
+max_level = 13
+options = ["skill", "luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "legendary_shield"
+client = { group = 6, number = 14 }
+size = [2, 3]
+durability = 50
+base_level = 48
+requirements = { strength = 90, agility = 25 }
+equip = "shield"
+classes = [{ key = "dark_wizard" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+defense = 7
+blocking = 48
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "grand_soul_shield"
+client = { group = 6, number = 15 }
+size = [2, 3]
+durability = 55
+base_level = 74
+requirements = { strength = 70, agility = 23 }
+equip = "shield"
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 12
+blocking = 74
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "elemental_shield"
+client = { group = 6, number = 16 }
+size = [2, 2]
+durability = 51
+base_level = 66
+requirements = { strength = 30, agility = 60 }
+equip = "shield"
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 11
+blocking = 66
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
+
+[[item]]
+key = "bronze_helm"
+client = { group = 7, number = 0 }
+size = [2, 2]
+durability = 34
+base_level = 16
+requirements = { strength = 80, agility = 20 }
+classes = [{ key = "dark_knight" }, { key = "dark_lord" }]
+defense = 9
+max_level = 13
+drops = true
+
+[[item]]
+key = "dragon_helm"
+client = { group = 7, number = 1 }
+size = [2, 2]
+durability = 68
+base_level = 57
+requirements = { strength = 120, agility = 30 }
+classes = [{ key = "dark_knight" }]
+defense = 24
+max_level = 13
+drops = true
+
+[[item]]
+key = "pad_helm"
+client = { group = 7, number = 2 }
+size = [2, 2]
+durability = 28
+base_level = 5
+requirements = { strength = 20 }
+classes = [{ key = "dark_wizard" }]
+defense = 4
+max_level = 13
+drops = true
+
+[[item]]
+key = "legendary_helm"
+client = { group = 7, number = 3 }
+size = [2, 2]
+durability = 42
+base_level = 50
+requirements = { strength = 30 }
+classes = [{ key = "dark_wizard" }]
+defense = 18
+max_level = 13
+drops = true
+
+[[item]]
+key = "bone_helm"
+client = { group = 7, number = 4 }
+size = [2, 2]
+durability = 30
+base_level = 18
+requirements = { strength = 30 }
+classes = [{ key = "dark_wizard" }]
+defense = 9
+max_level = 13
+drops = true
+
+[[item]]
+key = "leather_helm"
+client = { group = 7, number = 5 }
+size = [2, 2]
+durability = 30
+base_level = 6
+requirements = { strength = 80 }
+classes = [{ key = "dark_knight" }, { key = "dark_lord" }]
+defense = 5
+max_level = 13
+drops = true
+
+[[item]]
+key = "scale_helm"
+client = { group = 7, number = 6 }
+size = [2, 2]
+durability = 40
+base_level = 26
+requirements = { strength = 110 }
+classes = [{ key = "dark_knight" }, { key = "dark_lord" }]
+defense = 12
+max_level = 13
+drops = true
+
+[[item]]
+key = "sphinx_mask"
+client = { group = 7, number = 7 }
+size = [2, 2]
+durability = 36
+base_level = 32
+requirements = { strength = 30 }
+classes = [{ key = "dark_wizard" }]
+defense = 13
+max_level = 13
+drops = true
+
+[[item]]
+key = "brass_helm"
+client = { group = 7, number = 8 }
+size = [2, 2]
+durability = 44
+base_level = 36
+requirements = { strength = 100, agility = 30 }
+classes = [{ key = "dark_knight" }]
+defense = 17
+max_level = 13
+drops = true
+
+[[item]]
+key = "plate_helm"
+client = { group = 7, number = 9 }
+size = [2, 2]
+durability = 50
+base_level = 46
+requirements = { strength = 130 }
+classes = [{ key = "dark_knight" }]
+defense = 20
+max_level = 13
+drops = true
+
+[[item]]
+key = "vine_helm"
+client = { group = 7, number = 10 }
+size = [2, 2]
+durability = 22
+base_level = 6
+requirements = { strength = 30, agility = 60 }
+classes = [{ key = "fairy_elf" }]
+defense = 4
+max_level = 13
+drops = true
+
+[[item]]
+key = "silk_helm"
+client = { group = 7, number = 11 }
+size = [2, 2]
+durability = 26
+base_level = 16
+requirements = { strength = 30, agility = 70 }
+classes = [{ key = "fairy_elf" }]
+defense = 8
+max_level = 13
+drops = true
+
+[[item]]
+key = "wind_helm"
+client = { group = 7, number = 12 }
+size = [2, 2]
+durability = 32
+base_level = 28
+requirements = { strength = 30, agility = 80 }
+classes = [{ key = "fairy_elf" }]
+defense = 12
+max_level = 13
+drops = true
+
+[[item]]
+key = "spirit_helm"
+client = { group = 7, number = 13 }
+size = [2, 2]
+durability = 38
+base_level = 40
+requirements = { strength = 40, agility = 80 }
+classes = [{ key = "fairy_elf" }]
+defense = 16
+max_level = 13
+drops = true
+
+[[item]]
+key = "guardian_helm"
+client = { group = 7, number = 14 }
+size = [2, 2]
+durability = 45
+base_level = 53
+requirements = { strength = 40, agility = 80 }
+classes = [{ key = "fairy_elf" }]
+defense = 23
+max_level = 13
+drops = true
+
+[[item]]
+key = "black_dragon_helm"
+client = { group = 7, number = 16 }
+size = [2, 2]
+durability = 74
+base_level = 82
+requirements = { strength = 170, agility = 60 }
+classes = [{ key = "dark_knight" }]
+defense = 30
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_phoenix_helm"
+client = { group = 7, number = 17 }
+size = [2, 2]
+durability = 80
+base_level = 92
+requirements = { strength = 205, agility = 62 }
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 43
+max_level = 13
+drops = true
+
+[[item]]
+key = "grand_soul_helm"
+client = { group = 7, number = 18 }
+size = [2, 2]
+durability = 67
+base_level = 81
+requirements = { strength = 59, agility = 20 }
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 27
+max_level = 13
+drops = true
+
+[[item]]
+key = "divine_helm"
+client = { group = 7, number = 19 }
+size = [2, 2]
+durability = 74
+base_level = 85
+requirements = { strength = 50, agility = 110 }
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 37
+max_level = 13
+drops = true
+
+[[item]]
+key = "great_dragon_helm"
+client = { group = 7, number = 21 }
+size = [2, 2]
+durability = 86
+base_level = 104
+requirements = { strength = 200, agility = 58 }
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 53
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_soul_helm"
+client = { group = 7, number = 22 }
+size = [2, 2]
+durability = 75
+base_level = 110
+requirements = { strength = 55, agility = 18 }
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 36
+max_level = 13
+drops = true
+
+[[item]]
+key = "red_spirit_helm"
+client = { group = 7, number = 24 }
+size = [2, 2]
+durability = 80
+base_level = 93
+requirements = { strength = 52, agility = 115 }
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 46
+max_level = 13
+drops = true
+
+[[item]]
+key = "light_plate_helm"
+client = { group = 7, number = 25 }
+size = [2, 2]
+durability = 42
+base_level = 46
+requirements = { strength = 70, agility = 20 }
+classes = [{ key = "dark_lord" }]
+defense = 20
+max_level = 13
+drops = true
+
+[[item]]
+key = "adamantine_mask"
+client = { group = 7, number = 26 }
+size = [2, 2]
+durability = 56
+base_level = 66
+requirements = { strength = 77, agility = 21 }
+classes = [{ key = "dark_lord" }]
+defense = 24
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_steel_mask"
+client = { group = 7, number = 27 }
+size = [2, 2]
+durability = 70
+base_level = 86
+requirements = { strength = 84, agility = 22 }
+classes = [{ key = "dark_lord" }]
+defense = 26
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_master_mask"
+client = { group = 7, number = 28 }
+size = [2, 2]
+durability = 78
+base_level = 106
+requirements = { strength = 80, agility = 21 }
+classes = [{ key = "dark_lord" }]
+defense = 34
+max_level = 13
+drops = true
+
+[[item]]
+key = "dragon_knight_helm"
+client = { group = 7, number = 29 }
+size = [2, 2]
+durability = 90
+base_level = 140
+requirements = { strength = 221, agility = 78 }
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 66
+max_level = 13
+drops = true
+
+[[item]]
+key = "venom_mist_helm"
+client = { group = 7, number = 30 }
+size = [2, 2]
+durability = 86
+base_level = 140
+requirements = { strength = 55, agility = 18 }
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 48
+max_level = 13
+drops = true
+
+[[item]]
+key = "sylphid_ray_helm"
+client = { group = 7, number = 31 }
+size = [2, 2]
+durability = 86
+base_level = 140
+requirements = { strength = 47, agility = 100 }
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 57
+max_level = 13
+drops = true
+
+[[item]]
+key = "bronze_armor"
+client = { group = 8, number = 0 }
+size = [2, 2]
+durability = 34
+base_level = 18
+requirements = { strength = 80, agility = 20 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 14
+max_level = 13
+drops = true
+
+[[item]]
+key = "dragon_armor"
+client = { group = 8, number = 1 }
+size = [2, 3]
+durability = 68
+base_level = 59
+requirements = { strength = 120, agility = 30 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+defense = 37
+max_level = 13
+drops = true
+
+[[item]]
+key = "pad_armor"
+client = { group = 8, number = 2 }
+size = [2, 2]
+durability = 28
+base_level = 10
+requirements = { strength = 30 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 7
+max_level = 13
+drops = true
+
+[[item]]
+key = "legendary_armor"
+client = { group = 8, number = 3 }
+size = [2, 2]
+durability = 42
+base_level = 56
+requirements = { strength = 40 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 22
+max_level = 13
+drops = true
+
+[[item]]
+key = "bone_armor"
+client = { group = 8, number = 4 }
+size = [2, 2]
+durability = 30
+base_level = 22
+requirements = { strength = 40 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 13
+max_level = 13
+drops = true
+
+[[item]]
+key = "leather_armor"
+client = { group = 8, number = 5 }
+size = [2, 3]
+durability = 30
+base_level = 10
+requirements = { strength = 80 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 10
+max_level = 13
+drops = true
+
+[[item]]
+key = "scale_armor"
+client = { group = 8, number = 6 }
+size = [2, 2]
+durability = 40
+base_level = 28
+requirements = { strength = 110 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 18
+max_level = 13
+drops = true
+
+[[item]]
+key = "sphinx_armor"
+client = { group = 8, number = 7 }
+size = [2, 3]
+durability = 36
+base_level = 38
+requirements = { strength = 40 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 17
+max_level = 13
+drops = true
+
+[[item]]
+key = "brass_armor"
+client = { group = 8, number = 8 }
+size = [2, 2]
+durability = 44
+base_level = 38
+requirements = { strength = 100, agility = 30 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+defense = 22
+max_level = 13
+drops = true
+
+[[item]]
+key = "plate_armor"
+client = { group = 8, number = 9 }
+size = [2, 2]
+durability = 50
+base_level = 48
+requirements = { strength = 130 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+defense = 30
+max_level = 13
+drops = true
+
+[[item]]
+key = "vine_armor"
+client = { group = 8, number = 10 }
+size = [2, 2]
+durability = 22
+base_level = 10
+requirements = { strength = 30, agility = 60 }
+classes = [{ key = "fairy_elf" }]
+defense = 8
+max_level = 13
+drops = true
+
+[[item]]
+key = "silk_armor"
+client = { group = 8, number = 11 }
+size = [2, 2]
+durability = 26
+base_level = 20
+requirements = { strength = 30, agility = 70 }
+classes = [{ key = "fairy_elf" }]
+defense = 12
+max_level = 13
+drops = true
+
+[[item]]
+key = "wind_armor"
+client = { group = 8, number = 12 }
+size = [2, 2]
+durability = 32
+base_level = 32
+requirements = { strength = 30, agility = 80 }
+classes = [{ key = "fairy_elf" }]
+defense = 16
+max_level = 13
+drops = true
+
+[[item]]
+key = "spirit_armor"
+client = { group = 8, number = 13 }
+size = [2, 2]
+durability = 38
+base_level = 44
+requirements = { strength = 40, agility = 80 }
+classes = [{ key = "fairy_elf" }]
+defense = 21
+max_level = 13
+drops = true
+
+[[item]]
+key = "guardian_armor"
+client = { group = 8, number = 14 }
+size = [2, 2]
+durability = 45
+base_level = 57
+requirements = { strength = 40, agility = 80 }
+classes = [{ key = "fairy_elf" }]
+defense = 29
+max_level = 13
+drops = true
+
+[[item]]
+key = "storm_crow_armor"
+client = { group = 8, number = 15 }
+size = [2, 3]
+durability = 80
+base_level = 80
+requirements = { strength = 150, agility = 70 }
+classes = [{ key = "magic_gladiator" }]
+defense = 44
+max_level = 13
+drops = true
+
+[[item]]
+key = "black_dragon_armor"
+client = { group = 8, number = 16 }
+size = [2, 3]
+durability = 74
+base_level = 90
+requirements = { strength = 170, agility = 60 }
+classes = [{ key = "dark_knight" }]
+defense = 48
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_phoenix_armor"
+client = { group = 8, number = 17 }
+size = [2, 3]
+durability = 80
+base_level = 100
+requirements = { strength = 214, agility = 65 }
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 63
+max_level = 13
+drops = true
+
+[[item]]
+key = "grand_soul_armor"
+client = { group = 8, number = 18 }
+size = [2, 3]
+durability = 67
+base_level = 91
+requirements = { strength = 59, agility = 20 }
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 33
+max_level = 13
+drops = true
+
+[[item]]
+key = "divine_armor"
+client = { group = 8, number = 19 }
+size = [2, 2]
+durability = 74
+base_level = 92
+requirements = { strength = 50, agility = 110 }
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 44
+max_level = 13
+drops = true
+
+[[item]]
+key = "thunder_hawk_armor"
+client = { group = 8, number = 20 }
+size = [2, 3]
+durability = 82
+base_level = 107
+requirements = { strength = 170, agility = 70 }
+classes = [{ key = "magic_gladiator" }]
+defense = 60
+max_level = 13
+drops = true
+
+[[item]]
+key = "great_dragon_armor"
+client = { group = 8, number = 21 }
+size = [2, 3]
+durability = 86
+base_level = 126
+requirements = { strength = 200, agility = 58 }
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 75
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_soul_armor"
+client = { group = 8, number = 22 }
+size = [2, 3]
+durability = 75
+base_level = 122
+requirements = { strength = 55, agility = 18 }
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 43
+max_level = 13
+drops = true
+
+[[item]]
+key = "hurricane_armor"
+client = { group = 8, number = 23 }
+size = [2, 3]
+durability = 90
+base_level = 128
+requirements = { strength = 162, agility = 66 }
+classes = [{ key = "magic_gladiator" }]
+defense = 73
+max_level = 13
+drops = true
+
+[[item]]
+key = "red_spirit_armor"
+client = { group = 8, number = 24 }
+size = [2, 2]
+durability = 80
+base_level = 109
+requirements = { strength = 52, agility = 115 }
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 55
+max_level = 13
+drops = true
+
+[[item]]
+key = "light_plate_armor"
+client = { group = 8, number = 25 }
+size = [2, 3]
+durability = 42
+base_level = 62
+requirements = { strength = 70, agility = 20 }
+classes = [{ key = "dark_lord" }]
+defense = 25
+max_level = 13
+drops = true
+
+[[item]]
+key = "adamantine_armor"
+client = { group = 8, number = 26 }
+size = [2, 3]
+durability = 56
+base_level = 78
+requirements = { strength = 77, agility = 21 }
+classes = [{ key = "dark_lord" }]
+defense = 36
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_steel_armor"
+client = { group = 8, number = 27 }
+size = [2, 3]
+durability = 70
+base_level = 96
+requirements = { strength = 84, agility = 22 }
+classes = [{ key = "dark_lord" }]
+defense = 43
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_master_armor"
+client = { group = 8, number = 28 }
+size = [2, 3]
+durability = 78
+base_level = 117
+requirements = { strength = 80, agility = 21 }
+classes = [{ key = "dark_lord" }]
+defense = 51
+max_level = 13
+drops = true
+
+[[item]]
+key = "dragon_knight_armor"
+client = { group = 8, number = 29 }
+size = [2, 3]
+durability = 90
+base_level = 140
+requirements = { strength = 238, agility = 84 }
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 88
+max_level = 13
+drops = true
+
+[[item]]
+key = "venom_mist_armor"
+client = { group = 8, number = 30 }
+size = [2, 3]
+durability = 86
+base_level = 140
+requirements = { strength = 64, agility = 21 }
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 57
+max_level = 13
+drops = true
+
+[[item]]
+key = "sylphid_ray_armor"
+client = { group = 8, number = 31 }
+size = [2, 3]
+durability = 86
+base_level = 140
+requirements = { strength = 55, agility = 116 }
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 68
+max_level = 13
+drops = true
+
+[[item]]
+key = "bronze_pants"
+client = { group = 9, number = 0 }
+size = [2, 2]
+durability = 34
+base_level = 15
+requirements = { strength = 80, agility = 20 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 10
+max_level = 13
+drops = true
+
+[[item]]
+key = "dragon_pants"
+client = { group = 9, number = 1 }
+size = [2, 2]
+durability = 68
+base_level = 55
+requirements = { strength = 120, agility = 30 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+defense = 26
+max_level = 13
+drops = true
+
+[[item]]
+key = "pad_pants"
+client = { group = 9, number = 2 }
+size = [2, 2]
+durability = 28
+base_level = 8
+requirements = { strength = 30 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 5
+max_level = 13
+drops = true
+
+[[item]]
+key = "legendary_pants"
+client = { group = 9, number = 3 }
+size = [2, 2]
+durability = 42
+base_level = 53
+requirements = { strength = 40 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 20
+max_level = 13
+drops = true
+
+[[item]]
+key = "bone_pants"
+client = { group = 9, number = 4 }
+size = [2, 2]
+durability = 30
+base_level = 20
+requirements = { strength = 40 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 10
+max_level = 13
+drops = true
+
+[[item]]
+key = "leather_pants"
+client = { group = 9, number = 5 }
+size = [2, 2]
+durability = 30
+base_level = 8
+requirements = { strength = 80 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 7
+max_level = 13
+drops = true
+
+[[item]]
+key = "scale_pants"
+client = { group = 9, number = 6 }
+size = [2, 2]
+durability = 40
+base_level = 25
+requirements = { strength = 110 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 14
+max_level = 13
+drops = true
+
+[[item]]
+key = "sphinx_pants"
+client = { group = 9, number = 7 }
+size = [2, 2]
+durability = 36
+base_level = 34
+requirements = { strength = 40 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 15
+max_level = 13
+drops = true
+
+[[item]]
+key = "brass_pants"
+client = { group = 9, number = 8 }
+size = [2, 2]
+durability = 44
+base_level = 35
+requirements = { strength = 100, agility = 30 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+defense = 18
+max_level = 13
+drops = true
+
+[[item]]
+key = "plate_pants"
+client = { group = 9, number = 9 }
+size = [2, 2]
+durability = 50
+base_level = 45
+requirements = { strength = 130 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+defense = 22
+max_level = 13
+drops = true
+
+[[item]]
+key = "vine_pants"
+client = { group = 9, number = 10 }
+size = [2, 2]
+durability = 22
+base_level = 8
+requirements = { strength = 30, agility = 60 }
+classes = [{ key = "fairy_elf" }]
+defense = 6
+max_level = 13
+drops = true
+
+[[item]]
+key = "silk_pants"
+client = { group = 9, number = 11 }
+size = [2, 2]
+durability = 26
+base_level = 18
+requirements = { strength = 30, agility = 70 }
+classes = [{ key = "fairy_elf" }]
+defense = 10
+max_level = 13
+drops = true
+
+[[item]]
+key = "wind_pants"
+client = { group = 9, number = 12 }
+size = [2, 2]
+durability = 32
+base_level = 30
+requirements = { strength = 30, agility = 80 }
+classes = [{ key = "fairy_elf" }]
+defense = 14
+max_level = 13
+drops = true
+
+[[item]]
+key = "spirit_pants"
+client = { group = 9, number = 13 }
+size = [2, 2]
+durability = 38
+base_level = 42
+requirements = { strength = 40, agility = 80 }
+classes = [{ key = "fairy_elf" }]
+defense = 18
+max_level = 13
+drops = true
+
+[[item]]
+key = "guardian_pants"
+client = { group = 9, number = 14 }
+size = [2, 2]
+durability = 45
+base_level = 54
+requirements = { strength = 40, agility = 80 }
+classes = [{ key = "fairy_elf" }]
+defense = 25
+max_level = 13
+drops = true
+
+[[item]]
+key = "storm_crow_pants"
+client = { group = 9, number = 15 }
+size = [2, 2]
+durability = 80
+base_level = 74
+requirements = { strength = 150, agility = 70 }
+classes = [{ key = "magic_gladiator" }]
+defense = 34
+max_level = 13
+drops = true
+
+[[item]]
+key = "black_dragon_pants"
+client = { group = 9, number = 16 }
+size = [2, 2]
+durability = 74
+base_level = 84
+requirements = { strength = 170, agility = 60 }
+classes = [{ key = "dark_knight" }]
+defense = 40
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_phoenix_pants"
+client = { group = 9, number = 17 }
+size = [2, 2]
+durability = 80
+base_level = 96
+requirements = { agility = 63 }
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 54
+max_level = 13
+drops = true
+
+[[item]]
+key = "grand_soul_pants"
+client = { group = 9, number = 18 }
+size = [2, 2]
+durability = 67
+base_level = 86
+requirements = { strength = 59, agility = 20 }
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 30
+max_level = 13
+drops = true
+
+[[item]]
+key = "divine_pants"
+client = { group = 9, number = 19 }
+size = [2, 2]
+durability = 74
+base_level = 88
+requirements = { strength = 50, agility = 110 }
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 39
+max_level = 13
+drops = true
+
+[[item]]
+key = "thunder_hawk_pants"
+client = { group = 9, number = 20 }
+size = [2, 2]
+durability = 82
+base_level = 99
+requirements = { strength = 150, agility = 70 }
+classes = [{ key = "magic_gladiator" }]
+defense = 49
+max_level = 13
+drops = true
+
+[[item]]
+key = "great_dragon_pants"
+client = { group = 9, number = 21 }
+size = [2, 2]
+durability = 86
+base_level = 113
+requirements = { strength = 200, agility = 58 }
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 65
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_soul_pants"
+client = { group = 9, number = 22 }
+size = [2, 2]
+durability = 75
+base_level = 117
+requirements = { strength = 55, agility = 18 }
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 39
+max_level = 13
+drops = true
+
+[[item]]
+key = "hurricane_pants"
+client = { group = 9, number = 23 }
+size = [2, 2]
+durability = 90
+base_level = 122
+requirements = { strength = 162, agility = 66 }
+classes = [{ key = "magic_gladiator" }]
+defense = 61
+max_level = 13
+drops = true
+
+[[item]]
+key = "red_spirit_pants"
+client = { group = 9, number = 24 }
+size = [2, 2]
+durability = 80
+base_level = 100
+requirements = { strength = 52, agility = 115 }
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 48
+max_level = 13
+drops = true
+
+[[item]]
+key = "light_plate_pants"
+client = { group = 9, number = 25 }
+size = [2, 2]
+durability = 42
+base_level = 50
+requirements = { strength = 70, agility = 20 }
+classes = [{ key = "dark_lord" }]
+defense = 21
+max_level = 13
+drops = true
+
+[[item]]
+key = "adamantine_pants"
+client = { group = 9, number = 26 }
+size = [2, 2]
+durability = 56
+base_level = 70
+requirements = { strength = 77, agility = 21 }
+classes = [{ key = "dark_lord" }]
+defense = 26
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_steel_pants"
+client = { group = 9, number = 27 }
+size = [2, 2]
+durability = 70
+base_level = 92
+requirements = { strength = 84, agility = 22 }
+classes = [{ key = "dark_lord" }]
+defense = 31
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_master_pants"
+client = { group = 9, number = 28 }
+size = [2, 2]
+durability = 78
+base_level = 110
+requirements = { strength = 80, agility = 21 }
+classes = [{ key = "dark_lord" }]
+defense = 39
+max_level = 13
+drops = true
+
+[[item]]
+key = "dragon_knight_pants"
+client = { group = 9, number = 29 }
+size = [2, 2]
+durability = 90
+base_level = 140
+requirements = { strength = 227, agility = 80 }
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 78
+max_level = 13
+drops = true
+
+[[item]]
+key = "venom_mist_pants"
+client = { group = 9, number = 30 }
+size = [2, 2]
+durability = 86
+base_level = 140
+requirements = { strength = 59, agility = 20 }
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 55
+max_level = 13
+drops = true
+
+[[item]]
+key = "sylphid_ray_pants"
+client = { group = 9, number = 31 }
+size = [2, 2]
+durability = 86
+base_level = 140
+requirements = { strength = 50, agility = 108 }
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 61
+max_level = 13
+drops = true
+
+[[item]]
+key = "bronze_gloves"
+client = { group = 10, number = 0 }
+size = [2, 2]
+durability = 34
+base_level = 13
+requirements = { strength = 80, agility = 20 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 4
+max_level = 13
+drops = true
+
+[[item]]
+key = "dragon_gloves"
+client = { group = 10, number = 1 }
+size = [2, 2]
+durability = 68
+base_level = 52
+requirements = { strength = 120, agility = 30 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+defense = 14
+max_level = 13
+drops = true
+
+[[item]]
+key = "pad_gloves"
+client = { group = 10, number = 2 }
+size = [2, 2]
+durability = 28
+base_level = 3
+requirements = { strength = 20 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 2
+max_level = 13
+drops = true
+
+[[item]]
+key = "legendary_gloves"
+client = { group = 10, number = 3 }
+size = [2, 2]
+durability = 42
+base_level = 44
+requirements = { strength = 20 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 11
+max_level = 13
+drops = true
+
+[[item]]
+key = "bone_gloves"
+client = { group = 10, number = 4 }
+size = [2, 2]
+durability = 30
+base_level = 14
+requirements = { strength = 20 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 5
+max_level = 13
+drops = true
+
+[[item]]
+key = "leather_gloves"
+client = { group = 10, number = 5 }
+size = [2, 2]
+durability = 30
+base_level = 4
+requirements = { strength = 80 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 2
+max_level = 13
+drops = true
+
+[[item]]
+key = "scale_gloves"
+client = { group = 10, number = 6 }
+size = [2, 2]
+durability = 40
+base_level = 22
+requirements = { strength = 110 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 7
+max_level = 13
+drops = true
+
+[[item]]
+key = "sphinx_gloves"
+client = { group = 10, number = 7 }
+size = [2, 2]
+durability = 36
+base_level = 28
+requirements = { strength = 20 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 8
+max_level = 13
+drops = true
+
+[[item]]
+key = "brass_gloves"
+client = { group = 10, number = 8 }
+size = [2, 2]
+durability = 44
+base_level = 32
+requirements = { strength = 100, agility = 30 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+defense = 9
+max_level = 13
+drops = true
+
+[[item]]
+key = "plate_gloves"
+client = { group = 10, number = 9 }
+size = [2, 2]
+durability = 50
+base_level = 42
+requirements = { strength = 130 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+defense = 12
+max_level = 13
+drops = true
+
+[[item]]
+key = "vine_gloves"
+client = { group = 10, number = 10 }
+size = [2, 2]
+durability = 22
+base_level = 4
+requirements = { strength = 30, agility = 60 }
+classes = [{ key = "fairy_elf" }]
+defense = 2
+max_level = 13
+drops = true
+
+[[item]]
+key = "silk_gloves"
+client = { group = 10, number = 11 }
+size = [2, 2]
+durability = 26
+base_level = 14
+requirements = { strength = 30, agility = 70 }
+classes = [{ key = "fairy_elf" }]
+defense = 4
+max_level = 13
+drops = true
+
+[[item]]
+key = "wind_gloves"
+client = { group = 10, number = 12 }
+size = [2, 2]
+durability = 32
+base_level = 26
+requirements = { strength = 30, agility = 80 }
+classes = [{ key = "fairy_elf" }]
+defense = 6
+max_level = 13
+drops = true
+
+[[item]]
+key = "spirit_gloves"
+client = { group = 10, number = 13 }
+size = [2, 2]
+durability = 38
+base_level = 38
+requirements = { strength = 40, agility = 80 }
+classes = [{ key = "fairy_elf" }]
+defense = 9
+max_level = 13
+drops = true
+
+[[item]]
+key = "guardian_gloves"
+client = { group = 10, number = 14 }
+size = [2, 2]
+durability = 45
+base_level = 50
+requirements = { strength = 40, agility = 80 }
+classes = [{ key = "fairy_elf" }]
+defense = 15
+max_level = 13
+drops = true
+
+[[item]]
+key = "storm_crow_gloves"
+client = { group = 10, number = 15 }
+size = [2, 2]
+durability = 80
+base_level = 70
+requirements = { strength = 150, agility = 70 }
+classes = [{ key = "magic_gladiator" }]
+defense = 20
+max_level = 13
+drops = true
+
+[[item]]
+key = "black_dragon_gloves"
+client = { group = 10, number = 16 }
+size = [2, 2]
+durability = 74
+base_level = 76
+requirements = { strength = 170, agility = 60 }
+classes = [{ key = "dark_knight" }]
+defense = 22
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_phoenix_gloves"
+client = { group = 10, number = 17 }
+size = [2, 2]
+durability = 80
+base_level = 86
+requirements = { strength = 205, agility = 63 }
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 37
+max_level = 13
+drops = true
+
+[[item]]
+key = "grand_soul_gloves"
+client = { group = 10, number = 18 }
+size = [2, 2]
+durability = 67
+base_level = 70
+requirements = { strength = 49, agility = 10 }
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 20
+max_level = 13
+drops = true
+
+[[item]]
+key = "divine_gloves"
+client = { group = 10, number = 19 }
+size = [2, 2]
+durability = 74
+base_level = 72
+requirements = { strength = 50, agility = 110 }
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 29
+max_level = 13
+drops = true
+
+[[item]]
+key = "thunder_hawk_gloves"
+client = { group = 10, number = 20 }
+size = [2, 2]
+durability = 82
+base_level = 88
+requirements = { strength = 150, agility = 70 }
+classes = [{ key = "magic_gladiator" }]
+defense = 34
+max_level = 13
+drops = true
+
+[[item]]
+key = "great_dragon_gloves"
+client = { group = 10, number = 21 }
+size = [2, 2]
+durability = 86
+base_level = 94
+requirements = { strength = 200, agility = 58 }
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 48
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_soul_gloves"
+client = { group = 10, number = 22 }
+size = [2, 2]
+durability = 75
+base_level = 87
+requirements = { strength = 55, agility = 18 }
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 30
+max_level = 13
+drops = true
+
+[[item]]
+key = "hurricane_gloves"
+client = { group = 10, number = 23 }
+size = [2, 2]
+durability = 90
+base_level = 102
+requirements = { strength = 162, agility = 66 }
+classes = [{ key = "magic_gladiator" }]
+defense = 45
+max_level = 13
+drops = true
+
+[[item]]
+key = "red_spirit_gloves"
+client = { group = 10, number = 24 }
+size = [2, 2]
+durability = 80
+base_level = 84
+requirements = { strength = 52, agility = 115 }
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 38
+max_level = 13
+drops = true
+
+[[item]]
+key = "light_plate_gloves"
+client = { group = 10, number = 25 }
+size = [2, 2]
+durability = 42
+base_level = 42
+requirements = { strength = 70, agility = 20 }
+classes = [{ key = "dark_lord" }]
+defense = 12
+max_level = 13
+drops = true
+
+[[item]]
+key = "adamantine_gloves"
+client = { group = 10, number = 26 }
+size = [2, 2]
+durability = 56
+base_level = 57
+requirements = { strength = 77, agility = 21 }
+classes = [{ key = "dark_lord" }]
+defense = 18
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_steel_gloves"
+client = { group = 10, number = 27 }
+size = [2, 2]
+durability = 70
+base_level = 75
+requirements = { strength = 84, agility = 22 }
+classes = [{ key = "dark_lord" }]
+defense = 21
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_master_gloves"
+client = { group = 10, number = 28 }
+size = [2, 2]
+durability = 78
+base_level = 89
+requirements = { strength = 80, agility = 21 }
+classes = [{ key = "dark_lord" }]
+defense = 29
+max_level = 13
+drops = true
+
+[[item]]
+key = "dragon_knight_gloves"
+client = { group = 10, number = 29 }
+size = [2, 2]
+durability = 90
+base_level = 140
+requirements = { strength = 193, agility = 68 }
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 60
+max_level = 13
+drops = true
+
+[[item]]
+key = "venom_mist_gloves"
+client = { group = 10, number = 30 }
+size = [2, 2]
+durability = 86
+base_level = 140
+requirements = { strength = 48, agility = 23 }
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 44
+max_level = 13
+drops = true
+
+[[item]]
+key = "sylphid_ray_gloves"
+client = { group = 10, number = 31 }
+size = [2, 2]
+durability = 86
+base_level = 140
+requirements = { strength = 42, agility = 88 }
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 50
+max_level = 13
+drops = true
+
+[[item]]
+key = "bronze_boots"
+client = { group = 11, number = 0 }
+size = [2, 2]
+durability = 34
+base_level = 12
+requirements = { strength = 80, agility = 20 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 4
+max_level = 13
+drops = true
+
+[[item]]
+key = "dragon_boots"
+client = { group = 11, number = 1 }
+size = [2, 2]
+durability = 68
+base_level = 54
+requirements = { strength = 120, agility = 30 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+defense = 15
+max_level = 13
+drops = true
+
+[[item]]
+key = "pad_boots"
+client = { group = 11, number = 2 }
+size = [2, 2]
+durability = 28
+base_level = 4
+requirements = { strength = 20 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 3
+max_level = 13
+drops = true
+
+[[item]]
+key = "legendary_boots"
+client = { group = 11, number = 3 }
+size = [2, 2]
+durability = 42
+base_level = 46
+requirements = { strength = 30 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 12
+max_level = 13
+drops = true
+
+[[item]]
+key = "bone_boots"
+client = { group = 11, number = 4 }
+size = [2, 2]
+durability = 30
+base_level = 16
+requirements = { strength = 30 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 6
+max_level = 13
+drops = true
+
+[[item]]
+key = "leather_boots"
+client = { group = 11, number = 5 }
+size = [2, 2]
+durability = 30
+base_level = 5
+requirements = { strength = 80 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 2
+max_level = 13
+drops = true
+
+[[item]]
+key = "scale_boots"
+client = { group = 11, number = 6 }
+size = [2, 2]
+durability = 40
+base_level = 22
+requirements = { strength = 110 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+defense = 8
+max_level = 13
+drops = true
+
+[[item]]
+key = "sphinx_boots"
+client = { group = 11, number = 7 }
+size = [2, 2]
+durability = 36
+base_level = 30
+requirements = { strength = 30 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+defense = 9
+max_level = 13
+drops = true
+
+[[item]]
+key = "brass_boots"
+client = { group = 11, number = 8 }
+size = [2, 2]
+durability = 44
+base_level = 32
+requirements = { strength = 100, agility = 30 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+defense = 10
+max_level = 13
+drops = true
+
+[[item]]
+key = "plate_boots"
+client = { group = 11, number = 9 }
+size = [2, 2]
+durability = 50
+base_level = 42
+requirements = { strength = 130 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+defense = 12
+max_level = 13
+drops = true
+
+[[item]]
+key = "vine_boots"
+client = { group = 11, number = 10 }
+size = [2, 2]
+durability = 22
+base_level = 5
+requirements = { strength = 30, agility = 60 }
+classes = [{ key = "fairy_elf" }]
+defense = 2
+max_level = 13
+drops = true
+
+[[item]]
+key = "silk_boots"
+client = { group = 11, number = 11 }
+size = [2, 2]
+durability = 26
+base_level = 15
+requirements = { strength = 30, agility = 70 }
+classes = [{ key = "fairy_elf" }]
+defense = 4
+max_level = 13
+drops = true
+
+[[item]]
+key = "wind_boots"
+client = { group = 11, number = 12 }
+size = [2, 2]
+durability = 32
+base_level = 27
+requirements = { strength = 30, agility = 80 }
+classes = [{ key = "fairy_elf" }]
+defense = 7
+max_level = 13
+drops = true
+
+[[item]]
+key = "spirit_boots"
+client = { group = 11, number = 13 }
+size = [2, 2]
+durability = 38
+base_level = 40
+requirements = { strength = 40, agility = 80 }
+classes = [{ key = "fairy_elf" }]
+defense = 10
+max_level = 13
+drops = true
+
+[[item]]
+key = "guardian_boots"
+client = { group = 11, number = 14 }
+size = [2, 2]
+durability = 45
+base_level = 52
+requirements = { strength = 40, agility = 80 }
+classes = [{ key = "fairy_elf" }]
+defense = 16
+max_level = 13
+drops = true
+
+[[item]]
+key = "storm_crow_boots"
+client = { group = 11, number = 15 }
+size = [2, 2]
+durability = 80
+base_level = 72
+requirements = { strength = 150, agility = 70 }
+classes = [{ key = "magic_gladiator" }]
+defense = 22
+max_level = 13
+drops = true
+
+[[item]]
+key = "black_dragon_boots"
+client = { group = 11, number = 16 }
+size = [2, 2]
+durability = 74
+base_level = 78
+requirements = { strength = 170, agility = 60 }
+classes = [{ key = "dark_knight" }]
+defense = 24
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_phoenix_boots"
+client = { group = 11, number = 17 }
+size = [2, 2]
+durability = 80
+base_level = 93
+requirements = { strength = 198, agility = 60 }
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 40
+max_level = 13
+drops = true
+
+[[item]]
+key = "grand_soul_boots"
+client = { group = 11, number = 18 }
+size = [2, 2]
+durability = 67
+base_level = 76
+requirements = { strength = 59, agility = 10 }
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 22
+max_level = 13
+drops = true
+
+[[item]]
+key = "divine_boots"
+client = { group = 11, number = 19 }
+size = [2, 2]
+durability = 74
+base_level = 81
+requirements = { strength = 50, agility = 110 }
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 30
+max_level = 13
+drops = true
+
+[[item]]
+key = "thunder_hawk_boots"
+client = { group = 11, number = 20 }
+size = [2, 2]
+durability = 82
+base_level = 92
+requirements = { strength = 150, agility = 70 }
+classes = [{ key = "magic_gladiator" }]
+defense = 37
+max_level = 13
+drops = true
+
+[[item]]
+key = "great_dragon_boots"
+client = { group = 11, number = 21 }
+size = [2, 2]
+durability = 86
+base_level = 98
+requirements = { strength = 200, agility = 58 }
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 50
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_soul_boots"
+client = { group = 11, number = 22 }
+size = [2, 2]
+durability = 75
+base_level = 95
+requirements = { strength = 55, agility = 18 }
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 31
+max_level = 13
+drops = true
+
+[[item]]
+key = "hurricane_boots"
+client = { group = 11, number = 23 }
+size = [2, 2]
+durability = 90
+base_level = 110
+requirements = { strength = 162, agility = 66 }
+classes = [{ key = "magic_gladiator" }]
+defense = 50
+max_level = 13
+drops = true
+
+[[item]]
+key = "red_spirit_boots"
+client = { group = 11, number = 24 }
+size = [2, 2]
+durability = 80
+base_level = 87
+requirements = { strength = 52, agility = 115 }
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 40
+max_level = 13
+drops = true
+
+[[item]]
+key = "light_plate_boots"
+client = { group = 11, number = 25 }
+size = [2, 2]
+durability = 42
+base_level = 45
+requirements = { strength = 70, agility = 20 }
+classes = [{ key = "dark_lord" }]
+defense = 13
+max_level = 13
+drops = true
+
+[[item]]
+key = "adamantine_boots"
+client = { group = 11, number = 26 }
+size = [2, 2]
+durability = 56
+base_level = 60
+requirements = { strength = 77, agility = 21 }
+classes = [{ key = "dark_lord" }]
+defense = 20
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_steel_boots"
+client = { group = 11, number = 27 }
+size = [2, 2]
+durability = 70
+base_level = 83
+requirements = { strength = 84, agility = 22 }
+classes = [{ key = "dark_lord" }]
+defense = 25
+max_level = 13
+drops = true
+
+[[item]]
+key = "dark_master_boots"
+client = { group = 11, number = 28 }
+size = [2, 2]
+durability = 78
+base_level = 95
+requirements = { strength = 80, agility = 21 }
+classes = [{ key = "dark_lord" }]
+defense = 33
+max_level = 13
+drops = true
+
+[[item]]
+key = "dragon_knight_boots"
+client = { group = 11, number = 29 }
+size = [2, 2]
+durability = 90
+base_level = 140
+requirements = { strength = 202, agility = 71 }
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 63
+max_level = 13
+drops = true
+
+[[item]]
+key = "venom_mist_boots"
+client = { group = 11, number = 30 }
+size = [2, 2]
+durability = 86
+base_level = 140
+requirements = { strength = 52, agility = 17 }
+classes = [{ key = "dark_wizard", promoted = true }]
+defense = 47
+max_level = 13
+drops = true
+
+[[item]]
+key = "sylphid_ray_boots"
+client = { group = 11, number = 31 }
+size = [2, 2]
+durability = 86
+base_level = 140
+requirements = { strength = 45, agility = 95 }
+classes = [{ key = "fairy_elf", promoted = true }]
+defense = 53
+max_level = 13
+drops = true
+
+[[item]]
+key = "wings_of_dragon"
+client = { group = 12, number = 5 }
+size = [3, 3]
+durability = 200
+base_level = 150
+requirements = { level = 215 }
+equip = "wings"
+classes = [{ key = "dark_knight", promoted = true }]
+defense = 45
+max_level = 13
+options = ["luck", "additional", "wing_special"]
+
+[[item]]
+key = "orb_of_twisting_slash"
+client = { group = 12, number = 7 }
+size = [1, 1]
+durability = 0
+base_level = 47
+requirements = { level = 80 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "healing_orb"
+client = { group = 12, number = 8 }
+size = [1, 1]
+durability = 0
+base_level = 8
+requirements = { energy = 10 }
+classes = [{ key = "fairy_elf" }]
+drops = true
+
+[[item]]
+key = "orb_of_greater_defense"
+client = { group = 12, number = 9 }
+size = [1, 1]
+durability = 0
+base_level = 13
+requirements = { energy = 10 }
+classes = [{ key = "fairy_elf" }]
+drops = true
+
+[[item]]
+key = "orb_of_greater_damage"
+client = { group = 12, number = 10 }
+size = [1, 1]
+durability = 0
+base_level = 18
+requirements = { energy = 10 }
+classes = [{ key = "fairy_elf" }]
+drops = true
+
+[[item]]
+key = "orb_of_summoning"
+client = { group = 12, number = 11 }
+size = [1, 1]
+durability = 0
+base_level = 3
+requirements = { energy = 10 }
+classes = [{ key = "fairy_elf" }]
+max_level = 6
+drops = true
+
+[[item]]
+key = "orb_of_rageful_blow"
+client = { group = 12, number = 12 }
+size = [1, 1]
+durability = 0
+base_level = 78
+requirements = { level = 170 }
+classes = [{ key = "dark_knight", promoted = true }]
+drops = true
+
+[[item]]
+key = "orb_of_impale"
+client = { group = 12, number = 13 }
+size = [1, 1]
+durability = 0
+base_level = 20
+requirements = { level = 28 }
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "orb_of_greater_fortitude"
+client = { group = 12, number = 14 }
+size = [1, 1]
+durability = 0
+base_level = 60
+requirements = { level = 120 }
+classes = [{ key = "dark_knight" }]
+drops = true
+
+[[item]]
+key = "jewel_of_chaos"
+client = { group = 12, number = 15 }
+size = [1, 1]
+durability = 0
+base_level = 12
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "orb_of_fire_slash"
+client = { group = 12, number = 16 }
+size = [1, 1]
+durability = 0
+base_level = 60
+requirements = { strength = 320 }
+classes = [{ key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "orb_of_penetration"
+client = { group = 12, number = 17 }
+size = [1, 1]
+durability = 0
+base_level = 64
+requirements = { level = 130 }
+classes = [{ key = "fairy_elf" }]
+drops = true
+
+[[item]]
+key = "orb_of_ice_arrow"
+client = { group = 12, number = 18 }
+size = [1, 1]
+durability = 0
+base_level = 81
+requirements = { agility = 258 }
+classes = [{ key = "fairy_elf", promoted = true }]
+drops = true
+
+[[item]]
+key = "orb_of_death_stab"
+client = { group = 12, number = 19 }
+size = [1, 1]
+durability = 0
+base_level = 72
+requirements = { level = 160 }
+classes = [{ key = "dark_knight", promoted = true }]
+drops = true
+
+[[item]]
+key = "scroll_of_fireburst"
+client = { group = 12, number = 21 }
+size = [1, 2]
+durability = 0
+base_level = 74
+requirements = { energy = 79 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_summon"
+client = { group = 12, number = 22 }
+size = [1, 2]
+durability = 0
+base_level = 98
+requirements = { energy = 153 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_critical_damage"
+client = { group = 12, number = 23 }
+size = [1, 2]
+durability = 0
+base_level = 82
+requirements = { energy = 103 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_electric_spark"
+client = { group = 12, number = 24 }
+size = [1, 2]
+durability = 0
+base_level = 92
+requirements = { energy = 126 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "guardian_angel"
+client = { group = 13, number = 0 }
+size = [1, 1]
+durability = 255
+base_level = 23
+requirements = { level = 23 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "imp"
+client = { group = 13, number = 1 }
+size = [1, 1]
+durability = 255
+base_level = 28
+requirements = { level = 28 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "horn_of_uniria"
+client = { group = 13, number = 2 }
+size = [1, 1]
+durability = 255
+base_level = 25
+requirements = { level = 25 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "dark_horse"
+client = { group = 13, number = 4 }
+size = [1, 1]
+durability = 255
+base_level = 218
+requirements = { level = 218 }
+drops = true
+
+[[item]]
+key = "dark_raven"
+client = { group = 13, number = 5 }
+size = [1, 1]
+durability = 255
+base_level = 0
+equip = "raven"
+drops = true
+
+[[item]]
+key = "contract_summon"
+client = { group = 13, number = 7 }
+size = [1, 1]
+durability = 255
+base_level = 0
+classes = [{ key = "dark_knight" }]
+
+[[item]]
+key = "ring_of_ice"
+client = { group = 13, number = 8 }
+size = [1, 1]
+durability = 50
+base_level = 20
+requirements = { level = 20 }
+equip = "ring"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+resistance = [1, 0, 0, 0]
+drops = true
+
+[[item]]
+key = "ring_of_poison"
+client = { group = 13, number = 9 }
+size = [1, 1]
+durability = 50
+base_level = 17
+requirements = { level = 17 }
+equip = "ring"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+resistance = [0, 1, 0, 0]
+drops = true
+
+[[item]]
+key = "pendant_of_lightning"
+client = { group = 13, number = 12 }
+size = [1, 1]
+durability = 50
+base_level = 21
+requirements = { level = 21 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+resistance = [0, 0, 1, 0]
+drops = true
+
+[[item]]
+key = "pendant_of_fire"
+client = { group = 13, number = 13 }
+size = [1, 1]
+durability = 50
+base_level = 13
+requirements = { level = 13 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+resistance = [0, 0, 0, 1]
+drops = true
+
+[[item]]
+key = "blue_feather"
+client = { group = 13, number = 14 }
+size = [1, 2]
+durability = 0
+base_level = 78
+requirements = { level = 78 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "fruit"
+client = { group = 13, number = 15 }
+size = [1, 1]
+durability = 0
+base_level = 120
+requirements = { level = 120 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_archangel"
+client = { group = 13, number = 16 }
+size = [1, 2]
+durability = 128
+base_level = 0
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "blood_bone"
+client = { group = 13, number = 17 }
+size = [1, 2]
+durability = 128
+base_level = 0
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "wizard_ring"
+client = { group = 13, number = 20, level = 0 }
+size = [1, 1]
+durability = 50
+base_level = 50
+requirements = { level = 94 }
+equip = "ring"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "ring_of_warrior_40"
+client = { group = 13, number = 20, level = 1 }
+size = [1, 1]
+durability = 31
+base_level = 0
+requirements = { level = 94 }
+equip = "ring"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+
+[[item]]
+key = "ring_of_warrior_80"
+client = { group = 13, number = 20, level = 2 }
+size = [1, 1]
+durability = 32
+base_level = 0
+requirements = { level = 94 }
+equip = "ring"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+
+[[item]]
+key = "ring_of_fire"
+client = { group = 13, number = 21 }
+size = [1, 1]
+durability = 50
+base_level = 30
+requirements = { level = 30 }
+equip = "ring"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "ring_of_earth"
+client = { group = 13, number = 22 }
+size = [1, 1]
+durability = 50
+base_level = 38
+requirements = { level = 38 }
+equip = "ring"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "ring_of_wind"
+client = { group = 13, number = 23 }
+size = [1, 1]
+durability = 50
+base_level = 44
+requirements = { level = 44 }
+equip = "ring"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+resistance = [0, 1, 0, 1]
+drops = true
+
+[[item]]
+key = "ring_of_magic"
+client = { group = 13, number = 24 }
+size = [1, 1]
+durability = 50
+base_level = 47
+requirements = { level = 47 }
+equip = "ring"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "pendant_of_ice"
+client = { group = 13, number = 25 }
+size = [1, 1]
+durability = 50
+base_level = 34
+requirements = { level = 34 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+resistance = [1, 0, 0, 0]
+drops = true
+
+[[item]]
+key = "pendant_of_wind"
+client = { group = 13, number = 26 }
+size = [1, 1]
+durability = 50
+base_level = 42
+requirements = { level = 42 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+resistance = [0, 1, 0, 1]
+drops = true
+
+[[item]]
+key = "pendant_of_water"
+client = { group = 13, number = 27 }
+size = [1, 1]
+durability = 50
+base_level = 46
+requirements = { level = 46 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+resistance = [1, 1, 0, 0]
+drops = true
+
+[[item]]
+key = "pendant_of_ability"
+client = { group = 13, number = 28 }
+size = [1, 1]
+durability = 50
+base_level = 50
+requirements = { level = 50 }
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+resistance = [1, 0, 0, 1]
+drops = true
+
+[[item]]
+key = "armor_of_guardman"
+client = { group = 13, number = 29 }
+size = [2, 2]
+durability = 0
+base_level = 0
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "apple"
+client = { group = 14, number = 0 }
+size = [1, 1]
+durability = 255
+base_level = 1
+drops = true
+
+[[item]]
+key = "small_healing_potion"
+client = { group = 14, number = 1 }
+size = [1, 1]
+durability = 255
+base_level = 10
+drops = true
+
+[[item]]
+key = "small_healing_potion_11"
+client = { group = 14, number = 1, level = 11 }
+size = [1, 1]
+durability = 255
+base_level = 10
+
+[[item]]
+key = "healing_potion"
+client = { group = 14, number = 2 }
+size = [1, 1]
+durability = 255
+base_level = 25
+drops = true
+
+[[item]]
+key = "healing_potion_11"
+client = { group = 14, number = 2, level = 11 }
+size = [1, 1]
+durability = 255
+base_level = 20
+
+[[item]]
+key = "large_healing_potion"
+client = { group = 14, number = 3 }
+size = [1, 1]
+durability = 255
+base_level = 40
+drops = true
+
+[[item]]
+key = "large_healing_potion_11"
+client = { group = 14, number = 3, level = 11 }
+size = [1, 1]
+durability = 255
+base_level = 30
+
+[[item]]
+key = "small_mana_potion"
+client = { group = 14, number = 4 }
+size = [1, 1]
+durability = 255
+base_level = 10
+drops = true
+
+[[item]]
+key = "small_mana_potion_11"
+client = { group = 14, number = 4, level = 11 }
+size = [1, 1]
+durability = 255
+base_level = 10
+
+[[item]]
+key = "mana_potion"
+client = { group = 14, number = 5 }
+size = [1, 1]
+durability = 255
+base_level = 25
+drops = true
+
+[[item]]
+key = "mana_potion_11"
+client = { group = 14, number = 5, level = 11 }
+size = [1, 1]
+durability = 255
+base_level = 20
+
+[[item]]
+key = "large_mana_potion"
+client = { group = 14, number = 6 }
+size = [1, 1]
+durability = 255
+base_level = 40
+drops = true
+
+[[item]]
+key = "large_mana_potion_11"
+client = { group = 14, number = 6, level = 11 }
+size = [1, 1]
+durability = 255
+base_level = 30
+
+[[item]]
+key = "siege_potion"
+client = { group = 14, number = 7 }
+size = [1, 1]
+durability = 1
+base_level = 40
+drops = true
+
+[[item]]
+key = "antidote"
+client = { group = 14, number = 8 }
+size = [1, 1]
+durability = 1
+base_level = 10
+drops = true
+
+[[item]]
+key = "ale"
+client = { group = 14, number = 9 }
+size = [1, 2]
+durability = 1
+base_level = 15
+drops = true
+
+[[item]]
+key = "town_portal_scroll"
+client = { group = 14, number = 10 }
+size = [1, 2]
+durability = 1
+base_level = 30
+drops = true
+
+[[item]]
+key = "box_of_luck"
+client = { group = 14, number = 11, level = 0 }
+size = [1, 1]
+durability = 1
+base_level = 80
+drops = true
+
+[[item]]
+key = "box_of_kundun_1"
+client = { group = 14, number = 11, level = 8 }
+size = [1, 1]
+durability = 1
+base_level = 0
+
+[[item]]
+key = "jewel_of_bless"
+client = { group = 14, number = 13 }
+size = [1, 1]
+durability = 1
+base_level = 25
+drops = true
+
+[[item]]
+key = "jewel_of_soul"
+client = { group = 14, number = 14 }
+size = [1, 1]
+durability = 1
+base_level = 30
+drops = true
+
+[[item]]
+key = "jewel_of_life"
+client = { group = 14, number = 16 }
+size = [1, 1]
+durability = 1
+base_level = 70
+drops = true
+
+[[item]]
+key = "devils_eye"
+client = { group = 14, number = 17 }
+size = [1, 1]
+durability = 1
+base_level = 1
+drops = true
+
+[[item]]
+key = "devils_key"
+client = { group = 14, number = 18 }
+size = [1, 1]
+durability = 1
+base_level = 1
+drops = true
+
+[[item]]
+key = "jewel_of_creation"
+client = { group = 14, number = 22 }
+size = [1, 1]
+durability = 1
+base_level = 75
+drops = true
+
+[[item]]
+key = "scroll_of_the_emperor"
+client = { group = 14, number = 23 }
+size = [1, 1]
+durability = 1
+base_level = 0
+drops = true
+
+[[item]]
+key = "broken_sword"
+client = { group = 14, number = 24 }
+size = [1, 2]
+durability = 1
+base_level = 0
+drops = true
+
+[[item]]
+key = "tear_of_elf"
+client = { group = 14, number = 25 }
+size = [1, 1]
+durability = 1
+base_level = 0
+drops = true
+
+[[item]]
+key = "soul_shard_of_wizard"
+client = { group = 14, number = 26 }
+size = [1, 1]
+durability = 1
+base_level = 0
+drops = true
+
+[[item]]
+key = "lost_map"
+client = { group = 14, number = 28 }
+size = [1, 1]
+durability = 1
+base_level = 0
+drops = true
+
+[[item]]
+key = "symbol_of_kundun"
+client = { group = 14, number = 29 }
+size = [1, 1]
+durability = 1
+base_level = 0
+drops = true
+
+[[item]]
+key = "jewel_of_guardian"
+client = { group = 14, number = 31 }
+size = [1, 1]
+durability = 1
+base_level = 0
+drops = true
+
+[[item]]
+key = "scroll_of_poison"
+client = { group = 15, number = 0 }
+size = [1, 2]
+durability = 0
+base_level = 30
+requirements = { energy = 10 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_meteorite"
+client = { group = 15, number = 1 }
+size = [1, 2]
+durability = 0
+base_level = 21
+requirements = { energy = 10 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_lightning"
+client = { group = 15, number = 2 }
+size = [1, 2]
+durability = 0
+base_level = 13
+requirements = { energy = 10 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_fire_ball"
+client = { group = 15, number = 3 }
+size = [1, 2]
+durability = 0
+base_level = 5
+requirements = { energy = 10 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_flame"
+client = { group = 15, number = 4 }
+size = [1, 2]
+durability = 0
+base_level = 35
+requirements = { energy = 10 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_teleport"
+client = { group = 15, number = 5 }
+size = [1, 2]
+durability = 0
+base_level = 17
+requirements = { energy = 10 }
+classes = [{ key = "dark_wizard" }]
+drops = true
+
+[[item]]
+key = "scroll_of_ice"
+client = { group = 15, number = 6 }
+size = [1, 2]
+durability = 0
+base_level = 25
+requirements = { energy = 10 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_twister"
+client = { group = 15, number = 7 }
+size = [1, 2]
+durability = 0
+base_level = 40
+requirements = { energy = 10 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_evil_spirit"
+client = { group = 15, number = 8 }
+size = [1, 2]
+durability = 0
+base_level = 50
+requirements = { energy = 10 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_hellfire"
+client = { group = 15, number = 9 }
+size = [1, 2]
+durability = 0
+base_level = 60
+requirements = { energy = 10 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_power_wave"
+client = { group = 15, number = 10 }
+size = [1, 2]
+durability = 0
+base_level = 9
+requirements = { energy = 10 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_aqua_beam"
+client = { group = 15, number = 11 }
+size = [1, 2]
+durability = 0
+base_level = 74
+requirements = { energy = 11 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_cometfall"
+client = { group = 15, number = 12 }
+size = [1, 2]
+durability = 0
+base_level = 80
+requirements = { energy = 13 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_inferno"
+client = { group = 15, number = 13 }
+size = [1, 2]
+durability = 0
+base_level = 88
+requirements = { energy = 15 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_teleport_ally"
+client = { group = 15, number = 14 }
+size = [1, 2]
+durability = 0
+base_level = 83
+requirements = { energy = 20 }
+classes = [{ key = "dark_wizard", promoted = true }]
+drops = true
+
+[[item]]
+key = "scroll_of_soul_barrier"
+client = { group = 15, number = 15 }
+size = [1, 2]
+durability = 0
+base_level = 77
+requirements = { energy = 17 }
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+drops = true
+
+[[item]]
+key = "scroll_of_decay"
+client = { group = 15, number = 16 }
+size = [1, 2]
+durability = 0
+base_level = 96
+requirements = { energy = 24 }
+classes = [{ key = "dark_wizard", promoted = true }]
+drops = true
+
+[[item]]
+key = "scroll_of_ice_storm"
+client = { group = 15, number = 17 }
+size = [1, 2]
+durability = 0
+base_level = 93
+requirements = { energy = 22 }
+classes = [{ key = "dark_wizard", promoted = true }]
+drops = true
+
+[[item]]
+key = "scroll_of_nova"
+client = { group = 15, number = 18 }
+size = [1, 2]
+durability = 0
+base_level = 100
+requirements = { energy = 25 }
+classes = [{ key = "dark_wizard", promoted = true }]
+drops = true
