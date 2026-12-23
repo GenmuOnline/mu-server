@@ -80,7 +80,7 @@ impl PlayerCombat {
         self
     }
 
-    /// The alta of each skill the equipment gives, sent ahead of the inventory.
+    /// The addition of each skill the equipment gives, sent ahead of the entry.
     pub(crate) fn granted_skills(&self) -> Result<Vec<Packet>, WriteError> {
         self.skills.granted().into_iter().map(skill_addition).collect()
     }

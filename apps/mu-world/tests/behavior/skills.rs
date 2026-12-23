@@ -13,6 +13,8 @@ use crate::world::{OPEN_CELL, Player, seed};
 const DARK_WIZARD: u8 = 0;
 const DARK_KNIGHT: u8 = 1;
 const FAIRY_ELF: u8 = 2;
+const MAGIC_GLADIATOR: u8 = 3;
+const DARK_LORD: u8 = 4;
 
 const ENERGY_BALL_LIST: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 1, 0, 17, 1];
 const EMPTY_LIST: [u8; 5] = [0xc1, 5, 0xf3, 0x11, 0];
@@ -22,26 +24,26 @@ const TRIPLE_SHOT_LIST: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 1, 0, 24, 0];
 
 /// The packets of one entry up to the skill list, and the list.
 struct Entry {
-    before_inventory: Vec<Packet>,
+    before_entry: Vec<Packet>,
     inventory: Packet,
     list: Packet,
 }
 
 async fn enter(player: &mut Player, name: &str) -> Entry {
     player.select(name).await;
-    let entry = player.client.receive().await;
-    assert_eq!(&entry.as_bytes()[2..4], &[0xf3, 3]);
-    let mut before_inventory = Vec::new();
-    let inventory = loop {
+    let mut before_entry = Vec::new();
+    loop {
         let packet = player.client.receive().await;
-        if packet.as_bytes()[0] == 0xc4 {
-            break packet;
+        if packet.as_bytes()[2..4] == [0xf3, 3] {
+            break;
         }
-        before_inventory.push(packet);
-    };
+        before_entry.push(packet);
+    }
+    let inventory = player.client.receive().await;
+    assert_eq!(&inventory.as_bytes()[3..5], &[0xf3, 0x10]);
     let list = player.client.receive().await;
     Entry {
-        before_inventory,
+        before_entry,
         inventory,
         list,
     }
@@ -69,7 +71,7 @@ async fn a_new_dark_wizard_knows_energy_ball(pool: PgPool) {
 
     let entry = enter(&mut player, "Tester").await;
 
-    assert!(entry.before_inventory.is_empty());
+    assert!(entry.before_entry.is_empty());
     assert_eq!(entry.list.as_bytes(), ENERGY_BALL_LIST);
 }
 
@@ -79,7 +81,7 @@ async fn a_new_dark_knight_has_an_empty_list(pool: PgPool) {
 
     let entry = enter(&mut player, "Tester").await;
 
-    assert!(entry.before_inventory.is_empty());
+    assert!(entry.before_entry.is_empty());
     assert_eq!(entry.list.as_bytes(), EMPTY_LIST);
     assert_eq!(saved_skills(&pool).await, []);
 }
@@ -112,19 +114,20 @@ async fn elf_with_triple_shot(pool: &PgPool, label: &str) -> (Running, Player) {
 }
 
 #[sqlx::test]
-async fn a_weapon_skill_is_announced_before_the_inventory_and_listed_after_it(pool: PgPool) {
+async fn a_weapon_skill_is_announced_before_the_entry_and_listed_after_the_inventory(pool: PgPool) {
     let (running, mut player) = elf_with_triple_shot(&pool, "bow-skill-entry").await;
 
     let entry = enter(&mut player, "Tester").await;
-    assert_eq!(entry.before_inventory.len(), 1);
-    assert_eq!(entry.before_inventory[0].as_bytes(), TRIPLE_SHOT_ADDED);
+    assert_eq!(entry.before_entry.len(), 1);
+    assert_eq!(entry.before_entry[0].as_bytes(), TRIPLE_SHOT_ADDED);
     assert_eq!(entry.list.as_bytes(), TRIPLE_SHOT_LIST);
     assert_eq!(saved_skills(&pool).await, []);
 
     drop(player);
     let mut returning = Player::login(&running, "Player", false).await;
     let entry = enter(&mut returning, "Tester").await;
-    assert_eq!(entry.before_inventory[0].as_bytes(), TRIPLE_SHOT_ADDED);
+    assert_eq!(entry.before_entry.len(), 1);
+    assert_eq!(entry.before_entry[0].as_bytes(), TRIPLE_SHOT_ADDED);
     assert_eq!(entry.list.as_bytes(), TRIPLE_SHOT_LIST);
 }
 
@@ -152,19 +155,109 @@ async fn taking_off_a_weapon_removes_its_skill_and_putting_it_on_gives_it_back(p
     assert_eq!(saved_skills(&pool).await, []);
 }
 
-#[sqlx::test]
-async fn an_unknown_saved_skill_stops_the_start(pool: PgPool) {
-    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+async fn save_skill(pool: &PgPool, number: i16, position: i16, level: i16) {
     sqlx::query(
-        "INSERT INTO character_skills (character_id, skill_number, position) SELECT id, 200, 0 FROM characters",
+        "INSERT INTO character_skills (character_id, skill_number, position, level)
+         SELECT id, $1, $2, $3 FROM characters",
     )
-    .execute(&pool)
+    .bind(number)
+    .bind(position)
+    .bind(level)
+    .execute(pool)
     .await
     .unwrap();
+}
 
-    let mut world = spawn("unknown-saved-skill", Some(&url_of(&pool)), config_text);
+/// The diagnostic of a start refused over one saved skill, which must register nothing.
+async fn refused_start(pool: &PgPool, label: &str, number: i16, position: i16) -> String {
+    seed(pool, "Player", "Knight", OPEN_CELL).await;
+    save_skill(pool, number, position, 0).await;
+
+    let mut world = spawn(label, Some(&url_of(pool)), config_text);
 
     assert!(!wait_for_exit(&mut world).success());
-    let error = read_stderr(&mut world);
-    assert!(error.contains("skill") && error.contains("200"), "{error}");
+    let layouts: i64 = sqlx::query_scalar("SELECT count(*) FROM inventory_catalog_layouts")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(layouts, 0, "a refused start registered items");
+    read_stderr(&mut world)
+}
+
+#[sqlx::test]
+async fn an_unknown_saved_skill_stops_the_start(pool: PgPool) {
+    let error = refused_start(&pool, "unknown-saved-skill", 200, 0).await;
+    assert!(error.contains("which the skill catalog lacks: [200]"), "{error}");
+}
+
+#[sqlx::test]
+async fn a_saved_skill_beyond_the_places_stops_the_start(pool: PgPool) {
+    let error = refused_start(&pool, "misplaced-saved-skill", 17, 20).await;
+    assert!(error.contains("skill 17 in place 20"), "{error}");
+}
+
+#[sqlx::test]
+async fn a_saved_skill_only_equipment_gives_stops_the_start(pool: PgPool) {
+    let error = refused_start(&pool, "equipment-saved-skill", 24, 0).await;
+    assert!(error.contains("skill 24 in place 0"), "{error}");
+}
+
+#[sqlx::test]
+async fn a_row_the_book_cannot_hold_does_not_keep_its_owner_out(pool: PgPool) {
+    let (_running, mut player) = created(&pool, "late-misplaced-skill", DARK_WIZARD).await;
+    // Written while the world runs, after the start checked the table.
+    sqlx::query("UPDATE character_skills SET position = 20, level = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let entry = enter(&mut player, "Tester").await;
+
+    assert_eq!(entry.list.as_bytes(), EMPTY_LIST);
+    assert_eq!(saved_skills(&pool).await, [(20, 17)]);
+}
+
+#[sqlx::test]
+async fn a_returning_wizard_gets_the_same_list(pool: PgPool) {
+    let (running, mut player) = created(&pool, "returning-wizard", DARK_WIZARD).await;
+    enter(&mut player, "Tester").await;
+    drop(player);
+
+    let mut returning = Player::login(&running, "Player", false).await;
+    let entry = enter(&mut returning, "Tester").await;
+
+    assert!(entry.before_entry.is_empty());
+    assert_eq!(entry.list.as_bytes(), ENERGY_BALL_LIST);
+}
+
+#[sqlx::test]
+async fn new_elves_gladiators_and_lords_are_born_without_skills(pool: PgPool) {
+    let (_running, mut player) = created(&pool, "born-without-skills", FAIRY_ELF).await;
+    sqlx::query("UPDATE characters SET level = 400")
+        .execute(&pool)
+        .await
+        .unwrap();
+    create(&mut player.client, b"Gladiator", MAGIC_GLADIATOR, 1).await;
+    create(&mut player.client, b"Lord", DARK_LORD, 1).await;
+    assert_eq!(saved_skills(&pool).await, []);
+
+    let entry = enter(&mut player, "Tester").await;
+
+    assert!(entry.before_entry.is_empty());
+    assert_eq!(entry.list.as_bytes(), EMPTY_LIST);
+}
+
+// MyDll lets a Dark Lord keep Fire Ball, though no scroll teaches it to that class.
+#[sqlx::test]
+async fn a_dark_lord_sees_a_saved_fire_ball(pool: PgPool) {
+    let (_running, mut player) = created(&pool, "lord-fire-ball", DARK_KNIGHT).await;
+    sqlx::query("UPDATE characters SET class = 'dark_lord'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    save_skill(&pool, 4, 0, 0).await;
+
+    let entry = enter(&mut player, "Tester").await;
+
+    assert_eq!(entry.list.as_bytes(), [0xc1, 8, 0xf3, 0x11, 1, 0, 4, 4]);
 }
