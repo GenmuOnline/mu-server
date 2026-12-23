@@ -56,7 +56,10 @@ fn an_amount_too_large_to_hold_refuses_the_grant() {
 }
 
 fn refused(kill: &Kill, proposal: &ExperienceProposal) -> ProposalError {
-    validate_proposal(kill, &[], proposal).expect_err("a refused proposal")
+    let Err(refusal) = validate_proposal(kill, &[], proposal) else {
+        panic!("accepted {proposal:?}");
+    };
+    refusal
 }
 
 #[test]

@@ -9,7 +9,9 @@ fn tier(from_level: u16, points: u16) -> PointTier {
 }
 
 fn knight_rules() -> ProgressionRules {
-    let points = LevelPoints::new(vec![tier(2, 5), tier(221, 6)]).expect("valid tiers");
+    let Some(points) = LevelPoints::new(vec![tier(2, 5), tier(221, 6)]) else {
+        panic!("invalid tiers");
+    };
     ProgressionRules {
         maximum_level: 400,
         maximum_stat_value: 64_000,

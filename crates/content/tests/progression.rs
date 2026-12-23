@@ -14,14 +14,15 @@ fn season_one() -> PathBuf {
 }
 
 fn load(profile: &str, settings: Option<&str>) -> Result<ProgressionRules, content::ContentError> {
-    let directory = TestDirectory::new().unwrap();
+    let directory = TestDirectory::new().unwrap_or_else(|reason| panic!("no directory: {reason}"));
     let path = settings.map(|text| {
         let path = directory.path().join("world.toml");
-        fs::write(&path, text).unwrap();
+        fs::write(&path, text).unwrap_or_else(|reason| panic!("writing {path:?}: {reason}"));
         path
     });
     let generation = content::load_for_database(&season_one(), profile, path.as_deref(), None)?;
-    Ok(generation.game_rules().progression.clone().expect("progression rules"))
+    let rules = generation.game_rules().progression.clone();
+    Ok(rules.unwrap_or_else(|| panic!("missing progression rules")))
 }
 
 fn repack(settings: &str) -> Result<ProgressionRules, content::ContentError> {
@@ -29,7 +30,8 @@ fn repack(settings: &str) -> Result<ProgressionRules, content::ContentError> {
 }
 
 fn points(rules: &ProgressionRules, class: &str, level: u16) -> u16 {
-    rules.points_at(&ClassKey(class.into()), level).expect("a table")
+    let points = rules.points_at(&ClassKey(class.into()), level);
+    points.unwrap_or_else(|| panic!("no table for {class}"))
 }
 
 #[test]
@@ -61,7 +63,10 @@ fn each_limit_is_overridden_on_its_own() {
 }
 
 fn refusal(settings: &str) -> String {
-    repack(settings).unwrap_err().to_string()
+    let Err(error) = repack(settings) else {
+        panic!("accepted {settings:?}");
+    };
+    error.to_string()
 }
 
 #[test]
