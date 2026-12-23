@@ -135,6 +135,25 @@ fn the_knights_fortitude_has_its_published_numbers() {
 }
 
 #[test]
+fn the_barrier_and_the_shield_defense_have_their_published_numbers() {
+    let season = season().unwrap();
+    let skill = |key| season.skills().find(key).expect(key);
+
+    let barrier = skill("soul_barrier");
+    let SkillEffect::Support(Support::Barrier(numbers)) = &barrier.effect else {
+        panic!("{:?}", barrier.effect);
+    };
+    let guard = skill("defense");
+    let SkillEffect::Support(Support::Halving(halving)) = &guard.effect else {
+        panic!("{:?}", guard.effect);
+    };
+
+    assert_eq!((barrier.number, barrier.mana, barrier.ag), (16, 70, 22));
+    assert_eq!((numbers.base_percent, numbers.mana_cost_percent), (5, 2));
+    assert_eq!((guard.number, guard.mana, halving.damage_percent), (18, 30, 50));
+}
+
+#[test]
 fn only_the_dark_wizard_is_born_with_a_skill() {
     let season = season().unwrap();
     for class in &season.classes {

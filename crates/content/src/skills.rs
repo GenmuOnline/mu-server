@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use game::skills::{SkillCatalog, SkillEffect, SkillKind};
-use game::{ClassKey, Fortitude, Growth, Raise, Support};
+use game::{Barrier, ClassKey, Fortitude, Growth, Halving, Raise, Support};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -53,6 +53,32 @@ enum EffectRecord {
     DefenseRaise(RaiseRecord),
     DamageRaise(RaiseRecord),
     Fortitude(FortitudeRecord),
+    Barrier(BarrierRecord),
+    Halving { damage_percent: u16, seconds: NonZeroU64 },
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BarrierRecord {
+    base_percent: u16,
+    agility_divisor: NonZeroU16,
+    energy_divisor: NonZeroU16,
+    base_seconds: u16,
+    seconds_energy_divisor: NonZeroU16,
+    mana_cost_percent: u16,
+}
+
+impl BarrierRecord {
+    fn barrier(self) -> Barrier {
+        Barrier {
+            base_percent: self.base_percent,
+            agility_divisor: self.agility_divisor,
+            energy_divisor: self.energy_divisor,
+            base_seconds: self.base_seconds,
+            seconds_energy_divisor: self.seconds_energy_divisor,
+            mana_cost_percent: self.mana_cost_percent,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -122,6 +148,14 @@ impl EffectRecord {
             Self::DefenseRaise(ref raise) => SkillEffect::Support(Support::RaiseDefense(raise.raise())),
             Self::DamageRaise(ref raise) => SkillEffect::Support(Support::RaiseDamage(raise.raise())),
             Self::Fortitude(record) => SkillEffect::Support(Support::Fortitude(record.fortitude())),
+            Self::Barrier(record) => SkillEffect::Support(Support::Barrier(record.barrier())),
+            Self::Halving {
+                damage_percent,
+                seconds,
+            } => SkillEffect::Support(Support::Halving(Halving {
+                damage_percent,
+                lasting: Duration::from_secs(seconds.get()),
+            })),
             Self::Targeted => SkillEffect::Targeted,
             Self::Area => SkillEffect::Area,
             Self::Heal {

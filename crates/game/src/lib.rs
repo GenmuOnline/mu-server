@@ -31,7 +31,7 @@ pub use attack_reach::{AttackReachRules, WeaponReach};
 pub use attack_speed::{AttackBudget, AttackSpeedError, AttackSpeedMode, AttackSpeedRules, AttackVerdict};
 pub use attributes::{ClassCombat, CombatAttributes, CombatRules, CountedHands};
 pub use cell::{Cell, Direction};
-pub use combat::buffs::{Buff, Buffs, Fortitude, Growth, Raise, Support};
+pub use combat::buffs::{Barrier, Buff, Buffs, Fortitude, Growth, Halving, Raise, Support};
 pub(crate) use combat::resolve_monster_hit;
 pub use combat::{
     Accuracy, Ailment, Ailments, AttackOutcome, Attacker, Boost, DamageError, DamageRange, DamageSource, Defender, Hit,

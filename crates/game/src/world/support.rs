@@ -47,12 +47,18 @@ pub enum SupportRefusal {
     /// The receiver is not on the caster's screen.
     #[error("the receiver is out of view")]
     OutOfView,
+    /// This support is only for the caster.
+    #[error("the support is only for its caster")]
+    OnlyOnSelf,
 }
 
 impl World {
     /// Checks who may receive the support, puts what lasts and says what it gives.
     pub fn support(&mut self, cast: SupportCast<'_>, now: Duration) -> Result<Aid, SupportRefusal> {
         let class = self.check_receiver(cast.caster, cast.receiver)?.clone();
+        if cast.caster != cast.receiver && cast.support.only_on_self() {
+            return Err(SupportRefusal::OnlyOnSelf);
+        }
         match cast.support {
             Support::Heal(growth) => Ok(Aid::Heal(growth.truncated(cast.stats, cast.skill_level))),
             Support::RaiseDefense(raise) => {
@@ -67,6 +73,14 @@ impl World {
                 let points = fortitude.points(cast.stats, cast.receiver_max_health);
                 let until = now.saturating_add(fortitude.lasting(cast.stats));
                 self.buff(cast.receiver, Buff::Life(points), until)
+            }
+            Support::Barrier(barrier) => {
+                let until = now.saturating_add(barrier.lasting(cast.stats));
+                self.buff(cast.receiver, barrier.buff(cast.stats), until)
+            }
+            Support::Halving(halving) => {
+                let buff = Buff::Halving(halving.damage_percent.into());
+                self.buff(cast.receiver, buff, now.saturating_add(halving.lasting))
             }
         }
     }

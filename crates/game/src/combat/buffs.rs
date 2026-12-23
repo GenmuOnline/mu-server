@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::attributes::truncate_to_u32;
 use crate::items::Requirements;
+use crate::recovery::Amount;
 use crate::{ClassKey, CombatAttributes};
 
 /// A value that grows with the level of the skill and the energy of the caster.
@@ -43,6 +44,32 @@ pub struct Fortitude {
     pub seconds_energy_divisor: NonZeroU16,
 }
 
+/// A shield of mana: it takes a share of every blow while the holder can pay for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Barrier {
+    /// Percentage removed before any share.
+    pub base_percent: u16,
+    /// Agility of the caster per extra percent.
+    pub agility_divisor: NonZeroU16,
+    /// Energy of the caster per extra percent.
+    pub energy_divisor: NonZeroU16,
+    /// Duration before the energy share.
+    pub base_seconds: u16,
+    /// Energy of the caster per extra second.
+    pub seconds_energy_divisor: NonZeroU16,
+    /// Percentage of the current mana that each blow costs.
+    pub mana_cost_percent: u16,
+}
+
+/// A guard that keeps only a percentage of the damage received.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Halving {
+    /// Percentage of the damage that gets through.
+    pub damage_percent: u16,
+    /// How long it lasts.
+    pub lasting: Duration,
+}
+
 /// What a support skill does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Support {
@@ -54,6 +81,10 @@ pub enum Support {
     RaiseDamage(Raise),
     /// Raises the maximum life.
     Fortitude(Fortitude),
+    /// Takes part of the damage for mana.
+    Barrier(Barrier),
+    /// Guards behind the shield.
+    Halving(Halving),
 }
 
 /// What an active support adds to its holder.
@@ -65,6 +96,15 @@ pub enum Buff {
     Damage(u32),
     /// Added to the maximum life.
     Life(u32),
+    /// Share of each blow removed for mana, both as percentages.
+    Barrier {
+        /// Of the damage.
+        reduction: u32,
+        /// Of the current mana.
+        mana_cost: u32,
+    },
+    /// Percentage of each blow that gets through.
+    Halving(u32),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -94,6 +134,20 @@ impl Buffs {
         self.running.len() != before
     }
 
+    /// A blow after the guard and then the barrier, with the mana left once the barrier is paid.
+    pub fn soften(&self, damage: u32, mana: Amount) -> (u32, Amount) {
+        let guarded = self.running.iter().fold(damage, |damage, running| match running.buff {
+            Buff::Halving(kept) if damage > 1 => share(damage, kept),
+            _ => damage,
+        });
+        self.running
+            .iter()
+            .fold((guarded, mana), |blow, running| match running.buff {
+                Buff::Barrier { reduction, mana_cost } => through_barrier(blow, reduction, mana_cost),
+                _ => blow,
+            })
+    }
+
     /// The attributes with everything active added.
     pub fn boost(&self, attributes: CombatAttributes) -> CombatAttributes {
         self.running.iter().fold(attributes, |mut boosted, running| {
@@ -101,6 +155,7 @@ impl Buffs {
                 Buff::Defense(points) => boosted.defense = boosted.defense.saturating_add(points),
                 Buff::Damage(points) => boosted.damage_bonus = boosted.damage_bonus.saturating_add(points),
                 Buff::Life(points) => boosted.max_health = raised_life(boosted.max_health, points),
+                Buff::Barrier { .. } | Buff::Halving(_) => {}
             }
             boosted
         })
@@ -174,5 +229,43 @@ impl Fortitude {
     pub(crate) fn lasting(self, stats: Requirements) -> Duration {
         let seconds = u64::from(self.base_seconds) + u64::from(stats.energy / self.seconds_energy_divisor);
         Duration::from_secs(seconds)
+    }
+}
+
+fn share(value: u32, percent: u32) -> u32 {
+    whole(u64::from(value) * u64::from(percent) / 100)
+}
+
+fn through_barrier((damage, mana): (u32, Amount), reduction: u32, mana_cost: u32) -> (u32, Amount) {
+    let cost = Amount::from_units(share(mana.units(), mana_cost));
+    if damage == 0 || cost >= mana {
+        return (damage, mana);
+    }
+    (damage.saturating_sub(share(damage, reduction)), mana.less(cost))
+}
+
+impl Barrier {
+    /// What the barrier takes, as fixed at the moment of the cast.
+    pub(crate) fn buff(self, stats: Requirements) -> Buff {
+        let reduction = u32::from(self.base_percent)
+            + u32::from(stats.agility / self.agility_divisor)
+            + u32::from(stats.energy / self.energy_divisor);
+        Buff::Barrier {
+            reduction,
+            mana_cost: self.mana_cost_percent.into(),
+        }
+    }
+
+    /// How long it lasts.
+    pub(crate) fn lasting(self, stats: Requirements) -> Duration {
+        let seconds = u64::from(self.base_seconds) + u64::from(stats.energy / self.seconds_energy_divisor);
+        Duration::from_secs(seconds)
+    }
+}
+
+impl Support {
+    /// Whether only the caster can receive it; without parties nobody else is one of theirs.
+    pub(crate) fn only_on_self(&self) -> bool {
+        matches!(self, Self::Barrier(_) | Self::Halving(_))
     }
 }

@@ -7,9 +7,9 @@ use std::time::Duration;
 use game::items::Requirements;
 use game::recovery::{Amount, Pool, Vitals};
 use game::{
-    Aid, Arrival, Attribute, Cell, ClassKey, CombatAttributes, CountedHands, Dice, Direction, Fact, Fortitude, Growth,
-    Hit, MapNumber, MapRules, MonsterKind, PlayerId, Raise, Spawn, SpawnFacing, Substitutions, Support, SupportCast,
-    SupportRefusal, Terrain, Victim, WeaponReach, World,
+    Aid, Arrival, Attribute, Barrier, Cell, ClassKey, CombatAttributes, CountedHands, Dice, Direction, Fact, Fortitude,
+    Growth, Halving, Hit, MapNumber, MapRules, MonsterKind, PlayerId, Raise, Spawn, SpawnFacing, Substitutions,
+    Support, SupportCast, SupportRefusal, Terrain, Victim, WeaponReach, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -390,4 +390,96 @@ fn renewing_fortitude_never_adds_to_the_maximum() {
     cast_fortitude(&mut world, knight, seconds(10));
 
     assert_eq!(boosted(&world, knight).max_health, 1140.0);
+}
+
+fn soul_barrier() -> Support {
+    Support::Barrier(Barrier {
+        base_percent: 5,
+        agility_divisor: divisor(2000),
+        energy_divisor: divisor(900),
+        base_seconds: 5,
+        seconds_energy_divisor: divisor(100),
+        mana_cost_percent: 2,
+    })
+}
+
+fn shield_defense() -> Support {
+    Support::Halving(Halving {
+        damage_percent: 50,
+        lasting: seconds(4),
+    })
+}
+
+fn cast_barrier(world: &mut World, wizard: PlayerId) {
+    let skilled = Requirements {
+        agility: 18,
+        ..stats(300)
+    };
+    cast_with(world, &soul_barrier(), (wizard, wizard), skilled, Duration::ZERO).expect("self");
+}
+
+fn softened(world: &World, player: PlayerId, damage: u32, mana: u32) -> (u32, Amount) {
+    let buffs = world.buffs(player).expect("in the world");
+    buffs.soften(damage, Amount::from_units(mana))
+}
+
+#[test]
+fn a_barrier_spends_two_percent_of_mana() {
+    let mut world = world();
+    let wizard = enter(&mut world, "dark_wizard", 100);
+
+    cast_barrier(&mut world, wizard);
+
+    assert_eq!(softened(&world, wizard, 100, 100), (95, Amount::from_units(98)));
+    assert!(!world.expire_buffs(wizard, millis(7_999)));
+    assert!(world.expire_buffs(wizard, seconds(8)));
+    assert_eq!(softened(&world, wizard, 100, 100), (100, Amount::from_units(100)));
+}
+
+#[test]
+fn a_barrier_without_mana_does_not_protect() {
+    let mut world = world();
+    let wizard = enter(&mut world, "dark_wizard", 100);
+
+    cast_barrier(&mut world, wizard);
+
+    assert_eq!(softened(&world, wizard, 100, 0), (100, Amount::default()));
+}
+
+#[test]
+fn a_blow_without_damage_costs_no_mana() {
+    let mut world = world();
+    let wizard = enter(&mut world, "dark_wizard", 100);
+
+    cast_barrier(&mut world, wizard);
+
+    assert_eq!(softened(&world, wizard, 0, 100), (0, Amount::from_units(100)));
+}
+
+#[test]
+fn a_barrier_only_protects_its_caster_without_a_party() {
+    let mut world = world();
+    let wizard = enter(&mut world, "dark_wizard", 100);
+    let friend = enter(&mut world, "dark_wizard", 101);
+
+    let on_friend = cast(&mut world, &soul_barrier(), (wizard, friend), 300);
+
+    assert_eq!(on_friend, Err(SupportRefusal::OnlyOnSelf));
+    assert_eq!(
+        cast(&mut world, &soul_barrier(), (wizard, wizard), 300),
+        Ok(Aid::Buffed)
+    );
+}
+
+#[test]
+fn defense_halves_damage_above_one() {
+    let mut world = world();
+    let knight = enter(&mut world, "dark_knight", 100);
+
+    cast(&mut world, &shield_defense(), (knight, knight), 0).expect("self");
+
+    assert_eq!(softened(&world, knight, 1, 0).0, 1);
+    assert_eq!(softened(&world, knight, 9, 0).0, 4);
+    assert!(!world.expire_buffs(knight, millis(3_999)));
+    assert!(world.expire_buffs(knight, seconds(4)));
 }
