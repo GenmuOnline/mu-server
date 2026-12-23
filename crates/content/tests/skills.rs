@@ -1,0 +1,122 @@
+mod support;
+
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+use content::{ContentError, Generation, load_for_database};
+use game::ClassKey;
+use support::TestDirectory;
+
+fn season_one() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1")
+}
+
+fn season() -> Result<Generation, ContentError> {
+    load_for_database(&season_one(), "repack-1.02i", None, None)
+}
+
+fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+/// The message of loading season 1 with one content file changed.
+fn error_after(file: &str, change: impl FnOnce(String) -> String) -> io::Result<String> {
+    let directory = TestDirectory::new()?;
+    copy(&season_one(), directory.path())?;
+    let path = directory.path().join("content").join(file);
+    fs::write(&path, change(fs::read_to_string(&path)?))?;
+    Ok(match load_for_database(directory.path(), "repack-1.02i", None, None) {
+        Ok(_) => String::from("the generation loaded"),
+        Err(error) => error.to_string(),
+    })
+}
+
+#[test]
+fn energy_ball_and_fire_ball_have_their_published_numbers() {
+    let season = season().unwrap();
+    let skill = |key| {
+        let skill = season.skills().find(key).expect(key);
+        (
+            skill.number,
+            skill.required_level,
+            skill.damage,
+            skill.mana,
+            skill.range,
+        )
+    };
+    assert_eq!(skill("energy_ball"), (17, 2, 3, 1, 6));
+    assert_eq!(skill("fire_ball"), (4, 5, 8, 3, 6));
+}
+
+#[test]
+fn only_the_dark_wizard_is_born_with_a_skill() {
+    let season = season().unwrap();
+    for class in &season.classes {
+        let expected: &[u8] = if class.key == ClassKey("dark_wizard".to_owned()) {
+            &[17]
+        } else {
+            &[]
+        };
+        assert_eq!(class.starting_skills, expected, "{}", class.key.0);
+    }
+}
+
+#[test]
+fn a_character_has_twenty_skill_places() {
+    assert_eq!(season().unwrap().skill_places(), 20);
+}
+
+#[test]
+fn a_repeated_skill_is_rejected_with_its_line() {
+    let error = error_after("skills.toml", |text| text.replace("number = 4\n", "number = 17\n")).unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("skill number 17 is repeated"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_skill_for_an_unknown_class_is_rejected_with_its_line() {
+    let error = error_after("skills.toml", |text| text.replace("fairy_elf", "summoner")).unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("unknown class \"summoner\""),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_class_cannot_start_with_a_skill_it_cannot_hold() {
+    let error = error_after("classes.toml", |text| {
+        text.replace(
+            "key = \"dark_knight\"\n",
+            "key = \"dark_knight\"\nstarting_skills = [\"energy_ball\"]\n",
+        )
+    })
+    .unwrap();
+    assert!(
+        error.contains("classes.toml:") && error.contains("energy_ball"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_class_cannot_start_with_a_missing_skill() {
+    let error = error_after("classes.toml", |text| text.replace("\"energy_ball\"", "\"nova\"")).unwrap();
+    assert!(error.contains("unknown skill \"nova\""), "{error}");
+}
+
+#[test]
+fn places_the_skill_list_message_cannot_carry_are_rejected() {
+    let error = error_after("skills.toml", |text| text.replace("places = 20", "places = 84")).unwrap();
+    assert!(error.contains("skills.toml:") && error.contains("places"), "{error}");
+}
