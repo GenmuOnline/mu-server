@@ -119,9 +119,7 @@ impl ExperienceGrant {
     }
 }
 
-/// Requires exactly one share for each eligible player, and the total only for a party death.
-///
-/// The eligible are the contributors of an individual death and `party` for a party death.
+/// One share each for the contributors, or for `party`, which alone carries a total.
 pub fn validate_proposal(kill: &Kill, party: &[PlayerId], proposal: &ExperienceProposal) -> Result<(), ProposalError> {
     if proposal.kill != kill.id {
         return Err(ProposalError::OtherDeath);
@@ -150,9 +148,7 @@ pub fn validate_proposal(kill: &Kill, party: &[PlayerId], proposal: &ExperienceP
     }
 }
 
-/// Caps each share at its level's threshold, then applies the rate of the death and the VIP bonus once.
-///
-/// Any failure refuses every share.
+/// Caps each share at its level, then applies rate and VIP bonus once; any failure refuses all.
 pub fn grant(
     kill: &Kill,
     party: &[PlayerId],

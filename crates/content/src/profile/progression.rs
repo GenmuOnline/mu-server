@@ -54,7 +54,6 @@ struct ClassDraft {
 
 #[derive(Default)]
 pub(super) struct ProgressionDraft {
-    declared: bool,
     maximum_level: Option<(u16, Origin)>,
     maximum_stat_value: Option<u16>,
     classes: BTreeMap<ClassKey, ClassDraft>,
@@ -67,7 +66,6 @@ impl ProgressionDraft {
         layer: ProgressionLayer,
         classes: &[ClassData],
     ) -> Result<(), ContentError> {
-        self.declared = true;
         if let Some(level) = layer.maximum_level {
             self.maximum_level = Some((level.get_ref().get(), Origin::of(source, &level)));
         }
@@ -86,13 +84,13 @@ impl ProgressionDraft {
         Ok(())
     }
 
-    /// No rules at all is valid; a partial set is not.
+    /// Tiers without any limit only refine a generation that has levelling, so they give no rules.
     pub(super) fn resolve(
         self,
         profile: &Source,
         classes: &[ClassData],
     ) -> Result<Option<ProgressionRules>, ContentError> {
-        if !self.declared {
+        if self.maximum_level.is_none() && self.maximum_stat_value.is_none() {
             return Ok(None);
         }
         let (maximum_level, cap) = self
