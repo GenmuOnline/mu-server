@@ -457,3 +457,14 @@ fn a_level_up_refills_life_and_mana_to_the_base_maxima() {
         assert_eq!(before.refilled_by_level_up(maxima), Vitals::new(112, 20, 9));
     }
 }
+
+#[test]
+fn a_level_up_does_not_revive_the_fallen() {
+    let maxima = Maxima {
+        life: Pool::whole(112, 30),
+        mana: Pool::whole(20, 4),
+        ag: Pool::whole(50, 0),
+    };
+    let fallen = Vitals::new(0, 1, 9);
+    assert_eq!(fallen.refilled_by_level_up(maxima), fallen);
+}
