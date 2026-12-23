@@ -5,6 +5,7 @@ use game::items::{
     ClassRequirement, ClientItem, DurabilityRules, EquipKind, ItemCatalog, ItemDefinition, ItemKey, ItemProblem,
     OptionKind, Requirements, Weapon,
 };
+use game::skills::SkillCatalog;
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -49,6 +50,7 @@ struct ItemRecord {
     #[serde(default)]
     max_level: u8,
     options: Option<Spanned<Vec<Spanned<String>>>>,
+    skill: Option<Spanned<String>>,
     /// Ice, poison, lightning and fire resistance per upgrade level.
     #[serde(default)]
     resistance: [u8; 4],
@@ -102,7 +104,7 @@ struct WeaponRecord {
 
 pub(crate) fn load(
     path: &Path,
-    classes: &[ClassData],
+    (classes, skills): (&[ClassData], &SkillCatalog),
     previous: Option<&ItemCatalog>,
 ) -> Result<ItemCatalog, ContentError> {
     let source = Source::open(path.to_owned())?;
@@ -113,7 +115,7 @@ pub(crate) fn load(
     });
     for entry in &file.items {
         let record = entry.get_ref();
-        let item = record.definition(&source, classes)?;
+        let item = record.definition(&source, (classes, skills))?;
         catalog.insert(item).map_err(|error| match error.problem {
             ItemProblem::Duplicate | ItemProblem::InvalidKey => source.wrong(&record.key, error.to_string()),
             ItemProblem::AmbiguousClient => source.wrong(&record.client, error.to_string()),
@@ -150,7 +152,11 @@ fn check_replacement(
 }
 
 impl ItemRecord {
-    fn definition(&self, source: &Source, classes: &[ClassData]) -> Result<ItemDefinition, ContentError> {
+    fn definition(
+        &self,
+        source: &Source,
+        (classes, skills): (&[ClassData], &SkillCatalog),
+    ) -> Result<ItemDefinition, ContentError> {
         let name = self.key.get_ref();
         let size = *self.size.get_ref();
         if size.into_iter().any(|edge| edge == 0 || edge > INVENTORY_EDGE) {
@@ -173,7 +179,21 @@ impl ItemRecord {
             max_level: self.max_level,
             options: self.options(source, equip)?,
             resistance: self.resistance,
+            skill: self.skill(source, skills)?,
         })
+    }
+
+    fn skill(&self, source: &Source, skills: &SkillCatalog) -> Result<Option<u8>, ContentError> {
+        self.skill
+            .as_ref()
+            .map(|name| {
+                let key = name.get_ref();
+                skills
+                    .find(key)
+                    .map(|skill| skill.number)
+                    .ok_or_else(|| source.wrong(name, format!("unknown skill {key:?}")))
+            })
+            .transpose()
     }
 
     fn client(&self, source: &Source) -> Result<ClientItem, ContentError> {

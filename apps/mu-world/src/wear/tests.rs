@@ -50,6 +50,7 @@ fn sword() -> ItemDefinition {
         resistance: [0; 4],
         max_level: 11,
         options: Default::default(),
+        skill: None,
     }
 }
 

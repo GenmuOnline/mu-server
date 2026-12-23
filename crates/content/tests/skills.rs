@@ -120,3 +120,19 @@ fn places_the_skill_list_message_cannot_carry_are_rejected() {
     let error = error_after("skills.toml", |text| text.replace("places = 20", "places = 84")).unwrap();
     assert!(error.contains("skills.toml:") && error.contains("places"), "{error}");
 }
+
+#[test]
+fn the_short_bow_gives_triple_shot() {
+    let season = season().unwrap();
+    assert_eq!(season.items().get("short_bow").unwrap().skill, Some(24));
+    assert_eq!(season.items().get("short_sword").unwrap().skill, None);
+}
+
+#[test]
+fn an_item_cannot_give_a_missing_skill() {
+    let error = error_after("items.toml", |text| text.replace("\"triple_shot\"", "\"nova\"")).unwrap();
+    assert!(
+        error.contains("items.toml:") && error.contains("unknown skill \"nova\""),
+        "{error}"
+    );
+}
