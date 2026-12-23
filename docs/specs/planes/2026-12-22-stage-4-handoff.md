@@ -52,7 +52,9 @@ Para interpretar los resultados, distinguir la reconstrucción histórica del cr
 | Antes de | Qué falta acordar con Emanuel |
 |---|---|
 | 14 y 18 · Zen | **Resuelta el 2026-12-23.** La base de grupo es el total común `party_total` y, además del montón ordinario, puede haber hasta [cuatro montones extra](2026-12-22-etapa-4-combate.md#qué-aprueba-este-plan), incluso si cayó un ítem. |
-| 15 · Nivel y VIP | Elegir los importes de los bonos por paquete. V1 arranca en +0 de XP y +0 de botín. |
+| 15 · Nivel y VIP | **Puntos resueltos el 2026-12-23** con la [tabla de la tarea 15](2026-12-22-etapa-4-combate.md#15-entregar-xp-y-subir-de-nivel), también después del nivel 220. Elegir los importes de los demás paquetes (V1 arranca en +0 de XP y +0 de botín). También siguen pendientes los puntos por nivel por paquete VIP. |
+| 16 · Puntos | Aprobar o no la propuesta de rechazar sin gastar el tipo 4 (mando). |
+| 17 y 20 · Ítems y habilidades | Elegir entre los datos D y V para ítems y habilidades. El formato de salida TOML ya está decidido. |
 | 15b · Recarga | **Resuelta el 2026-12-23.** El alcance de `reload` es el que describe la [tarea 15b](2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente). |
 | 23 · Área | **Resuelta el 2026-12-23.** Sin tope de golpes por blanco por ahora. Se conservan el anuncio y los límites de tiempo, listas y entradas. |
 | 27 · XP de grupo | Emanuel pidió comparar el original con OpenMU. El [plan][decisiones] da por aprobadas reglas que [la evidencia][grupo] deja como propuestas. Confirmar si cuentan los muertos conectados a menos de 10 celdas, qué conserva el desconectado durante 60 s y qué porcentajes y combinaciones de clases se usan. |
