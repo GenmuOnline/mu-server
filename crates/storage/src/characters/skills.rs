@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use sqlx::PgConnection;
 
 use super::{CharacterId, read_integer};
@@ -43,23 +41,15 @@ impl InventoryOperation {
     pub fn learn_from_item(id: OperationId, item: ItemId, at: ItemPosition, skill: StoredSkill) -> Self {
         Self {
             id,
-            changes: vec![
-                InventoryChange::Destroy { id: item, at },
-                InventoryChange::LearnSkill {
-                    character: at.character,
-                    skill,
-                },
-            ],
+            changes: vec![InventoryChange::LearnSkill { id: item, at, skill }],
         }
     }
 }
 
-/// Whether one command teaches a character more than once, which its free-place check cannot see.
-pub(crate) fn repeats_student(changes: &[InventoryChange]) -> bool {
-    let mut students = BTreeSet::new();
-    changes
-        .iter()
-        .any(|change| matches!(change, InventoryChange::LearnSkill { character, .. } if !students.insert(character.0)))
+/// Whether one command teaches more than once, which its free-place check cannot see.
+pub(crate) fn teaches_more_than_once(changes: &[InventoryChange]) -> bool {
+    let learning = |change: &&InventoryChange| matches!(change, InventoryChange::LearnSkill { .. });
+    changes.iter().filter(learning).nth(1).is_some()
 }
 
 /// Whether every skill to learn is still unknown and its place empty.
@@ -68,14 +58,14 @@ pub(crate) async fn places_free(
     changes: &[InventoryChange],
 ) -> Result<bool, StorageError> {
     for change in changes {
-        let InventoryChange::LearnSkill { character, skill } = change else {
+        let InventoryChange::LearnSkill { at, skill, .. } = change else {
             continue;
         };
         let taken = sqlx::query_scalar!(
             r#"SELECT EXISTS (
                    SELECT 1 FROM character_skills WHERE character_id = $1 AND (skill_number = $2 OR position = $3)
                ) AS "taken!""#,
-            character.0,
+            at.character.0,
             i16::from(skill.number),
             i16::from(skill.position),
         )

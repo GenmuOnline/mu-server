@@ -16,7 +16,7 @@ pub(super) fn validate(changes: &[InventoryChange], inventories: &[StoredInvento
     let mut balances = BTreeSet::new();
     let mut versions = BTreeSet::new();
     let mut snapshots = BTreeSet::new();
-    if vault_zen::repeats_owner(changes) || skills::repeats_student(changes) {
+    if vault_zen::repeats_owner(changes) || skills::teaches_more_than_once(changes) {
         return Err(InventoryRejection::InvalidChange);
     }
     for change in changes {
@@ -48,10 +48,9 @@ impl InventoryChange {
     fn item_id(&self) -> Option<ItemId> {
         match self {
             Self::Move(movement) => Some(movement.id),
-            Self::Destroy { id, .. } => Some(*id),
+            Self::Destroy { id, .. } | Self::LearnSkill { id, .. } => Some(*id),
             Self::Modify(modification) => Some(modification.id),
             Self::Create { .. }
-            | Self::LearnSkill { .. }
             | Self::SetZen(_)
             | Self::SetVaultZen(_)
             | Self::CheckVersion { .. }
@@ -88,14 +87,11 @@ fn validate_change(change: &InventoryChange, inventories: &[StoredInventory]) ->
                 return Err(InventoryRejection::InvalidChange);
             }
         }
-        InventoryChange::Destroy { id, at } => {
+        InventoryChange::Destroy { id, at } | InventoryChange::LearnSkill { id, at, .. } => {
             item_at(inventories, *at, *id)?;
         }
         InventoryChange::Modify(change) => {
             validate_modification(change, inventories)?;
-        }
-        InventoryChange::LearnSkill { character, .. } => {
-            unlocked(inventories, *character)?;
         }
         InventoryChange::SetZen(change) => {
             validate_balance(*change, inventories)?;
@@ -241,8 +237,9 @@ async fn write_change(
         InventoryChange::Modify(modification) => modify_item(connection, operation, modification).await?,
         InventoryChange::SetZen(balance) => set_zen(connection, *balance).await?,
         InventoryChange::SetVaultZen(change) => vault_zen::write(connection, change).await?,
-        InventoryChange::LearnSkill { character, skill } => {
-            skills::insert_skill(connection, *character, *skill).await?;
+        InventoryChange::LearnSkill { id, at, skill } => {
+            destroy_item(connection, operation, *id).await?;
+            skills::insert_skill(connection, at.character, *skill).await?;
         }
     }
     Ok(None)

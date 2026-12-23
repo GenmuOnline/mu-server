@@ -109,9 +109,10 @@ pub enum InventoryChange {
         at: ItemPosition,
     },
     Modify(ItemModification),
-    /// Saves a skill in a free place; the command destroys the item that teaches it.
+    /// Destroys the item that teaches a skill and saves the skill for the item's owner.
     LearnSkill {
-        character: CharacterId,
+        id: ItemId,
+        at: ItemPosition,
         skill: StoredSkill,
     },
     SetZen(ZenChange),
