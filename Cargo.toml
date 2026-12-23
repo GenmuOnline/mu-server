@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["apps/*", "crates/*", "tools/*", "tests/architecture"]
-exclude = ["docs"]
+exclude = ["docs", "tools/spot-editor"]
 
 [workspace.package]
 version = "0.1.0"
