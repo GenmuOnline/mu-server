@@ -8,8 +8,10 @@ use toml::Spanned;
 use crate::requirements::{self, ClassRecord};
 use crate::{ClassData, ContentError, FileError, Source};
 
-// Five bytes of header and count plus three per skill must fit a packet of 255 bytes.
-const MOST_PLACES: u8 = 83;
+// 1.02i keeps 20 places (F86); the client counts 64 and the message could carry 83.
+const MOST_PLACES: u8 = 20;
+// The client reads number 0 as an empty place.
+const EMPTY_PLACE: u8 = 0;
 
 /// The skills of a generation and how many a character can hold.
 #[derive(Debug, Default)]
@@ -38,6 +40,8 @@ struct SkillRecord {
     range: u8,
     classes: Vec<Spanned<ClassRecord>>,
     effect: EffectRecord,
+    #[serde(default)]
+    equipment_only: bool,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -64,6 +68,9 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
     let mut catalog = SkillCatalog::default();
     for entry in &file.skills {
         let skill = entry.get_ref().kind(&source, classes)?;
+        if skill.number == EMPTY_PLACE {
+            return Err(source.wrong(entry, "skill number 0 is an empty place to the client"));
+        }
         catalog
             .insert(skill)
             .map_err(|error| source.wrong(entry, error.to_string()))?;
@@ -82,7 +89,7 @@ impl SkillRecord {
             ag: self.ag,
             range: self.range,
             classes: requirements::resolve(source, classes, &self.classes)?,
-            equipment_only: false,
+            equipment_only: self.equipment_only,
             effect: match self.effect {
                 EffectRecord::Targeted => SkillEffect::Targeted,
                 EffectRecord::Area => SkillEffect::Area,

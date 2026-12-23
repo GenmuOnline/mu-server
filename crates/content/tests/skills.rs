@@ -5,6 +5,7 @@ use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_database};
 use game::ClassKey;
+use game::skills::SkillEffect;
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -47,21 +48,43 @@ fn error_after(file: &str, change: impl FnOnce(String) -> String) -> io::Result<
     })
 }
 
+// The D table's level, damage, mana, AG, reach, classes and effect.
 #[test]
-fn energy_ball_and_fire_ball_have_their_published_numbers() {
+fn the_loaded_skills_have_their_published_values() {
     let season = season().unwrap();
     let skill = |key| {
         let skill = season.skills().find(key).expect(key);
+        let classes: Vec<&str> = skill.classes.iter().map(|class| class.key.0.as_str()).collect();
         (
-            skill.number,
-            skill.required_level,
-            skill.damage,
-            skill.mana,
-            skill.range,
+            (skill.number, skill.required_level, skill.damage),
+            (skill.mana, skill.ag, skill.range),
+            classes,
+            (skill.effect, skill.equipment_only),
         )
     };
-    assert_eq!(skill("energy_ball"), (17, 2, 3, 1, 6));
-    assert_eq!(skill("fire_ball"), (4, 5, 8, 3, 6));
+    assert_eq!(
+        skill("energy_ball"),
+        (
+            (17, 2, 3),
+            (1, 0, 6),
+            vec!["dark_wizard"],
+            (SkillEffect::Targeted, false)
+        )
+    );
+    // MyDll also lets a Dark Lord keep Fire Ball, although the scroll refuses that class.
+    assert_eq!(
+        skill("fire_ball"),
+        (
+            (4, 5, 8),
+            (3, 0, 6),
+            vec!["dark_wizard", "magic_gladiator", "dark_lord"],
+            (SkillEffect::Targeted, false)
+        )
+    );
+    assert_eq!(
+        skill("triple_shot"),
+        ((24, 0, 0), (5, 0, 6), vec!["fairy_elf"], (SkillEffect::Area, true))
+    );
 }
 
 #[test]
@@ -122,9 +145,63 @@ fn a_class_cannot_start_with_a_missing_skill() {
 }
 
 #[test]
-fn places_the_skill_list_message_cannot_carry_are_rejected() {
-    let error = error_after("skills.toml", |text| text.replace("places = 20", "places = 84")).unwrap();
-    assert!(error.contains("skills.toml:") && error.contains("places"), "{error}");
+fn more_places_than_1_02i_keeps_are_rejected() {
+    let error = error_after("skills.toml", |text| text.replace("places = 20", "places = 21")).unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("places must not exceed 20"),
+        "{error}"
+    );
+}
+
+#[test]
+fn skill_number_zero_is_rejected_because_it_is_an_empty_place() {
+    let error = error_after("skills.toml", |text| text.replace("number = 4\n", "number = 0\n")).unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("skill number 0"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_class_cannot_start_with_a_skill_only_equipment_gives() {
+    let error = error_after("classes.toml", |text| {
+        text.replace(
+            "key = \"fairy_elf\"\n",
+            "key = \"fairy_elf\"\nstarting_skills = [\"triple_shot\"]\n",
+        )
+    })
+    .unwrap();
+    assert!(
+        error.contains("classes.toml:") && error.contains("only equipment gives \"triple_shot\""),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_repeated_starting_skill_is_named_as_repeated() {
+    let error = error_after("classes.toml", |text| {
+        text.replace("[\"energy_ball\"]", "[\"energy_ball\", \"energy_ball\"]")
+    })
+    .unwrap();
+    assert!(error.contains("starting skill \"energy_ball\" is repeated"), "{error}");
+}
+
+#[test]
+fn an_item_with_the_skill_option_must_name_its_skill() {
+    let error = error_after("items.toml", |text| text.replace("skill = \"triple_shot\"\n", "")).unwrap();
+    assert!(
+        error.contains("items.toml:") && error.contains("skill option and a skill"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_item_that_names_a_skill_must_offer_the_option() {
+    let error = error_after("items.toml", |text| text.replace("\"skill\", \"luck\"", "\"luck\"")).unwrap();
+    assert!(
+        error.contains("items.toml:") && error.contains("skill option and a skill"),
+        "{error}"
+    );
 }
 
 #[test]
