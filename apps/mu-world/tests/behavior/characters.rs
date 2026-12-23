@@ -276,6 +276,88 @@ async fn enter_with_rings(knight: &mut Player) {
     assert_eq!(inventory[22..], [13, 20, 16, 32, 0, 0, 0xd0, 0]);
 }
 
+const WARRIOR_RINGS: &str = "[[starter_grant]]\nenabled = true\nclasses = ['dark_lord']\n\
+    items = [{ item = 'ring_of_warrior_40' }, { item = 'ring_of_warrior_80' }]\n";
+
+// The second world takes the number of the killed one, so the wait for it must be short.
+const QUICK_TAKEOVER: &str = "[registry]\nrenew_seconds = 1\ntakeover_seconds = 2\n";
+
+async fn start_with_settings(pool: &PgPool, generation: &Generation, label: &str, settings: &str) -> Running {
+    generation.write(&format!("{label}.toml"), settings);
+    let path = generation.0.join(format!("{label}.toml"));
+    let source = generation.0.display().to_string();
+    start(pool, label, QUICK_TAKEOVER, |config| {
+        let bundled = concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1");
+        config.replace(bundled, &source).replace(
+            "[world]\n",
+            &format!("[world]\ncontent_settings = '{}'\n", path.display()),
+        )
+    })
+    .await
+}
+
+/// Returns the player and the equipment of the creation reply.
+async fn create_dark_lord(running: &Running, account_name: &str) -> (Player, Vec<u8>) {
+    let mut lord = Player::login(running, account_name, false).await;
+    create_character(&mut lord.client, account_name.as_bytes(), 4).await;
+    let reply = creation_result(&mut lord.client, 1).await;
+    let equipment = reply.as_bytes()[19..43].to_vec();
+    (lord, equipment)
+}
+
+async fn enter_as(player: &mut Player, character: &str) -> Vec<u8> {
+    player.select(character).await;
+    assert_eq!(&player.client.receive().await.as_bytes()[..4], &[0xc3, 52, 0xf3, 3]);
+    player.client.receive().await.as_bytes().to_vec()
+}
+
+async fn created_entries(pool: &PgPool, ids: &[String]) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM item_history_entries WHERE kind = 'created' AND item_id::text = ANY($1)")
+        .bind(ids)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn added_ids(pool: &PgPool, before: &[String]) -> Vec<String> {
+    let mut ids = item_ids(pool).await;
+    ids.retain(|id| !before.contains(id));
+    ids
+}
+
+#[sqlx::test]
+async fn muna_only_grants_rings_on_creation(pool: PgPool) {
+    account(&pool, "Plain").await;
+    account(&pool, "Scripted").await;
+    let generation = Generation::copy("muna-rings");
+    let welcome = include_str!("../../../../generations/season-1/scripts/welcome.luau");
+    generation.add_module("welcome", welcome);
+    let plain = start_with_settings(&pool, &generation, "rings-toml", WARRIOR_RINGS).await;
+    let (mut toml_lord, toml_equipment) = create_dark_lord(&plain, "Plain").await;
+    let toml_inventory = enter_as(&mut toml_lord, "Plain").await;
+    let before = item_ids(&pool).await;
+    drop((toml_lord, plain));
+
+    let muna = include_str!("../../../../config/muna.example.toml").replace("modules = []", "modules = ['welcome']");
+    let scripted = start_with_settings(&pool, &generation, "rings-muna", &muna).await;
+    let (mut lord, equipment) = create_dark_lord(&scripted, "Scripted").await;
+    let original = added_ids(&pool, &before).await;
+    assert_eq!((original.len(), created_entries(&pool, &original).await), (4, 4));
+
+    delete(&mut lord.client, b"Scripted", b"1234567", 1).await;
+    let restored = database_of(&pool).await.restore_character("Scripted", 5).await.unwrap();
+    assert!(matches!(restored, storage::Restoration::Restored(_)), "{restored:?}");
+
+    let inventory = enter_as(&mut lord, "Scripted").await;
+    assert_eq!((equipment, &inventory), (toml_equipment, &toml_inventory));
+    assert_eq!(inventory[22..30], [12, 20, 8, 31, 0, 0, 0xd0, 0]);
+    assert_eq!(inventory[30..], [13, 20, 16, 32, 0, 0, 0xd0, 0]);
+    drop(lord);
+    let mut returning = Player::login(&scripted, "Scripted", false).await;
+    assert_eq!(enter_as(&mut returning, "Scripted").await, inventory);
+    assert_eq!(added_ids(&pool, &before).await, original);
+}
+
 #[sqlx::test]
 async fn a_new_knight_equips_the_same_axe_on_entry_and_reconnection(pool: PgPool) {
     account(&pool, "Player").await;
@@ -610,6 +692,11 @@ impl Generation {
         let (before, after) = original.split_once(key).expect("the generation has a Dark Lord");
         let updated = format!("{before}{key}\nneeds_a_character_of_level = {level}{after}");
         fs::write(classes, updated).unwrap();
+    }
+
+    fn add_module(&self, name: &str, source: &str) {
+        fs::create_dir_all(self.0.join("scripts")).unwrap();
+        self.write(&format!("scripts/{name}.luau"), source);
     }
 
     pub(super) fn write(&self, file: &str, text: &str) {
