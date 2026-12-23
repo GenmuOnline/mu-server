@@ -714,6 +714,56 @@ fn a_reserve_that_may_turn_common_holds_up_to_the_common_durability() {
 }
 
 #[test]
+fn a_death_without_extras_pays_the_ordinary_pile() {
+    let death = Death::default();
+    for face in [0, 2] {
+        let zen = without_item(&death, &[(20, 9), (400, face)]);
+        let amounts = death.prices(&zen, 24);
+        assert_eq!(amounts.ordinary, NonZeroU32::new(31).map(Ok));
+        assert_eq!(amounts.extra, None);
+    }
+}
+
+#[test]
+fn the_excellent_route_takes_its_skill_and_luck_odds_from_the_rules() {
+    let death = Death {
+        numbers: LootNumbers {
+            excellent_options: OptionOdds {
+                skill_below: 0,
+                luck_below: 100,
+            },
+            ..numbers()
+        },
+        ..Death::default()
+    };
+    let script = [
+        (60, 1),
+        (1, 0),
+        (100, 0),
+        (100, 99),
+        (3, 0),
+        (100, 0),
+        (6, 0),
+        (100, 32),
+        (100, 0),
+        (100, 99),
+        (400, 0),
+    ];
+    let item = death.rolls(&script).item.unwrap();
+    let expected = BTreeMap::from([(OptionKind::Luck, 1), (OptionKind::Excellent, 1)]);
+    assert_eq!(item.options, expected);
+}
+
+#[test]
+fn a_threshold_past_every_face_lets_the_highest_one_through() {
+    let death = Death {
+        chance: f64::MAX,
+        ..Death::default()
+    };
+    death.gives_an_item(99);
+}
+
+#[test]
 fn the_weights_of_a_list_must_fit_one_roll() {
     let weighing = |weight| LootCandidate {
         weight: NonZeroU32::new(weight).unwrap(),

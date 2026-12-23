@@ -100,6 +100,15 @@ fn the_rate_is_applied_once_and_truncated() {
 }
 
 #[test]
+fn zen_ignores_the_experience_rate() {
+    for experience in [1.5, 5.0] {
+        let rates = KillRates::new(experience, 1.0, 2500.0).unwrap();
+        let zen = zen_amount(&BOTH, &individual(&[3]), rates, &rules(7.0), decimal(0.0));
+        pays(zen, 7_507, 7_500);
+    }
+}
+
+#[test]
 fn a_party_pays_over_the_common_total() {
     pays(amounts(&party(24, &[14, 14]), 1.0, 0.0, 7.0), 31, 24);
 }
