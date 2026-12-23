@@ -428,13 +428,17 @@ En ese instante `World` copia en `Kill.rates` las tasas vigentes de tipo `game::
 
 **Archivos.** `crates/game/src/recovery.rs`. `protocols/custom-1.02.09/game/{mana.toml,use-item.toml}`. `crates/storage/src/items/consume.rs` y `.sqlx/`. `generations/season-1/content/{npcs.toml,shops.toml}`.
 
-**Interfaz.** `GameRules.recovery` lleva los porcentajes e intervalos de vida, maná y AG de la evidencia. `World::use_item(player, slot, now) -> Result<ItemUse, UseRefusal>`. `Database::consume_item` descuenta una unidad o destruye el ítem con su entrada de historial.
+**Interfaz.** `GameRules.recovery` lleva los porcentajes e intervalos de vida, maná y AG de la evidencia. El mundo valida el uso y espera que se confirme el consumo antes de aplicar el efecto. La última unidad se destruye con `InventoryOperation::spend_last_unit`.
 
-- [ ] Con un reloj controlado, la vida, el maná y el AG suben en los instantes y cantidades de la evidencia, dentro y fuera de zona segura, y nunca pasan el máximo.
-- [ ] Una poción de vida cura lo que dice la evidencia para su tipo y el nivel del jugador. La última unidad destruye el ítem en el momento y queda en el historial. Las unidades restantes viajan con el guardado periódico.
-- [ ] Usar una casilla vacía, un ítem que no se usa o una poción estando muerto se rechaza sin cambios. Un corte entre el uso y la confirmación no cura dos veces ni destruye dos pociones.
-- [ ] La elfa gasta una flecha por disparo. Sin flechas, el disparo se rechaza.
-- [ ] Las vendedoras de pociones de Lorencia y Noria entran como datos, con la tienda de la etapa 3. Los guardias llegan con la pelea entre jugadores.
+- [x] Con un reloj controlado, la vida, el maná y el AG suben en los instantes y cantidades de la evidencia, dentro y fuera de zona segura, y nunca pasan el máximo.
+- [x] Una poción de vida cura lo que dice la evidencia para su tipo y el nivel del jugador. La última unidad destruye el ítem en el momento y queda en el historial. El consumo de cada unidad se guarda antes de curar.
+- [x] Usar una casilla vacía, un ítem que no se usa o una poción estando muerto se rechaza sin cambios. Un corte entre el uso y la confirmación no cura dos veces ni destruye dos pociones.
+- [x] La elfa gasta una flecha por disparo. Sin flechas, el disparo se rechaza.
+- [x] Las vendedoras de pociones de Lorencia y Noria entran como datos, con la tienda de la etapa 3. Los guardias llegan con la pelea entre jugadores.
+
+**Tiendas.** Los datos de `MuServer-1.7z` aportan las ofertas de la tabernera de Lorencia, la vendedora de pociones de Lorencia y Eo en Noria. La tabernera ocupa (123, 133). La celda (123, 135) del archivo está bloqueada en el terreno de esta generación.
+
+**Flechas.** Hay que ver al monstruo vivo antes de gastar la unidad. Si muere mientras se confirma el gasto, la flecha ya consumida no puede dañar al que reaparezca con el mismo índice.
 
 ### 12. Morir y reaparecer
 
