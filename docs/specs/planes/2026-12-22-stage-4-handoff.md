@@ -1,0 +1,140 @@
+# Relevo de la etapa 4 · Combate
+
+**Corte del 23 de diciembre de 2026.** En [el commit `6178fd0` de `main`](https://github.com/GenmuOnline/mu-server/commit/6178fd0b4c49483f2d993859f0787372089e6057) están resueltas las tareas 1 a 3 de las 39 del [plan de combate](2026-12-22-etapa-4-combate.md). La tarea 4 tiene un [PR de catálogos](https://github.com/GenmuOnline/mu-server/pull/168) y un [ajuste de las áreas de nacimiento][areas]. Todavía falta colocar los monstruos en el mundo y hacerlos caminar.
+
+## Por dónde seguir
+
+1. Revisar primero [#168](https://github.com/GenmuOnline/mu-server/pull/168) y después el [ajuste que depende de él][areas]. El primero conserva los datos de D y la orientación. El segundo aplica los extremos inclusivos y el terreno de OpenMU al catálogo.
+2. En la tarea 5, usar el mismo criterio de terreno y límites para sortear las ubicaciones y validarlas. Conservar las 931 plazas, probar las altas y bajas de la vista y verificar el byte de orientación en `C2 13`.
+3. En la tarea 6, separar el avance de un camino de las decisiones nuevas. Comprobar que una simulación con el mismo dado, reloj y órdenes produce los mismos hechos. Después toca la primera [revisión de tramo](2026-12-22-etapa-4-combate.md#revisiones-por-tramos).
+4. Alinear cada bloque restante con las [correcciones al plan](../evidencia/etapa-4.md#correcciones-al-plan) antes de programarlo. Las líneas de ese índice corresponden a una versión anterior del plan. Buscar por tarea y por regla de evidencia.
+
+Antes de trabajar, leer [AGENTS.md](../../../AGENTS.md) y el [índice](../README.md), y comprobar el estado actual de la rama y los PR. Mantener una tarea por PR y hacer una revisión adversarial antes de presentar cada uno. Solo fusionar por pedido expreso de Emanuel.
+
+## Dos decisiones de Emanuel para la tarea 4
+
+**Catálogos del mundo jugable, 22 de diciembre de 2026.** Usar por ahora `Monster.txt` y `MonsterSetBase.txt` del repack extraído, identificado como **D** en la [procedencia de los datos](../evidencia/etapa-4.md#procedencia-de-los-datos). Esta elección abarca los monstruos y las apariciones de Lorencia y Noria. Los ítems y las habilidades se resolverán por separado.
+
+La referencia histórica sigue siendo el proceso que atendió la captura C. La [reconstrucción de la carga inicial](../evidencia/etapa-4.md#contraste-de-instalaciones) de D coincide en 27 de 27 pares de clave y tipo. La de la VM coincide en 0 de 27. Esos pares admiten más de un orden de filas y no identifican los archivos efectivos de C.
+
+**Orientación de nacimiento, 22 de diciembre de 2026.** Conservar `FE` al importar el valor −2. En cada anuncio de aparición `C2 13` (P01) enviar `E0` mientras el monstruo conserve esa orientación. Cuando cambie de dirección, enviar la nueva. Mantener separada la orientación de nacimiento de las [ocho direcciones de movimiento](../../../crates/game/src/cell.rs#L75-L92). Convertirla a 6 al cargar produciría `60` desde el primer anuncio.
+
+### Cómo comprobar la orientación
+
+- **Entrada.** Las [filas 295 a 303 del repack][filas] tienen 15 altas cada una. La 295 usa −1 (`FF`) y consume 15 sorteos de dirección. Las otras ocho usan −2 (`FE`) y producen 120 orientaciones fijas sin tirar ese dado.
+- **GameServer.** El [lector][lector] acepta el signo. El [cargador][carga] guarda un byte y solo sortea con `FF`. Al [replicar][replica] copia los demás valores. La [instalación][instala] guarda la dirección y el [anuncio][anuncia] la desplaza cuatro bits a la izquierda en un byte. De `FE` queda `E0` en la posición +10 del registro.
+- **MyDll y cliente.** La [conversión][convierte] copia ese byte a +12. El [lector de `main.exe`][cliente] toma los cuatro bits altos y guarda el ángulo. Para el modelo ordinario, `(14 − 1) × 45° = 585°`. Enviar `60` daría `(6 − 1) × 45° = 225°`. Los valores difieren en una vuelta. Según la [selección del modelo][modelos] y su [tabla][tabla], ninguno de los tipos 0, 4, 5, 9, 14, 28, 31 y 32 pasa por el [caso especial de modelo `0x1B5`][especial]. Esta verificación fue estática. No se comprobó el resultado en pantalla.
+- **Prueba propuesta para 5 y 6.** Dar de alta a un Bull Fighter de la fila 300 ante un jugador. Comprobar `E0` en +12. Repetir ante otro observador después de [preparar un camino][camino] y antes del primer paso. Forzar el primer [paso][paso] hacia el este (dirección 3) y comprobar `30` en el próximo anuncio. Al preparar el camino, el original vuelve a guardar los cuatro bits bajos de `FE` como `0E`. Ese valor sigue dando `E0` en P01.
+
+## Comprobaciones del importador
+
+Para interpretar los resultados, distinguir la reconstrucción histórica del criterio que se eligió para el mundo jugable.
+
+| Caso | Qué comprobar |
+|---|---|
+| Población ordinaria | Contar solo la sección 1 de D para estos dos mapas. Sumando las [nueve filas de quince altas][filas] a las demás de [Lorencia][lorencia] y [Noria][noria] se obtienen **516 y 415** altas ordinarias, respectivamente. Verificar también los subtotales por tipo de F02. |
+| Dorados | El [alcance del plan](2026-12-22-etapa-4-combate.md#orden-y-alcance) los reserva para la etapa 5. La [sección 3][dorados] añade 25 altas en Lorencia y 3 en Noria. Las 25 de Lorencia empiezan inactivas en el [GameServer][activacion]. El tipo 43 de Noria queda fuera de ese filtro. Mantener separadas las 28 del total ordinario y documentar la diferencia de esas tres al implementar. |
+| Lectura de datos | La [fila 54 del catálogo][goblin] contiene el byte `B0` en el nombre del Goblin. Leer el archivo como UTF-8 estricto falla. Conservar una prueba con esa fila. El [Red Dragon][dragon] de la fila de aparición 329 tiene 9.999.999 de vida y daño 99.999–200.000 en el archivo. Verificar que los campos admitan esos valores. |
+| Área de nacimiento | En el área del Hound de [D:326][lorencia], el [selector de F128][posicion] admite 17.990 de 20.038 celdas. Con extremos inclusivos hay 18.266 de 20.358 celdas válidas. Probar puntos en pared y zona segura y el `02` de [Noria](../../../generations/season-1/content/maps/noria.cells#L44) en (63,43). |
+| Ejes y azar | El original reduce cada intervalo invertido a un punto. En el mundo jugable conservar los extremos de D:298 y D:299 y ordenarlos al usarlos. Separar la validación del área de los intentos de ubicación. Con 100 pares fallidos al arrancar, informar y omitir el alta. Al reaparecer, mantener el reintento de [F09](../evidencia/etapa-4.md#nacimiento-y-reserva-de-celdas). |
+
+## Criterio para las tareas 5 y 6
+
+**Decisión de Emanuel, 23 de diciembre de 2026.** Seguir a OpenMU en estos tres puntos. Los datos siguen siendo los del repack y se conserva la decisión sobre `FE`.
+
+- **Nacimiento.** [Sortear dentro del área][limites] con los dos extremos incluidos. En ocho grupos de 15 hay cuatro celdas posibles por grupo. El Elite Bull Fighter tiene 68 por el intervalo de Y entre 94 y 127. Se permiten coincidencias.
+- **Ocupación.** El [caminante][caminante] consulta el [terreno fijo][terreno]. No reservar celdas por actor. Cuando uno se va, los demás conservan sus posiciones y la transitabilidad queda igual.
+- **Fuera de vista.** Al salir el último observador, [pausar las decisiones][pausa]. El [camino activo][pasos] puede terminar y la [reaparición][reaparece] sigue contando. Probar una primera visita tras 60 s sin jugadores y una salida a mitad del recorrido.
+
+## Decisiones que siguen abiertas
+
+| Antes de | Qué falta acordar con Emanuel |
+|---|---|
+| 14 y 18 · Zen | Elegir la [base de grupo y la cantidad de montones](2026-12-22-etapa-4-combate.md#qué-aprueba-este-plan). Con tasa 1 y sin bono, el total común de 24 deja 31 y la parte de 14 del rematador deja 21. Los ensayos proponen el total común y un montón ordinario. El original puede agregar cuatro montones incluso si cayó un ítem. |
+| 15 · Nivel y VIP | Elegir la regla de puntos tras el nivel 220 y los importes de los bonos por paquete. El bono fijo de XP configurable está confirmado. |
+| 15b · Recarga | Emanuel pidió una orden que incluya los scripts de MUna. El [plan][decisiones] también da por decidida la publicación conjunta de tasas y módulos sin vigilancia automática. La [evidencia](../evidencia/etapa-4.md#tasas-y-reglas-con-jugadores-en-línea) la identifica como propuesta. Aclarar el alcance antes de implementarla. |
+| 23 · Área | Emanuel pidió por ahora habilidades de área sin tope por blanco. [La tarea 23][area] aún lo exige. Revisar por separado el anuncio previo, los límites de la serie y los blancos repetidos con [la evidencia][evidencia-area]. |
+| 27 · XP de grupo | Emanuel pidió comparar el original con OpenMU. El [plan][decisiones] da por aprobadas reglas que [la evidencia][grupo] deja como propuestas. Confirmar si cuentan los muertos conectados a menos de 10 celdas, qué conserva el desconectado durante 60 s y qué porcentajes y combinaciones de clases se usan. |
+| 33 y 34 · Reputación y guardias | Resolver `PKTIME` (1 en D, 10 en la VM). Los [ocho guardias de tipo 249][guardias] que exige la tarea 34 son de la VM. D no los trae en Lorencia. Decidir cómo incorporarlos o ajustar la prueba. |
+| 35 · Velocidad | La [prueba del plan](2026-12-22-etapa-4-combate.md#35-controlar-velocidad-y-alcance) exige desconectar a la tercera falta. La [propuesta del coordinador](https://github.com/GenmuOnline/mu-server/blob/6178fd0b4c49483f2d993859f0787372089e6057/docs/specs/evidencia/etapa-4.md#L644) conserva la conexión y registra los excesos sostenidos. Definir la respuesta y las tolerancias teniendo en cuenta los clientes de más de 30 FPS. |
+| 37 · Paridad | Elegir las versiones de referencia y las diferencias admitidas. Separar un banco histórico de otro jugable sigue siendo [una propuesta](../evidencia/etapa-4.md#propuestas-del-coordinador). |
+
+## Qué está integrado y qué queda por alinear
+
+El [plan aprobado](2026-12-22-etapa-4-combate.md#decisiones) incluye PvP, penalidades por muerte, datos convertidos, bonos fijos de VIP e invocaciones de la elfa. El duelo queda para otra etapa. Al actualizar el plan, distinguir lo pedido por Emanuel, el comportamiento observado y las propuestas de implementación.
+
+En `6178fd0` siguen sin marcar las diez casillas del [bloque A](2026-12-22-etapa-4-combate.md#a-referencia-y-base), aunque los PR de las tareas 1 a 3 ya se integraron. Al actualizar el plan, contrastar cada casilla con la evidencia y las pruebas antes de marcarla. La [prueba del dado](../../../apps/mu-world/src/dice.rs#L49-L60), por ejemplo, incluye también 100 caras. La repetición de la simulación sigue prevista para la tarea 6.
+
+| Ya integrado en `6178fd0` | Resultado |
+|---|---|
+| [#158][pr158] y [#163][pr163] | Tarea 1. Evidencia, reglas y discrepancias con el plan. |
+| [#157][pr157], [#160][pr160] y [#162][pr162] | Tarea 2. La simulación recibe el azar como dato. Las pruebas controlan las dependencias y los errores al obtener la semilla. |
+| [#159][pr159] y [#164][pr164] | Tarea 3. Perfil de juego, tasas, control de plazos y diagnóstico de errores. En el [perfil inicial](../../../generations/season-1/profiles/repack-1.02i.toml) rigen XP ×1000, umbral común 30 y Zen ×2500 independiente. Con `ItemRate = 130` pasan 30 de 130. |
+| [#161][pr161] y [#165][pr165] | El plan suma 15a y 15b para preparar y recargar las reglas, y actualiza las tareas 4 a 6. El código de esas tareas sigue pendiente. |
+| [#167][pr167] | Cada lanzamiento de prueba de `mu-world` reserva su propio directorio. |
+
+Revisar el resto en PR separados por bloque, con la fila de evidencia que respalda cada cambio. Empezar por C (7–13), después D y E (14–19, incluidas 15a y 15b), F (20–25), G y H (26–34) e I (35–37). Estos casos orientan las primeras correcciones.
+
+- **C.** Con puntería 42 y esquive 6, [F21 y F22][golpe] usan `(2 × r) % 42`. El dado bruto 2 falla y 3 acierta. Los dados 5 y 6 aciertan ambos. Para vista 5, F05 elige a distancia 4 y excluye 5. En desgaste conservar la transición explícita `250 → 251 → 252 → 253 → 254 → 255 → 0`.
+- **15a.** Conservar las dos validaciones de plazos del botín. Validar [cada plazo declarado](../../../crates/content/src/profile/loot.rs#L277-L313) contra el reloj y exigir una vida positiva, incluso si otra capa la reemplaza. [Al resolver las capas](../../../crates/content/src/profile/loot.rs#L328-L341) se compara la prioridad con la vida y el acceso efectivos. Probar un perfil de grupo con 30 s de prioridad y 20 s de vida. Si el mundo eleva la vida a 60 s, debe aceptarse el resultado de 30/60 s. Si el perfil declara [vida de 0 s](../../../apps/mu-world/src/config/startup_tests/game_profile/loot.rs#L135-L142), debe rechazarse aunque el mundo la reemplace.
+- **15b.** Precisar a qué cambios se refiere [«retener todo»][reinicio] antes de implementar `reload`. En los [ejemplos del plan][recargas], cambiar el límite de conexiones por dirección permite aplicar la nueva tasa de XP y deja el límite para el reinicio. Si cambia un modo de `/move`, tanto el modo como la tasa de XP esperan al reinicio. Distinguir ambos casos del rechazo por un alias en conflicto con el baúl. Comprobar en cada caso la tasa y la fórmula vigentes y el aviso que recibe el operador.
+- **17 y 18.** La [validación de ítems](../../../crates/game/src/items.rs#L331-L338) distingue grupo, número y nivel. [Tres anillos](../../../generations/season-1/content/items.toml#L116-L138) comparten el par (13,20). Revisar la unicidad de la tarea 17. En 18 separar el umbral de referencia 70 del [umbral de ensayo 40](stage-4-monster-rewards.md#recarga-de-tasas) y corregir la prueba de opciones comunes según [F80][opciones]. Primero se sortea habilidad (`< 6`) y después suerte (`< 4`).
+- **Tarea 19.** Conservar el retiro exacto en un paso y respetar una recogida ya reservada. El equipo tiene 30 s de prioridad y 60 s de vida. Los plazos propios del Zen, 0 y 30 s, se agregan en esa tarea.
+
+## Controles y fallos intermitentes
+
+El [CI de `main` en `6178fd0`][ci] pasó, incluidos el saludo de `mu-login` y las pruebas de `mu-world` sin ofuscación. Comprobar el CI del PR y la ejecución posterior en `main` por separado. En la máquina compartida conviene correr una sola verificación completa a la vez y registrar los fallos aunque pasen al repetir.
+
+- **Mundos de prueba.** [El lanzador](../../../apps/mu-world/tests/behavior/program.rs#L57-L112) resuelve la colisión de directorios con la misma etiqueta. Queda sin determinar la causa del vencimiento aislado de `trade::a_full_receiving_backpack_rejects_trade_without_moving_items`. Si se repite, recoger la salida del hijo y los tiempos de escucha y anuncio. La [elección del puerto](../../../apps/mu-world/tests/behavior/support.rs#L12-L17) no garantiza que siga libre al arrancar.
+- **Saludo de login.** En `fcd369b`, [el primer intento][fallo] venció leyendo el saludo antes de elegir un mundo lleno. [El reintento][reintento] pasó en el mismo commit. Registrar los tiempos de [preparación y comienzo del servicio](../../../apps/mu-login/src/program.rs#L81-L146) si se repite. No se estableció la causa.
+- **Mejoras de pruebas para otro PR.** En el [lanzador](../../../apps/mu-world/tests/behavior/program.rs#L223-L253), acotar la espera del hijo y probar exactamente 64 colisiones con el candidato 65 libre. La subcadena `64 attempts` también coincide con `164 attempts`. Asegurar la limpieza del directorio desde [la reserva](../../../apps/mu-world/tests/behavior/program.rs#L87-L117), incluso si falla la preparación.
+
+[filas]: https://github.com/EmaNLJN/mu-online-reverse-lab/blob/5894d34f5d0ac75c6717aa1c23feb389774ca004/analysis/mydll/evidence/new-packages/server-extracted/Muserver%201.2i%202020/Muserver/data/MonsterSetBase.txt#L295-L303
+[lorencia]: https://github.com/EmaNLJN/mu-online-reverse-lab/blob/5894d34f5d0ac75c6717aa1c23feb389774ca004/analysis/mydll/evidence/new-packages/server-extracted/Muserver%201.2i%202020/Muserver/data/MonsterSetBase.txt#L320-L329
+[noria]: https://github.com/EmaNLJN/mu-online-reverse-lab/blob/5894d34f5d0ac75c6717aa1c23feb389774ca004/analysis/mydll/evidence/new-packages/server-extracted/Muserver%201.2i%202020/Muserver/data/MonsterSetBase.txt#L343-L349
+[dorados]: https://github.com/EmaNLJN/mu-online-reverse-lab/blob/5894d34f5d0ac75c6717aa1c23feb389774ca004/analysis/mydll/evidence/new-packages/server-extracted/Muserver%201.2i%202020/Muserver/data/MonsterSetBase.txt#L2716-L2726
+[goblin]: https://github.com/EmaNLJN/mu-online-reverse-lab/blob/5894d34f5d0ac75c6717aa1c23feb389774ca004/analysis/mydll/evidence/new-packages/server-extracted/Muserver%201.2i%202020/Muserver/data/Monster.txt#L54
+[dragon]: https://github.com/EmaNLJN/mu-online-reverse-lab/blob/5894d34f5d0ac75c6717aa1c23feb389774ca004/analysis/mydll/evidence/new-packages/server-extracted/Muserver%201.2i%202020/Muserver/data/Monster.txt#L191
+[lector]: https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/ghidra/out/all/0040d790.c#L74-L98
+[carga]: https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/ghidra/out/all/0040cfd0.c#L76-L86
+[replica]: https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/ghidra/out/all/0040cfd0.c#L116-L127
+[instala]: https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/ghidra/out/all/0045e2e0.c#L15-L41
+[anuncia]: https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/ghidra/out/all/004758b0.c#L290-L309
+[convierte]: https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/mydll-gameserver/decompilacion-completa/static/pseudo/0x10007b6e.c#L55-L68
+[cliente]: https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/client-research/mainexe-vmxp-c32bbd5f/decompiled/functions/004c9c60_FUN_004c9c60.c#L26-L49
+[modelos]: https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/client-research/mainexe-vmxp-c32bbd5f/decompiled/functions/005141e0_FUN_005141e0.c#L22-L56
+[tabla]: https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/client-research/mainexe-vmxp-c32bbd5f/decompiled/functions/005141e0_FUN_005141e0.asm#L154-L160
+[especial]: https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/client-research/mainexe-vmxp-c32bbd5f/decompiled/functions/00430c90_FUN_00430c90.c#L365-L375
+[camino]: https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/ghidra/out/all/004077d0.c#L38-L77
+[paso]: https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/ghidra/out/all/00459e80.c#L39-L49
+[activacion]: https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/ghidra/out/all/0045e6c0.c#L75-L84
+[posicion]: https://github.com/EmaNLJN/mu-server-repack-research-102i/blob/7253ea15389320b68883d2711b1ee4d78a7ef161/gameserver/ghidra/out/all/0040cbb0.c#L21-L54
+[decisiones]: https://github.com/GenmuOnline/mu-server/blob/6178fd0b4c49483f2d993859f0787372089e6057/docs/specs/planes/2026-12-22-etapa-4-combate.md#L83-L85
+[reinicio]: https://github.com/GenmuOnline/mu-server/blob/6178fd0b4c49483f2d993859f0787372089e6057/docs/specs/planes/2026-12-22-etapa-4-combate.md#L515-L525
+[recargas]: https://github.com/GenmuOnline/mu-server/blob/6178fd0b4c49483f2d993859f0787372089e6057/docs/specs/planes/2026-12-22-etapa-4-combate.md#L582-L594
+[area]: https://github.com/GenmuOnline/mu-server/blob/6178fd0b4c49483f2d993859f0787372089e6057/docs/specs/planes/2026-12-22-etapa-4-combate.md#L725-L729
+[evidencia-area]: https://github.com/GenmuOnline/mu-server/blob/6178fd0b4c49483f2d993859f0787372089e6057/docs/specs/evidencia/etapa-4.md#L632
+[grupo]: https://github.com/GenmuOnline/mu-server/blob/6178fd0b4c49483f2d993859f0787372089e6057/docs/specs/evidencia/etapa-4.md#L636
+[guardias]: https://github.com/GenmuOnline/mu-server/blob/6178fd0b4c49483f2d993859f0787372089e6057/docs/specs/evidencia/etapa-4.md#L643
+[golpe]: https://github.com/GenmuOnline/mu-server/blob/6178fd0b4c49483f2d993859f0787372089e6057/docs/specs/evidencia/etapa-4.md#L281-L282
+[opciones]: https://github.com/GenmuOnline/mu-server/blob/6178fd0b4c49483f2d993859f0787372089e6057/docs/specs/evidencia/etapa-4.md#L408
+[ci]: https://github.com/GenmuOnline/mu-server/actions/runs/51181874664
+[fallo]: https://github.com/GenmuOnline/mu-server/actions/runs/51137802837/job/157925287696#step:14:29
+[reintento]: https://github.com/GenmuOnline/mu-server/actions/runs/51137802837/job/157934904639#step:14:15
+[pr157]: https://github.com/GenmuOnline/mu-server/pull/157
+[pr158]: https://github.com/GenmuOnline/mu-server/pull/158
+[pr159]: https://github.com/GenmuOnline/mu-server/pull/159
+[pr160]: https://github.com/GenmuOnline/mu-server/pull/160
+[pr161]: https://github.com/GenmuOnline/mu-server/pull/161
+[pr162]: https://github.com/GenmuOnline/mu-server/pull/162
+[pr163]: https://github.com/GenmuOnline/mu-server/pull/163
+[pr164]: https://github.com/GenmuOnline/mu-server/pull/164
+[pr165]: https://github.com/GenmuOnline/mu-server/pull/165
+[pr167]: https://github.com/GenmuOnline/mu-server/pull/167
+[areas]: https://github.com/GenmuOnline/mu-server/blob/0b4648a610f1d18e8e0c6c5116006eb6534abc13/docs/specs/planes/2026-12-22-etapa-4-combate.md#L264-L276
+[limites]: https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/NPC/NonPlayerCharacter.cs#L263-L287
+[caminante]: https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/NPC/Monster.cs#L143-L159
+[terreno]: https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/GameMapTerrain.cs#L364-L378
+[pausa]: https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/NPC/Monster.cs#L307-L318
+[pasos]: https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/Walker.cs#L456-L481
+[reaparece]: https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/NPC/AttackableNpcBase.cs#L336-L350
