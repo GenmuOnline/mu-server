@@ -41,6 +41,8 @@ pub enum ProfileProblem {
     },
     #[error("class {0:?} has no class number in {NAME}")]
     Class(String),
+    #[error("class {0:?} has no [class.combat] table")]
+    Combat(String),
     #[error(
         "class {class:?} has invalid starting equipment{settings}: {reason}",
         settings = .settings.as_ref().map(|path| format!(" with world settings {}", diagnostic_path(path))).unwrap_or_default()
@@ -92,6 +94,7 @@ impl Config {
             });
         }
         self.check_generation(&generation, path)?;
+        check_combat_data(&generation, path)?;
         Ok(generation)
     }
 
@@ -152,4 +155,15 @@ impl Config {
         }
         Ok(())
     }
+}
+
+/// A class without combat coefficients could enter but never have attributes.
+fn check_combat_data(generation: &Generation, path: &Path) -> Result<(), GenerationError> {
+    let missing = generation.classes.iter().find(|class| class.combat.is_none());
+    missing.map_or(Ok(()), |class| {
+        Err(GenerationError::Incompatible {
+            path: path.join("content/classes.toml"),
+            problem: ProfileProblem::Combat(class.key.0.clone()),
+        })
+    })
 }

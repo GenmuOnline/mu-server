@@ -458,6 +458,14 @@ mana_per_level = 3.0
 health_per_vitality = 4.0
 mana_per_energy = 5.0
 bp_weights = [0, 100, 0, 0, 0]
+[class.combat]
+damage_uses_agility = false
+damage_divisors = [7, 4]
+defense_agility_divisor = 3
+dodge_agility_divisor = 3
+attack_speed_agility_divisor = 15
+magic_speed_agility_divisor = 20
+dual_wield_percent = 55
 "#,
     );
     generation.write(

@@ -1,7 +1,7 @@
-use game::ClassKey;
 use game::inventory::equipment::EquipmentItem;
 use game::inventory::movement::{ItemMove, PositionedItem, plan_item_move};
 use game::inventory::{CharacterSlot, Inventory};
+use game::{ClassKey, CombatAttributes, PlayerId};
 use protocol::profiles::custom_1_02_09::game::{MoveItem, MoveItemResult};
 use runtime::{CloseReason, Flow};
 use storage::{
@@ -13,6 +13,7 @@ use tracing::warn;
 use super::{Played, Playing, Presence, PresenceSession, ToWorld, database_deadline};
 use crate::character_inventory::{CharacterInventory, wearer};
 use crate::profile::items::{Item, appearance_equipment, inventory_bytes, shown_equipment};
+use crate::world_thread::EquipmentChange;
 
 struct DropPlan {
     change: storage::ItemMove,
@@ -265,16 +266,10 @@ impl Presence {
         previous: &CharacterInventory,
         latest: &CharacterInventory,
     ) -> Option<()> {
-        let before = previous.equipment().ok()?;
-        let after = latest.equipment().ok()?;
-        let mut changes = Vec::new();
-        for (slot, (old, new)) in (0..12).zip(before.into_iter().zip(after)) {
-            let piece = shown_equipment(slot, new).ok()?;
-            if shown_equipment(slot, old).ok()? != piece {
-                changes.push(piece);
-            }
+        match equipment_refresh(played, previous, latest)? {
+            Some(change) => self.send_equipment(played.player, change),
+            None => Some(()),
         }
-        self.show_pieces(played, &after, changes)
     }
 
     fn show_changes(&self, played: &Played, state: &CharacterInventory, change: storage::ItemMove) -> Option<()> {
@@ -285,28 +280,58 @@ impl Presence {
                 changes.push(shown_equipment(index, equipped[usize::from(index)]).ok()?);
             }
         }
-        self.show_pieces(played, &equipped, changes)
+        if changes.is_empty() {
+            return Some(());
+        }
+        let attributes = combat_attributes(played, state)?;
+        self.send_equipment(played.player, equipment_change(&equipped, changes, attributes)?)
     }
 
-    fn show_pieces(
-        &self,
-        played: &Played,
-        equipped: &crate::profile::items::Equipment<'_>,
-        changes: Vec<[u8; 7]>,
-    ) -> Option<()> {
-        if !changes.is_empty() {
-            let equipment = appearance_equipment(equipped).ok()?;
-            self.0
-                .world
-                .send(ToWorld::EquipmentChanged {
-                    player: played.player,
-                    equipment,
-                    changes,
-                })
-                .ok()?;
-        }
-        Some(())
+    pub(super) fn send_equipment(&self, player: PlayerId, change: EquipmentChange) -> Option<()> {
+        self.0.world.send(ToWorld::EquipmentChanged { player, change }).ok()
     }
+}
+
+/// What the world has to be told about a reloaded inventory; `Some(None)` means nothing changed.
+pub(super) fn equipment_refresh(
+    played: &Played,
+    previous: &CharacterInventory,
+    latest: &CharacterInventory,
+) -> Option<Option<EquipmentChange>> {
+    let before = previous.equipment().ok()?;
+    let after = latest.equipment().ok()?;
+    let mut changes = Vec::new();
+    for (slot, (old, new)) in (0..12).zip(before.into_iter().zip(after)) {
+        let piece = shown_equipment(slot, new).ok()?;
+        if shown_equipment(slot, old).ok()? != piece {
+            changes.push(piece);
+        }
+    }
+    let attributes = combat_attributes(played, latest)?;
+    // Rings, options and wear can change the values without changing the looks.
+    if changes.is_empty() && combat_attributes(played, previous)? == attributes {
+        return Some(None);
+    }
+    equipment_change(&after, changes, attributes).map(Some)
+}
+
+fn equipment_change(
+    equipped: &crate::profile::items::Equipment<'_>,
+    changes: Vec<[u8; 7]>,
+    attributes: CombatAttributes,
+) -> Option<EquipmentChange> {
+    Some(EquipmentChange {
+        equipment: appearance_equipment(equipped).ok()?,
+        changes,
+        attributes,
+    })
+}
+
+fn combat_attributes(played: &Played, inventory: &CharacterInventory) -> Option<CombatAttributes> {
+    inventory
+        .combat_attributes(&played.inventory.class, &played.character)
+        .inspect_err(|error| warn!(character = ?played.character.id, %error, "cannot calculate combat values"))
+        .ok()
 }
 
 pub(super) enum Resolution {

@@ -5,6 +5,8 @@ mod admission;
 #[cfg(test)]
 mod characters;
 #[cfg(test)]
+mod combat;
+#[cfg(test)]
 mod console;
 #[cfg(test)]
 mod crashes;

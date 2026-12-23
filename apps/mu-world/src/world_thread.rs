@@ -15,6 +15,7 @@ use crate::dice::SystemDice;
 pub use crate::presence::{TradeLink, TradeReservation};
 use crate::session::PlayerSlot;
 
+mod combat;
 mod delivery;
 mod ground;
 mod monsters;
@@ -23,6 +24,8 @@ mod relocation;
 pub(crate) mod shop;
 mod trade;
 mod trade_offers;
+pub use crate::combat::PlayerCombat;
+pub use combat::{EquipmentChange, Reentry};
 use delivery::Deliveries;
 pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
 use movement::{Movement, MovementSlots};
@@ -66,6 +69,7 @@ pub enum ToWorld {
         slot: PlayerSlot,
         outbox: Outbox,
         equipment: [u8; 17],
+        combat: PlayerCombat,
         trade_link: TradeLink,
         introduce: Introduction<PlayerId>,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
@@ -84,7 +88,7 @@ pub enum ToWorld {
         player_index: u16,
         outbox: Outbox,
         trade_link: Option<TradeLink>,
-        introduce: Introduction<PlayerPosition>,
+        introduce: Introduction<Reentry>,
         attached: oneshot::Sender<PlayerPosition>,
     },
     Walk {
@@ -103,8 +107,7 @@ pub enum ToWorld {
     },
     EquipmentChanged {
         player: PlayerId,
-        equipment: [u8; 17],
-        changes: Vec<[u8; 7]>,
+        change: EquipmentChange,
     },
     Ground(GroundCommand),
     Trade(TradeCommand),
@@ -389,7 +392,7 @@ impl WorldHandle {
         player: PlayerId,
         player_index: u16,
         outbox: Outbox,
-        introduce: impl FnOnce(PlayerPosition, &Outbox) -> bool + Send + 'static,
+        introduce: impl FnOnce(Reentry, &Outbox) -> bool + Send + 'static,
     ) -> Option<PlayerPosition> {
         self.reattach_inner(player, (player_index, outbox), None, introduce)
             .await
@@ -400,7 +403,7 @@ impl WorldHandle {
         player: PlayerId,
         connection: (u16, Outbox),
         link: TradeLink,
-        introduce: impl FnOnce(PlayerPosition, &Outbox) -> bool + Send + 'static,
+        introduce: impl FnOnce(Reentry, &Outbox) -> bool + Send + 'static,
     ) -> Option<PlayerPosition> {
         self.reattach_inner(player, connection, Some(link), introduce).await
     }
@@ -410,7 +413,7 @@ impl WorldHandle {
         player: PlayerId,
         (player_index, outbox): (u16, Outbox),
         trade_link: Option<TradeLink>,
-        introduce: impl FnOnce(PlayerPosition, &Outbox) -> bool + Send + 'static,
+        introduce: impl FnOnce(Reentry, &Outbox) -> bool + Send + 'static,
     ) -> Option<PlayerPosition> {
         let (_request, introduce) = pending_introduction(introduce);
         let (attached, position) = oneshot::channel();
@@ -543,6 +546,7 @@ struct Client {
     index: VisibleIndex,
     attachment: Attachment,
     equipment: [u8; 17],
+    combat: Option<PlayerCombat>,
 }
 
 enum Attachment {
@@ -576,6 +580,7 @@ struct JoiningOutput {
     index: VisibleIndex,
     outbox: Outbox,
     equipment: [u8; 17],
+    combat: Option<PlayerCombat>,
     trade_link: Option<TradeLink>,
 }
 
@@ -585,6 +590,7 @@ impl JoiningOutput {
             index,
             outbox,
             equipment,
+            combat: None,
             trade_link: None,
         }
     }
@@ -888,11 +894,13 @@ impl Simulation {
                 slot,
                 outbox,
                 equipment,
+                combat,
                 trade_link,
                 introduce,
                 entered,
             } => {
                 let mut output = JoiningOutput::new(VisibleIndex::Reserved(slot), outbox, equipment);
+                output.combat = Some(combat);
                 output.trade_link = Some(trade_link);
                 self.enter(arrival, output, entered, introduce);
             }
@@ -931,11 +939,7 @@ impl Simulation {
                 player_index,
                 facing,
             } => self.queue_movement(player, Movement::Turn(facing), Some(player_index)),
-            ToWorld::EquipmentChanged {
-                player,
-                equipment,
-                changes,
-            } => self.show_equipment(player, equipment, changes),
+            ToWorld::EquipmentChanged { player, change } => self.change_equipment(player, change),
             ToWorld::Ground(command) => self.handle_ground(command),
             ToWorld::Trade(command) => self.handle_trade(command),
             ToWorld::Npc(request) => self.npc_command(request.player, request.player_index, request.command),
@@ -1263,6 +1267,7 @@ impl Simulation {
             index,
             outbox,
             equipment,
+            combat,
             trade_link,
         }: JoiningOutput,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
@@ -1301,6 +1306,7 @@ impl Simulation {
                 index,
                 attachment: Attachment::Online(connection),
                 equipment,
+                combat,
             },
         );
         self.publish_presence();
@@ -1349,7 +1355,7 @@ impl Simulation {
         &mut self,
         player: PlayerId,
         connection: Connection,
-        introduce: Introduction<PlayerPosition>,
+        introduce: Introduction<Reentry>,
         attached: oneshot::Sender<PlayerPosition>,
     ) {
         if self.trades.participants(player).is_some() {
@@ -1364,7 +1370,8 @@ impl Simulation {
         if !matches!(client.attachment, Attachment::Detached) || connection.outbox.is_closed() || attached.is_closed() {
             return;
         }
-        if !introduce(position, &connection.outbox) {
+        let combat = client.combat;
+        if !introduce(Reentry { position, combat }, &connection.outbox) {
             return;
         }
         self.movements.connect(

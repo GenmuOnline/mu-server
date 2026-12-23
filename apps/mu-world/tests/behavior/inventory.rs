@@ -10,7 +10,7 @@ use crate::world::{OPEN_CELL, Player, seed};
 const AXE: [u8; 7] = [0, 0, 18, 0, 0, 0x10, 0];
 const KRIS: [u8; 7] = [0, 0, 20, 0, 0, 0, 0];
 
-async fn request(client: &mut Client, source: u8, target: u8, item: [u8; 7]) {
+pub(super) async fn request(client: &mut Client, source: u8, target: u8, item: [u8; 7]) {
     let mut body = vec![0, source];
     body.extend(item);
     body.extend([0, target]);

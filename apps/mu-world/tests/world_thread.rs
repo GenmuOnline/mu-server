@@ -1449,7 +1449,8 @@ async fn a_returning_connection_receives_the_entry_and_inventory_before_the_view
     let (mut returned, new_outbox) = server.connect().await;
     let position = server
         .world
-        .reattach(player, 3, new_outbox, |position, output| {
+        .reattach(player, 3, new_outbox, |reentry, output| {
+            let position = reentry.position;
             output
                 .push_all(vec![
                     Packet::short(0xf3, &[0x03, position.cell.x, position.cell.y]).unwrap(),

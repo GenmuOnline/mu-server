@@ -40,9 +40,10 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use crate::character_inventory::SharedInventory;
+use crate::combat::PlayerCombat;
 use crate::registry::Presence as RegistryPresence;
 use crate::session::Place;
-use crate::world_thread::{Introduction, PlayerPosition, ToWorld, WorldHandle, pending_introduction};
+use crate::world_thread::{Introduction, PlayerPosition, Reentry, ToWorld, WorldHandle, pending_introduction};
 
 pub(crate) use self::creation::CreationFailure;
 use self::cuts::Cuts;
@@ -1153,7 +1154,9 @@ impl PresenceSession {
     pub(crate) async fn resume(
         &self,
         name: &str,
-        intro: impl FnOnce(&StoredCharacter, PlayerPosition, (Packet, u64)) -> Option<Vec<Packet>> + Send + 'static,
+        intro: impl FnOnce(&StoredCharacter, PlayerPosition, (Packet, u64), &PlayerCombat) -> Option<Vec<Packet>>
+        + Send
+        + 'static,
     ) -> Resume {
         let mut playing = self.link.playing.clone().lock_owned().await;
         let Some(Playing::Waiting(detached)) = playing.as_mut() else {
@@ -1186,11 +1189,11 @@ impl PresenceSession {
                 played.player,
                 (self.link.player_index, self.link.outbox.clone()),
                 self.trade_link(),
-                move |position, outbox| {
-                    let Some(inventory_packet) = resume_inventory(&played.inventory) else {
+                move |Reentry { position, combat }, outbox| {
+                    let (Some(packet), Some(combat)) = (resume_inventory(&played.inventory), combat) else {
                         return false;
                     };
-                    let Some(mut packets) = intro(&played.character, position, inventory_packet) else {
+                    let Some(mut packets) = intro(&played.character, position, packet, &combat) else {
                         return false;
                     };
                     packets.extend(played.settings.packet());

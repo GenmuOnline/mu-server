@@ -329,6 +329,77 @@ async fn a_full_receiving_backpack_rejects_trade_without_moving_items(pool: PgPo
     assert_eq!(count, 64);
 }
 
+async fn accept_trade_invitation(first: &mut crate::world::Player, second: &mut crate::world::Player) {
+    first
+        .client
+        .send(Packet::encrypted_short(0x36, &second.key).unwrap())
+        .await;
+    assert_eq!(second.client.receive().await.code(), 0x36);
+    second.client.send(Packet::short(0x37, &[1]).unwrap()).await;
+    assert_eq!(first.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+    assert_eq!(second.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+}
+
+async fn offer_the_kris(first: &mut crate::world::Player, second: &mut crate::world::Player) {
+    let movement = [0, 12, 0, 0, 20, 0, 0, 0, 0, 1, 0];
+    first
+        .client
+        .send(Packet::encrypted_short(0x24, &movement).unwrap())
+        .await;
+    assert_eq!(&first.client.receive().await.as_bytes()[3..5], &[1, 0]);
+    assert_eq!(second.client.receive().await.code(), 0x39);
+    first.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
+    assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 1]);
+}
+
+async fn wait_for_settlement(pool: &PgPool, pid: i32) {
+    tokio::time::timeout(crate::support::WAIT, async {
+        loop {
+            let waiting: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))")
+                    .bind(pid)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+            if waiting > 0 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("settlement waits for item mutation");
+}
+
+async fn accept_the_kris(first: &mut crate::world::Player, second: &mut crate::world::Player) {
+    second.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
+    assert_eq!(first.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 1]);
+}
+
+/// Both confirm an offer of the kris while storage changes under them.
+async fn confirm_over_a_stored_change(
+    pool: &PgPool,
+    first: &mut crate::world::Player,
+    second: &mut crate::world::Player,
+    change: &'static str,
+) {
+    accept_trade_invitation(first, second).await;
+    offer_the_kris(first, second).await;
+    let mut held = pool.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *held)
+        .await
+        .unwrap();
+    sqlx::query("SELECT id FROM characters WHERE name = 'Knight' FOR UPDATE")
+        .fetch_one(&mut *held)
+        .await
+        .unwrap();
+    sqlx::query(change).execute(&mut *held).await.unwrap();
+    accept_the_kris(first, second).await;
+    wait_for_settlement(pool, pid).await;
+    held.commit().await.unwrap();
+}
+
 #[sqlx::test]
 async fn durable_item_rejection_restores_both_inventories_before_result(pool: PgPool) {
     use crate::login::start;
@@ -345,56 +416,7 @@ async fn durable_item_rejection_restores_both_inventories_before_result(pool: Pg
     second.enter("Watcher", [178, 117]).await;
     assert_eq!(first.client.receive().await.code(), 0x12);
     assert_eq!(second.client.receive().await.code(), 0x12);
-    first
-        .client
-        .send(Packet::encrypted_short(0x36, &second.key).unwrap())
-        .await;
-    assert_eq!(second.client.receive().await.code(), 0x36);
-    second.client.send(Packet::short(0x37, &[1]).unwrap()).await;
-    assert_eq!(first.client.receive().await.as_bytes()[2..4], [0x37, 1]);
-    assert_eq!(second.client.receive().await.as_bytes()[2..4], [0x37, 1]);
-    let movement = [0, 12, 0, 0, 20, 0, 0, 0, 0, 1, 0];
-    first
-        .client
-        .send(Packet::encrypted_short(0x24, &movement).unwrap())
-        .await;
-    assert_eq!(&first.client.receive().await.as_bytes()[3..5], &[1, 0]);
-    assert_eq!(second.client.receive().await.code(), 0x39);
-    first.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
-    assert_eq!(second.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 1]);
-    let mut held = pool.begin().await.unwrap();
-    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-        .fetch_one(&mut *held)
-        .await
-        .unwrap();
-    sqlx::query("SELECT id FROM characters WHERE name = 'Knight' FOR UPDATE")
-        .fetch_one(&mut *held)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE items SET durability = 19 WHERE id::text = $1")
-        .bind(&original)
-        .execute(&mut *held)
-        .await
-        .unwrap();
-    second.client.send(Packet::encrypted_short(0x3c, &[1]).unwrap()).await;
-    assert_eq!(first.client.receive().await.as_bytes(), [0xc1, 4, 0x3c, 1]);
-    tokio::time::timeout(crate::support::WAIT, async {
-        loop {
-            let waiting: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))")
-                    .bind(pid)
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap();
-            if waiting > 0 {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("settlement waits for item mutation");
-    held.commit().await.unwrap();
+    confirm_over_a_stored_change(&pool, &mut first, &mut second, "UPDATE items SET durability = 19").await;
     for (player, inventory) in [
         (&mut first, vec![0xc4, 0, 14, 0xf3, 0x10, 1, 12, 0, 0, 19, 0, 0, 0, 0]),
         (&mut second, vec![0xc4, 0, 6, 0xf3, 0x10, 0]),
@@ -413,6 +435,130 @@ async fn durable_item_rejection_restores_both_inventories_before_result(pool: Pg
         .await
         .unwrap();
     assert_eq!(outcome, "state_changed");
+}
+
+/// An excellent small shield, with 4% more life and mana, on both knights.
+async fn seed_two_shielded_traders(pool: &PgPool) {
+    crate::world::seed(pool, "Player", "Knight", OPEN_CELL).await;
+    crate::world::seed(pool, "Second", "Watcher", [178, 117]).await;
+    sqlx::query("UPDATE characters SET level = 11, strength = 100, current_health = 135, current_mana = 26")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "WITH shields AS (
+             INSERT INTO items (character_id, location, slot, definition, level, durability)
+             SELECT id, 'equipment', 1, 'small_shield', 0, 22 FROM characters
+             RETURNING id
+         )
+         INSERT INTO item_options (item_id, definition, rank) SELECT id, 'excellent', 48 FROM shields",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name = 'Knight'")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Selects the character and returns its current and maximum life, mana and AG, and its inventory.
+async fn values_and_inventory(player: &mut crate::world::Player, name: &str) -> ([u16; 6], Vec<u8>) {
+    player.select(name).await;
+    let entry = player.client.receive().await;
+    assert_eq!(entry.as_bytes()[..4], [0xc3, 52, 0xf3, 3]);
+    let words = std::array::from_fn(|i| {
+        let at = 26 + i * 2;
+        u16::from_le_bytes([entry.as_bytes()[at], entry.as_bytes()[at + 1]])
+    });
+    (words, player.client.receive().await.as_bytes().to_vec())
+}
+
+/// Reads the refit of the own shield and the sight of the other's, in either order.
+async fn expect_broken_shields(player: &mut crate::world::Player, other_key: [u8; 2], other_shield: &[u8]) {
+    let mut own = Vec::new();
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        let packet = player.client.receive().await;
+        let bytes = packet.as_bytes().to_vec();
+        if packet.code() == 0x25 {
+            seen.push(bytes);
+        } else {
+            own.push(bytes);
+        }
+    }
+    assert_eq!(
+        own,
+        [
+            vec![0xc1, 7, 0x26, 0xff, 0, 130, 0],
+            vec![0xc1, 7, 0x26, 0xfe, 0, 130, 0],
+            vec![0xc1, 8, 0x27, 0xfe, 0, 25, 0, 36],
+            vec![0xc1, 8, 0x27, 0xff, 0, 25, 0, 18],
+        ]
+    );
+    let mut shown = vec![0xc1, 12, 0x25, other_key[0], other_key[1]];
+    shown.extend_from_slice(other_shield);
+    // The piece worn in slot 1, now without durability.
+    shown[6] = 0x10;
+    shown[7] = 0;
+    assert_eq!(seen, [shown]);
+}
+
+#[sqlx::test]
+async fn a_rejected_trade_that_reloads_broken_shields_lowers_both_players_values(pool: PgPool) {
+    use crate::login::start;
+    use crate::world::Player;
+
+    seed_two_shielded_traders(&pool).await;
+    let running = start(&pool, "trade-rejection-refit", "", |config| config).await;
+    let mut first = Player::login(&running, "Player", false).await;
+    let mut second = Player::login(&running, "Second", false).await;
+    let (words, mut first_inventory) = values_and_inventory(&mut first, "Knight").await;
+    assert_eq!(words, [135, 135, 26, 26, 18, 36]);
+    let (words, mut second_inventory) = values_and_inventory(&mut second, "Watcher").await;
+    assert_eq!(words, [135, 135, 26, 26, 18, 36]);
+    assert_eq!(first.client.receive().await.code(), 0x12);
+    assert_eq!(second.client.receive().await.code(), 0x12);
+    // Both inventories list the shield first: slot at byte 6, item from byte 7, its durability at 9.
+    let first_shield = first_inventory[7..14].to_vec();
+    let second_shield = second_inventory[7..14].to_vec();
+
+    let change = "UPDATE items SET durability = CASE definition WHEN 'kris' THEN 19 ELSE 0 END";
+    confirm_over_a_stored_change(&pool, &mut first, &mut second, change).await;
+
+    first_inventory[9] = 0;
+    // The kris follows the shield: its durability is the third byte after slot 12.
+    first_inventory[17] = 19;
+    second_inventory[9] = 0;
+    let (first_key, second_key) = (first.key, second.key);
+    for (player, other_key, other_shield, inventory) in [
+        (&mut first, second_key, &second_shield, &first_inventory),
+        (&mut second, first_key, &first_shield, &second_inventory),
+    ] {
+        expect_broken_shields(player, other_key, other_shield).await;
+        assert_eq!(player.client.receive().await.as_bytes(), inventory);
+        assert_eq!(
+            player.client.receive().await.as_bytes(),
+            [0xc3, 9, 0x22, 0xfe, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 4, 0x3d, 0]);
+        player
+            .client
+            .expect_silence(std::time::Duration::from_millis(150))
+            .await;
+    }
+
+    drop(first);
+    drop(second);
+    for (account, name, inventory) in [
+        ("Player", "Knight", first_inventory),
+        ("Second", "Watcher", second_inventory),
+    ] {
+        let mut returned = Player::login(&running, account, false).await;
+        let (words, reloaded) = values_and_inventory(&mut returned, name).await;
+        assert_eq!(words, [130, 130, 25, 25, 18, 36]);
+        assert_eq!(reloaded, inventory);
+    }
 }
 
 async fn next_code(client: &mut crate::support::Client, code: u8) -> Packet {
