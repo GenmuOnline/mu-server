@@ -1,4 +1,6 @@
-use super::{CHANCE, MANIFEST, PROFILE, Scratch, check_rates, example_config, generation_copy, refuses, with_settings};
+use super::{
+    CHANCE, MANIFEST, MONSTERS, PROFILE, Scratch, check_rates, example_config, generation_copy, refuses, with_settings,
+};
 
 const ZEN: &str = "rewards.loot.monsters.zen_amount_multiplier";
 
@@ -31,7 +33,7 @@ fn a_world_inherits_chance_declared_only_by_the_profile() {
     scratch.write(
         PROFILE,
         &format!(
-            "{}[loot]\naccess = 'group'\npriority_seconds = 30\nlifetime_seconds = 60",
+            "{MONSTERS}{}[loot]\naccess = 'group'\npriority_seconds = 30\nlifetime_seconds = 60",
             super::RATES
         ),
     );
@@ -245,7 +247,7 @@ fn all_three_rates_can_come_from_the_generation() {
     );
     scratch.write(
         PROFILE,
-        "[loot]\naccess = 'group'\npriority_seconds = 30\nlifetime_seconds = 60",
+        &format!("{MONSTERS}[loot]\naccess = 'group'\npriority_seconds = 30\nlifetime_seconds = 60"),
     );
     check_rates(&world, [5.0, 0.25, 1.5]);
 }

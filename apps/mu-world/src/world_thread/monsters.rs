@@ -1,9 +1,9 @@
-//! Wire projection of monsters entering and leaving a player's view.
+//! Wire projection of the monsters a player sees.
 
 use game::{Fact, MonsterSighting};
 use protocol::Packet;
 use protocol::profiles::WriteError;
-use protocol::profiles::custom_1_02_09::game::{NpcsAppear, NpcsAppearNpc};
+use protocol::profiles::custom_1_02_09::game::{Moved, NpcsAppear, NpcsAppearNpc};
 
 const APPEAR_COUNT_LIMIT: usize = 255;
 
@@ -11,6 +11,17 @@ pub(super) fn packets(fact: &Fact) -> Option<Vec<Result<Packet, WriteError>>> {
     match fact {
         Fact::MonstersAppeared { monsters, .. } => Some(appearances(monsters)),
         Fact::MonstersDisappeared { keys, .. } => Some(crate::profile::disappearances(keys.iter().copied())),
+        Fact::MonsterWalking {
+            key, target, facing, ..
+        } => Some(vec![
+            Moved {
+                key: *key,
+                x: target.x,
+                y: target.y,
+                facing: crate::profile::direction_byte(*facing),
+            }
+            .write(),
+        ]),
         _ => None,
     }
 }
@@ -43,7 +54,7 @@ fn record(monster: &MonsterSighting) -> NpcsAppearNpc {
 
 #[cfg(test)]
 mod tests {
-    use game::{Cell, MonsterId, PlayerId};
+    use game::{Cell, Direction, MonsterId, PlayerId};
 
     use super::*;
 
@@ -105,6 +116,17 @@ mod tests {
     fn monster_appearances_split_at_the_wire_count_limit() {
         let counts: Vec<_> = appeared(256).iter().map(|packet| packet.as_bytes()[4]).collect();
         assert_eq!(counts, [255, 1]);
+    }
+
+    #[test]
+    fn a_walking_monster_is_sent_as_moved_to_its_destination() {
+        let fact = Fact::MonsterWalking {
+            to: PlayerId::default(),
+            key: 0x0102,
+            target: Cell { x: 143, y: 72 },
+            facing: Direction::West,
+        };
+        assert_eq!(written(&fact)[0].as_bytes(), [0xc1, 8, 0xd3, 1, 2, 143, 72, 0x70]);
     }
 
     #[test]

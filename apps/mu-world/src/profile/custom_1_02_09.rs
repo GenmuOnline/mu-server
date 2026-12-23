@@ -51,6 +51,7 @@ pub(crate) fn packets(
         | Fact::NpcsDisappeared { .. }
         | Fact::MonstersAppeared { .. }
         | Fact::MonstersDisappeared { .. }
+        | Fact::MonsterWalking { .. }
         | Fact::NpcRangeLost { .. } => Vec::new(),
         Fact::Appeared { who, .. } => {
             let players = who

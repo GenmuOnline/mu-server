@@ -87,6 +87,7 @@ impl<'a> Deliveries<'a> {
                 | Fact::NpcsDisappeared { to, .. }
                 | Fact::MonstersAppeared { to, .. }
                 | Fact::MonstersDisappeared { to, .. }
+                | Fact::MonsterWalking { to, .. }
                 | Fact::Appeared { to, .. }
                 | Fact::GroundAppeared { to, .. }
                 | Fact::GroundDisappeared { to, .. }
