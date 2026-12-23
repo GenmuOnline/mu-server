@@ -1,0 +1,40 @@
+message   = "AddStatPointResult"
+direction = "server-to-client"
+header    = "C1"
+code      = 0xF3
+subcode   = 0x06
+exact_length = true
+status    = "inferred"
+sent_when = "El servidor resuelve un pedido de repartir un punto."
+effect    = "Con result 0x10 más el tipo el cliente suma el punto al atributo y toma los máximos. Medido en la captura: fuerza y agilidad (0x10 y 0x11) con el AG máximo. Deducido y sin medir: vitalidad y energía (0x12 y 0x13), que traen en max_vitality_or_energy la vida o el maná máximos, y el rechazo, que manda result 0 con los máximos en 0."
+evidence  = ["docs/specs/evidencia/etapa-4.md P15 y F54", "tests/fixtures/gameserver/server-add-stat-point-strength-f306.hex", "tests/fixtures/gameserver/server-add-stat-point-agility-f306.hex", "OpenMU CharacterStatIncreaseResponse como referencia del campo de vida o maná"]
+
+[[field]]
+at = 4
+type = "u8"
+name = "result"
+
+[[field]]
+at = 5
+type = "hole"
+length = 1
+
+[[field]]
+at = 6
+type = "u16-le"
+name = "max_vitality_or_energy"
+
+[[field]]
+at = 8
+type = "u16-le"
+name = "max_ag"
+
+[[example]]
+source = "tests/fixtures/gameserver/server-add-stat-point-strength-f306.hex"
+bytes = "C1 0A F3 06 10 00 00 00 53 45"
+value = { result = 0x10, max_vitality_or_energy = 0, max_ag = 17747 }
+
+[[example]]
+source = "tests/fixtures/gameserver/server-add-stat-point-agility-f306.hex"
+bytes = "C1 0A F3 06 11 00 00 00 52 45"
+value = { result = 0x11, max_vitality_or_energy = 0, max_ag = 17746 }

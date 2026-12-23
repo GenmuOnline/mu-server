@@ -1,0 +1,25 @@
+message   = "AddStatPoint"
+direction = "client-to-server"
+header    = "C1"
+code      = 0xF3
+subcode   = 0x06
+exact_length = true
+status    = "verified"
+sent_when = "El jugador pide repartir un punto libre con el botón de un atributo."
+effect    = "El servidor descuenta el punto, sube el atributo y contesta con AddStatPointResult. Los tipos 0 a 3 son fuerza, agilidad, vitalidad y energía. Un tipo distinto, mando incluido, se rechaza sin gastar. En las capturas solo aparecen fuerza y agilidad; vitalidad y energía son deducidas."
+evidence  = ["docs/specs/evidencia/etapa-4.md P14 y F54", "tests/fixtures/gameserver/client-add-stat-point-strength-f306.hex", "tests/fixtures/gameserver/client-add-stat-point-agility-f306.hex"]
+
+[[field]]
+at = 4
+type = "u8"
+name = "stat"
+
+[[example]]
+source = "tests/fixtures/gameserver/client-add-stat-point-strength-f306.hex"
+bytes = "C1 05 F3 06 00"
+value = { stat = 0 }
+
+[[example]]
+source = "tests/fixtures/gameserver/client-add-stat-point-agility-f306.hex"
+bytes = "C1 05 F3 06 01"
+value = { stat = 1 }
