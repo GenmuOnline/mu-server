@@ -81,6 +81,8 @@ impl SpawnFacing {
 /// Monsters of one species born in a cell or an area.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Spawn {
+    /// Stable key of this spawn, if it was given one.
+    pub id: Option<String>,
     /// Key of the species.
     pub monster: String,
     /// Map containing the area.
@@ -95,9 +97,23 @@ pub struct Spawn {
     pub facing: SpawnFacing,
     /// Number of monsters.
     pub count: NonZeroU16,
+    /// Maximum life in this spawn, replacing the species value.
+    pub life: Option<NonZeroU32>,
+    /// Time to reappear in this spawn, replacing the species value.
+    pub respawn: Option<Duration>,
 }
 
 impl Spawn {
+    /// Maximum life of the monsters born here; `kind` is the species named by `monster`.
+    pub fn life(&self, kind: &MonsterKind) -> NonZeroU32 {
+        self.life.unwrap_or(kind.life)
+    }
+
+    /// Time a monster born here waits to reappear; `kind` is the species named by `monster`.
+    pub fn respawn(&self, kind: &MonsterKind) -> Duration {
+        self.respawn.unwrap_or(kind.respawn)
+    }
+
     /// Every cell a birth can be placed on, before looking at the terrain.
     pub fn birth_cells(&self) -> impl Iterator<Item = Cell> + use<> {
         let columns = axis(self.start.x, self.end.x);

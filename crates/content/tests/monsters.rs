@@ -2,6 +2,7 @@ mod support;
 
 use std::num::NonZeroU32;
 use std::path::Path;
+use std::time::Duration;
 use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_world};
@@ -279,6 +280,86 @@ fn area(start: &str, end: &str) -> String {
     SPAWN
         .replace("start = [4, 0]", &format!("start = {start}"))
         .replace("end = [4, 0]", &format!("end = {end}"))
+}
+
+#[test]
+fn a_spawn_without_overrides_inherits_its_species() -> io::Result<()> {
+    let fixture = Fixture::populated(MONSTER, SPAWN)?;
+    let generation = load(fixture.path()).expect("catalogs without the new fields stay valid");
+    let (kind, spawn) = (&generation.monsters[0], &generation.spawns[0]);
+    assert_eq!(spawn.id, None);
+    assert_eq!(spawn.life(kind).get(), 120);
+    assert_eq!(spawn.respawn(kind), Duration::from_secs(10));
+    Ok(())
+}
+
+#[test]
+fn an_override_replaces_the_species_value_only_in_its_spawn() -> io::Result<()> {
+    let tuned = format!("{SPAWN}id = 'east_field'\nlife = 4294967295\nrespawn_seconds = 30\n");
+    let fixture = Fixture::populated(MONSTER, &format!("{tuned}{SPAWN}"))?;
+    let generation = load(fixture.path()).expect("valid overrides");
+    let kind = &generation.monsters[0];
+    let values: Vec<_> = generation
+        .spawns
+        .iter()
+        .map(|spawn| {
+            (
+                spawn.id.as_deref(),
+                spawn.life(kind).get(),
+                spawn.respawn(kind).as_secs(),
+            )
+        })
+        .collect();
+    assert_eq!(values, [(Some("east_field"), u32::MAX, 30), (None, 120, 10)]);
+    Ok(())
+}
+
+#[test]
+fn a_spawn_id_is_one_to_64_lowercase_letters_digits_or_underscores() -> io::Result<()> {
+    for id in ["a".to_owned(), "_09z".to_owned(), "a".repeat(64)] {
+        let fixture = Fixture::populated(MONSTER, &format!("{SPAWN}id = '{id}'\n"))?;
+        let generation = load(fixture.path()).expect("valid id");
+        assert_eq!(generation.spawns[0].id, Some(id));
+    }
+    for id in [
+        String::new(),
+        "a".repeat(65),
+        "East".into(),
+        "a-b".into(),
+        "a b".into(),
+        "ñ".into(),
+    ] {
+        let fixture = Fixture::populated(MONSTER, &format!("{SPAWN}id = '{id}'\n"))?;
+        let error = rejection(&fixture);
+        assert!(error.contains("spawns.toml:"), "{id:?}: {error}");
+        assert!(error.contains("invalid id"), "{id:?}: {error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn two_spawns_cannot_share_an_id() -> io::Result<()> {
+    let spawn = format!("{SPAWN}id = 'east_field'\n");
+    let fixture = Fixture::populated(MONSTER, &format!("{spawn}{spawn}"))?;
+    let error = rejection(&fixture);
+    assert!(error.contains("spawns.toml:"), "{error}");
+    assert!(error.contains("duplicate id \"east_field\""), "{error}");
+    Ok(())
+}
+
+#[test]
+fn rejects_an_override_that_is_not_a_positive_32_bit_integer() -> io::Result<()> {
+    for field in ["life", "respawn_seconds"] {
+        for value in ["0", "-1", "4294967296", "1.5"] {
+            let fixture = Fixture::populated(MONSTER, &format!("{SPAWN}{field} = {value}\n"))?;
+            let error = rejection(&fixture);
+            assert!(error.contains("spawns.toml:"), "{field} = {value}: {error}");
+        }
+        let fixture = Fixture::populated(MONSTER, &format!("{SPAWN}{field} = 0\n"))?;
+        let error = rejection(&fixture);
+        assert!(error.contains(&format!("{field} must be positive")), "{error}");
+    }
+    Ok(())
 }
 
 struct Highest(usize);
