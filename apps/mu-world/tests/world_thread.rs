@@ -1133,12 +1133,13 @@ async fn a_player_receives_the_walk_of_a_wandering_monster() {
     assert!(target != birth && target.x.abs_diff(birth.x) <= 3 && target.y.abs_diff(birth.y) <= 3);
     let limits = path::Limits { nodes: 14, retreats: 9 };
     let route = path::walk(&Terrain::new(Box::new([0; 65_536])), birth, target, limits).unwrap();
-    let facing = wire_direction(route.facing);
-    assert_eq!(walk, [0xc1, 8, 0xd3, 0, 1, target.x, target.y, facing << 4]);
+    let facing = wire_direction(route.facing).map(|byte| byte << 4);
+    assert_eq!(walk[..7], [0xc1, 8, 0xd3, 0, 1, target.x, target.y]);
+    assert_eq!(walk.last().copied(), facing);
     server.stop().await;
 }
 
-fn wire_direction(facing: Direction) -> u8 {
+fn wire_direction(facing: Direction) -> Option<u8> {
     let clockwise = [
         Direction::NorthWest,
         Direction::North,
@@ -1152,7 +1153,6 @@ fn wire_direction(facing: Direction) -> u8 {
     (0..)
         .zip(clockwise)
         .find_map(|(byte, way)| (way == facing).then_some(byte))
-        .unwrap()
 }
 
 struct IdleSession;
