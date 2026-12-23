@@ -601,7 +601,7 @@ async fn start_with_admission(
     assert!(config.client.obfuscation);
     config.client.listen = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
     let (database, run) = announced_world(&pool, &config).await?;
-    let mut generation = config.load_generation()?;
+    let mut generation = config.load_database_generation()?;
     let layouts: Vec<_> = generation
         .items()
         .definitions()

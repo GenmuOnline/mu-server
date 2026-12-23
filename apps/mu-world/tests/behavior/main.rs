@@ -21,6 +21,8 @@ mod leaving;
 #[cfg(test)]
 mod login;
 #[cfg(test)]
+mod monsters;
+#[cfg(test)]
 mod npc;
 #[cfg(test)]
 mod presence;

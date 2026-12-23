@@ -507,3 +507,45 @@ async fn obfuscation_keeps_the_encrypted_move_result_and_slot(pool: PgPool) {
     request(&mut player.client, 0, 12, AXE).await;
     moved(&mut player.client, 12).await;
 }
+
+#[sqlx::test]
+async fn only_players_who_see_the_wearer_receive_equipment_changes(pool: PgPool) {
+    seed(&pool, "Player", "Knight", [193, 116]).await;
+    seed(&pool, "Second", "Watcher", [194, 116]).await;
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'equipment', 0, 'small_axe', 0, 18 FROM characters",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    crate::monsters::at_boundary(&pool, 75).await;
+    let world = start(&pool, "equipment-crowd", "", |config| config).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    expect_axe(&mut player, 0).await;
+    assert_eq!(
+        &player.client.receive().await.as_bytes()[..5],
+        &[0xc2, 4, 0xb5, 0x13, 75]
+    );
+    let mut watcher = Player::login(&world, "Second", false).await;
+    watcher.select("Watcher").await;
+    assert_eq!(watcher.client.receive().await.code(), 0xf3);
+    assert_eq!(
+        &watcher.client.receive().await.as_bytes()[..7],
+        &[0xc4, 0, 14, 0xf3, 0x10, 1, 0]
+    );
+    assert_eq!(watcher.client.receive().await.code(), 0x12);
+    request(&mut watcher.client, 0, 12, AXE).await;
+    moved(&mut watcher.client, 12).await;
+    player
+        .client
+        .expect_silence(std::time::Duration::from_millis(120))
+        .await;
+    request(&mut player.client, 0, 12, AXE).await;
+    moved(&mut player.client, 12).await;
+    let [high, low] = player.key;
+    assert_eq!(
+        &watcher.client.receive().await.as_bytes()[..5],
+        &[0xc1, 12, 0x25, high, low]
+    );
+}
