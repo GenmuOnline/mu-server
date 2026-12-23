@@ -5,7 +5,7 @@ use std::path::Path;
 use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_world};
-use game::Dice;
+use game::{Cell, Dice};
 use support::TestDirectory;
 
 const CLASSES: &str = "
@@ -222,24 +222,63 @@ fn lorencia_rejects_a_single_wall_or_safe_cell_as_the_entire_birth_area() -> io:
 }
 
 #[test]
-fn an_occupied_cell_still_admits_a_birth() -> io::Result<()> {
+fn a_cell_written_as_occupied_admits_no_birth() -> io::Result<()> {
     let fixture = Fixture::populated(MONSTER, &SPAWN.replace("[4, 0]", "[3, 0]"))?;
-    load(fixture.path()).expect("occupancy does not block a birth");
+    let error = rejection(&fixture);
+    assert!(error.contains("spawns.toml:"), "{error}");
+    assert!(error.contains("\"bull_fighter\""), "{error}");
+    assert!(error.contains("no cell to be born on"), "{error}");
     Ok(())
 }
 
-// Cell 2 is water, cell 3 occupied, cell 5 water again.
 #[test]
-fn an_area_excludes_its_end_and_never_reverses_an_inverted_axis() -> io::Result<()> {
-    for (start, end) in [("[2, 0]", "[3, 0]"), ("[5, 0]", "[3, 0]")] {
-        let spawn = SPAWN
-            .replace("start = [4, 0]", &format!("start = {start}"))
-            .replace("end = [4, 0]", &format!("end = {end}"));
-        let fixture = Fixture::populated(MONSTER, &spawn)?;
-        let error = rejection(&fixture);
-        assert!(error.contains("no cell to be born on"), "{start} {end}: {error}");
+fn rows_and_their_monsters_may_share_one_birth_cell() -> io::Result<()> {
+    let fixture = Fixture::populated(MONSTER, &format!("{SPAWN}{SPAWN}"))?;
+    let generation = load(fixture.path()).expect("a birth reserves no cell");
+    let rows: Vec<_> = generation
+        .spawns
+        .iter()
+        .map(|spawn| (spawn.birth_cells().collect::<Vec<_>>(), spawn.count.get()))
+        .collect();
+    assert_eq!(rows, vec![(vec![Cell { x: 4, y: 0 }], 15); 2]);
+    Ok(())
+}
+
+// Cell 5 is water and cell 6 is free.
+#[test]
+fn the_end_of_an_area_can_be_its_only_birth_cell() -> io::Result<()> {
+    let fixture = Fixture::populated(MONSTER, &area("[5, 0]", "[6, 0]"))?;
+    load(fixture.path()).expect("the end belongs to the area");
+    Ok(())
+}
+
+#[test]
+fn an_area_covers_both_ends_row_by_row_in_either_order() -> io::Result<()> {
+    let wide: &[(u8, u8)] = &[(4, 0), (5, 0), (6, 0), (4, 1), (5, 1), (6, 1)];
+    let corner: &[(u8, u8)] = &[(254, 254), (255, 254), (254, 255), (255, 255)];
+    for (start, end, cells) in [
+        ("[4, 0]", "[6, 1]", wide),
+        ("[6, 1]", "[4, 0]", wide),
+        ("[4, 0]", "[4, 0]", &[(4, 0)]),
+        ("[254, 254]", "[255, 255]", corner),
+        ("[255, 255]", "[254, 254]", corner),
+        ("[255, 255]", "[255, 255]", &[(255, 255)]),
+    ] {
+        let fixture = Fixture::populated(MONSTER, &area(start, end))?;
+        let generation = load(fixture.path()).expect("valid area");
+        let born: Vec<_> = generation.spawns[0]
+            .birth_cells()
+            .map(|cell| (cell.x, cell.y))
+            .collect();
+        assert_eq!(born, cells, "{start} {end}");
     }
     Ok(())
+}
+
+fn area(start: &str, end: &str) -> String {
+    SPAWN
+        .replace("start = [4, 0]", &format!("start = {start}"))
+        .replace("end = [4, 0]", &format!("end = {end}"))
 }
 
 struct Highest(usize);

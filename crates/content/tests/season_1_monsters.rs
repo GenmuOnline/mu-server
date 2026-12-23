@@ -83,30 +83,43 @@ fn lorencia_and_noria_spawn_the_recorded_populations() {
 }
 
 #[test]
-fn the_first_nine_rows_keep_fifteen_births_on_each_original_cell_in_order() {
+fn the_first_nine_rows_keep_their_raw_ends_and_cells_in_order() {
     let generation = load_season();
     let rows = [
-        (LORENCIA, 2, (178, 127), (179, 128)),
-        (LORENCIA, 14, (133, 173), (134, 174)),
-        (LORENCIA, 9, (131, 176), (132, 177)),
-        (LORENCIA, 4, (92, 127), (93, 94)),
-        (LORENCIA, 5, (89, 127), (88, 128)),
-        (LORENCIA, 0, (180, 127), (181, 128)),
-        (NORIA, 28, (156, 115), (157, 116)),
-        (NORIA, 31, (155, 116), (156, 117)),
-        (NORIA, 32, (207, 133), (208, 134)),
+        (LORENCIA, 2, (178, 127), (179, 128), square(178, 127)),
+        (LORENCIA, 14, (133, 173), (134, 174), square(133, 173)),
+        (LORENCIA, 9, (131, 176), (132, 177), square(131, 176)),
+        (LORENCIA, 4, (92, 127), (93, 94), columns_92_and_93()),
+        (LORENCIA, 5, (89, 127), (88, 128), square(88, 127)),
+        (LORENCIA, 0, (180, 127), (181, 128), square(180, 127)),
+        (NORIA, 28, (156, 115), (157, 116), square(156, 115)),
+        (NORIA, 31, (155, 116), (156, 117), square(155, 116)),
+        (NORIA, 32, (207, 133), (208, 134), square(207, 133)),
     ];
-    for (spawn, (map, number, (x, y), end)) in generation.spawns[..9].iter().zip(rows) {
+    for (spawn, (map, number, start, end, cells)) in generation.spawns[..9].iter().zip(rows) {
         assert_eq!(spawn.map, map);
+        assert_eq!((spawn.start.x, spawn.start.y), start);
         assert_eq!((spawn.end.x, spawn.end.y), end);
         assert_eq!(spawn.monster, kind(&generation, number).key);
         assert_eq!((spawn.count.get(), spawn.distance), (15, 5));
-        assert_eq!(spawn.birth_cells().collect::<Vec<_>>(), [Cell { x, y }]);
+        assert_eq!(spawn.birth_cells().collect::<Vec<_>>(), cells, "{start:?}");
+        let terrain = &generation.maps[&map].terrain;
+        assert!(cells.iter().all(|&cell| terrain.can_spawn(cell)), "{start:?}");
     }
 }
 
+fn square(x: u8, y: u8) -> Vec<Cell> {
+    [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)]
+        .map(|(x, y)| Cell { x, y })
+        .to_vec()
+}
+
+fn columns_92_and_93() -> Vec<Cell> {
+    (94..=127).flat_map(|y| [92, 93].map(|x| Cell { x, y })).collect()
+}
+
 #[test]
-fn the_nine_one_cell_rows_roll_a_direction_only_for_the_budge_dragons() {
+fn the_first_nine_rows_roll_a_direction_only_for_the_budge_dragons() {
     let generation = load_season();
     let mut dice = Scripted::default();
     let mut facings = Vec::new();
@@ -128,7 +141,7 @@ fn the_nine_one_cell_rows_roll_a_direction_only_for_the_budge_dragons() {
 }
 
 #[test]
-fn the_remaining_rows_keep_their_order_after_the_nine_one_cell_groups() {
+fn the_remaining_rows_keep_their_order_after_the_first_nine() {
     let generation = load_season();
     let expected = [
         (3, 30, (180, 90), (226, 244), 80),
@@ -166,11 +179,20 @@ fn the_wide_hound_area_keeps_its_bounds_and_cells() {
     let hound = spawn_at(&generation, LORENCIA, 1, Cell { x: 8, y: 11 });
     assert_eq!((hound.end, hound.distance), (Cell { x: 94, y: 244 }, 30));
     let terrain = &generation.maps[&LORENCIA].terrain;
-    assert_eq!(hound.birth_cells().count(), 20_038);
+    assert_eq!(hound.birth_cells().count(), 20_358);
     assert_eq!(
         hound.birth_cells().filter(|&cell| terrain.can_spawn(cell)).count(),
-        17_990
+        18_266
     );
+}
+
+#[test]
+fn the_written_occupancy_bit_in_noria_is_walkable_but_admits_no_birth() {
+    let generation = load_season();
+    let terrain = &generation.maps[&NORIA].terrain;
+    let occupied = Cell { x: 63, y: 43 };
+    assert!(terrain.can_walk(occupied));
+    assert!(!terrain.can_spawn(occupied));
 }
 
 #[derive(Default)]
