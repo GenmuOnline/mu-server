@@ -1,3 +1,5 @@
+mod consume;
+
 use sqlx::PgConnection;
 use uuid::Uuid;
 
