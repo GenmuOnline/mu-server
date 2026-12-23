@@ -1,0 +1,233 @@
+[[spawn]]
+monster = "budge_dragon"
+map = 0
+distance = 5
+start = [178, 127]
+end = [179, 128]
+facing = 255
+count = 15
+
+[[spawn]]
+monster = "skeleton_warrior"
+map = 0
+distance = 5
+start = [133, 173]
+end = [134, 174]
+facing = 254
+count = 15
+
+[[spawn]]
+monster = "thunder_lich"
+map = 0
+distance = 5
+start = [131, 176]
+end = [132, 177]
+facing = 254
+count = 15
+
+[[spawn]]
+monster = "elite_bull_fighter"
+map = 0
+distance = 5
+start = [92, 127]
+end = [93, 94]
+facing = 254
+count = 15
+
+[[spawn]]
+monster = "hell_hound"
+map = 0
+distance = 5
+start = [89, 127]
+end = [88, 128]
+facing = 254
+count = 15
+
+[[spawn]]
+monster = "bull_fighter"
+map = 0
+distance = 5
+start = [180, 127]
+end = [181, 128]
+facing = 254
+count = 15
+
+[[spawn]]
+monster = "beetle_monster"
+map = 3
+distance = 5
+start = [156, 115]
+end = [157, 116]
+facing = 254
+count = 15
+
+[[spawn]]
+monster = "agon"
+map = 3
+distance = 5
+start = [155, 116]
+end = [156, 117]
+facing = 254
+count = 15
+
+[[spawn]]
+monster = "stone_golem"
+map = 3
+distance = 5
+start = [207, 133]
+end = [208, 134]
+facing = 254
+count = 15
+
+[[spawn]]
+monster = "spider"
+map = 0
+distance = 30
+start = [180, 90]
+end = [226, 244]
+facing = 255
+count = 80
+
+[[spawn]]
+monster = "budge_dragon"
+map = 0
+distance = 30
+start = [180, 90]
+end = [226, 244]
+facing = 255
+count = 80
+
+[[spawn]]
+monster = "budge_dragon"
+map = 0
+distance = 30
+start = [135, 20]
+end = [240, 88]
+facing = 255
+count = 80
+
+[[spawn]]
+monster = "bull_fighter"
+map = 0
+distance = 30
+start = [135, 20]
+end = [240, 88]
+facing = 255
+count = 45
+
+[[spawn]]
+monster = "lich"
+map = 0
+distance = 30
+start = [95, 168]
+end = [175, 244]
+facing = 255
+count = 20
+
+[[spawn]]
+monster = "skeleton_warrior"
+map = 0
+distance = 30
+start = [95, 168]
+end = [175, 244]
+facing = 255
+count = 15
+
+[[spawn]]
+monster = "hound"
+map = 0
+distance = 30
+start = [8, 11]
+end = [94, 244]
+facing = 255
+count = 45
+
+[[spawn]]
+monster = "elite_bull_fighter"
+map = 0
+distance = 30
+start = [8, 11]
+end = [94, 244]
+facing = 255
+count = 45
+
+[[spawn]]
+monster = "giant"
+map = 0
+distance = 30
+start = [8, 11]
+end = [60, 80]
+facing = 255
+count = 15
+
+[[spawn]]
+monster = "red_dragon"
+map = 0
+distance = 10
+start = [198, 108]
+end = [199, 109]
+facing = 255
+count = 1
+
+[[spawn]]
+monster = "goblin"
+map = 3
+distance = 30
+start = [128, 0]
+end = [251, 128]
+facing = 255
+count = 45
+
+[[spawn]]
+monster = "beetle_monster"
+map = 3
+distance = 30
+start = [0, 0]
+end = [128, 128]
+facing = 255
+count = 50
+
+[[spawn]]
+monster = "hunter"
+map = 3
+distance = 30
+start = [0, 0]
+end = [128, 128]
+facing = 255
+count = 55
+
+[[spawn]]
+monster = "forest_monster"
+map = 3
+distance = 30
+start = [0, 128]
+end = [251, 245]
+facing = 255
+count = 55
+
+[[spawn]]
+monster = "agon"
+map = 3
+distance = 30
+start = [0, 128]
+end = [251, 245]
+facing = 255
+count = 55
+
+[[spawn]]
+monster = "stone_golem"
+map = 3
+distance = 30
+start = [128, 128]
+end = [251, 245]
+facing = 255
+count = 55
+
+[[spawn]]
+monster = "elite_goblin"
+map = 3
+distance = 30
+start = [0, 128]
+end = [128, 245]
+facing = 255
+count = 55

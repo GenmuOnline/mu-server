@@ -1,0 +1,314 @@
+mod support;
+
+use std::num::NonZeroU32;
+use std::path::Path;
+use std::{fs, io};
+
+use content::{ContentError, Generation, load_for_world};
+use game::Dice;
+use support::TestDirectory;
+
+const CLASSES: &str = "
+[[class]]
+key = 'magic_gladiator'
+strength = 26
+agility = 26
+vitality = 26
+energy = 26
+command = 0
+health = 110.0
+mana = 60.0
+start_map = 0
+start_cell = { x = 4, y = 0 }
+needs_a_character_of_level = 220
+health_per_level = 1.0
+mana_per_level = 1.0
+health_per_vitality = 3.0
+mana_per_energy = 2.0
+bp_weights = [20, 25, 30, 15, 0]
+";
+
+const MONSTER: &str = "
+[[monster]]
+key = 'bull_fighter'
+number = 0
+attribute = 2
+level = 6
+life = 120
+damage = [19, 26]
+defense = 6
+magic_defense = 0
+accuracy = 30
+evasion = 6
+move_range = 3
+attack_type = 0
+attack_range = 1
+view_range = 5
+move_milliseconds = 400
+attack_milliseconds = 1600
+respawn_seconds = 10
+item_rate = 130
+money_rate = 10
+max_item_level = 5
+skill = 0
+resistances = [0, 0, 0, 0]
+";
+
+const SPAWN: &str = "
+[[spawn]]
+monster = 'bull_fighter'
+map = 0
+distance = 5
+start = [4, 0]
+end = [4, 0]
+facing = 254
+count = 15
+";
+
+#[test]
+fn a_generation_without_a_population_loads_with_none() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let generation = load(fixture.path()).expect("valid generation");
+    assert!(generation.monsters.is_empty());
+    assert!(generation.spawns.is_empty());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_broken_catalog_link_cannot_silently_disable_the_population() -> io::Result<()> {
+    for file in ["monsters.toml", "spawns.toml"] {
+        let fixture = Fixture::new()?;
+        std::os::unix::fs::symlink("absent", fixture.path().join("content").join(file))?;
+        let message = rejection(&fixture);
+        assert!(message.contains(file), "{file}: {message}");
+    }
+    Ok(())
+}
+
+#[test]
+fn one_population_file_requires_the_other() -> io::Result<()> {
+    for (present, text, missing) in [
+        ("content/monsters.toml", MONSTER, "spawns.toml"),
+        ("content/spawns.toml", SPAWN, "monsters.toml"),
+    ] {
+        let fixture = Fixture::new()?;
+        fixture.write(present, text)?;
+        let error = rejection(&fixture);
+        assert!(error.contains(missing), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn rejects_a_repeated_monster_key_or_number() -> io::Result<()> {
+    for (second, reason) in [
+        (MONSTER.replace("number = 0", "number = 1"), "duplicate monster key"),
+        (MONSTER.replace("bull_fighter", "hound"), "duplicate monster number 0"),
+    ] {
+        let fixture = Fixture::populated(&format!("{MONSTER}{second}"), SPAWN)?;
+        let error = rejection(&fixture);
+        assert!(error.contains("monsters.toml:"), "{error}");
+        assert!(error.contains(reason), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn rejects_invalid_monster_values_naming_the_monster() -> io::Result<()> {
+    for (from, to, reason) in [
+        ("life = 120", "life = 0", "life must be positive"),
+        ("[19, 26]", "[27, 26]", "damage minimum exceeds maximum"),
+        (
+            "move_milliseconds = 400",
+            "move_milliseconds = 0",
+            "move_milliseconds must be positive",
+        ),
+        (
+            "attack_milliseconds = 1600",
+            "attack_milliseconds = 0",
+            "attack_milliseconds must be positive",
+        ),
+        (
+            "respawn_seconds = 10",
+            "respawn_seconds = 0",
+            "respawn_seconds must be positive",
+        ),
+    ] {
+        let fixture = Fixture::populated(&MONSTER.replace(from, to), SPAWN)?;
+        let error = rejection(&fixture);
+        assert!(error.contains("monsters.toml:"), "{error}");
+        assert!(error.contains("\"bull_fighter\""), "{error}");
+        assert!(error.contains(reason), "{error}");
+    }
+    let fixture = Fixture::populated(&MONSTER.replace("'bull_fighter'", "'Bull Fighter'"), SPAWN)?;
+    let error = rejection(&fixture);
+    assert!(error.contains("invalid monster key \"Bull Fighter\""), "{error}");
+    Ok(())
+}
+
+#[test]
+fn rejects_invalid_spawns_naming_the_monster() -> io::Result<()> {
+    for (from, to, key, reason) in [
+        ("'bull_fighter'", "'hound'", "hound", "unknown monster"),
+        ("map = 0", "map = 7", "bull_fighter", "unknown map 7"),
+        ("count = 15", "count = 0", "bull_fighter", "count must be positive"),
+    ] {
+        let fixture = Fixture::populated(MONSTER, &SPAWN.replace(from, to))?;
+        let error = rejection(&fixture);
+        assert!(error.contains("spawns.toml:"), "{error}");
+        assert!(error.contains(&format!("\"{key}\"")), "{error}");
+        assert!(error.contains(reason), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn zero_item_and_money_divisors_load_as_one() -> io::Result<()> {
+    let monster = MONSTER
+        .replace("item_rate = 130", "item_rate = 0")
+        .replace("money_rate = 10", "money_rate = 0");
+    let fixture = Fixture::populated(&monster, SPAWN)?;
+    let kind = &load(fixture.path()).expect("valid population").monsters[0];
+    assert_eq!((kind.item_rate.get(), kind.money_rate.get()), (1, 1));
+    Ok(())
+}
+
+#[test]
+fn only_an_ff_facing_rolls_once_per_birth() -> io::Result<()> {
+    for (byte, born, rolls) in [(255, 7, 15), (254, 254, 0), (253, 253, 0), (6, 6, 0)] {
+        let spawn = SPAWN.replace("facing = 254", &format!("facing = {byte}"));
+        let fixture = Fixture::populated(MONSTER, &spawn)?;
+        let generation = load(fixture.path()).expect("valid population");
+        let mut dice = Highest(0);
+        let facings: Vec<u8> = generation.spawns[0].birth_facings(&mut dice).collect();
+        assert_eq!((facings, dice.0), (vec![born; 15], rolls), "facing {byte}");
+    }
+    Ok(())
+}
+
+// The fixture's first row starts with wall (4), safe zone (1), water (8), occupied (2), free and water.
+#[test]
+fn a_monster_cannot_be_born_on_a_wall_water_or_safe_cell() -> io::Result<()> {
+    for x in [0, 1, 2] {
+        let fixture = Fixture::populated(MONSTER, &SPAWN.replace("[4, 0]", &format!("[{x}, 0]")))?;
+        let error = rejection(&fixture);
+        assert!(error.contains("spawns.toml:"), "{error}");
+        assert!(error.contains("\"bull_fighter\""), "{error}");
+        assert!(error.contains("no cell to be born on"), "cell {x}: {error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn lorencia_rejects_a_single_wall_or_safe_cell_as_the_entire_birth_area() -> io::Result<()> {
+    let terrain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1/content/maps/lorencia.cells");
+    for cell in ["[8, 11]", "[77, 146]"] {
+        let spawn = SPAWN.replace("[4, 0]", cell);
+        let fixture = Fixture::populated(MONSTER, &spawn)?;
+        fixture.write(
+            "content/classes.toml",
+            &CLASSES.replace("x = 4, y = 0", "x = 133, y = 127"),
+        )?;
+        fs::copy(&terrain, fixture.path().join("content/maps/one.cells"))?;
+        let error = rejection(&fixture);
+        assert!(
+            error.contains("spawns.toml:") && error.contains("bull_fighter"),
+            "{cell}: {error}"
+        );
+        assert!(error.contains("no cell to be born on"), "{cell}: {error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_occupied_cell_still_admits_a_birth() -> io::Result<()> {
+    let fixture = Fixture::populated(MONSTER, &SPAWN.replace("[4, 0]", "[3, 0]"))?;
+    load(fixture.path()).expect("occupancy does not block a birth");
+    Ok(())
+}
+
+// Cell 2 is water, cell 3 occupied, cell 5 water again.
+#[test]
+fn an_area_excludes_its_end_and_never_reverses_an_inverted_axis() -> io::Result<()> {
+    for (start, end) in [("[2, 0]", "[3, 0]"), ("[5, 0]", "[3, 0]")] {
+        let spawn = SPAWN
+            .replace("start = [4, 0]", &format!("start = {start}"))
+            .replace("end = [4, 0]", &format!("end = {end}"));
+        let fixture = Fixture::populated(MONSTER, &spawn)?;
+        let error = rejection(&fixture);
+        assert!(error.contains("no cell to be born on"), "{start} {end}: {error}");
+    }
+    Ok(())
+}
+
+struct Highest(usize);
+
+impl Dice for Highest {
+    fn roll(&mut self, sides: NonZeroU32) -> u32 {
+        self.0 += 1;
+        sides.get() - 1
+    }
+}
+
+fn load(folder: &Path) -> Result<Generation, ContentError> {
+    load_for_world(folder, "fixture", None, None)
+}
+
+fn rejection(fixture: &Fixture) -> String {
+    let error = load(fixture.path()).err();
+    error.map(|error| error.to_string()).unwrap_or_default()
+}
+
+struct Fixture(TestDirectory);
+
+impl Fixture {
+    fn new() -> io::Result<Self> {
+        let fixture = Self(TestDirectory::new()?);
+        fs::create_dir_all(fixture.path().join("content/maps"))?;
+        fs::create_dir(fixture.path().join("profiles"))?;
+        fixture.write(
+            "profiles/fixture.toml",
+            "[rewards.experience]\nmonster_multiplier = 1.0\n\
+             [rewards.loot.monsters]\ncommon_chance_multiplier = 1.0\nzen_amount_multiplier = 1.0\n\
+             [loot]\naccess = 'group'\npriority_seconds = 0\nlifetime_seconds = 60",
+        )?;
+        fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n")?;
+        fixture.write(
+            "content/characters.toml",
+            "per_account = 5\nname_pattern = '^[A-Za-z0-9]{3,10}$'\n",
+        )?;
+        fixture.write(
+            "content/maps.toml",
+            "step_milliseconds = 100\nmax_step_milliseconds = 5000\nwalk_receive_milliseconds = 100\n\
+             view_cells = 15\nstart_tolerance_cells = 3\nlongest_path_steps = 7\n\
+             [[map]]\nnumber = 0\nterrain = 'one.cells'\n",
+        )?;
+        fixture.write("content/classes.toml", CLASSES)?;
+        fixture.write(
+            "content/items.toml",
+            "[durability]\nnormal_bonus = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\nexcellent_bonus = 0\n",
+        )?;
+        let row = "0".repeat(256) + "\n";
+        fixture.write(
+            "content/maps/one.cells",
+            &format!("418208{}{}", &row[6..], row.repeat(255)),
+        )?;
+        Ok(fixture)
+    }
+
+    fn populated(monsters: &str, spawns: &str) -> io::Result<Self> {
+        let fixture = Self::new()?;
+        fixture.write("content/monsters.toml", monsters)?;
+        fixture.write("content/spawns.toml", spawns)?;
+        Ok(fixture)
+    }
+
+    fn write(&self, file: &str, text: &str) -> io::Result<()> {
+        fs::write(self.path().join(file), text)
+    }
+
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+}

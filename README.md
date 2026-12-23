@@ -77,6 +77,16 @@ To convert a terrain file you supply, run the importer with an input path and a 
 cargo run --locked -p content --example import_terrain -- /path/to/Terrain1.att /path/to/lorencia.cells
 ```
 
+To convert the repack's monster data, supply both original files and an existing empty directory on a filesystem that supports hard links. Keep the inputs outside the repository.
+
+```sh
+cargo run --locked -p content --example import_monsters -- /path/to/Monster.txt /path/to/MonsterSetBase.txt /path/to/output
+```
+
+The importer preserves the order of ordinary spawns in section 1 for Lorencia and Noria and includes the species they reference. Compare the resulting `monsters.toml` and `spawns.toml` with [the bundled files](generations/season-1/content/) before replacing them together. Existing outputs are never overwritten.
+
+A generation can omit both files. If either is present, the loader requires both and checks every spawn against its monster, map and terrain. Loading this data does not yet place monsters in the world.
+
 ## Run `mu-login`
 
 ```sh

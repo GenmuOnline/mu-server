@@ -16,7 +16,7 @@ use crate::maps::{self, MapContent, VisibilitySetting};
 use crate::profile::{self, GameRuleLayers, GameRules, LootLayer, RewardLayer, Table};
 use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
-use crate::{npcs, shops};
+use crate::{npcs, shops, spawns};
 
 /// The catalog and its resolved loot rules must change together.
 #[doc = "\n```compile_fail,E0616\nfn replace(a: &mut content::Generation, b: content::Generation) { a.items = b.items; }\n```"]
@@ -40,6 +40,10 @@ pub struct Generation {
     items: ItemCatalog,
     /// Validated stationary actors.
     pub npcs: Vec<game::Npc>,
+    /// Monster species in catalog order.
+    pub monsters: Vec<game::MonsterKind>,
+    /// Where monsters are born, in catalog order.
+    pub spawns: Vec<game::Spawn>,
     /// Shop stocks indexed by their configured key.
     pub shops: BTreeMap<String, crate::ShopStock>,
     /// VIP packages and effects for this world.
@@ -118,6 +122,7 @@ pub fn load_for_world(
         max_step_milliseconds,
     } = maps::load(&content)?;
     let npcs = npcs::load(&content, &maps)?;
+    let (monsters, spawns) = spawns::load(&content, &maps)?;
     let class_content = ClassContent::load(&content)?;
     let classes = class_content.data(&maps)?;
     let items = items::load(&content.join("items.toml"), &classes, None)?;
@@ -139,6 +144,8 @@ pub fn load_for_world(
         classes,
         items,
         npcs,
+        monsters,
+        spawns,
         shops,
         characters: load_characters(&content)?,
         vip,
