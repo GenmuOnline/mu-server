@@ -3,9 +3,9 @@ direction = "server-to-client"
 header = "C2"
 code = 0x13
 status = "inferred"
-sent_when = "NPC estacionarios entran en la vista."
-effect = "El cliente dibuja los actores con registros de 16 bytes."
-evidence = ["docs/specs/evidencia/gameserver-wire.json:27,41,49", "MuRet Protocol/Actors/Viewport.cpp:143-165"]
+sent_when = "Uno o más NPC o monstruos entran en la vista del jugador."
+effect = "El cliente dibuja cada NPC o monstruo con un registro de 16 bytes que indica la orientación en el byte 12."
+evidence = ["docs/specs/evidencia/gameserver-wire.json:27,41,49", "MuRet Protocol/Actors/Viewport.cpp:143-165", "docs/specs/evidencia/etapa-4.md:88"]
 
 [[field]]
 at = 4
@@ -57,3 +57,8 @@ stride = 16
 source = "Ejemplo construido a partir del formato documentado."
 bytes = "C2 00 15 13 01 00 01 00 FB 00 00 00 00 74 8D 74 8D 30 00 00 00"
 value = { npcs = [{ key = 1, class = 251, effects = 0, x = 116, y = 141, target_x = 116, target_y = 141, facing = 48 }] }
+
+[[example]]
+source = "tests/fixtures/gameserver/server-monsters-appear-13.hex"
+bytes = "C2 00 25 13 02 02 B4 00 02 00 00 00 00 8E 47 8E 47 00 00 00 00 02 B5 00 02 00 00 00 00 8C 4F 8D 4F 30 00 00 00"
+value = { npcs = [{ key = 692, class = 2, effects = 0, x = 142, y = 71, target_x = 142, target_y = 71, facing = 0 }, { key = 693, class = 2, effects = 0, x = 140, y = 79, target_x = 141, target_y = 79, facing = 48 }] }
