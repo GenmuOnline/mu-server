@@ -88,7 +88,7 @@ fn the_loaded_skills_have_their_published_values() {
 }
 
 #[test]
-fn fire_ball_asks_for_the_energy_the_client_asks() {
+fn fire_ball_asks_for_its_nominal_energy() {
     let season = season().unwrap();
     assert_eq!(
         season.skills().find("fire_ball").expect("fire_ball").required_energy,
