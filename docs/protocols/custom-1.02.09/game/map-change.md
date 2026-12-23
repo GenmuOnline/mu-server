@@ -34,7 +34,7 @@ C3 08 1C 01 03 78 82 07
 
 ## Ejemplo 2
 
-Bytes sin cifrar, de `ejemplo construido a partir de GameServer 1.02i protocol.cpp:7092-7110, con la puerta `0` del teletransporte`:
+Bytes sin cifrar, de `ejemplo construido a partir de GameServer 1.02i protocol.cpp:7092-7110, con la puerta 0 del teletransporte, sin captura de la habilidad, y MuRet Client/src/game/Session/WorldTransitions.cpp:237-243`:
 
 ```text
 C3 08 1C 00 00 78 82 02

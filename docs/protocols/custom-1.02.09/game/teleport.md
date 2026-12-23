@@ -9,8 +9,8 @@
 | Cabecera y código | `C1 1C` |
 | Estado | deducido |
 | Se manda cuando | El jugador usa la habilidad de teletransporte o pisa una puerta. |
-| Qué provoca | Con `gate` en `0` es la habilidad y `x`, `y` son el destino. Con otro valor es una puerta. El cliente no pide otro teletransporte hasta recibir `MapChange`, así que también un rechazo se contesta, con `gate` en `0` y la celda actual. |
-| Evidencia | `docs/specs/evidencia/etapa-4.md (P24 y F97)`, `GameServer 1.02i protocol.cpp:6963-6985, CGTeleportMagicRecv`, `MuRet Client/src/game/Protocol/Movement/World.h:41-42 y Client/src/game/Skills/HeroSkillsWizard.cpp:715-746` |
+| Qué provoca | Con `gate` en `0` es la habilidad y `x`, `y` son el destino. Con otro valor es una puerta. El cliente no pide otro teletransporte hasta recibir `MapChange`, así que para la habilidad este servidor debe contestar también un rechazo, con `gate` en `0` y la celda actual. |
+| Evidencia | `docs/specs/evidencia/etapa-4.md (P24 y F97)`, `GameServer 1.02i protocol.cpp:6963-6985, CGTeleportMagicRecv`, `MuRet Client/src/game/Protocol/Movement/World.h:41-42, Client/src/game/Protocol/Skills/Skill.cpp:239-242 y Client/src/game/Skills/HeroSkillsWizard.cpp:715-746` |
 
 ## Campos
 

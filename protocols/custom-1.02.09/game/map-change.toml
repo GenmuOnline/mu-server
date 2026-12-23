@@ -40,6 +40,6 @@ bytes  = "C3 08 1C 01 03 78 82 07"
 value  = { gate = 1, map = 3, x = 120, y = 130, facing = 7 }
 
 [[example]]
-source = "ejemplo construido a partir de GameServer 1.02i protocol.cpp:7092-7110, con la puerta `0` del teletransporte"
+source = "ejemplo construido a partir de GameServer 1.02i protocol.cpp:7092-7110, con la puerta 0 del teletransporte, sin captura de la habilidad, y MuRet Client/src/game/Session/WorldTransitions.cpp:237-243"
 bytes  = "C3 08 1C 00 00 78 82 02"
 value  = { gate = 0, map = 0, x = 120, y = 130, facing = 2 }
