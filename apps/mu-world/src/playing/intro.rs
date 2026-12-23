@@ -63,9 +63,9 @@ impl EntryPackets {
         combat: &PlayerCombat,
     ) -> Result<Vec<Packet>, WriteError> {
         let entry = entry_packet(character, position, zen, combat);
-        // The captured order: weapon skills, then the inventory, then the whole list.
-        let mut packets = vec![entry.write()?];
-        packets.extend(combat.granted_skills()?);
+        // The captured order: weapon skills, the entry, the inventory and then the whole list.
+        let mut packets = combat.granted_skills()?;
+        packets.push(entry.write()?);
         packets.push(inventory);
         packets.push(combat.skill_list()?);
         Ok(packets)
