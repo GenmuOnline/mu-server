@@ -1,5 +1,11 @@
 mod consume;
 
+mod repair;
+mod wear;
+
+pub use repair::{InvalidRepair, RepairCommand, RepairOwner, RepairReconciliation, RepairedItem};
+pub use wear::{DurabilityWrite, WearRecovery, WearResult, WearSave};
+
 use sqlx::PgConnection;
 use uuid::Uuid;
 

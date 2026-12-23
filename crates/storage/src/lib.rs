@@ -28,7 +28,10 @@ pub use database::{Database, PendingMigration, PoolLimits, SchemaState};
 pub use error::StorageError;
 pub use ground::{GroundExpiry, GroundItem, GroundLocation, GroundOperation, GroundReconciliation, GroundTransfer};
 pub use item_history::{ItemHistoryCursor, ItemHistoryStep};
-pub use items::{ItemId, ItemSlot, NewItem, StoredInventory, StoredItem, StoredItemOption};
+pub use items::{
+    DurabilityWrite, InvalidRepair, ItemId, ItemSlot, NewItem, RepairCommand, RepairOwner, RepairReconciliation,
+    RepairedItem, StoredInventory, StoredItem, StoredItemOption, WearRecovery, WearResult, WearSave,
+};
 pub use operations::{
     InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,
     InventoryRecovery, InventoryRejection, InventoryResult, ItemAttributes, ItemExpectation, ItemModification,

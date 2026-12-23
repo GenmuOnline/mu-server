@@ -1,11 +1,13 @@
 use super::{InventoryChange, InventoryOperation, ItemPosition, vault_zen};
-use crate::{ItemSlot, StorageError, StoredItemOption};
+use crate::{AccountId, CharacterId, ItemSlot, SaveVersion, StorageError, StoredItemOption};
 
 pub(super) fn owners(operation: &InventoryOperation) -> Vec<i64> {
     let mut owners = Vec::new();
     for change in &operation.changes {
         match change {
-            InventoryChange::CheckVersion { character, .. } => owners.push(character.0),
+            InventoryChange::CheckVersion { character, .. } | InventoryChange::AdvanceVersion { character, .. } => {
+                owners.push(character.0);
+            }
             InventoryChange::CheckItem(item) => owners.push(item.at.character.0),
             InventoryChange::Move(movement) => owners.extend([movement.from.character.0, movement.to.character.0]),
             InventoryChange::Create { character, .. } => owners.push(character.0),
@@ -40,12 +42,12 @@ fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), 
             character,
             account,
             expected,
-        } => {
-            command.push(5);
-            command.extend(character.0.to_be_bytes());
-            command.extend(account.0.to_be_bytes());
-            command.extend(expected.0.to_be_bytes());
-        }
+        } => version(command, 5, *character, *account, *expected),
+        InventoryChange::AdvanceVersion {
+            character,
+            account,
+            expected,
+        } => version(command, 7, *character, *account, *expected),
         InventoryChange::CheckItem(item) => encode_expectation(command, item)?,
         InventoryChange::Move(movement) => {
             command.push(0);
@@ -87,6 +89,13 @@ fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), 
         InventoryChange::SetVaultZen(change) => vault_zen::encode(command, change)?,
     }
     Ok(())
+}
+
+fn version(command: &mut Vec<u8>, tag: u8, character: CharacterId, account: AccountId, expected: SaveVersion) {
+    command.push(tag);
+    command.extend(character.0.to_be_bytes());
+    command.extend(account.0.to_be_bytes());
+    command.extend(expected.0.to_be_bytes());
 }
 
 fn encode_expectation(command: &mut Vec<u8>, item: &super::ItemExpectation) -> Result<(), StorageError> {

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE items SET durability = wanted.worn\n         FROM unnest($2::uuid[], $3::integer[], $4::integer[]) AS wanted(id, stored, worn)\n         WHERE items.id = wanted.id AND items.character_id = $1 AND items.durability = wanted.stored",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "UuidArray",
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b45727eb87f7d7ea7f62f3ffc0c19ea3bb8001f5aad452c2828aee87238f03f1"
+}

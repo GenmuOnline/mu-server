@@ -27,7 +27,8 @@ pub(super) fn validate(changes: &[InventoryChange], inventories: &[StoredInvento
         {
             return Err(InventoryRejection::InvalidChange);
         }
-        if let InventoryChange::CheckVersion { character, .. } = change
+        if let InventoryChange::CheckVersion { character, .. } | InventoryChange::AdvanceVersion { character, .. } =
+            change
             && !versions.insert(character.0)
         {
             return Err(InventoryRejection::InvalidChange);
@@ -52,6 +53,7 @@ impl InventoryChange {
             | Self::SetZen(_)
             | Self::SetVaultZen(_)
             | Self::CheckVersion { .. }
+            | Self::AdvanceVersion { .. }
             | Self::CheckItem(_) => None,
         }
     }
@@ -59,7 +61,7 @@ impl InventoryChange {
 
 fn validate_change(change: &InventoryChange, inventories: &[StoredInventory]) -> Result<(), InventoryRejection> {
     match change {
-        InventoryChange::CheckVersion { character, .. } => {
+        InventoryChange::CheckVersion { character, .. } | InventoryChange::AdvanceVersion { character, .. } => {
             inventory(inventories, *character)?;
         }
         InventoryChange::CheckItem(expected) => {
@@ -177,11 +179,16 @@ pub(super) async fn versions_current(
     changes: &[InventoryChange],
 ) -> Result<bool, StorageError> {
     for change in changes {
-        let InventoryChange::CheckVersion {
+        let (InventoryChange::CheckVersion {
             character,
             account,
             expected,
-        } = change
+        }
+        | InventoryChange::AdvanceVersion {
+            character,
+            account,
+            expected,
+        }) = change
         else {
             continue;
         };
@@ -210,6 +217,7 @@ pub(super) async fn write(
     for change in &operation.changes {
         match change {
             InventoryChange::CheckVersion { .. } | InventoryChange::CheckItem(_) => {}
+            InventoryChange::AdvanceVersion { character, .. } => advance_version(connection, *character).await?,
             InventoryChange::Move(movement) => move_item(connection, operation.id, *movement).await?,
             InventoryChange::Create { character, item } => {
                 created.push(insert_item(connection, operation.id, *character, item).await?);
@@ -221,6 +229,18 @@ pub(super) async fn write(
         }
     }
     Ok(created)
+}
+
+// The version was checked under the owner lock in this transaction.
+async fn advance_version(connection: &mut PgConnection, character: CharacterId) -> Result<(), StorageError> {
+    sqlx::query_scalar!(
+        "UPDATE characters SET save_version = save_version + 1 WHERE id = $1 RETURNING id",
+        character.0
+    )
+    .fetch_one(connection)
+    .await
+    .map_err(|error| classify("advance_character_version", &error))?;
+    Ok(())
 }
 
 async fn move_item(

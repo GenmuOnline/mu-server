@@ -1,3 +1,5 @@
+mod repair;
+
 use sqlx::PgPool;
 
 use crate::characters::tests::{account, create};

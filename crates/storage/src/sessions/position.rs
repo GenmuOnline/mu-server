@@ -184,7 +184,7 @@ impl CharacterCondition {
     }
 }
 
-async fn lock_selection(
+pub(crate) async fn lock_selection(
     connection: &mut PgConnection,
     run: RunId,
     token: SessionToken,
