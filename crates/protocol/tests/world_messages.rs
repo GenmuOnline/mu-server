@@ -66,17 +66,24 @@ fn an_empty_skill_list_has_only_its_count() {
 }
 
 #[test]
-fn a_removed_skill_names_its_place_and_number() {
-    let removed = SkillList::Removed { position: 4, skill: 22 };
+fn a_removed_skill_carries_its_level_like_an_addition() {
+    let removed = SkillList::Removed(listed(4, 22, 13));
     assert_eq!(
         removed.write().unwrap().as_bytes(),
-        [0xC1, 8, 0xF3, 0x11, 0xFF, 4, 22, 0]
+        [0xC1, 8, 0xF3, 0x11, 0xFF, 4, 22, 0x68]
     );
 }
 
 #[test]
 fn a_skill_level_that_does_not_fit_its_byte_is_refused() {
-    assert!(SkillList::Added(listed(0, 22, 32)).write().is_err());
+    let refused = WriteError::ValueTooBig {
+        message: "SkillList",
+        field: "level",
+        value: 32,
+        max: 31,
+    };
+    assert_eq!(SkillList::Added(listed(0, 22, 32)).write(), Err(refused.clone()));
+    assert_eq!(SkillList::Removed(listed(0, 22, 32)).write(), Err(refused));
 }
 
 #[test]

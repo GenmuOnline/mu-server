@@ -23,10 +23,6 @@ pub(crate) fn skill_addition(place: SkillPlace) -> Result<Packet, WriteError> {
 pub(crate) fn skill_change(change: SkillChange) -> Result<Packet, WriteError> {
     match change {
         SkillChange::Added(place) => skill_addition(place),
-        SkillChange::Removed(place) => SkillList::Removed {
-            position: place.position,
-            skill: place.number,
-        }
-        .write(),
+        SkillChange::Removed(place) => SkillList::Removed(listed(place)).write(),
     }
 }
