@@ -87,7 +87,7 @@ Antes de construir la propuesta, el adaptador de la tarea 14 exige para cada par
 
 1. En individual, `B` es la suma en `u64` de las partes base positivas de `shares` de la propuesta válida, antes del tope, la tasa y el bono de XP. En grupo, `B` es `party_total`, el total común antes de porcentajes, reparto, topes, tasas y bonos.
 2. Con la tasa de Zen `Z = kill.rates.zen_amount_multiplier`, calcular `M = trunc(B × Z)`. Si `B`, `Z` o `M` vale cero, no cae Zen ni se cuenta un fallo.
-3. Solo si `M > 0`, el ordinario vale `trunc(M + M × P / 100 + E)` y cada extra vale `M`. El orden sigue a F83–F84: después de multiplicar y truncar se suman el porcentaje adicional de dinero `P` (0 sin bono) y el extra fijo `E` (7 en el repack). Ambos son datos finitos y no negativos del perfil, configurables por mundo.
+3. Solo si `M > 0`, el ordinario vale `trunc(M + M × P / 100 + E)` y cada extra vale `M`. `P` es el del rematador efectivo, fijado al confirmar la baja y separado del titular de la caída ([tarea 18](2026-12-22-etapa-4-combate.md#18-sortear-el-botín-ordinario-y-el-zen)). El orden sigue a F83–F84: después de multiplicar y truncar se suman el porcentaje adicional de dinero `P` (0 sin bono) y el extra fijo `E` (7 en el repack). Ambos son datos finitos y no negativos del perfil, configurables por mundo.
 
 #### Decimal canónico
 

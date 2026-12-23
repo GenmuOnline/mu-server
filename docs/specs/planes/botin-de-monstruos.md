@@ -30,6 +30,8 @@ La generación aporta la regla base. El perfil de juego puede ajustar sus valore
 | Grupo | El personaje premiado y quienes pertenezcan a su grupo al intentar recoger. Si juega solo, la prioridad es individual | Cualquier personaje elegible |
 | Público | Cualquier personaje elegible desde que aparece. La prioridad es de 0 segundos | Cualquier personaje elegible |
 
+Si el titular de una caída sale del mundo, la caída conserva sus plazos hasta vencer. Si nació sin titular, el acceso es inmediato para todos.
+
 La vida total debe ser positiva y la prioridad puede ir de cero hasta la vida total. En los modos individual y de grupo, igualar prioridad y vida total mantiene la exclusividad hasta que desaparece. Los permisos de recogida se verifican junto con las condiciones del mundo y del inventario.
 
 Al cargar la generación, el perfil y los ajustes del mundo se usa un único instante de referencia. El reloj debe admitir el doble de cada plazo declarado. Es el mismo margen conservador que aplica `mu-world` a la vida de los ítems que tiran los jugadores: deja espacio para otro intervalo porque el vencimiento se calcula al aparecer el ítem, después de la carga. La prioridad y la vida en el piso duran lo configurado. Si un plazo excede el límite, el error indica archivo, línea, campo y valor, aunque otra capa lo reemplace.
