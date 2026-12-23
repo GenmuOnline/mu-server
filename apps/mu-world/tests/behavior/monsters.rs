@@ -22,11 +22,12 @@ pub(super) async fn quiet_population(database: &Database) {
     }
 }
 
+/// Distance zero keeps them on their cell, so no wandering interleaves with the expected packets.
 pub(super) async fn at_boundary(pool: &PgPool, count: u16) {
     let database = database_of(pool).await;
     let catalog = database.population("season-1", None).await.unwrap().unwrap();
     let rows = format!(
-        r#"[{{"id":"boundary","monster":"budge_dragon","map":0,"distance":5,"start":[178,116],"end":[178,116],"facing":254,"count":{count}}}]"#
+        r#"[{{"id":"boundary","monster":"budge_dragon","map":0,"distance":0,"start":[178,116],"end":[178,116],"facing":254,"count":{count}}}]"#
     );
     assert_eq!(
         database
@@ -49,7 +50,8 @@ async fn the_published_monster_appears_once_on_entry_and_return_then_leaves_at_t
     let mut player = Player::login(&world, "Player", false).await;
     player.enter("Knight", cell).await;
     assert_eq!(player.client.receive().await.as_bytes(), appearance);
-    player.client.expect_silence(Duration::from_millis(120)).await;
+    // Long enough for several decision pulses.
+    player.client.expect_silence(Duration::from_millis(1600)).await;
     drop(player);
     let mut returned = Player::login(&world, "Player", false).await;
     returned.enter("Knight", cell).await;

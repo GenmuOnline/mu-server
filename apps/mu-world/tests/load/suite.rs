@@ -503,7 +503,7 @@ fn report_walks(scenario: Scenario, observed: &mut Observed) {
     println!(
         "Lorencia requested={}, entered={}, readers_requested={}, readers_entered={}, \
          scheduled_steps_per_player={}, reading_steps_sent={}, \
-         reading_echoes={}, reading_without_matching_echo={}, reading_disconnects={}, peer_walks={}, appearances={}",
+         reading_echoes={}, reading_without_matching_echo={}, reading_disconnects={}, peer_walks={}, monster_walks={}, appearances={}",
         scenario.players,
         observed.entered,
         scenario.players - scenario.nonreading,
@@ -514,6 +514,7 @@ fn report_walks(scenario: Scenario, observed: &mut Observed) {
         walk.sent - walk.echoes.len(),
         walk.disconnected,
         walk.peer_walks,
+        walk.monster_walks,
         walk.appearances,
     );
     print_latency("walk to its matching echo", &mut walk.echoes);

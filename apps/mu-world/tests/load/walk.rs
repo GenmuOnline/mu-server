@@ -18,6 +18,8 @@ pub(super) const SPARSE_STEP: Duration = Duration::from_secs(17);
 // Preserve the full phase spread and allow a delayed sparse tick to finish.
 pub(super) const SPARSE_DISPATCH_MARGIN: Duration = Duration::from_secs(3);
 const ECHO_WINDOW: Duration = Duration::from_secs(3);
+// Lower object numbers belong to NPCs and monsters.
+const FIRST_PLAYER_KEY: u16 = 4800;
 
 #[derive(Default)]
 pub(super) struct Walks {
@@ -25,6 +27,7 @@ pub(super) struct Walks {
     pub(super) sent: usize,
     pub(super) echoes: Vec<Duration>,
     pub(super) peer_walks: usize,
+    pub(super) monster_walks: usize,
     pub(super) appearances: usize,
     pub(super) disconnected: usize,
     pub(super) final_cells: Vec<(String, u8, u8, u8)>,
@@ -37,6 +40,7 @@ impl Walks {
         self.sent += other.sent;
         self.echoes.append(&mut other.echoes);
         self.peer_walks += other.peer_walks;
+        self.monster_walks += other.monster_walks;
         self.appearances += other.appearances;
         self.disconnected += other.disconnected;
         self.final_cells.append(&mut other.final_cells);
@@ -186,6 +190,10 @@ async fn walk_without_reading(
 fn observe(packet: Packet, key: u16, outstanding: &mut VecDeque<Expected>, walks: &mut Walks) {
     walks.appearances += appearances(&packet);
     let Ok(Some(moved)) = Moved::read(&packet) else { return };
+    if moved.key < FIRST_PLAYER_KEY {
+        walks.monster_walks += 1;
+        return;
+    }
     if moved.key != key {
         walks.peer_walks += 1;
         return;
@@ -207,6 +215,22 @@ fn appearances(packet: &Packet) -> usize {
         return packet.body().first().copied().map_or(0, usize::from);
     }
     0
+}
+
+#[test]
+fn walking_monsters_are_not_counted_as_walking_players() {
+    let (mut outstanding, mut walks) = (VecDeque::new(), Walks::default());
+    for key in [7, 4799, 4800, 4802] {
+        let moved = Moved {
+            key,
+            x: 133,
+            y: 127,
+            facing: 3,
+        };
+        observe(moved.write().unwrap(), 4801, &mut outstanding, &mut walks);
+    }
+
+    assert_eq!((walks.peer_walks, walks.monster_walks), (2, 2));
 }
 
 #[tokio::test(start_paused = true)]
