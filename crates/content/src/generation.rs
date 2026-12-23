@@ -13,6 +13,7 @@ use crate::classes::grants::StarterGrant;
 use crate::classes::{self, ClassContent, ClassData, ClassOverride};
 use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
+use crate::muna::{MunaSection, MunaSettings};
 use crate::profile::{
     self, AttackReachLayer, AttackSpeedLayer, DeathLayer, GameRuleLayers, GameRules, LootLayer, MonsterLayer,
     RecoveryLayer, RewardLayer, Table,
@@ -58,6 +59,15 @@ pub struct Generation {
     pub wear: Option<WearSettings>,
 }
 
+/// One world's reading of its generation and settings.
+#[derive(Debug)]
+pub struct ServerContent {
+    /// The generation with the world's settings applied.
+    pub generation: Generation,
+    /// What the settings ask of MUna, absent without a `[muna]` section.
+    pub muna: Option<MunaSettings>,
+}
+
 /// Rules for creating characters on an account.
 #[derive(Debug)]
 pub struct CharacterRules {
@@ -100,6 +110,7 @@ struct ServerSettings {
     attack_reach: Option<Table<AttackReachLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
     death: Option<Table<DeathLayer>>,
+    muna: Option<MunaSection>,
     step_milliseconds: Option<Spanned<u64>>,
     walk_receive_milliseconds: Option<u64>,
     visibility_update: Option<VisibilitySetting>,
@@ -115,10 +126,11 @@ pub fn load_for_world(
     game_profile: &str,
     settings: Option<&Path>,
     vip_profile: Option<&Path>,
-) -> Result<Generation, ContentError> {
-    let mut generation = load_for_database(folder, game_profile, settings, vip_profile)?;
+) -> Result<ServerContent, ContentError> {
+    let mut server = load_for_database(folder, game_profile, settings, vip_profile)?;
+    let generation = &mut server.generation;
     (generation.monsters, generation.spawns) = spawns::load(&folder.join("content"), &generation.maps)?;
-    Ok(generation)
+    Ok(server)
 }
 
 /// Like [`load_for_world`], without reading the monster files: the population arrives later.
@@ -127,7 +139,7 @@ pub fn load_for_database(
     game_profile: &str,
     settings: Option<&Path>,
     vip_profile: Option<&Path>,
-) -> Result<Generation, ContentError> {
+) -> Result<ServerContent, ContentError> {
     let source = Source::open(folder.join("generation.toml"))?;
     let manifest: Manifest = source.parse()?;
     let game_profile_source = profile::open(folder, game_profile)?;
@@ -178,11 +190,12 @@ pub fn load_for_database(
         game_rules,
         wear: wear::load(&content)?,
     };
-    if let Some((source, settings)) = settings {
-        generation.apply_settings(&source, max_step_milliseconds, settings)?;
-    }
+    let muna = settings
+        .map(|(source, settings)| generation.apply_settings(&source, max_step_milliseconds, settings))
+        .transpose()?
+        .flatten();
     rebuild_kits(&mut generation.classes, &generation.items)?;
-    Ok(generation)
+    Ok(ServerContent { generation, muna })
 }
 
 fn vip_catalog(
@@ -286,7 +299,8 @@ impl Generation {
         source: &Source,
         max_step_milliseconds: u64,
         settings: ServerSettings,
-    ) -> Result<(), ContentError> {
+    ) -> Result<Option<MunaSettings>, ContentError> {
+        let muna = settings.muna.map(|section| section.read(source)).transpose()?;
         self.vip.apply(source, settings.vip)?;
         classes::apply_overrides(source, &mut self.classes, &self.maps, settings.classes)?;
         for grant in settings.starter_grants {
@@ -304,7 +318,7 @@ impl Generation {
         if let Some(mode) = settings.visibility_update {
             self.visibility_update = mode.into();
         }
-        Ok(())
+        Ok(muna)
     }
 }
 

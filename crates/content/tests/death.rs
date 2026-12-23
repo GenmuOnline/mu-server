@@ -13,7 +13,7 @@ fn season_one() -> PathBuf {
 }
 
 fn load(settings: Option<&Path>) -> Result<content::Generation, content::ContentError> {
-    content::load_for_database(&season_one(), "repack-1.02i", settings, None)
+    content::load_for_database(&season_one(), "repack-1.02i", settings, None).map(|server| server.generation)
 }
 
 fn with_settings(name: &str, text: &str) -> Result<content::Generation, content::ContentError> {

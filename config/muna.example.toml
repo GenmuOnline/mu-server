@@ -1,0 +1,12 @@
+# Append to the file named by world.content_settings. Without [muna] the world runs without MUna.
+# The limits are for trying it out; measure before choosing real ones.
+[muna]
+api = 1
+modules = []   # names of scripts/<name>.luau in the generation, run in this order
+
+[muna.limits]
+modules = 8
+source_bytes = 65536
+memory_bytes = 4194304
+timeout_ms = 500
+additions_per_class = 64

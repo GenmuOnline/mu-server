@@ -4,7 +4,9 @@ use std::path::Path;
 
 fn season() -> content::Generation {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    content::load_for_world(&path, "repack-1.02i", None, None).unwrap_or_else(|e| panic!("invalid season: {e}"))
+    content::load_for_world(&path, "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .unwrap_or_else(|e| panic!("invalid season: {e}"))
 }
 
 #[test]

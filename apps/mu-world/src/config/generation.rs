@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 
-use content::{Generation, diagnostic_path};
+use content::{Generation, ServerContent, diagnostic_path};
 use protocol::profiles::custom_1_02_09::{MAX_CHARACTER_NAME_BYTES, MAX_CHARACTER_SLOTS, NAME};
 
 use super::Config;
 use crate::profile::items::{ItemWireError, creation_equipment};
 
-type Loader = fn(&Path, &str, Option<&Path>, Option<&Path>) -> Result<Generation, content::ContentError>;
+type Loader = fn(&Path, &str, Option<&Path>, Option<&Path>) -> Result<ServerContent, content::ContentError>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GenerationError {
@@ -68,7 +68,10 @@ impl Config {
 
     fn load_with(&self, load: Loader) -> Result<Generation, GenerationError> {
         let path = &self.world.generation;
-        let mut generation = load(
+        let ServerContent {
+            mut generation,
+            muna: _,
+        } = load(
             path,
             &self.world.game_profile,
             self.world.content_settings.as_deref(),
