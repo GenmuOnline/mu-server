@@ -1,10 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 mod import_items {
+    pub(crate) mod check;
     pub(crate) mod convert;
     pub(crate) mod defaults;
     pub(crate) mod definition;
@@ -26,7 +27,6 @@ const USAGE: &str = "usage: import_items item(Kor).txt PUBLISHED_items.toml OUTP
 struct Conversion {
     items: String,
     differences: Vec<String>,
-    kept: Vec<String>,
 }
 
 fn main() -> ExitCode {
@@ -45,10 +45,10 @@ fn import_items() -> Result<(), String> {
         return Err(USAGE.to_owned());
     };
     let [source, published, output] = [source, published, output].map(PathBuf::from);
-    let digest = digest.to_str().ok_or(USAGE)?;
+    let digest = digest.to_str().filter(|digest| is_sha256(digest)).ok_or(USAGE)?;
     let published = fs::read_to_string(&published).map_err(|error| format!("{}: {error}", published.display()))?;
     let found = convert(&read(&source)?, &published, digest).map_err(|error| error.in_file(&source))?;
-    for line in found.differences.iter().chain(&found.kept) {
+    for line in &found.differences {
         eprintln!("{line}");
     }
     publish_all(
@@ -60,6 +60,10 @@ fn import_items() -> Result<(), String> {
     )
 }
 
+fn is_sha256(digest: &str) -> bool {
+    digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 fn lines(found: &[String]) -> String {
     found.iter().map(|line| format!("{line}\n")).collect()
 }
@@ -68,28 +72,34 @@ fn convert(source: &str, published: &str, digest: &str) -> Result<Conversion, Li
     let rows = source::parse(source)?;
     let published: Published =
         toml::from_str(published).map_err(|error| LineError::new(1, format!("published catalog: {error}")))?;
-    let report = merge(&rows, &published, &keys()?)?;
+    let report = merge(&rows, &published, &parse_keys(KEYS)?)?;
     Ok(Conversion {
         items: render(&report, &published.durability, rows.len(), digest),
         differences: report.differences,
-        kept: report.kept,
     })
 }
 
-fn keys() -> Result<BTreeMap<(u8, u8), &'static str>, LineError> {
-    meaningful_lines(KEYS)
-        .map(|(line, content)| {
-            let fields: Vec<_> = content.split_whitespace().collect();
-            let [group, number, key] = fields.as_slice() else {
-                return Err(LineError::new(line, "keys.txt: expected group, number and key"));
-            };
-            let pair = (
-                parse_number(line, "group", group)?,
-                parse_number(line, "number", number)?,
-            );
-            Ok((pair, *key))
-        })
-        .collect()
+fn parse_keys(table: &str) -> Result<BTreeMap<(u8, u8), &str>, LineError> {
+    let mut keys = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for (line, content) in meaningful_lines(table) {
+        let fields: Vec<_> = content.split_whitespace().collect();
+        let [group, number, key] = fields.as_slice() else {
+            return Err(LineError::new(line, "keys.txt: expected group, number and key"));
+        };
+        let pair = (
+            parse_number(line, "group", group)?,
+            parse_number(line, "number", number)?,
+        );
+        if keys.insert(pair, *key).is_some() {
+            let message = format!("keys.txt: group {group} number {number} appears twice");
+            return Err(LineError::new(line, message));
+        }
+        if !seen.insert(*key) {
+            return Err(LineError::new(line, format!("keys.txt: key {key} appears twice")));
+        }
+    }
+    Ok(keys)
 }
 
 fn render(report: &Report, durability: &Durability, rows: usize, digest: &str) -> String {

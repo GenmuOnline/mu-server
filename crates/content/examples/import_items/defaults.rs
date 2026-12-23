@@ -6,6 +6,27 @@ use super::definition::{Definition, Durability};
 use super::source::Row;
 
 const HIGHEST_UPGRADE: u8 = 13;
+const DARK_LORD: &str = "dark_lord";
+
+/// MyDLL answers for these items instead of the row: who may wear them and from which level.
+pub(crate) struct WearRule {
+    pub(crate) only: Option<&'static str>,
+    pub(crate) level: u16,
+}
+
+pub(crate) fn wear_rule(row: &Row) -> Option<WearRule> {
+    let (only, level) = match (row.group, row.number) {
+        (13, 4) => (Some(DARK_LORD), 218),
+        (13, 5) => (Some(DARK_LORD), 0),
+        (13, 20 | 21) => (None, 94),
+        (13, 22) => (None, 102),
+        (13, 23) => (None, 108),
+        (13, 24) => (None, 111),
+        (13, 30) => (Some(DARK_LORD), 180),
+        _ => return None,
+    };
+    Some(WearRule { only, level })
+}
 
 // Crossbows, staffs and two-handed weapons have no equipment type here yet.
 pub(crate) fn equip(row: &Row) -> Option<EquipKind> {
@@ -51,10 +72,10 @@ pub(crate) fn fitting_level(definition: &Definition, rules: &Durability) -> u8 {
     let bonus = if excellent { rules.excellent_bonus } else { 0 };
     let fits = |level: &u8| {
         let upgrade = rules.normal_bonus.get(usize::from(*level)).copied().unwrap_or(0);
-        definition.durability == 0
-            || definition.durability + u16::from(upgrade) + u16::from(bonus) <= u16::from(u8::MAX)
+        let maximum = u32::from(definition.durability) + u32::from(upgrade) + u32::from(bonus);
+        definition.durability == 0 || maximum <= u32::from(u8::MAX)
     };
-    (0..=definition.max_level).rev().find(fits).unwrap_or(0)
+    (0..=definition.max_level).take_while(fits).last().unwrap_or(0)
 }
 
 pub(crate) fn max_level(row: &Row) -> u8 {
@@ -64,8 +85,8 @@ pub(crate) fn max_level(row: &Row) -> u8 {
         // These two tell their variants apart by level.
         (12, 11) => 6,
         (13, 10) => 5,
-        // Rings and pendants drop upgraded, and their resistance grows with it.
-        (13, 8 | 9 | 12 | 13 | 21..=28) => 5,
+        // The draw's general filter gives any other helper with a level up to five upgrades.
+        (13, _) if row.drawn() && row.level > 0 => 5,
         _ => 0,
     }
 }

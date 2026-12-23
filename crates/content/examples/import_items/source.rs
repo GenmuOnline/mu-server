@@ -89,12 +89,20 @@ fn parse_row(line: usize, group: u8, content: &str) -> Result<Row, LineError> {
             parse_number(line, "width", width)?,
             parse_number(line, "height", height)?,
         ],
-        drops: parse_number::<u8>(line, "drop", drop)? == 1,
+        drops: parse_drop(line, drop)?,
         ..Row::default()
     };
     let columns: Vec<_> = columns.split_whitespace().collect();
     read_columns(&mut row, &columns)?;
     Ok(row)
+}
+
+fn parse_drop(line: usize, value: &str) -> Result<bool, LineError> {
+    match parse_number::<u8>(line, "drop", value)? {
+        0 => Ok(false),
+        1 => Ok(true),
+        other => Err(LineError::new(line, format!("drop `{other}` is not 0 or 1"))),
+    }
 }
 
 struct Columns<'a> {
@@ -163,7 +171,11 @@ fn read_weapon(row: &mut Row, columns: &mut Columns<'_>) -> Result<(), LineError
     row.attack_speed = columns.next("attack speed")?;
     let durability = columns.next("durability")?;
     // Staffs carry theirs in the magic column; the server adds both.
-    row.durability = durability.saturating_add(columns.next("magic durability")?);
+    let magic = columns.next("magic durability")?;
+    row.durability = durability.checked_add(magic).ok_or_else(|| {
+        let message = format!("durability {durability} + {magic} does not fit");
+        LineError::new(row.line, message)
+    })?;
     row.strength = columns.next("strength")?;
     row.agility = columns.next("agility")?;
     Ok(())

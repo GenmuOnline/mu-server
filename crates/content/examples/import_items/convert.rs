@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::check::check;
 use super::defaults;
 use super::definition::{
     Class, Client, Definition, Durability, Published, Requirements, Weapon, equip_name, option_name,
@@ -9,7 +10,9 @@ use super::definition::{
 use super::source::Row;
 use crate::importing::LineError;
 
-const RING_WITH_SERVER_LEVEL: (u8, u8) = (13, 20);
+const BOLT: (u8, u8) = (4, 7);
+const WINGS: u8 = 12;
+const HELPERS: u8 = 13;
 const CONSUMABLES: u8 = 14;
 const CLASS_KEYS: [&str; 3] = ["dark_wizard", "dark_knight", "fairy_elf"];
 const GLADIATOR: (u8, &str) = (1, "magic_gladiator");
@@ -26,7 +29,6 @@ fn listed_by_the_server(group: u8, number: u8) -> bool {
 pub(crate) struct Report {
     pub(crate) definitions: Vec<Definition>,
     pub(crate) differences: Vec<String>,
-    pub(crate) kept: Vec<String>,
     pub(crate) skipped: usize,
 }
 
@@ -38,15 +40,21 @@ pub(crate) fn merge(
     let mut report = Report {
         definitions: Vec::new(),
         differences: Vec::new(),
-        kept: Vec::new(),
         skipped: rows.values().filter(|row| row.drops && !row.drawn()).count(),
     };
     for definition in &published.items {
         report.add_published(definition, rows)?;
     }
-    let taken: BTreeSet<_> = published.items.iter().map(|item| pair(item.client)).collect();
+    // A fixed level above zero is a variant of ours: the pair still needs its plain item.
+    let taken: BTreeSet<_> = published
+        .items
+        .iter()
+        .filter(|item| is_plain(item.client))
+        .map(|item| pair(item.client))
+        .collect();
     for (&(group, number), row) in rows {
-        let wanted = row.drawn() || listed_by_the_server(group, number);
+        // Every package needs the ammunition its crossbows shoot, whether or not it drops.
+        let wanted = row.drawn() || listed_by_the_server(group, number) || (group, number) == BOLT;
         if wanted && !taken.contains(&(group, number)) {
             let key = keys
                 .get(&(group, number))
@@ -56,10 +64,10 @@ pub(crate) fn merge(
                 .push(new_definition(row, key, &published.durability)?);
         }
     }
-    report.check_keys()?;
     report
         .definitions
         .sort_by_key(|item| (item.client.group, item.client.number, item.client.level));
+    check(&report.definitions, rows, &published.durability)?;
     Ok(report)
 }
 
@@ -67,7 +75,12 @@ fn pair(client: Client) -> (u8, u8) {
     (client.group, client.number)
 }
 
+fn is_plain(client: Client) -> bool {
+    client.level.unwrap_or(0) == 0
+}
+
 impl Report {
+    // Saved items must stay valid, so a published definition is carried whole.
     fn add_published(&mut self, published: &Definition, rows: &BTreeMap<(u8, u8), Row>) -> Result<(), LineError> {
         let (group, number) = pair(published.client);
         let row = rows.get(&(group, number)).ok_or_else(|| {
@@ -76,44 +89,23 @@ impl Report {
         })?;
         let mut next = published.clone();
         // A fixed level above zero is a variant of ours: the row describes the plain one.
-        if published.client.level.unwrap_or(0) == 0 {
-            take_source_numbers(&mut next, row)?;
-            self.keep_ours(published, &mut next, row);
-            self.differences.extend(differences(published, &next));
+        if is_plain(published.client) {
+            next.drops = row.drops;
+            let mut source = published.clone();
+            take_source_numbers(&mut source, row)?;
+            // Stacks count their pieces in durability, which the source does not describe.
+            if row.group == CONSUMABLES {
+                source.durability = published.durability;
+            }
+            self.differences.extend(differences(published, &source));
         }
         self.definitions.push(next);
         Ok(())
     }
-
-    fn keep_ours(&mut self, published: &Definition, next: &mut Definition, row: &Row) {
-        if published.size != row.size {
-            self.kept
-                .push(format!("{} size: the source says {:?}", published.key, row.size));
-        }
-        // Stacks count their pieces in durability, which the source does not describe.
-        if row.group == CONSUMABLES {
-            next.durability = published.durability;
-        }
-        // MyDLL, not the table, demands the level these rings show.
-        if (row.group, row.number) == RING_WITH_SERVER_LEVEL && next.requirements != published.requirements {
-            self.kept.push(format!(
-                "{} requirements: the source level is {}",
-                published.key, next.requirements.level
-            ));
-            next.requirements = published.requirements;
-        }
-    }
-
-    fn check_keys(&self) -> Result<(), LineError> {
-        let mut seen = BTreeSet::new();
-        match self.definitions.iter().find(|item| !seen.insert(&item.key)) {
-            Some(item) => Err(LineError::new(1, format!("key {} appears twice", item.key))),
-            None => Ok(()),
-        }
-    }
 }
 
 fn take_source_numbers(definition: &mut Definition, row: &Row) -> Result<(), LineError> {
+    definition.size = row.size;
     definition.base_level = row.level;
     definition.durability = row.durability;
     definition.requirements = Requirements {
@@ -132,6 +124,12 @@ fn take_source_numbers(definition: &mut Definition, row: &Row) -> Result<(), Lin
     definition.blocking = row.blocking;
     definition.resistance = row.resistance;
     definition.drops = row.drops;
+    if let Some(rule) = defaults::wear_rule(row) {
+        definition.requirements.level = rule.level;
+        if let Some(only) = rule.only {
+            definition.classes.retain(|class| class.key == only);
+        }
+    }
     Ok(())
 }
 
@@ -182,8 +180,10 @@ fn classes(row: &Row) -> Result<Vec<Class>, LineError> {
     if pair > (GLADIATOR.0 | LORD.0) {
         return Err(LineError::new(row.line, format!("unknown class mark {pair}")));
     }
-    for (bit, key) in [GLADIATOR, LORD] {
-        if pair & bit != 0 {
+    // MyDLL also lets the Dark Lord use every item of the wing and helper groups.
+    let lord = pair & LORD.0 != 0 || matches!(row.group, WINGS | HELPERS);
+    for (wears, key) in [(pair & GLADIATOR.0 != 0, GLADIATOR.1), (lord, LORD.1)] {
+        if wears {
             found.push(Class {
                 key: key.to_owned(),
                 promoted: false,
@@ -196,6 +196,7 @@ fn classes(row: &Row) -> Result<Vec<Class>, LineError> {
 fn differences(published: &Definition, next: &Definition) -> Vec<String> {
     let (old, new) = (published.requirements, next.requirements);
     let numbers = [
+        ("size", format!("{:?}", published.size), format!("{:?}", next.size)),
         (
             "base_level",
             published.base_level.to_string(),
@@ -252,5 +253,8 @@ fn class_list(definition: &Definition) -> String {
         })
         .collect();
     names.sort();
+    if names.is_empty() {
+        return "none".to_owned();
+    }
     names.join("/")
 }
