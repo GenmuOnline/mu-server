@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use super::hunting::Message;
 use super::viewport::Subject;
+use super::wandering;
 use super::{Map, MonsterTarget, PlayerId, Strike, World};
 use crate::{
     AttackOutcome, Attacker, Cell, DamageError, Defender, Dice, Direction, Fact, Hit, Pace, Terrain, resolve_hit,
@@ -105,6 +107,9 @@ impl World {
         }
         // A killing blow is told by the death alone.
         if self.living(order.target).is_some() {
+            if matches!(outcome.hit, Hit::Damaged { .. }) {
+                self.queue_reaction(order, outcome.provokes);
+            }
             facts.push(Fact::AttackResult {
                 to: order.player,
                 target: aim.index,
@@ -112,6 +117,20 @@ impl World {
             });
         }
         Ok(outcome)
+    }
+
+    /// The monster answers any hit that did not miss, and a provoking one also interrupts it.
+    fn queue_reaction(&mut self, order: AttackOrder, provokes: bool) {
+        let Some(delay) = self.wandering.as_ref().map(wandering::Wandering::reaction) else {
+            return;
+        };
+        if let Some(monster) = self.monsters.get_mut(order.target.monster) {
+            let due = order.now.saturating_add(delay);
+            monster.hunt.queue(Message::Reaction(order.player), due);
+            if provokes {
+                monster.hunt.queue(Message::Interruption, due);
+            }
+        }
     }
 
     /// Checks that the swing can reach and may be made, and shows it, without using the dice.

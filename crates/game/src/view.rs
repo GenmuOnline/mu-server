@@ -43,6 +43,29 @@ pub struct GroundSighting {
 /// A movement or visibility change addressed to a player.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Fact {
+    /// A monster in the recipient's view swung at somebody.
+    MonsterAttacked {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Object number of the attacking monster.
+        key: u16,
+        /// Direction the monster turned to.
+        facing: Direction,
+    },
+    /// A monster's blow is due. It addresses no player: the game resolves it with `World::monster_strike`.
+    MonsterStrike {
+        /// Attacking monster.
+        monster: crate::MonsterId,
+        /// Player it swung at.
+        player: PlayerId,
+    },
+    /// A monster's blow landed or missed; the game takes the damage from the recipient's life.
+    PlayerDamaged {
+        /// The victim.
+        to: PlayerId,
+        /// How the blow ended.
+        hit: Hit,
+    },
     /// A player in view swung at something.
     Attacked {
         /// Recipient of the change.

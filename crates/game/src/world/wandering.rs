@@ -9,6 +9,7 @@ use slotmap::SlotMap;
 use super::monsters::Monster;
 use super::{Map, MonsterId, World};
 use crate::monster::behavior::{Idle, Roaming, idle};
+use crate::path::SafeGround;
 use crate::{Cell, Dice, Direction, Fact, MonsterKind, MonsterRules, PlayerId, Spawn, VisibilityUpdate, path};
 
 pub(super) struct Wandering {
@@ -18,6 +19,10 @@ pub(super) struct Wandering {
 }
 
 impl Wandering {
+    pub(super) fn reaction(&self) -> Duration {
+        self.rules.reaction
+    }
+
     pub(super) fn new(rules: MonsterRules) -> Self {
         Self {
             decisions: Pulse::new(rules.decision),
@@ -35,12 +40,12 @@ pub(super) struct Beats {
 }
 
 /// What one decision pulse works with.
-struct Turn<'a> {
+pub(super) struct Turn<'a> {
     /// The moment the pulse ran, which waits and steps are measured from.
-    now: Duration,
-    rules: MonsterRules,
-    dice: &'a mut dyn Dice,
-    facts: &'a mut Vec<Fact>,
+    pub(super) now: Duration,
+    pub(super) rules: MonsterRules,
+    pub(super) dice: &'a mut dyn Dice,
+    pub(super) facts: &'a mut Vec<Fact>,
 }
 
 /// A timer on the world's clock that drops what it missed.
@@ -75,11 +80,11 @@ impl Pulse {
 
 /// What a monster remembers between pulses.
 pub(super) struct Routine {
-    roaming: Roaming,
+    pub(super) roaming: Roaming,
     move_interval: Duration,
-    acted_at: Duration,
-    wait: Duration,
-    path: VecDeque<Direction>,
+    pub(super) acted_at: Duration,
+    pub(super) wait: Duration,
+    pub(super) path: VecDeque<Direction>,
     /// When the path was prepared or last walked.
     path_time: Duration,
 }
@@ -170,22 +175,20 @@ impl World {
 }
 
 impl Map {
-    /// Only monsters on somebody's screen decide, in object number order.
+    /// Decisions follow object number order and include players retained during reconnection grace.
     fn decide(&mut self, monsters: &mut SlotMap<MonsterId, Monster>, turn: &mut Turn<'_>) {
-        let watched: Vec<u16> = self.watched.keys().copied().collect();
-        for key in watched {
+        let mut awake: BTreeSet<u16> = self.watched.keys().copied().collect();
+        awake.extend(self.held_views());
+        for key in awake {
             let Some(monster) = monsters.get_mut(self.monsters[&key].monster) else {
                 continue;
             };
-            self.decide_one(key, &mut monster.routine, turn);
+            self.hunt(key, monster, turn);
         }
     }
 
-    fn decide_one(&mut self, key: u16, routine: &mut Routine, turn: &mut Turn<'_>) {
-        if turn.now.saturating_sub(routine.acted_at) < routine.wait {
-            return;
-        }
-        routine.acted_at = turn.now;
+    /// What a monster with nobody to go after does: rest where it is or wander off.
+    pub(super) fn roam(&mut self, key: u16, routine: &mut Routine, turn: &mut Turn<'_>) {
         let at = self.monsters[&key].cell;
         let attempts = turn.rules.destination_attempts;
         match idle(&routine.roaming, at, &self.rules.terrain, attempts, turn.dice) {
@@ -194,19 +197,25 @@ impl Map {
             Idle::NowhereToGo => routine.wait = turn.rules.stuck_rest,
             Idle::Head(to) => {
                 routine.wait = turn.rules.rest;
-                self.set_off(key, routine, to, turn);
+                self.set_off(key, routine, (to, SafeGround::Crossed), turn);
             }
         }
     }
 
     /// Replaces the route and tells the watchers; without a route the previous one goes on.
-    fn set_off(&mut self, key: u16, routine: &mut Routine, to: Cell, turn: &mut Turn<'_>) {
+    pub(super) fn set_off(
+        &mut self,
+        key: u16,
+        routine: &mut Routine,
+        (to, safe): (Cell, SafeGround),
+        turn: &mut Turn<'_>,
+    ) {
         let at = self.monsters[&key].cell;
         let limits = path::Limits {
             nodes: turn.rules.path_nodes,
             retreats: turn.rules.path_retreats,
         };
-        let Some(route) = path::walk(&self.rules.terrain, at, to, limits) else {
+        let Some(route) = path::route(&self.rules.terrain, at, to, limits, safe) else {
             return;
         };
         let target = route

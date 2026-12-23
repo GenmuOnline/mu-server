@@ -7,6 +7,7 @@ mod attributes;
 mod cell;
 mod combat;
 mod dice;
+pub mod engagement;
 mod ground;
 pub mod inventory;
 pub mod items;
@@ -24,6 +25,7 @@ pub use attack_reach::{AttackReachRules, WeaponReach};
 pub use attack_speed::{AttackBudget, AttackSpeedError, AttackSpeedMode, AttackSpeedRules, AttackVerdict};
 pub use attributes::{ClassCombat, CombatAttributes, CombatRules, CountedHands};
 pub use cell::{Cell, Direction};
+pub(crate) use combat::resolve_monster_hit;
 pub use combat::{
     Accuracy, Ailment, Ailments, AttackOutcome, Attacker, Boost, DamageError, DamageRange, DamageSource, Defender, Hit,
     Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, resolve_hit, roll_accuracy,
@@ -47,5 +49,5 @@ pub use world::{
     Arrival, AttackJudges, AttackOrder, AttackRefusal, ClassKey, EnterError, Finisher, GroundDropReservation,
     GroundPickupReservation, Kill, KillId, KillRates, Location, MapNumber, MapRules, MonsterId, MonsterSighting,
     MonsterTarget, OmittedBirth, PlayerId, RelocateError, ShareMode, SpawnError, Strike, StrikeOutcome, StrikeRefusal,
-    SwingPace, World,
+    SwingPace, Victim, World,
 };

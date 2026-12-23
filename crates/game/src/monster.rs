@@ -9,6 +9,7 @@ use crate::{Cell, Dice, MapNumber};
 pub(crate) mod behavior;
 pub mod path;
 
+pub(crate) use behavior::within_leash;
 pub use behavior::{Emotion, MonsterRules, accepts_destination};
 pub use contributions::Contribution;
 pub(crate) use contributions::{Contributions, Moment};

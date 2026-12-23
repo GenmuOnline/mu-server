@@ -68,6 +68,10 @@ fn rules() -> MonsterRules {
         stuck_rest: Duration::from_millis(1000),
         destination_attempts: NonZeroU8::MIN.saturating_add(9),
         diagonal_percent: NonZeroU16::MIN.saturating_add(129),
+        chase: Duration::from_millis(400),
+        blocked: Duration::from_millis(400),
+        flee: Duration::from_millis(800),
+        reaction: Duration::from_millis(100),
     }
 }
 
@@ -145,7 +149,8 @@ fn bull_fighter(move_range: u8) -> MonsterKind {
         move_range,
         attack_type: 0,
         attack_range: 1,
-        view_range: 5,
+        // Wandering tests only: it notices nobody, so no player turns it into a hunter.
+        view_range: 0,
         move_interval: Duration::from_millis(400),
         attack_interval: Duration::from_millis(1600),
         respawn: Duration::from_secs(3),
@@ -781,6 +786,10 @@ fn the_profile_sets_how_much_longer_a_diagonal_step_takes() {
     let level = MonsterRules {
         path_step: Duration::from_millis(20),
         diagonal_percent: NonZeroU16::MIN.saturating_add(99),
+        chase: Duration::from_millis(400),
+        blocked: Duration::from_millis(400),
+        flee: Duration::from_millis(800),
+        reaction: Duration::from_millis(100),
         ..rules()
     };
     let (mut world, player) = one_monster(level, 5);

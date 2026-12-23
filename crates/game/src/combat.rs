@@ -10,6 +10,7 @@ mod tests;
 
 use crate::CountedHands;
 use damage::Landing;
+pub(crate) use damage::resolve_monster_hit;
 pub use damage::{Boost, DamageError, DamageRange, DamageSource, PhysicalDamage, Spellcasting};
 pub use hit::{Accuracy, roll_accuracy};
 pub use substitution::{Ailment, Ailments, Resistances, Spell, Substitutions};

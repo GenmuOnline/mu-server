@@ -24,6 +24,10 @@ respawn_grace_milliseconds = 1000 # Added to the respawn period of a dead monste
 contribution_lapse_milliseconds = 20000 # Damage older than this no longer counts.
 contribution_slots = 40 # Attackers a monster remembers at once.
 contribution_reach_cells = 20 # Attackers farther than this on either axis no longer count.
+chase_milliseconds = 400 # Wait after setting off towards a quarry.
+blocked_milliseconds = 400 # Wait when the way to a quarry is blocked.
+flee_milliseconds = 800 # Wait after running from an attacker.
+reaction_milliseconds = 100 # Delay between a hit and the answer to it.
 
 [attack_speed] # V speed values; a burst of two replaces its fault counters, and nothing is punished.
 mode = "observe"

@@ -6,6 +6,7 @@ use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 use thiserror::Error;
 
 mod combat;
+mod hunting;
 mod kills;
 mod monsters;
 mod viewport;
@@ -15,6 +16,7 @@ use crate::view::Grid;
 use crate::walk::Walk;
 use crate::{Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate};
 pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
+pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
 use viewport::{Subject, Viewport};
@@ -260,6 +262,8 @@ impl World {
                 facing: arrival.facing,
                 walk: Walk::default(),
                 connected: true,
+                fallen: false,
+                game_master: false,
                 last_swing: None,
             },
             facts,
@@ -510,6 +514,8 @@ struct Player {
     /// False while a character outlives its connection.
     connected: bool,
     last_swing: Option<Duration>,
+    fallen: bool,
+    game_master: bool,
 }
 
 struct Map {

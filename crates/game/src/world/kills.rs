@@ -58,7 +58,7 @@ impl KillRates {
 /// One monster life, as named by a request when it was admitted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MonsterTarget {
-    monster: MonsterId,
+    pub(super) monster: MonsterId,
     generation: u64,
 }
 
@@ -272,6 +272,7 @@ impl World {
             };
             monster.life.restore();
             monster.routine.reborn(cell);
+            monster.hunt.forget();
             map.place_monster(MonsterSighting {
                 monster: id,
                 index: monster.index,

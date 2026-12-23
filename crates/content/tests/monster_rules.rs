@@ -44,6 +44,10 @@ fn the_repack_profile_wanders_at_the_original_pace() {
             stuck_rest: Duration::from_millis(1000),
             destination_attempts: NonZeroU8::MIN.saturating_add(9),
             diagonal_percent: NonZeroU16::MIN.saturating_add(129),
+            chase: Duration::from_millis(400),
+            blocked: Duration::from_millis(400),
+            flee: Duration::from_millis(800),
+            reaction: Duration::from_millis(100),
         }
     );
 }
@@ -127,6 +131,10 @@ fn a_world_overrides_one_monster_rule_without_changing_the_others() -> io::Resul
             stuck_rest: Duration::from_millis(1000),
             destination_attempts: NonZeroU8::MIN.saturating_add(9),
             diagonal_percent: NonZeroU16::MIN.saturating_add(129),
+            chase: Duration::from_millis(400),
+            blocked: Duration::from_millis(400),
+            flee: Duration::from_millis(800),
+            reaction: Duration::from_millis(100),
         }
     );
     Ok(())
@@ -182,6 +190,10 @@ fn a_monster_limit_of_zero_is_rejected_where_it_is_written() -> io::Result<()> {
         "stuck_milliseconds",
         "destination_attempts",
         "diagonal_percent",
+        "chase_milliseconds",
+        "blocked_milliseconds",
+        "flee_milliseconds",
+        "reaction_milliseconds",
     ] {
         let error = rejection(&format!("[monsters]\n{field} = 0\n"))?;
 
