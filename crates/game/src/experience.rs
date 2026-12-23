@@ -220,8 +220,8 @@ fn scaled(base: u64, rate: f64, bonus_percent: u32) -> Option<u64> {
     if rate == ExactDecimal::ZERO {
         return Some(0);
     }
-    let bonus = ExactDecimal::from(bonus_percent).times(base).percent();
-    u64::try_from(rate.times(base).split().plus(bonus.split()).whole).ok()
+    let bonus = ExactDecimal::from(bonus_percent).times(base).percent().split()?;
+    u64::try_from(rate.times(base).split()?.plus(bonus)?.whole).ok()
 }
 
 #[cfg(test)]

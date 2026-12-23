@@ -8,6 +8,7 @@ mod attributes;
 mod cell;
 mod combat;
 mod death;
+#[expect(dead_code, reason = "the loot rules are the first to use `ExactDecimal::ONE`")]
 mod decimal;
 mod dice;
 pub mod durability;

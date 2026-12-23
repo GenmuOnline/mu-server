@@ -1,9 +1,12 @@
 //! The canonical decimal of a configured `f64`, so money follows what the operator reads.
+use std::fmt;
 
 // An `f64` never has more significant digits than this, so printing this many is exact.
 const EXACT_DIGITS: usize = 800;
 // Seventeen significant digits are always enough to read an `f64` back.
 const LONGEST_SHORTEST: usize = 17;
+// Below this power of ten a decimal is written with an exponent.
+const SMALLEST_POSITIONAL: i32 = -5;
 
 /// A non-negative decimal, `coefficient × 10^exponent`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -15,6 +18,11 @@ pub struct ExactDecimal {
 impl ExactDecimal {
     pub(crate) const ZERO: Self = Self {
         coefficient: 0,
+        exponent: 0,
+    };
+
+    pub(crate) const ONE: Self = Self {
+        coefficient: 1,
         exponent: 0,
     };
 
@@ -80,6 +88,32 @@ impl From<u32> for ExactDecimal {
             coefficient: u64::from(integer),
             exponent: 0,
         }
+        .trimmed()
+    }
+}
+
+/// Positional with a decimal point, `.0` on integers; an exponent only below `0.00001`.
+impl fmt::Display for ExactDecimal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let digits = self.coefficient.to_string();
+        let length = i32::try_from(digits.len()).map_err(|_| fmt::Error)?;
+        let magnitude = self.exponent + length - 1;
+        if self.coefficient != 0 && magnitude < SMALLEST_POSITIONAL {
+            let (first, rest) = digits.split_at(1);
+            let point = if rest.is_empty() { "" } else { "." };
+            return write!(formatter, "{first}{point}{rest}e{magnitude}");
+        }
+        let shift = usize::try_from(self.exponent.unsigned_abs()).map_err(|_| fmt::Error)?;
+        if self.exponent >= 0 {
+            return write!(formatter, "{digits}{}.0", "0".repeat(shift));
+        }
+        match digits.len().checked_sub(shift) {
+            Some(point) if point > 0 => {
+                let (whole, fraction) = digits.split_at(point);
+                write!(formatter, "{whole}.{fraction}")
+            }
+            _ => write!(formatter, "0.{}{digits}", "0".repeat(shift - digits.len())),
+        }
     }
 }
 
@@ -99,31 +133,28 @@ impl Product {
         }
     }
 
-    pub(crate) fn split(self) -> Split {
+    /// `None` if the whole part is too large to hold.
+    pub(crate) fn split(self) -> Option<Split> {
         let digits = self.coefficient.to_string();
         let Ok(places) = usize::try_from(-self.exponent) else {
-            return Split::integer(shifted_left(self.coefficient, self.exponent.unsigned_abs()));
+            return shifted_left(self.coefficient, self.exponent.unsigned_abs()).map(Split::integer);
         };
         let (head, tail) = digits.split_at(digits.len().saturating_sub(places));
         let mut fraction = vec![0; places - tail.len()];
         fraction.extend(tail.bytes().map(|byte| byte - b'0'));
-        Split {
+        Some(Split {
             // An empty head is a product below one.
             whole: head.parse().unwrap_or(0),
             fraction,
-        }
+        })
     }
 }
 
-// A whole part too large to hold saturates, so callers see an overflow and never a wrapped value.
-fn shifted_left(coefficient: u128, places: u32) -> u128 {
+fn shifted_left(coefficient: u128, places: u32) -> Option<u128> {
     if coefficient == 0 {
-        return 0;
+        return Some(0);
     }
-    10_u128
-        .checked_pow(places)
-        .and_then(|scale| coefficient.checked_mul(scale))
-        .unwrap_or(u128::MAX)
+    coefficient.checked_mul(10_u128.checked_pow(places)?)
 }
 
 /// An exact number as its whole part and the decimal digits after the point.
@@ -141,7 +172,8 @@ impl Split {
         }
     }
 
-    pub(crate) fn plus(mut self, mut other: Self) -> Self {
+    /// `None` if the sum is too large to hold.
+    pub(crate) fn plus(mut self, mut other: Self) -> Option<Self> {
         let places = self.fraction.len().max(other.fraction.len());
         self.fraction.resize(places, 0);
         other.fraction.resize(places, 0);
@@ -151,8 +183,8 @@ impl Split {
             *digit = sum % 10;
             carry = sum / 10;
         }
-        self.whole = self.whole.saturating_add(other.whole).saturating_add(u128::from(carry));
-        self
+        self.whole = self.whole.checked_add(other.whole)?.checked_add(u128::from(carry))?;
+        Some(self)
     }
 }
 
@@ -195,6 +227,34 @@ mod tests {
         assert_eq!(parts(-1.0), None);
         assert_eq!(parts(f64::INFINITY), None);
         assert_eq!(parts(f64::NAN), None);
+    }
+
+    #[test]
+    fn an_integer_and_its_rate_are_the_same_decimal() {
+        for integer in [0_u32, 40, 2500] {
+            assert_eq!(
+                Some(ExactDecimal::from(integer)),
+                ExactDecimal::canonical(f64::from(integer))
+            );
+        }
+    }
+
+    #[test]
+    fn a_decimal_prints_as_the_operator_reads_it() {
+        let printed = [0.0, 2500.0, 1.5, 0.29, 0.000_01, 1e16, 2.980_232_238_769_531_3e-8, 1e-6]
+            .map(|value| ExactDecimal::canonical(value).map(|decimal| decimal.to_string()));
+        let expected = [
+            "0.0",
+            "2500.0",
+            "1.5",
+            "0.29",
+            "0.00001",
+            "10000000000000000.0",
+            "2.9802322387695312e-8",
+            "1e-6",
+        ]
+        .map(|text| Some(text.to_owned()));
+        assert_eq!(printed, expected);
     }
 
     #[test]
