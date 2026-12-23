@@ -142,7 +142,7 @@ Del ítem, el núcleo sabe lo mínimo: ocupa un lugar, tiene un tamaño, un nive
 | Algo que todas las seasons van a usar | se agrega al núcleo, y las pruebas de las anteriores tienen que seguir dando lo mismo | sí |
 
 ```toml
-# generations/season-1/content/items.toml
+# content/items.toml de la generación, o content/catalogs/<catálogo>/items.toml si elige uno
 [[item]]
 group = 0
 number = 3

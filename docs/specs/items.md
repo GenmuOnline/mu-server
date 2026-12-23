@@ -124,7 +124,28 @@ Paquetes de otra season, engarces, armonía, vencimiento, un editor en la base y
 
 ## Catálogo de 1.02i y despliegue en varios mundos
 
-La generación carga [items.toml](../../generations/season-1/content/items.toml). La clave de definición identifica el tipo de objeto. Cada ejemplar conserva la clave, el nivel de mejora, la durabilidad actual y sus opciones. El grupo y número del cliente se consultan al traducir paquetes. En una caja con variante fija el nivel del cliente distingue la definición. Por ejemplo, el nivel 8 del grupo 14, número 11 corresponde a la primera Box of Kundun. El ejemplar se guarda con mejora 0.
+Sin más datos, la generación carga [content/items.toml](../../generations/season-1/content/items.toml). Con la clave `catalog` en `generation.toml` carga `content/catalogs/<catálogo>/items.toml`, y el otro paquete no se abre. El nombre lleva letras, números, punto, guion o guion bajo y empieza por letra o número. Una carpeta que no existe corta el arranque con la línea, el valor recibido y las carpetas disponibles. Cambiar la clave o el archivo elegido pide reiniciar el mundo. Las habilidades todavía no se cargan de ningún archivo.
+
+Season 1 no tiene la clave: la elección de los datos está pendiente. Hay dos paquetes importados de `item(Kor).txt`, que queda fuera del repositorio:
+
+| Paquete | Origen ([evidencia](evidencia/etapa-4.md#ítems-y-zen-de-monstruos)) | Definiciones | Pueden caer |
+|---|---|---:|---:|
+| [repack-vm](../../generations/season-1/content/catalogs/repack-vm/items.toml) | La copia de la VM | 348 | 330 |
+| [repack-extracted](../../generations/season-1/content/catalogs/repack-extracted/items.toml) | El repack extraído | 362 | 349 |
+
+Cada definición dice con `drops` si puede caer. De las variantes de un mismo grupo y número, a lo sumo una cae. En los paquetes, las claves publicadas conservan clave, tamaño, grupo, número, nivel fijo, tipo de equipo, opciones, nivel máximo, variantes, las unidades apiladas de las pociones y el nivel 94 de los anillos, que exige MyDLL. Los demás números salen de la fuente. Los cambios sobre lo publicado están en `differences.txt`, junto a cada paquete, y los fija [una prueba](../../crates/content/tests/season_1_items.rs). Ninguna de las dos fuentes deja al Dark Lord usar Wings of Dragon, y el repack extraído no deja a ninguna clase usar Dark Raven. En el repack extraído, Explosion Blade y Grand Viper Staff suman durabilidad normal y mágica por encima de lo que entra en un byte con las mejoras altas, así que su nivel máximo queda en 7 y 11.
+
+Las claves no son las mismas en los dos paquetes, porque cada fuente marca `Drop` en filas distintas, y varios ítems cambian clases, durabilidad o nivel máximo. Con ejemplares guardados, pasar de un paquete al otro es una migración coordinada; [la misma prueba](../../crates/content/tests/season_1_items.rs) lista las claves afectadas en cada sentido. Conviene elegir antes del primer arranque.
+
+Se importa lo que el sorteo del 1.02i alcanza (`Drop` activo y número menor que 32), las excepciones que el servidor sortea por listas propias y las claves ya publicadas. Todavía no tienen tipo de equipo las armaduras, las armas de dos manos, las ballestas, los virotes, los báculos, las alas de primera generación, los colgantes ni las mascotas, salvo Dark Raven: caen y se guardan, pero no se equipan ni llevan opciones. Las claves y la habilidad del arma salen de [las tablas del importador](../../crates/content/examples/import_items/) y de las reglas del GameServer.
+
+Para volver a escribir un paquete, el importador pide el archivo, el catálogo publicado, una carpeta sin esos archivos y el SHA-256 de la fuente, que copia en la cabecera:
+
+```sh
+cargo run -p content --example import_items -- "item(Kor).txt" generations/season-1/content/items.toml SALIDA SHA256
+```
+
+La clave de definición identifica el tipo de objeto. Cada ejemplar conserva la clave, el nivel de mejora, la durabilidad actual y sus opciones. El grupo y número del cliente se consultan al traducir paquetes. En una caja con variante fija el nivel del cliente distingue la definición. Por ejemplo, el nivel 8 del grupo 14, número 11 corresponde a la primera Box of Kundun. El ejemplar se guarda con mejora 0.
 
 La recarga de contenido con `Generation::reload_items` prepara un catálogo y sus bonos de durabilidad juntos. Si falla, siguen vigentes ambos anteriores. Por precaución se protege cada clave ya publicada. Reducir opciones o niveles admitidos, quitar una clave, cambiar su geometría o representación o reducir la durabilidad máxima en un nivel u opción ya admitidos requiere una migración coordinada. Al cargar equipo reparable, el catálogo comprueba su durabilidad actual contra el máximo calculado del ejemplar. Las flechas usan el byte como cantidad y Dark Raven como vida. La API de contenido se prueba sin abrir una consola de administración.
 
