@@ -222,3 +222,20 @@ fn switching_catalogs_names_every_incompatible_definition() {
         assert_eq!(incompatible(from.items(), to.items()), listed);
     }
 }
+
+#[test]
+fn a_dropped_ring_or_pendant_can_come_upgraded_in_every_catalog() {
+    for catalog in [VM, EXTRACTED] {
+        let generation = with_catalog(catalog);
+        for (key, level) in [("ring_of_ice", 3), ("pendant_of_fire", 5)] {
+            let dropped = ItemInstance {
+                definition: ItemKey(key.to_owned()),
+                level,
+                durability: 1,
+                options: Default::default(),
+            };
+            let found = generation.items().validate_instance(&dropped);
+            assert!(found.is_ok(), "{catalog} {key}: {found:?}");
+        }
+    }
+}

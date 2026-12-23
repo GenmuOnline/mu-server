@@ -3582,6 +3582,7 @@ base_level = 20
 requirements = { level = 20 }
 equip = "ring"
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+max_level = 5
 resistance = [1, 0, 0, 0]
 drops = true
 
@@ -3594,6 +3595,7 @@ base_level = 17
 requirements = { level = 17 }
 equip = "ring"
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+max_level = 5
 resistance = [0, 1, 0, 0]
 drops = true
 
@@ -3605,6 +3607,7 @@ durability = 50
 base_level = 21
 requirements = { level = 21 }
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+max_level = 5
 resistance = [0, 0, 1, 0]
 drops = true
 
@@ -3616,6 +3619,7 @@ durability = 50
 base_level = 13
 requirements = { level = 13 }
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+max_level = 5
 resistance = [0, 0, 0, 1]
 drops = true
 
@@ -3697,6 +3701,7 @@ base_level = 30
 requirements = { level = 30 }
 equip = "ring"
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+max_level = 5
 drops = true
 
 [[item]]
@@ -3708,6 +3713,7 @@ base_level = 38
 requirements = { level = 38 }
 equip = "ring"
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+max_level = 5
 drops = true
 
 [[item]]
@@ -3719,6 +3725,7 @@ base_level = 44
 requirements = { level = 44 }
 equip = "ring"
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+max_level = 5
 resistance = [0, 1, 0, 1]
 drops = true
 
@@ -3731,6 +3738,7 @@ base_level = 47
 requirements = { level = 47 }
 equip = "ring"
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+max_level = 5
 drops = true
 
 [[item]]
@@ -3741,6 +3749,7 @@ durability = 50
 base_level = 34
 requirements = { level = 34 }
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+max_level = 5
 resistance = [1, 0, 0, 0]
 drops = true
 
@@ -3752,6 +3761,7 @@ durability = 50
 base_level = 42
 requirements = { level = 42 }
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+max_level = 5
 resistance = [0, 1, 0, 1]
 drops = true
 
@@ -3763,6 +3773,7 @@ durability = 50
 base_level = 46
 requirements = { level = 46 }
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+max_level = 5
 resistance = [1, 1, 0, 0]
 drops = true
 
@@ -3774,6 +3785,7 @@ durability = 50
 base_level = 50
 requirements = { level = 50 }
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }]
+max_level = 5
 resistance = [1, 0, 0, 1]
 drops = true
 

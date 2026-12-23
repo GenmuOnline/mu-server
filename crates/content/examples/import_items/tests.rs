@@ -213,3 +213,17 @@ fn a_weapon_too_durable_for_the_client_byte_stops_at_the_last_upgrade_that_fits(
     let blade = imported.item("explosion_blade");
     assert_eq!((blade.durability, blade.max_level), (244, 7));
 }
+
+#[test]
+fn a_ring_or_pendant_from_the_draw_accepts_five_upgrades() {
+    let imported = import(&[(
+        13,
+        &[
+            "9 1 1 1 1 1 \"Ring of Poison\" 17 50 0 1 0 0 1 1 1 1",
+            "12 1 1 1 1 1 \"Pendant of Lighting\" 21 50 0 0 1 0 1 1 1 1",
+        ],
+    )]);
+
+    assert_eq!(imported.item("ring_of_poison").max_level, 5);
+    assert_eq!(imported.item("pendant_of_lightning").max_level, 5);
+}
