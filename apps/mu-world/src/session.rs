@@ -376,10 +376,12 @@ impl GameSession {
     async fn game_message(&mut self, packet: &Packet) -> Flow {
         let discard_bad_chat =
             packet.kind() == Kind::C1 && packet.code() == 0x00 && matches!(self.state, State::LoggedIn(_, _, Some(_)));
+        // The teleport request stays ignored, well formed or not, until the world answers it.
+        let unwired = packet.code() == 0x1C;
         match game::read(packet, self.services.encoding) {
             Ok(Some(message)) if !self.exit.in_flight(&message) => self.dispatch_game_message(message).await,
             Ok(_) => Flow::Ignore,
-            Err(_) if discard_bad_chat => Flow::Ignore,
+            Err(_) if discard_bad_chat || unwired => Flow::Ignore,
             Err(_) => Flow::Close(CloseReason::BadPacket),
         }
     }
@@ -414,6 +416,7 @@ impl GameSession {
             ClientMessage::QuestStateRequest(_) => self.quest_state(),
 
             ClientMessage::PingReply(_) => self.ping_reply(),
+            ClientMessage::Teleport(_) => Flow::Ignore,
             _ => Flow::Close(CloseReason::BadPacket),
         }
     }
