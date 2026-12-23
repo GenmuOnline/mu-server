@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use game::skills::{SkillCatalog, SkillEffect, SkillKind};
-use game::{ClassKey, Growth, Raise, Support};
+use game::{ClassKey, Fortitude, Growth, Raise, Support};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -52,6 +52,29 @@ enum EffectRecord {
     Heal { per_level: u16, energy_divisor: NonZeroU16 },
     DefenseRaise(RaiseRecord),
     DamageRaise(RaiseRecord),
+    Fortitude(FortitudeRecord),
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FortitudeRecord {
+    base_percent: u16,
+    vitality_divisor: NonZeroU16,
+    energy_divisor: NonZeroU16,
+    base_seconds: u16,
+    seconds_energy_divisor: NonZeroU16,
+}
+
+impl FortitudeRecord {
+    fn fortitude(self) -> Fortitude {
+        Fortitude {
+            base_percent: self.base_percent,
+            vitality_divisor: self.vitality_divisor,
+            energy_divisor: self.energy_divisor,
+            base_seconds: self.base_seconds,
+            seconds_energy_divisor: self.seconds_energy_divisor,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -98,6 +121,7 @@ impl EffectRecord {
         match *self {
             Self::DefenseRaise(ref raise) => SkillEffect::Support(Support::RaiseDefense(raise.raise())),
             Self::DamageRaise(ref raise) => SkillEffect::Support(Support::RaiseDamage(raise.raise())),
+            Self::Fortitude(record) => SkillEffect::Support(Support::Fortitude(record.fortitude())),
             Self::Targeted => SkillEffect::Targeted,
             Self::Area => SkillEffect::Area,
             Self::Heal {

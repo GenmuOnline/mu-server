@@ -67,3 +67,14 @@ ag = 0
 range = 6
 classes = [{ key = "fairy_elf" }]
 effect = { damage_raise = { per_level = 3, energy_divisor = 7, seconds = 60, class_percents = { dark_wizard = 90, dark_knight = 110 } } }
+
+[[skill]]
+key = "greater_fortitude"
+number = 48
+required_level = 120
+damage = 0
+mana = 22
+ag = 24
+range = 0
+classes = [{ key = "dark_knight" }]
+effect = { fortitude = { base_percent = 12, vitality_divisor = 100, energy_divisor = 60, base_seconds = 60, seconds_energy_divisor = 10 } }

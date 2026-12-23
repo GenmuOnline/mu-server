@@ -7,7 +7,7 @@ use thiserror::Error;
 use super::viewport::Subject;
 use super::{PlayerId, World};
 use crate::items::Requirements;
-use crate::{Buff, Buffs, ClassKey, Raise, Support};
+use crate::{Buff, Buffs, ClassKey, Support};
 
 /// One support cast, with what the caller knows about the caster.
 #[derive(Clone, Copy, Debug)]
@@ -22,6 +22,8 @@ pub struct SupportCast<'a> {
     pub stats: Requirements,
     /// Level of the skill.
     pub skill_level: u8,
+    /// Maximum life of the receiver before any buff.
+    pub receiver_max_health: f32,
 }
 
 /// What an accepted support cast gives.
@@ -55,11 +57,16 @@ impl World {
             Support::Heal(growth) => Ok(Aid::Heal(growth.truncated(cast.stats, cast.skill_level))),
             Support::RaiseDefense(raise) => {
                 let points = raise.defense(cast.stats, cast.skill_level, &class);
-                self.buff(cast.receiver, Buff::Defense(points), now, raise)
+                self.buff(cast.receiver, Buff::Defense(points), now.saturating_add(raise.lasting))
             }
             Support::RaiseDamage(raise) => {
                 let points = raise.damage(cast.stats, cast.skill_level, &class);
-                self.buff(cast.receiver, Buff::Damage(points), now, raise)
+                self.buff(cast.receiver, Buff::Damage(points), now.saturating_add(raise.lasting))
+            }
+            Support::Fortitude(fortitude) => {
+                let points = fortitude.points(cast.stats, cast.receiver_max_health);
+                let until = now.saturating_add(fortitude.lasting(cast.stats));
+                self.buff(cast.receiver, Buff::Life(points), until)
             }
         }
     }
@@ -75,9 +82,9 @@ impl World {
         self.player_mut(player).is_some_and(|player| player.buffs.expire(now))
     }
 
-    fn buff(&mut self, receiver: PlayerId, buff: Buff, now: Duration, raise: &Raise) -> Result<Aid, SupportRefusal> {
+    fn buff(&mut self, receiver: PlayerId, buff: Buff, until: Duration) -> Result<Aid, SupportRefusal> {
         let player = self.player_mut(receiver).ok_or(SupportRefusal::OutOfView)?;
-        player.buffs.put(buff, now.saturating_add(raise.lasting));
+        player.buffs.put(buff, until);
         Ok(Aid::Buffed)
     }
 

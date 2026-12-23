@@ -219,7 +219,7 @@ impl ClassCombat {
 }
 
 /// Truncates a nonnegative number, saturating at `u32::MAX`.
-fn truncate_to_u32(value: f64) -> u32 {
+pub(crate) fn truncate_to_u32(value: f64) -> u32 {
     if value < 1.0 {
         return 0;
     }

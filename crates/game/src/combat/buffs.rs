@@ -4,6 +4,7 @@ use std::mem::discriminant;
 use std::num::NonZeroU16;
 use std::time::Duration;
 
+use crate::attributes::truncate_to_u32;
 use crate::items::Requirements;
 use crate::{ClassKey, CombatAttributes};
 
@@ -27,6 +28,21 @@ pub struct Raise {
     pub class_percents: Vec<(ClassKey, u16)>,
 }
 
+/// A rise of the maximum life that grows with the vitality and energy of the caster.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fortitude {
+    /// Percentage of the receiver's maximum life before any share.
+    pub base_percent: u16,
+    /// Vitality of the caster per extra percent.
+    pub vitality_divisor: NonZeroU16,
+    /// Energy of the caster per extra percent.
+    pub energy_divisor: NonZeroU16,
+    /// Duration before the energy share.
+    pub base_seconds: u16,
+    /// Energy of the caster per extra second.
+    pub seconds_energy_divisor: NonZeroU16,
+}
+
 /// What a support skill does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Support {
@@ -36,6 +52,8 @@ pub enum Support {
     RaiseDefense(Raise),
     /// Adds damage after defense, keeping the fraction of the energy share to the end.
     RaiseDamage(Raise),
+    /// Raises the maximum life.
+    Fortitude(Fortitude),
 }
 
 /// What an active support adds to its holder.
@@ -45,6 +63,8 @@ pub enum Buff {
     Defense(u32),
     /// Added to the damage once defense is taken off.
     Damage(u32),
+    /// Added to the maximum life.
+    Life(u32),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -80,6 +100,7 @@ impl Buffs {
             match running.buff {
                 Buff::Defense(points) => boosted.defense = boosted.defense.saturating_add(points),
                 Buff::Damage(points) => boosted.damage_bonus = boosted.damage_bonus.saturating_add(points),
+                Buff::Life(points) => boosted.max_health = raised_life(boosted.max_health, points),
             }
             boosted
         })
@@ -132,4 +153,26 @@ impl Raise {
 // Every factor is at most 16 bits, so the result always fits.
 fn whole(value: u64) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+// The life packets carry the maximum in an unsigned 16-bit word.
+fn raised_life(maximum: f32, points: u32) -> f32 {
+    let points = f32::from(u16::try_from(points).unwrap_or(u16::MAX));
+    (maximum + points).min(f32::from(u16::MAX))
+}
+
+impl Fortitude {
+    /// Life added to a maximum, fixed at the moment of the cast.
+    pub(crate) fn points(self, stats: Requirements, maximum: f32) -> u32 {
+        let percent = u32::from(self.base_percent)
+            + u32::from(stats.vitality / self.vitality_divisor)
+            + u32::from(stats.energy / self.energy_divisor);
+        truncate_to_u32(f64::from(maximum) * f64::from(percent) / 100.0)
+    }
+
+    /// How long it lasts on a caster without a party.
+    pub(crate) fn lasting(self, stats: Requirements) -> Duration {
+        let seconds = u64::from(self.base_seconds) + u64::from(stats.energy / self.seconds_energy_divisor);
+        Duration::from_secs(seconds)
+    }
 }

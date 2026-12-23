@@ -7,8 +7,8 @@ use std::time::Duration;
 use game::items::Requirements;
 use game::recovery::{Amount, Pool, Vitals};
 use game::{
-    Aid, Arrival, Attribute, Cell, ClassKey, CombatAttributes, CountedHands, Dice, Direction, Fact, Growth, Hit,
-    MapNumber, MapRules, MonsterKind, PlayerId, Raise, Spawn, SpawnFacing, Substitutions, Support, SupportCast,
+    Aid, Arrival, Attribute, Cell, ClassKey, CombatAttributes, CountedHands, Dice, Direction, Fact, Fortitude, Growth,
+    Hit, MapNumber, MapRules, MonsterKind, PlayerId, Raise, Spawn, SpawnFacing, Substitutions, Support, SupportCast,
     SupportRefusal, Terrain, Victim, WeaponReach, World,
 };
 
@@ -70,12 +70,23 @@ fn cast_at(
     energy: u16,
     now: Duration,
 ) -> Result<Aid, SupportRefusal> {
+    cast_with(world, support, (caster, receiver), stats(energy), now)
+}
+
+fn cast_with(
+    world: &mut World,
+    support: &Support,
+    (caster, receiver): (PlayerId, PlayerId),
+    stats: Requirements,
+    now: Duration,
+) -> Result<Aid, SupportRefusal> {
     let order = SupportCast {
         caster,
         receiver,
         support,
-        stats: stats(energy),
+        stats,
         skill_level: 0,
+        receiver_max_health: bare().max_health,
     };
     world.support(order, now)
 }
@@ -337,4 +348,46 @@ fn a_defense_buff_lowers_the_damage_received_while_it_lasts() {
     assert_eq!(damage_of(blow(&mut world, elf)), 9);
     world.expire_buffs(elf, seconds(60));
     assert_eq!(damage_of(blow(&mut world, elf)), 16);
+}
+
+fn greater_fortitude() -> Support {
+    Support::Fortitude(Fortitude {
+        base_percent: 12,
+        vitality_divisor: divisor(100),
+        energy_divisor: divisor(60),
+        base_seconds: 60,
+        seconds_energy_divisor: divisor(10),
+    })
+}
+
+fn cast_fortitude(world: &mut World, knight: PlayerId, now: Duration) {
+    let strong = Requirements {
+        vitality: 100,
+        ..stats(60)
+    };
+    cast_with(world, &greater_fortitude(), (knight, knight), strong, now).expect("self");
+}
+
+#[test]
+fn fortitude_raises_the_maximum_and_returns_it() {
+    let mut world = world();
+    let knight = enter(&mut world, "dark_knight", 100);
+
+    cast_fortitude(&mut world, knight, Duration::ZERO);
+
+    assert_eq!(boosted(&world, knight).max_health, 1140.0);
+    assert!(!world.expire_buffs(knight, millis(65_999)));
+    assert!(world.expire_buffs(knight, seconds(66)));
+    assert_eq!(boosted(&world, knight).max_health, 1000.0);
+}
+
+#[test]
+fn renewing_fortitude_never_adds_to_the_maximum() {
+    let mut world = world();
+    let knight = enter(&mut world, "dark_knight", 100);
+
+    cast_fortitude(&mut world, knight, Duration::ZERO);
+    cast_fortitude(&mut world, knight, seconds(10));
+
+    assert_eq!(boosted(&world, knight).max_health, 1140.0);
 }

@@ -119,6 +119,22 @@ fn a_raise_for_an_unknown_class_is_rejected_with_its_line() {
 }
 
 #[test]
+fn the_knights_fortitude_has_its_published_numbers() {
+    let season = season().unwrap();
+
+    let skill = season.skills().find("greater_fortitude").expect("greater_fortitude");
+
+    assert_eq!(
+        (skill.number, skill.required_level, skill.mana, skill.ag),
+        (48, 120, 22, 24)
+    );
+    let SkillEffect::Support(Support::Fortitude(fortitude)) = &skill.effect else {
+        panic!("{:?}", skill.effect);
+    };
+    assert_eq!((fortitude.base_percent, fortitude.base_seconds), (12, 60));
+}
+
+#[test]
 fn only_the_dark_wizard_is_born_with_a_skill() {
     let season = season().unwrap();
     for class in &season.classes {
