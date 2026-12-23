@@ -41,7 +41,7 @@ pub use population::Population;
 pub use roles::{AccountRole, LockedSessionRoles};
 pub use sessions::{
     AfterSave, CharacterCondition, CharacterPosition, CharacterSave, Opening, PaidTravel, PositionSave, Recovery,
-    SaveResult, Selection, SessionObservation, SessionToken, Takeover, TravelRecovery, TravelResult,
+    SaveResult, Selection, SessionObservation, SessionToken, StatPoints, Takeover, TravelRecovery, TravelResult,
 };
 pub use vaults::{
     GuardedVaultPinCheck, GuardedVaultPinRequest, VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource,

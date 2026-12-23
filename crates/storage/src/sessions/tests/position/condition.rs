@@ -15,6 +15,7 @@ fn hurt(position: PositionSave) -> CharacterSave {
     CharacterSave {
         position,
         condition: Some(HURT),
+        stat_points: None,
     }
 }
 
@@ -99,6 +100,7 @@ async fn an_unknown_experience_keeps_the_stored_one(pool: PgPool) {
             CharacterSave {
                 position: save,
                 condition: Some(condition),
+                stat_points: None,
             },
             AfterSave::KeepPlaying,
         )

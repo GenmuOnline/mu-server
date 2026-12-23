@@ -376,6 +376,7 @@ impl Presence {
                 position: sample.position,
             },
             condition: played.storable(sample.condition, periodic),
+            stat_points: None,
         };
         let result = if periodic && checkpoint.holds(save) {
             if pending.is_some() || matches!(timing.idle, IdlePosition::Skip) {
