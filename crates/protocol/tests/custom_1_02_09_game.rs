@@ -5,17 +5,17 @@ use protocol::Packet;
 use protocol::TextEncoding;
 use protocol::profiles::Secret;
 use protocol::profiles::custom_1_02_09::game::{
-    ActionRequest, ActionShown, BuyItem, BuyItemResult, CharacterList, CharacterListCharacter, CharacterListRequest,
-    ClientMessage, ClientSettings, CloseRequest, CloseResult, CloseShop, CloseVault, ContainerItems,
-    ContainerItemsItem, CreateCharacter, CreateCharacterResult, DeleteCharacter, DeleteCharacterResult, DropItem,
-    DropItemResult, EnterWorld, EquipmentShown, GroundItemsAppear, GroundItemsAppearItem, GroundItemsDisappear,
-    GroundItemsDisappearItem, Hello, Inventory, InventoryItem, Keepalive, Life, Login, LoginResult, Mana, MapChange,
-    MoveItem, MoveItemResult, Moved, NpcWindow, NpcsAppear, NpcsAppearNpc, ObjectDied, ObjectsDisappear,
-    ObjectsDisappearObject, PickUpItem, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState,
-    QuestStateRequest, SaveClientSettings, SelectCharacter, SellItem, SellItemResult, ShopTax, TalkToNpc, TradeAnswer,
-    TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd,
-    TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, VaultClosed, VaultPinAction,
-    VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
+    ActionRequest, ActionShown, Attack, AttackResult, BuyItem, BuyItemResult, CharacterList, CharacterListCharacter,
+    CharacterListRequest, ClientMessage, ClientSettings, CloseRequest, CloseResult, CloseShop, CloseVault,
+    ContainerItems, ContainerItemsItem, CreateCharacter, CreateCharacterResult, DeleteCharacter, DeleteCharacterResult,
+    DropItem, DropItemResult, EnterWorld, EquipmentShown, GroundItemsAppear, GroundItemsAppearItem,
+    GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory, InventoryItem, Keepalive, Life, Login,
+    LoginResult, Mana, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow, NpcsAppear, NpcsAppearNpc, ObjectDied,
+    ObjectsDisappear, ObjectsDisappearObject, PickUpItem, Ping, PingReply, PlayersAppear, PlayersAppearPlayer,
+    QuestState, QuestStateRequest, SaveClientSettings, SelectCharacter, SellItem, SellItemResult, ShopTax, TalkToNpc,
+    TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite,
+    TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, VaultClosed,
+    VaultPinAction, VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -72,6 +72,97 @@ fn action_shown_example_1_writes_as_its_bytes() {
     assert_eq!(
         value.write().unwrap().as_bytes(),
         [0xc1, 0x07, 0x18, 0x12, 0xc0, 0x03, 0x7a]
+    );
+}
+
+#[test]
+fn attack_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x08, 0xd7, 0x12, 0xc0, 0x00, 0x01, 0x00]).unwrap();
+    assert_eq!(
+        AttackResult::read(&packet),
+        Ok(Some(AttackResult {
+            key: 4800,
+            damage: 1,
+            kind: 0
+        }))
+    );
+}
+
+#[test]
+fn attack_result_example_1_writes_as_its_bytes() {
+    let value = AttackResult {
+        key: 4800,
+        damage: 1,
+        kind: 0,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x08, 0xd7, 0x12, 0xc0, 0x00, 0x01, 0x00]
+    );
+}
+
+#[test]
+fn attack_result_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x08, 0xd7, 0x12, 0xc0, 0x00, 0x00, 0x04]).unwrap();
+    assert_eq!(
+        AttackResult::read(&packet),
+        Ok(Some(AttackResult {
+            key: 4800,
+            damage: 0,
+            kind: 4
+        }))
+    );
+}
+
+#[test]
+fn attack_result_example_2_writes_as_its_bytes() {
+    let value = AttackResult {
+        key: 4800,
+        damage: 0,
+        kind: 4,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x08, 0xd7, 0x12, 0xc0, 0x00, 0x00, 0x04]
+    );
+}
+
+#[test]
+fn attack_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x07, 0xd7, 0x02, 0xb4, 0x78, 0x02]).unwrap();
+    assert_eq!(
+        Attack::read(&packet),
+        Ok(Some(Attack {
+            target: 692,
+            action: 120,
+            facing: 2
+        }))
+    );
+}
+
+#[test]
+fn attack_example_1_writes_as_its_bytes() {
+    let value = Attack {
+        target: 692,
+        action: 120,
+        facing: 2,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x07, 0xd7, 0x02, 0xb4, 0x78, 0x02]
+    );
+}
+
+#[test]
+fn attack_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc1, 0x07, 0xd7, 0x02, 0xb4, 0x78, 0x02]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::Attack(Attack {
+            target: 692,
+            action: 120,
+            facing: 2
+        })))
     );
 }
 

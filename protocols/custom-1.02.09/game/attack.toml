@@ -1,0 +1,29 @@
+message   = "Attack"
+direction = "client-to-server"
+header    = "C1"
+code      = 0xD7
+exact_length = true
+status    = "verified"
+sent_when = "El jugador da un golpe básico. El cliente arma D7 y la capa lo manda como A4."
+effect    = "Con un blanco vivo los observadores ven la acción aunque después se rechace por vista, especie, zona o alcance. El atacante recibe `AttackResult` solo si el golpe se resolvió y el monstruo sigue vivo."
+evidence  = ["docs/specs/evidencia/etapa-4.md", "GameServer 1.02i, CGAttack (protocol.cpp)"]
+
+[[field]]
+at   = 3
+type = "u16-be"
+name = "target"
+
+[[field]]
+at   = 5
+type = "u8"
+name = "action"
+
+[[field]]
+at   = 6
+type = "u8"
+name = "facing"
+
+[[example]]
+source = "tests/fixtures/gameserver/client-attack-d7.hex"
+bytes  = "C1 07 D7 02 B4 78 02"
+value  = { target = 0x02B4, action = 0x78, facing = 2 }
