@@ -1,5 +1,6 @@
 mod death;
 mod equipment;
+mod skills;
 
 use sqlx::PgConnection;
 
@@ -14,6 +15,7 @@ use crate::worlds::RunId;
 const MAX_CLIENT_SETTINGS_BYTES: usize = 64;
 
 pub use death::{DeathPenalty, DeathVaultLosses, DeathVaults, ZenLoss};
+pub use skills::StoredSkill;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CharacterId(pub(crate) i64);
@@ -70,6 +72,8 @@ pub struct NewCharacterWithItems<'a> {
     pub character: &'a NewCharacter,
     pub slots: u8,
     pub items: &'a [NewItem],
+    /// Numbers of the skills the character is born with, in list order.
+    pub skills: &'a [u8],
 }
 
 #[derive(Debug, Clone)]
@@ -197,7 +201,7 @@ impl Database {
         character: &NewCharacter,
         slots: u8,
     ) -> Result<Creation, StorageError> {
-        self.create_character_with_authority((account, CreationAuthority::Account), character, slots, &[])
+        self.create_character_with_authority((account, CreationAuthority::Account), character, slots, Grants::NONE)
             .await
     }
 
@@ -209,8 +213,13 @@ impl Database {
         character: &NewCharacter,
         slots: u8,
     ) -> Result<Creation, StorageError> {
-        self.create_character_with_authority((account, CreationAuthority::Session(token)), character, slots, &[])
-            .await
+        self.create_character_with_authority(
+            (account, CreationAuthority::Session(token)),
+            character,
+            slots,
+            Grants::NONE,
+        )
+        .await
     }
 
     /// Allocates a receipt before starting the transaction that creates the character.
@@ -242,7 +251,11 @@ impl Database {
             token,
             operation: draft.receipt.0,
         };
-        self.create_character_with_authority((account, authority), draft.character, draft.slots, draft.items)
+        let grants = Grants {
+            items: draft.items,
+            skills: draft.skills,
+        };
+        self.create_character_with_authority((account, authority), draft.character, draft.slots, grants)
             .await
     }
 
@@ -251,7 +264,7 @@ impl Database {
         (account, authority): (AccountId, CreationAuthority),
         character: &NewCharacter,
         slots: u8,
-        items: &[NewItem],
+        grants: Grants<'_>,
     ) -> Result<Creation, StorageError> {
         let operation = authority.operation();
         let mut transaction = self.lock_transaction("create_character").await?;
@@ -266,8 +279,9 @@ impl Database {
         };
         let created = created.read()?;
         if let Some(operation) = operation {
-            equipment::grant_starter_items(&mut transaction, operation, created.id, items).await?;
+            equipment::grant_starter_items(&mut transaction, operation, created.id, grants.items).await?;
         }
+        skills::grant_starting_skills(&mut transaction, created.id, grants.skills).await?;
         let commit = transaction
             .commit()
             .await
@@ -462,6 +476,19 @@ async fn lock_purge_candidates(connection: &mut PgConnection, older_than_days: u
     .fetch_all(connection)
     .await
     .map_err(|error| classify("lock_purge_candidates", &error))
+}
+
+/// What a character receives in the same transaction that creates it.
+struct Grants<'a> {
+    items: &'a [NewItem],
+    skills: &'a [u8],
+}
+
+impl Grants<'_> {
+    const NONE: Grants<'static> = Grants {
+        items: &[],
+        skills: &[],
+    };
 }
 
 enum CreationAuthority {

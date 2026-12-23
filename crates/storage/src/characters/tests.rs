@@ -455,6 +455,7 @@ async fn create_with_items(
                 character: &starter(name),
                 slots: 1,
                 items,
+                skills: &[],
             },
         )
         .await
@@ -672,8 +673,80 @@ async fn create_without_reply(
                 character: &starter("Anna"),
                 slots: 5,
                 items: &[starting_item(crate::ItemSlot::Equipment(1))],
+                skills: &[],
             },
         )
         .await
         .unwrap();
+}
+
+async fn create_with_skills(
+    database: &Database,
+    owner: AccountId,
+    skills: &[u8],
+) -> Result<Creation, crate::StorageError> {
+    let (run, _, token) = replaced_session(database, owner).await;
+    database
+        .create_character_with_items_in_session(
+            run,
+            token,
+            owner,
+            crate::NewCharacterWithItems {
+                receipt: database.new_character_creation_receipt().await?,
+                character: &starter("Anna"),
+                slots: 5,
+                items: &[],
+                skills,
+            },
+        )
+        .await
+}
+
+fn skill(position: u8, number: u8) -> crate::StoredSkill {
+    crate::StoredSkill {
+        number,
+        position,
+        level: 0,
+    }
+}
+
+#[sqlx::test]
+async fn a_new_character_is_saved_with_its_starting_skills_in_order(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let Creation::Created(character) = create_with_skills(&database, owner, &[17, 4]).await.unwrap() else {
+        panic!("character was not created")
+    };
+
+    assert_eq!(
+        database.load_skills(character.id).await.unwrap(),
+        [skill(0, 17), skill(1, 4)]
+    );
+}
+
+#[sqlx::test]
+async fn a_failed_starting_skill_leaves_no_character(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+
+    assert!(create_with_skills(&database, owner, &[17, 17]).await.is_err());
+    assert_eq!(database.list_characters(owner).await.unwrap(), []);
+}
+
+#[sqlx::test]
+async fn a_learned_skill_takes_only_a_free_place_and_is_not_repeated(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let character = create(&database, owner, "Anna", 5).await.id;
+
+    assert!(database.learn_skill(character, skill(1, 4)).await.unwrap());
+    assert!(database.learn_skill(character, skill(0, 17)).await.unwrap());
+    assert!(!database.learn_skill(character, skill(2, 17)).await.unwrap());
+    assert!(!database.learn_skill(character, skill(1, 5)).await.unwrap());
+
+    assert_eq!(
+        database.load_skills(character).await.unwrap(),
+        [skill(0, 17), skill(1, 4)]
+    );
+    assert_eq!(database.saved_skill_numbers().await.unwrap(), [4, 17]);
 }

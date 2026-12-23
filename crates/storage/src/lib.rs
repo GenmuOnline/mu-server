@@ -22,7 +22,7 @@ pub use catalog::{InventoryCatalogError, InventoryCatalogLayout};
 pub use characters::{
     CharacterCreationReceipt, CharacterCreationRecovery, CharacterId, CharacterSummary, Creation, DeathPenalty,
     DeathVaultLosses, DeathVaults, Deletion, NewCharacter, NewCharacterWithItems, Restoration, SaveVersion,
-    StoredCharacter, ZenLoss,
+    StoredCharacter, StoredSkill, ZenLoss,
 };
 pub use database::{Database, PendingMigration, PoolLimits, SchemaState};
 pub use error::StorageError;
