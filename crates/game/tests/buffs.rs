@@ -602,3 +602,36 @@ fn fortitude_needs_a_real_base_health() {
     }
     assert_eq!(boosted(&world, knight).max_health, 1140.0);
 }
+
+#[test]
+fn a_disconnected_player_neither_receives_nor_casts_support() {
+    let mut world = world();
+    let elf = enter(&mut world, ELF, 100);
+    let friend = enter(&mut world, ELF, 101);
+    cast(&mut world, &greater_defense(), (elf, friend), 40).expect("in view");
+
+    world.set_connected(friend, false);
+    let renewal = cast_at(&mut world, &greater_defense(), (elf, friend), 40, seconds(30));
+    let from_away = cast(&mut world, &heal(), (friend, friend), 50);
+
+    assert_eq!(renewal, Err(SupportRefusal::ReceiverDisconnected));
+    assert_eq!(from_away, Err(SupportRefusal::CasterDisconnected));
+    assert_eq!(boosted(&world, friend).defense, 17);
+    assert!(world.expire_buffs(friend, seconds(60)));
+}
+
+#[test]
+fn a_buff_that_would_last_no_time_is_not_applied() {
+    let mut world = world();
+    let knight = enter(&mut world, "dark_knight", 100);
+    cast(&mut world, &shield_defense(), (knight, knight), 0).expect("self");
+    let instant = Support::Halving(Halving {
+        damage_percent: 0,
+        lasting: Duration::ZERO,
+    });
+
+    let refused = cast(&mut world, &instant, (knight, knight), 0);
+
+    assert_eq!(refused, Err(SupportRefusal::NoDuration));
+    assert_eq!(softened(&world, knight, 9, 0).0, 4);
+}

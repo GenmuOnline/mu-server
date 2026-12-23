@@ -47,6 +47,15 @@ pub enum SupportRefusal {
     /// The receiver is not on the caster's screen.
     #[error("the receiver is out of view")]
     OutOfView,
+    /// The caster has no connection.
+    #[error("the caster is disconnected")]
+    CasterDisconnected,
+    /// The receiver has no connection.
+    #[error("the receiver is disconnected")]
+    ReceiverDisconnected,
+    /// The buff would be over as it starts.
+    #[error("the support would last no time")]
+    NoDuration,
     /// The base health cannot be used.
     #[error("the base health is not a positive number")]
     NoBaseHealth,
@@ -62,36 +71,9 @@ impl World {
         if cast.caster != cast.receiver && cast.support.only_on_self() {
             return Err(SupportRefusal::OnlyOnSelf);
         }
-        match cast.support {
-            Support::Heal(growth) => Ok(Aid::Heal(growth.truncated(cast.stats, cast.skill_level))),
-            Support::RaiseDefense(raise) => {
-                let points = raise.defense(cast.stats, cast.skill_level, &class);
-                self.buff(cast.receiver, Buff::Defense(points), now.saturating_add(raise.lasting))
-            }
-            Support::RaiseDamage(raise) => {
-                let points = raise.damage(cast.stats, cast.skill_level, &class);
-                self.buff(cast.receiver, Buff::Damage(points), now.saturating_add(raise.lasting))
-            }
-            Support::Fortitude(fortitude) => {
-                if !(cast.receiver_base_health.is_finite() && cast.receiver_base_health > 0.0) {
-                    return Err(SupportRefusal::NoBaseHealth);
-                }
-                let points = fortitude.points(cast.stats, cast.receiver_base_health);
-                let until = now.saturating_add(fortitude.lasting(cast.stats));
-                self.buff(cast.receiver, Buff::Life(points), until)
-            }
-            Support::Barrier(barrier) => {
-                let until = now.saturating_add(barrier.lasting(cast.stats));
-                self.buff(cast.receiver, barrier.buff(cast.stats), until)
-            }
-            Support::Halving(halving) => {
-                let buff = Buff::Halving(halving.damage_percent.into());
-                self.buff(cast.receiver, buff, now.saturating_add(halving.lasting))
-            }
-            Support::CriticalIncrease(increase) => {
-                let buff = Buff::LeftMaximum(increase.left_max_percent.into());
-                self.buff(cast.receiver, buff, now.saturating_add(increase.lasting))
-            }
+        match gift(&cast, &class)? {
+            Gift::Heal(points) => Ok(Aid::Heal(points)),
+            Gift::Lasting(buff, lasting) => self.buff(cast.receiver, buff, now, lasting),
         }
     }
 
@@ -106,7 +88,15 @@ impl World {
         self.player_mut(player).is_some_and(|player| player.buffs.expire(now))
     }
 
-    fn buff(&mut self, receiver: PlayerId, buff: Buff, until: Duration) -> Result<Aid, SupportRefusal> {
+    fn buff(
+        &mut self,
+        receiver: PlayerId,
+        buff: Buff,
+        now: Duration,
+        lasting: Duration,
+    ) -> Result<Aid, SupportRefusal> {
+        let until = now.checked_add(lasting).filter(|&until| until > now);
+        let until = until.ok_or(SupportRefusal::NoDuration)?;
         let player = self.player_mut(receiver).ok_or(SupportRefusal::OutOfView)?;
         player.buffs.put(buff, until);
         Ok(Aid::Buffed)
@@ -123,6 +113,9 @@ impl World {
             .get(caster)
             .filter(|player| !player.fallen)
             .ok_or(SupportRefusal::CasterDead)?;
+        if !casting.connected {
+            return Err(SupportRefusal::CasterDisconnected);
+        }
         if caster != receiver && !casting.view.contains(Subject::Player(receiver)) {
             return Err(SupportRefusal::OutOfView);
         }
@@ -130,6 +123,38 @@ impl World {
         if target.fallen {
             return Err(SupportRefusal::ReceiverDead);
         }
+        if !target.connected {
+            return Err(SupportRefusal::ReceiverDisconnected);
+        }
         Ok(&target.class)
     }
+}
+
+/// What an admitted cast is worth, before anything changes.
+enum Gift {
+    Heal(u32),
+    Lasting(Buff, Duration),
+}
+
+fn gift(cast: &SupportCast<'_>, receiver: &ClassKey) -> Result<Gift, SupportRefusal> {
+    let (stats, level) = (cast.stats, cast.skill_level);
+    Ok(match cast.support {
+        Support::Heal(growth) => Gift::Heal(growth.truncated(stats, level)),
+        Support::RaiseDefense(raise) => {
+            Gift::Lasting(Buff::Defense(raise.defense(stats, level, receiver)), raise.lasting)
+        }
+        Support::RaiseDamage(raise) => Gift::Lasting(Buff::Damage(raise.damage(stats, level, receiver)), raise.lasting),
+        Support::Fortitude(fortitude) => {
+            let base = cast.receiver_base_health;
+            if !(base.is_finite() && base > 0.0) {
+                return Err(SupportRefusal::NoBaseHealth);
+            }
+            Gift::Lasting(Buff::Life(fortitude.points(stats, base)), fortitude.lasting(stats))
+        }
+        Support::Barrier(barrier) => Gift::Lasting(barrier.buff(stats), barrier.lasting(stats)),
+        Support::Halving(halving) => Gift::Lasting(Buff::Halving(halving.damage_percent.into()), halving.lasting),
+        Support::CriticalIncrease(increase) => {
+            Gift::Lasting(Buff::LeftMaximum(increase.left_max_percent.into()), increase.lasting)
+        }
+    })
 }
