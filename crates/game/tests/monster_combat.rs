@@ -263,6 +263,8 @@ fn a_teleport_does_not_delay_a_monsters_strike() {
     let player = arena.enter("Alice", BESIDE);
     let (monster, key, _) = arena.monster(player);
     arena.pulse();
+    // One millisecond before the next decision, so any delay after the jump would miss it.
+    arena.world.advance(millis(999), &mut arena.dice, &mut Vec::new());
     let across = TeleportOrder {
         to: Cell { x: 102, y: 100 },
         reach: 8,
