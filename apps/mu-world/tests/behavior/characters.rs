@@ -296,13 +296,13 @@ async fn start_with_settings(pool: &PgPool, generation: &Generation, label: &str
     .await
 }
 
-/// Returns the player and the equipment of the creation reply.
+/// Returns the player and everything in the creation reply that does not depend on the name.
 async fn create_dark_lord(running: &Running, account_name: &str) -> (Player, Vec<u8>) {
     let mut lord = Player::login(running, account_name, false).await;
     create_character(&mut lord.client, account_name.as_bytes(), 4).await;
     let reply = creation_result(&mut lord.client, 1).await;
-    let equipment = reply.as_bytes()[19..43].to_vec();
-    (lord, equipment)
+    let unnamed = reply.as_bytes()[15..].to_vec();
+    (lord, unnamed)
 }
 
 async fn enter_as(player: &mut Player, character: &str) -> Vec<u8> {
@@ -311,18 +311,33 @@ async fn enter_as(player: &mut Player, character: &str) -> Vec<u8> {
     player.client.receive().await.as_bytes().to_vec()
 }
 
-async fn created_entries(pool: &PgPool, ids: &[String]) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM item_history_entries WHERE kind = 'created' AND item_id::text = ANY($1)")
-        .bind(ids)
-        .fetch_one(pool)
-        .await
-        .unwrap()
+/// Everything persisted for one item but its identity and owner.
+type Stored = (String, i16, String, i16, i32, String);
+
+type ItemRow = (String, String, i16, String, i16, i32, String, i64, i64);
+
+/// A character's items, each with its identity and the number of times it was created, in all and for its owner.
+async fn items_of(pool: &PgPool, character: &str) -> Vec<(String, Stored, (i64, i64))> {
+    let rows: Vec<ItemRow> = sqlx::query_as(
+        "SELECT i.id::text, i.location, i.slot, i.definition, i.level, i.durability, \
+         coalesce((SELECT string_agg(o.definition || ':' || o.rank, ',' ORDER BY o.definition) \
+                   FROM item_options o WHERE o.item_id = i.id), ''), \
+         (SELECT count(*) FROM item_history_entries h WHERE h.item_id = i.id AND h.kind = 'created'), \
+         (SELECT count(*) FROM item_history_entries h WHERE h.item_id = i.id AND h.kind = 'created' \
+          AND h.to_character_id = i.character_id) \
+         FROM items i JOIN characters c ON c.id = i.character_id WHERE c.name = $1 ORDER BY i.location, i.slot",
+    )
+    .bind(character)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    rows.into_iter()
+        .map(|row| (row.0, (row.1, row.2, row.3, row.4, row.5, row.6), (row.7, row.8)))
+        .collect()
 }
 
-async fn added_ids(pool: &PgPool, before: &[String]) -> Vec<String> {
-    let mut ids = item_ids(pool).await;
-    ids.retain(|id| !before.contains(id));
-    ids
+fn stored(items: &[(String, Stored, (i64, i64))]) -> Vec<Stored> {
+    items.iter().map(|item| item.1.clone()).collect()
 }
 
 #[sqlx::test]
@@ -333,29 +348,33 @@ async fn muna_only_grants_rings_on_creation(pool: PgPool) {
     let welcome = include_str!("../../../../generations/season-1/scripts/welcome.luau");
     generation.add_module("welcome", welcome);
     let plain = start_with_settings(&pool, &generation, "rings-toml", WARRIOR_RINGS).await;
-    let (mut toml_lord, toml_equipment) = create_dark_lord(&plain, "Plain").await;
+    let (mut toml_lord, toml_reply) = create_dark_lord(&plain, "Plain").await;
     let toml_inventory = enter_as(&mut toml_lord, "Plain").await;
-    let before = item_ids(&pool).await;
+    let toml_items = items_of(&pool, "Plain").await;
     drop((toml_lord, plain));
 
     let muna = include_str!("../../../../config/muna.example.toml").replace("modules = []", "modules = ['welcome']");
     let scripted = start_with_settings(&pool, &generation, "rings-muna", &muna).await;
-    let (mut lord, equipment) = create_dark_lord(&scripted, "Scripted").await;
-    let original = added_ids(&pool, &before).await;
-    assert_eq!((original.len(), created_entries(&pool, &original).await), (4, 4));
+    let (mut lord, reply) = create_dark_lord(&scripted, "Scripted").await;
+    let original = items_of(&pool, "Scripted").await;
+    assert_eq!(original.len(), 4);
+    assert!(original.iter().all(|item| item.2 == (1, 1)), "{original:?}");
+    assert_eq!((reply, stored(&original)), (toml_reply, stored(&toml_items)));
 
     delete(&mut lord.client, b"Scripted", b"1234567", 1).await;
     let restored = database_of(&pool).await.restore_character("Scripted", 5).await.unwrap();
     assert!(matches!(restored, storage::Restoration::Restored(_)), "{restored:?}");
+    assert_eq!(items_of(&pool, "Scripted").await, original);
 
     let inventory = enter_as(&mut lord, "Scripted").await;
-    assert_eq!((equipment, &inventory), (toml_equipment, &toml_inventory));
+    assert_eq!(inventory, toml_inventory);
     assert_eq!(inventory[22..30], [12, 20, 8, 31, 0, 0, 0xd0, 0]);
     assert_eq!(inventory[30..], [13, 20, 16, 32, 0, 0, 0xd0, 0]);
     drop(lord);
     let mut returning = Player::login(&scripted, "Scripted", false).await;
     assert_eq!(enter_as(&mut returning, "Scripted").await, inventory);
-    assert_eq!(added_ids(&pool, &before).await, original);
+    assert_eq!(items_of(&pool, "Scripted").await, original);
+    assert_eq!(items_of(&pool, "Plain").await, toml_items);
 }
 
 #[sqlx::test]
