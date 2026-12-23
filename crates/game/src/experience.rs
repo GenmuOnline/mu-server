@@ -127,7 +127,7 @@ pub struct Share {
     pub experience: u64,
 }
 
-/// A checked proposal, ready to be applied to the world once.
+/// A checked and priced proposal: what each recipient of one death would receive.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExperienceGrant {
     pub(crate) kill: KillId,
@@ -189,7 +189,7 @@ pub fn grant(
 ) -> Result<ExperienceGrant, GrantError> {
     validate_proposal(kill, party, proposal)?;
     let known: BTreeMap<_, _> = recipients.iter().map(|one| (one.player, one)).collect();
-    let rate = kill.rates.monster_experience_multiplier();
+    let rate = ExactDecimal::canonical(kill.rates.monster_experience_multiplier());
     let shares = proposal
         .shares
         .iter()
@@ -197,7 +197,8 @@ pub fn grant(
             let player = share.recipient;
             let recipient = known.get(&player).ok_or(GrantError::UnknownRecipient(player))?;
             let base = share.base_experience.min(experience_to_leave(recipient.level));
-            let experience = scaled(base, rate, recipient.vip_bonus_percent)
+            let experience = rate
+                .and_then(|rate| scaled(base, rate, recipient.vip_bonus_percent))
                 .filter(|&amount| amount <= MAXIMUM_EXPERIENCE)
                 .ok_or(GrantError::Overflow(player))?;
             Ok(Share { player, experience })
@@ -214,8 +215,7 @@ pub fn grant(
 }
 
 /// `base * (rate + bonus / 100)` over the rate's canonical decimal, truncated once.
-fn scaled(base: u64, rate: f64, bonus_percent: u32) -> Option<u64> {
-    let rate = ExactDecimal::canonical(rate)?;
+fn scaled(base: u64, rate: ExactDecimal, bonus_percent: u32) -> Option<u64> {
     // A world that turned experience off grants none, whatever the bonus.
     if rate == ExactDecimal::ZERO {
         return Some(0);
