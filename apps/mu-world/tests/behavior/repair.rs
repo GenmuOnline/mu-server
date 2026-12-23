@@ -46,6 +46,7 @@ async fn enter(player: &mut Player) -> [u8; 7] {
     player.select("Knight").await;
     assert_eq!(player.client.receive().await.code(), 0xf3);
     let inventory = player.client.receive().await;
+    player.client.expect_empty_skill_list().await;
     assert_eq!(&inventory.as_bytes()[3..5], &[0xf3, 0x10]);
     inventory.as_bytes()[7..14].try_into().unwrap()
 }

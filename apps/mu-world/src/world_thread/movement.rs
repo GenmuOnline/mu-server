@@ -168,6 +168,7 @@ mod tests {
                 equipment: [0; 17],
                 changes: Vec::new(),
                 attributes: bare(),
+                skills: Vec::new(),
             }),
         });
 

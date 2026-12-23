@@ -45,6 +45,7 @@ async fn item_and_zen_trade_settles_once_with_the_original_item_id(pool: PgPool)
     first.select("Knight").await;
     assert_eq!(first.client.receive().await.code(), 0xf3);
     let inventory = first.client.receive().await;
+    first.client.expect_empty_skill_list().await;
     assert_eq!(&inventory.as_bytes()[..7], &[0xc4, 0, 14, 0xf3, 0x10, 1, 12]);
     second.enter("Watcher", [178, 117]).await;
     assert_eq!(first.client.receive().await.code(), 0x12);
@@ -144,6 +145,7 @@ async fn item_and_zen_trade_settles_once_with_the_original_item_id(pool: PgPool)
         returned.client.receive().await.as_bytes(),
         [0xc4, 0, 14, 0xf3, 0x10, 1, 12, 0, 0, 20, 0, 0, 0, 0]
     );
+    returned.client.expect_empty_skill_list().await;
 }
 
 #[sqlx::test]
@@ -170,9 +172,11 @@ async fn cancelling_staged_items_and_zen_restores_both_clients_and_database(pool
     first.select("Knight").await;
     assert_eq!(first.client.receive().await.code(), 0xf3);
     assert_eq!(first.client.receive().await.code(), 0xf3);
+    first.client.expect_empty_skill_list().await;
     second.select("Watcher").await;
     assert_eq!(second.client.receive().await.code(), 0xf3);
     assert_eq!(second.client.receive().await.code(), 0xf3);
+    second.client.expect_empty_skill_list().await;
     assert_eq!(first.client.receive().await.code(), 0x12);
     assert_eq!(second.client.receive().await.code(), 0x12);
     first
@@ -288,9 +292,11 @@ async fn a_full_receiving_backpack_rejects_trade_without_moving_items(pool: PgPo
     first.select("Knight").await;
     assert_eq!(first.client.receive().await.code(), 0xf3);
     assert_eq!(first.client.receive().await.code(), 0xf3);
+    first.client.expect_empty_skill_list().await;
     second.select("Watcher").await;
     assert_eq!(second.client.receive().await.code(), 0xf3);
     assert_eq!(second.client.receive().await.code(), 0xf3);
+    second.client.expect_empty_skill_list().await;
     assert_eq!(first.client.receive().await.code(), 0x12);
     assert_eq!(second.client.receive().await.code(), 0x12);
     first
@@ -413,6 +419,7 @@ async fn durable_item_rejection_restores_both_inventories_before_result(pool: Pg
     first.select("Knight").await;
     assert_eq!(first.client.receive().await.code(), 0xf3);
     assert_eq!(first.client.receive().await.code(), 0xf3);
+    first.client.expect_empty_skill_list().await;
     second.enter("Watcher", [178, 117]).await;
     assert_eq!(first.client.receive().await.code(), 0x12);
     assert_eq!(second.client.receive().await.code(), 0x12);
@@ -471,7 +478,9 @@ async fn values_and_inventory(player: &mut crate::world::Player, name: &str) -> 
         let at = 26 + i * 2;
         u16::from_le_bytes([entry.as_bytes()[at], entry.as_bytes()[at + 1]])
     });
-    (words, player.client.receive().await.as_bytes().to_vec())
+    let inventory = player.client.receive().await.as_bytes().to_vec();
+    player.client.expect_empty_skill_list().await;
+    (words, inventory)
 }
 
 /// Reads the refit of the own shield and the sight of the other's, in either order.
