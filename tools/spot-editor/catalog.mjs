@@ -50,12 +50,12 @@ export function countCells(row, terrain) {
   return count;
 }
 
-export function validateSpawns(rows, monsters, maps) {
+export function validateSpawns(rows, monsters, maps, {draft = false} = {}) {
   const species = new Set(monsters.map((monster) => monster.key));
   const grids = new Map(maps.map((map) => [map.number, map.terrain]));
   const ids = new Set();
   return rows.flatMap((row, index) => {
-    const problems = [...fieldProblems(row), ...referenceProblems(row, species, grids)];
+    const problems = [...fieldProblems(row), ...referenceProblems(row, species, grids, draft)];
     if (ids.has(row.id)) problems.push(`duplicate id ${JSON.stringify(row.id)}`);
     if (row.id !== undefined) ids.add(row.id);
     return problems.map((message) => ({ index, message }));
@@ -146,12 +146,12 @@ function fieldProblems(row) {
   return problems;
 }
 
-function referenceProblems(row, species, grids) {
+function referenceProblems(row, species, grids, draft) {
   const problems = [];
   if (!species.has(row.monster)) problems.push(`unknown monster ${JSON.stringify(row.monster) ?? "(missing)"}`);
   if (!grids.has(row.map)) {
     problems.push(`unknown map ${JSON.stringify(row.map) ?? "(missing)"}`);
-  } else if (isCell(row.start) && isCell(row.end) && countCells(row, grids.get(row.map)) === 0) {
+  } else if (!draft && isCell(row.start) && isCell(row.end) && countCells(row, grids.get(row.map)) === 0) {
     problems.push("the area has no cell to be born on");
   }
   return problems;

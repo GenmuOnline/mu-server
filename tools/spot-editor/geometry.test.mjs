@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { bounds, hitZones, resizeZone, shiftZone, zoomAt } from './geometry.mjs';
+import { bounds, hitZones, resizeBy, resizeZone, shiftZone, zoomAt } from './geometry.mjs';
 
 function zone(start, end, id = 'zone') {
   return { id, start, end };
@@ -113,4 +113,10 @@ test('zooming keeps the point under the cursor in place', () => {
   assert.deepEqual(zoomAt(view, 140, 70, 2), { x: 60, y: 30, scale: 8 });
   assert.deepEqual(zoomAt(view, 140, 70, 0.5), { x: 120, y: 60, scale: 2 });
   assert.deepEqual(view, { x: 100, y: 50, scale: 4 });
+});
+
+test('dragging a far edge along one axis preserves the other inclusive end', () => {
+  const row = zone([20, 10], [15, 12]);
+  assert.deepEqual(resizeBy(row, 'se', 0, 3), zone([20, 10], [15, 15]));
+  assert.deepEqual(resizeBy(row, 'se', -2, 0), zone([18, 10], [15, 12]));
 });

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MU · Spawn editor</title>
+<style>{{css}}</style>
+</head>
+<body>
+<div id="studio">
+<header>
+  <div class="brand"><svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="11"/><path d="M18 2l3.5 12.5L34 18l-12.5 3.5L18 34l-3.5-12.5L2 18l12.5-3.5z"/><path fill="currentColor" d="M18 2v16l-3.5-3.5zm16 16H18l3.5-3.5zM18 34V18l3.5 3.5zM2 18h16l-3.5 3.5z"/></svg>MU<span>Spawn editor</span></div>
+  <div class="group"><button id="undo" data-icon="undo" title="Undo (Ctrl+Z)"></button><button id="redo" data-icon="redo" title="Redo (Ctrl+Shift+Z)"></button></div>
+  <span class="spacer"></span>
+  <span id="status" role="status"></span>
+  <button id="history" data-icon="history" title="Publication history" hidden><span>History</span></button>
+  <button id="help" data-icon="help" title="How to edit"></button>
+  <button id="import" data-icon="upload" title="Import all zones"><span>Import</span></button>
+  <button id="backup" data-icon="download" title="Download draft" hidden><span>Draft</span></button>
+  <button id="review" data-icon="download" class="primary">Export</button>
+  <input type="file" id="file" accept=".toml,.json" hidden>
+</header>
+<main>
+  <aside id="library">
+    <div class="pad">
+      <div class="eyebrow">Season 1 <span> / </span> World map</div>
+      <div id="mapBox"><i data-icon="map"></i><select id="map" aria-label="World map"></select></div>
+      <div id="totals"></div>
+      <div id="searchBox"><i data-icon="search"></i><input type="search" id="search" placeholder="Find zone" aria-label="Find a zone or monster"></div>
+    </div>
+    <div class="list-head"><span id="listCount"></span><button id="add" data-icon="plus">New zone</button></div>
+    <div id="zones" aria-label="Spawn areas"></div>
+  </aside>
+  <section id="scene" aria-label="World map">
+    <nav>
+      <div class="group" id="modes">
+        <button id="select" data-icon="pointer" title="Select and adjust (V)" aria-pressed="true"><span>Select</span></button>
+        <button id="draw" data-icon="draw" title="Draw a new zone (D)"><span>Draw</span></button>
+        <button id="pan" data-icon="pan" title="Pan (H)"><span>Pan</span></button>
+      </div>
+      <div class="group">
+        <button id="grid" data-icon="grid" title="Grid" aria-pressed="true"><span>Grid</span></button>
+        <button id="labels" data-icon="label" title="Area labels" aria-pressed="true"><span>Labels</span></button>
+      </div>
+    </nav>
+    <canvas id="canvas" tabindex="0" aria-label="Map. Select a zone to move or resize it. Arrow keys move one cell."></canvas>
+    <div id="position" class="overlay">X — &nbsp; Y —</div>
+    <div id="hint" class="overlay" hidden></div>
+    <div class="group overlay" id="zoom">
+      <button id="out" data-icon="minus" title="Zoom out"></button>
+      <button id="fit" title="Fit map (0)">100%</button>
+      <button id="in" data-icon="plus" title="Zoom in"></button>
+      <button id="focus" data-icon="focus" title="Focus selected zone (F)"></button>
+    </div>
+    <footer><span><i></i>Spawnable</span><span><i></i>Blocked</span><span><i></i>Safe zone</span><span><i></i>Selected</span></footer>
+  </section>
+  <aside id="inspector">
+    <div id="empty" class="pad" hidden>Select a zone or draw a new one.</div>
+    <div id="details">
+      <div class="section">
+        <div id="zoneId"></div>
+        <h2 id="name"></h2>
+        <div id="speciesInfo"></div>
+        <div class="tools"><button id="stats">Edit stats</button>
+          <button id="copy" data-icon="copy" title="Duplicate zone"></button>
+          <button id="remove" data-icon="trash" title="Delete zone"></button></div>
+      </div>
+      <form id="fields" autocomplete="off">
+        <div class="section">
+          <label class="full">Monster<select name="monster"></select></label>
+          <div class="pair">
+            <label>Count<input name="count" type="number" min="1" max="65535" required></label>
+            <label>Roam radius<input name="distance" type="number" min="0" max="255" required></label>
+          </div>
+          <label class="full">Facing<select name="facing"></select></label>
+        </div>
+        <div class="section">
+          <div class="row"><b>Bounds</b><span id="size"></span></div>
+          <div class="coords"><label>X₁<input name="x1" type="number" min="0" max="255" required></label>
+            <label>Y₁<input name="y1" type="number" min="0" max="255" required></label>
+            <label>X₂<input name="x2" type="number" min="0" max="255" required></label>
+            <label>Y₂<input name="y2" type="number" min="0" max="255" required></label></div>
+          <div class="meter"><div></div></div>
+          <div id="coverage"></div>
+        </div>
+        <div class="section">
+          <div class="row"><b>Zone overrides</b><button id="clear" type="button">Reset</button></div>
+          <div class="pair">
+            <label>Max life<input name="life" type="number" min="1" max="4294967295"></label>
+            <label>Respawn (s)<input name="respawn_seconds" type="number" min="1" max="4294967295"></label>
+          </div>
+          <p>Leave blank to use the monster defaults.</p>
+        </div>
+      </form>
+      <div class="section" id="intersections"></div>
+    </div>
+  </aside>
+</main>
+<div id="toast" hidden role="status"></div>
+<dialog id="dialog" aria-labelledby="dialogTitle">
+  <div class="row"><h2 id="dialogTitle"></h2><button id="close" data-icon="x" title="Close"></button></div>
+  <div id="dialogBody"></div><div id="actions"></div>
+</dialog>
+</div>
+<script id="data" type="application/json">{{data}}</script>
+<script type="module">
+{{js}}
+</script>
+</body>
+</html>

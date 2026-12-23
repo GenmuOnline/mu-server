@@ -17,6 +17,13 @@ export function shiftZone(row, dx, dy) {
   return { ...row, start: shift(row.start), end: shift(row.end) };
 }
 
+export function resizeBy(row, corner, dx, dy) {
+  const { left, right, top, bottom } = bounds(row);
+  const x = corner.endsWith('e') ? right : left;
+  const y = corner.startsWith('s') ? bottom : top;
+  return resizeZone(row, corner, x + dx, y + dy);
+}
+
 export function resizeZone(row, corner, x, y) {
   const start = [...row.start];
   const end = [...row.end];

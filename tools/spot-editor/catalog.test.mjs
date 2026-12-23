@@ -230,3 +230,11 @@ test("round-trips the generation catalog, which is valid", () => {
   assert.deepEqual(parseSpawns(formatSpawns(rows)), rows);
   assert.equal(formatSpawns(parseSpawns(formatSpawns(rows))), formatSpawns(rows));
 });
+
+test('drafts can reopen empty or blocked zones, but broken links still fail', () => {
+  const blocked = [{ number: 0, terrain: wall }];
+  assert.deepEqual(validateSpawns([], monsters, blocked, {draft: true}), []);
+  assert.deepEqual(validateSpawns([zone()], monsters, blocked, {draft: true}), []);
+  assert.match(validateSpawns([zone()], monsters, blocked)[0].message, /no cell/);
+  assert.match(validateSpawns([zone({ monster: 'missing' })], monsters, blocked, {draft: true})[0].message, /unknown monster/);
+});
