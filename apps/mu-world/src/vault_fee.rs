@@ -53,8 +53,9 @@ impl ScriptFees {
         let name = content::diagnostic_path(&config.path);
         let duration = Duration::from_millis(config.execution_milliseconds.get());
         let source = scripts
-            .read(&config.path, config.memory_bytes)
-            .map_err(|error| format!("{name}: {error}"))?;
+            .read(&config.path, config.memory_bytes.get())
+            .map_err(|error| format!("{name}: {error}"))?
+            .text;
         let limit = limits(config.memory_bytes, duration)
             .ok_or_else(|| format!("{name}: vault fee deadline is out of range"))?;
         let module = Module::compile(&name, &source, limit.deadline).map_err(|error| error.to_string())?;

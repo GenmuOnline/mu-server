@@ -70,8 +70,9 @@ fn prepare_registry(
 ) -> Result<CommandRegistry, String> {
     let name = content::diagnostic_path(&config.module);
     let source = scripts
-        .read(&config.module, config.memory_bytes)
-        .map_err(|error| format!("{name}: {error}"))?;
+        .read(&config.module, config.memory_bytes.get())
+        .map_err(|error| format!("{name}: {error}"))?
+        .text;
     let limits = budget.start()?;
     let module = Module::compile(&name, &source, limits.deadline).map_err(|error| error.to_string())?;
     let classes: Vec<_> = classes.iter().map(|class| class.key.0.as_str()).collect();

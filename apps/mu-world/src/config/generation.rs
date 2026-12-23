@@ -21,8 +21,11 @@ pub enum GenerationError {
         config_file: Option<PathBuf>,
         source: content::ContentError,
     },
-    #[error("world {world:?}: {reason}")]
-    Muna { world: String, reason: String },
+    #[error("world {world:?}: {source}")]
+    Muna {
+        world: String,
+        source: Box<crate::muna::MunaError>,
+    },
     #[error("{}: {problem}", diagnostic_path(.path))]
     Incompatible { path: PathBuf, problem: ProfileProblem },
 }
@@ -109,14 +112,19 @@ impl Config {
         check_combat_data(&generation, path)?;
         check_attack_rules(&generation, path)?;
         if let Some(settings) = &muna {
-            generation.classes =
-                crate::muna::prepare(path, &generation, settings).map_err(|reason| GenerationError::Muna {
-                    world: self.world.name.clone(),
-                    reason,
-                })?;
+            let prepared =
+                crate::muna::prepare(path, &generation, settings).map_err(|error| self.muna_closed(error))?;
+            self.check_starter_kits(prepared.classes(), generation.items(), path)?;
+            generation.classes = prepared.in_time().map_err(|error| self.muna_closed(error))?;
         }
-        self.check_starter_kits(&generation.classes, generation.items(), path)?;
         Ok(generation)
+    }
+
+    pub(crate) fn muna_closed(&self, error: crate::muna::MunaError) -> GenerationError {
+        GenerationError::Muna {
+            world: self.world.name.clone(),
+            source: Box::new(error),
+        }
     }
 
     fn check_generation(&self, generation: &Generation, path: &Path) -> Result<(), GenerationError> {
@@ -157,7 +165,7 @@ impl Config {
                 ProfileProblem::Class(class.key.0.clone()),
             ));
         }
-        Ok(())
+        self.check_starter_kits(&generation.classes, generation.items(), path)
     }
 
     /// Every piece must fit the inventory packet, and what is worn also the creation reply.

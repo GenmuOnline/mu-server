@@ -8,12 +8,15 @@ use game::ClassKey;
 use game::items::{ItemKey, OptionKind};
 use muna::{Catalog, ItemDefinition, Module, StarterGrant};
 
-use super::{bindings, exhausted_limit};
+use super::{Exhausted, ModuleProblem, MunaError, bindings};
 
 /// One selected module, compiled, with the source file its requests point back to.
 pub(super) struct Loaded<'a> {
     pub(super) name: &'a str,
     pub(super) declared_at: usize,
+    /// The file that was read, with links resolved.
+    pub(super) source: PathBuf,
+    /// The path the settings name, as diagnostics show it.
     pub(super) file: PathBuf,
     pub(super) module: Module,
 }
@@ -25,7 +28,7 @@ pub(super) struct Preparation<'a> {
 
 impl Preparation<'_> {
     /// Every class runs the modules in the declared order.
-    pub(super) fn collect(&self, modules: &[Loaded<'_>], base: &Generation) -> Result<Vec<StarterAddition>, String> {
+    pub(super) fn collect(&self, modules: &[Loaded<'_>], base: &Generation) -> Result<Vec<StarterAddition>, MunaError> {
         let views = bindings::items(base.items());
         let items: Vec<&dyn ItemDefinition> = views.iter().map(|item| -> &dyn ItemDefinition { item }).collect();
         let classes: Vec<&str> = base.classes.iter().map(|class| class.key.0.as_str()).collect();
@@ -55,35 +58,36 @@ impl Preparation<'_> {
         catalog: Catalog<'_>,
         class: &ClassKey,
         remaining: usize,
-    ) -> Result<Vec<StarterGrant>, String> {
+    ) -> Result<Vec<StarterGrant>, MunaError> {
         let limits: MunaLimits = self.settings.limits;
         loaded
             .module
             .prepare_kit(catalog, &class.0, remaining, limits.memory_bytes, self.deadline)
-            .map_err(|error| {
-                let (name, class) = (loaded.name, &class.0);
-                let problem = error.to_string();
-                format!(
-                    "{}: module {name:?}, class {class}: {problem}{}",
-                    super::declared(self.settings, loaded.declared_at),
-                    exhausted_limit(&problem, limits)
-                )
+            .map_err(|source| MunaError::Module {
+                at: super::declared(self.settings, loaded.declared_at),
+                name: loaded.name.to_owned(),
+                problem: Box::new(ModuleProblem::Run {
+                    class: class.0.clone(),
+                    limit: Exhausted::of(&source, limits),
+                    source,
+                }),
             })
     }
 }
 
-fn addition(class: &ClassKey, file: &Path, grant: StarterGrant) -> Result<StarterAddition, String> {
+fn addition(class: &ClassKey, file: &Path, grant: StarterGrant) -> Result<StarterAddition, MunaError> {
     let options = grant
         .options
         .into_iter()
         .map(|(key, grade)| {
-            let kind = OptionKind::from_key(&key).ok_or_else(|| {
-                let file = content::diagnostic_path(file);
-                format!("{file}:{}: unknown item option {key:?}", grant.line)
+            let kind = OptionKind::from_key(&key).ok_or_else(|| MunaError::UnknownOption {
+                file: content::diagnostic_path(file),
+                line: grant.line,
+                key,
             })?;
             Ok((kind, grade))
         })
-        .collect::<Result<_, String>>()?;
+        .collect::<Result<_, MunaError>>()?;
     Ok(StarterAddition {
         class: class.clone(),
         item: ItemKey(grant.item),

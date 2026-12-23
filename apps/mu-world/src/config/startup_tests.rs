@@ -799,6 +799,28 @@ fn rejects_a_class_without_combat_coefficients() {
 }
 
 #[test]
+fn reports_an_impossible_starter_kit_before_the_combat_tables() {
+    let scratch = Scratch::new("kit-before-combat");
+    let mut config = example_config();
+    scratch.copy_generation(&config.world.generation);
+    let manifest = config.world.generation.join("generation.toml");
+    std::fs::copy(manifest, scratch.0.join("generation.toml")).expect("restore the manifest");
+    let path = scratch.0.join("profiles/repack-1.02i.toml");
+    let profile = std::fs::read_to_string(&path).expect("read the profile");
+    let (before, rest) = profile.split_once("[attack_reach]").expect("the table");
+    let after = rest
+        .split_once("\n[")
+        .map_or(String::new(), |(_, next)| format!("[{next}"));
+    std::fs::write(&path, format!("{before}{after}")).expect("write the profile");
+    let settings = "[[class]]\nkey = 'dark_lord'\nstarter_items = [{ slot = 1, item = 'dark_raven' }]\n";
+    scratch.write("world-settings.toml", settings);
+    config.world.generation = scratch.0.clone();
+    config.world.content_settings = Some(scratch.0.join("world-settings.toml"));
+    let error = config.load_generation().expect_err("two problems").to_string();
+    assert!(error.contains("dark_lord") && error.contains("slot 1"), "{error}");
+}
+
+#[test]
 fn rejects_a_game_profile_without_its_attack_tables() {
     for table in ["attack_speed", "attack_reach"] {
         let scratch = Scratch::new(table);

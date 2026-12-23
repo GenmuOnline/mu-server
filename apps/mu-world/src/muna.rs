@@ -1,110 +1,158 @@
 //! The starter kits a world's MUna modules prepare before it is announced.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use content::{ClassData, Generation, MunaLimits, MunaModule, MunaSettings};
+use content::{ClassData, Generation, MunaModule, MunaSettings};
 use muna::Module;
 
 use self::additions::{Loaded, Preparation};
-use crate::luau_module::Scripts;
+use crate::luau_module::{Scripts, Source, SourceError};
 
 mod additions;
 mod bindings;
+mod error;
 #[cfg(test)]
 mod tests;
 mod types;
 
+pub use error::{Exhausted, ModuleProblem, MunaError};
 pub(crate) use types::declarations;
 
+/// Prepared classes, still to be handed over within the preparation's deadline.
+#[derive(Debug)]
+pub(crate) struct Prepared {
+    classes: Vec<ClassData>,
+    deadline: Option<Deadline>,
+}
+
+#[derive(Debug)]
+struct Deadline {
+    at: Instant,
+    settings: String,
+    limit: std::num::NonZeroU64,
+}
+
+impl Prepared {
+    pub(crate) fn classes(&self) -> &[ClassData] {
+        &self.classes
+    }
+
+    /// The classes, only if the host's own checks also ended in time.
+    pub(crate) fn in_time(self) -> Result<Vec<ClassData>, MunaError> {
+        match self.deadline {
+            Some(deadline) if Instant::now() >= deadline.at => Err(MunaError::TimedOut {
+                at: deadline.settings,
+                limit: deadline.limit,
+            }),
+            _ => Ok(self.classes),
+        }
+    }
+}
+
+pub(crate) fn check_api(settings: &MunaSettings) -> Result<(), MunaError> {
+    if settings.api == muna::API {
+        return Ok(());
+    }
+    Err(MunaError::Api {
+        at: declared(settings, settings.api_line),
+        found: settings.api,
+        expected: muna::API,
+    })
+}
+
 /// The classes every new character is created from; `base` is left as it was.
-pub(crate) fn prepare(folder: &Path, base: &Generation, settings: &MunaSettings) -> Result<Vec<ClassData>, String> {
-    if settings.api != muna::API {
-        return Err(format!(
-            "{}: muna.api is {}, but this server runs MUna API {}",
-            declared(settings, settings.api_line),
-            settings.api,
-            muna::API
-        ));
-    }
+pub(crate) fn prepare(folder: &Path, base: &Generation, settings: &MunaSettings) -> Result<Prepared, MunaError> {
+    check_api(settings)?;
     if settings.modules.is_empty() {
-        return Ok(base.classes.clone());
+        let classes = base.classes.clone();
+        return Ok(Prepared {
+            classes,
+            deadline: None,
+        });
     }
-    let limits = settings.limits;
-    let deadline = Instant::now()
-        .checked_add(Duration::from_millis(limits.timeout_ms.get()))
-        .ok_or_else(|| "muna.limits.timeout_ms exceeds the supported deadline range".to_owned())?;
-    let modules = load(&Scripts::of(folder), settings, deadline)?;
-    let additions = Preparation { settings, deadline }.collect(&modules, base)?;
-    let classes = base.starter_classes(&additions).map_err(|error| error.to_string())?;
-    if Instant::now() >= deadline {
-        let limit = limits.timeout_ms;
-        return Err(format!("time limit exceeded (muna.limits.timeout_ms = {limit})"));
-    }
-    Ok(classes)
+    let file = content::diagnostic_path(&settings.file);
+    let limit = settings.limits.timeout_ms;
+    let at = Instant::now()
+        .checked_add(Duration::from_millis(limit.get()))
+        .ok_or_else(|| MunaError::DeadlineRange { at: file.clone() })?;
+    let modules = load(&Scripts::of(folder), settings, at)?;
+    let additions = Preparation { settings, deadline: at }.collect(&modules, base)?;
+    let deadline = Deadline {
+        at,
+        settings: file,
+        limit,
+    };
+    Ok(Prepared {
+        classes: base.starter_classes(&additions)?,
+        deadline: Some(deadline),
+    })
 }
 
 /// Reads and compiles the whole list before any module runs.
-fn load<'a>(scripts: &Scripts, settings: &'a MunaSettings, deadline: Instant) -> Result<Vec<Loaded<'a>>, String> {
-    let mut used = 0_usize;
-    settings
-        .modules
-        .iter()
-        .map(|selected| {
-            load_one(scripts, settings, selected, &mut used, deadline).map_err(|error| {
-                let at = declared(settings, selected.line);
-                format!("{at}: module {:?}: {error}", selected.name)
-            })
-        })
-        .collect()
+fn load<'a>(scripts: &Scripts, settings: &'a MunaSettings, deadline: Instant) -> Result<Vec<Loaded<'a>>, MunaError> {
+    let mut remaining = settings.limits.source_bytes.get();
+    let mut loaded: Vec<Loaded<'a>> = Vec::new();
+    for selected in &settings.modules {
+        let failed = |problem| MunaError::Module {
+            at: declared(settings, selected.line),
+            name: selected.name.clone(),
+            problem: Box::new(problem),
+        };
+        let source = read(scripts, settings, selected, remaining).map_err(failed)?;
+        check_new(settings, &loaded, &source.file).map_err(failed)?;
+        remaining = remaining.saturating_sub(source.text.len());
+        let file = scripts.module(&selected.name);
+        let module = compile(&file, &source.text, settings, deadline).map_err(failed)?;
+        loaded.push(Loaded {
+            name: &selected.name,
+            declared_at: selected.line,
+            source: source.file,
+            file,
+            module,
+        });
+    }
+    Ok(loaded)
 }
 
-fn load_one<'a>(
+/// Takes no more than what the earlier modules left of the shared budget.
+fn read(
     scripts: &Scripts,
     settings: &MunaSettings,
-    selected: &'a MunaModule,
-    used: &mut usize,
-    deadline: Instant,
-) -> Result<Loaded<'a>, String> {
-    let total = settings.limits.source_bytes;
+    selected: &MunaModule,
+    remaining: usize,
+) -> Result<Source, ModuleProblem> {
     let file = scripts.module(&selected.name);
-    let budget = |error: &str| format!("{error} (muna.limits.source_bytes = {total} for all modules)");
-    let source = scripts.read(&file, total).map_err(|error| {
-        if error.contains("-byte budget") {
-            budget(&error)
-        } else {
-            error
-        }
-    })?;
-    *used = used.saturating_add(source.len());
-    if *used > total.get() {
-        return Err(budget("the modules together are too large"));
-    }
-    let name = content::diagnostic_path(&file);
-    let module = Module::compile(&name, &source, deadline)
-        .map_err(|error| format!("{error}{}", exhausted_limit(&error.message, settings.limits)))?;
-    Ok(Loaded {
-        name: &selected.name,
-        declared_at: selected.line,
-        file,
-        module,
+    let path = content::diagnostic_path(&file);
+    scripts.read(&file, remaining).map_err(|source| match source {
+        SourceError::TooLarge(_) => ModuleProblem::OverBudget {
+            path,
+            total: settings.limits.source_bytes,
+        },
+        source => ModuleProblem::Source { path, source },
+    })
+}
+
+// Two names for one file would hand out its items twice.
+fn check_new(settings: &MunaSettings, loaded: &[Loaded<'_>], source: &PathBuf) -> Result<(), ModuleProblem> {
+    let same = loaded.iter().find(|earlier| &earlier.source == source);
+    same.map_or(Ok(()), |earlier| {
+        Err(ModuleProblem::SameFile {
+            other: earlier.name.to_owned(),
+            other_at: declared(settings, earlier.declared_at),
+            path: content::diagnostic_path(source),
+        })
+    })
+}
+
+fn compile(file: &Path, text: &str, settings: &MunaSettings, deadline: Instant) -> Result<Module, ModuleProblem> {
+    let name = content::diagnostic_path(file);
+    Module::compile(&name, text, deadline).map_err(|source| ModuleProblem::Compile {
+        limit: Exhausted::of(&source, settings.limits),
+        source,
     })
 }
 
 fn declared(settings: &MunaSettings, line: usize) -> String {
     format!("{}:{line}", content::diagnostic_path(&settings.file))
-}
-
-/// Names the setting behind a budget failure, so the operator knows what to raise.
-fn exhausted_limit(problem: &str, limits: MunaLimits) -> String {
-    let (name, value) = if problem.contains("time limit exceeded") {
-        ("timeout_ms", limits.timeout_ms.to_string())
-    } else if problem.contains("not enough memory") || problem.contains("memory budget") {
-        ("memory_bytes", limits.memory_bytes.to_string())
-    } else if problem.contains("starter copy limit exceeded") {
-        ("additions_per_class", limits.additions_per_class.to_string())
-    } else {
-        return String::new();
-    };
-    format!(" (muna.limits.{name} = {value})")
 }

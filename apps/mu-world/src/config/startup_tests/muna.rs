@@ -25,7 +25,7 @@ fn lord_items(config: &Config) -> Vec<(u8, String)> {
 }
 
 #[test]
-fn a_world_that_selects_a_module_creates_characters_with_its_additions() {
+fn a_world_that_selects_a_module_prepares_its_additions() {
     let module = "MUna.on_starter(function(kit, items) kit:add(items.box_of_luck) end)";
     let (_scratch, config) = world_with("muna-selected", module, &selecting_welcome());
     assert!(lord_items(&config).contains(&(12, "box_of_luck".to_owned())));
@@ -62,6 +62,24 @@ fn a_module_that_equips_what_creation_cannot_show_keeps_the_world_closed() {
     let (_scratch, config) = world_with("muna-raven", module, &settings);
     let error = config.load_generation().expect_err("an equipped Raven").to_string();
     for detail in ["dark_lord", "13:5", "slot 1", "welcome.luau:2"] {
+        assert!(error.contains(detail), "{error}");
+    }
+}
+
+#[test]
+fn a_misspelled_item_names_the_world_module_class_line_and_suggestion() {
+    let module = "MUna.on_starter(function(kit, items)
+        kit:add(items.kriss)
+    end)";
+    let (_scratch, config) = world_with("muna-kriss", module, &selecting_welcome());
+    let error = config.load_generation().expect_err("no such item").to_string();
+    for detail in [
+        "\"Main\"",
+        "module \"welcome\"",
+        "class dark_wizard",
+        "welcome.luau:2",
+        "did you mean items.kris",
+    ] {
         assert!(error.contains(detail), "{error}");
     }
 }

@@ -1,10 +1,18 @@
+use std::collections::BTreeMap;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use content::{ClassData, Generation, MunaLimits, MunaModule, MunaSettings, load_for_world};
+use game::items::OptionKind;
 
-use super::prepare;
+use super::{ModuleProblem, MunaError};
+use crate::luau_module::SourceError;
+
+fn prepare(folder: &Path, base: &Generation, settings: &MunaSettings) -> Result<Vec<ClassData>, String> {
+    let classes = super::prepare(folder, base, settings).and_then(super::Prepared::in_time);
+    classes.map_err(|error| error.to_string())
+}
 
 const FESTIVAL: &str = "MUna.on_starter(function(kit, items) kit:add(items.box_of_luck, { count = 2 }) end)";
 
@@ -94,7 +102,16 @@ fn slots(classes: &[ClassData], name: &str, item: &str) -> Vec<u8> {
 
 #[test]
 fn muna_uses_the_generation_types() {
-    let prepared = prepare(&season_one(), &base(), &settings(&["welcome"])).expect("the bundled module");
+    let prepared = run("local used = false
+        MUna.on_starter(function(kit, items, classes)
+            assert(not used)
+            used = true
+            if kit.class == classes.dark_lord then
+                kit:add(items.ring_of_warrior_40)
+                kit:add(items.ring_of_warrior_80)
+            end
+        end)")
+    .expect("every class starts with a clean state");
     let lord = kit(&prepared, "dark_lord");
     let worn: Vec<_> = lord.iter().map(|entry| (entry.0, entry.1)).collect();
     assert_eq!(
@@ -109,7 +126,11 @@ fn muna_uses_the_generation_types() {
     assert_eq!([lord[2].2, lord[3].2], [31, 32]);
     let normal = base().classes;
     for class in normal.iter().filter(|class| class.key.0 != "dark_lord") {
-        assert_eq!(kit(&prepared, &class.key.0), kit(&normal, &class.key.0));
+        let after = prepared
+            .iter()
+            .find(|other| other.key == class.key)
+            .expect("same classes");
+        assert_eq!(after.starter_items, class.starter_items, "{}", class.key.0);
     }
 }
 
@@ -156,21 +177,30 @@ fn a_module_reads_the_game_and_cannot_change_an_addition_afterwards() {
         (kris.definition.0.as_str(), kris.level, kris.durability),
         ("kris", 3, 9)
     );
-    assert_eq!(kris.options.values().copied().collect::<Vec<_>>(), [1]);
+    assert_eq!(kris.options, BTreeMap::from([(OptionKind::Luck, 1)]));
+}
+
+fn rejected_call(call: &str) -> String {
+    rejected(&format!("MUna.on_starter(function(kit, items, classes)\n{call}\nend)"))
 }
 
 #[test]
 fn muna_exposes_only_starter_capabilities() {
-    for source in [
-        "MUna.on_starter(function(kit) local _ = kit.player end)",
-        "MUna.on_win(function() end)",
-        "MUna.on_starter(function(kit) kit:add({ key = 'kris' }) end)",
-        "MUna.on_starter(function() local _ = os.time() end)",
-        "MUna.on_starter(function() local _ = io.open('x') end)",
-        "local _ = require('socket') MUna.on_starter(function() end)",
+    for (call, cause) in [
+        ("local _ = kit.player", "unknown kit.player"),
+        ("kit:add({ key = 'kris' })", "borrowed item"),
+        ("local _ = os.time()", "index nil with 'time'"),
+        ("local _ = io.open('x')", "index nil with 'open'"),
+        ("local _ = require('socket')", "call a nil value"),
+        ("kit.class = nil", "readonly table"),
+        ("items.kris = nil", "readonly table"),
+        ("classes.dark_lord = nil", "readonly table"),
     ] {
-        rejected(source);
+        let error = rejected_call(call);
+        assert!(error.contains(cause), "{call}: {error}");
     }
+    let error = rejected("MUna.on_win(function() end)");
+    assert!(error.contains("call a nil value"), "{error}");
 }
 
 #[test]
@@ -178,26 +208,64 @@ fn muna_reports_the_offending_call() {
     let cases = [
         ("kit:add(items.kriss)", "did you mean items.kris"),
         ("local _ = classes.dark_lrod", "did you mean classes.dark_lord"),
+        ("kit.add({}, items.kris)", "invalid kit:add call"),
+        ("kit:add('kris')", "borrowed item"),
+        ("kit:add(classes.dark_lord)", "definition of this generation"),
         ("kit:add(items.kris, { count = '2' })", "count"),
         ("kit:add(items.kris, { count = 1.5 })", "count"),
         ("kit:add(items.kris, { count = 0 })", "count"),
         ("kit:add(items.kris, { count = 256 })", "count"),
+        ("kit:add(items.kris, { count = 1/0 })", "count"),
+        ("kit:add(items.kris, { count = 0/0 })", "count"),
+        ("kit:add(items.kris, {}, 1)", "invalid kit:add call"),
         ("kit:add(items.kris, { levle = 1 })", "levle"),
+        ("kit:add(items.kris, items)", "plain settings table"),
+        ("local t = {} t.level = t kit:add(items.kris, t)", "level"),
         ("kit:add(items.kris, { level = 16 })", "upgrade level"),
     ];
     for (call, cause) in cases {
-        let error = rejected(&format!("MUna.on_starter(function(kit, items, classes)\n{call}\nend)"));
+        let error = rejected_call(call);
         assert!(error.contains(cause), "{call}: {error}");
         assert!(error.contains("welcome.luau:2"), "{call}: {error}");
-        assert!(error.contains("dark_"), "{call}: {error}");
+        // A refused upgrade level comes from the catalog, which names the class its own way.
+        let named = ["class dark_wizard", "dark_wizard starter item kris"];
+        assert!(named.iter().any(|class| error.contains(class)), "{call}: {error}");
+    }
+}
+
+#[test]
+fn a_modules_own_message_never_names_a_limit() {
+    for source in [
+        "MUna.on_starter(function() error('not enough memory') end)",
+        "error('time limit exceeded')",
+        "MUna.on_starter(function() error('starter copy limit exceeded') end)",
+    ] {
+        let error = rejected(source);
+        assert!(!error.contains("muna.limits"), "{error}");
+    }
+}
+
+fn typed_problem(modules: &Modules, settings: &MunaSettings) -> ModuleProblem {
+    let error = super::prepare(&modules.0, &base(), settings).expect_err("a rejected module");
+    match error {
+        MunaError::Module { problem, .. } => *problem,
+        other => panic!("not about a module: {other}"),
     }
 }
 
 #[test]
 fn a_missing_or_escaping_module_names_its_declaration() {
     let modules = Modules::new(&[]);
-    let error = modules.prepare(&settings(&["welcome"])).expect_err("no file");
-    for detail in ["world-settings.toml:3:", "\"welcome\"", "No such file"] {
+    let chosen = settings(&["welcome"]);
+    let missing = typed_problem(&modules, &chosen);
+    assert!(
+        matches!(&missing, ModuleProblem::Source { source: SourceError::Io(error), .. }
+            if error.kind() == std::io::ErrorKind::NotFound),
+        "{missing}"
+    );
+    let error = modules.prepare(&chosen).expect_err("no file");
+    let path = content::diagnostic_path(&modules.0.join("scripts").join("welcome.luau"));
+    for detail in ["world-settings.toml:3:", "\"welcome\"", &path] {
         assert!(error.contains(detail), "{error}");
     }
     assert!(!error.contains("source_bytes"), "no budget was exhausted: {error}");
@@ -205,13 +273,15 @@ fn a_missing_or_escaping_module_names_its_declaration() {
 
 #[cfg(unix)]
 #[test]
-fn a_module_linked_from_outside_the_scripts_folder_is_refused() {
+fn a_missing_or_escaping_module_that_is_a_link_is_refused() {
     let modules = Modules::new(&[]);
     let outside = modules.0.join("outside.luau");
     std::fs::write(&outside, FESTIVAL).expect("write");
     std::os::unix::fs::symlink(outside, modules.0.join("scripts/welcome.luau")).expect("link");
     let error = modules.prepare(&settings(&["welcome"])).expect_err("a link");
-    assert!(error.contains("must be inside"), "{error}");
+    for detail in ["world-settings.toml:3:", "\"welcome\"", "must be inside"] {
+        assert!(error.contains(detail), "{error}");
+    }
 }
 
 #[test]
@@ -229,6 +299,49 @@ fn the_source_budget_covers_all_modules_together() {
 }
 
 #[test]
+fn a_source_past_what_is_left_of_the_budget_is_not_decoded() {
+    let modules = Modules::new(&[("welcome", FESTIVAL)]);
+    let mut binary = vec![b' '; 4];
+    binary.push(0xff);
+    std::fs::write(modules.0.join("scripts/festival.luau"), binary).expect("write");
+    let mut limited = settings(&["welcome", "festival"]);
+    limited.limits.source_bytes = not_zero(FESTIVAL.len());
+    let problem = typed_problem(&modules, &limited);
+    assert!(matches!(problem, ModuleProblem::OverBudget { .. }), "{problem}");
+}
+
+#[cfg(unix)]
+#[test]
+fn two_names_for_one_file_are_refused_with_both_declarations() {
+    let modules = Modules::new(&[("welcome", FESTIVAL)]);
+    let link = modules.0.join("scripts/festival.luau");
+    std::os::unix::fs::symlink(modules.0.join("scripts/welcome.luau"), link).expect("link");
+    let error = modules
+        .prepare(&settings(&["welcome", "festival"]))
+        .expect_err("one file");
+    for detail in [
+        "world-settings.toml:4:",
+        "\"festival\"",
+        "\"welcome\"",
+        "world-settings.toml:3",
+    ] {
+        assert!(error.contains(detail), "{error}");
+    }
+}
+
+#[test]
+fn the_host_checks_count_against_the_preparation_deadline() {
+    let modules = Modules::new(&[("welcome", FESTIVAL)]);
+    let mut limited = settings(&["welcome"]);
+    limited.limits.timeout_ms = NonZeroU64::new(1_000).expect("positive");
+    let prepared = super::prepare(&modules.0, &base(), &limited).expect("in time");
+    std::thread::sleep(std::time::Duration::from_millis(1_000));
+    let error = prepared.in_time().expect_err("the checks ended late").to_string();
+    assert!(error.contains("world-settings.toml: time limit exceeded"), "{error}");
+    assert!(error.contains("muna.limits.timeout_ms = 1000"), "{error}");
+}
+
+#[test]
 fn the_copy_limit_covers_all_modules_together() {
     let modules = Modules::new(&[("welcome", FESTIVAL), ("festival", FESTIVAL)]);
     let mut limited = settings(&["welcome", "festival"]);
@@ -236,9 +349,18 @@ fn the_copy_limit_covers_all_modules_together() {
     modules.prepare(&limited).expect("exactly the limit");
     limited.limits.additions_per_class = not_zero(3);
     let error = modules.prepare(&limited).expect_err("one copy over");
-    for detail in ["muna.limits.additions_per_class", "festival.luau:1", "dark_"] {
+    for detail in [
+        "muna.limits.additions_per_class",
+        "festival.luau:1",
+        "class dark_wizard",
+    ] {
         assert!(error.contains(detail), "{error}");
     }
+    // The limit comes before the library's text, which ends in a traceback.
+    assert!(
+        error.find("muna.limits") < error.find("starter copy limit exceeded"),
+        "{error}"
+    );
 }
 
 #[test]
