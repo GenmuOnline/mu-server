@@ -58,7 +58,7 @@ pub struct GameRules {
     pub recovery: Option<RecoveryRules>,
     /// Absent when no layer declares `[death]`; the world decides whether it can run without it.
     pub death: Option<DeathRules>,
-    /// Absent when no layer declares the limits of `[progression]`.
+    /// Absent when no layer declares `[progression]`.
     pub progression: Option<ProgressionRules>,
 }
 
