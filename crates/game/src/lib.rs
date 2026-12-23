@@ -17,6 +17,7 @@ mod experience_proposal;
 mod ground;
 pub mod inventory;
 pub mod items;
+pub mod loot;
 mod monster;
 mod npc;
 pub mod recovery;

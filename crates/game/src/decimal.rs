@@ -42,6 +42,14 @@ impl ExactDecimal {
             .map(Self::trimmed)
     }
 
+    /// The exact product with an integer.
+    pub(crate) fn times(self, factor: u64) -> Product {
+        Product {
+            coefficient: u128::from(self.coefficient) * u128::from(factor),
+            exponent: self.exponent,
+        }
+    }
+
     fn nearest(value: f64, digits: &[u8], power: i32, length: usize) -> Option<Self> {
         let (head, tail) = digits.split_at_checked(length)?;
         let floor = head.iter().fold(0_u64, |number, &digit| number * 10 + u64::from(digit));
@@ -64,6 +72,79 @@ impl ExactDecimal {
             self.coefficient /= 10;
             self.exponent += 1;
         }
+        self
+    }
+}
+
+/// A product that has not been truncated yet, `coefficient × 10^exponent`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Product {
+    coefficient: u128,
+    exponent: i32,
+}
+
+impl Product {
+    /// The product as a percentage of one.
+    pub(crate) fn percent(self) -> Self {
+        Self {
+            exponent: self.exponent - 2,
+            ..self
+        }
+    }
+
+    pub(crate) fn split(self) -> Split {
+        let digits = self.coefficient.to_string();
+        let Ok(places) = usize::try_from(-self.exponent) else {
+            return Split::integer(shifted_left(self.coefficient, self.exponent.unsigned_abs()));
+        };
+        let (head, tail) = digits.split_at(digits.len().saturating_sub(places));
+        let mut fraction = vec![0; places - tail.len()];
+        fraction.extend(tail.bytes().map(|byte| byte - b'0'));
+        Split {
+            // An empty head is a product below one.
+            whole: head.parse().unwrap_or(0),
+            fraction,
+        }
+    }
+}
+
+// A whole part too large to hold saturates, so callers see an overflow and never a wrapped value.
+fn shifted_left(coefficient: u128, places: u32) -> u128 {
+    if coefficient == 0 {
+        return 0;
+    }
+    10_u128
+        .checked_pow(places)
+        .and_then(|scale| coefficient.checked_mul(scale))
+        .unwrap_or(u128::MAX)
+}
+
+/// An exact number as its whole part and the decimal digits after the point.
+#[derive(Clone, Debug)]
+pub(crate) struct Split {
+    pub(crate) whole: u128,
+    pub(crate) fraction: Vec<u8>,
+}
+
+impl Split {
+    fn integer(whole: u128) -> Self {
+        Self {
+            whole,
+            fraction: Vec::new(),
+        }
+    }
+
+    pub(crate) fn plus(mut self, mut other: Self) -> Self {
+        let places = self.fraction.len().max(other.fraction.len());
+        self.fraction.resize(places, 0);
+        other.fraction.resize(places, 0);
+        let mut carry = 0;
+        for (digit, added) in self.fraction.iter_mut().zip(other.fraction).rev() {
+            let sum = *digit + added + carry;
+            *digit = sum % 10;
+            carry = sum / 10;
+        }
+        self.whole = self.whole.saturating_add(other.whole).saturating_add(u128::from(carry));
         self
     }
 }
