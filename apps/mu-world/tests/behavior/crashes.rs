@@ -2,7 +2,7 @@ mod vault;
 
 use crate::login::{log_text, start};
 use crate::program::{Running, assert_left_closed, read_stderr, send_terminate, wait_for_exit};
-use crate::support::{WAIT, database_of, session_count, wait_for_listed};
+use crate::support::{WAIT, database_of, session_count, wait_for_listed, world_0};
 use crate::world::{OPEN_CELL, Player, seed};
 use sqlx::PgPool;
 use std::time::Duration;
@@ -45,15 +45,17 @@ async fn after_a_kill_9_the_world_comes_back_and_everyone_can_enter(pool: PgPool
     running.child.kill().expect("SIGKILL");
     assert!(!wait_for_exit(&mut running).success());
     assert_eq!(session_count(&pool).await, 2);
+    let database = database_of(&pool).await;
+    let killed_run = world_0(&database).await.expect("the killed world's row").run;
     let mut replacement = start(&pool, "restart", REGISTRY, |c| c).await;
-    tokio::time::timeout(WAIT, async {
-        while session_count(&pool).await != 0 {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .expect("old sessions removed");
-    wait_for_listed(&database_of(&pool).await, |w| w.is_accepting_players).await;
+    let listed = world_0(&database).await.expect("the replacement's row");
+    assert_ne!(
+        listed.run, killed_run,
+        "start returned before the replacement took over"
+    );
+    assert_eq!(listed.port, replacement.address.port());
+    assert!(listed.is_accepting_players);
+    assert_eq!(session_count(&pool).await, 0);
     let _back = enter_both(&replacement).await;
     assert_eq!(session_count(&pool).await, 2);
     send_terminate(&replacement);

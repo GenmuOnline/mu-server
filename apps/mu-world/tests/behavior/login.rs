@@ -9,16 +9,20 @@ use crate::program::{read_stdout, type_into, wait_for_exit};
 use crate::support::{PASSWORD, WAIT, account};
 
 use crate::program::{Running, spawn};
-use crate::support::{Client, config_text, database_of, url_of, wait_for_listed};
+use crate::support::{Client, config_text, database_of, url_of, wait_for_listed, world_0};
 
 pub(super) const VERSION: &[u8; 5] = b"10209";
 
 pub(super) async fn start(pool: &PgPool, name: &str, settings: &str, amend: impl FnOnce(String) -> String) -> Running {
     let database = database_of(pool).await;
+    let previous_run = world_0(&database).await.and_then(|world| world.run);
     let running = spawn(name, Some(&url_of(pool)), |address| {
         format!("{}\n{settings}", amend(config_text(address)))
     });
-    wait_for_listed(&database, |world| world.is_accepting_players).await;
+    wait_for_listed(&database, |world| {
+        world.run != previous_run && world.port == running.address.port() && world.is_accepting_players
+    })
+    .await;
     running
 }
 

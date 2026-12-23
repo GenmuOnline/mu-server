@@ -89,7 +89,6 @@ async fn restart_vault_world(pool: &PgPool, label: &str, protected: bool) -> (Ru
     let database = database_of(pool).await;
     let killed_run = world_0(&database).await.and_then(|world| world.run);
     let replacement = start_vault_world(pool, label, protected).await;
-    // The killed world's row still says it accepts players, so `start` can return before the replacement registers.
     wait_for_listed(&database, |world| world.is_accepting_players && world.run != killed_run).await;
     wait_for_old_session_cleanup(pool).await;
     wait_for_listener(&replacement).await;
