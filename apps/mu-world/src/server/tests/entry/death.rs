@@ -1,0 +1,348 @@
+//! Account penalties over TCP and PostgreSQL with the hit injected directly into the world.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use protocol::Packet;
+use sqlx::PgPool;
+use tokio::sync::oneshot;
+use tokio::time::timeout;
+
+use super::reentry::{reservation, select_knight};
+use super::wire::Wire;
+use super::{Server, Simulation, WAIT, example, login, receive, send, start_with_config};
+use crate::config::{Config, DeathZenModuleConfig};
+use crate::death_zen::DeathZen;
+use crate::world_thread::{DamageOutcome, DeathCause, ToWorld};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const EXTRA_VAULTS: u16 = 3;
+const CARRIED: i64 = 100_000;
+// A level 10 Knight loads as a hero: 2 % of the 4420 experience of the level.
+const EXPERIENCE: i64 = 18_000;
+const EXPERIENCE_AFTER: i64 = 17_912;
+/// Main vault, an extra the account did not select and the selected one. Vault 3 was never used.
+const VAULTS: [(i16, i64); 3] = [(0, 40_000), (1, 20_000), (2, 30_000)];
+/// The rule below takes a tenth from the main vault and a fifth from the selected one.
+const VAULTS_AFTER: [(i16, i64); 3] = [(0, 36_000), (1, 20_000), (2, 24_000)];
+
+// It also names the never used vault, whose half is nothing and must not create it.
+const TAKES_FROM_THE_VAULTS: &str = r#"
+MUna.on_death_zen_loss(function(death)
+    local losses = {}
+    local seen = 0
+    for _, vault in ipairs(death.vaults) do
+        seen += 1
+        if vault.position == 0 then
+            losses[0] = vault.zen // 10
+        elseif vault.selected then
+            losses[vault.position] = vault.zen // 5
+        elseif vault.position == 3 then
+            losses[3] = vault.zen // 2
+        end
+    end
+    assert(seen == 4, "the whole account is expected")
+    return death.carried_zen // 20, losses
+end)
+"#;
+
+// Passes the startup samples, which use the dearest level, and fails for this character.
+const FAILS_AT_THE_REAL_LEVEL: &str = r#"
+MUna.on_death_zen_loss(function(death)
+    assert(death.level ~= 10, "fails only in play")
+    local losses = {}
+    for _, vault in ipairs(death.vaults) do
+        losses[vault.position] = vault.zen
+    end
+    return death.carried_zen, losses
+end)
+"#;
+
+#[sqlx::test]
+async fn a_scripted_death_charges_the_backpack_the_main_and_the_selected_vault(pool: PgPool) -> TestResult {
+    let rule = RuleFile::write("vaults", TAKES_FROM_THE_VAULTS)?;
+    let mut world = TestWorld::start(&pool, &rule).await?;
+
+    world.kill_knight().await?;
+
+    assert_eq!(zen_told(&mut world.traveler).await?, 95_000);
+    assert_eq!(stored_carried(&pool).await?, 95_000);
+    assert_eq!(stored_vaults(&pool).await?, VAULTS_AFTER);
+    assert_eq!(world.respawn().await?, (EXPERIENCE_AFTER, 95_000));
+
+    world.stop().await;
+    assert_eq!(stored_experience(&pool).await?, EXPERIENCE_AFTER);
+    assert_eq!(stored_carried(&pool).await?, 95_000);
+    assert_eq!(stored_vaults(&pool).await?, VAULTS_AFTER);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_rule_that_fails_in_play_leaves_the_whole_charge_to_the_profile(pool: PgPool) -> TestResult {
+    let rule = RuleFile::write("fails", FAILS_AT_THE_REAL_LEVEL)?;
+    let mut world = TestWorld::start(&pool, &rule).await?;
+
+    world.kill_knight().await?;
+
+    // 1 % of the backpack, and no vault: the profile has no main_vault_zen.
+    assert_eq!(zen_told(&mut world.traveler).await?, 99_000);
+    assert_eq!(stored_carried(&pool).await?, 99_000);
+    assert_eq!(stored_vaults(&pool).await?, VAULTS);
+
+    world.stop().await;
+    assert_eq!(stored_experience(&pool).await?, EXPERIENCE_AFTER);
+    assert_eq!(stored_carried(&pool).await?, 99_000);
+    assert_eq!(stored_vaults(&pool).await?, VAULTS);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_disconnected_character_is_charged_while_it_stays_in_the_world(pool: PgPool) -> TestResult {
+    let rule = RuleFile::write("offline", TAKES_FROM_THE_VAULTS)?;
+    let TestWorld {
+        server,
+        simulation,
+        address,
+        account,
+        traveler,
+    } = TestWorld::start(&pool, &rule).await?;
+    drop(traveler);
+    let (player, _) = reservation(&server, account).await;
+
+    kill(&simulation, player).await?;
+    wait_for_carried(&pool, 95_000).await?;
+    assert_eq!(stored_vaults(&pool).await?, VAULTS_AFTER);
+
+    // The account can come back afterwards and is not charged again.
+    let mut returned = login(address, "Player", 1).await;
+    select_knight(&mut returned).await?;
+    drop(returned);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    assert_eq!(stored_experience(&pool).await?, EXPERIENCE_AFTER);
+    assert_eq!(stored_carried(&pool).await?, 95_000);
+    assert_eq!(stored_vaults(&pool).await?, VAULTS_AFTER);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_periodic_save_keeps_the_experience_until_the_zen_is_charged(pool: PgPool) -> TestResult {
+    let rule = RuleFile::write("periodic", TAKES_FROM_THE_VAULTS)?;
+    let mut config = config_with(&rule)?;
+    config.presence.save_interval_seconds = 1.try_into()?;
+    let mut world = TestWorld::start_with(&pool, config).await?;
+    refuse_charges(&pool).await?;
+
+    world.kill_knight().await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    assert_eq!(stored_carried(&pool).await?, CARRIED);
+    assert_eq!(stored_experience(&pool).await?, EXPERIENCE);
+
+    sqlx::raw_sql("DROP TRIGGER refuse_charge ON characters")
+        .execute(&pool)
+        .await?;
+    assert_eq!(zen_told(&mut world.traveler).await?, 95_000);
+    world.stop().await;
+    assert_eq!(stored_experience(&pool).await?, EXPERIENCE_AFTER);
+    Ok(())
+}
+
+async fn refuse_charges(pool: &PgPool) -> TestResult {
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_charge() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'not yet'; END $$;
+         CREATE TRIGGER refuse_charge BEFORE UPDATE OF zen ON characters
+             FOR EACH ROW WHEN (OLD.zen IS DISTINCT FROM NEW.zen) EXECUTE FUNCTION refuse_charge();",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// A Luau module that exists for one test.
+struct RuleFile(PathBuf);
+
+impl RuleFile {
+    fn write(name: &str, source: &str) -> std::io::Result<Self> {
+        let file = format!("mu-death-e2e-{}-{name}.luau", std::process::id());
+        let path = std::env::temp_dir().join(file);
+        std::fs::write(&path, source)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for RuleFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn config_with(rule: &RuleFile) -> TestResult<Config> {
+    let mut config = example()?;
+    config.vaults.extra_count = EXTRA_VAULTS;
+    // The knight stands in a safe zone: the cut has to outlive the offline test.
+    config.presence.safe_zone_seconds = 60.try_into()?;
+    config.death_zen_module = Some(DeathZenModuleConfig {
+        path: rule.0.clone(),
+        memory_bytes: 1_048_576.try_into()?,
+        execution_milliseconds: 2_000.try_into()?,
+        concurrent_evaluations: 1.try_into()?,
+        waiting_evaluations: 1,
+    });
+    // A rule that does not load charges the profile too, which would let a test pass for the wrong reason.
+    let generation = config.load_database_generation()?;
+    let rules = generation.game_rules().death.as_ref();
+    let loaded = DeathZen::prepare(config.death_zen_module.as_ref(), rules, EXTRA_VAULTS)?;
+    assert!(loaded.is_scripted(), "the test rule did not load");
+    Ok(config)
+}
+
+/// A running world with the knight of the account playing in Lorencia.
+struct TestWorld {
+    server: Server,
+    simulation: Simulation,
+    address: SocketAddr,
+    account: storage::AccountId,
+    traveler: Wire,
+}
+
+impl TestWorld {
+    async fn start(pool: &PgPool, rule: &RuleFile) -> TestResult<Self> {
+        Self::start_with(pool, config_with(rule)?).await
+    }
+
+    async fn start_with(pool: &PgPool, config: Config) -> TestResult<Self> {
+        let (server, simulation, address, account) = start_with_config(pool.clone(), 65_536, config).await?;
+        let mut traveler = login(address, "Player", 1).await;
+        send(&mut traveler, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+        assert_eq!(&receive(&mut traveler).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+        prepare_account(pool).await?;
+        select_knight(&mut traveler).await?;
+        Ok(Self {
+            server,
+            simulation,
+            address,
+            account,
+            traveler,
+        })
+    }
+
+    async fn kill_knight(&self) -> TestResult {
+        let (player, _, _) = self
+            .server
+            .presence
+            .trade_connection_for_test("Knight")
+            .await
+            .ok_or("expected the knight in the world")?;
+        kill(&self.simulation, player).await
+    }
+
+    /// Moves the world past the respawn delay and returns the experience and Zen the client is told.
+    async fn respawn(&mut self) -> TestResult<(i64, i64)> {
+        self.simulation
+            .handle
+            .send(ToWorld::Time(Duration::from_secs(100)))
+            .map_err(|_| "the world stopped")?;
+        let packet = receive_matching(&mut self.traveler, 0xf3, 0x04).await?;
+        let bytes = packet.as_bytes();
+        let experience = u32::from_le_bytes(bytes[16..20].try_into()?);
+        let zen = u32::from_le_bytes(bytes[20..24].try_into()?);
+        Ok((experience.into(), zen.into()))
+    }
+
+    async fn stop(self) {
+        drop(self.traveler);
+        self.server.stop(WAIT).await;
+        assert!(self.simulation.stop().await);
+    }
+}
+
+async fn prepare_account(pool: &PgPool) -> TestResult {
+    sqlx::query(
+        "UPDATE characters SET position_x = 147, position_y = 145, level = 10, experience = $1, zen = $2
+         WHERE name = 'Knight'",
+    )
+    .bind(EXPERIENCE)
+    .bind(CARRIED)
+    .execute(pool)
+    .await?;
+    for (position, zen) in VAULTS {
+        sqlx::query("INSERT INTO vaults (account_id, position, zen) SELECT id, $1, $2 FROM accounts WHERE login_name = 'Player'")
+            .bind(position)
+            .bind(zen)
+            .execute(pool)
+            .await?;
+    }
+    sqlx::query("UPDATE accounts SET selected_vault_position = 2 WHERE login_name = 'Player'")
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+async fn kill(simulation: &Simulation, player: game::PlayerId) -> TestResult {
+    let (outcome, hit) = oneshot::channel();
+    simulation
+        .handle
+        .send(ToWorld::Damage {
+            player,
+            amount: u32::MAX,
+            cause: DeathCause::Monster,
+            outcome,
+        })
+        .map_err(|_| "the world stopped")?;
+    assert_eq!(timeout(WAIT, hit).await??, DamageOutcome::Killed);
+    Ok(())
+}
+
+async fn receive_matching(client: &mut Wire, code: u8, subcode: u8) -> TestResult<Packet> {
+    Ok(timeout(WAIT, async {
+        loop {
+            let packet = receive(client).await;
+            if packet.code() == code && packet.as_bytes().get(3) == Some(&subcode) {
+                return packet;
+            }
+        }
+    })
+    .await?)
+}
+
+/// The balance of the next `ZenBalance`, which follows the charge.
+async fn zen_told(client: &mut Wire) -> TestResult<u32> {
+    let packet = receive_matching(client, 0x22, 0xfe).await?;
+    Ok(u32::from_be_bytes(packet.as_bytes()[4..8].try_into()?))
+}
+
+async fn wait_for_carried(pool: &PgPool, expected: i64) -> TestResult {
+    timeout(WAIT, async {
+        while stored_carried(pool).await? != expected {
+            tokio::task::yield_now().await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await??;
+    Ok(())
+}
+
+async fn stored_carried(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT zen FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+}
+
+async fn stored_experience(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT experience FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+}
+
+async fn stored_vaults(pool: &PgPool) -> Result<Vec<(i16, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT vaults.position, vaults.zen FROM vaults JOIN accounts ON accounts.id = vaults.account_id
+         WHERE accounts.login_name = 'Player' ORDER BY vaults.position",
+    )
+    .fetch_all(pool)
+    .await
+}

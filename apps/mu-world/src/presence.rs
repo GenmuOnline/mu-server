@@ -2,6 +2,7 @@ mod ammunition;
 mod consume;
 mod creation;
 mod cuts;
+pub(crate) mod death;
 mod ground;
 mod ground_expiry;
 mod heartbeats;
@@ -624,6 +625,20 @@ impl Presence {
         RetainedSelection::Absent
     }
 
+    async fn release_waiting(&self, link: &Link, token: SessionToken) -> bool {
+        let mut playing = link.playing.lock().await;
+        if link.gone.is_cancelled() {
+            return false;
+        }
+        if let Some(Playing::Waiting(detached)) = playing.as_ref() {
+            if !self.release_selection(link, token, detached).await {
+                return false;
+            }
+            *playing = None;
+        }
+        true
+    }
+
     fn expire_retained(&self, detached: &Detached) {
         self.remove_player(Some(detached.played.player));
         self.0.cuts.finish_retention(detached.cut, false);
@@ -1187,6 +1202,7 @@ impl PresenceSession {
         let played = detached.played.clone();
         let resumed = Resume::Resumed(played.player, played.inventory.clone(), played.character.level);
         let cuts = self.presence.0.cuts.clone();
+        let death = played.death.clone();
         // A cancelled request can still be preparing packets on the simulation thread.
         let cancelled = self.link.gone.child_token();
         let _cancel_on_drop = cancelled.clone().drop_guard();
@@ -1217,11 +1233,13 @@ impl PresenceSession {
                 },
             )
             .await;
-        if position.is_some() {
-            resumed
-        } else {
-            Resume::Unavailable
+        if position.is_none() {
+            return Resume::Unavailable;
         }
+        if let Some(death) = death {
+            death.character_returned();
+        }
+        resumed
     }
 
     async fn prepare_return(&self, detached: &mut Detached) -> Option<ReturningSession> {
@@ -1237,7 +1255,12 @@ impl PresenceSession {
         {
             return None;
         }
-        self.presence.reconcile_inventory(&detached.played).await?;
+        // A busy inventory is settled by whoever holds it; re-entry does not wait for a death charge.
+        if let Some(_hold) = detached.played.inventory.try_hold()
+            && self.presence.reconcile_inventory(&detached.played).await.is_none()
+        {
+            return None;
+        }
         self.presence
             .recover_settings(&mut detached.played, detached.expires)
             .await;
@@ -1249,35 +1272,42 @@ impl PresenceSession {
     }
 
     pub(crate) async fn release_expired(&self) -> RetainedSelection {
-        self.presence.expire_while_online(&self.link, self.token).await
+        self.supervised(|presence, link, token| async move { presence.expire_while_online(&link, token).await })
+            .await
+            .unwrap_or(RetainedSelection::ReleaseFailed)
     }
 
     pub(crate) async fn release_retained(&self) -> bool {
-        let mut playing = self.link.playing.lock().await;
-        if self.link.gone.is_cancelled() {
-            return false;
-        }
-        if let Some(Playing::Waiting(detached)) = playing.as_ref() {
-            if !self.presence.release_selection(&self.link, self.token, detached).await {
-                return false;
-            }
-            *playing = None;
-        }
-        true
+        self.supervised(|presence, link, token| async move { presence.release_waiting(&link, token).await })
+            .await
+            .unwrap_or(false)
+    }
+
+    /// Finishes a release even if the request that asked for it is dropped; `None` if it could not run.
+    async fn supervised<T, Work>(&self, work: impl FnOnce(Presence, Arc<Link>, SessionToken) -> Work) -> Option<T>
+    where
+        T: Send + 'static,
+        Work: Future<Output = T> + Send + 'static,
+    {
+        let work = work(self.presence.clone(), self.link.clone(), self.token);
+        let task = self.presence.0.jobs.spawn(work)?;
+        task.await
+            .inspect_err(|error| warn!(%error, "release task stopped"))
+            .ok()
     }
 
     pub(crate) async fn prepare_entry(
         &self,
         character: StoredCharacter,
         inventory: SharedInventory,
-        settings: Option<Packet>,
+        (settings, death): (Option<Packet>, Option<Arc<death::DeathSession>>),
         packets: Vec<Packet>,
     ) -> (impl Drop + use<>, Introduction<PlayerId>) {
         // Take the guard here so the simulation never waits for the connection.
         let mut playing = self.link.playing.clone().lock_owned().await;
         let gone = self.link.gone.clone();
         let account = self.account.id;
-        let (progress, confirmed) = self.prepare_position(&character);
+        let (progress, confirmed) = self.prepare_position(&character, death.clone());
         pending_introduction(move |player, outbox| {
             if gone.is_cancelled() || playing.is_some() {
                 return false;
@@ -1288,6 +1318,7 @@ impl PresenceSession {
                 account,
                 character: Arc::new(character),
                 inventory,
+                death,
                 last_walk: None,
                 settings: CachedSettings::Known(settings),
             });

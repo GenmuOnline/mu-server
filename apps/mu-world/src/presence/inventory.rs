@@ -6,12 +6,12 @@ use protocol::profiles::custom_1_02_09::game::{MoveItem, MoveItemResult};
 use runtime::{CloseReason, Flow};
 use storage::{
     InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,
-    InventoryRejection, InventoryResult, ItemId, ItemPosition, ItemSlot, SessionToken,
+    InventoryRejection, InventoryResult, ItemId, ItemPosition, ItemSlot, SessionToken, StoredInventory,
 };
 use tracing::warn;
 
 use super::{Played, Playing, Presence, PresenceSession, ToWorld, database_deadline};
-use crate::character_inventory::{CharacterInventory, wearer};
+use crate::character_inventory::{CharacterInventory, awaits, claim, wearer};
 use crate::profile::items::{Item, appearance_equipment, inventory_bytes, shown_equipment};
 use crate::world_thread::EquipmentChange;
 
@@ -52,6 +52,12 @@ impl PresenceSession {
         let task = self.presence.0.jobs.spawn(async move {
             let Some(Playing::Active(played)) = session.as_ref() else {
                 return Flow::Close(CloseReason::Refused);
+            };
+            if played.is_dead() {
+                return refused();
+            }
+            let Some(_hold) = played.inventory.try_hold() else {
+                return refused();
             };
             let Some(plan) = prepare(played, &request, !open) else {
                 return refused();
@@ -132,8 +138,13 @@ impl Presence {
     }
 
     async fn resolve_drop(&self, played: &Played, operation: InventoryOperation, plan: DropPlan) -> Flow {
-        if let Ok(mut state) = played.inventory.state.lock() {
-            state.pending = Some(operation);
+        let claimed = played
+            .inventory
+            .state
+            .lock()
+            .is_ok_and(|mut state| claim(&mut state.pending, operation));
+        if !claimed {
+            return Flow::Close(CloseReason::Refused);
         }
         match self.reconcile_inventory(played).await {
             Some(Resolution::Applied) => reply(plan.response),
@@ -184,27 +195,41 @@ impl Presence {
             .await
             .inspect_err(|error| warn!(%error, "cannot resolve item move"))
             .ok()?;
-        let mut state = played.inventory.state.lock().ok()?;
-        match resolved {
-            InventoryReconciliation::NotCommitted => {
-                state.pending = None;
-                Some(Resolution::Unchanged)
-            }
-            InventoryReconciliation::IdConflict => None,
+        let (outcome, stored) = match resolved {
+            // A purged receipt looks the same as a write that never committed, so read what is stored.
+            InventoryReconciliation::NotCommitted => (None, self.stored_inventory(played).await?),
+            InventoryReconciliation::IdConflict => return None,
             InventoryReconciliation::Resolved { outcome, inventories } => {
                 let stored = inventories.into_iter().find(|i| i.character == played.character.id)?;
-                let unchanged = state.matches(&stored);
-                let latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
-                latest.restored_equipment(&played.character).ok()?;
-                self.refresh_equipment(played, &state, &latest)?;
-                *state = latest;
-                Some(match outcome {
-                    InventoryOutcome::Applied { .. } => Resolution::Applied,
-                    InventoryOutcome::Rejected(_) if unchanged => Resolution::Unchanged,
-                    InventoryOutcome::Rejected(_) => Resolution::Reloaded,
-                })
+                (Some(outcome), stored)
             }
+        };
+        let mut state = played.inventory.state.lock().ok()?;
+        // The answer is about `operation`: whatever was marked meanwhile is not ours to release or replace.
+        if !awaits(&state.pending, operation.id) {
+            return None;
         }
+        let unchanged = state.matches(&stored);
+        let latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
+        latest.restored_equipment(&played.character).ok()?;
+        self.refresh_equipment(played, &state, &latest)?;
+        *state = latest;
+        Some(match outcome {
+            Some(InventoryOutcome::Applied { .. }) => Resolution::Applied,
+            _ if unchanged => Resolution::Unchanged,
+            _ => Resolution::Reloaded,
+        })
+    }
+
+    async fn stored_inventory(&self, played: &Played) -> Option<StoredInventory> {
+        database_deadline(
+            self.0.limits.database_timeout,
+            "reload inventory",
+            self.0.database.load_inventory(played.character.id),
+        )
+        .await
+        .inspect_err(|error| warn!(%error, "cannot reload inventory"))
+        .ok()?
     }
 
     async fn reconcile_vault_operation(
@@ -221,28 +246,9 @@ impl Presence {
         .inspect_err(|error| warn!(%error, "cannot resolve vault operation"))
         .ok()?;
         match recovery {
-            storage::VaultOperationRecovery::NoReceipt => {
-                let mut state = played.inventory.state.lock().ok()?;
-                if state
-                    .vault_pending
-                    .as_ref()
-                    .is_none_or(|pending| pending.id != operation.id)
-                {
-                    return None;
-                }
-                state.vault_pending = None;
-                Some(Resolution::Unchanged)
-            }
             storage::VaultOperationRecovery::IdConflict => None,
-            storage::VaultOperationRecovery::Resolved(_) => {
-                let stored = database_deadline(
-                    self.0.limits.database_timeout,
-                    "reload inventory after vault operation",
-                    self.0.database.load_inventory(played.character.id),
-                )
-                .await
-                .inspect_err(|error| warn!(%error, "cannot reload inventory after vault operation"))
-                .ok()??;
+            storage::VaultOperationRecovery::NoReceipt | storage::VaultOperationRecovery::Resolved(_) => {
+                let stored = self.stored_inventory(played).await?;
                 let mut state = played.inventory.state.lock().ok()?;
                 if state
                     .vault_pending

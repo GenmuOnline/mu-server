@@ -1,18 +1,16 @@
-use std::fs::File;
-use std::io::Read;
 use std::num::{NonZeroU16, NonZeroUsize};
-use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use game::{MAX_CARRIED_ZEN, VaultFee};
-use muna::{Limits, Module, VaultWithdrawalFee, VaultWithdrawalKind};
+use muna::{Module, VaultWithdrawalFee, VaultWithdrawalKind};
 use tokio::sync::Semaphore;
 use tokio::time::timeout_at;
 use tokio_util::task::AbortOnDropHandle;
 use tracing::warn;
 
 use crate::config::{VaultConfig, VaultFeeModuleConfig};
+use crate::luau_module::{limits, read_source};
 
 pub(crate) enum VaultFees {
     Default,
@@ -54,7 +52,7 @@ impl ScriptFees {
     fn prepare(config: &VaultFeeModuleConfig) -> Result<Self, String> {
         let name = content::diagnostic_path(&config.path);
         let duration = Duration::from_millis(config.execution_milliseconds.get());
-        let source = read_module(&config.path, config.memory_bytes).map_err(|error| format!("{name}: {error}"))?;
+        let source = read_source(&config.path, config.memory_bytes).map_err(|error| format!("{name}: {error}"))?;
         let limit = limits(config.memory_bytes, duration)
             .ok_or_else(|| format!("{name}: vault fee deadline is out of range"))?;
         let module = Module::compile(&name, &source, limit.deadline).map_err(|error| error.to_string())?;
@@ -119,35 +117,14 @@ fn withdrawal_input(level: u16, has_pin: bool, kind: VaultWithdrawalKind) -> Vau
     }
 }
 
-fn limits(memory_bytes: NonZeroUsize, duration: Duration) -> Option<Limits> {
-    let deadline = Instant::now().checked_add(duration)?;
-    Some(Limits { memory_bytes, deadline })
-}
-
-fn read_module(path: &Path, maximum: NonZeroUsize) -> Result<String, String> {
-    if !path.metadata().map_err(|error| error.to_string())?.is_file() {
-        return Err("expected a regular Luau file".to_owned());
-    }
-    let mut bytes = Vec::new();
-    let limit = u64::try_from(maximum.get()).unwrap_or(u64::MAX).saturating_add(1);
-    File::open(path)
-        .and_then(|file| file.take(limit).read_to_end(&mut bytes))
-        .map_err(|error| error.to_string())?;
-    if bytes.len() > maximum.get() {
-        return Err(format!("Luau source exceeds the {}-byte budget", maximum.get()));
-    }
-    String::from_utf8(bytes).map_err(|error| error.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fmt::Debug;
-    use std::sync::{Mutex, mpsc};
+    use crate::luau_module::captured_warnings::capture;
+    use std::path::Path;
+    use std::sync::mpsc;
     use std::thread;
-    use tracing::field::{Field, Visit};
-    use tracing::span::{Attributes, Id, Record};
-    use tracing::{Event, Level, Metadata, Subscriber};
+    use std::time::Instant;
 
     #[test]
     fn startup_rejects_a_vault_rule_that_always_raises() {
@@ -185,8 +162,7 @@ mod tests {
             panic!("expected a scripted fee");
         };
         let _permit = script.concurrency.try_acquire().unwrap();
-        let warnings = Arc::new(Mutex::new(Vec::new()));
-        let _subscriber = tracing::subscriber::set_default(FeeWarnings(warnings.clone()));
+        let (warnings, _subscriber) = capture("mu_world::vault_fee");
 
         assert!(fees.quote(1, false, VaultWithdrawalKind::Zen).await.is_none());
         assert_eq!(
@@ -204,39 +180,6 @@ mod tests {
                 concurrent_evaluations: 1.try_into().unwrap(),
             }),
             ..VaultConfig::default()
-        }
-    }
-
-    struct FeeWarnings(Arc<Mutex<Vec<String>>>);
-
-    impl Subscriber for FeeWarnings {
-        fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-            *metadata.level() == Level::WARN && metadata.target() == module_path!().trim_end_matches("::tests")
-        }
-
-        fn event(&self, event: &Event<'_>) {
-            let mut fields = WarningFields::default();
-            event.record(&mut fields);
-            fields.0.sort_unstable();
-            self.0.lock().unwrap().push(fields.0.join(" "));
-        }
-
-        fn new_span(&self, _: &Attributes<'_>) -> Id {
-            panic!("fee warnings must be events");
-        }
-
-        fn record(&self, _: &Id, _: &Record<'_>) {}
-        fn record_follows_from(&self, _: &Id, _: &Id) {}
-        fn enter(&self, _: &Id) {}
-        fn exit(&self, _: &Id) {}
-    }
-
-    #[derive(Default)]
-    struct WarningFields(Vec<String>);
-
-    impl Visit for WarningFields {
-        fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
-            self.0.push(format!("{field}={value:?}"));
         }
     }
 

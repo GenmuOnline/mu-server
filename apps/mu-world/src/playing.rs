@@ -27,7 +27,7 @@ use tokio::sync::oneshot;
 use tokio::time::Instant;
 use tracing::{error, warn};
 
-use crate::character_inventory::{CharacterInventory, InventoryLoadError, SharedInventory};
+use crate::character_inventory::{CharacterInventory, GroundRequestKind, InventoryLoadError, SharedInventory};
 use crate::combat::PlayerCombat;
 use crate::config::{Config, FEE_PLACEHOLDER, render_notice};
 use crate::presence::VaultActionGuard;
@@ -57,10 +57,14 @@ struct PlannedZenOperation {
     operation: VaultOperation,
 }
 
+use crate::death::{DeathHandle, reputation_of};
+use crate::death_zen::DeathZen;
+use crate::presence::death::DeathSession;
 use crate::session::PlayerSlot;
 use crate::world_thread::{
     ConnectionIdentity, PlayerPosition, ToWorld, VaultActionRefusal, VaultPublication, WorldHandle,
 };
+use game::DeathRules;
 
 use self::intro::EntryPackets;
 
@@ -77,6 +81,9 @@ pub(crate) struct PlayingService {
     pub(crate) world: WorldHandle,
     intro: Arc<EntryPackets>,
     catalog: Arc<ItemCatalog>,
+    /// Absent when the world's profile has no `[death]` rules, so nobody can die in it.
+    death_rules: Option<Arc<DeathRules>>,
+    death_zen: Arc<DeathZen>,
     walk_receive_interval: Duration,
     database_timeout: Duration,
     pub(crate) trade_offer_zen_max: u32,
@@ -102,11 +109,13 @@ impl PlayingService {
         generation: &Generation,
         config: &Config,
         world: WorldHandle,
-        vault_fees: VaultFees,
+        (vault_fees, death_zen): (VaultFees, DeathZen),
     ) -> Self {
         Self {
             database,
             world,
+            death_rules: generation.game_rules().death.clone().map(Arc::new),
+            death_zen: Arc::new(death_zen),
             intro: Arc::new(EntryPackets::new(generation)),
             catalog: Arc::new(generation.items().clone()),
             walk_receive_interval: generation.walk_receive_interval,
@@ -199,8 +208,10 @@ impl PlayingService {
             .and_then(|settings| settings_packet(character.id, &settings));
         intro.extend(settings.iter().cloned());
         let game_master = self.claim_character(presence, &character).await?;
+        let death = self.death_session(&inventory, &character);
+        let death_handle = death.as_ref().map(|session| session.handle.clone());
         let (_request, introduce) = presence
-            .prepare_entry(character, inventory.clone(), settings, intro)
+            .prepare_entry(character, inventory.clone(), (settings, death), intro)
             .await;
         let (entered, joining) = oneshot::channel();
         self.world
@@ -211,6 +222,7 @@ impl PlayingService {
                 equipment,
                 combat,
                 trade_link: presence.trade_link(),
+                death: death_handle,
                 game_master,
                 introduce,
                 entered,
@@ -226,6 +238,27 @@ impl PlayingService {
             gm_active: false,
             level,
         })
+    }
+
+    fn death_session(&self, inventory: &SharedInventory, character: &StoredCharacter) -> Option<Arc<DeathSession>> {
+        let rules = self.death_rules.clone()?;
+        let state = Arc::clone(&inventory.state);
+        let trade = Arc::clone(&inventory.trade);
+        let carried = Arc::new(move || {
+            let state = state.try_lock().ok()?;
+            // Respawn needs settled Zen. A pending drop only moves an item.
+            if trade.is_reserved()
+                || state.pending.is_some()
+                || state.vault_pending.is_some()
+                || state.ground_pending == Some(GroundRequestKind::PickUp)
+            {
+                return None;
+            }
+            Some(u32::try_from(state.zen).unwrap_or(u32::MAX))
+        });
+        let rank = rules.rank_on_load(reputation_of(&character.reputation));
+        let handle = DeathHandle::new(rules, carried, character.level).ranked(rank);
+        Some(Arc::new(DeathSession::new(handle, Arc::clone(&self.death_zen))))
     }
 
     /// Binds the session to the character and returns whether monsters must ignore its account.
@@ -258,7 +291,8 @@ impl PlayingService {
             let equipment = appearance_equipment(&equipped)?;
             let zen = state.zen;
             let attributes = state.combat_attributes(&class, character)?;
-            let mut combat = PlayerCombat::entering(attributes, character.current_health, character.current_mana);
+            let mut combat = PlayerCombat::entering(attributes, character.current_health, character.current_mana)
+                .with_experience(character.experience);
             if let Some(rules) = self.intro.recovery() {
                 let base = state.bare_attributes(&class, character)?;
                 // Only the Knight gets AG back by a share of the total.
@@ -269,6 +303,7 @@ impl PlayingService {
                 state: Arc::new(Mutex::new(state)),
                 trade: Arc::default(),
                 class: Arc::new(class),
+                economy: Arc::default(),
             };
             Ok::<_, InventoryLoadError>(((inventory, (packet, zen), equipment), combat))
         })();
@@ -575,9 +610,7 @@ impl PlayingService {
             clear_vault_pending(playing, operation_id);
             return vault_zen_reply(0, 0, 0);
         }
-        if !prepared.lease.is_current() || !prepared.live.is_current() {
-            return Flow::Close(CloseReason::Refused);
-        }
+        // The commit is a fact: install it before judging the window, which a death closes.
         let Ok(mut state) = playing.inventory.state.lock() else {
             return Flow::Close(CloseReason::Refused);
         };
@@ -591,6 +624,10 @@ impl PlayingService {
         }
         state.zen = u64::from(prepared.transfer.carried_zen());
         state.vault_pending = None;
+        drop(state);
+        if !prepared.lease.is_current() || !prepared.live.is_current() {
+            return Flow::Close(CloseReason::Refused);
+        }
         vault_zen_reply(1, prepared.transfer.vault_zen(), prepared.transfer.carried_zen())
     }
 
@@ -706,6 +743,10 @@ impl PlayingService {
                 || state.zen != u64::from(snapshot.carried_zen)
             {
                 return Err(Flow::Close(CloseReason::Refused));
+            }
+            // A death charge can take the inventory while this one was quoted: refuse, without closing.
+            if state.pending.is_some() {
+                return Ok(None);
             }
             state.vault_pending = Some(operation.clone());
         }
@@ -852,13 +893,16 @@ async fn recover_vault_operation(
 ) -> Result<Option<VaultOperationOutcome>, Flow> {
     match presence.recover_vault_operation(operation).await {
         Ok(VaultOperationRecovery::Resolved(outcome)) => Ok(Some(outcome)),
-        Ok(VaultOperationRecovery::NoReceipt) if context.lease.is_current() && context.live.is_current() => {
+        Ok(VaultOperationRecovery::NoReceipt) => {
+            // Nothing was written, whether or not the window is still there to be told.
             clear_vault_pending(playing, operation.id);
-            Ok(None)
+            if context.lease.is_current() && context.live.is_current() {
+                Ok(None)
+            } else {
+                Err(Flow::Close(CloseReason::Refused))
+            }
         }
-        Ok(VaultOperationRecovery::NoReceipt | VaultOperationRecovery::IdConflict) | Err(_) => {
-            Err(Flow::Close(CloseReason::Refused))
-        }
+        Ok(VaultOperationRecovery::IdConflict) | Err(_) => Err(Flow::Close(CloseReason::Refused)),
     }
 }
 

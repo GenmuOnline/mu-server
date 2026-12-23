@@ -1,0 +1,192 @@
+//! What a death leaves behind for the session to charge, shared with the simulation.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use game::{Cell, DeathRules, ExperienceBand, MapNumber, Reputation};
+use tokio::sync::Notify;
+
+/// Who killed a character. Only monsters cost experience, Zen and items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeathCause {
+    Monster,
+    Player,
+}
+
+/// One death, numbered so that the session charges it once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeathFacts {
+    pub serial: u64,
+    pub cause: DeathCause,
+    pub map: MapNumber,
+    pub cell: Cell,
+}
+
+/// The rank of a stored reputation name; the schema admits no other.
+pub(crate) fn reputation_of(stored: &str) -> Reputation {
+    match stored {
+        "great_hero" => Reputation::GreatHero,
+        "hero" => Reputation::Hero,
+        "warned" => Reputation::Warned,
+        "outlaw" => Reputation::Outlaw,
+        "murderer" => Reputation::Murderer,
+        _ => Reputation::Commoner,
+    }
+}
+
+/// Deaths the simulation reported and the session has not yet taken.
+#[derive(Default)]
+pub(crate) struct DeathInbox {
+    pending: Mutex<VecDeque<DeathFacts>>,
+    dead: AtomicBool,
+    /// Serial of the newest death whose Zen has no known outcome, or zero.
+    zen_owed: AtomicU64,
+    /// Set for the rest of the stay once a charge is given up without being on record as taken.
+    zen_abandoned: AtomicBool,
+    arrived: Notify,
+}
+
+impl DeathInbox {
+    fn pending(&self) -> MutexGuard<'_, VecDeque<DeathFacts>> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn push(&self, facts: DeathFacts) {
+        self.dead.store(true, Ordering::Release);
+        if facts.cause == DeathCause::Monster {
+            self.zen_owed.store(facts.serial, Ordering::Release);
+        }
+        self.pending().push_back(facts);
+        self.arrived.notify_one();
+    }
+
+    pub(crate) fn pop(&self) -> Option<DeathFacts> {
+        self.pending().pop_front()
+    }
+
+    /// The outcome of the Zen of death `serial` is known; a newer death stays owed.
+    pub(crate) fn zen_settled(&self, serial: u64) {
+        // Failing means another death is owed, or this one was already settled.
+        let _ = self
+            .zen_owed
+            .compare_exchange(serial, 0, Ordering::AcqRel, Ordering::Acquire);
+    }
+
+    pub(crate) fn owes_zen(&self) -> bool {
+        // Owed is read first: giving up marks the abandonment before it may clear the serial.
+        self.zen_owed.load(Ordering::Acquire) != 0 || self.zen_abandoned()
+    }
+
+    pub(crate) fn abandon_zen(&self) {
+        self.zen_abandoned.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn zen_abandoned(&self) -> bool {
+        self.zen_abandoned.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn revived(&self) {
+        self.dead.store(false, Ordering::Release);
+    }
+
+    /// Lets session requests refuse a fallen character without asking the simulation.
+    pub(crate) fn is_dead(&self) -> bool {
+        self.dead.load(Ordering::Acquire)
+    }
+
+    pub(crate) async fn arrived(&self) {
+        self.arrived.notified().await;
+    }
+}
+
+/// Reads the carried Zen without waiting; `None` while something holds the inventory.
+pub(crate) type CarriedZen = Arc<dyn Fn() -> Option<u32> + Send + Sync>;
+
+/// What the simulation needs to kill and bring back one character.
+#[derive(Clone)]
+pub struct DeathHandle {
+    pub(crate) rules: Arc<DeathRules>,
+    pub(crate) inbox: Arc<DeathInbox>,
+    pub(crate) carried_zen: CarriedZen,
+    level: u16,
+    reputation: Reputation,
+}
+
+impl DeathHandle {
+    pub(crate) fn new(rules: Arc<DeathRules>, carried_zen: CarriedZen, level: u16) -> Self {
+        Self {
+            rules,
+            inbox: Arc::default(),
+            carried_zen,
+            level,
+            reputation: Reputation::Commoner,
+        }
+    }
+
+    /// The rank held when the character was loaded.
+    pub(crate) fn ranked(mut self, reputation: Reputation) -> Self {
+        self.reputation = reputation;
+        self
+    }
+
+    /// Gives no balance while a death still owes Zen, so nobody returns to spend what it takes.
+    pub(crate) fn held_until_charged(mut self) -> Self {
+        let inbox = Arc::clone(&self.inbox);
+        let balance = self.carried_zen;
+        self.carried_zen = Arc::new(move || if inbox.owes_zen() { None } else { balance() });
+        self
+    }
+
+    /// Experience left after a monster kills a character who has `experience`.
+    pub(crate) fn experience_after_death(&self, experience: u64) -> u64 {
+        let penalty = self.rules.penalty(self.reputation);
+        penalty.experience_after_death(self.level, experience, ExperienceBand::of_level(self.level))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+    use std::thread;
+
+    use super::*;
+
+    fn owing() -> DeathInbox {
+        let inbox = DeathInbox::default();
+        inbox.push(DeathFacts {
+            serial: 1,
+            cause: DeathCause::Monster,
+            map: MapNumber(0),
+            cell: Cell { x: 1, y: 1 },
+        });
+        inbox
+    }
+
+    /// Follows the inbox being given up and tells whether each read still saw a debt.
+    fn debt_always_seen(inboxes: &[DeathInbox], current: &AtomicUsize) -> bool {
+        while let Some(inbox) = inboxes.get(current.load(Ordering::Acquire)) {
+            if !inbox.owes_zen() {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[test]
+    fn a_debt_given_up_while_it_is_read_never_looks_paid() {
+        let inboxes: Vec<_> = (0..100_000).map(|_| owing()).collect();
+        let current = AtomicUsize::new(0);
+        thread::scope(|scope| {
+            let reader = scope.spawn(|| debt_always_seen(&inboxes, &current));
+            for (index, inbox) in inboxes.iter().enumerate() {
+                current.store(index, Ordering::Release);
+                std::hint::spin_loop();
+                inbox.abandon_zen();
+                inbox.zen_settled(1);
+            }
+            current.store(inboxes.len(), Ordering::Release);
+            assert!(reader.join().is_ok_and(|seen| seen));
+        });
+    }
+}

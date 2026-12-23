@@ -8,6 +8,7 @@ use game::recovery::{Amount, Maxima, Pool, Posture, Potion, Recovery, RecoveryRu
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{Life, Mana};
+use storage::CharacterCondition;
 
 #[cfg(test)]
 mod recovery_tests;
@@ -18,10 +19,12 @@ mod tests;
 const MAXIMUM: u8 = 0xfe;
 const CURRENT: u8 = 0xff;
 
-/// Attributes of the worn equipment and the life, mana and AG the character has now.
+/// Attributes of the worn equipment and what the character has now: life, mana, AG and experience.
 #[derive(Debug, Clone)]
 pub struct PlayerCombat {
     attributes: CombatAttributes,
+    /// Absent when nothing loaded it, so that a save never writes a made-up value.
+    experience: Option<u64>,
     /// Counts the changes of `attributes`, so that values kept aside can be told apart.
     revision: u64,
     resources: Resources,
@@ -57,6 +60,31 @@ impl PlayerCombat {
             rules: None,
             revision: 0,
             attributes,
+            experience: None,
+        }
+    }
+
+    pub(crate) fn with_experience(mut self, experience: u64) -> Self {
+        self.experience = Some(experience);
+        self
+    }
+
+    /// Experience accumulated until now.
+    pub fn experience(&self) -> Option<u64> {
+        self.experience
+    }
+
+    /// Applies what a rule takes from the experience, if it was loaded.
+    pub(crate) fn lose_experience(&mut self, remaining: impl FnOnce(u64) -> u64) {
+        self.experience = self.experience.map(remaining);
+    }
+
+    /// The values that are stored with the position.
+    pub(crate) fn condition(&self) -> CharacterCondition {
+        CharacterCondition {
+            experience: self.experience,
+            health: self.life(),
+            mana: self.mana(),
         }
     }
 
@@ -102,7 +130,7 @@ impl PlayerCombat {
     }
 
     /// Lowers life and reports whether nothing is left.
-    pub(crate) fn hurt(&mut self, amount: u32) -> bool {
+    pub(crate) fn damage(&mut self, amount: u32) -> bool {
         let amount = u16::try_from(amount).unwrap_or(u16::MAX);
         let mut vitals = self.vitals();
         let left = vitals.life.to_single() - f32::from(amount);
@@ -115,13 +143,12 @@ impl PlayerCombat {
         vitals.life == Amount::default()
     }
 
-    /// The current life as the client is told it.
-    pub(crate) fn life_packet(&self) -> Result<Packet, WriteError> {
-        Life {
-            slot: CURRENT,
-            amount: resource_word(self.life()),
-        }
-        .write()
+    /// Fills life and mana, as a character who comes back does.
+    pub(crate) fn revive(&mut self) {
+        let mut vitals = self.vitals();
+        vitals.life = Amount::from_single(self.attributes.max_health);
+        vitals.mana = Amount::from_single(self.attributes.max_mana);
+        self.put(vitals);
     }
 
     /// Takes the attributes of new equipment and returns what the client has to be told.

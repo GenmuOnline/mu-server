@@ -8,6 +8,7 @@ use storage::{
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
+use super::exit::Unshown;
 use super::{Checkpoint, Played, PresenceSession, database_deadline, direction_byte};
 use crate::presence::{Link, Playing, Presence, WorldPresence};
 use crate::world_thread::OnlineTarget;
@@ -123,6 +124,7 @@ impl TravelSession {
             || self.link.gone.is_cancelled()
             || played.progress.stopped.is_cancelled()
             || played.inventory.trade.is_reserved()
+            || played.is_dead()
         {
             return Err(TravelError::NotPlaying);
         }
@@ -134,7 +136,17 @@ impl TravelSession {
         if self.link.gone.is_cancelled() || played.progress.stopped.is_cancelled() {
             return Err(TravelError::NotPlaying);
         }
-        self.commit_travel(played, &mut checkpoint, destination, cost).await
+        // The balance read for the payment stays the stored one until the new one is installed.
+        let hold = played.inventory.try_hold().ok_or(TravelError::Unavailable)?;
+        let unshown = self.commit_travel(played, &mut checkpoint, destination, cost).await?;
+        let Some(unshown) = unshown else {
+            return Ok(());
+        };
+        self.presence.hand_to_exit(played, &mut checkpoint, unshown).await;
+        // Released once the stay is stopped, so a charge waiting for this inventory leaves it to the exit.
+        drop(hold);
+        self.link.outbox.close();
+        Err(TravelError::NotPlaying)
     }
 
     async fn settle_position(&self, played: &Played, checkpoint: &mut Checkpoint) -> Result<(), TravelError> {
@@ -146,7 +158,7 @@ impl TravelSession {
         };
         match self.presence.read_position(self.token, attempt).await {
             Ok(Recovery::NotCommitted) => checkpoint.uncertain = None,
-            Ok(Recovery::Committed(version)) => checkpoint.confirm(version, attempt.position),
+            Ok(Recovery::Committed(version)) => checkpoint.confirm(version, attempt),
             Ok(Recovery::Stale | Recovery::NotPlaying) => {
                 self.invalidate_travel(played);
                 return Err(TravelError::NotPlaying);
@@ -165,10 +177,11 @@ impl TravelSession {
         checkpoint: &mut Checkpoint,
         destination: TravelDestination,
         cost: u32,
-    ) -> Result<(), TravelError> {
+    ) -> Result<Option<Unshown>, TravelError> {
         let previous_zen = {
             let inventory = played.inventory.state.lock().map_err(|_| TravelError::Unavailable)?;
-            if cost != 0 && (inventory.economic_operation_is_pending() || inventory.pending.is_some()) {
+            // An unsettled operation may already have changed the stored balance, which even a free trip compares.
+            if inventory.pending.is_some() || (cost != 0 && inventory.economic_operation_is_pending()) {
                 return Err(TravelError::Unavailable);
             }
             inventory.zen
@@ -190,8 +203,10 @@ impl TravelSession {
             previous_zen,
             cost,
         };
-        let version = self.commit_payment(played, travel, remaining).await?;
-        checkpoint.confirm(version, position);
+        let Some(version) = self.commit_payment(played, travel, remaining).await? else {
+            return Ok(Some(Unshown::Unknown(travel)));
+        };
+        checkpoint.moved(version, position);
         let played = Arc::make_mut(played);
         {
             let Ok(mut inventory) = played.inventory.state.lock() else {
@@ -202,17 +217,9 @@ impl TravelSession {
         }
         let character = Arc::make_mut(&mut played.character);
         character.zen = remaining;
-        if !self
-            .presence
-            .0
-            .publish_travel(destination, (cost != 0).then_some(displayed_zen))
-            .await
-        {
-            // Force a fresh load after the confirmed write if the connection lost its publication.
-            self.invalidate_travel(played);
-            return Err(TravelError::NotPlaying);
-        }
-        Ok(())
+        let shown = (cost != 0).then_some(displayed_zen);
+        let published = self.presence.0.publish_travel(destination, shown).await;
+        Ok((!published).then_some(Unshown::Paid(position)))
     }
 
     async fn commit_payment(
@@ -220,7 +227,7 @@ impl TravelSession {
         played: &Played,
         travel: PaidTravel,
         expected_zen: u64,
-    ) -> Result<SaveVersion, TravelError> {
+    ) -> Result<Option<SaveVersion>, TravelError> {
         let inner = &self.presence.0;
         match database_deadline(
             inner.limits.database_timeout,
@@ -231,7 +238,7 @@ impl TravelSession {
         )
         .await
         {
-            Ok(TravelResult::Paid { version, zen }) if zen == expected_zen => Ok(version),
+            Ok(TravelResult::Paid { version, zen }) if zen == expected_zen => Ok(Some(version)),
             Ok(TravelResult::InsufficientFunds) => Err(TravelError::Funds),
             Ok(TravelResult::AdmissionClosed) => Err(TravelError::Unavailable),
             Ok(TravelResult::Paid { .. } | TravelResult::Stale | TravelResult::NotPlaying) => {
@@ -245,12 +252,13 @@ impl TravelSession {
         }
     }
 
+    /// `None` while what happened to the payment cannot be asked.
     async fn recover_payment(
         &self,
         played: &Played,
         travel: PaidTravel,
         expected_zen: u64,
-    ) -> Result<SaveVersion, TravelError> {
+    ) -> Result<Option<SaveVersion>, TravelError> {
         let inner = &self.presence.0;
         match database_deadline(
             inner.limits.database_timeout,
@@ -259,9 +267,13 @@ impl TravelSession {
         )
         .await
         {
-            Ok(TravelRecovery::Committed { version, zen }) if zen == expected_zen => Ok(version),
+            Ok(TravelRecovery::Committed { version, zen }) if zen == expected_zen => Ok(Some(version)),
             Ok(TravelRecovery::NotCommitted) => Err(TravelError::Unavailable),
-            _ => {
+            Err(problem) => {
+                tracing::warn!(%problem, "cannot recover the travel payment; the exit asks again");
+                Ok(None)
+            }
+            Ok(_) => {
                 self.invalidate_travel(played);
                 Err(TravelError::NotPlaying)
             }

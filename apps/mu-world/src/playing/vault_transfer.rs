@@ -100,9 +100,7 @@ impl PlayingService {
             clear_vault_pending(playing, operation_id);
             return rejected_move();
         }
-        if !prepared.lease.is_current() {
-            return Flow::Close(CloseReason::Refused);
-        }
+        // The commit is a fact: install it before judging the window, which a death closes.
         if !install_item(
             playing,
             &ItemInstall {
@@ -114,6 +112,9 @@ impl PlayingService {
                 expected_zen: prepared.snapshot.carried_zen,
             },
         ) {
+            return Flow::Close(CloseReason::Refused);
+        }
+        if !prepared.lease.is_current() {
             return Flow::Close(CloseReason::Refused);
         }
         send_item_result(

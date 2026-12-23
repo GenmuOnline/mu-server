@@ -12,7 +12,7 @@ use storage::{
 use tracing::warn;
 
 use super::{Played, Playing, Presence, PresenceSession, database_deadline};
-use crate::character_inventory::{CharacterInventory, item_instance};
+use crate::character_inventory::{CharacterInventory, claim, item_instance, release};
 use crate::profile::items::{Item, inventory_bytes};
 use crate::world_thread::shop::ShopLease;
 
@@ -104,9 +104,14 @@ impl Presence {
         index: u16,
         request: ShopRequest,
     ) -> Flow {
-        if played.progress.stale.is_completed() {
+        // Kept until the receipt is installed, so no death charge writes in between.
+        let Some(_hold) = played
+            .inventory
+            .try_hold()
+            .filter(|_| !played.progress.stale.is_completed())
+        else {
             return request.refused();
-        }
+        };
         let slot = match request {
             ShopRequest::Buy(slot) => Some(slot),
             ShopRequest::Sell(_) => None,
@@ -124,9 +129,12 @@ impl Presence {
         let Some((operation, plan)) = result else {
             return request.refused();
         };
-        if let Ok(mut state) = played.inventory.state.lock() {
-            state.pending = Some(operation.clone());
-        } else {
+        let claimed = played
+            .inventory
+            .state
+            .lock()
+            .is_ok_and(|mut state| claim(&mut state.pending, operation.clone()));
+        if !claimed {
             return Flow::Close(CloseReason::Refused);
         }
         self.resolve_shop(played, request, &plan, &operation).await
@@ -144,7 +152,7 @@ impl Presence {
         };
         match receipt {
             storage::InventoryReconciliation::NotCommitted => {
-                clear_pending(played);
+                clear_pending(played, operation.id);
                 request.refused()
             }
             storage::InventoryReconciliation::IdConflict => Flow::Close(CloseReason::Refused),
@@ -424,9 +432,9 @@ fn shop_economy_gate(registry: &tokio::sync::watch::Receiver<storage::Presence>)
     || registry.borrow().is_accepting_players
 }
 
-fn clear_pending(played: &Played) {
+fn clear_pending(played: &Played, id: storage::OperationId) {
     if let Ok(mut state) = played.inventory.state.lock() {
-        state.pending = None;
+        release(&mut state.pending, id);
     }
 }
 

@@ -1,55 +1,55 @@
-//! Monsters' blows: the world orders them and this thread takes them from the victim's life.
+//! Each monster blow is shown before the life or death it causes.
 
-use game::{Dice, Fact, Hit, MonsterId, PlayerId, Victim, World};
-use protocol::Packet;
-use protocol::profiles::WriteError;
+use game::{Fact, Hit, MonsterId, PlayerId, Victim};
+use protocol::profiles::custom_1_02_09::game::Life;
 
-use super::Simulation;
-use crate::combat::PlayerCombat;
-
-#[cfg(test)]
-mod tests;
-
-/// Applies one ordered blow and returns the life update for the victim.
-pub(super) fn strike(
-    world: &mut World,
-    monster: MonsterId,
-    (player, combat): (PlayerId, &mut PlayerCombat),
-    dice: &mut dyn Dice,
-    facts: &mut Vec<Fact>,
-) -> Option<Result<Packet, WriteError>> {
-    let attributes = combat.attributes();
-    let victim = Victim {
-        evasion: attributes.dodge,
-        defense: attributes.defense,
-    };
-    let Hit::Damaged { amount, .. } = world.monster_strike((monster, player), victim, dice, facts)? else {
-        return None;
-    };
-    if combat.hurt(amount) {
-        world.set_fallen(player, true);
-    }
-    Some(combat.life_packet())
-}
+use super::death::DamageOutcome;
+use super::{Attachment, Deliveries, Simulation};
+use crate::death::DeathCause;
 
 impl Simulation {
-    /// Lands the blows the world ordered and returns what each victim is told after them.
-    pub(super) fn land_monster_blows(&mut self, facts: &mut Vec<Fact>) -> Vec<(PlayerId, Result<Packet, WriteError>)> {
-        let ordered: Vec<_> = facts
+    pub(super) fn land_monster_blows(&mut self, facts: Vec<Fact>) {
+        let orders: Vec<_> = facts
             .iter()
             .filter_map(|fact| match *fact {
                 Fact::MonsterStrike { monster, player } => Some((monster, player)),
                 _ => None,
             })
             .collect();
-        ordered
-            .into_iter()
-            .filter_map(|(monster, player)| {
-                // A player kept through the grace period has no connection and is still struck.
-                let combat = self.clients.get_mut(&player)?.combat.as_mut()?;
-                let packet = strike(&mut self.world, monster, (player, combat), &mut self.dice, facts)?;
-                Some((player, packet))
-            })
-            .collect()
+        self.send_facts(facts, None);
+        for (monster, player) in orders {
+            let mut results = Vec::new();
+            let outcome = self.roll_blow(monster, player, &mut results);
+            self.send_facts(results, None);
+            if let Some(Hit::Damaged { amount, .. }) = outcome {
+                self.take_blow(player, amount);
+            }
+        }
+    }
+
+    fn roll_blow(&mut self, monster: MonsterId, player: PlayerId, facts: &mut Vec<Fact>) -> Option<Hit> {
+        let client = self.clients.get(&player)?;
+        // A disconnected player in grace remains vulnerable until the final save.
+        if client.fallen.is_some() || client.death.is_none() || matches!(client.attachment, Attachment::Leaving(_)) {
+            return None;
+        }
+        let attributes = client.combat.as_ref()?.attributes();
+        let victim = Victim {
+            evasion: attributes.dodge,
+            defense: attributes.defense,
+        };
+        self.world
+            .monster_strike((monster, player), victim, &mut self.dice, facts)
+    }
+
+    fn take_blow(&mut self, player: PlayerId, amount: u32) {
+        if let DamageOutcome::Hurt { life } = self.damage_player(player, amount, DeathCause::Monster) {
+            let packet = Life {
+                slot: 0xff,
+                amount: life,
+            }
+            .write();
+            Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding).push(player, packet);
+        }
     }
 }

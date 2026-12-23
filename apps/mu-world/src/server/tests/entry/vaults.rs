@@ -15,6 +15,8 @@ use super::{WAIT, example, login, receive, send, start, start_with_config};
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
+mod death;
+
 const KNIGHT: &[u8; 10] = b"Knight\0\0\0\0";
 const DEPOSIT_FIFTY_ZEN: &[u8; 8] = &[0xc1, 0x08, 0x81, 0x08, 0x86, 0x34, 0xab, 0xd8];
 const WITHDRAW_ONE_ZEN: &[u8; 8] = &[0xc1, 0x08, 0x81, 0x09, 0xb4, 0x06, 0x99, 0xea];
@@ -1152,6 +1154,73 @@ async fn pin_locked_vault_shows_items_and_blocks_withdrawal_until_unlocked(pool:
     let moved = MoveItemResult::read(&receive_stage(&mut traveler, "unlocked vault withdrawal").await)?
         .ok_or("expected an item move result")?;
     assert_eq!((moved.result, moved.slot, moved.item), (0, 12, item));
+
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_vault_does_not_reopen_while_the_carried_balance_is_undetermined(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut traveler = login(address, "Player", 1).await;
+    prepare_test_vault_balance(&mut traveler, &pool, 0, None).await?;
+    let open = Packet::encrypted_short(0x30, &2_u16.to_be_bytes())?;
+
+    server.presence.set_inventory_pending_for_test(true).await;
+    send(&mut traveler, open.clone()).await;
+    assert_no_follow_up(&mut traveler).await;
+
+    server.presence.set_inventory_pending_for_test(false).await;
+    send(&mut traveler, open).await;
+    expect_vault_open(&mut traveler, 0).await?;
+
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn an_item_move_is_refused_while_a_background_write_holds_the_inventory(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut traveler = login(address, "Player", 1).await;
+    create_knight_for_test_vault(&mut traveler, &pool).await?;
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'inventory', 0, 'small_axe', 0, 18 FROM characters WHERE name = 'Knight'",
+    )
+    .execute(&pool)
+    .await?;
+    let packets = select_knight(&mut traveler).await?;
+    receive_npc_view_if_present(&mut traveler).await;
+    let inventory = Inventory::read(&packets[1])?.ok_or("expected the character inventory")?;
+    let item = inventory
+        .items
+        .into_iter()
+        .find(|item| item.slot == 12)
+        .ok_or("expected the axe")?;
+    let request = MoveItem {
+        source_container: 0,
+        source_slot: 12,
+        item: item.item,
+        target_container: 0,
+        target_slot: 13,
+    }
+    .write()?;
+
+    let held = server.presence.active_inventory_for_test().await.hold().await;
+    send(&mut traveler, request.clone()).await;
+    let refused = MoveItemResult::read(&receive_stage(&mut traveler, "move while held").await)?
+        .ok_or("expected item move result")?;
+    assert_eq!(refused.result, 0xff);
+
+    drop(held);
+    send(&mut traveler, request).await;
+    let moved = MoveItemResult::read(&receive_stage(&mut traveler, "move once free").await)?
+        .ok_or("expected item move result")?;
+    assert_eq!((moved.result, moved.slot), (0, 13));
 
     drop(traveler);
     server.stop(WAIT).await;

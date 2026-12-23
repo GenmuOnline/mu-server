@@ -77,6 +77,8 @@ pub(super) enum OwnerState {
 
 #[derive(Clone)]
 pub(super) struct Played {
+    /// Absent when the world has no death rules.
+    pub(super) death: Option<std::sync::Arc<super::death::DeathSession>>,
     pub(super) player: PlayerId,
     pub(super) account: storage::AccountId,
     pub(super) character: Arc<StoredCharacter>,

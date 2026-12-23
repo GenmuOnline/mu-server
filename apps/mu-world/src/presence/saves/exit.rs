@@ -1,0 +1,232 @@
+//! What a final save settles before it may write the character and release it.
+
+use std::time::Duration;
+
+use storage::{CharacterPosition, PaidTravel, SessionToken, StorageError, TravelRecovery};
+use tokio::time::Instant;
+
+use super::{Checkpoint, Sample};
+use crate::presence::death::{Settlement, Untrusted};
+use crate::presence::{Played, Presence, database_deadline};
+
+/// What every retry of one exit shares.
+#[derive(Default)]
+pub(super) struct ExitState {
+    /// The first final state of the character, which every retry writes.
+    frozen: Option<Sample>,
+    /// A trip payment whose outcome is unknown.
+    trip: Option<PaidTravel>,
+    /// Whether the character had fallen when the trip was handed to the exit.
+    fallen: bool,
+    debt: Debt,
+}
+
+/// How long the exit has been waiting for a death charge.
+#[derive(Default, Clone, Copy)]
+enum Debt {
+    #[default]
+    None,
+    Since(Instant),
+    /// Nothing of this stay will be written any more.
+    GivenUp,
+}
+
+/// A trip that could not be shown to the traveler.
+pub(super) enum Unshown {
+    Paid(CharacterPosition),
+    Unknown(PaidTravel),
+}
+
+impl ExitState {
+    pub(super) fn freeze(&mut self, taken: Option<Sample>) -> Option<Sample> {
+        self.frozen = self.frozen.or(taken);
+        self.frozen
+    }
+
+    /// A character never leaves fallen: it is saved where it stands up, not at the destination.
+    fn arrive(&mut self, destination: CharacterPosition) {
+        if let (false, Some(sample)) = (self.fallen, self.frozen.as_mut()) {
+            sample.position = destination;
+        }
+    }
+
+    /// Starts the clock the first time it is asked.
+    fn overdue(&mut self, patience: Duration) -> bool {
+        let since = match self.debt {
+            Debt::Since(since) => since,
+            Debt::None | Debt::GivenUp => Instant::now(),
+        };
+        self.debt = Debt::Since(since);
+        since.elapsed() >= patience
+    }
+}
+
+impl Presence {
+    /// Stops a traveler and leaves its payment, its deaths and its last write to the exit.
+    pub(super) async fn hand_to_exit(&self, played: &Played, checkpoint: &mut Checkpoint, unshown: Unshown) {
+        let fallen = played.is_dead();
+        played.progress.stopped.cancel();
+        let Some(sample) = self.snapshot(played, false).await else {
+            played.stale_position();
+            return;
+        };
+        checkpoint.exit.freeze(Some(sample));
+        checkpoint.exit.fallen = fallen;
+        match unshown {
+            Unshown::Paid(destination) => checkpoint.exit.arrive(destination),
+            Unshown::Unknown(travel) => checkpoint.exit.trip = Some(travel),
+        }
+    }
+
+    /// The state to write, or `None` when this token may write nothing of this stay.
+    pub(super) async fn settle_exit(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        checkpoint: &mut Checkpoint,
+    ) -> Result<Option<Sample>, StorageError> {
+        if matches!(checkpoint.exit.debt, Debt::GivenUp) {
+            return Ok(None);
+        }
+        // The balance a death is charged over is unknown until the payment is.
+        if !self.settle_trip(played, token, checkpoint).await? {
+            return Ok(None);
+        }
+        let writes = match self.settle_deaths(played, token).await {
+            Settlement::Done => true,
+            Settlement::Unpaid => false,
+            Settlement::Owing => self.stop_waiting(played, token, checkpoint).await?,
+        };
+        if !writes {
+            checkpoint.exit.debt = Debt::GivenUp;
+            return Ok(None);
+        }
+        Ok(checkpoint.exit.frozen)
+    }
+
+    /// `false` leaves the trip, and the deaths behind it, to the token that replaced this one.
+    async fn settle_trip(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        checkpoint: &mut Checkpoint,
+    ) -> Result<bool, StorageError> {
+        let Some(travel) = checkpoint.exit.trip else {
+            return Ok(true);
+        };
+        let query = self.0.database.recover_paid_travel(self.0.run, token, travel);
+        let recovery = database_deadline(self.0.limits.database_timeout, "recover travel payment", query).await?;
+        match recovery {
+            TravelRecovery::Committed { version, zen } => {
+                checkpoint.moved(version, travel.save.position);
+                if let Ok(mut inventory) = played.inventory.state.lock() {
+                    inventory.zen = zen;
+                }
+                checkpoint.exit.arrive(travel.save.position);
+            }
+            TravelRecovery::NotCommitted => {}
+            TravelRecovery::NotPlaying if !self.holds_session(played, token).await? => return Ok(false),
+            TravelRecovery::Stale | TravelRecovery::NotPlaying => {
+                played.stale_position();
+            }
+        }
+        checkpoint.exit.trip = None;
+        Ok(true)
+    }
+
+    async fn holds_session(&self, played: &Played, token: SessionToken) -> Result<bool, StorageError> {
+        let query = self.0.database.owns_session(played.account, self.0.run, token);
+        database_deadline(self.0.limits.database_timeout, "owns_session", query).await
+    }
+
+    /// `true` to go on with the write; an error asks the exit to retry later.
+    async fn stop_waiting(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        checkpoint: &mut Checkpoint,
+    ) -> Result<bool, StorageError> {
+        if !self.holds_session(played, token).await? {
+            // The write will be refused; the debt stays for whichever token now plays this stay.
+            return Ok(true);
+        }
+        if !checkpoint.exit.overdue(crate::presence::death::RESEND_WINDOW) {
+            return Err(StorageError::Unavailable("a death charge is not confirmed".into()));
+        }
+        // Writing now would keep the lost experience while the Zen is still owed.
+        Ok(!self.forfeit_deaths(played, token, Untrusted::GaveUp).await)
+    }
+}
+
+#[cfg(all(test, feature = "obfuscation"))]
+impl Presence {
+    /// Stops the traveler on a payment that never reached the database and could not be asked about.
+    pub(in crate::presence) async fn doubt_a_trip_for_test(&self, played: &Played, previous_zen: u64) {
+        let mut checkpoint = played.progress.checkpoint.lock().await;
+        let save = storage::PositionSave {
+            character: played.character.id,
+            expected: checkpoint.version,
+            position: checkpoint.position,
+        };
+        let travel = PaidTravel {
+            save,
+            previous_zen,
+            cost: 1_000,
+        };
+        self.hand_to_exit(played, &mut checkpoint, Unshown::Unknown(travel))
+            .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(map_number: u8) -> CharacterPosition {
+        CharacterPosition {
+            map_number,
+            x: 1,
+            y: 1,
+            facing_direction: 0,
+        }
+    }
+
+    fn sample(map_number: u8) -> Option<Sample> {
+        Some(Sample {
+            position: at(map_number),
+            condition: None,
+        })
+    }
+
+    fn map(state: &ExitState) -> Option<u8> {
+        state.frozen.map(|sample| sample.position.map_number)
+    }
+
+    #[test]
+    fn every_retry_of_an_exit_writes_the_first_final_state() {
+        let mut state = ExitState::default();
+        state.freeze(sample(1));
+        state.freeze(sample(2));
+        state.freeze(None);
+        assert_eq!(map(&state), Some(1));
+    }
+
+    #[test]
+    fn a_paid_trip_moves_only_a_traveler_that_is_standing() {
+        let mut state = ExitState::default();
+        state.freeze(sample(0));
+        state.fallen = true;
+        state.arrive(at(3));
+        assert_eq!(map(&state), Some(0));
+        state.fallen = false;
+        state.arrive(at(3));
+        assert_eq!(map(&state), Some(3));
+    }
+
+    #[test]
+    fn the_wait_for_a_charge_is_counted_from_the_first_failure() {
+        let mut state = ExitState::default();
+        assert!(!state.overdue(Duration::from_secs(3600)));
+        assert!(state.overdue(Duration::ZERO));
+    }
+}

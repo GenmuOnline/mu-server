@@ -76,6 +76,68 @@ impl super::Presence {
         false
     }
 
+    /// Settles a death's drop; `true` when the item is confirmed on the floor at once.
+    pub(crate) async fn drop_death_item_for_test(&self, map: game::MapNumber, cell: game::Cell) -> bool {
+        matches!(
+            self.death_drop_for_test(map, cell).await,
+            super::ground::DeathDrop::Left
+        )
+    }
+
+    /// `true` when the drop answered before knowing, and confirmed later that the item left.
+    pub(crate) async fn doubtful_death_drop_for_test(&self, map: game::MapNumber, cell: game::Cell) -> bool {
+        match self.death_drop_for_test(map, cell).await {
+            super::ground::DeathDrop::InDoubt(answer) => {
+                matches!(answer.await, Ok(super::ground::DeathDrop::Left))
+            }
+            _ => false,
+        }
+    }
+
+    /// Returns once a pending floor request frees the inventory while `playing` is held, as an exit holds it.
+    pub(crate) async fn ground_mark_clears_during_an_exit_for_test(&self) {
+        let link = self.only_online_link().await;
+        let inventory = self.active_inventory_for_test().await;
+        let pending = || inventory.state.lock().unwrap().ground_pending.is_some();
+        let pause = std::time::Duration::from_millis(20);
+        while !pending() {
+            tokio::time::sleep(pause).await;
+        }
+        let _exit = link.playing.lock().await;
+        while pending() {
+            tokio::time::sleep(pause).await;
+        }
+    }
+
+    // The first backpack item, without the dice that choose it.
+    async fn death_drop_for_test(&self, map: game::MapNumber, cell: game::Cell) -> super::ground::DeathDrop {
+        let link = self.only_online_link().await;
+        let played = match link.playing.lock().await.as_ref() {
+            Some(super::Playing::Active(played)) => played.clone(),
+            _ => panic!("expected an active character"),
+        };
+        let account = self.0.accounts.live().pop().expect("one account");
+        let token = account.owner.lock().await.as_ref().expect("an owner").token;
+        let item = played
+            .inventory
+            .state
+            .lock()
+            .unwrap()
+            .slots
+            .get(&12)
+            .expect("an item")
+            .id;
+        self.drop_on_death(&played, token, (item, map, cell)).await
+    }
+
+    pub(crate) async fn set_inventory_pending_for_test(&self, pending: bool) {
+        let inventory = self.active_inventory_for_test().await;
+        inventory.state.lock().unwrap().pending = pending.then(|| storage::InventoryOperation {
+            id: storage::OperationId::from_u128(1),
+            changes: Vec::new(),
+        });
+    }
+
     pub(crate) async fn trade_reserved_for_test(&self, name: &str) -> Option<bool> {
         for account in self.0.accounts.live() {
             let owner = account.owner.lock().await;
@@ -93,6 +155,17 @@ impl super::Presence {
         None
     }
 
+    /// Ends the grace of the retained character and disarms the alarm that would release it.
+    pub(crate) async fn end_grace_for_test(&self) {
+        let link = self.only_online_link().await;
+        let mut playing = link.playing.lock().await;
+        let Some(super::Playing::Waiting(detached)) = playing.as_mut() else {
+            panic!("expected a retained character");
+        };
+        detached.alarm.cancel();
+        detached.expires = Instant::now();
+    }
+
     pub(crate) async fn character_request_in_flight_for_test(&self) -> bool {
         self.only_online_link().await.probe.is_busy()
     }
@@ -104,6 +177,32 @@ impl super::Presence {
             panic!("expected an active character");
         };
         played.inventory.clone()
+    }
+
+    /// The balance a respawn would send now.
+    pub(crate) async fn death_balance_for_test(&self) -> Option<u32> {
+        let link = self.only_online_link().await;
+        let playing = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = playing.as_ref() else {
+            panic!("expected an active character");
+        };
+        let death = played.death.as_ref().expect("the profile has death rules");
+        (death.handle.carried_zen)()
+    }
+
+    pub(crate) async fn kill_for_test(&self, player: game::PlayerId) -> Result<(), &'static str> {
+        let (outcome, done) = oneshot::channel();
+        let hit = crate::world_thread::ToWorld::Damage {
+            player,
+            amount: u32::MAX,
+            cause: crate::world_thread::DeathCause::Monster,
+            outcome,
+        };
+        self.0.world.send(hit).map_err(|_| "the world stopped")?;
+        match done.await {
+            Ok(crate::world_thread::DamageOutcome::Killed) => Ok(()),
+            _ => Err("the hit did not kill"),
+        }
     }
 
     pub(crate) async fn set_live_zen_for_test(&self, zen: u64) {

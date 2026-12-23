@@ -1,6 +1,6 @@
 use std::sync::{Arc, Weak};
 
-use storage::{AccountId, AfterSave, PositionSave, Recovery, SaveResult, SessionToken, StorageError};
+use storage::{AccountId, AfterSave, CharacterSave, Recovery, SaveResult, SessionToken, StorageError};
 use tokio::sync::{Mutex, MutexGuard};
 use tracing::warn;
 
@@ -210,11 +210,11 @@ impl Presence {
     pub(super) async fn verify_idle_position(
         &self,
         token: SessionToken,
-        save: PositionSave,
+        save: CharacterSave,
     ) -> Result<SaveResult, StorageError> {
         // Without an unconfirmed attempt, even a matching next revision is someone else's write.
         Ok(match self.read_position(token, save).await? {
-            Recovery::NotCommitted => SaveResult::Saved(save.expected),
+            Recovery::NotCommitted => SaveResult::Saved(save.position.expected),
             Recovery::NotPlaying => SaveResult::NotPlaying,
             Recovery::Committed(_) | Recovery::Stale => SaveResult::Stale,
         })

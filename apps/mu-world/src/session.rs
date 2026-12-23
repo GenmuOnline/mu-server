@@ -2,6 +2,7 @@
 
 use crate::characters::CharacterSession;
 use crate::config::Config;
+use crate::death_zen::DeathZen;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
 use crate::move_command::{ChatCommand, MoveService};
 use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession, VaultPlayerUnavailable};
@@ -56,6 +57,7 @@ pub(super) struct GameServices {
 pub(super) struct SessionRules {
     moves: Option<MoveService>,
     vault_fees: VaultFees,
+    death_zen: DeathZen,
 }
 
 impl GameServices {
@@ -64,6 +66,12 @@ impl GameServices {
             moves: Self::prepare_moves(config, generation).map_err(|error| format!("/move: {error}"))?,
             vault_fees: VaultFees::prepare(&config.vaults)
                 .map_err(|error| format!("vault withdrawal fees: {error}"))?,
+            death_zen: DeathZen::prepare(
+                config.death_zen_module.as_ref(),
+                generation.game_rules().death.as_ref(),
+                config.vaults.extra_count,
+            )
+            .map_err(|error| format!("death Zen loss: {error}"))?,
         })
     }
 
@@ -82,9 +90,16 @@ impl GameServices {
         world: WorldHandle,
         rules: SessionRules,
     ) -> Result<Self, regex::Error> {
+        rules.death_zen.report_unloaded();
         Ok(Self {
             characters: crate::characters::CharacterService::new(database.clone(), generation, config)?,
-            playing: crate::playing::PlayingService::new(database, generation, config, world, rules.vault_fees),
+            playing: crate::playing::PlayingService::new(
+                database,
+                generation,
+                config,
+                world,
+                (rules.vault_fees, rules.death_zen),
+            ),
             moves: rules.moves,
         })
     }

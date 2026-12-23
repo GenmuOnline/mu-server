@@ -657,7 +657,7 @@ impl Simulation {
         })
     }
 
-    fn available_for_trade(&self, player: PlayerId, index: u16) -> bool {
+    pub(super) fn available_for_trade(&self, player: PlayerId, index: u16) -> bool {
         let Some(client) = self.clients.get(&player) else {
             return false;
         };
@@ -670,6 +670,7 @@ impl Simulation {
             && !connection.vault_selecting
             && connection.relocation.try_lock().is_ok()
             && !self.ground_holds.contains_key(&player)
+            && !self.is_dead(player)
     }
 
     fn nearby(&self, from: PlayerId, to: PlayerId) -> bool {
@@ -681,7 +682,7 @@ impl Simulation {
         }
     }
 
-    fn invite_trade(&mut self, from: PlayerId, from_index: u16, to: PlayerId, to_index: u16) -> bool {
+    pub(super) fn invite_trade(&mut self, from: PlayerId, from_index: u16, to: PlayerId, to_index: u16) -> bool {
         if !self.available_for_trade(from, from_index)
             || !self.available_for_trade(to, to_index)
             || !self.nearby(from, to)

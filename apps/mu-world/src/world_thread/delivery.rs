@@ -115,13 +115,34 @@ impl<'a> Deliveries<'a> {
                     .get(&player)
                     .map(|client| recipient.appearance(client, player == to))
             };
-            let packets = profile::packets(fact, appearance, newcomer, world, encoding);
+            let deaths = fallen_in_view(&fact, clients);
+            let mut packets = profile::packets(fact, appearance, newcomer, world, encoding);
+            packets.extend(deaths);
             if let (Some(movement), [Ok(packet)]) = (movement, packets.as_slice()) {
                 previous = Some((movement, packet.clone()));
             }
             recipient.queue(packets);
         }
     }
+}
+
+/// A new observer needs the death after the appearance or the character looks alive.
+fn fallen_in_view(fact: &Fact, clients: &BTreeMap<PlayerId, Client>) -> Vec<Result<Packet, WriteError>> {
+    use protocol::profiles::custom_1_02_09::game::ObjectDied;
+
+    let Fact::Appeared { who, .. } = fact else {
+        return Vec::new();
+    };
+    who.iter()
+        .filter_map(|sighting| clients.get(&sighting.player))
+        .filter(|client| client.fallen.is_some())
+        .map(|client| {
+            ObjectDied {
+                key: client.index.number(),
+            }
+            .write()
+        })
+        .collect()
 }
 
 fn addressee(fact: &Fact) -> Option<PlayerId> {

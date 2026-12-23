@@ -6,6 +6,7 @@ use storage::AccountId;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout};
 
+use super::reconcile::wait_for_session_lock;
 use super::wire::Wire;
 use super::{Server, Simulation, WAIT, login, receive, send, start};
 use crate::presence::{Candidate, OpenPresence, PresenceSession};
@@ -346,4 +347,91 @@ async fn queued_return_introduces_the_inventory_installed_before_world_publicati
     drop(other);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
+}
+
+/// Which request is releasing the retained character when its connection is cut.
+#[derive(Clone, Copy)]
+enum Choice {
+    AnotherCharacter,
+    AfterTheGrace,
+}
+
+#[sqlx::test]
+async fn a_cut_while_choosing_another_character_still_releases_the_retained_one(pool: sqlx::PgPool) {
+    cut_during_a_release(&pool, Choice::AnotherCharacter).await.unwrap();
+}
+
+#[sqlx::test]
+async fn a_cut_while_releasing_an_expired_character_still_releases_it(pool: sqlx::PgPool) {
+    cut_during_a_release(&pool, Choice::AfterTheGrace).await.unwrap();
+}
+
+async fn cut_during_a_release(pool: &sqlx::PgPool, choice: Choice) -> Result<(), Box<dyn std::error::Error>> {
+    let mut config = super::example()?;
+    // Longer than the test, so only the request can release the character.
+    config.presence.safe_zone_seconds = 60.try_into()?;
+    let (server, simulation, address, account) = super::start_with_config(pool.clone(), 65_536, config).await?;
+    let (client, session) = resume_reserved(&server, address, account).await?;
+    if matches!(choice, Choice::AfterTheGrace) {
+        server.presence.end_grace_for_test().await;
+    }
+
+    interrupt_locked_release(pool, &session, choice).await?;
+    drop((client, session));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn resume_reserved(
+    server: &Server,
+    address: SocketAddr,
+    account: AccountId,
+) -> Result<(Wire, PresenceSession), Box<dyn std::error::Error>> {
+    let (first, _) = enter(address).await?;
+    drop(first);
+    reservation(server, account).await;
+    returning_session(server, address, account).await
+}
+
+async fn interrupt_locked_release(
+    pool: &sqlx::PgPool,
+    session: &PresenceSession,
+    choice: Choice,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut lock = pool.begin().await?;
+    let blocker = sqlx::query_scalar("SELECT pg_backend_pid() FROM characters WHERE name = 'Knight' FOR UPDATE")
+        .fetch_one(&mut *lock)
+        .await?;
+    let mut request = Box::pin(release(session, choice));
+    tokio::select! {
+        () = &mut request => panic!("the release passed the locked character"),
+        () = wait_for_session_lock(pool, blocker) => {}
+    }
+    drop(request);
+    lock.commit().await?;
+    wait_until_unselected(pool).await
+}
+
+async fn release(session: &PresenceSession, choice: Choice) {
+    match choice {
+        Choice::AnotherCharacter => {
+            session.release_retained().await;
+        }
+        Choice::AfterTheGrace => {
+            session.release_expired().await;
+        }
+    }
+}
+
+async fn wait_until_unselected(pool: &sqlx::PgPool) -> Result<(), Box<dyn std::error::Error>> {
+    let selected = "SELECT EXISTS (SELECT FROM account_sessions WHERE character_id IS NOT NULL)";
+    timeout(WAIT, async {
+        while sqlx::query_scalar::<_, bool>(selected).fetch_one(pool).await? {
+            tokio::task::yield_now().await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await??;
+    Ok(())
 }
