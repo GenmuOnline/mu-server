@@ -1911,6 +1911,34 @@ impl TalkToNpc {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Teleport {
+    pub gate: u8,
+    pub x: u8,
+    pub y: u8,
+}
+
+impl Teleport {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("Teleport", Kind::C3, 6, 0x1c, None);
+        writer.u8(3, self.gate);
+        writer.u8(4, self.x);
+        writer.u8(5, self.y);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x1c, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "Teleport", 6)?;
+        let gate = reader.u8(3);
+        let x = reader.u8(4);
+        let y = reader.u8(5);
+        Ok(Some(Self { gate, x, y }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TradeAnswerResult {
     pub result: u8,
     pub name: String,
@@ -2364,6 +2392,7 @@ pub enum ClientMessage {
     SelectCharacter(SelectCharacter),
     SellItem(SellItem),
     TalkToNpc(TalkToNpc),
+    Teleport(Teleport),
     TradeAnswer(TradeAnswer),
     TradeCancel(TradeCancel),
     TradeConfirm(TradeConfirm),
@@ -2377,7 +2406,7 @@ pub enum ClientMessage {
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 31] = [
+const CLIENT_READERS: [ClientReader; 32] = [
     |packet, _| Ok(ActionRequest::read(packet)?.map(ClientMessage::ActionRequest)),
     |packet, _| Ok(Attack::read(packet)?.map(ClientMessage::Attack)),
     |packet, _| Ok(BuyItem::read(packet)?.map(ClientMessage::BuyItem)),
@@ -2405,6 +2434,7 @@ const CLIENT_READERS: [ClientReader; 31] = [
     |packet, client_encoding| Ok(SelectCharacter::read(packet, client_encoding)?.map(ClientMessage::SelectCharacter)),
     |packet, _| Ok(SellItem::read(packet)?.map(ClientMessage::SellItem)),
     |packet, _| Ok(TalkToNpc::read(packet)?.map(ClientMessage::TalkToNpc)),
+    |packet, _| Ok(Teleport::read(packet)?.map(ClientMessage::Teleport)),
     |packet, _| Ok(TradeAnswer::read(packet)?.map(ClientMessage::TradeAnswer)),
     |packet, _| Ok(TradeCancel::read(packet)?.map(ClientMessage::TradeCancel)),
     |packet, _| Ok(TradeConfirm::read(packet)?.map(ClientMessage::TradeConfirm)),

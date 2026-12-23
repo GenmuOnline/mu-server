@@ -5,8 +5,8 @@ code         = 0x1C
 encrypted    = true
 exact_length = true
 status       = "verified"
-sent_when    = "El servidor teletransporta al personaje."
-effect       = "El cliente coloca al personaje en el mapa y la celda indicados con la dirección recibida. La puerta `1` reinicia la vista, incluso si el mapa sigue siendo el mismo."
+sent_when    = "El servidor teletransporta al personaje o contesta un pedido de teletransporte."
+effect       = "El cliente coloca al personaje en el mapa y la celda indicados con la dirección recibida. La puerta `1` reinicia la vista, incluso si el mapa sigue siendo el mismo. La puerta `0` es el salto de la habilidad y conserva lo que ya estaba a la vista."
 evidence     = ["main.exe 0x4c6e10", "MuRet Client/src/game/Protocol/Movement/World.cpp:19-26,43-51, Client/src/game/Session/GameServerOpcodes.cpp:164-166 y Client/src/game/Session/WorldTransitions.cpp:222-251", "GameServer 1.02i protocol.cpp:7092-7110, user.cpp:11727-11751 y gs_protocol.h:767"]
 
 [[field]]
@@ -38,3 +38,8 @@ name = "facing"
 source = "ejemplo construido a partir de main.exe 0x4c6e10 y GameServer 1.02i protocol.cpp:7092-7110"
 bytes  = "C3 08 1C 01 03 78 82 07"
 value  = { gate = 1, map = 3, x = 120, y = 130, facing = 7 }
+
+[[example]]
+source = "ejemplo construido a partir de GameServer 1.02i protocol.cpp:7092-7110, con la puerta `0` del teletransporte"
+bytes  = "C3 08 1C 00 00 78 82 02"
+value  = { gate = 0, map = 0, x = 120, y = 130, facing = 2 }
