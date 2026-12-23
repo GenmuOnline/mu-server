@@ -58,7 +58,8 @@ fn enter(world: &mut World, class: &str) -> PlayerId {
         cell: Cell { x: 102, y: 100 },
         facing: Direction::South,
     };
-    world.enter(arrival, &mut Vec::new()).expect("a free cell")
+    let entered = world.enter(arrival, &mut Vec::new());
+    entered.unwrap_or_else(|reason| panic!("no free cell: {reason}"))
 }
 
 fn monster(life: u32) -> MonsterKind {
@@ -67,7 +68,7 @@ fn monster(life: u32) -> MonsterKind {
         number: 0,
         attribute: Attribute(2),
         level: 6,
-        life: NonZeroU32::new(life).expect("positive life"),
+        life: NonZeroU32::MIN.saturating_add(life - 1),
         min_damage: 1,
         max_damage: 2,
         defense: 0,
@@ -91,28 +92,30 @@ fn monster(life: u32) -> MonsterKind {
 
 /// Each blow is one attacker and its damage; the last one must end the monster.
 pub fn kill(world: &mut World, rate: f64, mode: ShareMode, blows: &[(PlayerId, u32)]) -> Kill {
-    world.set_kill_rates(KillRates::new(rate, 1.0, 1.0).expect("a valid rate"));
+    let Some(rates) = KillRates::new(rate, 1.0, 1.0) else {
+        panic!("invalid rate {rate}");
+    };
+    world.set_kill_rates(rates);
     let index = world.monster_sightings(blows[0].0)[0].index;
     let mut facts = Vec::new();
     for &(attacker, damage) in blows {
-        let target = world.monster_at(attacker, index).expect("a living monster");
+        let Some(target) = world.monster_at(attacker, index) else {
+            panic!("no living monster at {index}");
+        };
         let strike = Strike {
             attacker,
             level: 1,
             mode,
             damage,
         };
-        world
-            .strike_monster(target, strike, Duration::from_secs(1), &mut facts)
-            .expect("an accepted blow");
+        let struck = world.strike_monster(target, strike, Duration::from_secs(1), &mut facts);
+        assert!(struck.is_ok(), "{struck:?}");
     }
-    facts
-        .into_iter()
-        .find_map(|fact| match fact {
-            Fact::MonsterKilled(kill) => Some(kill),
-            _ => None,
-        })
-        .expect("a death")
+    let death = facts.into_iter().find_map(|fact| match fact {
+        Fact::MonsterKilled(kill) => Some(kill),
+        _ => None,
+    });
+    death.unwrap_or_else(|| panic!("the blows did not kill"))
 }
 
 pub fn proposal(kill: &Kill, shares: &[(PlayerId, u64)]) -> ExperienceProposal {

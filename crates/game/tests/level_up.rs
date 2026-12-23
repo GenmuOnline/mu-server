@@ -5,9 +5,11 @@ mod experience_support;
 use std::collections::BTreeMap;
 
 use experience_support::{arena, at_level, kill, proposal};
-use game::experience::{ExperienceError, ExperienceGrant, Progress, grant};
+use game::experience::{ExperienceError, ExperienceGrant, MAXIMUM_EXPERIENCE, Progress, Recipient, grant};
 use game::recovery::{Maxima, Pool, Vitals};
-use game::{ClassKey, Fact, Kill, LevelPoints, PlayerId, PointTier, ProgressionRules, ShareMode, World};
+use game::{
+    ClassKey, ExperienceProposal, Fact, Kill, LevelPoints, PlayerId, PointTier, ProgressionRules, ShareMode, World,
+};
 
 const INDIVIDUAL: ShareMode = ShareMode::Individual;
 
@@ -16,7 +18,7 @@ fn rules() -> ProgressionRules {
         let tiers = tiers
             .iter()
             .map(|&(from_level, points)| PointTier { from_level, points });
-        LevelPoints::new(tiers.collect()).expect("valid tiers")
+        LevelPoints::new(tiers.collect()).unwrap_or_else(|| panic!("invalid tiers"))
     };
     ProgressionRules {
         maximum_level: 400,
@@ -45,12 +47,18 @@ fn progress(level: u16, experience: u64, unspent_stat_points: u16) -> Progress {
     }
 }
 
+fn priced(death: &Kill, party: &[PlayerId], answer: &ExperienceProposal, known: &[Recipient]) -> ExperienceGrant {
+    grant(death, party, answer, known).unwrap_or_else(|reason| panic!("refused: {reason}"))
+}
+
 /// One death of the first player alone, and its share of `base`.
 fn solo(world: &mut World, player: PlayerId, rate: f64, base: u64) -> (Kill, ExperienceGrant) {
     let death = kill(world, rate, INDIVIDUAL, &[(player, 10)]);
-    let level = world.progress(player).expect("tracked").level;
+    let Some(Progress { level, .. }) = world.progress(player) else {
+        panic!("untracked player");
+    };
     let answer = proposal(&death, &[(player, base)]);
-    let priced = grant(&death, &[], &answer, &at_level(&[player], level)).expect("a valid proposal");
+    let priced = priced(&death, &[], &answer, &at_level(&[player], level));
     (death, priced)
 }
 
@@ -137,14 +145,13 @@ fn pair(doomed: Progress) -> (World, Vec<PlayerId>, Result<Vec<Fact>, Experience
     let answer = proposal(&death, &[(players[0], 100), (players[1], 100)]);
     let mut recipients = at_level(&players, 1);
     recipients[1].level = doomed.level;
-    let priced = grant(&death, &[], &answer, &recipients).expect("a valid proposal");
-    let outcome = apply(&mut world, priced);
+    let outcome = apply(&mut world, priced(&death, &[], &answer, &recipients));
     (world, players, outcome)
 }
 
 #[test]
 fn a_balance_that_overflows_pays_nobody() {
-    let full = progress(400, u64::try_from(i64::MAX).expect("positive") - 10, 0);
+    let full = progress(400, MAXIMUM_EXPERIENCE - 10, 0);
     let (world, players, outcome) = pair(full);
     assert_eq!(outcome, Err(ExperienceError::ExperienceOverflow(players[1])));
     assert_eq!(world.progress(players[0]), Some(progress(1, 0, 0)));
@@ -163,7 +170,7 @@ fn a_recipient_who_left_does_not_stop_the_others() {
     let (mut world, players) = levelling(&["dark_knight", "dark_knight"], 10, 0);
     let death = kill(&mut world, 1.0, INDIVIDUAL, &[(players[0], 5), (players[1], 5)]);
     let answer = proposal(&death, &[(players[0], 7), (players[1], 7)]);
-    let priced = grant(&death, &[], &answer, &at_level(&players, 10)).expect("a valid proposal");
+    let priced = priced(&death, &[], &answer, &at_level(&players, 10));
     world.leave(players[1], &mut Vec::new());
     apply(&mut world, priced).expect("granted");
     assert_eq!(world.progress(players[0]), Some(progress(10, 7, 0)));
@@ -176,7 +183,7 @@ fn an_individual_share_of_nothing_is_silent_and_a_party_one_is_told() {
         let death = kill(&mut world, 0.0, mode, &[(players[0], 10)]);
         let mut answer = proposal(&death, &[(players[0], 5)]);
         answer.party_total = (mode == ShareMode::Party).then_some(5);
-        let priced = grant(&death, &players, &answer, &at_level(&players, 10)).expect("valid");
+        let priced = priced(&death, &players, &answer, &at_level(&players, 10));
         let facts = apply(&mut world, priced).expect("granted");
         assert_eq!(facts.len(), told, "{mode:?}: {facts:?}");
     }

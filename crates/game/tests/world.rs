@@ -1486,7 +1486,9 @@ fn apply_visibility_fact(views: &mut PlayerViews, fact: Fact) {
         | Fact::AttackResult { .. }
         | Fact::MonsterAttacked { .. }
         | Fact::MonsterStrike { .. }
-        | Fact::PlayerDamaged { .. } => {}
+        | Fact::PlayerDamaged { .. }
+        | Fact::ExperienceGained { .. }
+        | Fact::LeveledUp { .. } => {}
     }
 }
 

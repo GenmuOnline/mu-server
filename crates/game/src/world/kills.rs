@@ -236,13 +236,9 @@ impl World {
         monster.facing = sighting.facing;
         self.respawns
             .insert((self.lifecycle.respawn_deadline(now, monster.respawn), target));
-        self.confirmed_kills += 1;
-        // Without rules nothing could ever resolve the death, so it is not kept.
-        if self.progression.is_some() {
-            self.awaiting_experience.insert(KillId(self.confirmed_kills));
-        }
+        let awaiting = self.progression.is_some().then_some(&mut self.awaiting_experience);
         facts.push(Fact::MonsterKilled(Kill {
-            id: KillId(self.confirmed_kills),
+            id: confirm_death(&mut self.confirmed_kills, awaiting),
             monster: target,
             number: monster.number,
             monster_level: monster.level,
@@ -265,6 +261,16 @@ impl World {
         map.kill_monster(sighting, facts);
         Ok(StrikeOutcome::Killed)
     }
+}
+
+// Without rules nothing could ever resolve the death, so it is not kept.
+fn confirm_death(confirmed: &mut u64, awaiting_experience: Option<&mut BTreeSet<KillId>>) -> KillId {
+    *confirmed += 1;
+    let id = KillId(*confirmed);
+    if let Some(awaiting) = awaiting_experience {
+        awaiting.insert(id);
+    }
+    id
 }
 
 impl World {
