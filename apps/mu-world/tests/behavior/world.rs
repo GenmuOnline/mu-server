@@ -32,11 +32,9 @@ pub(super) async fn seed(pool: &PgPool, account_name: &str, name: &str, [x, y]: 
         position_x: x,
         position_y: y,
     };
-    let result = database_of(pool)
-        .await
-        .create_character(player, &character, 5)
-        .await
-        .unwrap();
+    let database = database_of(pool).await;
+    crate::monsters::quiet_population(&database).await;
+    let result = database.create_character(player, &character, 5).await.unwrap();
     assert!(matches!(result, Creation::Created(_)), "{result:?}");
 }
 

@@ -1,0 +1,389 @@
+//! Admission is per observer. The inverse list never decides what a client sees.
+use super::{Cell, Fact, GroundSighting, Map, MonsterId, MonsterSighting, PlayerId, Sighting, World};
+
+const VIEW_SLOTS: usize = 75;
+const MONSTER_OBSERVERS: usize = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Subject {
+    Ground(u16),
+    Npc(u16),
+    Monster(u16),
+    Player(PlayerId),
+}
+
+#[derive(Default)]
+pub(super) struct Viewport {
+    slots: Vec<Option<Subject>>,
+}
+
+impl Viewport {
+    fn entries(&self) -> impl Iterator<Item = Subject> + '_ {
+        self.slots.iter().flatten().copied()
+    }
+
+    pub(super) fn contains(&self, object: Subject) -> bool {
+        self.slots.contains(&Some(object))
+    }
+
+    fn full(&self) -> bool {
+        self.slots.len() == VIEW_SLOTS && !self.slots.contains(&None)
+    }
+
+    fn admit(&mut self, object: Subject) -> bool {
+        if self.contains(object) {
+            return false;
+        }
+        if let Some(hole) = self.slots.iter_mut().find(|slot| slot.is_none()) {
+            *hole = Some(object);
+        } else if self.slots.len() < VIEW_SLOTS {
+            self.slots.push(Some(object));
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn remove(&mut self, object: Subject) {
+        if let Some(slot) = self.slots.iter_mut().find(|slot| **slot == Some(object)) {
+            *slot = None;
+        }
+    }
+}
+
+impl World {
+    fn viewing_map(&self, player: PlayerId) -> Option<&Map> {
+        self.maps.get(self.player_maps.get(player)?)
+    }
+
+    /// Players admitted to this player's view, including when reconnecting.
+    pub fn sightings(&self, player: PlayerId) -> Vec<Sighting> {
+        let Some(map) = self.viewing_map(player) else {
+            return Vec::new();
+        };
+        map.snapshot(player)
+            .players
+            .into_iter()
+            .map(|id| map.sighting(id))
+            .collect()
+    }
+
+    /// NPCs admitted to this player's view.
+    pub fn npc_sightings(&self, player: PlayerId) -> Vec<u16> {
+        self.viewing_map(player)
+            .map_or_else(Vec::new, |map| map.snapshot(player).npcs)
+    }
+
+    /// Monsters admitted to this player's view.
+    pub fn monster_sightings(&self, player: PlayerId) -> Vec<MonsterSighting> {
+        let Some(map) = self.viewing_map(player) else {
+            return Vec::new();
+        };
+        map.snapshot(player)
+            .monsters
+            .into_iter()
+            .map(|key| map.monsters[&key])
+            .collect()
+    }
+
+    /// Confirmed ground placements admitted to this player's view.
+    pub fn ground_sightings(&self, player: PlayerId) -> Vec<GroundSighting> {
+        let Some(map) = self.viewing_map(player) else {
+            return Vec::new();
+        };
+        map.snapshot(player)
+            .items
+            .into_iter()
+            .filter_map(|key| map.ground_sighting(key))
+            .collect()
+    }
+
+    /// Every player who has this player on screen, even with asymmetric views.
+    pub fn player_observers(&self, id: PlayerId) -> Vec<PlayerId> {
+        let Some(map) = self.viewing_map(id) else {
+            return Vec::new();
+        };
+        map.player_observers(id, map.players[id].cell)
+    }
+
+    /// The bounded reverse list in slot order, which may omit direct observers.
+    pub fn monster_observers(&self, id: MonsterId) -> Vec<PlayerId> {
+        let Some(monster) = self.monsters.get(id) else {
+            return Vec::new();
+        };
+        self.maps[&monster.map]
+            .observers
+            .get(&Subject::Monster(monster.index))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .copied()
+            .collect()
+    }
+}
+
+fn keep_first<T, K: Ord>(values: &mut Vec<T>, limit: usize, key: impl Fn(&T) -> K) {
+    if values.len() > limit {
+        values.select_nth_unstable_by_key(limit, &key);
+        values.truncate(limit);
+    }
+    values.sort_unstable_by_key(key);
+}
+
+impl Map {
+    fn snapshot(&self, player: PlayerId) -> Changes {
+        let mut subjects: Vec<_> = self.players[player].view.entries().collect();
+        subjects.sort_unstable();
+        let mut snapshot = Changes::default();
+        for subject in subjects {
+            snapshot.push(subject);
+        }
+        self.order_players(&mut snapshot.players);
+        snapshot
+    }
+
+    fn order_players(&self, players: &mut [PlayerId]) {
+        players.sort_unstable_by_key(|&id| (self.players[id].index, id));
+    }
+
+    pub(super) fn nearby_players(&self, player: PlayerId, at: Cell) -> Vec<PlayerId> {
+        let mut players: Vec<_> = self
+            .grid
+            .in_view(at, self.rules.view_cells)
+            .filter(|&id| id != player)
+            .collect();
+        self.order_players(&mut players);
+        players
+    }
+
+    pub(super) fn player_observers(&self, player: PlayerId, at: Cell) -> Vec<PlayerId> {
+        let mut observers = self.nearby_players(player, at);
+        observers.retain(|&id| self.players[id].view.contains(Subject::Player(player)));
+        observers
+    }
+
+    pub(super) fn ground_sighting(&self, key: u16) -> Option<GroundSighting> {
+        let (cell, item) = self.ground.get(key)?;
+        Some(GroundSighting { key, cell, item: *item })
+    }
+
+    fn in_range(&self, object: Subject, at: Cell) -> bool {
+        let cell = match object {
+            Subject::Ground(key) => self.ground.get(key).map(|(cell, _)| cell),
+            Subject::Npc(key) => self.npcs.get(&key).map(|&(cell, _)| cell),
+            Subject::Monster(key) => self.monsters.get(&key).map(|monster| monster.cell),
+            Subject::Player(id) => self.players.get(id).map(|player| player.cell),
+        };
+        cell.is_some_and(|cell| cell.within(at, self.rules.view_cells))
+    }
+
+    fn candidates(&self, player: PlayerId, at: Cell) -> Vec<Subject> {
+        let radius = self.rules.view_cells;
+        let items = self
+            .ground
+            .visible(at, radius)
+            .into_iter()
+            .map(|(key, _, _)| Subject::Ground(key));
+        // NPC numbers precede every monster number, and players come last.
+        let npcs = self
+            .npcs
+            .iter()
+            .filter(|(_, (cell, _))| cell.within(at, radius))
+            .map(|(&key, _)| Subject::Npc(key));
+        let mut candidates: Vec<_> = items.chain(npcs).take(VIEW_SLOTS).collect();
+        if candidates.len() < VIEW_SLOTS {
+            let mut indices: Vec<_> = self.monster_grid.in_view(at, radius).collect();
+            keep_first(&mut indices, VIEW_SLOTS - candidates.len(), |&index| index);
+            candidates.extend(indices.into_iter().map(Subject::Monster));
+        }
+        if candidates.len() < VIEW_SLOTS {
+            let mut players: Vec<_> = self.grid.in_view(at, radius).filter(|&id| id != player).collect();
+            keep_first(&mut players, VIEW_SLOTS - candidates.len(), |&id| {
+                (self.players[id].index, id)
+            });
+            candidates.extend(players.into_iter().map(Subject::Player));
+        }
+        candidates
+    }
+
+    fn admit(&mut self, to: PlayerId, object: Subject) -> bool {
+        if !self.players[to].view.admit(object) {
+            return false;
+        }
+        if !matches!(object, Subject::Ground(_)) {
+            let list = self.observers.entry(object).or_default();
+            let capacity = if matches!(object, Subject::Monster(_)) {
+                MONSTER_OBSERVERS
+            } else {
+                VIEW_SLOTS
+            };
+            if let Some(hole) = list.iter_mut().find(|slot| slot.is_none()) {
+                *hole = Some(to);
+            } else if list.len() < capacity {
+                list.push(Some(to));
+            }
+        }
+        true
+    }
+
+    fn forget(&mut self, player: PlayerId, object: Subject) {
+        if let Some(list) = self.observers.get_mut(&object) {
+            if let Some(slot) = list.iter_mut().find(|slot| **slot == Some(player)) {
+                *slot = None;
+            }
+            if list.iter().all(Option::is_none) {
+                self.observers.remove(&object);
+            }
+        }
+    }
+
+    pub(super) fn release_view(&mut self, player: PlayerId, view: Viewport) {
+        for subject in view.entries() {
+            self.forget(player, subject)
+        }
+    }
+
+    pub(super) fn admit_player(&mut self, to: PlayerId, id: PlayerId, facts: &mut Vec<Fact>) {
+        if self.players[to].view.contains(Subject::Player(id)) || self.admit(to, Subject::Player(id)) {
+            facts.push(Fact::Appeared {
+                to,
+                who: vec![self.sighting(id)],
+            });
+        }
+    }
+
+    pub(super) fn refresh_view(&mut self, to: PlayerId, dropped: Option<u16>, facts: &mut Vec<Fact>) {
+        self.discard_stale(to, facts);
+        self.admit_candidates(to).appear(self, to, dropped, facts);
+    }
+
+    pub(super) fn refresh_movement(
+        &mut self,
+        observers: impl Iterator<Item = PlayerId>,
+        moved: &[(PlayerId, Cell)],
+        facts: &mut Vec<Fact>,
+    ) {
+        let observers: Vec<_> = observers.collect();
+        let mut walkers: Vec<_> = moved.iter().map(|step| step.0).collect();
+        self.order_players(&mut walkers);
+        for &player in observers.iter().chain(walkers.iter().rev()) {
+            self.discard_stale(player, facts);
+        }
+        for player in observers {
+            self.admit_candidates(player).appear(self, player, None, facts);
+        }
+        // Allocate inverse slots by wire index, then notify the other walker first.
+        let mut changes = Vec::new();
+        for player in walkers {
+            let added = self.admit_candidates(player);
+            if !added.is_empty() {
+                changes.push((player, added));
+            }
+        }
+        for (player, added) in changes.into_iter().rev() {
+            added.appear(self, player, None, facts);
+        }
+    }
+
+    fn discard_stale(&mut self, to: PlayerId, facts: &mut Vec<Fact>) {
+        let at = self.players[to].cell;
+        let mut lost: Vec<_> = self.players[to]
+            .view
+            .entries()
+            .filter(|&object| !self.in_range(object, at))
+            .collect();
+        lost.sort_unstable();
+        let mut removed = Changes::default();
+        for object in lost {
+            self.players[to].view.remove(object);
+            self.forget(to, object);
+            removed.push(object);
+        }
+        removed.disappear(to, facts);
+    }
+
+    fn admit_candidates(&mut self, to: PlayerId) -> Changes {
+        let at = self.players[to].cell;
+        if self.players[to].view.full() {
+            return Changes::default();
+        }
+        let mut added = Changes::default();
+        for object in self.candidates(to, at) {
+            if self.admit(to, object) {
+                added.push(object)
+            }
+        }
+        added
+    }
+
+    pub(super) fn ground_changed(&mut self, at: Cell, dropped: Option<u16>, facts: &mut Vec<Fact>) {
+        let observers: Vec<_> = self.grid.in_view(at, self.rules.view_cells).collect();
+        for to in observers {
+            self.refresh_view(to, dropped, facts);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Changes {
+    items: Vec<u16>,
+    npcs: Vec<u16>,
+    monsters: Vec<u16>,
+    players: Vec<PlayerId>,
+}
+
+impl Changes {
+    fn is_empty(&self) -> bool {
+        self.items.is_empty() && self.npcs.is_empty() && self.monsters.is_empty() && self.players.is_empty()
+    }
+
+    fn push(&mut self, object: Subject) {
+        match object {
+            Subject::Ground(key) => self.items.push(key),
+            Subject::Npc(key) => self.npcs.push(key),
+            Subject::Monster(key) => self.monsters.push(key),
+            Subject::Player(id) => self.players.push(id),
+        }
+    }
+
+    fn disappear(self, to: PlayerId, facts: &mut Vec<Fact>) {
+        if !self.items.is_empty() {
+            facts.push(Fact::GroundDisappeared { to, keys: self.items });
+        }
+        if !self.npcs.is_empty() {
+            facts.push(Fact::NpcsDisappeared { to, keys: self.npcs });
+        }
+        if !self.monsters.is_empty() {
+            facts.push(Fact::MonstersDisappeared {
+                to,
+                keys: self.monsters,
+            });
+        }
+        if !self.players.is_empty() {
+            facts.push(Fact::Disappeared { to, who: self.players });
+        }
+    }
+
+    fn appear(self, map: &Map, to: PlayerId, dropped: Option<u16>, facts: &mut Vec<Fact>) {
+        if !self.items.is_empty() {
+            let new = dropped.is_some_and(|key| self.items.contains(&key));
+            let items = self
+                .items
+                .into_iter()
+                .filter_map(|key| map.ground_sighting(key))
+                .collect();
+            facts.push(Fact::GroundAppeared { to, items, new });
+        }
+        if !self.npcs.is_empty() {
+            facts.push(Fact::NpcsAppeared { to, npcs: self.npcs });
+        }
+        if !self.monsters.is_empty() {
+            let monsters = self.monsters.into_iter().map(|key| map.monsters[&key]).collect();
+            facts.push(Fact::MonstersAppeared { to, monsters });
+        }
+        if !self.players.is_empty() {
+            let who = self.players.into_iter().map(|id| map.sighting(id)).collect();
+            facts.push(Fact::Appeared { to, who });
+        }
+    }
+}

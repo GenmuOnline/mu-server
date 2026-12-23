@@ -1474,6 +1474,8 @@ fn apply_visibility_fact(views: &mut PlayerViews, fact: Fact) {
         | Fact::WalkRefused { .. }
         | Fact::GroundAppeared { .. }
         | Fact::GroundDisappeared { .. }
+        | Fact::MonstersAppeared { .. }
+        | Fact::MonstersDisappeared { .. }
         | Fact::NpcsAppeared { .. }
         | Fact::NpcsDisappeared { .. }
         | Fact::NpcRangeLost { .. } => {}
@@ -1514,29 +1516,38 @@ fn crowded_walks() {
     for mode in [VisibilityUpdate::Simultaneous, VisibilityUpdate::Sequential] {
         let mut world = World::with_visibility(BTreeMap::from([(MAP, rules(15, &[]))]), mode);
         let mut crowd = Vec::new();
+        let mut views = PlayerViews::new();
         for column in 0..50 {
             for row in 0..60 {
                 let at = cell(78 + 2 * column, 78 + row + 2 * row / 3);
-                let player = enter(&mut world, &format!("Player{}", crowd.len()), at);
+                let mut facts = Vec::new();
+                let player = world
+                    .enter(arrival(&format!("Player{}", crowd.len()), at), &mut facts)
+                    .unwrap();
+                views.insert(player, BTreeSet::new());
+                facts
+                    .into_iter()
+                    .for_each(|fact| apply_visibility_fact(&mut views, fact));
                 crowd.push((player, at));
             }
         }
-        measure_walks(world, mode, &crowd);
+        measure_walks(world, mode, &crowd, views);
     }
 }
 
-fn measure_walks(mut world: World, mode: VisibilityUpdate, crowd: &[(PlayerId, Cell)]) {
+fn measure_walks(mut world: World, mode: VisibilityUpdate, crowd: &[(PlayerId, Cell)], mut views: PlayerViews) {
     use std::time::Instant;
 
     let mut now = Duration::ZERO;
     let mut facts = Vec::new();
-    // Only the 42 pairs of columns 16 cells apart can cross the boundary.
-    let (all, half) = match mode {
-        VisibilityUpdate::Simultaneous => (0, 42 * (275 + 30)),
-        VisibilityUpdate::Sequential => (2 * 42 * (1050 + 60), 42 * (525 + 30 + 250 + 30)),
-    };
-    for (stride, changes) in [(1, all), (2, half)] {
+    for stride in [1, 2] {
+        let moving: BTreeSet<_> = crowd.iter().step_by(stride).map(|pair| pair.0).collect();
         for round in 0..10 {
+            let expected = moving.len()
+                + views
+                    .values()
+                    .map(|view| view.intersection(&moving).count())
+                    .sum::<usize>();
             let mut announcements = 0;
             let start = Instant::now();
             for &(player, from) in crowd.iter().step_by(stride) {
@@ -1555,18 +1566,39 @@ fn measure_walks(mut world: World, mode: VisibilityUpdate, crowd: &[(PlayerId, C
                 crowd.len() / stride,
                 facts.len()
             );
-            // The radius spans 7 columns and 9 rows either way, counting each walker too.
-            assert_eq!(announcements, 694 * 1050 / stride);
-            assert_eq!(facts.len(), changes);
-            facts.clear();
+            assert_eq!(announcements, expected);
+            if stride == 1 && mode == VisibilityUpdate::Simultaneous {
+                assert!(facts.is_empty(), "relative positions did not change");
+            }
+            check_crowd(&world, &mut views, &mut facts);
 
             for &(player, _) in crowd.iter().step_by(stride) {
                 start_walk(&mut world, player, West, now);
             }
             now += STEP;
             world.advance(now, &mut NoRolls, &mut facts);
-            facts.clear();
+            check_crowd(&world, &mut views, &mut facts);
         }
+    }
+}
+
+fn check_crowd(world: &World, views: &mut PlayerViews, facts: &mut Vec<Fact>) {
+    for fact in facts.drain(..) {
+        apply_visibility_fact(views, fact);
+    }
+    for (&player, view) in views.iter() {
+        // Even at a corner the nearest eight columns and ten rows include 79 other players.
+        assert_eq!(view.len(), 75);
+        let Some((_, cell)) = world.where_is(player) else {
+            panic!("crowd member disappeared");
+        };
+        let actual = world.sightings(player);
+        assert!(actual.iter().map(|s| s.player).eq(view.iter().copied()));
+        assert!(
+            actual
+                .iter()
+                .all(|s| s.player != player && cell.x.abs_diff(s.cell.x) <= 15 && cell.y.abs_diff(s.cell.y) <= 15)
+        );
     }
 }
 

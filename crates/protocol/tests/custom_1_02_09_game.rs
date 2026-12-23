@@ -1176,6 +1176,79 @@ fn npcs_appear_example_1_writes_as_its_bytes() {
 }
 
 #[test]
+fn npcs_appear_example_2_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc2, 0x00, 0x25, 0x13, 0x02, 0x02, 0xb4, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x8e, 0x47, 0x8e, 0x47, 0x00,
+        0x00, 0x00, 0x00, 0x02, 0xb5, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x8c, 0x4f, 0x8d, 0x4f, 0x30, 0x00, 0x00,
+        0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        NpcsAppear::read(&packet),
+        Ok(Some(NpcsAppear {
+            npcs: vec![
+                NpcsAppearNpc {
+                    key: 692,
+                    class: 2,
+                    effects: 0,
+                    x: 142,
+                    y: 71,
+                    target_x: 142,
+                    target_y: 71,
+                    facing: 0
+                },
+                NpcsAppearNpc {
+                    key: 693,
+                    class: 2,
+                    effects: 0,
+                    x: 140,
+                    y: 79,
+                    target_x: 141,
+                    target_y: 79,
+                    facing: 48
+                }
+            ]
+        }))
+    );
+}
+
+#[test]
+fn npcs_appear_example_2_writes_as_its_bytes() {
+    let value = NpcsAppear {
+        npcs: vec![
+            NpcsAppearNpc {
+                key: 692,
+                class: 2,
+                effects: 0,
+                x: 142,
+                y: 71,
+                target_x: 142,
+                target_y: 71,
+                facing: 0,
+            },
+            NpcsAppearNpc {
+                key: 693,
+                class: 2,
+                effects: 0,
+                x: 140,
+                y: 79,
+                target_x: 141,
+                target_y: 79,
+                facing: 48,
+            },
+        ],
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [
+            0xc2, 0x00, 0x25, 0x13, 0x02, 0x02, 0xb4, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x8e, 0x47, 0x8e, 0x47, 0x00,
+            0x00, 0x00, 0x00, 0x02, 0xb5, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x8c, 0x4f, 0x8d, 0x4f, 0x30, 0x00, 0x00,
+            0x00
+        ]
+    );
+}
+
+#[test]
 fn objects_disappear_example_1_reads_as_its_value() {
     let packet = packet_of(&[0xc1, 0x06, 0x14, 0x01, 0x02, 0xee]).unwrap();
     assert_eq!(

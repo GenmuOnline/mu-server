@@ -7,9 +7,9 @@
 | Sentido | servidor a cliente |
 | Cabecera y código | `C2 13` |
 | Estado | deducido |
-| Se manda cuando | NPC estacionarios entran en la vista. |
-| Qué provoca | El cliente dibuja los actores con registros de 16 bytes. |
-| Evidencia | `docs/specs/evidencia/gameserver-wire.json:27,41,49`, `MuRet Protocol/Actors/Viewport.cpp:143-165` |
+| Se manda cuando | Uno o más NPC o monstruos entran en la vista del jugador. |
+| Qué provoca | El cliente dibuja cada NPC o monstruo con un registro de 16 bytes que indica la orientación en el byte 12. |
+| Evidencia | `docs/specs/evidencia/gameserver-wire.json:27,41,49`, `MuRet Protocol/Actors/Viewport.cpp:143-165`, `docs/specs/evidencia/etapa-4.md:88` |
 
 ## Campos
 
@@ -35,4 +35,12 @@ Bytes sin cifrar, de `Ejemplo construido a partir del formato documentado.`:
 
 ```text
 C2 00 15 13 01 00 01 00 FB 00 00 00 00 74 8D 74 8D 30 00 00 00
+```
+
+## Ejemplo 2
+
+Bytes sin cifrar, de `tests/fixtures/gameserver/server-monsters-appear-13.hex`:
+
+```text
+C2 00 25 13 02 02 B4 00 02 00 00 00 00 8E 47 8E 47 00 00 00 00 02 B5 00 02 00 00 00 00 8C 4F 8D 4F 30 00 00 00
 ```

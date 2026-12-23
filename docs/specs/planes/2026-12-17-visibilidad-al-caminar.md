@@ -12,10 +12,14 @@
 - [x] Repetir la medición, registrar el método y los resultados y comprobar
   formato, pruebas y Clippy.
 
-## Cómo repetir la medición
+## Vista compartida desde la etapa 4
+
+La [tarea 5 de combate](2026-12-22-etapa-4-combate.md#5-poner-los-monstruos-en-el-mundo-y-a-la-vista) limita la vista a 75 lugares por jugador. La prueba actual reconstruye la vista de cada cliente a partir de las altas y bajas, calcula a cuántos les corresponde cada aviso y verifica que los 75 lugares sigan ocupados y dentro del radio. Al avanzar todos juntos en modo simultáneo, las vistas se mantienen. Los conteos sin límite que siguen describen la medición histórica.
+
+## Cómo repetir la medición histórica
 
 Comparar el código de `game` de `adf515b` con la versión nueva, aplicando
-en ambos el archivo actual `crates/game/tests/world.rs`. El primer commit
+en ambos el archivo `crates/game/tests/world.rs` de `1b08e4e`. El primer commit
 con la prueba manual, `76f32d9`, también permite medir la versión anterior.
 La carga es la misma. Después se precisaron las comprobaciones de los
 conteos de salida.

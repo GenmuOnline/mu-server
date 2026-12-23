@@ -23,20 +23,8 @@ pub(super) struct Simulation {
 
 impl Simulation {
     pub fn start(config: &Config, generation: &mut Generation) -> std::io::Result<Self> {
-        let dice = SystemDice::from_system()?;
-        let mut world = World::with_visibility(std::mem::take(&mut generation.maps), generation.visibility_update);
-        if !world.set_npcs(std::mem::take(&mut generation.npcs)) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "invalid NPC definitions",
-            ));
-        }
-        if !world.set_ground_capacity(config.limits.ground_items_per_map) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "invalid ground item capacity",
-            ));
-        }
+        let mut dice = SystemDice::from_system()?;
+        let world = populated_world(config, generation, &mut dice)?;
         let limits = WorldLimits {
             pending_messages_per_player: config.limits.pending_messages_per_player,
             messages_per_player_per_turn: config.limits.messages_per_player_per_turn,
@@ -78,6 +66,34 @@ impl Drop for Simulation {
         self.clock.abort();
         let _ = self.handle.send(ToWorld::Stop);
     }
+}
+
+fn populated_world(config: &Config, generation: &mut Generation, dice: &mut SystemDice) -> std::io::Result<World> {
+    let mut world = World::with_visibility(std::mem::take(&mut generation.maps), generation.visibility_update);
+    if !world.set_npcs(std::mem::take(&mut generation.npcs)) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid NPC definitions",
+        ));
+    }
+    if !world.set_ground_capacity(config.limits.ground_items_per_map) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid ground item capacity",
+        ));
+    }
+    let omitted = world
+        .set_monsters(&generation.monsters, &generation.spawns, dice)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    for birth in omitted {
+        let area = &generation.spawns[birth.row - 1];
+        tracing::warn!(
+            row = birth.row, ordinal = birth.ordinal,
+            zone = area.id.as_deref(), monster = %area.monster, map = area.map.0,
+            "monster birth omitted: no walkable cell"
+        );
+    }
+    Ok(world)
 }
 
 async fn tick(world: WorldHandle, every: Duration) {

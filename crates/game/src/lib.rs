@@ -31,5 +31,5 @@ pub use view::{Fact, GroundSighting, Sighting, VisibilityUpdate};
 pub use walk::Path;
 pub use world::{
     Arrival, ClassKey, EnterError, GroundDropReservation, GroundPickupReservation, Location, MapNumber, MapRules,
-    PlayerId, RelocateError, World,
+    MonsterId, MonsterSighting, OmittedBirth, PlayerId, RelocateError, SpawnError, World,
 };

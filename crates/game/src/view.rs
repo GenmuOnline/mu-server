@@ -43,6 +43,20 @@ pub struct GroundSighting {
 /// A movement or visibility change addressed to a player.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Fact {
+    /// Monsters newly admitted to the recipient's view.
+    MonstersAppeared {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Admitted monsters in object number order.
+        monsters: Vec<crate::MonsterSighting>,
+    },
+    /// Monsters that left the recipient's view.
+    MonstersDisappeared {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Object numbers to remove.
+        keys: Vec<u16>,
+    },
     /// Stationary NPCs entered the recipient's view.
     NpcsAppeared {
         /// Recipient of the change.
@@ -124,19 +138,19 @@ pub enum Fact {
 }
 
 #[derive(Default)]
-pub(crate) struct Grid {
-    rows: BTreeMap<u8, Vec<(u8, PlayerId)>>,
+pub(crate) struct Grid<K> {
+    rows: BTreeMap<u8, Vec<(u8, K)>>,
 }
 
-impl Grid {
-    pub(crate) fn insert(&mut self, cell: Cell, player: PlayerId) {
+impl<K: Copy + Ord> Grid<K> {
+    pub(crate) fn insert(&mut self, cell: Cell, player: K) {
         let row = self.rows.entry(cell.y).or_default();
         let entry = (cell.x, player);
         let index = row.partition_point(|&other| other < entry);
         row.insert(index, entry);
     }
 
-    pub(crate) fn remove(&mut self, cell: Cell, player: PlayerId) {
+    pub(crate) fn remove(&mut self, cell: Cell, player: K) {
         if let Some(row) = self.rows.get_mut(&cell.y)
             && let Ok(index) = row.binary_search(&(cell.x, player))
         {
@@ -147,16 +161,11 @@ impl Grid {
         }
     }
 
-    pub(crate) fn in_view(&self, center: Cell, radius: u8) -> impl Iterator<Item = PlayerId> {
+    pub(crate) fn in_view(&self, center: Cell, radius: u8) -> impl Iterator<Item = K> {
         self.candidates(center, radius, None).map(|(player, _)| player)
     }
 
-    pub(crate) fn near_boundary(
-        &self,
-        center: Cell,
-        radius: u8,
-        displacement: u8,
-    ) -> impl Iterator<Item = (PlayerId, Cell)> {
+    pub(crate) fn near_boundary(&self, center: Cell, radius: u8, displacement: u8) -> impl Iterator<Item = (K, Cell)> {
         self.candidates(
             center,
             radius.saturating_add(displacement),
@@ -164,7 +173,7 @@ impl Grid {
         )
     }
 
-    fn candidates(&self, center: Cell, outer: u8, inner: Option<u8>) -> impl Iterator<Item = (PlayerId, Cell)> {
+    fn candidates(&self, center: Cell, outer: u8, inner: Option<u8>) -> impl Iterator<Item = (K, Cell)> {
         self.rows
             .range(center.y.saturating_sub(outer)..=center.y.saturating_add(outer))
             .flat_map(move |(&y, row)| {
@@ -180,7 +189,7 @@ impl Grid {
     }
 }
 
-fn columns(row: &[(u8, PlayerId)], center: u8, radius: u8) -> Range<usize> {
+fn columns<K>(row: &[(u8, K)], center: u8, radius: u8) -> Range<usize> {
     let first = row.partition_point(|&(x, _)| x < center.saturating_sub(radius));
     let end = row.partition_point(|&(x, _)| x <= center.saturating_add(radius));
     first..end
