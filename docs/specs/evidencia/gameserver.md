@@ -388,9 +388,9 @@ La generación declara en `content/classes.toml` el aumento por nivel, por cada 
 | Dark Knight | 2 | 0,5 | 3 | 1 | 15, 20, 30, 100, 0 |
 | Fairy Elf | 1 | 1,5 | 2 | 1,5 | 30, 20, 30, 20, 0 |
 | Magic Gladiator | 1 | 1 | 3 | 2 | 20, 25, 30, 15, 0 |
-| Dark Lord | 1,5 | 1 | 2 | 1,5 | 30, 20, 10, 15, 30 |
+| Dark Lord | 1,5 | 1 | 2 | 1,5 | 30, 20, 10, 15, 0 |
 
-Las primeras cuatro filas corresponden al repack `7253ea15` (`DefaultClassInfo.cpp:20–23`, `user.cpp:1076–1093,1375`). La quinta sigue los coeficientes de OpenMU que usa esta generación. La fila 4 de `DefaultClassInfo.cpp:24` repite el crecimiento del Magic Gladiator. Falta verificar los valores del Dark Lord con el cliente original.
+Las primeras cuatro filas corresponden al repack `7253ea15` (`DefaultClassInfo.cpp:20–23`, `user.cpp:1076–1093,1375`). La quinta sigue los coeficientes de OpenMU que usa esta generación, salvo el peso del mando, que queda en 0: en el 1.02i el mando no cambia el AG. La fila 4 de `DefaultClassInfo.cpp:24` repite el crecimiento del Magic Gladiator. Falta verificar los valores del Dark Lord con el cliente original.
 
 ### Desbloqueo de clases
 

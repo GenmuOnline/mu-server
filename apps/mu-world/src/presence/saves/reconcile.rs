@@ -1,3 +1,4 @@
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
 use storage::{AccountId, AfterSave, CharacterSave, Recovery, SaveResult, SessionToken, StorageError};
@@ -118,7 +119,7 @@ impl Presence {
         self.0.jobs.closing.is_empty()
     }
 
-    async fn reconcile_account(&self, account: &Account) -> Result<bool, StorageError> {
+    pub(in crate::presence) async fn reconcile_account(&self, account: &Account) -> Result<bool, StorageError> {
         let Ok(session) = Session::selected(account).await else {
             return Ok(false);
         };
@@ -138,6 +139,9 @@ impl Presence {
             .save_checkpoint(&played, token, AfterSave::KeepPlaying, timing)
             .await?;
         let ownership = Ownership::from(outcome);
+        if matches!(ownership, Ownership::Current) {
+            played.progress.disowned.store(false, Ordering::Release);
+        }
         if matches!(ownership, Ownership::Current | Ownership::Unresolved) {
             return Ok(true);
         }
@@ -172,7 +176,12 @@ impl Presence {
             OwnerState::Detached(_) => return false,
         };
         match ownership {
-            Ownership::Current => return true,
+            Ownership::Current => {
+                if let Some(played) = &session.played {
+                    played.progress.disowned.store(false, Ordering::Release);
+                }
+                return true;
+            }
             Ownership::Unresolved => return false,
             Ownership::Lost => {}
         }

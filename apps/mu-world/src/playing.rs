@@ -316,8 +316,7 @@ impl PlayingService {
             let zen = state.zen;
             let attributes = state.combat_attributes(&class, character)?;
             let mut combat = PlayerCombat::entering(attributes, character.current_health, character.current_mana)
-                .with_experience(character.experience)
-                .with_stat_points(character.unspent_stat_points);
+                .with_experience(character.experience);
             if let Some(rules) = self.intro.recovery() {
                 let base = state.bare_attributes(&class, character)?;
                 // Only the Knight gets AG back by a share of the total.
@@ -328,6 +327,7 @@ impl PlayingService {
                 state: Arc::new(Mutex::new(state)),
                 trade: Arc::default(),
                 class: Arc::new(class),
+                takes_command: self.intro.takes_command(&character.class),
                 rules: self.intro.wear_rules(),
                 economy: Arc::default(),
                 live: Arc::new(LiveCharacter::new(character, vip)),

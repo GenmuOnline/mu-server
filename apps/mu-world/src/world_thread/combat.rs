@@ -24,7 +24,7 @@ pub struct Reentry {
 impl Simulation {
     pub(super) fn change_equipment(&mut self, player: PlayerId, change: EquipmentChange) {
         // The session may have calculated them a moment before a level was reached.
-        let level = self.combat_of(player).map(PlayerCombat::level);
+        let level = self.world.progress(player).map(|progress| progress.level);
         let attributes = match level {
             Some(level) if change.attributes.level < level => self.gear_attributes(player).unwrap_or(change.attributes),
             _ => change.attributes,

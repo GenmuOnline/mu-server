@@ -28,6 +28,7 @@ mod movement;
 mod relocation;
 pub(crate) mod shop;
 mod snapshot;
+pub(crate) mod stats;
 mod trade;
 mod trade_offers;
 pub(crate) mod wear;
@@ -134,6 +135,13 @@ pub enum ToWorld {
     },
     /// Items spent by their owner, and what comes of it.
     Consume(ConsumeRequest),
+    AddStatPoint(stats::StatRequest),
+    /// The values the attacks of a player are resolved with.
+    #[cfg(test)]
+    CombatValues {
+        player: PlayerId,
+        reply: oneshot::Sender<Option<game::CombatAttributes>>,
+    },
     Ground(GroundCommand),
     Trade(TradeCommand),
     Npc(NpcRequest),
@@ -218,6 +226,9 @@ impl ToWorld {
             Self::Attack(_) => "attack",
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Consume(_) => "item use",
+            Self::AddStatPoint(_) => "stat point",
+            #[cfg(test)]
+            Self::CombatValues { .. } => "combat values",
             Self::Ground(_) => "ground interaction",
             Self::Trade(_) => "trade",
             Self::Npc(_) => "npc interaction",
@@ -594,6 +605,7 @@ fn simulation(
         attacks: Attacks::new(features.attacks),
         experience: features.experience,
         experience_stats,
+        exiting: Vec::new(),
         clients: BTreeMap::new(),
         ground_items: BTreeMap::new(),
         ground_instances: BTreeMap::new(),
@@ -913,6 +925,8 @@ struct Simulation {
     attacks: Attacks,
     experience: Option<Experience>,
     experience_stats: watch::Sender<ExperienceStats>,
+    /// Exits whose final state waits for experience already owed to the leaver.
+    exiting: Vec<(PlayerId, oneshot::Sender<snapshot::SaveSnapshot>)>,
     clients: BTreeMap<PlayerId, Client>,
     ground_items: BTreeMap<GroundIdentity, [u8; 7]>,
     ground_instances: BTreeMap<GroundIdentity, ground::GroundInstance>,
@@ -1036,9 +1050,7 @@ impl Simulation {
                 output.game_master = game_master;
                 self.enter(arrival, output, entered, introduce);
             }
-            ToWorld::Snapshot { player, exiting, reply } => {
-                reply_if_present(reply, self.save_snapshot(player, exiting))
-            }
+            ToWorld::Snapshot { player, exiting, reply } => self.answer_snapshot(player, exiting, reply),
             other => self.handle_remaining(other),
         }
     }
@@ -1090,6 +1102,7 @@ impl Simulation {
             ToWorld::Attack(request) => self.queue_attack(request),
             ToWorld::EquipmentChanged { player, change } => self.change_equipment(player, change),
             ToWorld::Consume(request) => self.handle_consume(request),
+            ToWorld::AddStatPoint(request) => self.handle_stat_point(request),
             ToWorld::Ground(command) => self.handle_ground(command),
             ToWorld::Trade(command) => self.handle_trade(command),
             ToWorld::Npc(request) => self.npc_command(request.player, request.player_index, request.command),
@@ -1110,6 +1123,11 @@ impl Simulation {
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
             ToWorld::Wear { player, gear } => self.track_gear(player, *gear),
+            #[cfg(test)]
+            ToWorld::CombatValues { player, reply } => {
+                let combat = self.clients.get(&player).and_then(|client| client.combat.as_ref());
+                let _ = reply.send(combat.map(|combat| *combat.attributes()));
+            }
             ToWorld::Leave { player } => self.leave(player),
             ToWorld::FinishExit {
                 player,
@@ -1678,6 +1696,7 @@ impl Simulation {
         }
         self.count_expired_experience(&moved.expired);
         self.request_experience(moved.kills);
+        self.release_exits();
         self.forget_lost_npcs(lost_npcs);
         let finished = Instant::now();
         self.completion.send_replace((finished, Some(finished - started)));

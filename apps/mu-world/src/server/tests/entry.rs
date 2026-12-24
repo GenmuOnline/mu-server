@@ -30,6 +30,7 @@ mod periodic;
 mod reconcile;
 mod reentry;
 mod staff;
+mod stat_points;
 mod vaults;
 mod wear;
 

@@ -29,23 +29,45 @@ pub struct CharacterCondition {
     pub experience: Option<u64>,
     pub health: f32,
     pub mana: f32,
-    /// Absent keeps the stored level and free points.
-    pub level_up: Option<LevelReached>,
 }
 
-/// The level a character reached while playing, stored with the experience that earned it.
+/// The level, attributes and free points of a character, which are always written together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LevelReached {
+pub struct StatPoints {
     pub level: u16,
+    pub strength: u16,
+    pub agility: u16,
+    pub vitality: u16,
+    pub energy: u16,
+    /// Stays as stored for a class that has none.
+    pub command: u16,
     pub unspent_stat_points: u16,
+}
+
+impl StatPoints {
+    /// In the column order of the queries.
+    fn columns(self) -> [i32; 7] {
+        [
+            self.level,
+            self.strength,
+            self.agility,
+            self.vitality,
+            self.energy,
+            self.command,
+            self.unspent_stat_points,
+        ]
+        .map(i32::from)
+    }
 }
 
 /// One revision of a character: where it is and, when known, how it is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CharacterSave {
     pub position: PositionSave,
-    /// Absent writes only the position.
+    /// Absent keeps the stored experience, health and mana.
     pub condition: Option<CharacterCondition>,
+    /// Absent keeps the stored attributes and free points.
+    pub stat_points: Option<StatPoints>,
 }
 
 impl From<PositionSave> for CharacterSave {
@@ -53,6 +75,7 @@ impl From<PositionSave> for CharacterSave {
         Self {
             position,
             condition: None,
+            stat_points: None,
         }
     }
 }
@@ -121,6 +144,21 @@ impl Database {
         Ok(SaveResult::Saved(version))
     }
 
+    /// Commits a spent point at once, as the attributes and free points it left.
+    pub async fn save_stat_point(
+        &self,
+        run: RunId,
+        token: SessionToken,
+        position: PositionSave,
+        points: StatPoints,
+    ) -> Result<SaveResult, StorageError> {
+        let save = CharacterSave {
+            stat_points: Some(points),
+            ..position.into()
+        };
+        self.save_character(run, token, save, AfterSave::KeepPlaying).await
+    }
+
     /// Resolves an uncertain save without writing or releasing the session.
     pub async fn recover_position(
         &self,
@@ -131,7 +169,7 @@ impl Database {
         self.recover_character(run, token, attempted.into()).await
     }
 
-    /// Like `recover_position`, also requiring the attempted condition.
+    /// Like `recover_position`, also requiring the attempted condition and points.
     pub async fn recover_character(
         &self,
         run: RunId,
@@ -146,10 +184,11 @@ impl Database {
         };
         // A separate statement sees the commit that released the selection lock.
         let stored = sqlx::query!(
-            "SELECT save_version, map_number, position_x, position_y, facing_direction,
-                    level, unspent_stat_points, experience, current_health, current_mana
+            r#"SELECT save_version, map_number, position_x, position_y, facing_direction,
+                    experience, current_health, current_mana,
+                    ARRAY[level, strength, agility, vitality, energy, command, unspent_stat_points] AS "stat_points!"
              FROM characters
-             WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL",
+             WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL"#,
             attempted.character.0,
             owner.0,
         )
@@ -172,9 +211,11 @@ impl Database {
             && stored.position_x == i16::from(position.x)
             && stored.position_y == i16::from(position.y)
             && stored.facing_direction == i16::from(position.facing_direction)
+            && save
+                .stat_points
+                .is_none_or(|points| stored.stat_points == points.columns())
             && save.condition.is_none_or(|condition| {
                 condition.is_stored(stored.experience, stored.current_health, stored.current_mana)
-                    && condition.is_level_stored(stored.level, stored.unspent_stat_points)
             });
         if actual.immediately_follows(attempted.expected) && matches {
             Ok(Recovery::Committed(actual))
@@ -185,11 +226,6 @@ impl Database {
 }
 
 impl CharacterCondition {
-    fn is_level_stored(self, level: i32, points: i32) -> bool {
-        self.level_up
-            .is_none_or(|reached| i32::from(reached.level) == level && i32::from(reached.unspent_stat_points) == points)
-    }
-
     fn is_stored(self, experience: i64, health: f32, mana: f32) -> bool {
         let same_experience = self
             .experience
@@ -227,34 +263,12 @@ pub(crate) async fn lock_selection(
     .map_err(|error| classify(operation, &error))
 }
 
-/// The columns a condition writes; an absent one keeps what is stored.
-#[derive(Default)]
-struct ConditionColumns {
-    experience: Option<i64>,
-    health: Option<f32>,
-    mana: Option<f32>,
-    /// The level and the free points, or nothing, which SQL reads as two nulls.
-    reached: Vec<i32>,
-}
-
-fn columns(condition: Option<CharacterCondition>) -> Result<ConditionColumns, StorageError> {
-    let Some(condition) = condition else {
-        return Ok(ConditionColumns::default());
-    };
-    let experience = condition
-        .experience
+fn saved_experience(condition: Option<CharacterCondition>) -> Result<Option<i64>, StorageError> {
+    condition
+        .and_then(|value| value.experience)
         .map(i64::try_from)
         .transpose()
-        .map_err(|_| StorageError::Failed("save_position: experience out of range".to_owned()))?;
-    let reached = condition.level_up.map_or_else(Vec::new, |level_up| {
-        vec![i32::from(level_up.level), i32::from(level_up.unspent_stat_points)]
-    });
-    Ok(ConditionColumns {
-        experience,
-        health: Some(condition.health),
-        mana: Some(condition.mana),
-        reached,
-    })
+        .map_err(|_| StorageError::Failed("save_position: experience out of range".to_owned()))
 }
 
 async fn write_position(
@@ -265,22 +279,25 @@ async fn write_position(
     let CharacterSave {
         position: save,
         condition,
+        stat_points,
     } = save;
     let position = save.position;
-    let ConditionColumns {
-        experience,
-        health,
-        mana,
-        reached,
-    } = columns(condition)?;
+    let experience = saved_experience(condition)?;
+    let health = condition.map(|value| value.health);
+    let mana = condition.map(|value| value.mana);
     let location = [position.map_number, position.x, position.y, position.facing_direction].map(i16::from);
+    let points = stat_points.map(StatPoints::columns);
     sqlx::query_scalar!(
         "UPDATE characters
          SET map_number = ($4::smallint[])[1], position_x = ($4::smallint[])[2],
              position_y = ($4::smallint[])[3], facing_direction = ($4::smallint[])[4],
              experience = COALESCE($5, experience), current_health = COALESCE($6, current_health),
              current_mana = COALESCE($7, current_mana), level = COALESCE(($8::integer[])[1], level),
-             unspent_stat_points = COALESCE(($8::integer[])[2], unspent_stat_points), save_version = save_version + 1
+             strength = COALESCE(($8::integer[])[2], strength), agility = COALESCE(($8::integer[])[3], agility),
+             vitality = COALESCE(($8::integer[])[4], vitality), energy = COALESCE(($8::integer[])[5], energy),
+             command = COALESCE(($8::integer[])[6], command),
+             unspent_stat_points = COALESCE(($8::integer[])[7], unspent_stat_points),
+             save_version = save_version + 1
          WHERE id = $1 AND account_id = $2 AND save_version = $3 AND deleted_at IS NULL
          RETURNING save_version",
         save.character.0,
@@ -290,7 +307,7 @@ async fn write_position(
         experience,
         health,
         mana,
-        &reached,
+        points.as_ref().map(<[i32; 7]>::as_slice),
     )
     .fetch_optional(connection)
     .await

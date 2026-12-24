@@ -37,6 +37,10 @@ impl EntryPackets {
         data.class_combat()
     }
 
+    pub(super) fn takes_command(&self, class: &str) -> bool {
+        self.classes.iter().any(|data| data.key.0 == class && data.command > 0)
+    }
+
     pub(super) fn wear_rules(&self) -> Option<Arc<WearSettings>> {
         self.wear.clone()
     }
