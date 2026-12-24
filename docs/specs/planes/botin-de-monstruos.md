@@ -2,7 +2,7 @@
 
 **Objetivo.** Definir quién puede levantar un ítem caído de un monstruo y cuándo desaparece. Este plan acompaña el trabajo de monstruos y grupos de la etapa 4.
 
-**Estado tras la tarea 13.** El mundo ya valida el acceso y los plazos de botín al cargar el perfil, también los del Zen. Quedan pendientes la generación de las caídas, la aplicación de los plazos y la recogida del botín de monstruos. Ver las [pruebas de configuración](../../../apps/mu-world/src/config/startup_tests/game_profile.rs) y el [relevo de combate](2026-12-22-stage-4-handoff.md).
+**Estado tras la tarea 13.** El mundo ya valida el acceso y los plazos de botín al cargar el perfil, también los del Zen. El mundo ya deja una caída en el piso, la retira al vencer y guarda su recogida, pero todavía ninguna muerte la crea: falta enganchar el sorteo en el hilo del mundo. Hasta que existan los grupos, el acceso de grupo se comporta como individual. Ver las [pruebas de configuración](../../../apps/mu-world/src/config/startup_tests/game_profile.rs) y el [relevo de combate](2026-12-22-stage-4-handoff.md).
 
 **Base.** El [modelo de ítems](../items.md) define el catálogo y los ejemplares. La [etapa 3](2026-12-17-etapa-3-items-y-guardado.md#13-tirar-y-levantar) aporta la interacción con el piso y la transacción de inventario. El servidor decide el destinatario, el instante de vencimiento y la única recogida que puede confirmarse.
 
