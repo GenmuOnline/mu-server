@@ -120,7 +120,7 @@ fn held(rule: MonsterExperienceRule, queue: usize) -> (Arena, Worker) {
     (arena(experience), Worker { jobs, replies })
 }
 
-fn client() -> Client {
+pub(super) fn client() -> Client {
     Client {
         name: "Hero".into(),
         index: VisibleIndex::Unmanaged(1),
@@ -132,7 +132,7 @@ fn client() -> Client {
     }
 }
 
-fn knight() -> CombatAttributes {
+pub(super) fn knight() -> CombatAttributes {
     CombatAttributes {
         level: 7,
         right_hand: [40, 70],
@@ -158,7 +158,7 @@ fn knight() -> CombatAttributes {
     }
 }
 
-fn attack_rules() -> AttackRules {
+pub(super) fn attack_rules() -> AttackRules {
     let tenths = |value| NonZeroU8::new(value).expect("a positive reach");
     let ms = Duration::from_millis;
     let speed = AttackSpeedRules::new(
@@ -178,7 +178,7 @@ fn attack_rules() -> AttackRules {
     }
 }
 
-fn monster() -> MonsterKind {
+pub(super) fn monster() -> MonsterKind {
     MonsterKind {
         key: "bull_fighter".into(),
         number: 0,
@@ -302,6 +302,20 @@ fn a_failed_rule_closes_one_kill() {
     worker.answer(reply);
     arena.turn(1_050);
     arena.turn(1_500);
+
+    assert_eq!(counts(&arena), (0, 1, 0));
+}
+
+#[test]
+fn a_rejected_value_closes_one_kill() {
+    let body = "return { shares = { { recipient = 1, base_experience = -1 } } }";
+    let rule = custom("negative", body, &budget(1)).expect("registers");
+    let (mut arena, mut worker) = held(rule, 1);
+
+    arena.kill(1, 1_000);
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(1_050);
 
     assert_eq!(counts(&arena), (0, 1, 0));
 }
