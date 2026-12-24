@@ -774,7 +774,10 @@ async fn a_skill_row_outside_the_message_ranges_is_refused_by_the_schema(pool: P
         .bind(level)
         .execute(&database.pool)
         .await;
-        assert!(inserted.is_err(), "{number} {position} {level} was accepted");
+        assert!(
+            matches!(&inserted, Err(sqlx::Error::Database(refusal)) if refusal.is_check_violation()),
+            "{number} {position} {level}: {inserted:?}"
+        );
     }
     let limits = crate::StoredSkill {
         number: 255,
@@ -813,7 +816,12 @@ async fn a_skill_that_another_writer_saves_first_is_not_learned_again(pool: PgPo
             }
             other.commit().await.unwrap();
         };
-        let (learned, ()) = tokio::join!(database.learn_skill(character, second), commit_once_waited_for);
+        // Without the wait for the other writer's lock this would never commit.
+        let (learned, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(database.learn_skill(character, second), commit_once_waited_for)
+        })
+        .await
+        .expect("the second writer waits for the first");
         assert_eq!(learned, Ok(false), "{second:?}");
     }
 }
