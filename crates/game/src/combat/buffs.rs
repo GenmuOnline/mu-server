@@ -7,7 +7,7 @@ use crate::attributes::truncate_to_u32;
 use crate::inventory::equipment::EquipmentItem;
 use crate::items::{OptionKind, Requirements};
 use crate::recovery::Amount;
-use crate::skills::{Quantity, SkillKey};
+use crate::skills::{Quantity, SkillKey, Terms};
 use crate::{ClassKey, CombatAttributes};
 
 /// A rise of an attribute for a while.
@@ -204,9 +204,9 @@ impl Raise {
 // The original uses level 0 for anything past the highest skill level.
 const HIGHEST_SKILL_LEVEL: u8 = 7;
 
-impl Quantity {
-    /// The most a support of this class can read from it.
-    pub fn support_ceiling(&self, class: &ClassKey) -> u32 {
+impl Terms {
+    /// The most a support can read from these terms.
+    pub fn support_ceiling(self) -> u32 {
         // Terms only add, so the highest attributes and skill level give the maximum.
         let stats = Requirements {
             level: u16::MAX,
@@ -216,7 +216,7 @@ impl Quantity {
             energy: u16::MAX,
             command: u16::MAX,
         };
-        self.value(class, stats, HIGHEST_SKILL_LEVEL)
+        self.value(stats, HIGHEST_SKILL_LEVEL)
     }
 }
 

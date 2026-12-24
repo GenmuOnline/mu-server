@@ -138,6 +138,21 @@ impl Terms {
             energy_divisor: self.energy_divisor.or(common.energy_divisor),
         }
     }
+
+    pub(crate) fn value(self, stats: Requirements, skill_level: u8) -> u32 {
+        let shares = [
+            (stats.strength, self.strength_divisor),
+            (stats.agility, self.agility_divisor),
+            (stats.vitality, self.vitality_divisor),
+            (stats.energy, self.energy_divisor),
+        ];
+        let grown: u32 = shares
+            .into_iter()
+            .filter_map(|(stat, divisor)| divisor.map(|divisor| u32::from(stat / divisor)))
+            .sum();
+        let levels = u32::from(self.per_skill_level.unwrap_or_default()) * u32::from(skill_level);
+        u32::from(self.base.unwrap_or_default()) + levels + grown
+    }
 }
 
 /// A number that grows with the caster.
@@ -162,19 +177,7 @@ impl Quantity {
 
     /// What a caster of this class gets; each share of a stat is truncated on its own.
     pub fn value(&self, class: &ClassKey, stats: Requirements, skill_level: u8) -> u32 {
-        let terms = self.terms_for(class);
-        let shares = [
-            (stats.strength, terms.strength_divisor),
-            (stats.agility, terms.agility_divisor),
-            (stats.vitality, terms.vitality_divisor),
-            (stats.energy, terms.energy_divisor),
-        ];
-        let grown: u32 = shares
-            .into_iter()
-            .filter_map(|(stat, divisor)| divisor.map(|divisor| u32::from(stat / divisor)))
-            .sum();
-        let levels = u32::from(terms.per_skill_level.unwrap_or_default()) * u32::from(skill_level);
-        u32::from(terms.base.unwrap_or_default()) + levels + grown
+        self.terms_for(class).value(stats, skill_level)
     }
 
     /// What a caster of this class and energy gets, for the terms that only ask for energy.

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use game::ClassKey;
 use game::items::ClassRequirement;
-use game::skills::{Quantity, SkillTarget};
+use game::skills::{Quantity, SkillTarget, Terms};
 use game::{Barrier, CriticalIncrease, Fortitude, Halving, Raise, Support};
 use serde::Deserialize;
 
@@ -112,13 +112,16 @@ impl Reading<'_> {
         }
     }
 
+    /// The terms of each admitted class, or the common ones when the skill has none.
+    fn terms_in_use<'q>(&'q self, quantity: &'q Quantity) -> impl Iterator<Item = Terms> + 'q {
+        let common = self.admitted.is_empty().then_some(quantity.terms);
+        let classes = self.admitted.iter().map(|class| quantity.terms_for(&class.key));
+        common.into_iter().chain(classes)
+    }
+
     fn seconds(&self, record: &QuantityRecord) -> Result<Quantity, String> {
         let seconds = self.quantity("seconds", record)?;
-        if self
-            .admitted
-            .iter()
-            .any(|class| seconds.support_ceiling(&class.key) == 0)
-        {
+        if self.terms_in_use(&seconds).any(|terms| terms.support_ceiling() == 0) {
             return Err("seconds must not be zero".to_owned());
         }
         Ok(seconds)
@@ -147,8 +150,7 @@ impl Reading<'_> {
 
     fn guard(&self, percent: &QuantityRecord, seconds: &QuantityRecord) -> Result<Halving, String> {
         let percent = self.quantity("percent", percent)?;
-        let above = |class: &ClassRequirement| percent.support_ceiling(&class.key) > 100;
-        if self.admitted.iter().any(above) {
+        if self.terms_in_use(&percent).any(|terms| terms.support_ceiling() > 100) {
             return Err("percent must not exceed 100".to_owned());
         }
         Ok(Halving {
@@ -159,8 +161,7 @@ impl Reading<'_> {
 
     fn left_hand(&self, percent: &QuantityRecord, seconds: &QuantityRecord) -> Result<CriticalIncrease, String> {
         let percent = self.quantity("percent", percent)?;
-        let below = |class: &ClassRequirement| percent.terms_for(&class.key).base < Some(100);
-        if self.admitted.iter().any(below) {
+        if self.terms_in_use(&percent).any(|terms| terms.base < Some(100)) {
             return Err("percent must be at least 100".to_owned());
         }
         Ok(CriticalIncrease {
