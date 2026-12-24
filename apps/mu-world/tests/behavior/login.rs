@@ -17,7 +17,8 @@ pub(super) async fn start(pool: &PgPool, name: &str, settings: &str, amend: impl
     let database = database_of(pool).await;
     let previous_run = world_0(&database).await.and_then(|world| world.run);
     let running = spawn(name, Some(&url_of(pool)), |address| {
-        format!("{}\n{settings}", amend(config_text(address)))
+        let config = crate::support::delay_resources(amend(config_text(address)));
+        format!("{config}\n{settings}")
     });
     wait_for_listed(&database, |world| {
         world.run != previous_run && world.port == running.address.port() && world.is_accepting_players
