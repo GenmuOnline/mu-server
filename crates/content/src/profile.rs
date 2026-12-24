@@ -18,6 +18,7 @@ use game::{LifecycleRules, MonsterRules};
 use serde::{Deserialize, Deserializer, de};
 use toml::Spanned;
 
+use crate::Reader;
 use crate::{ContentError, FileError, Source};
 
 use attack_reach::AttackReachDraft;
@@ -169,10 +170,12 @@ pub fn validate_game_profile_name(name: &str) -> Result<(), ContentError> {
     }
 }
 
-pub(super) fn open(folder: &Path, name: &str) -> Result<Source, ContentError> {
+/// The profile declares reward rates, so its digest leaves them out.
+pub(super) fn open(files: &mut Reader, folder: &Path, name: &str) -> Result<Source, ContentError> {
     validate_game_profile_name(name)?;
     let path = folder.join("profiles").join(format!("{name}.toml"));
-    Source::open(path).map_err(|error| match error.0 {
+    let opened = Source::open(path).inspect(|source| files.record_without_reloadable(source));
+    opened.map_err(|error| match error.0 {
         FileError::Read { path, source } if source.kind() == io::ErrorKind::NotFound => {
             ContentError(FileError::MissingProfile {
                 path,

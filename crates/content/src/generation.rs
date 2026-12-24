@@ -20,6 +20,7 @@ use crate::profile::{
 };
 use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
+use crate::{FileDigests, Reader};
 use crate::{WearSettings, npcs, shops, spawns, wear};
 
 /// The catalog and its resolved loot rules must change together.
@@ -66,6 +67,8 @@ pub struct ServerContent {
     pub generation: Generation,
     /// What the settings ask of MUna, absent without a `[muna]` section.
     pub muna: Option<MunaSettings>,
+    /// What this load read, to compare it with another one.
+    pub files: FileDigests,
 }
 
 /// Rules for creating characters on an account.
@@ -140,10 +143,9 @@ pub fn load_for_database(
     settings: Option<&Path>,
     vip_profile: Option<&Path>,
 ) -> Result<ServerContent, ContentError> {
-    let source = Source::open(folder.join("generation.toml"))?;
-    let manifest: Manifest = source.parse()?;
-    let game_profile_source = profile::open(folder, game_profile)?;
-    let vip = vip_catalog(&source, manifest.vip, vip_profile)?;
+    let mut files = Reader::default();
+    let (source, manifest, game_profile_source) = open_manifests(&mut files, folder, game_profile)?;
+    let vip = vip_catalog(&mut files, &source, manifest.vip, vip_profile)?;
     let name = required_text(&source, manifest.name, "name")?;
     let protocol = required_text(&source, manifest.protocol, "protocol")?;
     let content = folder.join("content");
@@ -153,12 +155,12 @@ pub fn load_for_database(
         visibility_update,
         walk_receive_interval,
         max_step_milliseconds,
-    } = maps::load(&content)?;
-    let npcs = npcs::load(&content, &maps)?;
-    let class_content = ClassContent::load(&content)?;
+    } = maps::load(&mut files, &content)?;
+    let npcs = npcs::load(&mut files, &content, &maps)?;
+    let class_content = ClassContent::load(&mut files, &content)?;
     let classes = class_content.data(&maps)?;
-    let items = items::load(&content.join("items.toml"), &classes, None)?;
-    let shops = shops::load(&content, &items, &npcs)?;
+    let items = items::load(&mut files, &content.join("items.toml"), &classes, None)?;
+    let shops = shops::load(&mut files, &content, &items, &npcs)?;
     let mut rules = GameRuleLayers::default();
     rules.apply(&source, manifest.rewards, manifest.loot, &items)?;
     rules.apply_monsters(&source, manifest.monsters)?;
@@ -168,7 +170,7 @@ pub fn load_for_database(
     rules.apply_death(&source, manifest.death)?;
     rules.apply_profile(&game_profile_source, &items)?;
     let settings = settings
-        .map(|path| ServerSettings::load(path, &mut rules, &items))
+        .map(|path| ServerSettings::load(&mut files, path, &mut rules, &items))
         .transpose()?;
     let game_rules = rules.resolve(&game_profile_source, &items)?;
     check_respawn_areas(&game_profile_source, &game_rules, &maps)?;
@@ -185,20 +187,38 @@ pub fn load_for_database(
         monsters: Vec::new(),
         spawns: Vec::new(),
         shops,
-        characters: load_characters(&content)?,
+        characters: load_characters(&mut files, &content)?,
         vip,
         game_rules,
-        wear: wear::load(&content)?,
+        wear: wear::load(&mut files, &content)?,
     };
     let muna = settings
         .map(|(source, settings)| generation.apply_settings(&source, max_step_milliseconds, settings))
         .transpose()?
         .flatten();
     rebuild_kits(&mut generation.classes, &generation.items)?;
-    Ok(ServerContent { generation, muna })
+    let files = files.digests();
+    Ok(ServerContent {
+        generation,
+        muna,
+        files,
+    })
+}
+
+// Both declare reward rates next to settings that need a restart.
+fn open_manifests(
+    files: &mut Reader,
+    folder: &Path,
+    game_profile: &str,
+) -> Result<(Source, Manifest, Source), ContentError> {
+    let source = Source::open(folder.join("generation.toml"))?;
+    files.record_without_reloadable(&source);
+    let manifest = source.parse()?;
+    Ok((source, manifest, profile::open(files, folder, game_profile)?))
 }
 
 fn vip_catalog(
+    files: &mut Reader,
     source: &Source,
     layer: Option<VipLayer>,
     vip_profile: Option<&Path>,
@@ -206,7 +226,7 @@ fn vip_catalog(
     let mut vip = VipCatalog::default();
     vip.apply(source, layer)?;
     if let Some(vip_path) = vip_profile {
-        let source = Source::open(vip_path.to_owned())?;
+        let source = files.open(vip_path.to_owned())?;
         let packages: VipProfile = source.parse()?;
         vip.apply(&source, packages.vip)?;
     }
@@ -214,8 +234,14 @@ fn vip_catalog(
 }
 
 impl ServerSettings {
-    fn load(path: &Path, rules: &mut GameRuleLayers, items: &ItemCatalog) -> Result<(Source, Self), ContentError> {
+    fn load(
+        files: &mut Reader,
+        path: &Path,
+        rules: &mut GameRuleLayers,
+        items: &ItemCatalog,
+    ) -> Result<(Source, Self), ContentError> {
         let source = Source::open(path.to_owned())?;
+        files.record_without_reloadable(&source);
         let mut settings: Self = source.parse()?;
         rules.apply(&source, settings.rewards.take(), settings.loot.take(), items)?;
         rules.apply_attack_speed(&source, settings.attack_speed.take())?;
@@ -285,7 +311,7 @@ impl Generation {
 
     /// Publish the replacement only if both starter kits and newly available loot variants are valid.
     pub fn reload_items(&mut self, file: &Path) -> Result<(), ContentError> {
-        let items = items::load(file, &self.classes, Some(&self.items))?;
+        let items = items::load(&mut Reader::default(), file, &self.classes, Some(&self.items))?;
         let mut classes = self.classes.clone();
         rebuild_kits(&mut classes, &items)?;
         self.game_rules.loot.reload_items(&items)?;
@@ -322,8 +348,8 @@ impl Generation {
     }
 }
 
-fn load_characters(content: &Path) -> Result<CharacterRules, ContentError> {
-    let source = Source::open(content.join("characters.toml"))?;
+fn load_characters(files: &mut Reader, content: &Path) -> Result<CharacterRules, ContentError> {
+    let source = files.open(content.join("characters.toml"))?;
     let file: CharacterFile = source.parse()?;
     Regex::new(file.name_pattern.get_ref())
         .map_err(|error| source.wrong(&file.name_pattern, format!("invalid name_pattern: {error}")))?;
@@ -348,9 +374,10 @@ fn season_one_has_neutral_rates_and_group_loot_before_any_overrides() -> Result<
     let source = Source::open(folder.join("generation.toml"))?;
     let manifest: Manifest = source.parse()?;
     let content = folder.join("content");
-    let maps = maps::load(&content)?;
-    let classes = ClassContent::load(&content)?.data(&maps.maps)?;
-    let catalog = items::load(&content.join("items.toml"), &classes, None)?;
+    let mut files = Reader::default();
+    let maps = maps::load(&mut files, &content)?;
+    let classes = ClassContent::load(&mut files, &content)?.data(&maps.maps)?;
+    let catalog = items::load(&mut files, &content.join("items.toml"), &classes, None)?;
     let mut layers = GameRuleLayers::default();
     layers.apply(&source, manifest.rewards, manifest.loot, &catalog)?;
     layers.apply_monsters(&source, manifest.monsters)?;

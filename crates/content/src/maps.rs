@@ -6,6 +6,7 @@ use game::{MapNumber, MapRules, Terrain, VisibilityUpdate};
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::Reader;
 use crate::{ContentError, Source};
 
 const SIDE: usize = 256;
@@ -72,8 +73,8 @@ struct MapRecord {
     key: Option<Spanned<String>>,
 }
 
-pub(crate) fn load(content: &Path) -> Result<MapContent, ContentError> {
-    let source = Source::open(content.join("maps.toml"))?;
+pub(crate) fn load(files: &mut Reader, content: &Path) -> Result<MapContent, ContentError> {
+    let source = files.open(content.join("maps.toml"))?;
     let file: MapFile = source.parse()?;
     let step = step_time(&source, &file.step_milliseconds, file.max_step_milliseconds)?;
     let directory = content.join("maps");
@@ -94,7 +95,7 @@ pub(crate) fn load(content: &Path) -> Result<MapContent, ContentError> {
         maps.insert(
             number,
             MapRules {
-                terrain: load_terrain(&Source::open(directory.join(filename))?)?,
+                terrain: load_terrain(&files.open(directory.join(filename))?)?,
                 view_cells: file.view_cells,
                 step,
                 start_tolerance_cells: file.start_tolerance_cells,
