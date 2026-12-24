@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use game::items::{
-    ClientItem, DurabilityRules, EquipKind, ItemCatalog, ItemDefinition, ItemKey, ItemProblem, OptionKind,
-    Requirements, Weapon,
+    ClassRequirement, ClientItem, DurabilityRules, EquipKind, ItemCatalog, ItemDefinition, ItemKey, ItemProblem,
+    OptionKind, Requirements, Weapon,
 };
 use game::skills::SkillCatalog;
 use serde::Deserialize;
@@ -165,6 +165,10 @@ impl ItemRecord {
             let reason = format!("item {name:?} needs both the skill option and a skill, or neither");
             return Err(source.wrong(&self.key, reason));
         }
+        let classes = requirements::resolve(source, classes, &self.classes)?;
+        if teaches {
+            self.check_teaching(source, skills, &classes)?;
+        }
         Ok(ItemDefinition {
             key: ItemKey(name.clone()),
             client,
@@ -172,7 +176,7 @@ impl ItemRecord {
             durability: *self.durability.get_ref(),
             base_level: self.base_level,
             requirements: self.requirements.unwrap_or_default().into(),
-            classes: requirements::resolve(source, classes, &self.classes)?,
+            classes,
             equip,
             weapon: self.weapon(source)?,
             defense: self.defense,
@@ -182,6 +186,28 @@ impl ItemRecord {
             resistance: self.resistance,
             skill,
         })
+    }
+
+    /// A scroll or orb must teach a skill that someone can learn, or using it would only waste the item.
+    fn check_teaching(
+        &self,
+        source: &Source,
+        skills: &SkillCatalog,
+        classes: &[ClassRequirement],
+    ) -> Result<(), ContentError> {
+        let Some(name) = &self.skill else {
+            return Ok(());
+        };
+        let Some(skill) = skills.find(name.get_ref()) else {
+            return Ok(());
+        };
+        if skill.equipment_only {
+            return Err(source.wrong(name, "an item that teaches cannot name a skill only equipment gives"));
+        }
+        if !classes.iter().any(|class| skill.allows(&class.key)) {
+            return Err(source.wrong(name, "an item that teaches needs a class that its skill admits"));
+        }
+        Ok(())
     }
 
     fn skill(&self, source: &Source, skills: &SkillCatalog) -> Result<Option<u8>, ContentError> {

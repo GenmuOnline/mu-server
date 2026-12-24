@@ -242,6 +242,45 @@ fn the_fire_ball_scroll_teaches_fire_ball_to_its_classes() {
 }
 
 #[test]
+fn a_scroll_cannot_teach_a_skill_only_equipment_gives() {
+    let error = error_after("items.toml", |text| {
+        text.replace("skill = \"fire_ball\"", "skill = \"triple_shot\"")
+    })
+    .unwrap();
+    assert!(
+        error.contains("items.toml:") && error.contains("only equipment gives"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_scroll_needs_a_class_its_skill_admits() {
+    let error = error_after("items.toml", |text| {
+        text.replace(
+            "classes = [{ key = \"dark_wizard\" }, { key = \"magic_gladiator\" }]\nskill = \"fire_ball\"",
+            "classes = [{ key = \"dark_knight\" }]\nskill = \"fire_ball\"",
+        )
+    })
+    .unwrap();
+    assert!(
+        error.contains("items.toml:") && error.contains("class that its skill admits"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_potion_cannot_also_teach() {
+    let error = error_after("items.toml", |text| {
+        text.replace(
+            "key = \"apple\"\nclient = { group = 14, number = 0 }",
+            "key = \"apple\"\nskill = \"fire_ball\"\nclasses = [{ key = \"dark_wizard\" }]\nclient = { group = 14, number = 0 }",
+        )
+    })
+    .unwrap();
+    assert!(error.contains("cannot also restore"), "{error}");
+}
+
+#[test]
 fn an_item_cannot_give_a_missing_skill() {
     let error = error_after("items.toml", |text| text.replace("\"triple_shot\"", "\"nova\"")).unwrap();
     assert!(
