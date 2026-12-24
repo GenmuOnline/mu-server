@@ -35,7 +35,7 @@ pub enum LearningRefusal {
     InvalidItem(#[from] CatalogError),
 }
 
-/// Where the skill would go, given a live, unreserved backpack use with no window open; `restore` it once saved.
+/// Where the skill would go, given a live, unreserved backpack use with no incompatible interface open; `restore` it once saved.
 pub fn plan_learning(
     item: EquipmentItem<'_>,
     skills: &SkillCatalog,
@@ -48,7 +48,7 @@ pub fn plan_learning(
         .and_then(|number| skills.get(number))
         .filter(|skill| !skill.equipment_only)
         .ok_or(LearningRefusal::NotTeaching)?;
-    // The item's scaled energy, 170 for Fire Ball, is far above what the client asks.
+    // The original item's energy, 170 for Fire Ball, is never compared; the skill's 40 stands for the client's.
     let required = definition.requirements(item.instance)?;
     // The original checks the body before the class.
     if u32::from(student.stats.strength) < required.strength || u32::from(student.stats.agility) < required.agility {
