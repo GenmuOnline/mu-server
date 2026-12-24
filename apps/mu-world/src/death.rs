@@ -21,6 +21,8 @@ pub struct DeathFacts {
     pub cause: DeathCause,
     pub map: MapNumber,
     pub cell: Cell,
+    /// The level held when it fell, which decides the losses even if it grows before the charge.
+    pub level: u16,
 }
 
 /// The rank of a stored reputation name; the schema admits no other.
@@ -124,6 +126,15 @@ impl DeathHandle {
         }
     }
 
+    pub(crate) fn level(&self) -> u16 {
+        self.level
+    }
+
+    /// A level reached while playing changes what the next death takes.
+    pub(crate) fn set_level(&mut self, level: u16) {
+        self.level = level;
+    }
+
     /// The rank held when the character was loaded.
     pub(crate) fn ranked(mut self, reputation: Reputation) -> Self {
         self.reputation = reputation;
@@ -159,6 +170,7 @@ mod tests {
             cause: DeathCause::Monster,
             map: MapNumber(0),
             cell: Cell { x: 1, y: 1 },
+            level: 1,
         });
         inbox
     }

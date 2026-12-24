@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use game::{Arrival, Cell, Direction, EnterError, Fact, MapNumber, Path, PlayerId, World};
+use game::{Arrival, Cell, Direction, EnterError, Fact, GroundIdentity, MapNumber, Path, PlayerId, World};
 use protocol::{Packet, TextEncoding};
 use runtime::Outbox;
 use storage::{VaultPosition, VaultSummary};
@@ -21,13 +21,16 @@ mod combat;
 mod consume;
 mod death;
 mod delivery;
+mod experience;
 mod ground;
 mod monster_strikes;
 mod monsters;
 mod movement;
+pub(crate) mod reload;
 mod relocation;
 pub(crate) mod shop;
 mod snapshot;
+pub(crate) mod stats;
 mod teleport;
 mod trade;
 mod trade_offers;
@@ -44,8 +47,12 @@ pub use combat::{EquipmentChange, Reentry};
 pub use consume::{ConsumeRequest, Readiness};
 pub use death::DamageOutcome;
 use delivery::Deliveries;
+pub(crate) use experience::{Experience, ExperienceStats};
 use game::recovery::Vitals;
-pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
+pub use ground::{
+    GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, LootDrop, LootGoods, PickupGoods,
+    PublishedGroundItem,
+};
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 pub use shop::ShopCommand;
@@ -90,6 +97,8 @@ pub enum ToWorld {
         outbox: Outbox,
         equipment: [u8; 17],
         combat: PlayerCombat,
+        /// Installed with the entry, so that a lost reply cannot leave the character without it.
+        gear: Box<wear::GearTracking>,
         trade_link: TradeLink,
         /// Absent when the world has no death rules.
         death: Option<DeathHandle>,
@@ -144,10 +153,19 @@ pub enum ToWorld {
     },
     /// Items spent by their owner, and what comes of it.
     Consume(ConsumeRequest),
+    AddStatPoint(stats::StatRequest),
+    /// The values the attacks of a player are resolved with.
+    #[cfg(test)]
+    CombatValues {
+        player: PlayerId,
+        reply: oneshot::Sender<Option<game::CombatAttributes>>,
+    },
     Ground(GroundCommand),
     Trade(TradeCommand),
     Npc(NpcRequest),
     Shop(ShopCommand),
+    /// A revision that replaces the one in force at the start of the next turn.
+    Publish(Box<reload::Publication>),
     TalkToNpc {
         player: PlayerId,
         player_index: u16,
@@ -200,11 +218,6 @@ pub enum ToWorld {
     Leave {
         player: PlayerId,
     },
-    /// Starts wearing the equipment of a player who entered with a character.
-    Wear {
-        player: PlayerId,
-        gear: Box<wear::GearTracking>,
-    },
     FinishExit {
         player: PlayerId,
         response: Packet,
@@ -230,10 +243,14 @@ impl ToWorld {
             Self::Cast(_) => "skill",
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Consume(_) => "item use",
+            Self::AddStatPoint(_) => "stat point",
+            #[cfg(test)]
+            Self::CombatValues { .. } => "combat values",
             Self::Ground(_) => "ground interaction",
             Self::Trade(_) => "trade",
             Self::Npc(_) => "npc interaction",
             Self::Shop(_) => "shop transaction",
+            Self::Publish(_) => "rule publication",
             Self::TalkToNpc { .. } => "talk to npc",
             Self::VaultControl { .. } => "vault interaction",
             Self::VaultAction { .. } => "vault operation",
@@ -245,7 +262,6 @@ impl ToWorld {
             Self::Snapshot { .. } => "save snapshot",
             Self::Relocation(_) => "relocation",
             Self::Leave { .. } => "leave",
-            Self::Wear { .. } => "wear tracking",
             Self::FinishExit { .. } => "finish exit",
             Self::Time(_) => "turn",
             Self::Stop => "stop",
@@ -279,6 +295,7 @@ pub struct WorldHandle {
     stopping: Arc<AtomicBool>,
     turns: Arc<AtomicU64>,
     completed: watch::Receiver<(Instant, Option<Duration>)>,
+    experience: watch::Receiver<ExperienceStats>,
     last_message: watch::Receiver<&'static str>,
     names: watch::Receiver<Vec<String>>,
     count: watch::Receiver<u32>,
@@ -523,6 +540,10 @@ impl WorldHandle {
         self.completed.borrow().1
     }
 
+    pub(crate) fn experience(&self) -> ExperienceStats {
+        *self.experience.borrow()
+    }
+
     pub(crate) fn last_message(&self) -> &'static str {
         *self.last_message.borrow()
     }
@@ -541,17 +562,24 @@ impl WorldHandle {
 
 /// A world without attack rules, which resolves no basic attack.
 pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldHandle, JoinHandle<()>)> {
-    spawn_world_with_shops(world, limits, BTreeMap::new(), SystemDice::from_system()?, None)
+    spawn_world_with(world, limits, SystemDice::from_system()?, Features::default())
 }
 
-pub(crate) fn spawn_world_with_shops(
+/// What a world may have besides its maps and players.
+#[derive(Default)]
+pub(crate) struct Features {
+    pub(crate) shops: BTreeMap<String, Arc<ShopSnapshot>>,
+    pub(crate) attacks: Option<AttackRules>,
+    pub(crate) experience: Option<Experience>,
+}
+
+pub(crate) fn spawn_world_with(
     world: World,
     limits: WorldLimits,
-    shops: BTreeMap<String, Arc<ShopSnapshot>>,
     dice: SystemDice,
-    attacks: Option<AttackRules>,
+    features: Features,
 ) -> std::io::Result<(WorldHandle, JoinHandle<()>)> {
-    let (handle, simulation, receiver) = simulation(world, limits, shops, dice, attacks);
+    let (handle, simulation, receiver) = simulation(world, limits, dice, features);
     let thread = thread::Builder::new()
         .name("mu-simulation".to_owned())
         .spawn(move || simulation.run(receiver))?;
@@ -561,9 +589,8 @@ pub(crate) fn spawn_world_with_shops(
 fn simulation(
     world: World,
     limits: WorldLimits,
-    shops: BTreeMap<String, Arc<ShopSnapshot>>,
     dice: SystemDice,
-    attacks: Option<AttackRules>,
+    features: Features,
 ) -> (WorldHandle, Simulation, mpsc::UnboundedReceiver<ToWorld>) {
     let (inbox, receiver) = mpsc::unbounded_channel();
     let (active_names, names) = watch::channel(Vec::new());
@@ -572,9 +599,11 @@ fn simulation(
     let turns = Arc::new(AtomicU64::new(0));
     let (completion, completed) = watch::channel((Instant::now(), None));
     let (handling, last_message) = watch::channel("startup");
+    let (experience_stats, experience) = watch::channel(ExperienceStats::default());
     let handle = WorldHandle {
         last_message,
         completed,
+        experience,
         inbox,
         movements: Arc::downgrade(&movements),
         stopping: Arc::default(),
@@ -590,12 +619,17 @@ fn simulation(
         world,
         dice,
         limits,
-        shops,
+        shops: features.shops,
         movements,
-        attacks: Attacks::new(attacks),
+        attacks: Attacks::new(features.attacks),
+        experience: features.experience,
+        experience_stats,
+        exiting: Vec::new(),
+        publication: None,
         clients: BTreeMap::new(),
         ground_items: BTreeMap::new(),
         ground_instances: BTreeMap::new(),
+        loot: BTreeMap::new(),
         ground_holds: BTreeMap::new(),
         trades: game::trade::TradeBook::new(),
         trade_reservations: BTreeMap::new(),
@@ -649,6 +683,10 @@ enum Attachment {
 }
 
 impl Client {
+    fn combat_mut(&mut self) -> Option<&mut PlayerCombat> {
+        self.combat.as_mut()
+    }
+
     fn connection(&self) -> Option<&Connection> {
         match &self.attachment {
             Attachment::Online(connection) => Some(connection),
@@ -680,6 +718,7 @@ struct JoiningOutput {
     outbox: Outbox,
     equipment: [u8; 17],
     combat: Option<PlayerCombat>,
+    gear: Option<Box<wear::GearTracking>>,
     trade_link: Option<TradeLink>,
     death: Option<DeathHandle>,
     game_master: bool,
@@ -692,6 +731,7 @@ impl JoiningOutput {
             outbox,
             equipment,
             combat: None,
+            gear: None,
             trade_link: None,
             death: None,
             game_master: false,
@@ -887,6 +927,17 @@ impl Connection {
     }
 }
 
+/// What the movements of one turn leave to be done once their packets are queued.
+#[derive(Default)]
+struct Moved {
+    closed_interactions: Vec<PlayerId>,
+    struck: Vec<(PlayerId, Struck)>,
+    paid: Vec<(PlayerId, Vitals)>,
+    jumps: Vec<(PlayerId, Jump)>,
+    kills: Vec<game::Kill>,
+    expired: Vec<Fact>,
+}
+
 struct Simulation {
     completion: watch::Sender<(Instant, Option<Duration>)>,
     handling: watch::Sender<&'static str>,
@@ -895,10 +946,16 @@ struct Simulation {
     limits: WorldLimits,
     shops: BTreeMap<String, Arc<ShopSnapshot>>,
     movements: Arc<MovementSlots>,
+    publication: Option<reload::Publication>,
     attacks: Attacks,
+    experience: Option<Experience>,
+    experience_stats: watch::Sender<ExperienceStats>,
+    /// Exits whose final state waits for experience already owed to the leaver.
+    exiting: Vec<(PlayerId, oneshot::Sender<snapshot::SaveSnapshot>)>,
     clients: BTreeMap<PlayerId, Client>,
-    ground_items: BTreeMap<u128, [u8; 7]>,
-    ground_instances: BTreeMap<u128, ground::GroundInstance>,
+    ground_items: BTreeMap<GroundIdentity, [u8; 7]>,
+    ground_instances: BTreeMap<GroundIdentity, ground::GroundInstance>,
+    loot: BTreeMap<GroundIdentity, LootGoods>,
     ground_holds: BTreeMap<PlayerId, u64>,
     trades: game::trade::TradeBook<PlayerId, u128, TradeItemSnapshot>,
     trade_reservations: BTreeMap<PlayerId, TradeReservation>,
@@ -1002,6 +1059,7 @@ impl Simulation {
                 outbox,
                 equipment,
                 combat,
+                gear,
                 trade_link,
                 death,
                 game_master,
@@ -1013,14 +1071,13 @@ impl Simulation {
                     combat.start_clock(self.now);
                     combat
                 });
+                output.gear = Some(gear);
                 output.trade_link = Some(trade_link);
                 output.death = death;
                 output.game_master = game_master;
                 self.enter(arrival, output, entered, introduce);
             }
-            ToWorld::Snapshot { player, exiting, reply } => {
-                reply_if_present(reply, self.save_snapshot(player, exiting))
-            }
+            ToWorld::Snapshot { player, exiting, reply } => self.answer_snapshot(player, exiting, reply),
             other => self.handle_remaining(other),
         }
     }
@@ -1078,6 +1135,7 @@ impl Simulation {
             ToWorld::Cast(request) => self.queue_cast(request),
             ToWorld::EquipmentChanged { player, change } => self.change_equipment(player, change),
             ToWorld::Consume(request) => self.handle_consume(request),
+            ToWorld::AddStatPoint(request) => self.handle_stat_point(request),
             ToWorld::Ground(command) => self.handle_ground(command),
             ToWorld::Trade(command) => self.handle_trade(command),
             ToWorld::Npc(request) => self.npc_command(request.player, request.player_index, request.command),
@@ -1097,7 +1155,11 @@ impl Simulation {
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
-            ToWorld::Wear { player, gear } => self.track_gear(player, *gear),
+            #[cfg(test)]
+            ToWorld::CombatValues { player, reply } => {
+                let combat = self.clients.get(&player).and_then(|client| client.combat.as_ref());
+                let _ = reply.send(combat.map(|combat| *combat.attributes()));
+            }
             ToWorld::Leave { player } => self.leave(player),
             ToWorld::FinishExit {
                 player,
@@ -1105,6 +1167,7 @@ impl Simulation {
                 ended,
             } => self.finish_exit(player, response, ended),
             ToWorld::Time(now) => self.turn(now),
+            ToWorld::Publish(publication) => self.publication = Some(*publication),
             ToWorld::Stop => {}
         }
     }
@@ -1447,6 +1510,7 @@ impl Simulation {
             outbox,
             equipment,
             combat,
+            gear,
             trade_link,
             death,
             game_master,
@@ -1493,12 +1557,16 @@ impl Simulation {
                 fallen: None,
             },
         );
+        if let Some(gear) = gear {
+            self.track_gear(player, *gear);
+        }
         self.publish_presence();
         // A lost reply after a confirmed entry is a disconnect, so the session owns cleanup.
         if entered.send(Ok(player)).is_err() && !retained {
             self.world.leave(player, &mut Vec::new());
             self.movements.disconnect(player);
             self.clients.remove(&player);
+            self.gear.remove(&player);
             self.publish_presence();
             return;
         }
@@ -1526,6 +1594,8 @@ impl Simulation {
         let client = self.clients.get_mut(&player)?;
         client.attachment = Attachment::Leaving(client.take_connection());
         let jumps = self.waiting_jumps(player);
+        // No death confirmed from here on counts the leaver, as with a lost connection.
+        self.world.set_connected(player, false);
         self.stop_walking(player);
         self.answer_jumps(player, jumps);
         self.position(player)
@@ -1657,12 +1727,15 @@ impl Simulation {
         let started = Instant::now();
         self.prune_disconnected();
         self.now = self.now.max(now);
+        self.publish_rules();
+        self.expire_loot();
         for players in self.trades.expire(trade::ticks(self.now)) {
             self.trade_reservations.remove(&players[0]);
             if self.trade_invitations.remove(&players[0]).is_some() {
                 self.trade_result(players, 3);
             }
         }
+        self.settle_experience();
         self.recover_players();
         self.respawn_due();
         self.wear_due_gear();
@@ -1671,7 +1744,7 @@ impl Simulation {
         self.world.advance(self.now, &mut self.dice, &mut facts);
         collect_npc_losses(&facts, &mut lost_npcs);
         self.land_monster_blows(facts);
-        let moved = self.move_players(&mut lost_npcs);
+        let moved = self.play_movements(&mut lost_npcs);
         // Paid before the wear, which may announce the values again.
         self.keep_payments(moved.paid);
         self.wear_weapons(moved.struck);
@@ -1681,15 +1754,19 @@ impl Simulation {
         for (player, jump) in moved.jumps {
             self.teleport(player, jump);
         }
+        self.count_expired_experience(&moved.expired);
+        self.request_experience(moved.kills);
+        self.release_exits();
         self.forget_lost_npcs(lost_npcs);
         let finished = Instant::now();
         self.completion.send_replace((finished, Some(finished - started)));
+        self.publish_experience();
         self.turns.fetch_add(1, Ordering::Release);
     }
 
     /// Each player's share of the turn; a jump ends it, so that what follows sees the new cell.
-    fn move_players(&mut self, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> MovedPlayers {
-        let mut moved = MovedPlayers::default();
+    fn play_movements(&mut self, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> Moved {
+        let mut moved = Moved::default();
         let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
         for (player, mut movements) in std::mem::take(&mut self.pending) {
             let limit = movements.len().min(self.limits.messages_per_player_per_turn.get());
@@ -1718,6 +1795,8 @@ impl Simulation {
                     .closed_interactions
                     .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
                 moved.struck.extend(struck.map(|struck| (player, struck)));
+                moved.kills.extend(experience::kills_in(&facts));
+                moved.expired.extend(experience::expired_in(&facts));
                 collect_npc_losses(&facts, lost_npcs);
                 deliveries.queue(&self.world, facts, None);
                 paid.inspect(|&left| deliveries.push(player, mana_left(left)));
@@ -1779,15 +1858,6 @@ impl Simulation {
             newcomer,
         );
     }
-}
-
-/// What the movements of one turn leave to be done once their packets are queued.
-#[derive(Default)]
-struct MovedPlayers {
-    closed_interactions: Vec<PlayerId>,
-    struck: Vec<(PlayerId, Struck)>,
-    paid: Vec<(PlayerId, Vitals)>,
-    jumps: Vec<(PlayerId, Jump)>,
 }
 
 #[cfg(test)]

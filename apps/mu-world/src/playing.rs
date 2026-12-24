@@ -20,7 +20,7 @@ use storage::{
     Database, GuardedVaultPinCheck, GuardedVaultPinRequest, Selection, StorageError, StoredCharacter,
     VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource, VaultItemLocation, VaultOpen, VaultOperation,
     VaultOperationOutcome, VaultOperationRecovery, VaultOperationResult, VaultPinChange, VaultPinChangeResult,
-    VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition, VaultSelection,
+    VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition, VaultSelection, VipWindow,
 };
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -31,6 +31,7 @@ use crate::character_inventory::{
 };
 use crate::combat::PlayerCombat;
 use crate::config::{Config, FEE_PLACEHOLDER, render_notice};
+use crate::live_character::LiveCharacter;
 use crate::presence::VaultActionGuard;
 use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, UseRules, settings_packet};
 use crate::profile::items::{Item, appearance_equipment, inventory_bytes};
@@ -61,6 +62,7 @@ struct PlannedZenOperation {
 use crate::death::{DeathHandle, reputation_of};
 use crate::death_zen::DeathZen;
 use crate::presence::death::DeathSession;
+use crate::revision::Published;
 use crate::session::PlayerSlot;
 use crate::world_thread::wear::GearTracking;
 use crate::world_thread::{
@@ -94,7 +96,7 @@ pub(crate) struct PlayingService {
     database_notice: Notice,
     encoding: TextEncoding,
     vault_extra_count: u16,
-    vault_fees: VaultFees,
+    published: Arc<Published>,
     vault_fee_notice: String,
     vault_locked_notice: String,
 }
@@ -103,7 +105,6 @@ pub(crate) struct Playing {
     pub(crate) player: PlayerId,
     pub(crate) inventory: SharedInventory,
     pub(crate) gm_active: bool,
-    pub(crate) level: u16,
 }
 
 impl PlayingService {
@@ -112,7 +113,7 @@ impl PlayingService {
         generation: &Generation,
         config: &Config,
         world: WorldHandle,
-        (vault_fees, death_zen): (VaultFees, DeathZen),
+        (published, death_zen): (Arc<Published>, DeathZen),
     ) -> Self {
         Self {
             database,
@@ -130,7 +131,7 @@ impl PlayingService {
             },
             encoding: config.client.text_encoding,
             vault_extra_count: config.vaults.extra_count,
-            vault_fees,
+            published,
             vault_fee_notice: config.vaults.fee_notice.clone(),
             vault_locked_notice: config.vaults.locked_notice.clone(),
         }
@@ -153,12 +154,11 @@ impl PlayingService {
             })
             .await
         {
-            Resume::Resumed(player, inventory, level) => {
+            Resume::Resumed(player, inventory) => {
                 return Ok(Playing {
                     player,
                     inventory,
                     gm_active: false,
-                    level,
                 });
             }
             Resume::Unavailable => return Err(Flow::Close(CloseReason::Refused)),
@@ -192,13 +192,17 @@ impl PlayingService {
         outbox: Outbox,
         (character, arrival): (StoredCharacter, Arrival),
     ) -> Result<Playing, Flow> {
-        let level = character.level;
         let position = PlayerPosition {
             map: arrival.map,
             cell: arrival.cell,
             facing: arrival.facing,
         };
-        let (loaded, combat) = self.load_inventory(&character).await?;
+        // Entering must not depend on a table the rest of the entry never reads.
+        let vip = presence.vip_windows().await.unwrap_or_else(|error| {
+            warn!(%error, "cannot read the VIP grants; entering without a bonus");
+            Vec::new()
+        });
+        let (loaded, combat) = self.load_inventory(&character, vip).await?;
         let (inventory, packet, equipment) = loaded;
         let mut intro = self
             .intro
@@ -213,7 +217,10 @@ impl PlayingService {
         let game_master = self.claim_character(presence, &character).await?;
         let death = self.death_session(&inventory, &character);
         let death_handle = death.as_ref().map(|session| session.handle.clone());
-        let tracked = Arc::new(character.clone());
+        let gear = Box::new(GearTracking {
+            inventory: inventory.clone(),
+            character: Arc::new(character.clone()),
+        });
         let (_request, introduce) = presence
             .prepare_entry(character, inventory.clone(), (settings, death), intro)
             .await;
@@ -225,6 +232,7 @@ impl PlayingService {
                 outbox,
                 equipment,
                 combat,
+                gear,
                 trade_link: presence.trade_link(),
                 death: death_handle,
                 game_master,
@@ -236,12 +244,10 @@ impl PlayingService {
             .await
             .map_err(|_| Flow::Close(CloseReason::Shutdown))?
             .map_err(refuse_arrival)?;
-        self.track_gear(player, &inventory, tracked)?;
         Ok(Playing {
             player,
             inventory,
             gm_active: false,
-            level,
         })
     }
 
@@ -266,21 +272,6 @@ impl PlayingService {
         Some(Arc::new(DeathSession::new(handle, Arc::clone(&self.death_zen))))
     }
 
-    fn track_gear(
-        &self,
-        player: PlayerId,
-        inventory: &SharedInventory,
-        character: Arc<StoredCharacter>,
-    ) -> Result<(), Flow> {
-        let gear = Box::new(GearTracking {
-            inventory: inventory.clone(),
-            character,
-        });
-        self.world
-            .send(ToWorld::Wear { player, gear })
-            .map_err(|_| Flow::Close(CloseReason::Shutdown))
-    }
-
     /// Binds the session to the character and returns whether monsters must ignore its account.
     async fn claim_character(&self, presence: &PresenceSession, character: &StoredCharacter) -> Result<bool, Flow> {
         if !presence.release_retained().await {
@@ -295,7 +286,11 @@ impl PlayingService {
         Ok(presence.is_game_master().await)
     }
 
-    async fn load_inventory(&self, character: &StoredCharacter) -> Result<(LoadedInventory, PlayerCombat), Flow> {
+    async fn load_inventory(
+        &self,
+        character: &StoredCharacter,
+        vip: Vec<VipWindow>,
+    ) -> Result<(LoadedInventory, PlayerCombat), Flow> {
         let class = self
             .intro
             .class_combat(&character.class)
@@ -327,8 +322,10 @@ impl PlayingService {
                 state: Arc::new(Mutex::new(state)),
                 trade: Arc::default(),
                 class: Arc::new(class),
+                takes_command: self.intro.takes_command(&character.class),
                 rules: self.intro.wear_rules(),
                 economy: Arc::default(),
+                live: Arc::new(LiveCharacter::new(character, vip)),
             };
             Ok::<_, InventoryLoadError>(((inventory, (packet, zen), equipment), combat))
         })();
@@ -609,8 +606,10 @@ impl PlayingService {
         if request.mode > 1 {
             return vault_zen_reply(0, 0, 0);
         }
+        // The withdrawal pays what the rules in force when it was asked for say.
+        let revision = self.published.current();
         let prepared = match self
-            .prepare_vault_zen_operation(presence, playing, player_index, &request)
+            .prepare_vault_zen_operation(presence, playing, (player_index, &revision.vault_fees), &request)
             .await
         {
             Ok(prepared) => prepared,
@@ -663,7 +662,7 @@ impl PlayingService {
         &self,
         presence: &PresenceSession,
         playing: &Playing,
-        player_index: u16,
+        (player_index, fees): (u16, &VaultFees),
         request: &protocol::profiles::custom_1_02_09::game::VaultZenRequest,
     ) -> Result<PlannedZenOperation, Flow> {
         let Ok(live) = presence.vault_action_guard().await else {
@@ -700,7 +699,8 @@ impl PlayingService {
         {
             return Err(vault_zen_reply(0, 0, 0));
         }
-        let (transfer, change) = self.quote_zen_change(playing.level, &snapshot, request).await?;
+        let level = playing.inventory.live.level();
+        let (transfer, change) = self.quote_zen_change((level, fees), &snapshot, request).await?;
         let id = self.query(self.database.new_operation_id()).await?;
         let operation = VaultOperation {
             id,
@@ -815,7 +815,7 @@ impl PlayingService {
 
     async fn quote_zen_change(
         &self,
-        level: u16,
+        (level, fees): (u16, &VaultFees),
         snapshot: &storage::VaultOperationSnapshot,
         request: &protocol::profiles::custom_1_02_09::game::VaultZenRequest,
     ) -> Result<(VaultTransfer, VaultChange), Flow> {
@@ -824,8 +824,7 @@ impl PlayingService {
         if request.mode == 0 {
             return Ok(no_fee);
         }
-        let fee = self
-            .vault_fees
+        let fee = fees
             .quote(level, snapshot.has_pin, VaultWithdrawalKind::Zen)
             .await
             .ok_or_else(refused)?;

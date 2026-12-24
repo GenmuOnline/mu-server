@@ -41,7 +41,7 @@ fn altered(edit: impl FnOnce(&str) -> String) -> io::Result<TestDirectory> {
 }
 
 fn load(folder: &Path, settings: Option<&Path>) -> Result<Generation, ContentError> {
-    load_for_world(folder, "repack-1.02i", settings, None)
+    load_for_world(folder, "repack-1.02i", settings, None).map(|server| server.generation)
 }
 
 fn limits(milliseconds: u64, lists_per_cast: u8, targets_per_list: u8) -> Option<AreaLimits> {

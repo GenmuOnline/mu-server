@@ -10,6 +10,10 @@ access = "group"
 priority_seconds = 30
 lifetime_seconds = 60
 
+[loot.zen]
+priority_seconds = 0
+lifetime_seconds = 30
+
 [monsters]
 decision_milliseconds = 500 # How often a monster may decide, as 1.02i does.
 path_step_milliseconds = 300 # How often walks in progress are checked.
@@ -137,3 +141,16 @@ zen = [{ from_level = 1, percent = 1 }, { from_level = 100, percent = 2 }, { fro
 item_one_in = 2
 equipment_attempts = 24
 backpack_attempts = 64
+
+# Only the classes that differ from the generation; the others inherit it.
+[progression.stat_points.dark_knight]
+by_level = [{ from_level = 2, points = 5 }, { from_level = 221, points = 6 }]
+
+[progression.stat_points.dark_wizard]
+by_level = [{ from_level = 2, points = 5 }, { from_level = 221, points = 6 }]
+
+[progression.stat_points.fairy_elf]
+by_level = [{ from_level = 2, points = 5 }, { from_level = 221, points = 6 }]
+
+[progression.stat_points.dark_lord]
+by_level = [{ from_level = 2, points = 7 }]

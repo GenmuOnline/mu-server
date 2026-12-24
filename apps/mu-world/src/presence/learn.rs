@@ -159,7 +159,7 @@ fn planned_place(
     let definition = state.catalog.validate_instance(instance).map_err(|_| Declined::Unfit)?;
     let class = ClassKey(played.character.class.clone());
     let item = EquipmentItem { definition, instance };
-    plan_learning(item, catalog, book, &wearer(&played.character, &class)).map_err(declined)
+    plan_learning(item, catalog, book, &wearer(&played.character_now(), &class)).map_err(declined)
 }
 
 /// The original refuses by class, duplicate and a full list, or a failed conversion, with another answer than the rest.

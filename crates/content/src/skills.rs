@@ -11,7 +11,7 @@ use toml::Spanned;
 
 use crate::requirements::{self, ClassRecord};
 use crate::vip::valid_key;
-use crate::{ClassData, ContentError, FileError, Source};
+use crate::{ClassData, ContentError, FileError, Reader, Source};
 
 // 1.02i keeps 20 places (F86); the client counts 64 and the message could carry 83.
 const MOST_PLACES: u8 = 20;
@@ -248,8 +248,8 @@ impl EffectRecord {
 }
 
 // A generation without the file has no skills.
-pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, ContentError> {
-    let source = match Source::open(content.join("skills.toml")) {
+pub(crate) fn load(files: &mut Reader, content: &Path, classes: &[ClassData]) -> Result<Skills, ContentError> {
+    let source = match files.open(content.join("skills.toml")) {
         Ok(source) => source,
         Err(ContentError(FileError::Read { source, .. })) if source.kind() == io::ErrorKind::NotFound => {
             return Ok(Skills::default());

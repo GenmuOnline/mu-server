@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use protocol::Packet;
@@ -212,7 +212,10 @@ async fn a_server_kit_can_start_a_knight_with_the_axe_in_the_backpack(pool: PgPo
     let generation = Generation::copy("starter-axe-in-backpack");
     generation.write(
         "starter-kit.toml",
-        "[[class]]\nkey = 'dark_knight'\nstarter_items = [{ slot = 24, item = 'small_axe' }]\n",
+        &format!(
+            "[[class]]\nkey = 'dark_knight'\nstarter_items = [{{ slot = 24, item = 'small_axe' }}]\n{}",
+            crate::support::DELAYED_RESOURCES
+        ),
     );
     let settings = generation.0.join("starter-kit.toml");
     let running = start(&pool, "starter-axe-in-backpack", "", |config| {
@@ -244,8 +247,11 @@ async fn a_knight_keeps_both_warrior_rings_on_reentry(pool: PgPool) {
     let generation = Generation::copy("warrior-rings");
     generation.write(
         "rings.toml",
-        "[[starter_grant]]\nenabled = true\nclasses = ['dark_knight']\n\
-         items = [{ item = 'ring_of_warrior_40' }, { item = 'ring_of_warrior_80' }]\n",
+        &format!(
+            "[[starter_grant]]\nenabled = true\nclasses = ['dark_knight']\n\
+             items = [{{ item = 'ring_of_warrior_40' }}, {{ item = 'ring_of_warrior_80' }}]\n{}",
+            crate::support::DELAYED_RESOURCES
+        ),
     );
     let settings = generation.0.join("rings.toml");
     let running = start(&pool, "warrior-rings", "", |config| {
@@ -276,6 +282,107 @@ async fn enter_with_rings(knight: &mut Player) {
     assert_eq!(inventory[6..14], [0, 0, 0, 18, 0, 0, 0x10, 0]);
     assert_eq!(inventory[14..22], [12, 20, 8, 31, 0, 0, 0xd0, 0]);
     assert_eq!(inventory[22..], [13, 20, 16, 32, 0, 0, 0xd0, 0]);
+}
+
+const WARRIOR_RINGS: &str = "[[starter_grant]]\nenabled = true\nclasses = ['dark_lord']\n\
+    items = [{ item = 'ring_of_warrior_40' }, { item = 'ring_of_warrior_80' }]\n";
+
+// The second world takes the number of the killed one, so the wait for it must be short.
+const QUICK_TAKEOVER: &str = "[registry]\nrenew_seconds = 1\ntakeover_seconds = 2\n";
+
+async fn start_with_settings(pool: &PgPool, generation: &Generation, label: &str, settings: &str) -> Running {
+    generation.write(&format!("{label}.toml"), settings);
+    let path = generation.0.join(format!("{label}.toml"));
+    let source = generation.0.display().to_string();
+    start(pool, label, QUICK_TAKEOVER, |config| {
+        let bundled = concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1");
+        config.replace(bundled, &source).replace(
+            "[world]\n",
+            &format!("[world]\ncontent_settings = '{}'\n", path.display()),
+        )
+    })
+    .await
+}
+
+/// Returns the player and everything in the creation reply that does not depend on the name.
+async fn create_dark_lord(running: &Running, account_name: &str) -> (Player, Vec<u8>) {
+    let mut lord = Player::login(running, account_name, false).await;
+    create_character(&mut lord.client, account_name.as_bytes(), 4).await;
+    let reply = creation_result(&mut lord.client, 1).await;
+    let unnamed = reply.as_bytes()[15..].to_vec();
+    (lord, unnamed)
+}
+
+async fn enter_as(player: &mut Player, character: &str) -> Vec<u8> {
+    player.select(character).await;
+    assert_eq!(&player.client.receive().await.as_bytes()[..4], &[0xc3, 52, 0xf3, 3]);
+    player.client.receive().await.as_bytes().to_vec()
+}
+
+/// Everything persisted for one item but its identity and owner.
+type Stored = (String, i16, String, i16, i32, String);
+
+type ItemRow = (String, String, i16, String, i16, i32, String, i64, i64);
+
+/// A character's items, each with its identity and the number of times it was created, in all and for its owner.
+async fn items_of(pool: &PgPool, character: &str) -> Vec<(String, Stored, (i64, i64))> {
+    let rows: Vec<ItemRow> = sqlx::query_as(
+        "SELECT i.id::text, i.location, i.slot, i.definition, i.level, i.durability, \
+         coalesce((SELECT string_agg(o.definition || ':' || o.rank, ',' ORDER BY o.definition) \
+                   FROM item_options o WHERE o.item_id = i.id), ''), \
+         (SELECT count(*) FROM item_history_entries h WHERE h.item_id = i.id AND h.kind = 'created'), \
+         (SELECT count(*) FROM item_history_entries h WHERE h.item_id = i.id AND h.kind = 'created' \
+          AND h.to_character_id = i.character_id) \
+         FROM items i JOIN characters c ON c.id = i.character_id WHERE c.name = $1 ORDER BY i.location, i.slot",
+    )
+    .bind(character)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    rows.into_iter()
+        .map(|row| (row.0, (row.1, row.2, row.3, row.4, row.5, row.6), (row.7, row.8)))
+        .collect()
+}
+
+fn stored(items: &[(String, Stored, (i64, i64))]) -> Vec<Stored> {
+    items.iter().map(|item| item.1.clone()).collect()
+}
+
+#[sqlx::test]
+async fn muna_only_grants_rings_on_creation(pool: PgPool) {
+    account(&pool, "Plain").await;
+    account(&pool, "Scripted").await;
+    let generation = Generation::copy("muna-rings");
+    let welcome = include_str!("../../../../generations/season-1/scripts/welcome.luau");
+    generation.add_module("welcome", welcome);
+    let plain = start_with_settings(&pool, &generation, "rings-toml", WARRIOR_RINGS).await;
+    let (mut toml_lord, toml_reply) = create_dark_lord(&plain, "Plain").await;
+    let toml_inventory = enter_as(&mut toml_lord, "Plain").await;
+    let toml_items = items_of(&pool, "Plain").await;
+    drop((toml_lord, plain));
+
+    let muna = include_str!("../../../../config/muna.example.toml").replace("modules = []", "modules = ['welcome']");
+    let scripted = start_with_settings(&pool, &generation, "rings-muna", &muna).await;
+    let (mut lord, reply) = create_dark_lord(&scripted, "Scripted").await;
+    let original = items_of(&pool, "Scripted").await;
+    assert_eq!(original.len(), 4);
+    assert!(original.iter().all(|item| item.2 == (1, 1)), "{original:?}");
+    assert_eq!((reply, stored(&original)), (toml_reply, stored(&toml_items)));
+
+    delete(&mut lord.client, b"Scripted", b"1234567", 1).await;
+    let restored = database_of(&pool).await.restore_character("Scripted", 5).await.unwrap();
+    assert!(matches!(restored, storage::Restoration::Restored(_)), "{restored:?}");
+    assert_eq!(items_of(&pool, "Scripted").await, original);
+
+    let inventory = enter_as(&mut lord, "Scripted").await;
+    assert_eq!(inventory, toml_inventory);
+    assert_eq!(inventory[22..30], [12, 20, 8, 31, 0, 0, 0xd0, 0]);
+    assert_eq!(inventory[30..], [13, 20, 16, 32, 0, 0, 0xd0, 0]);
+    drop(lord);
+    let mut returning = Player::login(&scripted, "Scripted", false).await;
+    assert_eq!(enter_as(&mut returning, "Scripted").await, inventory);
+    assert_eq!(items_of(&pool, "Scripted").await, original);
+    assert_eq!(items_of(&pool, "Plain").await, toml_items);
 }
 
 #[sqlx::test]
@@ -591,6 +698,7 @@ impl Generation {
         let scratch = std::env::temp_dir().join(format!("mu-world-{label}-{}", std::process::id()));
         fs::create_dir_all(scratch.join("content/maps")).unwrap();
         fs::create_dir_all(scratch.join("profiles")).expect("create profiles directory");
+        fs::create_dir_all(scratch.join("scripts")).expect("create scripts directory");
         for file in [
             "generation.toml",
             "profiles/repack-1.02i.toml",
@@ -602,6 +710,7 @@ impl Generation {
             "content/wear.toml",
             "content/maps/lorencia.cells",
             "content/maps/noria.cells",
+            "scripts/monster_experience.luau",
         ] {
             fs::copy(generation.join(file), scratch.join(file)).unwrap();
         }
@@ -617,8 +726,13 @@ impl Generation {
         fs::write(classes, updated).unwrap();
     }
 
-    pub(super) fn path(&self, file: &str) -> PathBuf {
-        self.0.join(file)
+    pub(super) fn add_module(&self, name: &str, source: &str) {
+        fs::create_dir_all(self.0.join("scripts")).unwrap();
+        self.write(&format!("scripts/{name}.luau"), source);
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.0
     }
 
     pub(super) fn write(&self, file: &str, text: &str) {

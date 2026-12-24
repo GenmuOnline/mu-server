@@ -1,4 +1,4 @@
-use content::{ClassData, Generation};
+use content::ClassData;
 use game::items::ItemCatalog;
 use game::skills::SkillKey;
 use storage::{CharacterSummary, ItemSlot, NewCharacter, NewItem, StoredItemOption};
@@ -7,13 +7,12 @@ use crate::character_inventory::equipment;
 use crate::profile::class_byte;
 use crate::profile::items::{ItemWireError, creation_equipment};
 
-pub(super) struct Classes(Vec<CreationClass>);
+pub(crate) struct Classes(Vec<CreationClass>);
 
-impl From<&Generation> for Classes {
-    fn from(generation: &Generation) -> Self {
+impl From<&[ClassData]> for Classes {
+    fn from(classes: &[ClassData]) -> Self {
         Self(
-            generation
-                .classes
+            classes
                 .iter()
                 .filter_map(|data| {
                     Some(CreationClass {

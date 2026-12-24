@@ -41,7 +41,7 @@ pub use population::Population;
 pub use roles::{AccountRole, LockedSessionRoles};
 pub use sessions::{
     AfterSave, CharacterCondition, CharacterPosition, CharacterSave, Opening, PaidTravel, PositionSave, Recovery,
-    SaveResult, Selection, SessionObservation, SessionToken, Takeover, TravelRecovery, TravelResult,
+    SaveResult, Selection, SessionObservation, SessionToken, StatPoints, Takeover, TravelRecovery, TravelResult,
 };
 pub use vaults::{
     GuardedVaultPinCheck, GuardedVaultPinRequest, VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource,
@@ -50,7 +50,7 @@ pub use vaults::{
     VaultOperationSnapshot, VaultPinChange, VaultPinChangeResult, VaultPinCheck, VaultPinCheckResult, VaultPinRequest,
     VaultPosition, VaultSelection, VaultSummary,
 };
-pub use vip::{VipGrant, VipSchedule, VipTerms};
+pub use vip::{VipGrant, VipSchedule, VipTerms, VipWindow};
 pub use world_changes::WorldChanges;
 pub use worlds::{
     Announcement, ListedWorld, Presence, Renewal, RowProblem, RunId, UnreadableWorld, WorldAnnouncement, WorldId,

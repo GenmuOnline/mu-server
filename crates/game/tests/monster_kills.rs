@@ -268,6 +268,70 @@ fn the_kill_fixes_what_happened_at_that_instant() {
 }
 
 #[test]
+fn a_death_records_the_level_of_its_species() {
+    let mut world = two_maps();
+    let kinds = [
+        kind("bull_fighter", 0, 120),
+        MonsterKind {
+            level: 2,
+            ..kind("spider", 3, 40)
+        },
+    ];
+    let spider = Spawn {
+        monster: "spider".into(),
+        ..point(cell(101, 101))
+    };
+    let Ok(_) = world.set_monsters(&kinds, &[point(HOME), spider], &mut quiet()) else {
+        panic!("invalid spawns");
+    };
+    let (player, _) = enter(&mut world, cell(102, 100));
+
+    let levels = [(1, 120), (2, 40)].map(|(index, life)| {
+        let target = world.monster_at(player, index).expect("alive");
+        kill_in(&hit(&mut world, target, strike(player, life), secs(1))).monster_level
+    });
+
+    assert_eq!(levels, [6, 2]);
+}
+
+#[test]
+fn a_death_records_the_object_number_the_players_saw() {
+    let mut world = two_maps();
+    install(&mut world, 120, &[spawn(HOME, HOME, 2)], &mut quiet());
+    let (player, _) = enter(&mut world, cell(102, 100));
+    let target = world.monster_at(player, 2).expect("alive");
+
+    let facts = hit(&mut world, target, strike(player, 120), secs(1));
+
+    assert_eq!(kill_in(&facts).object_index, 2);
+    assert!(facts.contains(&Fact::MonsterDied { to: player, key: 2 }));
+}
+
+#[test]
+fn a_death_records_the_whole_damage_of_the_final_blow() {
+    let (mut world, player, monster) = duel(120);
+    hit(&mut world, monster, strike(player, 100), secs(1));
+
+    let kill = kill_in(&hit(&mut world, monster, strike(player, 26), secs(2)));
+
+    assert_eq!(kill.finishing_damage, 26);
+}
+
+#[test]
+fn a_new_life_records_its_own_final_blow() {
+    let (mut world, player, monster) = duel(120);
+    let first = kill_in(&hit(&mut world, monster, strike(player, 120), secs(1)));
+    advance(&mut world, secs(13), &mut quiet());
+    let monster = first_monster(&world, player);
+    hit(&mut world, monster, strike(player, 101), secs(14));
+
+    let second = kill_in(&hit(&mut world, monster, strike(player, 19), secs(15)));
+
+    assert_eq!((first.finishing_damage, second.finishing_damage), (120, 19));
+    assert_eq!((second.monster_level, second.object_index), (6, 1));
+}
+
+#[test]
 fn every_viewer_hears_the_death_once_and_stops_seeing_the_monster() {
     let (mut world, player, monster) = duel(1);
     let (watcher, _) = enter(&mut world, cell(95, 100));

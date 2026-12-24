@@ -1,7 +1,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 
-use game::{Cell, Direction, Fact, GroundSighting, PlayerId, World};
+use game::{Cell, Direction, Fact, GroundIdentity, GroundSighting, PlayerId, World};
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{
     GroundItemsAppear, GroundItemsAppearItem, GroundItemsDisappear, GroundItemsDisappearItem, NpcsAppear, NpcsAppearNpc,
@@ -43,7 +43,7 @@ impl Recipient<'_> {
 /// Each batch borrows the connection that was active when the turn began.
 pub(super) struct Deliveries<'a> {
     clients: &'a BTreeMap<PlayerId, Client>,
-    ground_items: &'a BTreeMap<u128, [u8; 7]>,
+    ground_items: &'a BTreeMap<GroundIdentity, [u8; 7]>,
     encoding: TextEncoding,
     recipients: HashMap<PlayerId, Recipient<'a>>,
     /// Whose appearances come from a jump.
@@ -53,7 +53,7 @@ pub(super) struct Deliveries<'a> {
 impl<'a> Deliveries<'a> {
     pub(super) fn new(
         clients: &'a BTreeMap<PlayerId, Client>,
-        ground_items: &'a BTreeMap<u128, [u8; 7]>,
+        ground_items: &'a BTreeMap<GroundIdentity, [u8; 7]>,
         encoding: TextEncoding,
     ) -> Self {
         Self {
@@ -175,9 +175,14 @@ fn addressee(fact: &Fact) -> Option<PlayerId> {
         | Fact::SummonLife { to, .. }
         | Fact::SkillCast { to, .. }
         | Fact::AreaSkillCast { to, .. }
+        | Fact::ExperienceGained { to, .. }
+        | Fact::LeveledUp { to, .. }
         | Fact::AttackResult { to, .. } => Some(*to),
         Fact::WalkRefused { player, .. } => Some(*player),
-        Fact::MonsterKilled(_) | Fact::MonsterStrike { .. } | Fact::SummonStrike { .. } => None,
+        Fact::MonsterKilled(_)
+        | Fact::MonsterStrike { .. }
+        | Fact::SummonStrike { .. }
+        | Fact::ExperienceExpired(_) => None,
     }
 }
 
@@ -212,7 +217,7 @@ fn npc_packets(fact: &Fact, world: &World) -> Option<Vec<Result<Packet, WriteErr
     }
 }
 
-fn ground_packets(fact: &Fact, items: &BTreeMap<u128, [u8; 7]>) -> Option<Vec<Result<Packet, WriteError>>> {
+fn ground_packets(fact: &Fact, items: &BTreeMap<GroundIdentity, [u8; 7]>) -> Option<Vec<Result<Packet, WriteError>>> {
     match fact {
         Fact::GroundAppeared {
             items: visible, new, ..
@@ -233,7 +238,7 @@ fn ground_packets(fact: &Fact, items: &BTreeMap<u128, [u8; 7]>) -> Option<Vec<Re
 fn ground_appearances(
     visible: &[GroundSighting],
     new: bool,
-    items: &BTreeMap<u128, [u8; 7]>,
+    items: &BTreeMap<GroundIdentity, [u8; 7]>,
 ) -> Vec<Result<Packet, WriteError>> {
     let entries: Vec<_> = visible
         .iter()
@@ -274,9 +279,9 @@ mod tests {
         let visible = [GroundSighting {
             key: 42,
             cell: Cell { x: 10, y: 11 },
-            item: 7,
+            item: GroundIdentity::Stored(7),
         }];
-        let items = BTreeMap::from([(7, [1; 7])]);
+        let items = BTreeMap::from([(GroundIdentity::Stored(7), [1; 7])]);
         let new = ground_appearances(&visible, true, &items).remove(0).unwrap();
         let existing = ground_appearances(&visible, false, &items).remove(0).unwrap();
         assert_eq!(&new.as_bytes()[5..7], &[0x80, 42]);
@@ -288,11 +293,11 @@ mod tests {
         let visible = [GroundSighting {
             key: 0,
             cell: Cell { x: 225, y: 48 },
-            item: 7,
+            item: GroundIdentity::Stored(7),
         }];
         // The ordinary record is from capture 605. The Zen marker exercises the same wire width.
         for item in [[7, 0, 0x33, 0x28, 0, 0x70, 0], [0xcf, 0, 1, 0x80, 0, 0, 0]] {
-            let items = BTreeMap::from([(7, item)]);
+            let items = BTreeMap::from([(GroundIdentity::Stored(7), item)]);
             let packets = ground_appearances(&visible, true, &items);
             assert_eq!(packets.len(), 1);
             let bytes = packets[0].as_ref().unwrap().as_bytes();
@@ -307,10 +312,10 @@ mod tests {
             .map(|key| GroundSighting {
                 key,
                 cell: Cell { x: 10, y: 11 },
-                item: 7,
+                item: GroundIdentity::Stored(7),
             })
             .collect();
-        let items = BTreeMap::from([(7, [1; 7])]);
+        let items = BTreeMap::from([(GroundIdentity::Stored(7), [1; 7])]);
         let packets = ground_appearances(&visible, false, &items);
         assert_eq!(packets.len(), 2);
         assert_eq!(packets[0].as_ref().unwrap().as_bytes()[4], 255);

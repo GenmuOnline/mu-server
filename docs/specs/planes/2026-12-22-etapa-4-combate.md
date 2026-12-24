@@ -486,13 +486,15 @@ El trabajador devuelve `ExperienceProposal { kill: KillId, shares, party_total }
 
 Al confirmar, el hilo de `mu-world` guarda por `KillId` el `Kill`, la revisión de MUna que entrega al trabajador y el vencimiento. En `[limits.monster_experience]` se configuran topes positivos de cola, bytes de fuente (`source_bytes`), memoria por máquina (`memory_bytes`), tiempo por ejecución (`execution_milliseconds`) y espera de propuesta (`proposal_milliseconds`, desde la confirmación, incluida la cola). La espera termina en la primera vuelta con `now ≥ vencimiento`, antes de aceptar respuestas de esa vuelta. Una cola llena, un error comunicado o una propuesta inválida cierran antes. Al cerrar sin propuesta se cuenta una muerte sin XP. Una respuesta para una muerte cerrada se descarta. Contar el primer descarte tardío o repetido por pedido, sin volver a contar la pérdida de XP ni de Zen.
 
-- [ ] La regla del repositorio da, para un Bull Fighter de nivel 6 muerto por un jugador de nivel 1 que hizo todo el daño, 24 con el sorteo en 0 y 35 con el sorteo en 11. Con el sorteo en 0 da 12 a un jugador de nivel 30, 12 a uno de nivel 1 que hizo la mitad del daño y 6 por una araña de nivel 2.
-- [ ] En grupo, monstruo de nivel 65, dos elegibles de nivel 10 y dado 0. El atacante 41 remata a 10 celdas y queda fuera de ambas listas. Cambiar solo su nivel de 10 a 20 cambia `party_total` de 1.416 a 1.414: a la base 1.218 se suma `200 − 0,2 × nivel del rematador` ([F50](https://github.com/GenmuOnline/mu-server/blob/ad53f689710dce161f12ca40f1af9a1cc8ebc342/docs/specs/evidencia/etapa-4.md#L271)). Es un caso sintético.
-- [ ] Probar en una parte y en `party_total` por separado: aceptar 0 y `2^62`; rechazar `−1`, `0,5`, `"3"`, `NaN`, infinito y `2^64` aunque el resto sea válido. Un rechazo cuenta una muerte sin XP, sin abonos parciales.
-- [ ] Medir con `criterion` una evaluación individual y una de grupo de cinco, y anotar el resultado con la máquina. Medir 1.500 muertes por segundo durante un minuto y anotar la espera de la cola y el tiempo de vuelta.
-- [ ] Con una regla que no termina, una que falla y la cola llena, la vuelta del mundo no se alarga, esa muerte queda sin propuesta y sube el contador.
-- [ ] Con espera de ensayo de 200 ms, perder al trabajador después de que reciba la muerte. A 199 ms sigue pendiente; a 200 ms se cierra una vez. Devolver la respuesta dos veces: un descarte contado, ninguna entrega.
-- [ ] Escribir en la evidencia si la medición sostiene el trabajador o conviene evaluar dentro del hilo, antes de empezar la tarea 15.
+- [x] La regla del repositorio da, para un Bull Fighter de nivel 6 muerto por un jugador de nivel 1 que hizo todo el daño, 24 con el sorteo en 0 y 35 con el sorteo en 11. Con el sorteo en 0 da 12 a un jugador de nivel 30, 12 a uno de nivel 1 que hizo la mitad del daño y 6 por una araña de nivel 2.
+- [x] En grupo, monstruo de nivel 65, dos elegibles de nivel 10 y dado 0. El atacante 41 remata a 10 celdas y queda fuera de ambas listas. Cambiar solo su nivel de 10 a 20 cambia `party_total` de 1.416 a 1.414: a la base 1.218 se suma `200 − 0,2 × nivel del rematador` ([F50](https://github.com/GenmuOnline/mu-server/blob/ad53f689710dce161f12ca40f1af9a1cc8ebc342/docs/specs/evidencia/etapa-4.md#L271)). Es un caso sintético.
+- [x] Probar en una parte y en `party_total` por separado: aceptar 0 y `2^62`; rechazar `−1`, `0,5`, `"3"`, `NaN`, infinito y `2^64` aunque el resto sea válido. Un rechazo cuenta una muerte sin XP, sin abonos parciales.
+- [x] Medir con `criterion` una evaluación individual y una de grupo de cinco, y anotar el resultado con la máquina. Medir 1.500 muertes por segundo durante un minuto y anotar la espera de la cola y el tiempo de vuelta.
+- [x] Con una regla que no termina, una que falla y la cola llena, la vuelta del mundo no se alarga, esa muerte queda sin propuesta y sube el contador.
+- [x] Con espera de ensayo de 200 ms, perder al trabajador después de que reciba la muerte. A 199 ms sigue pendiente; a 200 ms se cierra una vez. Devolver la respuesta dos veces: un descarte contado, ninguna entrega.
+- [x] Escribir en la evidencia si la medición sostiene el trabajador o conviene evaluar dentro del hilo, antes de empezar la tarea 15.
+
+**Excepción al orden, 23/12.** La lógica pura de la 15 se adelantó en una rama propia, en paralelo y por pedido del dueño, antes de terminar esta medición. La decisión sí quedó escrita antes de conectar esa lógica al hilo del mundo, que se hace sobre la rama final de la 14.
 
 ### 15. Entregar XP y subir de nivel
 
@@ -633,12 +635,12 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 **Consola y continuidad**
 
 - [ ] Editar tasas y fórmula sin dar la orden deja vigentes las tres tasas y la fórmula anterior. Tras una recarga correcta, editar otra vez sin dar la orden y reiniciar: rigen los últimos archivos.
-- [ ] `help` muestra el texto previsto. `reload ahora` responde `usage: reload` sin invocar la lectura ni dejar un evento.
+- [x] `help` muestra el texto previsto. `reload ahora` responde `usage: reload` sin invocar la lectura ni dejar un evento.
 - [ ] Por tubería, enviar `reload`, `vip status account` y `reload`. Con VIP pendiente, tanto durante la lectura como después del envío al hilo, el segundo `reload` recibe enseguida `reload refused: a reload is already pending` y un único `warn!` con ese motivo. Las primeras dos órdenes terminan normalmente. Conservar `piped_vip_commands_finish_in_order_before_quit`.
 - [ ] Con 41 vueltas terminadas y reloj en 2100 ms, la respuesta y el único `info!` coinciden con el ejemplo después de publicar. Con parte 3, A da 4 de XP y B da 15.
-- [ ] Los jugadores conectados siguen jugando en la misma sesión.
+- [x] Los jugadores conectados siguen jugando en la misma sesión.
 - [ ] Con el guardado periódico fuera del intervalo de prueba y sin hitos, la recarga no fuerza un guardado.
-- [ ] Ningún jugador recibe un anuncio de la recarga.
+- [x] Ningún jugador recibe un anuncio de la recarga.
 
 **Aplicación y reinicio**
 
@@ -661,7 +663,7 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 
 **Operaciones en curso y S3**
 
-- [ ] En la misma sesión, probar un viaje permitido, volver al origen y publicar un filtro que lo deniega. Repetir el viaje ya no mueve ni cobra.
+- [x] En la misma sesión, probar un viaje permitido, volver al origen y publicar un filtro que lo deniega. Repetir el viaje ya no mueve ni cobra.
 - [ ] En la misma sesión, cambiar la comisión programada de 1 Zen a 0. Un retiro iniciado antes y detenido antes de cotizar paga 1; el siguiente paga 0. Probar con Zen y con ítems.
 - [ ] Con un solo cupo ocupado por una evaluación anterior, la nueva revisión rechaza otra cotización hasta que se libere el cupo.
 - [ ] Retirar `welcome` con `reload`. El alta de Dark Lord ya iniciada conserva sus dos anillos y la siguiente nace sin ellos.

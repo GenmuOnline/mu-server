@@ -17,6 +17,8 @@ mod console;
 #[cfg(test)]
 mod crashes;
 #[cfg(test)]
+mod experience;
+#[cfg(test)]
 mod facing;
 #[cfg(all(test, feature = "obfuscation"))]
 mod game_transport;
@@ -39,7 +41,11 @@ mod presence;
 #[cfg(test)]
 mod program;
 #[cfg(test)]
+mod progress;
+#[cfg(test)]
 mod registration;
+#[cfg(test)]
+mod reload;
 #[cfg(test)]
 mod repair;
 #[cfg(test)]

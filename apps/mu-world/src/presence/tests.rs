@@ -298,6 +298,40 @@ impl super::Presence {
         (played.character.name == name).then(|| played.inventory.state.clone())
     }
 
+    /// Hands the session to a new token, as a takeover would, keeping the selected character.
+    pub(crate) async fn relay_token_for_test(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let accounts = self.0.accounts.live();
+        let account = accounts.first().ok_or("no live account")?;
+        let character = self.active_played_for_test().await.character.id;
+        let token = self.rotate_token_for_test(account.id).await?;
+        self.0.database.play_character(token, Some(character)).await?;
+        account.owner.lock().await.as_mut().ok_or("no owner")?.token = token;
+        Ok(())
+    }
+
+    /// Whether spending is vetoed until ownership of the character is confirmed.
+    pub(crate) async fn spending_is_disowned_for_test(&self) -> bool {
+        let played = self.active_played_for_test().await;
+        played.progress.disowned.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Keeps ownership from being settled, and says when a write found the selection lost.
+    pub(crate) async fn hold_ownership_for_test(
+        &self,
+        (locked, disowned): (oneshot::Sender<()>, oneshot::Sender<()>),
+        release: oneshot::Receiver<()>,
+    ) {
+        let played = self.active_played_for_test().await;
+        let accounts = self.0.accounts.live();
+        let _owner = accounts.first().expect("a live account").owner.lock().await;
+        let _ = locked.send(());
+        while !played.progress.disowned.load(std::sync::atomic::Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let _ = disowned.send(());
+        let _ = release.await;
+    }
+
     pub(crate) async fn last_message_for_test(&self) -> Option<u8> {
         self.only_online_link().await.last_message()
     }

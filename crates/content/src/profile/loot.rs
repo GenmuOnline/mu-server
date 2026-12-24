@@ -69,17 +69,23 @@ impl LootRule {
 }
 
 /// A catalog reload replaces the per-item periods only after all newly available variants pass validation.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LootRules {
     policy: LootPolicy,
     general: LootVariants,
     items: BTreeMap<ItemKey, LootVariants>,
+    zen: LootRule,
 }
 
 impl LootRules {
     pub(crate) fn reload_items(&mut self, catalog: &ItemCatalog) -> Result<(), ContentError> {
         self.items = self.policy.item_variants(catalog)?;
         Ok(())
+    }
+
+    /// Zen piles share the general access but never the equipment periods.
+    pub fn for_zen(&self) -> LootRule {
+        self.zen
     }
 
     /// Validate the instance against this generation's catalog first; item periods override Excellent, then general.
@@ -93,7 +99,7 @@ impl LootRules {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct LootVariants {
     ordinary: LootRule,
     excellent: LootRule,
@@ -106,6 +112,7 @@ pub(crate) struct LootLayer {
     priority_seconds: Option<Spanned<u64>>,
     lifetime_seconds: Option<Spanned<u64>>,
     excellent: Option<Table<PeriodLayer>>,
+    zen: Option<Table<PeriodLayer>>,
     #[serde(default)]
     items: BTreeMap<String, Spanned<Table<PeriodLayer>>>,
 }
@@ -123,6 +130,7 @@ pub(super) struct LootDraft {
     general: PeriodDraft,
     excellent: PeriodDraft,
     items: BTreeMap<ItemKey, PeriodDraft>,
+    zen: PeriodDraft,
 }
 
 impl Default for LootDraft {
@@ -133,17 +141,18 @@ impl Default for LootDraft {
             general: PeriodDraft::default(),
             excellent: PeriodDraft::default(),
             items: BTreeMap::new(),
+            zen: PeriodDraft::default(),
         }
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct PeriodDraft {
     priority: Option<Setting<u64>>,
     lifetime: Option<Setting<u64>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct LootPolicy {
     access: Setting<LootAccess>,
     priority: Setting<u64>,
@@ -152,7 +161,7 @@ struct LootPolicy {
     items: BTreeMap<ItemKey, PeriodDraft>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Setting<T> {
     value: T,
     path: PathBuf,
@@ -208,6 +217,9 @@ impl LootDraft {
         if let Some(Table(excellent)) = layer.excellent {
             self.excellent.apply(self.now, source, "loot.excellent", excellent)?;
         }
+        if let Some(Table(zen)) = layer.zen {
+            self.zen.apply(self.now, source, "loot.zen", zen)?;
+        }
         for (key, periods) in layer.items {
             let shown = crate::escape_controls(&key);
             let field = format!("loot.items.{shown}");
@@ -242,8 +254,29 @@ impl LootDraft {
             excellent: ordinary.with(&policy.excellent).with_access(&policy.access)?,
         };
         let items = policy.item_variants(catalog)?;
-        Ok(LootRules { policy, general, items })
+        let zen = resolve_zen(self.zen, profile, &policy.access)?;
+        Ok(LootRules {
+            policy,
+            general,
+            items,
+            zen,
+        })
     }
+}
+
+// A Zen pile must declare both periods, so it cannot silently last as long as equipment.
+fn resolve_zen(draft: PeriodDraft, profile: &Source, access: &Setting<LootAccess>) -> Result<LootRule, ContentError> {
+    let priority = draft
+        .priority
+        .ok_or_else(|| missing(profile, "loot.zen.priority_seconds"))?;
+    let lifetime = draft
+        .lifetime
+        .ok_or_else(|| missing(profile, "loot.zen.lifetime_seconds"))?;
+    Periods {
+        priority: &priority,
+        lifetime: &lifetime,
+    }
+    .with_access(access)
 }
 
 impl LootPolicy {

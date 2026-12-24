@@ -8,9 +8,11 @@ use thiserror::Error;
 mod area;
 mod cast;
 mod combat;
+mod experience;
 mod hunting;
 mod kills;
 mod monsters;
+mod stats;
 mod summons;
 mod support;
 mod teleport;
@@ -20,14 +22,17 @@ mod wandering;
 use crate::view::Grid;
 use crate::walk::Walk;
 use crate::{
-    Buffs, Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate,
+    Buffs, Cell, Dice, Direction, Fact, GroundClaim, GroundIdentity, GroundIndex, GroundSighting, Path, Sighting,
+    Terrain, VisibilityUpdate,
 };
 pub use area::{AreaBlow, AreaCast, AreaList, AreaOutcome};
 pub use cast::{Cast, CastOutcome, CastRefusal, Caster};
 pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
+pub use experience::{ExperienceAnswer, ExperienceWaiting, Settlement};
 pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
+pub use stats::{Stat, StatAdded, StatRefusal, Stats};
 pub use summons::{SummonBlow, SummonOrder, SummonOutcome, SummonRefusal};
 pub use support::{Aid, SupportCast, SupportRefusal};
 pub use teleport::{TeleportOrder, TeleportRefusal};
@@ -47,7 +52,7 @@ pub struct GroundDropReservation {
     /// Unique reservation ticket.
     pub ticket: u64,
     /// Stable item identity.
-    pub item: u128,
+    pub item: GroundIdentity,
 }
 
 /// A pending pickup of an exact ground placement.
@@ -60,17 +65,17 @@ pub struct GroundPickupReservation {
     /// Unique reservation ticket.
     pub ticket: u64,
     /// Stable item identity.
-    pub item: u128,
+    pub item: GroundIdentity,
     /// Cell at which the item was reserved.
     pub cell: Cell,
 }
 
 /// Identifies a character class.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ClassKey(pub String);
 
 /// Terrain and movement settings owned by a map.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct MapRules {
     /// Cell attributes.
     pub terrain: Terrain,
@@ -87,6 +92,32 @@ pub struct MapRules {
 new_key_type! {
     /// Identifies a player until they leave the world.
     pub struct PlayerId;
+}
+
+/// Where a drop of a monster landed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PlacedLoot {
+    /// Map-local wire key.
+    pub key: u16,
+    /// Names the drop to whoever holds what it is.
+    pub identity: GroundIdentity,
+}
+
+/// Why a drop of a monster was not left.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+pub enum LootRefusal {
+    /// The cell is outside any floor that can be walked on.
+    #[error("the cell cannot hold anything")]
+    Blocked,
+    /// The floor of the map holds all it can.
+    #[error("the floor of the map is full")]
+    Full,
+    /// The drop named a map the world does not run.
+    #[error("the world has no such map")]
+    UnknownMap,
+    /// Every identity a drop can take has been used.
+    #[error("no identity is left for another drop")]
+    Exhausted,
 }
 
 /// The state of a player entering the world.
@@ -156,6 +187,10 @@ pub struct World {
     lifecycle: crate::LifecycleRules,
     kill_rates: KillRates,
     confirmed_kills: u64,
+    /// Numbers the loot, so its identity never repeats until restart.
+    next_loot: u64,
+    experience: Option<experience::Ledger>,
+    maximum_stat_value: Option<u16>,
 }
 
 impl World {
@@ -182,6 +217,9 @@ impl World {
             lifecycle,
             kill_rates: KillRates::NEUTRAL,
             confirmed_kills: 0,
+            next_loot: 0,
+            experience: None,
+            maximum_stat_value: None,
         }
     }
 
@@ -235,7 +273,9 @@ impl World {
 
     /// Sets the per-map ground capacity while all maps are empty.
     pub fn set_ground_capacity(&mut self, capacity: u16) -> bool {
-        if GroundIndex::<u128>::new(capacity).is_none() || self.maps.values().any(|map| !map.ground.is_empty()) {
+        if GroundIndex::<GroundIdentity>::new(capacity).is_none()
+            || self.maps.values().any(|map| !map.ground.is_empty())
+        {
             return false;
         }
         for map in self.maps.values_mut() {
@@ -281,6 +321,8 @@ impl World {
                 last_swing: None,
                 area: None,
                 buffs: Buffs::default(),
+                progress: None,
+                stats: None,
             },
             facts,
         );
@@ -354,6 +396,7 @@ impl World {
             self.decide_monsters(now, dice, facts);
         }
         self.respawn_monsters(now, dice, facts);
+        self.expire_experience(now, facts);
     }
 
     fn advance_players(&mut self, until: Duration, facts: &mut Vec<Fact>) {
@@ -423,6 +466,7 @@ impl World {
         if !target.rules.terrain.can_walk(cell) {
             return None;
         }
+        let item = GroundIdentity::Stored(item);
         let (key, ticket) = target.ground.reserve_drop(item, cell)?;
         Some(GroundDropReservation { map, key, ticket, item })
     }
@@ -453,8 +497,45 @@ impl World {
         })
     }
 
+    /// Leaves what a monster dropped, seen at once; it never displaces what is already there.
+    pub fn place_loot(
+        &mut self,
+        map: MapNumber,
+        cell: Cell,
+        claim: GroundClaim,
+        facts: &mut Vec<Fact>,
+    ) -> Result<PlacedLoot, LootRefusal> {
+        let target = self.maps.get_mut(&map).ok_or(LootRefusal::UnknownMap)?;
+        if !target.rules.terrain.can_walk(cell) {
+            return Err(LootRefusal::Blocked);
+        }
+        let serial = self.next_loot.checked_add(1).ok_or(LootRefusal::Exhausted)?;
+        let identity = GroundIdentity::Loot(serial);
+        let key = target.ground.place(identity, cell, claim).ok_or(LootRefusal::Full)?;
+        self.next_loot = serial;
+        target.ground_changed(cell, Some(key), facts);
+        Ok(PlacedLoot { key, identity })
+    }
+
+    /// Removes the loot whose life is over and tells whoever saw it.
+    pub fn expire_loot(&mut self, now: Duration, facts: &mut Vec<Fact>) -> Vec<GroundIdentity> {
+        let mut gone = Vec::new();
+        for map in self.maps.values_mut() {
+            for (cell, identity) in map.ground.expire(now) {
+                map.ground_changed(cell, None, facts);
+                gone.push(identity);
+            }
+        }
+        gone
+    }
+
     /// Reserves a visible item within pickup distance of the last reached cell.
-    pub fn reserve_ground_pickup(&mut self, player: PlayerId, key: u16) -> Option<GroundPickupReservation> {
+    pub fn reserve_ground_pickup(
+        &mut self,
+        player: PlayerId,
+        key: u16,
+        now: Duration,
+    ) -> Option<GroundPickupReservation> {
         let (map, at) = self.where_is(player)?;
         let target = self.maps.get_mut(&map)?;
         if !target.players[player].view.contains(Subject::Ground(key)) {
@@ -462,6 +543,9 @@ impl World {
         }
         let (cell, _) = target.ground.get(key)?;
         if !at.within(cell, 2) || !at.within(cell, target.rules.view_cells) {
+            return None;
+        }
+        if target.ground.claim(key).is_some_and(|claim| !claim.allows(player, now)) {
             return None;
         }
         let (item, cell, ticket) = target.ground.reserve_pickup(key)?;
@@ -511,6 +595,12 @@ impl World {
         true
     }
 
+    /// The class the player entered with.
+    pub fn class_of(&self, player: PlayerId) -> Option<&ClassKey> {
+        let map = self.maps.get(self.player_maps.get(player)?)?;
+        Some(&map.players.get(player)?.class)
+    }
+
     /// The direction in which a player is facing.
     pub fn facing(&self, player: PlayerId) -> Option<Direction> {
         let map = self.maps.get(self.player_maps.get(player)?)?;
@@ -549,6 +639,8 @@ struct Player {
     /// The announcement whose lists of targets still count.
     area: Option<area::AreaWindow>,
     buffs: Buffs,
+    progress: Option<crate::experience::Progress>,
+    stats: Option<Stats>,
 }
 
 struct Map {
@@ -557,7 +649,7 @@ struct Map {
     players: SparseSecondaryMap<PlayerId, Player, BuildHasherDefault<DefaultHasher>>,
     grid: Grid<PlayerId>,
     monster_grid: Grid<u16>,
-    ground: GroundIndex<u128>,
+    ground: GroundIndex<GroundIdentity>,
     npcs: BTreeMap<u16, (Cell, u8)>,
     monsters: BTreeMap<u16, MonsterSighting>,
     /// Players who have each monster on screen; the inverse list is too short to tell.

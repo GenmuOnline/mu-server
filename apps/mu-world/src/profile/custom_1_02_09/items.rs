@@ -43,6 +43,14 @@ pub fn inventory_bytes(item: Item<'_>) -> Result<[u8; 7], ItemWireError> {
     Ok(expand_inventory(legacy_item_bytes(item)?, LiveItemFlags::new(0)))
 }
 
+/// The floor entry of a pile of Zen: the amount takes the place of level, durability and position.
+pub fn zen_floor_bytes(amount: u32) -> [u8; 7] {
+    // The client reads 24 bits: a larger pile shows that much and still pays what it holds.
+    let [_, high, middle, low] = amount.min(0x00ff_ffff).to_be_bytes();
+    // Item 15 of group 14.
+    [0xcf, high, middle, 0x80, low, 0, 0]
+}
+
 fn legacy_item_bytes(item: Item<'_>) -> Result<[u8; 4], ItemWireError> {
     item.definition.validate_instance(item.instance)?;
     let client = item.definition.client;

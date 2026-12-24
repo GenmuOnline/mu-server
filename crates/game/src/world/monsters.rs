@@ -87,6 +87,8 @@ pub(super) struct Monster {
     pub(super) map: MapNumber,
     pub(super) index: u16,
     pub(super) number: u16,
+    /// Level of the species in the boot catalog.
+    pub(super) level: u16,
     pub(super) life: Life,
     pub(super) defender: Defender,
     // Only the wear of a staff reads it.
@@ -227,6 +229,7 @@ impl World {
             map: birth.spawn.map,
             index: birth.index,
             number: birth.kind.number,
+            level: birth.kind.level,
             life: Life::full(birth.spawn.life(birth.kind)),
             defender: defender(birth.kind),
             magic_defense: birth.kind.magic_defense,

@@ -12,7 +12,7 @@ use crate::presence::{Played, Presence, database_deadline};
 /// What every retry of one exit shares.
 #[derive(Default)]
 pub(super) struct ExitState {
-    /// The first final state of the character, which every retry writes.
+    /// The first final state; until a write closes the stay, only its experience still grows.
     frozen: Option<Sample>,
     /// A trip payment whose outcome is unknown.
     trip: Option<PaidTravel>,
@@ -31,6 +31,19 @@ enum Debt {
     GivenUp,
 }
 
+impl Sample {
+    /// Adopts the experience granted since this state was taken, with the level and points it brought.
+    fn gain(&mut self, later: Sample) {
+        let (Some(kept), Some(condition)) = (self.condition.as_mut(), later.condition) else {
+            return;
+        };
+        if condition.experience >= kept.experience {
+            kept.experience = condition.experience;
+            self.growth = later.growth;
+        }
+    }
+}
+
 /// A trip that could not be shown to the traveler.
 pub(super) enum Unshown {
     Paid(CharacterPosition),
@@ -39,7 +52,11 @@ pub(super) enum Unshown {
 
 impl ExitState {
     pub(super) fn freeze(&mut self, taken: Option<Sample>) -> Option<Sample> {
-        self.frozen = self.frozen.or(taken);
+        match (&mut self.frozen, taken) {
+            (Some(frozen), Some(later)) => frozen.gain(later),
+            (None, taken) => self.frozen = taken,
+            (Some(_), None) => {}
+        }
         self.frozen
     }
 
@@ -184,6 +201,7 @@ impl Presence {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use storage::CharacterCondition;
 
     fn at(map_number: u8) -> CharacterPosition {
         CharacterPosition {
@@ -198,6 +216,7 @@ mod tests {
         Some(Sample {
             position: at(map_number),
             condition: None,
+            growth: None,
         })
     }
 
@@ -212,6 +231,28 @@ mod tests {
         state.freeze(sample(2));
         state.freeze(None);
         assert_eq!(map(&state), Some(1));
+    }
+
+    fn grown(experience: u64, health: f32) -> Option<Sample> {
+        Some(Sample {
+            position: at(0),
+            condition: Some(CharacterCondition {
+                experience: Some(experience),
+                health,
+                mana: 1.0,
+            }),
+            growth: None,
+        })
+    }
+
+    #[test]
+    fn a_retry_of_an_exit_keeps_the_experience_granted_meanwhile() {
+        let mut state = ExitState::default();
+        state.freeze(grown(100, 50.0));
+        state.freeze(grown(124, 60.0));
+        state.freeze(grown(90, 70.0));
+        let condition = state.frozen.and_then(|sample| sample.condition).expect("frozen");
+        assert_eq!((condition.experience, condition.health), (Some(124), 50.0));
     }
 
     #[test]

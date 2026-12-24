@@ -1,3 +1,4 @@
+use crate::luau_module::Scripts;
 use std::cell::{Cell as Shared, RefCell};
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
@@ -111,8 +112,8 @@ impl Wallet for Scripted {
         self.earlier.set(None);
     }
 
-    fn standing(&self) -> (u16, Reputation) {
-        (10, Reputation::Commoner)
+    fn reputation(&self) -> Reputation {
+        Reputation::Commoner
     }
 
     fn balance(&self) -> Option<u64> {
@@ -203,10 +204,14 @@ fn tiers(percent: u8) -> LevelTiers {
 
 /// Without a script, a death takes these shares of the backpack and of the main vault.
 fn session_taking(carried: u8, main_vault: u8) -> DeathSession {
+    session_over(tiers(carried), tiers(main_vault))
+}
+
+fn session_over(zen: LevelTiers, main_vault_zen: LevelTiers) -> DeathSession {
     let rank = RankPenalty {
         experience: LevelTiers::default(),
-        zen: tiers(carried),
-        main_vault_zen: tiers(main_vault),
+        zen,
+        main_vault_zen,
         item_drop: None,
     };
     let rules = DeathRules {
@@ -218,7 +223,7 @@ fn session_taking(carried: u8, main_vault: u8) -> DeathSession {
         ranks: std::array::from_fn(|_| rank.clone()),
     };
     let handle = DeathHandle::new(Arc::new(rules), Arc::new(|| None), 0);
-    let zen_rule = DeathZen::prepare(None, None, 3).unwrap();
+    let zen_rule = DeathZen::prepare(None, &Scripts::of(std::path::Path::new("")), None, 3).unwrap();
     DeathSession::new(handle, Arc::new(zen_rule))
 }
 
@@ -232,6 +237,7 @@ fn die(session: &DeathSession, serial: u64, cause: DeathCause) {
         cause,
         map: MapNumber(0),
         cell: Cell { x: 1, y: 1 },
+        level: 10,
     });
 }
 
@@ -246,6 +252,26 @@ fn dead() -> (DeathSession, Ledger) {
 
 fn both() -> Balances {
     ((1000, 900), vec![(0, 500, 495)])
+}
+
+#[tokio::test]
+async fn a_level_reached_before_the_charge_does_not_change_the_losses() {
+    let tier = |from_level, percent| LevelTier { from_level, percent };
+    let zen = LevelTiers::new(vec![tier(1, 10), tier(100, 50)]).unwrap();
+    for (level, left) in [(99, 900), (100, 500)] {
+        let session = session_over(zen.clone(), LevelTiers::default());
+        session.handle.inbox.push(DeathFacts {
+            serial: 1,
+            cause: DeathCause::Monster,
+            map: MapNumber(0),
+            cell: Cell { x: 1, y: 1 },
+            level,
+        });
+        let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
+        round(&session, &mut Ledger::new(), &wallet).await;
+        let carried: Vec<_> = wallet.sent.borrow().iter().map(|sent| sent.carried).collect();
+        assert_eq!(carried, [(1000, left)], "died at level {level}");
+    }
 }
 
 #[tokio::test]
@@ -505,7 +531,7 @@ async fn two_deaths_are_two_charges_in_order() {
 
 #[cfg(feature = "obfuscation")]
 impl super::Presence {
-    async fn active_played_for_test(&self) -> Arc<super::Played> {
+    pub(in crate::presence) async fn active_played_for_test(&self) -> Arc<super::Played> {
         let accounts = self.0.accounts.live();
         let [account] = accounts.as_slice() else {
             panic!("expected one active account");
@@ -565,7 +591,7 @@ impl super::Presence {
         Ok([first, second])
     }
 
-    async fn rotate_token_for_test(
+    pub(in crate::presence) async fn rotate_token_for_test(
         &self,
         account: storage::AccountId,
     ) -> Result<storage::SessionToken, Box<dyn std::error::Error>> {

@@ -10,6 +10,7 @@ use storage::AccountId;
 use tracing::{info, warn};
 
 use crate::config::MoveConfig;
+use crate::luau_module::Scripts;
 use crate::presence::PresenceSession;
 use crate::world_thread::{ConnectionIdentity, WorldHandle};
 
@@ -17,6 +18,12 @@ mod execute;
 mod request;
 mod roles;
 mod rules;
+mod startup;
+
+/// The bytes of a permissions file that parses.
+pub(crate) fn checked_roles(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    roles::Roles::checked_file(path)
+}
 
 use execute::Outcome;
 use request::{MoveRequest, StaffRequest};
@@ -67,12 +74,18 @@ struct MoveAudit {
 }
 
 impl MoveService {
-    pub(crate) fn prepare(config: &MoveConfig, generation: &Generation, world_id: u16) -> Result<Option<Self>, String> {
+    pub(crate) fn prepare(
+        config: &MoveConfig,
+        scripts: &Scripts,
+        generation: &Generation,
+        world_id: u16,
+    ) -> Result<Option<Self>, String> {
         if !config.travel.enabled && !config.staff.enabled {
             return Ok(None);
         }
         let rules = Arc::new(MoveRules::prepare(
             config,
+            scripts,
             &generation.maps,
             &generation.map_keys,
             &generation.classes,
@@ -83,11 +96,20 @@ impl MoveService {
             .filter(|class| class.command != 0 || class.bp_weights[4] != 0)
             .map(|class| class.key.0.clone())
             .collect();
-        Ok(Some(Self {
+        let service = Self {
             rules,
             world_id,
             command_classes,
-        }))
+        };
+        service.try_filter(generation)?;
+        Ok(Some(service))
+    }
+
+    /// Permissions only change with a restart, even when the filter is replaced.
+    pub(crate) fn keep_staff_of(&mut self, started: &Self) {
+        if let Some(rules) = Arc::get_mut(&mut self.rules) {
+            rules.staff.clone_from(&started.rules.staff);
+        }
     }
 
     pub(crate) async fn chat(&self, world: &WorldHandle, presence: &PresenceSession, command: ChatCommand<'_>) -> Flow {

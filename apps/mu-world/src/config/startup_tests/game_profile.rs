@@ -40,7 +40,8 @@ fn partial_profile_and_world_keep_unmodified_generation_rates_and_periods() {
         &format!(
             "{MANIFEST}rewards.experience.monster_multiplier = 7.0\n\
              [rewards.loot.monsters]\ncommon_chance_multiplier = 0.25\nzen_amount_multiplier = 3.5\n\
-             [loot]\naccess = 'individual'\npriority_seconds = 12\nlifetime_seconds = 80"
+             [loot]\naccess = 'individual'\npriority_seconds = 12\nlifetime_seconds = 80\n\
+             [loot.zen]\npriority_seconds = 0\nlifetime_seconds = 30"
         ),
     );
     scratch.write(
@@ -825,6 +826,12 @@ fn periods(generation: &Generation, key: &str, excellent: bool) -> (LootAccess, 
     let item = item(key, excellent);
     generation.items().validate_instance(&item).expect("valid weapon");
     let rule = generation.game_rules().loot.for_item(&item);
+    (rule.access(), rule.priority(), rule.lifetime())
+}
+
+fn zen(config: &Config) -> (LootAccess, Duration, Duration) {
+    let generation = config.load_generation().expect("valid periods");
+    let rule = generation.game_rules().loot.for_zen();
     (rule.access(), rule.priority(), rule.lifetime())
 }
 

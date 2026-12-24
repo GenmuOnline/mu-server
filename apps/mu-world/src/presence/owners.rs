@@ -88,6 +88,13 @@ pub(super) struct Played {
     pub(super) settings: CachedSettings,
 }
 
+impl Played {
+    /// The character as loaded, with the level and free points it has now.
+    pub(super) fn character_now(&self) -> StoredCharacter {
+        self.inventory.live.current(&self.character)
+    }
+}
+
 #[derive(Clone)]
 pub(super) enum CachedSettings {
     Known(Option<Packet>),

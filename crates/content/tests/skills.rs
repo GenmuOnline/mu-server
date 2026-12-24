@@ -17,7 +17,7 @@ fn season_one() -> PathBuf {
 }
 
 fn season() -> Result<Generation, ContentError> {
-    load_for_database(&season_one(), "repack-1.02i", None, None)
+    load_for_database(&season_one(), "repack-1.02i", None, None).map(|server| server.generation)
 }
 
 fn copy(from: &Path, to: &Path) -> io::Result<()> {
@@ -247,7 +247,9 @@ fn the_support_skills_have_the_numbers_of_the_evidence() {
 
 #[test]
 fn an_elf_has_a_skill_for_each_species_she_summons() {
-    let season = load_for_world(&season_one(), "repack-1.02i", None, None).unwrap();
+    let season = load_for_world(&season_one(), "repack-1.02i", None, None)
+        .unwrap()
+        .generation;
     // Number, species, mana and required energy (F88) of the 1.02i table; none costs AG.
     let rows = [
         (30, "summon_goblin", 26, 50, 300),
@@ -486,7 +488,9 @@ const EVOLVED_ELF: &str = "{ key = \"fairy_elf\", promoted = true }";
 #[test]
 fn a_skill_of_the_evolved_class_is_out_of_reach_of_the_base_class() {
     let directory = changed("skills.toml", |text| text.replace(ELF, EVOLVED_ELF)).unwrap();
-    let season = load_for_database(directory.path(), "repack-1.02i", None, None).unwrap();
+    let season = load_for_database(directory.path(), "repack-1.02i", None, None)
+        .unwrap()
+        .generation;
 
     let triple_shot = season.skills().get("triple_shot").unwrap();
 
@@ -592,7 +596,9 @@ fn a_generation_without_a_teleport_skill_loads() {
         text.replace("effect = { teleport = { reach = 8 } }", "effect = \"targeted\"")
     })
     .unwrap();
-    let loaded = load_for_database(directory.path(), "repack-1.02i", None, None).unwrap();
+    let loaded = load_for_database(directory.path(), "repack-1.02i", None, None)
+        .unwrap()
+        .generation;
     assert!(loaded.skills().teleport().is_none());
 }
 

@@ -3,17 +3,20 @@
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
 use std::collections::BTreeMap;
-use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
+use game::experience::{Progress, Recipient};
 use game::items::ClassRequirement;
 use game::recovery::{Amount, Shortage, Vitals};
 use game::skills::{AreaLimits, Restored, SkillBook, SkillCatalog, SkillEffect, SkillKey, SkillKind, SkillPlace};
 use game::{
     AreaCast, Arrival, AttackJudges, AttackOrder, AttackRefusal, Attacker, Attribute, Cast, CastRefusal, Caster, Cell,
-    ClassKey, CountedHands, DamageRange, Dice, Direction, Fact, Location, MapNumber, MapRules, MonsterId, MonsterKind,
-    MonsterRules, MonsterSighting, MonsterTarget, Pace, PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing,
-    Substitutions, SummonBlow, SummonOrder, SummonOutcome, SummonRefusal, SummonRules, SwingPace, Terrain, World,
+    ClassKey, CountedHands, DamageRange, Dice, Direction, ExperienceAnswer, ExperienceProposal, ExperienceShare,
+    ExperienceWaiting, Fact, Kill, LevelPoints, Location, MapNumber, MapRules, MonsterId, MonsterKind, MonsterRules,
+    MonsterSighting, MonsterTarget, Pace, PhysicalDamage, PlayerId, PointTier, ProgressionRules, ShareMode, Spawn,
+    SpawnFacing, Substitutions, SummonBlow, SummonOrder, SummonOutcome, SummonRefusal, SummonRules, SwingPace, Terrain,
+    World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -976,6 +979,90 @@ fn a_summons_kill_belongs_to_its_elf() {
     assert_eq!(kill.top_damager, Some(arena.elf));
     let paid: Vec<_> = kill.contributions.iter().map(|one| one.player).collect();
     assert_eq!(paid, [arena.elf]);
+}
+
+/// The elf starts at level one in a world with progression rules, beside a wild monster too weak to stop the summon.
+fn leveling_arena() -> Arena {
+    let mut kinds = species();
+    let wild = kinds.iter_mut().find(|kind| kind.number == 0).expect("wild");
+    (wild.min_damage, wild.max_damage) = (1, 1);
+    let den = Den {
+        at: cell(98, 101),
+        count: 1,
+    };
+    let mut arena = Arena::new(&[], &[den], kinds);
+    let tiers = vec![PointTier {
+        from_level: 2,
+        points: 5,
+    }];
+    let points = LevelPoints::new(tiers).expect("ordered tiers");
+    let rules = ProgressionRules {
+        maximum_level: 400,
+        maximum_stat_value: 64_000,
+        stat_points: BTreeMap::from([(ClassKey("fairy_elf".into()), points)]),
+    };
+    let waiting = ExperienceWaiting {
+        capacity: NonZeroUsize::MIN,
+        wait: millis(200),
+    };
+    arena.world.set_progression_rules(rules, waiting);
+    let fresh = Progress {
+        level: 1,
+        experience: 0,
+        unspent_stat_points: 0,
+    };
+    assert!(arena.world.set_progress(arena.elf, fresh));
+    arena
+}
+
+/// Answers the death with a share of `base` for the elf alone.
+fn pay_elf(arena: &mut Arena, kill: &Kill, base: u64) {
+    let proposal = ExperienceProposal {
+        kill: kill.id,
+        shares: vec![ExperienceShare {
+            recipient: arena.elf,
+            base_experience: base,
+        }],
+        party_total: None,
+    };
+    let recipients = [Recipient {
+        player: arena.elf,
+        level: 1,
+        vip_bonus_percent: 0,
+    }];
+    let answer = ExperienceAnswer {
+        party: &[],
+        proposal: &proposal,
+        recipients: &recipients,
+    };
+    let settled = arena
+        .world
+        .apply_experience(kill, answer, millis(arena.now), &mut arena.facts);
+    assert!(settled.is_ok_and(|settled| settled.left.is_empty()));
+}
+
+#[test]
+fn a_summons_kill_pays_its_elf_experience_and_a_level() {
+    let mut arena = leveling_arena();
+    arena.call();
+    arena.fight_until(|arena| arena.facts.iter().any(|fact| matches!(fact, Fact::MonsterKilled(_))));
+    let kill = arena
+        .facts
+        .iter()
+        .find_map(|fact| match fact {
+            Fact::MonsterKilled(kill) => Some(kill.clone()),
+            _ => None,
+        })
+        .expect("a death");
+
+    pay_elf(&mut arena, &kill, 100);
+
+    let leveled = Progress {
+        level: 2,
+        experience: 100,
+        unspent_stat_points: 5,
+    };
+    assert_eq!(arena.world.progress(arena.elf), Some(leveled));
 }
 
 #[test]

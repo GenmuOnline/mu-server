@@ -1,0 +1,560 @@
+//! What a monster leaves, picked up over TCP and PostgreSQL.
+
+use std::net::SocketAddr;
+use std::num::NonZeroU32;
+use std::time::Duration;
+
+use game::items::{ItemInstance, ItemKey, OptionKind};
+use game::{Cell, MapNumber, PlacedLoot, PlayerId};
+use protocol::Packet;
+use sqlx::PgPool;
+use tokio::sync::watch;
+
+use super::super::Config;
+use super::reentry::select_knight;
+use super::wire::Wire;
+use super::{Server, Simulation, WAIT, example, login, receive, receive_code, send, start_with_admission};
+use crate::registry::Presence;
+use crate::world_thread::{LootDrop, LootGoods, ToWorld};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const PILE: Cell = Cell { x: 147, y: 145 };
+const PICK_UP: u8 = 0x22;
+const GONE: u8 = 0x21;
+/// Far past anything the server's own clock reaches during a test, so time stands where it is put.
+const APPEARS: u64 = 1_000_000;
+const REFUSED: [u8; 11] = [0xc3, 11, 0x22, 0xff, 0, 0, 0, 0, 0, 0, 0];
+/// A kris with luck and 20 of durability, as the backpack shows it.
+const KRIS: [u8; 7] = [0, 4, 20, 0, 0, 0, 0];
+
+#[sqlx::test]
+async fn picked_up_zen_is_added_once(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 1_000).await?;
+    let pile = world.zen(60_007, 0, 30).await?;
+
+    let balance = world.pick_up(pile).await?;
+    assert_eq!(balance, [0xc3, 9, 0x22, 0xfe, 0, 0, 0xee, 0x4f, 0]);
+    assert_eq!(zen(&pool, "Knight").await?, 61_007);
+
+    assert_eq!(world.pick_up(pile).await?, REFUSED);
+    assert_eq!(zen(&pool, "Knight").await?, 61_007);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_pile_lasts_thirty_seconds_on_the_floor(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    let first = world.zen(10, 0, 30).await?;
+    let second = world.zen(20, 0, 30).await?;
+
+    world.clock(APPEARS * 1_000 + 29_999)?;
+    world.pick_up(first).await?;
+    assert_eq!(zen(&pool, "Knight").await?, 10);
+
+    world.clock(APPEARS * 1_000 + 30_000)?;
+    let gone = receive_code(&mut world.knight, GONE).await;
+    assert_eq!(
+        gone.as_bytes()[4..],
+        [1, second.key.to_be_bytes()[0], second.key.to_be_bytes()[1]]
+    );
+    assert_eq!(world.pick_up(second).await?, REFUSED);
+    assert_eq!(zen(&pool, "Knight").await?, 10);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn the_zen_cap_refuses_the_whole_pile_and_keeps_it(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 1_999_999_999).await?;
+    let mut other = world.second_player(&pool, 1_999_999_990).await?;
+    let pile = world.zen(10, 0, 30).await?;
+
+    assert_eq!(world.pick_up(pile).await?, REFUSED);
+    assert_eq!(zen(&pool, "Knight").await?, 1_999_999_999);
+
+    pick_up(&mut other, pile).await?;
+    assert_eq!(zen(&pool, "Squire").await?, 2_000_000_000);
+    drop(other);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_pile_refused_by_the_cap_still_expires_on_time(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 1_999_999_999).await?;
+    let pile = world.zen(10, 0, 30).await?;
+
+    world.clock(APPEARS * 1_000 + 29_999)?;
+    assert_eq!(world.pick_up(pile).await?, REFUSED);
+    world.expires_exactly_at(pile, APPEARS * 1_000 + 30_000).await?;
+    assert_eq!(zen(&pool, "Knight").await?, 1_999_999_999);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn large_piles_show_the_client_maximum(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    world.zen(60_007, 0, 30).await?;
+    assert_eq!(world.drawn(), [0xcf, 0x00, 0xea, 0x80, 0x67, 0x00, 0x00]);
+
+    let pile = world.zen(16_777_216, 0, 30).await?;
+    assert_eq!(world.drawn(), [0xcf, 0xff, 0xff, 0x80, 0xff, 0x00, 0x00]);
+    world.pick_up(pile).await?;
+    assert_eq!(zen(&pool, "Knight").await?, 16_777_216);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_picked_up_item_is_saved_with_its_options(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    let loot = world.kris(None).await?;
+
+    let reply = world.pick_up(loot).await?;
+    assert_eq!(reply[..4], [0xc3, 11, 0x22, 12]);
+    assert_eq!(reply[4..], KRIS);
+    let saved: (String, i16, i64) = sqlx::query_as(
+        "SELECT definition, slot, (SELECT count(*) FROM item_options WHERE item_id = items.id) FROM items WHERE definition = 'kris'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(saved, ("kris".to_owned(), 0, 1));
+    assert_eq!(world.pick_up(loot).await?, REFUSED);
+    assert_eq!(krises(&pool).await?, 1);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_full_backpack_leaves_the_item_on_the_floor(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start_carrying(&pool, 64).await?;
+    let mut other = world.second_player(&pool, 0).await?;
+    let loot = world.kris(None).await?;
+
+    assert_eq!(world.pick_up(loot).await?, REFUSED);
+    assert_eq!(krises(&pool).await?, 0);
+
+    assert_eq!(pick_up(&mut other, loot).await?[3], 12);
+    drop(other);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn an_item_refused_by_a_full_backpack_still_expires_on_time(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start_carrying(&pool, 64).await?;
+    let loot = world.kris(None).await?;
+
+    world.clock(APPEARS * 1_000 + 59_999)?;
+    assert_eq!(world.pick_up(loot).await?, REFUSED);
+    world.expires_exactly_at(loot, APPEARS * 1_000 + 60_000).await?;
+    assert_eq!(krises(&pool).await?, 0);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn two_players_asking_at_once_get_one_item(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    let mut other = world.second_player(&pool, 0).await?;
+    for round in 1..=4 {
+        let loot = world.kris(None).await?;
+        let (first, second) = (request(loot)?, request(loot)?);
+        tokio::join!(send(&mut world.knight, first), send(&mut other, second));
+        let knight = receive_code(&mut world.knight, PICK_UP).await.as_bytes()[3];
+        let squire = receive_code(&mut other, PICK_UP).await.as_bytes()[3];
+
+        assert!((knight == 0xff) != (squire == 0xff), "{knight} and {squire}");
+        assert_eq!(krises(&pool).await?, round);
+    }
+    drop(other);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_reserved_drop_outlives_its_deadline_and_goes_once(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    let mut other = world.second_player(&pool, 0).await?;
+    slow_insert(&pool).await?;
+    let loot = world.kris(None).await?;
+    receive_code(&mut other, 0x20).await;
+
+    world.clock(APPEARS * 1_000 + 59_999)?;
+    send(&mut world.knight, request(loot)?).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    world.clock(APPEARS * 1_000 + 61_000)?;
+    let reserved = removals(&mut other, loot, Duration::from_secs(3)).await;
+    let asked = pick_up(&mut other, loot).await?;
+    let committed = removals(&mut other, loot, Duration::from_secs(10)).await;
+    world.clock(APPEARS * 1_000 + 62_000)?;
+    let later = removals(&mut other, loot, Duration::from_secs(1)).await;
+
+    assert_eq!((reserved, committed, later), (0, 1, 0));
+    assert_eq!(asked, REFUSED);
+    assert_eq!(krises(&pool).await?, 1);
+    drop(other);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn zen_picked_up_while_dying_is_added_before_the_death_is_charged(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 10_000).await?;
+    slow_balance(&pool).await?;
+    let pile = world.zen(500, 0, 30).await?;
+    let death = world.server.presence.active_death_for_test().await;
+
+    send(&mut world.knight, request(pile)?).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    death.die_for_test();
+
+    assert_eq!(next_balance(&pool, 10_000).await?, 10_500);
+    assert_eq!(next_balance(&pool, 10_500).await?, 10_395);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn only_the_owner_takes_it_during_the_priority_even_after_reconnecting(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    let mut other = world.second_player(&pool, 0).await?;
+    let owner = world.player("Knight").await?;
+    let loot = world.kris(Some(owner)).await?;
+
+    world.clock(APPEARS * 1_000 + 25_000)?;
+    assert_eq!(pick_up(&mut other, loot).await?, REFUSED);
+    world.reconnect().await?;
+    assert_eq!(world.pick_up(loot).await?[3], 12);
+    drop(other);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_write_that_fails_before_committing_leaves_no_item_and_the_drop_on_the_floor(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_item() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN RAISE EXCEPTION 'no new items'; END $$;
+         CREATE TRIGGER refuse_item BEFORE INSERT ON items FOR EACH ROW EXECUTE FUNCTION refuse_item();",
+    )
+    .execute(&pool)
+    .await?;
+    let loot = world.kris(None).await?;
+
+    assert_eq!(world.pick_up(loot).await?, REFUSED);
+    assert_eq!(krises(&pool).await?, 0);
+
+    sqlx::query("DROP TRIGGER refuse_item ON items").execute(&pool).await?;
+    assert_eq!(world.pick_up(loot).await?[3], 12);
+    assert_eq!(krises(&pool).await?, 1);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_late_commit_keeps_the_drop_reserved_and_saves_one_item(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.database.acquire_seconds = 2.try_into()?;
+    config.registry.renew_seconds = 1.try_into()?;
+    let mut world = TestWorld::start_with(&pool, config, 0).await?;
+    let mut other = world.second_player(&pool, 0).await?;
+    slow_insert(&pool).await?;
+    let loot = world.kris(None).await?;
+
+    send(&mut world.knight, request(loot)?).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(pick_up(&mut other, loot).await?, REFUSED);
+    tokio::time::timeout(Duration::from_secs(40), receive_code(&mut other, GONE)).await?;
+
+    assert_eq!(krises(&pool).await?, 1);
+    drop(other);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn zen_spent_meanwhile_refuses_the_pickup_and_keeps_the_pile(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 100).await?;
+    let mut other = world.second_player(&pool, 0).await?;
+    let pile = world.zen(10, 0, 30).await?;
+    sqlx::query("UPDATE characters SET zen = 40 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await?;
+
+    send(&mut world.knight, request(pile)?).await;
+    while tokio::time::timeout(WAIT, world.knight.next()).await??.is_some() {}
+    assert_eq!(zen(&pool, "Knight").await?, 40);
+
+    pick_up(&mut other, pile).await?;
+    assert_eq!(zen(&pool, "Squire").await?, 10);
+    drop(other);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_disconnect_during_a_pickup_saves_the_item_once_and_removes_the_drop(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    let mut other = world.second_player(&pool, 0).await?;
+    slow_insert(&pool).await?;
+    let loot = world.kris(None).await?;
+    receive_code(&mut other, 0x20).await;
+
+    send(&mut world.knight, request(loot)?).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    drop(std::mem::replace(
+        &mut world.knight,
+        Wire::connect(world.address, true, None).await?,
+    ));
+    tokio::time::timeout(Duration::from_secs(40), receive_code(&mut other, GONE)).await?;
+
+    assert_eq!(krises(&pool).await?, 1);
+    drop(other);
+    world.stop().await;
+    Ok(())
+}
+
+// The item is written, but its commit answers long after the request.
+async fn slow_insert(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(
+        "CREATE FUNCTION slow_item() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN PERFORM pg_sleep(8); RETURN NULL; END $$;
+         CREATE CONSTRAINT TRIGGER slow_item AFTER INSERT ON items DEFERRABLE INITIALLY DEFERRED
+           FOR EACH ROW EXECUTE FUNCTION slow_item();",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+// The balance is written, but its commit answers long after the request.
+async fn slow_balance(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(
+        "CREATE FUNCTION slow_zen() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN PERFORM pg_sleep(8); RETURN NULL; END $$;
+         CREATE CONSTRAINT TRIGGER slow_zen AFTER UPDATE OF zen ON characters DEFERRABLE INITIALLY DEFERRED
+           FOR EACH ROW EXECUTE FUNCTION slow_zen();",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// The knight's next balance after `from`.
+async fn next_balance(pool: &PgPool, from: i64) -> TestResult<i64> {
+    let changed = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let balance = zen(pool, "Knight").await?;
+            if balance != from {
+                return Ok::<_, sqlx::Error>(balance);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    Ok(changed.await??)
+}
+
+/// How many times the removal of this drop is told during `span`.
+async fn removals(client: &mut Wire, loot: PlacedLoot, span: Duration) -> usize {
+    let end = tokio::time::Instant::now() + span;
+    let key = loot.key.to_be_bytes();
+    let mut told = 0;
+    while let Ok(Ok(Some(packet))) = tokio::time::timeout_at(end, client.next()).await {
+        if packet.code() == GONE {
+            told += packet.as_bytes()[5..].chunks(2).filter(|pair| *pair == key).count();
+        }
+    }
+    told
+}
+
+async fn zen(pool: &PgPool, name: &str) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT zen FROM characters WHERE name = $1")
+        .bind(name)
+        .fetch_one(pool)
+        .await
+}
+
+// Characters are born carrying other things; only the drops here are krises.
+async fn krises(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM items WHERE definition = 'kris'")
+        .fetch_one(pool)
+        .await
+}
+
+fn request(loot: PlacedLoot) -> Result<Packet, protocol::PacketError> {
+    Packet::encrypted_short(PICK_UP, &loot.key.to_be_bytes())
+}
+
+async fn pick_up(client: &mut Wire, loot: PlacedLoot) -> TestResult<Vec<u8>> {
+    send(client, request(loot)?).await;
+    Ok(receive_code(client, PICK_UP).await.as_bytes().to_vec())
+}
+
+/// A running world whose knight stands on the cell where the loot falls.
+struct TestWorld {
+    server: Server,
+    simulation: Simulation,
+    address: SocketAddr,
+    knight: Wire,
+    /// The last appearance the knight was told.
+    appearance: Vec<u8>,
+}
+
+impl TestWorld {
+    async fn start(pool: &PgPool, balance: i64) -> TestResult<Self> {
+        Self::start_with(pool, example()?, balance).await
+    }
+
+    async fn start_carrying(pool: &PgPool, potions: i16) -> TestResult<Self> {
+        Self::arrange(pool, example()?, 0, potions).await
+    }
+
+    async fn start_with(pool: &PgPool, config: Config, balance: i64) -> TestResult<Self> {
+        Self::arrange(pool, config, balance, 0).await
+    }
+
+    async fn arrange(pool: &PgPool, mut config: Config, balance: i64, potions: i16) -> TestResult<Self> {
+        config.world.max_players = 2.try_into()?;
+        let registry = watch::channel(Presence {
+            player_count: 0,
+            is_accepting_players: true,
+        })
+        .0;
+        let (server, simulation, address, _) = start_with_admission(pool.clone(), 65_536, config, registry).await?;
+        let mut knight = login(address, "Player", 1).await;
+        create(&mut knight, pool, "Knight", balance).await?;
+        sqlx::query(
+            "INSERT INTO items (character_id, location, slot, definition, level, durability)
+             SELECT id, 'inventory', cell, 'small_healing_potion', 0, 1
+             FROM characters, generate_series(0, $1::int - 1) AS cell WHERE name = 'Knight'",
+        )
+        .bind(potions)
+        .execute(pool)
+        .await?;
+        select_knight(&mut knight).await?;
+        Ok(Self {
+            server,
+            simulation,
+            address,
+            knight,
+            appearance: Vec::new(),
+        })
+    }
+
+    async fn second_player(&mut self, pool: &PgPool, balance: i64) -> TestResult<Wire> {
+        let mut squire = login(self.address, "Other", 1).await;
+        create(&mut squire, pool, "Squire", balance).await?;
+        send(&mut squire, Packet::short(0xf3, b"\x03Squire\0\0\0\0")?).await;
+        assert_eq!(&receive(&mut squire).await.as_bytes()[2..4], &[0xf3, 3]);
+        Ok(squire)
+    }
+
+    async fn reconnect(&mut self) -> TestResult {
+        let replacement = Wire::connect(self.address, true, None).await?;
+        drop(std::mem::replace(&mut self.knight, replacement));
+        self.knight = login(self.address, "Player", 1).await;
+        select_knight(&mut self.knight).await?;
+        Ok(())
+    }
+
+    async fn player(&self, name: &str) -> TestResult<PlayerId> {
+        let found = self.server.presence.trade_connection_for_test(name).await;
+        Ok(found.ok_or("expected the character in the world")?.0)
+    }
+
+    fn clock(&self, milliseconds: u64) -> TestResult {
+        let now = Duration::from_millis(milliseconds);
+        self.simulation.handle.send(ToWorld::Time(now))?;
+        Ok(())
+    }
+
+    async fn zen(&mut self, amount: u32, priority: u64, lifetime: u64) -> TestResult<PlacedLoot> {
+        let goods = LootGoods::Zen(NonZeroU32::new(amount).ok_or("a pile holds something")?);
+        self.place(None, goods, (priority, lifetime)).await
+    }
+
+    async fn kris(&mut self, owner: Option<PlayerId>) -> TestResult<PlacedLoot> {
+        let item = ItemInstance {
+            definition: ItemKey("kris".to_owned()),
+            level: 0,
+            durability: 20,
+            options: [(OptionKind::Luck, 1)].into(),
+        };
+        let goods = LootGoods::Item {
+            instance: item,
+            bytes: KRIS,
+        };
+        self.place(owner, goods, (30, 60)).await
+    }
+
+    /// Puts the clock at the instant of appearance and waits until the knight sees the drop.
+    async fn place(
+        &mut self,
+        owner: Option<PlayerId>,
+        goods: LootGoods,
+        (priority, lifetime): (u64, u64),
+    ) -> TestResult<PlacedLoot> {
+        self.clock(APPEARS * 1_000)?;
+        let drop = LootDrop {
+            map: MapNumber(0),
+            cell: PILE,
+            owner,
+            priority: Duration::from_secs(priority),
+            lifetime: Duration::from_secs(lifetime),
+            goods,
+        };
+        let placed = self
+            .simulation
+            .handle
+            .place_loot(drop)
+            .await
+            .ok_or("the world stopped")??;
+        self.appearance = receive_code(&mut self.knight, 0x20).await.as_bytes().to_vec();
+        Ok(placed)
+    }
+
+    /// The seven bytes of the last drop the knight saw appear.
+    fn drawn(&self) -> &[u8] {
+        &self.appearance[self.appearance.len() - 7..]
+    }
+
+    /// Nothing is told before `deadline`, and one removal at it.
+    async fn expires_exactly_at(&mut self, loot: PlacedLoot, deadline: u64) -> TestResult {
+        let before = removals(&mut self.knight, loot, Duration::from_millis(500)).await;
+        self.clock(deadline)?;
+        let after = removals(&mut self.knight, loot, Duration::from_secs(1)).await;
+        assert_eq!((before, after), (0, 1));
+        assert_eq!(self.pick_up(loot).await?, REFUSED);
+        Ok(())
+    }
+
+    async fn pick_up(&mut self, loot: PlacedLoot) -> TestResult<Vec<u8>> {
+        pick_up(&mut self.knight, loot).await
+    }
+
+    async fn stop(self) {
+        drop(self.knight);
+        self.server.stop(WAIT).await;
+        assert!(self.simulation.stop().await);
+    }
+}
+
+async fn create(client: &mut Wire, pool: &PgPool, name: &str, balance: i64) -> TestResult {
+    let mut request = vec![1];
+    request.extend_from_slice(name.as_bytes());
+    request.resize(11, 0);
+    request.push(0x10);
+    send(client, Packet::short(0xf3, &request)?).await;
+    assert_eq!(&receive(client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    sqlx::query("UPDATE characters SET position_x = 147, position_y = 145, zen = $2 WHERE name = $1")
+        .bind(name)
+        .bind(balance)
+        .execute(pool)
+        .await?;
+    Ok(())
+}

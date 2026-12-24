@@ -24,12 +24,14 @@ mod death;
 mod death_drop;
 mod death_receipts;
 mod facing;
+mod loot;
 mod moves;
 mod periodic;
 mod reconcile;
 mod reentry;
 mod scrolls;
 mod staff;
+mod stat_points;
 mod vaults;
 mod wear;
 
@@ -501,11 +503,16 @@ async fn move_kris(client: &mut wire::Wire) -> u8 {
 
 #[sqlx::test]
 async fn losing_the_connection_after_the_entry_packet_keeps_the_last_place(pool: sqlx::PgPool) {
-    let (server, simulation, address, _) = start(pool, 65_536).await.unwrap();
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await.unwrap();
     let mut client = login(address, "Player", 1).await;
     let create = Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10").unwrap();
     send(&mut client, create).await;
     assert_eq!(&receive(&mut client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+
+    sqlx::query("UPDATE characters SET unspent_stat_points = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let resume = pause_count_update(&simulation.handle).await;
     let select = Packet::short(0xf3, b"\x03Knight\0\0\0\0").unwrap();
@@ -537,6 +544,30 @@ async fn losing_the_connection_after_the_entry_packet_keeps_the_last_place(pool:
     assert_eq!(&receive(&mut returned).await.as_bytes()[3..5], &[0xf3, 0x10]);
     reentry::expect_no_skills(&mut returned).await;
     assert_eq!(simulation.handle.players(), ["Knight"]);
+    send(&mut returned, Packet::short(0xf3, &[6, 0]).unwrap()).await;
+    let answer = timeout(WAIT, async {
+        loop {
+            let packet = receive(&mut returned).await;
+            if packet.as_bytes()[2..4] == [0xf3, 6] {
+                break packet;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        answer.as_bytes()[4],
+        0x10,
+        "the free point can be spent after returning"
+    );
+    let spent = "SELECT strength, unspent_stat_points FROM characters WHERE name = 'Knight'";
+    timeout(WAIT, async {
+        while sqlx::query_as::<_, (i32, i32)>(spent).fetch_one(&pool).await.unwrap() != (29, 0) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
     drop(returned);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
@@ -651,6 +682,9 @@ async fn start_arranged(
     arrange: impl FnOnce(&mut content::Generation),
 ) -> Result<(Server, Simulation, SocketAddr, storage::AccountId), Box<dyn std::error::Error>> {
     config.limits.outbox_bytes = outbox_bytes;
+    if config.world.content_settings.is_none() {
+        delay_resource_updates(&mut config);
+    }
     assert!(config.client.obfuscation);
     config.client.listen = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
     let (database, run) = announced_world(&pool, &config).await?;
@@ -682,7 +716,7 @@ async fn start_arranged(
         map.step = Duration::ZERO;
     }
     arrange(&mut generation);
-    let simulation = Simulation::start(&config, &mut generation)?;
+    let simulation = Simulation::start(&config, &mut generation, rules.experience_rule())?;
     let world = simulation.handle.clone();
     let game = GameServices::new(&config, &generation, database.clone(), world.clone(), rules)?;
     let services = Services::new(&config, registry, database, (world, run), Arc::new(game));

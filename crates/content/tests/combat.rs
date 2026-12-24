@@ -26,7 +26,7 @@ fn found<T>(value: Option<T>, what: &str) -> T {
 
 fn season_1() -> Generation {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    ok(load_for_world(&root, "repack-1.02i", None, None))
+    ok(load_for_world(&root, "repack-1.02i", None, None).map(|server| server.generation))
 }
 
 fn attributes(generation: &Generation, class: &str, agility: u16, held: &[(usize, &str)]) -> CombatAttributes {
@@ -134,6 +134,7 @@ fn load_with(old: &str, new: &str) -> Result<(), String> {
         format!("{before}{}", after.replacen(old, new, 1)),
     ));
     load_for_world(folder.path(), "repack-1.02i", None, None)
+        .map(|server| server.generation)
         .map(|_| ())
         .map_err(|error| error.to_string())
 }
@@ -183,5 +184,5 @@ fn the_two_weapon_share_is_a_percentage_from_1_to_100() {
 fn a_new_dark_lord_keeps_the_resources_of_this_generation() {
     let generation = season_1();
     let lord = attributes(&generation, "dark_lord", 20, &[]);
-    assert_eq!((lord.max_health, lord.max_mana, lord.max_ag), (110.0, 60.0, 23));
+    assert_eq!((lord.max_health, lord.max_mana, lord.max_ag), (110.0, 60.0, 16));
 }

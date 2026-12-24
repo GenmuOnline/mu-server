@@ -360,7 +360,7 @@ pub(super) fn equipment_change(
 
 pub(super) fn combat_attributes(played: &Played, inventory: &CharacterInventory) -> Option<CombatAttributes> {
     inventory
-        .combat_attributes(&played.inventory.class, &played.character)
+        .combat_attributes(&played.inventory.class, &played.character_now())
         .inspect_err(|error| warn!(character = ?played.character.id, %error, "cannot calculate combat values"))
         .ok()
 }
@@ -396,7 +396,7 @@ fn prepare(played: &Played, request: &MoveItem, locked: bool) -> Option<DropPlan
     {
         return None;
     }
-    let character = &played.character;
+    let character = &played.character_now();
     let class = ClassKey(character.class.clone());
     let plan = plan_item_move(
         &state.backpack,

@@ -10,11 +10,11 @@ use crate::login::start;
 use crate::program::Running;
 use crate::world::{OPEN_CELL, Player, seed};
 
-const SHIELD_HAND: u8 = 1;
-const BACKPACK: u8 = 12;
+pub(super) const SHIELD_HAND: u8 = 1;
+pub(super) const BACKPACK: u8 = 12;
 
 /// A level 11 knight with an excellent shield that adds 4% of life (130) and mana (25).
-async fn seed_shielded_knight(pool: &PgPool) {
+pub(super) async fn seed_shielded_knight(pool: &PgPool) {
     seed(pool, "Player", "Knight", OPEN_CELL).await;
     sqlx::query(
         "UPDATE characters SET level = 11, strength = 100, current_health = 135, current_mana = 26
@@ -37,7 +37,7 @@ async fn seed_shielded_knight(pool: &PgPool) {
 }
 
 /// The life, mana and AG of the entry packet, each as current and maximum, and the item held.
-async fn enter(player: &mut Player) -> ([u16; 6], [u8; 7]) {
+pub(super) async fn enter(player: &mut Player) -> ([u16; 6], [u8; 7]) {
     player.select("Knight").await;
     let entry = player.client.receive().await;
     assert_eq!(&entry.as_bytes()[..4], &[0xc3, 52, 0xf3, 3]);
@@ -60,7 +60,12 @@ async fn shielded_player(pool: &PgPool, label: &str) -> (Running, Player, [u8; 7
 }
 
 /// Moves the shield and returns the resource packets; the move result may arrive among them.
-async fn move_shield(player: &mut Player, (from, to): (u8, u8), shield: [u8; 7], changes: usize) -> Vec<Packet> {
+pub(super) async fn move_shield(
+    player: &mut Player,
+    (from, to): (u8, u8),
+    shield: [u8; 7],
+    changes: usize,
+) -> Vec<Packet> {
     request(&mut player.client, from, to, shield).await;
     let mut packets = Vec::new();
     for _ in 0..=changes {
@@ -73,7 +78,7 @@ async fn move_shield(player: &mut Player, (from, to): (u8, u8), shield: [u8; 7],
     packets
 }
 
-fn bytes(packets: &[Packet]) -> Vec<&[u8]> {
+pub(super) fn bytes(packets: &[Packet]) -> Vec<&[u8]> {
     packets.iter().map(Packet::as_bytes).collect()
 }
 

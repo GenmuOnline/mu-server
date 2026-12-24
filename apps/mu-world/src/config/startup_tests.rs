@@ -1,4 +1,4 @@
-use super::{Config, ConfigProblem, example::EXAMPLE, load, parse};
+use super::{Config, ConfigProblem, VaultFeeModuleConfig, example::EXAMPLE, load, parse};
 
 fn without_obfuscation() -> String {
     EXAMPLE.replace("obfuscation = true", "obfuscation = false")
@@ -404,7 +404,7 @@ fn refuses_a_generation_for_a_different_protocol() {
     config.world.generation = scratch.0.clone();
     scratch.write(
         "generation.toml",
-        "name = \"season-1\"\nprotocol = \"different-profile\"\n",
+        &format!("name = \"season-1\"\nprotocol = \"different-profile\"\n{PROGRESSION}"),
     );
     let error = config
         .load_generation()
@@ -421,7 +421,10 @@ fn accepts_the_deployed_webzen_profile_as_a_generation_alias() {
     let mut config = example_config();
     scratch.copy_generation(&config.world.generation);
     config.world.generation = scratch.0.clone();
-    scratch.write("generation.toml", "name = \"season-1\"\nprotocol = \"webzen-1.02i\"\n");
+    scratch.write(
+        "generation.toml",
+        &format!("name = \"season-1\"\nprotocol = \"webzen-1.02i\"\n{PROGRESSION}"),
+    );
 
     let generation = config
         .load_generation()
@@ -487,29 +490,28 @@ fn startup_refuses_a_vault_fee_module_with_a_syntax_error() {
 
 #[test]
 fn startup_refuses_a_missing_vault_fee_module() {
-    let scratch = Scratch::new("fee-missing");
-    assert_vault_fee_startup_error(&scratch.0.join("missing.luau"), 4_194_304, "No such file");
+    let scratch = Scratch::with_scripts("fee-missing");
+    assert_vault_fee_startup_error(&scratch, "scripts/missing.luau", 4_194_304, "No such file");
 }
 
 #[test]
 fn startup_refuses_a_directory_as_the_vault_fee_module() {
-    let scratch = Scratch::new("fee-directory");
-    assert_vault_fee_startup_error(&scratch.0, 4_194_304, "expected a regular Luau file");
+    let scratch = Scratch::with_scripts("fee-directory");
+    assert_vault_fee_startup_error(&scratch, "scripts", 4_194_304, "expected a regular Luau file");
 }
 
 #[test]
 fn startup_refuses_a_vault_fee_module_that_is_not_utf8() {
-    let scratch = Scratch::new("fee-utf8");
-    let path = scratch.0.join("vault_fee.luau");
-    std::fs::write(&path, [0xff]).expect("write invalid UTF-8");
-    assert_vault_fee_startup_error(&path, 4_194_304, "invalid utf-8");
+    let scratch = Scratch::with_scripts("fee-utf8");
+    std::fs::write(scratch.0.join(FEE_PATH), [0xff]).expect("write invalid UTF-8");
+    assert_vault_fee_startup_error(&scratch, FEE_PATH, 4_194_304, "invalid utf-8");
 }
 
 #[test]
 fn startup_refuses_vault_fee_source_larger_than_the_memory_budget() {
-    let scratch = Scratch::new("fee-size");
-    scratch.write("vault_fee.luau", &" ".repeat(1025));
-    assert_vault_fee_startup_error(&scratch.0.join("vault_fee.luau"), 1024, "exceeds the 1024-byte budget");
+    let scratch = Scratch::with_scripts("fee-size");
+    scratch.write(FEE_PATH, &" ".repeat(1025));
+    assert_vault_fee_startup_error(&scratch, FEE_PATH, 1024, "exceeds the 1024-byte budget");
 }
 
 #[test]
@@ -531,13 +533,15 @@ fn startup_refuses_a_vault_fee_module_that_fails_only_the_zen_sample() {
 }
 
 fn reject_vault_fee_source(name: &str, source: &str, reason: &str) {
-    let scratch = Scratch::new(name);
-    scratch.write("vault_fee.luau", source);
-    assert_vault_fee_startup_error(&scratch.0.join("vault_fee.luau"), 4_194_304, reason);
+    let scratch = Scratch::with_scripts(name);
+    scratch.write(FEE_PATH, source);
+    assert_vault_fee_startup_error(&scratch, FEE_PATH, 4_194_304, reason);
 }
 
-fn assert_vault_fee_startup_error(path: &std::path::Path, memory_bytes: usize, reason: &str) {
+fn assert_vault_fee_startup_error(world: &Scratch, module: &str, memory_bytes: usize, reason: &str) {
+    let path = &world.0.join(module);
     let mut config = example_config();
+    config.world.generation = world.0.clone();
     config.commands.movement = None;
     config.vaults.fee_module = Some(super::VaultFeeModuleConfig {
         path: path.to_owned(),
@@ -598,9 +602,15 @@ fn example_config() -> Config {
     config
 }
 
+// What the copied profile does not declare of the leveling rules.
+const PROGRESSION: &str = "[progression]\nmaximum_level = 400\nmaximum_stat_value = 64000\n\
+[progression.stat_points.magic_gladiator]\nby_level = [{ from_level = 2, points = 7 }]\n";
+
 const ATTACK_TABLES: &str = "attack_speed = { mode = 'observe', credits = 2, base_interval_milliseconds = 800, \
     milliseconds_per_speed = 5.33, minimum_interval_milliseconds = 200 }\n\
     attack_reach = { hand_tenths = 18, spear_tenths = 22, bow_tenths = 60 }\n";
+
+const FEE_PATH: &str = "scripts/vault_fee.luau";
 
 pub(crate) struct Scratch(std::path::PathBuf);
 
@@ -609,6 +619,17 @@ impl Scratch {
         let path = std::env::temp_dir().join(format!("mu-world-config-{}-{name}", std::process::id()));
         std::fs::create_dir(&path).expect("create test directory");
         Self(path)
+    }
+
+    /// A copy of the bundled generation that a test can put rules in.
+    fn with_scripts(name: &str) -> Self {
+        let scratch = Self::new(name);
+        scratch.copy_generation(&example_config().world.generation);
+        std::fs::create_dir(scratch.0.join("scripts")).expect("create the scripts folder");
+        let rule = "scripts/monster_experience.luau";
+        let bundled = example_config().world.generation.join(rule);
+        std::fs::copy(bundled, scratch.0.join(rule)).expect("copy the mandatory rule");
+        scratch
     }
 
     fn write(&self, file: &str, text: &str) {
@@ -640,6 +661,26 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_broken_experience_rule_stops_the_start_naming_its_file() {
+    let scratch = Scratch::new("broken-experience");
+    std::fs::create_dir_all(scratch.0.join("scripts")).expect("scripts folder");
+    let mut config = example_config();
+    config.commands.movement = None;
+    let generation = config.load_generation().expect("the example generation");
+    config.world.generation = scratch.0.clone();
+
+    for (source, phase) in [("local =", "(compile): "), ("error('broken')", ": load: ")] {
+        scratch.write("scripts/monster_experience.luau", source);
+        let error = crate::session::GameServices::prepare_rules(&config, &generation)
+            .map(drop)
+            .expect_err("the rule is mandatory");
+
+        assert!(error.contains("monster_experience.luau:1:"), "{error}");
+        assert!(error.contains(phase), "{error}");
     }
 }
 
@@ -789,6 +830,28 @@ fn rejects_a_class_without_combat_coefficients() {
 }
 
 #[test]
+fn reports_an_impossible_starter_kit_before_the_combat_tables() {
+    let scratch = Scratch::new("kit-before-combat");
+    let mut config = example_config();
+    scratch.copy_generation(&config.world.generation);
+    let manifest = config.world.generation.join("generation.toml");
+    std::fs::copy(manifest, scratch.0.join("generation.toml")).expect("restore the manifest");
+    let path = scratch.0.join("profiles/repack-1.02i.toml");
+    let profile = std::fs::read_to_string(&path).expect("read the profile");
+    let (before, rest) = profile.split_once("[attack_reach]").expect("the table");
+    let after = rest
+        .split_once("\n[")
+        .map_or(String::new(), |(_, next)| format!("[{next}"));
+    std::fs::write(&path, format!("{before}{after}")).expect("write the profile");
+    let settings = "[[class]]\nkey = 'dark_lord'\nstarter_items = [{ slot = 1, item = 'dark_raven' }]\n";
+    scratch.write("world-settings.toml", settings);
+    config.world.generation = scratch.0.clone();
+    config.world.content_settings = Some(scratch.0.join("world-settings.toml"));
+    let error = config.load_generation().expect_err("two problems").to_string();
+    assert!(error.contains("dark_lord") && error.contains("slot 1"), "{error}");
+}
+
+#[test]
 fn rejects_a_game_profile_without_its_attack_tables() {
     for table in ["attack_speed", "attack_reach"] {
         let scratch = Scratch::new(table);
@@ -811,4 +874,8 @@ fn rejects_a_game_profile_without_its_attack_tables() {
 }
 
 mod death_zen;
+mod declarations;
 mod game_profile;
+mod move_filter;
+mod muna;
+mod scripts;

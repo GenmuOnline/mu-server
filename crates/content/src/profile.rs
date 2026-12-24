@@ -2,6 +2,7 @@ mod attack_reach;
 mod attack_speed;
 mod death;
 mod loot;
+mod progression;
 mod recovery;
 mod skills;
 
@@ -12,14 +13,15 @@ use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::path::Path;
 use std::time::Duration;
 
-use game::DeathRules;
 use game::items::ItemCatalog;
 use game::recovery::RecoveryRules;
+use game::{DeathRules, ProgressionRules};
 use game::{LifecycleRules, MonsterRules, SummonRules};
 use serde::{Deserialize, Deserializer, de};
 use toml::Spanned;
 
-use crate::{ContentError, FileError, Source};
+use crate::Reader;
+use crate::{ClassData, ContentError, FileError, Source};
 
 use attack_reach::AttackReachDraft;
 pub(super) use attack_reach::AttackReachLayer;
@@ -30,6 +32,8 @@ pub(super) use death::DeathLayer;
 use loot::LootDraft;
 pub(super) use loot::LootLayer;
 pub use loot::{LootAccess, LootRule, LootRules};
+use progression::ProgressionDraft;
+pub(super) use progression::ProgressionLayer;
 use recovery::RecoveryDraft;
 pub(super) use recovery::RecoveryLayer;
 use skills::AreaDraft;
@@ -40,7 +44,7 @@ const COMMON_CHANCE: &str = "rewards.loot.monsters.common_chance_multiplier";
 const ZEN_AMOUNT: &str = "rewards.loot.monsters.zen_amount_multiplier";
 
 /// Each field uses the world override, then the selected profile, then the generation.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct GameRules {
     /// All three rates must be declared somewhere, so a missing value cannot silently become 1.
     pub rewards: RewardRates,
@@ -60,6 +64,8 @@ pub struct GameRules {
     pub recovery: Option<RecoveryRules>,
     /// Absent when no layer declares `[death]`; the world decides whether it can run without it.
     pub death: Option<DeathRules>,
+    /// Absent when no layer declares `[progression]`.
+    pub progression: Option<ProgressionRules>,
 }
 
 /// Overriding one reward leaves the other two rates unchanged.
@@ -107,6 +113,7 @@ struct Profile {
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
     skills: Option<Table<SkillsLayer>>,
+    progression: Option<Table<ProgressionLayer>>,
 }
 
 #[derive(Deserialize)]
@@ -179,10 +186,12 @@ pub fn validate_game_profile_name(name: &str) -> Result<(), ContentError> {
     }
 }
 
-pub(super) fn open(folder: &Path, name: &str) -> Result<Source, ContentError> {
+/// The profile declares reward rates, so its digest leaves them out.
+pub(super) fn open(files: &mut Reader, folder: &Path, name: &str) -> Result<Source, ContentError> {
     validate_game_profile_name(name)?;
     let path = folder.join("profiles").join(format!("{name}.toml"));
-    Source::open(path).map_err(|error| match error.0 {
+    let opened = Source::open(path).inspect(|source| files.record_without_reloadable(source));
+    opened.map_err(|error| match error.0 {
         FileError::Read { path, source } if source.kind() == io::ErrorKind::NotFound => {
             ContentError(FileError::MissingProfile {
                 path,
@@ -205,6 +214,7 @@ pub(super) struct GameRuleLayers {
     attack_speed: AttackSpeedDraft,
     attack_reach: AttackReachDraft,
     area_skills: AreaDraft,
+    progression: ProgressionDraft,
 }
 
 #[derive(Default)]
@@ -280,8 +290,14 @@ impl MonsterDraft {
 }
 
 impl GameRuleLayers {
-    pub(super) fn apply_profile(&mut self, source: &Source, catalog: &ItemCatalog) -> Result<(), ContentError> {
+    pub(super) fn apply_profile(
+        &mut self,
+        source: &Source,
+        catalog: &ItemCatalog,
+        classes: &[ClassData],
+    ) -> Result<(), ContentError> {
         let profile: Profile = source.parse()?;
+        self.apply_progression(source, profile.progression, classes)?;
         self.apply_attack_speed(source, profile.attack_speed)?;
         self.apply_attack_reach(profile.attack_reach);
         self.apply_skills(profile.skills);
@@ -289,6 +305,15 @@ impl GameRuleLayers {
         self.apply(source, profile.rewards, profile.loot, catalog)?;
         self.apply_recovery(source, profile.recovery, catalog)?;
         self.apply_death(source, profile.death)
+    }
+
+    pub(super) fn apply_progression(
+        &mut self,
+        source: &Source,
+        layer: Option<Table<ProgressionLayer>>,
+        classes: &[ClassData],
+    ) -> Result<(), ContentError> {
+        layer.map_or(Ok(()), |Table(layer)| self.progression.apply(source, layer, classes))
     }
 
     pub(super) fn apply_recovery(
@@ -406,7 +431,12 @@ impl GameRuleLayers {
         Ok(())
     }
 
-    pub(super) fn resolve(self, profile: &Source, catalog: &ItemCatalog) -> Result<GameRules, ContentError> {
+    pub(super) fn resolve(
+        self,
+        profile: &Source,
+        catalog: &ItemCatalog,
+        classes: &[ClassData],
+    ) -> Result<GameRules, ContentError> {
         let required = |rate: Option<RewardRate>, field| rate.ok_or_else(|| missing(profile, field));
         let rewards = RewardRates {
             monster_experience_multiplier: required(self.experience, EXPERIENCE)?,
@@ -425,6 +455,7 @@ impl GameRuleLayers {
             area_skills: self.area_skills.resolve(profile)?,
             recovery: self.recovery.resolve(profile)?,
             death: self.death.resolve(profile)?,
+            progression: self.progression.resolve(profile, classes)?,
         })
     }
 }

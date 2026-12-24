@@ -6,6 +6,7 @@ use protocol::Packet;
 use sqlx::PgPool;
 
 use crate::characters::Generation;
+use crate::experience::{enter as enter_hunt, hunt, seed_hunt, until_experience};
 use crate::login::start;
 use crate::program::{Running, type_into, wait_for_exit};
 use crate::support::WAIT;
@@ -20,6 +21,7 @@ const FIRE_BALL_ADDED: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 0xfe, 1, 4, 0];
 const SCROLL_REMOVED: [u8; 5] = [0xc1, 5, 0x28, FIRST_CELL, 1];
 const BOTH_BALLS_LISTED: [u8; 11] = [0xc1, 11, 0xf3, 0x11, 2, 0, 17, 1, 1, 4, 4];
 const EMPTY_BACKPACK: [u8; 6] = [0xc4, 0, 6, 0xf3, 0x10, 0];
+const ENERGY: u8 = 3;
 
 async fn put_scroll(pool: &PgPool, name: &str, cell: i16) {
     sqlx::query(
@@ -152,6 +154,63 @@ async fn a_scroll_asks_for_the_energy_of_its_skill(pool: PgPool) {
     let (_running, mut player) = playing(&pool, "scroll-energy").await;
 
     assert_keeps_the_scroll(&pool, &mut player, &NOTHING_USED).await;
+}
+
+/// What a use is answered with: the refusal or the skill added, past anything else on the way.
+async fn use_outcome(player: &mut Player) -> Vec<u8> {
+    loop {
+        let packet = player.client.receive().await;
+        let bytes = packet.as_bytes();
+        if bytes[2..4] == [0x26, 0xfd] || bytes[2..4] == [0xf3, 0x11] {
+            return bytes.to_vec();
+        }
+    }
+}
+
+#[sqlx::test]
+async fn an_energy_point_spent_in_play_lets_the_scroll_teach(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 39).await;
+    sqlx::query("UPDATE characters SET unspent_stat_points = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_running, mut player) = playing(&pool, "scroll-spent-energy").await;
+    assert_keeps_the_scroll(&pool, &mut player, &NOTHING_USED).await;
+
+    let point = Packet::short(0xf3, &[6, ENERGY]).unwrap();
+    player.client.send(point).await;
+    assert_eq!(next_of_code(&mut player, 0xf3).await[3..5], [6, 0x10 | ENERGY]);
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(use_outcome(&mut player).await, FIRE_BALL_ADDED);
+    assert_eq!(saved_skills(&pool).await, both_balls());
+}
+
+#[sqlx::test]
+async fn a_level_reached_in_play_lets_the_scroll_that_asks_for_it_teach(pool: PgPool) {
+    seed_hunt(&pool).await;
+    sqlx::query("UPDATE characters SET class = 'dark_wizard', energy = 40")
+        .execute(&pool)
+        .await
+        .unwrap();
+    put_scroll(&pool, "Knight", 0).await;
+    // No packaged scroll asks for a level, so this generation makes Fire Ball's ask for the second.
+    let generation = Generation::copy("scroll-level");
+    let items = include_str!("../../../../generations/season-1/content/items.toml");
+    let scroll = "key = \"scroll_of_fire_ball\"\n";
+    let demanding = format!("{scroll}requirements = {{ level = 2 }}\n");
+    generation.write("content/items.toml", &items.replace(scroll, &demanding));
+    let running = start(&pool, "scroll-level", "", |config| generation.apply(config)).await;
+    let (mut player, _, monster) = enter_hunt(&running).await;
+    use_item(&mut player, FIRST_CELL, 0).await;
+    assert_eq!(use_outcome(&mut player).await[2..4], [0x26, 0xfd]);
+
+    hunt(&mut player, monster).await;
+    until_experience(&mut player).await;
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(use_outcome(&mut player).await, FIRE_BALL_ADDED);
+    assert_eq!(saved_skills(&pool).await, both_balls());
 }
 
 #[sqlx::test]
