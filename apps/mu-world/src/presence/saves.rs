@@ -246,6 +246,23 @@ impl IdlePosition {
     }
 }
 
+/// Says why the doubt stays and refuses the return.
+fn warned_unsettled(played: &Played, error: &StorageError) -> bool {
+    warn!(character = ?played.character.id, %error, "cannot tell whether the selection stands");
+    false
+}
+
+/// The probe of an idle checkpoint was never sent, so a later revision that matches it is another writer's.
+fn proves_selection(found: Recovery, sent: bool) -> bool {
+    found == Recovery::NotCommitted || (sent && matches!(found, Recovery::Committed(_)))
+}
+
+fn discard_lost_selection(played: &Played) {
+    played.progress.stale.call_once(|| {
+        warn!(character = %played.character.name, "discarding local progress because the selection is lost");
+    });
+}
+
 impl Presence {
     async fn wait_for_save(
         &self,
@@ -419,9 +436,7 @@ impl Presence {
     pub(super) async fn discard_if_disowned(&self, played: &Played, token: SessionToken) {
         // Another token may already play this same character, and it decides what becomes of it.
         match self.holds_session(played, token).await {
-            Ok(true) => played.progress.stale.call_once(|| {
-                warn!(character = %played.character.name, "discarding local progress because the selection is lost");
-            }),
+            Ok(true) => discard_lost_selection(played),
             Ok(false) => played.progress.selection_doubted.store(true, Ordering::Release),
             Err(error) => {
                 played.progress.selection_doubted.store(true, Ordering::Release);
@@ -435,10 +450,30 @@ impl Presence {
         if !played.progress.selection_doubted.load(Ordering::Acquire) {
             return true;
         }
+        match self.probe_selection(played, token).await {
+            Ok((found, sent)) if proves_selection(found, sent) => {
+                played.progress.selection_doubted.store(false, Ordering::Release);
+                true
+            }
+            // Another connection may have taken the character over while this one was asking.
+            Ok((Recovery::NotPlaying, _)) => {
+                self.discard_if_disowned(played, token).await;
+                false
+            }
+            Ok((Recovery::NotCommitted | Recovery::Stale | Recovery::Committed(_), _)) => {
+                discard_lost_selection(played);
+                false
+            }
+            Err(error) => warned_unsettled(played, &error),
+        }
+    }
+
+    /// What the store says about the last thing memory knows, and whether that was ever sent.
+    async fn probe_selection(&self, played: &Played, token: SessionToken) -> Result<(Recovery, bool), StorageError> {
         let limit = self.0.limits.database_timeout;
-        let Ok(checkpoint) = timeout(limit, played.progress.checkpoint.lock()).await else {
-            return false;
-        };
+        let checkpoint = timeout(limit, played.progress.checkpoint.lock())
+            .await
+            .map_err(|_| StorageError::Unavailable("another writer holds the checkpoint".into()))?;
         let unchanged = CharacterSave {
             position: PositionSave {
                 character: played.character.id,
@@ -448,27 +483,8 @@ impl Presence {
             condition: None,
         };
         let attempt = checkpoint.uncertain;
-        match self.read_position(token, attempt.unwrap_or(unchanged)).await {
-            Ok(Recovery::NotCommitted) => {
-                played.progress.selection_doubted.store(false, Ordering::Release);
-                true
-            }
-            // The probe was never sent, so a later revision that matches it is another writer's.
-            Ok(Recovery::Committed(_)) if attempt.is_some() => {
-                played.progress.selection_doubted.store(false, Ordering::Release);
-                true
-            }
-            Ok(Recovery::NotPlaying | Recovery::Stale | Recovery::Committed(_)) => {
-                played.progress.stale.call_once(|| {
-                    warn!(character = %played.character.name, "discarding local progress because the selection is lost");
-                });
-                false
-            }
-            Err(error) => {
-                warn!(character = ?played.character.id, %error, "cannot tell whether the selection stands");
-                false
-            }
-        }
+        let found = self.read_position(token, attempt.unwrap_or(unchanged)).await?;
+        Ok((found, attempt.is_some()))
     }
 
     async fn capture_position<'a>(
