@@ -893,6 +893,13 @@ impl Played {
             .is_some_and(|session| session.handle.inbox.owes_zen())
     }
 
+    // A level waits for the experience of its snapshot, which an owed charge withholds.
+    fn save_what_waited_for_zen(&self) {
+        if !self.owes_zen() {
+            self.inventory.live.save_unsaved();
+        }
+    }
+
     /// Lets requests that never reach the simulation refuse a fallen character.
     pub(super) fn is_dead(&self) -> bool {
         self.death
@@ -933,6 +940,7 @@ impl Presence {
                 charging: Charging::WhilePlaying,
             };
             unfinished = !round(&session, &mut ledger, &wallet).await;
+            played.save_what_waited_for_zen();
         }
     }
 
