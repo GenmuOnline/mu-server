@@ -2,13 +2,15 @@
 
 use game::ClassKey;
 use game::inventory::equipment::EquipmentItem;
-use game::skills::{SkillBook, SkillCatalog, SkillPlace, plan_learning};
+use game::skills::{LearningRefusal, SkillBook, SkillCatalog, SkillPlace, plan_learning};
 use protocol::Packet;
 use runtime::{CloseReason, Flow};
 use storage::{InventoryOperation, OperationId, SessionToken, StoredSkill};
 use tracing::warn;
 
-use super::consume::{BACKPACK, PLACES, Spend, USED_UP, Unit, inventory_reserved, item_position, refused, unit_packet};
+use super::consume::{
+    BACKPACK, PLACES, Spend, USED_UP, Unit, inventory_reserved, item_position, kept_unused, refused, unit_packet,
+};
 use super::{Played, Presence, database_deadline};
 use crate::character_inventory::{CharacterInventory, wearer};
 use crate::world_thread::{ConsumeRequest, Readiness};
@@ -19,6 +21,14 @@ pub(super) struct Use {
     pub(super) id: OperationId,
     pub(super) slot: u8,
     pub(super) ready: Readiness,
+}
+
+/// How the original answers a use that taught nothing.
+enum Declined {
+    /// A veto before the item is read: the use, nothing more, is refused.
+    Vetoed,
+    /// The item was read and does not fit this character: the client is told it is kept.
+    Unfit,
 }
 
 struct Lesson {
@@ -49,8 +59,10 @@ impl Presence {
         let Ok(Some(book)) = tokio::time::timeout(self.0.limits.database_timeout, asked).await else {
             return refused(used.ready.life);
         };
-        let Some(lesson) = reserve_lesson(played, used, catalog, &book) else {
-            return refused(used.ready.life);
+        let lesson = match reserve_lesson(played, used, catalog, &book) {
+            Ok(lesson) => lesson,
+            Err(Declined::Vetoed) => return refused(used.ready.life),
+            Err(Declined::Unfit) => return kept_unused(),
         };
         match self.spend(played, token, lesson.operation, &lesson.unit).await {
             Spend::Spent => self.teach(played, lesson.place, &lesson.unit).await,
@@ -104,39 +116,53 @@ fn listed_place(skill: StoredSkill) -> SkillPlace {
 }
 
 /// Decides and reserves under one lock, so that nothing else can take the item in between.
-fn reserve_lesson(played: &Played, used: Use, catalog: &SkillCatalog, book: &SkillBook) -> Option<Lesson> {
-    let mut state = played.inventory.state.lock().ok()?;
+fn reserve_lesson(played: &Played, used: Use, catalog: &SkillCatalog, book: &SkillBook) -> Result<Lesson, Declined> {
+    let mut state = played.inventory.state.lock().map_err(|_| Declined::Vetoed)?;
     if !may_study(used.ready, inventory_reserved(played, &state), used.slot) {
-        return None;
+        return Err(Declined::Vetoed);
     }
     let place = planned_place(played, &state, used.slot, (catalog, book))?;
-    let item = state.slots.get(&used.slot)?;
+    let item = state.slots.get(&used.slot).ok_or(Declined::Vetoed)?;
     let skill = StoredSkill {
         number: place.number,
         position: place.position,
         level: place.level,
     };
-    let operation = InventoryOperation::learn_from_item(used.id, item.id, item_position(played, used.slot)?, skill);
+    let at = item_position(played, used.slot).ok_or(Declined::Vetoed)?;
+    let operation = InventoryOperation::learn_from_item(used.id, item.id, at, skill);
     state.pending = Some(operation.clone());
     let unit = Unit {
         slot: used.slot,
         remaining: 0,
     };
-    Some(Lesson { operation, unit, place })
+    Ok(Lesson { operation, unit, place })
 }
 
-/// A refusal keeps the item and says nothing more than that nothing was used.
 fn planned_place(
     played: &Played,
     state: &CharacterInventory,
     slot: u8,
     (catalog, book): (&SkillCatalog, &SkillBook),
-) -> Option<SkillPlace> {
-    let instance = &state.slots.get(&slot)?.instance;
-    let definition = state.catalog.validate_instance(instance).ok()?;
+) -> Result<SkillPlace, Declined> {
+    let instance = &state.slots.get(&slot).ok_or(Declined::Vetoed)?.instance;
+    let definition = state.catalog.validate_instance(instance).map_err(|_| Declined::Unfit)?;
     let class = ClassKey(played.character.class.clone());
     let item = EquipmentItem { definition, instance };
-    plan_learning(item, catalog, book, &wearer(&played.character, &class)).ok()
+    plan_learning(item, catalog, book, &wearer(&played.character, &class)).map_err(declined)
+}
+
+/// The original refuses by class, duplicate and a full list, or a failed conversion, with another answer than the rest.
+fn declined(refusal: LearningRefusal) -> Declined {
+    match refusal {
+        LearningRefusal::WrongClass
+        | LearningRefusal::AlreadyKnown
+        | LearningRefusal::ListFull
+        | LearningRefusal::InvalidItem(_) => Declined::Unfit,
+        LearningRefusal::NotTeaching
+        | LearningRefusal::LevelTooLow
+        | LearningRefusal::NotEnoughEnergy
+        | LearningRefusal::NotStrongEnough => Declined::Vetoed,
+    }
 }
 
 #[cfg(test)]

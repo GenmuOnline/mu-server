@@ -216,6 +216,20 @@ fn learning_asks_for_the_strength_of_the_item() {
 }
 
 #[test]
+fn the_strength_of_the_item_is_asked_before_the_class() {
+    let item = heavy(320, 0);
+    let knight = Student {
+        class: ClassKey("dark_knight".to_owned()),
+        ..wizard()
+    };
+
+    assert_eq!(
+        study(&item, &knight, &new_book()),
+        Err(LearningRefusal::NotStrongEnough)
+    );
+}
+
+#[test]
 fn learning_asks_for_the_agility_of_the_item() {
     let item = heavy(0, 100);
     let mut student = wizard();

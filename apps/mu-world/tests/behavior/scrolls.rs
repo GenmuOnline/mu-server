@@ -5,6 +5,7 @@ use std::time::Duration;
 use protocol::Packet;
 use sqlx::PgPool;
 
+use crate::characters::Generation;
 use crate::login::start;
 use crate::program::Running;
 use crate::support::WAIT;
@@ -13,6 +14,8 @@ use crate::world::{OPEN_CELL, Player, seed};
 /// The first cell of the backpack as the client numbers it.
 const FIRST_CELL: u8 = 12;
 const NOTHING_USED: [u8; 7] = [0xc1, 7, 0x26, 0xfd, 0, 40, 0];
+/// What the original says when the scroll does not fit the character: no cell is cleared.
+const UNFIT: [u8; 5] = [0xc1, 5, 0x28, 0xff, 1];
 const FIRE_BALL_ADDED: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 0xfe, 1, 4, 0];
 const SCROLL_REMOVED: [u8; 5] = [0xc1, 5, 0x28, FIRST_CELL, 1];
 const BOTH_BALLS: [(i16, i16); 2] = [(0, 17), (1, 4)];
@@ -93,11 +96,11 @@ async fn scrolls(pool: &PgPool) -> i64 {
 }
 
 /// The use is refused and both the scroll and the saved skills stay as they were.
-async fn assert_keeps_the_scroll(pool: &PgPool, player: &mut Player) {
+async fn assert_keeps_the_scroll(pool: &PgPool, player: &mut Player, expected: &[u8]) {
     let skills = saved_skills(pool).await;
     let held = scrolls(pool).await;
     use_item(player, FIRST_CELL, 0).await;
-    assert_eq!(answer(player).await, NOTHING_USED);
+    assert_eq!(answer(player).await, expected);
     assert_eq!(scrolls(pool).await, held);
     assert_eq!(saved_skills(pool).await, skills);
 }
@@ -136,7 +139,7 @@ async fn a_scroll_asks_for_the_energy_of_its_skill(pool: PgPool) {
     seed_student(&pool, "dark_wizard", 39).await;
     let (_running, mut player) = playing(&pool, "scroll-energy").await;
 
-    assert_keeps_the_scroll(&pool, &mut player).await;
+    assert_keeps_the_scroll(&pool, &mut player, &NOTHING_USED).await;
 }
 
 #[sqlx::test]
@@ -144,7 +147,7 @@ async fn a_dark_knight_keeps_the_scroll(pool: PgPool) {
     seed_student(&pool, "dark_knight", 100).await;
     let (_running, mut player) = playing(&pool, "scroll-knight").await;
 
-    assert_keeps_the_scroll(&pool, &mut player).await;
+    assert_keeps_the_scroll(&pool, &mut player, &UNFIT).await;
 }
 
 // MyDll lets a Dark Lord hold Fire Ball, but the scroll's own classes refuse it.
@@ -153,7 +156,7 @@ async fn a_dark_lord_keeps_the_scroll(pool: PgPool) {
     seed_student(&pool, "dark_lord", 100).await;
     let (_running, mut player) = playing(&pool, "scroll-lord").await;
 
-    assert_keeps_the_scroll(&pool, &mut player).await;
+    assert_keeps_the_scroll(&pool, &mut player, &UNFIT).await;
 }
 
 #[sqlx::test]
@@ -167,9 +170,24 @@ async fn a_second_scroll_of_a_known_skill_is_kept(pool: PgPool) {
 
     use_item(&mut player, FIRST_CELL + 1, 0).await;
 
-    assert_eq!(answer(&mut player).await, NOTHING_USED);
+    assert_eq!(answer(&mut player).await, UNFIT);
     assert_eq!(scrolls(&pool).await, 1);
     assert_eq!(saved_skills(&pool).await, BOTH_BALLS);
+}
+
+#[sqlx::test]
+async fn a_full_skill_list_keeps_the_scroll(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 40).await;
+    let generation = Generation::copy("scroll-full-list");
+    let skills = include_str!("../../../../generations/season-1/content/skills.toml");
+    generation.write("content/skills.toml", &skills.replace("places = 20", "places = 1"));
+    let (_running, mut player) = {
+        let running = start(&pool, "scroll-full-list", "", |config| generation.apply(config)).await;
+        let player = enter(&running).await;
+        (running, player)
+    };
+
+    assert_keeps_the_scroll(&pool, &mut player, &UNFIT).await;
 }
 
 #[sqlx::test]
@@ -209,7 +227,7 @@ async fn a_locked_character_keeps_the_scroll(pool: PgPool) {
         .await
         .unwrap();
 
-    assert_keeps_the_scroll(&pool, &mut player).await;
+    assert_keeps_the_scroll(&pool, &mut player, &NOTHING_USED).await;
 }
 
 #[sqlx::test]
@@ -225,7 +243,7 @@ async fn a_failed_write_keeps_the_scroll_and_the_next_use_learns(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    assert_keeps_the_scroll(&pool, &mut player).await;
+    assert_keeps_the_scroll(&pool, &mut player, &NOTHING_USED).await;
 
     sqlx::raw_sql("DROP TRIGGER refuse_skill ON character_skills")
         .execute(&pool)

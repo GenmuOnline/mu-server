@@ -7,8 +7,8 @@
 | Sentido | servidor a cliente |
 | Cabecera y código | `C1 28` |
 | Estado | deducido |
-| Se manda cuando | Un ítem del inventario desaparece, por ejemplo al gastar la última unidad. |
-| Qué provoca | El cliente vacía la casilla. |
+| Se manda cuando | Un ítem del inventario desaparece, por ejemplo al gastar la última unidad. Con la casilla 0xFF y la marca 1, un pergamino que no sirve al personaje por clase, duplicado, lista llena o conversión fallida. |
+| Qué provoca | El cliente vacía la casilla. La casilla 0xFF no vacía ninguna y solo libera la espera del uso. |
 | Evidencia | `GameServer protocol.cpp GCInventoryItemDeleteSend y CGUseItemRecv` |
 
 ## Campos

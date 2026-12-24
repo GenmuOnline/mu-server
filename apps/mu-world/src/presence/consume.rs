@@ -25,6 +25,8 @@ pub(super) const BACKPACK: u8 = 12;
 pub(super) const PLACES: u8 = BACKPACK + 64;
 /// The `26` slot by which the original says that nothing was used.
 const REFUSED: u8 = 0xfd;
+/// The slot of an `28` that clears no cell of the client.
+const NO_SLOT: u8 = 0xff;
 /// The mark the original puts on an item spent by drinking or studying it.
 pub(super) const USED_UP: u8 = 1;
 
@@ -65,6 +67,17 @@ pub(super) fn unit_packet(unit: &Unit, mark: u8) -> Option<Packet> {
     packet
         .inspect_err(|error| warn!(%error, "cannot tell a spent item"))
         .ok()
+}
+
+/// What the original sends, by the slot that deletes nothing, when an item cannot teach this character.
+pub(super) fn kept_unused() -> Flow {
+    let packet = ItemRemoved {
+        slot: NO_SLOT,
+        flag: USED_UP,
+    };
+    packet
+        .write()
+        .map_or(Flow::Close(CloseReason::CannotSend), |packet| Flow::Reply(vec![packet]))
 }
 
 pub(super) fn refused(life: u16) -> Flow {

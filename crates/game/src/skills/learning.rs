@@ -48,6 +48,12 @@ pub fn plan_learning(
         .and_then(|number| skills.get(number))
         .filter(|skill| !skill.equipment_only)
         .ok_or(LearningRefusal::NotTeaching)?;
+    // The item's scaled energy, 170 for Fire Ball, is far above what the client asks.
+    let required = definition.requirements(item.instance)?;
+    // The original checks the body before the class.
+    if u32::from(student.stats.strength) < required.strength || u32::from(student.stats.agility) < required.agility {
+        return Err(LearningRefusal::NotStrongEnough);
+    }
     let item_admits = definition
         .classes
         .iter()
@@ -61,11 +67,6 @@ pub fn plan_learning(
     }
     if student.stats.energy < skill.required_energy {
         return Err(LearningRefusal::NotEnoughEnergy);
-    }
-    // The item's scaled energy, 170 for Fire Ball, is far above what the client asks.
-    let required = definition.requirements(item.instance)?;
-    if u32::from(student.stats.strength) < required.strength || u32::from(student.stats.agility) < required.agility {
-        return Err(LearningRefusal::NotStrongEnough);
     }
     if book.holds(skill.number) {
         return Err(LearningRefusal::AlreadyKnown);
