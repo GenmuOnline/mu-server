@@ -1,6 +1,7 @@
 # 1.02i values (Muserver 1.2i 2020) for skills in use; in the DW, DK and ELF columns a 2 means `promoted`.
 places = 20
 
+# MyDll (0x100291dc) also lets a Dark Lord hold skills 2 to 7, which the table does not give that class.
 [[skill]]
 key = "fire_ball"
 number = 4
