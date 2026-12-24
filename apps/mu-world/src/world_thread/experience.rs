@@ -1,13 +1,13 @@
 //! The kills waiting for their experience proposal, each closed once and never waited for.
 
 use std::collections::BTreeMap;
-use std::fmt::Display;
 use std::io;
 use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::time::Duration;
 
 use game::{Dice, Fact, Kill, KillId, PlayerId};
+use thiserror::Error;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc::{self, error::TrySendError};
 use tracing::{debug, warn};
@@ -15,13 +15,55 @@ use tracing::{debug, warn};
 use super::Simulation;
 use crate::config::MonsterExperienceLimits;
 use crate::monster_experience::{
-    ExperienceRequest, Job, MonsterExperienceRule, Participant, Reply, Ticket, spawn_worker,
+    EvaluationError, ExperienceRequest, Job, MonsterExperienceRule, Participant, Reply, RequestError, Ticket,
+    spawn_worker,
 };
 
 #[cfg(test)]
 mod load;
 #[cfg(test)]
 mod tests;
+
+/// Why a kill was closed without experience.
+#[derive(Debug, Error)]
+enum Cause {
+    #[error("no proposal before the deadline")]
+    Expired,
+    #[error("the experience queue is full")]
+    QueueFull,
+    #[error("the experience worker stopped")]
+    WorkerStopped,
+    #[error(transparent)]
+    Request(#[from] RequestError),
+    #[error(transparent)]
+    Rule(#[from] EvaluationError),
+}
+
+/// One thing that happened to a kill, as the tests and the load runs read it.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Step {
+    Sent,
+    Accepted,
+    Expired,
+    QueueFull,
+    WorkerStopped,
+    Refused,
+    Failed,
+}
+
+#[cfg(test)]
+impl Cause {
+    fn step(&self) -> Step {
+        match self {
+            Self::Expired => Step::Expired,
+            Self::QueueFull => Step::QueueFull,
+            Self::WorkerStopped => Step::WorkerStopped,
+            Self::Request(_) => Step::Refused,
+            Self::Rule(_) => Step::Failed,
+        }
+    }
+}
 
 /// What the operator sees of the experience of this run.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -52,6 +94,11 @@ pub(crate) struct Experience {
     /// Kill identities grow with the clock, so the first one is the first to expire.
     pending: BTreeMap<KillId, Pending>,
     stats: ExperienceStats,
+    #[cfg(test)]
+    trace: Vec<(KillId, std::time::Instant, Step)>,
+    /// Deaths a load run adds to the ones of the next turn.
+    #[cfg(test)]
+    injected: Vec<Kill>,
 }
 
 impl Experience {
@@ -70,6 +117,10 @@ impl Experience {
             wait: Duration::from_millis(budget.proposal_milliseconds.get()),
             pending: BTreeMap::new(),
             stats: ExperienceStats::default(),
+            #[cfg(test)]
+            trace: Vec::new(),
+            #[cfg(test)]
+            injected: Vec::new(),
         };
         (experience, queued, answers)
     }
@@ -91,7 +142,7 @@ impl Experience {
                 break;
             }
             let expired = entry.remove();
-            self.close(&expired.kill, &"no proposal before the deadline");
+            self.close(&expired.kill, &Cause::Expired);
         }
         while let Ok(reply) = self.replies.try_recv() {
             self.accept(reply);
@@ -106,10 +157,12 @@ impl Experience {
             // Nothing grants it yet.
             Ok(proposal) => {
                 self.stats.proposals += 1;
+                #[cfg(test)]
+                self.note(proposal.kill, Step::Accepted);
                 let shares = proposal.shares.len();
                 debug!(kill = ?proposal.kill, monster = pending.kill.number, shares, "experience proposed");
             }
-            Err(error) => self.close(&pending.kill, &error),
+            Err(error) => self.close(&pending.kill, &error.into()),
         }
     }
 
@@ -133,7 +186,7 @@ impl Experience {
         // No party exists yet, so none of its members is eligible.
         let request = match ExperienceRequest::new(&kill, people, &[]) {
             Ok(request) => request,
-            Err(error) => return self.close(&kill, &error),
+            Err(error) => return self.close(&kill, &error.into()),
         };
         let pending = Pending {
             ticket: Ticket::new(kill.id),
@@ -142,17 +195,28 @@ impl Experience {
             kill,
         };
         let job = Job::new(Arc::clone(&pending.ticket), Arc::clone(&pending.rule), request);
+        #[cfg(test)]
+        let sending = std::time::Instant::now();
         match self.jobs.try_send(job) {
             Ok(()) => {
+                #[cfg(test)]
+                self.trace.push((pending.kill.id, sending, Step::Sent));
                 self.pending.insert(pending.kill.id, pending);
             }
-            Err(TrySendError::Full(_)) => self.close(&pending.kill, &"the experience queue is full"),
-            Err(TrySendError::Closed(_)) => self.close(&pending.kill, &"the experience worker stopped"),
+            Err(TrySendError::Full(_)) => self.close(&pending.kill, &Cause::QueueFull),
+            Err(TrySendError::Closed(_)) => self.close(&pending.kill, &Cause::WorkerStopped),
         }
     }
 
-    fn close(&mut self, kill: &Kill, reason: &dyn Display) {
+    #[cfg(test)]
+    fn note(&mut self, kill: KillId, step: Step) {
+        self.trace.push((kill, std::time::Instant::now(), step));
+    }
+
+    fn close(&mut self, kill: &Kill, reason: &Cause) {
         self.stats.without_experience += 1;
+        #[cfg(test)]
+        self.note(kill.id, reason.step());
         warn!(kill = ?kill.id, monster = kill.number, map = kill.map.0, %reason, "kill closed without experience");
     }
 
@@ -181,6 +245,8 @@ impl Simulation {
 
     /// Called in the turn of the death, while its contributors are still as they were.
     pub(super) fn request_experience(&mut self, kills: Vec<Kill>) {
+        #[cfg(test)]
+        let kills = self.with_injected(kills);
         for kill in kills {
             let people: Vec<_> = kill
                 .contributions
@@ -191,6 +257,14 @@ impl Simulation {
                 experience.request(kill, &people);
             }
         }
+    }
+
+    #[cfg(test)]
+    fn with_injected(&mut self, mut kills: Vec<Kill>) -> Vec<Kill> {
+        if let Some(experience) = &mut self.experience {
+            kills.append(&mut experience.injected);
+        }
+        kills
     }
 
     pub(super) fn publish_experience(&self) {
