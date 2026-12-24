@@ -20,6 +20,11 @@ mod roles;
 mod rules;
 mod startup;
 
+/// The bytes of a permissions file that parses.
+pub(crate) fn checked_roles(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    roles::Roles::checked_file(path)
+}
+
 use execute::Outcome;
 use request::{MoveRequest, StaffRequest};
 use rules::MoveRules;
@@ -98,6 +103,13 @@ impl MoveService {
         };
         service.try_filter(generation)?;
         Ok(Some(service))
+    }
+
+    /// Permissions only change with a restart, even when the filter is replaced.
+    pub(crate) fn keep_staff_of(&mut self, started: &Self) {
+        if let Some(rules) = Arc::get_mut(&mut self.rules) {
+            rules.staff.clone_from(&started.rules.staff);
+        }
     }
 
     pub(crate) async fn chat(&self, world: &WorldHandle, presence: &PresenceSession, command: ChatCommand<'_>) -> Flow {

@@ -69,7 +69,7 @@ impl LootRule {
 }
 
 /// A catalog reload replaces the per-item periods only after all newly available variants pass validation.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LootRules {
     policy: LootPolicy,
     general: LootVariants,
@@ -99,7 +99,7 @@ impl LootRules {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct LootVariants {
     ordinary: LootRule,
     excellent: LootRule,
@@ -146,13 +146,13 @@ impl Default for LootDraft {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct PeriodDraft {
     priority: Option<Setting<u64>>,
     lifetime: Option<Setting<u64>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct LootPolicy {
     access: Setting<LootAccess>,
     priority: Setting<u64>,
@@ -161,7 +161,7 @@ struct LootPolicy {
     items: BTreeMap<ItemKey, PeriodDraft>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Setting<T> {
     value: T,
     path: PathBuf,

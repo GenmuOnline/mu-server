@@ -62,7 +62,7 @@ pub(crate) fn check_api(settings: &MunaSettings) -> Result<(), MunaError> {
 }
 
 /// The classes every new character is created from; `base` is left as it was.
-pub(crate) fn prepare(folder: &Path, base: &Generation, settings: &MunaSettings) -> Result<Prepared, MunaError> {
+pub(crate) fn prepare(scripts: &Scripts, base: &Generation, settings: &MunaSettings) -> Result<Prepared, MunaError> {
     check_api(settings)?;
     if settings.modules.is_empty() {
         let classes = base.classes.clone();
@@ -76,7 +76,7 @@ pub(crate) fn prepare(folder: &Path, base: &Generation, settings: &MunaSettings)
     let at = Instant::now()
         .checked_add(Duration::from_millis(limit.get()))
         .ok_or_else(|| MunaError::DeadlineRange { at: file.clone() })?;
-    let modules = load(&Scripts::of(folder), settings, at)?;
+    let modules = load(scripts, settings, at)?;
     let additions = Preparation { settings, deadline: at }.collect(&modules, base)?;
     let deadline = Deadline {
         at,
@@ -103,7 +103,7 @@ fn load<'a>(scripts: &Scripts, settings: &'a MunaSettings, deadline: Instant) ->
         let opened = open(scripts, &file).map_err(failed)?;
         // Judged before reading, so one file is read once.
         check_new(settings, &loaded, &opened).map_err(failed)?;
-        let text = read(&opened, &file, settings, remaining).map_err(failed)?;
+        let text = read(scripts, &opened, settings, remaining).map_err(failed)?;
         remaining = remaining.saturating_sub(text.len());
         let module = compile(&file, &text, settings, deadline).map_err(failed)?;
         loaded.push(Loaded {
@@ -125,9 +125,14 @@ fn open(scripts: &Scripts, file: &Path) -> Result<Opened, ModuleProblem> {
 }
 
 /// Takes no more than what the earlier modules left of the shared budget.
-fn read(opened: &Opened, file: &Path, settings: &MunaSettings, remaining: usize) -> Result<String, ModuleProblem> {
-    let path = content::diagnostic_path(file);
-    opened.read(remaining).map_err(|source| match source {
+fn read(
+    scripts: &Scripts,
+    opened: &Opened,
+    settings: &MunaSettings,
+    remaining: usize,
+) -> Result<String, ModuleProblem> {
+    let path = content::diagnostic_path(&opened.configured);
+    scripts.read_opened(opened, remaining).map_err(|source| match source {
         SourceError::TooLarge(_) => ModuleProblem::OverBudget {
             path,
             total: settings.limits.source_bytes,

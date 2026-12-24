@@ -5,6 +5,7 @@ use game::{Cell, Direction, MapNumber, MapRules, Npc, NpcKind};
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::Reader;
 use crate::{ContentError, FileError, Source};
 
 #[derive(Deserialize)]
@@ -34,8 +35,12 @@ struct Coordinates {
     y: u8,
 }
 
-pub(crate) fn load(content: &Path, maps: &BTreeMap<MapNumber, MapRules>) -> Result<Vec<Npc>, ContentError> {
-    let source = match Source::open(content.join("npcs.toml")) {
+pub(crate) fn load(
+    files: &mut Reader,
+    content: &Path,
+    maps: &BTreeMap<MapNumber, MapRules>,
+) -> Result<Vec<Npc>, ContentError> {
+    let source = match files.open(content.join("npcs.toml")) {
         Ok(source) => source,
         Err(ContentError(FileError::Read { source, .. })) if source.kind() == std::io::ErrorKind::NotFound => {
             return Ok(Vec::new());

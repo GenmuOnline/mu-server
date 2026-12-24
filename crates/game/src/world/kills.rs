@@ -202,6 +202,11 @@ impl World {
         (same && !monster.life.is_dead()).then_some(monster)
     }
 
+    /// The rates the next death is confirmed with.
+    pub fn kill_rates(&self) -> KillRates {
+        self.kill_rates
+    }
+
     /// Sets the rates copied into every death confirmed from now on.
     pub fn set_kill_rates(&mut self, rates: KillRates) {
         self.kill_rates = rates;
