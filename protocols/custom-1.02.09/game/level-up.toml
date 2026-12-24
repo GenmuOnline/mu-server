@@ -1,0 +1,50 @@
+message      = "LevelUp"
+direction    = "server-to-client"
+header       = "C1"
+code         = 0xF3
+subcode      = 0x05
+exact_length = true
+status       = "inferred"
+sent_when    = "El personaje sube un nivel, antes del aviso de experiencia de la misma baja."
+effect       = "El cliente muestra el nivel, los puntos libres y los máximos nuevos, y recalcula la meta de la barra de experiencia."
+evidence     = ["docs/specs/evidencia/etapa-4.md (P13, F52, F56)", "GameServer 1.02i protocol.cpp, GCLevelUpMsgSend; gs_protocol.h, PMSG_LEVELUP"]
+
+[[field]]
+at   = 4
+type = "u16-le"
+name = "level"
+
+[[field]]
+at   = 6
+type = "u16-le"
+name = "points_to_assign"
+
+[[field]]
+at   = 8
+type = "u16-le"
+name = "max_life"
+
+[[field]]
+at   = 10
+type = "u16-le"
+name = "max_mana"
+
+[[field]]
+at   = 12
+type = "u16-le"
+name = "max_ability_points"
+
+[[field]]
+at   = 14
+type = "u16-le"
+name = "added_points"
+
+[[field]]
+at   = 16
+type = "u16-le"
+name = "max_added_points"
+
+[[example]]
+source = "ejemplo construido a partir de PMSG_LEVELUP"
+bytes  = "C1 12 F3 05 02 00 05 00 70 00 14 00 19 00 00 00 00 00"
+value  = { level = 2, points_to_assign = 5, max_life = 112, max_mana = 20, max_ability_points = 25, added_points = 0, max_added_points = 0 }
