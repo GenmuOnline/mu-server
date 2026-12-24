@@ -1,7 +1,9 @@
 # 1.02i values (Muserver 1.2i 2020) for skills in use; a class column 2 is `promoted`, but Dark Lord in MG/DL.
 places = 20
 
-# required_energy = table energy factor x level x 4 / 10 + 20, computed and not a table column.
+# The server normally computes required_energy as table energy factor x level x 4 / 10 + 20.
+# Rule F88 in docs/specs/evidencia/etapa-4.md sets fixed values for summons 30–36
+# and zero for skills 41–43, 47–49, 51, 52 and 55.
 
 # MyDll (0x100291dc) also lets a Dark Lord hold skills 2 to 7, which the table does not give that class.
 [[skill]]
@@ -17,7 +19,8 @@ classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }, { key = "dark_l
 effect = "targeted"
 
 [[skill]]
-# The VM copy of the repack table says level 35, which would ask for 160 energy.
+# Teleport uses skill(Kor).txt from the extracted package (D, line 23, level 17).
+# The VM copy (V, line 16) gives level 35, which would require 160 energy.
 key = "teleport"
 number = 6
 required_level = 17
