@@ -45,7 +45,8 @@ async fn playing_with(pool: &PgPool, label: &str, settings: &str) -> (Running, P
 async fn enter(player: &mut Player) -> EnterWorld {
     player.select("Knight").await;
     let entry = EnterWorld::read(&player.client.receive().await).unwrap().unwrap();
-    assert_eq!(&player.client.receive().await.as_bytes()[3..5], &[0xf3, 0x10]);
+    let inventory = player.client.receive_inventory().await;
+    assert_eq!(&inventory.as_bytes()[3..5], &[0xf3, 0x10]);
     entry
 }
 
@@ -136,9 +137,7 @@ async fn with_excellent_equipment_the_answer_carries_the_bare_maximum(pool: PgPo
         .unwrap();
     let running = start(&pool, "stat-excellent", "", |config| config).await;
     let mut player = Player::login(&running, "Player", false).await;
-    player.select("Knight").await;
-    player.client.receive().await;
-    player.client.receive().await;
+    enter_shielded(&mut player).await;
 
     let life = spend_with_notices(&mut player, VITALITY).await;
     let mana = spend_with_notices(&mut player, ENERGY).await;
