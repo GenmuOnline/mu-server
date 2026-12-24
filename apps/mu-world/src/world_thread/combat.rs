@@ -13,7 +13,7 @@ pub struct EquipmentChange {
     pub equipment: [u8; 17],
     pub changes: Vec<[u8; 7]>,
     pub attributes: CombatAttributes,
-    /// Number and level of each skill the worn items give.
+    /// Key and level of each skill the worn items give.
     pub skills: Vec<(SkillKey, u8)>,
 }
 

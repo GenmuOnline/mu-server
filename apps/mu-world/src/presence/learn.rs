@@ -69,7 +69,11 @@ impl Presence {
         match self.spend(played, token, lesson.operation, &lesson.unit).await {
             Spend::Spent => self.teach(played, lesson.place, &lesson.unit).await,
             Spend::Refused => refused(used.ready.life),
-            Spend::Lost => Flow::Close(CloseReason::Refused),
+            Spend::Lost => {
+                // The skill may be saved all the same, so a return reads the list again.
+                played.progress.skills_unsynced.store(true, Ordering::Release);
+                Flow::Close(CloseReason::Refused)
+            }
         }
     }
 

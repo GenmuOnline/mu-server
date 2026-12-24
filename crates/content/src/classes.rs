@@ -53,7 +53,7 @@ pub struct ClassData {
     pub start_cell: Cell,
     /// Minimum level of an existing character required to create this class.
     pub needs_a_character_of_level: Option<u16>,
-    /// Numbers of the skills a new character knows.
+    /// Keys of the skills a new character knows.
     pub starting_skills: Vec<SkillKey>,
     /// Starting items keyed by absolute character slot, including the backpack.
     pub starter_items: BTreeMap<u8, ItemInstance>,
