@@ -172,7 +172,8 @@ fn declined(refusal: LearningRefusal) -> Declined {
         LearningRefusal::NotTeaching
         | LearningRefusal::LevelTooLow
         | LearningRefusal::NotEnoughEnergy
-        | LearningRefusal::NotStrongEnough => Declined::Vetoed,
+        | LearningRefusal::NotStrongEnough
+        | LearningRefusal::NotEnoughCommand => Declined::Vetoed,
     }
 }
 

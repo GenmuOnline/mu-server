@@ -18,7 +18,7 @@ fn listed(catalog: &SkillCatalog, place: &SkillPlace) -> Result<ListedSkill, Ski
         .ok_or_else(|| SkillPacketError::Unnumbered(place.skill.clone()))?;
     Ok(ListedSkill {
         position: place.position,
-        skill: kind.number,
+        skill: kind.client.number,
         level: place.level,
     })
 }
@@ -46,17 +46,18 @@ pub(crate) fn skill_change(catalog: &SkillCatalog, change: &SkillChange) -> Resu
 mod tests {
     use game::ClassKey;
     use game::items::ClassRequirement;
-    use game::skills::{SkillCatalog, SkillChange, SkillEffect, SkillKey, SkillKind, SkillPlace};
+    use game::skills::{
+        ClientSkill, SkillCatalog, SkillChange, SkillDamage, SkillKey, SkillKind, SkillPlace, SkillRequirements,
+        SkillTarget,
+    };
 
     fn catalog() -> SkillCatalog {
         let mut catalog = SkillCatalog::default();
         catalog
             .insert(SkillKind {
                 key: SkillKey("cyclone".to_owned()),
-                number: 22,
-                required_level: 0,
-                required_energy: 0,
-                damage: 0,
+                client: ClientSkill { number: 22 },
+                requires: SkillRequirements::default(),
                 mana: 0,
                 ag: 0,
                 range: 2,
@@ -64,8 +65,8 @@ mod tests {
                     key: ClassKey("dark_knight".to_owned()),
                     promoted: false,
                 }],
-                effect: SkillEffect::Targeted,
-                equipment_only: true,
+                target: SkillTarget::Enemy,
+                damage: SkillDamage::Magic { base: 0, element: None },
             })
             .unwrap();
         catalog

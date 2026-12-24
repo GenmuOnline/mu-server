@@ -211,7 +211,7 @@ mod tests {
         let (database, run) = announced_world(&pool, &config).await?;
         let mut generation = config.load_generation()?;
         let rules = crate::session::GameServices::prepare_rules(&config, &generation)?;
-        let simulation = crate::simulation::Simulation::start(&config, &mut generation)?;
+        let simulation = crate::simulation::Simulation::start(&config, &mut generation, rules.experience_rule())?;
         let game = Arc::new(crate::session::GameServices::new(
             &config,
             &generation,

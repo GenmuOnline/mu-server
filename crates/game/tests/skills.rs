@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use game::ClassKey;
 use game::inventory::equipment::EquipmentItem;
-use game::items::{ClassRequirement, ItemDefinition, ItemInstance, ItemKey, OptionKind};
+use game::items::{ClassRequirement, ItemDefinition, ItemInstance, ItemKey, ItemSkill, OptionKind};
 use game::skills::{
-    Restored, SkillBook, SkillCatalog, SkillCatalogError, SkillChange, SkillEffect, SkillKey, SkillKind, SkillPlace,
-    worn_skills,
+    ClientSkill, Restored, SkillBook, SkillCatalog, SkillCatalogError, SkillChange, SkillDamage, SkillKey, SkillKind,
+    SkillPlace, SkillRequirements, SkillTarget, worn_skills,
 };
 
 const ENERGY_BALL: &str = "energy_ball";
@@ -22,10 +22,8 @@ fn ids(names: &[&str]) -> BTreeSet<SkillKey> {
 fn kind(key: &str, number: u8) -> SkillKind {
     SkillKind {
         key: id(key),
-        number,
-        required_level: 1,
-        required_energy: 0,
-        damage: 3,
+        client: ClientSkill { number },
+        requires: SkillRequirements::default(),
         mana: 1,
         ag: 0,
         range: 6,
@@ -33,8 +31,8 @@ fn kind(key: &str, number: u8) -> SkillKind {
             key: ClassKey("dark_wizard".to_owned()),
             promoted: false,
         }],
-        effect: SkillEffect::Targeted,
-        equipment_only: false,
+        target: SkillTarget::Enemy,
+        damage: SkillDamage::Magic { base: 3, element: None },
     }
 }
 
@@ -77,7 +75,7 @@ fn bow_definition() -> ItemDefinition {
         max_level: 13,
         options: BTreeSet::from([OptionKind::Skill]),
         resistance: [0; 4],
-        skill: Some(id(CYCLONE)),
+        skill: Some(ItemSkill::Grants(id(CYCLONE))),
     }
 }
 
@@ -256,18 +254,12 @@ fn a_skill_the_class_cannot_use_is_not_learned() {
 }
 
 #[test]
-fn an_equipment_only_skill_is_never_learned() {
-    let mut book = book().with_equipment_only(ids(&[CYCLONE]));
-    assert_eq!(book.learn(&id(CYCLONE), 0), None);
-    assert_eq!(book.restore(place(0, CYCLONE, 0)), Restored::EquipmentOnly);
+fn a_skill_of_an_unknown_key_is_hidden_and_keeps_its_place() {
+    let mut book = book();
+
+    assert_eq!(book.restore(place(0, "nova", 0)), Restored::OfAnotherClass);
     assert_eq!(book.listed(), []);
-    // The saved row keeps its place, and the worn item still gives the skill.
-    assert_eq!(
-        book.equip(&[(id(CYCLONE), 2)]),
-        [SkillChange::Added(place(1, CYCLONE, 2))]
-    );
-    book.equip(&[]);
-    assert_eq!(book.listed(), []);
+    assert_eq!(book.learn(&id(ENERGY_BALL), 0), Some(place(1, ENERGY_BALL, 0)));
 }
 
 #[test]

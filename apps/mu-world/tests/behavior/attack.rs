@@ -255,7 +255,10 @@ async fn a_limiting_world_drops_the_third_swing_even_after_returning(pool: PgPoo
     let settings = std::env::temp_dir().join(format!("mu-attack-limit-{}.toml", std::process::id()));
     std::fs::write(
         &settings,
-        "[attack_speed]\nmode = 'limit'\nbase_interval_milliseconds = 60000\n",
+        format!(
+            "[attack_speed]\nmode = 'limit'\nbase_interval_milliseconds = 60000\n{}",
+            crate::support::DELAYED_RESOURCES
+        ),
     )
     .unwrap();
     let mut fight = fight_in(&pool, "attack-limit", false, |config| {

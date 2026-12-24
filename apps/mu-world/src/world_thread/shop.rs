@@ -183,6 +183,7 @@ mod tests {
         let (inbox, mut received) = mpsc::unbounded_channel();
         let (_, completed) = watch::channel((Instant::now(), None));
         let (_, last_message) = watch::channel("test");
+        let (_, experience) = watch::channel(Default::default());
         let (_, names) = watch::channel(Vec::new());
         let (_, count) = watch::channel(0);
         let world = WorldHandle {
@@ -191,6 +192,7 @@ mod tests {
             stopping: Arc::default(),
             turns: Arc::default(),
             completed,
+            experience,
             last_message,
             names,
             count,
