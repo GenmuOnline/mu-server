@@ -109,14 +109,10 @@ async fn seed_kris(pool: &PgPool) -> String {
 
 fn set_kris_requirements(generation: &Generation, requirements: &str) {
     let items = crate::characters::selected_items();
-    generation.write(
-        "content/items.toml",
-        &items.replacen(
-            "requirements = { strength = 39, agility = 39 }",
-            &format!("requirements = {{ {requirements} }}"),
-            1,
-        ),
-    );
+    let published = "requirements = { strength = 39, agility = 39 }";
+    let raised = format!("requirements = {{ {requirements} }}");
+    let items = crate::characters::edit_item(&items, "kris", published, &raised);
+    generation.write("content/items.toml", &items);
 }
 
 async fn equip_kris_before_restart(pool: &PgPool, label: &str, generation: &Generation) {

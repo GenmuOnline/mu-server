@@ -19,7 +19,9 @@ fn season_items_file() -> std::path::PathBuf {
 fn edit_item(items: &str, key: &str, from: &str, to: &str) -> String {
     let start = items.find(&format!("key = \"{key}\"")).expect("item in the catalog");
     let (before, item) = items.split_at(start);
-    format!("{before}{}", item.replacen(from, to, 1))
+    let (record, after) = item.split_at(item.find("[[item]]").unwrap_or(item.len()));
+    assert!(record.contains(from), "{key} has no {from}");
+    format!("{before}{}{after}", record.replacen(from, to, 1))
 }
 
 #[test]
@@ -226,4 +228,12 @@ fn two_successful_reloads_enable_excellent_weapons_in_turn() {
         periods(&generation, "small_axe", true),
         policy(LootAccess::Group, 10, 120)
     );
+}
+
+#[test]
+#[should_panic(expected = "kris has no durability = 18")]
+fn an_edit_never_reaches_into_the_next_item() {
+    let items = "[[item]]\nkey = \"kris\"\n\n[[item]]\nkey = \"small_axe\"\ndurability = 18\n";
+
+    edit_item(items, "kris", "durability = 18", "durability = 19");
 }

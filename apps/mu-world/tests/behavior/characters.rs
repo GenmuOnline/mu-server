@@ -576,6 +576,15 @@ pub(super) fn selected_items() -> String {
     fs::read_to_string(season.items_file()).unwrap()
 }
 
+/// Changes one field of one item of a catalog, and fails when that item does not have it.
+pub(super) fn edit_item(items: &str, key: &str, from: &str, to: &str) -> String {
+    let start = items.find(&format!("key = \"{key}\"")).unwrap();
+    let (before, item) = items.split_at(start);
+    let (record, after) = item.split_at(item.find("[[item]]").unwrap_or(item.len()));
+    assert!(record.contains(from), "{key} has no {from}");
+    format!("{before}{}{after}", record.replacen(from, to, 1))
+}
+
 pub(super) struct Generation(PathBuf);
 
 impl Generation {
@@ -609,9 +618,10 @@ impl Generation {
         // The copy holds the selected items as its own, so tests can edit one file whatever the season selects.
         fs::write(scratch.join("content/items.toml"), selected_items()).unwrap();
         let manifest = fs::read_to_string(scratch.join("generation.toml")).unwrap();
-        let kept = manifest.lines().filter(|line| !line.starts_with("catalog"));
-        let manifest: String = kept.map(|line| format!("{line}\n")).collect();
-        fs::write(scratch.join("generation.toml"), manifest).unwrap();
+        // Removed as TOML, so that no way of writing the key survives into the copy.
+        let mut manifest: toml::Table = manifest.parse().unwrap();
+        manifest.remove("catalog");
+        fs::write(scratch.join("generation.toml"), toml::to_string(&manifest).unwrap()).unwrap();
         Self(scratch)
     }
 

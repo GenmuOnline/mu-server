@@ -639,9 +639,15 @@ impl Scratch {
     }
 }
 
+// Removed as TOML, so that no way of writing the key survives into the copy.
+#[allow(
+    clippy::expect_used,
+    reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
+)]
 fn without_catalog(manifest: &str) -> String {
-    let kept = manifest.lines().filter(|line| !line.starts_with("catalog"));
-    kept.map(|line| format!("{line}\n")).collect()
+    let mut table: toml::Table = manifest.parse().expect("manifest");
+    table.remove("catalog");
+    toml::to_string(&table).expect("manifest")
 }
 
 impl Drop for Scratch {
@@ -820,3 +826,17 @@ fn rejects_a_game_profile_without_its_attack_tables() {
 
 mod death_zen;
 mod game_profile;
+
+#[test]
+fn a_copy_drops_the_catalog_key_however_the_manifest_writes_it() {
+    for line in [
+        "catalog = 'repack-vm'",
+        "  catalog = 'repack-vm'",
+        "\"catalog\" = 'repack-vm'",
+    ] {
+        let copied = without_catalog(&format!("{line}\nrates = 1\n"));
+
+        let table: toml::Table = copied.parse().expect("manifest");
+        assert_eq!(table.keys().collect::<Vec<_>>(), ["rates"], "{line}");
+    }
+}

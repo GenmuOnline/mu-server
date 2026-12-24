@@ -1,4 +1,8 @@
+#[path = "support/item_edit.rs"]
+mod item_edit;
 mod support;
+
+use item_edit::edit_item;
 
 use std::fs;
 use std::num::NonZeroU8;
@@ -162,7 +166,7 @@ starter_items = []
     let root = TestDirectory::new().unwrap();
     let path = root.path().join("items.toml");
     let catalog = season_items();
-    fs::write(&path, catalog.replacen("strength = 39", "strength = 999", 1)).unwrap();
+    fs::write(&path, edit_item(&catalog, "kris", "strength = 39", "strength = 999")).unwrap();
     assert!(world.reload_items(&path).is_err());
     assert_eq!(
         class(&world, "magic_gladiator").unwrap().starter_items[&0].definition.0,
@@ -340,13 +344,13 @@ fn catalog_reloads_recheck_additions_and_keep_explicit_durability() {
     let dir = TestDirectory::new().unwrap();
     let path = dir.path().join("items.toml");
     let catalog = season_items();
-    let changed = catalog.replacen("durability = 20", "durability = 23", 1);
+    let changed = edit_item(&catalog, "kris", "durability = 20", "durability = 23");
     fs::write(&path, &changed).unwrap();
     base.reload_items(&path).unwrap();
     let active = class(&base, "magic_gladiator").unwrap().starter_items.clone();
     assert_eq!(active[&0].durability, 23);
     assert_eq!(active[&12].durability, 9);
-    fs::write(&path, changed.replacen("strength = 39", "strength = 999", 1)).unwrap();
+    fs::write(&path, edit_item(&changed, "kris", "strength = 39", "strength = 999")).unwrap();
     let error = base.reload_items(&path).unwrap_err().to_string();
     assert!(
         error.contains("welcome.luau:7:") && error.contains("requirements"),
