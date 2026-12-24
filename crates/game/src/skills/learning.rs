@@ -43,10 +43,8 @@ pub fn plan_learning(
     student: &Wearer<'_>,
 ) -> Result<SkillPlace, LearningRefusal> {
     let definition = item.definition;
-    // A worn item gives its skill while worn and is never spent.
     let skill = definition
-        .skill
-        .filter(|_| definition.equip.is_none())
+        .taught_skill()
         .and_then(|number| skills.get(number))
         .filter(|skill| !skill.equipment_only)
         .ok_or(LearningRefusal::NotTeaching)?;

@@ -226,6 +226,11 @@ pub enum ItemProblem {
 }
 
 impl ItemDefinition {
+    /// The skill using this item teaches; worn gear gives its skill instead.
+    pub fn taught_skill(&self) -> Option<u8> {
+        self.skill.filter(|_| self.equip.is_none())
+    }
+
     /// Checks that an instance refers to this definition and uses its allowed levels and options.
     pub fn validate_instance(&self, item: &ItemInstance) -> Result<(), CatalogError> {
         if self.key != item.definition {

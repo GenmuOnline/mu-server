@@ -225,6 +225,16 @@ impl SkillBook {
         restored
     }
 
+    /// Replaces the learned skills with the saved ones; what the equipment gives takes the free places.
+    pub fn reload(&mut self, saved: impl IntoIterator<Item = SkillPlace>) {
+        let worn: Vec<(u8, u8)> = self.granted().iter().map(|held| (held.number, held.level)).collect();
+        self.entries.clear();
+        for place in saved {
+            self.restore(place);
+        }
+        self.equip(&worn);
+    }
+
     /// Takes the first free place for a new skill; nothing when it cannot be learned or the list is full.
     pub fn learn(&mut self, number: u8, level: u8) -> Option<SkillPlace> {
         let learnable = self.usable.contains(&number) && !self.equipment_only.contains(&number);

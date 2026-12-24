@@ -110,6 +110,17 @@ fn a_worn_out_weapon_still_gives_its_skill() {
 }
 
 #[test]
+fn reloading_the_saved_skills_keeps_what_the_equipment_gives() {
+    let mut book = book();
+    book.equip(&[(CYCLONE, 0)]);
+
+    book.reload([place(0, ENERGY_BALL, 0)]);
+
+    assert_eq!(book.listed(), [place(0, ENERGY_BALL, 0), place(1, CYCLONE, 0)]);
+    assert_eq!(book.granted(), [place(1, CYCLONE, 0)]);
+}
+
+#[test]
 fn equipment_cannot_give_a_skill_the_class_cannot_hold() {
     let mut book = SkillBook::new(20, BTreeSet::from([ENERGY_BALL]));
     assert_eq!(book.equip(&[(CYCLONE, 0)]), []);
