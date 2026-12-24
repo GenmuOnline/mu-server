@@ -2,6 +2,7 @@
 
 use game::MAX_CARRIED_ZEN;
 use game::inventory::Size;
+use game::items::ItemInstance;
 use protocol::profiles::custom_1_02_09::game::{PickUpResult, ZenBalance};
 use runtime::{CloseReason, Flow};
 use storage::{InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, OperationId, ZenChange};
@@ -150,9 +151,7 @@ fn plan(played: &Played, goods: &LootGoods) -> Option<(Vec<InventoryChange>, Rep
     let character = played.character.id;
     match goods {
         LootGoods::Item { instance, .. } => {
-            let cell = item_cell(&state, instance)?;
-            let definition = state.catalog.validate_instance(instance).ok()?;
-            let bytes = inventory_bytes(Item { definition, instance }).ok()?;
+            let (cell, bytes) = item_cell(&state, instance)?;
             let item = new_item(cell, instance);
             let reply = Reply::Item { slot: cell + 12, bytes };
             Some((vec![InventoryChange::Create { character, item }], reply))
@@ -172,7 +171,17 @@ fn plan(played: &Played, goods: &LootGoods) -> Option<(Vec<InventoryChange>, Rep
     }
 }
 
-fn item_cell(state: &CharacterInventory, instance: &game::items::ItemInstance) -> Option<u8> {
-    let [width, height] = state.catalog.validate_instance(instance).ok()?.size;
-    free_backpack_cell(state, Size { width, height })
+/// Where the item would go and how the backpack shows it.
+fn item_cell(state: &CharacterInventory, instance: &ItemInstance) -> Option<(u8, [u8; 7])> {
+    // Nobody can ever pick up such a drop, unlike one that only finds the backpack full.
+    let definition = state
+        .catalog
+        .validate_instance(instance)
+        .inspect_err(|error| warn!(%error, definition = %instance.definition.0, "loot cannot be saved"))
+        .ok()?;
+    let bytes = inventory_bytes(Item { definition, instance })
+        .inspect_err(|error| warn!(%error, definition = %instance.definition.0, "loot cannot be shown"))
+        .ok()?;
+    let [width, height] = definition.size;
+    Some((free_backpack_cell(state, Size { width, height })?, bytes))
 }
