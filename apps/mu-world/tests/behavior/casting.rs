@@ -191,14 +191,8 @@ async fn a_cast_without_mana_spends_the_attack_turn_and_nothing_else(pool: PgPoo
 }
 
 /// The caster hears nothing of a refused cast: no damage, no mana, no echo.
-async fn assert_nothing_was_paid(scene: &mut Scene) {
-    for opcode in [0x19, 0xd7, 0x27] {
-        scene
-            .caster
-            .client
-            .expect_no_opcode(opcode, Duration::from_millis(100))
-            .await;
-    }
+async fn assert_nothing_was_paid(scene: &mut Scene, window: Duration) {
+    scene.caster.client.expect_none_of(&[0x19, 0xd7, 0x27], window).await;
 }
 
 #[sqlx::test]
@@ -213,7 +207,7 @@ async fn a_skill_the_character_does_not_hold_is_not_cast_and_pays_nothing(pool: 
     scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
 
     assert_nothing_was_cast(&mut scene).await;
-    assert_nothing_was_paid(&mut scene).await;
+    assert_nothing_was_paid(&mut scene, Duration::from_millis(300)).await;
 }
 
 #[sqlx::test]
@@ -225,7 +219,7 @@ async fn a_monster_past_the_range_of_the_skill_is_not_cast_on(pool: PgPool) {
     scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
 
     assert_nothing_was_cast(&mut scene).await;
-    assert_nothing_was_paid(&mut scene).await;
+    assert_nothing_was_paid(&mut scene, Duration::from_millis(300)).await;
 }
 
 /// Falling Slash learned, with a Kris worn down to nothing in the right hand.
@@ -283,13 +277,7 @@ async fn a_skill_asked_during_the_exit_countdown_is_neither_cast_nor_paid(pool: 
     scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
 
     // The original drops a skill once the exit countdown runs: no echo, damage or mana.
-    for opcode in [0x19, 0xd7, 0x27] {
-        scene
-            .caster
-            .client
-            .expect_no_opcode(opcode, Duration::from_millis(400))
-            .await;
-    }
+    assert_nothing_was_paid(&mut scene, Duration::from_millis(400)).await;
     assert_nothing_was_cast(&mut scene).await;
 }
 
