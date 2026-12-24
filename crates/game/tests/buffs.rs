@@ -882,3 +882,17 @@ fn greater_defense_drops_the_energy_fraction_before_the_class_share() {
 
     assert_eq!(boosted(&world, knight).defense, 17);
 }
+
+#[test]
+fn a_shield_defense_removes_its_percentage_of_each_blow() {
+    let mut world = world();
+    let knight = enter(&mut world, "dark_knight", 100);
+    let guard = Support::Halving(Halving {
+        percent: flat(30),
+        seconds: flat(4),
+    });
+
+    cast(&mut world, &guard, (knight, knight), 0).expect("self");
+
+    assert_eq!(softened(&world, knight, 10, 0).0, 7);
+}
