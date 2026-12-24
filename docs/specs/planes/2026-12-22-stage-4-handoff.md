@@ -54,7 +54,7 @@ Para interpretar los resultados, distinguir la reconstrucción histórica del cr
 |---|---|
 | 14 y 18 · Zen | **Resuelta el 2026-12-23.** La base de grupo es el total común `party_total` y, además del montón ordinario, puede haber hasta [cuatro montones extra](2026-12-22-etapa-4-combate.md#qué-aprueba-este-plan), incluso si cayó un ítem. |
 | 15 · Nivel y VIP | **Puntos resueltos el 2026-12-23** con la [tabla de la tarea 15](2026-12-22-etapa-4-combate.md#15-entregar-xp-y-subir-de-nivel), también después del nivel 220. Elegir los importes de los demás paquetes (V1 arranca en +0 de XP y +0 de botín). También siguen pendientes los puntos por nivel por paquete VIP. |
-| 16 · Puntos | Aprobar o no la propuesta de rechazar sin gastar el tipo 4 (mando). |
+| 16 · Puntos | **Resuelta el 2026-12-24.** El Dark Lord puede sumar mando (tipo 4). A las demás clases se les rechaza sin gastar. |
 | 17 y 20 · Ítems y habilidades | **Resuelta el 2026-12-24.** No se elige entre D y V: manda la tabla del cliente. Los datos se publican por revisión en PostgreSQL y se editan desde el panel. La tarea 17 sale de la pila. Quedan [seis preguntas](2026-12-24-catalogo-de-datos.md#preguntas-para-el-dueño), y ninguna frena el comienzo. |
 | 15b · Recarga | **Resuelta el 2026-12-23.** El alcance de `reload` es el que describe la [tarea 15b](2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente). |
 | 23 · Área | **Resuelta el 2026-12-23.** Sin tope de golpes por blanco por ahora. Se conservan el anuncio y los límites de tiempo, listas y entradas. |
