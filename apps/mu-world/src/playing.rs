@@ -60,6 +60,7 @@ struct PlannedZenOperation {
 use crate::death::{DeathHandle, reputation_of};
 use crate::death_zen::DeathZen;
 use crate::presence::death::DeathSession;
+use crate::revision::Published;
 use crate::session::PlayerSlot;
 use crate::world_thread::wear::GearTracking;
 use crate::world_thread::{
@@ -92,7 +93,7 @@ pub(crate) struct PlayingService {
     database_notice: Notice,
     encoding: TextEncoding,
     vault_extra_count: u16,
-    vault_fees: VaultFees,
+    published: Arc<Published>,
     vault_fee_notice: String,
     vault_locked_notice: String,
 }
@@ -110,7 +111,7 @@ impl PlayingService {
         generation: &Generation,
         config: &Config,
         world: WorldHandle,
-        (vault_fees, death_zen): (VaultFees, DeathZen),
+        (published, death_zen): (Arc<Published>, DeathZen),
     ) -> Self {
         Self {
             database,
@@ -128,7 +129,7 @@ impl PlayingService {
             },
             encoding: config.client.text_encoding,
             vault_extra_count: config.vaults.extra_count,
-            vault_fees,
+            published,
             vault_fee_notice: config.vaults.fee_notice.clone(),
             vault_locked_notice: config.vaults.locked_notice.clone(),
         }
@@ -600,8 +601,10 @@ impl PlayingService {
         if request.mode > 1 {
             return vault_zen_reply(0, 0, 0);
         }
+        // The withdrawal pays what the rules in force when it was asked for say.
+        let revision = self.published.current();
         let prepared = match self
-            .prepare_vault_zen_operation(presence, playing, player_index, &request)
+            .prepare_vault_zen_operation(presence, playing, (player_index, &revision.vault_fees), &request)
             .await
         {
             Ok(prepared) => prepared,
@@ -654,7 +657,7 @@ impl PlayingService {
         &self,
         presence: &PresenceSession,
         playing: &Playing,
-        player_index: u16,
+        (player_index, fees): (u16, &VaultFees),
         request: &protocol::profiles::custom_1_02_09::game::VaultZenRequest,
     ) -> Result<PlannedZenOperation, Flow> {
         let Ok(live) = presence.vault_action_guard().await else {
@@ -691,7 +694,7 @@ impl PlayingService {
         {
             return Err(vault_zen_reply(0, 0, 0));
         }
-        let (transfer, change) = self.quote_zen_change(playing.level, &snapshot, request).await?;
+        let (transfer, change) = self.quote_zen_change((playing.level, fees), &snapshot, request).await?;
         let id = self.query(self.database.new_operation_id()).await?;
         let operation = VaultOperation {
             id,
@@ -806,7 +809,7 @@ impl PlayingService {
 
     async fn quote_zen_change(
         &self,
-        level: u16,
+        (level, fees): (u16, &VaultFees),
         snapshot: &storage::VaultOperationSnapshot,
         request: &protocol::profiles::custom_1_02_09::game::VaultZenRequest,
     ) -> Result<(VaultTransfer, VaultChange), Flow> {
@@ -815,8 +818,7 @@ impl PlayingService {
         if request.mode == 0 {
             return Ok(no_fee);
         }
-        let fee = self
-            .vault_fees
+        let fee = fees
             .quote(level, snapshot.has_pin, VaultWithdrawalKind::Zen)
             .await
             .ok_or_else(refused)?;

@@ -29,7 +29,9 @@ mod catalog;
 mod confirmation;
 use confirmation::{Confirmation, Request};
 mod panel;
+mod reload;
 use panel::WorldPanel;
+use reload::Reloads;
 mod vip;
 use vip::{VipConsole, wait_vip_job};
 
@@ -103,6 +105,9 @@ struct Program<'a> {
     simulation: Simulation,
     server: Option<Server>,
     connections: Stats,
+    reloads: Reloads,
+    /// A piped line that has to wait for the VIP order ahead of it.
+    held: Option<String>,
 }
 
 enum Reply {
@@ -184,7 +189,11 @@ pub fn muna_types(config_path: &Path) -> Result<String, StartError> {
 /// Runs until it is asked to stop, another `mu-world` takes its number or the database refuses the world.
 pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let config = config::load(&config_path)?;
-    let PreparedWorld { mut generation, rules } = PreparedWorld::of(&config)?;
+    let PreparedWorld {
+        mut generation,
+        rules,
+        startup,
+    } = PreparedWorld::of(&config)?;
     let (console, log) = open_console_and_log(&config)?;
     let database = open_database(&config).await?;
     load_population(&database, &mut generation, &config.world.generation).await?;
@@ -208,7 +217,9 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
         vip: Arc::new(std::mem::take(&mut generation.vip)),
         vip_job: None,
         vip_grant_pending: false,
+        reloads: Reloads::new(startup, game.published(), simulation.handle.clone()),
         game,
+        held: None,
         simulation,
         server: None,
         connections: Stats::default(),
@@ -223,6 +234,7 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let mut lines = console.start();
     let reason = program.wait_for_a_reason(&mut lines, &mut registry, watch).await;
     announce_stopping(&reason);
+    program.report_reload(&reason, &mut lines);
     let timeout = Duration::from_secs(match reason {
         StopReason::Crash(_) | StopReason::RegistryFailed => program.config.supervision.crash_drain_seconds.get(),
         _ => program.config.shutdown.timeout_seconds.get(),
@@ -398,6 +410,8 @@ impl Program<'_> {
             .unwrap_or_default();
         let vip_pending = self.vip_job.is_some();
         let interactive = lines.is_interactive();
+        // A pending reload reads on, so that a second one is refused at once.
+        let reads_on = interactive || !vip_pending || (self.reloads.is_pending() && self.held.is_none());
         let request = tokio::select! {
             result = wait_vip_job(&mut self.vip_job), if vip_pending => {
                 self.vip_job = None;
@@ -411,11 +425,36 @@ impl Program<'_> {
             }
             reply = self.admission.update(self.server.as_ref(), &self.presence, &registration), if self.server.is_some() && countdown.remaining().is_none() => return reply,
             request = confirmation.checked(&registration) => request,
-            line = lines.next(), if !vip_pending || interactive => confirmation.request(&line, interactive_limit, &self.database),
+            answer = self.reloads.answer() => return Reply::Answer(answer),
+            line = next_line(&mut self.held, lines, vip_pending), if reads_on => {
+                self.take_line(line, confirmation, interactive_limit, !interactive && vip_pending)
+            }
         };
         match request {
             Request::Execute(command) => self.execute(command, countdown).await,
             Request::Respond(reply) => reply,
+        }
+    }
+
+    fn take_line(
+        &mut self,
+        line: String,
+        confirmation: &mut Confirmation,
+        interactive_limit: Option<Duration>,
+        behind_vip: bool,
+    ) -> Request {
+        if behind_vip && waits_for_vip(&line) {
+            self.held = Some(line);
+            return Request::Respond(Reply::Continue);
+        }
+        confirmation.request(&line, interactive_limit, &self.database)
+    }
+
+    /// What a pending `reload` still has to say when the program ends.
+    fn report_reload(&mut self, reason: &StopReason, lines: &mut Lines) {
+        let panicked = matches!(reason, StopReason::Crash(Failure::WorldPanicked));
+        if let Some(answer) = self.reloads.stop(panicked) {
+            lines.answer(Some(answer));
         }
     }
 
@@ -531,6 +570,7 @@ impl Program<'_> {
             Command::Status => Reply::Answer(self.status(countdown)),
             Command::Panel => Reply::Panel(WorldPanel::new(self)),
             Command::Players => Reply::Answer(self.players()),
+            Command::Reload => self.reloads.request().map_or(Reply::Continue, Reply::Answer),
             command @ (Command::VipStatus { .. } | Command::VipGrant { .. }) => {
                 if self.vip_job.is_some() {
                     return Reply::Answer("a VIP operation is already pending".to_owned());
@@ -586,7 +626,11 @@ impl Program<'_> {
             self.announce_countdown(after.as_secs());
         }
         info!(seconds = after.as_secs(), "the world stops after the countdown");
-        Reply::Answer(format!("stopping in {} s", after.as_secs()))
+        let stopping = format!("stopping in {} s", after.as_secs());
+        Reply::Answer(match self.reloads.close() {
+            Some(cancelled) => format!("{cancelled}\n{stopping}"),
+            None => stopping,
+        })
     }
 
     fn status(&self, countdown: &Countdown) -> String {
@@ -605,6 +649,25 @@ impl Program<'_> {
             cuts.left, cuts.reconnected, cuts.expired, cuts.replaced
         )
     }
+}
+
+/// The line held back, once nothing runs ahead of it, or the next one typed.
+async fn next_line(held: &mut Option<String>, lines: &mut Lines, vip_pending: bool) -> String {
+    if !vip_pending && let Some(line) = held.take() {
+        return line;
+    }
+    lines.next().await
+}
+
+/// VIP orders keep their order, and the end of the input does not overtake them.
+fn waits_for_vip(line: &str) -> bool {
+    matches!(
+        command::parse_command(line),
+        Some(Ok(Command::VipStatus { .. }
+            | Command::VipGrant { .. }
+            | Command::Quit
+            | Command::Shutdown { after: None }))
+    )
 }
 
 async fn finish_registry(registry: JoinHandle<Outcome>) -> Result<(), StartError> {

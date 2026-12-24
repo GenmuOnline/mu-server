@@ -1,5 +1,6 @@
 //! Reading a world's Luau rule and giving each run its budget.
 
+use std::cell::RefCell;
 use std::fs::File;
 use std::io::{self, Read};
 use std::num::NonZeroUsize;
@@ -61,12 +62,14 @@ pub(crate) struct Source {
 /// The only folder a world's modules may come from.
 pub(crate) struct Scripts {
     generation: PathBuf,
+    reads: RefCell<Vec<(PathBuf, String)>>,
 }
 
 impl Scripts {
     pub(crate) fn of(generation: &Path) -> Self {
         Self {
             generation: generation.to_owned(),
+            reads: RefCell::default(),
         }
     }
 
@@ -88,7 +91,13 @@ impl Scripts {
             return Err(outside());
         }
         let text = read_bounded(file, maximum)?;
+        self.reads.borrow_mut().push((path.to_owned(), text.clone()));
         Ok(Source { file: resolved, text })
+    }
+
+    /// Each module's configured path and text, in the order they were read.
+    pub(crate) fn into_reads(self) -> Vec<(PathBuf, String)> {
+        self.reads.into_inner()
     }
 }
 

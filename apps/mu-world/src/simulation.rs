@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use content::Generation;
-use game::{KillRates, World};
+use game::World;
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
 use crate::config::Config;
@@ -83,13 +83,8 @@ fn populated_world(config: &Config, generation: &mut Generation, dice: &mut Syst
             "invalid ground item capacity",
         ));
     }
-    let rewards = &generation.game_rules().rewards;
-    let rates = KillRates::new(
-        rewards.monster_experience_multiplier.get(),
-        rewards.common_chance_multiplier.get(),
-        rewards.zen_amount_multiplier.get(),
-    )
-    .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid reward rates"))?;
+    let rates = crate::preparation::kill_rates(generation)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
     world.set_kill_rates(rates);
     let omitted = world
         .set_monsters(&generation.monsters, &generation.spawns, dice)
