@@ -13,7 +13,14 @@ pub(crate) struct LiveCharacter {
     state: Mutex<State>,
     /// Woken by each level, which is saved without waiting for the next periodic save.
     pub(crate) level_reached: Notify,
-    vip: Arc<AccountVip>,
+    vip: EntryVip,
+}
+
+/// The grants of the account as one entry of a character may count them.
+pub(crate) struct EntryVip {
+    pub(crate) account: Arc<AccountVip>,
+    /// The read the entry asked for: what older ones found does not count if it failed.
+    pub(crate) since: VipRead,
 }
 
 struct State {
@@ -58,9 +65,16 @@ impl AccountVip {
         self.grants.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn experience_bonus_percent(&self, catalog: &VipCatalog) -> u32 {
+    /// The grants found by `since` or by a later read.
+    fn read_since(&self, since: VipRead) -> Option<MutexGuard<'_, Grants>> {
+        Some(self.grants()).filter(|grants| grants.read >= since.0)
+    }
+
+    fn experience_bonus_percent(&self, since: VipRead, catalog: &VipCatalog) -> u32 {
         let now = Instant::now();
-        let grants = self.grants();
+        let Some(grants) = self.read_since(since) else {
+            return 0;
+        };
         let active = grants
             .entitlements
             .iter()
@@ -88,12 +102,13 @@ impl LiveCharacter {
     /// With grants of its own, for a test that has no account.
     #[cfg(test)]
     pub(crate) fn new(character: &StoredCharacter, windows: Vec<VipWindow>) -> Self {
-        let vip = Arc::<AccountVip>::default();
-        vip.apply(vip.start_read(), windows);
-        Self::of_account(character, vip)
+        let account = Arc::<AccountVip>::default();
+        let since = account.start_read();
+        account.apply(since, windows);
+        Self::of_account(character, EntryVip { account, since })
     }
 
-    pub(crate) fn of_account(character: &StoredCharacter, vip: Arc<AccountVip>) -> Self {
+    pub(crate) fn of_account(character: &StoredCharacter, vip: EntryVip) -> Self {
         Self {
             state: Mutex::new(State {
                 level: character.level,
@@ -131,11 +146,11 @@ impl LiveCharacter {
     }
 
     pub(crate) fn vip(&self) -> &AccountVip {
-        &self.vip
+        &self.vip.account
     }
 
     pub(crate) fn experience_bonus_percent(&self, catalog: &VipCatalog) -> u32 {
-        self.vip.experience_bonus_percent(catalog)
+        self.vip.account.experience_bonus_percent(self.vip.since, catalog)
     }
 }
 
@@ -179,6 +194,21 @@ mod tests {
         vip.apply(before_the_grant, Vec::new());
 
         assert_eq!(vip.grants().entitlements.len(), 1);
+    }
+
+    #[test]
+    fn an_entry_whose_read_failed_counts_only_what_is_read_from_then_on() {
+        let vip = AccountVip::default();
+        vip.apply(vip.start_read(), vec![window("gold", 0, 60)]);
+        let previous = vip.start_read();
+        vip.apply(previous, vec![window("gold", 0, 60)]);
+        let failed = vip.start_read();
+
+        assert!(vip.read_since(failed).is_none());
+        assert!(vip.read_since(previous).is_some());
+
+        vip.apply(vip.start_read(), vec![window("gold", 0, 60)]);
+        assert!(vip.read_since(failed).is_some());
     }
 
     #[test]

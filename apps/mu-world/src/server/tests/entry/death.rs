@@ -156,6 +156,8 @@ async fn a_level_held_back_by_a_debt_is_saved_as_soon_as_the_zen_is_charged(pool
     let mut config = example()?;
     // No periodic save can stand in for the one the settlement owes.
     config.presence.save_interval_seconds = 3600.try_into()?;
+    // The refused charge is tried again after this, well inside what the test waits for it.
+    config.registry.renew_seconds = 1.try_into()?;
     let (server, simulation, address, _) = start_beside_a_still_monster(&pool, config).await?;
     let mut knight = login(address, "Player", 1).await;
     send(&mut knight, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
@@ -194,14 +196,14 @@ async fn a_level_held_back_by_a_debt_is_saved_as_soon_as_the_zen_is_charged(pool
         .await?;
     zen_told(&mut knight).await?;
 
-    let saved = timeout(Duration::from_secs(3), async {
+    // Level, experience and free points, long before the periodic save would write them.
+    timeout(Duration::from_secs(3), async {
         while stored_level(&pool).await? != (2, 100, 5) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         Ok::<_, sqlx::Error>(())
     })
-    .await;
-    assert!(saved.is_ok(), "stored {:?}", stored_level(&pool).await?);
+    .await??;
     drop(knight);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);

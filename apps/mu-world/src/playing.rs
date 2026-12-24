@@ -32,7 +32,7 @@ use crate::character_inventory::{
 };
 use crate::combat::PlayerCombat;
 use crate::config::{Config, FEE_PLACEHOLDER, render_notice};
-use crate::live_character::{AccountVip, LiveCharacter};
+use crate::live_character::{EntryVip, LiveCharacter};
 use crate::presence::VaultActionGuard;
 use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, settings_packet};
 use crate::profile::items::{Item, appearance_equipment, inventory_bytes};
@@ -298,7 +298,7 @@ impl PlayingService {
     async fn load_inventory(
         &self,
         character: &StoredCharacter,
-        vip: Arc<AccountVip>,
+        vip: EntryVip,
     ) -> Result<(LoadedInventory, PlayerCombat), Flow> {
         let class = self
             .intro

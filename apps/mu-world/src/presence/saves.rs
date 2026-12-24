@@ -16,7 +16,7 @@ use super::gear::GearAttempt;
 use super::schedule::{first_save, next_save};
 use super::{Account, OwnerState, Played, Presence, PresenceSession, database_deadline};
 use crate::character_inventory::SharedInventory;
-use crate::live_character::{AccountVip, LiveCharacter};
+use crate::live_character::{AccountVip, LiveCharacter, VipRead};
 use crate::profile::direction_byte;
 
 mod exit;
@@ -257,7 +257,8 @@ impl Presence {
         let written = Arc::clone(&played);
         let saved = self.periodic_save(account, token, played, timing).await;
         // Read after the write, so that a slow read never delays it.
-        self.refresh_vip(written.account, written.inventory.live.vip()).await;
+        self.refresh_vip(written.account, written.inventory.live.vip(), "save")
+            .await;
         (saved, written.level_held().await)
     }
 
@@ -318,17 +319,18 @@ impl Presence {
     pub(crate) async fn vip_granted(&self, granted: AccountId) {
         let accounts = self.0.accounts.live();
         if let Some(account) = accounts.iter().find(|account| account.id == granted) {
-            self.refresh_vip(granted, &account.vip).await;
+            self.refresh_vip(granted, &account.vip, "grant").await;
         }
     }
 
     // A grant given by another process counts from the next save; a failed read keeps the last grants.
-    pub(super) async fn refresh_vip(&self, account: AccountId, vip: &AccountVip) {
+    pub(super) async fn refresh_vip(&self, account: AccountId, vip: &AccountVip, on: &'static str) -> VipRead {
         let read = vip.start_read();
         match self.vip_windows(account).await {
             Ok(windows) => vip.apply(read, windows),
-            Err(error) => warn!(%error, "cannot read the VIP grants"),
+            Err(error) => warn!(%error, on, "cannot read the VIP grants"),
         }
+        read
     }
 
     pub(super) async fn save_position(

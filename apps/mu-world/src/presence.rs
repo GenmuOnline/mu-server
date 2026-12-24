@@ -45,7 +45,7 @@ use tracing::warn;
 
 use crate::character_inventory::SharedInventory;
 use crate::combat::PlayerCombat;
-use crate::live_character::AccountVip;
+use crate::live_character::EntryVip;
 use crate::registry::Presence as RegistryPresence;
 use crate::session::Place;
 use crate::world_thread::{
@@ -1274,9 +1274,15 @@ impl PresenceSession {
     }
 
     /// The VIP time of this account on this world, read now and kept up to date for who plays.
-    pub(crate) async fn read_vip(&self) -> Arc<AccountVip> {
-        self.presence.refresh_vip(self.account.id, &self.account.vip).await;
-        Arc::clone(&self.account.vip)
+    pub(crate) async fn read_vip(&self) -> EntryVip {
+        let since = self
+            .presence
+            .refresh_vip(self.account.id, &self.account.vip, "entry")
+            .await;
+        EntryVip {
+            account: Arc::clone(&self.account.vip),
+            since,
+        }
     }
 
     pub(crate) async fn release_expired(&self) -> RetainedSelection {

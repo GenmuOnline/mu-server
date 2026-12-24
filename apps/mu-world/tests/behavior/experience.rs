@@ -272,6 +272,48 @@ async fn wait_for_blocked_skills(pool: &PgPool) {
     assert!(waiting.is_ok(), "the entry never reached its skills");
 }
 
+#[sqlx::test]
+async fn a_return_whose_grants_cannot_be_read_earns_without_the_bonus(pool: PgPool) {
+    still_monsters(&pool, 2).await;
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("UPDATE characters SET strength = 2000, agility = 2000 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let generation = faint_experience("experience-vip-lost-on-return");
+    let mut running = start(&pool, "experience-vip-lost-on-return", "", |config| {
+        with_vip(&generation, config)
+    })
+    .await;
+    grant_by_console(&mut running).await;
+    let (mut knight, monsters) = enter_among(&running, 2).await;
+    hunt(&mut knight, monsters[0]).await;
+    until_experience(&mut knight).await;
+
+    back_to_the_selection(&mut knight).await;
+    sqlx::query("ALTER TABLE account_vip_grants RENAME TO account_vip_grants_unreadable")
+        .execute(&pool)
+        .await
+        .unwrap();
+    knight.select("Knight").await;
+    hunt(&mut knight, monsters[1]).await;
+
+    knight.client.expect_no_opcode(0x16, Duration::from_millis(1500)).await;
+}
+
+async fn back_to_the_selection(knight: &mut Player) {
+    knight
+        .client
+        .send(Packet::encrypted_short(0xf1, &[2, 1]).unwrap())
+        .await;
+    loop {
+        let packet = knight.client.receive().await;
+        if packet.code() == 0xf1 && packet.body() == [2, 1] {
+            return;
+        }
+    }
+}
+
 /// A trip that asks for the level the knight reaches by this kill, so only the live level opens it.
 fn trip_for_level_two(label: &str) -> String {
     let script = std::env::temp_dir().join(format!("{label}-{}.luau", std::process::id()));
