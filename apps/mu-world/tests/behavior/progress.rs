@@ -7,13 +7,14 @@ use protocol::profiles::custom_1_02_09::game::EnterWorld;
 use sqlx::PgPool;
 
 use crate::characters::Generation;
-use crate::combat::seed_shielded_knight;
+use crate::combat::{BACKPACK, SHIELD_HAND, bytes, enter as enter_shielded, move_shield, seed_shielded_knight};
 use crate::login::{log_text, start};
 use crate::program::{Running, send_terminate, wait_for_exit};
 use crate::support::WAIT;
 use crate::world::{OPEN_CELL, Player, seed};
 
 const STRENGTH: u8 = 0;
+const AGILITY: u8 = 1;
 const VITALITY: u8 = 2;
 const ENERGY: u8 = 3;
 const COMMAND: u8 = 4;
@@ -152,6 +153,56 @@ async fn with_excellent_equipment_the_answer_carries_the_bare_maximum(pool: PgPo
         &[0xc1, 10, 0xf3, 6, 0x13, 0, 26, 0, 37, 0],
     ];
     assert_eq!(mana, expected_mana);
+}
+
+/// Life 130 and mana 20 stay below every maximum: a point must not fill them.
+#[sqlx::test]
+async fn taking_the_shield_off_after_spending_leaves_the_bare_maximums_and_no_healing(pool: PgPool) {
+    seed_shielded_knight(&pool).await;
+    sqlx::query(
+        "UPDATE characters SET unspent_stat_points = 2, current_health = 130, current_mana = 20 WHERE name = 'Knight'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let running = start(&pool, "stat-shield-off", "", |config| config).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    let (words, shield) = enter_shielded(&mut player).await;
+    assert_eq!(words, [130, 135, 20, 26, 18, 36]);
+    spend_with_notices(&mut player, VITALITY).await;
+    spend_with_notices(&mut player, ENERGY).await;
+
+    let packets = move_shield(&mut player, (SHIELD_HAND, BACKPACK), shield, 2).await;
+
+    // The shield gives no AG: 0,15 · 100 + 0,2 · 20 + 0,3 · 26 + 11 = 37. Nothing is trimmed.
+    assert_eq!(
+        bytes(&packets),
+        [
+            &[0xc1, 7, 0x26, 0xfe, 0, 133, 0][..],
+            &[0xc1, 8, 0x27, 0xfe, 0, 26, 0, 37][..]
+        ]
+    );
+}
+
+/// With 36, 21, 25 and 10 the AG is 0,15 · 36 + 0,2 · 21 + 0,3 · 25 + 10 = 27,1, from 26,9 with 20 in agility.
+#[sqlx::test]
+async fn a_point_in_agility_is_answered_and_stored(pool: PgPool) {
+    seed_points(&pool, 36, 1).await;
+    let (_running, mut player, _) = playing(&pool, "stat-agility").await;
+
+    let told = spend_with_notices(&mut player, AGILITY).await;
+
+    let expected: [&[u8]; 2] = [
+        &[0xc1, 8, 0x27, 0xfe, 0, 20, 0, 27],
+        &[0xc1, 10, 0xf3, 6, 0x11, 0, 0, 0, 27, 0],
+    ];
+    assert_eq!(told, expected);
+    wait_for_stored(&pool, (36, 25, 10, 0)).await;
+    let agility: i32 = sqlx::query_scalar("SELECT agility FROM characters WHERE name = 'Knight'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(agility, 21);
 }
 
 #[sqlx::test]
