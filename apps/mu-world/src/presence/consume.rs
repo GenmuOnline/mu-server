@@ -93,8 +93,9 @@ pub(super) fn refused(life: u16) -> Flow {
 impl PresenceSession {
     pub(crate) async fn use_item(&self, request: UseItem, rules: UseRules, index: u16, open: bool) -> Flow {
         let wait = self.presence.0.limits.database_timeout;
+        // Late for the connection's own guard, the player is still here and waiting for an answer.
         let Ok(session) = tokio::time::timeout(wait, self.link.playing.clone().lock_owned()).await else {
-            return Flow::Ignore;
+            return refused(0);
         };
         let presence = self.presence.clone();
         let token = self.token;
@@ -134,8 +135,11 @@ struct Drink {
 
 impl Presence {
     async fn drink(&self, played: &Played, token: SessionToken, drink: Drink) -> Flow {
-        let Some(ready) = self.readiness(played, drink.index).await else {
-            return Flow::Ignore;
+        let asked = self.0.world.readiness(played.player, drink.index);
+        let ready = match tokio::time::timeout(self.0.limits.database_timeout, asked).await {
+            Ok(Some(ready)) => ready,
+            Ok(None) => return Flow::Ignore,
+            Err(_) => return refused(0),
         };
         let request = drink.request;
         let usable = drink.open && !played.progress.stale.is_completed() && request.slot != request.target;
@@ -240,6 +244,7 @@ impl Presence {
                 let [stored] = inventories else { return false };
                 self.economy_open()
                     && !played.progress.stale.is_completed()
+                    && !(teaches(operation) && played.is_dead())
                     && played.inventory.state.lock().is_ok_and(|state| state.matches(stored))
             });
         database_deadline(self.0.limits.database_timeout, "spend an item", write).await
@@ -280,6 +285,13 @@ impl Presence {
             Some(Resolution::Applied | Resolution::Reloaded) | None => Spend::Lost,
         }
     }
+}
+
+fn teaches(operation: &InventoryOperation) -> bool {
+    operation
+        .changes
+        .iter()
+        .any(|change| matches!(change, InventoryChange::LearnSkill { .. }))
 }
 
 fn take_unit(state: &mut CharacterInventory, id: OperationId, unit: &Unit) -> Option<()> {

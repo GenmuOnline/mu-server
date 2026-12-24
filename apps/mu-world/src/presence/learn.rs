@@ -118,7 +118,12 @@ fn listed_place(skill: StoredSkill) -> SkillPlace {
 /// Decides and reserves under one lock, so that nothing else can take the item in between.
 fn reserve_lesson(played: &Played, used: Use, catalog: &SkillCatalog, book: &SkillBook) -> Result<Lesson, Declined> {
     let mut state = played.inventory.state.lock().map_err(|_| Declined::Vetoed)?;
-    if !may_study(used.ready, inventory_reserved(played, &state), used.slot) {
+    // The answer of the world may be older than a blow that already killed the character.
+    let ready = Readiness {
+        alive: used.ready.alive && !played.is_dead(),
+        ..used.ready
+    };
+    if !may_study(ready, inventory_reserved(played, &state), used.slot) {
         return Err(Declined::Vetoed);
     }
     let place = planned_place(played, &state, used.slot, (catalog, book))?;
