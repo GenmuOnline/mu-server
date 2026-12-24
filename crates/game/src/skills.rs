@@ -9,7 +9,7 @@ use crate::inventory::equipment::EquipmentItem;
 use crate::items::{ClassRequirement, OptionKind};
 
 /// The highest level a skill can have: F3 11 packs it in five bits.
-pub const HIGHEST_SKILL_LEVEL: u8 = 31;
+const HIGHEST_SKILL_LEVEL: u8 = 31;
 
 /// How a skill acts once cast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
