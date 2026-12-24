@@ -181,6 +181,7 @@ Una cantidad suma los términos que traiga. Un número suelto vale como `base`.
 | `character_level_divisor` | El nivel del personaje, dividido por ese número | Opciones |
 
 - **Un término que no corresponde es un error,** y un divisor nunca es 0.
+- **El porcentaje de un arma tiene que pegar.** Cada clase de la habilidad tiene que sacar más de 0 con la energía con la que empieza. El requisito de energía no cuenta: [solo se mira al aprender](#los-requisitos-en-un-solo-lugar). Un `by_class` de otra clase también es un error.
 - **El redondeo es de cada efecto y está en Rust.** La defensa que suma la elfa corta la parte de la energía, y el daño conserva la fracción hasta el final. La rama de la tarea 24 ya lo hace así.
 - **No es un lenguaje de fórmulas.** Una cuenta que no entre en esta suma es una regla nueva, en Rust.
 

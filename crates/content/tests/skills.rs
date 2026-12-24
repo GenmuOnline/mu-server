@@ -593,17 +593,17 @@ fn a_percentage_cannot_change_for_an_unknown_class() {
     );
 }
 
-const LUNGE_PERCENT: &str =
+const WEAPON_PERCENT: &str =
     "percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { energy_divisor = 30 } } }";
 
 /// The message of loading season 1 with the percentage of the first weapon skill written this way.
 fn error_with_percent(percent: &str) -> io::Result<String> {
-    error_after("skills.toml", |text| text.replacen(LUNGE_PERCENT, percent, 1))
+    error_after("skills.toml", |text| text.replacen(WEAPON_PERCENT, percent, 1))
 }
 
 #[test]
 fn a_loose_number_is_the_base_of_a_percentage() {
-    let directory = changed("skills.toml", |text| text.replace(LUNGE_PERCENT, "percent = 180")).unwrap();
+    let directory = changed("skills.toml", |text| text.replace(WEAPON_PERCENT, "percent = 180")).unwrap();
 
     let season = load_for_database(directory.path(), "repack-1.02i", None, None).unwrap();
 
@@ -662,11 +662,48 @@ fn a_class_change_can_drop_the_base_and_keep_the_common_divisor() {
     assert_eq!(error_with_percent(percent).unwrap(), "the generation loaded");
 }
 
+// A Dark Knight starts with 10 energy, so a divisor of 30 alone leaves 0 percent.
+#[test]
+fn a_percentage_has_to_hit_with_the_energy_a_class_starts_with() {
+    let percent = "percent = { base = 200, by_class = { dark_knight = { base = 0, energy_divisor = 30 } } }";
+    let error = error_with_percent(percent).unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("percent adds nothing for \"dark_knight\""),
+        "{error}"
+    );
+
+    let percent = "percent = { base = 200, by_class = { dark_knight = { base = 0, energy_divisor = 10 } } }";
+    assert_eq!(error_with_percent(percent).unwrap(), "the generation loaded");
+}
+
+// Whoever learned before a requirement was raised keeps the skill, so it guarantees no energy.
+#[test]
+fn a_required_energy_does_not_make_up_for_a_percentage_of_nothing() {
+    let error = error_after("skills.toml", |text| {
+        text.replacen(WEAPON_PERCENT, "percent = { energy_divisor = 30 }", 1)
+            .replace(
+                "client = { number = 19 }",
+                "client = { number = 19 }\nrequires = { energy = 300 }",
+            )
+    })
+    .unwrap();
+    assert!(error.contains("percent adds nothing"), "{error}");
+}
+
 #[test]
 fn a_change_for_a_class_the_skill_does_not_admit_is_rejected_with_its_line() {
     let error = error_with_percent("percent = { base = 200, by_class = { fairy_elf = { base = 300 } } }").unwrap();
     assert!(
         error.contains("skills.toml:") && error.contains("fairy_elf") && error.contains("cannot use the skill"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_class_change_that_changes_nothing_is_rejected_with_its_line() {
+    let error = error_with_percent("percent = { base = 200, by_class = { magic_gladiator = {} } }").unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("magic_gladiator") && error.contains("changes no term"),
         "{error}"
     );
 }

@@ -181,7 +181,7 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
         if skill.client.number == EMPTY_PLACE {
             return Err(source.wrong(&record.client, "skill number 0 is an empty place to the client"));
         }
-        if let Some(reason) = unsupported(&skill) {
+        if let Some(reason) = unsupported(&skill, classes) {
             return Err(source.wrong(key, format!("skill {:?}: {reason}", key.get_ref())));
         }
         if skill.range > MOST_RANGE {
@@ -195,29 +195,32 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
 }
 
 /// Why the server cannot use a skill that reads well.
-fn unsupported(skill: &SkillKind) -> Option<String> {
+fn unsupported(skill: &SkillKind, classes: &[ClassData]) -> Option<String> {
     match &skill.damage {
         SkillDamage::Bow { .. } if skill.target == SkillTarget::Enemy => {
             Some("a bow skill cannot take a single enemy target, because a cast spends no arrow yet".to_owned())
         }
-        SkillDamage::Weapon { percent, .. } => unusable_percent(percent, &skill.classes),
+        SkillDamage::Weapon { percent, .. } => unusable_percent(percent, &skill.classes, classes),
         SkillDamage::Magic { .. } | SkillDamage::Bow { .. } => None,
     }
 }
 
-/// Every class of the skill has to get something, and only they can change the terms.
-fn unusable_percent(percent: &Quantity, classes: &[ClassRequirement]) -> Option<String> {
-    let admits = |changed: &ClassKey| classes.iter().any(|class| class.key == *changed);
+/// Only the classes of the skill change the terms, and each one hits with the energy it starts with.
+fn unusable_percent(percent: &Quantity, admitted: &[ClassRequirement], classes: &[ClassData]) -> Option<String> {
+    let admits = |changed: &ClassKey| admitted.iter().any(|class| class.key == *changed);
     if let Some((stranger, _)) = percent.by_class.iter().find(|(changed, _)| !admits(changed)) {
         return Some(format!(
             "percent changes for {:?}, which cannot use the skill",
             stranger.0
         ));
     }
-    let empty = classes.iter().find(|class| {
-        let terms = percent.terms_for(&class.key);
-        terms.base.unwrap_or_default() == 0 && terms.energy_divisor.is_none()
-    })?;
+    if let Some((idle, _)) = percent.by_class.iter().find(|(_, terms)| *terms == Terms::default()) {
+        return Some(format!("percent changes no term for {:?}", idle.0));
+    }
+    // A requirement is only checked on learning, so it guarantees no energy to whoever casts.
+    let empty = classes
+        .iter()
+        .find(|class| admits(&class.key) && percent.of(&class.key, class.energy) == 0)?;
     Some(format!("percent adds nothing for {:?}", empty.key.0))
 }
 
