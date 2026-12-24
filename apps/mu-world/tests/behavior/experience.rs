@@ -160,6 +160,78 @@ async fn a_kill_raises_a_level_that_is_told_saved_at_once_and_kept_on_return(poo
     );
 }
 
+/// Quick enough for a replacement to take over from a killed world within the wait.
+const QUICK_TAKEOVER: &str = "[registry]\nrenew_seconds = 1\ntakeover_seconds = 3\n";
+
+/// The server process of the save that waits for `blocker`, once there is one.
+async fn level_save_blocked_by(pool: &PgPool, blocker: i32) -> i32 {
+    let waiting = "SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) AND query LIKE '%level%'";
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let found = sqlx::query_scalar(waiting).bind(blocker).fetch_optional(pool).await;
+            if let Some(pid) = found.unwrap() {
+                return pid;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the level is waiting to be saved")
+}
+
+async fn wait_until_ended(pool: &PgPool, backend: i32) {
+    tokio::time::timeout(WAIT, async {
+        while sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pid = $1)")
+            .bind(backend)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the abandoned save ends");
+}
+
+#[sqlx::test]
+async fn a_world_killed_before_a_level_is_saved_returns_the_last_saved_progress(pool: PgPool) {
+    seed_hunt(&pool).await;
+    sqlx::query("UPDATE characters SET experience = 50, unspent_stat_points = 3 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut running = start(&pool, "experience-crash", QUICK_TAKEOVER, |config| config).await;
+    let (mut knight, _, monster) = enter(&running).await;
+    let mut lock = pool.begin().await.unwrap();
+    // Reads go on, and every write of a character waits.
+    sqlx::query("LOCK TABLE characters IN SHARE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *lock)
+        .await
+        .unwrap();
+    hunt(&mut knight, monster).await;
+    let (before, _) = until_experience(&mut knight).await;
+    assert!(before.iter().any(|packet| LevelUp::read(packet).unwrap().is_some()));
+    let save = level_save_blocked_by(&pool, blocker).await;
+
+    running.child.kill().expect("SIGKILL");
+    assert!(!wait_for_exit(&mut running).success());
+    lock.commit().await.unwrap();
+    wait_until_ended(&pool, save).await;
+
+    assert_eq!(stored(&pool).await, (1, 50, 3));
+    let restarted = start(&pool, "experience-after-crash", QUICK_TAKEOVER, |config| config).await;
+    let (_knight, entry) = enter_alone(&restarted).await;
+    assert_eq!(
+        (entry.experience, entry.next_level_experience, entry.points_to_assign),
+        (50, 100, 3)
+    );
+}
+
 #[sqlx::test]
 async fn a_proposal_after_its_deadline_grants_nothing_and_is_recorded(pool: PgPool) {
     seed_hunt(&pool).await;
