@@ -7,7 +7,6 @@ use std::time::Duration;
 use content::Generation;
 use game::inventory::{Grid, Inventory, Size};
 use game::items::{ItemCatalog, ItemInstance, ItemKey, OptionKind};
-use game::recovery::RecoveryRules;
 use game::{Arrival, Cell, ClassKey, EnterError, MapNumber, Path, PlayerId};
 use game::{VaultFee, VaultTransfer, VaultTransferError};
 use muna::VaultWithdrawalKind;
@@ -33,7 +32,7 @@ use crate::character_inventory::{
 use crate::combat::PlayerCombat;
 use crate::config::{Config, FEE_PLACEHOLDER, render_notice};
 use crate::presence::VaultActionGuard;
-use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, settings_packet};
+use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, UseRules, settings_packet};
 use crate::profile::items::{Item, appearance_equipment, inventory_bytes};
 use crate::profile::{direction, name_fits};
 use crate::vault_fee::VaultFees;
@@ -315,7 +314,7 @@ impl PlayingService {
             let attributes = state.combat_attributes(&class, character)?;
             let mut combat = PlayerCombat::entering(attributes, character.current_health, character.current_mana)
                 .with_experience(character.experience)
-                .with_skills(skills)
+                .with_skills(skills, self.intro.skills.catalog.clone())
                 .of_class(&character.class);
             combat.wear_skills(&granted_skills(equipped))?;
             if let Some(rules) = self.intro.recovery() {
@@ -339,9 +338,12 @@ impl PlayingService {
         })
     }
 
-    /// The recovery numbers that decide what a potion gives.
-    pub(crate) fn recovery(&self) -> Option<Arc<RecoveryRules>> {
-        self.intro.recovery()
+    /// What decides the use of a potion, a scroll or an orb.
+    pub(crate) fn use_rules(&self) -> UseRules {
+        UseRules {
+            recovery: self.intro.recovery(),
+            skills: Arc::clone(&self.intro.skills.catalog),
+        }
     }
 
     pub(crate) async fn save_settings(
@@ -1128,7 +1130,7 @@ fn reply(packet: Result<Packet, WriteError>) -> Flow {
     }
 }
 
-fn log_write_failure(problem: &WriteError) {
+fn log_write_failure(problem: &impl std::fmt::Display) {
     error!(%problem, "cannot write playing packet");
 }
 

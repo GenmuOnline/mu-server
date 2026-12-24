@@ -260,10 +260,11 @@ impl<'a> Caster<'a> {
     }
 
     pub(super) fn held(&self, number: u8) -> Result<&'a SkillKind, CastRefusal> {
-        let held = self.book.listed().iter().any(|place| place.number == number);
-        self.skills
-            .get(number)
-            .filter(|_| held)
+        self.book
+            .listed()
+            .iter()
+            .filter_map(|place| self.skills.get(&place.skill.0))
+            .find(|kind| kind.number == number)
             .ok_or(CastRefusal::UnknownSkill)
     }
 

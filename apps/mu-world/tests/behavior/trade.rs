@@ -1,6 +1,7 @@
 use protocol::Packet;
 use sqlx::PgPool;
 
+use crate::characters::Generation;
 use crate::world::{OPEN_CELL, neighbors, neighbors_with_mode};
 
 #[sqlx::test]
@@ -513,13 +514,24 @@ async fn expect_broken_shields(player: &mut crate::world::Player, other_key: [u8
     assert_eq!(seen, [shown]);
 }
 
+/// A generation where no resource pulse ever falls due, so saved values do not move with time.
+fn generation_without_resource_recovery(label: &str) -> Generation {
+    let generation = Generation::copy(label);
+    let profile = include_str!("../../../../generations/season-1/profiles/repack-1.02i.toml");
+    let mut rules = profile.parse::<toml::Table>().unwrap();
+    rules["recovery"]["resources"]["every_pulses"] = i64::from(u32::MAX).into();
+    generation.write("profiles/repack-1.02i.toml", &toml::to_string(&rules).unwrap());
+    generation
+}
+
 #[sqlx::test]
 async fn a_rejected_trade_that_reloads_broken_shields_lowers_both_players_values(pool: PgPool) {
     use crate::login::start;
     use crate::world::Player;
 
     seed_two_shielded_traders(&pool).await;
-    let running = start(&pool, "trade-rejection-refit", "", |config| config).await;
+    let generation = generation_without_resource_recovery("trade-rejection-refit");
+    let running = start(&pool, "trade-rejection-refit", "", |config| generation.apply(config)).await;
     let mut first = Player::login(&running, "Player", false).await;
     let mut second = Player::login(&running, "Second", false).await;
     let (words, mut first_inventory) = values_and_inventory(&mut first, "Knight").await;

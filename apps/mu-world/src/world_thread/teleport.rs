@@ -1,6 +1,6 @@
 //! The teleport skill: what the thread checks, charges and tells around the jump.
 
-use game::skills::SkillKind;
+use game::skills::{SkillKey, SkillKind};
 use game::{Cell, PlayerId, TeleportOrder};
 use protocol::Packet;
 use protocol::profiles::WriteError;
@@ -11,9 +11,9 @@ use super::{Client, Movement, PlayerPosition, Simulation};
 use crate::profile::direction_byte;
 
 /// The skill that carries out a jump, as the generation describes it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct TeleportSkill {
-    number: u8,
+    key: SkillKey,
     mana: u16,
     ag: u16,
     reach: u8,
@@ -22,7 +22,7 @@ pub struct TeleportSkill {
 impl TeleportSkill {
     pub(crate) fn new(skill: &SkillKind, reach: u8) -> Self {
         Self {
-            number: skill.number,
+            key: skill.key.clone(),
             mana: skill.mana,
             ag: skill.ag,
             reach,
@@ -31,7 +31,7 @@ impl TeleportSkill {
 }
 
 /// A request to jump to a cell, ordered with the movement of the same player.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Jump {
     pub to: Cell,
     /// Absent when the generation has no teleport skill.
@@ -49,7 +49,7 @@ impl Simulation {
     fn cast_teleport(&mut self, player: PlayerId, jump: Jump) -> Option<()> {
         let skill = jump.skill?;
         let combat = self.clients.get(&player)?.combat.as_ref()?;
-        if !combat.can_use(skill.number, skill.mana, skill.ag) {
+        if !combat.can_use(&skill.key, skill.mana, skill.ag) {
             return None;
         }
         let order = TeleportOrder {
