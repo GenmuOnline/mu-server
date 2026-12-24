@@ -17,6 +17,9 @@ mod death_zen;
 mod dice;
 mod login;
 mod luau_module;
+#[doc(hidden)]
+pub mod measurement;
+mod monster_experience;
 mod move_command;
 mod name_pattern;
 mod playing;

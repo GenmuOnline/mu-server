@@ -9,6 +9,7 @@ use crate::attack::{arrivals, attack, next, still_monster};
 use crate::characters::Generation;
 use crate::login::start;
 use crate::program::Running;
+use crate::skills::items_without_the_scroll;
 use crate::support::{database_of, delay_resources};
 use crate::world::{OPEN_CELL, Player, seed};
 
@@ -128,6 +129,30 @@ async fn energy_ball_hurts_the_monster_costs_mana_and_is_shown(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_learned_fire_ball_is_still_cast_after_its_scroll_leaves_the_catalog(pool: PgPool) {
+    seed_wizard(&pool, OPEN_CELL).await;
+    sqlx::query(
+        "INSERT INTO character_skills (character_id, position, skill_key, level)
+         SELECT id, 1, 'fire_ball', 0 FROM characters WHERE name = 'Caster'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let generation = Generation::copy("cast-without-scroll");
+    generation.write("content/items.toml", &items_without_the_scroll());
+    let running = start(&pool, "cast-without-scroll", "", |config| generation.apply(config)).await;
+    let mut scene = scene(running).await;
+
+    scene.caster.client.send(cast(FIRE_BALL, scene.monster)).await;
+
+    let echo = echo_of(FIRE_BALL, scene.caster.key, scene.monster);
+    assert_eq!(next(&mut scene.caster.client, 0x19).await.as_bytes(), echo);
+    let mana = next(&mut scene.caster.client, 0x27).await;
+    assert_eq!(&mana.as_bytes()[3..6], &[0xff, 1, 141]);
+    assert_eq!(next(&mut scene.watcher.client, 0x19).await.as_bytes(), echo);
+}
+
+#[sqlx::test]
 async fn a_cast_without_mana_spends_the_attack_turn_and_nothing_else(pool: PgPool) {
     seed_wizard(&pool, OPEN_CELL).await;
     sqlx::query(
@@ -141,7 +166,7 @@ async fn a_cast_without_mana_spends_the_attack_turn_and_nothing_else(pool: PgPoo
     let skills = include_str!("../../../../generations/season-1/content/skills.toml");
     generation.write(
         "content/skills.toml",
-        &skills.replacen("mana = 3\n", "mana = 10000\n", 1),
+        &skills.replacen("mana = 3 }", "mana = 10000 }", 1),
     );
     // A minute per swing and no recovery of mana or AG, so that nothing is earned while the test runs.
     generation.write(

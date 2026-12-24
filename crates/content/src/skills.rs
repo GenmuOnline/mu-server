@@ -1,12 +1,17 @@
+use std::collections::BTreeMap;
 use std::io;
 use std::num::NonZeroU16;
 use std::path::Path;
 
-use game::skills::{SkillCatalog, SkillEffect, SkillKey, SkillKind, WeaponScaling};
+use game::ClassKey;
+use game::skills::{
+    ClientSkill, Element, Quantity, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillRequirements, SkillTarget,
+    Terms,
+};
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::requirements::{self, ClassRecord};
+use crate::requirements;
 use crate::vip::valid_key;
 use crate::{ClassData, ContentError, FileError, Source};
 
@@ -28,41 +33,93 @@ pub(crate) struct Skills {
 #[serde(deny_unknown_fields)]
 struct SkillFile {
     places: Spanned<u8>,
-    #[serde(default, rename = "skill")]
-    skills: Vec<Spanned<SkillRecord>>,
+    #[serde(default)]
+    skills: BTreeMap<Spanned<String>, SkillRecord>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SkillRecord {
-    key: String,
-    number: u8,
-    required_level: u16,
-    required_energy: u16,
-    damage: u16,
-    mana: u16,
-    ag: u16,
-    range: u8,
-    classes: Vec<Spanned<ClassRecord>>,
-    effect: EffectRecord,
+    client: Spanned<ClientRecord>,
+    classes: Vec<Spanned<String>>,
     #[serde(default)]
-    equipment_only: bool,
-    weapon_scaling: Option<ScalingRecord>,
+    requires: RequiresRecord,
+    #[serde(default)]
+    cost: CostRecord,
+    #[serde(default)]
+    range: u8,
+    target: TargetRecord,
+    damage: DamageRecord,
 }
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ScalingRecord {
-    percent: u16,
-    energy_divisor: NonZeroU16,
-    magic_gladiator_energy_divisor: NonZeroU16,
+struct ClientRecord {
+    number: u8,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RequiresRecord {
+    level: u16,
+    strength: u16,
+    agility: u16,
+    energy: u16,
+    command: u16,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct CostRecord {
+    mana: u16,
+    ag: u16,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum TargetRecord {
+    Enemy {},
+    Listed { radius: u8 },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "school", rename_all = "snake_case", deny_unknown_fields)]
+enum DamageRecord {
+    Magic {
+        base: u16,
+        element: Option<ElementRecord>,
+    },
+    Weapon {
+        percent: QuantityRecord,
+        element: Option<ElementRecord>,
+    },
+    Bow {
+        percent: u16,
+        element: Option<ElementRecord>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QuantityRecord {
+    base: Option<u16>,
+    energy_divisor: Option<NonZeroU16>,
+    #[serde(default)]
+    by_class: BTreeMap<String, TermsRecord>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TermsRecord {
+    base: Option<u16>,
+    energy_divisor: Option<NonZeroU16>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum EffectRecord {
-    Targeted,
-    Area,
+enum ElementRecord {
+    Fire,
+    Wind,
 }
 
 // A generation without the file has no skills.
@@ -80,47 +137,121 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
         return Err(source.wrong(&file.places, format!("places must not exceed {MOST_PLACES}")));
     }
     let mut catalog = SkillCatalog::default();
-    for entry in &file.skills {
-        let skill = entry.get_ref().kind(&source, classes)?;
-        if !valid_key(&skill.key.0) {
-            let message = format!("skill key {:?} must match [a-z][a-z0-9_]*", skill.key.0);
-            return Err(source.wrong(entry, message));
+    for (key, record) in &file.skills {
+        let skill = record.kind(&source, classes, key.get_ref())?;
+        if !valid_key(key.get_ref()) {
+            let message = format!("skill key {:?} must match [a-z][a-z0-9_]*", key.get_ref());
+            return Err(source.wrong(key, message));
         }
-        if skill.number == EMPTY_PLACE {
-            return Err(source.wrong(entry, "skill number 0 is an empty place to the client"));
+        if skill.client.number == EMPTY_PLACE {
+            return Err(source.wrong(&record.client, "skill number 0 is an empty place to the client"));
         }
         if skill.range > MOST_RANGE {
-            return Err(source.wrong(entry, format!("range must not exceed {MOST_RANGE} cells")));
+            return Err(source.wrong(key, format!("range must not exceed {MOST_RANGE} cells")));
         }
         catalog
             .insert(skill)
-            .map_err(|error| source.wrong(entry, error.to_string()))?;
+            .map_err(|error| source.wrong(&record.client, error.to_string()))?;
     }
     Ok(Skills { places, catalog })
 }
 
 impl SkillRecord {
-    fn kind(&self, source: &Source, classes: &[ClassData]) -> Result<SkillKind, ContentError> {
+    fn kind(&self, source: &Source, classes: &[ClassData], key: &str) -> Result<SkillKind, ContentError> {
         Ok(SkillKind {
-            key: SkillKey(self.key.clone()),
-            number: self.number,
-            required_level: self.required_level,
-            required_energy: self.required_energy,
-            damage: self.damage,
-            mana: self.mana,
-            ag: self.ag,
-            range: self.range,
-            classes: requirements::resolve(source, classes, &self.classes)?,
-            equipment_only: self.equipment_only,
-            effect: match self.effect {
-                EffectRecord::Targeted => SkillEffect::Targeted,
-                EffectRecord::Area => SkillEffect::Area,
+            key: SkillKey(key.to_owned()),
+            client: ClientSkill {
+                number: self.client.get_ref().number,
             },
-            weapon_scaling: self.weapon_scaling.map(|scaling| WeaponScaling {
-                percent: scaling.percent,
-                energy_divisor: scaling.energy_divisor,
-                magic_gladiator_energy_divisor: scaling.magic_gladiator_energy_divisor,
-            }),
+            classes: requirements::resolve_names(source, classes, &self.classes)?,
+            requires: self.requires.into(),
+            mana: self.cost.mana,
+            ag: self.cost.ag,
+            range: self.range,
+            target: self.target.into(),
+            damage: self.damage(source, classes)?,
         })
+    }
+
+    fn damage(&self, source: &Source, classes: &[ClassData]) -> Result<SkillDamage, ContentError> {
+        Ok(match &self.damage {
+            &DamageRecord::Magic { base, element } => SkillDamage::Magic {
+                base,
+                element: element.map(Element::from),
+            },
+            &DamageRecord::Bow { percent, element } => SkillDamage::Bow {
+                percent,
+                element: element.map(Element::from),
+            },
+            DamageRecord::Weapon { percent, element } => SkillDamage::Weapon {
+                percent: percent
+                    .quantity(classes)
+                    .map_err(|class| source.wrong(&self.client, format!("unknown class {class:?}")))?,
+                element: element.map(Element::from),
+            },
+        })
+    }
+}
+
+impl QuantityRecord {
+    /// The class that a change names and the generation lacks is the error.
+    fn quantity<'a>(&'a self, classes: &[ClassData]) -> Result<Quantity, &'a str> {
+        let by_class = self
+            .by_class
+            .iter()
+            .map(|(name, terms)| {
+                let class = classes.iter().find(|class| class.key.0 == *name).ok_or(name.as_str())?;
+                Ok((class.key.clone(), Terms::from(*terms)))
+            })
+            .collect::<Result<Vec<(ClassKey, Terms)>, &str>>()?;
+        let terms = Terms {
+            base: self.base,
+            energy_divisor: self.energy_divisor,
+        };
+        Ok(Quantity { terms, by_class })
+    }
+}
+
+impl From<TermsRecord> for Terms {
+    fn from(value: TermsRecord) -> Self {
+        let TermsRecord { base, energy_divisor } = value;
+        Self { base, energy_divisor }
+    }
+}
+
+impl From<RequiresRecord> for SkillRequirements {
+    fn from(value: RequiresRecord) -> Self {
+        let RequiresRecord {
+            level,
+            strength,
+            agility,
+            energy,
+            command,
+        } = value;
+        Self {
+            level,
+            strength,
+            agility,
+            energy,
+            command,
+        }
+    }
+}
+
+impl From<TargetRecord> for SkillTarget {
+    fn from(value: TargetRecord) -> Self {
+        match value {
+            TargetRecord::Enemy {} => Self::Enemy,
+            TargetRecord::Listed { radius } => Self::Listed { radius },
+        }
+    }
+}
+
+impl From<ElementRecord> for Element {
+    fn from(value: ElementRecord) -> Self {
+        match value {
+            ElementRecord::Fire => Self::Fire,
+            ElementRecord::Wind => Self::Wind,
+        }
     }
 }

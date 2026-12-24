@@ -56,7 +56,6 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
         attacker: &attacker,
         wizardry: combat.wizardry(),
         energy: attributes.energy,
-        magic_gladiator: combat.is_magic_gladiator(),
         vitals: actor.purse.unwrap_or_else(|| combat.vitals()),
         book: combat.skills(),
         skills: &skills,

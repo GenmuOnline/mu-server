@@ -5,8 +5,8 @@ use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_database};
 use game::ClassKey;
-use game::items::Requirements;
-use game::skills::{SkillEffect, SkillKey};
+use game::items::{ItemSkill, Requirements};
+use game::skills::{Element, SkillDamage, SkillKey, SkillRequirements, SkillTarget};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -49,57 +49,61 @@ fn error_after(file: &str, change: impl FnOnce(String) -> String) -> io::Result<
     })
 }
 
-// The D table's level, damage, mana, AG, reach, classes and effect.
+// The skill table of docs/specs/habilidades.md.
 #[test]
 fn the_loaded_skills_have_their_published_values() {
     let season = season().unwrap();
     let skill = |key| {
         let skill = season.skills().get(key).expect(key);
-        let classes: Vec<&str> = skill.classes.iter().map(|class| class.key.0.as_str()).collect();
+        let classes: Vec<(&str, bool)> = skill
+            .classes
+            .iter()
+            .map(|class| (class.key.0.as_str(), class.promoted))
+            .collect();
         (
-            (skill.number, skill.required_level, skill.damage),
-            (skill.mana, skill.ag, skill.range),
+            (skill.client.number, skill.mana, skill.ag, skill.range),
             classes,
-            (skill.effect, skill.equipment_only),
+            skill.requires,
+            (skill.target, skill.damage.clone()),
         )
     };
+    let magic = |base, element| SkillDamage::Magic { base, element };
     assert_eq!(
         skill("energy_ball"),
         (
-            (17, 2, 3),
-            (1, 0, 6),
-            vec!["dark_wizard"],
-            (SkillEffect::Targeted, false)
+            (17, 1, 0, 6),
+            vec![("dark_wizard", false), ("magic_gladiator", false)],
+            SkillRequirements::default(),
+            (SkillTarget::Enemy, magic(3, None))
         )
     );
     // MyDll also lets a Dark Lord keep Fire Ball, although the scroll refuses that class.
     assert_eq!(
         skill("fire_ball"),
         (
-            (4, 5, 8),
-            (3, 0, 6),
-            vec!["dark_wizard", "magic_gladiator", "dark_lord"],
-            (SkillEffect::Targeted, false)
+            (4, 3, 0, 6),
+            vec![("dark_wizard", false), ("magic_gladiator", false), ("dark_lord", false)],
+            SkillRequirements {
+                energy: 40,
+                ..SkillRequirements::default()
+            },
+            (SkillTarget::Enemy, magic(8, Some(Element::Fire)))
         )
     );
     assert_eq!(
         skill("triple_shot"),
-        ((24, 0, 0), (5, 0, 6), vec!["fairy_elf"], (SkillEffect::Area, true))
-    );
-}
-
-#[test]
-fn fire_ball_asks_for_its_nominal_energy() {
-    let season = season().unwrap();
-    assert_eq!(season.skills().get("fire_ball").expect("fire_ball").required_energy, 40);
-}
-
-#[test]
-fn a_skill_without_its_required_energy_is_rejected_with_its_line() {
-    let error = error_after("skills.toml", |text| text.replacen("required_energy = 40\n", "", 1)).unwrap();
-    assert!(
-        error.contains("skills.toml:") && error.contains("required_energy"),
-        "{error}"
+        (
+            (24, 5, 0, 6),
+            vec![("fairy_elf", false)],
+            SkillRequirements::default(),
+            (
+                SkillTarget::Listed { radius: 8 },
+                SkillDamage::Bow {
+                    percent: 100,
+                    element: None
+                }
+            )
+        )
     );
 }
 
@@ -124,7 +128,7 @@ fn a_character_has_twenty_skill_places() {
 
 #[test]
 fn a_repeated_skill_is_rejected_with_its_line() {
-    let error = error_after("skills.toml", |text| text.replace("number = 4\n", "number = 17\n")).unwrap();
+    let error = error_after("skills.toml", |text| text.replace("number = 4 ", "number = 17 ")).unwrap();
     assert!(
         error.contains("skills.toml:") && error.contains("skill number 17 is repeated"),
         "{error}"
@@ -133,7 +137,10 @@ fn a_repeated_skill_is_rejected_with_its_line() {
 
 #[test]
 fn a_malformed_skill_key_is_rejected_with_its_line() {
-    let error = error_after("skills.toml", |text| text.replace("\"fire_ball\"", "\"Fire-Ball\"")).unwrap();
+    let error = error_after("skills.toml", |text| {
+        text.replace("[skills.fire_ball]", "[skills.\"Fire-Ball\"]")
+    })
+    .unwrap();
     assert!(
         error.contains("skills.toml:") && error.contains("skill key \"Fire-Ball\""),
         "{error}"
@@ -181,26 +188,67 @@ fn more_places_than_1_02i_keeps_are_rejected() {
 
 #[test]
 fn skill_number_zero_is_rejected_because_it_is_an_empty_place() {
-    let error = error_after("skills.toml", |text| text.replace("number = 4\n", "number = 0\n")).unwrap();
+    let error = error_after("skills.toml", |text| text.replace("number = 4 ", "number = 0 ")).unwrap();
     assert!(
         error.contains("skills.toml:") && error.contains("skill number 0"),
         "{error}"
     );
 }
 
+// Whether a skill is learned follows from who gives it, so a starting class is enough.
 #[test]
-fn a_class_cannot_start_with_a_skill_only_equipment_gives() {
-    let error = error_after("classes.toml", |text| {
+fn a_class_can_start_with_a_skill_an_item_also_gives() {
+    let directory = changed("classes.toml", |text| {
         text.replace(
             "key = \"fairy_elf\"\n",
             "key = \"fairy_elf\"\nstarting_skills = [\"triple_shot\"]\n",
         )
     })
     .unwrap();
+
+    let season = load_for_database(directory.path(), "repack-1.02i", None, None).unwrap();
+
+    let elf = season.classes.iter().find(|class| class.key.0 == "fairy_elf").unwrap();
+    assert_eq!(elf.starting_skills, [SkillKey("triple_shot".to_owned())]);
+}
+
+#[test]
+fn the_old_equipment_only_field_is_rejected_with_its_line() {
+    let error = error_after("skills.toml", |text| {
+        text.replace(
+            "client = { number = 24 }",
+            "client = { number = 24 }\nequipment_only = true",
+        )
+    })
+    .unwrap();
     assert!(
-        error.contains("classes.toml:") && error.contains("only equipment gives \"triple_shot\""),
+        error.contains("skills.toml:") && error.contains("equipment_only"),
         "{error}"
     );
+}
+
+#[test]
+fn a_skill_that_reaches_several_must_say_its_radius() {
+    let error = error_after("skills.toml", |text| text.replace(", radius = 8", "")).unwrap();
+    assert!(error.contains("skills.toml:") && error.contains("radius"), "{error}");
+}
+
+#[test]
+fn a_skill_with_one_target_cannot_have_a_radius() {
+    let error = error_after("skills.toml", |text| {
+        text.replace("kind = \"enemy\" }", "kind = \"enemy\", radius = 2 }")
+    })
+    .unwrap();
+    assert!(error.contains("skills.toml:") && error.contains("radius"), "{error}");
+}
+
+#[test]
+fn a_magic_skill_cannot_also_multiply_the_weapon() {
+    let error = error_after("skills.toml", |text| {
+        text.replace("base = 3 }", "base = 3, percent = 100 }")
+    })
+    .unwrap();
+    assert!(error.contains("skills.toml:") && error.contains("percent"), "{error}");
 }
 
 #[test]
@@ -214,7 +262,10 @@ fn a_repeated_starting_skill_is_named_as_repeated() {
 
 #[test]
 fn an_item_with_the_skill_option_must_name_its_skill() {
-    let error = error_after("items.toml", |text| text.replace("skill = \"triple_shot\"\n", "")).unwrap();
+    let error = error_after("items.toml", |text| {
+        text.replace("grants_skill = \"triple_shot\"\n", "")
+    })
+    .unwrap();
     assert!(
         error.contains("items.toml:") && error.contains("skill option and a skill"),
         "{error}"
@@ -235,7 +286,7 @@ fn the_short_bow_gives_triple_shot() {
     let season = season().unwrap();
     assert_eq!(
         season.items().get("short_bow").unwrap().skill,
-        Some(SkillKey("triple_shot".to_owned()))
+        Some(ItemSkill::Grants(SkillKey("triple_shot".to_owned())))
     );
     assert_eq!(season.items().get("short_sword").unwrap().skill, None);
 }
@@ -246,30 +297,72 @@ fn the_fire_ball_scroll_teaches_fire_ball_to_its_classes() {
     let scroll = season.items().get("scroll_of_fire_ball").expect("scroll_of_fire_ball");
     let classes: Vec<&str> = scroll.classes.iter().map(|class| class.key.0.as_str()).collect();
     assert_eq!((scroll.client.group, scroll.client.number), (15, 3));
-    assert_eq!(scroll.skill, Some(SkillKey("fire_ball".to_owned())));
+    assert_eq!(scroll.skill, Some(ItemSkill::Teaches(SkillKey("fire_ball".to_owned()))));
     assert_eq!(scroll.equip, None);
     assert_eq!(classes, ["dark_wizard", "magic_gladiator"]);
     assert_eq!(scroll.requirements, Requirements::default());
 }
 
 #[test]
-fn a_scroll_cannot_teach_a_skill_only_equipment_gives() {
+fn a_weapon_cannot_teach_a_skill() {
     let error = error_after("items.toml", |text| {
-        text.replace("skill = \"fire_ball\"", "skill = \"triple_shot\"")
+        text.replacen("grants_skill = \"triple_shot\"", "teaches_skill = \"triple_shot\"", 1)
     })
     .unwrap();
     assert!(
-        error.contains("items.toml:") && error.contains("only equipment gives"),
+        error.contains("items.toml:") && error.contains("\"short_bow\"") && error.contains("teaches_skill"),
         "{error}"
     );
+}
+
+#[test]
+fn a_scroll_cannot_grant_a_skill() {
+    let error = error_after("items.toml", |text| {
+        text.replacen("teaches_skill = \"fire_ball\"", "grants_skill = \"fire_ball\"", 1)
+    })
+    .unwrap();
+    assert!(
+        error.contains("items.toml:") && error.contains("\"scroll_of_fire_ball\"") && error.contains("grants_skill"),
+        "{error}"
+    );
+}
+
+// The requirements live in the skill, so ones written on the item would be silently ignored.
+#[test]
+fn a_scroll_cannot_carry_requirements_of_its_own() {
+    let error = error_after("items.toml", |text| {
+        text.replacen(
+            "teaches_skill = \"fire_ball\"",
+            "teaches_skill = \"fire_ball\"\nrequirements = { energy = 100 }",
+            1,
+        )
+    })
+    .unwrap();
+    assert!(
+        error.contains("items.toml:") && error.contains("\"scroll_of_fire_ball\"") && error.contains("requirements"),
+        "{error}"
+    );
+}
+
+// Nobody is promoted yet, but the data of an evolved skill may arrive before the evolution.
+#[test]
+fn a_scroll_can_teach_a_skill_that_asks_for_the_evolution() {
+    let outcome = error_after("skills.toml", |text| {
+        text.replace(
+            r#"["dark_wizard", "magic_gladiator", "dark_lord"]"#,
+            r#"["soul_master"]"#,
+        )
+    })
+    .unwrap();
+    assert_eq!(outcome, "the generation loaded");
 }
 
 #[test]
 fn a_scroll_needs_a_class_its_skill_admits() {
     let error = error_after("items.toml", |text| {
         text.replace(
-            "classes = [{ key = \"dark_wizard\" }, { key = \"magic_gladiator\" }]\nskill = \"fire_ball\"",
-            "classes = [{ key = \"dark_knight\" }]\nskill = \"fire_ball\"",
+            "classes = [{ key = \"dark_wizard\" }, { key = \"magic_gladiator\" }]\nteaches_skill = \"fire_ball\"",
+            "classes = [{ key = \"dark_knight\" }]\nteaches_skill = \"fire_ball\"",
         )
     })
     .unwrap();
@@ -284,11 +377,64 @@ fn a_potion_cannot_also_teach() {
     let error = error_after("items.toml", |text| {
         text.replace(
             "key = \"apple\"\nclient = { group = 14, number = 0 }",
-            "key = \"apple\"\nskill = \"fire_ball\"\nclasses = [{ key = \"dark_wizard\" }]\nclient = { group = 14, number = 0 }",
+            "key = \"apple\"\nteaches_skill = \"fire_ball\"\nclasses = [{ key = \"dark_wizard\" }]\nclient = { group = 14, number = 0 }",
         )
     })
     .unwrap();
     assert!(error.contains("cannot also restore"), "{error}");
+}
+
+#[test]
+fn a_reload_cannot_make_a_potion_teach() {
+    let directory = changed("items.toml", |text| {
+        text.replace(
+            "key = \"apple\"\nclient = { group = 14, number = 0 }",
+            "key = \"apple\"\nteaches_skill = \"fire_ball\"\nclasses = [{ key = \"dark_wizard\" }]\nclient = { group = 14, number = 0 }",
+        )
+    })
+    .unwrap();
+    let mut generation = season().unwrap();
+
+    let error = generation
+        .reload_items(&directory.path().join("content/items.toml"))
+        .expect_err("a potion that teaches was published")
+        .to_string();
+
+    assert!(
+        error.contains("items.toml")
+            && error.contains("recovery.potions.apple")
+            && error.contains("cannot also restore"),
+        "{error}"
+    );
+    let apple = generation.items().get("apple").unwrap();
+    assert_eq!((&apple.skill, apple.classes.len()), (&None, 0));
+}
+
+// Whoever a scroll or orb admits, promoted or not, must be admitted by its skill too.
+#[test]
+fn the_classes_of_every_teaching_item_are_among_those_of_its_skill() {
+    let season = season().unwrap();
+    let mut teaching = 0;
+    for item in season.items().definitions() {
+        let key = &item.key.0;
+        let Some(taught) = item.taught_skill() else {
+            continue;
+        };
+        teaching += 1;
+        let skill = season.skills().get(&taught.0).expect(&taught.0);
+        for class in &item.classes {
+            let admitted = skill
+                .classes
+                .iter()
+                .any(|admitted| admitted.key == class.key && (!admitted.promoted || class.promoted));
+            assert!(
+                admitted,
+                "{key}: {class:?} is not among the classes of {}: {:?}",
+                taught.0, skill.classes
+            );
+        }
+    }
+    assert!(teaching > 0);
 }
 
 #[test]
@@ -300,13 +446,16 @@ fn an_item_cannot_give_a_missing_skill() {
     );
 }
 
-const ELF: &str = "{ key = \"fairy_elf\" }";
-const EVOLVED_ELF: &str = "{ key = \"fairy_elf\", promoted = true }";
+fn loaded_after(change: impl FnOnce(String) -> String) -> io::Result<Result<Generation, ContentError>> {
+    let directory = changed("skills.toml", change)?;
+    Ok(load_for_database(directory.path(), "repack-1.02i", None, None))
+}
 
 #[test]
 fn a_skill_of_the_evolved_class_is_out_of_reach_of_the_base_class() {
-    let directory = changed("skills.toml", |text| text.replace(ELF, EVOLVED_ELF)).unwrap();
-    let season = load_for_database(directory.path(), "repack-1.02i", None, None).unwrap();
+    let season = loaded_after(|text| text.replace("\"fairy_elf\"", "\"muse_elf\""))
+        .unwrap()
+        .unwrap();
 
     let triple_shot = season.skills().get("triple_shot").unwrap();
 
@@ -314,12 +463,51 @@ fn a_skill_of_the_evolved_class_is_out_of_reach_of_the_base_class() {
 }
 
 #[test]
+fn each_evolution_is_declared_by_its_base_class() {
+    let season = loaded_after(|text| text.replace("\"fairy_elf\"", "\"soul_master\", \"blade_knight\", \"muse_elf\""))
+        .unwrap()
+        .unwrap();
+
+    let classes: Vec<(&str, bool)> = season
+        .skills()
+        .get("triple_shot")
+        .unwrap()
+        .classes
+        .iter()
+        .map(|class| (class.key.0.as_str(), class.promoted))
+        .collect();
+
+    assert_eq!(
+        classes,
+        [("dark_wizard", true), ("dark_knight", true), ("fairy_elf", true)]
+    );
+}
+
+#[test]
+fn a_class_and_its_evolution_are_one_class_named_twice() {
+    let error = error_after("skills.toml", |text| {
+        text.replace("\"fairy_elf\"", "\"fairy_elf\", \"muse_elf\"")
+    })
+    .unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("duplicate class \"muse_elf\""),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_evolution_cannot_take_the_name_of_a_class() {
+    let error = error_after("classes.toml", |text| text.replace("\"muse_elf\"", "\"dark_lord\"")).unwrap();
+    assert!(
+        error.contains("classes.toml:") && error.contains("evolution \"dark_lord\""),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_class_cannot_start_with_a_skill_of_its_evolved_class() {
     let error = error_after("skills.toml", |text| {
-        text.replace(
-            "{ key = \"dark_wizard\" }]\neffect",
-            "{ key = \"dark_wizard\", promoted = true }]\neffect",
-        )
+        text.replace("[\"dark_wizard\", \"magic_gladiator\"]", "[\"soul_master\"]")
     })
     .unwrap();
     assert!(
@@ -328,42 +516,90 @@ fn a_class_cannot_start_with_a_skill_of_its_evolved_class() {
     );
 }
 
-/// Number, level, damage, mana, AG and range, then the percentage with 300 energy.
-fn published(season: &Generation, key: &str) -> ([u16; 6], Option<(u32, u32)>) {
+/// Client number, mana, AG and range, then the percentage with 300 energy of a knight and a gladiator.
+fn weapon_skill(season: &Generation, key: &str) -> ((u8, u16, u16, u8), [u32; 2]) {
     let Some(skill) = season.skills().get(key) else {
         panic!("missing skill {key}");
     };
-    let numbers = [
-        skill.number.into(),
-        skill.required_level,
-        skill.damage,
-        skill.mana,
-        skill.ag,
-        skill.range.into(),
-    ];
-    let scaling = skill
-        .weapon_scaling
-        .map(|scaling| (scaling.percent_for(300, false), scaling.percent_for(300, true)));
-    (numbers, scaling)
+    let SkillDamage::Weapon { percent, .. } = &skill.damage else {
+        panic!("{key} does not hit with the weapon");
+    };
+    let at = |class: &str| percent.of(&ClassKey(class.to_owned()), 300);
+    assert_eq!(skill.target, SkillTarget::Enemy, "{key}");
+    (
+        (skill.client.number, skill.mana, skill.ag, skill.range),
+        [at("dark_knight"), at("magic_gladiator")],
+    )
 }
 
 #[test]
-fn the_weapon_skills_have_their_published_numbers_and_percentages() {
+fn the_skills_a_weapon_gives_ask_for_nothing_and_multiply_the_weapon() {
     let season = season().unwrap();
     for (key, numbers) in [
-        ("falling_slash", [19, 0, 0, 9, 0, 3]),
-        ("lunge", [20, 0, 0, 9, 0, 2]),
-        ("uppercut", [21, 0, 0, 8, 0, 2]),
-        ("cyclone", [22, 0, 0, 9, 0, 2]),
-        ("slash", [23, 0, 0, 10, 0, 2]),
+        ("falling_slash", (19, 9, 0, 3)),
+        ("lunge", (20, 9, 0, 2)),
+        ("uppercut", (21, 8, 0, 2)),
+        ("cyclone", (22, 9, 0, 2)),
+        ("slash", (23, 10, 0, 2)),
     ] {
         // 200 + 300 / 10, or 300 / 30 for a Magic Gladiator.
-        assert_eq!(published(&season, key), (numbers, Some((230, 210))), "{key}");
+        assert_eq!(weapon_skill(&season, key), (numbers, [230, 210]), "{key}");
+        let requires = season.skills().get(key).unwrap().requires;
+        assert_eq!(requires, SkillRequirements::default(), "{key}");
     }
+}
+
+#[test]
+fn death_stab_asks_for_its_level_and_multiplies_the_weapon() {
+    let season = season().unwrap();
+
+    assert_eq!(weapon_skill(&season, "death_stab").0, (43, 15, 12, 2));
+    assert_eq!(weapon_skill(&season, "death_stab").1[0], 260);
+    let death_stab = season.skills().get("death_stab").unwrap();
     assert_eq!(
-        published(&season, "death_stab"),
-        ([43, 160, 70, 15, 12, 2], Some((260, 260)))
+        death_stab.requires,
+        SkillRequirements {
+            level: 160,
+            ..SkillRequirements::default()
+        }
     );
+    assert!(matches!(
+        death_stab.damage,
+        SkillDamage::Weapon {
+            element: Some(Element::Wind),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_weapon_skill_cannot_add_a_damage_of_its_own() {
+    let error = error_after("skills.toml", |text| {
+        text.replace("school = \"weapon\"\n", "school = \"weapon\"\nbase = 70\n")
+    })
+    .unwrap();
+    assert!(error.contains("skills.toml:") && error.contains("base"), "{error}");
+}
+
+#[test]
+fn a_percentage_cannot_change_for_an_unknown_class() {
+    let error = error_after("skills.toml", |text| {
+        text.replace("by_class = { magic_gladiator", "by_class = { summoner")
+    })
+    .unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("unknown class \"summoner\""),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_percentage_cannot_be_divided_by_zero_energy() {
+    let error = error_after("skills.toml", |text| {
+        text.replace("energy_divisor = 30", "energy_divisor = 0")
+    })
+    .unwrap();
+    assert!(error.contains("skills.toml:") && error.contains("nonzero"), "{error}");
 }
 
 #[test]

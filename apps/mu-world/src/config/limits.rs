@@ -24,6 +24,33 @@ pub struct LimitsConfig {
     pub trade_balance_max: u32,
     #[serde(deserialize_with = "ground_capacity")]
     pub ground_items_per_map: u16,
+    pub monster_experience: MonsterExperienceLimits,
+}
+
+/// Budget of the world's experience rule.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MonsterExperienceLimits {
+    pub source_bytes: NonZeroUsize,
+    pub memory_bytes: NonZeroUsize,
+    /// One deadline to compile and register, and another for each evaluation.
+    pub execution_milliseconds: NonZeroU64,
+    /// Kills that may wait for the worker.
+    pub queue_capacity: NonZeroUsize,
+    /// From the death until it is closed without experience, queue included.
+    pub proposal_milliseconds: NonZeroU64,
+}
+
+impl Default for MonsterExperienceLimits {
+    fn default() -> Self {
+        Self {
+            source_bytes: NonZeroUsize::new(64 * 1024).unwrap_or(NonZeroUsize::MIN),
+            memory_bytes: NonZeroUsize::new(4 * 1024 * 1024).unwrap_or(NonZeroUsize::MIN),
+            execution_milliseconds: NonZeroU64::new(200).unwrap_or(NonZeroU64::MIN),
+            queue_capacity: NonZeroUsize::new(256).unwrap_or(NonZeroUsize::MIN),
+            proposal_milliseconds: NonZeroU64::new(200).unwrap_or(NonZeroU64::MIN),
+        }
+    }
 }
 
 impl Default for LimitsConfig {
@@ -70,6 +97,7 @@ impl Default for LimitsConfig {
             trade_offer_zen_max: 100_000_000,
             trade_balance_max: game::MAX_CARRIED_ZEN,
             ground_items_per_map: 300,
+            monster_experience: MonsterExperienceLimits::default(),
         }
     }
 }

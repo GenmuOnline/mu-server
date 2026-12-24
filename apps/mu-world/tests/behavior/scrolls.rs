@@ -8,6 +8,7 @@ use sqlx::PgPool;
 use crate::characters::Generation;
 use crate::login::start;
 use crate::program::{Running, type_into, wait_for_exit};
+use crate::skills::items_without_the_scroll;
 use crate::support::WAIT;
 use crate::world::{OPEN_CELL, Player, seed};
 
@@ -390,12 +391,33 @@ async fn a_skill_learned_from_a_scroll_survives_a_new_client_number(pool: PgPool
 
     let generation = Generation::copy("renumbered-scroll-skill");
     let skills = include_str!("../../../../generations/season-1/content/skills.toml");
-    generation.write("content/skills.toml", &skills.replace("number = 4\n", "number = 91\n"));
+    generation.write("content/skills.toml", &skills.replace("number = 4 }", "number = 91 }"));
     let running = start(&pool, "scroll-after-renumbering", "", |config| generation.apply(config)).await;
     let mut returned = Player::login(&running, "Player", false).await;
     returned.select("Knight").await;
     let list = skill_list_on_entry(&mut returned).await;
 
     assert_eq!(list, [0xc1, 11, 0xf3, 0x11, 2, 0, 17, 1, 1, 91, 3]);
+    assert_eq!(saved_skills(&pool).await, both_balls());
+}
+
+#[sqlx::test]
+async fn a_learned_skill_stays_after_its_scroll_leaves_the_catalog(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 40).await;
+    let (mut running, mut player) = playing(&pool, "scroll-before-removal").await;
+    use_item(&mut player, FIRST_CELL, 0).await;
+    assert_eq!(answer(&mut player).await, FIRE_BALL_ADDED);
+    drop(player);
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+
+    let generation = Generation::copy("scroll-removed");
+    generation.write("content/items.toml", &items_without_the_scroll());
+    let running = start(&pool, "scroll-after-removal", "", |config| generation.apply(config)).await;
+    let mut returned = Player::login(&running, "Player", false).await;
+    returned.select("Knight").await;
+    let list = skill_list_on_entry(&mut returned).await;
+
+    assert_eq!(list, BOTH_BALLS_LISTED);
     assert_eq!(saved_skills(&pool).await, both_balls());
 }

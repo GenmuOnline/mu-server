@@ -68,7 +68,8 @@ impl Presence {
         };
         match self.spend(played, token, lesson.operation, &lesson.unit).await {
             Spend::Spent => self.teach(played, lesson.place, &lesson.unit).await,
-            Spend::Refused => refused(used.ready.life),
+            // The list in the world may have aimed at a place the saved one holds.
+            Spend::Refused => once_listed(self.reload_book(played, None).await, refused(used.ready.life)),
             Spend::Lost => {
                 // The skill may be saved all the same, so a return reads the list again.
                 played.progress.skills_unsynced.store(true, Ordering::Release);
@@ -80,15 +81,12 @@ impl Presence {
     /// Lists the skill only once it is saved and the item gone.
     async fn teach(&self, played: &Played, place: SkillPlace, unit: &Unit) -> Flow {
         let Some(item) = unit_packet(unit, USED_UP) else {
+            played.progress.skills_unsynced.store(true, Ordering::Release);
             return Flow::Close(CloseReason::CannotSend);
         };
         match self.0.world.learn(played.player, place, item.clone()).await {
             Some(true) => Flow::Reply(Vec::new()),
-            Some(false) => match self.reload_book(played, Some(item)).await {
-                Some(true) => Flow::Reply(Vec::new()),
-                Some(false) => Flow::Close(CloseReason::Refused),
-                None => Flow::Close(CloseReason::Shutdown),
-            },
+            Some(false) => once_listed(self.reload_book(played, Some(item)).await, Flow::Reply(Vec::new())),
             None => Flow::Close(CloseReason::Shutdown),
         }
     }
@@ -110,6 +108,15 @@ impl Presence {
             played.progress.skills_unsynced.store(false, Ordering::Release);
         }
         Some(installed)
+    }
+}
+
+/// Answers with `flow` only if the saved list was installed; otherwise a return has to read it.
+fn once_listed(installed: Option<bool>, flow: Flow) -> Flow {
+    match installed {
+        Some(true) => flow,
+        Some(false) => Flow::Close(CloseReason::Refused),
+        None => Flow::Close(CloseReason::Shutdown),
     }
 }
 
@@ -172,7 +179,8 @@ fn declined(refusal: LearningRefusal) -> Declined {
         LearningRefusal::NotTeaching
         | LearningRefusal::LevelTooLow
         | LearningRefusal::NotEnoughEnergy
-        | LearningRefusal::NotStrongEnough => Declined::Vetoed,
+        | LearningRefusal::NotStrongEnough
+        | LearningRefusal::NotEnoughCommand => Declined::Vetoed,
     }
 }
 

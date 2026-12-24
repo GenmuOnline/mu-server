@@ -12,9 +12,11 @@ Emanuel aprobó el [plan original](https://github.com/GenmuOnline/mu-server/pull
 
 **Tecnología.** A la base de la etapa 3 se sumó `rand` en `mu-world`. El plan contempla `criterion` para las mediciones. Ver [Qué aprueba este plan](#qué-aprueba-este-plan).
 
-**Diseño aprobado.** [Servidor](../2026-12-15-servidor-rust-design.md#etapas) · [Caídas y guardado](../caidas-y-respaldos.md) · [Reconexión](../reconexion.md) · [Subservidores](../subservidores.md) · [Errores del 1.02i](../errores-del-1.02i.md) · [MUna](../muna.md) · [Motor de Lua](../motor-de-lua.md) · [Ítems](../items.md) · [Librerías](../librerias.md) · [Paquetes](../paquetes.md).
+**Diseño aprobado.** [Servidor](../2026-12-15-servidor-rust-design.md#etapas) · [Caídas y guardado](../caidas-y-respaldos.md) · [Reconexión](../reconexion.md) · [Subservidores](../subservidores.md) · [Errores del 1.02i](../errores-del-1.02i.md) · [MUna](../muna.md) · [Motor de Lua](../motor-de-lua.md) · [Ítems](../items.md) · [Habilidades](../habilidades.md) · [Librerías](../librerias.md) · [Paquetes](../paquetes.md).
 
 **Planes parciales que este plan ordena.** [Recompensas de monstruos](stage-4-monster-rewards.md) y [botín de monstruos](botin-de-monstruos.md) siguen valiendo tal como están. Sus siete tareas quedan repartidas así: las dos de configuración en la tarea 3, la XP en la 15, el sorteo en la 18, la resolución por muerte en la 9 y los plazos y la recogida única en la 19.
+
+**Plan que sale de este.** Desde el 24 de diciembre, los ítems y las habilidades se ordenan en el [catálogo de datos](2026-12-24-catalogo-de-datos.md). Reemplaza la tarea 17 y la parte de la 18 que llena las listas de ítems. Las tareas 20 a 25 siguen acá, con el formato que fija ese plan.
 
 ## Alcance confirmado en el diseño
 
@@ -40,7 +42,7 @@ Entonces la etapa incluye **habilidades y grupos**, además de monstruos, experi
 | B. Monstruos | 4–6 | Los monstruos de Lorencia y Noria aparecen y deambulan por su zona |
 | C. Pelear | 7–13 | Atacar a un monstruo, verlo perseguir y reaparecer, curarse, morir, volver a la zona segura y reparar equipo |
 | D. Progreso | 14, 15, 15a, 15b y 16 | Ganar XP, subir de nivel, validar las reglas al arrancar, recargarlas con las tasas sin desconectar a nadie y repartir puntos |
-| E. Botín | 17–19 | Ver caer equipo y Zen. En el perfil del repack, la prioridad y la vida son 30 y 60 s para equipo y 0 y 30 s para Zen |
+| E. Botín | 17–19 | Ver caer Zen. El equipo empieza a caer con la unidad [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems) del catálogo de datos. En el perfil del repack, la prioridad y la vida son 30 y 60 s para equipo y 0 y 30 s para Zen |
 | F. Habilidades | 20–25 | Aprender y usar las habilidades de cada clase |
 | G. Grupos | 26–28 | Armar un grupo de cinco y compartir vida, XP y botín |
 | H. Pelea entre jugadores | 29–34 | En un mundo con PvP, pegarle a otro jugador, defenderse, quedar como asesino y limpiar la reputación |
@@ -78,7 +80,8 @@ Propongo además una revisión adversarial con Claude Opus 5.5 en siete tareas d
 | Elegir la opción mejor, reutilizable y escalable aunque sume código | 2026-12-16 |
 | **La pelea entre jugadores entra en esta etapa,** como bloque H. La recomendación de Claude era dejarla para un plan propio | 2026-12-22, por tarjeta |
 | **Penalidades por muerte ante un monstruo.** El perfil determina la pérdida de XP, Zen e ítems por reputación. De entrada se aplican los tramos del 1.02i a la mochila y se protegen los baúles. El TOML permite cobrar al principal. Una [regla de MUna](../perdida-de-zen.md) puede decidir los importes de la mochila y de todos los baúles disponibles. Ante una falla de evaluación se registra el error y se usan los valores del perfil | 2026-12-22, por tarjeta. Alcance de los baúles y regla de respaldo confirmados el 2026-12-23 |
-| **Las especies y las zonas se publican por versión en PostgreSQL** con el [editor visual](2026-12-23-editor-de-zonas.md). La conversión de `Monster.txt` y `MonsterSetBase.txt` de D en el repositorio permite comprobar la revisión inicial. Las habilidades y los ítems se convierten de `skill(Kor).txt` e `item(Kor).txt` de la instalación que se elija a TOML; esos nombres designan el formato. Se conservan las claves en inglés y se excluyen los originales. La elección entre los datos D y V para habilidades e ítems sigue pendiente | 2026-12-22 y 2026-12-23, Emanuel |
+| **Las especies y las zonas se publican por versión en PostgreSQL** con el [editor visual](2026-12-23-editor-de-zonas.md). La conversión de `Monster.txt` y `MonsterSetBase.txt` de D en el repositorio permite comprobar la revisión inicial. Se conservan las claves en inglés y se excluyen los originales. Los ítems y las habilidades siguen el mismo camino desde el 24 de diciembre, en la fila siguiente | 2026-12-22 y 2026-12-23, Emanuel |
+| **Los ítems y las habilidades se publican por revisión en PostgreSQL y se editan desde el panel.** Manda la tabla del cliente en lo que el jugador ve o el cliente comprueba. Las tablas D y V quedan de respaldo. El equipo que falta se puede usar antes de que caiga | 2026-12-24. Las [nueve decisiones](2026-12-24-catalogo-de-datos.md#decisiones-del-dueño) están en el plan del catálogo |
 | **Mapas de la etapa: Lorencia y Noria.** Los demás entran después como PR de datos | 2026-12-22, por tarjeta |
 | **Los bonos fijos de XP y de botín de VIP V1 se aplican ya,** sumados a la tasa del mundo al resolver cada muerte. Con base 10, XP ×5 y +20 % dan 52 | 2026-12-22, por tarjeta |
 | **Las invocaciones de la elfa entran, en la tarea 25. El cuervo y el caballo del Dark Lord quedan para un plan propio** | 2026-12-22, por tarjeta |
@@ -134,7 +137,7 @@ Las propuestas del plan original se aprobaron sin discutirlas punto por punto. S
 | Programas y crates | Ninguno nuevo |
 | Dependencias | `rand` 0.10, solo en `mu-world`. `criterion` 0.8 como dependencia de desarrollo para las mediciones. Cada una pasa `cargo deny check` en el PR que la trae |
 | MUna | Un contrato nuevo de fórmula para la XP de monstruos y la actualización de la revisión fijada en `apps/mu-world/Cargo.toml`. El contrato se escribe primero en el repositorio de MUna. Autorizado por Emanuel el 2026-12-23: el contrato separado `MUna.on_stat_points`, en un PR propio de MUna, con `class`, `level` y `default_points` como entradas |
-| Esquema | La tabla `character_skills` del [borrador](../sql/schema_draft.sql). Valores nuevos en las listas `CHECK` que ya existen en `applied_operations` e `item_history`, si los piden el botín, el consumo o la reparación. Cada cambio llega en la migración de su tarea. La reputación no pide esquema: `reputation`, `murder_count` y `reputation_progress` ya existen |
+| Esquema | La tabla `character_skills` del [borrador](../sql/schema_draft.sql). Desde el 24 de diciembre guarda la clave de la habilidad y no su número ([qué aprueba el plan del catálogo](2026-12-24-catalogo-de-datos.md#qué-aprueba-este-plan)). Valores nuevos en las listas `CHECK` que ya existen en `applied_operations` e `item_history`, si los piden el botín, el consumo o la reparación. Cada cambio llega en la migración de su tarea. La reputación no pide esquema: `reputation`, `murder_count` y `reputation_progress` ya existen |
 | Tabla de `AGENTS.md` | La descripción de `game` suma monstruos, combate, habilidades y grupos. Las dependencias entre capas no cambian |
 | Configuración | Carpeta `profiles/` en la generación, y `game_profile` y `pvp` obligatorios en `[world]` |
 | Datos del juego en el repositorio | Lo que Emanuel [decidió](#decisiones) el 2026-12-22: monstruos y apariciones de Lorencia y Noria, habilidades de las clases del 1.02i y los ítems que pueden caer |
@@ -486,13 +489,15 @@ El trabajador devuelve `ExperienceProposal { kill: KillId, shares, party_total }
 
 Al confirmar, el hilo de `mu-world` guarda por `KillId` el `Kill`, la revisión de MUna que entrega al trabajador y el vencimiento. En `[limits.monster_experience]` se configuran topes positivos de cola, bytes de fuente (`source_bytes`), memoria por máquina (`memory_bytes`), tiempo por ejecución (`execution_milliseconds`) y espera de propuesta (`proposal_milliseconds`, desde la confirmación, incluida la cola). La espera termina en la primera vuelta con `now ≥ vencimiento`, antes de aceptar respuestas de esa vuelta. Una cola llena, un error comunicado o una propuesta inválida cierran antes. Al cerrar sin propuesta se cuenta una muerte sin XP. Una respuesta para una muerte cerrada se descarta. Contar el primer descarte tardío o repetido por pedido, sin volver a contar la pérdida de XP ni de Zen.
 
-- [ ] La regla del repositorio da, para un Bull Fighter de nivel 6 muerto por un jugador de nivel 1 que hizo todo el daño, 24 con el sorteo en 0 y 35 con el sorteo en 11. Con el sorteo en 0 da 12 a un jugador de nivel 30, 12 a uno de nivel 1 que hizo la mitad del daño y 6 por una araña de nivel 2.
-- [ ] En grupo, monstruo de nivel 65, dos elegibles de nivel 10 y dado 0. El atacante 41 remata a 10 celdas y queda fuera de ambas listas. Cambiar solo su nivel de 10 a 20 cambia `party_total` de 1.416 a 1.414: a la base 1.218 se suma `200 − 0,2 × nivel del rematador` ([F50](https://github.com/GenmuOnline/mu-server/blob/ad53f689710dce161f12ca40f1af9a1cc8ebc342/docs/specs/evidencia/etapa-4.md#L271)). Es un caso sintético.
-- [ ] Probar en una parte y en `party_total` por separado: aceptar 0 y `2^62`; rechazar `−1`, `0,5`, `"3"`, `NaN`, infinito y `2^64` aunque el resto sea válido. Un rechazo cuenta una muerte sin XP, sin abonos parciales.
-- [ ] Medir con `criterion` una evaluación individual y una de grupo de cinco, y anotar el resultado con la máquina. Medir 1.500 muertes por segundo durante un minuto y anotar la espera de la cola y el tiempo de vuelta.
-- [ ] Con una regla que no termina, una que falla y la cola llena, la vuelta del mundo no se alarga, esa muerte queda sin propuesta y sube el contador.
-- [ ] Con espera de ensayo de 200 ms, perder al trabajador después de que reciba la muerte. A 199 ms sigue pendiente; a 200 ms se cierra una vez. Devolver la respuesta dos veces: un descarte contado, ninguna entrega.
-- [ ] Escribir en la evidencia si la medición sostiene el trabajador o conviene evaluar dentro del hilo, antes de empezar la tarea 15.
+- [x] La regla del repositorio da, para un Bull Fighter de nivel 6 muerto por un jugador de nivel 1 que hizo todo el daño, 24 con el sorteo en 0 y 35 con el sorteo en 11. Con el sorteo en 0 da 12 a un jugador de nivel 30, 12 a uno de nivel 1 que hizo la mitad del daño y 6 por una araña de nivel 2.
+- [x] En grupo, monstruo de nivel 65, dos elegibles de nivel 10 y dado 0. El atacante 41 remata a 10 celdas y queda fuera de ambas listas. Cambiar solo su nivel de 10 a 20 cambia `party_total` de 1.416 a 1.414: a la base 1.218 se suma `200 − 0,2 × nivel del rematador` ([F50](https://github.com/GenmuOnline/mu-server/blob/ad53f689710dce161f12ca40f1af9a1cc8ebc342/docs/specs/evidencia/etapa-4.md#L271)). Es un caso sintético.
+- [x] Probar en una parte y en `party_total` por separado: aceptar 0 y `2^62`; rechazar `−1`, `0,5`, `"3"`, `NaN`, infinito y `2^64` aunque el resto sea válido. Un rechazo cuenta una muerte sin XP, sin abonos parciales.
+- [x] Medir con `criterion` una evaluación individual y una de grupo de cinco, y anotar el resultado con la máquina. Medir 1.500 muertes por segundo durante un minuto y anotar la espera de la cola y el tiempo de vuelta.
+- [x] Con una regla que no termina, una que falla y la cola llena, la vuelta del mundo no se alarga, esa muerte queda sin propuesta y sube el contador.
+- [x] Con espera de ensayo de 200 ms, perder al trabajador después de que reciba la muerte. A 199 ms sigue pendiente; a 200 ms se cierra una vez. Devolver la respuesta dos veces: un descarte contado, ninguna entrega.
+- [x] Escribir en la evidencia si la medición sostiene el trabajador o conviene evaluar dentro del hilo, antes de empezar la tarea 15.
+
+**Excepción al orden, 23/12.** La lógica pura de la 15 se adelantó en una rama propia, en paralelo y por pedido del dueño, antes de terminar esta medición. La decisión sí quedó escrita antes de conectar esa lógica al hilo del mundo, que se hace sobre la rama final de la 14.
 
 ### 15. Entregar XP y subir de nivel
 
@@ -687,30 +692,37 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 
 **Archivos.** `crates/game/src/attributes.rs`. `protocols/custom-1.02.09/game/{add-stat-point.toml,add-stat-point-result.toml}`. `crates/storage/src/characters/progress.rs` y `.sqlx/`.
 
-**Interfaz.** `World::add_stat_point(player, stat) -> Result<StatAdded, StatRefusal>`. `Database::save_stat_point` guarda el hito en el momento. Los atributos de combate se recalculan en el mismo paso. Los puntos libres salen de la tabla de progresión de la [tarea 15](#15-entregar-xp-y-subir-de-nivel). Un tipo desconocido se rechaza sin gastar: es una diferencia con el 1.02i ([F54](../evidencia/etapa-4.md#experiencia-nivel-y-puntos)) y se registra con su prueba en [differences.md](../../differences.md). **Propuesta pendiente de aprobación:** rechazar también sin gastar el tipo 4 (mando).
+**Interfaz.** `World::add_stat_point(player, stat) -> Result<StatAdded, StatRefusal>`. `Database::save_stat_point` guarda el hito en el momento. Los atributos de combate se recalculan en el mismo paso. Los puntos libres salen de la tabla de progresión de la [tarea 15](#15-entregar-xp-y-subir-de-nivel). Un tipo desconocido se rechaza sin gastar: es una diferencia con el 1.02i ([F54](../evidencia/etapa-4.md#experiencia-nivel-y-puntos)) y se registra con su prueba en [differences.md](../../differences.md). El tipo 4 suma mando al Dark Lord, por decisión del dueño del 24 de diciembre. A las demás clases se les rechaza sin gastar.
 
 - [ ] Con 5 puntos libres, sumar uno a fuerza deja 4 y sube el daño según la tarea 7. Sumar a vitalidad o a energía sube la vida o el maná máximos con el coeficiente de la clase.
 - [ ] Sin puntos libres, con un atributo desconocido o al pasar el tope de la generación, se rechaza sin cambios y sin gastar.
-- [ ] **Propuesta pendiente de aprobación.** Un Dark Lord que pide el tipo 4 (mando) recibe un rechazo y no gasta el punto.
+- [ ] Un Dark Lord que pide el tipo 4 (mando) lo sube en uno y gasta el punto. Otra clase recibe un rechazo y no lo gasta.
 - [ ] Tras un reinicio del mundo, los puntos repartidos y los libres son los del último hito confirmado.
 
 ## E. Botín
 
 ### 17. Completar el catálogo de ítems que caen
 
-**Archivos.** `crates/content/src/items.rs`. `crates/content/examples/import_items.rs`. `generations/season-1/content/items.toml`.
+**Propuesta de integración.** La rama [`feat/droppable-item-catalog`](https://github.com/GenmuOnline/mu-server/tree/3d60d370e2036910604f8a6e1f327887f9a8fdf1) está publicada como respaldo. Conserva dos paquetes de 348 y 363 ítems en el formato de las tablas del repack. El [plan del catálogo](2026-12-24-catalogo-de-datos.md#las-ramas-en-curso) propone dejar esa rama fuera de la secuencia de integración y [reutilizar sus datos, lectores y pruebas](2026-12-24-catalogo-de-datos.md#qué-se-rescata-de-la-tarea-17) en las unidades que siguen.
 
-**Interfaz.** Cada definición suma su nivel de caída y si puede caer. El importador convierte los ítems que el 1.02i deja caer, desde los datos que se elijan (D o V, todavía pendiente), con claves en inglés, y respeta las definiciones que ya existen.
+**Quién toma cada comprobación.** Las unidades están en el [catálogo de datos](2026-12-24-catalogo-de-datos.md#las-unidades).
 
-- [ ] El catálogo sigue cargando los ítems actuales con los mismos valores. Las tiendas y los kits de inicio no cambian.
-- [ ] Cada ítem nuevo valida tamaño, clases, requisitos y durabilidad con las reglas de la etapa 3. Una clave o un par grupo y número repetidos se rechazan.
-- [ ] La cantidad de ítems por grupo coincide con la que cuenta la evidencia sobre el archivo original.
+- [ ] El catálogo sigue cargando los ítems actuales con los mismos valores. Las tiendas y los kits de inicio no cambian. **Lo toman E4 y P1.**
+- [ ] Cada ítem nuevo valida tamaño, clases, requisitos y durabilidad con las reglas de la etapa 3. Se rechaza una clave repetida, y también un par de grupo y número repetido sin un nivel fijo que lo distinga. **Lo toma E9.**
+- [ ] La cantidad de ítems por familia coincide con la de la tabla del cliente, menos lo que quedó afuera con su motivo. **Lo toma E9.**
 
 ### 18. Sortear el botín ordinario y el Zen
 
+**El [plan del catálogo](2026-12-24-catalogo-de-datos.md#las-ramas-en-curso) propone dos entregas.**
+
+- **Esta tarea** trae el sorteo completo y el Zen, con las listas de ítems vacías. Las comprobaciones con ítem usan listas de ensayo.
+- **La unidad [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems)** llena las listas y activa la caída, cuando ese equipo ya se puede usar.
+
+**Qué cambia mientras tanto.** Ningún monstruo deja ítems. El Zen ordinario se intenta en todas las muertes, porque depende de que no haya salido un ítem. Con las listas llenas, unas 30 de cada 130 muertes de un Bull Fighter dejarían un ítem y no ese montón. El PR lo registra en [differences.md](../../differences.md) y E10 quita la fila.
+
 **Archivos.** `crates/game/src/loot.rs`. `crates/content/src/{loot.rs,profile/loot.rs}`. `generations/season-1/profiles/repack-1.02i.toml`. `apps/mu-world/src/world_thread/loot.rs`. `docs/differences.md`.
 
-**Interfaz.** Al confirmar la muerte, en esa vuelta y sin esperar a MUna, `loot::roll` sortea una vez todo lo que puede dejar y devuelve `LootRoll { item: Option<DropItem>, zen: ZenRoll }`, con `ZenRoll { ordinary: bool, extra_offsets: Option<[CellOffset; 4]> }` y `CellOffset { x: i8, y: i8 }`. El ítem usa `kill.rates.common_chance_multiplier` para la probabilidad común. Las listas por nivel se arman al cargar. Un ítem da `Drop::Item { definition, level, options, excellent }`. El dueño es quien más daño hizo. La baja conserva también el bono de botín de VIP vigente al confirmarse la muerte; se suma a `common_chance_multiplier` igual que el bono de XP se suma a la tasa de XP, y el umbral efectivo se topa en el 100 %. Hoy V1 está en +0.
+**Interfaz.** Al confirmar la muerte, en esa vuelta y sin esperar a MUna, `loot::roll` sortea una vez todo lo que puede dejar y devuelve `LootRoll { item: Option<DropItem>, zen: ZenRoll }`, con `ZenRoll { ordinary: bool, extra_offsets: Option<[CellOffset; 4]> }` y `CellOffset { x: i8, y: i8 }`. El ítem usa `kill.rates.common_chance_multiplier` para la probabilidad común. Las listas por nivel se arman al cargar, con los [pesos](../items.md#qué-dejan-los-monstruos) que trae E10. Un ítem da `Drop::Item { definition, level, options, excellent }`. El dueño es quien más daño hizo. La baja conserva también el bono de botín de VIP vigente al confirmarse la muerte; se suma a `common_chance_multiplier` igual que el bono de XP se suma a la tasa de XP, y el umbral efectivo se topa en el 100 %. Hoy V1 está en +0.
 
 Hay dos compuertas de Zen, las dos solo con tasa de Zen positiva:
 
@@ -731,7 +743,8 @@ Sin propuesta válida se pierde el Zen sorteado y se cuenta una sola pérdida po
 
 - [ ] Las comprobaciones de «Sortear el botín ordinario» del plan de recompensas: con umbral 70 y `item_rate` 100 pasa 69 y falla 70. `1/7 × 1.5 = 3/14` sin redondeo intermedio. Tope de 100 %.
 - [ ] Con el dado guionado: la ruta Excelente entra con 1 sobre 60. En un ítem común se sortea primero la habilidad, que sale si el dado da menos de 6 sobre 100, y después la suerte, que sale si da menos de 4.
-- [ ] Un monstruo de nivel 6 solo deja caer ítems de su lista. Sin candidato válido y con `money_rate` de ensayo 20, el resto 9 permite Zen y 10 lo impide.
+- [ ] Con las listas vacías ninguna muerte deja un ítem, y el Zen ordinario y los extras siguen saliendo según sus compuertas.
+- [ ] Sin candidato válido y con `money_rate` de ensayo 20, el resto 9 permite Zen y 10 lo impide. Que un monstruo de nivel 6 solo deje ítems de su lista se comprueba en E10.
 - [ ] Cargar `money_rate = 0` como en la tarea 4. Sin ítem, con base 3, Zen ×1 y sin bono, el resto con divisor 1 siempre es 0 y caen 10 de Zen.
 - [ ] Con el mismo catálogo y `zen_amount_multiplier = 0.0`, no cae Zen y no se consume el dado de ninguna de las dos compuertas. Comprobar con el dado guionado que la tirada siguiente sigue disponible.
 - [ ] Con ítem válido, parte o total 24, Zen ×1, dado del extra 1 y los pares `(0,0)`, `(0,1)`, `(1,2)`, `(2,2)` desde `(100,100)`, caen el ítem y cuatro montones de 24 en `(98,98)`, `(98,99)`, `(99,100)` y `(100,100)`.
@@ -777,6 +790,8 @@ El Zen levantado se suma al saldo con su propia operación. Si el saldo resultan
 - [ ] Con saldo 1.999.999.999, intentar recoger un montón de 10. El saldo queda igual y el mismo montón de 10 sigue en el piso con sus dos plazos intactos. Otro jugador habilitado con saldo 1.999.999.990 puede recogerlo y llega a 2.000.000.000.
 
 ## F. Habilidades
+
+**El formato y los números están en [Habilidades](../habilidades.md), y mandan sobre lo que diga este bloque.** Cambian cuatro cosas: la migración es la 0011 y guarda `skill_key`. El número del cliente queda en el adaptador. Los requisitos se escriben una sola vez, en la habilidad, y Fire Ball pide 40 de energía y ningún nivel. Los costos, el alcance y las clases salen de la tabla del cliente. Qué ajusta cada rama está en [E1 a E3](2026-12-24-catalogo-de-datos.md#habilidades-e1-a-e3).
 
 ### 20. Cargar las habilidades y la lista del personaje
 
@@ -981,7 +996,8 @@ Emanuel sumó este bloque el 2026-12-22. **El 1.02i no tiene duelo:** ninguna fu
 
 ## Cuándo está terminada
 
-- Las 39 tareas, incluidas la 15a y la 15b en PR separados, están mergeadas, cada una con sus controles de `AGENTS.md` en verde.
+- Las 38 tareas que quedan en este plan, incluidas la 15a y la 15b en PR separados, están mergeadas, cada una con sus controles de `AGENTS.md` en verde.
+- La caída de ítems está activada con la unidad E10 del [catálogo de datos](2026-12-24-catalogo-de-datos.md), que reemplaza a la tarea 17. El editor del panel, P4 y P5, no frena el cierre.
 - Arranque y recarga validan las mismas reglas. Con jugadores en línea se comprueban la publicación conjunta, la continuidad de las operaciones y los avisos de reinicio.
 - Las siete revisiones de tramo y el cierre de etapa están publicados en GitHub.
 - El banco de paridad pasa y la prueba de carga está anotada con su conclusión.

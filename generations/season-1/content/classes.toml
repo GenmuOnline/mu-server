@@ -1,5 +1,6 @@
 [[class]]
 key = "dark_wizard"
+evolution = "soul_master"
 starting_skills = ["energy_ball"]
 strength = 18
 agility = 18
@@ -26,6 +27,7 @@ interval_uses_magic_speed = true
 
 [[class]]
 key = "dark_knight"
+evolution = "blade_knight"
 starter_items = [{ slot = 0, item = "small_axe" }]
 strength = 28
 agility = 20
@@ -52,6 +54,7 @@ dual_wield_percent = 55
 
 [[class]]
 key = "fairy_elf"
+evolution = "muse_elf"
 starter_items = [{ slot = 0, item = "arrow" }, { slot = 1, item = "short_bow" }]
 strength = 22
 agility = 25

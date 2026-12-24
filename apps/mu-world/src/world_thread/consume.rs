@@ -217,10 +217,13 @@ impl Simulation {
         let Some(combat) = client.combat.as_mut() else {
             return false;
         };
-        combat.reload_skills(saved);
+        let changed = combat.reload_skills(saved);
         let list = combat.skill_list();
-        if let Some(item) = item {
-            send_skills(client, list, item);
+        match item {
+            Some(item) => send_skills(client, list, item),
+            // A detached player hears the whole list on return.
+            None if changed => send_list(client, list),
+            None => {}
         }
         true
     }
@@ -245,6 +248,17 @@ fn send_skills(client: &mut Client, skills: Result<Packet, SkillPacketError>, it
     };
     if let Some(connection) = client.connection() {
         let _ = connection.outbox.push_all(packets);
+    }
+}
+
+fn send_list(client: &mut Client, skills: Result<Packet, SkillPacketError>) {
+    match skills {
+        Ok(skills) => {
+            if let Some(connection) = client.connection() {
+                let _ = connection.outbox.push_all(vec![skills]);
+            }
+        }
+        Err(error) => tracing::warn!(%error, "cannot show the saved skills"),
     }
 }
 

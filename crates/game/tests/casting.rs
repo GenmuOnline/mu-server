@@ -10,10 +10,11 @@ use std::time::Duration;
 use game::durability::Stroke;
 use game::inventory::equipment::EquipmentItem;
 use game::items::{ClassRequirement, Requirements};
-use game::items::{ClientItem, ItemDefinition, ItemInstance, ItemKey, OptionKind};
+use game::items::{ClientItem, ItemDefinition, ItemInstance, ItemKey, ItemSkill, OptionKind};
 use game::recovery::{Amount, Shortage, Vitals};
 use game::skills::{
-    Restored, SkillBook, SkillCatalog, SkillEffect, SkillKey, SkillKind, SkillPlace, WeaponScaling, worn_skills,
+    ClientSkill, Quantity, Restored, SkillBook, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillPlace,
+    SkillRequirements, SkillTarget, Terms, worn_skills,
 };
 use game::{
     Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal, Caster, Cell, ClassKey,
@@ -77,23 +78,30 @@ fn cell(x: u8, y: u8) -> Cell {
     Cell { x, y }
 }
 
-fn kind(key: &str, number: u8, damage: u16, [mana, ag]: [u16; 2], effect: SkillEffect) -> SkillKind {
+fn kind(key: &str, number: u8, damage: u16, [mana, ag]: [u16; 2], target: SkillTarget) -> SkillKind {
     SkillKind {
         key: SkillKey(key.to_owned()),
-        number,
-        required_level: 1,
-        required_energy: 0,
-        damage,
+        client: ClientSkill { number },
+        requires: SkillRequirements {
+            level: 1,
+            ..SkillRequirements::default()
+        },
         mana,
         ag,
         range: 6,
-        classes: vec![ClassRequirement {
-            key: ClassKey("dark_wizard".to_owned()),
-            promoted: false,
-        }],
-        effect,
-        equipment_only: false,
-        weapon_scaling: None,
+        classes: vec![class("dark_wizard"), class("magic_gladiator")],
+        target,
+        damage: SkillDamage::Magic {
+            base: damage,
+            element: None,
+        },
+    }
+}
+
+fn class(name: &str) -> ClassRequirement {
+    ClassRequirement {
+        key: ClassKey(name.to_owned()),
+        promoted: false,
     }
 }
 
@@ -103,29 +111,40 @@ fn only_for(class: &str, promoted: bool, number: u8) -> SkillKind {
             key: ClassKey(class.to_owned()),
             promoted,
         }],
-        ..kind(class, number, 0, [0, 0], SkillEffect::Targeted)
+        ..kind(class, number, 0, [0, 0], SkillTarget::Enemy)
     }
 }
 
 fn weapon_skill(key: &str, number: u8, percent: u16, [energy, gladiator]: [u16; 2], costs: [u16; 2]) -> SkillKind {
-    let divisor = |value| NonZeroU16::new(value).expect("divisor");
+    let divided = |base, divisor| Terms {
+        base,
+        energy_divisor: NonZeroU16::new(divisor),
+    };
     SkillKind {
-        weapon_scaling: Some(WeaponScaling {
-            percent,
-            energy_divisor: divisor(energy),
-            magic_gladiator_energy_divisor: divisor(gladiator),
-        }),
-        ..kind(key, number, 0, costs, SkillEffect::Targeted)
+        damage: SkillDamage::Weapon {
+            percent: Quantity {
+                terms: divided(Some(percent), energy),
+                by_class: vec![(ClassKey("magic_gladiator".to_owned()), divided(None, gladiator))],
+            },
+            element: None,
+        },
+        ..kind(key, number, 0, costs, SkillTarget::Enemy)
     }
 }
 
 fn catalog() -> SkillCatalog {
     let mut catalog = SkillCatalog::default();
     for skill in [
-        kind("energy_ball", ENERGY_BALL, 3, [1, 0], SkillEffect::Targeted),
-        kind("fire_ball", FIRE_BALL, 8, [3, 0], SkillEffect::Targeted),
-        kind("meteorite", METEORITE, 21, [12, 0], SkillEffect::Targeted),
-        kind("twisting_slash", TWISTING_SLASH, 0, [10, 10], SkillEffect::Area),
+        kind("energy_ball", ENERGY_BALL, 3, [1, 0], SkillTarget::Enemy),
+        kind("fire_ball", FIRE_BALL, 8, [3, 0], SkillTarget::Enemy),
+        kind("meteorite", METEORITE, 21, [12, 0], SkillTarget::Enemy),
+        kind(
+            "twisting_slash",
+            TWISTING_SLASH,
+            0,
+            [10, 10],
+            SkillTarget::Listed { radius: 4 },
+        ),
         weapon_skill("falling_slash", FALLING_SLASH, 200, [10, 30], [9, 0]),
         weapon_skill("death_stab", DEATH_STAB, 230, [10, 10], [15, 12]),
         only_for("dark_knight", false, DEFENSE),
@@ -140,7 +159,7 @@ fn skill_key(number: u8) -> SkillKey {
     let catalog = catalog();
     let mut kinds = catalog.kinds();
     kinds
-        .find(|kind| kind.number == number)
+        .find(|kind| kind.client.number == number)
         .expect("catalog skill")
         .key
         .clone()
@@ -242,9 +261,13 @@ fn bull_fighter() -> MonsterKind {
 }
 
 fn enter(world: &mut World, name: &str, at: Cell) -> PlayerId {
+    enter_as(world, "dark_wizard", name, at)
+}
+
+fn enter_as(world: &mut World, class: &str, name: &str, at: Cell) -> PlayerId {
     let arrival = Arrival {
         name: name.into(),
-        class: ClassKey("dark_wizard".into()),
+        class: ClassKey(class.into()),
         map: MAP,
         cell: at,
         facing: Direction::North,
@@ -260,7 +283,6 @@ struct Duel {
     attacker: Attacker,
     wizardry: Option<Wizardry>,
     energy: u16,
-    magic_gladiator: bool,
     vitals: Vitals,
     book: SkillBook,
 }
@@ -309,7 +331,6 @@ impl Duel {
             attacker: wizard(),
             wizardry: Some(ENERGY_30),
             energy: 30,
-            magic_gladiator: false,
             book: book(),
             vitals: Vitals::new(60, 60, 20),
         }
@@ -331,7 +352,6 @@ impl Duel {
             attacker: &self.attacker,
             wizardry: self.wizardry,
             energy: self.energy,
-            magic_gladiator: self.magic_gladiator,
             vitals: self.vitals,
             book: &self.book,
             skills: &skills,
@@ -702,7 +722,9 @@ fn a_wizard_with_a_weapon_skill_hits_with_the_hands() {
 #[test]
 fn a_magic_gladiator_gains_less_from_energy() {
     let mut duel = swordsman(60);
-    duel.magic_gladiator = true;
+    let gladiator = enter_as(&mut duel.world, "magic_gladiator", "Gladiator", cell(100, 100));
+    duel.target = duel.world.monster_at(gladiator, duel.index).expect("in view");
+    duel.player = gladiator;
 
     let outcome = duel.cast(FALLING_SLASH, &mut weapon_hit()).expect("cast");
 
@@ -899,7 +921,7 @@ fn worn_out_blade() -> (ItemDefinition, ItemInstance) {
         max_level: 13,
         options: BTreeSet::from([OptionKind::Skill]),
         resistance: [0; 4],
-        skill: Some(skill_key(FALLING_SLASH)),
+        skill: Some(ItemSkill::Grants(skill_key(FALLING_SLASH))),
     };
     let instance = ItemInstance {
         definition: key,
