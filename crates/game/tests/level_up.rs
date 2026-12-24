@@ -6,12 +6,12 @@ use std::collections::BTreeMap;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
-use experience_support::{arena, at_level, kill, proposal};
+use experience_support::{arena, at_level, kill, kill_at, proposal};
 use game::experience::{ExperienceError, GrantError, MAXIMUM_EXPERIENCE, Progress, Recipient};
 use game::recovery::{Maxima, Pool, Vitals};
 use game::{
     ClassKey, Dice, ExperienceAnswer, ExperienceProposal, ExperienceWaiting, Fact, Kill, LevelPoints, PlayerId,
-    PointTier, ProgressionRules, Settlement, ShareMode, World,
+    PointTier, ProgressionRules, Settlement, ShareMode, World, experience_to_leave,
 };
 
 // Every roll lands on the first face.
@@ -350,8 +350,8 @@ fn a_death_whose_recipients_all_left_is_settled_and_closed() {
 #[test]
 fn a_share_that_does_not_fit_refuses_the_death_even_for_one_who_left() {
     let (mut world, players) = leveling(&["dark_knight", "dark_knight"], 10, 0);
-    let death = kill(&mut world, 1e18, INDIVIDUAL, &[(players[0], 5), (players[1], 5)]);
-    let reply = Reply::new(death, &[(players[0], 1), (players[1], 100)], 10);
+    let death = kill(&mut world, 1e17, INDIVIDUAL, &[(players[0], 5), (players[1], 5)]);
+    let reply = Reply::new(death, &[(players[0], 1), (players[1], 93)], 10);
     world.leave(players[1], &mut Vec::new());
     let refused = GrantError::Overflow(players[1]);
     assert_eq!(apply(&mut world, &reply), Err(ExperienceError::Refused(refused)));
@@ -442,7 +442,8 @@ fn an_individual_share_of_nothing_is_silent_and_a_party_one_is_told() {
         reply.party = players.clone();
         reply.proposal.party_total = (mode == ShareMode::Party).then_some(5);
         let facts = apply(&mut world, &reply).expect("granted");
-        assert_eq!(facts.len(), told, "{mode:?}: {facts:?}");
+        let expected = vec![gained(players[0], &reply.death, 0, 10); told];
+        assert_eq!(facts, expected, "{mode:?}");
     }
 }
 
@@ -467,4 +468,91 @@ fn a_level_up_does_not_revive_the_fallen() {
     };
     let fallen = Vitals::new(0, 1, 9);
     assert_eq!(fallen.refilled_by_level_up(maxima), fallen);
+}
+
+/// Facts of one pulse `millis` after the deaths struck by `kill`.
+fn pulse(world: &mut World, millis: u64) -> Vec<Fact> {
+    let mut facts = Vec::new();
+    world.advance(STRUCK + Duration::from_millis(millis), &mut Still, &mut facts);
+    facts
+}
+
+#[test]
+fn a_death_already_overdue_does_not_take_the_place_of_the_next_one() {
+    for (millis, admitted) in [(199, false), (200, true), (201, true)] {
+        let (mut world, players) = arena(10, &["dark_knight"]);
+        world.set_progression_rules(rules(), waiting(1));
+        assert!(world.set_progress(players[0], progress(10, 0, 0)));
+        let first = solo(&mut world, players[0], 1.0, 3).death;
+        let at = STRUCK + Duration::from_millis(millis);
+        let (second, facts) = kill_at(&mut world, 1.0, INDIVIDUAL, &[(players[0], 10)], at);
+        assert_eq!(world.awaits_experience(second.id), admitted, "{millis}");
+        assert_eq!(facts.contains(&Fact::ExperienceExpired(first.id)), admitted, "{millis}");
+    }
+}
+
+#[test]
+fn a_late_answer_reports_the_expiry_once_and_pays_nothing() {
+    let (mut world, players) = leveling(&["dark_knight"], 10, 0);
+    let reply = solo(&mut world, players[0], 1.0, 5);
+    let answer = ExperienceAnswer {
+        party: &reply.party,
+        proposal: &reply.proposal,
+        recipients: &reply.known,
+    };
+    let mut facts = Vec::new();
+    let late = STRUCK + Duration::from_millis(200);
+    let settled = world.apply_experience(&reply.death, answer, late, &mut facts);
+    assert_eq!(settled, Err(ExperienceError::Expired(reply.death.id)));
+    assert_eq!(facts, [Fact::ExperienceExpired(reply.death.id)]);
+    assert!(!pulse(&mut world, 200).contains(&Fact::ExperienceExpired(reply.death.id)));
+    assert_eq!(world.awaiting_experience_count(), 0);
+    assert_eq!(world.progress(players[0]), Some(progress(10, 0, 0)));
+    assert_eq!(
+        apply(&mut world, &reply),
+        Err(ExperienceError::NotAwaited(reply.death.id))
+    );
+}
+
+#[test]
+fn a_death_keeps_its_deadline_when_the_wait_changes() {
+    let (mut world, players) = leveling(&["dark_knight"], 10, 0);
+    let old = solo(&mut world, players[0], 1.0, 5).death;
+    let longer = ExperienceWaiting {
+        wait: Duration::from_secs(10),
+        ..waiting(8)
+    };
+    world.set_progression_rules(rules(), longer);
+    let new = solo(&mut world, players[0], 1.0, 5).death;
+    let facts = pulse(&mut world, 200);
+    assert!(facts.contains(&Fact::ExperienceExpired(old.id)));
+    assert!(world.awaits_experience(new.id));
+}
+
+#[test]
+fn a_death_keeps_the_top_level_it_was_confirmed_with() {
+    let (mut world, players) = leveling(&["dark_knight"], 10, experience_to_leave(10) - 1);
+    let reply = solo(&mut world, players[0], 1.0, 1);
+    let lower = ProgressionRules {
+        maximum_level: 10,
+        ..rules()
+    };
+    world.set_progression_rules(lower, waiting(8));
+    apply(&mut world, &reply).expect("granted");
+    assert_eq!(world.progress(players[0]).map(|grown| grown.level), Some(11));
+}
+
+#[test]
+fn a_fallen_character_levels_and_keeps_experience_and_points() {
+    let (mut world, players) = leveling(&["dark_knight"], 1, 99);
+    let reply = solo(&mut world, players[0], 1.0, 1);
+    world.set_fallen(players[0], true);
+    let facts = apply(&mut world, &reply).expect("granted");
+    assert_eq!(world.progress(players[0]), Some(progress(2, 100, 5)));
+    let leveled = Fact::LeveledUp {
+        to: players[0],
+        level: 2,
+        unspent_stat_points: 5,
+    };
+    assert_eq!(facts.last(), Some(&leveled));
 }

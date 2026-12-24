@@ -503,6 +503,12 @@ impl World {
         true
     }
 
+    /// The class the player entered with.
+    pub fn class_of(&self, player: PlayerId) -> Option<&ClassKey> {
+        let map = self.maps.get(self.player_maps.get(player)?)?;
+        Some(&map.players.get(player)?.class)
+    }
+
     /// The direction in which a player is facing.
     pub fn facing(&self, player: PlayerId) -> Option<Direction> {
         let map = self.maps.get(self.player_maps.get(player)?)?;

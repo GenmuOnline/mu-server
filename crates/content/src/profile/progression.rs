@@ -138,7 +138,7 @@ fn read_class(
     let last_level = tiers.last().map_or(0, |tier| tier.from_level);
     let points = LevelPoints::new(tiers).ok_or_else(|| {
         let reason = format!(
-            "progression.stat_points.{}.by_level: levels must increase and the first be 2 or lower",
+            "progression.stat_points.{}.by_level: levels must increase and the first be 1 or 2",
             key.0
         );
         source.wrong(&Spanned::new(span, ()), reason)

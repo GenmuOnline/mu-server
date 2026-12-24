@@ -7,6 +7,7 @@ use crate::{
 };
 
 const SPENT: StatPoints = StatPoints {
+    level: 1,
     strength: 32,
     agility: 20,
     vitality: 25,
@@ -29,6 +30,7 @@ async fn anna(database: &Database, owner: AccountId) -> StoredCharacter {
 
 fn points(character: &StoredCharacter) -> StatPoints {
     StatPoints {
+        level: character.level,
         strength: character.strength,
         agility: character.agility,
         vitality: character.vitality,

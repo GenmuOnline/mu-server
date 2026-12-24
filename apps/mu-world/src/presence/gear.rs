@@ -397,7 +397,7 @@ impl Presence {
         };
         let customer = RepairCustomer {
             zen: 0,
-            level: played.character.level,
+            level: played.inventory.live.level(),
             place,
         };
         let order = RepairOrder {

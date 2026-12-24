@@ -47,7 +47,6 @@ impl Presence {
         match self.0.world.add_stat_point(played.player, index, stat).await {
             StatOutcome::Spent(points) => {
                 keep(played, points);
-                played.progress.points.record(points);
                 self.queue_milestone(played.clone(), owner);
                 Flow::Reply(Vec::new())
             }
@@ -128,7 +127,7 @@ impl Presence {
         if let Some(refusal) = wear.refusal() {
             return Ok(Some(refusal));
         }
-        let Some(points) = checkpoint.unsaved_points.get() else {
+        let Some(points) = checkpoint.live.unsaved() else {
             return Ok(None);
         };
         let position = PositionSave {

@@ -167,3 +167,19 @@ fn a_change_of_equipment_after_a_lethal_hit_keeps_the_character_fallen() {
     combat.revive();
     assert_eq!(combat.life(), 90.0);
 }
+
+#[test]
+fn a_level_refills_life_and_mana_to_the_new_base_but_never_revives() {
+    let grown = with_maxima(120.0, 25.0, 25);
+    let mut hurt = PlayerCombat::entering(with_maxima(110.0, 20.0, 25), 5.0, 1.0);
+    let mut fallen = PlayerCombat::entering(with_maxima(110.0, 20.0, 25), 5.0, 1.0);
+    fallen.damage(5);
+
+    for combat in [&mut hurt, &mut fallen] {
+        combat.refit(grown).expect("packets");
+        combat.refill_for_level(&grown).expect("packets");
+    }
+
+    assert_eq!((hurt.life(), hurt.mana()), (120.0, 25.0));
+    assert_eq!((fallen.life(), fallen.mana()), (0.0, 1.0));
+}

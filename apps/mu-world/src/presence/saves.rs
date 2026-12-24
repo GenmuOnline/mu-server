@@ -1,10 +1,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Once, PoisonError, Weak};
+use std::sync::{Arc, Once, Weak};
+use std::time::Duration;
 
 use game::PlayerId;
 use storage::{
-    AfterSave, CharacterCondition, CharacterPosition, CharacterSave, PositionSave, Recovery, SaveResult, SaveVersion,
-    SessionToken, StatPoints, StorageError, StoredCharacter,
+    AccountId, AfterSave, CharacterCondition, CharacterPosition, CharacterSave, PositionSave, Recovery, SaveResult,
+    SaveVersion, SessionToken, StorageError, StoredCharacter, VipWindow,
 };
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::{Instant, sleep_until, timeout};
@@ -15,6 +16,8 @@ use super::death::{DeathSession, Untrusted};
 use super::gear::GearAttempt;
 use super::schedule::{first_save, next_save};
 use super::{Account, OwnerState, Played, Presence, PresenceSession, database_deadline};
+use crate::character_inventory::SharedInventory;
+use crate::live_character::LiveCharacter;
 use crate::profile::direction_byte;
 
 mod exit;
@@ -27,33 +30,10 @@ pub(super) struct Progress {
     pub(super) checkpoint: Mutex<Checkpoint>,
     pub(super) stopped: CancellationToken,
     pub(super) stale: Once,
-    pub(super) points: PendingPoints,
     /// A milestone writer already waits for the checkpoint.
     pub(super) milestone_queued: AtomicBool,
     /// A write found the selection lost: nothing more is spent until ownership is confirmed.
     pub(super) disowned: AtomicBool,
-}
-
-/// Spent points not yet confirmed, on their own lock: spending never waits for a write in flight.
-#[derive(Clone, Default)]
-pub(super) struct PendingPoints(Arc<std::sync::Mutex<Option<StatPoints>>>);
-
-impl PendingPoints {
-    pub(super) fn record(&self, points: StatPoints) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(points);
-    }
-
-    pub(super) fn get(&self) -> Option<StatPoints> {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    // A later point recorded while its predecessor was being written stays pending.
-    fn settle(&self, written: Option<StatPoints>) {
-        let mut pending = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if *pending == written {
-            *pending = None;
-        }
-    }
 }
 
 impl Progress {
@@ -74,7 +54,8 @@ pub(super) struct Checkpoint {
     condition: Option<CharacterCondition>,
     pub(super) uncertain: Option<CharacterSave>,
     pub(super) gear: Option<GearAttempt>,
-    pub(super) unsaved_points: PendingPoints,
+    /// Level and points are read from here at each write, so none is ever older than a stored one.
+    pub(super) live: Arc<LiveCharacter>,
     exit: exit::ExitState,
 }
 
@@ -82,7 +63,7 @@ impl Checkpoint {
     /// A confirmed write of everything in `save`; what it left out stays as stored.
     pub(super) fn confirm(&mut self, version: SaveVersion, save: CharacterSave) {
         self.condition = save.condition.or(self.condition);
-        self.unsaved_points.settle(save.stat_points);
+        self.live.confirm(save.stat_points);
         self.moved(version, save.position.position);
     }
 
@@ -117,6 +98,14 @@ fn stored_condition(character: &StoredCharacter) -> CharacterCondition {
         health: character.current_health,
         mana: character.current_mana,
     }
+}
+
+// A save brought forward by a level leaves the periodic one where it was.
+fn due_after(due: Instant, interval: Duration, started: Instant) -> Instant {
+    if started < due {
+        return due;
+    }
+    next_save(due, interval, started)
 }
 
 fn stored_position(character: &StoredCharacter) -> CharacterPosition {
@@ -157,10 +146,10 @@ impl PresenceSession {
     pub(super) fn prepare_position(
         &self,
         character: &StoredCharacter,
+        inventory: &SharedInventory,
         death: Option<Arc<DeathSession>>,
     ) -> (Arc<Progress>, tokio::sync::oneshot::Sender<PlayerId>) {
         let stopped = CancellationToken::new();
-        let points = PendingPoints::default();
         let progress = Arc::new(Progress {
             checkpoint: Mutex::new(Checkpoint {
                 version: character.save_version,
@@ -168,17 +157,17 @@ impl PresenceSession {
                 condition: Some(stored_condition(character)),
                 uncertain: None,
                 gear: None,
-                unsaved_points: points.clone(),
+                live: Arc::clone(&inventory.live),
                 exit: exit::ExitState::default(),
             }),
             stopped: stopped.clone(),
             stale: Once::new(),
-            points,
             milestone_queued: AtomicBool::new(false),
             disowned: AtomicBool::new(false),
         });
         let account = Arc::downgrade(&self.account);
         let presence = self.presence.clone();
+        let live = Arc::clone(&inventory.live);
         let charges = (presence.clone(), account.clone(), stopped.clone());
         let (confirmed, entered) = tokio::sync::oneshot::channel();
         let _ = self.presence.0.jobs.spawn(async move {
@@ -189,7 +178,7 @@ impl PresenceSession {
             if let Some(death) = death {
                 charge_deaths(charges, player, death);
             }
-            presence.periodic_saves(account, player, stopped, due).await;
+            presence.periodic_saves(account, (player, live), stopped, due).await;
         });
         (progress, confirmed)
     }
@@ -244,7 +233,7 @@ impl Presence {
         &self,
         account: &Weak<Account>,
         stopped: &CancellationToken,
-        player: PlayerId,
+        (player, live): &(PlayerId, Arc<LiveCharacter>),
         wake: Instant,
     ) -> Option<(SessionToken, Arc<Played>)> {
         tokio::select! {
@@ -252,16 +241,34 @@ impl Presence {
             () = self.0.jobs.shutdown.cancelled() => None,
             () = stopped.cancelled() => None,
             current = async {
-                sleep_until(wake).await;
-                current_player(account, player).await
+                // A level is stored as soon as it is reached.
+                tokio::select! {
+                    () = sleep_until(wake) => {}
+                    () = live.level_reached.notified() => {}
+                }
+                current_player(account, *player).await
             } => current,
         }
+    }
+
+    async fn save_and_refresh(
+        &self,
+        account: &Weak<Account>,
+        token: SessionToken,
+        played: Arc<Played>,
+        timing: SaveTiming,
+    ) -> Result<bool, StorageError> {
+        let written = Arc::clone(&played);
+        let saved = self.periodic_save(account, token, played, timing).await;
+        // Read after the write, so that a slow read never delays it.
+        self.refresh_vip(&written).await;
+        saved
     }
 
     async fn periodic_saves(
         &self,
         account: Weak<Account>,
-        player: PlayerId,
+        (player, live): (PlayerId, Arc<LiveCharacter>),
         stopped: CancellationToken,
         mut due: Instant,
     ) {
@@ -269,12 +276,13 @@ impl Presence {
         let mut retry = limits.retry_interval.min(limits.save_interval);
         let mut wake = due;
         let mut idle = IdlePosition::Skip;
+        let watched = (player, live);
         loop {
-            let current = self.wait_for_save(&account, &stopped, player, wake).await;
+            let current = self.wait_for_save(&account, &stopped, &watched, wake).await;
             let Some((token, played)) = current else { return };
             let started = Instant::now();
             match self
-                .periodic_save(
+                .save_and_refresh(
                     &account,
                     token,
                     played,
@@ -288,8 +296,8 @@ impl Presence {
                 Ok(resolved) => {
                     // A busy session may return to its original cell before we can check it again.
                     idle = IdlePosition::after_check(resolved);
-                    // A deadline crossed during SQL calls for one fresh snapshot as soon as the write finishes.
-                    due = next_save(due, limits.save_interval, started);
+                    // A deadline crossed during SQL asks for one fresh snapshot; a save brought forward keeps it.
+                    due = due_after(due, limits.save_interval, started);
                     wake = due;
                     retry = limits.retry_interval.min(limits.save_interval);
                 }
@@ -300,6 +308,46 @@ impl Presence {
                     retry = retry.saturating_mul(2).min(limits.save_interval);
                 }
             }
+        }
+    }
+
+    pub(super) async fn vip_windows(&self, account: AccountId) -> Result<Vec<VipWindow>, StorageError> {
+        database_deadline(
+            self.0.limits.database_timeout,
+            "vip_windows",
+            self.0.database.vip_windows(account, self.0.world_id),
+        )
+        .await
+    }
+
+    /// Applies a grant just given to the account's character that is playing, if any.
+    pub(crate) async fn vip_granted(&self, granted: AccountId) {
+        let Some(account) = self.0.accounts.live().into_iter().find(|account| account.id == granted) else {
+            return;
+        };
+        let played = {
+            let owner = account.owner.lock().await;
+            match owner.as_ref().map(|current| &current.state) {
+                Some(OwnerState::Online(link)) => link
+                    .playing
+                    .lock()
+                    .await
+                    .as_ref()
+                    .map(|playing| playing.played().clone()),
+                Some(OwnerState::Detached(detached)) => Some(detached.played.clone()),
+                None => None,
+            }
+        };
+        if let Some(played) = played {
+            self.refresh_vip(&played).await;
+        }
+    }
+
+    // A grant given by another process counts from the next save; a failed read keeps the last grants.
+    async fn refresh_vip(&self, played: &Played) {
+        match self.vip_windows(played.account).await {
+            Ok(windows) => played.inventory.live.set_vip(windows),
+            Err(error) => warn!(%error, "cannot read the VIP grants"),
         }
     }
 
@@ -422,7 +470,7 @@ impl Presence {
                 position: sample.position,
             },
             condition: played.storable(sample.condition, periodic),
-            stat_points: checkpoint.unsaved_points.get(),
+            stat_points: checkpoint.live.unsaved(),
         };
         let result = if periodic && checkpoint.holds(save) {
             if pending.is_some() || matches!(timing.idle, IdlePosition::Skip) {

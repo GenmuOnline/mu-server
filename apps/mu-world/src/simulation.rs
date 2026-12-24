@@ -5,14 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use content::Generation;
-use game::{KillRates, World};
+use game::{ExperienceWaiting, KillRates, World};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
 use crate::config::Config;
 use crate::dice::SystemDice;
+use crate::monster_experience::MonsterExperienceRule;
 use crate::profile::items::{Item, inventory_bytes};
 use crate::world_thread::shop::ShopSnapshot;
-use crate::world_thread::{AttackRules, ToWorld, WorldHandle, WorldLimits, spawn_world_with_shops};
+use crate::world_thread::{AttackRules, Experience, Features, ToWorld, WorldHandle, WorldLimits, spawn_world_with};
 use protocol::profiles::custom_1_02_09::game::{ContainerItems, ContainerItemsItem};
 
 pub(super) struct Simulation {
@@ -22,7 +23,11 @@ pub(super) struct Simulation {
 }
 
 impl Simulation {
-    pub fn start(config: &Config, generation: &mut Generation) -> std::io::Result<Self> {
+    pub fn start(
+        config: &Config,
+        generation: &mut Generation,
+        rule: Arc<MonsterExperienceRule>,
+    ) -> std::io::Result<Self> {
         let mut dice = SystemDice::from_system()?;
         let world = populated_world(config, generation, &mut dice)?;
         let limits = WorldLimits {
@@ -33,7 +38,21 @@ impl Simulation {
         };
         let shops = shop_packets(generation)?;
         let attacks = attack_rules(generation);
-        let (handle, thread) = spawn_world_with_shops(world, limits, shops, dice, attacks)?;
+        let experience_dice = Box::new(SystemDice::from_system()?);
+        // A world without progression rules grants nothing, so nothing is evaluated for it.
+        let experience = match generation.game_rules().progression {
+            Some(_) => Some(
+                Experience::start(rule, &config.limits.monster_experience, experience_dice)?
+                    .with_vip(generation.vip.clone()),
+            ),
+            None => None,
+        };
+        let features = Features {
+            shops,
+            attacks,
+            experience,
+        };
+        let (handle, thread) = spawn_world_with(world, limits, dice, features)?;
         let turn_milliseconds = config.limits.turn_milliseconds.get();
         let every = Duration::from_millis(turn_milliseconds);
         let watchdog_seconds = config.supervision.watchdog_seconds.get();
@@ -69,12 +88,17 @@ impl Drop for Simulation {
     }
 }
 
-fn set_stat_maximum(world: &mut World, generation: &Generation) {
-    let Some(progression) = &generation.game_rules().progression else {
+fn set_progression(world: &mut World, config: &Config, generation: &Generation) {
+    let Some(rules) = generation.game_rules().progression.clone() else {
         tracing::warn!("the generation declares no [progression]: no free point can be spent");
         return;
     };
-    world.set_maximum_stat_value(progression.maximum_stat_value);
+    let limits = &config.limits.monster_experience;
+    let waiting = ExperienceWaiting {
+        capacity: limits.pending_capacity,
+        wait: Duration::from_millis(limits.proposal_milliseconds.get()),
+    };
+    world.set_progression_rules(rules, waiting);
 }
 
 fn populated_world(config: &Config, generation: &mut Generation, dice: &mut SystemDice) -> std::io::Result<World> {
@@ -99,7 +123,7 @@ fn populated_world(config: &Config, generation: &mut Generation, dice: &mut Syst
     )
     .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid reward rates"))?;
     world.set_kill_rates(rates);
-    set_stat_maximum(&mut world, generation);
+    set_progression(&mut world, config, generation);
     let omitted = world
         .set_monsters(&generation.monsters, &generation.spawns, dice)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
@@ -182,7 +206,8 @@ mod tests {
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mu-world.example.toml");
         let config = config::load(&file).expect("the example configuration should load");
         let mut generation = config.load_generation().expect("the example generation should load");
-        let simulation = Simulation::start(&config, &mut generation).expect("the simulation should start");
+        let rules = crate::session::GameServices::prepare_rules(&config, &generation).expect("the rules load");
+        let simulation = Simulation::start(&config, &mut generation, rules.experience_rule()).expect("starts");
         let mut count = simulation.handle.subscribe_player_count();
         drop(simulation);
         let closed = tokio::time::timeout(Duration::from_secs(2), count.changed()).await;

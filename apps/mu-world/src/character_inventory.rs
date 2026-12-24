@@ -16,6 +16,7 @@ use storage::{
 };
 use thiserror::Error;
 
+use crate::live_character::LiveCharacter;
 use crate::profile::items::{Equipment, Item, ItemWireError, inventory_bytes};
 use crate::wear::Ledger;
 
@@ -58,6 +59,7 @@ pub(crate) struct SharedInventory {
     pub(crate) rules: Option<Arc<content::WearSettings>>,
     /// Held by whoever writes this inventory, from before the write until its outcome is installed.
     pub(crate) economy: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) live: Arc<LiveCharacter>,
 }
 
 impl SharedInventory {

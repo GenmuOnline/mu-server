@@ -15,12 +15,11 @@ mod combat;
 mod death;
 mod death_zen;
 mod dice;
+mod live_character;
 mod login;
 mod luau_module;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the world thread does not ask for experience yet")
-)]
+#[doc(hidden)]
+pub mod measurement;
 mod monster_experience;
 mod move_command;
 mod name_pattern;

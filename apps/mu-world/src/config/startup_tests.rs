@@ -601,7 +601,7 @@ fn example_config() -> Config {
     config
 }
 
-// What the copied profile does not declare of the levelling rules.
+// What the copied profile does not declare of the leveling rules.
 const PROGRESSION: &str = "[progression]\nmaximum_level = 400\nmaximum_stat_value = 64000\n\
 [progression.stat_points.magic_gladiator]\nby_level = [{ from_level = 2, points = 7 }]\n";
 
@@ -646,6 +646,26 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_broken_experience_rule_stops_the_start_naming_its_file() {
+    let scratch = Scratch::new("broken-experience");
+    std::fs::create_dir_all(scratch.0.join("scripts")).expect("scripts folder");
+    let mut config = example_config();
+    config.commands.movement = None;
+    let generation = config.load_generation().expect("the example generation");
+    config.world.generation = scratch.0.clone();
+
+    for (source, phase) in [("local =", "(compile): "), ("error('broken')", ": load: ")] {
+        scratch.write("scripts/monster_experience.luau", source);
+        let error = crate::session::GameServices::prepare_rules(&config, &generation)
+            .map(drop)
+            .expect_err("the rule is mandatory");
+
+        assert!(error.contains("monster_experience.luau:1:"), "{error}");
+        assert!(error.contains(phase), "{error}");
     }
 }
 

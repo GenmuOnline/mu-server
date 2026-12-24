@@ -8,6 +8,7 @@ mod attributes;
 mod cell;
 mod combat;
 mod death;
+#[expect(dead_code, reason = "the loot rules are the first to use `ExactDecimal::ONE`")]
 mod decimal;
 mod dice;
 pub mod durability;
@@ -44,7 +45,7 @@ pub use death::{
 };
 pub use decimal::ExactDecimal;
 pub use dice::Dice;
-pub use experience::experience_to_leave;
+pub use experience::{ExperienceError, Progress, Recipient, experience_to_leave};
 pub use experience_proposal::{ExperienceProposal, ExperienceShare};
 pub use ground::GroundIndex;
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};

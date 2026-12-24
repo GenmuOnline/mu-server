@@ -74,6 +74,11 @@ impl PlayerCombat {
         self.experience
     }
 
+    /// Takes the total left by a grant.
+    pub(crate) fn set_experience(&mut self, total: u64) {
+        self.experience = Some(total);
+    }
+
     /// Applies what a rule takes from the experience, if it was loaded.
     pub(crate) fn lose_experience(&mut self, remaining: impl FnOnce(u64) -> u64) {
         self.experience = self.experience.map(remaining);
@@ -170,6 +175,17 @@ impl PlayerCombat {
         vitals.mana = vitals.mana.min(Amount::from_single(attributes.max_mana));
         vitals.ag = vitals.ag.min(Amount::from_units(attributes.max_ag));
         self.put(vitals);
+        Shown::of(self).changes_since(before)
+    }
+
+    /// Fills life and mana to the new base of a level, which leaves a fallen character down.
+    pub(crate) fn refill_for_level(&mut self, base: &CombatAttributes) -> Result<Vec<Packet>, WriteError> {
+        let before = Shown::of(self);
+        self.base_life = base.max_health;
+        self.base_mana = base.max_mana;
+        self.base_ag = base.max_ag;
+        let refilled = self.vitals().refilled_by_level_up(self.maxima());
+        self.put(refilled);
         Shown::of(self).changes_since(before)
     }
 

@@ -50,7 +50,7 @@ pub use vaults::{
     VaultOperationSnapshot, VaultPinChange, VaultPinChangeResult, VaultPinCheck, VaultPinCheckResult, VaultPinRequest,
     VaultPosition, VaultSelection, VaultSummary,
 };
-pub use vip::{VipGrant, VipSchedule, VipTerms};
+pub use vip::{VipGrant, VipSchedule, VipTerms, VipWindow};
 pub use world_changes::WorldChanges;
 pub use worlds::{
     Announcement, ListedWorld, Presence, Renewal, RowProblem, RunId, UnreadableWorld, WorldAnnouncement, WorldId,

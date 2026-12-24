@@ -120,6 +120,7 @@ impl Simulation {
         raised.character.unspent_stat_points = added.unspent_stat_points;
         let points = stored_points(&raised.character);
         if let Some(gear) = self.gear.get_mut(&player) {
+            gear.inventory.live.spend(points);
             gear.character = Arc::new(raised.character);
         }
         if let Some(combat) = self.clients.get_mut(&player).and_then(|client| client.combat.as_mut()) {
@@ -152,8 +153,9 @@ impl Simulation {
     }
 }
 
-fn stored_points(character: &StoredCharacter) -> StatPoints {
+pub(super) fn stored_points(character: &StoredCharacter) -> StatPoints {
     StatPoints {
+        level: character.level,
         strength: character.strength,
         agility: character.agility,
         vitality: character.vitality,

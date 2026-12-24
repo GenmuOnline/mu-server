@@ -1,4 +1,4 @@
-//! The levelling rules a world gets from the generation, the profile and its overrides.
+//! The leveling rules a world gets from the generation, the profile and its overrides.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -198,6 +198,17 @@ fn tiers_without_limits_are_refused_wherever_they_are_declared() {
         let error = rejection(&season, profile, settings);
         assert!(error.contains("progression.maximum_level"), "{error}");
     }
+}
+
+#[test]
+fn tiers_of_the_generation_without_its_limits_are_refused() {
+    let season = edited_season(|manifest| {
+        let limits = "maximum_level = 400\nmaximum_stat_value = 64000\n";
+        assert!(manifest.contains(limits), "no limits");
+        manifest.replace(limits, "")
+    });
+    let error = rejection(&season, "plain", None);
+    assert!(error.contains("progression.maximum_level"), "{error}");
 }
 
 #[test]

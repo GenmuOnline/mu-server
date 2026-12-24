@@ -61,18 +61,18 @@ local function party_base(kill: MonsterExperience, average: number): number
     return base + high_level_extra(kill.monster_level)
 end
 
-local function share_percent(members: { ExperienceMember }): number
-    local classes: { [string]: boolean } = {}
+local function share_percent(members: { ExperienceMember }, classes: Classes): number
+    local present: { [CharacterClass]: boolean } = {}
     for _, member in ipairs(members) do
-        classes[member.class_key] = true
+        present[member.class] = true
     end
-    local trio = classes.dark_wizard and classes.dark_knight and classes.fairy_elf
+    local trio = present[classes.dark_wizard] and present[classes.dark_knight] and present[classes.fairy_elf]
     local percent = if trio then TRIO_PERCENT[#members] else SHARE_PERCENT[#members]
     assert(percent, "a party has at most five members")
     return percent
 end
 
-local function party(kill: MonsterExperience): MonsterExperienceProposal
+local function party(kill: MonsterExperience, classes: Classes): MonsterExperienceProposal
     local members = kill.party_members
     if #members == 0 then
         return { shares = {}, party_total = 0 }
@@ -84,7 +84,7 @@ local function party(kill: MonsterExperience): MonsterExperienceProposal
     local total = drawn(party_base(kill, levels // #members), function()
         return kill:party_roll()
     end)
-    local percent = share_percent(members)
+    local percent = share_percent(members, classes)
     local shares = {}
     for index, member in ipairs(members) do
         shares[index] = {
@@ -95,9 +95,9 @@ local function party(kill: MonsterExperience): MonsterExperienceProposal
     return { shares = shares, party_total = total }
 end
 
-MUna.on_monster_experience(function(kill)
+MUna.on_monster_experience(function(kill, classes)
     if kill.mode == "party" then
-        return party(kill)
+        return party(kill, classes)
     end
     return individual(kill)
 end)

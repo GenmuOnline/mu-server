@@ -50,7 +50,9 @@ struct Awaited {
 }
 
 impl Ledger {
-    pub(super) fn admit(&mut self, kill: KillId, at: Duration) {
+    pub(super) fn admit(&mut self, kill: KillId, at: Duration, facts: &mut Vec<Fact>) {
+        // A death already overdue must not keep this one out.
+        self.expire_due(at, facts);
         if self.deaths.len() < self.waiting.capacity.get() {
             let awaited = Awaited {
                 deadline: at.saturating_add(self.waiting.wait),
@@ -58,6 +60,16 @@ impl Ledger {
             };
             self.deaths.insert(kill, awaited);
         }
+    }
+
+    fn expire_due(&mut self, now: Duration, facts: &mut Vec<Fact>) {
+        self.deaths.retain(|&kill, awaited| {
+            let waits = now < awaited.deadline;
+            if !waits {
+                facts.push(Fact::ExperienceExpired(kill));
+            }
+            waits
+        });
     }
 }
 
@@ -116,7 +128,7 @@ impl World {
         self.take_awaited(kill).is_some()
     }
 
-    /// Settles a death once: any answer closes it, and every present recipient is paid or nobody is.
+    /// Settles a death once: all present recipients are paid or none; `Expired` also leaves its fact to count.
     pub fn apply_experience(
         &mut self,
         kill: &Kill,
@@ -126,23 +138,18 @@ impl World {
     ) -> Result<Settlement, ExperienceError> {
         let awaited = self.take_awaited(kill.id).ok_or(ExperienceError::NotAwaited(kill.id))?;
         if now >= awaited.deadline {
+            facts.push(Fact::ExperienceExpired(kill.id));
             return Err(ExperienceError::Expired(kill.id));
         }
         let priced = grant(kill, answer.party, answer.proposal, answer.recipients)?;
         self.settle(&priced, &awaited.rules, facts)
     }
 
-    pub(super) fn expire_experience(&mut self, now: Duration, facts: &mut Vec<Fact>) {
-        let Some(ledger) = &mut self.experience else {
-            return;
-        };
-        ledger.deaths.retain(|&kill, awaited| {
-            let waits = now < awaited.deadline;
-            if !waits {
-                facts.push(Fact::ExperienceExpired(kill));
-            }
-            waits
-        });
+    /// Closes the deaths whose time is over, with one fact for each.
+    pub fn expire_experience(&mut self, now: Duration, facts: &mut Vec<Fact>) {
+        if let Some(ledger) = &mut self.experience {
+            ledger.expire_due(now, facts);
+        }
     }
 
     fn take_awaited(&mut self, kill: KillId) -> Option<Awaited> {

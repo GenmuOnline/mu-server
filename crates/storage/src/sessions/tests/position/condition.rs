@@ -3,6 +3,7 @@ use sqlx::PgPool;
 use super::playing;
 use crate::{
     AccountId, AfterSave, CharacterCondition, CharacterSave, Database, PositionSave, Recovery, SaveResult, SaveVersion,
+    StatPoints,
 };
 
 const HURT: CharacterCondition = CharacterCondition {
@@ -121,6 +122,41 @@ async fn recovery_does_not_claim_a_revision_with_another_condition(pool: PgPool)
 
     assert_eq!(
         database.recover_character(run, token, hurt(save)).await.unwrap(),
+        Recovery::Stale
+    );
+}
+
+#[sqlx::test]
+async fn a_level_is_stored_with_its_experience_and_recovery_compares_it(pool: PgPool) {
+    let database = Database { pool };
+    let (owner, run, token, save) = playing(&database).await;
+    let reached = |level| CharacterSave {
+        position: save,
+        condition: Some(HURT),
+        stat_points: Some(StatPoints {
+            level,
+            strength: 28,
+            agility: 20,
+            vitality: 25,
+            energy: 10,
+            command: 0,
+            unspent_stat_points: 5,
+        }),
+    };
+
+    database
+        .save_character(run, token, reached(2), AfterSave::KeepPlaying)
+        .await
+        .unwrap();
+
+    let character = database.load_character(owner, "Anna").await.unwrap().unwrap();
+    assert_eq!((character.level, character.unspent_stat_points), (2, 5));
+    assert_eq!(
+        database.recover_character(run, token, reached(2)).await.unwrap(),
+        Recovery::Committed(SaveVersion(1))
+    );
+    assert_eq!(
+        database.recover_character(run, token, reached(3)).await.unwrap(),
         Recovery::Stale
     );
 }

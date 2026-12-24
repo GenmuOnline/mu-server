@@ -800,6 +800,38 @@ impl EquipmentShown {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExperienceGained {
+    pub key: u16,
+    pub experience: u16,
+    pub damage: u16,
+}
+
+impl ExperienceGained {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("ExperienceGained", Kind::C3, 9, 0x16, None);
+        writer.u16_be(3, self.key);
+        writer.u16_be(5, self.experience);
+        writer.u16_be(7, self.damage);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x16, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "ExperienceGained", 9)?;
+        let key = reader.u16_be(3);
+        let experience = reader.u16_be(5);
+        let damage = reader.u16_be(7);
+        Ok(Some(Self {
+            key,
+            experience,
+            damage,
+        }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroundItemsAppear {
     pub items: Vec<GroundItemsAppearItem>,
 }
@@ -1071,6 +1103,54 @@ impl Keepalive {
             tick,
             attack_speed,
             magic_speed,
+        }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LevelUp {
+    pub level: u16,
+    pub points_to_assign: u16,
+    pub max_life: u16,
+    pub max_mana: u16,
+    pub max_ability_points: u16,
+    pub added_points: u16,
+    pub max_added_points: u16,
+}
+
+impl LevelUp {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("LevelUp", Kind::C1, 18, 0xf3, Some(0x05));
+        writer.u16_le(4, self.level);
+        writer.u16_le(6, self.points_to_assign);
+        writer.u16_le(8, self.max_life);
+        writer.u16_le(10, self.max_mana);
+        writer.u16_le(12, self.max_ability_points);
+        writer.u16_le(14, self.added_points);
+        writer.u16_le(16, self.max_added_points);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xf3, Some(0x05)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "LevelUp", 18)?;
+        let level = reader.u16_le(4);
+        let points_to_assign = reader.u16_le(6);
+        let max_life = reader.u16_le(8);
+        let max_mana = reader.u16_le(10);
+        let max_ability_points = reader.u16_le(12);
+        let added_points = reader.u16_le(14);
+        let max_added_points = reader.u16_le(16);
+        Ok(Some(Self {
+            level,
+            points_to_assign,
+            max_life,
+            max_mana,
+            max_ability_points,
+            added_points,
+            max_added_points,
         }))
     }
 }

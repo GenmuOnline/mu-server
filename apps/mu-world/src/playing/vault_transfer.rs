@@ -187,7 +187,9 @@ impl PlayingService {
         let Some(item) = plan_item(self, &snapshot, request) else {
             return Err(rejected_move());
         };
-        let (balances, fee, fee_source) = self.quote_item_change(playing.level, &snapshot, withdrawing).await?;
+        let (balances, fee, fee_source) = self
+            .quote_item_change(playing.inventory.live.level(), &snapshot, withdrawing)
+            .await?;
         let operation_id = self.query(self.database.new_operation_id()).await?;
         Ok(PreparedVaultItem {
             lease,

@@ -402,3 +402,42 @@ async fn a_point_whose_milestone_failed_is_stored_by_a_later_save(pool: PgPool) 
         .unwrap();
     wait_for_stored(&pool, (29, 25, 10, 0)).await;
 }
+
+#[sqlx::test]
+async fn a_point_whose_commit_was_not_answered_is_confirmed_and_stays_spent(pool: PgPool) {
+    seed_points(&pool, 28, 2).await;
+    let settings = "[presence]\nsave_interval_seconds = 1\n[log]\nlevel = \"debug\"\ndirectory = \"logs\"";
+    let mut running = start(&pool, "stat-unanswered", settings, |config| config).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    enter(&mut player).await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION slow_commit() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN PERFORM pg_sleep(7); RETURN NULL; END $$;
+         CREATE CONSTRAINT TRIGGER slow_commit AFTER UPDATE ON characters DEFERRABLE INITIALLY DEFERRED
+             FOR EACH ROW WHEN (NEW.strength <> OLD.strength) EXECUTE FUNCTION slow_commit();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    assert_eq!(spend(&mut player, STRENGTH).await[4], 0x10);
+    let unanswered = tokio::time::timeout(WAIT, async {
+        while !log_text(&running).contains("cannot save a spent point yet") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    assert!(unanswered.await.is_ok(), "the commit must have gone unanswered");
+    wait_for_stored(&pool, (29, 25, 10, 1)).await;
+    sqlx::query("DROP TRIGGER slow_commit ON characters")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert_eq!(spend(&mut player, STRENGTH).await[4], 0x10);
+    wait_for_stored(&pool, (30, 25, 10, 0)).await;
+    drop(player);
+    send_terminate(&running);
+    assert!(wait_for_exit(&mut running).success());
+    let (_restarted, _player, entry) = playing(&pool, "stat-answered").await;
+    assert_eq!((entry.strength, entry.points_to_assign), (30, 0));
+}
