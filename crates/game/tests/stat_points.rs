@@ -52,7 +52,7 @@ fn attributes(stats: Stats) -> CombatAttributes {
         agility: stats.agility,
         vitality: stats.vitality,
         energy: stats.energy,
-        command: 0,
+        command: stats.command.unwrap_or(0),
     };
     let durability = DurabilityRules {
         normal_bonus: [0; 16],
@@ -66,6 +66,7 @@ const NEWBORN: Stats = Stats {
     agility: 20,
     vitality: 25,
     energy: 10,
+    command: None,
 };
 
 fn character(stats: Stats, unspent_stat_points: u16) -> (World, PlayerId) {
@@ -168,12 +169,48 @@ fn a_stored_value_above_the_maximum_is_kept_and_never_raised() {
 }
 
 #[test]
-fn command_and_unknown_codes_name_no_attribute() {
+fn codes_past_command_name_no_attribute() {
     let named: Vec<_> = (0..=u8::MAX).filter_map(Stat::from_code).collect();
 
-    assert_eq!(named, [Stat::Strength, Stat::Agility, Stat::Vitality, Stat::Energy]);
-    assert_eq!(Stat::from_code(4), None);
-    assert_eq!(Stat::from_code(255), None);
+    let attributes = [
+        Stat::Strength,
+        Stat::Agility,
+        Stat::Vitality,
+        Stat::Energy,
+        Stat::Command,
+    ];
+    assert_eq!(named, attributes);
+    assert_eq!(
+        named.iter().map(|stat| stat.code()).collect::<Vec<_>>(),
+        [0, 1, 2, 3, 4]
+    );
+}
+
+#[test]
+fn a_class_with_command_spends_a_point_on_it_up_to_the_maximum() {
+    let stats = Stats {
+        command: Some(CAP - 1),
+        ..NEWBORN
+    };
+    let (mut world, player) = character(stats, 3);
+
+    let added = world.add_stat_point(player, Stat::Command).expect("a free point");
+    let refused = world.add_stat_point(player, Stat::Command);
+
+    assert_eq!(added.stats.command, Some(CAP));
+    assert_eq!(refused, Err(StatRefusal::Maximum));
+    assert_eq!(free_points(&world, player), 2);
+}
+
+#[test]
+fn a_class_without_command_spends_nothing_on_it() {
+    let (mut world, player) = character(NEWBORN, 1);
+
+    let refused = world.add_stat_point(player, Stat::Command);
+
+    assert_eq!(refused, Err(StatRefusal::NoCommand));
+    assert_eq!(world.stats(player), Some(NEWBORN));
+    assert_eq!(free_points(&world, player), 1);
 }
 
 #[test]

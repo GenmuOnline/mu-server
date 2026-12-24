@@ -290,6 +290,35 @@ async fn command_of_a_knight_and_unknown_attributes_are_refused_without_spending
     wait_for_stored(&pool, (29, 25, 10, 0)).await;
 }
 
+/// AG weighs a Dark Lord's command at 0.30: from 26 to 27 it goes from 23 to 24.
+#[sqlx::test]
+async fn a_dark_lord_spends_a_point_on_command_and_keeps_it(pool: PgPool) {
+    seed_points(&pool, 26, 1).await;
+    sqlx::query(
+        "UPDATE characters SET class = 'dark_lord', agility = 20, vitality = 20, energy = 15, command = 26
+         WHERE name = 'Knight'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM items").execute(&pool).await.unwrap();
+    let (_running, mut player, _) = playing(&pool, "stat-command").await;
+
+    let told = spend_with_notices(&mut player, COMMAND).await;
+
+    let expected: [&[u8]; 2] = [
+        &[0xc1, 8, 0x27, 0xfe, 0, 60, 0, 24],
+        &[0xc1, 10, 0xf3, 6, 0x14, 0, 0, 0, 24, 0],
+    ];
+    assert_eq!(told, expected);
+    wait_for_stored(&pool, (26, 20, 15, 0)).await;
+    let command: i32 = sqlx::query_scalar("SELECT command FROM characters WHERE name = 'Knight'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(command, 27);
+}
+
 #[sqlx::test]
 async fn without_free_points_the_request_is_refused(pool: PgPool) {
     seed_points(&pool, 28, 0).await;

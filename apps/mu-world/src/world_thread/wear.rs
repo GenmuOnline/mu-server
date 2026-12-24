@@ -87,13 +87,14 @@ fn announce(outbox: &Outbox, lost: &[(u8, u8)]) {
 impl Simulation {
     pub(super) fn track_gear(&mut self, player: PlayerId, gear: GearTracking) {
         if self.clients.contains_key(&player) {
-            self.record_attributes(player, &gear.character);
+            // The classes with command are the ones whose AG weighs it.
+            self.record_attributes(player, &gear.character, gear.inventory.class.bp_weights[4] != 0);
             self.gear.insert(player, gear);
         }
     }
 
     /// What the rules of free points read, taken from the stored character.
-    fn record_attributes(&mut self, player: PlayerId, character: &StoredCharacter) {
+    fn record_attributes(&mut self, player: PlayerId, character: &StoredCharacter, takes_command: bool) {
         let progress = Progress {
             level: character.level,
             experience: character.experience,
@@ -105,6 +106,7 @@ impl Simulation {
             agility: character.agility,
             vitality: character.vitality,
             energy: character.energy,
+            command: takes_command.then_some(character.command),
         };
         self.world.set_stats(player, stats);
     }

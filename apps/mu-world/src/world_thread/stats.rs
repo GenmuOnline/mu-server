@@ -102,6 +102,7 @@ impl Simulation {
             Stat::Agility => &mut character.agility,
             Stat::Vitality => &mut character.vitality,
             Stat::Energy => &mut character.energy,
+            Stat::Command => &mut character.command,
         };
         *value = value.saturating_add(1);
         let state = gear.inventory.state.lock().ok()?;
@@ -128,7 +129,7 @@ impl Simulation {
         let max_vitality_or_energy = match added.stat {
             Stat::Vitality => resource_word(raised.bare.max_health),
             Stat::Energy => resource_word(raised.bare.max_mana),
-            Stat::Strength | Stat::Agility => 0,
+            Stat::Strength | Stat::Agility | Stat::Command => 0,
         };
         let answer = AddStatPointResult {
             result: SPENT | added.stat.code(),
@@ -157,6 +158,7 @@ fn stored_points(character: &StoredCharacter) -> StatPoints {
         agility: character.agility,
         vitality: character.vitality,
         energy: character.energy,
+        command: character.command,
         unspent_stat_points: character.unspent_stat_points,
     }
 }

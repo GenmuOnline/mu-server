@@ -11,6 +11,7 @@ const SPENT: StatPoints = StatPoints {
     agility: 20,
     vitality: 25,
     energy: 10,
+    command: 7,
     unspent_stat_points: 4,
 };
 
@@ -32,6 +33,7 @@ fn points(character: &StoredCharacter) -> StatPoints {
         agility: character.agility,
         vitality: character.vitality,
         energy: character.energy,
+        command: character.command,
         unspent_stat_points: character.unspent_stat_points,
     }
 }

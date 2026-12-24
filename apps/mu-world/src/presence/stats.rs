@@ -160,5 +160,6 @@ fn keep(played: &mut Arc<Played>, points: StatPoints) {
     character.agility = points.agility;
     character.vitality = points.vitality;
     character.energy = points.energy;
+    character.command = points.command;
     character.unspent_stat_points = points.unspent_stat_points;
 }

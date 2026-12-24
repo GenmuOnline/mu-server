@@ -4,7 +4,7 @@ use thiserror::Error;
 
 use super::{PlayerId, World};
 
-/// An attribute that takes free points; command takes none.
+/// An attribute that takes free points.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stat {
     /// Strength.
@@ -15,6 +15,8 @@ pub enum Stat {
     Vitality,
     /// Energy.
     Energy,
+    /// Command, which only some classes have.
+    Command,
 }
 
 impl Stat {
@@ -25,6 +27,7 @@ impl Stat {
             1 => Some(Self::Agility),
             2 => Some(Self::Vitality),
             3 => Some(Self::Energy),
+            4 => Some(Self::Command),
             _ => None,
         }
     }
@@ -36,6 +39,7 @@ impl Stat {
             Self::Agility => 1,
             Self::Vitality => 2,
             Self::Energy => 3,
+            Self::Command => 4,
         }
     }
 }
@@ -51,15 +55,19 @@ pub struct Stats {
     pub vitality: u16,
     /// Energy.
     pub energy: u16,
+    /// Command; absent for a class that has none.
+    pub command: Option<u16>,
 }
 
 impl Stats {
-    fn value(&mut self, stat: Stat) -> &mut u16 {
+    /// The value a point would raise, when the class has the attribute.
+    fn value(&mut self, stat: Stat) -> Option<&mut u16> {
         match stat {
-            Stat::Strength => &mut self.strength,
-            Stat::Agility => &mut self.agility,
-            Stat::Vitality => &mut self.vitality,
-            Stat::Energy => &mut self.energy,
+            Stat::Strength => Some(&mut self.strength),
+            Stat::Agility => Some(&mut self.agility),
+            Stat::Vitality => Some(&mut self.vitality),
+            Stat::Energy => Some(&mut self.energy),
+            Stat::Command => self.command.as_mut(),
         }
     }
 }
@@ -87,6 +95,9 @@ pub enum StatRefusal {
     /// There is no free point.
     #[error("there are no free points")]
     NoPoints,
+    /// The class of the character has no command.
+    #[error("the class has no command")]
+    NoCommand,
     /// The attribute is at the maximum of the generation.
     #[error("the attribute is at its maximum")]
     Maximum,
@@ -134,7 +145,7 @@ impl World {
             .unspent_stat_points
             .checked_sub(1)
             .ok_or(StatRefusal::NoPoints)?;
-        let value = stats.value(stat);
+        let value = stats.value(stat).ok_or(StatRefusal::NoCommand)?;
         // A stored value may already be above the maximum; it is kept.
         if *value >= maximum {
             return Err(StatRefusal::Maximum);

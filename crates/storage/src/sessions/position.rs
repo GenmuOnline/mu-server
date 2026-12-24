@@ -38,17 +38,20 @@ pub struct StatPoints {
     pub agility: u16,
     pub vitality: u16,
     pub energy: u16,
+    /// Stays as stored for a class that has none.
+    pub command: u16,
     pub unspent_stat_points: u16,
 }
 
 impl StatPoints {
     /// In the column order of the queries.
-    fn columns(self) -> [i32; 5] {
+    fn columns(self) -> [i32; 6] {
         [
             self.strength,
             self.agility,
             self.vitality,
             self.energy,
+            self.command,
             self.unspent_stat_points,
         ]
         .map(i32::from)
@@ -59,7 +62,7 @@ impl StatPoints {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CharacterSave {
     pub position: PositionSave,
-    /// Absent writes only the position.
+    /// Absent keeps the stored experience, health and mana.
     pub condition: Option<CharacterCondition>,
     /// Absent keeps the stored attributes and free points.
     pub stat_points: Option<StatPoints>,
@@ -181,7 +184,7 @@ impl Database {
         let stored = sqlx::query!(
             r#"SELECT save_version, map_number, position_x, position_y, facing_direction,
                     experience, current_health, current_mana,
-                    ARRAY[strength, agility, vitality, energy, unspent_stat_points] AS "stat_points!"
+                    ARRAY[strength, agility, vitality, energy, command, unspent_stat_points] AS "stat_points!"
              FROM characters
              WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL"#,
             attempted.character.0,
@@ -290,7 +293,8 @@ async fn write_position(
              current_mana = COALESCE($7, current_mana),
              strength = COALESCE(($8::integer[])[1], strength), agility = COALESCE(($8::integer[])[2], agility),
              vitality = COALESCE(($8::integer[])[3], vitality), energy = COALESCE(($8::integer[])[4], energy),
-             unspent_stat_points = COALESCE(($8::integer[])[5], unspent_stat_points),
+             command = COALESCE(($8::integer[])[5], command),
+             unspent_stat_points = COALESCE(($8::integer[])[6], unspent_stat_points),
              save_version = save_version + 1
          WHERE id = $1 AND account_id = $2 AND save_version = $3 AND deleted_at IS NULL
          RETURNING save_version",
@@ -301,7 +305,7 @@ async fn write_position(
         experience,
         health,
         mana,
-        points.as_ref().map(<[i32; 5]>::as_slice),
+        points.as_ref().map(<[i32; 6]>::as_slice),
     )
     .fetch_optional(connection)
     .await
