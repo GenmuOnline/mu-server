@@ -114,8 +114,7 @@ impl SkillCatalog {
     }
 }
 
-// 1.02i removes the skill only when the item leaves its slot, so durability does not matter.
-/// Number and level of each skill the worn items give.
+/// Number and level of each skill the worn items give; as in 1.02i, durability does not matter.
 pub fn worn_skills(worn: &[Option<EquipmentItem<'_>>]) -> Vec<(u8, u8)> {
     worn.iter()
         .flatten()
