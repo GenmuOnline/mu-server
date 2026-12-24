@@ -98,6 +98,12 @@ pub enum LootRefusal {
     /// The floor of the map holds all it can.
     #[error("the floor of the map is full")]
     Full,
+    /// The drop named a map the world does not run.
+    #[error("the world has no such map")]
+    UnknownMap,
+    /// Every identity a drop can take has been used.
+    #[error("no identity is left for another drop")]
+    Exhausted,
 }
 
 /// The state of a player entering the world.
@@ -471,11 +477,11 @@ impl World {
         claim: GroundClaim,
         facts: &mut Vec<Fact>,
     ) -> Result<PlacedLoot, LootRefusal> {
-        let target = self.maps.get_mut(&map).ok_or(LootRefusal::Blocked)?;
+        let target = self.maps.get_mut(&map).ok_or(LootRefusal::UnknownMap)?;
         if !target.rules.terrain.can_walk(cell) {
             return Err(LootRefusal::Blocked);
         }
-        let serial = self.next_loot.checked_add(1).ok_or(LootRefusal::Full)?;
+        let serial = self.next_loot.checked_add(1).ok_or(LootRefusal::Exhausted)?;
         let identity = GroundIdentity::Loot(serial);
         let key = target.ground.place(identity, cell, claim).ok_or(LootRefusal::Full)?;
         self.next_loot = serial;

@@ -158,6 +158,13 @@ fn an_item_a_player_dropped_does_not_expire_with_the_loot() {
 }
 
 #[test]
+fn an_unknown_map_is_named_as_such() {
+    let mut world = world();
+    let refused = world.place_loot(MapNumber(9), PILE, equipment(None), &mut Vec::new());
+    assert_eq!(refused, Err(LootRefusal::UnknownMap));
+}
+
+#[test]
 fn a_blocked_cell_or_a_full_floor_takes_no_loot() {
     let mut world = world();
     assert!(world.set_ground_capacity(1));
