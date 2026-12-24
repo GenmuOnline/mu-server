@@ -42,6 +42,11 @@ access = "group"
 priority_seconds = 30
 lifetime_seconds = 60
 
+# Zen piles have their own periods and never inherit the ones above.
+[loot.zen]
+priority_seconds = 0
+lifetime_seconds = 30
+
 [loot.excellent]
 lifetime_seconds = 120
 

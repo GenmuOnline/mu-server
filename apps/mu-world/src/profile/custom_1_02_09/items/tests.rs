@@ -1,5 +1,5 @@
 use super::{Equipment, LiveItemFlags, appearance_equipment, creation_equipment, expand_inventory, list_equipment};
-use super::{Item, ItemWireError, inventory_bytes, shown_equipment};
+use super::{Item, ItemWireError, inventory_bytes, shown_equipment, zen_floor_bytes};
 use game::items::{ClientItem, ItemDefinition, ItemInstance, ItemKey, OptionKind, Requirements};
 
 #[test]
@@ -8,6 +8,14 @@ fn inventory_reads_both_live_flags_independently_of_excellent_options() {
         expand_inventory([0x0B, 0x44, 0x01, 0xC1], LiveItemFlags::new(0x85)),
         [0x2B, 0x44, 0x01, 0x41, 0x05, 0x80, 0x00],
     );
+}
+
+// The client reads 24 bits of the amount, so a larger pile is drawn at the most it can show.
+#[test]
+fn a_pile_of_zen_is_drawn_with_its_amount_up_to_what_the_client_reads() {
+    assert_eq!(zen_floor_bytes(60_007), [0xcf, 0x00, 0xea, 0x80, 0x67, 0x00, 0x00]);
+    assert_eq!(zen_floor_bytes(16_777_215), [0xcf, 0xff, 0xff, 0x80, 0xff, 0x00, 0x00]);
+    assert_eq!(zen_floor_bytes(16_777_216), [0xcf, 0xff, 0xff, 0x80, 0xff, 0x00, 0x00]);
 }
 
 #[test]
@@ -31,7 +39,9 @@ fn an_empty_character_has_three_wire_equipment_representations() {
 #[test]
 fn inventory_encodes_a_fixed_box_variant_at_its_client_level() {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    let generation = content::load_for_world(&folder, "repack-1.02i", None, None).expect("season 1");
+    let generation = content::load_for_world(&folder, "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .expect("season 1");
     for (name, level_byte) in [("box_of_luck", 0), ("box_of_kundun_1", 0x40)] {
         let definition = generation.items().get(name).expect("valid catalog entry");
         let instance = example_instance(definition, 0, 1, &[]);
@@ -184,6 +194,7 @@ fn example_definition(group: u8, number: u8) -> ItemDefinition {
         ]
         .into(),
         resistance: [0; 4],
+        skill: None,
     }
 }
 

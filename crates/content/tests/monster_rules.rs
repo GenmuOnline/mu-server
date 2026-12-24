@@ -8,7 +8,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_world};
-use game::{LifecycleRules, MonsterRules};
+use game::{LifecycleRules, MonsterRules, SummonRules};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -19,7 +19,7 @@ fn load_with(settings: &str) -> io::Result<Result<Generation, ContentError>> {
     let directory = TestDirectory::new()?;
     let path = directory.path().join("world.toml");
     fs::write(&path, settings)?;
-    Ok(load_for_world(&season_one(), "repack-1.02i", Some(&path), None))
+    Ok(load_for_world(&season_one(), "repack-1.02i", Some(&path), None).map(|server| server.generation))
 }
 
 fn rejection(settings: &str) -> io::Result<String> {
@@ -31,11 +31,19 @@ fn rejection(settings: &str) -> io::Result<String> {
 
 #[test]
 fn the_repack_profile_wanders_at_the_original_pace() {
-    let generation = load_for_world(&season_one(), "repack-1.02i", None, None).expect("the bundled generation");
+    let generation = load_for_world(&season_one(), "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .expect("the bundled generation");
 
     assert_eq!(
         generation.game_rules().monsters,
         MonsterRules {
+            summon: SummonRules {
+                leash_cells: NonZeroU8::MIN.saturating_add(13),
+                roam_cells: NonZeroU8::MIN.saturating_add(14),
+                step: Duration::from_millis(200),
+                follow_wait: Duration::from_millis(1000),
+            },
             decision: Duration::from_millis(500),
             path_step: Duration::from_millis(300),
             path_nodes: 14,
@@ -54,7 +62,9 @@ fn the_repack_profile_wanders_at_the_original_pace() {
 
 #[test]
 fn the_repack_profile_keeps_the_original_death_timings() {
-    let generation = load_for_world(&season_one(), "repack-1.02i", None, None).expect("the bundled generation");
+    let generation = load_for_world(&season_one(), "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .expect("the bundled generation");
 
     assert_eq!(
         generation.game_rules().monster_lifecycle,
@@ -123,6 +133,12 @@ fn a_world_overrides_one_monster_rule_without_changing_the_others() -> io::Resul
     assert_eq!(
         generation.game_rules().monsters,
         MonsterRules {
+            summon: SummonRules {
+                leash_cells: NonZeroU8::MIN.saturating_add(13),
+                roam_cells: NonZeroU8::MIN.saturating_add(14),
+                step: Duration::from_millis(200),
+                follow_wait: Duration::from_millis(1000),
+            },
             decision: Duration::from_millis(750),
             path_step: Duration::from_millis(300),
             path_nodes: 14,
@@ -194,6 +210,10 @@ fn a_monster_limit_of_zero_is_rejected_where_it_is_written() -> io::Result<()> {
         "blocked_milliseconds",
         "flee_milliseconds",
         "reaction_milliseconds",
+        "summon_leash_cells",
+        "summon_roam_cells",
+        "summon_step_milliseconds",
+        "summon_follow_milliseconds",
     ] {
         let error = rejection(&format!("[monsters]\n{field} = 0\n"))?;
 

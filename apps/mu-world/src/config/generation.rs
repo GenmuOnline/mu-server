@@ -1,12 +1,22 @@
 use std::path::{Path, PathBuf};
 
-use content::{Generation, diagnostic_path};
+use content::{ClassData, FileDigests, Generation, MunaSettings, ServerContent, diagnostic_path};
+use game::items::ItemCatalog;
 use protocol::profiles::custom_1_02_09::{MAX_CHARACTER_NAME_BYTES, MAX_CHARACTER_SLOTS, NAME};
 
 use super::Config;
-use crate::profile::items::{ItemWireError, creation_equipment};
+use crate::luau_module::Scripts;
+use crate::profile::items::{Item, ItemWireError, creation_equipment, inventory_bytes};
 
-type Loader = fn(&Path, &str, Option<&Path>, Option<&Path>) -> Result<Generation, content::ContentError>;
+type Loader = fn(&Path, &str, Option<&Path>, Option<&Path>) -> Result<ServerContent, content::ContentError>;
+
+/// What the files say, before any module runs.
+pub(crate) struct Content {
+    /// The classes are still the ones the TOML declares.
+    pub(crate) generation: Generation,
+    pub(crate) muna: Option<MunaSettings>,
+    pub(crate) files: FileDigests,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum GenerationError {
@@ -19,6 +29,11 @@ pub enum GenerationError {
     MissingProfile {
         config_file: Option<PathBuf>,
         source: content::ContentError,
+    },
+    #[error("world {world:?}: {source}")]
+    Muna {
+        world: String,
+        source: Box<crate::muna::MunaError>,
     },
     #[error("{}: {problem}", diagnostic_path(.path))]
     Incompatible { path: PathBuf, problem: ProfileProblem },
@@ -45,13 +60,11 @@ pub enum ProfileProblem {
     AttackRules(&'static str),
     #[error("class {0:?} has no [class.combat] table")]
     Combat(String),
-    #[error(
-        "class {class:?} has invalid starting equipment{settings}: {reason}",
-        settings = .settings.as_ref().map(|path| format!(" with world settings {}", diagnostic_path(path))).unwrap_or_default()
-    )]
+    #[error("class {class:?} has invalid starting equipment{context}: {reason}")]
     Starter {
         class: String,
-        settings: Option<PathBuf>,
+        /// The world's settings and where the rejected piece was asked for.
+        context: String,
         reason: ItemWireError,
     },
 }
@@ -66,10 +79,14 @@ impl Config {
         self.load_with(content::load_for_database)
     }
 
-    fn load_with(&self, load: Loader) -> Result<Generation, GenerationError> {
-        let path = &self.world.generation;
-        let mut generation = load(
-            path,
+    /// The content as configured, before any rule runs or anything is checked.
+    pub(crate) fn read_content(&self) -> Result<ServerContent, GenerationError> {
+        self.read_with(content::load_for_database)
+    }
+
+    fn read_with(&self, load: Loader) -> Result<ServerContent, GenerationError> {
+        load(
+            &self.world.generation,
             &self.world.game_profile,
             self.world.content_settings.as_deref(),
             self.world.vip_profile.as_deref(),
@@ -83,7 +100,32 @@ impl Config {
             } else {
                 GenerationError::from(source)
             }
-        })?;
+        })
+    }
+
+    fn load_with(&self, load: Loader) -> Result<Generation, GenerationError> {
+        let Content {
+            mut generation, muna, ..
+        } = self.checked_content(load)?;
+        if let Some(settings) = &muna {
+            let scripts = Scripts::of(&self.world.generation);
+            generation.classes = self.module_kits(&scripts, &generation, settings)?;
+        }
+        Ok(generation)
+    }
+
+    /// The configured content with everything that can be checked without running a rule.
+    pub(crate) fn database_content(&self) -> Result<Content, GenerationError> {
+        self.checked_content(content::load_for_database)
+    }
+
+    fn checked_content(&self, load: Loader) -> Result<Content, GenerationError> {
+        let path = &self.world.generation;
+        let ServerContent {
+            mut generation,
+            muna,
+            files,
+        } = self.read_with(load)?;
         if generation.protocol == "webzen-1.02i" {
             generation.protocol = NAME.to_owned();
         }
@@ -98,7 +140,30 @@ impl Config {
         self.check_generation(&generation, path)?;
         check_combat_data(&generation, path)?;
         check_attack_rules(&generation, path)?;
-        Ok(generation)
+        Ok(Content {
+            generation,
+            muna,
+            files,
+        })
+    }
+
+    /// The classes `settings` turns the ones of `base` into, checked like the configured ones.
+    pub(crate) fn module_kits(
+        &self,
+        scripts: &Scripts,
+        base: &Generation,
+        settings: &MunaSettings,
+    ) -> Result<Vec<ClassData>, GenerationError> {
+        let prepared = crate::muna::prepare(scripts, base, settings).map_err(|error| self.muna_closed(error))?;
+        self.check_starter_kits(prepared.classes(), base.items(), &self.world.generation)?;
+        prepared.in_time().map_err(|error| self.muna_closed(error))
+    }
+
+    pub(crate) fn muna_closed(&self, error: crate::muna::MunaError) -> GenerationError {
+        GenerationError::Muna {
+            world: self.world.name.clone(),
+            source: Box::new(error),
+        }
     }
 
     fn check_generation(&self, generation: &Generation, path: &Path) -> Result<(), GenerationError> {
@@ -139,25 +204,61 @@ impl Config {
                 ProfileProblem::Class(class.key.0.clone()),
             ));
         }
-        for class in &generation.classes {
-            let items = class.starter_items.iter().map(|(&slot, item)| (slot, item));
-            let equipment = crate::character_inventory::equipment(generation.items(), items);
-            equipment
-                .map_err(ItemWireError::from)
-                .and_then(|pieces| creation_equipment(&pieces))
-                .map_err(|reason| {
-                    invalid(
-                        "content/classes.toml",
-                        ProfileProblem::Starter {
-                            class: class.key.0.clone(),
-                            settings: self.world.content_settings.clone(),
-                            reason,
-                        },
-                    )
-                })?;
+        self.check_starter_kits(&generation.classes, generation.items(), path)
+    }
+
+    /// Every piece must fit the inventory packet, and what is worn also the creation reply.
+    fn check_starter_kits(
+        &self,
+        classes: &[ClassData],
+        catalog: &ItemCatalog,
+        path: &Path,
+    ) -> Result<(), GenerationError> {
+        for class in classes {
+            check_kit(class, catalog).map_err(|(slot, reason)| GenerationError::Incompatible {
+                path: path.join("content/classes.toml"),
+                problem: ProfileProblem::Starter {
+                    class: class.key.0.clone(),
+                    context: self.starter_context(class, slot),
+                    reason,
+                },
+            })?;
         }
         Ok(())
     }
+
+    fn starter_context(&self, class: &ClassData, slot: Option<u8>) -> String {
+        let settings = self.world.content_settings.as_deref();
+        let mut context = settings.map_or_else(String::new, |path| {
+            format!(" with world settings {}", diagnostic_path(path))
+        });
+        if let Some((file, line)) = slot.and_then(|slot| class.starter_origin(slot)) {
+            context.push_str(&format!(" (asked for at {}:{line})", diagnostic_path(file)));
+        }
+        context
+    }
+}
+
+type RejectedPiece = (Option<u8>, ItemWireError);
+
+fn check_kit(class: &ClassData, catalog: &ItemCatalog) -> Result<(), RejectedPiece> {
+    for (&slot, instance) in &class.starter_items {
+        let piece = catalog
+            .validate_instance(instance)
+            .map_err(ItemWireError::from)
+            .and_then(|definition| inventory_bytes(Item { definition, instance }));
+        piece.map_err(|reason| (Some(slot), reason))?;
+    }
+    let items = class.starter_items.iter().map(|(&slot, item)| (slot, item));
+    let equipment = crate::character_inventory::equipment(catalog, items).map_err(|error| (None, error.into()))?;
+    creation_equipment(&equipment).map_err(|reason| {
+        let slot = match reason {
+            ItemWireError::Creation { slot, .. } => u8::try_from(slot).ok(),
+            _ => None,
+        };
+        (slot, reason)
+    })?;
+    Ok(())
 }
 
 /// A class without combat coefficients could enter but never have attributes.

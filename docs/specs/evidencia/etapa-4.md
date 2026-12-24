@@ -438,7 +438,7 @@ Cada fila F identifica una regla o un ejemplo calculado. Se cuentan por fila, si
 | F96 Empuje | I `ObjAttack.cpp:251–268`, R `user.cpp:3237–3241,3311–3362,3985–3995`, `gObjMonster.cpp:1542–1549`. 3 prueba resistencia de índice 2 como F95. 19–23 omiten esa prueba. Programan mensaje 2 a 150 ms. Intenta una celda en dirección del atacante, inversa si `r % 3 = 0`. Bloquean los bits 1, 2, 4 u 8 del destino. R `user.cpp:3321–3324` veta el empuje de un jugador con `m_c0d03 > 0` incluso con destino libre. | **Leído** |
 | F97 Traslado | R `protocol.cpp:6964–7008,7026–7087`, `user.cpp:12972–12996`, G y E 47c3f0:10–32, V:16,25. 6 mueve al lanzador por 30 de maná. 15 mueve al aliado conectado con igual número de grupo por 90 de maná y 25 de AG. El control admite hasta 8 por eje desde quien se mueve, mapa válido, destino con atributo cero y origen sin bit 1. Para 6 devuelve la posición actual al fallar esa prueba. | **Leído** |
 | F98 Barrera | R `ObjUseSkill.cpp:369–389`, I `ObjUseSkill.cpp:375–391`, `ObjAttack.cpp:679–687`, M `mx_config.ini:119–123`, R `user.cpp:11275–11283`. 16, DW o MG e igual número de grupo. Reduce `A/2000 + Ene/900 + 5` por ciento durante `Ene/100 + 5` segundos. Con daño positivo descuenta `trunc(maná actual) × 2 / 100` si ese importe es menor que el maná actual y entonces resta del daño el porcentaje entero. | **Leído** |
-| F99 Escudo | I `ObjUseSkill.cpp:186–201`, `ObjAttack.cpp:458–464`, `user.cpp:11392–11393`. G 457c70:15–17,44–53 escribe primero el estado 18. Solo con escudo izquierdo válido de grupo 6 desde índice 4 y opción 1 fija vencimiento a 4000 ms y envía acción 12 hexadecimal. Llegar a esa rama presupone los controles de F89. Mientras 18 esté activo divide por dos el daño >1. Borra el estado al superar el vencimiento. | **Leído** |
+| F99 Escudo | I `ObjUseSkill.cpp:161–167,181–205`, `ObjAttack.cpp:458–464`, `user.cpp:11392–11393`. G 457b30:14–19, 457c70:15–37,44–53. En el lanzamiento con blanco se comprueban el maná y el AG antes de escribir el número de la habilidad en el estado del lanzador. Si falta alguno de los dos recursos, el estado se conserva. Otra habilidad que llega a esa escritura reemplaza el 18 antes de resolver el golpe, incluso si luego falla el ataque. La defensa con escudo escribe el 18 antes de revisar el equipo. Solo con escudo izquierdo válido de grupo 6 desde índice 4 y opción 1 fija vencimiento a 4000 ms y envía acción 12 hexadecimal. Llegar a esa rama presupone los controles de F89. Mientras 18 esté activo divide por dos el daño >1. Borra el estado al superar el vencimiento. | **Leído** |
 | F100 Armas y giro | E 454990:493–513, I `ObjAttack.cpp:569–586,624–629`, V:29–34,36,53–55. Para 19–23 y 41 el porcentaje es `200 + Ene/30` para MG y `200 + Ene/10` para el resto. Para 42 es `240 + Ene/10` y para 43, `230 + Ene/10`. 24 y 25 pasan por ataque, sin multiplicador propio en esa tabla. En 41 el costo es 10 de maná y 10 de AG. V da alcance 2 y la tabla de radios de M da 4. | **Leído** |
 | F101 Elfa | I `ObjUseSkill.cpp:395–457,536–565`, R `user.cpp:11245–11272`. Para 26–28, s es el nivel de habilidad de 0 a 7, fuera del intervalo se usa 0. 26 cura `5(s+1) + Ene/5` hasta el máximo total. 27 suma defensa `2(s+1) + Ene/8`. 28 suma ataque `3(s+1) + Ene/7,0`. Ambas mejoras restan un décimo si el receptor es DW o suman un décimo si es DK, luego truncan. Reemplazan valor y contador de 60 s. G 458e40:8–32, 458840:10–18 y 4589d0:10–18 admiten también invocaciones como receptoras, igual que I `ObjUseSkill.cpp:400,433,541`. En mapas 18–23 M original 1000c6a7:163–177 bloquea 26 y 27 de la elfa y limita 28 a sí misma. G 472150:267–282 limpia indicadores al reaparecer, entre ellos veneno y hielo. Esa secuencia no acredita el retiro de todas las mejoras al morir. | **Leído** |
 | F102 Invocaciones | I `ObjUseSkill.cpp:222–235,571–601`, R `gObjMonster.cpp:1623–1641`, `user.cpp:5730–5738,5798,5825–5830`. 30–36 llaman respectivamente a 26, 32, 21, 20, 10, 150 y 151 en (x−1, y+1). G 457c70:63–90, 459030:10–26,46–51 y 47c2c0:9–20. En mapa 10 devuelve falso antes de crear o retirar. Fuera de él, si ya hay una, avisa, retira la invocación válida del propio lanzador y devuelve falso. **Deducido · G 457b30:14–29.** Con recursos suficientes para llegar aquí, repetir cancela sin cobrar otro uso ni crear un reemplazo. **Leído.** A más de 14 celdas o en otro mapa se traslada a (x+1, y) del dueño. El crédito se remite al dueño (F45). R `ObjAttack.cpp:114–116`, `gObjMonster.cpp:688–708,2068–2070`, I `gObjMonster.cpp:689–715` y G 405cc0:8–11. Solo copia el blanco del dueño si la invocación aún no tiene uno. Con atributo 100 también busca monstruos por su cuenta. **Deducido.** Si el dueño cambia de blanco, esta asignación no sustituye el anterior de la invocación. | **Leído** |
@@ -456,6 +456,8 @@ Cada fila F identifica una regla o un ejemplo calculado. Se cuentan por fila, si
 **Leído · F86, DataServer de la revisión de G.** Descompilación `dataserver/ghidra/out/all/dataserver_all.c:9774–9785,9838–9849,9871,7821–7822` y reconstrucción `dataserver/src/reconstructed/mfc-vc6/ds_handlers.cpp:846–852,881–882,895–897`. Para la plantilla usa el nibble alto de la clase solicitada y sustituye por 1 los índices mayores que 3. Inicializa 20 registros `FF 00 00`; solo para índice 0 pone `11 00 00` en el primero. Tras el alta exitosa escribe 60 bytes de `MagicList`.
 
 **Deducido · F86.** Probar la lista recién creada sin equipo: Dark Wizard (0) trae Energy Ball (17 decimal) a nivel 0 y 19 lugares vacíos; Dark Knight (1), elfa (2) y Magic Gladiator (3), 20 vacíos. En la primera entrada del mago ya hay 17, por lo que no corresponde intentar recuperarla. Probar aparte la lista incompleta con y sin lugar y el alta por equipo. Para Dark Lord (4) esa ruta usa la plantilla 1 y prepara la lista vacía. El reemplazo del índice no demuestra que se cambie la clase guardada ni que el alta se acepte. **Inferido.** Queda sin confirmar la primera entrada de un Dark Lord real; estas rutas no justifican exigirle la habilidad 60.
+
+**Leído · F86, arma sin durabilidad.** No es una diferencia con el 1.02i: el original la trata así. Al llegar a cero el desgaste no da de baja la habilidad (G `00466d90.c:47–90,101–106`, `00482050.c:13–20`), la lista completa no reexamina las armas (E `00418030.c:18–36`), al entrar se vuelve a dar de alta con durabilidad cero (G `0045bb20.c:63–105`) y al lanzar no se mira la durabilidad (G `00425f60.c:31–53`). El arma rota aporta 0 de daño y 0 de velocidad (A `0047e357.asm:1523–1552,1579–1586`). I `user.cpp:6105–6113,7067–7076`. OpenMU hace lo contrario. Pruebas: `skills::a_worn_out_weapon_still_gives_its_skill`, `casting::a_skill_given_by_a_worn_out_weapon_is_still_cast_and_paid` (game) y `casting::a_learned_skill_is_cast_with_a_broken_weapon` (sesión).
 
 #### Blanco de una lista recibida
 
@@ -717,3 +719,93 @@ Las declaraciones fechadas recogen lo que el dueño comunicó el 22 y el 23 de d
 - **Deducido · P08, P13, P15–P20, P23–P25 y P27–P42.** ¿Qué opcode, largo y cifrado tienen las variantes sin muestra al morir el personaje, subir, aprender o perder la última habilidad, usar blanco, área con varios blancos, trasladar, reparar, agrupar, cambiar reputación, cancelar o invocar? ¿Qué tamaño tienen la máscara y el alta de invocación?
 - **Deducido · F29, F53–F54, F64–F72, F79–F81.** Con el repack cargado, ¿qué límites de velocidad, puntos después de 220, protección entre compañeros, vencimiento de defensa propia, rechazo de NPC y divisor Excelente rigen? ¿Está habilitado el duelo? ¿Qué resultado reciben la autoinvitación y la invitación fuera de vista?
 - **Deducido · F90–F93, F102, F107–F108.** ¿Qué efectos visibles, cobros y blancos dañados resultan al cancelar una invocación, repetir claves, usar una lista sin anuncio y cargar o soltar Nova? Para 64 comparar el máximo de la mano izquierda, la frecuencia de críticos y el vencimiento al repetir con otro lanzador. Registrar en el servidor la versión, los módulos y los datos activos de esa misma partida.
+
+## Medición de la fórmula de XP (tarea 14)
+
+**Medido el 23 y 24/12/2026.** Máquina virtual de 4 núcleos (Intel Xeon 2,20 GHz) y 16 GiB, Linux 6.1.0-59, Rust 1.97.1. Código de `mu-server` en `0c47a2f` (una evaluación y corridas sin trabajador) y en `bb83b16` (corridas con trabajador; el árbol solo tenía además cambios en documentos), MUna `2e9fcc9`, `mlua` 0.12.3, Criterion 0.8.2. Perfil `release` de Cargo en modo liviano (`compilar-liviano`, dos trabajos de compilación, sin incremental). Las mediciones tomaron los tres cupos de compilación de la máquina (`exclusivo`); eso no garantiza que no hubiera otros procesos.
+
+### Una evaluación
+
+`cargo bench -p mu-world --locked --bench monster_experience`, sobre el script del repositorio con los límites de ensayo y una VM nueva por iteración. Criterion informa el intervalo [inferior, estimado, superior].
+
+| Caso | Tiempo | Menor memoria de VM que alcanza | Datos prestados por pedido |
+|---|---|---|---|
+| Leer, compilar y validar la regla | 569, 573, 577 µs | — | 3.642 B de fuente |
+| Individual, un aportante | 399, 403, 406 µs | 613.376 B | 155 B |
+| Grupo de cinco | 471, 476, 482 µs | 629.760 B | 399 B |
+| 40 aportantes | 866, 891, 921 µs | 630.784 B | 2.430 B |
+| Regla que no termina (ejecución de 200 ms) | 200,15, 200,16, 200,17 ms | — | — |
+
+La menor memoria se halló por bisección de `memory_bytes`, con resolución de 1 KiB. El presupuesto de la VM no cubre el compilador ni la memoria del proceso: el pico de memoria residente (`VmHWM`) de las corridas de carga fue de 15.948 a 32.820 KiB, con el proceso entero: arnés y compilador de la regla incluidos.
+
+### Un minuto a 1.500 muertes por segundo
+
+Ensayo `world_thread::experience::load`, que se corre a mano con `--release` y `--ignored`, una prueba por proceso. Cada corrida son 1.200 vueltas cada 50 ms con 75 bajas (90.000 pedidos). Las bajas se producen golpeando monstruos antes de la vuelta, sin pasar por el combate, y ese golpe no se cronometra. Ese orden es el de las corridas con trabajador; el de las otras figura abajo. Hay 4.000 monstruos, con un pulso de renacimiento de 100 ms, sin gracia y período de 500 ms (con los valores por defecto no alcanzan los vivos). Todas las bajas son individuales, con 1 o con 5 aportantes: el servidor todavía no arma grupos. Cola de 256, propuesta de 200 ms y ejecución de 200 ms. Tiempos en ms, como p50 / p95 / p99 / máximo.
+
+#### Con trabajador
+
+Cada vuelta es una sola `Simulation::turn`, con las bajas entregadas al pedido normal: las respuestas se recogen una vez por vuelta, como en producción. «Con propuesta» es una respuesta aceptada dentro del plazo.
+
+**Hay dos relojes.** El plazo de propuesta es lógico: la baja toma la hora de simulación de su vuelta, fijada antes de preparar los golpes, y vence en la primera vuelta cuya hora llega a 200 ms más, antes de leer respuestas. «Envío a inicio» y «envío a aceptación» son tiempos reales (`Instant`) entre el envío del pedido y cada suceso. Como la vuelta que acepta procesa las respuestas después de fijar su hora, una aceptación puede superar 200 ms reales desde el envío: por los percentiles, al menos 741 con un aportante y 3.046 con cinco, hasta 206,9 y 223,4 ms (223,412). El límite de 200 ms no es un máximo de tiempo real, y estos datos no separan cuánto del exceso es preparación de golpes y cuánto planificación del sistema.
+
+| Corrida | Vuelta | Evaluación | Envío a inicio | Envío a aceptación | Vueltas > 50 ms | CPU del proceso |
+|---|---|---|---|---|---|---|
+| Trabajador, 1 | 0,27 / 0,45 / 0,62 / 9,3 | 0,60 / 0,96 / 1,31 / 194 | 52,9 / 199 / 295 / 525 | 50,1 / 199,6 / 200,2 / 206,9 | 0 | 57,9 s |
+| Trabajador, 5 | 0,47 / 0,84 / 2,2 / 12,6 | 0,65 / 0,99 / 1,30 / 13,3 | 150 / 195 / 225 / 298 | 150 / 200 / 213 / 223 | 0 | 63,9 s |
+
+| Corrida | Admitidas | Con propuesta | Cola llena | Vencidas | Respuestas tardías | Máx. pendientes / en cola |
+|---|---|---|---|---|---|---|
+| 1 aportante | 85.326 | 74.077 (82,3 %) | 4.674 (5,2 %) | 11.249 (12,5 %) | 11.249 | 258 / 256 |
+| 5 aportantes | 84.211 | 60.912 (67,7 %) | 5.789 (6,4 %) | 23.299 (25,9 %) | 23.299 | 261 / 256 |
+
+Cada porcentaje es sobre las 90.000 bajas y todas tuvieron desenlace. Ninguna se cerró por un fallo comunicado dentro del plazo. De las 34.548 respuestas descartadas por tardías (11.249 y 23.299) no se registró el resultado, así que no se sabe si alguna era un fallo de la regla. Es una sola corrida de cada variante, con un promedio de carga previo de 3,1 y 1,9.
+
+**Estas cifras reemplazan a las publicadas antes** (98,1 % y 89,0 % con un aportante, 95,7 % y 83,4 % con cinco, con `0c47a2f`). Aquel arnés recogía las respuestas dos veces por vuelta, de modo que podía aceptar propuestas que producción habría dejado vencer, y su «espera en cola» incluía la preparación del lote. No se puede separar cuánto de la diferencia se debe a eso y cuánto a la variación entre corridas. La primera tanda de aquel arnés medía además el tiempo hasta la aceptación mezclando pedidos aceptados y vencidos, por eso esa serie se descartó; sus contadores de propuestas no dependían de ello.
+
+#### Sin trabajador
+
+Medidas con `0c47a2f`; no se repitieron. En aquel arnés el orden era otro: corría la vuelta, después se producían las bajas fuera del cronómetro y por último se procesaba el lote, cuyo costo se sumaba al de la vuelta. Sin trabajador no hay receptor de respuestas, así que la doble recogida no les dio nada de más. Son corridas separadas de las de arriba: sirven para estimar el costo en el hilo del mundo.
+
+| Corrida | Vuelta | Parte de XP en la vuelta | Evaluación | Vueltas > 50 ms | CPU del proceso |
+|---|---|---|---|---|---|
+| Sin fórmula, 1 | 0,10 / 0,26 / 0,31 / 0,52 | 0,01 / 0,02 / 0,04 / 0,10 | — | 0 | 1,2 s |
+| Dentro del hilo, 1 | 40,1 / 49,9 / 103 / 385 | 40,0 / 49,6 / 103 / 385 | 0,51 / 0,76 / 1,13 / 157 | 57 | 50,1 s |
+| Sin fórmula, 5 | 0,12 / 0,38 / 0,44 / 0,71 | 0,04 / 0,08 / 0,13 / 0,25 | — | 0 | 3,9 s |
+| Dentro del hilo, 5 | 35,5 / 44,4 / 48,4 / 58,3 | 35,4 / 44,3 / 48,1 / 58,1 | 0,44 / 0,66 / 0,86 / 3,0 | 4 | 47,5 s |
+
+«Dentro del hilo» cuenta evaluaciones válidas sin plazo de propuesta (el de ejecución de la VM sigue rigiendo): no son propuestas aceptadas y no se comparan con los porcentajes de arriba.
+
+### Decisión: trabajador fuera del hilo
+
+**La medición sostiene el trabajador.** Evaluar dentro del hilo ocupa entre 35 y 40 ms de cada vuelta de 50 ms en la mediana, pasa de 50 ms en 4 a 57 vueltas y llegó a 385 ms, sin contar el resto del juego. Con el trabajador, la vuelta queda en 2,2 ms o menos en el p99 y 12,6 ms en el máximo.
+
+**Un solo trabajador no sostiene 1.500 muertes por segundo.** El proceso ensayado usa cerca de un núcleo entero (cada evaluación tarda cerca de 0,6 ms durante la carga) y se perdió el 17,7 % de las bajas con un aportante y el 32,3 % con cinco, que quedan sin XP. Trabaja cerca de su capacidad, y las corridas anteriores ya habían variado mucho entre dos iguales. Antes de prometer esa tasa hay que sumar trabajadores o abaratar la evaluación; ninguna de las dos cosas se midió.
+
+### Valores aceptados
+
+El dueño aceptó estos límites el 24/12/2026. El ejemplo de configuración conserva los mismos.
+
+| Límite | Valor | Por qué |
+|---|---|---|
+| `queue_capacity` | 256 | Con un trabajador saturado, una cola mayor probablemente cambiaría rechazos por vencimientos; solo se ensayó 256 |
+| `proposal_milliseconds` | 200 | La espera en cola ya consume ese plazo al saturarse; subirlo demora la XP |
+| `execution_milliseconds` | 200 | Con 50 ms fallaron cargas de la regla bajo CPU ocupada, y hubo evaluaciones aisladas de 128 a 194 ms sin explicación. El p99 llega a 1,31 ms: conviene separar el límite de carga del de evaluación y entonces bajar este último |
+| `memory_bytes` | 4 MiB | Unas 6 veces la menor memoria que alcanzó |
+| `source_bytes` | 64 KiB | El script actual pesa 3.642 B |
+
+El antecedente de los 50 ms (37 cargas fallidas de 2.000) se conserva como se informó: no quedó el registro de esa prueba.
+
+### Capacidad que se publica
+
+**Decisión del dueño:** se publica con un trabajador y no se prometen 1.500 bajas por segundo.
+
+- **Techo medido:** unas 1.400 evaluaciones por segundo con un trabajador (85.326 y 84.211 en 60 s). Esa cifra incluye las de bajas que ya habían vencido.
+- **Techo del contenido publicado (cuenta, no medición):** 931 plazas de monstruos que reaparecen en unos 10 a 11 s dan unas 85 bajas por segundo sostenidas, aun rematando cada una al instante. Las ráfagas pueden concentrarse en una vuelta.
+- **Un mundo 1.02i completo (estimación):** unas 330 bajas por segundo, con unos 3.600 monstruos de mapa y suponiendo el mismo tiempo de reaparición.
+- **Objetivo propuesto, todavía no fijado:** sin pérdida hasta 300 bajas por segundo; 1.500 como prueba de sobrecarga, que degrada contando la pérdida. No se midió ninguna carga por debajo de 1.500.
+
+**Cambio futuro, decidido por el dueño:** MUna va a reutilizar una máquina de Luau entre evaluaciones de eventos frecuentes, con un entorno limpio por muerte. Un análisis estima que una evaluación individual costaría de 8 a 14 veces menos y una de grupo de cinco unas 4 veces menos; no está medido. **Todas las cifras de esta sección son con una máquina por evaluación.**
+
+### `finishing_damage`
+
+Se conserva íntegro, sin recortarlo a la vida que le quedaba al monstruo. Se apoya en las tres capturas de `tests/fixtures/gameserver/`: `server-experience-first-16.hex`, `server-experience-second-16.hex` y `server-experience-third-16.hex`, cuyas palabras de daño (40.752, 40.164 y 63.192) superan ampliamente los 7.000 de vida del Great Bahamut; que el original no recorta es una inferencia de ahí: supone que esas apariciones tenían esa vida máxima y que la palabra lleva el daño del golpe, y ninguna captura registra la vida previa. El código original que lo confirmaría directamente no está en disco.

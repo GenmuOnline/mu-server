@@ -22,7 +22,7 @@ const PROFILE: &str = "profiles/repack-1.02i.toml";
 const MANIFEST: &str = "name = 'season-1'\nprotocol = 'custom-1.02.09'\n";
 const EXPERIENCE: &str = "[rewards.experience]\nmonster_multiplier = 5.0\n";
 const CHANCE: &str = "[rewards.loot.monsters]\ncommon_chance_multiplier = 1.5\n";
-const MONSTERS: &str = "monsters = { decision_milliseconds = 500, path_step_milliseconds = 300, path_nodes = 14, path_retreats = 9, rest_milliseconds = 500, stuck_milliseconds = 1000, destination_attempts = 10, diagonal_percent = 130, state_pulse_milliseconds = 1000, respawn_grace_milliseconds = 1000, contribution_lapse_milliseconds = 20000, contribution_slots = 40, contribution_reach_cells = 20, chase_milliseconds = 400, blocked_milliseconds = 400, flee_milliseconds = 800, reaction_milliseconds = 100 }\n";
+const MONSTERS: &str = "monsters = { decision_milliseconds = 500, path_step_milliseconds = 300, path_nodes = 14, path_retreats = 9, rest_milliseconds = 500, stuck_milliseconds = 1000, destination_attempts = 10, diagonal_percent = 130, state_pulse_milliseconds = 1000, respawn_grace_milliseconds = 1000, contribution_lapse_milliseconds = 20000, contribution_slots = 40, contribution_reach_cells = 20, chase_milliseconds = 400, blocked_milliseconds = 400, flee_milliseconds = 800, reaction_milliseconds = 100, summon_leash_cells = 14, summon_roam_cells = 15, summon_step_milliseconds = 200, summon_follow_milliseconds = 1000 }\n";
 const RATES: &str = "
 [rewards.experience]
 monster_multiplier = 5.0
@@ -40,7 +40,8 @@ fn partial_profile_and_world_keep_unmodified_generation_rates_and_periods() {
         &format!(
             "{MANIFEST}rewards.experience.monster_multiplier = 7.0\n\
              [rewards.loot.monsters]\ncommon_chance_multiplier = 0.25\nzen_amount_multiplier = 3.5\n\
-             [loot]\naccess = 'individual'\npriority_seconds = 12\nlifetime_seconds = 80"
+             [loot]\naccess = 'individual'\npriority_seconds = 12\nlifetime_seconds = 80\n\
+             [loot.zen]\npriority_seconds = 0\nlifetime_seconds = 30"
         ),
     );
     scratch.write(
@@ -825,6 +826,12 @@ fn periods(generation: &Generation, key: &str, excellent: bool) -> (LootAccess, 
     let item = item(key, excellent);
     generation.items().validate_instance(&item).expect("valid weapon");
     let rule = generation.game_rules().loot.for_item(&item);
+    (rule.access(), rule.priority(), rule.lifetime())
+}
+
+fn zen(config: &Config) -> (LootAccess, Duration, Duration) {
+    let generation = config.load_generation().expect("valid periods");
+    let rule = generation.game_rules().loot.for_zen();
     (rule.access(), rule.priority(), rule.lifetime())
 }
 

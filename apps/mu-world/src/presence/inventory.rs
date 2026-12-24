@@ -11,7 +11,7 @@ use storage::{
 use tracing::warn;
 
 use super::{Played, Playing, Presence, PresenceSession, ToWorld, database_deadline};
-use crate::character_inventory::{CharacterInventory, awaits, claim, wearer};
+use crate::character_inventory::{CharacterInventory, awaits, claim, granted_skills, wearer};
 use crate::profile::items::{Item, appearance_equipment, inventory_bytes, shown_equipment};
 use crate::world_thread::EquipmentChange;
 
@@ -336,7 +336,10 @@ pub(super) fn equipment_refresh(
     }
     let attributes = combat_attributes(played, latest)?;
     // Rings, options and wear can change the values without changing the looks.
-    if changes.is_empty() && combat_attributes(played, previous)? == attributes {
+    if changes.is_empty()
+        && combat_attributes(played, previous)? == attributes
+        && granted_skills(before) == granted_skills(after)
+    {
         return Some(None);
     }
     equipment_change(&after, changes, attributes).map(Some)
@@ -351,12 +354,13 @@ pub(super) fn equipment_change(
         equipment: appearance_equipment(equipped).ok()?,
         changes,
         attributes,
+        skills: granted_skills(*equipped),
     })
 }
 
 pub(super) fn combat_attributes(played: &Played, inventory: &CharacterInventory) -> Option<CombatAttributes> {
     inventory
-        .combat_attributes(&played.inventory.class, &played.character)
+        .combat_attributes(&played.inventory.class, &played.character_now())
         .inspect_err(|error| warn!(character = ?played.character.id, %error, "cannot calculate combat values"))
         .ok()
 }
@@ -392,7 +396,7 @@ fn prepare(played: &Played, request: &MoveItem, locked: bool) -> Option<DropPlan
     {
         return None;
     }
-    let character = &played.character;
+    let character = &played.character_now();
     let class = ClassKey(character.class.clone());
     let plan = plan_item_move(
         &state.backpack,

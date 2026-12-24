@@ -19,13 +19,14 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-use super::super::{JoiningOutput, PlayerCombat, Simulation, VisibleIndex, WorldLimits, simulation};
+use super::super::{Features, JoiningOutput, PlayerCombat, Simulation, VisibleIndex, WorldLimits, simulation};
 use super::DamageOutcome;
 use crate::death::{DeathCause, DeathHandle};
 use crate::dice::SystemDice;
 
 mod experience;
 mod strikes;
+mod teleport;
 
 const AT: Cell = Cell { x: 141, y: 74 };
 /// Half way through level 50.
@@ -94,6 +95,16 @@ async fn the_return_waits_for_the_carried_balance() {
     hero.busy.store(false, Ordering::Release);
     arena.sim.turn(Duration::from_secs(11));
     assert!(!arena.sim.is_dead(hero.player));
+}
+
+#[tokio::test]
+async fn a_death_keeps_the_level_held_when_it_happened() {
+    let mut arena = Arena::new().await;
+    let hero = arena.hero("Alice", 1).await;
+    arena.sim.reach_level(hero.player, 99, 0);
+    arena.hit(hero.player, 500);
+    arena.sim.reach_level(hero.player, 100, 0);
+    assert_eq!(hero.handle.inbox.pop().map(|facts| facts.level), Some(99));
 }
 
 #[tokio::test]
@@ -265,7 +276,7 @@ impl Arena {
         };
         let dice = SystemDice::from_system().expect("dice");
         let world = World::new([(MapNumber(0), map)].into());
-        let (_, sim, _) = simulation(world, limits, BTreeMap::new(), dice, None);
+        let (_, sim, _) = simulation(world, limits, dice, Features::default());
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let address = listener.local_addr().expect("address");
         let (send, outboxes) = unbounded_channel();

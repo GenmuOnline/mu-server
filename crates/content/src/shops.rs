@@ -8,6 +8,7 @@ use game::{Npc, NpcKind};
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::Reader;
 use crate::{ContentError, FileError, Source};
 
 /// A validated shop, indexed by displayed top-left slot.
@@ -56,11 +57,12 @@ struct Entry {
 }
 
 pub(crate) fn load(
+    files: &mut Reader,
     content: &Path,
     catalog: &ItemCatalog,
     npcs: &[Npc],
 ) -> Result<BTreeMap<String, ShopStock>, ContentError> {
-    let source = match Source::open(content.join("shops.toml")) {
+    let source = match files.open(content.join("shops.toml")) {
         Ok(source) => source,
         Err(ContentError(FileError::Read { source, .. })) if source.kind() == std::io::ErrorKind::NotFound => {
             return Ok(BTreeMap::new());

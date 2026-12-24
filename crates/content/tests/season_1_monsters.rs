@@ -59,10 +59,116 @@ fn the_red_dragon_keeps_its_large_values() {
     assert_eq!(dragon.resistances, [9, 7, 9, 9]);
 }
 
+type Summoned = (
+    u16,
+    &'static str,
+    [u32; 2],
+    [u32; 2],
+    [u32; 3],
+    [u8; 2],
+    u64,
+    [u32; 3],
+    u8,
+);
+
+// Level, life, damage, defense, accuracy, evasion, attack range, view and the divisors of D's Monster.txt.
+const SUMMONED: [Summoned; 5] = [
+    (
+        10,
+        "dark_knight",
+        [48, 3000],
+        [150, 155],
+        [80, 240, 70],
+        [1, 5],
+        1400,
+        [200, 14, 3],
+        3,
+    ),
+    (
+        20,
+        "elite_yeti",
+        [36, 1200],
+        [120, 125],
+        [50, 180, 43],
+        [1, 6],
+        1400,
+        [180, 14, 4],
+        0,
+    ),
+    (
+        21,
+        "assassin",
+        [26, 800],
+        [95, 100],
+        [33, 130, 33],
+        [1, 7],
+        2000,
+        [180, 14, 4],
+        0,
+    ),
+    (
+        150,
+        "bali",
+        [55, 15000],
+        [165, 200],
+        [300, 260, 75],
+        [1, 7],
+        1600,
+        [160, 10, 3],
+        6,
+    ),
+    (
+        151,
+        "soldier",
+        [44, 10000],
+        [145, 180],
+        [250, 290, 86],
+        [4, 7],
+        1600,
+        [160, 10, 3],
+        6,
+    ),
+];
+
+#[test]
+fn the_species_an_elf_summons_keep_their_catalog_values() {
+    let generation = load_season();
+    for row in SUMMONED {
+        assert_summoned(&generation, row);
+    }
+}
+
+fn assert_summoned(generation: &Generation, row: Summoned) {
+    let (number, key, [level, life], damage, [defense, accuracy, evasion], ranges, attack, rates, resistance) = row;
+    let species = kind(generation, number);
+    assert_eq!((species.key.as_str(), species.attribute), (key, Attribute(2)));
+    assert_eq!((u32::from(species.level), species.life.get()), (level, life), "{key}");
+    assert_eq!([species.min_damage, species.max_damage], damage, "{key}");
+    assert_eq!(
+        [species.defense, species.accuracy, species.evasion],
+        [defense, accuracy, evasion],
+        "{key}"
+    );
+    assert_eq!([species.attack_range, species.view_range], ranges, "{key}");
+    assert_eq!(species.attack_interval, Duration::from_millis(attack), "{key}");
+    let drops = [
+        species.item_rate.get(),
+        species.money_rate.get(),
+        u32::from(species.max_item_level),
+    ];
+    assert_eq!(drops, rates, "{key}");
+    let expected = if key == "elite_yeti" {
+        [0, 3, 0, 0]
+    } else {
+        [resistance; 4]
+    };
+    assert_eq!(species.resistances, expected, "{key}");
+}
+
 #[test]
 fn lorencia_and_noria_spawn_the_recorded_populations() {
     let generation = load_season();
-    assert_eq!(generation.monsters.len(), 18);
+    assert_eq!(generation.monsters.len(), 23);
     assert_eq!(generation.spawns.len(), 26);
     let lorencia = [
         (0, 60),
@@ -220,7 +326,9 @@ impl Dice for Scripted {
 
 fn load_season() -> Generation {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    load_for_world(&folder, "repack-1.02i", None, None).unwrap_or_else(|error| panic!("{error}"))
+    load_for_world(&folder, "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .unwrap_or_else(|error| panic!("{error}"))
 }
 
 fn kind(generation: &Generation, number: u16) -> &MonsterKind {

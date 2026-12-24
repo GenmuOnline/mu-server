@@ -6,7 +6,7 @@ Perfil del repack 1.02i con versión anunciada 10209. Los ejecutables de referen
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**87 mensajes descritos · 47 comprobados.**
+**100 mensajes descritos · 52 comprobados.**
 
 ## connect
 
@@ -26,6 +26,11 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 |---|---|---|---|
 | `C1 18` | [ActionRequest](game/action-request.md) | cliente a servidor | deducido |
 | `C1 18` | [ActionShown](game/action-shown.md) | servidor a cliente | deducido |
+| `C1 F3 06` | [AddStatPointResult](game/add-stat-point-result.md) | servidor a cliente | deducido |
+| `C1 F3 06` | [AddStatPoint](game/add-stat-point.md) | cliente a servidor | comprobado |
+| `C1 10` | [AreaSkillHits](game/area-skill-hits.md) | cliente a servidor | deducido |
+| `C1 1E` | [AreaSkillShown](game/area-skill-shown.md) | servidor a cliente | comprobado |
+| `C1 1E` | [AreaSkill](game/area-skill.md) | cliente a servidor | comprobado |
 | `C1 D7` | [AttackResult](game/attack-result.md) | servidor a cliente | deducido |
 | `C1 D7` | [Attack](game/attack.md) | cliente a servidor | comprobado |
 | `C1 32` | [BuyItemResult](game/buy-item-result.md) | servidor a cliente | comprobado |
@@ -47,6 +52,7 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 23` | [DropItem](game/drop-item.md) | cliente a servidor | comprobado |
 | `C1 F3 03` | [EnterWorld](game/enter-world.md) | servidor a cliente | comprobado |
 | `C1 25` | [EquipmentShown](game/equipment-shown.md) | servidor a cliente | comprobado |
+| `C1 16` | [ExperienceGained](game/experience-gained.md) | servidor a cliente | comprobado |
 | `C2 20` | [GroundItemsAppear](game/ground-items-appear.md) | servidor a cliente | comprobado |
 | `C2 21` | [GroundItemsDisappear](game/ground-items-disappear.md) | servidor a cliente | comprobado |
 | `C1 F1 00` | [Hello](game/hello.md) | servidor a cliente | comprobado |
@@ -54,6 +60,7 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 2A` | [ItemDurability](game/item-durability.md) | servidor a cliente | comprobado |
 | `C1 28` | [ItemRemoved](game/item-removed.md) | servidor a cliente | deducido |
 | `C1 0E` | [Keepalive](game/keepalive.md) | cliente a servidor | comprobado |
+| `C1 F3 05` | [LevelUp](game/level-up.md) | servidor a cliente | deducido |
 | `C1 26` | [Life](game/life.md) | servidor a cliente | comprobado |
 | `C1 F1 01` | [LoginResult](game/login-result.md) | servidor a cliente | comprobado |
 | `C1 F1 01` | [Login](game/login.md) | cliente a servidor | comprobado |
@@ -82,7 +89,13 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 33` | [SellItemResult](game/sell-item-result.md) | servidor a cliente | comprobado |
 | `C1 33` | [SellItem](game/sell-item.md) | cliente a servidor | comprobado |
 | `C1 B2 1A` | [ShopTax](game/shop-tax.md) | servidor a cliente | comprobado |
+| `C1 19` | [SkillAttack](game/skill-attack.md) | cliente a servidor | deducido |
+| `C1 F3 11` | [SkillList](game/skill-list.md) | servidor a cliente | comprobado |
+| `C1 19` | [SkillShown](game/skill-shown.md) | servidor a cliente | deducido |
+| `C1 F3 20` | [SummonLife](game/summon-life.md) | servidor a cliente | deducido |
+| `C2 1F` | [SummonsAppear](game/summons-appear.md) | servidor a cliente | deducido |
 | `C1 30` | [TalkToNpc](game/talk-to-npc.md) | cliente a servidor | deducido |
+| `C1 1C` | [Teleport](game/teleport.md) | cliente a servidor | deducido |
 | `C1 37` | [TradeAnswerResult](game/trade-answer-result.md) | servidor a cliente | deducido |
 | `C1 37` | [TradeAnswer](game/trade-answer.md) | cliente a servidor | deducido |
 | `C1 3D` | [TradeCancel](game/trade-cancel.md) | cliente a servidor | deducido |

@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -132,6 +132,10 @@ impl Terminal {
                 turns: receiver,
             };
             read_until_the_end(self, &channels);
+            print_all(&logs.take());
+            if let Err(error) = write_queued_answers(&channels.turns, &mut std::io::stdout().lock()) {
+                eprintln!("cannot print the last answers: {error}");
+            }
             print_all(&logs.close());
         });
         Editing {
@@ -238,6 +242,9 @@ fn read_until_the_end(mut terminal: Terminal, channels: &Channels) {
         if channels.lines.blocking_send(line).is_err() || !wait_for_the_answer(&terminal, channels) {
             return;
         }
+        if terminal.break_signal.load(Ordering::Acquire) {
+            return;
+        }
     }
 }
 
@@ -272,6 +279,16 @@ fn wait_for_the_answer(terminal: &Terminal, channels: &Channels) -> bool {
     false
 }
 
+/// The answers that arrived while the program was ending, before the console closes.
+fn write_queued_answers(turns: &Receiver<Turn>, output: &mut impl Write) -> std::io::Result<()> {
+    for turn in turns.try_iter() {
+        if let Turn::Answer(Some(text)) = turn {
+            writeln!(output, "{text}")?;
+        }
+    }
+    output.flush()
+}
+
 #[cfg(feature = "screen")]
 fn show_panel(terminal: &Terminal, read: &ReadPanel) -> bool {
     if let Err(error) = screen::run(read, &terminal.logs, terminal.theme, &terminal.break_signal) {
@@ -299,5 +316,31 @@ fn read_secret(prompt: &str, break_signal: &Arc<AtomicBool>) -> Option<String> {
 fn print_all(lines: &[String]) {
     for line in lines {
         eprintln!("{line}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_writes_the_queued_answers_once_and_asks_for_nothing() -> std::io::Result<()> {
+        let (turns, receiver) = channel();
+        let queued = [
+            Turn::Answer(Some("applied".to_owned())),
+            Turn::Prompt("confirm?".to_owned()),
+            Turn::Answer(None),
+            Turn::Answer(Some("refused".to_owned())),
+        ];
+        for turn in queued {
+            let _ = turns.send(turn);
+        }
+        let mut output = Vec::new();
+
+        write_queued_answers(&receiver, &mut output)?;
+        write_queued_answers(&receiver, &mut output)?;
+
+        assert_eq!(output, b"applied\nrefused\n");
+        Ok(())
     }
 }

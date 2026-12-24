@@ -15,22 +15,23 @@ use storage::{AccountForLogin, AccountId, Creation, Database, Deletion, ItemSlot
 use tracing::error;
 
 use crate::character_inventory::{CharacterInventory, InventoryLoadError};
+use crate::characters::classes::Classes;
 use crate::config::Config;
 use crate::login::LoginService;
 use crate::presence::CreationFailure;
 use crate::profile::{EMPTY_APPEARANCE, name_fits};
+use crate::revision::Published;
 
-use self::classes::Classes;
 use self::replies::{CreationReply, list_packet};
 
-mod classes;
+pub(crate) mod classes;
 mod replies;
 #[cfg(test)]
 mod tests;
 
 pub(crate) struct CharacterService {
     database: Database,
-    classes: Classes,
+    published: Arc<Published>,
     catalog: Arc<ItemCatalog>,
     slots: u8,
     name_pattern: regex::Regex,
@@ -46,10 +47,15 @@ pub(crate) struct CharacterSession<'a> {
 }
 
 impl CharacterService {
-    pub(crate) fn new(database: Database, generation: &Generation, config: &Config) -> Result<Self, regex::Error> {
+    pub(crate) fn new(
+        database: Database,
+        published: Arc<Published>,
+        generation: &Generation,
+        config: &Config,
+    ) -> Result<Self, regex::Error> {
         Ok(Self {
             database,
-            classes: Classes::from(generation),
+            published,
             catalog: Arc::new(generation.items().clone()),
             slots: generation.characters.per_account,
             name_pattern: regex::Regex::new(&generation.characters.name_pattern)?,
@@ -68,7 +74,7 @@ impl CharacterService {
         let Ok(characters) = self.query(self.database.list_characters(account)).await else {
             return self.unavailable();
         };
-        let highest = self.classes.highest_available(&characters);
+        let highest = self.published.current().classes.highest_available(&characters);
         let ids = characters.iter().map(|character| character.id).collect::<Vec<_>>();
         let Ok(mut inventories) = self.query(self.database.load_inventories(&ids)).await else {
             return self.unavailable();
@@ -107,11 +113,19 @@ impl CharacterService {
             _ => return Flow::Close(CloseReason::BadPacket),
         };
         let name = request.name;
-        let appearance = self.classes.find(request.class).map_or(0, |class| class.appearance());
+        // One revision from here to the answer, whatever is published meanwhile.
+        let revision = self.published.current();
+        let appearance = revision
+            .classes
+            .find(request.class)
+            .map_or(0, |class| class.appearance());
         if !name_fits(&name, self.encoding) {
             return reply(CreationReply::Refused.write(String::new(), appearance, self.encoding));
         }
-        match self.create_named(session, &name, request.class).await {
+        match self
+            .create_named(session, &revision.classes, &name, request.class)
+            .await
+        {
             Ok(Some(result)) => reply(result.write(name, appearance, self.encoding)),
             Ok(None) => Flow::Close(CloseReason::Refused),
             Err(CreationProblem::Unavailable) => {
@@ -124,10 +138,11 @@ impl CharacterService {
     async fn create_named(
         &self,
         session: &CharacterSession<'_>,
+        classes: &Classes,
         name: &str,
         class: u8,
     ) -> Result<Option<CreationReply>, CreationProblem> {
-        let Some(class) = self.classes.find(class) else {
+        let Some(class) = classes.find(class) else {
             return Ok(Some(CreationReply::Refused));
         };
         if !self.name_pattern.is_match(name) || name.trim_matches(' ') != name {
@@ -149,7 +164,7 @@ impl CharacterService {
         })?;
         let result = session
             .presence
-            .create_character(character, self.slots, items)
+            .create_character(character, self.slots, (items, class.starting_skills()))
             .await
             .map_err(|failure| match failure {
                 CreationFailure::NotCommitted(error) => {

@@ -5,11 +5,12 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use super::experience::Ledger;
 use super::monsters::{Monster, birth_cell};
 use super::viewport::Subject;
 use super::{Map, MapNumber, MonsterId, MonsterSighting, PlayerId, World};
 use crate::monster::Moment;
-use crate::{Cell, Contribution, Dice, Fact};
+use crate::{Cell, Contribution, Dice, ExactDecimal, Fact};
 
 /// Multipliers in force when a monster dies; `new` only builds finite and non-negative ones.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,6 +18,9 @@ pub struct KillRates {
     monster_experience_multiplier: f64,
     common_chance_multiplier: f64,
     zen_amount_multiplier: f64,
+    // Money follows these, computed once when the rates are accepted.
+    common_chance_decimal: ExactDecimal,
+    zen_amount_decimal: ExactDecimal,
 }
 
 // `new` refuses values that are not finite, so equality is reflexive.
@@ -25,11 +29,13 @@ impl Eq for KillRates {}
 impl KillRates {
     /// Accepts only finite multipliers that are not negative.
     pub fn new(experience: f64, common_chance: f64, zen_amount: f64) -> Option<Self> {
-        let valid = |rate: f64| rate.is_finite() && rate >= 0.0;
-        (valid(experience) && valid(common_chance) && valid(zen_amount)).then_some(Self {
+        let valid = experience.is_finite() && experience >= 0.0;
+        valid.then_some(Self {
             monster_experience_multiplier: experience,
             common_chance_multiplier: common_chance,
             zen_amount_multiplier: zen_amount,
+            common_chance_decimal: ExactDecimal::canonical(common_chance)?,
+            zen_amount_decimal: ExactDecimal::canonical(zen_amount)?,
         })
     }
 
@@ -48,11 +54,21 @@ impl KillRates {
         self.zen_amount_multiplier
     }
 
+    pub(crate) fn common_chance_decimal(self) -> ExactDecimal {
+        self.common_chance_decimal
+    }
+
+    pub(crate) fn zen_amount_decimal(self) -> ExactDecimal {
+        self.zen_amount_decimal
+    }
+
     /// Keeps every reward at its base value.
     pub const NEUTRAL: Self = Self {
         monster_experience_multiplier: 1.0,
         common_chance_multiplier: 1.0,
         zen_amount_multiplier: 1.0,
+        common_chance_decimal: ExactDecimal::ONE,
+        zen_amount_decimal: ExactDecimal::ONE,
     };
 }
 
@@ -60,7 +76,7 @@ impl KillRates {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MonsterTarget {
     pub(super) monster: MonsterId,
-    generation: u64,
+    pub(super) generation: u64,
 }
 
 /// What an applied hit did.
@@ -75,6 +91,11 @@ pub enum StrikeOutcome {
 /// Identifies one death until restart and cannot serve as a durable receipt key.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct KillId(u64);
+
+#[cfg(test)]
+impl KillId {
+    pub(crate) const EXAMPLE: Self = Self(1);
+}
 
 /// How the experience of a kill is divided.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -105,6 +126,8 @@ pub struct Finisher {
     pub player: PlayerId,
     /// Their level at the death.
     pub level: u16,
+    /// Whether the player's summon gave the blow.
+    pub summoned: bool,
 }
 
 /// Everything fixed at the instant a monster dies.
@@ -116,6 +139,10 @@ pub struct Kill {
     pub monster: MonsterId,
     /// Client monster type.
     pub number: u16,
+    /// Level of the species in the boot catalog.
+    pub monster_level: u16,
+    /// Object number on the wire during the life that ended.
+    pub object_index: u16,
     /// Maximum life it was born with.
     pub max_life: NonZeroU32,
     /// Map of the death.
@@ -126,6 +153,8 @@ pub struct Kill {
     pub at: Duration,
     /// Who gave the last blow, listed among the contributions or not.
     pub finisher: Finisher,
+    /// Damage of the last blow, which may exceed the life that was left.
+    pub finishing_damage: u32,
     /// Individual or party division.
     pub mode: ShareMode,
     /// Largest positive damage among the contributions.
@@ -145,6 +174,9 @@ pub enum StrikeRefusal {
     /// The monster is already dead.
     #[error("the target is dead")]
     TargetDead,
+    /// The monster is somebody's summon.
+    #[error("a summon cannot be struck by a player")]
+    Protected,
     /// The attacker is not on the monster's map.
     #[error("the attacker is not on the monster's map")]
     AttackerNotOnMap,
@@ -162,7 +194,8 @@ impl World {
     /// The living monster with this number that the player has on screen, for costs paid before a swing.
     pub fn living_monster_in_view(&self, player: PlayerId, index: u16) -> Option<MonsterTarget> {
         let target = self.monster_at(player, index)?;
-        self.living(target)?;
+        self.living(target)
+            .filter(|_| self.summoner(target.monster).is_none())?;
         let map = self.maps.get(self.player_maps.get(player)?)?;
         let view = &map.players.get(player)?.view;
         view.contains(Subject::Monster(index)).then_some(target)
@@ -173,6 +206,11 @@ impl World {
         let monster = self.monsters.get(target.monster)?;
         let same = monster.life.generation() == target.generation;
         (same && !monster.life.is_dead()).then_some(monster)
+    }
+
+    /// The rates the next death is confirmed with.
+    pub fn kill_rates(&self) -> KillRates {
+        self.kill_rates
     }
 
     /// Sets the rates copied into every death confirmed from now on.
@@ -193,13 +231,31 @@ impl World {
         now: Duration,
         facts: &mut Vec<Fact>,
     ) -> Result<StrikeOutcome, StrikeRefusal> {
-        let target = aim.monster;
-        if !self.monsters.contains_key(target) {
+        if self.summoner(aim.monster).is_some() {
+            return Err(StrikeRefusal::Protected);
+        }
+        self.strike_by(aim, (strike, false), now, facts)
+    }
+
+    fn check_strikable(&self, aim: MonsterTarget) -> Result<(), StrikeRefusal> {
+        if !self.monsters.contains_key(aim.monster) {
             return Err(StrikeRefusal::UnknownMonster);
         }
         if self.living(aim).is_none() {
             return Err(StrikeRefusal::TargetDead);
         }
+        Ok(())
+    }
+
+    pub(super) fn strike_by(
+        &mut self,
+        aim: MonsterTarget,
+        (strike, summoned): (Strike, bool),
+        now: Duration,
+        facts: &mut Vec<Fact>,
+    ) -> Result<StrikeOutcome, StrikeRefusal> {
+        self.check_strikable(aim)?;
+        let target = aim.monster;
         let monster = self.monsters.get_mut(target).ok_or(StrikeRefusal::UnknownMonster)?;
         let map = self.maps.get_mut(&monster.map).ok_or(StrikeRefusal::UnknownMonster)?;
         if !map.players.contains_key(strike.attacker) {
@@ -230,11 +286,13 @@ impl World {
         monster.facing = sighting.facing;
         self.respawns
             .insert((self.lifecycle.respawn_deadline(now, monster.respawn), target));
-        self.confirmed_kills += 1;
+        let id = confirm_death(&mut self.confirmed_kills, self.experience.as_mut(), now, facts);
         facts.push(Fact::MonsterKilled(Kill {
-            id: KillId(self.confirmed_kills),
+            id,
             monster: target,
             number: monster.number,
+            monster_level: monster.level,
+            object_index: monster.index,
             max_life: monster.life.max(),
             map: monster.map,
             cell: sighting.cell,
@@ -242,7 +300,9 @@ impl World {
             finisher: Finisher {
                 player: strike.attacker,
                 level: strike.level,
+                summoned,
             },
+            finishing_damage: strike.damage,
             mode: strike.mode,
             top_damager: monster.contributions.top(),
             contributions: monster.contributions.listed(),
@@ -252,6 +312,16 @@ impl World {
         map.kill_monster(sighting, facts);
         Ok(StrikeOutcome::Killed)
     }
+}
+
+// Without rules nothing could ever resolve the death, so it is not kept.
+fn confirm_death(confirmed: &mut u64, experience: Option<&mut Ledger>, at: Duration, facts: &mut Vec<Fact>) -> KillId {
+    *confirmed += 1;
+    let id = KillId(*confirmed);
+    if let Some(ledger) = experience {
+        ledger.admit(id, at, facts);
+    }
+    id
 }
 
 impl World {
@@ -305,7 +375,7 @@ impl World {
 
 impl Map {
     /// Shows the births of one pulse, marked as new in these appearances and nowhere else.
-    fn announce_births(&mut self, born: &[(u16, Cell)], facts: &mut Vec<Fact>) {
+    pub(super) fn announce_births(&mut self, born: &[(u16, Cell)], facts: &mut Vec<Fact>) {
         let first = facts.len();
         self.refresh_around(born.iter().map(|&(_, cell)| cell).collect(), facts);
         let born: BTreeSet<u16> = born.iter().map(|&(index, _)| index).collect();
@@ -318,8 +388,20 @@ impl Map {
         }
     }
 
+    /// Takes a monster off the map without a death.
+    pub(super) fn withdraw(&mut self, key: u16, facts: &mut Vec<Fact>) {
+        let viewers = self.monster_watchers(key);
+        if let Some(gone) = self.monsters.remove(&key) {
+            self.walking.remove(&key);
+            self.monster_grid.remove(gone.cell, key);
+        }
+        for to in viewers {
+            self.refresh_view(to, None, facts);
+        }
+    }
+
     /// Tells every viewer of the death and then takes the monster out of their views.
-    fn kill_monster(&mut self, dead: MonsterSighting, facts: &mut Vec<Fact>) {
+    pub(super) fn kill_monster(&mut self, dead: MonsterSighting, facts: &mut Vec<Fact>) {
         let viewers = self.monster_watchers(dead.index);
         self.walking.remove(&dead.index);
         self.monsters.remove(&dead.index);

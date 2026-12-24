@@ -1,0 +1,525 @@
+# 1.02i values (Muserver 1.2i 2020) for skills in use; a class column 2 is `promoted`, but Dark Lord in MG/DL.
+places = 20
+
+# Under F88, required_energy defaults to the table's energy factor × level × 4 / 10 + 20.
+
+# MyDll (0x100291dc) also lets a Dark Lord hold skills 2 to 7, which the table does not give that class.
+[[skill]]
+key = "fire_ball"
+number = 4
+required_level = 5
+required_energy = 40
+damage = 8
+mana = 3
+ag = 0
+range = 6
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+effect = "targeted"
+
+[[skill]]
+# Teleport follows the packaged skill(Kor).txt (D, line 23, level 17) over the VM copy (V, line 16, level 35).
+key = "teleport"
+number = 6
+required_level = 17
+required_energy = 88
+damage = 0
+mana = 30
+ag = 0
+range = 6
+classes = [{ key = "dark_wizard" }]
+effect = { teleport = { reach = 8 } }
+
+[[skill]]
+key = "energy_ball"
+number = 17
+required_level = 2
+required_energy = 28
+damage = 3
+mana = 1
+ag = 0
+range = 6
+classes = [{ key = "dark_wizard" }]
+effect = "targeted"
+
+[[skill]]
+key = "triple_shot"
+number = 24
+required_level = 0
+required_energy = 20
+damage = 0
+mana = 5
+ag = 0
+range = 6
+classes = [{ key = "fairy_elf" }]
+effect = { listed = { radius = 8 } }
+equipment_only = true
+shoots = true
+
+# A skill with `weapon_scaling` hits with the weapon and ignores its own damage.
+[[skill]]
+key = "falling_slash"
+number = 19
+required_level = 0
+required_energy = 20
+damage = 0
+mana = 9
+ag = 0
+range = 3
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = "targeted"
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "lunge"
+number = 20
+required_level = 0
+required_energy = 20
+damage = 0
+mana = 9
+ag = 0
+range = 2
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = "targeted"
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+# The client names it Uppercut; the repack table labels it differently, and the client rules.
+key = "uppercut"
+number = 21
+required_level = 0
+required_energy = 20
+damage = 0
+mana = 8
+ag = 0
+range = 2
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = "targeted"
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+# The client names it Cyclone; the repack table labels it differently, and the client rules.
+key = "cyclone"
+number = 22
+required_level = 0
+required_energy = 20
+damage = 0
+mana = 9
+ag = 0
+range = 2
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = "targeted"
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "slash"
+number = 23
+required_level = 0
+required_energy = 20
+damage = 0
+mana = 10
+ag = 0
+range = 2
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = "targeted"
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "death_stab"
+# The original forces the energy requirement of skills 41 to 43 to zero.
+number = 43
+required_level = 160
+required_energy = 0
+damage = 70
+mana = 15
+ag = 12
+range = 2
+classes = [{ key = "dark_knight", promoted = true }]
+effect = "targeted"
+weapon_scaling = { percent = 230, energy_divisor = 10, magic_gladiator_energy_divisor = 10 }
+
+# A summon brings the monster with this species number to the caster's side.
+[[skill]]
+# F88 gives summons 30–36 fixed energy requirements regardless of level.
+key = "summon_goblin"
+number = 30
+required_level = 0
+required_energy = 300
+damage = 0
+mana = 50
+ag = 0
+range = 0
+classes = [{ key = "fairy_elf" }]
+effect = { summon = { species = 26 } }
+
+[[skill]]
+key = "summon_stone_golem"
+number = 31
+required_level = 0
+required_energy = 600
+damage = 0
+mana = 100
+ag = 0
+range = 0
+classes = [{ key = "fairy_elf" }]
+effect = { summon = { species = 32 } }
+
+[[skill]]
+key = "summon_assassin"
+number = 32
+required_level = 0
+required_energy = 900
+damage = 0
+mana = 150
+ag = 0
+range = 0
+classes = [{ key = "fairy_elf" }]
+effect = { summon = { species = 21 } }
+
+[[skill]]
+key = "summon_elite_yeti"
+number = 33
+required_level = 0
+required_energy = 1300
+damage = 0
+mana = 200
+ag = 0
+range = 0
+classes = [{ key = "fairy_elf" }]
+effect = { summon = { species = 20 } }
+
+[[skill]]
+key = "summon_dark_knight"
+number = 34
+required_level = 0
+required_energy = 1700
+damage = 0
+mana = 250
+ag = 0
+range = 0
+classes = [{ key = "fairy_elf" }]
+effect = { summon = { species = 10 } }
+
+[[skill]]
+key = "summon_bali"
+number = 35
+required_level = 0
+required_energy = 2100
+damage = 0
+mana = 300
+ag = 0
+range = 0
+classes = [{ key = "fairy_elf" }]
+effect = { summon = { species = 150 } }
+
+[[skill]]
+key = "summon_soldier"
+number = 36
+required_level = 0
+required_energy = 3000
+damage = 0
+mana = 400
+ag = 0
+range = 0
+classes = [{ key = "fairy_elf" }]
+effect = { summon = { species = 151 } }
+
+# `around` hits all near the announced cell, `listed` what the client names; radius 9, 12, 24, 51, 52, 55: range + 2, a guess.
+[[skill]]
+key = "flame"
+number = 5
+required_level = 35
+required_energy = 160
+damage = 25
+mana = 50
+ag = 0
+range = 6
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+effect = { listed = { radius = 2 } }
+
+[[skill]]
+key = "twister"
+number = 8
+required_level = 40
+required_energy = 180
+damage = 35
+mana = 60
+ag = 0
+range = 6
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+effect = { listed = { radius = 2 } }
+
+[[skill]]
+key = "evil_spirit"
+number = 9
+required_level = 50
+required_energy = 220
+damage = 45
+mana = 90
+ag = 0
+range = 6
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+effect = { listed = { radius = 8 } }
+
+[[skill]]
+key = "hellfire"
+number = 10
+required_level = 60
+required_energy = 260
+damage = 120
+mana = 160
+ag = 0
+range = 0
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+effect = { listed = { radius = 3 } }
+
+[[skill]]
+key = "aqua_beam"
+number = 12
+required_level = 74
+required_energy = 345
+damage = 80
+mana = 140
+ag = 0
+range = 6
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+effect = { listed = { radius = 8 } }
+
+[[skill]]
+key = "cometfall"
+number = 13
+required_level = 80
+required_energy = 436
+damage = 70
+mana = 150
+ag = 0
+range = 3
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+effect = { targeted_then_listed = { radius = 2 } }
+
+[[skill]]
+key = "inferno"
+number = 14
+required_level = 88
+required_energy = 548
+damage = 100
+mana = 200
+ag = 0
+range = 0
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+effect = { listed = { radius = 3 } }
+
+[[skill]]
+key = "decay"
+number = 38
+required_level = 96
+required_energy = 404
+damage = 95
+mana = 110
+ag = 7
+range = 6
+classes = [{ key = "dark_wizard", promoted = true }]
+effect = { around = { radius = 4 } }
+
+[[skill]]
+key = "ice_storm"
+number = 39
+required_level = 93
+required_energy = 392
+damage = 80
+mana = 100
+ag = 5
+range = 6
+classes = [{ key = "dark_wizard", promoted = true }]
+effect = { around = { radius = 4 } }
+
+[[skill]]
+key = "nova"
+number = 40
+required_level = 100
+required_energy = 620
+damage = 250
+mana = 180
+ag = 45
+range = 10
+classes = [{ key = "dark_wizard", promoted = true }]
+effect = { around = { radius = 10 } }
+
+[[skill]]
+key = "twisting_slash"
+number = 41
+required_level = 80
+required_energy = 0
+damage = 50
+mana = 10
+ag = 10
+range = 4
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = { around = { radius = 4 } }
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "rageful_blow"
+number = 42
+required_level = 170
+required_energy = 0
+damage = 60
+mana = 25
+ag = 20
+range = 3
+classes = [{ key = "dark_knight", promoted = true }]
+effect = { around = { radius = 4 } }
+weapon_scaling = { percent = 240, energy_divisor = 10, magic_gladiator_energy_divisor = 10 }
+
+# F88 waives the energy requirement for skills 51, 52 and 55.
+[[skill]]
+key = "ice_arrow"
+number = 51
+required_level = 0
+required_energy = 0
+damage = 105
+mana = 10
+ag = 12
+range = 8
+classes = [{ key = "fairy_elf", promoted = true }]
+effect = { targeted_then_listed = { radius = 10 } }
+weapon_scaling = { percent = 200 }
+shoots = true
+
+[[skill]]
+key = "penetration"
+number = 52
+required_level = 130
+required_energy = 0
+damage = 70
+mana = 7
+ag = 9
+range = 6
+classes = [{ key = "fairy_elf" }]
+effect = { listed = { radius = 8 } }
+weapon_scaling = { percent = 250 }
+shoots = true
+
+[[skill]]
+key = "fire_slash"
+number = 55
+required_level = 0
+required_energy = 0
+damage = 75
+mana = 15
+ag = 20
+range = 2
+classes = [{ key = "magic_gladiator" }]
+effect = { listed = { radius = 4 } }
+weapon_scaling = { percent = 230, energy_divisor = 30, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "power_slash"
+number = 56
+required_level = 0
+required_energy = 20
+damage = 90
+mana = 25
+ag = 8
+range = 10
+classes = [{ key = "magic_gladiator" }]
+effect = { around = { radius = 5 } }
+equipment_only = true
+weapon_scaling = { percent = 230, energy_divisor = 30, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "electric_spike"
+number = 65
+required_level = 92
+required_energy = 719
+damage = 250
+mana = 100
+ag = 50
+range = 10
+classes = [{ key = "dark_lord" }]
+effect = { around = { radius = 4 } }
+weapon_scaling = { percent = 230, energy_divisor = 30, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "heal"
+number = 26
+required_level = 8
+required_energy = 52
+damage = 0
+mana = 20
+ag = 0
+range = 6
+classes = [{ key = "fairy_elf" }]
+effect = { heal = { per_level = 5, energy_divisor = 5 } }
+
+[[skill]]
+key = "greater_defense"
+number = 27
+required_level = 13
+required_energy = 72
+damage = 0
+mana = 30
+ag = 0
+range = 6
+classes = [{ key = "fairy_elf" }]
+effect = { defense_raise = { per_level = 2, energy_divisor = 8, seconds = 60, class_percents = { dark_wizard = 90, dark_knight = 110 } } }
+
+[[skill]]
+key = "greater_damage"
+number = 28
+required_level = 18
+required_energy = 92
+damage = 0
+mana = 40
+ag = 0
+range = 6
+classes = [{ key = "fairy_elf" }]
+effect = { damage_raise = { per_level = 3, energy_divisor = 7, seconds = 60, class_percents = { dark_wizard = 90, dark_knight = 110 } } }
+
+[[skill]]
+# The original forces the energy requirement of skills 47 to 49 to zero.
+key = "greater_fortitude"
+number = 48
+required_level = 120
+required_energy = 0
+damage = 0
+mana = 22
+ag = 24
+range = 0
+classes = [{ key = "dark_knight" }]
+effect = { fortitude = { base_percent = 12, vitality_divisor = 100, energy_divisor = 60, base_seconds = 60, seconds_energy_divisor = 10 } }
+
+[[skill]]
+key = "soul_barrier"
+number = 16
+required_level = 0
+required_energy = 20
+damage = 0
+mana = 70
+ag = 22
+range = 6
+classes = [{ key = "dark_wizard" }]
+effect = { barrier = { base_percent = 5, agility_divisor = 2000, energy_divisor = 900, base_seconds = 5, seconds_energy_divisor = 100, mana_cost_percent = 2 } }
+
+[[skill]]
+key = "defense"
+number = 18
+required_level = 0
+required_energy = 20
+damage = 0
+mana = 30
+ag = 0
+range = 0
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = { halving = { damage_percent = 50, seconds = 4, shield_group = 6, lowest_shield_number = 4 } }
+
+[[skill]]
+key = "critical_damage_increase"
+number = 64
+required_level = 82
+required_energy = 20
+damage = 0
+mana = 50
+ag = 50
+range = 0
+classes = [{ key = "dark_lord" }]
+effect = { critical_increase = { left_max_percent = 150, seconds = 60 } }

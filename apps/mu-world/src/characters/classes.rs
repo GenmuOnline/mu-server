@@ -1,18 +1,18 @@
-use content::{ClassData, Generation};
+use content::ClassData;
 use game::items::ItemCatalog;
+use game::skills::SkillKey;
 use storage::{CharacterSummary, ItemSlot, NewCharacter, NewItem, StoredItemOption};
 
 use crate::character_inventory::equipment;
 use crate::profile::class_byte;
 use crate::profile::items::{ItemWireError, creation_equipment};
 
-pub(super) struct Classes(Vec<CreationClass>);
+pub(crate) struct Classes(Vec<CreationClass>);
 
-impl From<&Generation> for Classes {
-    fn from(generation: &Generation) -> Self {
+impl From<&[ClassData]> for Classes {
+    fn from(classes: &[ClassData]) -> Self {
         Self(
-            generation
-                .classes
+            classes
                 .iter()
                 .filter_map(|data| {
                     Some(CreationClass {
@@ -82,6 +82,10 @@ impl CreationClass {
             position_x: data.start_cell.x,
             position_y: data.start_cell.y,
         }
+    }
+
+    pub(super) fn starting_skills(&self) -> Vec<SkillKey> {
+        self.data.starting_skills.clone()
     }
 
     pub(super) fn starter_items(&self, catalog: &ItemCatalog) -> Result<(Vec<NewItem>, [u8; 24]), ItemWireError> {

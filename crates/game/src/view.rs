@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use crate::{Cell, ClassKey, Direction, Hit, PlayerId};
+use crate::{Cell, ClassKey, Direction, GroundIdentity, Hit, PlayerId};
 
 /// Controls when visibility is updated for scheduled steps with the same deadline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -37,7 +37,7 @@ pub struct GroundSighting {
     /// Ground cell.
     pub cell: Cell,
     /// Stable item identity supplied by the caller.
-    pub item: u128,
+    pub item: GroundIdentity,
 }
 
 /// A movement or visibility change addressed to a player.
@@ -76,6 +76,32 @@ pub enum Fact {
         facing: Direction,
         /// Animation the client asked for.
         action: u8,
+    },
+    /// A player in view used a skill on a monster; also told to the caster.
+    SkillCast {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Casting player.
+        who: PlayerId,
+        /// Skill number.
+        skill: u8,
+        /// Object number of the target.
+        target: u16,
+        /// Off only when a resistance or a running state stopped its effect; a miss leaves it on.
+        succeeded: bool,
+    },
+    /// A player in view announced an area skill on a cell; also told to the caster.
+    AreaSkillCast {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Casting player.
+        who: PlayerId,
+        /// Skill number.
+        skill: u8,
+        /// Announced cell.
+        cell: Cell,
+        /// Direction byte of the announcement, shown unchanged.
+        heading: u8,
     },
     /// The outcome of the recipient's own swing on a monster that survived it.
     AttackResult {
@@ -191,12 +217,50 @@ pub enum Fact {
         /// Facing to display.
         facing: Direction,
     },
+    /// The recipient earned experience from a death.
+    ExperienceGained {
+        /// Recipient of the experience.
+        to: PlayerId,
+        /// The death that paid it.
+        kill: crate::KillId,
+        /// Object number the monster had.
+        monster: u16,
+        /// Amount added to the character.
+        experience: u64,
+        /// Damage of the last blow, as this recipient is told it.
+        finishing_damage: u32,
+    },
+    /// A death closed for waiting too long, told once whether a pulse, a blow or a late answer noticed it.
+    ExperienceExpired(crate::KillId),
+    /// The recipient reached a new level; the host has to refill life and mana.
+    LeveledUp {
+        /// The character who leveled.
+        to: PlayerId,
+        /// Level reached.
+        level: u16,
+        /// Free points after adding the ones of this level.
+        unspent_stat_points: u16,
+    },
     /// A walk was rejected.
     WalkRefused {
         /// Player who requested the walk.
         player: PlayerId,
         /// Their authoritative position.
         at: Cell,
+    },
+    /// Life left of the player's summon, in percent; zero means there is none any more.
+    SummonLife {
+        /// The owner.
+        to: PlayerId,
+        /// From 0 to 100.
+        percent: u8,
+    },
+    /// A summon ordered a blow, for the caller to land with what its owner is now.
+    SummonStrike {
+        /// The striking summon.
+        summon: crate::MonsterId,
+        /// The struck monster.
+        target: crate::MonsterTarget,
     },
 }
 

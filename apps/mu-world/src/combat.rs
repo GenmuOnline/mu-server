@@ -3,12 +3,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use game::CombatAttributes;
 use game::recovery::{Amount, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, Surroundings, Vitals};
+use game::skills::{Restored, SkillBook, SkillCatalog, SkillKey, SkillPlace};
+use game::{CombatAttributes, Wizardry};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{Life, Mana};
 use storage::CharacterCondition;
+
+use crate::profile::skills::{SkillPacketError, skill_addition, skill_change, skill_list};
 
 #[cfg(test)]
 mod recovery_tests;
@@ -34,6 +37,19 @@ pub struct PlayerCombat {
     base_ag: u32,
     knight: bool,
     rules: Option<Arc<RecoveryRules>>,
+    /// Learned skills and those the equipment gives.
+    skills: SkillBook,
+    calling: Calling,
+    /// Gives each skill the number its client knows it by.
+    catalog: Arc<SkillCatalog>,
+}
+
+/// What the class decides about casting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Calling {
+    Fighter,
+    Wizard,
+    Gladiator,
 }
 
 /// The only copy of what the character has, with or without a running recovery clock.
@@ -58,6 +74,9 @@ impl PlayerCombat {
             base_ag: attributes.max_ag,
             knight: false,
             rules: None,
+            skills: SkillBook::new(0, Default::default()),
+            calling: Calling::Fighter,
+            catalog: Arc::default(),
             revision: 0,
             attributes,
             experience: None,
@@ -69,9 +88,87 @@ impl PlayerCombat {
         self
     }
 
+    pub(crate) fn with_skills(mut self, skills: SkillBook, catalog: Arc<SkillCatalog>) -> Self {
+        self.skills = skills;
+        self.catalog = catalog;
+        self
+    }
+
+    /// Says which class casts, which decides how its skills hit.
+    pub(crate) fn of_class(mut self, class: &str) -> Self {
+        self.calling = match class {
+            "dark_wizard" => Calling::Wizard,
+            "magic_gladiator" => Calling::Gladiator,
+            _ => Calling::Fighter,
+        };
+        self
+    }
+
+    pub(crate) fn skills(&self) -> &SkillBook {
+        &self.skills
+    }
+
+    /// The magic count of the classes that have one.
+    pub(crate) fn wizardry(&self) -> Option<Wizardry> {
+        matches!(self.calling, Calling::Wizard | Calling::Gladiator).then(|| self.attributes.wizardry())
+    }
+
+    pub(crate) fn is_magic_gladiator(&self) -> bool {
+        self.calling == Calling::Gladiator
+    }
+
+    /// Keeps what a paid skill left; life follows its own path.
+    pub(crate) fn spend(&mut self, paid: Vitals) {
+        let mut vitals = self.vitals();
+        vitals.mana = paid.mana;
+        vitals.ag = paid.ag;
+        self.put(vitals);
+    }
+
+    /// The addition of each skill the equipment gives, sent ahead of the entry.
+    pub(crate) fn granted_skills(&self) -> Result<Vec<Packet>, SkillPacketError> {
+        let granted = self.skills.granted();
+        granted
+            .iter()
+            .map(|place| skill_addition(&self.catalog, place))
+            .collect()
+    }
+
+    /// Every skill the character has.
+    pub(crate) fn skill_list(&self) -> Result<Packet, SkillPacketError> {
+        skill_list(&self.catalog, &self.skills.listed())
+    }
+
+    pub(crate) fn skill_book(&self) -> SkillBook {
+        self.skills.clone()
+    }
+
+    /// The addition to tell the player, once the saved skill is in the list.
+    pub(crate) fn learned(&mut self, saved: SkillPlace) -> Option<Result<Packet, SkillPacketError>> {
+        (self.skills.restore(saved.clone()) == Restored::Listed).then(|| skill_addition(&self.catalog, &saved))
+    }
+
+    pub(crate) fn reload_skills(&mut self, saved: Vec<SkillPlace>) {
+        self.skills.reload(saved);
+    }
+
+    /// Follows a change of equipment, given as key and level of each worn skill.
+    pub(crate) fn wear_skills(&mut self, worn: &[(SkillKey, u8)]) -> Result<Vec<Packet>, SkillPacketError> {
+        let changes = self.skills.equip(worn);
+        changes
+            .iter()
+            .map(|change| skill_change(&self.catalog, change))
+            .collect()
+    }
+
     /// Experience accumulated until now.
     pub fn experience(&self) -> Option<u64> {
         self.experience
+    }
+
+    /// Takes the total left by a grant.
+    pub(crate) fn set_experience(&mut self, total: u64) {
+        self.experience = Some(total);
     }
 
     /// Applies what a rule takes from the experience, if it was loaded.
@@ -96,6 +193,13 @@ impl PlayerCombat {
         self.knight = knight;
         self.rules = Some(rules);
         self
+    }
+
+    /// Takes the maximums of the same character without equipment, after its attributes change.
+    pub(crate) fn rebase(&mut self, base: &CombatAttributes) {
+        self.base_life = base.max_health;
+        self.base_mana = base.max_mana;
+        self.base_ag = base.max_ag;
     }
 
     /// Starts the recovery clock on entering the world, so that earlier time gives nothing.
@@ -166,6 +270,17 @@ impl PlayerCombat {
         Shown::of(self).changes_since(before)
     }
 
+    /// Fills life and mana to the new base of a level, which leaves a fallen character down.
+    pub(crate) fn refill_for_level(&mut self, base: &CombatAttributes) -> Result<Vec<Packet>, WriteError> {
+        let before = Shown::of(self);
+        self.base_life = base.max_health;
+        self.base_mana = base.max_mana;
+        self.base_ag = base.max_ag;
+        let refilled = self.vitals().refilled_by_level_up(self.maxima());
+        self.put(refilled);
+        Shown::of(self).changes_since(before)
+    }
+
     /// Applies every recovery pulse due by `now` and returns what changed for the client.
     pub(crate) fn advance(&mut self, now: Duration, safe_zone: bool) -> Result<Vec<Packet>, WriteError> {
         let before = Shown::of(self);
@@ -208,7 +323,30 @@ impl PlayerCombat {
         }
     }
 
-    fn vitals(&self) -> Vitals {
+    /// Whether the character lists the skill and can pay one use of it.
+    pub(crate) fn can_use(&self, skill: &SkillKey, mana: u16, ag: u16) -> bool {
+        let vitals = self.vitals();
+        self.skills.listed().iter().any(|place| place.skill == *skill)
+            && vitals.mana >= Amount::from_units(mana.into())
+            && vitals.ag >= Amount::from_units(ag.into())
+    }
+
+    /// Takes the cost of one use and tells what is left.
+    pub(crate) fn pay(&mut self, mana: u16, ag: u16) -> Result<Packet, WriteError> {
+        // The caller has checked that it fits, so a shortage takes nothing.
+        if let Ok(left) = self.vitals().pay(mana, ag) {
+            self.spend(left);
+        }
+        let shown = Shown::of(self);
+        Mana {
+            kind: CURRENT,
+            mana: shown.mana,
+            ag: shown.ag,
+        }
+        .write()
+    }
+
+    pub(crate) fn vitals(&self) -> Vitals {
         match &self.resources {
             Resources::Still(vitals) => *vitals,
             Resources::Recovering(recovery) => recovery.vitals(),

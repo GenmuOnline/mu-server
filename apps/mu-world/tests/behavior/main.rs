@@ -7,6 +7,8 @@ mod ammunition;
 #[cfg(test)]
 mod attack;
 #[cfg(test)]
+mod casting;
+#[cfg(test)]
 mod characters;
 #[cfg(test)]
 mod combat;
@@ -14,6 +16,8 @@ mod combat;
 mod console;
 #[cfg(test)]
 mod crashes;
+#[cfg(test)]
+mod experience;
 #[cfg(test)]
 mod facing;
 #[cfg(all(test, feature = "obfuscation"))]
@@ -37,13 +41,23 @@ mod presence;
 #[cfg(test)]
 mod program;
 #[cfg(test)]
+mod progress;
+#[cfg(test)]
 mod registration;
+#[cfg(test)]
+mod reload;
 #[cfg(test)]
 mod repair;
 #[cfg(test)]
 mod saves;
 #[cfg(test)]
+mod scrolls;
+#[cfg(test)]
+mod skills;
+#[cfg(test)]
 mod support;
+#[cfg(test)]
+mod teleport;
 #[cfg(test)]
 #[path = "../../../../tests/support/terminal.rs"]
 mod terminal;

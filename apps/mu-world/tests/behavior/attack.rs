@@ -18,6 +18,11 @@ const EAST: u8 = 3;
 
 /// One Budge Dragon that never wanders, one cell east of the knight.
 pub(crate) async fn still_monster(pool: &PgPool) {
+    still_monsters(pool, 1).await;
+}
+
+/// Budge Dragons that never wander, all on the same cell.
+pub(crate) async fn still_monsters(pool: &PgPool, count: u32) {
     let database = database_of(pool).await;
     let catalog = database.population("season-1", None).await.unwrap().unwrap();
     let monsters = regex::Regex::new(r#""move_range": ?\d+"#)
@@ -27,9 +32,9 @@ pub(crate) async fn still_monster(pool: &PgPool) {
     let monsters = regex::Regex::new(r#""attribute": ?\d+"#)
         .unwrap()
         .replace_all(&monsters, r#""attribute": 0"#);
-    let rows = r#"[{"id":"still","monster":"budge_dragon","map":0,"distance":5,"start":[179,116],"end":[179,116],"facing":254,"count":1}]"#;
+    let rows = r#"[{"id":"still","monster":"budge_dragon","map":0,"distance":5,"start":[179,116],"end":[179,116],"facing":254,"count":COUNT}]"#.replace("COUNT", &count.to_string());
     let published = database
-        .publish_population("season-1", catalog.revision, &monsters, rows)
+        .publish_population("season-1", catalog.revision, &monsters, &rows)
         .await
         .unwrap();
     assert_eq!(published, Some(catalog.revision + 1));
@@ -53,7 +58,7 @@ pub(crate) async fn next(client: &mut Client, code: u8) -> Packet {
 }
 
 /// Reads the appearance of the monster and of the other player, in either order.
-async fn arrivals(client: &mut Client) -> [u8; 2] {
+pub(crate) async fn arrivals(client: &mut Client) -> [u8; 2] {
     let mut monster = None;
     let mut player = false;
     while monster.is_none() || !player {
@@ -101,7 +106,7 @@ async fn fight_in(pool: &PgPool, label: &str, obfuscated: bool, amend: impl FnOn
     }
 }
 
-fn attack(opcode: u8, [high, low]: [u8; 2], action: u8, facing: u8) -> Packet {
+pub(crate) fn attack(opcode: u8, [high, low]: [u8; 2], action: u8, facing: u8) -> Packet {
     Packet::short(opcode, &[high, low, action, facing]).unwrap()
 }
 
@@ -175,6 +180,34 @@ async fn a_number_naming_nothing_is_ignored(pool: PgPool) {
         .send(attack(0xd7, fight.monster, ACTION, EAST))
         .await;
     assert_result(&fight.knight.client.receive().await, fight.monster);
+}
+
+#[sqlx::test]
+async fn a_gate_or_teleport_request_that_moves_nobody_leaves_the_fight_going(pool: PgPool) {
+    let mut fight = fight(&pool, "attack-after-teleport", false).await;
+    // A gate, and a teleport of a knight who knows no such skill.
+    for request in [[0x11, 0, 0], [0, 180, 116]] {
+        let packet = Packet::encrypted_short(0x1c, &request).unwrap();
+        fight.knight.client.send(packet).await;
+    }
+    assert_eq!(fight.knight.client.receive().await.code(), 0x1c);
+    fight.watcher.client.expect_silence(Duration::from_millis(150)).await;
+
+    fight
+        .knight
+        .client
+        .send(attack(0xd7, fight.monster, ACTION, EAST))
+        .await;
+    assert_result(&fight.knight.client.receive().await, fight.monster);
+}
+
+#[sqlx::test]
+async fn a_teleport_request_of_the_wrong_length_closes_its_connection(pool: PgPool) {
+    let mut fight = fight(&pool, "short-teleport", false).await;
+    let packet = Packet::encrypted_short(0x1c, &[0x11]).unwrap();
+    fight.knight.client.send(packet).await;
+
+    fight.knight.client.expect_closed_after_traffic(WAIT).await;
 }
 
 #[sqlx::test]
@@ -255,7 +288,10 @@ async fn a_limiting_world_drops_the_third_swing_even_after_returning(pool: PgPoo
     let settings = std::env::temp_dir().join(format!("mu-attack-limit-{}.toml", std::process::id()));
     std::fs::write(
         &settings,
-        "[attack_speed]\nmode = 'limit'\nbase_interval_milliseconds = 60000\n",
+        format!(
+            "[attack_speed]\nmode = 'limit'\nbase_interval_milliseconds = 60000\n{}",
+            crate::support::DELAYED_RESOURCES
+        ),
     )
     .unwrap();
     let mut fight = fight_in(&pool, "attack-limit", false, |config| {
@@ -312,6 +348,7 @@ async fn a_damaging_blow_wears_the_axe_and_moving_it_saves_the_wear(pool: PgPool
     knight.select("Knight").await;
     assert_eq!(knight.client.receive().await.code(), 0xf3);
     let inventory = knight.client.receive().await;
+    knight.client.expect_empty_skill_list().await;
     let axe: [u8; 7] = inventory.as_bytes()[7..14].try_into().unwrap();
     let monster = loop {
         let packet = knight.client.receive().await;

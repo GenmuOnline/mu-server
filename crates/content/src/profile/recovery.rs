@@ -141,6 +141,10 @@ impl RecoveryDraft {
                     format!("recovery.potions.{shown}: unknown catalog key \"{shown}\""),
                 )
             })?;
+            if item.taught_skill().is_some() {
+                let reason = format!("recovery.potions.{shown}: an item that teaches a skill cannot also restore");
+                return Err(source.wrong(&potion, reason));
+            }
             let Table(layer) = potion.into_inner();
             let current = self.potions.entry(item.key.clone()).or_default();
             replace(&mut current.resource, layer.resource);

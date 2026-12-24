@@ -10,6 +10,7 @@ pub enum Command {
     Status,
     Panel,
     Players,
+    Reload,
     VipStatus {
         account: String,
     },
@@ -40,6 +41,8 @@ pub enum CommandError {
     VipUsage,
     #[error("usage: panel")]
     PanelUsage,
+    #[error("usage: reload")]
+    ReloadUsage,
 }
 
 const SHUTDOWN: CommandSpec = CommandSpec {
@@ -67,6 +70,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         arguments: "",
         summary: "List the characters in this world.",
         example: "players",
+    },
+    CommandSpec {
+        name: "reload",
+        arguments: "",
+        summary: "Read the configuration and the MUna modules again; apply the reward rates and the rules.",
+        example: "reload",
     },
     SHUTDOWN,
     CommandSpec {
@@ -105,6 +114,8 @@ pub fn parse_command(line: &str) -> Option<Result<Command, CommandError>> {
         "panel" if arguments.is_empty() => Ok(Command::Panel),
         "panel" => Err(CommandError::PanelUsage),
         "players" => Ok(Command::Players),
+        "reload" if arguments.is_empty() => Ok(Command::Reload),
+        "reload" => Err(CommandError::ReloadUsage),
         "shutdown" => parse_shutdown(&arguments),
         "vip" => parse_vip(&arguments),
         "help" => Ok(Command::Help),
@@ -279,6 +290,21 @@ mod tests {
             parse_command("reboot now"),
             Some(Err(CommandError::Unknown("reboot".into())))
         );
+    }
+
+    #[test]
+    fn help_describes_what_reload_reads_and_applies() {
+        let help = runtime::help_text(COMMANDS);
+        let line = help.lines().find(|line| line.starts_with("reload "));
+        let summary = "Read the configuration and the MUna modules again; apply the reward rates and the rules.";
+        assert!(line.is_some_and(|line| line.contains(summary)), "{help}");
+    }
+
+    #[test]
+    fn reload_takes_no_arguments() {
+        assert_eq!(parsed("Reload"), Ok(Command::Reload));
+        let message = parsed("reload now").expect_err("no arguments").to_string();
+        assert_eq!(message, "usage: reload");
     }
 
     #[test]

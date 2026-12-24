@@ -27,6 +27,13 @@ La referencia histórica sigue siendo el proceso que atendió la captura C. La [
 - **MyDll y cliente.** La [conversión][convierte] copia ese byte a +12. El [lector de `main.exe`][cliente] toma los cuatro bits altos y guarda el ángulo. Para el modelo ordinario, `(14 − 1) × 45° = 585°`. Enviar `60` daría `(6 − 1) × 45° = 225°`. Los valores difieren en una vuelta. Según la [selección del modelo][modelos] y su [tabla][tabla], ninguno de los tipos 0, 4, 5, 9, 14, 28, 31 y 32 pasa por el [caso especial de modelo `0x1B5`][especial]. Esta verificación fue estática. No se comprobó el resultado en pantalla.
 - **Comprobación visual pendiente.** La [prueba del anuncio inicial](../../../apps/mu-world/tests/behavior/monsters.rs#L48) verifica el byte y la [prueba de movimiento](../../../crates/game/tests/monster_wandering.rs#L239) verifica la orientación al elegir el camino. Dar de alta a un Bull Fighter de la fila 300 ante un jugador. Comprobar `E0` en +12. Repetir ante otro observador después de [preparar un camino][camino] y antes del primer paso: debe llevar la dirección del último paso del camino. De (180,127) a (182,128) el recorrido es sudeste y este, así que ese anuncio lleva `30`; tras el primer [paso][paso] lleva `40` y al llegar, `30`. Al preparar el camino, el original arma el byte `Dir` con `0E` (los cuatro bits bajos de `FE`), pero enseguida entrega ese mismo paquete al manejador de movimiento (`004077d0.c:76–85`), que guarda como `Dir` la dirección del último paso (`00424470.c:51`).
 
+## Defectos conocidos de la entrega de XP
+
+Aparecen cuando el trabajador se satura, como en la [medición de la tarea 14](../evidencia/etapa-4.md#medición-de-la-fórmula-de-xp-tarea-14). Quedan para una tarea aparte.
+
+- **El pedido no lleva su vencimiento.** El trabajador evalúa también bajas que el mundo ya cerró: entre el 13 % y el 28 % de las evaluaciones medidas.
+- **Pierden siempre los mismos.** Los pedidos se ofrecen en el orden en que la vuelta recorre a los jugadores que rematan, ascendente por `PlayerId`. Con la cola llena, quedan sin XP las bajas rematadas por los identificadores más altos. Lo segundo se dedujo del código; la carga no lo midió.
+
 ## Comprobaciones del importador
 
 Para interpretar los resultados, distinguir la reconstrucción histórica del criterio que se eligió para el mundo jugable.
@@ -92,6 +99,23 @@ Los [bloques A a C](2026-12-22-etapa-4-combate.md#orden-y-alcance) cubren la ref
 - **15b.** A qué cambios se refiere [«retener todo»][reinicio] ya está resuelto, y hay tres resultados que no se confunden. Cuando el archivo trae un cambio recargable junto con otro que pide reinicio, como subir `limits.connections_per_address` junto con la tasa de XP, se publica entera la parte recargable, tasas y reglas de MUna como una sola unidad, y el límite anterior sigue en uso hasta reiniciar. Cuando cambia una modalidad, como un modo de `/move`, o la selección de perfil, generación o ruta de ajustes, el conjunto entero queda para el reinicio aunque las tasas sean válidas. Un alias que choca con `vault` o `wh` es un rechazo, con su origen, y no cambia nada. En los [ejemplos del plan][recargas], cambiar el límite de conexiones por dirección permite aplicar la nueva tasa de XP y deja el límite para el reinicio. Si cambia un modo de `/move`, tanto el modo como la tasa de XP esperan al reinicio. Distinguir ambos casos del rechazo por un alias en conflicto con el baúl. Comprobar en cada caso la tasa y la fórmula vigentes y el aviso que recibe el operador.
 - **17 y 18.** La [validación de ítems](../../../crates/game/src/items.rs#L331-L338) distingue grupo, número y nivel. [Tres anillos](../../../generations/season-1/content/items.toml#L116-L138) comparten el par (13,20). Revisar la unicidad de la tarea 17. En 18 separar el umbral de referencia 70 del [umbral de ensayo 40](stage-4-monster-rewards.md#recarga-de-tasas) y corregir la prueba de opciones comunes según [F80][opciones]. Primero se sortea habilidad (`< 6`) y después suerte (`< 4`).
 - **Tarea 19.** Conservar el retiro exacto en un paso y respetar una recogida ya reservada. El equipo tiene 30 s de prioridad y 60 s de vida. Los plazos propios del Zen, 0 y 30 s, se agregan en esa tarea.
+
+## Seguimiento de la carga de MUna por mundo
+
+Puntos que dejaron las revisiones de [S2 de MUna](2026-12-18-muna.md#s2--cargar-muna-en-el-mundo-que-lo-elija). Ninguno impide publicarla.
+
+| A cargo de | Qué queda |
+|---|---|
+| 15a | Nombrar en los errores de `/move` y de la comisión el archivo, la clave y la línea con `Config::module_declaration`, que ya los conserva. |
+| 15a | Pasar la pérdida de Zen por el lector acotado a `scripts/`, que la fórmula de XP ya usa. Hoy la pérdida de Zen usa `read_source` y lee de cualquier ruta. |
+| 15a | Nombrar el mundo en el error de una pieza que no entra en el inventario o en la vista de creación. Ya da clase, ajustes y línea del módulo. |
+| 15a | Dar a la prueba del bucle sin fin una guarda de tiempo externa y vencer el plazo sin dormir un segundo en `the_host_checks_count_against_the_preparation_deadline`. La prueba del cuervo usa los 500 ms del ejemplo y puede agotarlos en una máquina cargada. |
+| MUna | Entregar una causa tipada para tiempo, memoria y copias. El mundo las reconoce por texto, así que un `error("time limit exceeded", 0)` de un módulo se atribuye al límite. |
+| MUna y quien fije la revisión (14a) | Comprobar con `prepare_kit` en `121305ca` que un argumento con metatabla y poca memoria devuelve un error controlado. La corrección posterior está en `2e9fcc9`. |
+| S3 | Partir siempre de la base del arranque. `modules = []` copia las clases recibidas y conservaría premios ya preparados. |
+| S3 | Probar una generación sin clases, que hoy no ejecutaría ningún módulo ni exigiría que registre su función. |
+| S3 · medición en Windows | El lector exige `/proc` en Linux. En otros sistemas queda la ventana entre comprobar la ruta y abrirla, y fuera de Unix no se detectan los enlaces duros. |
+| Próximo cambio de pruebas de kits | Fijar en `muna_uses_the_generation_types` la tabla literal de las otras cuatro clases, en lugar de compararlas con otra carga. |
 
 ## Controles y fallos intermitentes
 

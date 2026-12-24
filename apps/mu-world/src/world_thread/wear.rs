@@ -5,15 +5,21 @@ use std::time::Duration;
 
 use content::WearSettings;
 use game::durability::{Blow, HitWear, HitWearError, WearRules, armor_blow_wear, weapon_blow_wear};
+use game::experience::Progress;
 use game::items::CatalogError;
-use game::{CombatAttributes, CountedHands, Dice, PlayerId};
+use game::{CombatAttributes, CountedHands, Dice, PlayerId, Stats};
 use protocol::Packet;
+use protocol::profiles::WriteError;
+use protocol::profiles::custom_1_02_09::game::LevelUp;
 use runtime::Outbox;
 use storage::StoredCharacter;
 use tracing::warn;
 
+use super::attack::Struck;
+use super::stats::stored_points;
 use super::{Attachment, Client, Simulation};
 use crate::character_inventory::{CharacterInventory, SharedInventory};
+use crate::combat::{ag_word, resource_word};
 use crate::wear::item_durability;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -71,6 +77,34 @@ fn wear_second(rules: &WearRules, state: &mut CharacterInventory, safe_zone: boo
         .collect()
 }
 
+/// The attributes worn and the ones without equipment, at the level the character has now.
+fn level_attributes(gear: &GearTracking) -> Option<(CombatAttributes, CombatAttributes)> {
+    let state = gear.inventory.state.lock().ok()?;
+    let class = &gear.inventory.class;
+    let worn = state.combat_attributes(class, &gear.character);
+    let bare = state.bare_attributes(class, &gear.character);
+    match (worn, bare) {
+        (Ok(worn), Ok(bare)) => Some((worn, bare)),
+        (Err(error), _) | (_, Err(error)) => {
+            warn!(%error, "cannot recompute the attributes of a level");
+            None
+        }
+    }
+}
+
+fn level_up_packet(level: u16, points: u16, attributes: &CombatAttributes) -> Result<Packet, WriteError> {
+    LevelUp {
+        level,
+        points_to_assign: points,
+        max_life: resource_word(attributes.max_health),
+        max_mana: resource_word(attributes.max_mana),
+        max_ability_points: ag_word(attributes.max_ag),
+        added_points: 0,
+        max_added_points: 0,
+    }
+    .write()
+}
+
 fn announce(outbox: &Outbox, lost: &[(u8, u8)]) {
     let packets: Result<Vec<_>, _> = lost
         .iter()
@@ -86,8 +120,27 @@ fn announce(outbox: &Outbox, lost: &[(u8, u8)]) {
 impl Simulation {
     pub(super) fn track_gear(&mut self, player: PlayerId, gear: GearTracking) {
         if self.clients.contains_key(&player) {
+            self.record_attributes(player, &gear.character, gear.inventory.takes_command);
             self.gear.insert(player, gear);
         }
+    }
+
+    /// What the rules of free points read, taken from the stored character.
+    fn record_attributes(&mut self, player: PlayerId, character: &StoredCharacter, takes_command: bool) {
+        let progress = Progress {
+            level: character.level,
+            experience: character.experience,
+            unspent_stat_points: character.unspent_stat_points,
+        };
+        self.world.set_progress(player, progress);
+        let stats = Stats {
+            strength: character.strength,
+            agility: character.agility,
+            vitality: character.vitality,
+            energy: character.energy,
+            command: takes_command.then_some(character.command),
+        };
+        self.world.set_stats(player, stats);
     }
 
     pub(super) fn wear_due_gear(&mut self) {
@@ -102,9 +155,9 @@ impl Simulation {
     }
 
     /// Wears the weapon behind each blow of this turn that dealt damage.
-    pub(super) fn wear_weapons(&mut self, blows: Vec<(PlayerId, u32)>) {
-        for (player, target_defense) in blows {
-            self.wear_weapon(player, target_defense);
+    pub(super) fn wear_weapons(&mut self, blows: Vec<(PlayerId, Struck)>) {
+        for (player, struck) in blows {
+            self.wear_weapon(player, struck);
         }
     }
 
@@ -125,7 +178,7 @@ impl Simulation {
         );
     }
 
-    fn wear_weapon(&mut self, player: PlayerId, target_defense: u32) {
+    fn wear_weapon(&mut self, player: PlayerId, struck: Struck) {
         let counted = self
             .clients
             .get(&player)
@@ -141,7 +194,8 @@ impl Simulation {
                 let equipment = state.equipment_items()?;
                 let blow = Blow {
                     both_hands: counted == CountedHands::Both,
-                    target_defense,
+                    target_defense: struck.defense,
+                    stroke: struck.stroke,
                 };
                 let wear = weapon_blow_wear(&rules.wear, catalog.durability_rules(), &equipment, blow, dice)?;
                 Ok(apply_hit(state, wear, frozen))
@@ -175,6 +229,52 @@ impl Simulation {
             .packet()
             .inspect_err(|error| warn!(%error, "cannot send the worn inventory"))
             .ok()
+    }
+
+    pub(super) fn gear_attributes(&self, player: PlayerId) -> Option<CombatAttributes> {
+        level_attributes(self.gear.get(&player)?).map(|(worn, _)| worn)
+    }
+
+    /// Recalculates what the new level changes, tells it and refills.
+    pub(super) fn reach_level(&mut self, player: PlayerId, level: u16, unspent_stat_points: u16) {
+        if let Some(death) = self.clients.get_mut(&player).and_then(|client| client.death.as_mut()) {
+            death.set_level(level);
+        }
+        let attributes = self.gear.get_mut(&player).and_then(|gear| {
+            let character = Arc::make_mut(&mut gear.character);
+            character.level = level;
+            character.unspent_stat_points = unspent_stat_points;
+            gear.inventory.live.reach(stored_points(character));
+            level_attributes(gear)
+        });
+        let Some((attributes, base)) = attributes else {
+            return;
+        };
+        self.send_level(player, level_up_packet(level, unspent_stat_points, &attributes));
+        self.refit_player(player, attributes);
+        let Some(client) = self.clients.get_mut(&player) else {
+            return;
+        };
+        match client.combat.as_mut().map(|combat| combat.refill_for_level(&base)) {
+            Some(Ok(packets)) => {
+                if let Some(connection) = client.connection() {
+                    let _ = connection.outbox.push_all(packets);
+                }
+            }
+            Some(Err(error)) => warn!(%error, "cannot send the refill of a level"),
+            None => {}
+        }
+    }
+
+    fn send_level(&self, player: PlayerId, packet: Result<Packet, WriteError>) {
+        match packet {
+            Ok(packet) => {
+                if let Some(connection) = self.clients.get(&player).and_then(Client::connection) {
+                    let _ = connection.outbox.push_all(vec![packet]);
+                }
+            }
+            Err(error) => warn!(%error, "cannot send a level"),
+        }
     }
 
     // Changes the live durability, tells the player and recalculates what depends on it.

@@ -10,7 +10,7 @@ use game::{
     PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Terrain, WeaponReach, World,
 };
 
-use super::{Actor, AttackRequest, AttackRules, Attacks, Swing, resolve};
+use super::{Actor, AttackRequest, AttackRules, Attacks, Struck, Swing, resolve};
 use crate::combat::PlayerCombat;
 
 const MAP: MapNumber = MapNumber(0);
@@ -44,6 +44,8 @@ fn knight() -> CombatAttributes {
         counted_hands: CountedHands::Left,
         reach: WeaponReach::Hand,
         magic_damage: [1, 2],
+        energy: 10,
+        magic_rise: 0,
         attack_rating: 42,
         defense: 3,
         dodge: 6,
@@ -54,6 +56,7 @@ fn knight() -> CombatAttributes {
         excellent_rate: 0,
         damage_reduction: 0,
         damage_reflect: 0,
+        damage_bonus: 0,
         resistances: [0; 4],
         substitutions: Default::default(),
         max_health: 110.0,
@@ -79,6 +82,12 @@ fn rules(mode: AttackSpeedMode) -> AttackRules {
             hand: tenths(18),
             spear: tenths(22),
             bow: tenths(60),
+        },
+        skills: Default::default(),
+        area_skills: game::skills::AreaLimits {
+            window: ms(8000),
+            lists_per_cast: 5,
+            targets_per_list: 5,
         },
     }
 }
@@ -265,10 +274,12 @@ impl Duel {
             dice: &mut dice,
             attacks: &mut self.attacks,
             struck: &mut struck,
+            purse: None,
+            paid: &mut None,
         };
         resolve(&mut self.world, actor, swing, &mut facts);
         assert!(dice.0.is_empty(), "rolls left over: {:?}", dice.0);
-        (facts, struck)
+        (facts, struck.map(|struck: Struck| struck.defense))
     }
 
     /// One swing at the monster, received that long after the world started.
@@ -769,6 +780,7 @@ fn test_item((group, number): (u8, u8), level: u8) -> (ItemDefinition, ItemInsta
         max_level: 15,
         options: Default::default(),
         resistance: [0; 4],
+        skill: None,
     };
     let instance = ItemInstance {
         definition: key,

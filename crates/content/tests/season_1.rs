@@ -97,7 +97,9 @@ fn one_server_can_remove_a_starter_kit_without_changing_another_servers_kit() {
     std::fs::write(&second, "[[class]]\nkey = 'dark_knight'\nhealth = 120.0\n").unwrap();
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
     let knight = |settings: &Path| {
-        let generation = load_for_world(&folder, "repack-1.02i", Some(settings), None).expect("season settings");
+        let generation = load_for_world(&folder, "repack-1.02i", Some(settings), None)
+            .map(|server| server.generation)
+            .expect("season settings");
         generation
             .classes
             .into_iter()
@@ -117,7 +119,9 @@ fn a_server_can_put_an_item_in_the_backpack_with_its_own_level_and_durability() 
         "[[class]]\nkey = 'dark_wizard'\nstarter_items = [{ slot = 12, item = 'kris', level = 3, durability = 9, options = { luck = 1 } }]\n",
     ).unwrap();
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    let generation = load_for_world(&folder, "repack-1.02i", Some(&settings), None).expect("season settings");
+    let generation = load_for_world(&folder, "repack-1.02i", Some(&settings), None)
+        .map(|server| server.generation)
+        .expect("season settings");
     let wizard = generation
         .classes
         .iter()
@@ -158,6 +162,7 @@ fn a_server_cannot_configure_invalid_starter_slots() {
         )
         .unwrap();
         let error = load_for_world(&folder, "repack-1.02i", Some(&settings), None)
+            .map(|server| server.generation)
             .expect_err("invalid settings")
             .to_string();
         assert!(error.contains("world.toml:3:") && error.contains(reason), "{error}");
@@ -197,7 +202,7 @@ fn a_magic_gladiator_needs_a_character_of_level_220() {
 
 fn load_season() -> Generation {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    match load_for_world(&folder, "repack-1.02i", None, None) {
+    match load_for_world(&folder, "repack-1.02i", None, None).map(|server| server.generation) {
         Ok(generation) => generation,
         Err(error) => panic!("{error}"),
     }
@@ -215,7 +220,7 @@ fn the_dark_lords_health_and_mana_match_the_gameserver_example() {
 }
 
 #[test]
-fn the_dark_lord_grows_with_its_own_rates_and_uses_command_for_bp() {
+fn the_dark_lord_grows_with_its_own_rates_and_command_adds_no_bp() {
     let generation = load_season();
     let class = generation
         .classes
@@ -224,7 +229,7 @@ fn the_dark_lord_grows_with_its_own_rates_and_uses_command_for_bp() {
         .unwrap();
     assert_eq!([class.health_per_level, class.mana_per_level], [1.5, 1.0]);
     assert_eq!([class.health_per_vitality, class.mana_per_energy], [2.0, 1.5]);
-    assert_eq!(class.bp_weights, [30, 20, 10, 15, 30]);
+    assert_eq!(class.bp_weights, [30, 20, 10, 15, 0]);
 }
 
 #[test]

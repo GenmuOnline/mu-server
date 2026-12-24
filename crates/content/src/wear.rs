@@ -5,7 +5,8 @@ use game::ClassKey;
 use game::durability::{FractionalRate, RepairRules, WearRules};
 use serde::Deserialize;
 
-use crate::{ContentError, FileError, Source};
+use crate::Reader;
+use crate::{ContentError, FileError};
 
 /// The wear and repair numbers of a generation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,8 +59,8 @@ struct RepairRecord {
 }
 
 // A generation without the file has no wear and no repair.
-pub(crate) fn load(content: &Path) -> Result<Option<WearSettings>, ContentError> {
-    let source = match Source::open(content.join("wear.toml")) {
+pub(crate) fn load(files: &mut Reader, content: &Path) -> Result<Option<WearSettings>, ContentError> {
+    let source = match files.open(content.join("wear.toml")) {
         Ok(source) => source,
         Err(ContentError(FileError::Read { source, .. })) if source.kind() == std::io::ErrorKind::NotFound => {
             return Ok(None);

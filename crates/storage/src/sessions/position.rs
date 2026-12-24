@@ -31,12 +31,43 @@ pub struct CharacterCondition {
     pub mana: f32,
 }
 
+/// The level, attributes and free points of a character, which are always written together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatPoints {
+    pub level: u16,
+    pub strength: u16,
+    pub agility: u16,
+    pub vitality: u16,
+    pub energy: u16,
+    /// Stays as stored for a class that has none.
+    pub command: u16,
+    pub unspent_stat_points: u16,
+}
+
+impl StatPoints {
+    /// In the column order of the queries.
+    fn columns(self) -> [i32; 7] {
+        [
+            self.level,
+            self.strength,
+            self.agility,
+            self.vitality,
+            self.energy,
+            self.command,
+            self.unspent_stat_points,
+        ]
+        .map(i32::from)
+    }
+}
+
 /// One revision of a character: where it is and, when known, how it is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CharacterSave {
     pub position: PositionSave,
-    /// Absent writes only the position.
+    /// Absent keeps the stored experience, health and mana.
     pub condition: Option<CharacterCondition>,
+    /// Absent keeps the stored attributes and free points.
+    pub stat_points: Option<StatPoints>,
 }
 
 impl From<PositionSave> for CharacterSave {
@@ -44,6 +75,7 @@ impl From<PositionSave> for CharacterSave {
         Self {
             position,
             condition: None,
+            stat_points: None,
         }
     }
 }
@@ -122,7 +154,7 @@ impl Database {
         self.recover_character(run, token, attempted.into()).await
     }
 
-    /// Like `recover_position`, also requiring the attempted condition.
+    /// Like `recover_position`, also requiring the attempted condition and points.
     pub async fn recover_character(
         &self,
         run: RunId,
@@ -137,10 +169,11 @@ impl Database {
         };
         // A separate statement sees the commit that released the selection lock.
         let stored = sqlx::query!(
-            "SELECT save_version, map_number, position_x, position_y, facing_direction,
-                    experience, current_health, current_mana
+            r#"SELECT save_version, map_number, position_x, position_y, facing_direction,
+                    experience, current_health, current_mana,
+                    ARRAY[level, strength, agility, vitality, energy, command, unspent_stat_points] AS "stat_points!"
              FROM characters
-             WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL",
+             WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL"#,
             attempted.character.0,
             owner.0,
         )
@@ -163,6 +196,9 @@ impl Database {
             && stored.position_x == i16::from(position.x)
             && stored.position_y == i16::from(position.y)
             && stored.facing_direction == i16::from(position.facing_direction)
+            && save
+                .stat_points
+                .is_none_or(|points| stored.stat_points == points.columns())
             && save.condition.is_none_or(|condition| {
                 condition.is_stored(stored.experience, stored.current_health, stored.current_mana)
             });
@@ -214,7 +250,7 @@ pub(crate) async fn lock_selection(
 
 fn saved_experience(condition: Option<CharacterCondition>) -> Result<Option<i64>, StorageError> {
     condition
-        .and_then(|condition| condition.experience)
+        .and_then(|value| value.experience)
         .map(i64::try_from)
         .transpose()
         .map_err(|_| StorageError::Failed("save_position: experience out of range".to_owned()))
@@ -228,18 +264,25 @@ async fn write_position(
     let CharacterSave {
         position: save,
         condition,
+        stat_points,
     } = save;
     let position = save.position;
     let experience = saved_experience(condition)?;
     let health = condition.map(|value| value.health);
     let mana = condition.map(|value| value.mana);
     let location = [position.map_number, position.x, position.y, position.facing_direction].map(i16::from);
+    let points = stat_points.map(StatPoints::columns);
     sqlx::query_scalar!(
         "UPDATE characters
          SET map_number = ($4::smallint[])[1], position_x = ($4::smallint[])[2],
              position_y = ($4::smallint[])[3], facing_direction = ($4::smallint[])[4],
              experience = COALESCE($5, experience), current_health = COALESCE($6, current_health),
-             current_mana = COALESCE($7, current_mana), save_version = save_version + 1
+             current_mana = COALESCE($7, current_mana), level = COALESCE(($8::integer[])[1], level),
+             strength = COALESCE(($8::integer[])[2], strength), agility = COALESCE(($8::integer[])[3], agility),
+             vitality = COALESCE(($8::integer[])[4], vitality), energy = COALESCE(($8::integer[])[5], energy),
+             command = COALESCE(($8::integer[])[6], command),
+             unspent_stat_points = COALESCE(($8::integer[])[7], unspent_stat_points),
+             save_version = save_version + 1
          WHERE id = $1 AND account_id = $2 AND save_version = $3 AND deleted_at IS NULL
          RETURNING save_version",
         save.character.0,
@@ -249,6 +292,7 @@ async fn write_position(
         experience,
         health,
         mana,
+        points.as_ref().map(<[i32; 7]>::as_slice),
     )
     .fetch_optional(connection)
     .await

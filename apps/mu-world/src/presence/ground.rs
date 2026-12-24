@@ -16,7 +16,9 @@ use tracing::warn;
 use super::{Link, Played, Playing, Presence, PresenceSession, SessionToken, ToWorld, database_deadline};
 use crate::character_inventory::{CharacterInventory, GroundRequestKind, item_instance};
 use crate::profile::items::{Item, inventory_bytes};
-use crate::world_thread::{GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
+use crate::world_thread::{
+    GroundDropCompletion, GroundDropLease, GroundPickupLease, LootGoods, PickupGoods, PublishedGroundItem,
+};
 
 const UNCONFIRMED: &str = "shut down before the transfer was confirmed";
 
@@ -32,6 +34,13 @@ struct ItemPlan {
     bytes: [u8; 7],
     position: ItemPosition,
     wire_slot: u8,
+}
+
+enum Prepared {
+    /// An item that already has a row moves between the floor and the character.
+    Transfer(Lease, ItemPlan, GroundOperation),
+    /// Loot, which is saved for the first time as it is picked up.
+    Loot(OperationId, GroundPickupLease, LootGoods),
 }
 
 enum Lease {
@@ -57,11 +66,11 @@ struct ConfirmedGround {
     item: Option<GroundItem>,
 }
 
-struct GroundAttempt {
-    token: SessionToken,
+pub(super) struct GroundAttempt {
+    pub(super) token: SessionToken,
     index: u16,
-    cancel: CancellationToken,
-    released: oneshot::Sender<()>,
+    pub(super) cancel: CancellationToken,
+    pub(super) released: oneshot::Sender<()>,
 }
 
 /// What became of the item a death owes the floor.
@@ -219,7 +228,7 @@ fn clear_pending(played: &Played) {
     }
 }
 
-fn invalidate_inventory(played: &Played) {
+pub(super) fn invalidate_inventory(played: &Played) {
     played
         .progress
         .stale
@@ -244,9 +253,15 @@ async fn deliver_late(link: &Link, played: &Played, flow: Flow) {
 
 impl Presence {
     async fn run_ground(&self, played: &Played, request: &Request, attempt: GroundAttempt) -> (Flow, bool) {
-        let Some((lease, plan, operation)) = self.prepare_ground(played, attempt.index, request).await else {
-            let _ = attempt.released.send(());
-            return (request.refused(), false);
+        let (lease, plan, operation) = match self.prepare_ground(played, attempt.index, request).await {
+            Some(Prepared::Transfer(lease, plan, operation)) => (lease, plan, operation),
+            Some(Prepared::Loot(id, lease, goods)) => {
+                return (self.pick_up_loot(played, (id, lease, goods), attempt).await, false);
+            }
+            None => {
+                let _ = attempt.released.send(());
+                return (request.refused(), false);
+            }
         };
         self.attempt_ground(played, &plan, &operation, (&attempt.cancel, attempt.token, false))
             .await;
@@ -292,12 +307,7 @@ impl Presence {
         }
     }
 
-    async fn prepare_ground(
-        &self,
-        played: &Played,
-        index: u16,
-        request: &Request,
-    ) -> Option<(Lease, ItemPlan, GroundOperation)> {
+    async fn prepare_ground(&self, played: &Played, index: u16, request: &Request) -> Option<Prepared> {
         let id = database_deadline(
             self.0.limits.database_timeout,
             "ground operation id",
@@ -317,7 +327,7 @@ impl Presence {
         index: u16,
         request: &DropItem,
         id: OperationId,
-    ) -> Option<(Lease, ItemPlan, GroundOperation)> {
+    ) -> Option<Prepared> {
         let plan = drop_plan(played, request.slot)?;
         let cell = Cell {
             x: request.x,
@@ -335,7 +345,7 @@ impl Presence {
             ground: location,
             transfer: GroundTransfer::Drop(plan.position),
         };
-        Some((Lease::Drop(lease), plan, operation))
+        Some(Prepared::Transfer(Lease::Drop(lease), plan, operation))
     }
 
     async fn prepare_ground_pickup(
@@ -344,13 +354,20 @@ impl Presence {
         index: u16,
         request: &PickUpItem,
         id: OperationId,
-    ) -> Option<(Lease, ItemPlan, GroundOperation)> {
+    ) -> Option<Prepared> {
         let lease = self
             .0
             .world
             .reserve_ground_pickup(played.player, index, request.index)
             .await?;
-        let Some(plan) = pickup_plan(played, ItemId::from_u128(lease.reservation.item), &lease.item) else {
+        let (item, instance) = match &lease.goods {
+            PickupGoods::Stored { id, item } => (ItemId::from_u128(*id), item),
+            PickupGoods::Loot(goods) => {
+                let goods = goods.clone();
+                return Some(Prepared::Loot(id, lease, goods));
+            }
+        };
+        let Some(plan) = pickup_plan(played, item, instance) else {
             let _ = self.0.world.finish_ground_pickup(lease.reservation, false).await;
             let _ = self.0.world.release_ground_movement(played.player, lease.movement);
             return None;
@@ -362,7 +379,7 @@ impl Presence {
             ground: location,
             transfer: GroundTransfer::PickUp(plan.position),
         };
-        Some((Lease::PickUp(lease), plan, operation))
+        Some(Prepared::Transfer(Lease::PickUp(lease), plan, operation))
     }
 
     fn ground_location(&self, map: u8, cell: Cell) -> GroundLocation {
@@ -445,7 +462,7 @@ impl Presence {
             .ok()
     }
 
-    async fn ground_retry_wait(&self) -> bool {
+    pub(super) async fn ground_retry_wait(&self) -> bool {
         tokio::select! {
             () = self.0.jobs.shutdown.cancelled() => false,
             () = tokio::time::sleep(self.0.limits.retry_interval) => true,
@@ -519,7 +536,11 @@ impl Presence {
         (request.response(plan.wire_slot, plan.bytes, applied), applied)
     }
 
-    fn replace_inventory(&self, played: &Played, inventories: Vec<storage::StoredInventory>) -> Option<bool> {
+    pub(super) fn replace_inventory(
+        &self,
+        played: &Played,
+        inventories: Vec<storage::StoredInventory>,
+    ) -> Option<bool> {
         let stored = inventories
             .into_iter()
             .find(|inventory| inventory.character == played.character.id)?;
@@ -715,7 +736,7 @@ fn slot_of(played: &Played, item: ItemId) -> Option<u8> {
         .map(|(&slot, _)| slot)
 }
 
-async fn cancellable_attempt<T>(
+pub(super) async fn cancellable_attempt<T>(
     cancel: &CancellationToken,
     attempt: impl std::future::Future<Output = T>,
 ) -> Option<T> {

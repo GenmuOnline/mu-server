@@ -10,14 +10,14 @@ use crate::world::{Player, seed};
 // Keep unrelated packet tests deterministic, with one fixed spawn away from their characters.
 pub(super) async fn quiet_population(database: &Database) {
     let catalog = database.population("season-1", None).await.unwrap().unwrap();
-    if catalog.revision == 1 {
+    if catalog.revision == 2 {
         let rows = r#"[{"id":"noria","monster":"stone_golem","map":3,"distance":5,"start":[207,133],"end":[207,133],"facing":254,"count":1}]"#;
         assert_eq!(
             database
-                .publish_population("season-1", 1, &catalog.monsters, rows)
+                .publish_population("season-1", 2, &catalog.monsters, rows)
                 .await
                 .unwrap(),
-            Some(2)
+            Some(3)
         );
     }
 }
@@ -93,10 +93,12 @@ fn inspect_area(world: &mut game::World, map: game::MapNumber, cell: game::Cell)
 
 async fn repack(pool: &PgPool) -> content::Generation {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    let mut generation = content::load_for_database(&path, "repack-1.02i", None, None).unwrap();
+    let mut generation = content::load_for_database(&path, "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .unwrap();
     let catalog = database_of(pool)
         .await
-        .population("season-1", Some(1))
+        .population("season-1", None)
         .await
         .unwrap()
         .unwrap();
