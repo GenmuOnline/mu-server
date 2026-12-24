@@ -1443,8 +1443,9 @@ impl Simulation {
 
     /// Like an attack, the target is bound on arrival.
     fn queue_cast(&mut self, request: CastRequest) {
-        let queued = QueuedCast::admit(&self.world, &request);
-        self.queue_movement(request.player, Movement::Cast(queued), Some(request.player_index));
+        let (player, index) = (request.player, request.player_index);
+        let queued = QueuedCast::admit(&self.world, request);
+        self.queue_movement(player, Movement::Cast(queued), Some(index));
     }
 
     fn enter(

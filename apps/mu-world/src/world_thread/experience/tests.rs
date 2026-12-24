@@ -304,11 +304,11 @@ fn a_kill_by_a_skill_is_offered_to_the_rule_too() {
     let request = CastRequest {
         player: arena.hero,
         player_index: 1,
-        skill: 19,
+        skill: Some(falling_slash.clone()),
         target: 1,
         received: Instant::now(),
     };
-    let cast = QueuedCast::admit(&arena.sim.world, &request);
+    let cast = QueuedCast::admit(&arena.sim.world, request);
     arena
         .sim
         .pending
