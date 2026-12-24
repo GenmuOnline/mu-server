@@ -492,6 +492,9 @@ fn a_successful_reload_reports_the_file_it_read() {
     let mut generation = load_season(None);
 
     generation.reload_items(&file).unwrap();
+    let broken = folder.path().join("broken.toml");
+    std::fs::write(&broken, "not a catalog").unwrap();
+    assert!(generation.reload_items(&broken).is_err());
 
     assert_eq!(generation.items_file(), file);
 }

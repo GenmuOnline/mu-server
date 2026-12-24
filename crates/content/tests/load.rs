@@ -1174,6 +1174,9 @@ fn only_selectable_catalogs_are_offered() -> io::Result<()> {
     fs::create_dir_all(fixture.path().join("content/catalogs/.hidden"))?;
     fs::create_dir_all(fixture.path().join("content/catalogs/two words"))?;
     fs::create_dir_all(fixture.path().join("content/catalogs/empty"))?;
+    for folder in [".hidden", "two words"] {
+        add_catalog(&fixture, folder, &one_item_catalog("unreachable"))?;
+    }
     select_catalog(&fixture, "missing")?;
 
     let error = load_fixture(fixture.path()).expect_err("unknown catalog").to_string();
@@ -1192,7 +1195,41 @@ fn a_catalog_name_cannot_leave_the_catalog_folder() -> io::Result<()> {
         .to_string();
 
     assert!(
-        error.contains("generation.toml:3:") && error.contains("invalid catalog name"),
+        error.contains("generation.toml:3:")
+            && error.contains("invalid catalog name")
+            && error.contains("ASCII letter"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_chosen_catalog_without_its_item_file_is_blamed_on_the_selector() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fs::create_dir_all(fixture.path().join("content/catalogs/empty"))?;
+    select_catalog(&fixture, "empty")?;
+
+    let error = load_fixture(fixture.path()).expect_err("empty catalog").to_string();
+
+    assert!(
+        error.contains("generation.toml:3:") && error.contains("\"empty\" has no items.toml"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_catalog_folder_that_cannot_be_read_is_not_reported_as_unknown() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("content/catalogs", "a file where the folder goes")?;
+    select_catalog(&fixture, "any")?;
+
+    let error = load_fixture(fixture.path())
+        .expect_err("unreadable catalogs")
+        .to_string();
+
+    assert!(
+        error.contains("generation.toml:3:") && error.contains("catalogs") && !error.contains("unknown catalog"),
         "{error}"
     );
     Ok(())

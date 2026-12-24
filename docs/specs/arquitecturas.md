@@ -134,7 +134,7 @@ Del ítem, el núcleo sabe lo mínimo: ocupa un lugar, tiene un tamaño, un nive
 
 | Lo que trae la season | Qué se hace | Se toca el núcleo |
 |---|---|---|
-| Una espada nueva, con opciones que ya existen | se agrega al archivo de ítems y `reload` | no |
+| Una espada nueva, con opciones que ya existen | se agrega al archivo de ítems y se recarga con `Generation::reload_items`; cambiar de catálogo con la clave `catalog` pide reiniciar | no |
 | Cambian daño, precio o requisitos | se edita el archivo | no |
 | Suben o bajan los topes: nivel, mejora, gremios por alianza | son datos de la generación | no |
 | Un tipo nuevo de opción: engarces | un sistema `sockets`: qué hace, cómo se pone y cómo se saca. Se guarda como filas en `item_options` | no |
@@ -144,12 +144,18 @@ Del ítem, el núcleo sabe lo mínimo: ocupa un lugar, tiene un tamaño, un nive
 ```toml
 # content/items.toml de la generación, o content/catalogs/<catálogo>/items.toml si elige uno
 [[item]]
-group = 0
-number = 3
-name = "Katana"
-size = [1, 3]
-durability = 27
-options = ["luck", "additional", "excellent"]     # each type is provided by a system
+key = "kris"
+client = { group = 0, number = 0 }
+size = [1, 2]
+durability = 20
+base_level = 6
+requirements = { strength = 39, agility = 39 }
+equip = "one_hand"
+classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
+weapon = { damage = [6, 11], attack_speed = 50 }
+max_level = 13
+options = ["luck", "additional", "excellent"]
+drops = true
 ```
 
 OpenMU se quedó corto también acá: `SocketCount`, `PetExperience` y `ExpiresAt` son columnas fijas de **todos** los ítems (`DataModel/Entities/Item.cs`), también en las versiones que no los tienen. Acá, lo que es de un sistema se guarda con ese sistema.
