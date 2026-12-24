@@ -117,12 +117,16 @@ fn experience_packets(fact: &Fact) -> Vec<Result<Packet, WriteError>> {
     else {
         return Vec::new();
     };
-    let gained = ExperienceGained {
+    vec![experience_notice(monster, experience, u64::from(finishing_damage))]
+}
+
+fn experience_notice(monster: u16, experience: u64, damage: u64) -> Result<Packet, WriteError> {
+    ExperienceGained {
         key: monster,
         experience: low_word(experience),
-        damage: low_word(u64::from(finishing_damage)),
-    };
-    vec![gained.write()]
+        damage: low_word(damage),
+    }
+    .write()
 }
 
 // The packet has two bytes for each amount and the original sends the low ones.
@@ -221,5 +225,35 @@ pub(crate) fn direction_byte(facing: Direction) -> u8 {
         Direction::South => 5,
         Direction::SouthWest => 6,
         Direction::West => 7,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use protocol::profiles::custom_1_02_09::game::ExperienceGained;
+
+    use super::experience_notice;
+
+    fn shown(experience: u64, damage: u64) -> (u16, u16) {
+        let packet = experience_notice(7, experience, damage).expect("a notice");
+        let notice = ExperienceGained::read(&packet)
+            .expect("readable")
+            .expect("an experience notice");
+        (notice.experience, notice.damage)
+    }
+
+    #[test]
+    fn the_notice_keeps_only_the_low_word_of_the_experience() {
+        // F57: the original sends the low 16 bits, so 65 536 travels as 0 and 65 537 as 1.
+        assert_eq!(shown(65_535, 0).0, 65_535);
+        assert_eq!(shown(65_536, 0).0, 0);
+        assert_eq!(shown(65_537, 0).0, 1);
+        assert_eq!(shown(87_500, 0).0, 21_964);
+        assert_eq!(shown(250_000, 0).0, 53_392);
+    }
+
+    #[test]
+    fn the_notice_keeps_only_the_low_word_of_the_damage() {
+        assert_eq!(shown(1, 65_537).1, 1);
     }
 }
