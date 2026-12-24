@@ -191,9 +191,13 @@ fn assert_paid_before_the_level_and_refilled_after(packets: &[Packet], max_mana:
     // Counted from the first echo, past whatever the entry still had to tell.
     let cast = before.iter().position(|packet| packet.code() == 0x19).expect("an echo");
     let paid = mana_told(&before[cast..]);
-    // A blow that misses is paid too, so one of the five casts is not always enough.
-    assert!((1..=5).contains(&paid.len()), "{paid:?}");
-    assert!(paid.iter().copied().eq((0..50).rev().take(paid.len())), "{paid:?}");
+    // Every accepted cast is echoed and paid, even one that misses, so one of the five is not always enough.
+    let echoes = before.iter().filter(|packet| packet.code() == 0x19).count();
+    assert!((1..=5).contains(&echoes), "{echoes} echoes");
+    assert!(
+        paid.iter().copied().eq((0..50).rev().take(echoes)),
+        "{echoes} echoes, {paid:?}"
+    );
     assert_eq!(mana_told(after), [max_mana]);
 }
 
@@ -229,7 +233,6 @@ async fn a_kill_by_a_skill_raises_one_level_that_is_saved_and_keeps_the_skill(po
     assert_eq!(levels, [(2, 4002)]);
     assert_paid_before_the_level_and_refilled_after(&before, 4002);
     assert!(gained.experience > 0 && gained.damage > 0, "{gained:?}");
-    assert!(before.iter().any(|packet| packet.code() == 0x19), "{before:?}");
     wizard
         .client
         .expect_none_of(&[0x16, 0xf3], Duration::from_millis(300))
