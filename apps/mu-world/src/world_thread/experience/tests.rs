@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use game::{
     Arrival, AttackReachRules, AttackSpeedMode, AttackSpeedRules, Attribute, Cell, ClassKey, CombatAttributes,
-    CountedHands, Dice, Direction, ExperienceWaiting, LevelPoints, MapNumber, MapRules, MonsterKind, PlayerId,
+    CountedHands, Dice, Direction, ExperienceWaiting, Fact, LevelPoints, MapNumber, MapRules, MonsterKind, PlayerId,
     PointTier, ProgressionRules, Spawn, SpawnFacing, Terrain, WeaponReach, World,
 };
 use protocol::TextEncoding;
@@ -471,6 +471,40 @@ fn a_worker_lost_with_the_kill_leaves_it_to_the_deadline() {
     assert_eq!(counts(&arena), (0, 1, 0));
 }
 
+/// Its first roll ends the worker's thread, as any fault inside the worker would.
+struct Breaks;
+
+impl Dice for Breaks {
+    fn roll(&mut self, _sides: NonZeroU32) -> u32 {
+        panic!("the die broke");
+    }
+}
+
+#[test]
+fn a_worker_that_died_on_a_kill_closes_the_next_one_at_once_and_leaves_that_one_to_the_deadline() {
+    let rolling = "local member = kill.contributions[1]
+         local roll = kill:roll_for(member.recipient)
+         return { shares = { { recipient = member.recipient, base_experience = 24 } } }";
+    let rule = custom("rolling", rolling, &budget(4)).expect("registers");
+    let experience = Experience::start(Arc::new(rule), &budget(4), Box::new(Breaks)).expect("a worker");
+    let mut arena = arena(experience);
+
+    arena.kill(1, 1_000);
+    let patience = Instant::now() + Duration::from_secs(20);
+    while !arena.sim.experience.as_ref().expect("experience").jobs.is_closed() {
+        assert!(Instant::now() < patience, "the worker never stopped");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    arena.kill(2, 1_050);
+    assert_eq!(counts(&arena), (0, 1, 0));
+    assert_eq!(steps(&arena), [Step::Sent, Step::WorkerStopped]);
+
+    arena.turn(1_200);
+    arena.turn(1_250);
+    assert_eq!(counts(&arena), (0, 2, 0));
+    assert_eq!(steps(&arena), [Step::Sent, Step::WorkerStopped, Step::Expired]);
+}
+
 #[test]
 fn the_deadline_wins_over_replies_in_the_same_turn() {
     let (mut arena, mut worker) = held(fixed_rule("late"), 1);
@@ -486,6 +520,25 @@ fn the_deadline_wins_over_replies_in_the_same_turn() {
     arena.turn(1_250);
 
     assert_eq!(counts(&arena), (0, 1, 1));
+}
+
+#[test]
+fn a_reply_that_reaches_the_world_after_its_deadline_counts_one_expiry() {
+    let (mut arena, mut worker) = held(fixed_rule("accepted-late"), 1);
+    arena.kill(1, 1_000);
+    let reply = worker.evaluate_next();
+
+    let mut facts = Vec::new();
+    let Simulation { experience, world, .. } = &mut arena.sim;
+    let experience = experience.as_mut().expect("experience");
+    experience.accept(reply, world, Duration::from_millis(1_200), &mut facts);
+
+    assert_eq!(
+        (experience.stats.proposals, experience.stats.without_experience),
+        (1, 1)
+    );
+    let expired = facts.iter().filter(|fact| matches!(fact, Fact::ExperienceExpired(_)));
+    assert_eq!(expired.count(), 1);
 }
 
 #[test]
@@ -549,6 +602,24 @@ fn an_accepted_proposal_adds_to_the_experience_of_the_character() {
 
     let combat = arena.sim.clients[&arena.hero].combat.as_ref().expect("combat");
     assert_eq!(combat.experience(), Some(24));
+}
+
+#[test]
+fn a_level_reached_without_worn_gear_is_kept_for_the_save() {
+    let body = "local member = kill.contributions[1]
+         return { shares = { { recipient = member.recipient, base_experience = 100000 } } }";
+    let rule = custom("without-gear", body, &budget(1)).expect("registers");
+    let (mut arena, mut worker) = held(rule, 1);
+    assert!(arena.sim.gear.is_empty(), "the arena tracks no gear");
+
+    arena.kill(1, 1_000);
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(1_050);
+
+    let combat = arena.sim.clients[&arena.hero].combat.as_ref().expect("combat");
+    let progress = combat.progress().expect("progress");
+    assert_eq!((progress.level, progress.unspent_stat_points), (8, 5));
 }
 
 #[test]

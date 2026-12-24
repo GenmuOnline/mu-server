@@ -190,8 +190,7 @@ impl Experience {
             Ok(settlement) => {
                 debug!(kill = ?pending.kill.id, left = settlement.left.len(), "experience granted");
             }
-            // Its fact counts it.
-            Err(ExperienceError::Expired(_)) => {}
+            Err(ExperienceError::Expired(_)) => self.close(&pending.kill, &Cause::Expired),
             Err(error) => self.close(&pending.kill, &error.into()),
         }
     }
