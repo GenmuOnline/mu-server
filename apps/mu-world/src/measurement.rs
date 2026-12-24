@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use game::{
@@ -31,6 +31,19 @@ impl Dice for Lowest {
     fn roll(&mut self, _sides: NonZeroU32) -> u32 {
         0
     }
+}
+
+/// A folder that did not exist before this call, so that removing it takes nothing else.
+pub fn new_folder(root: &Path, name: &str) -> std::io::Result<PathBuf> {
+    for attempt in 0..100 {
+        let folder = root.join(format!("{name}-{}-{attempt}", std::process::id()));
+        match std::fs::create_dir(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
 /// A compiled and validated rule.
@@ -206,5 +219,27 @@ fn bull_fighter() -> MonsterKind {
         max_item_level: 5,
         skill: 0,
         resistances: [0; 4],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::new_folder;
+
+    #[test]
+    fn a_folder_left_behind_is_never_reused() {
+        let root = std::env::temp_dir();
+        let left = new_folder(&root, "mu-measurement-test").expect("a folder");
+        std::fs::write(left.join("witness"), "kept").expect("a file");
+
+        let next = new_folder(&root, "mu-measurement-test").expect("another folder");
+
+        assert_ne!(next, left);
+        std::fs::remove_dir_all(&next).expect("remove its own");
+        assert_eq!(
+            std::fs::read_to_string(left.join("witness")).expect("still there"),
+            "kept"
+        );
+        std::fs::remove_dir_all(&left).expect("clean up");
     }
 }
