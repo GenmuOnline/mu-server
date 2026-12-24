@@ -257,12 +257,8 @@ impl Presence {
             return Spend::Lost;
         };
         match receipt {
-            InventoryReconciliation::NotCommitted => {
-                if let Ok(mut state) = played.inventory.state.lock() {
-                    release(&mut state.pending, operation.id);
-                }
-                Spend::Refused
-            }
+            // A purged receipt looks the same as a write that never committed.
+            InventoryReconciliation::NotCommitted => self.settle_unapplied(played).await,
             InventoryReconciliation::IdConflict => Spend::Lost,
             InventoryReconciliation::Resolved { outcome, .. } => {
                 self.settle_spend(played, operation.id, unit, &outcome).await
@@ -279,7 +275,12 @@ impl Presence {
                 .is_ok_and(|mut state| take_unit(&mut state, id, unit).is_some());
             return if taken { Spend::Spent } else { Spend::Lost };
         }
-        // A refusal can mean that memory fell behind, so the stored inventory decides.
+        // A refusal can mean that memory fell behind.
+        self.settle_unapplied(played).await
+    }
+
+    /// The stored inventory decides whether the unit is still there.
+    async fn settle_unapplied(&self, played: &Played) -> Spend {
         match self.reconcile_inventory(played).await {
             Some(Resolution::Unchanged) => Spend::Refused,
             Some(Resolution::Applied | Resolution::Reloaded) | None => Spend::Lost,

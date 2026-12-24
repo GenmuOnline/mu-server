@@ -5,7 +5,7 @@ use tokio::sync::oneshot;
 use super::reconcile::wait_for_session_lock;
 use super::reentry::reservation;
 use super::wire::Wire;
-use super::{WAIT, example, login, receive, send, start, start_with_config};
+use super::{Server, WAIT, example, login, receive, send, start, start_with_config};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -212,6 +212,153 @@ async fn a_return_in_grace_lists_a_skill_saved_by_a_use_that_memory_could_not_re
     use_scroll(&mut returned).await?;
     assert_eq!(answer(&mut returned).await[2..4], [0x26, 0xfd]);
     assert_eq!(counts(&pool).await?, (0, 1));
+
+    drop(returned);
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn saved_places(pool: &PgPool) -> Result<Vec<(String, i16)>, sqlx::Error> {
+    sqlx::query_as("SELECT skill_key, position FROM character_skills ORDER BY position")
+        .fetch_all(pool)
+        .await
+}
+
+/// Empties the list in the world, so that a lesson aims at the place the saved Energy Ball holds.
+async fn forget_listed_skills(server: &Server) -> TestResult {
+    let (player, _, _) = server
+        .presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("no player")?;
+    assert!(server.presence.replace_skills_for_test(player, &[]).await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_lesson_refused_by_a_taken_place_reads_the_list_again_and_the_next_use_learns(pool: PgPool) -> TestResult {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut client = student(&pool, address).await?;
+    forget_listed_skills(&server).await?;
+
+    use_scroll(&mut client).await?;
+    assert_eq!(answer(&mut client).await[2..4], [0x26, 0xfd]);
+    assert_eq!(counts(&pool).await?, (1, 0));
+
+    use_scroll(&mut client).await?;
+    assert_eq!(answer(&mut client).await[2..4], [0x28, FIRST_CELL]);
+    assert_eq!(
+        saved_places(&pool).await?,
+        [("energy_ball".to_owned(), 0), ("fire_ball".to_owned(), 1)]
+    );
+
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_refused_lesson_whose_list_cannot_be_read_ends_the_connection_until_the_return(pool: PgPool) -> TestResult {
+    let (server, simulation, address, account) = start(pool.clone(), 65_536).await?;
+    let mut client = student(&pool, address).await?;
+    forget_listed_skills(&server).await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION hide_skills() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN ALTER TABLE character_skills RENAME TO hidden_skills; RETURN NEW; END $$;
+         CREATE TRIGGER hide_skills BEFORE INSERT ON applied_operations
+             FOR EACH ROW EXECUTE FUNCTION hide_skills();",
+    )
+    .execute(&pool)
+    .await?;
+
+    use_scroll(&mut client).await?;
+    reservation(&server, account).await;
+    sqlx::raw_sql(
+        "ALTER TABLE hidden_skills RENAME TO character_skills; DROP TRIGGER hide_skills ON applied_operations",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(counts(&pool).await?, (1, 0));
+
+    let mut returned = login(address, "Player", 1).await;
+    send(&mut returned, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
+    assert_eq!(skill_list(&mut returned).await, [0xc1, 8, 0xf3, 0x11, 1, 0, 17, 1]);
+    use_scroll(&mut returned).await?;
+    assert_eq!(answer(&mut returned).await[2..4], [0x28, FIRST_CELL]);
+    assert_eq!(counts(&pool).await?, (0, 1));
+
+    drop(returned);
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn skill_list(client: &mut Wire) -> Vec<u8> {
+    loop {
+        let packet = receive(client).await;
+        if packet.as_bytes()[2..4] == [0xf3, 0x11] {
+            return packet.as_bytes().to_vec();
+        }
+    }
+}
+
+/// Waits until something queues behind the commit that `blocker` is holding.
+async fn wait_for_a_second_waiter(pool: &PgPool, blocker: i32) -> TestResult {
+    let queued = "SELECT EXISTS (
+                      SELECT FROM pg_stat_activity AS waiting, unnest(pg_blocking_pids(waiting.pid)) AS holder
+                      WHERE $1 = ANY(pg_blocking_pids(holder)))";
+    tokio::time::timeout(WAIT, async {
+        while !sqlx::query_scalar::<_, bool>(queued)
+            .bind(blocker)
+            .fetch_one(pool)
+            .await?
+        {
+            tokio::task::yield_now().await;
+        }
+        Ok::<(), sqlx::Error>(())
+    })
+    .await??;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_lesson_saved_without_a_receipt_is_not_answered_as_refused(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.database.acquire_seconds = std::num::NonZeroU64::MIN;
+    let (server, simulation, address, account) = start_with_config(pool.clone(), 65_536, config).await?;
+    let mut client = student(&pool, address).await?;
+    // The commit outlasts the deadline and lands with its receipt already purged.
+    sqlx::raw_sql(
+        "CREATE FUNCTION purge_at_commit() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN PERFORM set_config('lock_timeout', '0', true); PERFORM pg_advisory_xact_lock(7);
+                DELETE FROM item_history_entries WHERE operation_id = NEW.id;
+                DELETE FROM applied_operations WHERE id = NEW.id; RETURN NEW; END $$;
+         CREATE CONSTRAINT TRIGGER purge_at_commit AFTER INSERT ON applied_operations
+             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION purge_at_commit();",
+    )
+    .execute(&pool)
+    .await?;
+    let mut lock = pool.begin().await?;
+    let blocker = sqlx::query_scalar("SELECT pg_backend_pid() FROM pg_advisory_xact_lock(7)")
+        .fetch_one(&mut *lock)
+        .await?;
+
+    use_scroll(&mut client).await?;
+    wait_for_a_second_waiter(&pool, blocker).await?;
+    lock.commit().await?;
+    reservation(&server, account).await;
+    assert_eq!(counts(&pool).await?, (0, 1));
+
+    let mut returned = login(address, "Player", 1).await;
+    send(&mut returned, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
+    assert_eq!(
+        skill_list(&mut returned).await,
+        [0xc1, 11, 0xf3, 0x11, 2, 0, 17, 1, 1, 4, 4]
+    );
 
     drop(returned);
     drop(client);
