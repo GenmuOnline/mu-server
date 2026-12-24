@@ -361,6 +361,12 @@ async fn a_saved_skill_survives_a_new_client_number(pool: PgPool) {
     enter(&mut player, "Tester").await;
     drop(player);
     stop(&mut running);
+    // A place and level no recovery would pick, so a row written again cannot pass.
+    let moved = sqlx::query("UPDATE character_skills SET position = 7, level = 13 WHERE skill_key = 'energy_ball'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(moved.rows_affected(), 1);
 
     let generation = Generation::copy("renumbered-skill");
     generation.write("content/skills.toml", &SKILLS.replace("number = 17 ", "number = 90 "));
@@ -368,8 +374,13 @@ async fn a_saved_skill_survives_a_new_client_number(pool: PgPool) {
     let mut returning = Player::login(&running, "Player", false).await;
     let entry = enter(&mut returning, "Tester").await;
 
-    assert_eq!(entry.list.as_bytes(), [0xc1, 8, 0xf3, 0x11, 1, 0, 90, 2]);
-    assert_eq!(saved_skills(&pool).await, [(0, "energy_ball".to_owned())]);
+    // The last byte carries the level above the number's low three bits.
+    assert_eq!(entry.list.as_bytes(), [0xc1, 8, 0xf3, 0x11, 1, 7, 90, 0x6a]);
+    let saved: Vec<(i16, String, i16)> = sqlx::query_as("SELECT position, skill_key, level FROM character_skills")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(saved, [(7, "energy_ball".to_owned(), 13)]);
 }
 
 #[sqlx::test]
