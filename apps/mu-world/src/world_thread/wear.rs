@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use content::WearSettings;
 use game::durability::{Blow, HitWear, HitWearError, WearRules, armor_blow_wear, weapon_blow_wear};
+use game::experience::Progress;
 use game::items::CatalogError;
-use game::{CombatAttributes, CountedHands, Dice, PlayerId};
+use game::{CombatAttributes, CountedHands, Dice, PlayerId, Stats};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::LevelUp;
@@ -14,6 +15,7 @@ use runtime::Outbox;
 use storage::StoredCharacter;
 use tracing::warn;
 
+use super::stats::stored_points;
 use super::{Attachment, Client, Simulation};
 use crate::character_inventory::{CharacterInventory, SharedInventory};
 use crate::combat::{ag_word, resource_word};
@@ -117,8 +119,27 @@ fn announce(outbox: &Outbox, lost: &[(u8, u8)]) {
 impl Simulation {
     pub(super) fn track_gear(&mut self, player: PlayerId, gear: GearTracking) {
         if self.clients.contains_key(&player) {
+            self.record_attributes(player, &gear.character, gear.inventory.takes_command);
             self.gear.insert(player, gear);
         }
+    }
+
+    /// What the rules of free points read, taken from the stored character.
+    fn record_attributes(&mut self, player: PlayerId, character: &StoredCharacter, takes_command: bool) {
+        let progress = Progress {
+            level: character.level,
+            experience: character.experience,
+            unspent_stat_points: character.unspent_stat_points,
+        };
+        self.world.set_progress(player, progress);
+        let stats = Stats {
+            strength: character.strength,
+            agility: character.agility,
+            vitality: character.vitality,
+            energy: character.energy,
+            command: takes_command.then_some(character.command),
+        };
+        self.world.set_stats(player, stats);
     }
 
     pub(super) fn wear_due_gear(&mut self) {
@@ -221,7 +242,7 @@ impl Simulation {
             let character = Arc::make_mut(&mut gear.character);
             character.level = level;
             character.unspent_stat_points = unspent_stat_points;
-            gear.inventory.live.reach(level, unspent_stat_points);
+            gear.inventory.live.reach(stored_points(character));
             level_attributes(gear)
         });
         let Some((attributes, base)) = attributes else {

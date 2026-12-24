@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once, Weak};
 use std::time::Duration;
 
@@ -29,6 +30,16 @@ pub(super) struct Progress {
     pub(super) checkpoint: Mutex<Checkpoint>,
     pub(super) stopped: CancellationToken,
     pub(super) stale: Once,
+    /// A milestone writer already waits for the checkpoint.
+    pub(super) milestone_queued: AtomicBool,
+    /// A write found the selection lost: nothing more is spent until ownership is confirmed.
+    pub(super) disowned: AtomicBool,
+}
+
+impl Progress {
+    pub(super) fn may_spend(&self) -> bool {
+        !self.stopped.is_cancelled() && !self.stale.is_completed() && !self.disowned.load(Ordering::Acquire)
+    }
 }
 
 impl Drop for Progress {
@@ -43,14 +54,21 @@ pub(super) struct Checkpoint {
     condition: Option<CharacterCondition>,
     pub(super) uncertain: Option<CharacterSave>,
     pub(super) gear: Option<GearAttempt>,
+    /// Level and points are read from here at each write, so none is ever older than a stored one.
+    pub(super) live: Arc<LiveCharacter>,
     exit: exit::ExitState,
 }
 
 impl Checkpoint {
     /// A confirmed write of everything in `save`; what it left out stays as stored.
-    fn confirm(&mut self, version: SaveVersion, save: CharacterSave) {
+    pub(super) fn confirm(&mut self, version: SaveVersion, save: CharacterSave) {
         self.condition = save.condition.or(self.condition);
+        self.live.confirm(save.stat_points);
         self.moved(version, save.position.position);
+    }
+
+    pub(super) fn position(&self) -> CharacterPosition {
+        self.position
     }
 
     /// A confirmed write that changed only where the character is.
@@ -62,6 +80,7 @@ impl Checkpoint {
 
     fn holds(&self, save: CharacterSave) -> bool {
         self.position == save.position.position
+            && save.stat_points.is_none()
             && save.condition.is_none_or(|condition| self.condition == Some(condition))
     }
 }
@@ -78,7 +97,6 @@ fn stored_condition(character: &StoredCharacter) -> CharacterCondition {
         experience: Some(character.experience),
         health: character.current_health,
         mana: character.current_mana,
-        level_up: None,
     }
 }
 
@@ -139,10 +157,13 @@ impl PresenceSession {
                 condition: Some(stored_condition(character)),
                 uncertain: None,
                 gear: None,
+                live: Arc::clone(&inventory.live),
                 exit: exit::ExitState::default(),
             }),
             stopped: stopped.clone(),
             stale: Once::new(),
+            milestone_queued: AtomicBool::new(false),
+            disowned: AtomicBool::new(false),
         });
         let account = Arc::downgrade(&self.account);
         let presence = self.presence.clone();
@@ -438,10 +459,9 @@ impl Presence {
         if let Some(refusal) = wear.refusal() {
             return Ok(Some(refusal));
         }
-        // The player may have finished leaving while recovery waited for the session lock.
-        if periodic && played.progress.stopped.is_cancelled() {
+        let Some(sample) = self.latest_sample(played, sample, periodic, &mut checkpoint).await else {
             return Ok(None);
-        }
+        };
         let save = CharacterSave {
             position: PositionSave {
                 character: played.character.id,
@@ -449,6 +469,7 @@ impl Presence {
                 position: sample.position,
             },
             condition: played.storable(sample.condition, periodic),
+            stat_points: checkpoint.live.unsaved(),
         };
         let result = if periodic && checkpoint.holds(save) {
             if pending.is_some() || matches!(timing.idle, IdlePosition::Skip) {
@@ -466,6 +487,22 @@ impl Presence {
             played.stale_position();
         }
         Ok(Some(result))
+    }
+
+    /// `None` for a periodic write whose character finished leaving while it waited.
+    async fn latest_sample(
+        &self,
+        played: &Played,
+        taken: Sample,
+        periodic: bool,
+        checkpoint: &mut Checkpoint,
+    ) -> Option<Sample> {
+        if periodic {
+            return (!played.progress.stopped.is_cancelled()).then_some(taken);
+        }
+        // The session is still open, so what was granted while the exit settled belongs to this write.
+        let later = self.snapshot(played, false).await;
+        Some(checkpoint.exit.freeze(later).unwrap_or(taken))
     }
 
     /// Settles a write of unknown outcome; a result means no further write may follow.

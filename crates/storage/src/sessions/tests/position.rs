@@ -10,6 +10,7 @@ use crate::{
 
 mod condition;
 mod paid;
+mod stat_points;
 
 const EAST: CharacterPosition = CharacterPosition {
     map_number: 0,

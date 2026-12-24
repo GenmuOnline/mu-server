@@ -10,6 +10,7 @@ use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession, V
 use crate::registry::Presence as RegistryPresence;
 use crate::vault_command::{self, VaultCommand};
 use crate::vault_fee::VaultFees;
+use crate::world_thread::stats::refused_stat;
 use crate::world_thread::{ConnectionIdentity, WorldHandle};
 use protocol::profiles::custom_1_02_09::game::Notice;
 use std::collections::BTreeMap;
@@ -20,6 +21,7 @@ use storage::Database;
 use tokio::sync::watch;
 use tokio_util::task::AbortOnDropHandle;
 
+use ::game::Stat;
 use protocol::profiles::custom_1_02_09::game::{self, ClientMessage, Hello, LoginResult};
 use protocol::{Kind, Packet, TextEncoding};
 use runtime::{CloseReason, Flow, Outbox, Session};
@@ -419,6 +421,7 @@ impl GameSession {
             | ClientMessage::SellItem(_)
             | ClientMessage::UseItem(_)
             | ClientMessage::RepairItem(_)) => self.item_request(message).await,
+            ClientMessage::AddStatPoint(request) => self.add_stat_point(request).await,
             message @ (ClientMessage::TradeInvite(_)
             | ClientMessage::TradeAnswer(_)
             | ClientMessage::TradeCancel(_)
@@ -765,6 +768,17 @@ impl GameSession {
         let _request = presence.handling_character_request();
         let open = self.services.presence.economy_open() && self.exit.deadline().is_none();
         presence.repair_request(request, slot.index(), open).await
+    }
+
+    async fn add_stat_point(&self, request: game::AddStatPoint) -> Flow {
+        let (State::LoggedIn(presence, _, Some(_)), Some(slot)) = (&self.state, &self.slot) else {
+            return refused_stat();
+        };
+        let _request = presence.handling_character_request();
+        match Stat::from_code(request.stat) {
+            Some(stat) if self.exit.deadline().is_none() => presence.add_stat_point(stat, slot.index()).await,
+            _ => refused_stat(),
+        }
     }
 
     async fn item_request(&self, message: ClientMessage) -> Flow {

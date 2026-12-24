@@ -183,19 +183,3 @@ fn a_level_refills_life_and_mana_to_the_new_base_but_never_revives() {
     assert_eq!((hurt.life(), hurt.mana()), (120.0, 25.0));
     assert_eq!((fallen.life(), fallen.mana()), (0.0, 1.0));
 }
-
-#[test]
-fn a_save_carries_the_level_only_once_one_was_reached() {
-    let mut combat = PlayerCombat::entering(knight(), 110.0, 20.0)
-        .with_experience(40)
-        .with_stat_points(3);
-    assert_eq!(combat.condition().level_up, None);
-
-    let mut progress = combat.progress().expect("loaded experience");
-    (progress.level, progress.experience, progress.unspent_stat_points) = (2, 100, 8);
-    combat.set_progress(progress);
-
-    let reached = combat.condition().level_up.expect("a level to store");
-    assert_eq!((reached.level, reached.unspent_stat_points), (2, 8));
-    assert_eq!((combat.level(), combat.experience()), (2, Some(100)));
-}

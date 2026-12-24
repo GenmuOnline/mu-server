@@ -10,6 +10,7 @@ mod experience;
 mod hunting;
 mod kills;
 mod monsters;
+mod stats;
 mod viewport;
 mod wandering;
 
@@ -21,6 +22,7 @@ pub use experience::{ExperienceAnswer, ExperienceWaiting, Settlement};
 pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
+pub use stats::{Stat, StatAdded, StatRefusal, Stats};
 use viewport::{Subject, Viewport};
 
 /// Identifies a map within the world.
@@ -146,6 +148,7 @@ pub struct World {
     kill_rates: KillRates,
     confirmed_kills: u64,
     experience: Option<experience::Ledger>,
+    maximum_stat_value: Option<u16>,
 }
 
 impl World {
@@ -172,6 +175,7 @@ impl World {
             kill_rates: KillRates::NEUTRAL,
             confirmed_kills: 0,
             experience: None,
+            maximum_stat_value: None,
         }
     }
 
@@ -270,6 +274,7 @@ impl World {
                 game_master: false,
                 last_swing: None,
                 progress: None,
+                stats: None,
             },
             facts,
         );
@@ -540,6 +545,7 @@ struct Player {
     fallen: bool,
     game_master: bool,
     progress: Option<crate::experience::Progress>,
+    stats: Option<Stats>,
 }
 
 struct Map {

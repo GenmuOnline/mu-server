@@ -5,18 +5,18 @@ use protocol::Packet;
 use protocol::TextEncoding;
 use protocol::profiles::Secret;
 use protocol::profiles::custom_1_02_09::game::{
-    ActionRequest, ActionShown, Attack, AttackResult, BuyItem, BuyItemResult, CharacterList, CharacterListCharacter,
-    CharacterListRequest, ClientMessage, ClientSettings, CloseRequest, CloseResult, CloseShop, CloseVault,
-    ContainerItems, ContainerItemsItem, CreateCharacter, CreateCharacterResult, DeleteCharacter, DeleteCharacterResult,
-    DropItem, DropItemResult, EnterWorld, EquipmentShown, ExperienceGained, GroundItemsAppear, GroundItemsAppearItem,
-    GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory, InventoryItem, ItemDurability, ItemRemoved,
-    Keepalive, LevelUp, Life, Login, LoginResult, Mana, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow,
-    NpcsAppear, NpcsAppearNpc, ObjectDied, ObjectsDisappear, ObjectsDisappearObject, PickUpItem, Ping, PingReply,
-    PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, RepairItem, RepairResult, Respawn,
-    SaveClientSettings, SelectCharacter, SellItem, SellItemResult, ShopTax, TalkToNpc, TradeAnswer, TradeAnswerResult,
-    TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove,
-    TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, UseItem, VaultClosed, VaultPinAction, VaultPinResult,
-    VaultZenRequest, VaultZenResult, Walk, read,
+    ActionRequest, ActionShown, AddStatPoint, AddStatPointResult, Attack, AttackResult, BuyItem, BuyItemResult,
+    CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage, ClientSettings, CloseRequest,
+    CloseResult, CloseShop, CloseVault, ContainerItems, ContainerItemsItem, CreateCharacter, CreateCharacterResult,
+    DeleteCharacter, DeleteCharacterResult, DropItem, DropItemResult, EnterWorld, EquipmentShown, ExperienceGained,
+    GroundItemsAppear, GroundItemsAppearItem, GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory,
+    InventoryItem, ItemDurability, ItemRemoved, Keepalive, LevelUp, Life, Login, LoginResult, Mana, MapChange,
+    MoveItem, MoveItemResult, Moved, NpcWindow, NpcsAppear, NpcsAppearNpc, ObjectDied, ObjectsDisappear,
+    ObjectsDisappearObject, PickUpItem, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState,
+    QuestStateRequest, RepairItem, RepairResult, Respawn, SaveClientSettings, SelectCharacter, SellItem,
+    SellItemResult, ShopTax, TalkToNpc, TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation,
+    TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer,
+    TradeZenResult, UseItem, VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -73,6 +73,100 @@ fn action_shown_example_1_writes_as_its_bytes() {
     assert_eq!(
         value.write().unwrap().as_bytes(),
         [0xc1, 0x07, 0x18, 0x12, 0xc0, 0x03, 0x7a]
+    );
+}
+
+#[test]
+fn add_stat_point_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x0a, 0xf3, 0x06, 0x10, 0x00, 0x00, 0x00, 0x53, 0x45]).unwrap();
+    assert_eq!(
+        AddStatPointResult::read(&packet),
+        Ok(Some(AddStatPointResult {
+            result: 16,
+            max_vitality_or_energy: 0,
+            max_ag: 17747
+        }))
+    );
+}
+
+#[test]
+fn add_stat_point_result_example_1_writes_as_its_bytes() {
+    let value = AddStatPointResult {
+        result: 16,
+        max_vitality_or_energy: 0,
+        max_ag: 17747,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x0a, 0xf3, 0x06, 0x10, 0x00, 0x00, 0x00, 0x53, 0x45]
+    );
+}
+
+#[test]
+fn add_stat_point_result_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x0a, 0xf3, 0x06, 0x11, 0x00, 0x00, 0x00, 0x52, 0x45]).unwrap();
+    assert_eq!(
+        AddStatPointResult::read(&packet),
+        Ok(Some(AddStatPointResult {
+            result: 17,
+            max_vitality_or_energy: 0,
+            max_ag: 17746
+        }))
+    );
+}
+
+#[test]
+fn add_stat_point_result_example_2_writes_as_its_bytes() {
+    let value = AddStatPointResult {
+        result: 17,
+        max_vitality_or_energy: 0,
+        max_ag: 17746,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x0a, 0xf3, 0x06, 0x11, 0x00, 0x00, 0x00, 0x52, 0x45]
+    );
+}
+
+#[test]
+fn add_stat_point_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0xf3, 0x06, 0x00]).unwrap();
+    assert_eq!(AddStatPoint::read(&packet), Ok(Some(AddStatPoint { stat: 0 })));
+}
+
+#[test]
+fn add_stat_point_example_1_writes_as_its_bytes() {
+    let value = AddStatPoint { stat: 0 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0xf3, 0x06, 0x00]);
+}
+
+#[test]
+fn add_stat_point_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc1, 0x05, 0xf3, 0x06, 0x00]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::AddStatPoint(AddStatPoint { stat: 0 })))
+    );
+}
+
+#[test]
+fn add_stat_point_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0xf3, 0x06, 0x01]).unwrap();
+    assert_eq!(AddStatPoint::read(&packet), Ok(Some(AddStatPoint { stat: 1 })));
+}
+
+#[test]
+fn add_stat_point_example_2_writes_as_its_bytes() {
+    let value = AddStatPoint { stat: 1 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0xf3, 0x06, 0x01]);
+}
+
+#[test]
+fn add_stat_point_example_2_is_found_by_its_code() {
+    let packet = packet_of(&[0xc1, 0x05, 0xf3, 0x06, 0x01]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::AddStatPoint(AddStatPoint { stat: 1 })))
     );
 }
 

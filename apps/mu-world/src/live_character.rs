@@ -4,10 +4,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use content::VipCatalog;
-use storage::{StoredCharacter, VipWindow};
+use storage::{StatPoints, StoredCharacter, VipWindow};
 use tokio::sync::Notify;
 
-/// Level, free points and VIP time of one character, which the loaded row no longer says.
+/// Level, free points and VIP time of one character; only the world thread changes level and points.
 pub(crate) struct LiveCharacter {
     state: Mutex<State>,
     /// Woken by each level, which is saved without waiting for the next periodic save.
@@ -17,6 +17,8 @@ pub(crate) struct LiveCharacter {
 struct State {
     level: u16,
     unspent_stat_points: u16,
+    /// What changed since entering and is not yet confirmed as stored.
+    unsaved: Option<StatPoints>,
     vip: Vec<Entitlement>,
 }
 
@@ -40,6 +42,7 @@ impl LiveCharacter {
             state: Mutex::new(State {
                 level: character.level,
                 unspent_stat_points: character.unspent_stat_points,
+                unsaved: None,
                 vip: entitlements(vip),
             }),
             level_reached: Notify::new(),
@@ -64,12 +67,30 @@ impl LiveCharacter {
         }
     }
 
-    pub(crate) fn reach(&self, level: u16, unspent_stat_points: u16) {
+    /// Records a spent point, which its milestone stores.
+    pub(crate) fn spend(&self, points: StatPoints) {
         let mut state = self.state();
-        state.level = level;
-        state.unspent_stat_points = unspent_stat_points;
-        drop(state);
+        state.level = points.level;
+        state.unspent_stat_points = points.unspent_stat_points;
+        state.unsaved = Some(points);
+    }
+
+    /// Records a level and wakes the save that stores it.
+    pub(crate) fn reach(&self, points: StatPoints) {
+        self.spend(points);
         self.level_reached.notify_one();
+    }
+
+    pub(crate) fn unsaved(&self) -> Option<StatPoints> {
+        self.state().unsaved
+    }
+
+    /// A change made while its predecessor was being written stays unsaved.
+    pub(crate) fn confirm(&self, written: Option<StatPoints>) {
+        let mut state = self.state();
+        if state.unsaved == written {
+            state.unsaved = None;
+        }
     }
 
     /// Replaces the grants with those read now, which include the ones given since entering.
@@ -117,6 +138,38 @@ mod tests {
             starts_in: Duration::from_secs(starts_in),
             ends_in: Duration::from_secs(ends_in),
         }
+    }
+
+    #[test]
+    fn a_save_carries_the_level_only_until_it_is_confirmed() {
+        let live = LiveCharacter {
+            state: Mutex::new(State {
+                level: 1,
+                unspent_stat_points: 3,
+                unsaved: None,
+                vip: Vec::new(),
+            }),
+            level_reached: Notify::new(),
+        };
+        assert_eq!(live.unsaved(), None);
+        let points = |level, unspent_stat_points| StatPoints {
+            level,
+            strength: 28,
+            agility: 20,
+            vitality: 25,
+            energy: 10,
+            command: 0,
+            unspent_stat_points,
+        };
+
+        live.reach(points(2, 8));
+        let written = live.unsaved();
+        live.spend(points(2, 7));
+        live.confirm(written);
+
+        assert_eq!((live.level(), live.unsaved()), (2, Some(points(2, 7))));
+        live.confirm(live.unsaved());
+        assert_eq!(live.unsaved(), None);
     }
 
     #[test]

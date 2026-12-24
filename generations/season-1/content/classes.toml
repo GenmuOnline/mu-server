@@ -117,7 +117,7 @@ health_per_level = 1.5
 mana_per_level = 1.0
 health_per_vitality = 2.0
 mana_per_energy = 1.5
-bp_weights = [30, 20, 10, 15, 30]
+bp_weights = [30, 20, 10, 15, 0]
 start_map = 0
 start_cell = { x = 133, y = 127 }
 [class.combat]

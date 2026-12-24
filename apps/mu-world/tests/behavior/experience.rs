@@ -160,6 +160,53 @@ async fn a_proposal_after_its_deadline_grants_nothing_and_is_recorded(pool: PgPo
     assert_eq!(stored(&pool).await, (1, 0, 0));
 }
 
+#[sqlx::test]
+async fn a_point_spent_after_a_level_stays_spent_through_later_saves_and_a_restart(pool: PgPool) {
+    still_monsters(&pool, 2).await;
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("UPDATE characters SET strength = 2000, agility = 2000 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut running = start(&pool, "experience-spend", "", |config| config).await;
+    let (mut knight, monsters) = enter_among(&running, 2).await;
+    hunt(&mut knight, monsters[0]).await;
+    until_experience(&mut knight).await;
+
+    spend_strength(&mut knight).await;
+    // A second death and its level must not bring the spent point back.
+    hunt(&mut knight, monsters[1]).await;
+    until_experience(&mut knight).await;
+    spend_strength(&mut knight).await;
+    drop(knight);
+    send_terminate(&running);
+    assert!(wait_for_exit(&mut running).success());
+
+    assert_eq!(grown(&pool).await, (3, 2002, 8));
+    let restarted = start(&pool, "experience-spent", "", |config| config).await;
+    let (_knight, entry, _) = enter(&restarted).await;
+    assert_eq!((entry.strength, entry.points_to_assign), (2002, 8));
+}
+
+async fn spend_strength(knight: &mut Player) {
+    knight.client.send(Packet::short(0xf3, &[6, 0]).unwrap()).await;
+    let answer = loop {
+        let packet = knight.client.receive().await;
+        if packet.code() == 0xf3 {
+            break packet;
+        }
+    };
+    assert_eq!(answer.as_bytes()[4], 0x10, "{answer:?}");
+}
+
+/// Level, strength and free points as stored.
+async fn grown(pool: &PgPool) -> (i32, i32, i32) {
+    sqlx::query_as("SELECT level, strength, unspent_stat_points FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 /// A rate so low that only the VIP bonus is worth a whole point.
 fn faint_experience(label: &str) -> Generation {
     let generation = Generation::copy(label);
