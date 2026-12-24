@@ -141,7 +141,7 @@ impl World {
             return Err(ExperienceError::Expired(kill.id));
         }
         let priced = grant(kill, answer.party, answer.proposal, answer.recipients)?;
-        self.settle(&priced, &awaited.rules, facts)
+        self.settle_grant(&priced, &awaited.rules, facts)
     }
 
     /// Closes the deaths whose time is over, with one fact for each.
@@ -155,7 +155,7 @@ impl World {
         self.experience.as_mut()?.deaths.remove(&kill)
     }
 
-    fn settle(
+    fn settle_grant(
         &mut self,
         priced: &ExperienceGrant,
         rules: &ProgressionRules,

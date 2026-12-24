@@ -407,9 +407,10 @@ impl GameSession {
 
     async fn dispatch_game_message(&mut self, message: ClientMessage) -> Flow {
         match message {
-            message @ (ClientMessage::ActionRequest(_) | ClientMessage::Walk(_) | ClientMessage::Attack(_)) => {
-                self.movement_message(message).await
-            }
+            message @ (ClientMessage::ActionRequest(_)
+            | ClientMessage::Walk(_)
+            | ClientMessage::Attack(_)
+            | ClientMessage::SkillAttack(_)) => self.movement_message(message).await,
             ClientMessage::Keepalive(_) => Flow::Reply(Vec::new()),
             ClientMessage::SelectCharacter(request) => self.enter(&request.name).await,
             ClientMessage::CloseRequest(request) => self.request_exit(request.mode),
@@ -444,6 +445,7 @@ impl GameSession {
             ClientMessage::ActionRequest(request) => self.turn(request).await,
             ClientMessage::Walk(request) => self.walk(request).await,
             ClientMessage::Attack(request) => self.attack(request).await,
+            ClientMessage::SkillAttack(request) => self.cast(request).await,
             _ => Flow::Ignore,
         }
     }
@@ -901,6 +903,21 @@ impl GameSession {
             .game
             .playing
             .attack(presence, playing, slot.index(), request)
+            .await
+    }
+
+    async fn cast(&self, request: game::SkillAttack) -> Flow {
+        // The original drops a skill once the exit countdown runs.
+        if self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        self.services
+            .game
+            .playing
+            .cast(presence, playing, slot.index(), request)
             .await
     }
 

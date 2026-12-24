@@ -197,7 +197,7 @@ Integrado a `main` con #190. La revisión publicada en la base es de P1 y P2.
 - [x] Energy Ball y Triple Shot quedan sin requisito. Fire Ball se aprende con 40 de energía desde el nivel 1.
 - [x] Quitar del catálogo el pergamino de una habilidad ya aprendida no detiene el arranque, y quien la tiene la sigue usando.
 
-Verificado en la rama `feat/skill-learning`. Del tercer punto se probó que el mundo arranca y la habilidad sigue en la lista. Lanzarla es de la tarea 22.
+Verificado en la rama `feat/skill-learning`. Del tercer punto, la tarea 21 probó que el mundo arranca y la habilidad sigue en la lista. La tarea 22 prueba que además se lanza (`casting::a_learned_fire_ball_is_still_cast_after_its_scroll_leaves_the_catalog`).
 
 ### E3. Las demás habilidades
 
@@ -210,6 +210,8 @@ Un pull request por rama. Cada una escribe sus habilidades en el formato nuevo y
 | 24 | `defense` por `grants_skill` y no por el número del escudo. `increase_critical_damage` con 300 de mando. `soul_barrier` con 408 de energía. Las cantidades de sus efectos, en la forma común. Fire Ball con la lista de clases de la 20, porque está sobre una versión anterior |
 | 25, invocaciones | El maná y la energía del cliente. `summons` por clave de monstruo y no por número de especie |
 | 25, teletransporte | 88 de energía, sin nivel. El efecto, con la forma común |
+
+La rama de la 22 ya escribe en el formato nuevo `falling_slash`, `lunge`, `uppercut`, `cyclone`, `slash` y `death_stab`, este sin daño base, con su porcentaje en la [forma común](../habilidades.md#cantidades). Ningún ítem del catálogo las da todavía, así que el arranque avisa por las seis. Como un lanzamiento todavía no gasta flechas, `bow` con `enemy` es un error al cargar. Eso no cierra la tarea 22: siguen pendientes las seis habilidades y los efectos de [más arriba](#las-ramas-en-curso), y las ramas 23 a 25.
 
 - [ ] Las pruebas de daño, área, mejoras, invocación y traslado dan las mismas cuentas, salvo en los valores de esta tabla.
 - [ ] Con las cinco integradas, `skills.toml` tiene 41 habilidades y cada número coincide con [la tabla](../habilidades.md#la-tabla-de-habilidades).

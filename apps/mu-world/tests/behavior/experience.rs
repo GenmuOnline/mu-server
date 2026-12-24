@@ -18,6 +18,7 @@ use crate::world::{OPEN_CELL, Player, seed};
 
 const ACTION: u8 = 0x78;
 const EAST: u8 = 3;
+const ENERGY_BALL: u8 = 17;
 
 /// A knight that fells a Budge Dragon with one blow, beside one that never wanders.
 pub(super) async fn seed_hunt(pool: &PgPool) {
@@ -158,6 +159,62 @@ async fn a_kill_raises_a_level_that_is_told_saved_at_once_and_kept_on_return(poo
         (entry.experience, entry.next_level_experience, entry.points_to_assign),
         (100, 440, 5)
     );
+}
+
+/// The hunting knight turned into a wizard whose Energy Ball fells the monster beside it.
+async fn seed_skill_hunt(pool: &PgPool) {
+    seed_hunt(pool).await;
+    for statement in [
+        "UPDATE characters SET class = 'dark_wizard', energy = 2000, current_mana = 10000",
+        "INSERT INTO character_skills (character_id, position, skill_key, level)
+         SELECT id, 0, 'energy_ball', 0 FROM characters WHERE name = 'Knight'",
+    ] {
+        sqlx::query(statement).execute(pool).await.unwrap();
+    }
+}
+
+#[sqlx::test]
+async fn a_kill_by_a_skill_raises_one_level_that_is_saved_and_keeps_the_skill(pool: PgPool) {
+    seed_skill_hunt(&pool).await;
+    let running = start(&pool, "experience-skill", "", |config| config).await;
+    let (mut wizard, _, [high, low]) = enter(&running).await;
+    let cast = || Packet::encrypted_short(0x19, &[ENERGY_BALL, high, low]).unwrap();
+
+    wizard
+        .client
+        .send_sequence([cast(), cast(), cast(), cast(), cast()])
+        .await;
+    let (before, gained) = until_experience(&mut wizard).await;
+
+    let levels: Vec<_> = before
+        .iter()
+        .filter_map(|packet| LevelUp::read(packet).unwrap())
+        .map(|level| level.level)
+        .collect();
+    assert_eq!(levels, [2]);
+    assert!(gained.experience > 0 && gained.damage > 0, "{gained:?}");
+    assert!(before.iter().any(|packet| packet.code() == 0x19), "{before:?}");
+    wizard
+        .client
+        .expect_none_of(&[0x16, 0xf3], Duration::from_millis(300))
+        .await;
+    let saved = tokio::time::timeout(WAIT, async {
+        while stored(&pool).await != (2, 100, 5) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(saved.is_ok(), "stored {:?}", stored(&pool).await);
+
+    drop(wizard);
+    let mut returned = Player::login(&running, "Player", false).await;
+    returned.select("Knight").await;
+    let entry = EnterWorld::read(&returned.client.receive().await).unwrap().unwrap();
+    assert_eq!((entry.experience, entry.points_to_assign), (100, 5));
+    returned.client.receive().await;
+    let skills = returned.client.receive().await;
+    assert_eq!(&skills.as_bytes()[2..5], &[0xf3, 0x11, 1]);
+    assert_eq!(skills.as_bytes()[6], ENERGY_BALL);
 }
 
 /// Quick enough for a replacement to take over from a killed world within the wait.

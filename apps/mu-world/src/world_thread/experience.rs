@@ -13,7 +13,6 @@ use tokio::sync::Semaphore;
 use tokio::sync::mpsc::{self, error::TrySendError};
 use tracing::{debug, warn};
 
-use super::delivery::Deliveries;
 use super::{Client, Simulation};
 use crate::config::MonsterExperienceLimits;
 use crate::monster_experience::{
@@ -313,7 +312,7 @@ impl Simulation {
         let mut facts = Vec::new();
         experience.settle(self.now, &mut self.world, &mut facts);
         self.keep_grants(&facts);
-        Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding).queue(&self.world, facts, None);
+        self.send_facts(facts, None);
     }
 
     /// A level is told before the experience that brought it, as the original does.

@@ -90,6 +90,8 @@ pub(super) struct Monster {
     pub(super) level: u16,
     pub(super) life: Life,
     pub(super) defender: Defender,
+    // Only the wear of a staff reads it.
+    pub(super) magic_defense: u32,
     pub(super) respawn: Duration,
     /// The spawn it returns to, shared by all its monsters.
     pub(super) spawn: Arc<Spawn>,
@@ -220,6 +222,7 @@ impl World {
             level: birth.kind.level,
             life: Life::full(birth.spawn.life(birth.kind)),
             defender: defender(birth.kind),
+            magic_defense: birth.kind.magic_defense,
             respawn: birth.spawn.respawn(birth.kind),
             spawn: Arc::clone(birth.spawn),
             ordinal: birth.ordinal,

@@ -4,6 +4,7 @@ mod learning;
 
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU16;
 
 use thiserror::Error;
 
@@ -50,15 +51,24 @@ pub enum SkillTarget {
 pub enum Element {
     /// Fire.
     Fire,
+    /// Wind.
+    Wind,
 }
 
 /// What a skill hits with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkillDamage {
     /// The caster's magic plus the skill's own damage.
     Magic {
         /// The skill's own damage.
         base: u16,
+        /// Its element, if it has one.
+        element: Option<Element>,
+    },
+    /// The weapon, multiplied.
+    Weapon {
+        /// Share of the damage left after defense.
+        percent: Quantity,
         /// Its element, if it has one.
         element: Option<Element>,
     },
@@ -84,6 +94,46 @@ pub struct SkillRequirements {
     pub energy: u16,
     /// Command.
     pub command: u16,
+}
+
+/// The terms a quantity adds up; an absent one adds nothing.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Terms {
+    /// A fixed number.
+    pub base: Option<u16>,
+    /// Energy per extra point.
+    pub energy_divisor: Option<NonZeroU16>,
+}
+
+/// A number that grows with the caster.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Quantity {
+    /// The terms of every class.
+    pub terms: Terms,
+    /// Terms a class changes.
+    pub by_class: Vec<(ClassKey, Terms)>,
+}
+
+impl Quantity {
+    /// The terms a class adds up: its own changes over the common ones.
+    pub fn terms_for(&self, class: &ClassKey) -> Terms {
+        let own = self
+            .by_class
+            .iter()
+            .find(|(changed, _)| changed == class)
+            .map_or_else(Terms::default, |&(_, terms)| terms);
+        Terms {
+            base: own.base.or(self.terms.base),
+            energy_divisor: own.energy_divisor.or(self.terms.energy_divisor),
+        }
+    }
+
+    /// What a caster of this class and energy gets.
+    pub fn of(&self, class: &ClassKey, energy: u16) -> u32 {
+        let Terms { base, energy_divisor } = self.terms_for(class);
+        let grown = energy_divisor.map_or(0, |divisor| energy / divisor);
+        u32::from(base.unwrap_or_default()) + u32::from(grown)
+    }
 }
 
 /// What a skill is, whoever holds it.
@@ -156,6 +206,11 @@ impl SkillCatalog {
     /// Finds a skill by its key.
     pub fn get(&self, key: &str) -> Option<&SkillKind> {
         self.skills.get(key)
+    }
+
+    /// Finds the skill a client means by one of its numbers.
+    pub fn by_client_number(&self, number: u8) -> Option<&SkillKind> {
+        self.skills.values().find(|skill| skill.client.number == number)
     }
 
     /// Every skill, in key order.

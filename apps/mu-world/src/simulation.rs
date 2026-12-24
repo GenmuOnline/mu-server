@@ -140,6 +140,7 @@ fn attack_rules(generation: &Generation) -> Option<AttackRules> {
     Some(AttackRules {
         speed: rules.attack_speed?,
         reach: rules.attack_reach?,
+        skills: Arc::new(generation.skills().clone()),
     })
 }
 
