@@ -124,6 +124,58 @@ fn loot_of_a_departed_owner_keeps_its_times() {
 }
 
 #[test]
+fn a_departed_owners_loot_expires_on_time() {
+    let mut world = world();
+    let (owner, other) = (enter(&mut world, "Owner"), enter(&mut world, "Other"));
+    let loot = place(&mut world, equipment(Some(owner)));
+    world.leave(owner, &mut Vec::new());
+    assert_eq!(world.expire_loot(at(159_999), &mut Vec::new()), []);
+    assert!(may_take(&mut world, other, loot, 159_999));
+    let mut facts = Vec::new();
+    assert_eq!(world.expire_loot(at(160_000), &mut facts), [loot.identity]);
+    let told = facts
+        .iter()
+        .filter(|fact| matches!(fact, Fact::GroundDisappeared { to, keys } if *to == other && keys == &[loot.key]));
+    assert_eq!(told.count(), 1);
+}
+
+#[test]
+fn a_third_party_waits_for_the_priority_and_stops_at_the_end_of_life() {
+    let mut world = world();
+    let (owner, other) = (enter(&mut world, "Owner"), enter(&mut world, "Other"));
+    let loot = place(&mut world, equipment(Some(owner)));
+    assert!(may_take(&mut world, other, loot, 159_999));
+    assert!(!may_take(&mut world, other, loot, 160_000));
+}
+
+// Public access is a claim without priority.
+#[test]
+fn public_loot_is_for_anyone_until_its_life_ends() {
+    let mut world = world();
+    let (owner, other) = (enter(&mut world, "Owner"), enter(&mut world, "Other"));
+    let claim = GroundClaim::new(Some(owner), at(100_000), Duration::ZERO, at(60_000));
+    let loot = place(&mut world, claim);
+    for now in [129_999, 130_000, 159_999] {
+        assert!(may_take(&mut world, owner, loot, now), "{now}");
+        assert!(may_take(&mut world, other, loot, now), "{now}");
+    }
+    assert!(!may_take(&mut world, owner, loot, 160_000));
+    assert!(!may_take(&mut world, other, loot, 160_000));
+}
+
+#[test]
+fn priority_as_long_as_the_life_never_opens_to_others() {
+    let mut world = world();
+    let (owner, other) = (enter(&mut world, "Owner"), enter(&mut world, "Other"));
+    let claim = GroundClaim::new(Some(owner), at(100_000), at(60_000), at(60_000));
+    let loot = place(&mut world, claim);
+    assert!(may_take(&mut world, owner, loot, 159_999));
+    assert!(!may_take(&mut world, other, loot, 159_999));
+    assert!(!may_take(&mut world, other, loot, 160_000));
+    assert!(!may_take(&mut world, owner, loot, 160_000));
+}
+
+#[test]
 fn a_reservation_outlives_the_deadline() {
     let mut world = world();
     let owner = enter(&mut world, "Owner");

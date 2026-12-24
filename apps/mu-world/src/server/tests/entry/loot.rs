@@ -44,7 +44,7 @@ async fn picked_up_zen_is_added_once(pool: PgPool) -> TestResult {
 }
 
 #[sqlx::test]
-async fn zen_times_start_when_it_appears(pool: PgPool) -> TestResult {
+async fn a_pile_lasts_thirty_seconds_on_the_floor(pool: PgPool) -> TestResult {
     let mut world = TestWorld::start(&pool, 0).await?;
     let first = world.zen(10, 0, 30).await?;
     let second = world.zen(20, 0, 30).await?;
@@ -77,6 +77,19 @@ async fn the_zen_cap_refuses_the_whole_pile_and_keeps_it(pool: PgPool) -> TestRe
     pick_up(&mut other, pile).await?;
     assert_eq!(zen(&pool, "Squire").await?, 2_000_000_000);
     drop(other);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_pile_refused_by_the_cap_still_expires_on_time(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 1_999_999_999).await?;
+    let pile = world.zen(10, 0, 30).await?;
+
+    world.clock(APPEARS * 1_000 + 29_999)?;
+    assert_eq!(world.pick_up(pile).await?, REFUSED);
+    world.expires_exactly_at(pile, APPEARS * 1_000 + 30_000).await?;
+    assert_eq!(zen(&pool, "Knight").await?, 1_999_999_999);
     world.stop().await;
     Ok(())
 }
@@ -126,6 +139,81 @@ async fn a_full_backpack_leaves_the_item_on_the_floor(pool: PgPool) -> TestResul
 
     assert_eq!(pick_up(&mut other, loot).await?[3], 12);
     drop(other);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn an_item_refused_by_a_full_backpack_still_expires_on_time(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start_carrying(&pool, 64).await?;
+    let loot = world.kris(None).await?;
+
+    world.clock(APPEARS * 1_000 + 59_999)?;
+    assert_eq!(world.pick_up(loot).await?, REFUSED);
+    world.expires_exactly_at(loot, APPEARS * 1_000 + 60_000).await?;
+    assert_eq!(krises(&pool).await?, 0);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn two_players_asking_at_once_get_one_item(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    let mut other = world.second_player(&pool, 0).await?;
+    for round in 1..=4 {
+        let loot = world.kris(None).await?;
+        let (first, second) = (request(loot)?, request(loot)?);
+        tokio::join!(send(&mut world.knight, first), send(&mut other, second));
+        let knight = receive_code(&mut world.knight, PICK_UP).await.as_bytes()[3];
+        let squire = receive_code(&mut other, PICK_UP).await.as_bytes()[3];
+
+        assert!((knight == 0xff) != (squire == 0xff), "{knight} and {squire}");
+        assert_eq!(krises(&pool).await?, round);
+    }
+    drop(other);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_reserved_drop_outlives_its_deadline_and_goes_once(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    let mut other = world.second_player(&pool, 0).await?;
+    slow_insert(&pool).await?;
+    let loot = world.kris(None).await?;
+    receive_code(&mut other, 0x20).await;
+
+    world.clock(APPEARS * 1_000 + 59_999)?;
+    send(&mut world.knight, request(loot)?).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    world.clock(APPEARS * 1_000 + 61_000)?;
+    let reserved = removals(&mut other, loot, Duration::from_secs(3)).await;
+    let asked = pick_up(&mut other, loot).await?;
+    let committed = removals(&mut other, loot, Duration::from_secs(10)).await;
+    world.clock(APPEARS * 1_000 + 62_000)?;
+    let later = removals(&mut other, loot, Duration::from_secs(1)).await;
+
+    assert_eq!((reserved, committed, later), (0, 1, 0));
+    assert_eq!(asked, REFUSED);
+    assert_eq!(krises(&pool).await?, 1);
+    drop(other);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn zen_picked_up_while_dying_is_added_before_the_death_is_charged(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 10_000).await?;
+    slow_balance(&pool).await?;
+    let pile = world.zen(500, 0, 30).await?;
+    let death = world.server.presence.active_death_for_test().await;
+
+    send(&mut world.knight, request(pile)?).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    death.die_for_test();
+
+    assert_eq!(next_balance(&pool, 10_000).await?, 10_500);
+    assert_eq!(next_balance(&pool, 10_500).await?, 10_395);
     world.stop().await;
     Ok(())
 }
@@ -242,6 +330,46 @@ async fn slow_insert(pool: &PgPool) -> Result<(), sqlx::Error> {
     .execute(pool)
     .await?;
     Ok(())
+}
+
+// The balance is written, but its commit answers long after the request.
+async fn slow_balance(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(
+        "CREATE FUNCTION slow_zen() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN PERFORM pg_sleep(8); RETURN NULL; END $$;
+         CREATE CONSTRAINT TRIGGER slow_zen AFTER UPDATE OF zen ON characters DEFERRABLE INITIALLY DEFERRED
+           FOR EACH ROW EXECUTE FUNCTION slow_zen();",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// The knight's next balance after `from`.
+async fn next_balance(pool: &PgPool, from: i64) -> TestResult<i64> {
+    let changed = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let balance = zen(pool, "Knight").await?;
+            if balance != from {
+                return Ok::<_, sqlx::Error>(balance);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    Ok(changed.await??)
+}
+
+/// How many times the removal of this drop is told during `span`.
+async fn removals(client: &mut Wire, loot: PlacedLoot, span: Duration) -> usize {
+    let end = tokio::time::Instant::now() + span;
+    let key = loot.key.to_be_bytes();
+    let mut told = 0;
+    while let Ok(Ok(Some(packet))) = tokio::time::timeout_at(end, client.next()).await {
+        if packet.code() == GONE {
+            told += packet.as_bytes()[5..].chunks(2).filter(|pair| *pair == key).count();
+        }
+    }
+    told
 }
 
 async fn zen(pool: &PgPool, name: &str) -> Result<i64, sqlx::Error> {
@@ -393,6 +521,16 @@ impl TestWorld {
     /// The seven bytes of the last drop the knight saw appear.
     fn drawn(&self) -> &[u8] {
         &self.appearance[self.appearance.len() - 7..]
+    }
+
+    /// Nothing is told before `deadline`, and one removal at it.
+    async fn expires_exactly_at(&mut self, loot: PlacedLoot, deadline: u64) -> TestResult {
+        let before = removals(&mut self.knight, loot, Duration::from_millis(500)).await;
+        self.clock(deadline)?;
+        let after = removals(&mut self.knight, loot, Duration::from_secs(1)).await;
+        assert_eq!((before, after), (0, 1));
+        assert_eq!(self.pick_up(loot).await?, REFUSED);
+        Ok(())
     }
 
     async fn pick_up(&mut self, loot: PlacedLoot) -> TestResult<Vec<u8>> {
