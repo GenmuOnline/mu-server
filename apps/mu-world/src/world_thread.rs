@@ -602,6 +602,7 @@ fn simulation(
         attacks: Attacks::new(features.attacks),
         experience: features.experience,
         experience_stats,
+        exiting: Vec::new(),
         clients: BTreeMap::new(),
         ground_items: BTreeMap::new(),
         ground_instances: BTreeMap::new(),
@@ -920,6 +921,8 @@ struct Simulation {
     attacks: Attacks,
     experience: Option<Experience>,
     experience_stats: watch::Sender<ExperienceStats>,
+    /// Exits whose final state waits for experience already owed to the leaver.
+    exiting: Vec<(PlayerId, oneshot::Sender<snapshot::SaveSnapshot>)>,
     clients: BTreeMap<PlayerId, Client>,
     ground_items: BTreeMap<u128, [u8; 7]>,
     ground_instances: BTreeMap<u128, ground::GroundInstance>,
@@ -1042,9 +1045,7 @@ impl Simulation {
                 output.game_master = game_master;
                 self.enter(arrival, output, entered, introduce);
             }
-            ToWorld::Snapshot { player, exiting, reply } => {
-                reply_if_present(reply, self.save_snapshot(player, exiting))
-            }
+            ToWorld::Snapshot { player, exiting, reply } => self.answer_snapshot(player, exiting, reply),
             other => self.handle_remaining(other),
         }
     }
@@ -1689,6 +1690,7 @@ impl Simulation {
         }
         self.count_expired_experience(&moved.expired);
         self.request_experience(moved.kills);
+        self.release_exits();
         self.forget_lost_npcs(lost_npcs);
         let finished = Instant::now();
         self.completion.send_replace((finished, Some(finished - started)));
