@@ -5,10 +5,13 @@ use std::time::Duration;
 
 use game::CombatAttributes;
 use game::recovery::{Amount, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, Surroundings, Vitals};
+use game::skills::{SkillBook, SkillCatalog, SkillKey};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{Life, Mana};
 use storage::CharacterCondition;
+
+use crate::profile::skills::{SkillPacketError, skill_addition, skill_change, skill_list};
 
 #[cfg(test)]
 mod recovery_tests;
@@ -34,6 +37,10 @@ pub struct PlayerCombat {
     base_ag: u32,
     knight: bool,
     rules: Option<Arc<RecoveryRules>>,
+    /// Learned skills and those the equipment gives.
+    skills: SkillBook,
+    /// Gives each skill the number its client knows it by.
+    catalog: Arc<SkillCatalog>,
 }
 
 /// The only copy of what the character has, with or without a running recovery clock.
@@ -58,6 +65,8 @@ impl PlayerCombat {
             base_ag: attributes.max_ag,
             knight: false,
             rules: None,
+            skills: SkillBook::new(0, Default::default()),
+            catalog: Arc::default(),
             revision: 0,
             attributes,
             experience: None,
@@ -67,6 +76,35 @@ impl PlayerCombat {
     pub(crate) fn with_experience(mut self, experience: u64) -> Self {
         self.experience = Some(experience);
         self
+    }
+
+    pub(crate) fn with_skills(mut self, skills: SkillBook, catalog: Arc<SkillCatalog>) -> Self {
+        self.skills = skills;
+        self.catalog = catalog;
+        self
+    }
+
+    /// The addition of each skill the equipment gives, sent ahead of the entry.
+    pub(crate) fn granted_skills(&self) -> Result<Vec<Packet>, SkillPacketError> {
+        let granted = self.skills.granted();
+        granted
+            .iter()
+            .map(|place| skill_addition(&self.catalog, place))
+            .collect()
+    }
+
+    /// Every skill the character has.
+    pub(crate) fn skill_list(&self) -> Result<Packet, SkillPacketError> {
+        skill_list(&self.catalog, &self.skills.listed())
+    }
+
+    /// Follows a change of equipment, given as key and level of each worn skill.
+    pub(crate) fn wear_skills(&mut self, worn: &[(SkillKey, u8)]) -> Result<Vec<Packet>, SkillPacketError> {
+        let changes = self.skills.equip(worn);
+        changes
+            .iter()
+            .map(|change| skill_change(&self.catalog, change))
+            .collect()
     }
 
     /// Experience accumulated until now.

@@ -315,6 +315,7 @@ async fn a_damaging_blow_wears_the_axe_and_moving_it_saves_the_wear(pool: PgPool
     knight.select("Knight").await;
     assert_eq!(knight.client.receive().await.code(), 0xf3);
     let inventory = knight.client.receive().await;
+    knight.client.expect_empty_skill_list().await;
     let axe: [u8; 7] = inventory.as_bytes()[7..14].try_into().unwrap();
     let monster = loop {
         let packet = knight.client.receive().await;

@@ -129,6 +129,7 @@ fn piece(group: u8, number: u8, durability: u8) -> Piece {
         ]
         .into(),
         resistance: [0; 4],
+        skill: None,
     };
     let instance = ItemInstance {
         definition: key,

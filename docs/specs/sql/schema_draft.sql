@@ -1,15 +1,6 @@
 -- Draft schema for PostgreSQL 18, explained in ../base-de-datos.md.
 
--- Accounts, roles, VIP grants, worlds, characters, sessions, items, catalog layouts, options, operations and history come from migrations.
-
-CREATE TABLE character_skills (
-    character_id  bigint   NOT NULL REFERENCES characters ON DELETE CASCADE,
-    skill_number  smallint NOT NULL,
-    position      smallint NOT NULL CHECK (position >= 0),              -- the order in which the player sees them
-    level         smallint NOT NULL DEFAULT 0 CHECK (level >= 0),
-    PRIMARY KEY (character_id, skill_number),
-    UNIQUE (character_id, position) DEFERRABLE
-);
+-- Accounts, roles, VIP grants, worlds, characters, skills, sessions, items, catalog layouts, options, operations and history come from migrations.
 
 CREATE TABLE character_quests (
     character_id  bigint   NOT NULL REFERENCES characters ON DELETE CASCADE,

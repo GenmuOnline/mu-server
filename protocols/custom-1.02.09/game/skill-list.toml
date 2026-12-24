@@ -1,0 +1,10 @@
+message   = "SkillList"
+direction = "server-to-client"
+header    = "C1"
+code      = 0xF3
+subcode   = 0x11
+manual    = true
+status    = "verified"
+sent_when = "El personaje entra al mundo, vuelve a él o cambia la habilidad que le da su equipo."
+effect    = "El byte 4 dice la forma. Hasta FD es la cuenta de la lista completa, con tres bytes por habilidad: lugar, número y `nivel × 8 + número % 8`. FE agrega una sola: lugar, número y `nivel × 8`. FF la quita: lugar, número y `nivel × 8`, como el alta; el cliente solo mira el lugar. La lista vacía es `C1 05 F3 11 00`. El GameServer guarda 20 lugares, así que `FD` no es una cuenta alcanzable. La baja se leyó en `GCMagicListOneDelSend` y la lista vacía se deduce. Ninguna de las dos se capturó."
+evidence  = ["docs/specs/evidencia/etapa-4.md (P16 a P18)", "tests/fixtures/gameserver/server-skill-learned-f311.hex", "tests/fixtures/gameserver/server-skill-list-f311.hex"]

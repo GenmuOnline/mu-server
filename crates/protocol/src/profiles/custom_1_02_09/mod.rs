@@ -6,11 +6,13 @@ pub mod game;
 mod notice;
 mod pick_up_result;
 mod profile;
+mod skill_list;
 mod vault_pin_action;
 mod walk;
 mod zen_balance;
 
 pub use profile::{HIGHEST_WORLD_CODE, NAME};
+pub use skill_list::ListedSkill;
 
 /// Character slots that the client can display per account.
 pub const MAX_CHARACTER_SLOTS: usize = 5;

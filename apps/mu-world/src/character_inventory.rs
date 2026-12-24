@@ -6,6 +6,7 @@ use game::inventory::equipment::{EquipmentError, EquipmentItem, Wearer, validate
 use game::inventory::{CharacterSlot, Grid, Inventory, InventoryError, Size};
 use game::items::Requirements;
 use game::items::{CatalogError, ItemCatalog, ItemInstance, ItemKey, OptionKind};
+use game::skills::{SkillKey, worn_skills};
 use game::{ClassCombat, ClassKey, CombatAttributes};
 use protocol::Packet;
 use protocol::profiles::WriteError;
@@ -17,6 +18,7 @@ use storage::{
 use thiserror::Error;
 
 use crate::profile::items::{Equipment, Item, ItemWireError, inventory_bytes};
+use crate::profile::skills::SkillPacketError;
 use crate::wear::Ledger;
 
 #[derive(Default)]
@@ -148,6 +150,8 @@ pub(crate) enum InventoryLoadError {
     ItemWire(#[from] ItemWireError),
     #[error(transparent)]
     Packet(#[from] WriteError),
+    #[error(transparent)]
+    Skills(#[from] SkillPacketError),
     #[error("invalid item slot {0:?}")]
     Slot(ItemSlot),
     #[error("slot {0} contains more than one item")]
@@ -296,6 +300,11 @@ impl CharacterInventory {
             item: item.to_vec(),
         })
     }
+}
+
+/// Key and level of each skill the worn items give.
+pub(crate) fn granted_skills(equipped: Equipment<'_>) -> Vec<(SkillKey, u8)> {
+    worn_skills(&pieces(equipped))
 }
 
 fn pieces(equipped: Equipment<'_>) -> [Option<EquipmentItem<'_>>; 12] {

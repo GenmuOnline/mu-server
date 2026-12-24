@@ -2,6 +2,7 @@
 
 mod attack;
 pub mod items;
+pub(crate) mod skills;
 
 use game::{Cell, ClassKey, Direction, Fact, PlayerId, Sighting, World};
 use protocol::profiles::WriteError;

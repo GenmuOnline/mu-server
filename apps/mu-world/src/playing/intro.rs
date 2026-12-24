@@ -2,14 +2,16 @@ use std::sync::Arc;
 
 use crate::combat::{PlayerCombat, ag_word, resource_word};
 use crate::profile::direction_byte;
+use crate::profile::skills::SkillPacketError;
 use content::{ClassData, Generation, WearSettings};
 use game::recovery::RecoveryRules;
+use game::skills::{SkillCatalog, SkillKey};
 use game::{ClassCombat, experience_to_leave};
 use protocol::Packet;
-use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::EnterWorld;
 use storage::StoredCharacter;
 
+use super::skills::SkillRules;
 use crate::world_thread::PlayerPosition;
 
 pub(super) struct EntryPackets {
@@ -17,6 +19,7 @@ pub(super) struct EntryPackets {
     wear: Option<Arc<WearSettings>>,
     /// Absent in a world that declares no recovery.
     recovery: Option<Arc<RecoveryRules>>,
+    pub(super) skills: SkillRules,
 }
 
 impl EntryPackets {
@@ -25,6 +28,10 @@ impl EntryPackets {
             classes: generation.classes.clone(),
             wear: generation.wear.clone().map(Arc::new),
             recovery: generation.game_rules().recovery.clone().map(Arc::new),
+            skills: SkillRules {
+                catalog: Arc::new(SkillCatalog::clone(generation.skills())),
+                places: generation.skill_places(),
+            },
         }
     }
 
@@ -41,15 +48,27 @@ impl EntryPackets {
         self.wear.clone()
     }
 
+    pub(super) fn starting_skills(&self, class: &str) -> &[SkillKey] {
+        self.classes
+            .iter()
+            .find(|data| data.key.0 == class)
+            .map_or(&[], |data| &data.starting_skills)
+    }
+
     pub(super) fn write(
         &self,
         character: &StoredCharacter,
         position: PlayerPosition,
         (inventory, zen): (Packet, u64),
         combat: &PlayerCombat,
-    ) -> Result<Vec<Packet>, WriteError> {
+    ) -> Result<Vec<Packet>, SkillPacketError> {
         let entry = entry_packet(character, position, zen, combat);
-        entry.write().map(|entry| vec![entry, inventory])
+        // The captured order: weapon skills, the entry, the inventory and then the whole list.
+        let mut packets = combat.granted_skills()?;
+        packets.push(entry.write()?);
+        packets.push(inventory);
+        packets.push(combat.skill_list()?);
+        Ok(packets)
     }
 }
 

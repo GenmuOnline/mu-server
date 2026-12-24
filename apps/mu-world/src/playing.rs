@@ -27,7 +27,9 @@ use tokio::sync::oneshot;
 use tokio::time::Instant;
 use tracing::{error, warn};
 
-use crate::character_inventory::{CharacterInventory, GroundRequestKind, InventoryLoadError, SharedInventory};
+use crate::character_inventory::{
+    CharacterInventory, GroundRequestKind, InventoryLoadError, SharedInventory, granted_skills,
+};
 use crate::combat::PlayerCombat;
 use crate::config::{Config, FEE_PLACEHOLDER, render_notice};
 use crate::presence::VaultActionGuard;
@@ -72,6 +74,7 @@ use self::intro::EntryPackets;
 mod attack;
 mod facing;
 mod intro;
+mod skills;
 #[cfg(test)]
 mod tests;
 
@@ -302,6 +305,7 @@ impl PlayingService {
             .query(self.database.load_inventory(character.id))
             .await?
             .ok_or(Flow::Close(CloseReason::Refused))?;
+        let skills = self.load_skills(character).await?;
         let inventory = (|| {
             let state = CharacterInventory::load(self.catalog.clone(), stored)?;
             let equipped = state.restored_equipment(character)?;
@@ -310,7 +314,9 @@ impl PlayingService {
             let zen = state.zen;
             let attributes = state.combat_attributes(&class, character)?;
             let mut combat = PlayerCombat::entering(attributes, character.current_health, character.current_mana)
-                .with_experience(character.experience);
+                .with_experience(character.experience)
+                .with_skills(skills, self.intro.skills.catalog.clone());
+            combat.wear_skills(&granted_skills(equipped))?;
             if let Some(rules) = self.intro.recovery() {
                 let base = state.bare_attributes(&class, character)?;
                 // Only the Knight gets AG back by a share of the total.
@@ -1121,7 +1127,7 @@ fn reply(packet: Result<Packet, WriteError>) -> Flow {
     }
 }
 
-fn log_write_failure(problem: &WriteError) {
+fn log_write_failure(problem: &impl std::fmt::Display) {
     error!(%problem, "cannot write playing packet");
 }
 

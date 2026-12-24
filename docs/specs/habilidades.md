@@ -12,9 +12,9 @@ En `e42459b` no hay habilidades. Un ejemplar puede traer la opción de habilidad
 
 | Pieza | Qué traen las ramas | A implementar |
 |---|---|---|
-| Catálogo | 41 habilidades en `skills.toml`, entre las tareas 20 a 25 | El formato de este documento (E1 a E3) y la revisión publicada (P1, P2) |
+| Catálogo | 41 habilidades en `skills.toml`, entre las tareas 20 a 25. El borrador #190, sin integrar, escribe las tres de la tarea 20 en el formato nuevo (E1) | El formato para las demás (E2, E3) y la revisión publicada (P1, P2) |
 | Las otras trece | Nada | [Cada una con la regla que necesita](#las-trece-que-todavía-no-tienen-rama) |
-| Habilidades aprendidas | La tabla `character_skills`, con el número del cliente (tarea 20) | [Por clave](#habilidades-aprendidas), en la misma migración (E1) |
+| Habilidades aprendidas | La tabla `character_skills`, [por clave](#habilidades-aprendidas) en el borrador #190, sin integrar (E1) | La revisión publicada contra la que se comprueban las claves (P1, P2) |
 | Aprender con un pergamino o un orbe | Sí (tarea 21) | Separar enseñar de otorgar (E2) |
 | Usarlas | Sí (tareas 22 a 25) | Escribirlas en el formato nuevo, con los números del cliente (E3) |
 | Habilidad que da el equipo | Se suma a la lista mientras la pieza está puesta (tarea 20) | `grants_skill` en el ítem (E2) |
@@ -346,7 +346,7 @@ El perfil de cliente traduce la clave al número. Hoy hay uno, `custom-1.02.09`.
 
 ## Habilidades aprendidas
 
-A implementar (E1). `character_skills` guarda una fila por habilidad aprendida. La trae la migración 0011 de la tarea 20, que se corrige en el lugar porque todavía no se publicó.
+Implementado en el borrador #190, todavía sin integrar a `main` (E1). Publicar el catálogo en la base es de P1 y P2. `character_skills` guarda una fila por habilidad aprendida. La trae la migración 0011 de la tarea 20, que se corrige en el lugar porque todavía no se publicó.
 
 | Columna | Qué guarda |
 |---|---|

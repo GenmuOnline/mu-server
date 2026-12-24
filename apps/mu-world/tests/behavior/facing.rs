@@ -155,5 +155,6 @@ async fn a_standing_turn_is_saved_before_returning_to_selection(pool: PgPool) {
     let entry = player.client.receive().await;
     assert_eq!(entry.as_bytes()[4..8], [178, 116, 0, 6]);
     assert_eq!(player.client.receive().await.code(), 0xf3);
+    player.client.expect_empty_skill_list().await;
     assert_eq!(observer.client.receive().await.as_bytes()[45] >> 4, 6);
 }

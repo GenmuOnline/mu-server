@@ -62,12 +62,18 @@ impl Player {
     }
 
     pub(super) async fn enter(&mut self, name: &str, cell: [u8; 2]) {
+        self.enter_listing(name, cell, &[0xc1, 5, 0xf3, 0x11, 0]).await;
+    }
+
+    /// For a character whose entry ends with skills.
+    pub(super) async fn enter_listing(&mut self, name: &str, cell: [u8; 2], skills: &[u8]) {
         self.select(name).await;
         let entry = self.client.receive().await;
         assert_eq!(&entry.as_bytes()[..4], &[0xc3, 0x34, 0xf3, 3]);
         assert_eq!(entry.as_bytes()[4..6], cell);
         assert_eq!(entry.as_bytes()[6], 0);
         assert_eq!(self.client.receive().await.as_bytes(), [0xc4, 0, 6, 0xf3, 0x10, 0]);
+        assert_eq!(self.client.receive().await.as_bytes(), skills);
     }
 
     pub(super) async fn expect_lumen(&mut self) {
@@ -491,6 +497,8 @@ dual_wield_percent = 55
         "content/items.toml",
         "[durability]\nnormal_bonus = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\nexcellent_bonus = 0\n",
     );
+    // The copied skills name classes this generation no longer declares.
+    generation.write("content/skills.toml", "places = 0\n");
     // An empty item catalog has no keys for the profile's potion rules.
     let profile = include_str!("../../../../generations/season-1/profiles/repack-1.02i.toml");
     let mut rules = profile.parse::<toml::Table>().unwrap();

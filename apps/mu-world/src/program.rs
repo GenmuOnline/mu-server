@@ -81,6 +81,8 @@ pub enum StartError {
     Schema(#[from] ::config::SchemaUpdateError),
     #[error("the item catalog cannot be used with the shared database: {0}")]
     InventoryCatalog(#[from] storage::InventoryCatalogError),
+    #[error("the skill catalog cannot be used with the shared database: {0}")]
+    SavedSkill(#[from] catalog::SavedSkillError),
     #[error("the world cannot be announced: {0}")]
     Announcement(StorageError),
 }
@@ -178,6 +180,9 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let (console, log) = open_console_and_log(&config)?;
     let database = open_database(&config).await?;
     load_population(&database, &mut generation, &config.world.generation).await?;
+    // Before registering, so that a refused start leaves the database as it was.
+    catalog::check_saved_skills(&database, (generation.skills(), generation.skill_places())).await?;
+    catalog::warn_unobtainable_skills(&generation);
     catalog::register(&database, generation.items()).await?;
     let simulation =
         Simulation::start(&config, &mut generation, rules.experience_rule()).map_err(StartError::WorldThread)?;

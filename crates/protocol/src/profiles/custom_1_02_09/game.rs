@@ -1886,6 +1886,8 @@ impl ShopTax {
     }
 }
 
+pub use super::skill_list::SkillList;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TalkToNpc {
     pub index: u16,
