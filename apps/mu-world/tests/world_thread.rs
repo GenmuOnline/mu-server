@@ -8,8 +8,8 @@ use game::{
     PlayerId, Spawn, SpawnFacing, Terrain, World, path,
 };
 use mu_world::world_thread::{
-    AttackRequest, ConnectionIdentity, GroundDropCompletion, PlayerPosition, PublishedGroundItem, ToWorld, WorldHandle,
-    WorldLimits, spawn_world,
+    AttackRequest, ConnectionIdentity, GroundDropCompletion, Jump, PlayerPosition, PublishedGroundItem, ToWorld,
+    WorldHandle, WorldLimits, spawn_world,
 };
 use protocol::{Packet, Plain, TextEncoding};
 use runtime::{CloseReason, Flow, Limits, Outbox, Service, Session, Stats, Transport};
@@ -860,6 +860,55 @@ async fn paid_relocation_keeps_the_original_position_if_the_output_rejects_the_t
     );
     assert_eq!(timeout(WAIT, socket.read(&mut [0])).await.unwrap().unwrap(), 0);
     assert_eq!(server.world.position(alice).await, Some(original));
+    server.stop().await;
+}
+
+const REFUSED_JUMP: [u8; 8] = [0xc3, 8, 0x1c, 0, 0, 141, 74, 3];
+
+/// A jump of a character who knows no skill: it is refused whenever it is answered.
+fn request_jump(world: &WorldHandle, player: PlayerId, player_index: u16) {
+    world
+        .send(ToWorld::Teleport {
+            player,
+            player_index,
+            jump: Jump {
+                to: Cell { x: 143, y: 74 },
+                skill: None,
+            },
+        })
+        .unwrap();
+}
+
+/// Runs a turn and checks that nothing else was waiting to be sent.
+async fn expect_nothing_more(world: &WorldHandle, socket: &mut TcpStream) {
+    world.send(ToWorld::Time(Duration::from_millis(50))).unwrap();
+    let more = timeout(Duration::from_millis(150), socket.read(&mut [0; 64])).await;
+    assert!(more.is_err(), "unexpected bytes: {more:?}");
+}
+
+#[tokio::test]
+async fn relocation_answers_a_waiting_jump_from_the_old_cell_before_the_map_change() {
+    let mut server = Server::start().await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    let actor = ConnectionIdentity {
+        player: alice,
+        index: 1,
+    };
+    let target = server.world.online_target(actor, None).await.unwrap().unwrap();
+    request_jump(&server.world, alice, 1);
+
+    let destination = Cell { x: 142, y: 74 };
+    assert!(
+        server
+            .world
+            .relocate(target, MapNumber(0), destination, None)
+            .await
+            .unwrap()
+    );
+
+    assert_eq!(read_bytes(&mut socket, 8).await, REFUSED_JUMP);
+    assert_eq!(read_bytes(&mut socket, 8).await, [0xc3, 8, 0x1c, 1, 0, 142, 74, 3]);
+    expect_nothing_more(&server.world, &mut socket).await;
     server.stop().await;
 }
 

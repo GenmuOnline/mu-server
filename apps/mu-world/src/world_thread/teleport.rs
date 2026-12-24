@@ -7,7 +7,7 @@ use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::MapChange;
 
 use super::delivery::Deliveries;
-use super::{Client, PlayerPosition, Simulation};
+use super::{Client, Movement, PlayerPosition, Simulation};
 use crate::profile::direction_byte;
 
 /// The skill that carries out a jump, as the generation describes it.
@@ -72,6 +72,22 @@ impl Simulation {
         deliveries.push(player, answer(position));
         deliveries.queue(&self.world, facts, None);
         Some(())
+    }
+
+    /// Jumps still waiting for a turn.
+    pub(super) fn waiting_jumps(&self, player: PlayerId) -> usize {
+        self.pending.get(&player).map_or(0, |queue| {
+            queue
+                .iter()
+                .filter(|movement| matches!(movement, Movement::Teleport(_)))
+                .count()
+        })
+    }
+
+    /// One refusal for each jump that gets no turn, with the cell the character stands on.
+    pub(super) fn jump_refusals(&self, player: PlayerId, jumps: usize) -> Vec<Packet> {
+        let answered = self.position(player).and_then(|position| answer(position).ok());
+        answered.map_or_else(Vec::new, |packet| vec![packet; jumps])
     }
 
     /// The client waits for an answer before it asks again, so a refusal names where it stands.
