@@ -29,11 +29,17 @@ async fn seed_hunt(pool: &PgPool) {
     still_monster(pool).await;
 }
 
-/// Enters and returns what the client was told about its character and the monster beside it.
-async fn enter(running: &Running) -> (Player, EnterWorld, [u8; 2]) {
+/// Waits for no monster, since one just killed has not respawned on a return.
+async fn enter_alone(running: &Running) -> (Player, EnterWorld) {
     let mut knight = Player::login(running, "Player", false).await;
     knight.select("Knight").await;
     let entry = EnterWorld::read(&knight.client.receive().await).unwrap().unwrap();
+    (knight, entry)
+}
+
+/// Enters and also returns the monster beside the character.
+async fn enter(running: &Running) -> (Player, EnterWorld, [u8; 2]) {
+    let (mut knight, entry) = enter_alone(running).await;
     let monster = loop {
         let packet = knight.client.receive().await;
         if packet.code() == 0x13 {
@@ -121,7 +127,7 @@ async fn a_kill_raises_a_level_that_is_told_saved_at_once_and_kept_on_return(poo
     assert!(saved.is_ok(), "stored {:?}", stored(&pool).await);
 
     drop(knight);
-    let (returned, entry, _) = enter(&running).await;
+    let (returned, entry) = enter_alone(&running).await;
     assert_eq!(
         (entry.experience, entry.next_level_experience, entry.points_to_assign),
         (100, 440, 5)
@@ -130,7 +136,7 @@ async fn a_kill_raises_a_level_that_is_told_saved_at_once_and_kept_on_return(poo
     send_terminate(&running);
     assert!(wait_for_exit(&mut running).success());
     let restarted = start(&pool, "experience-restart", "", |config| config).await;
-    let (_knight, entry, _) = enter(&restarted).await;
+    let (_knight, entry) = enter_alone(&restarted).await;
     assert_eq!(
         (entry.experience, entry.next_level_experience, entry.points_to_assign),
         (100, 440, 5)
