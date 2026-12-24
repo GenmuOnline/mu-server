@@ -912,6 +912,37 @@ async fn relocation_answers_a_waiting_jump_from_the_old_cell_before_the_map_chan
     server.stop().await;
 }
 
+const EXIT_ANSWER: [u8; 5] = [0xc1, 5, 0xf1, 2, 1];
+
+#[tokio::test]
+async fn leaving_answers_a_waiting_jump_before_the_exit() {
+    let mut server = Server::start().await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    request_jump(&server.world, alice, 1);
+
+    server.world.save_snapshot(alice, true).await.unwrap();
+    assert!(server.finish_exit(alice).await);
+
+    assert_eq!(read_bytes(&mut socket, 8).await, REFUSED_JUMP);
+    assert_eq!(read_bytes(&mut socket, 5).await, EXIT_ANSWER);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_jump_answered_before_leaving_is_not_answered_again() {
+    let mut server = Server::start().await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    request_jump(&server.world, alice, 1);
+    server.world.send(ToWorld::Time(Duration::from_millis(50))).unwrap();
+
+    server.world.save_snapshot(alice, true).await.unwrap();
+    assert!(server.finish_exit(alice).await);
+
+    assert_eq!(read_bytes(&mut socket, 8).await, REFUSED_JUMP);
+    assert_eq!(read_bytes(&mut socket, 5).await, EXIT_ANSWER);
+    server.stop().await;
+}
+
 async fn wait_for_turn(world: &WorldHandle, turn: u64) {
     timeout(WAIT, async {
         while world.turns() < turn {

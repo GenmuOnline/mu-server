@@ -1517,7 +1517,9 @@ impl Simulation {
         self.stand_up(player, None);
         let client = self.clients.get_mut(&player)?;
         client.attachment = Attachment::Leaving(client.take_connection());
+        let jumps = self.waiting_jumps(player);
         self.stop_walking(player);
+        self.answer_jumps(player, jumps);
         self.position(player)
     }
 

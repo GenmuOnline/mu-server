@@ -90,18 +90,20 @@ impl Simulation {
         answered.map_or_else(Vec::new, |packet| vec![packet; jumps])
     }
 
+    /// Queues the refusals of dropped jumps on the player's connection.
+    pub(super) fn answer_jumps(&self, player: PlayerId, jumps: usize) {
+        let packets = self.jump_refusals(player, jumps);
+        if let Some(connection) = self.clients.get(&player).and_then(Client::connection) {
+            let _ = connection.outbox.push_all(packets);
+        }
+    }
+
     /// The client waits for an answer before it asks again, so a refusal names where it stands.
     pub(super) fn refuse_teleport(&mut self, player: PlayerId) {
         let mut facts = Vec::new();
         self.world.stop_walking(player, &mut facts);
         self.send_facts(facts, None);
-        let Some(position) = self.position(player) else {
-            return;
-        };
-        let connection = self.clients.get(&player).and_then(Client::connection);
-        if let (Some(connection), Ok(packet)) = (connection, answer(position)) {
-            let _ = connection.outbox.push_all(vec![packet]);
-        }
+        self.answer_jumps(player, 1);
     }
 }
 
