@@ -1,5 +1,6 @@
 use protocol::Packet;
 use sqlx::{PgPool, Postgres, Transaction};
+use storage::AccountId;
 use tokio::sync::oneshot;
 
 use super::reconcile::wait_for_session_lock;
@@ -325,13 +326,8 @@ async fn wait_for_a_second_waiter(pool: &PgPool, blocker: i32) -> TestResult {
     Ok(())
 }
 
-#[sqlx::test]
-async fn a_lesson_saved_without_a_receipt_is_not_answered_as_refused(pool: PgPool) -> TestResult {
-    let mut config = example()?;
-    config.database.acquire_seconds = std::num::NonZeroU64::MIN;
-    let (server, simulation, address, account) = start_with_config(pool.clone(), 65_536, config).await?;
-    let mut client = student(&pool, address).await?;
-    // The commit outlasts the deadline and lands with its receipt already purged.
+/// Makes a spend outlast its deadline and land with its receipt already purged, once the lock is let go.
+async fn purge_the_receipt_at_commit(pool: &PgPool) -> Result<(Transaction<'static, Postgres>, i32), sqlx::Error> {
     sqlx::raw_sql(
         "CREATE FUNCTION purge_at_commit() RETURNS trigger LANGUAGE plpgsql AS
              $$ BEGIN PERFORM set_config('lock_timeout', '0', true); PERFORM pg_advisory_xact_lock(7);
@@ -340,12 +336,23 @@ async fn a_lesson_saved_without_a_receipt_is_not_answered_as_refused(pool: PgPoo
          CREATE CONSTRAINT TRIGGER purge_at_commit AFTER INSERT ON applied_operations
              DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION purge_at_commit();",
     )
-    .execute(&pool)
+    .execute(pool)
     .await?;
     let mut lock = pool.begin().await?;
     let blocker = sqlx::query_scalar("SELECT pg_backend_pid() FROM pg_advisory_xact_lock(7)")
         .fetch_one(&mut *lock)
         .await?;
+
+    Ok((lock, blocker))
+}
+
+#[sqlx::test]
+async fn a_lesson_saved_without_a_receipt_is_not_answered_as_refused(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.database.acquire_seconds = std::num::NonZeroU64::MIN;
+    let (server, simulation, address, account) = start_with_config(pool.clone(), 65_536, config).await?;
+    let mut client = student(&pool, address).await?;
+    let (lock, blocker) = purge_the_receipt_at_commit(&pool).await?;
 
     use_scroll(&mut client).await?;
     wait_for_a_second_waiter(&pool, blocker).await?;
@@ -355,12 +362,168 @@ async fn a_lesson_saved_without_a_receipt_is_not_answered_as_refused(pool: PgPoo
 
     let mut returned = login(address, "Player", 1).await;
     send(&mut returned, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
-    assert_eq!(
-        skill_list(&mut returned).await,
-        [0xc1, 11, 0xf3, 0x11, 2, 0, 17, 1, 1, 4, 4]
-    );
+    assert!(!entry_places(&mut returned).await.contains(&FIRST_CELL));
+    assert_eq!(skill_list(&mut returned).await, BOTH_SKILLS);
 
     drop(returned);
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+/// Energy Ball and Fire Ball in the first two places.
+const BOTH_SKILLS: [u8; 11] = [0xc1, 11, 0xf3, 0x11, 2, 0, 17, 1, 1, 4, 4];
+
+/// The places the entry shows an item in.
+async fn entry_places(client: &mut Wire) -> Vec<u8> {
+    loop {
+        let packet = receive(client).await;
+        if packet.as_bytes()[0] == 0xc4 && packet.as_bytes()[3..5] == [0xf3, 0x10] {
+            return packet.as_bytes()[6..].chunks(8).map(|entry| entry[0]).collect();
+        }
+    }
+}
+
+/// The next skill list or answer to a use, whichever comes first.
+async fn list_or_answer(client: &mut Wire) -> Vec<u8> {
+    loop {
+        let packet = receive(client).await;
+        let bytes = packet.as_bytes();
+        if bytes[2..4] == [0xf3, 0x11] || bytes[2..4] == [0x26, 0xfd] || packet.code() == 0x28 {
+            return bytes.to_vec();
+        }
+    }
+}
+
+/// Saves a skill behind the back of the world, as another writer would.
+async fn teach_behind_the_world(pool: &PgPool, key: &str, position: i16) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO character_skills (character_id, skill_key, position, level)
+         SELECT id, $1, $2, 0 FROM characters WHERE name = 'Knight'",
+    )
+    .bind(key)
+    .bind(position)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_refusal_that_changes_the_list_shows_it_before_refusing(pool: PgPool) -> TestResult {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut client = student(&pool, address).await?;
+    teach_behind_the_world(&pool, "fire_ball", 1).await?;
+
+    use_scroll(&mut client).await?;
+    assert_eq!(list_or_answer(&mut client).await, BOTH_SKILLS);
+    assert_eq!(list_or_answer(&mut client).await[2..4], [0x26, 0xfd]);
+    assert_eq!(counts(&pool).await?, (1, 1));
+
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_refusal_that_leaves_the_visible_list_as_it_was_sends_no_list(pool: PgPool) -> TestResult {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut client = student(&pool, address).await?;
+    // A wizard holds but never sees a knight's skill, so only the place it takes is news.
+    teach_behind_the_world(&pool, "cyclone", 1).await?;
+
+    use_scroll(&mut client).await?;
+    assert_eq!(list_or_answer(&mut client).await[2..4], [0x26, 0xfd]);
+    use_scroll(&mut client).await?;
+    assert_eq!(answer(&mut client).await[2..4], [0x28, FIRST_CELL]);
+
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+/// Takes the items table as soon as the held spend lands, so that the inventory cannot be read.
+async fn lock_items_behind(
+    pool: &PgPool,
+    spend: Transaction<'static, Postgres>,
+) -> Result<Transaction<'static, Postgres>, Box<dyn std::error::Error>> {
+    let mut unreadable = pool.begin().await?;
+    let reader = tokio::spawn(async move {
+        sqlx::query("LOCK TABLE items").execute(&mut *unreadable).await?;
+        Ok::<_, sqlx::Error>(unreadable)
+    });
+    wait_for_table_lock(pool).await?;
+    spend.commit().await?;
+    Ok(reader.await??)
+}
+
+/// Leaves a saved lesson whose outcome nobody could read, with the scroll still in memory.
+async fn lesson_left_in_doubt(pool: &PgPool, server: &Server, client: &mut Wire, account: AccountId) -> TestResult {
+    let (lock, blocker) = purge_the_receipt_at_commit(pool).await?;
+    use_scroll(client).await?;
+    wait_for_a_second_waiter(pool, blocker).await?;
+    let unreadable = lock_items_behind(pool, lock).await?;
+    reservation(server, account).await;
+    unreadable.rollback().await?;
+    sqlx::raw_sql("DROP TRIGGER purge_at_commit ON applied_operations")
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+async fn wait_for_table_lock(pool: &PgPool) -> TestResult {
+    let waiting = "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND relation = 'items'::regclass
+                                  AND mode = 'AccessExclusiveLock')";
+    tokio::time::timeout(WAIT, async {
+        while !sqlx::query_scalar::<_, bool>(waiting).fetch_one(pool).await? {
+            tokio::task::yield_now().await;
+        }
+        Ok::<(), sqlx::Error>(())
+    })
+    .await??;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_return_does_not_enter_while_another_holds_a_lesson_in_doubt(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.database.acquire_seconds = std::num::NonZeroU64::MIN;
+    let (server, simulation, address, account) = start_with_config(pool.clone(), 65_536, config).await?;
+    let mut client = student(&pool, address).await?;
+    let inventory = server
+        .presence
+        .shared_inventory_for_test("Knight")
+        .await
+        .ok_or("no player")?;
+    lesson_left_in_doubt(&pool, &server, &mut client, account).await?;
+    assert_eq!(counts(&pool).await?, (0, 1));
+    // As a death charge holds it before it has settled the earlier write.
+    let charge = inventory.try_hold().ok_or("the inventory is still held")?;
+
+    let mut early = login(address, "Player", 1).await;
+    send(&mut early, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
+    tokio::time::timeout(WAIT, async {
+        while let Ok(Some(packet)) = early.next().await {
+            assert_ne!(
+                packet.as_bytes().get(3..5),
+                Some([0xf3, 0x10].as_slice()),
+                "entered in doubt"
+            );
+        }
+    })
+    .await?;
+    reservation(&server, account).await;
+
+    drop(charge);
+    let mut returned = login(address, "Player", 1).await;
+    send(&mut returned, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
+    assert!(!entry_places(&mut returned).await.contains(&FIRST_CELL));
+    assert_eq!(skill_list(&mut returned).await, BOTH_SKILLS);
+
+    drop(returned);
+    drop(early);
     drop(client);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);

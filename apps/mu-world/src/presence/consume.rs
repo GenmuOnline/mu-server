@@ -288,7 +288,7 @@ impl Presence {
     }
 }
 
-fn teaches(operation: &InventoryOperation) -> bool {
+pub(super) fn teaches(operation: &InventoryOperation) -> bool {
     operation
         .changes
         .iter()

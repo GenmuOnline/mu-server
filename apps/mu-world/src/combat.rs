@@ -107,8 +107,11 @@ impl PlayerCombat {
         (self.skills.restore(saved.clone()) == Restored::Listed).then(|| skill_addition(&self.catalog, &saved))
     }
 
-    pub(crate) fn reload_skills(&mut self, saved: Vec<SkillPlace>) {
+    /// Whether the list the player sees changed.
+    pub(crate) fn reload_skills(&mut self, saved: Vec<SkillPlace>) -> bool {
+        let shown = self.skills.listed();
         self.skills.reload(saved);
+        self.skills.listed() != shown
     }
 
     /// Follows a change of equipment, given as key and level of each worn skill.

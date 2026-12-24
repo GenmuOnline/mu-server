@@ -360,3 +360,26 @@ fn an_item_without_a_skill_teaches_nothing() {
 
     assert_eq!(outcome, Err(LearningRefusal::NotTeaching));
 }
+
+#[test]
+fn the_class_is_asked_before_the_energy_of_the_skill() {
+    let mut knight = wizard();
+    knight.class = ClassKey("dark_knight".to_owned());
+    knight.stats.energy = 39;
+
+    let outcome = study(&scroll(), &knight, &new_book());
+
+    assert_eq!(outcome, Err(LearningRefusal::WrongClass));
+}
+
+#[test]
+fn the_requirements_are_asked_before_whether_the_skill_is_known() {
+    let mut student = wizard();
+    student.stats.energy = 39;
+    let mut book = new_book();
+    book.restore(place(0, FIRE_BALL));
+
+    let outcome = study(&scroll(), &student, &book);
+
+    assert_eq!(outcome, Err(LearningRefusal::NotEnoughEnergy));
+}

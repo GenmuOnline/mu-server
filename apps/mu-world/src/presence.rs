@@ -1258,10 +1258,7 @@ impl PresenceSession {
         {
             return None;
         }
-        // A busy inventory is settled by whoever holds it; re-entry does not wait for a death charge.
-        if let Some(_hold) = detached.played.inventory.try_hold()
-            && self.presence.reconcile_inventory(&detached.played).await.is_none()
-        {
+        if !self.presence.inventory_fits_return(&detached.played).await {
             return None;
         }
         // The list shown on return is the one in the world, so it must match the saved one first.
