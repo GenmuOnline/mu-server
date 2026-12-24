@@ -28,6 +28,7 @@ mod movement;
 mod relocation;
 pub(crate) mod shop;
 mod snapshot;
+mod teleport;
 mod trade;
 mod trade_offers;
 pub(crate) mod wear;
@@ -50,6 +51,7 @@ pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 pub use shop::ShopCommand;
 use shop::{ActiveShop, ShopSnapshot};
 pub use snapshot::SaveSnapshot;
+pub use teleport::{Jump, TeleportSkill};
 pub use trade::{TradeBalanceCandidate, TradeCommand, TradeItemCandidate, TradeItemSnapshot, TradePeers};
 
 /// Commits the player's presence before publishing their initial packets.
@@ -125,6 +127,12 @@ pub enum ToWorld {
         player: PlayerId,
         player_index: u16,
         facing: Direction,
+    },
+    /// A teleport, ordered with the movement of the same player.
+    Teleport {
+        player: PlayerId,
+        player_index: u16,
+        jump: Jump,
     },
     /// A basic attack, ordered with the movement of the same player.
     Attack(AttackRequest),
@@ -217,6 +225,7 @@ impl ToWorld {
             Self::Reattach { .. } => "reattach",
             Self::Walk { .. } | Self::WalkFrom { .. } => "walk",
             Self::TurnFrom { .. } => "standing turn",
+            Self::Teleport { .. } => "teleport",
             Self::Attack(_) => "attack",
             Self::Cast(_) => "skill",
             Self::EquipmentChanged { .. } => "equipment change",
@@ -285,6 +294,7 @@ impl WorldHandle {
         if let ToWorld::Walk { player, .. }
         | ToWorld::WalkFrom { player, .. }
         | ToWorld::TurnFrom { player, .. }
+        | ToWorld::Teleport { player, .. }
         | ToWorld::Attack(AttackRequest { player, .. })
         | ToWorld::Cast(CastRequest { player, .. }) = message
         {
@@ -1059,6 +1069,11 @@ impl Simulation {
                 player_index,
                 facing,
             } => self.queue_movement(player, Movement::Turn(facing), Some(player_index)),
+            ToWorld::Teleport {
+                player,
+                player_index,
+                jump,
+            } => self.queue_movement(player, Movement::Teleport(jump), Some(player_index)),
             ToWorld::Attack(request) => self.queue_attack(request),
             ToWorld::Cast(request) => self.queue_cast(request),
             ToWorld::EquipmentChanged { player, change } => self.change_equipment(player, change),
@@ -1372,19 +1387,7 @@ impl Simulation {
         if self.ground_holds.contains_key(&player) || self.trades.participants(player).is_some() || self.is_dead(player)
         {
             self.movements.release(player, 1);
-            let current = self.clients.get(&player).and_then(Client::connection);
-            if matches!(movement, Movement::Walk(_))
-                && current.is_some_and(|connection| index.is_none_or(|index| index == connection.index))
-                && let Some(position) = self.position(player)
-            {
-                self.send_facts(
-                    vec![Fact::WalkRefused {
-                        player,
-                        at: position.cell,
-                    }],
-                    None,
-                );
-            }
+            self.refuse_movement(player, &movement, index);
             return;
         }
         let Some(client) = self.clients.get(&player) else {
@@ -1401,6 +1404,24 @@ impl Simulation {
             return;
         }
         self.pending.entry(player).or_default().push_back(movement);
+    }
+
+    /// What a busy or fallen player is told about a movement that gets no turn.
+    fn refuse_movement(&mut self, player: PlayerId, movement: &Movement, index: Option<u16>) {
+        let current = self.clients.get(&player).and_then(Client::connection);
+        if current.is_none_or(|connection| index.is_some_and(|index| index != connection.index)) {
+            return;
+        }
+        match movement {
+            Movement::Walk(_) => {
+                if let Some(position) = self.position(player) {
+                    let at = position.cell;
+                    self.send_facts(vec![Fact::WalkRefused { player, at }], None);
+                }
+            }
+            Movement::Teleport(_) => self.refuse_teleport(player),
+            Movement::Turn(_) | Movement::Attack(_) | Movement::Cast(_) => {}
+        }
     }
 
     /// The target is bound on arrival, before the turns that may replace the monster.
@@ -1504,7 +1525,9 @@ impl Simulation {
         self.stand_up(player, None);
         let client = self.clients.get_mut(&player)?;
         client.attachment = Attachment::Leaving(client.take_connection());
+        let jumps = self.waiting_jumps(player);
         self.stop_walking(player);
+        self.answer_jumps(player, jumps);
         self.position(player)
     }
 
@@ -1644,7 +1667,6 @@ impl Simulation {
         self.respawn_due();
         self.wear_due_gear();
         let mut facts = Vec::new();
-        let mut closed_interactions = Vec::new();
         let mut lost_npcs = Vec::new();
         self.world.advance(self.now, &mut self.dice, &mut facts);
         collect_npc_losses(&facts, &mut lost_npcs);
@@ -1653,9 +1675,11 @@ impl Simulation {
         // Paid before the wear, which may announce the values again.
         self.keep_payments(moved.paid);
         self.wear_weapons(moved.struck);
-        closed_interactions.extend(moved.moved);
-        for player in closed_interactions {
+        for player in moved.closed_interactions {
             self.clear_npc_interaction(player);
+        }
+        for (player, jump) in moved.jumps {
+            self.teleport(player, jump);
         }
         self.forget_lost_npcs(lost_npcs);
         let finished = Instant::now();
@@ -1663,16 +1687,21 @@ impl Simulation {
         self.turns.fetch_add(1, Ordering::Release);
     }
 
-    /// Resolves the queued movements of each player, as many as one turn allows.
-    fn move_players(&mut self, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> Moved {
-        let mut moved = Moved::default();
+    /// Each player's share of the turn; a jump ends it, so that what follows sees the new cell.
+    fn move_players(&mut self, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> MovedPlayers {
+        let mut moved = MovedPlayers::default();
         let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
         for (player, mut movements) in std::mem::take(&mut self.pending) {
-            let count = movements.len().min(self.limits.messages_per_player_per_turn.get());
-            self.movements.release(player, count);
+            let limit = movements.len().min(self.limits.messages_per_player_per_turn.get());
+            let jump = movements
+                .iter()
+                .take(limit)
+                .position(|movement| matches!(movement, Movement::Teleport(_)));
+            let ahead = jump.unwrap_or(limit);
+            self.movements.release(player, ahead + usize::from(jump.is_some()));
             // What the casts of this turn have left, until it is kept.
             let mut purse = None;
-            for movement in movements.drain(..count) {
+            for movement in movements.drain(..ahead) {
                 let mut facts = Vec::new();
                 let (mut struck, mut paid) = (None, None);
                 let actor = Actor {
@@ -1686,7 +1715,7 @@ impl Simulation {
                     paid: &mut paid,
                 };
                 moved
-                    .moved
+                    .closed_interactions
                     .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
                 moved.struck.extend(struck.map(|struck| (player, struck)));
                 collect_npc_losses(&facts, lost_npcs);
@@ -1695,6 +1724,11 @@ impl Simulation {
                 purse = paid.or(purse);
             }
             moved.paid.extend(purse.map(|left| (player, left)));
+            if jump.is_some()
+                && let Some(Movement::Teleport(jump)) = movements.pop_front()
+            {
+                moved.jumps.push((player, jump));
+            }
             if !movements.is_empty() {
                 self.pending.insert(player, movements);
             }
@@ -1749,11 +1783,11 @@ impl Simulation {
 
 /// What the movements of one turn leave to be done once their packets are queued.
 #[derive(Default)]
-struct Moved {
-    /// Players whose movement closes what they had open.
-    moved: Vec<PlayerId>,
+struct MovedPlayers {
+    closed_interactions: Vec<PlayerId>,
     struck: Vec<(PlayerId, Struck)>,
     paid: Vec<(PlayerId, Vitals)>,
+    jumps: Vec<(PlayerId, Jump)>,
 }
 
 #[cfg(test)]

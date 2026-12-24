@@ -14,6 +14,8 @@ use protocol::{Packet, TextEncoding};
 use tracing::warn;
 
 const NEW_PLAYER: u16 = 0x8000;
+// The low half of the class byte; the client plays the arrival of a jump with it.
+const TELEPORTED: u8 = 1;
 pub(crate) const STANDING_TURN_ACTION: u8 = 0x7a;
 const NORMAL_PK: u8 = 2;
 const APPEAR_COUNT_LIMIT: usize = 255;
@@ -39,10 +41,19 @@ pub(crate) fn class_byte(class: &ClassKey) -> Option<u8> {
     }
 }
 
+/// Why an appearance differs from a plain one.
+#[derive(Clone, Copy)]
+pub(crate) struct Arrivals {
+    /// Who just entered the world.
+    pub(crate) newcomer: Option<PlayerId>,
+    /// Who just jumped.
+    pub(crate) teleported: Option<PlayerId>,
+}
+
 pub(crate) fn packets(
     fact: Fact,
     appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
-    newcomer: Option<PlayerId>,
+    arrivals: Arrivals,
     world: &World,
     encoding: TextEncoding,
 ) -> Vec<Result<Packet, WriteError>> {
@@ -67,7 +78,7 @@ pub(crate) fn packets(
         | Fact::AttackResult { .. }
         | Fact::MonsterAttacked { .. }
         | Fact::PlayerDamaged { .. } => attack::packets(&fact, appearance),
-        Fact::Appeared { who, .. } => appearances(who, appearance, newcomer, encoding),
+        Fact::Appeared { who, .. } => appearances(who, appearance, arrivals, encoding),
         Fact::Disappeared { who, .. } => disappearances(
             who.into_iter()
                 .filter_map(|player| appearance(player).map(|(index, _)| index)),
@@ -99,12 +110,12 @@ pub(crate) fn packets(
 fn appearances(
     who: Vec<Sighting>,
     appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
-    newcomer: Option<PlayerId>,
+    arrivals: Arrivals,
     encoding: TextEncoding,
 ) -> Vec<Result<Packet, WriteError>> {
     let players = who
         .into_iter()
-        .filter_map(|sighting| appeared_player(sighting, &appearance, newcomer, encoding))
+        .filter_map(|sighting| appeared_player(sighting, &appearance, arrivals, encoding))
         .collect::<Vec<_>>();
     players
         .chunks(APPEAR_COUNT_LIMIT)
@@ -145,11 +156,11 @@ fn moved(key: Option<u16>, target: Cell, facing: Direction) -> Option<Result<Pac
 fn appeared_player(
     sighting: Sighting,
     appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
-    newcomer: Option<PlayerId>,
+    arrivals: Arrivals,
     encoding: TextEncoding,
 ) -> Option<PlayersAppearPlayer> {
     let (mut key, equipment) = appearance(sighting.player)?;
-    if Some(sighting.player) == newcomer {
+    if Some(sighting.player) == arrivals.newcomer {
         key |= NEW_PLAYER;
     }
     let Some(class) = class_byte(&sighting.class) else {
@@ -160,7 +171,11 @@ fn appeared_player(
         key,
         x: sighting.cell.x,
         y: sighting.cell.y,
-        class_and_state: class,
+        class_and_state: if Some(sighting.player) == arrivals.teleported {
+            class | TELEPORTED
+        } else {
+            class
+        },
         equipment: equipment.to_vec(),
         effects: 0,
         name: visible_name(sighting.player, sighting.name, encoding)?,

@@ -124,7 +124,9 @@ impl Generation {
             | SkillEffect::Targeted
             | SkillEffect::TargetedThenListed { .. }
             | SkillEffect::Around { .. }
-            | SkillEffect::Listed { .. } => None,
+            | SkillEffect::Listed { .. }
+            | SkillEffect::Teleport { .. }
+            | SkillEffect::Support(_) => None,
         });
         let Some((key, species)) = missing else {
             return Ok(());

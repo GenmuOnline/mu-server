@@ -6,7 +6,7 @@ Perfil del repack 1.02i con versión anunciada 10209. Los ejecutables de referen
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**95 mensajes descritos · 50 comprobados.**
+**96 mensajes descritos · 50 comprobados.**
 
 ## connect
 
@@ -91,6 +91,7 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 F3 20` | [SummonLife](game/summon-life.md) | servidor a cliente | deducido |
 | `C2 1F` | [SummonsAppear](game/summons-appear.md) | servidor a cliente | deducido |
 | `C1 30` | [TalkToNpc](game/talk-to-npc.md) | cliente a servidor | deducido |
+| `C1 1C` | [Teleport](game/teleport.md) | cliente a servidor | deducido |
 | `C1 37` | [TradeAnswerResult](game/trade-answer-result.md) | servidor a cliente | deducido |
 | `C1 37` | [TradeAnswer](game/trade-answer.md) | cliente a servidor | deducido |
 | `C1 3D` | [TradeCancel](game/trade-cancel.md) | cliente a servidor | deducido |

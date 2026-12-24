@@ -241,6 +241,7 @@ impl Simulation {
     }
 
     pub(super) fn stop_reserved_walk(&mut self, player: PlayerId) {
+        let jumps = self.waiting_jumps(player);
         let pending = self.pending.remove(&player);
         let had_pending = pending.as_ref().is_some_and(|queue| {
             queue
@@ -264,6 +265,7 @@ impl Simulation {
             });
         }
         self.send_facts(facts, None);
+        self.answer_jumps(player, jumps);
     }
 
     fn can_hold_ground_player(&self, player: PlayerId, index: u16) -> bool {

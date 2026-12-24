@@ -14,7 +14,7 @@ use crate::engagement::{
 };
 use crate::monster::behavior::{Draw, Idle, wander};
 use crate::path::SafeGround;
-use crate::{Cell, Direction, Emotion, Fact, Hit, MonsterKind, MonsterRules, path, resolve_monster_hit};
+use crate::{Buffs, Cell, Direction, Emotion, Fact, Hit, MonsterKind, MonsterRules, path, resolve_monster_hit};
 
 /// Messages a monster can hold while their delay runs, as many as the original's object queue.
 const PENDING_MESSAGES: usize = 10;
@@ -116,6 +116,7 @@ impl World {
             player.fallen = fallen;
             if fallen {
                 player.area = None;
+                player.buffs = Buffs::default();
             }
         }
     }
@@ -140,7 +141,7 @@ impl World {
         }
     }
 
-    fn player_mut(&mut self, id: PlayerId) -> Option<&mut super::Player> {
+    pub(super) fn player_mut(&mut self, id: PlayerId) -> Option<&mut super::Player> {
         let map = self.maps.get_mut(self.player_maps.get(id)?)?;
         map.players.get_mut(id)
     }
