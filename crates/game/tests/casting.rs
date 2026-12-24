@@ -12,7 +12,9 @@ use game::inventory::equipment::EquipmentItem;
 use game::items::{ClassRequirement, Requirements};
 use game::items::{ClientItem, ItemDefinition, ItemInstance, ItemKey, OptionKind};
 use game::recovery::{Amount, Shortage, Vitals};
-use game::skills::{Restored, SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace, WeaponScaling, worn_skills};
+use game::skills::{
+    Restored, SkillBook, SkillCatalog, SkillEffect, SkillKey, SkillKind, SkillPlace, WeaponScaling, worn_skills,
+};
 use game::{
     Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal, Caster, Cell, ClassKey,
     CountedHands, DamageRange, Dice, Direction, Fact, Growth, Halving, Hit, MapNumber, MapRules, MonsterKind,
@@ -78,9 +80,10 @@ fn cell(x: u8, y: u8) -> Cell {
 
 fn kind(key: &str, number: u8, damage: u16, [mana, ag]: [u16; 2], effect: SkillEffect) -> SkillKind {
     SkillKind {
-        key: key.to_owned(),
+        key: SkillKey(key.to_owned()),
         number,
         required_level: 1,
+        required_energy: 0,
         damage,
         mana,
         ag,
@@ -198,19 +201,32 @@ fn taken_of_ten(duel: &Duel) -> u32 {
     buffs.soften(10, Amount::from_units(0)).0
 }
 
+fn skill_key(number: u8) -> SkillKey {
+    let catalog = catalog();
+    let mut kinds = catalog.kinds();
+    kinds
+        .find(|kind| kind.number == number)
+        .expect("catalog skill")
+        .key
+        .clone()
+}
+
 /// Knows every skill of the catalog except Meteorite.
 fn book() -> SkillBook {
     // Lists the other classes' skills too, so that the cast has to refuse them itself.
-    let usable = BTreeSet::from([
-        ENERGY_BALL,
-        FIRE_BALL,
-        TWISTING_SLASH,
-        FALLING_SLASH,
-        DEATH_STAB,
-        DEFENSE,
-        RAGEFUL_BLOW,
-        HEAL,
-    ]);
+    let usable = BTreeSet::from(
+        [
+            ENERGY_BALL,
+            FIRE_BALL,
+            TWISTING_SLASH,
+            FALLING_SLASH,
+            DEATH_STAB,
+            DEFENSE,
+            RAGEFUL_BLOW,
+            HEAL,
+        ]
+        .map(skill_key),
+    );
     let mut book = SkillBook::new(20, usable);
     for (position, number) in [
         (0, ENERGY_BALL),
@@ -224,7 +240,7 @@ fn book() -> SkillBook {
     ] {
         let place = SkillPlace {
             position,
-            number,
+            skill: skill_key(number),
             level: 0,
         };
         assert_eq!(book.restore(place), Restored::Listed);
@@ -976,7 +992,7 @@ fn worn_out_blade() -> (ItemDefinition, ItemInstance) {
         max_level: 13,
         options: BTreeSet::from([OptionKind::Skill]),
         resistance: [0; 4],
-        skill: Some(FALLING_SLASH),
+        skill: Some(skill_key(FALLING_SLASH)),
     };
     let instance = ItemInstance {
         definition: key,
@@ -996,7 +1012,7 @@ fn a_skill_given_by_a_worn_out_weapon_is_still_cast_and_paid() {
     })];
     let mut duel = swordsman(60);
     duel.wizardry = None;
-    duel.book = SkillBook::new(20, BTreeSet::from([FALLING_SLASH]));
+    duel.book = SkillBook::new(20, BTreeSet::from([skill_key(FALLING_SLASH)]));
     duel.book.equip(&worn_skills(&worn));
 
     let outcome = duel.cast(FALLING_SLASH, &mut weapon_hit()).expect("cast");
