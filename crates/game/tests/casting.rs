@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
+use game::durability::Stroke;
 use game::inventory::equipment::EquipmentItem;
 use game::items::{ClassRequirement, Requirements};
 use game::items::{ClientItem, ItemDefinition, ItemInstance, ItemKey, OptionKind};
@@ -402,6 +403,29 @@ fn a_caster_without_a_magic_count_hits_with_the_hands() {
     let outcome = duel.cast(ENERGY_BALL, &mut dice).expect("cast");
 
     assert_eq!(outcome.attack.hit, hit_for(1));
+    assert_eq!(outcome.stroke, Stroke::Physical);
+}
+
+#[test]
+fn a_magic_skill_strikes_with_wizardry_and_a_weapon_skill_with_the_hands() {
+    let magic = Duel::beside().cast(ENERGY_BALL, &mut magic_hit(6, 0)).expect("cast");
+    let blade = swordsman(50).cast(DEATH_STAB, &mut weapon_hit()).expect("cast");
+
+    assert_eq!(magic.stroke, Stroke::Magical);
+    assert_eq!(blade.stroke, Stroke::Physical);
+}
+
+#[test]
+fn a_monster_has_a_physical_and_a_magic_defense() {
+    let kind = MonsterKind {
+        defense: 6,
+        magic_defense: 9,
+        ..bull_fighter()
+    };
+    let duel = Duel::against(kind, cell(101, 100), &[]);
+
+    assert_eq!(duel.world.monster_defense(duel.target), Some(6));
+    assert_eq!(duel.world.monster_magic_defense(duel.target), Some(9));
 }
 
 #[test]

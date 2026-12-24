@@ -43,9 +43,8 @@ pub struct PlayerCombat {
 }
 
 /// What the class decides about casting.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Calling {
-    #[default]
     Fighter,
     Wizard,
     Gladiator,

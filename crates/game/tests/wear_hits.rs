@@ -114,9 +114,19 @@ fn equipment<'a>(pieces: &[Worn<'a>]) -> [Option<EquipmentItem<'a>>; 12] {
 }
 
 fn weapon(pieces: &[Worn<'_>], both_hands: bool, defense: u32, rolls: &[(u32, u32)]) -> Option<HitWear> {
+    struck_with(Stroke::Physical, pieces, both_hands, defense, rolls)
+}
+
+fn struck_with(
+    stroke: Stroke,
+    pieces: &[Worn<'_>],
+    both_hands: bool,
+    defense: u32,
+    rolls: &[(u32, u32)],
+) -> Option<HitWear> {
     let mut dice = Scripted::new(rolls.iter().copied());
     let blow = Blow {
-        stroke: Stroke::Physical,
+        stroke,
         both_hands,
         target_defense: defense,
     };
@@ -162,6 +172,22 @@ fn two_swords_roll_for_the_hand_and_a_broken_one_keeps_its_turn() {
     let pair = [(0, &sword, &whole), (1, &sword, &broken)];
     assert_eq!(weapon(&pair, true, 100, &[(2, 1)]), hit(0, 22, 564));
     assert_eq!(weapon(&pair, true, 100, &[(2, 0)]), hit(1, 22, 564));
+}
+
+#[test]
+fn a_magic_blow_wears_the_staff_by_the_magic_defense_and_not_a_sword() {
+    let staff = definition(5, EquipKind::OneHand, Some([40, 50]), None);
+    let sword = definition(0, EquipKind::OneHand, Some([6, 11]), None);
+    let item = instance(20, 0);
+    // 280 / (40 / 2 + 8).
+    assert_eq!(
+        struck_with(Stroke::Magical, &[(0, &staff, &item)], false, 280, &[]),
+        hit(0, 10, 1_050)
+    );
+    assert_eq!(
+        struck_with(Stroke::Magical, &[(0, &sword, &item)], false, 280, &[]),
+        None
+    );
 }
 
 #[test]
