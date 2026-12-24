@@ -124,3 +124,11 @@ fn names_that_differ_only_in_case_are_one_module() {
         assert!(error.contains(&detail), "{error}");
     }
 }
+
+#[test]
+fn too_many_modules_points_at_the_first_one_past_the_limit() {
+    let text = with_modules("[\n    \"a\",\n    \"b\",\n    \"c\",\n]").replacen("modules = 8", "modules = 1", 1);
+    let error = load(&text).expect_err("three modules").to_string();
+    let line = line_of(&text, "    \"b\"").expect("second line");
+    assert!(error.contains(&format!("world.toml:{line}:")), "{error}");
+}
