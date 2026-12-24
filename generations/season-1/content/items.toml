@@ -243,3 +243,13 @@ durability = 255
 base_level = 0
 equip = "arrow"
 classes = [{ key = "fairy_elf" }]
+
+# Scrolls and orbs teach their skill when used; only those whose skill the catalog holds.
+[[item]]
+key = "scroll_of_fire_ball"
+client = { group = 15, number = 3 }
+size = [1, 2]
+durability = 1
+base_level = 5
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+skill = "fire_ball"

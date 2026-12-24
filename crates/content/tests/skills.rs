@@ -5,6 +5,7 @@ use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_database};
 use game::ClassKey;
+use game::items::Requirements;
 use game::skills::SkillEffect;
 use support::TestDirectory;
 
@@ -227,6 +228,17 @@ fn the_short_bow_gives_triple_shot() {
     let season = season().unwrap();
     assert_eq!(season.items().get("short_bow").unwrap().skill, Some(24));
     assert_eq!(season.items().get("short_sword").unwrap().skill, None);
+}
+
+#[test]
+fn the_fire_ball_scroll_teaches_fire_ball_to_its_classes() {
+    let season = season().unwrap();
+    let scroll = season.items().get("scroll_of_fire_ball").expect("scroll_of_fire_ball");
+    let classes: Vec<&str> = scroll.classes.iter().map(|class| class.key.0.as_str()).collect();
+    assert_eq!((scroll.client.group, scroll.client.number), (15, 3));
+    assert_eq!((scroll.skill, scroll.equip), (Some(4), None));
+    assert_eq!(classes, ["dark_wizard", "magic_gladiator"]);
+    assert_eq!(scroll.requirements, Requirements::default());
 }
 
 #[test]

@@ -159,8 +159,9 @@ impl ItemRecord {
         let equip = self.equip.map(EquipKind::from);
         let options = self.options(source, equip)?;
         let skill = self.skill(source, skills)?;
-        // Either one alone would give nothing to whoever wears it.
-        if options.contains(&OptionKind::Skill) != skill.is_some() {
+        // Worn gear needs both to give anything, and a scroll or orb teaches without the option.
+        let teaches = equip.is_none() && skill.is_some();
+        if !teaches && options.contains(&OptionKind::Skill) != skill.is_some() {
             let reason = format!("item {name:?} needs both the skill option and a skill, or neither");
             return Err(source.wrong(&self.key, reason));
         }
