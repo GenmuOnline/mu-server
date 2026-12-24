@@ -5,6 +5,7 @@ use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_database};
 use game::ClassKey;
+use game::items::{ItemSkill, Requirements};
 use game::skills::{Element, SkillDamage, SkillKey, SkillRequirements, SkillTarget};
 use support::TestDirectory;
 
@@ -261,7 +262,10 @@ fn a_repeated_starting_skill_is_named_as_repeated() {
 
 #[test]
 fn an_item_with_the_skill_option_must_name_its_skill() {
-    let error = error_after("items.toml", |text| text.replace("skill = \"triple_shot\"\n", "")).unwrap();
+    let error = error_after("items.toml", |text| {
+        text.replace("grants_skill = \"triple_shot\"\n", "")
+    })
+    .unwrap();
     assert!(
         error.contains("items.toml:") && error.contains("skill option and a skill"),
         "{error}"
@@ -282,9 +286,155 @@ fn the_short_bow_gives_triple_shot() {
     let season = season().unwrap();
     assert_eq!(
         season.items().get("short_bow").unwrap().skill,
-        Some(SkillKey("triple_shot".to_owned()))
+        Some(ItemSkill::Grants(SkillKey("triple_shot".to_owned())))
     );
     assert_eq!(season.items().get("short_sword").unwrap().skill, None);
+}
+
+#[test]
+fn the_fire_ball_scroll_teaches_fire_ball_to_its_classes() {
+    let season = season().unwrap();
+    let scroll = season.items().get("scroll_of_fire_ball").expect("scroll_of_fire_ball");
+    let classes: Vec<&str> = scroll.classes.iter().map(|class| class.key.0.as_str()).collect();
+    assert_eq!((scroll.client.group, scroll.client.number), (15, 3));
+    assert_eq!(scroll.skill, Some(ItemSkill::Teaches(SkillKey("fire_ball".to_owned()))));
+    assert_eq!(scroll.equip, None);
+    assert_eq!(classes, ["dark_wizard", "magic_gladiator"]);
+    assert_eq!(scroll.requirements, Requirements::default());
+}
+
+#[test]
+fn a_weapon_cannot_teach_a_skill() {
+    let error = error_after("items.toml", |text| {
+        text.replacen("grants_skill = \"triple_shot\"", "teaches_skill = \"triple_shot\"", 1)
+    })
+    .unwrap();
+    assert!(
+        error.contains("items.toml:") && error.contains("\"short_bow\"") && error.contains("teaches_skill"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_scroll_cannot_grant_a_skill() {
+    let error = error_after("items.toml", |text| {
+        text.replacen("teaches_skill = \"fire_ball\"", "grants_skill = \"fire_ball\"", 1)
+    })
+    .unwrap();
+    assert!(
+        error.contains("items.toml:") && error.contains("\"scroll_of_fire_ball\"") && error.contains("grants_skill"),
+        "{error}"
+    );
+}
+
+// The requirements live in the skill, so ones written on the item would be silently ignored.
+#[test]
+fn a_scroll_cannot_carry_requirements_of_its_own() {
+    let error = error_after("items.toml", |text| {
+        text.replacen(
+            "teaches_skill = \"fire_ball\"",
+            "teaches_skill = \"fire_ball\"\nrequirements = { energy = 100 }",
+            1,
+        )
+    })
+    .unwrap();
+    assert!(
+        error.contains("items.toml:") && error.contains("\"scroll_of_fire_ball\"") && error.contains("requirements"),
+        "{error}"
+    );
+}
+
+// Nobody is promoted yet, but the data of an evolved skill may arrive before the evolution.
+#[test]
+fn a_scroll_can_teach_a_skill_that_asks_for_the_evolution() {
+    let outcome = error_after("skills.toml", |text| {
+        text.replace(
+            r#"["dark_wizard", "magic_gladiator", "dark_lord"]"#,
+            r#"["soul_master"]"#,
+        )
+    })
+    .unwrap();
+    assert_eq!(outcome, "the generation loaded");
+}
+
+#[test]
+fn a_scroll_needs_a_class_its_skill_admits() {
+    let error = error_after("items.toml", |text| {
+        text.replace(
+            "classes = [{ key = \"dark_wizard\" }, { key = \"magic_gladiator\" }]\nteaches_skill = \"fire_ball\"",
+            "classes = [{ key = \"dark_knight\" }]\nteaches_skill = \"fire_ball\"",
+        )
+    })
+    .unwrap();
+    assert!(
+        error.contains("items.toml:") && error.contains("class that its skill admits"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_potion_cannot_also_teach() {
+    let error = error_after("items.toml", |text| {
+        text.replace(
+            "key = \"apple\"\nclient = { group = 14, number = 0 }",
+            "key = \"apple\"\nteaches_skill = \"fire_ball\"\nclasses = [{ key = \"dark_wizard\" }]\nclient = { group = 14, number = 0 }",
+        )
+    })
+    .unwrap();
+    assert!(error.contains("cannot also restore"), "{error}");
+}
+
+#[test]
+fn a_reload_cannot_make_a_potion_teach() {
+    let directory = changed("items.toml", |text| {
+        text.replace(
+            "key = \"apple\"\nclient = { group = 14, number = 0 }",
+            "key = \"apple\"\nteaches_skill = \"fire_ball\"\nclasses = [{ key = \"dark_wizard\" }]\nclient = { group = 14, number = 0 }",
+        )
+    })
+    .unwrap();
+    let mut generation = season().unwrap();
+
+    let error = generation
+        .reload_items(&directory.path().join("content/items.toml"))
+        .expect_err("a potion that teaches was published")
+        .to_string();
+
+    assert!(
+        error.contains("items.toml")
+            && error.contains("recovery.potions.apple")
+            && error.contains("cannot also restore"),
+        "{error}"
+    );
+    let apple = generation.items().get("apple").unwrap();
+    assert_eq!((&apple.skill, apple.classes.len()), (&None, 0));
+}
+
+// Whoever a scroll or orb admits, promoted or not, must be admitted by its skill too.
+#[test]
+fn the_classes_of_every_teaching_item_are_among_those_of_its_skill() {
+    let season = season().unwrap();
+    let mut teaching = 0;
+    for item in season.items().definitions() {
+        let key = &item.key.0;
+        let Some(taught) = item.taught_skill() else {
+            continue;
+        };
+        teaching += 1;
+        let skill = season.skills().get(&taught.0).expect(&taught.0);
+        for class in &item.classes {
+            let admitted = skill
+                .classes
+                .iter()
+                .any(|admitted| admitted.key == class.key && (!admitted.promoted || class.promoted));
+            assert!(
+                admitted,
+                "{key}: {class:?} is not among the classes of {}: {:?}",
+                taught.0, skill.classes
+            );
+        }
+    }
+    assert!(teaching > 0);
 }
 
 #[test]

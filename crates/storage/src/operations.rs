@@ -6,11 +6,12 @@ mod vault_zen;
 use sqlx::{Acquire, PgConnection};
 use uuid::Uuid;
 
+use crate::characters::skills;
 use crate::error::classify;
 use crate::items::read_inventories;
 use crate::{
     AccountId, CharacterId, Database, DeathVaultLosses, ItemId, ItemSlot, NewItem, RunId, SaveVersion, SessionToken,
-    StorageError, StoredInventory, StoredItemOption,
+    StorageError, StoredInventory, StoredItemOption, StoredSkill,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -108,6 +109,12 @@ pub enum InventoryChange {
         at: ItemPosition,
     },
     Modify(ItemModification),
+    /// Destroys the item that teaches a skill and saves the skill for the item's owner.
+    LearnSkill {
+        id: ItemId,
+        at: ItemPosition,
+        skill: StoredSkill,
+    },
     SetZen(ZenChange),
     SetVaultZen(VaultZenChange),
 }
@@ -327,6 +334,7 @@ async fn apply_if_current(
     }
     if !changes::versions_current(connection, &operation.changes).await?
         || !vault_zen::current(connection, &operation.changes).await?
+        || !skills::places_free(connection, &operation.changes).await?
         || !still_current(inventories)
     {
         return Ok(InventoryOutcome::Rejected(InventoryRejection::StateChanged));

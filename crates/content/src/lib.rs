@@ -61,6 +61,13 @@ impl ContentError {
         matches!(self.0, FileError::MissingProfile { .. })
     }
 
+    fn unlocated(path: &Path, reason: String) -> Self {
+        Self(FileError::Unlocated {
+            path: path.to_owned(),
+            reason,
+        })
+    }
+
     fn new(path: &Path, line: usize, reason: impl Into<String>) -> Self {
         Self(FileError::Invalid {
             path: path.to_owned(),

@@ -28,6 +28,7 @@ mod moves;
 mod periodic;
 mod reconcile;
 mod reentry;
+mod scrolls;
 mod staff;
 mod vaults;
 mod wear;

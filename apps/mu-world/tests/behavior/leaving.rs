@@ -249,6 +249,53 @@ async fn packets_in_flight_do_not_disconnect_a_player_returning_to_selection(poo
 }
 
 #[sqlx::test]
+async fn a_scroll_used_while_returning_to_selection_does_not_disconnect_and_is_kept(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("UPDATE characters SET class = 'dark_wizard', energy = 40")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'inventory', 0, 'scroll_of_fire_ball', 0, 1 FROM characters WHERE name = 'Knight'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let running = start(&pool, "return-with-scroll", "[presence]\nleave_seconds = 1", |config| {
+        config
+    })
+    .await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.select("Knight").await;
+    for _ in 0..3 {
+        player.client.receive().await;
+    }
+    let started = request_exit(&mut player, 1).await;
+    expect_exit(&mut player, 1, started, Duration::from_secs(1)).await;
+
+    player
+        .client
+        .send_sequence([
+            Packet::encrypted_short(0x26, &[12, 0, 0]).unwrap(),
+            Packet::short(0xf3, &[0]).unwrap(),
+        ])
+        .await;
+
+    assert_eq!(&player.client.receive().await.as_bytes()[2..4], &[0xf3, 0]);
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 1);
+    let skills: i64 = sqlx::query_scalar("SELECT count(*) FROM character_skills")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(skills, 1);
+}
+
+#[sqlx::test]
 async fn a_short_idle_timeout_cannot_interrupt_an_explicit_exit(pool: PgPool) {
     seed(&pool, "Player", "Knight", OPEN_CELL).await;
     let running = start(

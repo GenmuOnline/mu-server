@@ -185,7 +185,7 @@ Trae el [formato nuevo](../habilidades.md#una-habilidad) para las tres habilidad
 - [x] Un personaje al que se le quitó la clase conserva la fila en su lugar y no la ve en la lista.
 - [x] Fuera del adaptador y del catálogo, nadie usa el número de una habilidad.
 
-Verificado en el borrador #190, todavía sin integrar a `main`. La revisión publicada en la base es de P1 y P2.
+Integrado a `main` con #190. La revisión publicada en la base es de P1 y P2.
 
 ### E2. Aprender separado de otorgar
 
@@ -193,9 +193,11 @@ Verificado en el borrador #190, todavía sin integrar a `main`. La revisión pub
 
 **Toca.** La rama de la 21. Después de ella, E4.
 
-- [ ] Un arma con `teaches_skill` y un pergamino con `grants_skill` son errores de carga que nombran la clave.
-- [ ] Energy Ball y Triple Shot quedan sin requisito. Fire Ball se aprende con 40 de energía desde el nivel 1.
-- [ ] Quitar del catálogo el pergamino de una habilidad ya aprendida no detiene el arranque, y quien la tiene la sigue usando.
+- [x] Un arma con `teaches_skill` y un pergamino con `grants_skill` son errores de carga que nombran la clave.
+- [x] Energy Ball y Triple Shot quedan sin requisito. Fire Ball se aprende con 40 de energía desde el nivel 1.
+- [x] Quitar del catálogo el pergamino de una habilidad ya aprendida no detiene el arranque, y quien la tiene la sigue usando.
+
+Verificado en la rama `feat/skill-learning`. Del tercer punto se probó que el mundo arranca y la habilidad sigue en la lista. Lanzarla es de la tarea 22.
 
 ### E3. Las demás habilidades
 

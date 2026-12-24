@@ -17,6 +17,7 @@ const MAGIC_GLADIATOR: u8 = 3;
 const DARK_LORD: u8 = 4;
 
 const SKILLS: &str = include_str!("../../../../generations/season-1/content/skills.toml");
+const ITEMS: &str = include_str!("../../../../generations/season-1/content/items.toml");
 
 const ENERGY_BALL_LIST: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 1, 0, 17, 1];
 const EMPTY_LIST: [u8; 5] = [0xc1, 5, 0xf3, 0x11, 0];
@@ -383,10 +384,18 @@ async fn a_saved_skill_survives_a_new_client_number(pool: PgPool) {
     assert_eq!(saved, [(7, "energy_ball".to_owned(), 13)]);
 }
 
+pub(crate) fn items_without_the_scroll() -> String {
+    let start = ITEMS.find("[[item]]\nkey = \"scroll_of_fire_ball\"").unwrap();
+    let rest = &ITEMS[start + 1..];
+    let end = rest.find("[[item]]").map_or(ITEMS.len(), |next| start + 1 + next);
+    format!("{}{}", &ITEMS[..start], &ITEMS[end..])
+}
+
 /// The warnings about skills without a source from a world that loads these skills.
-async fn unobtainable_warnings(pool: &PgPool, label: &str, skills: &str) -> Vec<String> {
+async fn unobtainable_warnings(pool: &PgPool, label: &str, (skills, items): (&str, &str)) -> Vec<String> {
     let generation = Generation::copy(label);
     generation.write("content/skills.toml", skills);
+    generation.write("content/items.toml", items);
     let mut running = start(pool, label, "[log]\ndirectory = \"logs\"", |config| {
         generation.apply(config)
     })
@@ -399,10 +408,19 @@ async fn unobtainable_warnings(pool: &PgPool, label: &str, skills: &str) -> Vec<
         .collect()
 }
 
-// Season 1 has no scroll yet; a class is born with Energy Ball and the bows give Triple Shot.
+// Fire Ball comes from its scroll, Energy Ball from the class and Triple Shot from the bows.
+#[sqlx::test]
+async fn the_start_does_not_warn_about_a_skill_an_item_teaches(pool: PgPool) {
+    let warnings = unobtainable_warnings(&pool, "every-skill-has-a-source", (SKILLS, ITEMS)).await;
+
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
 #[sqlx::test]
 async fn the_start_warns_about_a_skill_nothing_gives(pool: PgPool) {
-    let warnings = unobtainable_warnings(&pool, "unobtainable-skill", SKILLS).await;
+    let items = items_without_the_scroll();
+
+    let warnings = unobtainable_warnings(&pool, "unobtainable-skill", (SKILLS, &items)).await;
 
     assert!(
         matches!(&warnings[..], [warning] if warning.contains("fire_ball")),
@@ -414,10 +432,10 @@ async fn the_start_warns_about_a_skill_nothing_gives(pool: PgPool) {
 async fn the_start_warns_about_a_skill_no_wearer_of_its_item_can_hold(pool: PgPool) {
     let skills = SKILLS.replace(r#"["fairy_elf"]"#, r#"["dark_knight"]"#);
 
-    let warnings = unobtainable_warnings(&pool, "bow-for-another-class", &skills).await;
+    let warnings = unobtainable_warnings(&pool, "bow-for-another-class", (&skills, ITEMS)).await;
 
     assert!(
-        warnings.len() == 2 && warnings.iter().any(|warning| warning.contains("triple_shot")),
+        matches!(&warnings[..], [warning] if warning.contains("triple_shot")),
         "{warnings:?}"
     );
 }
@@ -427,10 +445,7 @@ async fn the_start_warns_about_a_skill_no_wearer_of_its_item_can_hold(pool: PgPo
 async fn the_start_does_not_warn_about_an_evolution_of_its_items_class(pool: PgPool) {
     let skills = SKILLS.replace(r#"["fairy_elf"]"#, r#"["muse_elf"]"#);
 
-    let warnings = unobtainable_warnings(&pool, "bow-for-the-evolution", &skills).await;
+    let warnings = unobtainable_warnings(&pool, "bow-for-the-evolution", (&skills, ITEMS)).await;
 
-    assert!(
-        matches!(&warnings[..], [warning] if warning.contains("fire_ball")),
-        "{warnings:?}"
-    );
+    assert!(warnings.is_empty(), "{warnings:?}");
 }
