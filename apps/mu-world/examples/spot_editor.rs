@@ -99,7 +99,8 @@ fn generation_folder(configured: Option<OsString>) -> PathBuf {
 
 /// Why the publication is refused, if it is; an unusable generation folder is an error.
 fn rejection(folder: &Path, monsters: &str, rows: &str) -> Result<Option<String>, Box<dyn Error>> {
-    let mut generation = content::load_for_database(folder, GAME_PROFILE, None, None)?;
+    let mut generation =
+        content::load_for_database(folder, GAME_PROFILE, None, None).map(|server| server.generation)?;
     if generation.name != GENERATION {
         return Err(format!("the generation folder holds {:?}, not {GENERATION:?}", generation.name).into());
     }

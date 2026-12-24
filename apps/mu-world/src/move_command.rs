@@ -10,6 +10,7 @@ use storage::AccountId;
 use tracing::{info, warn};
 
 use crate::config::MoveConfig;
+use crate::luau_module::Scripts;
 use crate::presence::PresenceSession;
 use crate::world_thread::{ConnectionIdentity, WorldHandle};
 
@@ -17,6 +18,7 @@ mod execute;
 mod request;
 mod roles;
 mod rules;
+mod startup;
 
 use execute::Outcome;
 use request::{MoveRequest, StaffRequest};
@@ -67,12 +69,18 @@ struct MoveAudit {
 }
 
 impl MoveService {
-    pub(crate) fn prepare(config: &MoveConfig, generation: &Generation, world_id: u16) -> Result<Option<Self>, String> {
+    pub(crate) fn prepare(
+        config: &MoveConfig,
+        scripts: &Scripts,
+        generation: &Generation,
+        world_id: u16,
+    ) -> Result<Option<Self>, String> {
         if !config.travel.enabled && !config.staff.enabled {
             return Ok(None);
         }
         let rules = Arc::new(MoveRules::prepare(
             config,
+            scripts,
             &generation.maps,
             &generation.map_keys,
             &generation.classes,
@@ -83,11 +91,13 @@ impl MoveService {
             .filter(|class| class.command != 0 || class.bp_weights[4] != 0)
             .map(|class| class.key.0.clone())
             .collect();
-        Ok(Some(Self {
+        let service = Self {
             rules,
             world_id,
             command_classes,
-        }))
+        };
+        service.try_filter(generation)?;
+        Ok(Some(service))
     }
 
     pub(crate) async fn chat(&self, world: &WorldHandle, presence: &PresenceSession, command: ChatCommand<'_>) -> Flow {

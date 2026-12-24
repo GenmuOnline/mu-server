@@ -41,7 +41,7 @@ fn altered(edit: impl FnOnce(&str) -> String) -> io::Result<TestDirectory> {
 }
 
 fn load(folder: &Path, settings: Option<&Path>) -> Result<Generation, ContentError> {
-    load_for_world(folder, "repack-1.02i", settings, None)
+    load_for_world(folder, "repack-1.02i", settings, None).map(|server| server.generation)
 }
 
 fn rules(hand: u8, spear: u8, bow: u8) -> Option<AttackReachRules> {

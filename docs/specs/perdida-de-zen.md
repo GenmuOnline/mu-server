@@ -22,7 +22,7 @@ concurrent_evaluations = 4
 waiting_evaluations = 64
 ```
 
-La ruta relativa parte del directorio del archivo de configuración. El cambio se aplica al reiniciar. `execution_milliseconds` cubre la espera de un cupo y la ejecución, y debe ser menor que `respawn_milliseconds` de `[death]`. `waiting_evaluations` limita cuántas muertes esperan un cupo a la vez; con 0 no espera ninguna. Los valores son de ejemplo y no están medidos.
+La ruta relativa parte del directorio del archivo de configuración. El archivo tiene que estar dentro de `scripts/` de la generación del mundo: uno fuera, o un enlace que salga de ese directorio, no se carga y el mundo cobra los importes de `[death]`. El cambio se aplica al reiniciar. `execution_milliseconds` cubre la espera de un cupo y la ejecución, y debe ser menor que `respawn_milliseconds` de `[death]`. `waiting_evaluations` limita cuántas muertes esperan un cupo a la vez; con 0 no espera ninguna. Los valores son de ejemplo y no están medidos.
 
 ## Escribirla
 
