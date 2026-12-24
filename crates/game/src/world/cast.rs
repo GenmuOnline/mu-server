@@ -8,18 +8,18 @@ use super::combat::{Aim, Blow};
 use super::{AttackJudges, AttackRefusal, ClassKey, MonsterTarget, PlayerId, World};
 use crate::durability::Stroke;
 use crate::recovery::{Amount, Shortage, Vitals};
-use crate::skills::{SkillBook, SkillCatalog, SkillDamage, SkillKind, SkillTarget};
+use crate::skills::{SkillBook, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillTarget};
 use crate::{AttackOutcome, Attacker, Fact, Hit, Pace, SkillForce, Spell, Wizardry, resolve_skill_hit};
 
 const TENTHS_PER_CELL: u8 = 10;
 
 /// One request to use a skill on a monster.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Cast {
+pub struct Cast<'a> {
     /// Casting player.
     pub player: PlayerId,
-    /// Skill number the client asked for.
-    pub skill: u8,
+    /// Skill the player asked for.
+    pub skill: &'a SkillKey,
     /// Targeted monster.
     pub target: MonsterTarget,
     /// Instant the skill is resolved.
@@ -87,7 +87,7 @@ impl World {
     /// Uses a skill on a monster; an accepted cast is paid and shown even if it misses.
     pub fn cast(
         &mut self,
-        cast: Cast,
+        cast: Cast<'_>,
         caster: &Caster<'_>,
         judges: AttackJudges<'_>,
         facts: &mut Vec<Fact>,
@@ -128,7 +128,7 @@ impl World {
     /// Checks target, skill, speed and resources in the order of the original, without using the dice.
     fn admit_cast(
         &mut self,
-        cast: Cast,
+        cast: Cast<'_>,
         caster: &Caster<'_>,
         pace: &mut dyn super::SwingPace,
     ) -> Result<Admitted, CastRefusal> {
@@ -160,16 +160,16 @@ impl World {
         Ok(Admitted { aim, force, paid })
     }
 
-    fn show_cast(&self, cast: Cast, target: u16, attack: &AttackOutcome, facts: &mut Vec<Fact>) {
+    fn show_cast(&self, cast: Cast<'_>, target: u16, attack: &AttackOutcome, facts: &mut Vec<Fact>) {
         // The original shows the skill that replaced the one asked for.
-        let skill = attack.spell.map_or(cast.skill, Spell::number);
+        let skill = attack.spell.map_or_else(|| cast.skill.clone(), Spell::key);
         let succeeded = attack.spell.is_none() || attack.ailment.is_some();
         let observers = self.player_observers(cast.player);
         for to in std::iter::once(cast.player).chain(observers) {
             facts.push(Fact::SkillCast {
                 to,
                 who: cast.player,
-                skill,
+                skill: skill.clone(),
                 target,
                 succeeded,
             });
@@ -192,13 +192,14 @@ impl<'a> Caster<'a> {
         })
     }
 
-    fn targeted(&self, number: u8) -> Result<&'a SkillKind, CastRefusal> {
+    fn targeted(&self, key: &SkillKey) -> Result<&'a SkillKind, CastRefusal> {
         let skill = self
             .book
             .listed()
             .iter()
-            .filter_map(|place| self.skills.get(&place.skill.0))
-            .find(|kind| kind.client.number == number)
+            .any(|place| place.skill == *key)
+            .then(|| self.skills.get(&key.0))
+            .flatten()
             .ok_or(CastRefusal::UnknownSkill)?;
         match skill.target {
             SkillTarget::Enemy => Ok(skill),

@@ -60,9 +60,13 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
         book: combat.skills(),
         skills: &skills,
     };
+    // A number of no skill asks for nothing.
+    let Some(kind) = skills.by_client_number(queued.skill) else {
+        return;
+    };
     let cast = Cast {
         player: actor.player,
-        skill: queued.skill,
+        skill: &kind.key,
         target,
         now: actor.now,
     };

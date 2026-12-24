@@ -153,6 +153,23 @@ async fn a_learned_fire_ball_is_still_cast_after_its_scroll_leaves_the_catalog(p
 }
 
 #[sqlx::test]
+async fn a_renumbered_skill_is_cast_and_shown_by_its_new_number(pool: PgPool) {
+    seed_wizard(&pool, OPEN_CELL).await;
+    let generation = Generation::copy("cast-renumbered");
+    let skills = include_str!("../../../../generations/season-1/content/skills.toml");
+    generation.write("content/skills.toml", &skills.replace("number = 17 }", "number = 90 }"));
+    let running = start(&pool, "cast-renumbered", "", |config| generation.apply(config)).await;
+    let mut scene = scene(running).await;
+
+    scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
+    assert_nothing_was_paid(&mut scene, Duration::from_millis(300)).await;
+    scene.caster.client.send(cast(90, scene.monster)).await;
+
+    let echo = echo_of(90, scene.caster.key, scene.monster);
+    assert_eq!(next(&mut scene.caster.client, 0x19).await.as_bytes(), echo);
+}
+
+#[sqlx::test]
 async fn a_cast_without_mana_spends_the_attack_turn_and_nothing_else(pool: PgPool) {
     seed_wizard(&pool, OPEN_CELL).await;
     sqlx::query(

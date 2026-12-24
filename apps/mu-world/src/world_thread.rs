@@ -46,6 +46,7 @@ pub use death::DamageOutcome;
 use delivery::Deliveries;
 pub(crate) use experience::{Experience, ExperienceStats};
 use game::recovery::Vitals;
+use game::skills::SkillCatalog;
 pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
@@ -1695,7 +1696,12 @@ impl Simulation {
     /// Resolves the movements and attacks that each player may spend in this turn.
     fn play_movements(&mut self, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> Moved {
         let mut moved = Moved::default();
-        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
+        let mut deliveries = Deliveries::new(
+            &self.clients,
+            &self.ground_items,
+            self.limits.text_encoding,
+            self.skills(),
+        );
         for (player, mut movements) in std::mem::take(&mut self.pending) {
             let count = movements.len().min(self.limits.messages_per_player_per_turn.get());
             self.movements.release(player, count);
@@ -1740,6 +1746,15 @@ impl Simulation {
         }
     }
 
+    /// Empty when nobody can fight, and then no skill is ever cast.
+    fn skills(&self) -> Arc<SkillCatalog> {
+        self.attacks
+            .rules
+            .as_ref()
+            .map(|rules| Arc::clone(&rules.skills))
+            .unwrap_or_default()
+    }
+
     fn forget_lost_npcs(&mut self, lost_npcs: Vec<(PlayerId, Vec<u16>)>) {
         for (player, keys) in lost_npcs {
             if let Some(Client {
@@ -1769,11 +1784,13 @@ impl Simulation {
     }
 
     fn send_facts(&self, facts: Vec<Fact>, newcomer: Option<PlayerId>) {
-        Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding).queue(
-            &self.world,
-            facts,
-            newcomer,
-        );
+        Deliveries::new(
+            &self.clients,
+            &self.ground_items,
+            self.limits.text_encoding,
+            self.skills(),
+        )
+        .queue(&self.world, facts, newcomer);
     }
 }
 

@@ -203,6 +203,11 @@ impl SkillCatalog {
         self.skills.get(key)
     }
 
+    /// Finds the skill a client means by one of its numbers.
+    pub fn by_client_number(&self, number: u8) -> Option<&SkillKind> {
+        self.skills.values().find(|skill| skill.client.number == number)
+    }
+
     /// Every skill, in key order.
     pub fn kinds(&self) -> impl Iterator<Item = &SkillKind> {
         self.skills.values()

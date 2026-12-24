@@ -33,8 +33,6 @@ const FALLING_SLASH: u8 = 19;
 const DEATH_STAB: u8 = 43;
 const DEFENSE: u8 = 18;
 const RAGEFUL_BLOW: u8 = 42;
-const POISON: u8 = 1;
-const ICE: u8 = 7;
 const BOW_SHOT: u8 = 24;
 
 /// Rolls in order, each with the number of sides the game is expected to ask for.
@@ -366,9 +364,10 @@ impl Duel {
             book: &self.book,
             skills: &skills,
         };
+        let key = skill_key(skill);
         let cast = Cast {
             player: self.player,
-            skill,
+            skill: &key,
             target: self.target,
             now: Duration::from_millis(millis),
         };
@@ -497,7 +496,7 @@ fn the_caster_and_the_observers_see_the_skill_and_the_caster_gets_the_damage() {
     let shown = |to| Fact::SkillCast {
         to,
         who: duel.player,
-        skill: ENERGY_BALL,
+        skill: skill_key(ENERGY_BALL),
         target: duel.index,
         succeeded: true,
     };
@@ -516,7 +515,7 @@ fn a_missed_skill_is_still_shown_as_successful() {
 
     let shown = echo_of(&mut duel, ENERGY_BALL, Scripted::new([(42, 2)]));
 
-    assert_eq!(shown, (ENERGY_BALL, true));
+    assert_eq!(shown, ("energy_ball".to_owned(), true));
 }
 
 #[test]
@@ -763,12 +762,14 @@ fn kill(duel: &mut Duel) {
 }
 
 /// The skill and the success bit the caster is shown.
-fn echo_of(duel: &mut Duel, skill: u8, mut dice: Scripted) -> (u8, bool) {
+fn echo_of(duel: &mut Duel, skill: u8, mut dice: Scripted) -> (String, bool) {
     let mut facts = Vec::new();
     duel.cast_paced((skill, 0), &mut Verdict(Pace::OnTime), &mut dice, &mut facts)
         .expect("cast");
     let shown = facts.iter().find_map(|fact| match *fact {
-        Fact::SkillCast { skill, succeeded, .. } => Some((skill, succeeded)),
+        Fact::SkillCast {
+            ref skill, succeeded, ..
+        } => Some((skill.0.clone(), succeeded)),
         _ => None,
     });
     let Some(shown) = shown else {
@@ -832,7 +833,7 @@ fn a_crystal_sword_turns_a_weapon_skill_into_an_unscaled_ice_blow() {
     // The requested skill is the one paid.
     assert_eq!(outcome.mana, Amount::from_units(51));
     assert!(
-        matches!(facts.first(), Some(&Fact::SkillCast { skill: ICE, .. })),
+        matches!(facts.first(), Some(Fact::SkillCast { skill, .. }) if skill.0 == "ice"),
         "{facts:?}"
     );
 }
@@ -867,7 +868,7 @@ fn a_transformation_ring_turns_a_magic_skill_into_poison() {
 
     let shown = echo_of(&mut duel, ENERGY_BALL, dice);
 
-    assert_eq!(shown, (POISON, true));
+    assert_eq!(shown, ("poison".to_owned(), true));
 }
 
 #[test]
@@ -882,7 +883,7 @@ fn a_crystal_sword_takes_over_from_the_ring() {
 
     let shown = echo_of(&mut duel, ENERGY_BALL, dice);
 
-    assert_eq!(shown, (ICE, true));
+    assert_eq!(shown, ("ice".to_owned(), true));
 }
 
 #[test]
@@ -899,7 +900,7 @@ fn a_resisted_replacement_is_shown_as_unsuccessful() {
 
     let shown = echo_of(&mut duel, ENERGY_BALL, dice);
 
-    assert_eq!(shown, (ICE, false));
+    assert_eq!(shown, ("ice".to_owned(), false));
 }
 
 #[test]
@@ -912,7 +913,7 @@ fn a_monster_can_be_frozen_again_while_ice_does_not_last() {
     let first = echo_of(&mut duel, ENERGY_BALL, dice());
     let second = echo_of(&mut duel, ENERGY_BALL, dice());
 
-    assert_eq!((first, second), ((ICE, true), (ICE, true)));
+    assert_eq!((first, second), (("ice".to_owned(), true), ("ice".to_owned(), true)));
 }
 
 /// A worn-out blade with the skill option, which gives Falling Slash.
