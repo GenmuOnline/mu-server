@@ -979,6 +979,32 @@ async fn a_trade_invitation_answers_the_waiting_jumps_of_both_players() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn a_jump_ends_its_players_share_of_the_turn() {
+    let share = NonZeroUsize::new(2).unwrap_or_else(|| panic!("positive share"));
+    let mut server = Server::start_with_share(open_world(), TextEncoding::Windows1252, service(), share).await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    let (_, mut observer) = server.enter("Bobby", 2).await;
+    read_bytes(&mut socket, 49).await;
+    read_bytes(&mut observer, 49).await;
+    request_jump(&server.world, alice, 1);
+    server
+        .world
+        .send(ToWorld::TurnFrom {
+            player: alice,
+            player_index: 1,
+            facing: Direction::South,
+        })
+        .unwrap();
+
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    assert_eq!(read_bytes(&mut socket, 8).await, REFUSED_JUMP);
+    assert_eq!(server.world.position(alice).await.unwrap().facing, Direction::NorthEast);
+    server.world.send(ToWorld::Time(Duration::from_millis(50))).unwrap();
+    assert_eq!(read_bytes(&mut observer, 7).await, [0xc1, 7, 0x18, 0, 1, 5, 0x7a]);
+    server.stop().await;
+}
+
 async fn wait_for_turn(world: &WorldHandle, turn: u64) {
     timeout(WAIT, async {
         while world.turns() < turn {
@@ -1059,11 +1085,20 @@ impl Server {
     }
 
     async fn start_with_world(world: World, text_encoding: TextEncoding, settings: Service) -> Self {
+        Self::start_with_share(world, text_encoding, settings, NonZeroUsize::MIN).await
+    }
+
+    async fn start_with_share(
+        world: World,
+        text_encoding: TextEncoding,
+        settings: Service,
+        messages_per_player_per_turn: NonZeroUsize,
+    ) -> Self {
         let (world, thread) = spawn_world(
             world,
             WorldLimits {
                 pending_messages_per_player: NonZeroUsize::new(2).unwrap_or_else(|| panic!("positive queue limit")),
-                messages_per_player_per_turn: NonZeroUsize::MIN,
+                messages_per_player_per_turn,
                 text_encoding,
                 trade_invite_duration: Duration::from_secs(5),
             },

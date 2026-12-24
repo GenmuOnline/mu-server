@@ -5,6 +5,7 @@ use std::time::Duration;
 use protocol::Packet;
 use sqlx::PgPool;
 
+use crate::characters::Generation;
 use crate::login::start;
 use crate::program::Running;
 use crate::support::{Client, delay_resources};
@@ -17,36 +18,57 @@ const TARGET: [u8; 2] = [180, 116];
 const QUIET: Duration = Duration::from_millis(300);
 // Energy Ball in the first place and Teleport in the second.
 const WIZARD_LIST: [u8; 11] = [0xc1, 11, 0xf3, 0x11, 2, 0, 17, 1, 1, 6, 6];
-const KNIGHT_LIST: [u8; 5] = [0xc1, 5, 0xf3, 0x11, 0];
+const NO_TELEPORT_LIST: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 1, 0, 17, 1];
 
-/// The knight of `seed` turned into a wizard with `mana`, who knows Teleport.
-async fn seed_wizard(pool: &PgPool, cell: [u8; 2], mana: f32) {
+/// The knight of `seed` turned into a wizard with `mana`, who knows Energy Ball.
+async fn seed_wizard_without_teleport(pool: &PgPool, cell: [u8; 2], mana: f32) {
     seed(pool, "Player", "Knight", cell).await;
     sqlx::query("UPDATE characters SET class = 'dark_wizard', energy = 100, current_mana = $1")
         .bind(mana)
         .execute(pool)
         .await
         .unwrap();
+    learn(pool, 17, 0).await;
+}
+
+async fn seed_wizard(pool: &PgPool, cell: [u8; 2], mana: f32) {
+    seed_wizard_without_teleport(pool, cell, mana).await;
+    learn(pool, 6, 1).await;
+}
+
+async fn learn(pool: &PgPool, skill: i16, place: i16) {
     sqlx::query(
         "INSERT INTO character_skills (character_id, skill_number, position, level)
-         SELECT id, skill, place, 0 FROM characters, (VALUES (17, 0), (6, 1)) AS known (skill, place)",
+         SELECT id, $1, $2, 0 FROM characters WHERE name = 'Knight'",
     )
+    .bind(skill)
+    .bind(place)
     .execute(pool)
     .await
     .unwrap();
 }
 
 struct Pair {
-    running: Running,
+    _running: Running,
     caster: Player,
     watcher: Player,
 }
 
 /// Both players in view of each other, with no recovery pulse to move the mana.
 async fn pair(pool: &PgPool, label: &str, cell: [u8; 2], skills: &[u8]) -> Pair {
+    pair_with(pool, label, cell, skills, delay_resources).await
+}
+
+async fn pair_with(
+    pool: &PgPool,
+    label: &str,
+    cell: [u8; 2],
+    skills: &[u8],
+    amend: impl FnOnce(String) -> String,
+) -> Pair {
     let watcher_cell = if cell == SAFE_CELL { [134, 127] } else { WATCHER_CELL };
     seed(pool, "Second", "Watcher", watcher_cell).await;
-    let running = start(pool, label, "", delay_resources).await;
+    let running = start(pool, label, "[presence]\nleave_seconds = 1", amend).await;
     let mut caster = Player::login(&running, "Player", false).await;
     let mut watcher = Player::login(&running, "Second", false).await;
     caster.enter_listing("Knight", cell, skills).await;
@@ -54,7 +76,7 @@ async fn pair(pool: &PgPool, label: &str, cell: [u8; 2], skills: &[u8]) -> Pair 
     appearance(&mut caster.client).await;
     appearance(&mut watcher.client).await;
     Pair {
-        running,
+        _running: running,
         caster,
         watcher,
     }
@@ -116,7 +138,10 @@ async fn a_teleport_moves_the_wizard_and_shows_it_to_the_others(pool: PgPool) {
         shown.as_bytes()[..10],
         [0xc2, 0, 49, 0x12, 1, high, low, TARGET[0], TARGET[1], 0x01]
     );
-    pair.caster.client.expect_silence(QUIET).await;
+    tokio::join!(
+        pair.caster.client.expect_silence(QUIET),
+        pair.watcher.client.expect_silence(QUIET)
+    );
 }
 
 #[sqlx::test]
@@ -126,17 +151,80 @@ async fn a_teleport_keeps_the_cell_and_the_mana_after_leaving(pool: PgPool) {
     pair.caster.client.receive().await;
     pair.caster.client.receive().await;
 
-    drop(pair.caster);
-    let mut returned = Player::login(&pair.running, "Player", false).await;
-    returned.enter_listing("Knight", TARGET, &WIZARD_LIST).await;
+    exit_to_selection(&mut pair.caster.client).await;
+    let saved: f32 = sqlx::query_scalar("SELECT current_mana FROM characters WHERE name = 'Knight'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(saved, 70.0);
+    pair.caster.select("Knight").await;
+    let entry = pair.caster.client.receive().await;
+    assert_eq!(entry.as_bytes()[4..6], TARGET);
+    assert_eq!(entry.as_bytes()[30..32], [70, 0]);
+}
+
+async fn exit_to_selection(client: &mut Client) {
+    client.send(Packet::encrypted_short(0xf1, &[2, 1]).unwrap()).await;
+    while client.receive().await.code() != 0xf1 {}
 }
 
 #[sqlx::test]
-async fn a_character_without_the_skill_is_answered_where_it_stands(pool: PgPool) {
-    seed(&pool, "Player", "Knight", OPEN_CELL).await;
-    let mut pair = pair(&pool, "teleport-unknown", OPEN_CELL, &KNIGHT_LIST).await;
+async fn a_wizard_who_never_learnt_teleport_is_answered_where_it_stands(pool: PgPool) {
+    seed_wizard_without_teleport(&pool, OPEN_CELL, 100.0).await;
+    let mut pair = pair(&pool, "teleport-unknown", OPEN_CELL, &NO_TELEPORT_LIST).await;
 
     assert_refused(&mut pair, TARGET, OPEN_CELL).await;
+}
+
+#[sqlx::test]
+async fn a_refused_teleport_charges_nothing(pool: PgPool) {
+    let mut pair = wizards(&pool, "teleport-free-refusal", OPEN_CELL, 30.0).await;
+    assert_refused(&mut pair, [OPEN_CELL[0] + 9, OPEN_CELL[1]], OPEN_CELL).await;
+
+    pair.caster.client.send(teleport(TARGET)).await;
+
+    assert_eq!(
+        pair.caster.client.receive().await.as_bytes(),
+        [0xc1, 8, 0x27, 0xff, 0, 0, 0, 19]
+    );
+    assert_stands(&pair.caster.client.receive().await, TARGET);
+    pair.watcher.sees_leave(pair.caster.key, QUIET).await;
+    pair.watcher.client.receive().await;
+    assert_refused(&mut pair, OPEN_CELL, TARGET).await;
+}
+
+/// A wizard with 19 AG in a world whose Teleport also costs `ag`.
+async fn wizards_paying_ag(pool: &PgPool, label: &str, ag: u16) -> Pair {
+    let generation = Generation::copy(label);
+    let skills = include_str!("../../../../generations/season-1/content/skills.toml");
+    let (before, teleport) = skills.split_once("key = \"teleport\"").expect("the teleport skill");
+    let teleport = teleport.replacen("ag = 0", &format!("ag = {ag}"), 1);
+    generation.write("content/skills.toml", &format!("{before}key = \"teleport\"{teleport}"));
+    seed_wizard(pool, OPEN_CELL, 100.0).await;
+    pair_with(pool, label, OPEN_CELL, &WIZARD_LIST, |config| {
+        generation.apply(delay_resources(config))
+    })
+    .await
+}
+
+#[sqlx::test]
+async fn a_teleport_without_enough_ag_is_refused(pool: PgPool) {
+    let mut pair = wizards_paying_ag(&pool, "teleport-short-ag", 20).await;
+
+    assert_refused(&mut pair, TARGET, OPEN_CELL).await;
+}
+
+#[sqlx::test]
+async fn a_teleport_with_the_exact_ag_leaves_none(pool: PgPool) {
+    let mut pair = wizards_paying_ag(&pool, "teleport-exact-ag", 19).await;
+
+    pair.caster.client.send(teleport(TARGET)).await;
+
+    assert_eq!(
+        pair.caster.client.receive().await.as_bytes(),
+        [0xc1, 8, 0x27, 0xff, 0, 70, 0, 0]
+    );
+    assert_stands(&pair.caster.client.receive().await, TARGET);
 }
 
 #[sqlx::test]
@@ -248,5 +336,24 @@ async fn a_refused_teleport_stops_the_walk_for_both_players(pool: PgPool) {
     tokio::join!(
         pair.caster.client.expect_silence(Duration::from_millis(700)),
         pair.watcher.client.expect_silence(Duration::from_millis(700))
+    );
+}
+
+#[sqlx::test]
+async fn a_turn_sent_after_a_teleport_is_seen_from_the_new_cell(pool: PgPool) {
+    let mut pair = wizards(&pool, "teleport-turn", OPEN_CELL, 100.0).await;
+    let [high, low] = pair.caster.key;
+
+    pair.caster.client.send(teleport(TARGET)).await;
+    let turn = Packet::short(0x18, &[3, 0x7a]).unwrap();
+    pair.caster.client.send(turn).await;
+
+    assert_eq!(pair.caster.client.receive().await.code(), 0x27);
+    assert_stands(&pair.caster.client.receive().await, TARGET);
+    pair.watcher.sees_leave(pair.caster.key, QUIET).await;
+    assert_eq!(pair.watcher.client.receive().await.code(), 0x12);
+    assert_eq!(
+        pair.watcher.client.receive().await.as_bytes(),
+        [0xc1, 7, 0x18, high, low, 3, 0x7a]
     );
 }

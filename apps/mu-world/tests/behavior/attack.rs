@@ -178,7 +178,7 @@ async fn a_number_naming_nothing_is_ignored(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_gate_or_teleport_request_is_ignored(pool: PgPool) {
+async fn a_gate_or_teleport_request_that_moves_nobody_leaves_the_fight_going(pool: PgPool) {
     let mut fight = fight(&pool, "attack-after-teleport", false).await;
     // A gate, and a teleport of a knight who knows no such skill.
     for request in [[0x11, 0, 0], [0, 180, 116]] {
