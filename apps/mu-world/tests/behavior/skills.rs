@@ -383,23 +383,54 @@ async fn a_saved_skill_survives_a_new_client_number(pool: PgPool) {
     assert_eq!(saved, [(7, "energy_ball".to_owned(), 13)]);
 }
 
-#[sqlx::test]
-async fn the_start_warns_about_a_skill_nothing_gives(pool: PgPool) {
-    let mut running = start(&pool, "unobtainable-skill", "[log]\ndirectory = \"logs\"", |config| {
-        config
+/// The warnings about skills without a source from a world that loads these skills.
+async fn unobtainable_warnings(pool: &PgPool, label: &str, skills: &str) -> Vec<String> {
+    let generation = Generation::copy(label);
+    generation.write("content/skills.toml", skills);
+    let mut running = start(pool, label, "[log]\ndirectory = \"logs\"", |config| {
+        generation.apply(config)
     })
     .await;
     stop(&mut running);
-
-    let log = log_text(&running);
-    let warnings: Vec<&str> = log
+    log_text(&running)
         .lines()
         .filter(|line| line.contains("WARN") && line.contains("nothing gives"))
-        .collect();
+        .map(str::to_owned)
+        .collect()
+}
 
-    // Season 1 has no scroll yet; a class is born with Energy Ball and the bows give Triple Shot.
+// Season 1 has no scroll yet; a class is born with Energy Ball and the bows give Triple Shot.
+#[sqlx::test]
+async fn the_start_warns_about_a_skill_nothing_gives(pool: PgPool) {
+    let warnings = unobtainable_warnings(&pool, "unobtainable-skill", SKILLS).await;
+
     assert!(
-        matches!(warnings[..], [warning] if warning.contains("fire_ball")),
-        "{log}"
+        matches!(&warnings[..], [warning] if warning.contains("fire_ball")),
+        "{warnings:?}"
+    );
+}
+
+#[sqlx::test]
+async fn the_start_warns_about_a_skill_no_wearer_of_its_item_can_hold(pool: PgPool) {
+    let skills = SKILLS.replace(r#"["fairy_elf"]"#, r#"["dark_knight"]"#);
+
+    let warnings = unobtainable_warnings(&pool, "bow-for-another-class", &skills).await;
+
+    assert!(
+        warnings.len() == 2 && warnings.iter().any(|warning| warning.contains("triple_shot")),
+        "{warnings:?}"
+    );
+}
+
+// Nobody is promoted yet, but the bow's class is the one that will be.
+#[sqlx::test]
+async fn the_start_does_not_warn_about_an_evolution_of_its_items_class(pool: PgPool) {
+    let skills = SKILLS.replace(r#"["fairy_elf"]"#, r#"["muse_elf"]"#);
+
+    let warnings = unobtainable_warnings(&pool, "bow-for-the-evolution", &skills).await;
+
+    assert!(
+        matches!(&warnings[..], [warning] if warning.contains("fire_ball")),
+        "{warnings:?}"
     );
 }
