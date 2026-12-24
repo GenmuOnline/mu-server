@@ -1,18 +1,19 @@
 //! What skills exist and which ones a character holds.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU16;
 
 use thiserror::Error;
 
-use crate::ClassKey;
 use crate::inventory::equipment::EquipmentItem;
 use crate::items::{ClassRequirement, OptionKind};
+use crate::{ClassKey, Support};
 
 /// The highest level a skill can have: F3 11 packs it in five bits.
 pub const HIGHEST_SKILL_LEVEL: u8 = 31;
 
 /// How a skill acts once cast.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkillEffect {
     /// Hits the target the caster names.
     Targeted,
@@ -23,6 +24,31 @@ pub enum SkillEffect {
         /// Farthest it jumps, in cells on each axis.
         reach: u8,
     },
+    /// Helps a player instead of hitting.
+    Support(Support),
+}
+
+/// How a skill that hits with the weapon scales the damage left after defense.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeaponScaling {
+    /// Percentage before energy.
+    pub percent: u16,
+    /// Energy per extra point of percentage.
+    pub energy_divisor: NonZeroU16,
+    /// The same for a Magic Gladiator.
+    pub magic_gladiator_energy_divisor: NonZeroU16,
+}
+
+impl WeaponScaling {
+    /// The percentage a caster with this energy deals.
+    pub fn percent_for(self, energy: u16, magic_gladiator: bool) -> u32 {
+        let divisor = if magic_gladiator {
+            self.magic_gladiator_energy_divisor
+        } else {
+            self.energy_divisor
+        };
+        u32::from(self.percent) + u32::from(energy / divisor)
+    }
 }
 
 /// What a skill is, whoever holds it.
@@ -48,6 +74,8 @@ pub struct SkillKind {
     pub effect: SkillEffect,
     /// Only a worn item gives it, so it is never learned.
     pub equipment_only: bool,
+    /// Present when it hits with the weapon instead of using the magic count.
+    pub weapon_scaling: Option<WeaponScaling>,
 }
 
 impl SkillKind {
@@ -104,7 +132,7 @@ impl SkillCatalog {
     pub fn teleport(&self) -> Option<(&SkillKind, u8)> {
         self.skills.values().find_map(|skill| match skill.effect {
             SkillEffect::Teleport { reach } => Some((skill, reach)),
-            SkillEffect::Targeted | SkillEffect::Area => None,
+            SkillEffect::Targeted | SkillEffect::Area | SkillEffect::Support(_) => None,
         })
     }
 

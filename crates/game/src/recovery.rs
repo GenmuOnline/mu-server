@@ -68,6 +68,10 @@ impl Amount {
         Self::saturated(u128::from(self.0) * u128::from(numerator) / u128::from(denominator))
     }
 
+    pub(crate) fn less(self, cost: Self) -> Self {
+        Self(self.0.saturating_sub(cost.0))
+    }
+
     fn whole(self) -> Self {
         Self::from_units(self.units())
     }
@@ -136,6 +140,38 @@ impl Vitals {
             ag: Amount::from_units(ag),
         }
     }
+
+    /// Gives back life up to the maximum; the dead stay dead.
+    pub fn heal(&mut self, amount: u32, life: Pool) {
+        if self.life > Amount::default() {
+            add(&mut self.life, Amount::from_units(amount), life);
+        }
+    }
+
+    /// What is left after paying a skill; nothing is taken unless both costs fit.
+    pub fn pay(self, mana: u16, ag: u16) -> Result<Self, Shortage> {
+        let mana = Amount::from_units(mana.into());
+        let ag = Amount::from_units(ag.into());
+        let left = self.mana.0.checked_sub(mana.0).ok_or(Shortage::Mana)?;
+        let ag_left = self.ag.0.checked_sub(ag.0).ok_or(Shortage::Ag)?;
+        Ok(Self {
+            life: self.life,
+            // The original keeps the mana left as a whole number.
+            mana: Amount(left).whole(),
+            ag: Amount(ag_left),
+        })
+    }
+}
+
+/// The resource that does not cover a skill.
+#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+pub enum Shortage {
+    /// Not enough mana.
+    #[error("not enough mana")]
+    Mana,
+    /// Not enough AG.
+    #[error("not enough AG")]
+    Ag,
 }
 
 /// Mana and AG that return on their own.

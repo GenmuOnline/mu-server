@@ -617,6 +617,10 @@ impl Generation {
         fs::write(classes, updated).unwrap();
     }
 
+    pub(super) fn path(&self, file: &str) -> PathBuf {
+        self.0.join(file)
+    }
+
     pub(super) fn write(&self, file: &str, text: &str) {
         fs::write(self.0.join(file), text).unwrap();
     }

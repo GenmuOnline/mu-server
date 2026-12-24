@@ -25,6 +25,7 @@ fn kind(key: &str, number: u8) -> SkillKind {
         }],
         effect: SkillEffect::Targeted,
         equipment_only: false,
+        weapon_scaling: None,
     }
 }
 

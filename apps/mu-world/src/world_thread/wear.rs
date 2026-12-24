@@ -12,6 +12,7 @@ use runtime::Outbox;
 use storage::StoredCharacter;
 use tracing::warn;
 
+use super::attack::Struck;
 use super::{Attachment, Client, Simulation};
 use crate::character_inventory::{CharacterInventory, SharedInventory};
 use crate::wear::item_durability;
@@ -102,9 +103,9 @@ impl Simulation {
     }
 
     /// Wears the weapon behind each blow of this turn that dealt damage.
-    pub(super) fn wear_weapons(&mut self, blows: Vec<(PlayerId, u32)>) {
-        for (player, target_defense) in blows {
-            self.wear_weapon(player, target_defense);
+    pub(super) fn wear_weapons(&mut self, blows: Vec<(PlayerId, Struck)>) {
+        for (player, struck) in blows {
+            self.wear_weapon(player, struck);
         }
     }
 
@@ -125,7 +126,7 @@ impl Simulation {
         );
     }
 
-    fn wear_weapon(&mut self, player: PlayerId, target_defense: u32) {
+    fn wear_weapon(&mut self, player: PlayerId, struck: Struck) {
         let counted = self
             .clients
             .get(&player)
@@ -141,7 +142,8 @@ impl Simulation {
                 let equipment = state.equipment_items()?;
                 let blow = Blow {
                     both_hands: counted == CountedHands::Both,
-                    target_defense,
+                    target_defense: struck.defense,
+                    stroke: struck.stroke,
                 };
                 let wear = weapon_blow_wear(&rules.wear, catalog.durability_rules(), &equipment, blow, dice)?;
                 Ok(apply_hit(state, wear, frozen))

@@ -165,3 +165,19 @@ fn a_cast_drops_the_fraction_of_mana_so_that_it_cannot_be_repeated_early() {
     combat.advance(after(3), false).expect("packets");
     assert!(!combat.can_use(6, 30, 0), "{}", combat.mana());
 }
+
+#[test]
+fn a_cast_keeps_the_fraction_of_ag_that_it_does_not_spend() {
+    let mut book = SkillBook::new(1, [6].into());
+    book.learn(6, 0);
+    let mut combat = PlayerCombat::entering(knight(), 40.0, 20.0).with_skills(book);
+    let vitals = combat.vitals();
+    combat.put(Vitals {
+        ag: Amount::from_thousandths(12_750),
+        ..vitals
+    });
+
+    combat.pay(0, 10).expect("packet");
+
+    assert_eq!(combat.vitals().ag, Amount::from_thousandths(2_750));
+}
