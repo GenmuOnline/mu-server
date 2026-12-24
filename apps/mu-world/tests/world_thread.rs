@@ -876,12 +876,14 @@ fn request_jump(world: &WorldHandle, player: PlayerId, player_index: u16) {
                 skill: None,
             },
         })
-        .unwrap();
+        .unwrap_or_else(|error| panic!("send jump to world: {error}"));
 }
 
 /// Runs a turn and checks that nothing else was waiting to be sent.
 async fn expect_nothing_more(world: &WorldHandle, socket: &mut TcpStream) {
-    world.send(ToWorld::Time(Duration::from_millis(50))).unwrap();
+    world
+        .send(ToWorld::Time(Duration::from_millis(50)))
+        .unwrap_or_else(|error| panic!("send turn to world: {error}"));
     let more = timeout(Duration::from_millis(150), socket.read(&mut [0; 64])).await;
     assert!(more.is_err(), "unexpected bytes: {more:?}");
 }
