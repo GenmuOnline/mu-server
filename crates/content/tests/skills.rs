@@ -5,8 +5,7 @@ use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_database};
 use game::ClassKey;
-use game::items::Requirements;
-use game::skills::{Element, SkillDamage, SkillKey, SkillTarget};
+use game::skills::{Element, SkillDamage, SkillKey, SkillRequirements, SkillTarget};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -73,7 +72,7 @@ fn the_loaded_skills_have_their_published_values() {
         (
             (17, 1, 0, 6),
             vec![("dark_wizard", false), ("magic_gladiator", false)],
-            Requirements::default(),
+            SkillRequirements::default(),
             (SkillTarget::Enemy, magic(3, None))
         )
     );
@@ -83,9 +82,9 @@ fn the_loaded_skills_have_their_published_values() {
         (
             (4, 3, 0, 6),
             vec![("dark_wizard", false), ("magic_gladiator", false), ("dark_lord", false)],
-            Requirements {
+            SkillRequirements {
                 energy: 40,
-                ..Requirements::default()
+                ..SkillRequirements::default()
             },
             (SkillTarget::Enemy, magic(8, Some(Element::Fire)))
         )
@@ -95,7 +94,7 @@ fn the_loaded_skills_have_their_published_values() {
         (
             (24, 5, 0, 6),
             vec![("fairy_elf", false)],
-            Requirements::default(),
+            SkillRequirements::default(),
             (
                 SkillTarget::Listed { radius: 8 },
                 SkillDamage::Bow {

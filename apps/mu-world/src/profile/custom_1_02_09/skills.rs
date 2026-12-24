@@ -45,9 +45,10 @@ pub(crate) fn skill_change(catalog: &SkillCatalog, change: &SkillChange) -> Resu
 #[cfg(test)]
 mod tests {
     use game::ClassKey;
-    use game::items::{ClassRequirement, Requirements};
+    use game::items::ClassRequirement;
     use game::skills::{
-        ClientSkill, SkillCatalog, SkillChange, SkillDamage, SkillKey, SkillKind, SkillPlace, SkillTarget,
+        ClientSkill, SkillCatalog, SkillChange, SkillDamage, SkillKey, SkillKind, SkillPlace, SkillRequirements,
+        SkillTarget,
     };
 
     fn catalog() -> SkillCatalog {
@@ -56,7 +57,7 @@ mod tests {
             .insert(SkillKind {
                 key: SkillKey("cyclone".to_owned()),
                 client: ClientSkill { number: 22 },
-                requires: Requirements::default(),
+                requires: SkillRequirements::default(),
                 mana: 0,
                 ag: 0,
                 range: 2,

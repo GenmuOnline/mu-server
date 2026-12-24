@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use game::ClassKey;
 use game::inventory::equipment::EquipmentItem;
-use game::items::{ClassRequirement, ItemDefinition, ItemInstance, ItemKey, OptionKind, Requirements};
+use game::items::{ClassRequirement, ItemDefinition, ItemInstance, ItemKey, OptionKind};
 use game::skills::{
     ClientSkill, Restored, SkillBook, SkillCatalog, SkillCatalogError, SkillChange, SkillDamage, SkillKey, SkillKind,
-    SkillPlace, SkillTarget, worn_skills,
+    SkillPlace, SkillRequirements, SkillTarget, worn_skills,
 };
 
 const ENERGY_BALL: &str = "energy_ball";
@@ -23,7 +23,7 @@ fn kind(key: &str, number: u8) -> SkillKind {
     SkillKind {
         key: id(key),
         client: ClientSkill { number },
-        requires: Requirements::default(),
+        requires: SkillRequirements::default(),
         mana: 1,
         ag: 0,
         range: 6,

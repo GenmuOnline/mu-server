@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
-use game::items::Requirements;
-use game::skills::{ClientSkill, Element, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillTarget};
+use game::skills::{
+    ClientSkill, Element, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillRequirements, SkillTarget,
+};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -144,7 +145,7 @@ impl SkillRecord {
     }
 }
 
-impl From<RequiresRecord> for Requirements {
+impl From<RequiresRecord> for SkillRequirements {
     fn from(value: RequiresRecord) -> Self {
         let RequiresRecord {
             level,
@@ -159,7 +160,6 @@ impl From<RequiresRecord> for Requirements {
             agility,
             energy,
             command,
-            ..Self::default()
         }
     }
 }

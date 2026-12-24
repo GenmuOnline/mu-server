@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use crate::ClassKey;
 use crate::inventory::equipment::EquipmentItem;
-use crate::items::{ClassRequirement, OptionKind, Requirements};
+use crate::items::{ClassRequirement, OptionKind};
 
 /// The highest level a skill can have: F3 11 packs it in five bits.
 const HIGHEST_SKILL_LEVEL: u8 = 31;
@@ -67,6 +67,21 @@ pub enum SkillDamage {
     },
 }
 
+/// Final values a character needs to learn a skill; an item's are coefficients instead.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SkillRequirements {
+    /// Character level.
+    pub level: u16,
+    /// Strength.
+    pub strength: u16,
+    /// Agility.
+    pub agility: u16,
+    /// Energy.
+    pub energy: u16,
+    /// Command.
+    pub command: u16,
+}
+
 /// What a skill is, whoever holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillKind {
@@ -76,8 +91,8 @@ pub struct SkillKind {
     pub client: ClientSkill,
     /// Classes that can hold it.
     pub classes: Vec<ClassRequirement>,
-    /// What learning it asks for, in final values.
-    pub requires: Requirements,
+    /// What learning it asks for.
+    pub requires: SkillRequirements,
     /// Mana spent on each use.
     pub mana: u16,
     /// AG spent on each use.
