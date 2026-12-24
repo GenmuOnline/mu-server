@@ -943,6 +943,42 @@ async fn a_jump_answered_before_leaving_is_not_answered_again() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn a_pickup_answers_every_jump_it_drops() {
+    let mut server = Server::start().await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    request_jump(&server.world, alice, 1);
+    request_jump(&server.world, alice, 1);
+
+    let cell = Cell { x: 141, y: 74 };
+    let held = server.world.reserve_ground_drop(alice, 1, 42, cell).await;
+    assert!(held.is_some());
+
+    assert_eq!(read_bytes(&mut socket, 8).await, REFUSED_JUMP);
+    assert_eq!(read_bytes(&mut socket, 8).await, REFUSED_JUMP);
+    expect_nothing_more(&server.world, &mut socket).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_trade_invitation_answers_the_waiting_jumps_of_both_players() {
+    let mut server = Server::start().await;
+    let (alice, mut socket, outbox) = server.enter_with_outbox("Alice", 1).await;
+    let (bob, mut other) = server.enter("Bobby", 2).await;
+    read_bytes(&mut socket, 49).await;
+    read_bytes(&mut other, 49).await;
+    request_jump(&server.world, alice, 1);
+    request_jump(&server.world, bob, 2);
+    request_jump(&server.world, bob, 2);
+
+    assert!(server.world.invite_trade_bound(alice, 1, outbox, 2).await);
+
+    assert_eq!(read_bytes(&mut socket, 8).await, REFUSED_JUMP);
+    assert_eq!(read_bytes(&mut other, 8).await, REFUSED_JUMP);
+    assert_eq!(read_bytes(&mut other, 8).await, REFUSED_JUMP);
+    server.stop().await;
+}
+
 async fn wait_for_turn(world: &WorldHandle, turn: u64) {
     timeout(WAIT, async {
         while world.turns() < turn {

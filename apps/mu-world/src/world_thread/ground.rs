@@ -241,16 +241,12 @@ impl Simulation {
     }
 
     pub(super) fn stop_reserved_walk(&mut self, player: PlayerId) {
+        let jumps = self.waiting_jumps(player);
         let pending = self.pending.remove(&player);
         let had_pending = pending.as_ref().is_some_and(|queue| {
             queue
                 .iter()
                 .any(|movement| matches!(movement, super::Movement::Walk(_)))
-        });
-        let had_jump = pending.as_ref().is_some_and(|queue| {
-            queue
-                .iter()
-                .any(|movement| matches!(movement, super::Movement::Teleport(_)))
         });
         if let Some(pending) = pending {
             self.movements.release(player, pending.len());
@@ -269,9 +265,7 @@ impl Simulation {
             });
         }
         self.send_facts(facts, None);
-        if had_jump {
-            self.refuse_teleport(player);
-        }
+        self.answer_jumps(player, jumps);
     }
 
     fn can_hold_ground_player(&self, player: PlayerId, index: u16) -> bool {
