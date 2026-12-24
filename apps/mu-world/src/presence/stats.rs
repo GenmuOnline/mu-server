@@ -1,76 +1,135 @@
 //! Spends free points and stores the milestone of each one as it happens.
 
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Weak};
 
-use game::{PlayerId, Stat};
+use game::Stat;
 use runtime::{CloseReason, Flow};
 use storage::{CharacterSave, PositionSave, SaveResult, SessionToken, StatPoints, StorageError};
 use tokio::time::timeout;
 use tracing::warn;
 
 use super::owners::{Link, Played, Playing};
-use super::saves::Checkpoint;
-use super::{Presence, PresenceSession, database_deadline};
+use super::saves::{Checkpoint, Progress};
+use super::{Account, Presence, PresenceSession, database_deadline};
+use crate::world_thread::stats::{StatOutcome, refused_stat};
 
 impl PresenceSession {
     /// The simulation answers the client; this keeps what it says was spent.
     pub(crate) async fn add_stat_point(&self, stat: Stat, index: u16) -> Flow {
         let presence = self.presence.clone();
         let (link, token) = (self.link.clone(), self.token);
+        let account = Arc::downgrade(&self.account);
         // A dropped connection must not leave a spent point out of the checkpoint.
         let task = self
             .presence
             .0
             .jobs
-            .spawn(async move { presence.spend_point(&link, token, (stat, index)).await });
+            .spawn(async move { presence.spend_point(&link, (token, account), (stat, index)).await });
         match task {
             Some(task) => task.await.unwrap_or(Flow::Close(CloseReason::Shutdown)),
-            None => Flow::Ignore,
+            None => refused_stat(),
         }
     }
 }
 
 impl Presence {
-    async fn spend_point(&self, link: &Link, token: SessionToken, (stat, index): (Stat, u16)) -> Flow {
-        let limit = self.0.limits.database_timeout;
-        let Ok(mut playing) = timeout(limit, link.playing.lock()).await else {
-            return Flow::Ignore;
+    async fn spend_point(&self, link: &Link, owner: (SessionToken, Weak<Account>), (stat, index): (Stat, u16)) -> Flow {
+        let Ok(mut playing) = timeout(self.0.limits.database_timeout, link.playing.lock()).await else {
+            return refused_stat();
         };
         let Some(Playing::Active(played)) = playing.as_mut() else {
-            return Flow::Close(CloseReason::Refused);
+            return refused_stat();
         };
-        if played.progress.stopped.is_cancelled() || played.progress.stale.is_completed() {
-            return Flow::Ignore;
+        if !played.progress.may_spend() {
+            return refused_stat();
         }
-        // Held from before the point is spent, so that no save samples one without the other.
-        let progress = played.progress.clone();
-        let Ok(mut checkpoint) = timeout(limit, progress.checkpoint.lock()).await else {
-            return Flow::Ignore;
-        };
-        let player: PlayerId = played.player;
-        let Some(points) = self.0.world.add_stat_point(player, index, stat).await else {
-            return Flow::Reply(Vec::new());
-        };
-        keep(played, points);
-        checkpoint.unsaved_points = Some(points);
-        // A failed write stays in the checkpoint, and the next save carries it.
-        if let Err(error) = self.save_points(played, token, &mut checkpoint).await {
-            warn!(character = ?played.character.id, %error, "cannot save a spent point yet");
+        match self.0.world.add_stat_point(played.player, index, stat).await {
+            StatOutcome::Spent(points) => {
+                keep(played, points);
+                played.progress.points.record(points);
+                self.queue_milestone(played.clone(), owner);
+                Flow::Reply(Vec::new())
+            }
+            StatOutcome::Refused => Flow::Reply(Vec::new()),
+            StatOutcome::Unanswered => refused_stat(),
         }
-        Flow::Reply(Vec::new())
     }
 
+    // The session never waits for PostgreSQL; one waiting writer takes whatever is pending.
+    fn queue_milestone(&self, played: Arc<Played>, owner: (SessionToken, Weak<Account>)) {
+        if played.progress.milestone_queued.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let presence = self.clone();
+        // Refused only while shutting down, where the final save carries the points.
+        drop(
+            self.0
+                .jobs
+                .spawn(async move { presence.write_milestone(&played, owner).await }),
+        );
+    }
+
+    async fn write_milestone(&self, played: &Played, (token, account): (SessionToken, Weak<Account>)) {
+        let mut checkpoint = played.progress.checkpoint.lock().await;
+        played.progress.milestone_queued.store(false, Ordering::Release);
+        // A final save carries the points itself.
+        if played.progress.stopped.is_cancelled() || played.progress.stale.is_completed() {
+            return;
+        }
+        let outcome = self.save_points(played, token, &mut checkpoint).await;
+        drop(checkpoint);
+        self.follow_milestone(played, &account, outcome).await;
+    }
+
+    async fn follow_milestone(
+        &self,
+        played: &Played,
+        account: &Weak<Account>,
+        outcome: Result<Option<SaveResult>, StorageError>,
+    ) {
+        match outcome {
+            Ok(Some(SaveResult::NotPlaying | SaveResult::Stale)) => self.confirm_ownership(played, account).await,
+            Ok(_) => {}
+            // What failed stays pending, and the next save carries it.
+            Err(error) => warn!(character = ?played.character.id, %error, "cannot save a spent point yet"),
+        }
+    }
+
+    // A rotated token looks the same as a lost selection until the account is checked.
+    async fn confirm_ownership(&self, played: &Played, account: &Weak<Account>) {
+        let progress = &played.progress;
+        progress.disowned.store(true, Ordering::Release);
+        while progress.disowned.load(Ordering::Acquire) {
+            let Some(account) = account.upgrade() else { return };
+            if let Err(error) = self.reconcile_account(&account).await {
+                warn!(character = ?played.character.id, %error, "cannot confirm who plays the character");
+            }
+            if !self.pause_before_checking_again(progress).await {
+                return;
+            }
+        }
+    }
+
+    /// False once nothing is left to check: the character is stored or the world is stopping.
+    async fn pause_before_checking_again(&self, progress: &Progress) -> bool {
+        let pause = timeout(self.0.limits.retry_interval, progress.stopped.cancelled());
+        matches!(self.0.jobs.shutdown.run_until_cancelled(pause).await, Some(Err(_)))
+    }
+
+    // Wear goes first: an earlier wear write of unknown outcome holds the revision this one would take.
     async fn save_points(
         &self,
         played: &Played,
         token: SessionToken,
         checkpoint: &mut Checkpoint,
-    ) -> Result<(), StorageError> {
-        if self.settle_position(played, token, checkpoint).await?.is_some() {
-            return Ok(());
+    ) -> Result<Option<SaveResult>, StorageError> {
+        let wear = self.flush_wear_locked(played, token, checkpoint).await?;
+        if let Some(refusal) = wear.refusal() {
+            return Ok(Some(refusal));
         }
-        let Some(points) = checkpoint.unsaved_points else {
-            return Ok(());
+        let Some(points) = checkpoint.unsaved_points.get() else {
+            return Ok(None);
         };
         let position = PositionSave {
             character: played.character.id,
@@ -90,7 +149,7 @@ impl Presence {
             SaveResult::Stale => drop(played.stale_position()),
             SaveResult::NotPlaying => {}
         }
-        Ok(())
+        Ok(Some(result))
     }
 }
 

@@ -1,9 +1,13 @@
 //! What a player sees and keeps after spending a free point.
 
+use std::time::Duration;
+
 use protocol::Packet;
 use protocol::profiles::custom_1_02_09::game::EnterWorld;
 use sqlx::PgPool;
 
+use crate::characters::Generation;
+use crate::combat::seed_shielded_knight;
 use crate::login::{log_text, start};
 use crate::program::{Running, send_terminate, wait_for_exit};
 use crate::support::WAIT;
@@ -46,13 +50,24 @@ async fn enter(player: &mut Player) -> EnterWorld {
 
 /// Sends the request and returns the answer, skipping the recovery and maximum notices.
 async fn spend(player: &mut Player, stat: u8) -> Vec<u8> {
-    player.client.send(Packet::short(0xf3, &[6, stat]).unwrap()).await;
+    spend_with_notices(player, stat).await.pop().unwrap()
+}
+
+/// Every packet the request brings, the answer last.
+async fn spend_with_notices(player: &mut Player, stat: u8) -> Vec<Vec<u8>> {
+    request_point(player, stat).await;
+    let mut packets = Vec::new();
     loop {
         let packet = player.client.receive().await;
+        packets.push(packet.as_bytes().to_vec());
         if packet.code() == 0xf3 {
-            return packet.as_bytes().to_vec();
+            return packets;
         }
     }
+}
+
+async fn request_point(player: &mut Player, stat: u8) {
+    player.client.send(Packet::short(0xf3, &[6, stat]).unwrap()).await;
 }
 
 /// Strength, vitality, energy and free points as stored.
@@ -67,7 +82,7 @@ async fn stored(pool: &PgPool) -> (i32, i32, i32, i32) {
 async fn wait_for_stored(pool: &PgPool, expected: (i32, i32, i32, i32)) {
     let reached = tokio::time::timeout(WAIT, async {
         while stored(pool).await != expected {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     });
     assert!(reached.await.is_ok(), "stored {:?}", stored(pool).await);
@@ -89,24 +104,185 @@ async fn a_spent_point_is_stored_at_once_and_still_there_after_a_restart(pool: P
 }
 
 #[sqlx::test]
-async fn vitality_and_energy_answer_with_the_new_maximum(pool: PgPool) {
+async fn the_new_totals_are_told_before_the_answer(pool: PgPool) {
     seed_points(&pool, 28, 2).await;
     let (_running, mut player, _) = playing(&pool, "stat-maximums").await;
 
-    let life = spend(&mut player, VITALITY).await;
-    let mana = spend(&mut player, ENERGY).await;
+    let life = spend_with_notices(&mut player, VITALITY).await;
+    let mana = spend_with_notices(&mut player, ENERGY).await;
 
-    assert_eq!(life, [0xc1, 10, 0xf3, 6, 0x12, 0, 113, 0, 26, 0]);
-    assert_eq!(mana[..8], [0xc1, 10, 0xf3, 6, 0x13, 0, 21, 0]);
+    let expected_life: [&[u8]; 3] = [
+        &[0xc1, 7, 0x26, 0xfe, 0, 113, 0],
+        &[0xc1, 8, 0x27, 0xfe, 0, 20, 0, 26],
+        &[0xc1, 10, 0xf3, 6, 0x12, 0, 113, 0, 26, 0],
+    ];
+    assert_eq!(life, expected_life);
+    let expected_mana: [&[u8]; 2] = [
+        &[0xc1, 8, 0x27, 0xfe, 0, 21, 0, 27],
+        &[0xc1, 10, 0xf3, 6, 0x13, 0, 21, 0, 27, 0],
+    ];
+    assert_eq!(mana, expected_mana);
     wait_for_stored(&pool, (28, 26, 11, 0)).await;
 }
 
+/// The answer carries the maximum without equipment, the notices the one with it.
 #[sqlx::test]
-async fn command_and_unknown_attributes_are_refused_without_spending(pool: PgPool) {
+async fn with_excellent_equipment_the_answer_carries_the_bare_maximum(pool: PgPool) {
+    seed_shielded_knight(&pool).await;
+    sqlx::query("UPDATE characters SET unspent_stat_points = 2 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let running = start(&pool, "stat-excellent", "", |config| config).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.select("Knight").await;
+    player.client.receive().await;
+    player.client.receive().await;
+
+    let life = spend_with_notices(&mut player, VITALITY).await;
+    let mana = spend_with_notices(&mut player, ENERGY).await;
+
+    let expected_life: [&[u8]; 2] = [
+        &[0xc1, 7, 0x26, 0xfe, 0, 138, 0],
+        &[0xc1, 10, 0xf3, 6, 0x12, 0, 133, 0, 36, 0],
+    ];
+    assert_eq!(life, expected_life);
+    let expected_mana: [&[u8]; 2] = [
+        &[0xc1, 8, 0x27, 0xfe, 0, 27, 0, 37],
+        &[0xc1, 10, 0xf3, 6, 0x13, 0, 26, 0, 37, 0],
+    ];
+    assert_eq!(mana, expected_mana);
+}
+
+#[sqlx::test]
+async fn two_requests_for_the_only_point_spend_it_once(pool: PgPool) {
+    seed_points(&pool, 28, 1).await;
+    let (_running, mut player, _) = playing(&pool, "stat-twice").await;
+
+    request_point(&mut player, STRENGTH).await;
+    request_point(&mut player, STRENGTH).await;
+
+    let first = player.client.receive().await;
+    assert_eq!(first.as_bytes(), [0xc1, 10, 0xf3, 6, 0x10, 0, 0, 0, 25, 0]);
+    assert_eq!(player.client.receive().await.as_bytes(), REFUSED);
+    wait_for_stored(&pool, (29, 25, 10, 0)).await;
+}
+
+#[sqlx::test]
+async fn an_attribute_rises_up_to_the_maximum_of_the_generation(pool: PgPool) {
+    seed_points(&pool, 63_999, 2).await;
+    let (_running, mut player, _) = playing(&pool, "stat-cap").await;
+
+    assert_eq!(spend(&mut player, STRENGTH).await[4], 0x10);
+    assert_eq!(spend(&mut player, STRENGTH).await, REFUSED);
+
+    wait_for_stored(&pool, (64_000, 25, 10, 1)).await;
+}
+
+#[sqlx::test]
+async fn the_next_request_is_answered_while_the_milestone_is_still_being_written(pool: PgPool) {
+    seed_points(&pool, 28, 2).await;
+    let (_running, mut player, _) = playing(&pool, "stat-slow").await;
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT FROM characters WHERE name = 'Knight' FOR UPDATE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+
+    let first = spend(&mut player, STRENGTH).await;
+    let second = spend(&mut player, STRENGTH).await;
+    let third = spend(&mut player, STRENGTH).await;
+
+    assert_eq!((first[4], second[4]), (0x10, 0x10));
+    assert_eq!(third, REFUSED);
+    assert_eq!(stored(&pool).await, (28, 25, 10, 2));
+    lock.commit().await.unwrap();
+    wait_for_stored(&pool, (30, 25, 10, 0)).await;
+}
+
+#[sqlx::test]
+async fn a_session_that_lost_its_selection_stops_spending_and_is_closed(pool: PgPool) {
+    seed_points(&pool, 28, 2).await;
+    let (_running, mut player, _) = playing(&pool, "stat-lost").await;
+    sqlx::query("UPDATE account_sessions SET character_id = NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert_eq!(spend(&mut player, STRENGTH).await[4], 0x10);
+
+    player.client.expect_closed(WAIT).await;
+    assert_eq!(stored(&pool).await, (28, 25, 10, 2));
+}
+
+#[sqlx::test]
+async fn a_request_without_a_selected_character_is_refused_and_keeps_the_connection(pool: PgPool) {
+    seed_points(&pool, 28, 1).await;
+    let running = start(&pool, "stat-unselected", "", |config| config).await;
+    let mut player = Player::login(&running, "Player", false).await;
+
+    assert_eq!(spend(&mut player, STRENGTH).await, REFUSED);
+
+    enter(&mut player).await;
+    assert_eq!(spend(&mut player, STRENGTH).await[4], 0x10);
+}
+
+#[sqlx::test]
+async fn nothing_is_spent_while_leaving(pool: PgPool) {
+    seed_points(&pool, 28, 1).await;
+    let countdown = "[presence]\nleave_seconds = 60";
+    let (_running, mut player, _) = playing_with(&pool, "stat-leaving", countdown).await;
+    let leave = Packet::encrypted_short(0xf1, &[2, 1]).unwrap();
+    player.client.send(leave).await;
+    assert_eq!(player.client.receive().await.code(), 0x0d);
+
+    assert_eq!(spend(&mut player, STRENGTH).await, REFUSED);
+
+    assert_eq!(stored(&pool).await, (28, 25, 10, 1));
+}
+
+#[sqlx::test]
+async fn a_return_within_the_grace_keeps_what_was_spent(pool: PgPool) {
+    seed_points(&pool, 31, 5).await;
+    let (running, mut player, _) = playing(&pool, "stat-grace").await;
+    assert_eq!(spend(&mut player, STRENGTH).await[4], 0x10);
+    drop(player);
+
+    let mut player = Player::login(&running, "Player", false).await;
+    let entry = enter(&mut player).await;
+
+    assert_eq!((entry.strength, entry.points_to_assign), (32, 4));
+    assert_eq!(spend(&mut player, STRENGTH).await[4], 0x10);
+    wait_for_stored(&pool, (33, 25, 10, 3)).await;
+}
+
+#[sqlx::test]
+async fn a_generation_without_progression_says_why_nothing_can_be_spent(pool: PgPool) {
+    seed_points(&pool, 28, 1).await;
+    let generation = Generation::copy("stat-unruled");
+    let shipped = include_str!("../../../../generations/season-1/generation.toml");
+    let profile = include_str!("../../../../generations/season-1/profiles/repack-1.02i.toml");
+    for (file, text) in [("generation.toml", shipped), ("profiles/repack-1.02i.toml", profile)] {
+        let at = text.find("\n[progression").unwrap();
+        generation.write(file, &text[..at]);
+    }
+    let logs = "[log]\nlevel = \"info\"\ndirectory = \"logs\"";
+    let running = start(&pool, "stat-unruled", logs, |config| generation.apply(config)).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    enter(&mut player).await;
+
+    assert_eq!(spend(&mut player, STRENGTH).await, REFUSED);
+
+    assert!(log_text(&running).contains("no free point can be spent"));
+}
+
+#[sqlx::test]
+async fn command_of_a_knight_and_unknown_attributes_are_refused_without_spending(pool: PgPool) {
     seed_points(&pool, 28, 1).await;
     let (_running, mut player, _) = playing(&pool, "stat-unknown").await;
 
     assert_eq!(spend(&mut player, COMMAND).await, REFUSED);
+    assert_eq!(spend(&mut player, 5).await, REFUSED);
     assert_eq!(spend(&mut player, 255).await, REFUSED);
 
     let answer = spend(&mut player, STRENGTH).await;
@@ -138,7 +314,7 @@ async fn a_point_whose_milestone_failed_is_stored_by_a_later_save(pool: PgPool) 
     assert_eq!(answer[4], 0x10);
     let failed = tokio::time::timeout(WAIT, async {
         while !log_text(&running).contains("cannot save a spent point yet") {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     });
     assert!(failed.await.is_ok(), "the milestone must have failed");

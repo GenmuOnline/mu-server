@@ -69,6 +69,14 @@ impl Drop for Simulation {
     }
 }
 
+fn set_stat_maximum(world: &mut World, generation: &Generation) {
+    let Some(progression) = &generation.game_rules().progression else {
+        tracing::warn!("the generation declares no [progression]: no free point can be spent");
+        return;
+    };
+    world.set_maximum_stat_value(progression.maximum_stat_value);
+}
+
 fn populated_world(config: &Config, generation: &mut Generation, dice: &mut SystemDice) -> std::io::Result<World> {
     let mut world = World::with_visibility(std::mem::take(&mut generation.maps), generation.visibility_update);
     if !world.set_npcs(std::mem::take(&mut generation.npcs)) {
@@ -91,9 +99,7 @@ fn populated_world(config: &Config, generation: &mut Generation, dice: &mut Syst
     )
     .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid reward rates"))?;
     world.set_kill_rates(rates);
-    if let Some(progression) = &generation.game_rules().progression {
-        world.set_maximum_stat_value(progression.maximum_stat_value);
-    }
+    set_stat_maximum(&mut world, generation);
     let omitted = world
         .set_monsters(&generation.monsters, &generation.spawns, dice)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;

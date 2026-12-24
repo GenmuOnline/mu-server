@@ -9,7 +9,7 @@ use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession, V
 use crate::registry::Presence as RegistryPresence;
 use crate::vault_command::{self, VaultCommand};
 use crate::vault_fee::VaultFees;
-use crate::world_thread::stats::REFUSED_STAT;
+use crate::world_thread::stats::refused_stat;
 use crate::world_thread::{ConnectionIdentity, WorldHandle};
 use protocol::profiles::custom_1_02_09::game::Notice;
 use std::collections::BTreeMap;
@@ -753,14 +753,12 @@ impl GameSession {
 
     async fn add_stat_point(&self, request: game::AddStatPoint) -> Flow {
         let (State::LoggedIn(presence, _, Some(_)), Some(slot)) = (&self.state, &self.slot) else {
-            return Flow::Close(CloseReason::BadPacket);
+            return refused_stat();
         };
         let _request = presence.handling_character_request();
         match Stat::from_code(request.stat) {
             Some(stat) if self.exit.deadline().is_none() => presence.add_stat_point(stat, slot.index()).await,
-            _ => REFUSED_STAT
-                .write()
-                .map_or(Flow::Close(CloseReason::CannotSend), |packet| Flow::Reply(vec![packet])),
+            _ => refused_stat(),
         }
     }
 

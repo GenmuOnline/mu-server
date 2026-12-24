@@ -1,4 +1,5 @@
-use std::sync::{Arc, Once, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Once, PoisonError, Weak};
 
 use game::PlayerId;
 use storage::{
@@ -26,6 +27,39 @@ pub(super) struct Progress {
     pub(super) checkpoint: Mutex<Checkpoint>,
     pub(super) stopped: CancellationToken,
     pub(super) stale: Once,
+    pub(super) points: PendingPoints,
+    /// A milestone writer already waits for the checkpoint.
+    pub(super) milestone_queued: AtomicBool,
+    /// A write found the selection lost: nothing more is spent until ownership is confirmed.
+    pub(super) disowned: AtomicBool,
+}
+
+/// Spent points not yet confirmed, on their own lock: spending never waits for a write in flight.
+#[derive(Clone, Default)]
+pub(super) struct PendingPoints(Arc<std::sync::Mutex<Option<StatPoints>>>);
+
+impl PendingPoints {
+    pub(super) fn record(&self, points: StatPoints) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(points);
+    }
+
+    pub(super) fn get(&self) -> Option<StatPoints> {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    // A later point recorded while its predecessor was being written stays pending.
+    fn settle(&self, written: Option<StatPoints>) {
+        let mut pending = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if *pending == written {
+            *pending = None;
+        }
+    }
+}
+
+impl Progress {
+    pub(super) fn may_spend(&self) -> bool {
+        !self.stopped.is_cancelled() && !self.stale.is_completed() && !self.disowned.load(Ordering::Acquire)
+    }
 }
 
 impl Drop for Progress {
@@ -40,8 +74,7 @@ pub(super) struct Checkpoint {
     condition: Option<CharacterCondition>,
     pub(super) uncertain: Option<CharacterSave>,
     pub(super) gear: Option<GearAttempt>,
-    /// Spent points not yet confirmed; every save carries them until one is.
-    pub(super) unsaved_points: Option<StatPoints>,
+    pub(super) unsaved_points: PendingPoints,
     exit: exit::ExitState,
 }
 
@@ -49,9 +82,7 @@ impl Checkpoint {
     /// A confirmed write of everything in `save`; what it left out stays as stored.
     pub(super) fn confirm(&mut self, version: SaveVersion, save: CharacterSave) {
         self.condition = save.condition.or(self.condition);
-        if save.stat_points == self.unsaved_points {
-            self.unsaved_points = None;
-        }
+        self.unsaved_points.settle(save.stat_points);
         self.moved(version, save.position.position);
     }
 
@@ -129,6 +160,7 @@ impl PresenceSession {
         death: Option<Arc<DeathSession>>,
     ) -> (Arc<Progress>, tokio::sync::oneshot::Sender<PlayerId>) {
         let stopped = CancellationToken::new();
+        let points = PendingPoints::default();
         let progress = Arc::new(Progress {
             checkpoint: Mutex::new(Checkpoint {
                 version: character.save_version,
@@ -136,11 +168,14 @@ impl PresenceSession {
                 condition: Some(stored_condition(character)),
                 uncertain: None,
                 gear: None,
-                unsaved_points: None,
+                unsaved_points: points.clone(),
                 exit: exit::ExitState::default(),
             }),
             stopped: stopped.clone(),
             stale: Once::new(),
+            points,
+            milestone_queued: AtomicBool::new(false),
+            disowned: AtomicBool::new(false),
         });
         let account = Arc::downgrade(&self.account);
         let presence = self.presence.clone();
@@ -387,7 +422,7 @@ impl Presence {
                 position: sample.position,
             },
             condition: played.storable(sample.condition, periodic),
-            stat_points: checkpoint.unsaved_points,
+            stat_points: checkpoint.unsaved_points.get(),
         };
         let result = if periodic && checkpoint.holds(save) {
             if pending.is_some() || matches!(timing.idle, IdlePosition::Skip) {

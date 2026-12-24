@@ -8,7 +8,7 @@
 | Cabecera y código | `C1 F3 06` |
 | Estado | deducido |
 | Se manda cuando | El servidor resuelve un pedido de repartir un punto. |
-| Qué provoca | Con result 0x10 más el tipo el cliente suma el punto al atributo y toma los máximos. Medido en la captura: fuerza y agilidad (0x10 y 0x11) con el AG máximo. Deducido y sin medir: vitalidad y energía (0x12 y 0x13), que traen en max_vitality_or_energy la vida o el maná máximos, y el rechazo, que manda result 0 con los máximos en 0. |
+| Qué provoca | Con result 0x10 más el tipo el cliente suma el punto al atributo y toma los máximos. Medido en la captura: fuerza y agilidad (0x10 y 0x11) con el AG máximo. Deducido y sin medir: vitalidad y energía (0x12 y 0x13), que traen en max_vitality_or_energy la vida o el maná máximos sin contar el equipo (los totales van antes en 26 FE y 27 FE); y el rechazo, que manda result 0 con los máximos en 0. El byte 5 es relleno y sale en 0. |
 | Evidencia | `docs/specs/evidencia/etapa-4.md P15 y F54`, `tests/fixtures/gameserver/server-add-stat-point-strength-f306.hex`, `tests/fixtures/gameserver/server-add-stat-point-agility-f306.hex`, `OpenMU CharacterStatIncreaseResponse como referencia del campo de vida o maná` |
 
 ## Campos

@@ -14,7 +14,7 @@ const SHIELD_HAND: u8 = 1;
 const BACKPACK: u8 = 12;
 
 /// A level 11 knight with an excellent shield that adds 4% of life (130) and mana (25).
-async fn seed_shielded_knight(pool: &PgPool) {
+pub(super) async fn seed_shielded_knight(pool: &PgPool) {
     seed(pool, "Player", "Knight", OPEN_CELL).await;
     sqlx::query(
         "UPDATE characters SET level = 11, strength = 100, current_health = 135, current_mana = 26

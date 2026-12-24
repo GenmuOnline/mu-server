@@ -131,6 +131,12 @@ pub enum ToWorld {
     /// Items spent by their owner, and what comes of it.
     Consume(ConsumeRequest),
     AddStatPoint(stats::StatRequest),
+    /// The values the attacks of a player are resolved with.
+    #[cfg(test)]
+    CombatValues {
+        player: PlayerId,
+        reply: oneshot::Sender<Option<game::CombatAttributes>>,
+    },
     Ground(GroundCommand),
     Trade(TradeCommand),
     Npc(NpcRequest),
@@ -216,6 +222,8 @@ impl ToWorld {
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Consume(_) => "item use",
             Self::AddStatPoint(_) => "stat point",
+            #[cfg(test)]
+            Self::CombatValues { .. } => "combat values",
             Self::Ground(_) => "ground interaction",
             Self::Trade(_) => "trade",
             Self::Npc(_) => "npc interaction",
@@ -1077,6 +1085,11 @@ impl Simulation {
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
             ToWorld::Wear { player, gear } => self.track_gear(player, *gear),
+            #[cfg(test)]
+            ToWorld::CombatValues { player, reply } => {
+                let combat = self.clients.get(&player).and_then(|client| client.combat.as_ref());
+                let _ = reply.send(combat.map(|combat| *combat.attributes()));
+            }
             ToWorld::Leave { player } => self.leave(player),
             ToWorld::FinishExit {
                 player,
