@@ -14,6 +14,9 @@ use super::saves::{Checkpoint, Progress};
 use super::{Account, Presence, PresenceSession, database_deadline};
 use crate::world_thread::stats::{StatOutcome, refused_stat};
 
+/// A write found the selection lost: ownership has to be settled once the playing lock is free.
+pub(super) struct SelectionLost;
+
 impl PresenceSession {
     /// The simulation answers the client; this keeps what it says was spent.
     pub(crate) async fn add_stat_point(&self, stat: Stat, index: u16) -> Flow {
@@ -56,24 +59,41 @@ impl Presence {
     }
 
     /// Stores any pending progress before an item is spent on it; false while some stays unsaved.
-    pub(super) async fn confirm_growth(&self, played: &Played, token: SessionToken) -> bool {
+    pub(super) async fn confirm_growth(&self, played: &Played, token: SessionToken) -> Result<bool, SelectionLost> {
         let (live, progress) = (&played.inventory.live, &played.progress);
         let pending = || progress.may_spend() && live.unsaved().is_some();
         if pending() {
             let wait = self.0.limits.database_timeout;
             let Ok(mut checkpoint) = timeout(wait, progress.checkpoint.lock()).await else {
-                return false;
+                return Ok(false);
             };
             // The wait may have cost the session, or let another writer store it all.
-            // Ownership is not settled here: the use already holds the playing lock that it needs.
-            if pending()
-                && let Err(error) = self.save_points(played, token, &mut checkpoint).await
-            {
-                warn!(character = ?played.character.id, %error, "cannot save progress before spending an item");
+            if pending() {
+                self.save_before_spending(played, token, &mut checkpoint).await?;
             }
         }
         // Only a confirmed write clears what was unsaved.
-        progress.may_spend() && live.unsaved().is_none()
+        Ok(progress.may_spend() && live.unsaved().is_none())
+    }
+
+    async fn save_before_spending(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        checkpoint: &mut Checkpoint,
+    ) -> Result<(), SelectionLost> {
+        match self.save_points(played, token, checkpoint).await {
+            Ok(Some(SaveResult::NotPlaying | SaveResult::Stale)) => {
+                // Vetoed while the caller still holds the playing lock, so nothing else is spent.
+                played.progress.disowned.store(true, Ordering::Release);
+                return Err(SelectionLost);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                warn!(character = ?played.character.id, %error, "cannot save progress before spending an item");
+            }
+        }
+        Ok(())
     }
 
     // The session never waits for PostgreSQL; one waiting writer takes whatever is pending.
@@ -117,13 +137,16 @@ impl Presence {
     }
 
     // A rotated token looks the same as a lost selection until the account is checked.
-    async fn confirm_ownership(&self, played: &Played, account: &Weak<Account>) {
+    pub(super) async fn confirm_ownership(&self, played: &Played, account: &Weak<Account>) {
         let progress = &played.progress;
         progress.disowned.store(true, Ordering::Release);
         while progress.disowned.load(Ordering::Acquire) {
             let Some(account) = account.upgrade() else { return };
-            if let Err(error) = self.reconcile_account(&account).await {
-                warn!(character = ?played.character.id, %error, "cannot confirm who plays the character");
+            match self.reconcile_account(&account).await {
+                // Settled for whoever the account holds now; a character it no longer plays stays vetoed.
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(error) => warn!(character = ?played.character.id, %error, "cannot confirm who plays the character"),
             }
             if !self.pause_before_checking_again(progress).await {
                 return;

@@ -13,6 +13,7 @@ use tracing::warn;
 use super::consume::{
     BACKPACK, PLACES, Spend, USED_UP, Unit, inventory_reserved, item_position, kept_unused, refused, unit_packet,
 };
+use super::stats::SelectionLost;
 use super::{Played, Presence, database_deadline};
 use crate::character_inventory::{CharacterInventory, wearer};
 use crate::world_thread::Readiness;
@@ -56,21 +57,27 @@ fn may_study(ready: Readiness, reserved: bool, slot: u8) -> bool {
 }
 
 impl Presence {
-    pub(super) async fn study(&self, played: &Played, token: SessionToken, used: Use, catalog: &SkillCatalog) -> Flow {
+    pub(super) async fn study(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        used: Use,
+        catalog: &SkillCatalog,
+    ) -> Result<Flow, SelectionLost> {
         // A skill must not outlive, after a crash, the points or the level that allowed it.
-        if !self.confirm_growth(played, token).await {
-            return refused(used.ready.life);
+        if !self.confirm_growth(played, token).await? {
+            return Ok(refused(used.ready.life));
         }
         let asked = self.0.world.skill_book(played.player);
         let Ok(Some(book)) = tokio::time::timeout(self.0.limits.database_timeout, asked).await else {
-            return refused(used.ready.life);
+            return Ok(refused(used.ready.life));
         };
         let lesson = match reserve_lesson(played, used, catalog, &book) {
             Ok(lesson) => lesson,
-            Err(Declined::Vetoed) => return refused(used.ready.life),
-            Err(Declined::Unfit) => return kept_unused(),
+            Err(Declined::Vetoed) => return Ok(refused(used.ready.life)),
+            Err(Declined::Unfit) => return Ok(kept_unused()),
         };
-        match self.spend(played, token, lesson.operation, &lesson.unit).await {
+        let flow = match self.spend(played, token, lesson.operation, &lesson.unit).await {
             Spend::Spent => self.teach(played, lesson.place, &lesson.unit).await,
             Spend::Refused => refused(used.ready.life),
             Spend::Lost => {
@@ -78,7 +85,8 @@ impl Presence {
                 played.progress.skills_unsynced.store(true, Ordering::Release);
                 Flow::Close(CloseReason::Refused)
             }
-        }
+        };
+        Ok(flow)
     }
 
     /// Lists the skill only once it is saved and the item gone.

@@ -304,6 +304,46 @@ async fn a_scroll_is_not_spent_on_a_level_that_could_not_be_saved(pool: PgPool) 
 }
 
 #[sqlx::test]
+async fn a_use_that_finds_the_selection_lost_stops_spending_and_closes(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 39).await;
+    sqlx::query("UPDATE characters SET unspent_stat_points = 2")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let logged = "[log]\nlevel = \"debug\"\ndirectory = \"logs\"";
+    let running = start(&pool, "scroll-lost-selection", logged, |config| config).await;
+    let mut player = enter(&running).await;
+    sqlx::query("ALTER TABLE characters ADD CONSTRAINT refuse_spending CHECK (energy = 39)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let point = || Packet::short(0xf3, &[6, ENERGY]).unwrap();
+    player.client.send(point()).await;
+    assert_eq!(next_of_code(&mut player, 0xf3).await[3..5], [6, 0x10 | ENERGY]);
+    wait_for_failed_milestone(&running).await;
+    sqlx::query("UPDATE account_sessions SET character_id = NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Sent together, so that the second point is asked before any periodic save can notice the loss.
+    let scroll = Packet::encrypted_short(0x26, &[FIRST_CELL, 0, 0]).unwrap();
+    player.client.send_sequence([scroll, point()]).await;
+    // The refusals may or may not arrive before the close; a spent point must never.
+    tokio::time::timeout(WAIT, async {
+        while let Some(packet) = player.client.next().await {
+            if let [0xc1, _, 0xf3, 6, result, ..] = packet.as_bytes() {
+                assert_eq!(*result, 0, "a point was spent: {packet:?}");
+            }
+        }
+    })
+    .await
+    .expect("the connection closes");
+    assert_eq!(saved_skills(&pool).await, saved(&[(0, "energy_ball")]));
+    assert_eq!((scrolls(&pool).await, saved_energy(&pool).await), (1, (39, 2)));
+}
+
+#[sqlx::test]
 async fn a_dark_knight_keeps_the_scroll(pool: PgPool) {
     seed_student(&pool, "dark_knight", 100).await;
     let (_running, mut player) = playing(&pool, "scroll-knight").await;

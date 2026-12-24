@@ -16,6 +16,7 @@ use tracing::warn;
 
 use super::inventory::Resolution;
 use super::learn::{Use, holds_teaching_item};
+use super::stats::SelectionLost;
 use super::{Played, Playing, Presence, PresenceSession, database_deadline};
 use crate::character_inventory::{CharacterInventory, CharacterItem, release};
 use crate::world_thread::{ConsumeRequest, Readiness};
@@ -98,25 +99,26 @@ impl PresenceSession {
             return refused(0);
         };
         let presence = self.presence.clone();
+        let account = Arc::downgrade(&self.account);
         let token = self.token;
         let outbox = self.link.outbox.clone();
         let (reply, received) = tokio::sync::oneshot::channel();
         // The job keeps the inventory until the write settles, even if the socket disappears.
         let task = self.presence.0.jobs.spawn(async move {
-            let flow = match session.as_ref() {
-                Some(Playing::Active(played)) => {
-                    let drink = Drink {
-                        request,
-                        rules,
-                        index,
-                        open,
-                    };
-                    presence.drink(played, token, drink).await
-                }
-                _ => Flow::Close(CloseReason::Refused),
+            let drink = Drink {
+                request,
+                rules,
+                index,
+                open,
             };
+            let (flow, unsettled) = presence.use_while_playing(session.as_ref(), token, drink).await;
+            // Settling ownership takes the playing lock, and the answer must not wait for it.
+            drop(session);
             if reply.send(flow).is_err() {
                 outbox.close();
+            }
+            if let Some(played) = unsettled {
+                presence.confirm_ownership(&played, &account).await;
             }
         });
         if task.is_none() {
@@ -133,29 +135,48 @@ struct Drink {
     open: bool,
 }
 
+/// The answer of a use that found the selection lost, which still has to be settled.
+struct LostUse(Flow);
+
 impl Presence {
-    async fn drink(&self, played: &Played, token: SessionToken, drink: Drink) -> Flow {
+    /// The answer to a use, and the character whose ownership it left to settle.
+    async fn use_while_playing(
+        &self,
+        playing: Option<&Playing>,
+        token: SessionToken,
+        drink: Drink,
+    ) -> (Flow, Option<Arc<Played>>) {
+        let Some(Playing::Active(played)) = playing else {
+            return (Flow::Close(CloseReason::Refused), None);
+        };
+        match self.drink(played, token, drink).await {
+            Ok(flow) => (flow, None),
+            Err(LostUse(flow)) => (flow, Some(Arc::clone(played))),
+        }
+    }
+
+    async fn drink(&self, played: &Played, token: SessionToken, drink: Drink) -> Result<Flow, LostUse> {
         let asked = self.0.world.readiness(played.player, drink.index);
         let ready = match tokio::time::timeout(self.0.limits.database_timeout, asked).await {
             Ok(Some(ready)) => ready,
-            Ok(None) => return Flow::Ignore,
-            Err(_) => return refused(0),
+            Ok(None) => return Ok(Flow::Ignore),
+            Err(_) => return Ok(refused(0)),
         };
         let request = drink.request;
         let usable = drink.open && !played.progress.stale.is_completed() && request.slot != request.target;
         if !usable {
-            return refused(ready.life);
+            return Ok(refused(ready.life));
         }
         // Kept until the outcome is installed, so no death charge takes this write for abandoned.
         let Some(_hold) = played.inventory.try_hold() else {
-            return refused(ready.life);
+            return Ok(refused(ready.life));
         };
         // Unsaved wear would make the rows differ from memory, and the spend would end the connection.
         let Some(_wear) = self.flush_wear(played, token).await else {
-            return refused(ready.life);
+            return Ok(refused(ready.life));
         };
         let Some(id) = self.spend_id().await else {
-            return refused(ready.life);
+            return Ok(refused(ready.life));
         };
         if holds_teaching_item(played, request.slot) {
             let used = Use {
@@ -163,19 +184,20 @@ impl Presence {
                 slot: request.slot,
                 ready,
             };
-            return self.study(played, token, used, &drink.rules.skills).await;
+            let studied = self.study(played, token, used, &drink.rules.skills).await;
+            return studied.map_err(|SelectionLost| LostUse(refused(ready.life)));
         }
         let Some(rules) = drink.rules.recovery else {
-            return refused(ready.life);
+            return Ok(refused(ready.life));
         };
         let Some((operation, unit, used)) = reserve_potion(played, id, request.slot, &rules, ready) else {
-            return refused(ready.life);
+            return Ok(refused(ready.life));
         };
-        match self.spend(played, token, operation, &unit).await {
+        Ok(match self.spend(played, token, operation, &unit).await {
             Spend::Spent => self.pour(played, used, &unit),
             Spend::Refused => refused(ready.life),
             Spend::Lost => Flow::Close(CloseReason::Refused),
-        }
+        })
     }
 
     pub(super) async fn readiness(&self, played: &Played, index: u16) -> Option<Readiness> {
