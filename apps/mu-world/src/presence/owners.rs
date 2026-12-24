@@ -15,6 +15,7 @@ use super::Cut;
 use super::probe::Probe;
 use super::saves::Progress;
 use crate::character_inventory::SharedInventory;
+use crate::live_character::AccountVip;
 
 #[derive(Default)]
 pub(super) struct Accounts(Mutex<HashMap<AccountId, Weak<Account>>>);
@@ -38,6 +39,7 @@ impl Accounts {
             id,
             accounts: Arc::downgrade(self),
             owner: AsyncMutex::default(),
+            vip: Arc::default(),
         });
         accounts.insert(id, Arc::downgrade(&account));
         account
@@ -48,6 +50,8 @@ pub(super) struct Account {
     pub(super) id: AccountId,
     accounts: Weak<Accounts>,
     pub(super) owner: AsyncMutex<Option<Owner>>,
+    /// Outlives the entry, so that a grant given during one is not lost.
+    pub(super) vip: Arc<AccountVip>,
 }
 
 impl Drop for Account {

@@ -16,7 +16,7 @@ use super::gear::GearAttempt;
 use super::schedule::{first_save, next_save};
 use super::{Account, OwnerState, Played, Presence, PresenceSession, database_deadline};
 use crate::character_inventory::SharedInventory;
-use crate::live_character::LiveCharacter;
+use crate::live_character::{AccountVip, LiveCharacter};
 use crate::profile::direction_byte;
 
 mod exit;
@@ -116,6 +116,14 @@ impl Played {
         false
     }
 
+    /// The death whose debt may be keeping a reached level out of the store.
+    async fn level_held(&self) -> Option<Arc<DeathSession>> {
+        let checkpoint = self.progress.checkpoint.lock().await;
+        let reached = checkpoint.condition.and_then(|condition| condition.level_up);
+        let stored = reached.map_or(self.character.level, |reached| reached.level);
+        self.death.clone().filter(|_| self.inventory.live.level() > stored)
+    }
+
     pub(super) fn stale_position(&self) -> SaveResult {
         self.progress.stale.call_once(|| {
             warn!(character = %self.character.name, "discarding local position because the stored revision changed");
@@ -186,6 +194,14 @@ pub(super) async fn current_player(account: &Weak<Account>, player: PlayerId) ->
     (played.player == player).then_some((current.token, played))
 }
 
+// Never returns when no level is held.
+async fn paid(held: Option<Arc<DeathSession>>) {
+    match held {
+        Some(death) => death.handle.inbox.settled().await,
+        None => std::future::pending().await,
+    }
+}
+
 struct SaveTiming {
     idle: IdlePosition,
     deadline: Option<Instant>,
@@ -213,17 +229,18 @@ impl Presence {
         account: &Weak<Account>,
         stopped: &CancellationToken,
         (player, live): &(PlayerId, Arc<LiveCharacter>),
-        wake: Instant,
+        (wake, held): (Instant, Option<Arc<DeathSession>>),
     ) -> Option<(SessionToken, Arc<Played>)> {
         tokio::select! {
             biased;
             () = self.0.jobs.shutdown.cancelled() => None,
             () = stopped.cancelled() => None,
             current = async {
-                // A level is stored as soon as it is reached.
+                // A level is stored as soon as it is reached, or as soon as no debt hides it.
                 tokio::select! {
                     () = sleep_until(wake) => {}
                     () = live.level_reached.notified() => {}
+                    () = paid(held) => {}
                 }
                 current_player(account, *player).await
             } => current,
@@ -236,12 +253,12 @@ impl Presence {
         token: SessionToken,
         played: Arc<Played>,
         timing: SaveTiming,
-    ) -> Result<bool, StorageError> {
+    ) -> (Result<bool, StorageError>, Option<Arc<DeathSession>>) {
         let written = Arc::clone(&played);
         let saved = self.periodic_save(account, token, played, timing).await;
         // Read after the write, so that a slow read never delays it.
-        self.refresh_vip(&written).await;
-        saved
+        self.refresh_vip(written.account, written.inventory.live.vip()).await;
+        (saved, written.level_held().await)
     }
 
     async fn periodic_saves(
@@ -255,23 +272,21 @@ impl Presence {
         let mut retry = limits.retry_interval.min(limits.save_interval);
         let mut wake = due;
         let mut idle = IdlePosition::Skip;
+        let mut held = None;
         let watched = (player, live);
         loop {
-            let current = self.wait_for_save(&account, &stopped, &watched, wake).await;
+            let current = self
+                .wait_for_save(&account, &stopped, &watched, (wake, held.take()))
+                .await;
             let Some((token, played)) = current else { return };
             let started = Instant::now();
-            match self
-                .save_and_refresh(
-                    &account,
-                    token,
-                    played,
-                    SaveTiming {
-                        idle,
-                        deadline: Some(due),
-                    },
-                )
-                .await
-            {
+            let timing = SaveTiming {
+                idle,
+                deadline: Some(due),
+            };
+            let (saved, still_held) = self.save_and_refresh(&account, token, played, timing).await;
+            held = still_held;
+            match saved {
                 Ok(resolved) => {
                     // A busy session may return to its original cell before we can check it again.
                     idle = IdlePosition::after_check(resolved);
@@ -299,33 +314,19 @@ impl Presence {
         .await
     }
 
-    /// Applies a grant just given to the account's character that is playing, if any.
+    /// Applies a grant just given to whoever of the account is playing or about to.
     pub(crate) async fn vip_granted(&self, granted: AccountId) {
-        let Some(account) = self.0.accounts.live().into_iter().find(|account| account.id == granted) else {
-            return;
-        };
-        let played = {
-            let owner = account.owner.lock().await;
-            match owner.as_ref().map(|current| &current.state) {
-                Some(OwnerState::Online(link)) => link
-                    .playing
-                    .lock()
-                    .await
-                    .as_ref()
-                    .map(|playing| playing.played().clone()),
-                Some(OwnerState::Detached(detached)) => Some(detached.played.clone()),
-                None => None,
-            }
-        };
-        if let Some(played) = played {
-            self.refresh_vip(&played).await;
+        let accounts = self.0.accounts.live();
+        if let Some(account) = accounts.iter().find(|account| account.id == granted) {
+            self.refresh_vip(granted, &account.vip).await;
         }
     }
 
     // A grant given by another process counts from the next save; a failed read keeps the last grants.
-    async fn refresh_vip(&self, played: &Played) {
-        match self.vip_windows(played.account).await {
-            Ok(windows) => played.inventory.live.set_vip(windows),
+    pub(super) async fn refresh_vip(&self, account: AccountId, vip: &AccountVip) {
+        let read = vip.start_read();
+        match self.vip_windows(account).await {
+            Ok(windows) => vip.apply(read, windows),
             Err(error) => warn!(%error, "cannot read the VIP grants"),
         }
     }

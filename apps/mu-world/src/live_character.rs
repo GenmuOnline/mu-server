@@ -1,6 +1,7 @@
 //! What changes of a character while it is played, shared by the world and its session.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use content::VipCatalog;
@@ -12,12 +13,61 @@ pub(crate) struct LiveCharacter {
     state: Mutex<State>,
     /// Woken by each level, which is saved without waiting for the next periodic save.
     pub(crate) level_reached: Notify,
+    vip: Arc<AccountVip>,
 }
 
 struct State {
     level: u16,
     unspent_stat_points: u16,
-    vip: Vec<Entitlement>,
+}
+
+/// The VIP grants of one account, as the newest read of them left it.
+#[derive(Default)]
+pub(crate) struct AccountVip {
+    reads: AtomicU64,
+    grants: Mutex<Grants>,
+}
+
+#[derive(Default)]
+struct Grants {
+    read: u64,
+    entitlements: Vec<Entitlement>,
+}
+
+/// The place of one read among those of its account, taken before it asks.
+#[derive(Clone, Copy)]
+pub(crate) struct VipRead(u64);
+
+impl AccountVip {
+    pub(crate) fn start_read(&self) -> VipRead {
+        VipRead(self.reads.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    /// Ignores a read that answers after a later one, which may have seen less.
+    pub(crate) fn apply(&self, read: VipRead, windows: Vec<VipWindow>) {
+        let mut grants = self.grants();
+        if read.0 > grants.read {
+            *grants = Grants {
+                read: read.0,
+                entitlements: entitlements(windows),
+            };
+        }
+    }
+
+    fn grants(&self) -> MutexGuard<'_, Grants> {
+        self.grants.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn experience_bonus_percent(&self, catalog: &VipCatalog) -> u32 {
+        let now = Instant::now();
+        let grants = self.grants();
+        let active = grants
+            .entitlements
+            .iter()
+            .filter(|grant| grant.active_at(now))
+            .map(|grant| (grant.package.as_str(), grant.overlap));
+        catalog.bonuses(active).experience_bonus_percent
+    }
 }
 
 struct Entitlement {
@@ -35,14 +85,22 @@ impl Entitlement {
 }
 
 impl LiveCharacter {
-    pub(crate) fn new(character: &StoredCharacter, vip: Vec<VipWindow>) -> Self {
+    /// With grants of its own, for a test that has no account.
+    #[cfg(test)]
+    pub(crate) fn new(character: &StoredCharacter, windows: Vec<VipWindow>) -> Self {
+        let vip = Arc::<AccountVip>::default();
+        vip.apply(vip.start_read(), windows);
+        Self::of_account(character, vip)
+    }
+
+    pub(crate) fn of_account(character: &StoredCharacter, vip: Arc<AccountVip>) -> Self {
         Self {
             state: Mutex::new(State {
                 level: character.level,
                 unspent_stat_points: character.unspent_stat_points,
-                vip: entitlements(vip),
             }),
             level_reached: Notify::new(),
+            vip,
         }
     }
 
@@ -72,20 +130,12 @@ impl LiveCharacter {
         self.level_reached.notify_one();
     }
 
-    /// Replaces the grants with those read now, which include the ones given since entering.
-    pub(crate) fn set_vip(&self, vip: Vec<VipWindow>) {
-        self.state().vip = entitlements(vip);
+    pub(crate) fn vip(&self) -> &AccountVip {
+        &self.vip
     }
 
     pub(crate) fn experience_bonus_percent(&self, catalog: &VipCatalog) -> u32 {
-        let now = Instant::now();
-        let state = self.state();
-        let active = state
-            .vip
-            .iter()
-            .filter(|grant| grant.active_at(now))
-            .map(|grant| (grant.package.as_str(), grant.overlap));
-        catalog.bonuses(active).experience_bonus_percent
+        self.vip.experience_bonus_percent(catalog)
     }
 }
 
@@ -117,6 +167,18 @@ mod tests {
             starts_in: Duration::from_secs(starts_in),
             ends_in: Duration::from_secs(ends_in),
         }
+    }
+
+    #[test]
+    fn a_read_that_answers_late_does_not_undo_a_later_one() {
+        let vip = AccountVip::default();
+        let before_the_grant = vip.start_read();
+        let after_the_grant = vip.start_read();
+
+        vip.apply(after_the_grant, vec![window("gold", 0, 60)]);
+        vip.apply(before_the_grant, Vec::new());
+
+        assert_eq!(vip.grants().entitlements.len(), 1);
     }
 
     #[test]

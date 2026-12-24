@@ -6,14 +6,15 @@ use std::time::Duration;
 
 use protocol::Packet;
 use sqlx::PgPool;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::time::timeout;
 
 use super::reentry::{reservation, select_knight};
 use super::wire::Wire;
-use super::{Server, Simulation, WAIT, example, login, receive, send, start_with_config};
+use super::{Server, Simulation, WAIT, example, login, receive, send, start_arranged, start_with_config};
 use crate::config::{Config, DeathZenModuleConfig};
 use crate::death_zen::DeathZen;
+use crate::registry::Presence;
 use crate::world_thread::{DamageOutcome, DeathCause, ToWorld};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -148,6 +149,119 @@ async fn a_periodic_save_keeps_the_experience_until_the_zen_is_charged(pool: PgP
     world.stop().await;
     assert_eq!(stored_experience(&pool).await?, EXPERIENCE_AFTER);
     Ok(())
+}
+
+#[sqlx::test]
+async fn a_level_held_back_by_a_debt_is_saved_as_soon_as_the_zen_is_charged(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    // No periodic save can stand in for the one the settlement owes.
+    config.presence.save_interval_seconds = 3600.try_into()?;
+    let (server, simulation, address, _) = start_beside_a_still_monster(&pool, config).await?;
+    let mut knight = login(address, "Player", 1).await;
+    send(&mut knight, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(&mut knight).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    sqlx::query(
+        "UPDATE characters SET position_x = 178, position_y = 116, strength = 2000, agility = 2000, zen = $1
+         WHERE name = 'Knight'",
+    )
+    .bind(CARRIED)
+    .execute(&pool)
+    .await?;
+    select_knight(&mut knight).await?;
+    let monster = timeout(WAIT, async {
+        loop {
+            let packet = receive(&mut knight).await;
+            if packet.code() == 0x13 {
+                break [packet.as_bytes()[5] & 0x7f, packet.as_bytes()[6]];
+            }
+        }
+    })
+    .await?;
+    refuse_charges(&pool).await?;
+    assert!(server.presence.owe_zen_for_test("Knight").await);
+
+    let swing = Packet::short(0xd7, &[monster[0], monster[1], 0x78, 3])?;
+    for _ in 0..5 {
+        send(&mut knight, swing.clone()).await;
+    }
+    receive_matching_code(&mut knight, 0x16).await?;
+    // Time for the save that the level asks for, which the debt holds back.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(stored_level(&pool).await?, (1, 0, 0));
+
+    sqlx::raw_sql("DROP TRIGGER refuse_charge ON characters")
+        .execute(&pool)
+        .await?;
+    zen_told(&mut knight).await?;
+
+    let saved = timeout(Duration::from_secs(3), async {
+        while stored_level(&pool).await? != (2, 100, 5) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await;
+    assert!(saved.is_ok(), "stored {:?}", stored_level(&pool).await?);
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn start_beside_a_still_monster(
+    pool: &PgPool,
+    config: Config,
+) -> TestResult<(Server, Simulation, SocketAddr, storage::AccountId)> {
+    let database = database_of(pool, &config).await?;
+    let catalog = database.population("season-1", None).await?.ok_or("no population")?;
+    let monsters = regex::Regex::new(r#""move_range": ?\d+"#)?.replace_all(&catalog.monsters, r#""move_range": 0"#);
+    let monsters = regex::Regex::new(r#""attribute": ?\d+"#)?
+        .replace_all(&monsters, r#""attribute": 0"#)
+        .into_owned();
+    let rows = r#"[{"id":"still","monster":"budge_dragon","map":0,"distance":5,"start":[179,116],"end":[179,116],"facing":254,"count":1}]"#;
+    let registry = watch::channel(Presence {
+        player_count: 0,
+        is_accepting_players: true,
+    })
+    .0;
+    let mut applied = Ok(());
+    let started = start_arranged(pool.clone(), 65_536, config, registry, |generation| {
+        applied = generation.apply_population(&monsters, rows);
+    })
+    .await?;
+    applied?;
+    Ok(started)
+}
+
+async fn database_of(pool: &PgPool, config: &Config) -> TestResult<storage::Database> {
+    let base = std::env::var("DATABASE_URL")?;
+    let (server, _) = base.rsplit_once('/').ok_or("invalid test database URL")?;
+    let name = pool
+        .connect_options()
+        .get_database()
+        .ok_or("missing test database name")?
+        .to_owned();
+    let database = storage::Database::connect(&format!("{server}/{name}"), (&config.database).into()).await?;
+    database.migrate().await?;
+    Ok(database)
+}
+
+async fn receive_matching_code(client: &mut Wire, code: u8) -> TestResult<Packet> {
+    Ok(timeout(WAIT, async {
+        loop {
+            let packet = receive(client).await;
+            if packet.code() == code {
+                return packet;
+            }
+        }
+    })
+    .await?)
+}
+
+async fn stored_level(pool: &PgPool) -> Result<(i32, i64, i32), sqlx::Error> {
+    sqlx::query_as("SELECT level, experience, unspent_stat_points FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
 }
 
 async fn refuse_charges(pool: &PgPool) -> TestResult {

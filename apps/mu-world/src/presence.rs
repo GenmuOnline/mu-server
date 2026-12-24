@@ -36,7 +36,7 @@ use protocol::profiles::custom_1_02_09::game::{ClientSettings, Ping};
 use runtime::{CloseReason, Outbox};
 use storage::{
     AccountId, AccountRole, AfterSave, CharacterId, Database, Opening, RunId, Selection, SessionObservation,
-    SessionToken, StorageError, StoredCharacter, Takeover, VipWindow, WorldId,
+    SessionToken, StorageError, StoredCharacter, Takeover, WorldId,
 };
 use tokio::sync::{Semaphore, watch};
 use tokio::time::{Instant, sleep_until};
@@ -45,6 +45,7 @@ use tracing::warn;
 
 use crate::character_inventory::SharedInventory;
 use crate::combat::PlayerCombat;
+use crate::live_character::AccountVip;
 use crate::registry::Presence as RegistryPresence;
 use crate::session::Place;
 use crate::world_thread::{
@@ -1272,9 +1273,10 @@ impl PresenceSession {
         })
     }
 
-    /// The VIP time this account has on this world, read now.
-    pub(crate) async fn vip_windows(&self) -> Result<Vec<VipWindow>, StorageError> {
-        self.presence.vip_windows(self.account.id).await
+    /// The VIP time of this account on this world, read now and kept up to date for who plays.
+    pub(crate) async fn read_vip(&self) -> Arc<AccountVip> {
+        self.presence.refresh_vip(self.account.id, &self.account.vip).await;
+        Arc::clone(&self.account.vip)
     }
 
     pub(crate) async fn release_expired(&self) -> RetainedSelection {

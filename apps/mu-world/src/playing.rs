@@ -21,7 +21,7 @@ use storage::{
     Database, GuardedVaultPinCheck, GuardedVaultPinRequest, Selection, StorageError, StoredCharacter,
     VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource, VaultItemLocation, VaultOpen, VaultOperation,
     VaultOperationOutcome, VaultOperationRecovery, VaultOperationResult, VaultPinChange, VaultPinChangeResult,
-    VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition, VaultSelection, VipWindow,
+    VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition, VaultSelection,
 };
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -32,7 +32,7 @@ use crate::character_inventory::{
 };
 use crate::combat::PlayerCombat;
 use crate::config::{Config, FEE_PLACEHOLDER, render_notice};
-use crate::live_character::LiveCharacter;
+use crate::live_character::{AccountVip, LiveCharacter};
 use crate::presence::VaultActionGuard;
 use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, settings_packet};
 use crate::profile::items::{Item, appearance_equipment, inventory_bytes};
@@ -198,10 +198,7 @@ impl PlayingService {
             facing: arrival.facing,
         };
         // Entering must not depend on a table the rest of the entry never reads.
-        let vip = presence.vip_windows().await.unwrap_or_else(|error| {
-            warn!(%error, "cannot read the VIP grants; entering without a bonus");
-            Vec::new()
-        });
+        let vip = presence.read_vip().await;
         let (loaded, combat) = self.load_inventory(&character, vip).await?;
         let (inventory, packet, equipment) = loaded;
         let mut intro = self
@@ -301,7 +298,7 @@ impl PlayingService {
     async fn load_inventory(
         &self,
         character: &StoredCharacter,
-        vip: Vec<VipWindow>,
+        vip: Arc<AccountVip>,
     ) -> Result<(LoadedInventory, PlayerCombat), Flow> {
         let class = self
             .intro
@@ -336,7 +333,7 @@ impl PlayingService {
                 class: Arc::new(class),
                 rules: self.intro.wear_rules(),
                 economy: Arc::default(),
-                live: Arc::new(LiveCharacter::new(character, vip)),
+                live: Arc::new(LiveCharacter::of_account(character, vip)),
             };
             Ok::<_, InventoryLoadError>(((inventory, (packet, zen), equipment), combat))
         })();

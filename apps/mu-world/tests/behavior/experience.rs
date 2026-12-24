@@ -40,13 +40,30 @@ async fn enter_alone(running: &Running) -> (Player, EnterWorld) {
 /// Enters and also returns the monster beside the character.
 async fn enter(running: &Running) -> (Player, EnterWorld, [u8; 2]) {
     let (mut knight, entry) = enter_alone(running).await;
-    let monster = loop {
+    let monster = monster_beside(&mut knight).await;
+    (knight, entry, monster)
+}
+
+async fn monster_beside(knight: &mut Player) -> [u8; 2] {
+    loop {
         let packet = knight.client.receive().await;
         if packet.code() == 0x13 {
-            break [packet.as_bytes()[5] & 0x7f, packet.as_bytes()[6]];
+            return [packet.as_bytes()[5] & 0x7f, packet.as_bytes()[6]];
         }
-    };
-    (knight, entry, monster)
+    }
+}
+
+/// Returns once the grant is written and applied to whoever of the account is in the world.
+async fn grant_by_console(running: &mut Running) {
+    let console = running.child.stdout.take().expect("piped stdout");
+    type_into(running, "vip grant Player gold 1\n");
+    let answered = tokio::task::spawn_blocking(move || {
+        std::io::BufReader::new(console)
+            .lines()
+            .map_while(Result::ok)
+            .any(|line| line.contains("VIP gold granted to Player"))
+    });
+    assert!(tokio::time::timeout(WAIT, answered).await.unwrap().unwrap());
 }
 
 /// Swings several times, so that one connects, and returns what arrives up to the death.
@@ -215,6 +232,46 @@ async fn the_vip_bonus_held_at_the_death_adds_to_the_world_rate(pool: PgPool) {
     assert!((14..=20).contains(&gained.experience), "{gained:?}");
 }
 
+#[sqlx::test]
+async fn a_grant_given_while_entering_counts_for_the_first_death(pool: PgPool) {
+    seed_hunt(&pool).await;
+    let generation = faint_experience("experience-grant-entering");
+    let mut running = start(&pool, "experience-grant-entering", "", |config| {
+        with_vip(&generation, config)
+    })
+    .await;
+    let mut knight = Player::login(&running, "Player", false).await;
+    // Holds the entry after it read the grants and before the character is in play.
+    let mut entering = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE character_skills IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *entering)
+        .await
+        .unwrap();
+    knight.select("Knight").await;
+    wait_for_blocked_skills(&pool).await;
+
+    grant_by_console(&mut running).await;
+    entering.commit().await.unwrap();
+    EnterWorld::read(&knight.client.receive().await).unwrap().unwrap();
+    let monster = monster_beside(&mut knight).await;
+    hunt(&mut knight, monster).await;
+    let (_, gained) = until_experience(&mut knight).await;
+
+    assert!((14..=20).contains(&gained.experience), "{gained:?}");
+}
+
+async fn wait_for_blocked_skills(pool: &PgPool) {
+    let blocked = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%character_skills%')";
+    let waiting = tokio::time::timeout(WAIT, async {
+        while !sqlx::query_scalar::<_, bool>(blocked).fetch_one(pool).await.unwrap() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(waiting.is_ok(), "the entry never reached its skills");
+}
+
 /// A trip that asks for the level the knight reaches by this kill, so only the live level opens it.
 fn trip_for_level_two(label: &str) -> String {
     let script = std::env::temp_dir().join(format!("{label}-{}.luau", std::process::id()));
@@ -272,16 +329,7 @@ async fn a_grant_given_by_the_console_while_playing_counts_at_once(pool: PgPool)
     .await;
     let (mut knight, _, monster) = enter(&running).await;
 
-    let console = running.child.stdout.take().expect("piped stdout");
-    type_into(&mut running, "vip grant Player gold 1\n");
-    // The console answers once the grant is written and applied to the character that plays.
-    let answered = tokio::task::spawn_blocking(move || {
-        std::io::BufReader::new(console)
-            .lines()
-            .map_while(Result::ok)
-            .any(|line| line.contains("VIP gold granted to Player"))
-    });
-    assert!(tokio::time::timeout(WAIT, answered).await.unwrap().unwrap());
+    grant_by_console(&mut running).await;
     hunt(&mut knight, monster).await;
     let (_, gained) = until_experience(&mut knight).await;
 
