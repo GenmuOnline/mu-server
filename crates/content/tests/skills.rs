@@ -989,3 +989,50 @@ fn no_item_of_the_season_gives_or_teaches_a_support_skill_yet() {
         assert!(!named, "{key}");
     }
 }
+
+const GUARD: &str = "percent = 50, seconds = 4";
+
+/// The message of loading season 1 with the numbers of the shield defense written another way.
+fn error_with_guard(numbers: &str) -> io::Result<String> {
+    error_with_skill_text(GUARD, numbers)
+}
+
+#[test]
+fn a_duration_that_is_zero_at_every_skill_level_is_rejected() {
+    for seconds in [
+        "{ per_skill_level = 0 }",
+        "{ per_skill_level = 1, by_class = { magic_gladiator = { per_skill_level = 0 } } }",
+    ] {
+        let error = error_with_guard(&format!("percent = 50, seconds = {seconds}")).unwrap();
+        assert!(
+            error.contains("skills.toml:") && error.contains("seconds must not be zero"),
+            "{seconds}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_guard_that_can_grow_past_the_whole_blow_is_rejected() {
+    for percent in [
+        "{ base = 91, energy_divisor = 1 }",
+        "{ base = 94, per_skill_level = 1 }",
+        "{ base = 50, by_class = { magic_gladiator = { base = 91, energy_divisor = 6553 } } }",
+    ] {
+        let error = error_with_guard(&format!("percent = {percent}, seconds = 4")).unwrap();
+        assert!(
+            error.contains("skills.toml:") && error.contains("percent must not exceed 100"),
+            "{percent}: {error}"
+        );
+    }
+}
+
+// Level 7 and 65,535 energy are the most a support reads.
+#[test]
+fn a_guard_that_grows_up_to_the_whole_blow_is_accepted() {
+    for numbers in [
+        "percent = { base = 93, per_skill_level = 1 }, seconds = { per_skill_level = 1 }",
+        "percent = { base = 91, energy_divisor = 7281 }, seconds = 4",
+    ] {
+        assert_eq!(error_with_guard(numbers).unwrap(), "the generation loaded", "{numbers}");
+    }
+}
