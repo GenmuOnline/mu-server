@@ -53,7 +53,7 @@ pub(crate) async fn next(client: &mut Client, code: u8) -> Packet {
 }
 
 /// Reads the appearance of the monster and of the other player, in either order.
-async fn arrivals(client: &mut Client) -> [u8; 2] {
+pub(crate) async fn arrivals(client: &mut Client) -> [u8; 2] {
     let mut monster = None;
     let mut player = false;
     while monster.is_none() || !player {
@@ -101,7 +101,7 @@ async fn fight_in(pool: &PgPool, label: &str, obfuscated: bool, amend: impl FnOn
     }
 }
 
-fn attack(opcode: u8, [high, low]: [u8; 2], action: u8, facing: u8) -> Packet {
+pub(crate) fn attack(opcode: u8, [high, low]: [u8; 2], action: u8, facing: u8) -> Packet {
     Packet::short(opcode, &[high, low, action, facing]).unwrap()
 }
 
@@ -312,6 +312,7 @@ async fn a_damaging_blow_wears_the_axe_and_moving_it_saves_the_wear(pool: PgPool
     knight.select("Knight").await;
     assert_eq!(knight.client.receive().await.code(), 0xf3);
     let inventory = knight.client.receive().await;
+    knight.client.expect_empty_skill_list().await;
     let axe: [u8; 7] = inventory.as_bytes()[7..14].try_into().unwrap();
     let monster = loop {
         let packet = knight.client.receive().await;

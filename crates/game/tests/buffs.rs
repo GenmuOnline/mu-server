@@ -257,6 +257,8 @@ fn bare() -> CombatAttributes {
         counted_hands: CountedHands::Left,
         reach: WeaponReach::Hand,
         magic_damage: [0; 2],
+        magic_rise: 0,
+        energy: 0,
         attack_rating: 0,
         defense: 10,
         dodge: 0,

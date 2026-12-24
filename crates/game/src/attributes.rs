@@ -4,7 +4,7 @@ use std::num::NonZeroU16;
 
 use crate::inventory::equipment::EquipmentItem;
 use crate::items::{CatalogError, DurabilityRules, ItemAttributes, OptionKind, Requirements};
-use crate::{Substitutions, WeaponReach};
+use crate::{DamageRange, Substitutions, WeaponReach, Wizardry};
 
 const RIGHT: usize = 0;
 const LEFT: usize = 1;
@@ -83,6 +83,8 @@ pub enum CountedHands {
 pub struct CombatAttributes {
     /// Character level of the calculation, which sets the lowest damage.
     pub level: u16,
+    /// Energy of the calculation, which raises the weapon skills.
+    pub energy: u16,
     /// Minimum and maximum physical damage of equipment slot 0.
     pub right_hand: [u32; 2],
     /// Minimum and maximum physical damage of equipment slot 1.
@@ -93,6 +95,8 @@ pub struct CombatAttributes {
     pub reach: WeaponReach,
     /// Minimum and maximum magic damage, before the skill and the staff percentage.
     pub magic_damage: [u32; 2],
+    /// Percentage the item in the right hand adds to the damage of a magic skill.
+    pub magic_rise: u32,
     /// Hit rating.
     pub attack_rating: u32,
     /// Defense.
@@ -150,11 +154,13 @@ impl CombatAttributes {
         let max_ag = class.base_ag(stats).saturating_add(ag_bonus(&gear));
         Ok(Self {
             level: stats.level,
+            energy: stats.energy,
             right_hand,
             left_hand,
             reach: weapon_reach(&gear),
             counted_hands: counted_hands(&class.rules, &gear),
             magic_damage: magic,
+            magic_rise: magic_rise(&gear),
             attack_rating: 5 * u32::from(stats.level)
                 + 3 * u32::from(stats.agility) / 2
                 + u32::from(stats.strength) / 4,
@@ -183,6 +189,19 @@ impl CombatAttributes {
             max_mana: max_mana.min(f32::from(RESOURCE_LIMIT)),
             max_ag: max_ag.min(u32::from(RESOURCE_LIMIT)),
         })
+    }
+}
+
+impl CombatAttributes {
+    /// What a magic skill builds its damage on.
+    pub fn wizardry(&self) -> Wizardry {
+        let [min, max] = self.magic_damage;
+        Wizardry {
+            damage: DamageRange { min, max },
+            rise: self.magic_rise,
+            // No drink or effect grants it yet.
+            bonus: 0,
+        }
     }
 }
 
@@ -475,6 +494,15 @@ fn magic_damage(stats: Requirements, gear: &Gear) -> [u32; 2] {
         }
     }
     magic
+}
+
+/// Half the magic of the right hand item plus twice its level, lowered by wear.
+fn magic_rise(gear: &Gear) -> u32 {
+    gear.at(RIGHT).map_or(0, |piece| {
+        // The original keeps the lowest damage, before wear, as the item's magic.
+        let magic = piece.stats.damage.map_or(0, |[min, _]| min);
+        piece.worn(magic / 2 + 2 * u32::from(piece.level))
+    })
 }
 
 #[derive(Clone, Copy)]

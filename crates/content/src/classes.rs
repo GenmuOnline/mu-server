@@ -211,8 +211,17 @@ impl ClassRecord {
             let skill = skills
                 .find(key)
                 .ok_or_else(|| source.wrong(name, format!("unknown skill {key:?}")))?;
-            if !skill.allows(class) || numbers.contains(&skill.number) {
+            if !skill.allows(class) {
                 return Err(source.wrong(name, format!("class {} cannot start with {key:?}", class.0)));
+            }
+            if skill.equipment_only {
+                return Err(source.wrong(
+                    name,
+                    format!("only equipment gives {key:?}, so no class starts with it"),
+                ));
+            }
+            if numbers.contains(&skill.number) {
+                return Err(source.wrong(name, format!("starting skill {key:?} is repeated")));
             }
             numbers.push(skill.number);
         }

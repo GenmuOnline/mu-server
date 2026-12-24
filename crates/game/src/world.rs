@@ -5,6 +5,7 @@ use std::time::Duration;
 use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 use thiserror::Error;
 
+mod cast;
 mod combat;
 mod hunting;
 mod kills;
@@ -18,6 +19,7 @@ use crate::walk::Walk;
 use crate::{
     Buffs, Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate,
 };
+pub use cast::{Cast, CastOutcome, CastRefusal, Caster};
 pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
 pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};

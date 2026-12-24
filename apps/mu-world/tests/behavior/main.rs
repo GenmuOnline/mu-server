@@ -7,6 +7,8 @@ mod ammunition;
 #[cfg(test)]
 mod attack;
 #[cfg(test)]
+mod casting;
+#[cfg(test)]
 mod characters;
 #[cfg(test)]
 mod combat;
@@ -42,6 +44,8 @@ mod registration;
 mod repair;
 #[cfg(test)]
 mod saves;
+#[cfg(test)]
+mod skills;
 #[cfg(test)]
 mod support;
 #[cfg(test)]

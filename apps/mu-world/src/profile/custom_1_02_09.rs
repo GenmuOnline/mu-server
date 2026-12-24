@@ -2,6 +2,7 @@
 
 mod attack;
 pub mod items;
+pub(crate) mod skills;
 
 use game::{Cell, ClassKey, Direction, Fact, PlayerId, Sighting, World};
 use protocol::profiles::WriteError;
@@ -57,6 +58,7 @@ pub(crate) fn packets(
         | Fact::MonstersDisappeared { .. }
         | Fact::MonsterWalking { .. }
         | Fact::NpcRangeLost { .. } => Vec::new(),
+        Fact::SkillCast { .. } => skills::skill_shown(&fact, appearance),
         Fact::Attacked { .. }
         | Fact::AttackResult { .. }
         | Fact::MonsterAttacked { .. }

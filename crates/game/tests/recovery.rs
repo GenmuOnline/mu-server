@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use game::items::ItemKey;
 use game::recovery::{
-    Amount, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, ResourceRules, RestRules, Stack, Surroundings,
-    UseRefusal, UseState, Vitals, plan_use,
+    Amount, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, ResourceRules, RestRules, Shortage, Stack,
+    Surroundings, UseRefusal, UseState, Vitals, plan_use,
 };
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -381,4 +381,32 @@ fn amounts_convert_to_and_from_the_single_precision_maxima() {
     assert_eq!(Amount::from_single(f32::INFINITY), thousandths(u64::MAX));
     assert_eq!(thousandths(20_500).to_single().to_bits(), 20.5_f32.to_bits());
     assert_eq!(thousandths(70_000_250).to_single().to_bits(), 70_000.25_f32.to_bits());
+}
+
+fn precise(mana_thousandths: u64, ag: u32) -> Vitals {
+    Vitals {
+        life: Amount::from_units(100),
+        mana: Amount::from_thousandths(mana_thousandths),
+        ag: Amount::from_units(ag),
+    }
+}
+
+#[test]
+fn a_skill_takes_its_mana_and_ag_and_cuts_the_mana_left_to_whole_points() {
+    assert_eq!(precise(20_700, 30).pay(10, 12), Ok(precise(10_000, 18)));
+}
+
+#[test]
+fn a_skill_can_take_exactly_what_is_left() {
+    assert_eq!(precise(10_000, 12).pay(10, 12), Ok(precise(0, 0)));
+}
+
+#[test]
+fn a_skill_without_enough_mana_takes_nothing() {
+    assert_eq!(precise(9_999, 30).pay(10, 12), Err(Shortage::Mana));
+}
+
+#[test]
+fn a_skill_without_enough_ag_takes_nothing() {
+    assert_eq!(precise(20_000, 11).pay(10, 12), Err(Shortage::Ag));
 }

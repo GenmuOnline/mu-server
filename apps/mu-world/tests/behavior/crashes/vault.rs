@@ -252,7 +252,7 @@ async fn enter_vault_player(running: &Running, protected: bool) -> (Player, Opti
     let entry = player.client.receive().await;
     assert_eq!(&entry.as_bytes()[..4], &[0xc3, 0x34, 0xf3, 3]);
     assert_eq!(entry.as_bytes()[4..6], VAULT_CELL);
-    let inventory = player.client.receive().await;
+    let inventory = player.client.receive_inventory().await;
     assert_eq!(inventory.code(), 0xf3);
     let inventory_bytes = inventory.as_bytes();
     let item = inventory_item(inventory_bytes);

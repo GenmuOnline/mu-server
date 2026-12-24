@@ -157,6 +157,13 @@ impl ItemRecord {
         }
         let client = self.client(source)?;
         let equip = self.equip.map(EquipKind::from);
+        let options = self.options(source, equip)?;
+        let skill = self.skill(source, skills)?;
+        // Either one alone would give nothing to whoever wears it.
+        if options.contains(&OptionKind::Skill) != skill.is_some() {
+            let reason = format!("item {name:?} needs both the skill option and a skill, or neither");
+            return Err(source.wrong(&self.key, reason));
+        }
         Ok(ItemDefinition {
             key: ItemKey(name.clone()),
             client,
@@ -170,9 +177,9 @@ impl ItemRecord {
             defense: self.defense,
             blocking: self.blocking,
             max_level: self.max_level,
-            options: self.options(source, equip)?,
+            options,
             resistance: self.resistance,
-            skill: self.skill(source, skills)?,
+            skill,
         })
     }
 

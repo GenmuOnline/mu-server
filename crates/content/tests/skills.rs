@@ -50,21 +50,43 @@ fn error_after(file: &str, change: impl FnOnce(String) -> String) -> io::Result<
     })
 }
 
+// The D table's level, damage, mana, AG, reach, classes and effect.
 #[test]
-fn energy_ball_and_fire_ball_have_their_published_numbers() {
+fn the_loaded_skills_have_their_published_values() {
     let season = season().unwrap();
     let skill = |key| {
         let skill = season.skills().find(key).expect(key);
+        let classes: Vec<&str> = skill.classes.iter().map(|class| class.key.0.as_str()).collect();
         (
-            skill.number,
-            skill.required_level,
-            skill.damage,
-            skill.mana,
-            skill.range,
+            (skill.number, skill.required_level, skill.damage),
+            (skill.mana, skill.ag, skill.range),
+            classes,
+            (skill.effect.clone(), skill.equipment_only),
         )
     };
-    assert_eq!(skill("energy_ball"), (17, 2, 3, 1, 6));
-    assert_eq!(skill("fire_ball"), (4, 5, 8, 3, 6));
+    assert_eq!(
+        skill("energy_ball"),
+        (
+            (17, 2, 3),
+            (1, 0, 6),
+            vec!["dark_wizard"],
+            (SkillEffect::Targeted, false)
+        )
+    );
+    // MyDll also lets a Dark Lord keep Fire Ball, although the scroll refuses that class.
+    assert_eq!(
+        skill("fire_ball"),
+        (
+            (4, 5, 8),
+            (3, 0, 6),
+            vec!["dark_wizard", "magic_gladiator", "dark_lord"],
+            (SkillEffect::Targeted, false)
+        )
+    );
+    assert_eq!(
+        skill("triple_shot"),
+        ((24, 0, 0), (5, 0, 6), vec!["fairy_elf"], (SkillEffect::Area, true))
+    );
 }
 
 #[test]
@@ -233,9 +255,63 @@ fn a_class_cannot_start_with_a_missing_skill() {
 }
 
 #[test]
-fn places_the_skill_list_message_cannot_carry_are_rejected() {
-    let error = error_after("skills.toml", |text| text.replace("places = 20", "places = 84")).unwrap();
-    assert!(error.contains("skills.toml:") && error.contains("places"), "{error}");
+fn more_places_than_1_02i_keeps_are_rejected() {
+    let error = error_after("skills.toml", |text| text.replace("places = 20", "places = 21")).unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("places must not exceed 20"),
+        "{error}"
+    );
+}
+
+#[test]
+fn skill_number_zero_is_rejected_because_it_is_an_empty_place() {
+    let error = error_after("skills.toml", |text| text.replace("number = 4\n", "number = 0\n")).unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("skill number 0"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_class_cannot_start_with_a_skill_only_equipment_gives() {
+    let error = error_after("classes.toml", |text| {
+        text.replace(
+            "key = \"fairy_elf\"\n",
+            "key = \"fairy_elf\"\nstarting_skills = [\"triple_shot\"]\n",
+        )
+    })
+    .unwrap();
+    assert!(
+        error.contains("classes.toml:") && error.contains("only equipment gives \"triple_shot\""),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_repeated_starting_skill_is_named_as_repeated() {
+    let error = error_after("classes.toml", |text| {
+        text.replace("[\"energy_ball\"]", "[\"energy_ball\", \"energy_ball\"]")
+    })
+    .unwrap();
+    assert!(error.contains("starting skill \"energy_ball\" is repeated"), "{error}");
+}
+
+#[test]
+fn an_item_with_the_skill_option_must_name_its_skill() {
+    let error = error_after("items.toml", |text| text.replace("skill = \"triple_shot\"\n", "")).unwrap();
+    assert!(
+        error.contains("items.toml:") && error.contains("skill option and a skill"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_item_that_names_a_skill_must_offer_the_option() {
+    let error = error_after("items.toml", |text| text.replace("\"skill\", \"luck\"", "\"luck\"")).unwrap();
+    assert!(
+        error.contains("items.toml:") && error.contains("skill option and a skill"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -294,6 +370,44 @@ fn a_guard_that_adds_damage_is_rejected_with_its_line() {
     );
 }
 
+/// Number, level, damage, mana, AG and range, then the percentage with 300 energy.
+fn published(season: &Generation, key: &str) -> ([u16; 6], Option<(u32, u32)>) {
+    let Some(skill) = season.skills().find(key) else {
+        panic!("missing skill {key}");
+    };
+    let numbers = [
+        skill.number.into(),
+        skill.required_level,
+        skill.damage,
+        skill.mana,
+        skill.ag,
+        skill.range.into(),
+    ];
+    let scaling = skill
+        .weapon_scaling
+        .map(|scaling| (scaling.percent_for(300, false), scaling.percent_for(300, true)));
+    (numbers, scaling)
+}
+
+#[test]
+fn the_weapon_skills_have_their_published_numbers_and_percentages() {
+    let season = season().unwrap();
+    for (key, numbers) in [
+        ("falling_slash", [19, 0, 0, 9, 0, 3]),
+        ("lunge", [20, 0, 0, 9, 0, 2]),
+        ("uppercut", [21, 0, 0, 8, 0, 2]),
+        ("cyclone", [22, 0, 0, 9, 0, 2]),
+        ("slash", [23, 0, 0, 10, 0, 2]),
+    ] {
+        // 200 + 300 / 10, or 300 / 30 for a Magic Gladiator.
+        assert_eq!(published(&season, key), (numbers, Some((230, 210))), "{key}");
+    }
+    assert_eq!(
+        published(&season, "death_stab"),
+        ([43, 160, 70, 15, 12, 2], Some((260, 260)))
+    );
+}
+
 #[test]
 fn a_critical_increase_that_lowers_the_damage_is_rejected_with_its_line() {
     let error = error_after("skills.toml", |text| {
@@ -313,4 +427,21 @@ fn a_support_that_would_practically_never_end_is_rejected() {
     })
     .unwrap();
     assert!(error.contains("skills.toml:") && error.contains("65536"), "{error}");
+}
+
+#[test]
+fn death_stab_is_out_of_reach_of_a_knight_who_has_not_evolved() {
+    let season = season().unwrap();
+    let death_stab = season.skills().find("death_stab").unwrap();
+
+    assert!(!death_stab.allows(&ClassKey("dark_knight".to_owned())));
+}
+
+#[test]
+fn a_skill_can_reach_twenty_five_cells_and_no_farther() {
+    let at = |range| error_after("skills.toml", move |text| text.replace("range = 3\n", range)).unwrap();
+
+    assert_eq!(at("range = 25\n"), "the generation loaded");
+    let error = at("range = 26\n");
+    assert!(error.contains("skills.toml:") && error.contains("range"), "{error}");
 }

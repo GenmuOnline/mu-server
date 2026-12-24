@@ -1,4 +1,4 @@
-# Muserver 1.2i 2020 skill table; a class column 2 is `promoted`, the evolved class, but Dark Lord in MG/DL.
+# 1.02i values (Muserver 1.2i 2020) for skills in use; a class column 2 is `promoted`, but Dark Lord in MG/DL.
 places = 20
 
 [[skill]]
@@ -9,7 +9,7 @@ damage = 8
 mana = 3
 ag = 0
 range = 6
-classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
 effect = "targeted"
 
 [[skill]]
@@ -33,6 +33,82 @@ ag = 0
 range = 6
 classes = [{ key = "fairy_elf" }]
 effect = "area"
+equipment_only = true
+
+# A skill with `weapon_scaling` hits with the weapon and ignores its own damage.
+[[skill]]
+key = "falling_slash"
+number = 19
+required_level = 0
+damage = 0
+mana = 9
+ag = 0
+range = 3
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = "targeted"
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "lunge"
+number = 20
+required_level = 0
+damage = 0
+mana = 9
+ag = 0
+range = 2
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = "targeted"
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+# The client names it Uppercut; the repack table labels it differently, and the client rules.
+key = "uppercut"
+number = 21
+required_level = 0
+damage = 0
+mana = 8
+ag = 0
+range = 2
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = "targeted"
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+# The client names it Cyclone; the repack table labels it differently, and the client rules.
+key = "cyclone"
+number = 22
+required_level = 0
+damage = 0
+mana = 9
+ag = 0
+range = 2
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = "targeted"
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "slash"
+number = 23
+required_level = 0
+damage = 0
+mana = 10
+ag = 0
+range = 2
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = "targeted"
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "death_stab"
+number = 43
+required_level = 160
+damage = 70
+mana = 15
+ag = 12
+range = 2
+classes = [{ key = "dark_knight", promoted = true }]
+effect = "targeted"
+weapon_scaling = { percent = 230, energy_divisor = 10, magic_gladiator_energy_divisor = 10 }
 
 [[skill]]
 key = "heal"

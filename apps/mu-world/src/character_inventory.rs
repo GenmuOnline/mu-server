@@ -6,6 +6,7 @@ use game::inventory::equipment::{EquipmentError, EquipmentItem, Wearer, validate
 use game::inventory::{CharacterSlot, Grid, Inventory, InventoryError, Size};
 use game::items::Requirements;
 use game::items::{CatalogError, ItemCatalog, ItemInstance, ItemKey, OptionKind};
+use game::skills::worn_skills;
 use game::{ClassCombat, ClassKey, CombatAttributes};
 use protocol::Packet;
 use protocol::profiles::WriteError;
@@ -296,6 +297,11 @@ impl CharacterInventory {
             item: item.to_vec(),
         })
     }
+}
+
+/// Number and level of each skill the worn items give.
+pub(crate) fn granted_skills(equipped: Equipment<'_>) -> Vec<(u8, u8)> {
+    worn_skills(&pieces(equipped))
 }
 
 fn pieces(equipped: Equipment<'_>) -> [Option<EquipmentItem<'_>>; 12] {

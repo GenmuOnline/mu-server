@@ -63,6 +63,18 @@ impl Client {
         assert_eq!(self.receive().await.as_bytes(), [0xc1, 5, 0xf1, 1, result]);
     }
 
+    /// Every entry ends with the skill list; a character without skills gets an empty one.
+    pub(crate) async fn expect_empty_skill_list(&mut self) {
+        assert_eq!(self.receive().await.as_bytes(), [0xc1, 5, 0xf3, 0x11, 0]);
+    }
+
+    /// The inventory of an entry, consuming the empty skill list that follows it.
+    pub(crate) async fn receive_inventory(&mut self) -> Packet {
+        let inventory = self.receive().await;
+        self.expect_empty_skill_list().await;
+        inventory
+    }
+
     pub(crate) async fn keepalive(&mut self, tick: u32) {
         let mut body = [0; 9];
         body[1..5].copy_from_slice(&tick.to_le_bytes());

@@ -4,7 +4,7 @@ use std::num::NonZeroU16;
 use std::path::Path;
 use std::time::Duration;
 
-use game::skills::{SkillCatalog, SkillEffect, SkillKind};
+use game::skills::{SkillCatalog, SkillEffect, SkillKind, WeaponScaling};
 use game::{Barrier, ClassKey, CriticalIncrease, Fortitude, Growth, Halving, Raise, Support};
 use serde::Deserialize;
 use toml::Spanned;
@@ -12,8 +12,12 @@ use toml::Spanned;
 use crate::requirements::{self, ClassRecord};
 use crate::{ClassData, ContentError, FileError, Source};
 
-// Five bytes of header and count plus three per skill must fit a packet of 255 bytes.
-const MOST_PLACES: u8 = 83;
+// 1.02i keeps 20 places (F86); the client counts 64 and the message could carry 83.
+const MOST_PLACES: u8 = 20;
+// The client reads number 0 as an empty place.
+const EMPTY_PLACE: u8 = 0;
+// Reach is measured in a byte of tenths of a cell.
+const MOST_RANGE: u8 = u8::MAX / 10;
 
 /// The skills of a generation and how many a character can hold.
 #[derive(Debug, Default)]
@@ -42,6 +46,17 @@ struct SkillRecord {
     range: u8,
     classes: Vec<Spanned<ClassRecord>>,
     effect: EffectRecord,
+    #[serde(default)]
+    equipment_only: bool,
+    weapon_scaling: Option<ScalingRecord>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScalingRecord {
+    percent: u16,
+    energy_divisor: NonZeroU16,
+    magic_gladiator_energy_divisor: NonZeroU16,
 }
 
 #[derive(Deserialize)]
@@ -224,6 +239,12 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
             .check(classes)
             .map_err(|problem| source.wrong(entry, problem))?;
         let skill = entry.get_ref().kind(&source, classes)?;
+        if skill.number == EMPTY_PLACE {
+            return Err(source.wrong(entry, "skill number 0 is an empty place to the client"));
+        }
+        if skill.range > MOST_RANGE {
+            return Err(source.wrong(entry, format!("range must not exceed {MOST_RANGE} cells")));
+        }
         catalog
             .insert(skill)
             .map_err(|error| source.wrong(entry, error.to_string()))?;
@@ -250,7 +271,13 @@ impl SkillRecord {
             ag: self.ag,
             range: self.range,
             classes: requirements::resolve(source, classes, &self.classes)?,
+            equipment_only: self.equipment_only,
             effect: self.effect.effect(),
+            weapon_scaling: self.weapon_scaling.map(|scaling| WeaponScaling {
+                percent: scaling.percent,
+                energy_divisor: scaling.energy_divisor,
+                magic_gladiator_energy_divisor: scaling.magic_gladiator_energy_divisor,
+            }),
         })
     }
 }

@@ -625,6 +625,7 @@ impl Scratch {
             "content/classes.toml",
             "content/items.toml",
             "content/maps.toml",
+            "content/skills.toml",
             "content/maps/lorencia.cells",
             "content/maps/noria.cells",
         ] {
