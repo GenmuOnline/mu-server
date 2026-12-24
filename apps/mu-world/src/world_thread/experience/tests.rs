@@ -6,12 +6,12 @@ use std::time::{Duration, Instant};
 use game::{
     Arrival, AttackReachRules, AttackSpeedMode, AttackSpeedRules, Attribute, Cell, ClassKey, CombatAttributes,
     CountedHands, Dice, Direction, ExperienceWaiting, Fact, LevelPoints, MapNumber, MapRules, MonsterKind, PlayerId,
-    PointTier, ProgressionRules, Spawn, SpawnFacing, Terrain, WeaponReach, World,
+    PointTier, ProgressionRules, ShareMode, Spawn, SpawnFacing, Strike, Terrain, WeaponReach, World,
 };
 use protocol::TextEncoding;
 use tokio::sync::{mpsc, oneshot};
 
-use super::{Experience, ExperienceStats, Step};
+use super::{Experience, ExperienceStats, Step, kills_in};
 use crate::combat::PlayerCombat;
 use crate::config::MonsterExperienceLimits;
 use crate::dice::SystemDice;
@@ -103,6 +103,10 @@ fn await_at_most(world: &mut World, deaths: usize) {
 }
 
 fn arena(experience: Experience) -> Arena {
+    arena_of(experience, monster())
+}
+
+fn arena_of(experience: Experience, kind: MonsterKind) -> Arena {
     let map = MapRules {
         terrain: Terrain::new(Box::new([0; 65_536])),
         view_cells: 15,
@@ -111,7 +115,7 @@ fn arena(experience: Experience) -> Arena {
         longest_path_steps: 14,
     };
     let mut world = World::new(BTreeMap::from([(MAP, map)]));
-    let Ok(_) = world.set_monsters(&[monster()], &[four_of_them()], &mut Lowest) else {
+    let Ok(_) = world.set_monsters(&[kind], &[four_of_them()], &mut Lowest) else {
         panic!("invalid spawn");
     };
     let arrival = Arrival {
@@ -648,6 +652,80 @@ fn an_exit_waits_for_a_proposal_no_longer_than_its_deadline() {
     assert_eq!(counts(&arena), (0, 1, 0));
 }
 
+const TOUGH_LIFE: u32 = 10;
+
+/// A second knight on the same cell as the hero.
+fn join(arena: &mut Arena) -> PlayerId {
+    let arrival = Arrival {
+        name: "Friend".into(),
+        class: ClassKey("dark_knight".into()),
+        map: MAP,
+        cell: HERO,
+        facing: Direction::South,
+    };
+    let friend = arena
+        .sim
+        .world
+        .enter(arrival, &mut Vec::new())
+        .expect("the friend enters");
+    let mut other = client();
+    other.index = VisibleIndex::Unmanaged(2);
+    arena.sim.clients.insert(friend, other);
+    friend
+}
+
+/// Takes life from a tough monster and offers the rule the death, if this blow was one.
+fn hit(arena: &mut Arena, attacker: PlayerId, target: u16, damage: u32) {
+    let aim = arena.sim.world.monster_at(attacker, target).expect("a monster");
+    let strike = Strike {
+        attacker,
+        level: 7,
+        mode: ShareMode::Individual,
+        damage,
+    };
+    let mut facts = Vec::new();
+    let struck = arena.sim.world.strike_monster(aim, strike, arena.sim.now, &mut facts);
+    struck.expect("an applied blow");
+    arena.sim.request_experience(kills_in(&facts).collect());
+}
+
+fn experience_of(arena: &Arena, player: PlayerId) -> Option<u64> {
+    arena.sim.clients[&player].combat.as_ref().expect("combat").experience()
+}
+
+#[test]
+fn a_death_after_an_exit_began_pays_the_one_who_stayed_and_does_not_delay_it() {
+    let (experience, jobs, replies) = Experience::new(Arc::new(fixed_rule("after-leaving")), &budget(4));
+    let mut worker = Worker { jobs, replies };
+    let tough = MonsterKind {
+        life: NonZeroU32::new(TOUGH_LIFE).expect("positive"),
+        ..monster()
+    };
+    let mut arena = arena_of(experience, tough);
+    let (leaver, stayer) = (arena.hero, join(&mut arena));
+    arena.turn(1_000);
+    hit(&mut arena, leaver, 2, 1);
+    hit(&mut arena, leaver, 3, 1);
+    hit(&mut arena, leaver, 1, TOUGH_LIFE);
+    let owed = worker.evaluate_next();
+
+    let mut snapshot = leave(&mut arena);
+    hit(&mut arena, stayer, 2, TOUGH_LIFE);
+    let during_the_wait = worker.evaluate_next();
+    worker.answer(owed);
+    arena.turn(1_100);
+
+    assert_eq!(saved_experience(&mut snapshot), Some(24));
+    hit(&mut arena, stayer, 3, TOUGH_LIFE);
+    worker.answer(during_the_wait);
+    let during_the_save = worker.evaluate_next();
+    worker.answer(during_the_save);
+    arena.turn(1_150);
+    assert_eq!(experience_of(&arena, leaver), Some(24));
+    assert_eq!(experience_of(&arena, stayer), Some(48));
+    assert_eq!(counts(&arena), (3, 0, 0));
+}
+
 #[test]
 fn a_level_reached_without_worn_gear_is_kept_by_the_world() {
     let body = "local member = kill.contributions[1]
@@ -663,6 +741,20 @@ fn a_level_reached_without_worn_gear_is_kept_by_the_world() {
 
     let progress = arena.sim.world.progress(arena.hero).expect("progress");
     assert_eq!((progress.level, progress.unspent_stat_points), (8, 5));
+}
+
+#[test]
+fn the_share_of_one_who_left_the_world_is_discarded_and_counted() {
+    let (mut arena, mut worker) = held(fixed_rule("departed"), 1);
+    arena.kill(1, 1_000);
+    let reply = worker.evaluate_next();
+
+    arena.sim.leave(arena.hero);
+    worker.answer(reply);
+    arena.turn(1_100);
+
+    assert_eq!(arena.stats().left, 1);
+    assert_eq!(counts(&arena), (1, 0, 0));
 }
 
 #[test]

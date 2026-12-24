@@ -6,6 +6,7 @@ use muna::{DeathVault, DeathZenLoss};
 use tokio::sync::OwnedSemaphorePermit;
 
 use super::*;
+use crate::luau_module::Scripts;
 use crate::luau_module::captured_warnings::capture;
 
 mod account;
@@ -15,7 +16,7 @@ const SEVEN: &str = "MUna.on_death_zen_loss(function(death) if death.carried_zen
 
 #[tokio::test]
 async fn without_a_module_the_default_loss_applies() {
-    let losses = DeathZen::prepare(None, None, 3).unwrap();
+    let losses = DeathZen::prepare(None, &scripts(), None, 3).unwrap();
 
     assert!(!losses.is_scripted());
     assert_eq!(backpack(&losses, death(50)).await, 100);
@@ -24,7 +25,7 @@ async fn without_a_module_the_default_loss_applies() {
 #[tokio::test]
 async fn the_bundled_rule_keeps_the_default_loss() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1/scripts/death_zen_loss.luau");
-    let losses = DeathZen::prepare(Some(&settings(path)), Some(&flat_rules(1)), 3).unwrap();
+    let losses = DeathZen::prepare(Some(&settings(path)), &scripts(), Some(&flat_rules(1)), 3).unwrap();
 
     assert_eq!(backpack(&losses, death(50)).await, 100);
 }
@@ -115,7 +116,7 @@ async fn a_failed_rule_charges_the_percentage_of_the_level_and_rank_of_the_death
 
 #[tokio::test]
 async fn a_default_above_the_carried_zen_never_overdraws() {
-    let losses = DeathZen::prepare(None, None, 3).unwrap();
+    let losses = DeathZen::prepare(None, &scripts(), None, 3).unwrap();
     let death = DeathZenLoss {
         carried_zen: 40,
         ..death(50)
@@ -229,7 +230,7 @@ fn the_rule_must_answer_before_the_character_comes_back() {
     let mut settings = settings(PathBuf::from("slow.luau"));
     settings.execution_milliseconds = 5_000.try_into().unwrap();
 
-    let error = DeathZen::prepare(Some(&settings), Some(&flat_rules(1)), 3)
+    let error = DeathZen::prepare(Some(&settings), &scripts(), Some(&flat_rules(1)), 3)
         .err()
         .expect("the deadline reaches the respawn");
 
@@ -270,7 +271,7 @@ fn a_rule_that_overdraws_with_the_world_percentages_is_not_loaded() {
 
 #[test]
 fn a_rule_needs_a_game_profile_with_death_rules() {
-    let error = DeathZen::prepare(Some(&settings(PathBuf::from("death_zen.luau"))), None, 3)
+    let error = DeathZen::prepare(Some(&settings(PathBuf::from("death_zen.luau"))), &scripts(), None, 3)
         .err()
         .expect("there is no configured loss to fall back on");
 
@@ -281,7 +282,7 @@ fn a_rule_needs_a_game_profile_with_death_rules() {
 fn a_rule_path_that_is_not_a_regular_file_is_rejected() {
     let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
 
-    let error = DeathZen::prepare(Some(&settings(directory)), Some(&flat_rules(1)), 3)
+    let error = DeathZen::prepare(Some(&settings(directory)), &scripts(), Some(&flat_rules(1)), 3)
         .err()
         .expect("a directory is not a rule");
 
@@ -292,6 +293,7 @@ fn a_rule_path_that_is_not_a_regular_file_is_rejected() {
 async fn a_missing_rule_leaves_the_world_charging_the_configured_loss() {
     let losses = DeathZen::prepare(
         Some(&settings(PathBuf::from("no-such-rule.luau"))),
+        &scripts(),
         Some(&flat_rules(1)),
         3,
     )
@@ -354,7 +356,7 @@ fn load_error(source: &str, rules: &DeathRules) -> String {
 
 #[tokio::test]
 async fn without_a_module_only_the_main_vault_percentage_reaches_the_vaults() {
-    let losses = DeathZen::prepare(None, None, 3).unwrap();
+    let losses = DeathZen::prepare(None, &scripts(), None, 3).unwrap();
 
     let taken = losses.losses(death(50), account()).await;
 
@@ -547,7 +549,7 @@ async fn a_rule_is_not_asked_about_a_vault_list_that_is_not_the_whole_account() 
 
 #[tokio::test]
 async fn without_a_rule_the_main_vault_alone_is_a_valid_list() {
-    let losses = DeathZen::prepare(None, None, 3).unwrap();
+    let losses = DeathZen::prepare(None, &scripts(), None, 3).unwrap();
     let (warnings, _subscriber) = capture(MODULE);
 
     let taken = losses.losses(death(50), vec![vault(0, 50_000, false, 500)]).await;
@@ -622,6 +624,10 @@ fn occupy(losses: &DeathZen) -> (OwnedSemaphorePermit, OwnedSemaphorePermit) {
     };
     let admitted = script.admitted.clone().try_acquire_owned().unwrap();
     (admitted, script.running.clone().try_acquire_owned().unwrap())
+}
+
+fn scripts() -> Scripts {
+    Scripts::of(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1"))
 }
 
 fn settings(path: PathBuf) -> DeathZenModuleConfig {

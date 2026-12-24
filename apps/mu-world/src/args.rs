@@ -2,11 +2,13 @@ use std::path::PathBuf;
 
 const DEFAULT_CONFIG: &str = "config/mu-world.toml";
 
-pub const USAGE: &str = "usage: mu-world [--config PATH]";
+pub const USAGE: &str = "usage: mu-world [--config PATH] [--muna-types]";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
     pub config: PathBuf,
+    /// Print the editor declarations of the generation and stop.
+    pub muna_types: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -20,13 +22,15 @@ pub enum ArgsError {
 impl Args {
     pub fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Self, ArgsError> {
         let mut config = PathBuf::from(DEFAULT_CONFIG);
+        let mut muna_types = false;
         while let Some(argument) = arguments.next() {
             match argument.as_str() {
                 "--config" => config = arguments.next().ok_or(ArgsError::MissingValue("--config"))?.into(),
+                "--muna-types" => muna_types = true,
                 _ => return Err(ArgsError::Unknown(argument)),
             }
         }
-        Ok(Self { config })
+        Ok(Self { config, muna_types })
     }
 }
 
@@ -43,7 +47,8 @@ mod tests {
         assert_eq!(
             parse(&["--config", "here.toml"]),
             Ok(Args {
-                config: "here.toml".into()
+                config: "here.toml".into(),
+                muna_types: false
             })
         );
     }
@@ -53,7 +58,8 @@ mod tests {
         assert_eq!(
             parse(&[]),
             Ok(Args {
-                config: DEFAULT_CONFIG.into()
+                config: DEFAULT_CONFIG.into(),
+                muna_types: false
             })
         );
     }

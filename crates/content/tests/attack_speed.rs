@@ -41,7 +41,7 @@ fn altered(line: &str, replacement: &str) -> io::Result<TestDirectory> {
 }
 
 fn load(folder: &Path, settings: Option<&Path>) -> Result<Generation, ContentError> {
-    load_for_world(folder, "repack-1.02i", settings, None)
+    load_for_world(folder, "repack-1.02i", settings, None).map(|server| server.generation)
 }
 
 fn rules(mode: AttackSpeedMode) -> Result<AttackSpeedRules, AttackSpeedError> {

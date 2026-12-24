@@ -1538,6 +1538,8 @@ impl Simulation {
         self.stand_up(player, None);
         let client = self.clients.get_mut(&player)?;
         client.attachment = Attachment::Leaving(client.take_connection());
+        // No death confirmed from here on counts the leaver, as with a lost connection.
+        self.world.set_connected(player, false);
         self.stop_walking(player);
         self.position(player)
     }
