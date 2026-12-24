@@ -70,6 +70,11 @@ impl SessionRules {
         self.sources.splice(0..0, sources);
     }
 
+    /// What the death Zen rule was prepared from, to compare a later reading with.
+    pub(super) fn death_script(&self) -> Option<String> {
+        self.death_zen.source().map(str::to_owned)
+    }
+
     /// The rule the simulation starts with; a `reload` publishes the ones after it.
     pub(super) fn experience_rule(&self) -> Arc<MonsterExperienceRule> {
         Arc::clone(&self.experience)

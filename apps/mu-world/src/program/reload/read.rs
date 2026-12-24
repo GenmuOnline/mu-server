@@ -6,7 +6,7 @@ use super::restart::{self, Restart};
 use crate::characters::classes::Classes;
 use crate::config::{self, Config, MoveConfig};
 use crate::luau_module::Scripts;
-use crate::preparation::{Snapshot, Startup, kill_rates};
+use crate::preparation::{Snapshot, Startup, death_script, kill_rates};
 use crate::revision::GameRevision;
 use crate::session::GameServices;
 
@@ -24,7 +24,8 @@ pub(super) fn read(startup: &Startup) -> Result<Reading, String> {
     if let Some(settings) = &content.muna {
         crate::muna::check_api(settings).map_err(|error| config.muna_closed(error).to_string())?;
     }
-    let read = Snapshot::of(config, content.files, content.muna.is_some())?;
+    let death = death_script(&config);
+    let read = Snapshot::of(config, content.files, content.muna.is_some(), death)?;
     let restart = restart::compare(&startup.snapshot, &read);
     if restart.keeps_everything {
         return Ok(Reading::Kept(restart));

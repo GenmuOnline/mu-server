@@ -1,17 +1,21 @@
 //! The order's state machine: losing its task, its world thread or its channel.
 
 use std::error::Error;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use content::FileDigests;
 use game::KillRates;
 use tokio::time::{sleep, timeout};
 
 use super::*;
 use crate::characters::classes::Classes;
 use crate::config::{self, Config};
+use crate::measurement::new_folder;
 use crate::monster_experience::tests::season_one;
-use crate::preparation::PreparedWorld;
+use crate::preparation::{PreparedWorld, Snapshot, death_script};
+use crate::session::GameServices;
 use crate::simulation::Simulation;
 use crate::vault_fee::VaultFees;
 
@@ -66,6 +70,94 @@ fn candidate(experience: f64) -> Result<Reading, String> {
 
 async fn silent(reloads: &mut Reloads) -> bool {
     timeout(Duration::from_millis(200), reloads.answer()).await.is_err()
+}
+
+const DEATH_RULE: &str = "generation/scripts/death_zen_loss.luau";
+const EXPERIENCE_RULE: &str = "generation/scripts/monster_experience.luau";
+
+/// The example world over its own copy of the generation, with the death Zen rule asked for.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Result<Self, Box<dyn Error>> {
+        let folder = Self(new_folder(&std::env::temp_dir(), name)?);
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        copy(&repository.join("generations/season-1"), &folder.0.join("generation"))?;
+        let example = fs::read_to_string(repository.join("config/mu-world.example.toml"))?;
+        let death = format!(
+            "\n[death_zen_module]\npath = \"{DEATH_RULE}\"\nmemory_bytes = 1048576\n\
+             execution_milliseconds = 1000\nconcurrent_evaluations = 1\nwaiting_evaluations = 1\n"
+        );
+        let world = example.replace("../generations/season-1", "generation") + &death;
+        fs::write(folder.0.join("world.toml"), world)?;
+        Ok(folder)
+    }
+
+    fn config(&self) -> Result<Config, config::ConfigError> {
+        config::load(&self.0.join("world.toml"))
+    }
+
+    fn read(&self, file: &str) -> std::io::Result<String> {
+        fs::read_to_string(self.0.join(file))
+    }
+
+    fn write(&self, file: &str, text: &str) -> std::io::Result<()> {
+        fs::write(self.0.join(file), text)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_death_rule_replaced_while_the_world_starts_still_asks_for_a_restart() -> TestResult {
+    let folder = Folder::new("mu-reload-death")?;
+    let config = folder.config()?;
+    let prepared = folder.read(DEATH_RULE)?;
+    let rules = GameServices::prepare_rules(&config, &config.database_content()?.generation)?;
+
+    folder.write(DEATH_RULE, &format!("{prepared}-- replaced\n"))?;
+    let start = Snapshot::of(config.clone(), FileDigests::default(), false, rules.death_script())?;
+    let now = death_script(&config);
+    let read = Snapshot::of(config, FileDigests::default(), false, now)?;
+
+    assert_eq!(restart::compare(&start, &read).names, ["death_zen_module"]);
+    Ok(())
+}
+
+#[test]
+fn a_larger_experience_budget_waits_for_a_restart() -> TestResult {
+    let folder = Folder::new("mu-reload-budget")?;
+    let rule = folder.read(EXPERIENCE_RULE)?;
+    let world = folder.read("world.toml")?;
+    let started = rule.len() + 8;
+    let tight = world.replace("source_bytes = 65536", &format!("source_bytes = {started}"));
+    folder.write("world.toml", &tight)?;
+    let PreparedWorld { startup, .. } = PreparedWorld::of(&folder.config()?)?;
+
+    folder.write("world.toml", &world)?;
+    folder.write(EXPERIENCE_RULE, &format!("{rule}-- longer than the budget allows\n"))?;
+
+    let refused = read::read(&startup).err().ok_or("a refusal")?;
+    assert!(refused.contains(&format!("{started}-byte budget")), "{refused}");
+    Ok(())
 }
 
 #[tokio::test]

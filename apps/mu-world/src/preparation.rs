@@ -40,13 +40,13 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
-    pub(crate) fn of(config: Config, files: FileDigests, has_muna: bool) -> Result<Self, String> {
+    pub(crate) fn of(
+        config: Config,
+        files: FileDigests,
+        has_muna: bool,
+        death_script: Option<String>,
+    ) -> Result<Self, String> {
         let roles = staff_roles(&config)?;
-        let scripts = Scripts::of(&config.world.generation);
-        let death_script = config
-            .death_zen_module
-            .as_ref()
-            .and_then(|rule| scripts.read(&rule.path, rule.memory_bytes.get()).ok());
         Ok(Self {
             config,
             files,
@@ -55,6 +55,13 @@ impl Snapshot {
             has_muna,
         })
     }
+}
+
+/// The death Zen rule as it is now on disk, within its own budget.
+pub(crate) fn death_script(config: &Config) -> Option<String> {
+    let rule = config.death_zen_module.as_ref()?;
+    let scripts = Scripts::of(&config.world.generation);
+    scripts.read(&rule.path, rule.memory_bytes.get()).ok()
 }
 
 fn staff_roles(config: &Config) -> Result<Option<Vec<u8>>, String> {
@@ -94,8 +101,9 @@ impl PreparedWorld {
         }
         let mut rules = GameServices::prepare_rules(config, &generation).map_err(StartError::GameRules)?;
         rules.read_before(scripts.into_reads());
+        let snapshot = Snapshot::of(config.clone(), files, muna.is_some(), rules.death_script());
         let startup = Startup {
-            snapshot: Snapshot::of(config.clone(), files, muna.is_some()).map_err(StartError::GameRules)?,
+            snapshot: snapshot.map_err(StartError::GameRules)?,
             generation: base,
             muna_limits: muna.map(|settings| settings.limits),
             path: config.file().map(PathBuf::from).unwrap_or_default(),
