@@ -1115,24 +1115,12 @@ impl Simulation {
             }
             ToWorld::Detach { player, safe } => reply_if_present(safe, self.detach(player)),
             reattach @ ToWorld::Reattach { .. } => self.handle_reattach(reattach),
-            ToWorld::Walk { player, path } => self.queue_movement(player, Movement::Walk(path), None),
-            ToWorld::WalkFrom {
-                player,
-                player_index,
-                path,
-            } => self.queue_movement(player, Movement::Walk(path), Some(player_index)),
-            ToWorld::TurnFrom {
-                player,
-                player_index,
-                facing,
-            } => self.queue_movement(player, Movement::Turn(facing), Some(player_index)),
-            ToWorld::Teleport {
-                player,
-                player_index,
-                jump,
-            } => self.queue_movement(player, Movement::Teleport(jump), Some(player_index)),
-            ToWorld::Attack(request) => self.queue_attack(request),
-            ToWorld::Cast(request) => self.queue_cast(request),
+            message @ (ToWorld::Walk { .. }
+            | ToWorld::WalkFrom { .. }
+            | ToWorld::TurnFrom { .. }
+            | ToWorld::Teleport { .. }
+            | ToWorld::Attack(_)
+            | ToWorld::Cast(_)) => self.handle_movement_message(message),
             ToWorld::EquipmentChanged { player, change } => self.change_equipment(player, change),
             ToWorld::Consume(request) => self.handle_consume(request),
             ToWorld::AddStatPoint(request) => self.handle_stat_point(request),
@@ -1169,6 +1157,30 @@ impl Simulation {
             ToWorld::Time(now) => self.turn(now),
             ToWorld::Publish(publication) => self.publication = Some(*publication),
             ToWorld::Stop => {}
+        }
+    }
+
+    fn handle_movement_message(&mut self, message: ToWorld) {
+        match message {
+            ToWorld::Walk { player, path } => self.queue_movement(player, Movement::Walk(path), None),
+            ToWorld::WalkFrom {
+                player,
+                player_index,
+                path,
+            } => self.queue_movement(player, Movement::Walk(path), Some(player_index)),
+            ToWorld::TurnFrom {
+                player,
+                player_index,
+                facing,
+            } => self.queue_movement(player, Movement::Turn(facing), Some(player_index)),
+            ToWorld::Teleport {
+                player,
+                player_index,
+                jump,
+            } => self.queue_movement(player, Movement::Teleport(jump), Some(player_index)),
+            ToWorld::Attack(request) => self.queue_attack(request),
+            ToWorld::Cast(request) => self.queue_cast(request),
+            _ => {}
         }
     }
 
