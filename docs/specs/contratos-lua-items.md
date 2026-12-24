@@ -2,6 +2,8 @@
 
 **Propuesta, sin cambios en el servidor.** El objetivo es que el dueño pueda agregar, personalizar, probar y retirar ítems sin recompilar cada vez. Hoy funcionan el [catálogo TOML](../../generations/season-1/content/items.toml) y los [kits por clase y mundo](items.md#equipo-al-crear-un-personaje). Las estructuras, funciones y órdenes que siguen son ejemplos para discutir. Los archivos actuales rechazan las claves nuevas.
 
+**Qué cambió el 24 de diciembre de 2026.** Los ítems pasan a publicarse por revisión en PostgreSQL y a editarse desde el panel, según [Ítems](items.md#la-revisión-publicada) y su [plan](planes/2026-12-24-catalogo-de-datos.md). El editor cumple lo que acá harían `items check` e `items apply`, y `is_retired` lo que haría `issuance = "retired"`. Las plantillas, la herencia y las propiedades por mundo siguen siendo una propuesta.
+
 Podés ir directamente a [cómo agregar un ítem](#un-ítem-nuevo-que-hereda-propiedades), [definir una propiedad](#qué-significa-agregar-una-propiedad), [retirar contenido](#publicar-retirar-y-volver-atrás) o [editar un ejemplar](#dar-editar-o-quitar-un-ejemplar-durante-el-juego).
 
 ## Qué cambiaría en cada caso
@@ -14,7 +16,7 @@ Podés ir directamente a [cómo agregar un ítem](#un-ítem-nuevo-que-hereda-pro
 | Distinguir solo el ejemplar que ganó alguien | Un rasgo guardado en ese ejemplar, por ejemplo su vínculo con la cuenta | El rasgo al reconectar, mover o cambiar de mundo |
 | Sacarla de circulación | Retirar la plantilla o deshabilitar nuevas entregas de la definición | Lo que ya tenía, con sus opciones y ubicación |
 
-Empezaría por un editor de texto con ejemplos mínimos y diagnósticos con archivo y línea. Propongo que una consola con autocompletado permita inspeccionar y probar los mismos cambios. El formato de datos del [diseño aprobado](items.md) sigue siendo TOML. Para quien prefiera escribir Lua propongo un módulo opcional que **genere esos mismos datos al cargar**. Ambos caminos usan el mismo validador. Una clave tiene una sola fuente. Así se evita ejecutar Lua por golpe o cada vez que se abre un inventario.
+Empezaría por un editor de texto con ejemplos mínimos y diagnósticos con archivo y línea. Propongo que una consola con autocompletado permita inspeccionar y probar los mismos cambios. El [diseño aprobado](items.md) guarda los datos en la base y los exporta a TOML. Para quien prefiera escribir Lua propongo un módulo opcional que **genere esos mismos datos al cargar**. Ambos caminos usan el mismo validador. Una clave tiene una sola fuente. Así se evita ejecutar Lua por golpe o cada vez que se abre un inventario.
 
 ### Una variante con los campos conocidos del cliente
 
