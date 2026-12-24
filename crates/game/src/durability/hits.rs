@@ -34,6 +34,8 @@ pub struct Blow {
     pub both_hands: bool,
     /// Physical defense of the target.
     pub target_defense: u32,
+    /// Whether a weapon or wizardry struck; wizardry wears only a staff.
+    pub stroke: Stroke,
 }
 
 /// An equipped item that cannot be valued, or a sum that does not fit.
@@ -60,7 +62,7 @@ pub fn weapon_blow_wear(
         left: client_at(equipment, LEFT_HAND),
         dual_wielder: blow.both_hands,
     };
-    let Some(hand) = weapon_hit(hands, Stroke::Physical, dice) else {
+    let Some(hand) = weapon_hit(hands, blow.stroke, dice) else {
         return Ok(None);
     };
     let Some(item) = item_at(equipment, hand.slot) else {

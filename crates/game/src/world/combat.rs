@@ -215,6 +215,11 @@ impl World {
         self.living(target).map(|monster| monster.defender.defense)
     }
 
+    /// Magic defense of the monster life the target names, while it lives.
+    pub fn monster_magic_defense(&self, target: MonsterTarget) -> Option<u32> {
+        self.living(target).map(|monster| monster.magic_defense)
+    }
+
     /// When the player's last swing was admitted, for whoever decides the timing policy.
     pub fn last_swing(&self, player: PlayerId) -> Option<Duration> {
         self.maps

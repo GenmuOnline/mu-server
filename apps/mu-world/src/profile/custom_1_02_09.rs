@@ -57,9 +57,8 @@ pub(crate) fn packets(
         | Fact::MonsterDied { .. }
         | Fact::MonstersDisappeared { .. }
         | Fact::MonsterWalking { .. }
-        | Fact::NpcRangeLost { .. }
-        // No session can cast yet, so there is nothing to show.
-        | Fact::SkillCast { .. } => Vec::new(),
+        | Fact::NpcRangeLost { .. } => Vec::new(),
+        Fact::SkillCast { .. } => skills::skill_shown(&fact, appearance),
         Fact::Attacked { .. }
         | Fact::AttackResult { .. }
         | Fact::MonsterAttacked { .. }

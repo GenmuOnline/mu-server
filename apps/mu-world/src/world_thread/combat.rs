@@ -77,6 +77,7 @@ impl Simulation {
         let oldest = self.pending.get(&player).and_then(|queue| {
             queue.iter().find_map(|movement| match movement {
                 Movement::Attack(swing) => Some(swing.received),
+                Movement::Cast(queued) => Some(queued.received),
                 _ => None,
             })
         });

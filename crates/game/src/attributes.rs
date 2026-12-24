@@ -83,6 +83,8 @@ pub enum CountedHands {
 pub struct CombatAttributes {
     /// Character level of the calculation, which sets the lowest damage.
     pub level: u16,
+    /// Energy of the calculation, which raises the weapon skills.
+    pub energy: u16,
     /// Minimum and maximum physical damage of equipment slot 0.
     pub right_hand: [u32; 2],
     /// Minimum and maximum physical damage of equipment slot 1.
@@ -150,6 +152,7 @@ impl CombatAttributes {
         let max_ag = class.base_ag(stats).saturating_add(ag_bonus(&gear));
         Ok(Self {
             level: stats.level,
+            energy: stats.energy,
             right_hand,
             left_hand,
             reach: weapon_reach(&gear),

@@ -7,6 +7,7 @@ use runtime::Outbox;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::attack::{self, Actor, AttackRequest, Swing};
+use super::cast::{self, CastRequest, QueuedCast};
 use super::{ToWorld, WorldGone};
 
 struct Available {
@@ -19,6 +20,7 @@ pub(super) enum Movement {
     Walk(Path),
     Turn(Direction),
     Attack(Swing),
+    Cast(QueuedCast),
 }
 
 /// A movement request occupies a slot until the world takes it for a turn.
@@ -59,6 +61,7 @@ impl MovementSlots {
             ToWorld::WalkFrom { player_index, .. }
             | ToWorld::TurnFrom { player_index, .. }
             | ToWorld::Attack(AttackRequest { player_index, .. })
+            | ToWorld::Cast(CastRequest { player_index, .. })
             if player_index != available.index)
         {
             return undelivered(inbox, message);
@@ -113,6 +116,10 @@ pub(super) fn apply(world: &mut World, actor: Actor<'_>, movement: Movement, fac
             attack::resolve(world, actor, swing, facts);
             false
         }
+        Movement::Cast(queued) => {
+            cast::resolve(world, actor, queued, facts);
+            false
+        }
     }
 }
 
@@ -133,6 +140,7 @@ mod tests {
             counted_hands: CountedHands::Left,
             reach: WeaponReach::Hand,
             magic_damage: [1, 2],
+            energy: 10,
             magic_rise: 0,
             attack_rating: 1,
             defense: 1,

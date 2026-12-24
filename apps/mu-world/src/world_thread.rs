@@ -16,6 +16,7 @@ pub use crate::presence::{TradeLink, TradeReservation};
 use crate::session::PlayerSlot;
 
 mod attack;
+mod cast;
 mod combat;
 mod consume;
 mod death;
@@ -34,11 +35,15 @@ pub use crate::combat::PlayerCombat;
 pub use crate::death::{DeathCause, DeathHandle};
 pub use attack::AttackRequest;
 pub(crate) use attack::AttackRules;
+use attack::Struck;
 use attack::{Actor, Attacks, Swing};
+pub use cast::CastRequest;
+use cast::{QueuedCast, mana_left};
 pub use combat::{EquipmentChange, Reentry};
 pub use consume::{ConsumeRequest, Readiness};
 pub use death::DamageOutcome;
 use delivery::Deliveries;
+use game::recovery::Vitals;
 pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
@@ -123,6 +128,8 @@ pub enum ToWorld {
     },
     /// A basic attack, ordered with the movement of the same player.
     Attack(AttackRequest),
+    /// A skill on one monster, ordered like a basic attack.
+    Cast(CastRequest),
     EquipmentChanged {
         player: PlayerId,
         change: EquipmentChange,
@@ -211,6 +218,7 @@ impl ToWorld {
             Self::Walk { .. } | Self::WalkFrom { .. } => "walk",
             Self::TurnFrom { .. } => "standing turn",
             Self::Attack(_) => "attack",
+            Self::Cast(_) => "skill",
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Consume(_) => "item use",
             Self::Ground(_) => "ground interaction",
@@ -277,7 +285,8 @@ impl WorldHandle {
         if let ToWorld::Walk { player, .. }
         | ToWorld::WalkFrom { player, .. }
         | ToWorld::TurnFrom { player, .. }
-        | ToWorld::Attack(AttackRequest { player, .. }) = message
+        | ToWorld::Attack(AttackRequest { player, .. })
+        | ToWorld::Cast(CastRequest { player, .. }) = message
         {
             return self
                 .movements
@@ -1051,6 +1060,7 @@ impl Simulation {
                 facing,
             } => self.queue_movement(player, Movement::Turn(facing), Some(player_index)),
             ToWorld::Attack(request) => self.queue_attack(request),
+            ToWorld::Cast(request) => self.queue_cast(request),
             ToWorld::EquipmentChanged { player, change } => self.change_equipment(player, change),
             ToWorld::Consume(request) => self.handle_consume(request),
             ToWorld::Ground(command) => self.handle_ground(command),
@@ -1402,6 +1412,12 @@ impl Simulation {
         self.queue_movement(request.player, Movement::Attack(swing), Some(request.player_index));
     }
 
+    /// Like an attack, the target is bound on arrival.
+    fn queue_cast(&mut self, request: CastRequest) {
+        let queued = QueuedCast::admit(&self.world, &request);
+        self.queue_movement(request.player, Movement::Cast(queued), Some(request.player_index));
+    }
+
     fn enter(
         &mut self,
         arrival: Arrival,
@@ -1633,34 +1649,11 @@ impl Simulation {
         self.world.advance(self.now, &mut self.dice, &mut facts);
         collect_npc_losses(&facts, &mut lost_npcs);
         self.land_monster_blows(facts);
-        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
-        let mut struck = Vec::new();
-        for (player, mut movements) in std::mem::take(&mut self.pending) {
-            let count = movements.len().min(self.limits.messages_per_player_per_turn.get());
-            self.movements.release(player, count);
-            for movement in movements.drain(..count) {
-                let mut facts = Vec::new();
-                let mut landed = None;
-                let actor = Actor {
-                    player,
-                    now: self.now,
-                    combat: self.clients.get(&player).and_then(|client| client.combat.as_ref()),
-                    dice: &mut self.dice,
-                    attacks: &mut self.attacks,
-                    struck: &mut landed,
-                };
-                closed_interactions
-                    .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
-                struck.extend(landed.map(|defense| (player, defense)));
-                collect_npc_losses(&facts, &mut lost_npcs);
-                deliveries.queue(&self.world, facts, None);
-            }
-            if !movements.is_empty() {
-                self.pending.insert(player, movements);
-            }
-        }
-        drop(deliveries);
-        self.wear_weapons(struck);
+        let moved = self.move_players(&mut lost_npcs);
+        // Paid before the wear, which may announce the values again.
+        self.keep_payments(moved.paid);
+        self.wear_weapons(moved.struck);
+        closed_interactions.extend(moved.moved);
         for player in closed_interactions {
             self.clear_npc_interaction(player);
         }
@@ -1668,6 +1661,53 @@ impl Simulation {
         let finished = Instant::now();
         self.completion.send_replace((finished, Some(finished - started)));
         self.turns.fetch_add(1, Ordering::Release);
+    }
+
+    /// Resolves the queued movements of each player, as many as one turn allows.
+    fn move_players(&mut self, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> Moved {
+        let mut moved = Moved::default();
+        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
+        for (player, mut movements) in std::mem::take(&mut self.pending) {
+            let count = movements.len().min(self.limits.messages_per_player_per_turn.get());
+            self.movements.release(player, count);
+            // What the casts of this turn have left, until it is kept.
+            let mut purse = None;
+            for movement in movements.drain(..count) {
+                let mut facts = Vec::new();
+                let (mut struck, mut paid) = (None, None);
+                let actor = Actor {
+                    player,
+                    now: self.now,
+                    combat: self.clients.get(&player).and_then(|client| client.combat.as_ref()),
+                    dice: &mut self.dice,
+                    attacks: &mut self.attacks,
+                    struck: &mut struck,
+                    purse,
+                    paid: &mut paid,
+                };
+                moved
+                    .moved
+                    .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
+                moved.struck.extend(struck.map(|struck| (player, struck)));
+                collect_npc_losses(&facts, lost_npcs);
+                deliveries.queue(&self.world, facts, None);
+                paid.inspect(|&left| deliveries.push(player, mana_left(left)));
+                purse = paid.or(purse);
+            }
+            moved.paid.extend(purse.map(|left| (player, left)));
+            if !movements.is_empty() {
+                self.pending.insert(player, movements);
+            }
+        }
+        moved
+    }
+
+    fn keep_payments(&mut self, paid: Vec<(PlayerId, Vitals)>) {
+        for (player, left) in paid {
+            if let Some(combat) = self.clients.get_mut(&player).and_then(|client| client.combat.as_mut()) {
+                combat.spend(left);
+            }
+        }
     }
 
     fn forget_lost_npcs(&mut self, lost_npcs: Vec<(PlayerId, Vec<u16>)>) {
@@ -1705,6 +1745,15 @@ impl Simulation {
             newcomer,
         );
     }
+}
+
+/// What the movements of one turn leave to be done once their packets are queued.
+#[derive(Default)]
+struct Moved {
+    /// Players whose movement closes what they had open.
+    moved: Vec<PlayerId>,
+    struck: Vec<(PlayerId, Struck)>,
+    paid: Vec<(PlayerId, Vitals)>,
 }
 
 #[cfg(test)]

@@ -6,9 +6,10 @@ use thiserror::Error;
 
 use super::combat::{Aim, Blow};
 use super::{AttackJudges, AttackRefusal, MonsterTarget, PlayerId, World};
+use crate::durability::Stroke;
 use crate::recovery::{Amount, Shortage, Vitals};
 use crate::skills::{SkillBook, SkillCatalog, SkillEffect, SkillKind};
-use crate::{AttackOutcome, Attacker, Fact, Pace, SkillForce, Spell, Wizardry, resolve_skill_hit};
+use crate::{AttackOutcome, Attacker, Fact, Hit, Pace, SkillForce, Spell, Wizardry, resolve_skill_hit};
 
 const TENTHS_PER_CELL: u8 = 10;
 
@@ -53,6 +54,8 @@ pub struct CastOutcome {
     pub mana: Amount,
     /// AG left once the skill is paid.
     pub ag: Amount,
+    /// What struck, for the wear of the weapon.
+    pub stroke: Stroke,
 }
 
 /// Why a cast had no effect; only a shortage has already spent the attack turn.
@@ -95,7 +98,11 @@ impl World {
         let mut attack =
             resolve_skill_hit(caster.attacker, force, aim.defender, judges.dice).map_err(AttackRefusal::from)?;
         attack.pace = aim.pace;
-        self.show_cast(cast, aim.index, &attack, facts);
+        // The original reports a missed blow before it echoes the skill.
+        let missed = matches!(attack.hit, Hit::Missed);
+        if !missed {
+            self.show_cast(cast, aim.index, &attack, facts);
+        }
         let blow = Blow {
             player: cast.player,
             level: caster.attacker.level,
@@ -105,10 +112,18 @@ impl World {
             now: cast.now,
         };
         self.settle(blow, &attack, facts)?;
+        if missed {
+            self.show_cast(cast, aim.index, &attack, facts);
+        }
+        let stroke = match force {
+            SkillForce::Magic(..) => Stroke::Magical,
+            SkillForce::Hands { .. } => Stroke::Physical,
+        };
         Ok(CastOutcome {
             attack,
             mana: paid.mana,
             ag: paid.ag,
+            stroke,
         })
     }
 

@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::{NonZeroU8, NonZeroU32};
 
-use game::durability::{Blow, FractionalRate, HitWear, WearMeter, WearRules, armor_blow_wear, weapon_blow_wear};
+use game::durability::{
+    Blow, FractionalRate, HitWear, Stroke, WearMeter, WearRules, armor_blow_wear, weapon_blow_wear,
+};
 use game::inventory::equipment::EquipmentItem;
 use game::items::ClassRequirement;
 use game::items::{
@@ -114,6 +116,7 @@ fn equipment<'a>(pieces: &[Worn<'a>]) -> [Option<EquipmentItem<'a>>; 12] {
 fn weapon(pieces: &[Worn<'_>], both_hands: bool, defense: u32, rolls: &[(u32, u32)]) -> Option<HitWear> {
     let mut dice = Scripted::new(rolls.iter().copied());
     let blow = Blow {
+        stroke: Stroke::Physical,
         both_hands,
         target_defense: defense,
     };

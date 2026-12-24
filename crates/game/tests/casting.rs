@@ -7,9 +7,11 @@ use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
-use game::items::ClassRequirement;
+use game::inventory::equipment::EquipmentItem;
+use game::items::{ClassRequirement, Requirements};
+use game::items::{ClientItem, ItemDefinition, ItemInstance, ItemKey, OptionKind};
 use game::recovery::{Amount, Shortage, Vitals};
-use game::skills::{Restored, SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace, WeaponScaling};
+use game::skills::{Restored, SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace, WeaponScaling, worn_skills};
 use game::{
     Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal, Caster, Cell, ClassKey,
     CountedHands, DamageRange, Dice, Direction, Fact, Hit, MapNumber, MapRules, MonsterKind, MonsterTarget, Pace,
@@ -243,6 +245,7 @@ struct Duel {
     energy: u16,
     magic_gladiator: bool,
     vitals: Vitals,
+    book: SkillBook,
 }
 
 impl Duel {
@@ -290,6 +293,7 @@ impl Duel {
             wizardry: Some(ENERGY_30),
             energy: 30,
             magic_gladiator: false,
+            book: book(),
             vitals: Vitals::new(60, 60, 20),
         }
     }
@@ -305,14 +309,14 @@ impl Duel {
         dice: &mut Scripted,
         facts: &mut Vec<Fact>,
     ) -> Result<CastOutcome, CastRefusal> {
-        let (book, skills) = (book(), catalog());
+        let skills = catalog();
         let caster = Caster {
             attacker: &self.attacker,
             wizardry: self.wizardry,
             energy: self.energy,
             magic_gladiator: self.magic_gladiator,
             vitals: self.vitals,
-            book: &book,
+            book: &self.book,
             skills: &skills,
         };
         let cast = Cast {
@@ -685,10 +689,33 @@ fn echo_of(duel: &mut Duel, skill: u8, mut dice: Scripted) -> (u8, bool) {
     let mut facts = Vec::new();
     duel.cast_paced((skill, 0), &mut Verdict(Pace::OnTime), &mut dice, &mut facts)
         .expect("cast");
-    let Some(&Fact::SkillCast { skill, succeeded, .. }) = facts.first() else {
+    let shown = facts.iter().find_map(|fact| match *fact {
+        Fact::SkillCast { skill, succeeded, .. } => Some((skill, succeeded)),
+        _ => None,
+    });
+    let Some(shown) = shown else {
         panic!("no skill shown: {facts:?}");
     };
-    (skill, succeeded)
+    shown
+}
+
+#[test]
+fn a_miss_reports_the_damage_before_the_skill_as_the_original_does() {
+    let mut duel = Duel::beside();
+    let mut facts = Vec::new();
+
+    duel.cast_paced(
+        (ENERGY_BALL, 0),
+        &mut Verdict(Pace::OnTime),
+        &mut Scripted::new([(42, 2)]),
+        &mut facts,
+    )
+    .expect("cast");
+
+    assert!(
+        matches!(facts.as_slice(), [Fact::AttackResult { .. }, Fact::SkillCast { .. }]),
+        "{facts:?}"
+    );
 }
 
 #[test]
@@ -808,4 +835,54 @@ fn a_monster_can_be_frozen_again_while_ice_does_not_last() {
     let second = echo_of(&mut duel, ENERGY_BALL, dice());
 
     assert_eq!((first, second), ((ICE, true), (ICE, true)));
+}
+
+/// A worn-out blade with the skill option, which gives Falling Slash.
+fn worn_out_blade() -> (ItemDefinition, ItemInstance) {
+    let key = ItemKey("blade".to_owned());
+    let definition = ItemDefinition {
+        key: key.clone(),
+        client: ClientItem {
+            group: 0,
+            number: 5,
+            level: None,
+        },
+        size: [1, 3],
+        durability: 20,
+        base_level: 20,
+        requirements: Requirements::default(),
+        classes: Vec::new(),
+        equip: None,
+        weapon: None,
+        defense: None,
+        blocking: 0,
+        max_level: 13,
+        options: BTreeSet::from([OptionKind::Skill]),
+        resistance: [0; 4],
+        skill: Some(FALLING_SLASH),
+    };
+    let instance = ItemInstance {
+        definition: key,
+        level: 0,
+        durability: 0,
+        options: BTreeMap::from([(OptionKind::Skill, 1)]),
+    };
+    (definition, instance)
+}
+
+#[test]
+fn a_skill_given_by_a_worn_out_weapon_is_still_cast_and_paid() {
+    let (definition, instance) = worn_out_blade();
+    let worn = [Some(EquipmentItem {
+        definition: &definition,
+        instance: &instance,
+    })];
+    let mut duel = swordsman(60);
+    duel.wizardry = None;
+    duel.book = SkillBook::new(20, BTreeSet::from([FALLING_SLASH]));
+    duel.book.equip(&worn_skills(&worn));
+
+    let outcome = duel.cast(FALLING_SLASH, &mut weapon_hit()).expect("cast");
+
+    assert_eq!(outcome.mana, Amount::from_units(51));
 }

@@ -315,7 +315,8 @@ impl PlayingService {
             let attributes = state.combat_attributes(&class, character)?;
             let mut combat = PlayerCombat::entering(attributes, character.current_health, character.current_mana)
                 .with_experience(character.experience)
-                .with_skills(skills);
+                .with_skills(skills)
+                .of_class(&character.class);
             combat.wear_skills(&granted_skills(equipped))?;
             if let Some(rules) = self.intro.recovery() {
                 let base = state.bare_attributes(&class, character)?;
