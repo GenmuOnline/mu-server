@@ -15,7 +15,7 @@ use protocol::TextEncoding;
 use tokio::sync::mpsc;
 
 use super::tests::{attack_rules, client, monster};
-use super::{Experience, ExperienceStats};
+use super::{Experience, ExperienceStats, Step};
 use crate::config::MonsterExperienceLimits;
 use crate::dice::SystemDice;
 use crate::monster_experience::{ExperienceRequest, Job, MonsterExperienceRule, Reply};
@@ -46,18 +46,17 @@ struct Timing {
 #[derive(Default)]
 struct Samples {
     turn: Vec<Duration>,
-    experience: Vec<Duration>,
     evaluation: Vec<Duration>,
+    /// From a successful send to the start of its evaluation.
     wait: Vec<Duration>,
+    /// From a successful send to the turn which accepted the reply.
     accept: Vec<Duration>,
-    enqueued: BTreeMap<KillId, Instant>,
+    ends: BTreeMap<&'static str, usize>,
     kills: usize,
-    admitted: usize,
     max_pending: usize,
     max_queued: usize,
-    full: u64,
-    expired: u64,
-    inline_proposals: u64,
+    /// Inline only: evaluations which returned a valid proposal, whatever time they took.
+    valid_inline: usize,
 }
 
 struct Load {
@@ -248,68 +247,38 @@ impl Load {
         true
     }
 
-    fn pending(&self) -> Vec<KillId> {
+    fn pending(&self) -> usize {
         let experience = self.sim.experience.as_ref();
-        experience.map_or_else(Vec::new, |experience| experience.pending.keys().copied().collect())
-    }
-
-    /// The waiting kills whose deadline falls after `now`, which only a reply can settle then.
-    fn answerable(&self, now: Duration) -> Vec<KillId> {
-        let Some(experience) = &self.sim.experience else {
-            return Vec::new();
-        };
-        let waiting = experience.pending.iter().filter(|(_, pending)| pending.deadline > now);
-        waiting.map(|(&kill, _)| kill).collect()
+        experience.map_or(0, |experience| experience.pending.len())
     }
 
     fn stats(&self) -> ExperienceStats {
         self.sim.experience.as_ref().map(Experience::stats).unwrap_or_default()
     }
 
-    /// One turn of the world with `count` deaths confirmed in it.
+    /// One turn of the world with `count` deaths confirmed in it, settled and offered by the turn itself.
     fn turn(&mut self, now: Duration, count: usize) {
-        let (before, lost) = (self.answerable(now), self.stats().without_experience);
-        let started = Instant::now();
         self.sim.now = self.sim.now.max(now);
-        self.sim.settle_experience();
-        let settled = started.elapsed();
-        self.sim.turn(now);
-        let turned = started.elapsed();
-        self.note_accepted(before, started);
-        self.samples.expired += self.stats().without_experience - lost;
-
-        let kills = self.slay(count);
+        let mut kills = self.slay(count);
         self.samples.kills += kills.len();
-        let (waiting, lost) = (self.pending().len(), self.stats().without_experience);
-        let confirmed = Instant::now();
-        self.samples
-            .enqueued
-            .extend(kills.iter().map(|kill| (kill.id, confirmed)));
+        if let Some(experience) = &mut self.sim.experience {
+            experience.injected.append(&mut kills);
+        }
         let started = Instant::now();
+        self.sim.turn(now);
+        // Without a worker the deaths are handled outside the turn and their cost is added to it.
         self.confirm(kills);
-        let requested = started.elapsed();
-        self.samples.admitted += self.pending().len() - waiting;
-        self.samples.full += self.stats().without_experience - lost;
-        self.samples.max_pending = self.samples.max_pending.max(self.pending().len());
+        let cost = started.elapsed();
+        self.samples.max_pending = self.samples.max_pending.max(self.pending());
         self.samples.max_queued = self.samples.max_queued.max(self.stats().queued);
         if count > 0 {
-            self.samples.turn.push(turned + requested);
-            self.samples.experience.push(settled + requested);
-        }
-    }
-
-    fn note_accepted(&mut self, before: Vec<KillId>, at: Instant) {
-        let after = self.pending();
-        for kill in before.into_iter().filter(|kill| after.binary_search(kill).is_err()) {
-            let enqueued = self.samples.enqueued[&kill];
-            self.samples.accept.push(at.duration_since(enqueued));
+            self.samples.turn.push(cost);
         }
     }
 
     fn confirm(&mut self, kills: Vec<Kill>) {
         if self.inline.is_none() {
             self.sim.request_experience(kills);
-            self.sim.publish_experience();
             return;
         }
         for kill in kills {
@@ -330,18 +299,42 @@ impl Load {
         let started = Instant::now();
         let outcome = rule.evaluate(&request, dice);
         self.samples.evaluation.push(started.elapsed());
-        self.samples.inline_proposals += u64::from(outcome.is_ok());
+        self.samples.valid_inline += usize::from(outcome.is_ok());
     }
 
-    fn collect_timings(&mut self) {
-        let Some(timings) = &self.timings else {
+    /// Joins what the world traced with what the worker timed.
+    fn collect(&mut self) {
+        let Some(experience) = &self.sim.experience else {
             return;
         };
-        for timing in timings.try_iter() {
-            let enqueued = self.samples.enqueued[&timing.kill];
-            self.samples.wait.push(timing.started.duration_since(enqueued));
+        let mut sent = BTreeMap::new();
+        for &(kill, at, step) in &experience.trace {
+            *self.samples.ends.entry(name(step)).or_default() += 1;
+            match step {
+                Step::Sent => {
+                    sent.insert(kill, at);
+                }
+                Step::Accepted => self.samples.accept.push(at.saturating_duration_since(sent[&kill])),
+                _ => {}
+            }
+        }
+        for timing in self.timings.iter().flat_map(std::sync::mpsc::Receiver::try_iter) {
+            let wait = timing.started.saturating_duration_since(sent[&timing.kill]);
+            self.samples.wait.push(wait);
             self.samples.evaluation.push(timing.evaluation);
         }
+    }
+}
+
+fn name(step: Step) -> &'static str {
+    match step {
+        Step::Sent => "sent",
+        Step::Accepted => "accepted",
+        Step::Expired => "expired",
+        Step::QueueFull => "queue_full",
+        Step::WorkerStopped => "worker_stopped",
+        Step::Refused => "request_refused",
+        Step::Failed => "rule_failed",
     }
 }
 
@@ -383,37 +376,42 @@ fn run(mode: Mode, contributors: usize) {
         load.turn(started.elapsed(), 0);
     }
     let cpu = cpu_ticks() - cpu;
-    load.collect_timings();
+    load.collect();
     report(mode, contributors, load, wall, cpu);
 }
 
 fn report(mode: Mode, contributors: usize, load: Load, wall: Duration, cpu: u64) {
-    let stats = load.stats();
-    let left = load.pending().len();
+    let (stats, left) = (load.stats(), load.pending());
     let samples = load.samples;
     let overrun = samples.turn.iter().filter(|&&cost| cost > CADENCE).count();
     println!(
         "== {mode:?}, {contributors} contributor(s), wall {} ms",
         wall.as_millis()
     );
+    match mode {
+        Mode::Without => println!("kills {} experience not applicable", samples.kills),
+        Mode::Inline => println!(
+            "kills {} valid evaluations, with no deadline, {}",
+            samples.kills, samples.valid_inline
+        ),
+        Mode::Worker => println!("kills {} ends {:?} unsettled {left}", samples.kills, samples.ends),
+    }
     println!(
-        "kills {} admitted {} proposals {} full {} expired {} late {} unsettled {left}",
-        samples.kills,
-        samples.admitted,
-        stats.proposals + samples.inline_proposals,
-        samples.full,
-        samples.expired,
-        stats.discarded,
+        "late replies {} max pending {} max queued {} turns over 50 ms {overrun}",
+        stats.discarded, samples.max_pending, samples.max_queued
     );
+    println!("turn us ({}): {}", samples.turn.len(), spread(samples.turn));
     println!(
-        "max pending {} max queued {} turns over 50 ms {overrun}",
-        samples.max_pending, samples.max_queued
+        "evaluation us ({}): {}",
+        samples.evaluation.len(),
+        spread(samples.evaluation)
     );
-    println!("turn us: {}", spread(samples.turn));
-    println!("experience in turn us: {}", spread(samples.experience));
-    println!("evaluation us: {}", spread(samples.evaluation));
-    println!("queue wait us: {}", spread(samples.wait));
-    println!("accept us: {}", spread(samples.accept));
+    println!("send to start us ({}): {}", samples.wait.len(), spread(samples.wait));
+    println!(
+        "send to accept us ({}): {}",
+        samples.accept.len(),
+        spread(samples.accept)
+    );
     println!("cpu {} ms, {}", cpu * 10, peak_memory());
 }
 

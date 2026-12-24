@@ -11,10 +11,11 @@ use game::{
 use protocol::TextEncoding;
 use tokio::sync::mpsc;
 
-use super::{Experience, ExperienceStats};
+use super::{Experience, ExperienceStats, Step};
 use crate::combat::PlayerCombat;
 use crate::config::MonsterExperienceLimits;
 use crate::dice::SystemDice;
+use crate::luau_module::captured_warnings::capture;
 use crate::monster_experience::tests::{custom, season_one};
 use crate::monster_experience::{Job, MonsterExperienceRule, Reply};
 use crate::world_thread::movement::Movement;
@@ -318,6 +319,65 @@ fn a_rejected_value_closes_one_kill() {
     arena.turn(1_050);
 
     assert_eq!(counts(&arena), (0, 1, 0));
+}
+
+fn steps(arena: &Arena) -> Vec<Step> {
+    let experience = arena.sim.experience.as_ref().expect("experience");
+    experience.trace.iter().map(|&(_, _, step)| step).collect()
+}
+
+#[test]
+fn the_trace_names_how_each_kill_ended() {
+    let (mut arena, mut worker) = held(fixed_rule("trace"), 1);
+
+    arena.kill(1, 1_000);
+    arena.kill(2, 1_010);
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(1_050);
+    arena.kill(3, 1_060);
+    arena.turn(1_300);
+
+    let ended = [Step::Sent, Step::QueueFull, Step::Accepted, Step::Sent, Step::Expired];
+    assert_eq!(steps(&arena), ended);
+}
+
+#[test]
+fn a_rule_that_fails_in_time_is_not_read_as_an_expiry() {
+    let rule = custom("trace-failing", "error('broken rule')", &budget(1)).expect("registers");
+    let (mut arena, mut worker) = held(rule, 1);
+
+    arena.kill(1, 1_000);
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(1_050);
+
+    assert_eq!(steps(&arena), [Step::Sent, Step::Failed]);
+}
+
+#[test]
+fn each_kill_without_experience_leaves_one_warning_with_its_reason() {
+    let (warnings, _guard) = capture("mu_world::world_thread::experience");
+    let (mut arena, _worker) = held(fixed_rule("warnings"), 1);
+
+    arena.kill(1, 1_000);
+    arena.kill(2, 1_010);
+    arena.turn(1_300);
+    arena.turn(1_500);
+
+    let lines = warnings.lock().expect("the captured warnings").clone();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    let reasons = ["the experience queue is full", "no proposal before the deadline"];
+    for (line, reason) in lines.iter().zip(reasons) {
+        assert!(line.contains("kill=KillId"), "{line}");
+        assert!(line.contains(&format!("reason={reason}")), "{line}");
+    }
+    let identity = |line: &String| {
+        line.split(' ')
+            .find(|field| field.starts_with("kill="))
+            .map(str::to_owned)
+    };
+    assert_ne!(identity(&lines[0]), identity(&lines[1]));
 }
 
 #[test]

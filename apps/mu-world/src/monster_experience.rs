@@ -16,7 +16,7 @@ mod request;
 pub(crate) mod tests;
 mod worker;
 
-pub(crate) use request::{ExperienceRequest, Participant};
+pub(crate) use request::{ExperienceRequest, Participant, RequestError};
 pub(crate) use worker::{Job, Reply, Ticket, spawn as spawn_worker};
 
 /// Where every generation keeps the rule, which each world must have.
