@@ -168,11 +168,7 @@ pub fn load_for_database(
     rules.apply_attack_reach(manifest.attack_reach);
     rules.apply_recovery(&source, manifest.recovery, &items)?;
     rules.apply_death(&source, manifest.death)?;
-    rules.apply_profile(&game_profile_source, &items)?;
-    let settings = settings
-        .map(|path| ServerSettings::load(&mut files, path, &mut rules, &items))
-        .transpose()?;
-    let game_rules = rules.resolve(&game_profile_source, &items)?;
+    let (game_rules, settings) = resolve_rules(&mut files, rules, &game_profile_source, settings, &items)?;
     check_respawn_areas(&game_profile_source, &game_rules, &maps)?;
     let mut generation = Generation {
         name,
@@ -251,6 +247,24 @@ impl ServerSettings {
         rules.apply_death(&source, settings.death.take())?;
         Ok((source, settings))
     }
+}
+
+type Settings = Option<(Source, ServerSettings)>;
+
+/// Adds the profile and the world's settings over the generation's layers.
+fn resolve_rules(
+    files: &mut Reader,
+    mut rules: GameRuleLayers,
+    profile: &Source,
+    settings: Option<&Path>,
+    items: &ItemCatalog,
+) -> Result<(GameRules, Settings), ContentError> {
+    rules.apply_profile(profile, items)?;
+    let settings = settings
+        .map(|path| ServerSettings::load(files, path, &mut rules, items))
+        .transpose()?;
+    let game_rules = rules.resolve(profile, items)?;
+    Ok((game_rules, settings))
 }
 
 // A map without an area would leave its dead there for good.

@@ -91,6 +91,23 @@ Los [bloques A a C](2026-12-22-etapa-4-combate.md#orden-y-alcance) cubren la ref
 - **17 y 18.** La [validación de ítems](../../../crates/game/src/items.rs#L331-L338) distingue grupo, número y nivel. [Tres anillos](../../../generations/season-1/content/items.toml#L116-L138) comparten el par (13,20). Revisar la unicidad de la tarea 17. En 18 separar el umbral de referencia 70 del [umbral de ensayo 40](stage-4-monster-rewards.md#recarga-de-tasas) y corregir la prueba de opciones comunes según [F80][opciones]. Primero se sortea habilidad (`< 6`) y después suerte (`< 4`).
 - **Tarea 19.** Conservar el retiro exacto en un paso y respetar una recogida ya reservada. El equipo tiene 30 s de prioridad y 60 s de vida. Los plazos propios del Zen, 0 y 30 s, se agregan en esa tarea.
 
+## Seguimiento de la carga de MUna por mundo
+
+Puntos que dejaron las revisiones de [S2 de MUna](2026-12-18-muna.md#s2--cargar-muna-en-el-mundo-que-lo-elija). Ninguno impide publicarla.
+
+| A cargo de | Qué queda |
+|---|---|
+| 15a | Nombrar en los errores de `/move` y de la comisión el archivo, la clave y la línea con `Config::module_declaration`, que ya los conserva. |
+| 15a | Pasar la fórmula de XP y la pérdida de Zen por el lector acotado a `scripts/`. Hoy la pérdida de Zen usa `read_source` y lee de cualquier ruta. |
+| 15a | Nombrar el mundo en el error de una pieza que no entra en el inventario o en la vista de creación. Ya da clase, ajustes y línea del módulo. |
+| 15a | Dar a la prueba del bucle sin fin una guarda de tiempo externa y vencer el plazo sin dormir un segundo en `the_host_checks_count_against_the_preparation_deadline`. La prueba del cuervo usa los 500 ms del ejemplo y puede agotarlos en una máquina cargada. |
+| MUna | Entregar una causa tipada para tiempo, memoria y copias. El mundo las reconoce por texto, así que un `error("time limit exceeded", 0)` de un módulo se atribuye al límite. |
+| MUna y quien fije la revisión (14a) | Comprobar con `prepare_kit` en `121305ca` que un argumento con metatabla y poca memoria devuelve un error controlado. La corrección posterior está en `2e9fcc9`. |
+| S3 | Partir siempre de la base del arranque. `modules = []` copia las clases recibidas y conservaría premios ya preparados. |
+| S3 | Probar una generación sin clases, que hoy no ejecutaría ningún módulo ni exigiría que registre su función. |
+| S3 · medición en Windows | El lector exige `/proc` en Linux. En otros sistemas queda la ventana entre comprobar la ruta y abrirla, y fuera de Unix no se detectan los enlaces duros. |
+| Próximo cambio de pruebas de kits | Fijar en `muna_uses_the_generation_types` la tabla literal de las otras cuatro clases, en lugar de compararlas con otra carga. |
+
 ## Controles y fallos intermitentes
 
 Comprobar el CI de cada PR y el de `main` por separado. Las suites locales del bloque C pasaron con y sin ofuscación. En la tarea 11 se aislaron los pulsos automáticos de maná y AG en [pruebas que esperan otros paquetes](../../../apps/mu-world/tests/shared/delayed-resources.toml). En la tarea 13, una renovación de registro devolvió `Replaced` en lugar de `Renewed`. La misma prueba pasó al repetirla en serie. La causa no está confirmada.

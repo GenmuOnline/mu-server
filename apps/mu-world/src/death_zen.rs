@@ -98,7 +98,7 @@ impl DeathZen {
         let loaded = scripts
             .read(&config.path, config.memory_bytes.get())
             .map_err(|error| error.to_string())
-            .and_then(|source| ScriptDeathZen::compile(&name, &source.text, config, rules, extra_count));
+            .and_then(|source| ScriptDeathZen::compile(&name, &source, config, rules, extra_count));
         let rule = match loaded {
             Ok(script) => Rule::Script(script),
             Err(reason) => {

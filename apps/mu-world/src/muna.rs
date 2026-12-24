@@ -1,13 +1,13 @@
 //! The starter kits a world's MUna modules prepare before it is announced.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use content::{ClassData, Generation, MunaModule, MunaSettings};
+use content::{ClassData, Generation, MunaSettings};
 use muna::Module;
 
 use self::additions::{Loaded, Preparation};
-use crate::luau_module::{Scripts, Source, SourceError};
+use crate::luau_module::{Opened, Scripts, SourceError};
 
 mod additions;
 mod bindings;
@@ -99,15 +99,17 @@ fn load<'a>(scripts: &Scripts, settings: &'a MunaSettings, deadline: Instant) ->
             name: selected.name.clone(),
             problem: Box::new(problem),
         };
-        let source = read(scripts, settings, selected, remaining).map_err(failed)?;
-        check_new(settings, &loaded, &source.file).map_err(failed)?;
-        remaining = remaining.saturating_sub(source.text.len());
         let file = scripts.module(&selected.name);
-        let module = compile(&file, &source.text, settings, deadline).map_err(failed)?;
+        let opened = open(scripts, &file).map_err(failed)?;
+        // Judged before reading, so one file is read once.
+        check_new(settings, &loaded, &opened).map_err(failed)?;
+        let text = read(scripts, &opened, settings, remaining).map_err(failed)?;
+        remaining = remaining.saturating_sub(text.len());
+        let module = compile(&file, &text, settings, deadline).map_err(failed)?;
         loaded.push(Loaded {
             name: &selected.name,
             declared_at: selected.line,
-            source: source.file,
+            identity: opened.identity,
             file,
             module,
         });
@@ -115,16 +117,22 @@ fn load<'a>(scripts: &Scripts, settings: &'a MunaSettings, deadline: Instant) ->
     Ok(loaded)
 }
 
+fn open(scripts: &Scripts, file: &Path) -> Result<Opened, ModuleProblem> {
+    scripts.open(file).map_err(|source| ModuleProblem::Source {
+        path: content::diagnostic_path(file),
+        source,
+    })
+}
+
 /// Takes no more than what the earlier modules left of the shared budget.
 fn read(
     scripts: &Scripts,
+    opened: &Opened,
     settings: &MunaSettings,
-    selected: &MunaModule,
     remaining: usize,
-) -> Result<Source, ModuleProblem> {
-    let file = scripts.module(&selected.name);
-    let path = content::diagnostic_path(&file);
-    scripts.read(&file, remaining).map_err(|source| match source {
+) -> Result<String, ModuleProblem> {
+    let path = content::diagnostic_path(&opened.configured);
+    scripts.read_opened(opened, remaining).map_err(|source| match source {
         SourceError::TooLarge(_) => ModuleProblem::OverBudget {
             path,
             total: settings.limits.source_bytes,
@@ -134,13 +142,13 @@ fn read(
 }
 
 // Two names for one file would hand out its items twice.
-fn check_new(settings: &MunaSettings, loaded: &[Loaded<'_>], source: &PathBuf) -> Result<(), ModuleProblem> {
-    let same = loaded.iter().find(|earlier| &earlier.source == source);
+fn check_new(settings: &MunaSettings, loaded: &[Loaded<'_>], opened: &Opened) -> Result<(), ModuleProblem> {
+    let same = loaded.iter().find(|earlier| earlier.identity == opened.identity);
     same.map_or(Ok(()), |earlier| {
         Err(ModuleProblem::SameFile {
             other: earlier.name.to_owned(),
             other_at: declared(settings, earlier.declared_at),
-            path: content::diagnostic_path(source),
+            path: content::diagnostic_path(&opened.file),
         })
     })
 }

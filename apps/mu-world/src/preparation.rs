@@ -43,10 +43,10 @@ impl Snapshot {
     pub(crate) fn of(config: Config, files: FileDigests, has_muna: bool) -> Result<Self, String> {
         let roles = staff_roles(&config)?;
         let scripts = Scripts::of(&config.world.generation);
-        let death_script = config.death_zen_module.as_ref().and_then(|rule| {
-            let source = scripts.read(&rule.path, rule.memory_bytes.get()).ok()?;
-            Some(source.text)
-        });
+        let death_script = config
+            .death_zen_module
+            .as_ref()
+            .and_then(|rule| scripts.read(&rule.path, rule.memory_bytes.get()).ok());
         Ok(Self {
             config,
             files,
