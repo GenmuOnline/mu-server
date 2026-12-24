@@ -72,6 +72,9 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
         if skill.number == EMPTY_PLACE {
             return Err(source.wrong(entry, "skill number 0 is an empty place to the client"));
         }
+        if matches!(skill.effect, SkillEffect::Teleport { .. }) && catalog.teleport().is_some() {
+            return Err(source.wrong(entry, "only one skill can teleport the caster"));
+        }
         catalog
             .insert(skill)
             .map_err(|error| source.wrong(entry, error.to_string()))?;

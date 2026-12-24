@@ -255,3 +255,26 @@ fn a_class_cannot_start_with_a_skill_of_its_evolved_class() {
         "{error}"
     );
 }
+
+// The request names no skill number, so two of them could not be told apart.
+#[test]
+fn a_second_teleport_skill_is_rejected_with_its_line() {
+    let error = error_after("skills.toml", |text| {
+        text.replace("effect = \"area\"", "effect = { teleport = { reach = 8 } }")
+    })
+    .unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("only one skill can teleport"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_generation_without_a_teleport_skill_loads() {
+    let directory = changed("skills.toml", |text| {
+        text.replace("effect = { teleport = { reach = 8 } }", "effect = \"targeted\"")
+    })
+    .unwrap();
+    let loaded = load_for_database(directory.path(), "repack-1.02i", None, None).unwrap();
+    assert!(loaded.skills().teleport().is_none());
+}
