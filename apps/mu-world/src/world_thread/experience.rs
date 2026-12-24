@@ -83,6 +83,8 @@ pub(crate) struct ExperienceStats {
     /// Proposals that arrived in time.
     pub(crate) proposals: u64,
     pub(crate) without_experience: u64,
+    /// Shares discarded because their recipient had left the world.
+    pub(crate) left: u64,
     /// Jobs whose reply came late or again.
     pub(crate) discarded: u64,
 }
@@ -193,6 +195,7 @@ impl Experience {
         };
         match world.apply_experience(&pending.kill, answer, now, facts) {
             Ok(settlement) => {
+                self.stats.left += u64::try_from(settlement.left.len()).unwrap_or(u64::MAX);
                 debug!(kill = ?pending.kill.id, left = settlement.left.len(), "experience granted");
             }
             Err(ExperienceError::Expired(_)) => self.close(&pending.kill, &Cause::Expired),
