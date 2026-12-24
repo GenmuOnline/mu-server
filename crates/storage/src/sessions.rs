@@ -3,8 +3,8 @@ mod position;
 pub(crate) use position::lock_selection;
 
 pub use position::{
-    AfterSave, CharacterCondition, CharacterPosition, CharacterSave, PaidTravel, PositionSave, Recovery, SaveResult,
-    TravelRecovery, TravelResult,
+    AfterSave, CharacterCondition, CharacterPosition, CharacterSave, LevelReached, PaidTravel, PositionSave, Recovery,
+    SaveResult, TravelRecovery, TravelResult,
 };
 
 use std::fmt;

@@ -168,7 +168,7 @@ impl Presence {
         let request = ConsumeRequest::Drink {
             player: played.player,
             potion: used.potion,
-            level: played.character.level,
+            level: played.inventory.live.level(),
             item,
         };
         match self.0.world.consume(request) {

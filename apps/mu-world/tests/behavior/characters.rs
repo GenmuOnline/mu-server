@@ -212,7 +212,10 @@ async fn a_server_kit_can_start_a_knight_with_the_axe_in_the_backpack(pool: PgPo
     let generation = Generation::copy("starter-axe-in-backpack");
     generation.write(
         "starter-kit.toml",
-        "[[class]]\nkey = 'dark_knight'\nstarter_items = [{ slot = 24, item = 'small_axe' }]\n",
+        &format!(
+            "[[class]]\nkey = 'dark_knight'\nstarter_items = [{{ slot = 24, item = 'small_axe' }}]\n{}",
+            crate::support::DELAYED_RESOURCES
+        ),
     );
     let settings = generation.0.join("starter-kit.toml");
     let running = start(&pool, "starter-axe-in-backpack", "", |config| {
@@ -243,8 +246,11 @@ async fn a_knight_keeps_both_warrior_rings_on_reentry(pool: PgPool) {
     let generation = Generation::copy("warrior-rings");
     generation.write(
         "rings.toml",
-        "[[starter_grant]]\nenabled = true\nclasses = ['dark_knight']\n\
-         items = [{ item = 'ring_of_warrior_40' }, { item = 'ring_of_warrior_80' }]\n",
+        &format!(
+            "[[starter_grant]]\nenabled = true\nclasses = ['dark_knight']\n\
+             items = [{{ item = 'ring_of_warrior_40' }}, {{ item = 'ring_of_warrior_80' }}]\n{}",
+            crate::support::DELAYED_RESOURCES
+        ),
     );
     let settings = generation.0.join("rings.toml");
     let running = start(&pool, "warrior-rings", "", |config| {
@@ -688,6 +694,7 @@ impl Generation {
         let scratch = std::env::temp_dir().join(format!("mu-world-{label}-{}", std::process::id()));
         fs::create_dir_all(scratch.join("content/maps")).unwrap();
         fs::create_dir_all(scratch.join("profiles")).expect("create profiles directory");
+        fs::create_dir_all(scratch.join("scripts")).expect("create scripts directory");
         for file in [
             "generation.toml",
             "profiles/repack-1.02i.toml",
@@ -698,6 +705,7 @@ impl Generation {
             "content/wear.toml",
             "content/maps/lorencia.cells",
             "content/maps/noria.cells",
+            "scripts/monster_experience.luau",
         ] {
             fs::copy(generation.join(file), scratch.join(file)).unwrap();
         }
@@ -716,6 +724,10 @@ impl Generation {
     fn add_module(&self, name: &str, source: &str) {
         fs::create_dir_all(self.0.join("scripts")).unwrap();
         self.write(&format!("scripts/{name}.luau"), source);
+    }
+
+    pub(super) fn path(&self, file: &str) -> PathBuf {
+        self.0.join(file)
     }
 
     pub(super) fn write(&self, file: &str, text: &str) {

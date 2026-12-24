@@ -21,7 +21,7 @@ use storage::{
     Database, GuardedVaultPinCheck, GuardedVaultPinRequest, Selection, StorageError, StoredCharacter,
     VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource, VaultItemLocation, VaultOpen, VaultOperation,
     VaultOperationOutcome, VaultOperationRecovery, VaultOperationResult, VaultPinChange, VaultPinChangeResult,
-    VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition, VaultSelection,
+    VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition, VaultSelection, VipWindow,
 };
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -30,6 +30,7 @@ use tracing::{error, warn};
 use crate::character_inventory::{CharacterInventory, GroundRequestKind, InventoryLoadError, SharedInventory};
 use crate::combat::PlayerCombat;
 use crate::config::{Config, FEE_PLACEHOLDER, render_notice};
+use crate::live_character::LiveCharacter;
 use crate::presence::VaultActionGuard;
 use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, settings_packet};
 use crate::profile::items::{Item, appearance_equipment, inventory_bytes};
@@ -101,7 +102,6 @@ pub(crate) struct Playing {
     pub(crate) player: PlayerId,
     pub(crate) inventory: SharedInventory,
     pub(crate) gm_active: bool,
-    pub(crate) level: u16,
 }
 
 impl PlayingService {
@@ -151,12 +151,11 @@ impl PlayingService {
             })
             .await
         {
-            Resume::Resumed(player, inventory, level) => {
+            Resume::Resumed(player, inventory) => {
                 return Ok(Playing {
                     player,
                     inventory,
                     gm_active: false,
-                    level,
                 });
             }
             Resume::Unavailable => return Err(Flow::Close(CloseReason::Refused)),
@@ -190,13 +189,17 @@ impl PlayingService {
         outbox: Outbox,
         (character, arrival): (StoredCharacter, Arrival),
     ) -> Result<Playing, Flow> {
-        let level = character.level;
         let position = PlayerPosition {
             map: arrival.map,
             cell: arrival.cell,
             facing: arrival.facing,
         };
-        let (loaded, combat) = self.load_inventory(&character).await?;
+        // Entering must not depend on a table the rest of the entry never reads.
+        let vip = presence.vip_windows().await.unwrap_or_else(|error| {
+            warn!(%error, "cannot read the VIP grants; entering without a bonus");
+            Vec::new()
+        });
+        let (loaded, combat) = self.load_inventory(&character, vip).await?;
         let (inventory, packet, equipment) = loaded;
         let mut intro = self
             .intro
@@ -239,7 +242,6 @@ impl PlayingService {
             player,
             inventory,
             gm_active: false,
-            level,
         })
     }
 
@@ -293,7 +295,11 @@ impl PlayingService {
         Ok(presence.is_game_master().await)
     }
 
-    async fn load_inventory(&self, character: &StoredCharacter) -> Result<(LoadedInventory, PlayerCombat), Flow> {
+    async fn load_inventory(
+        &self,
+        character: &StoredCharacter,
+        vip: Vec<VipWindow>,
+    ) -> Result<(LoadedInventory, PlayerCombat), Flow> {
         let class = self
             .intro
             .class_combat(&character.class)
@@ -310,7 +316,8 @@ impl PlayingService {
             let zen = state.zen;
             let attributes = state.combat_attributes(&class, character)?;
             let mut combat = PlayerCombat::entering(attributes, character.current_health, character.current_mana)
-                .with_experience(character.experience);
+                .with_experience(character.experience)
+                .with_stat_points(character.unspent_stat_points);
             if let Some(rules) = self.intro.recovery() {
                 let base = state.bare_attributes(&class, character)?;
                 // Only the Knight gets AG back by a share of the total.
@@ -323,6 +330,7 @@ impl PlayingService {
                 class: Arc::new(class),
                 rules: self.intro.wear_rules(),
                 economy: Arc::default(),
+                live: Arc::new(LiveCharacter::new(character, vip)),
             };
             Ok::<_, InventoryLoadError>(((inventory, (packet, zen), equipment), combat))
         })();
@@ -691,7 +699,9 @@ impl PlayingService {
         {
             return Err(vault_zen_reply(0, 0, 0));
         }
-        let (transfer, change) = self.quote_zen_change(playing.level, &snapshot, request).await?;
+        let (transfer, change) = self
+            .quote_zen_change(playing.inventory.live.level(), &snapshot, request)
+            .await?;
         let id = self.query(self.database.new_operation_id()).await?;
         let operation = VaultOperation {
             id,

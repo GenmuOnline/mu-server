@@ -191,6 +191,30 @@ pub enum Fact {
         /// Facing to display.
         facing: Direction,
     },
+    /// The recipient earned experience from a death.
+    ExperienceGained {
+        /// Recipient of the experience.
+        to: PlayerId,
+        /// The death that paid it.
+        kill: crate::KillId,
+        /// Object number the monster had.
+        monster: u16,
+        /// Amount added to the character.
+        experience: u64,
+        /// Damage of the last blow, as this recipient is told it.
+        finishing_damage: u32,
+    },
+    /// A death closed for waiting too long, told once whether a pulse, a blow or a late answer noticed it.
+    ExperienceExpired(crate::KillId),
+    /// The recipient reached a new level; the host has to refill life and mana.
+    LeveledUp {
+        /// The character who leveled.
+        to: PlayerId,
+        /// Level reached.
+        level: u16,
+        /// Free points after adding the ones of this level.
+        unspent_stat_points: u16,
+    },
     /// A walk was rejected.
     WalkRefused {
         /// Player who requested the walk.

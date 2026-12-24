@@ -18,6 +18,11 @@ const EAST: u8 = 3;
 
 /// One Budge Dragon that never wanders, one cell east of the knight.
 pub(crate) async fn still_monster(pool: &PgPool) {
+    still_monsters(pool, 1).await;
+}
+
+/// Budge Dragons that never wander, all on the same cell.
+pub(crate) async fn still_monsters(pool: &PgPool, count: u32) {
     let database = database_of(pool).await;
     let catalog = database.population("season-1", None).await.unwrap().unwrap();
     let monsters = regex::Regex::new(r#""move_range": ?\d+"#)
@@ -27,9 +32,9 @@ pub(crate) async fn still_monster(pool: &PgPool) {
     let monsters = regex::Regex::new(r#""attribute": ?\d+"#)
         .unwrap()
         .replace_all(&monsters, r#""attribute": 0"#);
-    let rows = r#"[{"id":"still","monster":"budge_dragon","map":0,"distance":5,"start":[179,116],"end":[179,116],"facing":254,"count":1}]"#;
+    let rows = r#"[{"id":"still","monster":"budge_dragon","map":0,"distance":5,"start":[179,116],"end":[179,116],"facing":254,"count":COUNT}]"#.replace("COUNT", &count.to_string());
     let published = database
-        .publish_population("season-1", catalog.revision, &monsters, rows)
+        .publish_population("season-1", catalog.revision, &monsters, &rows)
         .await
         .unwrap();
     assert_eq!(published, Some(catalog.revision + 1));
@@ -255,7 +260,10 @@ async fn a_limiting_world_drops_the_third_swing_even_after_returning(pool: PgPoo
     let settings = std::env::temp_dir().join(format!("mu-attack-limit-{}.toml", std::process::id()));
     std::fs::write(
         &settings,
-        "[attack_speed]\nmode = 'limit'\nbase_interval_milliseconds = 60000\n",
+        format!(
+            "[attack_speed]\nmode = 'limit'\nbase_interval_milliseconds = 60000\n{}",
+            crate::support::DELAYED_RESOURCES
+        ),
     )
     .unwrap();
     let mut fight = fight_in(&pool, "attack-limit", false, |config| {
