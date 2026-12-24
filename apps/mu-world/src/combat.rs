@@ -245,8 +245,9 @@ impl PlayerCombat {
     /// Takes the cost of one use and tells what is left.
     pub(crate) fn pay(&mut self, mana: u16, ag: u16) -> Result<Packet, WriteError> {
         let mut vitals = self.vitals();
-        vitals.mana = Amount::from_single(vitals.mana.to_single() - f32::from(mana));
-        vitals.ag = Amount::from_single(vitals.ag.to_single() - f32::from(ag));
+        // 1.02i keeps only the whole part of what is left.
+        vitals.mana = Amount::from_units(vitals.mana.units().saturating_sub(mana.into()));
+        vitals.ag = Amount::from_units(vitals.ag.units().saturating_sub(ag.into()));
         self.put(vitals);
         let shown = Shown::of(self);
         Mana {
