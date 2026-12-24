@@ -73,9 +73,7 @@ pub(crate) fn custom(
     MonsterExperienceRule::load(&generation.0, budget, classes()).map_err(|error| error.to_string())
 }
 
-/// A confirmed death by one player, with as many others in the world.
-fn confirmed_death(players: usize) -> (Kill, Vec<PlayerId>) {
-    let home = Cell { x: 100, y: 100 };
+fn field_of(monster: MonsterKind) -> World {
     let rules = MapRules {
         terrain: Terrain::new(Box::new([0; 65_536])),
         view_cells: 15,
@@ -88,29 +86,37 @@ fn confirmed_death(players: usize) -> (Kill, Vec<PlayerId>) {
         id: None,
         monster: "bull_fighter".into(),
         map: MapNumber(0),
-        start: home,
-        end: home,
+        start: Cell { x: 100, y: 100 },
+        end: Cell { x: 100, y: 100 },
         distance: 5,
         facing: SpawnFacing::from(254),
         count: NonZeroU16::MIN,
         life: None,
         respawn: None,
     };
-    let Ok(_) = world.set_monsters(&[bull_fighter()], &[spawn], &mut Scripted::new([])) else {
+    let Ok(_) = world.set_monsters(&[monster], &[spawn], &mut Scripted::new([])) else {
         panic!("invalid spawn");
     };
+    world
+}
+
+fn arrival(cell: Cell) -> Arrival {
+    Arrival {
+        name: "Hero".into(),
+        class: ClassKey("dark_knight".into()),
+        map: MapNumber(0),
+        cell,
+        facing: Direction::South,
+    }
+}
+
+/// A confirmed death by one player, with as many others in the world.
+fn confirmed_death(players: usize) -> (Kill, Vec<PlayerId>) {
+    let home = Cell { x: 100, y: 100 };
+    let mut world = field_of(bull_fighter());
     let mut facts = Vec::new();
     let players: Vec<_> = (0..players)
-        .map(|_| {
-            let arrival = Arrival {
-                name: "Hero".into(),
-                class: ClassKey("dark_knight".into()),
-                map: MapNumber(0),
-                cell: home,
-                facing: Direction::South,
-            };
-            world.enter(arrival, &mut facts).expect("room for the player")
-        })
+        .map(|_| world.enter(arrival(home), &mut facts).expect("room for the player"))
         .collect();
     let index = world.monster_sightings(players[0])[0].index;
     let target = world.monster_at(players[0], index).expect("alive");
@@ -530,4 +536,72 @@ fn one_player_is_lent_once_with_the_same_level_and_class_in_both_lists() {
     let lent: Vec<_> = members.iter().map(|member| request.player(member.recipient)).collect();
     assert_eq!(lent, [Some(players[1]), Some(players[0])]);
     assert_ne!(contributors[0].member.recipient, contributors[1].member.recipient);
+}
+
+/// Forty players spend every contribution slot, and another one strikes the last blow from ten cells away.
+fn death_finished_from_outside() -> (Kill, Vec<PlayerId>) {
+    let near = Cell { x: 100, y: 100 };
+    let far = Cell { x: 110, y: 100 };
+    let mut world = field_of(MonsterKind {
+        life: NonZeroU32::new(41).expect("positive"),
+        ..bull_fighter()
+    });
+    let mut facts = Vec::new();
+    let players: Vec<_> = (0..41)
+        .map(|at| {
+            let cell = if at == 40 { far } else { near };
+            world.enter(arrival(cell), &mut facts).expect("room for the player")
+        })
+        .collect();
+    let seen = world.monster_sightings(players[0]);
+    assert_eq!(seen[0].cell, near, "the monster stands where it was born");
+    let target = world.monster_at(players[0], seen[0].index).expect("alive");
+    for &attacker in &players {
+        let strike = Strike {
+            attacker,
+            level: 1,
+            mode: ShareMode::Party,
+            damage: 1,
+        };
+        world
+            .strike_monster(target, strike, Duration::ZERO, &mut facts)
+            .expect("a blow");
+    }
+    let kill = facts.into_iter().find_map(|fact| match fact {
+        Fact::MonsterKilled(kill) => Some(kill),
+        _ => None,
+    });
+    (kill.expect("the last blow kills"), players)
+}
+
+#[test]
+fn a_finisher_ten_cells_away_and_outside_both_lists_still_sets_the_party_total() {
+    let (mut kill, players) = death_finished_from_outside();
+    let finisher = players[40];
+    assert_eq!(kill.finisher.player, finisher);
+    assert_eq!(kill.contributions.len(), 40);
+    assert!(kill.contributions.iter().all(|share| share.player != finisher));
+    kill.monster_level = 65;
+    let people: Vec<_> = players[..40]
+        .iter()
+        .map(|&player| Participant {
+            player,
+            level: NonZeroU16::new(10).expect("positive level"),
+            class: ClassKey("dark_knight".into()),
+        })
+        .collect();
+    let eligible = [players[0], players[1]];
+
+    for (finisher_level, total, part) in [(10, 1_416, 849), (20, 1_414, 848)] {
+        kill.finisher.level = finisher_level;
+        let request = ExperienceRequest::new(&kill, &people, &eligible).expect("complete facts");
+        let proposal = propose(&season_one(), &request, [0]).expect("a proposal");
+
+        let recipients: Vec<_> = proposal.shares.iter().map(|share| share.recipient).collect();
+        assert_eq!(recipients, eligible);
+        assert_eq!(
+            (proposal.party_total, bases(&proposal)),
+            (Some(total), vec![part, part])
+        );
+    }
 }
