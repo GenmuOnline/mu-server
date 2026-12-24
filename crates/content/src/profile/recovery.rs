@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use game::items::{ItemCatalog, ItemKey};
+use game::items::{ItemCatalog, ItemDefinition, ItemKey};
 use game::recovery::{Potion, RecoveryRules, ResourceRules, RestRules};
 use serde::Deserialize;
 use toml::Spanned;
@@ -141,10 +141,7 @@ impl RecoveryDraft {
                     format!("recovery.potions.{shown}: unknown catalog key \"{shown}\""),
                 )
             })?;
-            if item.taught_skill().is_some() {
-                let reason = format!("recovery.potions.{shown}: an item that teaches a skill cannot also restore");
-                return Err(source.wrong(&potion, reason));
-            }
+            check_potion(item).map_err(|reason| source.wrong(&potion, reason))?;
             let Table(layer) = potion.into_inner();
             let current = self.potions.entry(item.key.clone()).or_default();
             replace(&mut current.resource, layer.resource);
@@ -190,6 +187,17 @@ impl RecoveryDraft {
             potion_pulse_percent: need(self.potion_pulse_percent, "recovery.potion_pulse_percent")?,
             potions: potions(profile, self.potions)?,
         }))
+    }
+}
+
+/// Using an item does one thing, so a potion cannot also teach.
+pub(super) fn check_potion(item: &ItemDefinition) -> Result<(), String> {
+    match item.taught_skill() {
+        Some(_) => Err(format!(
+            "recovery.potions.{}: an item that teaches a skill cannot also restore",
+            crate::escape_controls(&item.key.0)
+        )),
+        None => Ok(()),
     }
 }
 

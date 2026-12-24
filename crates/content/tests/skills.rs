@@ -385,6 +385,61 @@ fn a_potion_cannot_also_teach() {
 }
 
 #[test]
+fn a_reload_cannot_make_a_potion_teach() {
+    let directory = changed("items.toml", |text| {
+        text.replace(
+            "key = \"apple\"\nclient = { group = 14, number = 0 }",
+            "key = \"apple\"\nteaches_skill = \"fire_ball\"\nclasses = [{ key = \"dark_wizard\" }]\nclient = { group = 14, number = 0 }",
+        )
+    })
+    .unwrap();
+    let mut generation = season().unwrap();
+
+    let error = generation
+        .reload_items(&directory.path().join("content/items.toml"))
+        .expect_err("a potion that teaches was published")
+        .to_string();
+
+    assert!(
+        error.contains("items.toml")
+            && error.contains("recovery.potions.apple")
+            && error.contains("cannot also restore"),
+        "{error}"
+    );
+    let apple = generation.items().get("apple").unwrap();
+    assert_eq!((&apple.skill, apple.classes.len()), (&None, 0));
+}
+
+// Whoever a scroll or orb admits, promoted or not, must be admitted by its skill too.
+#[test]
+fn the_classes_of_every_teaching_item_are_among_those_of_its_skill() {
+    let season = season().unwrap();
+    let source = fs::read_to_string(season_one().join("content/items.toml")).unwrap();
+    let mut teaching = 0;
+    for key in source.lines().filter_map(|line| line.strip_prefix("key = ")) {
+        let item = season.items().get(key.trim_matches('"')).expect(key);
+        let Some(taught) = item.taught_skill() else {
+            continue;
+        };
+        teaching += 1;
+        let skill = season.skills().get(&taught.0).expect(&taught.0);
+        for class in &item.classes {
+            let admitted = skill
+                .classes
+                .iter()
+                .any(|admitted| admitted.key == class.key && (!admitted.promoted || class.promoted));
+            assert!(
+                admitted,
+                "{key}: {class:?} is not among the classes of {}: {:?}",
+                taught.0, skill.classes
+            );
+        }
+    }
+    assert_eq!(teaching, source.matches("\nteaches_skill = ").count());
+    assert!(teaching > 0);
+}
+
+#[test]
 fn an_item_cannot_give_a_missing_skill() {
     let error = error_after("items.toml", |text| text.replace("\"triple_shot\"", "\"nova\"")).unwrap();
     assert!(

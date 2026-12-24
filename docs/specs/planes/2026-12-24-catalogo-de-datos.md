@@ -197,7 +197,7 @@ Integrado a `main` con #190. La revisión publicada en la base es de P1 y P2.
 - [x] Energy Ball y Triple Shot quedan sin requisito. Fire Ball se aprende con 40 de energía desde el nivel 1.
 - [x] Quitar del catálogo el pergamino de una habilidad ya aprendida no detiene el arranque, y quien la tiene la sigue usando.
 
-Verificado en la rama `feat/skill-learning`, todavía sin integrar a `main`. Del tercer punto se probó que el mundo arranca y la habilidad sigue en la lista. Lanzarla es de la tarea 22.
+Verificado en la rama `feat/skill-learning`. Del tercer punto se probó que el mundo arranca y la habilidad sigue en la lista. Lanzarla es de la tarea 22.
 
 ### E3. Las demás habilidades
 

@@ -104,6 +104,23 @@ fn a_worn_item_with_the_skill_option_gives_its_skill_at_the_items_level() {
     assert_eq!(worn(&without), []);
 }
 
+// The catalog never gives a teaching item the skill option; wearing one must still give nothing.
+#[test]
+fn a_worn_item_that_teaches_never_gives_its_skill() {
+    let definition = ItemDefinition {
+        skill: Some(ItemSkill::Teaches(id(CYCLONE))),
+        ..bow_definition()
+    };
+    let with_option = bow(13, BTreeMap::from([(OptionKind::Skill, 1)]));
+
+    let skills = worn_skills(&[Some(EquipmentItem {
+        definition: &definition,
+        instance: &with_option,
+    })]);
+
+    assert_eq!(skills, []);
+}
+
 // 1.02i removes the skill only when the item leaves its slot.
 #[test]
 fn a_worn_out_weapon_still_gives_its_skill() {

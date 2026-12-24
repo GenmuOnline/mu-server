@@ -15,9 +15,9 @@ En `e42459b` no hay habilidades. Un ejemplar puede traer la opción de habilidad
 | Catálogo | 41 habilidades en `skills.toml`, entre las tareas 20 a 25. Las tres de la tarea 20 ya están en el formato nuevo (E1, #190) | El formato para las demás (E2, E3) y la revisión publicada (P1, P2) |
 | Las otras trece | Nada | [Cada una con la regla que necesita](#las-trece-que-todavía-no-tienen-rama) |
 | Habilidades aprendidas | La tabla `character_skills`, [por clave](#habilidades-aprendidas) (E1, #190) | La revisión publicada contra la que se comprueban las claves (P1, P2) |
-| Aprender con un pergamino o un orbe | Sí (tarea 21), con `teaches_skill` separado de `grants_skill` (E2, todavía sin integrar) | Los pergaminos y orbes de las demás habilidades |
+| Aprender con un pergamino o un orbe | Sí (tarea 21), con `teaches_skill` separado de `grants_skill` (E2) | Los pergaminos y orbes de las demás habilidades |
 | Usarlas | Sí (tareas 22 a 25) | Escribirlas en el formato nuevo, con los números del cliente (E3) |
-| Habilidad que da el equipo | Se suma a la lista mientras la pieza está puesta (tarea 20) | Con `grants_skill` en el ítem (E2, todavía sin integrar) |
+| Habilidad que da el equipo | Se suma a la lista mientras la pieza está puesta (tarea 20) | Con `grants_skill` en el ítem (E2) |
 | Editor | No | P5 |
 
 ## Decisiones del 2026-12-24
@@ -377,11 +377,12 @@ Integrado a `main` con #190 (E1). Publicar el catálogo en la base es de P1 y P2
 
 La trae la tarea 21. El orden de los controles no cambia con el formato.
 
-1. El ítem enseña una habilidad del catálogo, y está en la mochila.
-2. El ítem y la habilidad admiten la clase.
-3. Se cumple lo que pide.
-4. El personaje no la tiene.
-5. Hay un lugar libre.
+1. El ítem está en la mochila, enseña una habilidad del catálogo y el ejemplar es válido.
+2. Alcanzan la fuerza y la agilidad. Van antes que la clase, como en el original.
+3. El ítem y la habilidad admiten la clase.
+4. Alcanzan el nivel, la energía y el mando, en ese orden.
+5. El personaje no la tiene.
+6. Hay un lugar libre.
 
 Después el ítem se destruye y la habilidad se guarda en la misma transacción. Un corte no deja las dos cosas ni ninguna.
 
