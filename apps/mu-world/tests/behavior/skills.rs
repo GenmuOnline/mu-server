@@ -193,7 +193,12 @@ async fn an_unknown_saved_skill_stops_the_start(pool: PgPool) {
 #[sqlx::test]
 async fn a_saved_skill_beyond_the_places_stops_the_start(pool: PgPool) {
     let error = refused_start(&pool, "misplaced-saved-skill", 17, 20).await;
-    assert!(error.contains("skill 17 in place 20"), "{error}");
+    let id: i64 = sqlx::query_scalar("SELECT id FROM characters")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let row = format!("character {id} holds skill 17 in place 20");
+    assert!(error.contains("character_skills") && error.contains(&row), "{error}");
 }
 
 #[sqlx::test]

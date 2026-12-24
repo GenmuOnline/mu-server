@@ -22,7 +22,9 @@ pub enum SavedSkillError {
     Read(#[from] StorageError),
     #[error("characters have skills in character_skills which the skill catalog lacks: {0:?}")]
     Unknown(Vec<u8>),
-    #[error("saved skills do not fit the {places} places or come only from equipment: {rows}")]
+    #[error(
+        "skills in character_skills do not fit the {places} places or come only from equipment (first 20 shown): {rows}"
+    )]
     Misfit { places: u8, rows: String },
 }
 
@@ -43,7 +45,12 @@ pub(super) async fn check_saved_skills(
     }
     let rows: Vec<String> = misfits
         .iter()
-        .map(|(character, skill)| format!("{character:?} holds skill {} in place {}", skill.number, skill.position))
+        .map(|(character, skill)| {
+            format!(
+                "character {character} holds skill {} in place {}",
+                skill.number, skill.position
+            )
+        })
         .collect();
     Err(SavedSkillError::Misfit {
         places,

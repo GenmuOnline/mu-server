@@ -20,6 +20,13 @@ pub use skills::StoredSkill;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CharacterId(pub(crate) i64);
 
+/// The number an operator finds in the character's row.
+impl std::fmt::Display for CharacterId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
 /// The revision of the last committed position for this character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SaveVersion(pub(crate) i64);
