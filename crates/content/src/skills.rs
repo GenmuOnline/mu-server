@@ -13,6 +13,8 @@ use crate::{ClassData, ContentError, FileError, Source};
 const MOST_PLACES: u8 = 20;
 // The client reads number 0 as an empty place.
 const EMPTY_PLACE: u8 = 0;
+// Reach is measured in a byte of tenths of a cell.
+const MOST_RANGE: u8 = u8::MAX / 10;
 
 /// The skills of a generation and how many a character can hold.
 #[derive(Debug, Default)]
@@ -80,6 +82,9 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
         let skill = entry.get_ref().kind(&source, classes)?;
         if skill.number == EMPTY_PLACE {
             return Err(source.wrong(entry, "skill number 0 is an empty place to the client"));
+        }
+        if skill.range > MOST_RANGE {
+            return Err(source.wrong(entry, format!("range must not exceed {MOST_RANGE} cells")));
         }
         catalog
             .insert(skill)

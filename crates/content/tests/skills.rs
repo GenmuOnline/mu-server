@@ -273,8 +273,8 @@ fn the_weapon_skills_have_their_published_numbers_and_percentages() {
     for (key, numbers) in [
         ("falling_slash", [19, 0, 0, 9, 0, 3]),
         ("lunge", [20, 0, 0, 9, 0, 2]),
-        ("uppercut", [21, 0, 0, 8, 0, 2]),
-        ("cyclone", [22, 0, 0, 9, 0, 2]),
+        ("stab", [21, 0, 0, 8, 0, 2]),
+        ("upper_cut", [22, 0, 0, 9, 0, 2]),
         ("slash", [23, 0, 0, 10, 0, 2]),
     ] {
         // 200 + 300 / 10, or 300 / 30 for a Magic Gladiator.
@@ -292,4 +292,13 @@ fn death_stab_is_out_of_reach_of_a_knight_who_has_not_evolved() {
     let death_stab = season.skills().find("death_stab").unwrap();
 
     assert!(!death_stab.allows(&ClassKey("dark_knight".to_owned())));
+}
+
+#[test]
+fn a_skill_can_reach_twenty_five_cells_and_no_farther() {
+    let at = |range| error_after("skills.toml", move |text| text.replace("range = 3\n", range)).unwrap();
+
+    assert_eq!(at("range = 25\n"), "the generation loaded");
+    let error = at("range = 26\n");
+    assert!(error.contains("skills.toml:") && error.contains("range"), "{error}");
 }

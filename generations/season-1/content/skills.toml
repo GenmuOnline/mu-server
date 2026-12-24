@@ -61,7 +61,7 @@ effect = "targeted"
 weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
 
 [[skill]]
-key = "uppercut"
+key = "stab"
 number = 21
 required_level = 0
 damage = 0
@@ -73,7 +73,7 @@ effect = "targeted"
 weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
 
 [[skill]]
-key = "cyclone"
+key = "upper_cut"
 number = 22
 required_level = 0
 damage = 0
