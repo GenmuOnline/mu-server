@@ -13,6 +13,7 @@ use tracing::warn;
 use super::consume::{
     BACKPACK, PLACES, Spend, USED_UP, Unit, inventory_reserved, item_position, kept_unused, refused, unit_packet,
 };
+use super::saves::Blocked;
 use super::{Played, Presence, database_deadline};
 use crate::character_inventory::{CharacterInventory, wearer};
 use crate::world_thread::Readiness;
@@ -101,6 +102,10 @@ impl Presence {
                 // The skill may be saved all the same, so a return reads the list again.
                 played.progress.skills_unsynced.store(true, Ordering::Release);
                 Flow::Close(CloseReason::Refused)
+            }
+            Spend::Disowned => {
+                self.blocked_use(played, token, Blocked::SelectionLost, used.ready.life)
+                    .await
             }
         }
     }

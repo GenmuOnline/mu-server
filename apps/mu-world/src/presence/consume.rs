@@ -50,6 +50,8 @@ pub(super) enum Spend {
     Refused,
     /// Nobody knows any more what the inventory holds, so the connection has to end.
     Lost,
+    /// Nothing was written because the token no longer plays this character.
+    Disowned,
 }
 
 /// What the client is told about the place the unit came from.
@@ -177,6 +179,10 @@ impl Presence {
             Spend::Spent => self.pour(played, used, &unit),
             Spend::Refused => refused(ready.life),
             Spend::Lost => Flow::Close(CloseReason::Refused),
+            Spend::Disowned => {
+                self.blocked_use(played, token, Blocked::SelectionLost, ready.life)
+                    .await
+            }
         }
     }
 
@@ -230,7 +236,8 @@ impl Presence {
     ) -> Spend {
         match self.write_spend(played, token, &operation).await {
             Ok(InventoryResult::Resolved(outcome)) => self.settle_spend(played, operation.id, unit, &outcome).await,
-            Ok(InventoryResult::NotPlaying | InventoryResult::IdConflict) => Spend::Lost,
+            Ok(InventoryResult::NotPlaying) => Spend::Disowned,
+            Ok(InventoryResult::IdConflict) => Spend::Lost,
             Err(error) => {
                 warn!(%error, id = ?operation.id, "checking an uncertain item use");
                 self.recover_spend(played, &operation, unit).await

@@ -579,3 +579,70 @@ async fn a_learned_skill_stays_after_its_scroll_leaves_the_catalog(pool: PgPool)
     assert_eq!(list, BOTH_BALLS_LISTED);
     assert_eq!(saved_skills(&pool).await, both_balls());
 }
+
+/// A wizard with the scroll and a potion, who has just been paid experience too small to raise a level.
+async fn wizard_with_unsaved_experience(pool: &PgPool, label: &str) -> (Running, Player) {
+    seed_hunt(pool).await;
+    sqlx::query("UPDATE characters SET class = 'dark_wizard', energy = 40")
+        .execute(pool)
+        .await
+        .unwrap();
+    put_scroll(pool, "Knight", 0).await;
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'inventory', 1, 'small_healing_potion', 0, 3 FROM characters WHERE name = 'Knight'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let generation = Generation::copy(label);
+    let shipped = include_str!("../../../../generations/season-1/profiles/repack-1.02i.toml");
+    let modest = shipped.replacen("monster_multiplier = 1000.0", "monster_multiplier = 1.0", 1);
+    generation.write("profiles/repack-1.02i.toml", &modest);
+    let running = start(pool, label, "", |config| generation.apply(config)).await;
+    let (mut player, _, monster) = enter_hunt(&running).await;
+    hunt(&mut player, monster).await;
+    let (_, gained) = until_experience(&mut player).await;
+    assert!((1..100).contains(&gained.experience), "{gained:?}");
+    (running, player)
+}
+
+/// Loses the selection, uses the cell, and returns the experience that a new entry finds.
+async fn experience_after_spending_without_selection(
+    pool: &PgPool,
+    running: &Running,
+    mut player: Player,
+    cell: u8,
+) -> u32 {
+    sqlx::query("UPDATE account_sessions SET character_id = NULL")
+        .execute(pool)
+        .await
+        .unwrap();
+    use_item(&mut player, cell, 0).await;
+    tokio::time::timeout(WAIT, async { while player.client.next().await.is_some() {} })
+        .await
+        .expect("the connection closes");
+    let mut returned = Player::login(running, "Player", false).await;
+    returned.select("Knight").await;
+    let entry = EnterWorld::read(&returned.client.receive().await).unwrap().unwrap();
+    entry.experience
+}
+
+#[sqlx::test]
+async fn a_scroll_spent_without_a_selection_does_not_bring_back_unsaved_experience(pool: PgPool) {
+    let (running, player) = wizard_with_unsaved_experience(&pool, "scroll-spend-lost").await;
+
+    let kept = experience_after_spending_without_selection(&pool, &running, player, FIRST_CELL).await;
+
+    assert_eq!(kept, 0);
+    assert_eq!(saved_skills(&pool).await, saved(&[(0, "energy_ball")]));
+}
+
+#[sqlx::test]
+async fn a_potion_drunk_without_a_selection_does_not_bring_back_unsaved_experience(pool: PgPool) {
+    let (running, player) = wizard_with_unsaved_experience(&pool, "potion-spend-lost").await;
+
+    let kept = experience_after_spending_without_selection(&pool, &running, player, FIRST_CELL + 1).await;
+
+    assert_eq!(kept, 0);
+}

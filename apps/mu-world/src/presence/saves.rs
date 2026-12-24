@@ -1,4 +1,4 @@
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once, Weak};
 use std::time::Duration;
 
@@ -40,6 +40,8 @@ pub(super) struct Progress {
     pub(super) stale: Once,
     /// The skills in the world may differ from the saved ones until they are read and installed again.
     pub(super) skills_unsynced: AtomicBool,
+    /// A write found the selection lost and nobody could say whose it is; a return must not trust memory.
+    pub(super) selection_doubted: AtomicBool,
 }
 
 impl Drop for Progress {
@@ -171,6 +173,7 @@ impl PresenceSession {
             stopped: stopped.clone(),
             stale: Once::new(),
             skills_unsynced: AtomicBool::new(false),
+            selection_doubted: AtomicBool::new(false),
         });
         let account = Arc::downgrade(&self.account);
         let presence = self.presence.clone();
@@ -383,17 +386,20 @@ impl Presence {
     /// Saves a newer level if it can and returns the stored one.
     pub(super) async fn save_level(&self, played: &Played, token: SessionToken) -> Result<u16, Blocked> {
         // Other writers of the character go first, and the client does not wait for them without limit.
-        let saved = self.save_newer_level(played, token);
-        timeout(self.0.limits.database_timeout, saved)
+        let limit = self.0.limits.database_timeout;
+        let stored = timeout(limit, played.stored_level())
             .await
-            .map_err(|_| Blocked::ForNow)?
-    }
-
-    async fn save_newer_level(&self, played: &Played, token: SessionToken) -> Result<u16, Blocked> {
-        let stored = played.stored_level().await;
+            .map_err(|_| Blocked::ForNow)?;
         if stored >= played.inventory.live.level() {
             return Ok(stored);
         }
+        // A write too slow to answer stays as the uncertain attempt, and the confirmed level still counts.
+        timeout(limit, self.save_newer_level(played, token))
+            .await
+            .unwrap_or(Ok(stored))
+    }
+
+    async fn save_newer_level(&self, played: &Played, token: SessionToken) -> Result<u16, Blocked> {
         let timing = SaveTiming {
             idle: IdlePosition::Skip,
             deadline: None,
@@ -416,8 +422,52 @@ impl Presence {
             Ok(true) => played.progress.stale.call_once(|| {
                 warn!(character = %played.character.name, "discarding local progress because the selection is lost");
             }),
-            Ok(false) => {}
-            Err(error) => warn!(character = ?played.character.id, %error, "cannot tell who plays the character"),
+            Ok(false) => played.progress.selection_doubted.store(true, Ordering::Release),
+            Err(error) => {
+                played.progress.selection_doubted.store(true, Ordering::Release);
+                warn!(character = ?played.character.id, %error, "cannot tell who plays the character");
+            }
+        }
+    }
+
+    /// `false` until the selection a write found lost is shown to stand under the returning token.
+    pub(super) async fn settle_doubt(&self, played: &Played, token: SessionToken) -> bool {
+        if !played.progress.selection_doubted.load(Ordering::Acquire) {
+            return true;
+        }
+        let limit = self.0.limits.database_timeout;
+        let Ok(checkpoint) = timeout(limit, played.progress.checkpoint.lock()).await else {
+            return false;
+        };
+        let unchanged = CharacterSave {
+            position: PositionSave {
+                character: played.character.id,
+                expected: checkpoint.version,
+                position: checkpoint.position,
+            },
+            condition: None,
+        };
+        let attempt = checkpoint.uncertain;
+        match self.read_position(token, attempt.unwrap_or(unchanged)).await {
+            Ok(Recovery::NotCommitted) => {
+                played.progress.selection_doubted.store(false, Ordering::Release);
+                true
+            }
+            // The probe was never sent, so a later revision that matches it is another writer's.
+            Ok(Recovery::Committed(_)) if attempt.is_some() => {
+                played.progress.selection_doubted.store(false, Ordering::Release);
+                true
+            }
+            Ok(Recovery::NotPlaying | Recovery::Stale | Recovery::Committed(_)) => {
+                played.progress.stale.call_once(|| {
+                    warn!(character = %played.character.name, "discarding local progress because the selection is lost");
+                });
+                false
+            }
+            Err(error) => {
+                warn!(character = ?played.character.id, %error, "cannot tell whether the selection stands");
+                false
+            }
         }
     }
 

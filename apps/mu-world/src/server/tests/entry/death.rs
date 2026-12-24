@@ -5,11 +5,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use protocol::Packet;
+use protocol::profiles::custom_1_02_09::game::EnterWorld;
 use sqlx::PgPool;
 use tokio::sync::{oneshot, watch};
 use tokio::time::timeout;
 
 use super::reentry::{reservation, select_knight};
+use super::scrolls::{lose_the_selection_without_saying_whose, return_to_the_knight};
 use super::wire::Wire;
 use super::{Server, Simulation, WAIT, example, login, receive, send, start_arranged, start_with_config};
 use crate::config::{Config, DeathZenModuleConfig};
@@ -320,7 +322,7 @@ async fn an_entry_cut_before_its_reply_still_follows_the_level_and_the_vip_bonus
 
 #[sqlx::test]
 async fn a_use_vetoed_before_studying_writes_no_progress(pool: PgPool) -> TestResult {
-    let (server, simulation, mut wizard) = wizard_with_unsaved_level(&pool, example()?).await?;
+    let (server, simulation, mut wizard, _) = wizard_with_unsaved_level(&pool, example()?, REFUSES).await?;
     assert!(server.presence.set_ground_pending_for_test("Knight", true).await);
 
     assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0x26, 0xfd]);
@@ -342,7 +344,7 @@ async fn a_use_vetoed_before_studying_writes_no_progress(pool: PgPool) -> TestRe
 async fn a_use_does_not_wait_without_limit_for_another_writer(pool: PgPool) -> TestResult {
     let mut config = example()?;
     config.database.acquire_seconds = std::num::NonZeroU64::MIN;
-    let (server, simulation, mut wizard) = wizard_with_unsaved_level(&pool, config).await?;
+    let (server, simulation, mut wizard, _) = wizard_with_unsaved_level(&pool, config, REFUSES).await?;
     let (held, holding) = oneshot::channel();
     let (release, released) = oneshot::channel();
     let presence = server.presence.clone();
@@ -364,8 +366,16 @@ async fn a_use_does_not_wait_without_limit_for_another_writer(pool: PgPool) -> T
     Ok(())
 }
 
-/// A Dark Wizard holding Fire Ball's scroll, whose level 2 the store has just refused.
-async fn wizard_with_unsaved_level(pool: &PgPool, mut config: Config) -> TestResult<(Server, Simulation, Wire)> {
+const REFUSES: &str = "RAISE EXCEPTION 'not yet';";
+/// Longer than the one second the tests below give the database.
+const ANSWERS_LATE: &str = "PERFORM pg_sleep(1.5); RETURN NEW;";
+
+/// A Dark Wizard holding Fire Ball's scroll, whose level 2 the store has just failed to take.
+async fn wizard_with_unsaved_level(
+    pool: &PgPool,
+    mut config: Config,
+    on_level_write: &str,
+) -> TestResult<(Server, Simulation, Wire, SocketAddr)> {
     config.presence.save_interval_seconds = 3600.try_into()?;
     config.registry.renew_seconds = 60.try_into()?;
     config.registry.takeover_seconds = 120.try_into()?;
@@ -373,7 +383,7 @@ async fn wizard_with_unsaved_level(pool: &PgPool, mut config: Config) -> TestRes
     let mut wizard = login(address, "Player", 1).await;
     send(&mut wizard, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
     assert_eq!(&receive(&mut wizard).await.as_bytes()[2..5], &[0xf3, 1, 1]);
-    seed_wizard_whose_level_is_refused(pool).await?;
+    seed_wizard_whose_level_writes(pool, on_level_write).await?;
     fell_the_monster(&mut wizard).await?;
     timeout(WAIT, async {
         while level_writes(pool).await? == 0 {
@@ -382,21 +392,28 @@ async fn wizard_with_unsaved_level(pool: &PgPool, mut config: Config) -> TestRes
         Ok::<_, sqlx::Error>(())
     })
     .await??;
-    Ok((server, simulation, wizard))
+    timeout(WAIT, async {
+        while writes_are_sleeping(pool).await? {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await??;
+    Ok((server, simulation, wizard, address))
 }
 
-async fn seed_wizard_whose_level_is_refused(pool: &PgPool) -> Result<(), sqlx::Error> {
-    sqlx::raw_sql(
+async fn seed_wizard_whose_level_writes(pool: &PgPool, on_write: &str) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "UPDATE characters SET class = 'dark_wizard', energy = 40, position_x = 178, position_y = 116,
              strength = 2000, agility = 2000 WHERE name = 'Knight';
          INSERT INTO items (character_id, location, slot, definition, level, durability)
              SELECT id, 'inventory', 0, 'scroll_of_fire_ball', 0, 1 FROM characters WHERE name = 'Knight';
          CREATE SEQUENCE level_writes;
          CREATE FUNCTION refuse_level() RETURNS trigger LANGUAGE plpgsql AS
-             $$ BEGIN PERFORM nextval('level_writes'); RAISE EXCEPTION 'not yet'; END $$;
+             $$ BEGIN PERFORM nextval('level_writes'); {on_write} END $$;
          CREATE TRIGGER refuse_level BEFORE UPDATE OF level ON characters
-             FOR EACH ROW WHEN (OLD.level IS DISTINCT FROM NEW.level) EXECUTE FUNCTION refuse_level();",
-    )
+             FOR EACH ROW WHEN (OLD.level IS DISTINCT FROM NEW.level) EXECUTE FUNCTION refuse_level();"
+    )))
     .execute(pool)
     .await?;
     Ok(())
@@ -415,10 +432,84 @@ async fn fell_the_monster(client: &mut Wire) -> TestResult {
     Ok(())
 }
 
+async fn writes_are_sleeping(pool: &PgPool) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep')",
+    )
+    .fetch_one(pool)
+    .await
+}
+
 async fn level_writes(pool: &PgPool) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM level_writes")
         .fetch_one(pool)
         .await
+}
+
+#[sqlx::test]
+async fn a_late_level_write_does_not_stop_a_lesson_the_saved_level_allows(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.database.acquire_seconds = std::num::NonZeroU64::MIN;
+    let (server, simulation, mut wizard, _) = wizard_with_unsaved_level(&pool, config, ANSWERS_LATE).await?;
+
+    assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0xf3, 0x11]);
+    assert_eq!(stored_level(&pool).await?.0, 1);
+
+    // The attempt is kept, so a later save still stores the level.
+    sqlx::query("DROP TRIGGER refuse_level ON characters")
+        .execute(&pool)
+        .await?;
+    drop(wizard);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    assert_eq!(stored_level(&pool).await?, (2, 100, 5));
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_late_level_write_keeps_the_scroll_that_needs_that_level(pool: PgPool) -> TestResult {
+    let generation = GenerationCopy::asking_level_two_for_fire_ball()?;
+    let mut config = example()?;
+    config.world.generation.clone_from(&generation.0);
+    config.database.acquire_seconds = std::num::NonZeroU64::MIN;
+    let (server, simulation, mut wizard, _) = wizard_with_unsaved_level(&pool, config, ANSWERS_LATE).await?;
+
+    assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0x26, 0xfd]);
+    assert_eq!(scrolls_and_fire_balls(&pool).await?, (1, 0));
+
+    sqlx::query("DROP TRIGGER refuse_level ON characters")
+        .execute(&pool)
+        .await?;
+    drop(wizard);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_return_does_not_bring_back_a_level_whose_lost_selection_had_no_known_owner(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.database.acquire_seconds = std::num::NonZeroU64::MIN;
+    let (server, simulation, mut wizard, address) = wizard_with_unsaved_level(&pool, config, REFUSES).await?;
+    let scroll = Packet::encrypted_short(0x26, &[12, 0, 0])?;
+    let use_it = async {
+        send(&mut wizard, scroll).await;
+        Ok(())
+    };
+    let unanswered = lose_the_selection_without_saying_whose(&pool, use_it).await?;
+    timeout(WAIT, async { while let Ok(Some(_)) = wizard.next().await {} }).await?;
+    unanswered.commit().await?;
+    sqlx::query("DROP TRIGGER refuse_level ON characters")
+        .execute(&pool)
+        .await?;
+
+    let (returned, entry) = return_to_the_knight(address).await?;
+
+    assert_eq!(EnterWorld::read(&entry)?.map(|entry| entry.experience), Some(0));
+    drop(returned);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
 }
 
 /// Uses the first backpack cell and returns the refusal or the list addition that answers it.

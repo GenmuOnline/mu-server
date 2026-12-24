@@ -1247,7 +1247,8 @@ impl PresenceSession {
     }
 
     async fn prepare_return(&self, detached: &mut Detached) -> Option<ReturningSession> {
-        if self.link.gone.is_cancelled() {
+        // Selecting again would hide a lost selection, so any doubt about it is settled first.
+        if self.link.gone.is_cancelled() || !self.presence.settle_doubt(&detached.played, self.token).await {
             return None;
         }
         if !matches!(
