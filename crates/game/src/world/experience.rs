@@ -127,7 +127,7 @@ impl World {
         self.take_awaited(kill).is_some()
     }
 
-    /// Settles a death once: any answer closes it, and every present recipient is paid or nobody is.
+    /// Settles a death once: all present recipients are paid or none; `Expired` also leaves its fact to count.
     pub fn apply_experience(
         &mut self,
         kill: &Kill,
@@ -144,7 +144,8 @@ impl World {
         self.settle(&priced, &awaited.rules, facts)
     }
 
-    pub(super) fn expire_experience(&mut self, now: Duration, facts: &mut Vec<Fact>) {
+    /// Closes the deaths whose time is over, with one fact for each.
+    pub fn expire_experience(&mut self, now: Duration, facts: &mut Vec<Fact>) {
         if let Some(ledger) = &mut self.experience {
             ledger.expire_due(now, facts);
         }
