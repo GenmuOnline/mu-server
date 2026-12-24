@@ -67,7 +67,7 @@ fn identity(_handle: &File, file: &Path) -> io::Result<FileId> {
     Ok(file.to_owned())
 }
 
-/// The only folder a world's kits, `/move` and vault fee modules may come from.
+/// The only folder a world's kits, experience, `/move` and vault fee modules may come from.
 pub(crate) struct Scripts {
     generation: PathBuf,
 }

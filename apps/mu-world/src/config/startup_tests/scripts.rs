@@ -94,3 +94,21 @@ fn a_linked_subfolder_that_leaves_the_generation_scripts_is_refused() {
     let error = startup_error(config, &scratch.0.join("scripts/more/fee.luau")).expect("an escaping folder");
     assert!(error.contains("must be inside"), "{error}");
 }
+
+#[cfg(unix)]
+#[test]
+fn an_experience_rule_linked_out_of_the_generation_scripts_is_refused() {
+    let (scratch, config) = scratch_world("scripts-experience-link");
+    let rule = scratch.0.join("scripts/monster_experience.luau");
+    let outside = scratch.0.join("monster_experience.luau");
+    std::fs::rename(&rule, &outside).expect("move the rule out");
+    std::os::unix::fs::symlink(&outside, &rule).expect("create the link");
+    let generation = config.load_generation().expect("valid generation");
+    let error = crate::session::GameServices::prepare_rules(&config, &generation)
+        .err()
+        .expect("an escaping link");
+    assert!(
+        error.starts_with("monster experience: ") && error.contains("must be inside"),
+        "{error}"
+    );
+}

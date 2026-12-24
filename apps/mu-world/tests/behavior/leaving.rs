@@ -270,7 +270,9 @@ async fn a_short_idle_timeout_cannot_interrupt_an_explicit_exit(pool: PgPool) {
 #[sqlx::test]
 async fn a_failed_session_release_does_not_confirm_return_to_the_world_list(pool: PgPool) {
     seed(&pool, "Player", "Knight", OPEN_CELL).await;
-    let running = start(&pool, "exit-outage", "[presence]\nleave_seconds = 1", |config| config).await;
+    // The cleanup refused by the outage is retried at this interval, and the next login waits for it.
+    let settings = "[presence]\nleave_seconds = 1\n[registry]\nrenew_seconds = 1";
+    let running = start(&pool, "exit-outage", settings, |config| config).await;
     let mut player = Player::login(&running, "Player", false).await;
     player.enter("Knight", OPEN_CELL).await;
     let mut outage = crate::support::cut_database_connections(&pool).await;
