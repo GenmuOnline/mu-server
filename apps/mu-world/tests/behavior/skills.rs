@@ -6,7 +6,7 @@ use sqlx::PgPool;
 use crate::characters::{Generation, create};
 use crate::inventory::request;
 use crate::login::start;
-use crate::program::{Running, read_stderr, spawn, wait_for_exit};
+use crate::program::{Running, read_stderr, spawn, type_into, wait_for_exit};
 use crate::support::{account, config_text, url_of};
 use crate::world::{OPEN_CELL, Player, seed};
 
@@ -275,10 +275,12 @@ async fn a_dark_lord_sees_a_saved_fire_ball(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_saved_skill_survives_a_new_client_number(pool: PgPool) {
-    let (running, mut player) = created(&pool, "before-renumbering", DARK_WIZARD).await;
+    let (mut running, mut player) = created(&pool, "before-renumbering", DARK_WIZARD).await;
     enter(&mut player, "Tester").await;
     drop(player);
-    drop(running);
+    // A killed world keeps its number taken until its row goes quiet.
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
 
     let generation = Generation::copy("renumbered-skill");
     let skills = include_str!("../../../../generations/season-1/content/skills.toml");
