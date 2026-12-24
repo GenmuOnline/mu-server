@@ -382,6 +382,14 @@ impl Presence {
 
     /// Saves a newer level if it can and returns the stored one.
     pub(super) async fn save_level(&self, played: &Played, token: SessionToken) -> Result<u16, Blocked> {
+        // Other writers of the character go first, and the client does not wait for them without limit.
+        let saved = self.save_newer_level(played, token);
+        timeout(self.0.limits.database_timeout, saved)
+            .await
+            .map_err(|_| Blocked::ForNow)?
+    }
+
+    async fn save_newer_level(&self, played: &Played, token: SessionToken) -> Result<u16, Blocked> {
         let stored = played.stored_level().await;
         if stored >= played.inventory.live.level() {
             return Ok(stored);

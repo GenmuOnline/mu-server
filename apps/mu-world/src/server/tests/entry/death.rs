@@ -318,6 +318,109 @@ async fn an_entry_cut_before_its_reply_still_follows_the_level_and_the_vip_bonus
     Ok(())
 }
 
+#[sqlx::test]
+async fn a_use_vetoed_before_studying_writes_no_progress(pool: PgPool) -> TestResult {
+    let (server, simulation, mut wizard) = wizard_with_unsaved_level(&pool, example()?).await?;
+    assert!(server.presence.set_ground_pending_for_test("Knight", true).await);
+
+    assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0x26, 0xfd]);
+
+    // Only the save that the level itself asked for.
+    assert_eq!(level_writes(&pool).await?, 1);
+    assert!(server.presence.set_ground_pending_for_test("Knight", false).await);
+    // The exit save retries without end while the store refuses the level.
+    sqlx::query("DROP TRIGGER refuse_level ON characters")
+        .execute(&pool)
+        .await?;
+    drop(wizard);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_use_does_not_wait_without_limit_for_another_writer(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.database.acquire_seconds = std::num::NonZeroU64::MIN;
+    let (server, simulation, mut wizard) = wizard_with_unsaved_level(&pool, config).await?;
+    let (held, holding) = oneshot::channel();
+    let (release, released) = oneshot::channel();
+    let presence = server.presence.clone();
+    let writer = tokio::spawn(async move { presence.hold_checkpoint_for_test(held, released).await });
+    holding.await?;
+
+    assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0x26, 0xfd]);
+    assert_eq!(scrolls_and_fire_balls(&pool).await?, (1, 0));
+
+    release.send(()).map_err(|()| "the writer stopped")?;
+    writer.await?;
+    // The exit save retries without end while the store refuses the level.
+    sqlx::query("DROP TRIGGER refuse_level ON characters")
+        .execute(&pool)
+        .await?;
+    drop(wizard);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+/// A Dark Wizard holding Fire Ball's scroll, whose level 2 the store has just refused.
+async fn wizard_with_unsaved_level(pool: &PgPool, mut config: Config) -> TestResult<(Server, Simulation, Wire)> {
+    config.presence.save_interval_seconds = 3600.try_into()?;
+    config.registry.renew_seconds = 60.try_into()?;
+    config.registry.takeover_seconds = 120.try_into()?;
+    let (server, simulation, address, _) = start_beside_a_still_monster(pool, config).await?;
+    let mut wizard = login(address, "Player", 1).await;
+    send(&mut wizard, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(&mut wizard).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    seed_wizard_whose_level_is_refused(pool).await?;
+    fell_the_monster(&mut wizard).await?;
+    timeout(WAIT, async {
+        while level_writes(pool).await? == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await??;
+    Ok((server, simulation, wizard))
+}
+
+async fn seed_wizard_whose_level_is_refused(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(
+        "UPDATE characters SET class = 'dark_wizard', energy = 40, position_x = 178, position_y = 116,
+             strength = 2000, agility = 2000 WHERE name = 'Knight';
+         INSERT INTO items (character_id, location, slot, definition, level, durability)
+             SELECT id, 'inventory', 0, 'scroll_of_fire_ball', 0, 1 FROM characters WHERE name = 'Knight';
+         CREATE SEQUENCE level_writes;
+         CREATE FUNCTION refuse_level() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN PERFORM nextval('level_writes'); RAISE EXCEPTION 'not yet'; END $$;
+         CREATE TRIGGER refuse_level BEFORE UPDATE OF level ON characters
+             FOR EACH ROW WHEN (OLD.level IS DISTINCT FROM NEW.level) EXECUTE FUNCTION refuse_level();",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Enters the world and returns once the monster beside it paid its experience.
+async fn fell_the_monster(client: &mut Wire) -> TestResult {
+    send(client, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
+    let monster = receive_matching_code(client, 0x13).await?;
+    let monster = [monster.as_bytes()[5] & 0x7f, monster.as_bytes()[6]];
+    let swing = Packet::short(0xd7, &[monster[0], monster[1], 0x78, 3])?;
+    for _ in 0..5 {
+        send(client, swing.clone()).await;
+    }
+    receive_matching_code(client, 0x16).await?;
+    Ok(())
+}
+
+async fn level_writes(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM level_writes")
+        .fetch_one(pool)
+        .await
+}
+
 /// Uses the first backpack cell and returns the refusal or the list addition that answers it.
 async fn use_the_scroll(client: &mut Wire) -> TestResult<Vec<u8>> {
     send(client, Packet::encrypted_short(0x26, &[12, 0, 0])?).await;

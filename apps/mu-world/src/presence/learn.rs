@@ -55,8 +55,26 @@ fn may_study(ready: Readiness, reserved: bool, slot: u8) -> bool {
     ready.alive && !ready.busy && !reserved && (BACKPACK..PLACES).contains(&slot)
 }
 
+fn admits(played: &Played, state: &CharacterInventory, used: Use) -> bool {
+    // The answer of the world may be older than a blow that already killed the character.
+    let ready = Readiness {
+        alive: used.ready.alive && !played.is_dead(),
+        ..used.ready
+    };
+    may_study(ready, inventory_reserved(played, state), used.slot)
+}
+
 impl Presence {
     pub(super) async fn study(&self, played: &Played, token: SessionToken, used: Use, catalog: &SkillCatalog) -> Flow {
+        // A use that would be vetoed anyway writes nothing.
+        if !played
+            .inventory
+            .state
+            .lock()
+            .is_ok_and(|state| admits(played, &state, used))
+        {
+            return refused(used.ready.life);
+        }
         // A skill must not outlive a crash that forgets the level that allowed it.
         let level = match self.save_level(played, token).await {
             Ok(level) => level,
@@ -145,12 +163,7 @@ fn reserve_lesson(
     (catalog, book): (&SkillCatalog, &SkillBook),
 ) -> Result<Lesson, Declined> {
     let mut state = played.inventory.state.lock().map_err(|_| Declined::Vetoed)?;
-    // The answer of the world may be older than a blow that already killed the character.
-    let ready = Readiness {
-        alive: used.ready.alive && !played.is_dead(),
-        ..used.ready
-    };
-    if !may_study(ready, inventory_reserved(played, &state), used.slot) {
+    if !admits(played, &state, used) {
         return Err(Declined::Vetoed);
     }
     let place = planned_place(student, &state, used.slot, (catalog, book))?;
