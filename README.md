@@ -234,6 +234,10 @@ chase_milliseconds = 400
 blocked_milliseconds = 400
 flee_milliseconds = 800
 reaction_milliseconds = 100
+summon_leash_cells = 14
+summon_roam_cells = 15
+summon_step_milliseconds = 200
+summon_follow_milliseconds = 1000
 ```
 
 A game profile and the world's content settings may override any of these keys. The bundled generation and profile already include them. The values are read at startup, so restart the world after changing them.
