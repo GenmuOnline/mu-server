@@ -29,8 +29,7 @@ async fn seed_hunt(pool: &PgPool) {
     still_monster(pool).await;
 }
 
-/// Enters and returns what the client was told about its character. A monster just killed is not
-/// there yet, so a return waits for nothing else.
+/// Waits for no monster, since one just killed has not respawned on a return.
 async fn enter_alone(running: &Running) -> (Player, EnterWorld) {
     let mut knight = Player::login(running, "Player", false).await;
     knight.select("Knight").await;
