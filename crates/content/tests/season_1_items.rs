@@ -7,7 +7,8 @@ mod support;
 use std::path::Path;
 
 use content::{Generation, load_for_world};
-use game::items::{EquipKind, ItemCatalog, ItemDefinition, ItemInstance, ItemKey, OptionKind};
+use game::inventory::equipment::{EquipmentError, EquipmentItem, Wearer, validate_equipment};
+use game::items::{EquipKind, ItemCatalog, ItemDefinition, ItemInstance, ItemKey, OptionKind, Requirements};
 use season_copy::season_copy;
 
 const EXTRACTED: &str = "repack-extracted";
@@ -249,10 +250,16 @@ fn the_server_wear_table_sets_the_level_of_the_extracted_rings() {
 }
 
 #[test]
-fn every_catalog_has_bolts_and_the_weapon_skill_of_the_archangel_blades() {
+fn every_catalog_has_the_bolts_its_crossbows_shoot() {
+    for catalog in [VM, EXTRACTED] {
+        assert!(with_catalog(catalog).items().get("bolt").is_some(), "{catalog}");
+    }
+}
+
+#[test]
+fn every_catalog_gives_the_archangel_blades_their_weapon_skill() {
     for catalog in [VM, EXTRACTED] {
         let generation = with_catalog(catalog);
-        assert!(generation.items().get("bolt").is_some(), "{catalog}");
         for key in ["knight_blade", "divine_sword_of_archangel"] {
             let blade = generation.items().get(key).expect("blade");
             assert!(blade.options.contains(&OptionKind::Skill), "{catalog} {key}");
@@ -274,35 +281,64 @@ fn the_extracted_weapons_stop_at_the_last_upgrade_that_fits() {
 
     for (key, highest) in [("explosion_blade", 7), ("grand_viper_staff", 11)] {
         assert_eq!(highest_upgrade(&generation, key), highest, "{key}");
+        let last = generation.items().validate_instance(&upgraded(key, highest));
+        assert!(last.is_ok(), "{key}: {last:?}");
         let above = generation.items().validate_instance(&upgraded(key, highest + 1));
         assert!(above.is_err(), "{key}");
     }
 }
 
+// Group 13 number 20 tells three rings apart by level, so none of them can be upgraded into another.
 #[test]
 fn the_wizard_ring_has_no_upgrades() {
     for catalog in [VM, EXTRACTED] {
-        assert_eq!(highest_upgrade(&with_catalog(catalog), "wizard_ring"), 0, "{catalog}");
+        let generation = with_catalog(catalog);
+        let mut variants: Vec<_> = generation
+            .items()
+            .definitions()
+            .filter(|item| (item.client.group, item.client.number) == (13, 20))
+            .map(|item| (item.client.level, item.key.0.as_str()))
+            .collect();
+        variants.sort_unstable();
+        let expected = [
+            (Some(0), "wizard_ring"),
+            (Some(1), "ring_of_warrior_40"),
+            (Some(2), "ring_of_warrior_80"),
+        ];
+        assert_eq!(variants, expected, "{catalog}");
+        assert_eq!(highest_upgrade(&generation, "wizard_ring"), 0, "{catalog}");
+        let upgraded = generation.items().validate_instance(&upgraded("wizard_ring", 1));
+        assert!(upgraded.is_err(), "{catalog}");
     }
 }
 
 #[test]
 fn the_companions_have_no_upgrades() {
-    let generation = with_catalog(EXTRACTED);
-
-    for key in ["guardian_angel", "imp", "horn_of_uniria", "dark_horse", "dark_raven"] {
-        assert_eq!(highest_upgrade(&generation, key), 0, "{key}");
+    for catalog in [VM, EXTRACTED] {
+        let generation = with_catalog(catalog);
+        for key in ["guardian_angel", "imp", "horn_of_uniria", "dark_horse", "dark_raven"] {
+            assert_eq!(highest_upgrade(&generation, key), 0, "{catalog} {key}");
+            let above = generation.items().validate_instance(&upgraded(key, 1));
+            assert!(above.is_err(), "{catalog} {key}");
+        }
     }
 }
 
 #[test]
 fn an_upgraded_server_ring_asks_more_levels() {
     let generation = with_catalog(EXTRACTED);
-    let ring = generation.items().get("ring_of_fire").expect("ring");
 
-    for (level, required) in [(0, 94), (1, 98), (5, 114)] {
-        let found = ring.requirements(&upgraded("ring_of_fire", level)).expect("ring");
-        assert_eq!(found.level, required, "+{level}");
+    for (key, plain, fifth) in [
+        ("ring_of_fire", 94, 114),
+        ("ring_of_earth", 102, 122),
+        ("ring_of_wind", 108, 128),
+        ("ring_of_magic", 111, 131),
+    ] {
+        let ring = generation.items().get(key).expect("ring");
+        for (level, required) in [(0, plain), (1, plain + 4), (5, fifth)] {
+            let found = ring.requirements(&upgraded(key, level)).expect("ring");
+            assert_eq!(found.level, required, "{key} +{level}");
+        }
     }
 }
 
@@ -324,4 +360,111 @@ fn a_dropped_feather_is_never_upgraded() {
                 .is_err()
         );
     }
+}
+
+#[allow(
+    clippy::expect_used,
+    reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
+)]
+fn slots_that_accept(item: &ItemDefinition) -> Vec<usize> {
+    let class = &item.classes.first().expect("class").key;
+    let wearer = Wearer {
+        class,
+        promoted: true,
+        stats: Requirements {
+            level: u16::MAX,
+            strength: u16::MAX,
+            agility: u16::MAX,
+            vitality: u16::MAX,
+            energy: u16::MAX,
+            command: u16::MAX,
+        },
+    };
+    let instance = upgraded(&item.key.0, 0);
+    (0..12)
+        .filter(|&slot| {
+            let mut equipment = [None; 12];
+            equipment[slot] = Some(EquipmentItem {
+                definition: item,
+                instance: &instance,
+            });
+            !matches!(
+                validate_equipment(&equipment, &wearer),
+                Err(EquipmentError::WrongSlot(_))
+            )
+        })
+        .collect()
+}
+
+// Their equipment rules are not built yet, so they can be listed and never worn.
+#[test]
+fn pieces_without_an_equipment_type_carry_no_options_and_cannot_be_worn() {
+    for catalog in [VM, EXTRACTED] {
+        let generation = with_catalog(catalog);
+        for key in [
+            "legendary_armor",
+            "great_sword",
+            "crossbow",
+            "skull_staff",
+            "pendant_of_fire",
+            "imp",
+        ] {
+            let item = generation.items().get(key).expect(key);
+            assert_eq!(item.equip, None, "{catalog} {key}");
+        }
+        let unbuilt = generation
+            .items()
+            .definitions()
+            .filter(|item| item.equip.is_none() && !item.classes.is_empty());
+        for item in unbuilt {
+            assert!(item.options.is_empty(), "{catalog} {}", item.key.0);
+            assert!(slots_that_accept(item).is_empty(), "{catalog} {}", item.key.0);
+        }
+    }
+}
+
+// The drop mark records the source column; the server's own lists and filters are not built yet.
+#[test]
+fn the_drop_mark_follows_the_column_and_not_what_would_really_drop() {
+    let generation = with_catalog(VM);
+    for key in ["horn_of_uniria", "town_portal_scroll"] {
+        assert!(!generation.items().get(key).expect(key).drops, "{key}");
+    }
+    let ring = generation.items().get("transformation_ring").expect("ring");
+    assert_eq!((ring.drops, ring.base_level), (true, 0));
+}
+
+const CONSUMABLE_DIFFERENCES: &str = "apple base_level: published 5, source 1
+healing_potion base_level: published 20, source 25
+large_healing_potion base_level: published 30, source 40
+mana_potion base_level: published 20, source 25
+large_mana_potion base_level: published 30, source 40
+";
+
+const EXTRACTED_EQUIPMENT_DIFFERENCES: &str = "kris requirements.strength: published 39, source 40
+kris requirements.agility: published 39, source 40
+wings_of_dragon durability: published 210, source 200
+wings_of_dragon defense: published 30, source 45
+box_of_luck base_level: published 0, source 80
+dark_raven base_level: published 50, source 0
+small_axe requirements.strength: published 33, source 50
+short_bow requirements.strength: published 17, source 20
+short_bow requirements.agility: published 67, source 80
+short_sword requirements.strength: published 56, source 60
+small_shield requirements.strength: published 67, source 70
+wizard_ring base_level: published 0, source 50
+wizard_ring durability: published 30, source 50
+";
+
+// Written by the importer next to each package: what the source says where we keep the published number.
+#[test]
+fn each_package_lists_the_numbers_it_did_not_take_from_its_source() {
+    let vm = include_str!("../../../generations/season-1/content/catalogs/repack-vm/differences.txt");
+    let extracted = include_str!("../../../generations/season-1/content/catalogs/repack-extracted/differences.txt");
+
+    assert_eq!(vm, CONSUMABLE_DIFFERENCES);
+    assert_eq!(
+        extracted,
+        format!("{EXTRACTED_EQUIPMENT_DIFFERENCES}{CONSUMABLE_DIFFERENCES}")
+    );
 }
