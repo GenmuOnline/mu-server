@@ -745,6 +745,20 @@ fn a_level_reached_without_worn_gear_is_kept_for_the_save() {
 }
 
 #[test]
+fn the_share_of_one_who_left_the_world_is_discarded_and_counted() {
+    let (mut arena, mut worker) = held(fixed_rule("departed"), 1);
+    arena.kill(1, 1_000);
+    let reply = worker.evaluate_next();
+
+    arena.sim.leave(arena.hero);
+    worker.answer(reply);
+    arena.turn(1_100);
+
+    assert_eq!(arena.stats().left, 1);
+    assert_eq!(counts(&arena), (1, 0, 0));
+}
+
+#[test]
 fn a_death_beyond_those_awaited_is_counted_and_not_offered() {
     let (mut arena, mut worker) = held(fixed_rule("crowded"), 4);
     await_at_most(&mut arena.sim.world, 1);
