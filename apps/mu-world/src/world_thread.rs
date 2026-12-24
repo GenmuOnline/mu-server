@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use game::{Arrival, Cell, Direction, EnterError, Fact, MapNumber, Path, PlayerId, World};
+use game::{Arrival, Cell, Direction, EnterError, Fact, GroundIdentity, MapNumber, Path, PlayerId, World};
 use protocol::{Packet, TextEncoding};
 use runtime::Outbox;
 use storage::{VaultPosition, VaultSummary};
@@ -878,8 +878,8 @@ struct Simulation {
     movements: Arc<MovementSlots>,
     attacks: Attacks,
     clients: BTreeMap<PlayerId, Client>,
-    ground_items: BTreeMap<u128, [u8; 7]>,
-    ground_instances: BTreeMap<u128, ground::GroundInstance>,
+    ground_items: BTreeMap<GroundIdentity, [u8; 7]>,
+    ground_instances: BTreeMap<GroundIdentity, ground::GroundInstance>,
     ground_holds: BTreeMap<PlayerId, u64>,
     trades: game::trade::TradeBook<PlayerId, u128, TradeItemSnapshot>,
     trade_reservations: BTreeMap<PlayerId, TradeReservation>,

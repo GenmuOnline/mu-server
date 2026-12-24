@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use game::inventory::{CharacterSlot, Grid, Size};
 use game::items::ItemInstance;
-use game::{Cell, MapNumber};
+use game::{Cell, GroundIdentity, MapNumber};
 use protocol::profiles::custom_1_02_09::game::{DropItem, DropItemResult, PickUpItem, PickUpResult};
 use runtime::{CloseReason, Flow};
 use storage::{
@@ -350,7 +350,11 @@ impl Presence {
             .world
             .reserve_ground_pickup(played.player, index, request.index)
             .await?;
-        let Some(plan) = pickup_plan(played, ItemId::from_u128(lease.reservation.item), &lease.item) else {
+        let stored = match lease.reservation.item {
+            GroundIdentity::Stored(id) => Some(ItemId::from_u128(id)),
+            GroundIdentity::Loot(_) => None,
+        };
+        let Some(plan) = stored.and_then(|item| pickup_plan(played, item, &lease.item)) else {
             let _ = self.0.world.finish_ground_pickup(lease.reservation, false).await;
             let _ = self.0.world.release_ground_movement(played.player, lease.movement);
             return None;

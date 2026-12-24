@@ -1,6 +1,44 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
-use crate::Cell;
+use crate::{Cell, PlayerId};
+
+/// What a floor entry stands for.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum GroundIdentity {
+    /// An item that exists in storage and was dropped by a character.
+    Stored(u128),
+    /// What a monster left: it lives only in memory until someone picks it up.
+    Loot(u64),
+}
+
+/// Who may take a drop, and until when, on the clock of the simulation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GroundClaim {
+    owner: Option<PlayerId>,
+    shared_from: Duration,
+    expires_at: Duration,
+}
+
+impl GroundClaim {
+    /// Periods count from `appeared`. Configuration has already checked that they fit the clock.
+    pub fn new(owner: Option<PlayerId>, appeared: Duration, priority: Duration, lifetime: Duration) -> Self {
+        Self {
+            owner,
+            shared_from: appeared.saturating_add(priority),
+            expires_at: appeared.saturating_add(lifetime),
+        }
+    }
+
+    /// Both deadlines are over on reaching them. A drop born without an owner is for anyone.
+    pub fn allows(self, player: PlayerId, now: Duration) -> bool {
+        !self.expired(now) && (now >= self.shared_from || self.owner.is_none_or(|owner| owner == player))
+    }
+
+    fn expired(self, now: Duration) -> bool {
+        now >= self.expires_at
+    }
+}
 
 struct Entry<I> {
     item: I,
@@ -8,6 +46,7 @@ struct Entry<I> {
     confirmed: bool,
     drop_ticket: u64,
     picking_up: Option<u64>,
+    claim: Option<GroundClaim>,
 }
 
 /// Bounded per-map ground keys, reservations and sparse spatial lookup.
@@ -62,10 +101,39 @@ impl<I: Clone + Eq> GroundIndex<I> {
                 confirmed: false,
                 drop_ticket: ticket,
                 picking_up: None,
+                claim: None,
             },
         );
         self.rows.entry(cell.y).or_default().insert((cell.x, key));
         Some((key, ticket))
+    }
+
+    /// Publishes at once a drop that nothing has to commit, under its claim.
+    pub(crate) fn place(&mut self, item: I, cell: Cell, claim: GroundClaim) -> Option<u16> {
+        let (key, _) = self.reserve_drop(item, cell)?;
+        let entry = self.entries.get_mut(&key)?;
+        entry.confirmed = true;
+        entry.claim = Some(claim);
+        Some(key)
+    }
+
+    /// Who may take the drop at `key`; `None` when anyone may, for as long as it lies there.
+    pub(crate) fn claim(&self, key: u16) -> Option<GroundClaim> {
+        self.entries.get(&key)?.claim
+    }
+
+    /// Removes what has outlived its claim; a drop being picked up waits for the outcome.
+    pub(crate) fn expire(&mut self, now: Duration) -> Vec<(Cell, I)> {
+        let due: Vec<u16> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.picking_up.is_none() && entry.claim.is_some_and(|claim| claim.expired(now)))
+            .map(|(&key, _)| key)
+            .collect();
+        due.into_iter()
+            .filter_map(|key| self.remove(key))
+            .map(|entry| (entry.cell, entry.item))
+            .collect()
     }
 
     /// Publishes a committed drop only if the same item still owns its key.
@@ -163,8 +231,8 @@ impl<I: Clone + Eq> GroundIndex<I> {
         self.entries.is_empty()
     }
 
-    fn remove(&mut self, key: u16) {
-        let Some(entry) = self.entries.remove(&key) else { return };
+    fn remove(&mut self, key: u16) -> Option<Entry<I>> {
+        let entry = self.entries.remove(&key)?;
         if let Some(row) = self.rows.get_mut(&entry.cell.y) {
             row.remove(&(entry.cell.x, key));
             if row.is_empty() {
@@ -172,5 +240,6 @@ impl<I: Clone + Eq> GroundIndex<I> {
             }
         }
         self.free.insert(key);
+        Some(entry)
     }
 }

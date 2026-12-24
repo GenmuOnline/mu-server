@@ -46,7 +46,7 @@ pub use decimal::ExactDecimal;
 pub use dice::Dice;
 pub use experience::experience_to_leave;
 pub use experience_proposal::{ExperienceProposal, ExperienceShare};
-pub use ground::GroundIndex;
+pub use ground::{GroundClaim, GroundIdentity, GroundIndex};
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 pub use monster::{
     Attribute, Contribution, Emotion, LifecycleRules, MonsterKind, MonsterRules, Spawn, SpawnFacing,
@@ -62,7 +62,7 @@ pub use view::{Fact, GroundSighting, Sighting, VisibilityUpdate};
 pub use walk::Path;
 pub use world::{
     Arrival, AttackJudges, AttackOrder, AttackRefusal, ClassKey, EnterError, Finisher, GroundDropReservation,
-    GroundPickupReservation, Kill, KillId, KillRates, Location, MapNumber, MapRules, MonsterId, MonsterSighting,
-    MonsterTarget, OmittedBirth, PlayerId, RelocateError, ShareMode, SpawnError, Strike, StrikeOutcome, StrikeRefusal,
-    SwingPace, Victim, World,
+    GroundPickupReservation, Kill, KillId, KillRates, Location, LootRefusal, MapNumber, MapRules, MonsterId,
+    MonsterSighting, MonsterTarget, OmittedBirth, PlacedLoot, PlayerId, RelocateError, ShareMode, SpawnError, Strike,
+    StrikeOutcome, StrikeRefusal, SwingPace, Victim, World,
 };

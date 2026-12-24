@@ -330,7 +330,7 @@ impl Simulation {
         if reply.is_closed() || !self.can_hold_ground_player(player, index) {
             return;
         }
-        let Some(reservation) = self.world.reserve_ground_pickup(player, key) else {
+        let Some(reservation) = self.world.reserve_ground_pickup(player, key, self.now) else {
             return;
         };
         let Some(item) = self
