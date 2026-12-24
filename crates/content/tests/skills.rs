@@ -273,8 +273,8 @@ fn the_weapon_skills_have_their_published_numbers_and_percentages() {
     for (key, numbers) in [
         ("falling_slash", [19, 0, 0, 9, 0, 3]),
         ("lunge", [20, 0, 0, 9, 0, 2]),
-        ("stab", [21, 0, 0, 8, 0, 2]),
-        ("upper_cut", [22, 0, 0, 9, 0, 2]),
+        ("uppercut", [21, 0, 0, 8, 0, 2]),
+        ("cyclone", [22, 0, 0, 9, 0, 2]),
         ("slash", [23, 0, 0, 10, 0, 2]),
     ] {
         // 200 + 300 / 10, or 300 / 30 for a Magic Gladiator.

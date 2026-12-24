@@ -61,7 +61,8 @@ effect = "targeted"
 weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
 
 [[skill]]
-key = "stab"
+# The client names it Uppercut; the repack table labels it differently, and the client rules.
+key = "uppercut"
 number = 21
 required_level = 0
 damage = 0
@@ -73,7 +74,8 @@ effect = "targeted"
 weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
 
 [[skill]]
-key = "upper_cut"
+# The client names it Cyclone; the repack table labels it differently, and the client rules.
+key = "cyclone"
 number = 22
 required_level = 0
 damage = 0
