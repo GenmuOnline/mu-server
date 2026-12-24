@@ -1,15 +1,19 @@
 //! Lets a test read the warnings an operator would see.
 
 use std::fmt::Debug;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
-use tracing::subscriber::DefaultGuard;
-use tracing::{Event, Level, Metadata, Subscriber};
+use tracing::subscriber::{DefaultGuard, NoSubscriber};
+use tracing::{Dispatch, Event, Level, Metadata, Subscriber};
+
+// With one dispatcher alone, a thread without it can cache a warning as never wanted.
+static SECOND_DISPATCH: LazyLock<Dispatch> = LazyLock::new(|| Dispatch::new(NoSubscriber::new()));
 
 /// Collects the warnings of one module on this thread while the guard lives.
 pub(crate) fn capture(module: &'static str) -> (Arc<Mutex<Vec<String>>>, DefaultGuard) {
+    LazyLock::force(&SECOND_DISPATCH);
     let lines = Arc::new(Mutex::new(Vec::new()));
     let subscriber = Warnings {
         module,

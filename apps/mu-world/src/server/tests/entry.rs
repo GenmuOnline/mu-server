@@ -680,7 +680,7 @@ async fn start_arranged(
         map.step = Duration::ZERO;
     }
     arrange(&mut generation);
-    let simulation = Simulation::start(&config, &mut generation)?;
+    let simulation = Simulation::start(&config, &mut generation, rules.experience_rule())?;
     let world = simulation.handle.clone();
     let game = GameServices::new(&config, &generation, database.clone(), world.clone(), rules)?;
     let services = Services::new(&config, registry, database, (world, run), Arc::new(game));

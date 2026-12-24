@@ -43,6 +43,7 @@ impl WorldPanel {
             || String::from("waiting for first turn"),
             |duration| format!("{duration:.2?}"),
         );
+        let experience = self.simulation.experience();
         Panel {
             title: super::PROGRAM,
             status: vec![
@@ -52,6 +53,17 @@ impl WorldPanel {
                 ("Players", format!("{} / {}", presence.player_count, self.max_players)),
                 ("Connections", self.connections.connections().to_string()),
                 ("Last turn", last_turn),
+                (
+                    "Experience",
+                    format!("queue {} · proposals {}", experience.queued, experience.proposals),
+                ),
+                (
+                    "Without XP",
+                    format!(
+                        "kills {} · late replies {}",
+                        experience.without_experience, experience.discarded
+                    ),
+                ),
             ],
             details_title: "Closed connections",
             details: CloseReason::ALL
