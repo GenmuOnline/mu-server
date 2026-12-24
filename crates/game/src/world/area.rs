@@ -106,6 +106,7 @@ impl World {
         facts: &mut Vec<Fact>,
     ) -> Result<AreaOutcome, CastRefusal> {
         let (skill, charge) = self.admit_area(cast, caster, judges.pace)?;
+        self.end_guard(cast.player);
         self.show_area_cast(cast, facts);
         let blows = match skill.effect {
             SkillEffect::Around { radius } => {
@@ -121,7 +122,11 @@ impl World {
                 let everyone: Vec<u16> = map.monsters.keys().copied().collect();
                 self.sweep(&sweep, &everyone, judges.dice, facts)?
             }
-            SkillEffect::Targeted | SkillEffect::TargetedThenListed { .. } | SkillEffect::Listed { .. } => Vec::new(),
+            SkillEffect::Targeted
+            | SkillEffect::TargetedThenListed { .. }
+            | SkillEffect::Listed { .. }
+            | SkillEffect::Teleport { .. }
+            | SkillEffect::Support(_) => Vec::new(),
         };
         Ok(AreaOutcome {
             pace: charge.pace,
@@ -177,7 +182,10 @@ impl World {
         let (radius, listed) = match skill.effect {
             SkillEffect::Around { radius } => (radius, false),
             SkillEffect::Listed { radius } => (radius, true),
-            SkillEffect::Targeted | SkillEffect::TargetedThenListed { .. } => return Err(CastRefusal::NotArea),
+            SkillEffect::Targeted
+            | SkillEffect::TargetedThenListed { .. }
+            | SkillEffect::Teleport { .. }
+            | SkillEffect::Support(_) => return Err(CastRefusal::NotArea),
         };
         let (_, map) = self.map_of_player(cast.player)?;
         map.check_class(cast.player, skill)?;

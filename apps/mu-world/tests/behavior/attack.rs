@@ -178,6 +178,34 @@ async fn a_number_naming_nothing_is_ignored(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_gate_or_teleport_request_that_moves_nobody_leaves_the_fight_going(pool: PgPool) {
+    let mut fight = fight(&pool, "attack-after-teleport", false).await;
+    // A gate, and a teleport of a knight who knows no such skill.
+    for request in [[0x11, 0, 0], [0, 180, 116]] {
+        let packet = Packet::encrypted_short(0x1c, &request).unwrap();
+        fight.knight.client.send(packet).await;
+    }
+    assert_eq!(fight.knight.client.receive().await.code(), 0x1c);
+    fight.watcher.client.expect_silence(Duration::from_millis(150)).await;
+
+    fight
+        .knight
+        .client
+        .send(attack(0xd7, fight.monster, ACTION, EAST))
+        .await;
+    assert_result(&fight.knight.client.receive().await, fight.monster);
+}
+
+#[sqlx::test]
+async fn a_teleport_request_of_the_wrong_length_closes_its_connection(pool: PgPool) {
+    let mut fight = fight(&pool, "short-teleport", false).await;
+    let packet = Packet::encrypted_short(0x1c, &[0x11]).unwrap();
+    fight.knight.client.send(packet).await;
+
+    fight.knight.client.expect_closed_after_traffic(WAIT).await;
+}
+
+#[sqlx::test]
 async fn an_unsupported_attack_action_is_ignored(pool: PgPool) {
     let mut fight = fight(&pool, "attack-action", false).await;
     fight.knight.client.send(attack(0xd7, fight.monster, 0x93, EAST)).await;

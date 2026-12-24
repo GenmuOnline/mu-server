@@ -122,6 +122,7 @@ impl World {
         facts: &mut Vec<Fact>,
     ) -> Result<CastOutcome, CastRefusal> {
         let Admitted { aim, force, charge } = self.admit_cast(cast, caster, judges.pace)?;
+        self.end_guard(cast.player);
         let mut attack =
             resolve_skill_hit(caster.attacker, force, aim.defender, judges.dice).map_err(AttackRefusal::from)?;
         attack.pace = charge.pace;
@@ -170,7 +171,10 @@ impl World {
         let radius = match skill.effect {
             SkillEffect::Targeted => None,
             SkillEffect::TargetedThenListed { radius } => Some(radius),
-            SkillEffect::Around { .. } | SkillEffect::Listed { .. } => return Err(CastRefusal::NotTargeted),
+            SkillEffect::Around { .. }
+            | SkillEffect::Listed { .. }
+            | SkillEffect::Teleport { .. }
+            | SkillEffect::Support(_) => return Err(CastRefusal::NotTargeted),
         };
         let (number, map) = self.map_of_player(cast.player)?;
         map.check_class(cast.player, skill)?;
@@ -188,6 +192,13 @@ impl World {
             map.open_on_target(cast.player, aim, (skill.number, radius), cast.now);
         }
         Ok(Admitted { aim, force, charge })
+    }
+
+    /// Casting another skill drops the shield defense.
+    pub(super) fn end_guard(&mut self, player: PlayerId) {
+        if let Some(player) = self.player_mut(player) {
+            player.buffs.end_guard();
+        }
     }
 
     fn show_cast(&self, cast: Cast, target: u16, attack: &AttackOutcome, facts: &mut Vec<Fact>) {

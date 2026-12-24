@@ -11,18 +11,24 @@ mod combat;
 mod hunting;
 mod kills;
 mod monsters;
+mod support;
+mod teleport;
 mod viewport;
 mod wandering;
 
 use crate::view::Grid;
 use crate::walk::Walk;
-use crate::{Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate};
+use crate::{
+    Buffs, Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate,
+};
 pub use area::{AreaBlow, AreaCast, AreaList, AreaOutcome};
 pub use cast::{Cast, CastOutcome, CastRefusal, Caster};
 pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
 pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
+pub use support::{Aid, SupportCast, SupportRefusal};
+pub use teleport::{TeleportOrder, TeleportRefusal};
 use viewport::{Subject, Viewport};
 
 /// Identifies a map within the world.
@@ -270,6 +276,7 @@ impl World {
                 game_master: false,
                 last_swing: None,
                 area: None,
+                buffs: Buffs::default(),
             },
             facts,
         );
@@ -535,6 +542,7 @@ struct Player {
     game_master: bool,
     /// The announcement whose lists of targets still count.
     area: Option<area::AreaWindow>,
+    buffs: Buffs,
 }
 
 struct Map {
@@ -603,7 +611,7 @@ impl Map {
             if !self.players[observer].view.contains(Subject::Player(id)) {
                 continue;
             }
-            // A teleport resets the sprite, but an observer of both cells keeps the slot.
+            // A relocation resets the sprite, but an observer of both cells keeps the slot.
             if local.is_some_and(|at| self.players[observer].cell.within(at, self.rules.view_cells)) {
                 facts.push(Fact::Disappeared {
                     to: observer,

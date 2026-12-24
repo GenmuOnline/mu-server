@@ -27,12 +27,12 @@ pub struct HitWear {
     pub limit: u32,
 }
 
-/// What a physical blow that dealt damage says about the swing.
+/// What a blow that dealt damage says about the swing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Blow {
     /// The attacker fights with both hands, as its combat attributes count them.
     pub both_hands: bool,
-    /// Physical defense of the target.
+    /// Defense the blow met: the magic one for wizardry, the physical one otherwise.
     pub target_defense: u32,
     /// Whether a weapon or wizardry struck; wizardry wears only a staff.
     pub stroke: Stroke,
@@ -49,7 +49,7 @@ pub enum HitWearError {
     Wear(#[from] WearError),
 }
 
-/// Wear of the weapon behind a physical blow that dealt damage.
+/// Wear of the weapon behind a blow that dealt damage.
 pub fn weapon_blow_wear(
     rules: &WearRules,
     catalog: &DurabilityRules,

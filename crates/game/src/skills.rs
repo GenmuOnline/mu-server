@@ -6,15 +6,15 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-use crate::ClassKey;
 use crate::inventory::equipment::EquipmentItem;
 use crate::items::{ClassRequirement, OptionKind};
+use crate::{ClassKey, Support};
 
 /// The highest level a skill can have: F3 11 packs it in five bits.
 pub const HIGHEST_SKILL_LEVEL: u8 = 31;
 
-/// How a skill acts once cast. A radius is in cells, measured from the cell the cast is centred on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How a skill acts once cast.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkillEffect {
     /// Hits the target the caster names.
     Targeted,
@@ -33,6 +33,13 @@ pub enum SkillEffect {
         /// How far from the announced cell a listed monster may stand.
         radius: u8,
     },
+    /// Moves the caster to a cell of the same map.
+    Teleport {
+        /// Farthest it jumps, in cells on each axis.
+        reach: u8,
+    },
+    /// Helps a player instead of hitting.
+    Support(Support),
 }
 
 /// What bounds the lists of targets that follow one announcement.
@@ -146,6 +153,18 @@ impl SkillCatalog {
     /// Finds a skill by stable name.
     pub fn find(&self, key: &str) -> Option<&SkillKind> {
         self.skills.values().find(|skill| skill.key == key)
+    }
+
+    /// The skill that moves its caster, with its reach.
+    pub fn teleport(&self) -> Option<(&SkillKind, u8)> {
+        self.skills.values().find_map(|skill| match skill.effect {
+            SkillEffect::Teleport { reach } => Some((skill, reach)),
+            SkillEffect::Targeted
+            | SkillEffect::TargetedThenListed { .. }
+            | SkillEffect::Around { .. }
+            | SkillEffect::Listed { .. }
+            | SkillEffect::Support(_) => None,
+        })
     }
 
     /// Numbers of the skills a character of this class can hold.

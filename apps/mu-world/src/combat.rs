@@ -43,9 +43,8 @@ pub struct PlayerCombat {
 }
 
 /// What the class decides about casting.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Calling {
-    #[default]
     Fighter,
     Wizard,
     Gladiator,
@@ -274,6 +273,29 @@ impl PlayerCombat {
                 ])
             }
         }
+    }
+
+    /// Whether the character lists the skill and can pay one use of it.
+    pub(crate) fn can_use(&self, number: u8, mana: u16, ag: u16) -> bool {
+        let vitals = self.vitals();
+        self.skills.listed().iter().any(|place| place.number == number)
+            && vitals.mana >= Amount::from_units(mana.into())
+            && vitals.ag >= Amount::from_units(ag.into())
+    }
+
+    /// Takes the cost of one use and tells what is left.
+    pub(crate) fn pay(&mut self, mana: u16, ag: u16) -> Result<Packet, WriteError> {
+        // The caller has checked that it fits, so a shortage takes nothing.
+        if let Ok(left) = self.vitals().pay(mana, ag) {
+            self.spend(left);
+        }
+        let shown = Shown::of(self);
+        Mana {
+            kind: CURRENT,
+            mana: shown.mana,
+            ag: shown.ag,
+        }
+        .write()
     }
 
     pub(crate) fn vitals(&self) -> Vitals {

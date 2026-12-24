@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use game::recovery::{Amount, Potion, RecoveryRules, ResourceRules, RestRules, Vitals};
+use game::skills::SkillBook;
 use protocol::Packet;
 
 use super::PlayerCombat;
@@ -144,4 +145,39 @@ fn a_world_without_recovery_rules_keeps_the_values_still() {
     let packets = combat.advance(after(60), true).expect("packets");
     assert!(packets.is_empty(), "{:?}", bytes(&packets));
     assert_eq!((combat.life(), combat.mana()), (40.0, 1.0));
+}
+
+// 1.02i keeps the whole part of what a cast leaves (`user.cpp:11832-11847`).
+#[test]
+fn a_cast_drops_the_fraction_of_mana_so_that_it_cannot_be_repeated_early() {
+    let maxima = with_maxima(110.0, 74.0, 25);
+    let mut book = SkillBook::new(1, [6].into());
+    book.learn(6, 0);
+    let mut combat = PlayerCombat::entering(maxima, 110.0, 52.75)
+        .with_skills(book)
+        .recovering(rules(), &maxima, false);
+    combat.start_clock(ENTRY);
+
+    let paid = combat.pay(30, 0).expect("packet");
+    assert_eq!(paid.as_bytes(), [0xc1, 8, 0x27, 0xff, 0, 22, 0, 12]);
+    assert_eq!(combat.mana(), 22.0);
+    // A pulse of 7.4 leaves 29.4, short of the cost; with the fraction it would have reached 30.15.
+    combat.advance(after(3), false).expect("packets");
+    assert!(!combat.can_use(6, 30, 0), "{}", combat.mana());
+}
+
+#[test]
+fn a_cast_keeps_the_fraction_of_ag_that_it_does_not_spend() {
+    let mut book = SkillBook::new(1, [6].into());
+    book.learn(6, 0);
+    let mut combat = PlayerCombat::entering(knight(), 40.0, 20.0).with_skills(book);
+    let vitals = combat.vitals();
+    combat.put(Vitals {
+        ag: Amount::from_thousandths(12_750),
+        ..vitals
+    });
+
+    combat.pay(0, 10).expect("packet");
+
+    assert_eq!(combat.vitals().ag, Amount::from_thousandths(2_750));
 }

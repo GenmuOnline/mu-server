@@ -417,6 +417,7 @@ impl GameSession {
             ClientMessage::PingReply(_) => self.ping_reply(),
             // Area casting is not wired yet, so the request is dropped like any unknown one.
             ClientMessage::AreaSkill(_) | ClientMessage::AreaSkillHits(_) => Flow::Ignore,
+            ClientMessage::Teleport(request) => self.teleport(&request),
             _ => Flow::Close(CloseReason::BadPacket),
         }
     }
@@ -429,6 +430,21 @@ impl GameSession {
             ClientMessage::SkillAttack(request) => self.cast(request).await,
             _ => Flow::Ignore,
         }
+    }
+
+    fn teleport(&self, request: &game::Teleport) -> Flow {
+        // A gate request waits for a gate table; only the skill, gate 0, is answered.
+        if request.gate != 0 {
+            return Flow::Ignore;
+        }
+        let (State::LoggedIn(_, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        let to = ::game::Cell {
+            x: request.x,
+            y: request.y,
+        };
+        self.services.game.playing.teleport(playing, slot.index(), to)
     }
 
     async fn trade_message(&self, message: ClientMessage) -> Flow {
@@ -888,6 +904,10 @@ impl GameSession {
     }
 
     async fn cast(&self, request: game::SkillAttack) -> Flow {
+        // The original drops a skill once the exit countdown runs.
+        if self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
         let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
             return Flow::Close(CloseReason::BadPacket);
         };

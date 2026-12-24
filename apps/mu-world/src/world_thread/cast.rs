@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use game::durability::Stroke;
 use game::recovery::Vitals;
 use game::{AttackJudges, Cast, CastOutcome, CastRefusal, Caster, Fact, MonsterTarget, PlayerId, World};
 use protocol::Packet;
@@ -101,8 +102,8 @@ fn judged(result: Result<CastOutcome, CastRefusal>) -> Option<CastOutcome> {
 /// A staff wears against the magic defense, a weapon against the physical one.
 fn struck(outcome: &CastOutcome, (physical, magic): (Option<u32>, Option<u32>)) -> Option<Struck> {
     let defense = match outcome.stroke {
-        game::durability::Stroke::Physical => physical,
-        game::durability::Stroke::Magical => magic,
+        Stroke::Physical => physical,
+        Stroke::Magical => magic,
     };
     wearing_blow(outcome.attack).and(defense).map(|defense| Struck {
         defense,
@@ -118,4 +119,55 @@ pub(super) fn mana_left(left: Vitals) -> Result<Packet, WriteError> {
         ag: ag_word(left.ag.units()),
     }
     .write()
+}
+
+#[cfg(test)]
+mod tests {
+    use game::durability::Stroke;
+    use game::{AttackOutcome, CastOutcome, Hit, Pace};
+
+    use super::struck;
+    use game::recovery::Amount;
+
+    fn landed(stroke: Stroke, base_damaged: bool) -> CastOutcome {
+        CastOutcome {
+            attack: AttackOutcome {
+                pace: Pace::OnTime,
+                hit: Hit::Damaged {
+                    amount: 5,
+                    critical: false,
+                    excellent: false,
+                    ignored_defense: false,
+                },
+                base_damaged,
+                spell: None,
+                ailment: None,
+                life_left: 100.0,
+                provokes: true,
+            },
+            mana: Amount::from_units(10),
+            ag: Amount::from_units(10),
+            stroke,
+            shot: None,
+        }
+    }
+
+    #[test]
+    fn a_staff_wears_against_the_magic_defense_and_a_weapon_against_the_physical_one() {
+        let defenses = (Some(6), Some(9));
+
+        let magic = struck(&landed(Stroke::Magical, true), defenses).expect("wears");
+        let physical = struck(&landed(Stroke::Physical, true), defenses).expect("wears");
+
+        assert_eq!((magic.defense, magic.stroke), (9, Stroke::Magical));
+        assert_eq!((physical.defense, physical.stroke), (6, Stroke::Physical));
+    }
+
+    #[test]
+    fn a_blow_that_did_not_beat_the_defense_or_a_monster_that_died_wears_nothing() {
+        let defenses = (Some(6), Some(9));
+
+        assert!(struck(&landed(Stroke::Magical, false), defenses).is_none());
+        assert!(struck(&landed(Stroke::Magical, true), (None, None)).is_none());
+    }
 }

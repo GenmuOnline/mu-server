@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
+use game::durability::Stroke;
 use game::inventory::equipment::EquipmentItem;
 use game::items::{ClassRequirement, Requirements};
 use game::items::{ClientItem, ItemDefinition, ItemInstance, ItemKey, OptionKind};
@@ -15,10 +16,10 @@ use game::skills::{
     AreaLimits, Restored, SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace, WeaponScaling, worn_skills,
 };
 use game::{
-    Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal, Caster, Cell, ClassKey,
-    CountedHands, DamageRange, Dice, Direction, Fact, Hit, MapNumber, MapRules, MonsterKind, MonsterTarget, Pace,
-    PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Spellcasting, Substitutions, SwingPace, Terrain, Wizardry,
-    World,
+    AreaCast, Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal, Caster, Cell,
+    ClassKey, CountedHands, DamageRange, Dice, Direction, Fact, Growth, Halving, Hit, MapNumber, MapRules, MonsterKind,
+    MonsterTarget, Pace, PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Spellcasting, Substitutions, Support,
+    SupportCast, SwingPace, Terrain, Wizardry, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -30,6 +31,7 @@ const METEORITE: u8 = 2;
 const FALLING_SLASH: u8 = 19;
 const DEATH_STAB: u8 = 43;
 const DEFENSE: u8 = 18;
+const HEAL: u8 = 26;
 const RAGEFUL_BLOW: u8 = 42;
 const POISON: u8 = 1;
 const ICE: u8 = 7;
@@ -135,10 +137,74 @@ fn catalog() -> SkillCatalog {
         weapon_skill("death_stab", DEATH_STAB, 230, [10, 10], [15, 12]),
         only_for("dark_knight", false, DEFENSE),
         only_for("dark_wizard", true, RAGEFUL_BLOW),
+        kind("heal", HEAL, 0, [20, 0], heal()),
     ] {
         catalog.insert(skill).expect("distinct skills");
     }
     catalog
+}
+
+fn heal() -> SkillEffect {
+    SkillEffect::Support(Support::Heal(Growth {
+        per_level: 5,
+        energy_divisor: NonZeroU16::new(5).expect("divisor"),
+    }))
+}
+
+/// Puts the player behind a skilled shield, with the shield defense running.
+fn guard(duel: &mut Duel) {
+    let definition = ItemDefinition {
+        key: ItemKey("shield".to_owned()),
+        client: ClientItem {
+            group: 6,
+            number: 4,
+            level: None,
+        },
+        size: [2, 2],
+        durability: 20,
+        base_level: 1,
+        requirements: Requirements::default(),
+        classes: Vec::new(),
+        equip: None,
+        weapon: None,
+        defense: None,
+        blocking: 0,
+        max_level: 15,
+        options: Default::default(),
+        resistance: [0; 4],
+        skill: None,
+    };
+    let instance = ItemInstance {
+        definition: definition.key.clone(),
+        level: 0,
+        durability: 20,
+        options: BTreeMap::from([(OptionKind::Skill, 1)]),
+    };
+    let support = Support::Halving(Halving {
+        damage_percent: 50,
+        lasting: Duration::from_secs(4),
+        shield_group: 6,
+        lowest_shield_number: 4,
+    });
+    let cast = SupportCast {
+        caster: duel.player,
+        receiver: duel.player,
+        skill: DEFENSE,
+        support: &support,
+        stats: Requirements::default(),
+        skill_level: 0,
+        receiver_base_health: 60.0,
+        left_hand: Some(EquipmentItem {
+            definition: &definition,
+            instance: &instance,
+        }),
+    };
+    duel.world.support(cast, Duration::ZERO).expect("guard");
+}
+
+fn taken_of_ten(duel: &Duel) -> u32 {
+    let buffs = duel.world.buffs(duel.player).expect("in the world");
+    buffs.soften(10, Amount::from_units(0)).0
 }
 
 /// Knows every skill of the catalog except Meteorite.
@@ -152,6 +218,7 @@ fn book() -> SkillBook {
         DEATH_STAB,
         DEFENSE,
         RAGEFUL_BLOW,
+        HEAL,
     ]);
     let mut book = SkillBook::new(20, usable);
     for (position, number) in [
@@ -162,6 +229,7 @@ fn book() -> SkillBook {
         (4, DEATH_STAB),
         (5, DEFENSE),
         (6, RAGEFUL_BLOW),
+        (7, HEAL),
     ] {
         let place = SkillPlace {
             position,
@@ -417,6 +485,29 @@ fn a_caster_without_a_magic_count_hits_with_the_hands() {
     let outcome = duel.cast(ENERGY_BALL, &mut dice).expect("cast");
 
     assert_eq!(outcome.attack.hit, hit_for(1));
+    assert_eq!(outcome.stroke, Stroke::Physical);
+}
+
+#[test]
+fn a_magic_skill_strikes_with_wizardry_and_a_weapon_skill_with_the_hands() {
+    let magic = Duel::beside().cast(ENERGY_BALL, &mut magic_hit(6, 0)).expect("cast");
+    let blade = swordsman(50).cast(DEATH_STAB, &mut weapon_hit()).expect("cast");
+
+    assert_eq!(magic.stroke, Stroke::Magical);
+    assert_eq!(blade.stroke, Stroke::Physical);
+}
+
+#[test]
+fn a_monster_has_a_physical_and_a_magic_defense() {
+    let kind = MonsterKind {
+        defense: 6,
+        magic_defense: 9,
+        ..bull_fighter()
+    };
+    let duel = Duel::against(kind, cell(101, 100), &[]);
+
+    assert_eq!(duel.world.monster_defense(duel.target), Some(6));
+    assert_eq!(duel.world.monster_magic_defense(duel.target), Some(9));
 }
 
 #[test]
@@ -489,6 +580,71 @@ fn a_skill_the_player_does_not_hold_is_refused() {
 fn an_area_skill_cannot_be_cast_on_one_target() {
     let mut duel = Duel::beside();
     assert_eq!(duel.refused(TWISTING_SLASH, Pace::OnTime), CastRefusal::NotTargeted);
+}
+
+#[test]
+fn a_support_skill_cannot_be_cast_on_a_monster() {
+    let mut duel = Duel::beside();
+    assert_eq!(duel.refused(HEAL, Pace::OnTime), CastRefusal::NotTargeted);
+}
+
+#[test]
+fn an_accepted_cast_ends_the_shield_defense() {
+    let mut duel = Duel::beside();
+    guard(&mut duel);
+
+    duel.cast(ENERGY_BALL, &mut magic_hit(6, 0)).expect("cast");
+
+    assert_eq!(taken_of_ten(&duel), 10);
+}
+
+#[test]
+fn an_announced_area_skill_ends_the_shield_defense() {
+    let mut duel = Duel::beside();
+    guard(&mut duel);
+    let skills = catalog();
+    let caster = Caster {
+        attacker: &duel.attacker,
+        wizardry: duel.wizardry,
+        energy: duel.energy,
+        magic_gladiator: duel.magic_gladiator,
+        vitals: duel.vitals,
+        book: &duel.book,
+        skills: &skills,
+        limits: AreaLimits {
+            window: Duration::from_millis(8000),
+            lists_per_cast: 5,
+            targets_per_list: 5,
+        },
+        shot: Ok(None),
+    };
+    let cast = AreaCast {
+        player: duel.player,
+        skill: TWISTING_SLASH,
+        cell: cell(100, 100),
+        heading: 0,
+        now: Duration::ZERO,
+    };
+    let judges = AttackJudges {
+        dice: &mut Scripted::new([(42, 2)]),
+        pace: &mut Verdict(Pace::OnTime),
+    };
+
+    duel.world
+        .cast_area(cast, &caster, judges, &mut Vec::new())
+        .expect("announced");
+
+    assert_eq!(taken_of_ten(&duel), 10);
+}
+
+#[test]
+fn a_refused_cast_keeps_the_shield_defense() {
+    let mut duel = Duel::beside();
+    guard(&mut duel);
+
+    duel.refused(TWISTING_SLASH, Pace::OnTime);
+
+    assert_eq!(taken_of_ten(&duel), 5);
 }
 
 #[test]
