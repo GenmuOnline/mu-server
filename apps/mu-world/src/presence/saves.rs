@@ -75,6 +75,7 @@ fn stored_condition(character: &StoredCharacter) -> CharacterCondition {
         experience: Some(character.experience),
         health: character.current_health,
         mana: character.current_mana,
+        level_up: None,
     }
 }
 

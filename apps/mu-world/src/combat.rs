@@ -85,6 +85,7 @@ impl PlayerCombat {
             experience: self.experience,
             health: self.life(),
             mana: self.mana(),
+            level_up: None,
         }
     }
 
