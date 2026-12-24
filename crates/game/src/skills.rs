@@ -115,19 +115,24 @@ pub struct Quantity {
 }
 
 impl Quantity {
-    /// What a caster of this class and energy gets.
-    pub fn of(&self, class: &ClassKey, energy: u16) -> u32 {
+    /// The terms a class adds up: its own changes over the common ones.
+    pub fn terms_for(&self, class: &ClassKey) -> Terms {
         let own = self
             .by_class
             .iter()
             .find(|(changed, _)| changed == class)
             .map_or_else(Terms::default, |&(_, terms)| terms);
-        let base = own.base.or(self.terms.base).unwrap_or_default();
-        let grown = own
-            .energy_divisor
-            .or(self.terms.energy_divisor)
-            .map_or(0, |divisor| energy / divisor);
-        u32::from(base) + u32::from(grown)
+        Terms {
+            base: own.base.or(self.terms.base),
+            energy_divisor: own.energy_divisor.or(self.terms.energy_divisor),
+        }
+    }
+
+    /// What a caster of this class and energy gets.
+    pub fn of(&self, class: &ClassKey, energy: u16) -> u32 {
+        let Terms { base, energy_divisor } = self.terms_for(class);
+        let grown = energy_divisor.map_or(0, |divisor| energy / divisor);
+        u32::from(base.unwrap_or_default()) + u32::from(grown)
     }
 }
 

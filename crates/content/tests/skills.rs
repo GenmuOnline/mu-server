@@ -646,6 +646,31 @@ fn a_percentage_that_adds_nothing_is_rejected_with_its_line() {
     }
 }
 
+#[test]
+fn a_class_change_cannot_leave_that_class_with_nothing() {
+    let error = error_with_percent("percent = { base = 200, by_class = { magic_gladiator = { base = 0 } } }").unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("percent adds nothing"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_class_change_can_drop_the_base_and_keep_the_common_divisor() {
+    let percent = "percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { base = 0 } } }";
+
+    assert_eq!(error_with_percent(percent).unwrap(), "the generation loaded");
+}
+
+#[test]
+fn a_change_for_a_class_the_skill_does_not_admit_is_rejected_with_its_line() {
+    let error = error_with_percent("percent = { base = 200, by_class = { fairy_elf = { base = 300 } } }").unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("fairy_elf") && error.contains("cannot use the skill"),
+        "{error}"
+    );
+}
+
 // Casting spends no arrow yet, so the one target of a bow skill cannot be served.
 #[test]
 fn a_bow_skill_cannot_take_a_single_target() {

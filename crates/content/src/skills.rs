@@ -4,6 +4,7 @@ use std::path::Path;
 use std::{fmt, io};
 
 use game::ClassKey;
+use game::items::ClassRequirement;
 use game::skills::{
     ClientSkill, Element, Quantity, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillRequirements, SkillTarget,
     Terms,
@@ -194,18 +195,30 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
 }
 
 /// Why the server cannot use a skill that reads well.
-fn unsupported(skill: &SkillKind) -> Option<&'static str> {
+fn unsupported(skill: &SkillKind) -> Option<String> {
     match &skill.damage {
         SkillDamage::Bow { .. } if skill.target == SkillTarget::Enemy => {
-            Some("a bow skill cannot take a single enemy target, because a cast spends no arrow yet")
+            Some("a bow skill cannot take a single enemy target, because a cast spends no arrow yet".to_owned())
         }
-        SkillDamage::Weapon { percent, .. }
-            if percent.terms.base.unwrap_or_default() == 0 && percent.terms.energy_divisor.is_none() =>
-        {
-            Some("percent adds nothing without a base or a divisor for every class")
-        }
-        SkillDamage::Magic { .. } | SkillDamage::Weapon { .. } | SkillDamage::Bow { .. } => None,
+        SkillDamage::Weapon { percent, .. } => unusable_percent(percent, &skill.classes),
+        SkillDamage::Magic { .. } | SkillDamage::Bow { .. } => None,
     }
+}
+
+/// Every class of the skill has to get something, and only they can change the terms.
+fn unusable_percent(percent: &Quantity, classes: &[ClassRequirement]) -> Option<String> {
+    let admits = |changed: &ClassKey| classes.iter().any(|class| class.key == *changed);
+    if let Some((stranger, _)) = percent.by_class.iter().find(|(changed, _)| !admits(changed)) {
+        return Some(format!(
+            "percent changes for {:?}, which cannot use the skill",
+            stranger.0
+        ));
+    }
+    let empty = classes.iter().find(|class| {
+        let terms = percent.terms_for(&class.key);
+        terms.base.unwrap_or_default() == 0 && terms.energy_divisor.is_none()
+    })?;
+    Some(format!("percent adds nothing for {:?}", empty.key.0))
 }
 
 impl SkillRecord {
