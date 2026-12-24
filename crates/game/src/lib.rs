@@ -23,6 +23,7 @@ mod npc;
 mod progression;
 pub mod recovery;
 pub mod shop;
+pub mod skills;
 mod terrain;
 pub mod trade;
 mod vault;

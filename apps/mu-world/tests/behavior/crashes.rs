@@ -264,6 +264,7 @@ async fn assert_recovered_shop(pool: &PgPool, returned: &mut Player, id: &str, o
     returned.select("Knight").await;
     returned.client.receive().await;
     let inventory = returned.client.receive().await;
+    returned.client.expect_empty_skill_list().await;
     assert_eq!(
         inventory.as_bytes(),
         [0xc4, 0, 14, 0xf3, 0x10, 1, 12, 0, 0, 20, 0, 0, 0, 0]
@@ -318,6 +319,7 @@ async fn ground_fixture(pool: &PgPool, protected: bool, name: &str) -> (Running,
     player.select("Knight").await;
     player.client.receive().await;
     player.client.receive().await;
+    player.client.expect_empty_skill_list().await;
     (running, player, id)
 }
 
@@ -428,6 +430,7 @@ async fn ground_reentry(player: &mut Player) {
     player.select("Knight").await;
     player.client.receive().await;
     player.client.receive().await;
+    player.client.expect_empty_skill_list().await;
 }
 
 async fn block_ground_transfer<'a>(
@@ -579,6 +582,7 @@ async fn second_ground_world(pool: &PgPool) -> (Running, Player, String) {
     player.select("Wizard").await;
     player.client.receive().await;
     player.client.receive().await;
+    player.client.expect_empty_skill_list().await;
     (world, player, id)
 }
 
@@ -797,6 +801,7 @@ async fn trade_select(player: &mut Player, name: &str) {
     player.select(name).await;
     assert_eq!(player.client.receive().await.code(), 0xf3);
     assert_eq!(player.client.receive().await.code(), 0xf3);
+    player.client.expect_empty_skill_list().await;
 }
 
 async fn trade_visibility(first: &mut Player, second: &mut Player) {
@@ -932,7 +937,7 @@ async fn trade_reenter(world: &Running, committed: bool) {
         let mut player = Player::login(world, account, false).await;
         player.select(name).await;
         assert_eq!(player.client.receive().await.code(), 0xf3);
-        let inventory = player.client.receive().await;
+        let inventory = player.client.receive_inventory().await;
         assert_eq!(&inventory.as_bytes()[..7], &[0xc4, 0, 14, 0xf3, 0x10, 1, 12]);
         let kris = (name == "Knight") != committed;
         let expected = if kris {

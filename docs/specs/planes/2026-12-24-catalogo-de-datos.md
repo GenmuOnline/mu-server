@@ -180,10 +180,12 @@ La [rama de la tarea 17](https://github.com/GenmuOnline/mu-server/tree/3d60d370e
 
 Trae el [formato nuevo](../habilidades.md#una-habilidad) para las tres habilidades de la rama, `skill_key` en la migración 0011, `evolution` en `classes.toml` y el Magic Gladiator en Energy Ball. También corrige lo que la rama escribió en `base-de-datos.md`, que describe `skill_number`.
 
-- [ ] Con otro número para Energy Ball en el archivo, el cliente recibe ese número y lo guardado no cambia.
-- [ ] Una clave guardada que el catálogo no tiene detiene el arranque y se nombra. La misma clave, escrita después de arrancar, no deja afuera a su dueño.
-- [ ] Un personaje al que se le quitó la clase conserva la fila en su lugar y no la ve en la lista.
-- [ ] Fuera del adaptador y del catálogo, nadie usa el número de una habilidad.
+- [x] Con otro número para Energy Ball en el archivo, el cliente recibe ese número y lo guardado no cambia.
+- [x] Una clave guardada que el catálogo no tiene detiene el arranque y se nombra. La misma clave, escrita después de arrancar, no deja afuera a su dueño.
+- [x] Un personaje al que se le quitó la clase conserva la fila en su lugar y no la ve en la lista.
+- [x] Fuera del adaptador y del catálogo, nadie usa el número de una habilidad.
+
+Verificado en el borrador #190, todavía sin integrar a `main`. La revisión publicada en la base es de P1 y P2.
 
 ### E2. Aprender separado de otorgar
 

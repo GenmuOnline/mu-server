@@ -1,0 +1,29 @@
+# The skills in use, in the format of docs/specs/habilidades.md.
+places = 20
+
+# MyDll (0x100291dc) also lets a Dark Lord hold skills 2 to 7, which the client table does not give that class.
+[skills.fire_ball]
+client = { number = 4 }
+classes = ["dark_wizard", "magic_gladiator", "dark_lord"]
+requires = { energy = 40 }
+cost = { mana = 3 }
+range = 6
+target = { kind = "enemy" }
+damage = { school = "magic", base = 8, element = "fire" }
+
+[skills.energy_ball]
+client = { number = 17 }
+classes = ["dark_wizard", "magic_gladiator"]
+cost = { mana = 1 }
+range = 6
+target = { kind = "enemy" }
+damage = { school = "magic", base = 3 }
+
+# No source gives the radius of Triple Shot; 8 is our choice.
+[skills.triple_shot]
+client = { number = 24 }
+classes = ["fairy_elf"]
+cost = { mana = 5 }
+range = 6
+target = { kind = "listed", radius = 8 }
+damage = { school = "bow", percent = 100 }
