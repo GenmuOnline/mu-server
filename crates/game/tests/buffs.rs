@@ -91,11 +91,24 @@ fn order(support: &Support, (caster, receiver): (PlayerId, PlayerId), stats: Req
     SupportCast {
         caster,
         receiver,
+        skill: number_of(support),
         support,
         stats,
         skill_level: 0,
         receiver_base_health: bare().max_health,
         left_hand: Some(worn(&SKILLED_SHIELD)),
+    }
+}
+
+fn number_of(support: &Support) -> u8 {
+    match support {
+        Support::Heal(_) => 26,
+        Support::RaiseDefense(_) => 27,
+        Support::RaiseDamage(_) => 28,
+        Support::Fortitude(_) => 48,
+        Support::Barrier(_) => 16,
+        Support::Halving(_) => 18,
+        Support::CriticalIncrease(_) => 64,
     }
 }
 
@@ -300,9 +313,9 @@ fn an_expired_buff_stops_counting() {
     let elf = enter(&mut world, ELF, 100);
     cast(&mut world, &greater_defense(), (elf, elf), 40).expect("self");
 
-    assert!(!world.expire_buffs(elf, millis(59_999)));
+    assert!(world.expire_buffs(elf, millis(59_999)).is_empty());
     assert_eq!(boosted(&world, elf).defense, 17);
-    assert!(world.expire_buffs(elf, seconds(60)));
+    assert!(!world.expire_buffs(elf, seconds(60)).is_empty());
     assert_eq!(boosted(&world, elf).defense, 10);
 }
 
@@ -314,8 +327,8 @@ fn a_repeated_buff_renews_and_never_adds() {
     cast_at(&mut world, &greater_defense(), (elf, elf), 40, seconds(30)).expect("self");
 
     assert_eq!(boosted(&world, elf).defense, 17);
-    assert!(!world.expire_buffs(elf, millis(89_999)));
-    assert!(world.expire_buffs(elf, seconds(90)));
+    assert!(world.expire_buffs(elf, millis(89_999)).is_empty());
+    assert!(!world.expire_buffs(elf, seconds(90)).is_empty());
 }
 
 /// Every die shows its highest face.
@@ -427,8 +440,8 @@ fn fortitude_raises_the_maximum_and_returns_it() {
     cast_fortitude(&mut world, knight, Duration::ZERO);
 
     assert_eq!(boosted(&world, knight).max_health, 1140.0);
-    assert!(!world.expire_buffs(knight, millis(65_999)));
-    assert!(world.expire_buffs(knight, seconds(66)));
+    assert!(world.expire_buffs(knight, millis(65_999)).is_empty());
+    assert!(!world.expire_buffs(knight, seconds(66)).is_empty());
     assert_eq!(boosted(&world, knight).max_health, 1000.0);
 }
 
@@ -484,8 +497,8 @@ fn a_barrier_spends_two_percent_of_mana() {
     cast_barrier(&mut world, wizard);
 
     assert_eq!(softened(&world, wizard, 100, 100), (95, Amount::from_units(98)));
-    assert!(!world.expire_buffs(wizard, millis(7_999)));
-    assert!(world.expire_buffs(wizard, seconds(8)));
+    assert!(world.expire_buffs(wizard, millis(7_999)).is_empty());
+    assert!(!world.expire_buffs(wizard, seconds(8)).is_empty());
     assert_eq!(softened(&world, wizard, 100, 100), (100, Amount::from_units(100)));
 }
 
@@ -533,8 +546,8 @@ fn defense_halves_damage_above_one() {
 
     assert_eq!(softened(&world, knight, 1, 0).0, 1);
     assert_eq!(softened(&world, knight, 9, 0).0, 4);
-    assert!(!world.expire_buffs(knight, millis(3_999)));
-    assert!(world.expire_buffs(knight, seconds(4)));
+    assert!(world.expire_buffs(knight, millis(3_999)).is_empty());
+    assert!(!world.expire_buffs(knight, seconds(4)).is_empty());
 }
 
 #[test]
@@ -555,8 +568,8 @@ fn a_critical_increase_raises_the_left_hand_once_until_the_last_cast_ends() {
     cast_at(&mut world, &increase, (lord, lord), 0, seconds(30)).expect("self");
 
     assert_eq!(left_hand(&world), [40, 150]);
-    assert!(!world.expire_buffs(lord, millis(89_999)));
-    assert!(world.expire_buffs(lord, seconds(90)));
+    assert!(world.expire_buffs(lord, millis(89_999)).is_empty());
+    assert!(!world.expire_buffs(lord, seconds(90)).is_empty());
     assert_eq!(left_hand(&world), [40, 100]);
 }
 
@@ -665,7 +678,7 @@ fn a_disconnected_player_neither_receives_nor_casts_support() {
     assert_eq!(renewal, Err(SupportRefusal::ReceiverDisconnected));
     assert_eq!(from_away, Err(SupportRefusal::CasterDisconnected));
     assert_eq!(boosted(&world, friend).defense, 17);
-    assert!(world.expire_buffs(friend, seconds(60)));
+    assert!(!world.expire_buffs(friend, seconds(60)).is_empty());
 }
 
 #[test]
@@ -731,4 +744,15 @@ fn the_shield_defense_needs_a_skilled_shield_in_the_left_hand() {
     }
     assert_eq!(softened(&world, knight, 9, 0).0, 9);
     assert_eq!(cast(&mut world, &defense, (knight, knight), 0), Ok(Aid::Buffed));
+}
+
+#[test]
+fn an_expiry_names_the_skills_that_ended() {
+    let mut world = world();
+    let elf = enter(&mut world, ELF, 100);
+    cast(&mut world, &greater_defense(), (elf, elf), 40).expect("self");
+    cast_at(&mut world, &greater_damage(), (elf, elf), 40, seconds(30)).expect("self");
+
+    assert_eq!(world.expire_buffs(elf, seconds(60)), [27]);
+    assert_eq!(world.expire_buffs(elf, seconds(90)), [28]);
 }

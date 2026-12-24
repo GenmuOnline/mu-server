@@ -6,9 +6,10 @@ use thiserror::Error;
 
 use super::viewport::Subject;
 use super::{PlayerId, World};
+use crate::combat::buffs::Buff;
 use crate::inventory::equipment::EquipmentItem;
 use crate::items::Requirements;
-use crate::{Buff, Buffs, ClassKey, Support};
+use crate::{Buffs, ClassKey, Support};
 
 /// One support cast, with what the caller knows about the caster.
 #[derive(Clone, Copy, Debug)]
@@ -17,6 +18,8 @@ pub struct SupportCast<'a> {
     pub caster: PlayerId,
     /// Who receives; the caster themselves or another player.
     pub receiver: PlayerId,
+    /// Number of the skill, by which its end is told.
+    pub skill: u8,
     /// The skill's support.
     pub support: &'a Support,
     /// Stats of the caster.
@@ -79,7 +82,7 @@ impl World {
         }
         let aid = match gift(&cast, &class)? {
             Gift::Heal(points) => Aid::Heal(points),
-            Gift::Lasting(buff, lasting) => self.buff(cast.receiver, buff, now, lasting)?,
+            Gift::Lasting(buff, lasting) => self.buff(&cast, buff, now, lasting)?,
         };
         if cast.support.ends_guard()
             && let Some(caster) = self.player_mut(cast.caster)
@@ -95,22 +98,23 @@ impl World {
         Some(&map.players.get(player)?.buffs)
     }
 
-    /// Ends what is over on a player; true when their attributes changed.
-    pub fn expire_buffs(&mut self, player: PlayerId, now: Duration) -> bool {
-        self.player_mut(player).is_some_and(|player| player.buffs.expire(now))
+    /// Ends what is over on a player and returns the skills that ended, so their attributes change.
+    pub fn expire_buffs(&mut self, player: PlayerId, now: Duration) -> Vec<u8> {
+        self.player_mut(player)
+            .map_or_else(Vec::new, |player| player.buffs.expire(now))
     }
 
     fn buff(
         &mut self,
-        receiver: PlayerId,
+        cast: &SupportCast<'_>,
         buff: Buff,
         now: Duration,
         lasting: Duration,
     ) -> Result<Aid, SupportRefusal> {
         let until = now.checked_add(lasting).filter(|&until| until > now);
         let until = until.ok_or(SupportRefusal::NoDuration)?;
-        let player = self.player_mut(receiver).ok_or(SupportRefusal::OutOfView)?;
-        player.buffs.put(buff, until);
+        let player = self.player_mut(cast.receiver).ok_or(SupportRefusal::OutOfView)?;
+        player.buffs.put(cast.skill, buff, until);
         Ok(Aid::Buffed)
     }
 

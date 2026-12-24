@@ -120,7 +120,7 @@ pub enum Support {
 
 /// What an active support adds to its holder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Buff {
+pub(crate) enum Buff {
     /// Added to the defense.
     Defense(u32),
     /// Added to the damage once defense is taken off.
@@ -142,6 +142,7 @@ pub enum Buff {
 
 #[derive(Debug, Clone, Copy)]
 struct Running {
+    skill: u8,
     buff: Buff,
     until: Duration,
 }
@@ -154,10 +155,10 @@ pub struct Buffs {
 
 impl Buffs {
     /// Puts a buff that replaces any of its kind, with a new deadline.
-    pub(crate) fn put(&mut self, buff: Buff, until: Duration) {
+    pub(crate) fn put(&mut self, skill: u8, buff: Buff, until: Duration) {
         self.running
             .retain(|running| discriminant(&running.buff) != discriminant(&buff));
-        self.running.push(Running { buff, until });
+        self.running.push(Running { skill, buff, until });
     }
 
     /// Drops the shield defense, which another skill interrupts.
@@ -165,11 +166,12 @@ impl Buffs {
         self.running.retain(|running| !matches!(running.buff, Buff::Halving(_)));
     }
 
-    /// Drops what is over at `now`; true when something was.
-    pub(crate) fn expire(&mut self, now: Duration) -> bool {
-        let before = self.running.len();
+    /// Drops what is over at `now` and returns the skills that ended.
+    pub(crate) fn expire(&mut self, now: Duration) -> Vec<u8> {
+        let ended = self.running.iter().filter(|running| running.until <= now);
+        let ended = ended.map(|running| running.skill).collect();
         self.running.retain(|running| now < running.until);
-        self.running.len() != before
+        ended
     }
 
     /// A blow after the guard and then the barrier, with the mana left once the barrier is paid.
