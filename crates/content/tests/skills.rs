@@ -994,7 +994,10 @@ const GUARD: &str = "percent = 50, seconds = 4";
 
 /// The message of loading season 1 with the numbers of the shield defense written another way.
 fn error_with_guard(numbers: &str) -> io::Result<String> {
-    error_with_skill_text(GUARD, numbers)
+    error_after("skills.toml", |text| {
+        assert!(text.contains(GUARD), "the shield defense is written another way");
+        text.replacen(GUARD, numbers, 1)
+    })
 }
 
 #[test]
@@ -1044,8 +1047,10 @@ const CRITICAL_CLASSES: &str = "client = { number = 64 }\nclasses = [\"dark_lord
 fn error_without_classes(classes: &str, (from, to): (&str, &str)) -> io::Result<String> {
     let (client, _) = classes.split_once('\n').unwrap_or((classes, ""));
     error_after("skills.toml", |text| {
-        text.replacen(classes, &format!("{client}\nclasses = []"), 1)
-            .replacen(from, to, 1)
+        let classless = text.replacen(classes, &format!("{client}\nclasses = []"), 1);
+        assert_ne!(classless, text, "{classes} is not in the file or does not change");
+        assert!(from.is_empty() || classless.contains(from), "{from} is not in the file");
+        classless.replacen(from, to, 1)
     })
 }
 
