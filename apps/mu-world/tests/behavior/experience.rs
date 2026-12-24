@@ -29,11 +29,17 @@ async fn seed_hunt(pool: &PgPool) {
     still_monster(pool).await;
 }
 
-/// Enters and returns what the client was told about its character and the monster beside it.
-async fn enter(running: &Running) -> (Player, EnterWorld, [u8; 2]) {
+/// Waits for no monster, since one just killed has not respawned on a return.
+async fn enter_alone(running: &Running) -> (Player, EnterWorld) {
     let mut knight = Player::login(running, "Player", false).await;
     knight.select("Knight").await;
     let entry = EnterWorld::read(&knight.client.receive().await).unwrap().unwrap();
+    (knight, entry)
+}
+
+/// Enters and also returns the monster beside the character.
+async fn enter(running: &Running) -> (Player, EnterWorld, [u8; 2]) {
+    let (mut knight, entry) = enter_alone(running).await;
     let monster = loop {
         let packet = knight.client.receive().await;
         if packet.code() == 0x13 {
@@ -121,7 +127,7 @@ async fn a_kill_raises_a_level_that_is_told_saved_at_once_and_kept_on_return(poo
     assert!(saved.is_ok(), "stored {:?}", stored(&pool).await);
 
     drop(knight);
-    let (returned, entry, _) = enter(&running).await;
+    let (returned, entry) = enter_alone(&running).await;
     assert_eq!(
         (entry.experience, entry.next_level_experience, entry.points_to_assign),
         (100, 440, 5)
@@ -130,7 +136,7 @@ async fn a_kill_raises_a_level_that_is_told_saved_at_once_and_kept_on_return(poo
     send_terminate(&running);
     assert!(wait_for_exit(&mut running).success());
     let restarted = start(&pool, "experience-restart", "", |config| config).await;
-    let (_knight, entry, _) = enter(&restarted).await;
+    let (_knight, entry) = enter_alone(&restarted).await;
     assert_eq!(
         (entry.experience, entry.next_level_experience, entry.points_to_assign),
         (100, 440, 5)
@@ -210,34 +216,29 @@ async fn the_vip_bonus_held_at_the_death_adds_to_the_world_rate(pool: PgPool) {
 }
 
 /// A trip that asks for the level the knight reaches by this kill, so only the live level opens it.
-fn trip_for_level_two(label: &str) -> String {
-    let script = std::env::temp_dir().join(format!("{label}-{}.luau", std::process::id()));
-    std::fs::write(
-        &script,
+fn trip_for_level_two(label: &str) -> (Generation, String) {
+    let generation = Generation::copy(label);
+    generation.write(
+        "scripts/trip.luau",
         "MUna.on_command('move', function(player, command)
             if player.level < 2 then
                 return command:deny('You must be level 2 to travel.')
             end
             return command:allow_with_zen_cost(0)
         end)",
-    )
-    .unwrap();
-    format!(
+    );
+    let settings = format!(
         "[commands.move]\nmodule='{}'\nmemory_bytes=1048576\nexecution_milliseconds=1000\n[commands.move.travel]\nenabled=true\n[commands.move.travel.arrivals]\nnoria={{x=175,y=112}}\n",
-        script.display()
-    )
+        generation.path("scripts/trip.luau").display()
+    );
+    (generation, settings)
 }
 
 #[sqlx::test]
 async fn a_level_reached_in_play_opens_the_trip_that_asks_for_it(pool: PgPool) {
     seed_hunt(&pool).await;
-    let running = start(
-        &pool,
-        "experience-travel",
-        &trip_for_level_two("experience-travel"),
-        |config| config,
-    )
-    .await;
+    let (generation, trip) = trip_for_level_two("experience-travel");
+    let running = start(&pool, "experience-travel", &trip, |config| generation.apply(config)).await;
     let (mut knight, _, monster) = enter(&running).await;
     hunt(&mut knight, monster).await;
     until_experience(&mut knight).await;

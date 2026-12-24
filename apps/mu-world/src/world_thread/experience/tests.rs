@@ -9,7 +9,7 @@ use game::{
     PointTier, ProgressionRules, Spawn, SpawnFacing, Terrain, WeaponReach, World,
 };
 use protocol::TextEncoding;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use super::{Experience, ExperienceStats, Step};
 use crate::combat::PlayerCombat;
@@ -21,7 +21,7 @@ use crate::monster_experience::{Job, MonsterExperienceRule, Reply};
 use crate::world_thread::movement::Movement;
 use crate::world_thread::{
     Attachment, AttackRequest, AttackRules, Client, Features, Simulation, Swing, ToWorld, VisibleIndex, WorldHandle,
-    WorldLimits, simulation,
+    WorldLimits, simulation, snapshot::SaveSnapshot,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -602,6 +602,50 @@ fn an_accepted_proposal_adds_to_the_experience_of_the_character() {
 
     let combat = arena.sim.clients[&arena.hero].combat.as_ref().expect("combat");
     assert_eq!(combat.experience(), Some(24));
+}
+
+/// Asks for the state an exit writes, without waiting for the answer.
+fn leave(arena: &mut Arena) -> oneshot::Receiver<SaveSnapshot> {
+    let (reply, snapshot) = oneshot::channel();
+    arena.sim.handle(ToWorld::Snapshot {
+        player: arena.hero,
+        exiting: true,
+        reply,
+    });
+    snapshot
+}
+
+fn saved_experience(snapshot: &mut oneshot::Receiver<SaveSnapshot>) -> Option<u64> {
+    let snapshot = snapshot.try_recv().expect("the final state");
+    snapshot.condition.expect("a condition").experience
+}
+
+#[test]
+fn an_exit_saves_the_experience_of_a_death_confirmed_before_it() {
+    let (mut arena, mut worker) = held(fixed_rule("leaving"), 1);
+    arena.kill(1, 1_000);
+    let reply = worker.evaluate_next();
+
+    let mut snapshot = leave(&mut arena);
+    assert!(snapshot.try_recv().is_err(), "the proposal is still awaited");
+    worker.answer(reply);
+    arena.turn(1_100);
+
+    assert_eq!(saved_experience(&mut snapshot), Some(24));
+}
+
+#[test]
+fn an_exit_waits_for_a_proposal_no_longer_than_its_deadline() {
+    let (mut arena, _worker) = held(fixed_rule("leaving-late"), 1);
+    arena.kill(1, 1_000);
+
+    let mut snapshot = leave(&mut arena);
+    arena.turn(1_199);
+    assert!(snapshot.try_recv().is_err(), "the deadline has not passed");
+    arena.turn(1_200);
+
+    assert_eq!(saved_experience(&mut snapshot), Some(0));
+    assert_eq!(counts(&arena), (0, 1, 0));
 }
 
 #[test]

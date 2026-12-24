@@ -438,10 +438,9 @@ impl Presence {
         if let Some(refusal) = wear.refusal() {
             return Ok(Some(refusal));
         }
-        // The player may have finished leaving while recovery waited for the session lock.
-        if periodic && played.progress.stopped.is_cancelled() {
+        let Some(sample) = self.latest_sample(played, sample, periodic, &mut checkpoint).await else {
             return Ok(None);
-        }
+        };
         let save = CharacterSave {
             position: PositionSave {
                 character: played.character.id,
@@ -466,6 +465,22 @@ impl Presence {
             played.stale_position();
         }
         Ok(Some(result))
+    }
+
+    /// `None` for a periodic write whose character finished leaving while it waited.
+    async fn latest_sample(
+        &self,
+        played: &Played,
+        taken: Sample,
+        periodic: bool,
+        checkpoint: &mut Checkpoint,
+    ) -> Option<Sample> {
+        if periodic {
+            return (!played.progress.stopped.is_cancelled()).then_some(taken);
+        }
+        // The session is still open, so what was granted while the exit settled belongs to this write.
+        let later = self.snapshot(played, false).await;
+        Some(checkpoint.exit.freeze(later).unwrap_or(taken))
     }
 
     /// Settles a write of unknown outcome; a result means no further write may follow.

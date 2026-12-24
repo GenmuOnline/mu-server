@@ -201,6 +201,10 @@ impl Experience {
         recipients.map(|recipient| recipient.player).collect()
     }
 
+    pub(super) fn owes(&self, player: PlayerId) -> bool {
+        self.awaited_players().contains(&player)
+    }
+
     /// The kill this job was sent for, only while it still waits for that job.
     fn claim(&mut self, ticket: &Arc<Ticket>) -> Option<Pending> {
         let waiting = self.pending.get(&ticket.kill)?;
