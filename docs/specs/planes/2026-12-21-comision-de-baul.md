@@ -24,7 +24,7 @@
 
 ## Resultado local
 
-- `mu-world` fija MUna en `2df7c16` de `main`. El [PR #17 de MUna](https://github.com/GenmuOnline/MUna/pull/17) se integró en un solo commit el 2026-12-21, con el mismo árbol que `e07d3f1`, la punta revisada de la rama. Incorpora la comisión de retiro y el análisis de editor para el perfil `vault-fee`. En MUna pasaron las pruebas de la biblioteca, el formato, Clippy, la generación de declaraciones y la comprobación de guías.
+- El [PR #144](https://github.com/GenmuOnline/mu-server/pull/144) fijó MUna en `2df7c16` de `main`. El [PR #17 de MUna](https://github.com/GenmuOnline/MUna/pull/17) se integró en un solo commit el 2026-12-21, con el mismo árbol que `e07d3f1`, la punta revisada de la rama. Incorpora la comisión de retiro y el análisis de editor para el perfil `vault-fee`. En MUna pasaron las pruebas de la biblioteca, el formato, Clippy, la generación de declaraciones y la comprobación de guías.
 - El rango `96b933e..2df7c16` incluye estos commits:
   - `df9e7f4` (PR #10): corrige la comprobación de declaraciones del perfil de viajes.
   - `a72581d` (PR #11): agrega el perfil de precio en Zen de `/post`.

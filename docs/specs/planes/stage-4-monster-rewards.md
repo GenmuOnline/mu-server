@@ -2,6 +2,8 @@
 
 El [plan general de la etapa 4](2026-12-22-etapa-4-combate.md) ordena estas tareas junto con las de monstruos, combate, habilidades y grupos.
 
+**Estado tras la tarea 13.** El mundo ya resuelve las tasas al arrancar y registra una sola baja por vida del monstruo. Quedan pendientes el cálculo y la entrega de XP y botín. Ver las [pruebas de configuración](../../../apps/mu-world/src/config/startup_tests/game_profile.rs) y el [relevo de combate](2026-12-22-stage-4-handoff.md).
+
 El servidor fija el contexto, el instante y la configuración al confirmar una muerte. Cada muerte tiene una sola resolución de XP y botín ordinario. La etapa 4 incorpora esas recompensas con tasas fijas configurables. La [etapa 5 de sistemas y eventos](../2026-12-15-servidor-rust-design.md#etapas) incorpora ventanas de tasas y condiciones de MUna.
 
 Una caída generada se entrega al [sistema de botín en el piso](botin-de-monstruos.md), que aplica la prioridad, el vencimiento y la recogida. Las cajas conservan sus [probabilidades por servidor](../muna.md#probabilidades-de-las-cajas-por-servidor).
@@ -52,7 +54,7 @@ common_chance_multiplier = 1.5
 
 ## Tareas de etapa 4
 
-- [ ] **Resolver las tasas.** Cargar valores en generación, perfil de juego seleccionado por mundo y mundo. Probar dos mundos con igual generación, perfil de juego y protocolo, uno con una tasa reemplazada y otro que la hereda. Comprobar precedencia perfil sobre generación y mundo sobre perfil en campos distintos. Rechazar valores negativos o no finitos con su origen.
+- [x] **Resolver las tasas.** Cargar valores en generación, perfil de juego seleccionado por mundo y mundo. Probar dos mundos con igual generación, perfil de juego y protocolo, uno con una tasa reemplazada y otro que la hereda. Comprobar precedencia perfil sobre generación y mundo sobre perfil en campos distintos. Rechazar valores negativos o no finitos con su origen.
 - [ ] **Entregar XP por monstruos.** Comparar la fórmula Lua en casos individuales y de grupo. Probar `3 × 1.5 → 4`, `100 × 2500 → 250000`, `0.0`, la XP acumulada y los desbordamientos intermedios. Verificar que la representación del cliente no cambia la XP otorgada.
 - [ ] **Sortear el botín ordinario.** Comparar con sorteo controlado `ItemDropPer = 70`, `ItemRate = 100`, donde 69 pasa y 70 falla. Probar `1/7 × 1.5 = 3/14`, sin redondeo intermedio, el tope del 100%, pesos de tabla y la posibilidad de no hallar ítem válido. Verificar la compuerta de Zen y el escalado del importe.
 - [ ] **Fijar la resolución por muerte.** Entregar XP una vez por destinatario elegible y sortear botín ordinario una vez por oportunidad elegible. Una repetición de la muerte no vuelve a sortear, incluso si no produjo ítem. Una muerte nueva tras reaparecer puede sortear de nuevo.

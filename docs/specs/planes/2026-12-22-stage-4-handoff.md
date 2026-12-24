@@ -1,13 +1,14 @@
 # Relevo de la etapa 4 · Combate
 
-**Corte del 23 de diciembre de 2026.** En [`main` al integrar #170](https://github.com/GenmuOnline/mu-server/commit/1b08e4e203661c18dc42ff90ba987acc6d747721) están resueltas las tareas 1 a 4 del [plan de combate](2026-12-22-etapa-4-combate.md). [#168](https://github.com/GenmuOnline/mu-server/pull/168) agregó los catálogos y [#170](https://github.com/GenmuOnline/mu-server/pull/170) aplicó los extremos inclusivos y el terreno de OpenMU.
+**Corte del 23 de diciembre de 2026.** [`mu-server` en `832b4f2`](https://github.com/GenmuOnline/mu-server/commit/832b4f2cdbad93345ae41136cbc823b6c7d5d769) incluye las tareas 1 a 13 del [plan de combate](2026-12-22-etapa-4-combate.md#orden-y-alcance). [MUna en `121305c`](https://github.com/GenmuOnline/MUna/commit/121305ca168bb0795b242103dfe579a0f86e763b) incluye la regla de Zen por baúl. Son revisiones de código. La versión instalada en cada mundo se comprueba por separado.
 
 ## Por dónde seguir
 
-1. El [editor y la migración 0010](https://github.com/GenmuOnline/mu-server/pull/174) preceden a la tarea 5. Verificar `just spot-check` además del CI. Los TXT originales sirven para la conversión. El mundo lee la publicación de PostgreSQL al arrancar. Antes de migrar una instalación personalizada, preservar los cambios locales e [importarlos en el editor](../../../tools/spot-editor/README.md).
-2. La tarea 5 coloca los monstruos y envía las altas y bajas. [Las pruebas del mundo](../../../apps/mu-world/tests/behavior/monsters.rs) comprueban la primera publicación, una publicación posterior y la reconexión. Sigue pendiente ver la orientación en pantalla con el cliente.
-3. En la tarea 6, separar el avance de un camino de las decisiones nuevas. Comprobar que una simulación con el mismo dado, reloj y órdenes produce los mismos hechos. Después toca la primera [revisión de tramo](2026-12-22-etapa-4-combate.md#revisiones-por-tramos).
-4. Alinear cada bloque restante con las [correcciones al plan](../evidencia/etapa-4.md#correcciones-al-plan) antes de programarlo. Las líneas de ese índice corresponden a una versión anterior del plan. Buscar por tarea y por regla de evidencia.
+La primera tarea pendiente es la [14, fórmula de XP y medición](2026-12-22-etapa-4-combate.md#14-evaluar-la-fórmula-de-xp-en-muna-y-medirla). Cada baja ya tiene una identidad y conserva sus contribuciones y tasas. Quedan pendientes el cálculo y la entrega de XP, la subida de nivel, el reparto de puntos y el botín de los monstruos. La pérdida de XP al morir el personaje y la posible caída de un ítem de su mochila ya funcionan.
+
+- **Para verificar el mundo actual**, comprobar la publicación de especies y zonas en PostgreSQL, la orientación al nacer y el intervalo entre golpes del Bull Fighter. Las [pruebas del mundo](../../../apps/mu-world/tests/behavior/monsters.rs) cubren el catálogo, la vista inicial y la reconexión. Faltan las [mediciones con el cliente original](../evidencia/etapa-4.md#preguntas-para-la-guía-de-windows).
+- **Para actualizar una instalación personalizada**, conservar las modificaciones antes de la migración 0010 e [importarlas en el editor](../../../tools/spot-editor/README.md). El mundo carga la publicación al arrancar. Los TXT del repack se usan para la conversión. Las tareas 6 a 13 no agregaron migraciones.
+- **Para revisar el plan**, contrastar cada bloque con las [correcciones de la evidencia](../evidencia/etapa-4.md#correcciones-al-plan). Las líneas de ese índice corresponden a una versión anterior. Buscar por tarea y por regla.
 
 Antes de trabajar, leer [AGENTS.md](../../../AGENTS.md) y el [índice](../README.md), y comprobar el estado actual de la rama y los PR. Mantener una tarea por PR y hacer una revisión adversarial antes de presentar cada uno. Solo fusionar por pedido expreso de Emanuel.
 
@@ -24,7 +25,7 @@ La referencia histórica sigue siendo el proceso que atendió la captura C. La [
 - **Entrada.** Las [filas 295 a 303 del repack][filas] tienen 15 altas cada una. La 295 usa −1 (`FF`) y consume 15 sorteos de dirección. Las otras ocho usan −2 (`FE`) y producen 120 orientaciones fijas sin tirar ese dado.
 - **GameServer.** El [lector][lector] acepta el signo. El [cargador][carga] guarda un byte y solo sortea con `FF`. Al [replicar][replica] copia los demás valores. La [instalación][instala] guarda la dirección y el [anuncio][anuncia] la desplaza cuatro bits a la izquierda en un byte. De `FE` queda `E0` en la posición +10 del registro.
 - **MyDll y cliente.** La [conversión][convierte] copia ese byte a +12. El [lector de `main.exe`][cliente] toma los cuatro bits altos y guarda el ángulo. Para el modelo ordinario, `(14 − 1) × 45° = 585°`. Enviar `60` daría `(6 − 1) × 45° = 225°`. Los valores difieren en una vuelta. Según la [selección del modelo][modelos] y su [tabla][tabla], ninguno de los tipos 0, 4, 5, 9, 14, 28, 31 y 32 pasa por el [caso especial de modelo `0x1B5`][especial]. Esta verificación fue estática. No se comprobó el resultado en pantalla.
-- **Prueba propuesta para 5 y 6.** Dar de alta a un Bull Fighter de la fila 300 ante un jugador. Comprobar `E0` en +12. Repetir ante otro observador después de [preparar un camino][camino] y antes del primer paso: debe llevar la dirección del último paso del camino. De (180,127) a (182,128) el recorrido es sudeste y este, así que ese anuncio lleva `30`; tras el primer [paso][paso] lleva `40` y al llegar, `30`. Al preparar el camino, el original arma el byte `Dir` con `0E` (los cuatro bits bajos de `FE`), pero enseguida entrega ese mismo paquete al manejador de movimiento (`004077d0.c:76–85`), que guarda como `Dir` la dirección del último paso (`00424470.c:51`).
+- **Comprobación visual pendiente.** La [prueba del anuncio inicial](../../../apps/mu-world/tests/behavior/monsters.rs#L48) verifica el byte y la [prueba de movimiento](../../../crates/game/tests/monster_wandering.rs#L239) verifica la orientación al elegir el camino. Dar de alta a un Bull Fighter de la fila 300 ante un jugador. Comprobar `E0` en +12. Repetir ante otro observador después de [preparar un camino][camino] y antes del primer paso: debe llevar la dirección del último paso del camino. De (180,127) a (182,128) el recorrido es sudeste y este, así que ese anuncio lleva `30`; tras el primer [paso][paso] lleva `40` y al llegar, `30`. Al preparar el camino, el original arma el byte `Dir` con `0E` (los cuatro bits bajos de `FE`), pero enseguida entrega ese mismo paquete al manejador de movimiento (`004077d0.c:76–85`), que guarda como `Dir` la dirección del último paso (`00424470.c:51`).
 
 ## Comprobaciones del importador
 
@@ -44,7 +45,7 @@ Para interpretar los resultados, distinguir la reconstrucción histórica del cr
 
 - **Nacimiento.** [Sortear dentro del área][limites] con los dos extremos incluidos. En ocho grupos de 15 hay cuatro celdas posibles por grupo. El Elite Bull Fighter tiene 68 por el intervalo de Y entre 94 y 127. Se permiten coincidencias.
 - **Ocupación.** El [caminante][caminante] consulta el [terreno fijo][terreno]. No reservar celdas por actor. Cuando uno se va, los demás conservan sus posiciones y la transitabilidad queda igual.
-- **Fuera de vista.** Al salir el último observador, [pausar las decisiones][pausa]. El [camino activo][pasos] puede terminar y la [reaparición][reaparece] sigue contando. Probar una primera visita tras 60 s sin jugadores y una salida a mitad del recorrido.
+- **Fuera de vista.** Al salir el último observador, [pausar las decisiones][pausa]. El [camino activo][pasos] puede terminar y la [reaparición][reaparece] sigue contando. Las [pruebas de movimiento](../../../crates/game/tests/monster_wandering.rs#L406) cubren la inactividad y la vuelta del observador.
 
 ## Decisiones que siguen abiertas
 
@@ -56,26 +57,35 @@ Para interpretar los resultados, distinguir la reconstrucción histórica del cr
 | 23 · Área | Emanuel pidió por ahora habilidades de área sin tope por blanco. [La tarea 23][area] aún lo exige. Revisar por separado el anuncio previo, los límites de la serie y los blancos repetidos con [la evidencia][evidencia-area]. |
 | 27 · XP de grupo | Emanuel pidió comparar el original con OpenMU. El [plan][decisiones] da por aprobadas reglas que [la evidencia][grupo] deja como propuestas. Confirmar si cuentan los muertos conectados a menos de 10 celdas, qué conserva el desconectado durante 60 s y qué porcentajes y combinaciones de clases se usan. |
 | 33 y 34 · Reputación y guardias | Resolver `PKTIME` (1 en D, 10 en la VM). Los [ocho guardias de tipo 249][guardias] que exige la tarea 34 son de la VM. D no los trae en Lorencia. Decidir cómo incorporarlos o ajustar la prueba. |
-| 35 · Velocidad | La [prueba del plan](2026-12-22-etapa-4-combate.md#35-controlar-velocidad-y-alcance) exige desconectar a la tercera falta. La [propuesta del coordinador](https://github.com/GenmuOnline/mu-server/blob/6178fd0b4c49483f2d993859f0787372089e6057/docs/specs/evidencia/etapa-4.md#L644) conserva la conexión y registra los excesos sostenidos. Definir la respuesta y las tolerancias teniendo en cuenta los clientes de más de 30 FPS. |
+| 35 · Velocidad | [Emanuel eligió](../evidencia/etapa-4.md#control-de-velocidad-del-golpe-básico) observar por defecto y permitir limitar los golpes básicos sin expulsar ni encolar. La [prueba de la tarea 35](2026-12-22-etapa-4-combate.md#35-controlar-velocidad-y-alcance) todavía propone desconectar a la tercera falta. Revisar ese criterio y las tolerancias con clientes de más de 30 FPS antes de implementarlo. |
 | 37 · Paridad | Elegir las versiones de referencia y las diferencias admitidas. Separar un banco histórico de otro jugable sigue siendo [una propuesta](../evidencia/etapa-4.md#propuestas-del-coordinador). |
 
 ## Qué está integrado y qué queda por alinear
 
-El [plan aprobado](2026-12-22-etapa-4-combate.md#decisiones) incluye PvP, penalidades por muerte, datos convertidos, bonos fijos de VIP e invocaciones de la elfa. El duelo queda para otra etapa. Al actualizar el plan, distinguir lo pedido por Emanuel, el comportamiento observado y las propuestas de implementación.
+Los [bloques A a C](2026-12-22-etapa-4-combate.md#orden-y-alcance) cubren la referencia histórica, los monstruos y el combate básico. El orden de integración puso la tarea 9 antes de la 8 para que un golpe pendiente quede ligado a una vida concreta y no alcance al monstruo que la reemplaza.
 
-En `6178fd0` siguen sin marcar las diez casillas del [bloque A](2026-12-22-etapa-4-combate.md#a-referencia-y-base), aunque los PR de las tareas 1 a 3 ya se integraron. Al actualizar el plan, contrastar cada casilla con la evidencia y las pruebas antes de marcarla. La [prueba del dado](../../../apps/mu-world/src/dice.rs#L49-L60), por ejemplo, incluye también 100 caras. La repetición de la simulación sigue prevista para la tarea 6.
-
-| Ya integrado en `6178fd0` | Resultado |
+| PR integrados | Resultado comprobable |
 |---|---|
 | [#158][pr158] y [#163][pr163] | Tarea 1. Evidencia, reglas y discrepancias con el plan. |
 | [#157][pr157], [#160][pr160] y [#162][pr162] | Tarea 2. La simulación recibe el azar como dato. Las pruebas controlan las dependencias y los errores al obtener la semilla. |
 | [#159][pr159] y [#164][pr164] | Tarea 3. Perfil de juego, tasas, control de plazos y diagnóstico de errores. En el [perfil inicial](../../../generations/season-1/profiles/repack-1.02i.toml) rigen XP ×1000, umbral común 30 y Zen ×2500 independiente. Con `ItemRate = 130` pasan 30 de 130. |
-| [#161][pr161] y [#165][pr165] | El plan suma 15a y 15b para preparar y recargar las reglas, y actualiza las tareas 4 a 6. En ese corte aún faltaba implementarlas. |
+| [#161][pr161] y [#165][pr165] | El plan incorpora 15a y 15b para preparar y recargar reglas. Su implementación sigue pendiente. |
 | [#167][pr167] | Cada lanzamiento de prueba de `mu-world` reserva su propio directorio. |
+| [#168](https://github.com/GenmuOnline/mu-server/pull/168) y [#170](https://github.com/GenmuOnline/mu-server/pull/170) | Tarea 4. Catálogos del repack, áreas inclusivas y terreno fijo. |
+| [#174](https://github.com/GenmuOnline/mu-server/pull/174) y [#175](https://github.com/GenmuOnline/mu-server/pull/175) | Editor visual, publicación en PostgreSQL y tarea 5. Los monstruos entran y salen de la vista del jugador. |
+| [#176](https://github.com/GenmuOnline/mu-server/pull/176) | Tarea 6. Deambulación y caminos reproducibles con [los mismos sorteos, reloj y órdenes](../../../crates/game/tests/monster_wandering.rs#L332). |
+| [#177](https://github.com/GenmuOnline/mu-server/pull/177) | Tarea 7. Atributos de combate por clase, estadísticas y equipo. |
+| [#178](https://github.com/GenmuOnline/mu-server/pull/178) | Tarea 9. [Una muerte por vida](../../../crates/game/tests/monster_kills.rs), registro de daño y reaparición. |
+| [#179](https://github.com/GenmuOnline/mu-server/pull/179) | Tarea 8. Golpe básico, alcance y [cadencia](../../../crates/game/tests/attack_speed.rs). El perfil inicial conserva dos golpes y registra los excesos. |
+| [#180](https://github.com/GenmuOnline/mu-server/pull/180) | Tarea 10. [Persecución, reacción y ataques](../../../crates/game/tests/monster_combat.rs). Con vista 5, el monstruo considera a quien está a distancia 4 y excluye a quien está a 5. |
+| [#181](https://github.com/GenmuOnline/mu-server/pull/181) | Tarea 11. Recuperación de vida, maná y AG, consumo de pociones y munición. Las [tiendas](../../../generations/season-1/content/shops.toml) incluyen 36 ofertas de Amy, Lumen y Eo. En Lorencia, Lumen está en (123, 133) porque el terreno bloquea (123, 135). |
+| [MUna #18](https://github.com/GenmuOnline/MUna/pull/18) y [#182](https://github.com/GenmuOnline/mu-server/pull/182) | Tarea 12. Muerte y regreso a zona segura. El [perfil de muerte](../perdida-de-zen.md) protege los baúles de forma predeterminada. Luau puede distribuir pérdidas entre la mochila y los baúles disponibles. |
+| [#183](https://github.com/GenmuOnline/mu-server/pull/183) | Tarea 13. [Desgaste](../../../crates/game/tests/durability.rs) y [reparación](../../../apps/mu-world/tests/behavior/repair.rs) con cobro de Zen. |
 
-Revisar el resto en PR separados por bloque, con la fila de evidencia que respalda cada cambio. Empezar por C (7–13), después D y E (14–19, incluidas 15a y 15b), F (20–25), G y H (26–34) e I (35–37). Estos casos orientan las primeras correcciones.
+**Límites comprobados.** Con puntería 42 y esquive 6, [F21 y F22][golpe] usan `(2 × r) % 42`. El dado bruto 2 falla y 3 acierta. Para daños a partir de 4096, el [paquete de daño](../../../protocols/custom-1.02.09/game/attack-result.toml) conserva 16 bits y separa el tipo de golpe. Esa [diferencia](../../differences.md) afecta solo al aviso y queda pendiente de confirmación con el cliente y con Emanuel. Si falla la regla de muerte se aplican los importes del TOML. Si falta confirmar un cobro, [se consulta el recibo](../perdida-de-zen.md#si-postgresql-no-confirma-el-cobro) antes de permitir la reaparición.
 
-- **C.** Con puntería 42 y esquive 6, [F21 y F22][golpe] usan `(2 × r) % 42`. El dado bruto 2 falla y 3 acierta. Los dados 5 y 6 aciertan ambos. Para vista 5, F05 elige a distancia 4 y excluye 5. En desgaste conservar la transición explícita `250 → 251 → 252 → 253 → 254 → 255 → 0`.
+## Puntos para los bloques pendientes
+
 - **15a.** Conservar las dos validaciones de plazos del botín. Validar [cada plazo declarado](../../../crates/content/src/profile/loot.rs#L277-L313) contra el reloj y exigir una vida positiva, incluso si otra capa la reemplaza. [Al resolver las capas](../../../crates/content/src/profile/loot.rs#L328-L341) se compara la prioridad con la vida y el acceso efectivos. Probar un perfil de grupo con 30 s de prioridad y 20 s de vida. Si el mundo eleva la vida a 60 s, debe aceptarse el resultado de 30/60 s. Si el perfil declara [vida de 0 s](../../../apps/mu-world/src/config/startup_tests/game_profile/loot.rs#L135-L142), debe rechazarse aunque el mundo la reemplace.
 - **15b.** Precisar a qué cambios se refiere [«retener todo»][reinicio] antes de implementar `reload`. En los [ejemplos del plan][recargas], cambiar el límite de conexiones por dirección permite aplicar la nueva tasa de XP y deja el límite para el reinicio. Si cambia un modo de `/move`, tanto el modo como la tasa de XP esperan al reinicio. Distinguir ambos casos del rechazo por un alias en conflicto con el baúl. Comprobar en cada caso la tasa y la fórmula vigentes y el aviso que recibe el operador.
 - **17 y 18.** La [validación de ítems](../../../crates/game/src/items.rs#L331-L338) distingue grupo, número y nivel. [Tres anillos](../../../generations/season-1/content/items.toml#L116-L138) comparten el par (13,20). Revisar la unicidad de la tarea 17. En 18 separar el umbral de referencia 70 del [umbral de ensayo 40](stage-4-monster-rewards.md#recarga-de-tasas) y corregir la prueba de opciones comunes según [F80][opciones]. Primero se sortea habilidad (`< 6`) y después suerte (`< 4`).
@@ -83,7 +93,9 @@ Revisar el resto en PR separados por bloque, con la fila de evidencia que respal
 
 ## Controles y fallos intermitentes
 
-El [CI de `main` en `6178fd0`][ci] pasó, incluidos el saludo de `mu-login` y las pruebas de `mu-world` sin ofuscación. Comprobar el CI del PR y la ejecución posterior en `main` por separado. En la máquina compartida conviene correr una sola verificación completa a la vez y registrar los fallos aunque pasen al repetir.
+Comprobar el CI de cada PR y el de `main` por separado. Las suites locales del bloque C pasaron con y sin ofuscación. En la tarea 11 se aislaron los pulsos automáticos de maná y AG en [pruebas que esperan otros paquetes](../../../apps/mu-world/tests/shared/delayed-resources.toml). En la tarea 13, una renovación de registro devolvió `Replaced` en lugar de `Renewed`. La misma prueba pasó al repetirla en serie. La causa no está confirmada.
+
+El [CI de `main` en `832b4f2`][ci] pasó, incluidos el saludo de `mu-login` y las pruebas de `mu-world` sin ofuscación. En la máquina compartida conviene correr una sola verificación completa a la vez y registrar los fallos aunque pasen al repetir.
 
 - **Mundos de prueba.** [El lanzador](../../../apps/mu-world/tests/behavior/program.rs#L57-L112) resuelve la colisión de directorios con la misma etiqueta. Queda sin determinar la causa del vencimiento aislado de `trade::a_full_receiving_backpack_rejects_trade_without_moving_items`. Si se repite, recoger la salida del hijo y los tiempos de escucha y anuncio. La [elección del puerto](../../../apps/mu-world/tests/behavior/support.rs#L12-L17) no garantiza que siga libre al arrancar.
 - **Saludo de login.** En `fcd369b`, [el primer intento][fallo] venció leyendo el saludo antes de elegir un mundo lleno. [El reintento][reintento] pasó en el mismo commit. Registrar los tiempos de [preparación y comienzo del servicio](../../../apps/mu-login/src/program.rs#L81-L146) si se repite. No se estableció la causa.
@@ -118,7 +130,7 @@ El [CI de `main` en `6178fd0`][ci] pasó, incluidos el saludo de `mu-login` y la
 [guardias]: https://github.com/GenmuOnline/mu-server/blob/6178fd0b4c49483f2d993859f0787372089e6057/docs/specs/evidencia/etapa-4.md#L643
 [golpe]: https://github.com/GenmuOnline/mu-server/blob/6178fd0b4c49483f2d993859f0787372089e6057/docs/specs/evidencia/etapa-4.md#L281-L282
 [opciones]: https://github.com/GenmuOnline/mu-server/blob/6178fd0b4c49483f2d993859f0787372089e6057/docs/specs/evidencia/etapa-4.md#L408
-[ci]: https://github.com/GenmuOnline/mu-server/actions/runs/51181874664
+[ci]: https://github.com/GenmuOnline/mu-server/actions/runs/51352900253
 [fallo]: https://github.com/GenmuOnline/mu-server/actions/runs/51137802837/job/157925287696#step:14:29
 [reintento]: https://github.com/GenmuOnline/mu-server/actions/runs/51137802837/job/157934904639#step:14:15
 [pr157]: https://github.com/GenmuOnline/mu-server/pull/157

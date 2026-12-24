@@ -1,6 +1,8 @@
 # Documentos del servidor
 
-**Etapa 3 en cierre.** El guardado, los ítems, el piso, la interacción con NPC, las tiendas, el baúl y el comercio ya están en `main`. El [plan](planes/2026-12-17-etapa-3-items-y-guardado.md) lista lo que falta para cerrarla. Siguen pendientes las pruebas con dos clientes originales de la [etapa 2](evidencia/etapa-2-windows.md) y la [etapa 3](evidencia/etapa-3-windows.md).
+**Etapa 4 en curso.** Las tareas 1 a 13 del [plan de combate](planes/2026-12-22-etapa-4-combate.md#orden-y-alcance) están en `main`. Los monstruos de Lorencia y Noria aparecen, deambulan, persiguen, atacan y reaparecen. El personaje puede defenderse con el golpe básico, curarse, morir, volver a la zona segura y reparar el equipo. El [relevo](planes/2026-12-22-stage-4-handoff.md) identifica los PR y las comprobaciones pendientes. El bloque de progreso empieza en la tarea 14. Las bajas aún no otorgan XP ni generan botín.
+
+El [cierre de la etapa 3](planes/2026-12-17-etapa-3-items-y-guardado.md#e-cierre) sigue pendiente. Quedan comprobaciones de la matriz de fallas y las pruebas con dos clientes originales de las etapas [2](evidencia/etapa-2-windows.md) y [3](evidencia/etapa-3-windows.md).
 
 ## Empezar por acá
 1. [Diseño](2026-12-15-servidor-rust-design.md): qué se hace y cómo. Dice quién decidió cada cosa.
@@ -11,11 +13,14 @@
 6. [Etapa 2: entrar y caminar](planes/2026-12-16-etapa-2-entrar-y-caminar.md): plan aprobado el 2026-12-16.
 7. [Etapa 3 · Ítems y guardado](planes/2026-12-17-etapa-3-items-y-guardado.md) y [primeras referencias de 1.02i](evidencia/etapa-3.md).
 8. [Actualización y diagnóstico del listado](planes/2026-12-18-listado.md).
-9. [Etapa 4 · Combate](planes/2026-12-22-etapa-4-combate.md): plan aprobado el 2026-12-22. Las tareas 1 a 3 reúnen la [evidencia del combate](evidencia/etapa-4.md) ([#158](https://github.com/GenmuOnline/mu-server/pull/158)), el dado que recibe la simulación ([#157](https://github.com/GenmuOnline/mu-server/pull/157)) y el perfil de juego con las tasas de [recompensas](planes/stage-4-monster-rewards.md) y los plazos del [botín](planes/botin-de-monstruos.md) ([#159](https://github.com/GenmuOnline/mu-server/pull/159)). La tarea 4 integró los [catálogos del repack](https://github.com/GenmuOnline/mu-server/pull/168) y las [áreas inclusivas](https://github.com/GenmuOnline/mu-server/pull/170). La tarea 5 usa la publicación del [editor en PostgreSQL](https://github.com/GenmuOnline/mu-server/pull/174) para ubicar los monstruos y mostrarlos al entrar en la vista. El [relevo de la etapa](planes/2026-12-22-stage-4-handoff.md) reúne las decisiones sobre el repack, la orientación y el criterio de OpenMU, las pruebas de carga y las decisiones pendientes. El [editor visual](planes/2026-12-23-editor-de-zonas.md) publica las especies y las zonas por versión en PostgreSQL.
+9. [Etapa 4 · Combate](planes/2026-12-22-etapa-4-combate.md) y [relevo de la etapa](planes/2026-12-22-stage-4-handoff.md).
+   - Las tareas 1 a 3 reúnen la [evidencia del 1.02i](evidencia/etapa-4.md), el azar y los perfiles con las tasas de [recompensas](planes/stage-4-monster-rewards.md) y los plazos del [botín](planes/botin-de-monstruos.md).
+   - Las tareas 4 a 6 cubren los catálogos, las apariciones, la visibilidad y el movimiento. El [editor visual](planes/2026-12-23-editor-de-zonas.md) publica especies y zonas por versión en PostgreSQL.
+   - Las tareas 7 a 13 cubren [combate y supervivencia](planes/2026-12-22-etapa-4-combate.md#c-pelear), incluida la [pérdida de Zen al morir](perdida-de-zen.md).
 
 ## Prioridades
 
-- **[MUna](muna.md).** El motor vive en su propio repositorio. `mu-world` ya lo usa para `/move` y S1 integró la preparación de entregas en memoria. El [plan](planes/2026-12-18-muna.md) sigue con los módulos de kits, el reset por mundo y los contratos posteriores.
+- **[MUna](muna.md).** `mu-world` lo usa para viajes, [comisiones de retiro](comision-de-baul.md) y [pérdida de Zen al morir](perdida-de-zen.md). S1 integró la preparación de entregas en memoria. El [plan de MUna](planes/2026-12-18-muna.md) mantiene pendientes la carga de kits por mundo, la recarga y el reset.
 - **[Backlog de generaciones](backlog.md).** Temporadas originales de Webzen y mundos personalizados que combinan contenido de distintas temporadas, con [extensiones para un cliente propio](backlog.md#cliente-propio-con-extensiones-dentro-de-una-generación).
 
 ## Por tema
