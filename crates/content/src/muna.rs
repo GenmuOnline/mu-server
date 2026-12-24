@@ -59,9 +59,9 @@ impl MunaSection {
     pub(crate) fn read(self, source: &Source) -> Result<MunaSettings, ContentError> {
         let line = |offset| line_at(source.text.as_bytes(), offset);
         let maximum = self.limits.modules.get();
-        if self.modules.get_ref().len() > maximum {
+        if let Some(excess) = self.modules.get_ref().get(maximum) {
             let reason = format!("muna.modules has more than muna.limits.modules ({maximum})");
-            return Err(source.wrong(&self.modules, reason));
+            return Err(source.wrong(excess, reason));
         }
         let mut seen = BTreeMap::new();
         let modules = self

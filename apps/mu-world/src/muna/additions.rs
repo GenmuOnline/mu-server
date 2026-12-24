@@ -8,14 +8,16 @@ use game::ClassKey;
 use game::items::{ItemKey, OptionKind};
 use muna::{Catalog, ItemDefinition, Module, StarterGrant};
 
+use crate::luau_module::FileId;
+
 use super::{Exhausted, ModuleProblem, MunaError, bindings};
 
 /// One selected module, compiled, with the source file its requests point back to.
 pub(super) struct Loaded<'a> {
     pub(super) name: &'a str,
     pub(super) declared_at: usize,
-    /// The file that was read, with links resolved.
-    pub(super) source: PathBuf,
+    /// The same for every name of the file that was read.
+    pub(super) identity: FileId,
     /// The path the settings name, as diagnostics show it.
     pub(super) file: PathBuf,
     pub(super) module: Module,

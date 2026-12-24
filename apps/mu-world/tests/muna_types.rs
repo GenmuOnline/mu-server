@@ -44,6 +44,22 @@ fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
 const SETTINGS: &str = "[muna]\napi = 1\nmodules = ['broken']\n[muna.limits]\nmodules = 1\n\
     source_bytes = 1024\nmemory_bytes = 4194304\ntimeout_ms = 500\nadditions_per_class = 1\n";
 
+const OPTIONS: &str = "export type StarterOptions = {
+    skill: number?,
+    luck: number?,
+    additional: number?,
+    excellent: number?,
+    wing_special: number?,
+}";
+
+const SETTINGS_FIELDS: &str = "export type StarterSettings = {
+    level: number?,
+    durability: number?,
+    options: StarterOptions?,
+    count: number?,
+    slot: number?,
+}";
+
 /// Runs the program without a database address, so it cannot be opening one.
 fn types(scratch: &Scratch, generation: &Path) -> io::Result<Output> {
     types_with(scratch, generation, SETTINGS)
@@ -83,8 +99,10 @@ fn muna_types_follow_the_generation() {
         "read dark_lord: CharacterClass",
         "read ring_of_warrior_40: ItemDefinition",
         "read ring_of_warrior_80: ItemDefinition",
-        "required_strength",
-        "StarterOptions",
+        "read required_strength: (self: ItemDefinition, level: number) -> number,",
+        "read add: (self: StarterKit, item: ItemDefinition, settings: StarterSettings?) -> (),",
+        OPTIONS,
+        SETTINGS_FIELDS,
         "on_starter",
     ] {
         assert!(declarations.contains(expected), "{expected}: {declarations}");
