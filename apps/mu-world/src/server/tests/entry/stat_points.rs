@@ -125,13 +125,126 @@ async fn a_point_does_not_overtake_a_wear_save_of_unknown_outcome(pool: PgPool) 
     stop(client, server, simulation).await
 }
 
+#[sqlx::test]
+async fn a_point_adopts_the_revision_of_a_wear_save_that_committed_and_lost_its_answer(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.database.acquire_seconds = 2.try_into()?;
+    let (server, simulation, address, _) = start_with_config(pool.clone(), 65_536, config).await?;
+    let mut client = knight_with_points(&pool, address, 28, 3).await?;
+    let durability = weapon_durability(&pool).await?;
+    // The wear commits, but its answer comes after the database deadline.
+    sqlx::raw_sql(
+        "CREATE FUNCTION slow_wear() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN PERFORM pg_sleep(5); RETURN NULL; END $$;
+         CREATE CONSTRAINT TRIGGER slow_wear AFTER UPDATE OF durability ON items DEFERRABLE INITIALLY DEFERRED
+             FOR EACH ROW WHEN (OLD.durability IS DISTINCT FROM NEW.durability) EXECUTE FUNCTION slow_wear();",
+    )
+    .execute(&pool)
+    .await?;
+    server.presence.wear_weapon_for_test().await;
+
+    spend(&mut client, STRENGTH).await?;
+    timeout(WAIT, async {
+        while weapon_durability(&pool).await? != durability - 1 {
+            sleep(Duration::from_millis(50)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await??;
+
+    spend(&mut client, STRENGTH).await?;
+    wait_for_row(&pool, (30, 25, 1)).await?;
+    assert_eq!(
+        weapon_durability(&pool).await?,
+        durability - 1,
+        "the wear is taken once"
+    );
+    let answer = spend(&mut client, STRENGTH).await?;
+    assert_eq!(answer.last().map(|packet| packet[4]), Some(0x10), "the session goes on");
+    wait_for_row(&pool, (31, 25, 0)).await?;
+    stop(client, server, simulation).await
+}
+
+#[sqlx::test]
+async fn a_point_requested_after_the_selection_was_lost_is_refused(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.registry.renew_seconds = 1.try_into()?;
+    let (server, simulation, address, _) = start_with_config(pool.clone(), 65_536, config).await?;
+    let mut client = knight(&pool, address, 28).await?;
+    let (locked, is_locked) = oneshot::channel();
+    let (disowned, is_disowned) = oneshot::channel();
+    let (release, released) = oneshot::channel();
+    let presence = server.presence.clone();
+    let holding = tokio::spawn(async move { presence.hold_ownership_for_test((locked, disowned), released).await });
+    is_locked.await?;
+    sqlx::query("UPDATE account_sessions SET character_id = NULL")
+        .execute(&pool)
+        .await?;
+
+    let first = spend(&mut client, STRENGTH).await?;
+    timeout(WAIT, is_disowned).await??;
+    let second = spend(&mut client, STRENGTH).await?;
+
+    assert_eq!(first.last().map(|packet| packet[4]), Some(0x10));
+    assert_eq!(second, [[0xc1, 10, 0xf3, 6, 0, 0, 0, 0, 0, 0]]);
+    let _ = release.send(());
+    holding.await?;
+    timeout(WAIT, async {
+        while client.next().await?.is_some() {}
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })
+    .await??;
+    wait_for_row(&pool, (28, 25, 2)).await?;
+    stop(client, server, simulation).await
+}
+
+#[sqlx::test]
+async fn a_point_spent_across_a_token_relay_is_saved_under_the_current_token(pool: PgPool) -> TestResult {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut client = knight_with_points(&pool, address, 28, 3).await?;
+    server.presence.relay_token_for_test().await?;
+
+    assert_eq!(
+        spend(&mut client, STRENGTH).await?.last().map(|packet| packet[4]),
+        Some(0x10)
+    );
+    wait_for_row(&pool, (29, 25, 2)).await?;
+    wait_until_owned(&server).await?;
+    assert_eq!(
+        spend(&mut client, STRENGTH).await?.last().map(|packet| packet[4]),
+        Some(0x10)
+    );
+    wait_for_row(&pool, (30, 25, 1)).await?;
+    wait_until_owned(&server).await?;
+
+    let last = spend(&mut client, STRENGTH).await?;
+    assert_eq!(last.last().map(|packet| packet[4]), Some(0x10), "the session goes on");
+    wait_for_row(&pool, (31, 25, 0)).await?;
+    stop(client, server, simulation).await
+}
+
+async fn wait_until_owned(server: &Server) -> TestResult {
+    timeout(WAIT, async {
+        while server.presence.spending_is_disowned_for_test().await {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
 /// A level 1 knight with an axe in hand, the given strength and two free points.
 async fn knight(pool: &PgPool, address: SocketAddr, strength: i32) -> TestResult<Wire> {
+    knight_with_points(pool, address, strength, 2).await
+}
+
+async fn knight_with_points(pool: &PgPool, address: SocketAddr, strength: i32, free: i32) -> TestResult<Wire> {
     let mut client = login(address, "Player", 1).await;
     send(&mut client, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
     assert_eq!(&receive(&mut client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
-    sqlx::query("UPDATE characters SET strength = $1, unspent_stat_points = 2 WHERE name = 'Knight'")
+    sqlx::query("UPDATE characters SET strength = $1, unspent_stat_points = $2 WHERE name = 'Knight'")
         .bind(strength)
+        .bind(free)
         .execute(pool)
         .await?;
     select_knight(&mut client).await?;
