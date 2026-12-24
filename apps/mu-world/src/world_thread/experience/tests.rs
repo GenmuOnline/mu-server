@@ -5,20 +5,24 @@ use std::time::{Duration, Instant};
 
 use game::{
     Arrival, AttackReachRules, AttackSpeedMode, AttackSpeedRules, Attribute, Cell, ClassKey, CombatAttributes,
-    CountedHands, Dice, Direction, ExperienceWaiting, Fact, LevelPoints, MapNumber, MapRules, MonsterKind, PlayerId,
-    PointTier, ProgressionRules, ShareMode, Spawn, SpawnFacing, Strike, Terrain, WeaponReach, World,
+    CountedHands, Dice, Direction, ExperienceWaiting, Fact, KillRates, LevelPoints, MapNumber, MapRules, MonsterKind,
+    PlayerId, PointTier, ProgressionRules, ShareMode, Spawn, SpawnFacing, Strike, Terrain, WeaponReach, World,
 };
 use protocol::TextEncoding;
 use tokio::sync::{mpsc, oneshot};
 
 use super::{Experience, ExperienceStats, Step, kills_in};
+use crate::characters::classes::Classes;
 use crate::combat::PlayerCombat;
 use crate::config::MonsterExperienceLimits;
 use crate::dice::SystemDice;
 use crate::luau_module::captured_warnings::capture;
 use crate::monster_experience::tests::{custom, endless, season_one};
 use crate::monster_experience::{Job, MonsterExperienceRule, Reply};
+use crate::revision::{GameRevision, Published};
+use crate::vault_fee::VaultFees;
 use crate::world_thread::movement::Movement;
+use crate::world_thread::reload::Publication;
 use crate::world_thread::{
     Attachment, AttackRequest, AttackRules, Client, Features, Simulation, Swing, ToWorld, VisibleIndex, WorldHandle,
     WorldLimits, simulation, snapshot::SaveSnapshot,
@@ -543,6 +547,51 @@ fn a_reply_that_reaches_the_world_after_its_deadline_counts_one_expiry() {
     );
     let expired = facts.iter().filter(|fact| matches!(fact, Fact::ExperienceExpired(_)));
     assert_eq!(expired.count(), 1);
+}
+
+fn paying(name: &str, experience: u32) -> MonsterExperienceRule {
+    let body = format!(
+        "local member = kill.contributions[1]
+         return {{ shares = {{ {{ recipient = member.recipient, base_experience = {experience} }} }} }}"
+    );
+    custom(name, &body, &budget(1)).expect("a valid rule")
+}
+
+#[test]
+fn a_publication_keeps_the_rule_and_rates_of_the_deaths_before_it() {
+    let (mut arena, mut worker) = held(paying("before", 24), 2);
+    let published = Published::new(revision(1, 1.0, paying("first", 24)));
+    arena.kill(1, 1_000);
+
+    arena.sim.publication = Some(Publication {
+        base: 1,
+        candidate: Arc::new(revision(2, 2.0, paying("after", 30))),
+        published: Arc::clone(&published),
+        decision: Arc::default(),
+        done: oneshot::channel().0,
+    });
+    arena.kill(2, 1_050);
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(1_100);
+    assert_eq!(experience_of(&arena, arena.hero), Some(24));
+
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(1_150);
+    assert_eq!(experience_of(&arena, arena.hero), Some(24 + 60));
+}
+
+fn revision(number: u64, rate: f64, rule: MonsterExperienceRule) -> GameRevision {
+    GameRevision {
+        number,
+        rates: KillRates::new(rate, 1.0, 1.0).expect("finite rates"),
+        sources: Vec::new(),
+        classes: Classes::from(&[][..]),
+        moves: None,
+        vault_fees: VaultFees::Default,
+        experience: Arc::new(rule),
+    }
 }
 
 #[test]

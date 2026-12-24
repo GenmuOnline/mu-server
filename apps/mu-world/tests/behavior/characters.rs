@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use protocol::Packet;
@@ -721,13 +721,13 @@ impl Generation {
         fs::write(classes, updated).unwrap();
     }
 
-    fn add_module(&self, name: &str, source: &str) {
+    pub(super) fn add_module(&self, name: &str, source: &str) {
         fs::create_dir_all(self.0.join("scripts")).unwrap();
         self.write(&format!("scripts/{name}.luau"), source);
     }
 
-    pub(super) fn path(&self, file: &str) -> PathBuf {
-        self.0.join(file)
+    pub(super) fn path(&self) -> &Path {
+        &self.0
     }
 
     pub(super) fn write(&self, file: &str, text: &str) {

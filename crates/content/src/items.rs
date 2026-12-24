@@ -8,6 +8,7 @@ use game::items::{
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::Reader;
 use crate::{ClassData, ContentError, Source};
 
 const INVENTORY_EDGE: u8 = 8;
@@ -101,11 +102,12 @@ struct WeaponRecord {
 }
 
 pub(crate) fn load(
+    files: &mut Reader,
     path: &Path,
     classes: &[ClassData],
     previous: Option<&ItemCatalog>,
 ) -> Result<ItemCatalog, ContentError> {
-    let source = Source::open(path.to_owned())?;
+    let source = files.open(path.to_owned())?;
     let file: ItemFile = source.parse()?;
     let mut catalog = ItemCatalog::new(DurabilityRules {
         normal_bonus: file.durability.normal_bonus,

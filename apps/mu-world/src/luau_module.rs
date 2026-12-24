@@ -1,5 +1,6 @@
 //! Reading a world's Luau rule and giving each run its budget.
 
+use std::cell::RefCell;
 use std::fs::File;
 use std::io::{self, Read};
 use std::num::NonZeroUsize;
@@ -54,17 +55,13 @@ pub enum SourceError {
 /// A module file that passed the boundary and is still to be read.
 #[derive(Debug)]
 pub(crate) struct Opened {
+    /// The path asked for, before links are resolved.
+    pub(crate) configured: PathBuf,
     handle: File,
     /// Where the open file really is.
     pub(crate) file: PathBuf,
     /// The same for every name of one file.
     pub(crate) identity: FileId,
-}
-
-impl Opened {
-    pub(crate) fn read(&self, maximum: usize) -> Result<String, SourceError> {
-        read_bounded(&self.handle, maximum)
-    }
 }
 
 #[cfg(unix)]
@@ -90,12 +87,14 @@ fn identity(_handle: &File, file: &Path) -> io::Result<FileId> {
 /// The only folder a world's modules may come from.
 pub(crate) struct Scripts {
     generation: PathBuf,
+    reads: RefCell<Vec<(PathBuf, String)>>,
 }
 
 impl Scripts {
     pub(crate) fn of(generation: &Path) -> Self {
         Self {
             generation: generation.to_owned(),
+            reads: RefCell::default(),
         }
     }
 
@@ -104,7 +103,14 @@ impl Scripts {
     }
 
     pub(crate) fn read(&self, path: &Path, maximum: usize) -> Result<String, SourceError> {
-        self.open(path)?.read(maximum)
+        self.read_opened(&self.open(path)?, maximum)
+    }
+
+    /// Every text taken is kept, so a reload can tell whether a module changed.
+    pub(crate) fn read_opened(&self, opened: &Opened, maximum: usize) -> Result<String, SourceError> {
+        let text = read_bounded(&opened.handle, maximum)?;
+        self.reads.borrow_mut().push((opened.configured.clone(), text.clone()));
+        Ok(text)
     }
 
     pub(crate) fn open(&self, path: &Path) -> Result<Opened, SourceError> {
@@ -122,7 +128,17 @@ impl Scripts {
             return Err(outside());
         }
         let identity = identity(&handle, &file)?;
-        Ok(Opened { handle, file, identity })
+        Ok(Opened {
+            configured: path.to_owned(),
+            handle,
+            file,
+            identity,
+        })
+    }
+
+    /// Each module's configured path and text, in the order they were read.
+    pub(crate) fn into_reads(self) -> Vec<(PathBuf, String)> {
+        self.reads.into_inner()
     }
 }
 

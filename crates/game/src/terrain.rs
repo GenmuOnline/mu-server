@@ -5,7 +5,7 @@ const HIGHEST_CROSSABLE: u8 = SAFE;
 const WALL_OR_WATER: u8 = 0x04 | 0x08;
 
 /// The fixed terrain attributes for one map.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Terrain {
     cells: Box<[u8; 65_536]>,
 }
