@@ -7,6 +7,7 @@ use runtime::Outbox;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::attack::{self, Actor, AttackRequest, Swing};
+use super::teleport::Jump;
 use super::{ToWorld, WorldGone};
 
 struct Available {
@@ -19,6 +20,7 @@ pub(super) enum Movement {
     Walk(Path),
     Turn(Direction),
     Attack(Swing),
+    Teleport(Jump),
 }
 
 /// A movement request occupies a slot until the world takes it for a turn.
@@ -58,6 +60,7 @@ impl MovementSlots {
         if matches!(message,
             ToWorld::WalkFrom { player_index, .. }
             | ToWorld::TurnFrom { player_index, .. }
+            | ToWorld::Teleport { player_index, .. }
             | ToWorld::Attack(AttackRequest { player_index, .. })
             if player_index != available.index)
         {
@@ -113,6 +116,8 @@ pub(super) fn apply(world: &mut World, actor: Actor<'_>, movement: Movement, fac
             attack::resolve(world, actor, swing, facts);
             false
         }
+        // A jump needs the whole simulation; the turn takes it out before this.
+        Movement::Teleport(_) => false,
     }
 }
 

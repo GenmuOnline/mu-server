@@ -376,12 +376,10 @@ impl GameSession {
     async fn game_message(&mut self, packet: &Packet) -> Flow {
         let discard_bad_chat =
             packet.kind() == Kind::C1 && packet.code() == 0x00 && matches!(self.state, State::LoggedIn(_, _, Some(_)));
-        // The teleport request stays ignored, well formed or not, until the world answers it.
-        let unwired = packet.code() == 0x1C;
         match game::read(packet, self.services.encoding) {
             Ok(Some(message)) if !self.exit.in_flight(&message) => self.dispatch_game_message(message).await,
             Ok(_) => Flow::Ignore,
-            Err(_) if discard_bad_chat || unwired => Flow::Ignore,
+            Err(_) if discard_bad_chat => Flow::Ignore,
             Err(_) => Flow::Close(CloseReason::BadPacket),
         }
     }
@@ -416,7 +414,7 @@ impl GameSession {
             ClientMessage::QuestStateRequest(_) => self.quest_state(),
 
             ClientMessage::PingReply(_) => self.ping_reply(),
-            ClientMessage::Teleport(_) => Flow::Ignore,
+            ClientMessage::Teleport(request) => self.teleport(&request),
             _ => Flow::Close(CloseReason::BadPacket),
         }
     }
@@ -428,6 +426,21 @@ impl GameSession {
             ClientMessage::Attack(request) => self.attack(request).await,
             _ => Flow::Ignore,
         }
+    }
+
+    fn teleport(&self, request: &game::Teleport) -> Flow {
+        // A gate request waits for a gate table; only the skill, gate 0, is answered.
+        if request.gate != 0 {
+            return Flow::Ignore;
+        }
+        let (State::LoggedIn(_, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        let to = ::game::Cell {
+            x: request.x,
+            y: request.y,
+        };
+        self.services.game.playing.teleport(playing, slot.index(), to)
     }
 
     async fn trade_message(&self, message: ClientMessage) -> Flow {

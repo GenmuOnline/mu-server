@@ -234,6 +234,29 @@ impl PlayerCombat {
         }
     }
 
+    /// Whether the character lists the skill and can pay one use of it.
+    pub(crate) fn can_use(&self, number: u8, mana: u16, ag: u16) -> bool {
+        let vitals = self.vitals();
+        self.skills.listed().iter().any(|place| place.number == number)
+            && vitals.mana >= Amount::from_units(mana.into())
+            && vitals.ag >= Amount::from_units(ag.into())
+    }
+
+    /// Takes the cost of one use and tells what is left.
+    pub(crate) fn pay(&mut self, mana: u16, ag: u16) -> Result<Packet, WriteError> {
+        let mut vitals = self.vitals();
+        vitals.mana = Amount::from_single(vitals.mana.to_single() - f32::from(mana));
+        vitals.ag = Amount::from_single(vitals.ag.to_single() - f32::from(ag));
+        self.put(vitals);
+        let shown = Shown::of(self);
+        Mana {
+            kind: CURRENT,
+            mana: shown.mana,
+            ag: shown.ag,
+        }
+        .write()
+    }
+
     fn vitals(&self) -> Vitals {
         match &self.resources {
             Resources::Still(vitals) => *vitals,
