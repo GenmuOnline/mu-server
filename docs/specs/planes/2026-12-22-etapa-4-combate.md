@@ -494,6 +494,8 @@ Al confirmar, el hilo de `mu-world` guarda por `KillId` el `Kill`, la revisión 
 - [x] Con espera de ensayo de 200 ms, perder al trabajador después de que reciba la muerte. A 199 ms sigue pendiente; a 200 ms se cierra una vez. Devolver la respuesta dos veces: un descarte contado, ninguna entrega.
 - [x] Escribir en la evidencia si la medición sostiene el trabajador o conviene evaluar dentro del hilo, antes de empezar la tarea 15.
 
+**Excepción al orden, 23/12.** La lógica pura de la 15 se adelantó en una rama propia, en paralelo y por pedido del dueño, antes de terminar esta medición. La decisión sí quedó escrita antes de conectar esa lógica al hilo del mundo, que se hace sobre la rama final de la 14.
+
 ### 15. Entregar XP y subir de nivel
 
 **Archivos.** `crates/game/src/experience.rs`. `protocols/custom-1.02.09/game/{experience-gained.toml,level-up.toml}`. `crates/storage/src/characters/progress.rs` y `.sqlx/`. `apps/mu-world/src/presence/saves/`.
