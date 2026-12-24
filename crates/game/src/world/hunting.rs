@@ -114,6 +114,9 @@ impl World {
     pub fn set_fallen(&mut self, player: PlayerId, fallen: bool) {
         if let Some(player) = self.player_mut(player) {
             player.fallen = fallen;
+            if fallen {
+                player.area = None;
+            }
         }
     }
 

@@ -59,27 +59,15 @@ pub(crate) fn packets(
         | Fact::MonsterWalking { .. }
         | Fact::NpcRangeLost { .. }
         | Fact::SummonLife { .. }
-        | Fact::SummonStrike { .. } => Vec::new(),
+        | Fact::SummonStrike { .. }
+        // Area casting is not wired yet, so there is nothing to show.
+        | Fact::AreaSkillCast { .. } => Vec::new(),
         Fact::SkillCast { .. } => skills::skill_shown(&fact, appearance),
         Fact::Attacked { .. }
         | Fact::AttackResult { .. }
         | Fact::MonsterAttacked { .. }
         | Fact::PlayerDamaged { .. } => attack::packets(&fact, appearance),
-        Fact::Appeared { who, .. } => {
-            let players = who
-                .into_iter()
-                .filter_map(|sighting| appeared_player(sighting, &appearance, newcomer, encoding))
-                .collect::<Vec<_>>();
-            players
-                .chunks(APPEAR_COUNT_LIMIT)
-                .map(|group| {
-                    PlayersAppear {
-                        players: group.to_vec(),
-                    }
-                    .write(encoding)
-                })
-                .collect()
-        }
+        Fact::Appeared { who, .. } => appearances(who, appearance, newcomer, encoding),
         Fact::Disappeared { who, .. } => disappearances(
             who.into_iter()
                 .filter_map(|player| appearance(player).map(|(index, _)| index)),
@@ -106,6 +94,27 @@ pub(crate) fn packets(
             .into_iter()
             .collect(),
     }
+}
+
+fn appearances(
+    who: Vec<Sighting>,
+    appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
+    newcomer: Option<PlayerId>,
+    encoding: TextEncoding,
+) -> Vec<Result<Packet, WriteError>> {
+    let players = who
+        .into_iter()
+        .filter_map(|sighting| appeared_player(sighting, &appearance, newcomer, encoding))
+        .collect::<Vec<_>>();
+    players
+        .chunks(APPEAR_COUNT_LIMIT)
+        .map(|group| {
+            PlayersAppear {
+                players: group.to_vec(),
+            }
+            .write(encoding)
+        })
+        .collect()
 }
 
 pub(crate) fn disappearances(keys: impl Iterator<Item = u16>) -> Vec<Result<Packet, WriteError>> {

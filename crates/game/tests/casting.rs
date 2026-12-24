@@ -11,7 +11,9 @@ use game::inventory::equipment::EquipmentItem;
 use game::items::{ClassRequirement, Requirements};
 use game::items::{ClientItem, ItemDefinition, ItemInstance, ItemKey, OptionKind};
 use game::recovery::{Amount, Shortage, Vitals};
-use game::skills::{Restored, SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace, WeaponScaling, worn_skills};
+use game::skills::{
+    AreaLimits, Restored, SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace, WeaponScaling, worn_skills,
+};
 use game::{
     Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal, Caster, Cell, ClassKey,
     CountedHands, DamageRange, Dice, Direction, Fact, Hit, MapNumber, MapRules, MonsterKind, MonsterTarget, Pace,
@@ -90,6 +92,7 @@ fn kind(key: &str, number: u8, damage: u16, [mana, ag]: [u16; 2], effect: SkillE
         effect,
         equipment_only: false,
         weapon_scaling: None,
+        shoots: false,
     }
 }
 
@@ -108,8 +111,8 @@ fn weapon_skill(key: &str, number: u8, percent: u16, [energy, gladiator]: [u16; 
     SkillKind {
         weapon_scaling: Some(WeaponScaling {
             percent,
-            energy_divisor: divisor(energy),
-            magic_gladiator_energy_divisor: divisor(gladiator),
+            energy_divisor: Some(divisor(energy)),
+            magic_gladiator_energy_divisor: Some(divisor(gladiator)),
         }),
         ..kind(key, number, 0, costs, SkillEffect::Targeted)
     }
@@ -121,7 +124,13 @@ fn catalog() -> SkillCatalog {
         kind("energy_ball", ENERGY_BALL, 3, [1, 0], SkillEffect::Targeted),
         kind("fire_ball", FIRE_BALL, 8, [3, 0], SkillEffect::Targeted),
         kind("meteorite", METEORITE, 21, [12, 0], SkillEffect::Targeted),
-        kind("twisting_slash", TWISTING_SLASH, 0, [10, 10], SkillEffect::Area),
+        kind(
+            "twisting_slash",
+            TWISTING_SLASH,
+            0,
+            [10, 10],
+            SkillEffect::Around { radius: 4 },
+        ),
         weapon_skill("falling_slash", FALLING_SLASH, 200, [10, 30], [9, 0]),
         weapon_skill("death_stab", DEATH_STAB, 230, [10, 10], [15, 12]),
         only_for("dark_knight", false, DEFENSE),
@@ -318,6 +327,12 @@ impl Duel {
             vitals: self.vitals,
             book: &self.book,
             skills: &skills,
+            limits: AreaLimits {
+                window: Duration::from_millis(8000),
+                lists_per_cast: 5,
+                targets_per_list: 5,
+            },
+            shot: Ok(None),
         };
         let cast = Cast {
             player: self.player,

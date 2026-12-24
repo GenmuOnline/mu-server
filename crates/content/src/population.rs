@@ -120,7 +120,11 @@ impl Generation {
             SkillEffect::Summon { species } if monsters.iter().all(|kind| kind.number != species) => {
                 Some((&skill.key, species))
             }
-            SkillEffect::Summon { .. } | SkillEffect::Targeted | SkillEffect::Area => None,
+            SkillEffect::Summon { .. }
+            | SkillEffect::Targeted
+            | SkillEffect::TargetedThenListed { .. }
+            | SkillEffect::Around { .. }
+            | SkillEffect::Listed { .. } => None,
         });
         let Some((key, species)) = missing else {
             return Ok(());

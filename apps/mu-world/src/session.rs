@@ -415,6 +415,8 @@ impl GameSession {
             ClientMessage::QuestStateRequest(_) => self.quest_state(),
 
             ClientMessage::PingReply(_) => self.ping_reply(),
+            // Area casting is not wired yet, so the request is dropped like any unknown one.
+            ClientMessage::AreaSkill(_) | ClientMessage::AreaSkillHits(_) => Flow::Ignore,
             _ => Flow::Close(CloseReason::BadPacket),
         }
     }

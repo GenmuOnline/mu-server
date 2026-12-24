@@ -46,22 +46,45 @@ struct SkillRecord {
     #[serde(default)]
     equipment_only: bool,
     weapon_scaling: Option<ScalingRecord>,
+    #[serde(default)]
+    shoots: bool,
 }
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScalingRecord {
     percent: u16,
-    energy_divisor: NonZeroU16,
-    magic_gladiator_energy_divisor: NonZeroU16,
+    energy_divisor: Option<NonZeroU16>,
+    magic_gladiator_energy_divisor: Option<NonZeroU16>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum EffectRecord {
     Targeted,
-    Area,
     Summon { species: u16 },
+    TargetedThenListed { radius: u8 },
+    Around { radius: u8 },
+    Listed { radius: u8 },
+}
+
+impl EffectRecord {
+    fn radius(self) -> Option<u8> {
+        match self {
+            Self::Targeted | Self::Summon { .. } => None,
+            Self::TargetedThenListed { radius } | Self::Around { radius } | Self::Listed { radius } => Some(radius),
+        }
+    }
+
+    fn effect(self) -> SkillEffect {
+        match self {
+            Self::Targeted => SkillEffect::Targeted,
+            Self::Summon { species } => SkillEffect::Summon { species },
+            Self::TargetedThenListed { radius } => SkillEffect::TargetedThenListed { radius },
+            Self::Around { radius } => SkillEffect::Around { radius },
+            Self::Listed { radius } => SkillEffect::Listed { radius },
+        }
+    }
 }
 
 // A generation without the file has no skills.
@@ -87,6 +110,10 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
         if skill.range > MOST_RANGE {
             return Err(source.wrong(entry, format!("range must not exceed {MOST_RANGE} cells")));
         }
+        let radius = entry.get_ref().effect.radius();
+        if radius.is_some_and(|radius| !(1..=MOST_RANGE).contains(&radius)) {
+            return Err(source.wrong(entry, format!("radius must be between 1 and {MOST_RANGE} cells")));
+        }
         catalog
             .insert(skill)
             .map_err(|error| source.wrong(entry, error.to_string()))?;
@@ -106,11 +133,8 @@ impl SkillRecord {
             range: self.range,
             classes: requirements::resolve(source, classes, &self.classes)?,
             equipment_only: self.equipment_only,
-            effect: match self.effect {
-                EffectRecord::Targeted => SkillEffect::Targeted,
-                EffectRecord::Area => SkillEffect::Area,
-                EffectRecord::Summon { species } => SkillEffect::Summon { species },
-            },
+            effect: self.effect.effect(),
+            shoots: self.shoots,
             weapon_scaling: self.weapon_scaling.map(|scaling| WeaponScaling {
                 percent: scaling.percent,
                 energy_divisor: scaling.energy_divisor,

@@ -1,14 +1,15 @@
-//! A skill cast on one monster.
+//! A skill cast on one monster, and what any cast costs.
 
 use std::time::Duration;
 
 use thiserror::Error;
 
 use super::combat::{Aim, Blow};
-use super::{AttackJudges, AttackRefusal, MonsterTarget, PlayerId, World};
+use super::{AttackJudges, AttackRefusal, Map, MonsterTarget, PlayerId, SwingPace, World};
+use crate::ammunition::{NoAmmunition, Shot};
 use crate::durability::Stroke;
 use crate::recovery::{Amount, Shortage, Vitals};
-use crate::skills::{SkillBook, SkillCatalog, SkillEffect, SkillKind};
+use crate::skills::{AreaLimits, SkillBook, SkillCatalog, SkillEffect, SkillKind};
 use crate::{AttackOutcome, Attacker, Fact, Hit, Pace, SkillForce, Spell, Wizardry, resolve_skill_hit};
 
 const TENTHS_PER_CELL: u8 = 10;
@@ -43,6 +44,10 @@ pub struct Caster<'a> {
     pub book: &'a SkillBook,
     /// Every skill of the generation.
     pub skills: &'a SkillCatalog,
+    /// What bounds the lists of targets of an area skill.
+    pub limits: AreaLimits,
+    /// What the equipped bow or crossbow would shoot, for the skills that take one.
+    pub shot: Result<Option<Shot>, NoAmmunition>,
 }
 
 /// What an accepted cast decided.
@@ -56,6 +61,8 @@ pub struct CastOutcome {
     pub ag: Amount,
     /// What struck, for the wear of the weapon.
     pub stroke: Stroke,
+    /// Ammunition to spend before applying the blow.
+    pub shot: Option<Shot>,
 }
 
 /// Why a cast had no effect; only a shortage has already spent the attack turn.
@@ -67,6 +74,12 @@ pub enum CastRefusal {
     /// The skill is not one that is cast on a single target.
     #[error("the skill takes no single target")]
     NotTargeted,
+    /// The skill is not one that is announced on a cell.
+    #[error("the skill covers no area")]
+    NotArea,
+    /// The skill shoots and there is nothing to shoot with.
+    #[error(transparent)]
+    NoAmmunition(#[from] NoAmmunition),
     /// The class or its evolution does not allow the skill.
     #[error("the class cannot use the skill")]
     WrongClass,
@@ -82,7 +95,21 @@ pub enum CastRefusal {
 struct Admitted {
     aim: Aim,
     force: SkillForce,
-    paid: Vitals,
+    charge: Charge,
+}
+
+/// The attack turn a cast asks for.
+pub(super) struct Turn<'a> {
+    pub(super) player: PlayerId,
+    pub(super) now: Duration,
+    pub(super) pace: &'a mut dyn SwingPace,
+}
+
+/// What an accepted cast cost.
+pub(super) struct Charge {
+    pub(super) pace: Pace,
+    pub(super) paid: Vitals,
+    pub(super) shot: Option<Shot>,
 }
 
 impl World {
@@ -94,10 +121,10 @@ impl World {
         judges: AttackJudges<'_>,
         facts: &mut Vec<Fact>,
     ) -> Result<CastOutcome, CastRefusal> {
-        let Admitted { aim, force, paid } = self.admit_cast(cast, caster, judges.pace)?;
+        let Admitted { aim, force, charge } = self.admit_cast(cast, caster, judges.pace)?;
         let mut attack =
             resolve_skill_hit(caster.attacker, force, aim.defender, judges.dice).map_err(AttackRefusal::from)?;
-        attack.pace = aim.pace;
+        attack.pace = charge.pace;
         self.point_summon(cast.player, cast.target);
         // The original reports a missed blow before it echoes the skill.
         let missed = matches!(attack.hit, Hit::Missed);
@@ -122,9 +149,10 @@ impl World {
         };
         Ok(CastOutcome {
             attack,
-            mana: paid.mana,
-            ag: paid.ag,
+            mana: charge.paid.mana,
+            ag: charge.paid.ag,
             stroke,
+            shot: charge.shot,
         })
     }
 
@@ -133,35 +161,36 @@ impl World {
         &mut self,
         cast: Cast,
         caster: &Caster<'_>,
-        pace: &mut dyn super::SwingPace,
+        pace: &mut dyn SwingPace,
     ) -> Result<Admitted, CastRefusal> {
         if !caster.attacker.alive {
             return Err(AttackRefusal::AttackerDead.into());
         }
         let (at, aim) = self.aim_at(cast.target)?;
-        let skill = caster.targeted(cast.skill)?;
+        let skill = caster.held(cast.skill)?;
+        let radius = match skill.effect {
+            SkillEffect::Targeted => None,
+            SkillEffect::TargetedThenListed { radius } => Some(radius),
+            SkillEffect::Around { .. } | SkillEffect::Listed { .. } | SkillEffect::Summon { .. } => {
+                return Err(CastRefusal::NotTargeted);
+            }
+        };
         let (number, map) = self.map_of_player(cast.player)?;
-        if !map
-            .players
-            .get(cast.player)
-            .is_some_and(|player| skill.allows(&player.class))
-        {
-            return Err(CastRefusal::WrongClass);
-        }
+        map.check_class(cast.player, skill)?;
         let force = caster.force(skill);
         caster.attacker.check_skill(force).map_err(AttackRefusal::from)?;
         let reach = skill.range.saturating_mul(TENTHS_PER_CELL);
         map.check_aim(number == at, cast.player, aim, reach)?;
-        let pace = pace.admit(cast.player, cast.now);
-        if pace == Pace::Refused {
-            return Err(AttackRefusal::TooFast.into());
+        let turn = Turn {
+            player: cast.player,
+            now: cast.now,
+            pace,
+        };
+        let charge = map.charge(turn, skill, caster)?;
+        if let Some(radius) = radius {
+            map.open_on_target(cast.player, aim, (skill.number, radius), cast.now);
         }
-        if let Some(player) = map.players.get_mut(cast.player) {
-            player.last_swing = Some(cast.now);
-        }
-        let paid = caster.vitals.pay(skill.mana, skill.ag)?;
-        let aim = Aim { pace, ..aim };
-        Ok(Admitted { aim, force, paid })
+        Ok(Admitted { aim, force, charge })
     }
 
     fn show_cast(&self, cast: Cast, target: u16, attack: &AttackOutcome, facts: &mut Vec<Fact>) {
@@ -181,9 +210,38 @@ impl World {
     }
 }
 
+impl Map {
+    pub(super) fn check_class(&self, player: PlayerId, skill: &SkillKind) -> Result<(), CastRefusal> {
+        let allowed = self
+            .players
+            .get(player)
+            .is_some_and(|player| skill.allows(&player.class));
+        if allowed { Ok(()) } else { Err(CastRefusal::WrongClass) }
+    }
+
+    /// Ammunition first, then the attack turn, then the resources: only a shortage keeps the turn.
+    pub(super) fn charge(
+        &mut self,
+        turn: Turn<'_>,
+        skill: &SkillKind,
+        caster: &Caster<'_>,
+    ) -> Result<Charge, CastRefusal> {
+        let shot = caster.projectile(skill)?;
+        let pace = turn.pace.admit(turn.player, turn.now);
+        if pace == Pace::Refused {
+            return Err(AttackRefusal::TooFast.into());
+        }
+        if let Some(player) = self.players.get_mut(turn.player) {
+            player.last_swing = Some(turn.now);
+        }
+        let paid = caster.vitals.pay(skill.mana, skill.ag)?;
+        Ok(Charge { pace, paid, shot })
+    }
+}
+
 impl<'a> Caster<'a> {
     /// A weapon skill hits with the hands whatever the class; any other uses the magic count if there is one.
-    fn force(&self, skill: &SkillKind) -> SkillForce {
+    pub(super) fn force(&self, skill: &SkillKind) -> SkillForce {
         match (skill.weapon_scaling, self.wizardry) {
             (Some(scaling), _) => SkillForce::Hands {
                 percent: scaling.percent_for(self.energy, self.magic_gladiator),
@@ -201,11 +259,10 @@ impl<'a> Caster<'a> {
             .ok_or(CastRefusal::UnknownSkill)
     }
 
-    fn targeted(&self, number: u8) -> Result<&'a SkillKind, CastRefusal> {
-        let skill = self.held(number)?;
-        match skill.effect {
-            SkillEffect::Targeted => Ok(skill),
-            SkillEffect::Area | SkillEffect::Summon { .. } => Err(CastRefusal::NotTargeted),
+    fn projectile(&self, skill: &SkillKind) -> Result<Option<Shot>, NoAmmunition> {
+        if !skill.shoots {
+            return Ok(None);
         }
+        self.shot?.ok_or(NoAmmunition).map(Some)
     }
 }

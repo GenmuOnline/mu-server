@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use game::items::ClassRequirement;
 use game::recovery::{Amount, Shortage, Vitals};
-use game::skills::{Restored, SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace};
+use game::skills::{AreaLimits, Restored, SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace};
 use game::{
-    Arrival, AttackJudges, AttackOrder, AttackRefusal, Attacker, Attribute, CastRefusal, Caster, Cell, ClassKey,
-    CountedHands, DamageRange, Dice, Direction, Fact, Location, MapNumber, MapRules, MonsterId, MonsterKind,
+    AreaCast, Arrival, AttackJudges, AttackOrder, AttackRefusal, Attacker, Attribute, Cast, CastRefusal, Caster, Cell,
+    ClassKey, CountedHands, DamageRange, Dice, Direction, Fact, Location, MapNumber, MapRules, MonsterId, MonsterKind,
     MonsterRules, MonsterSighting, MonsterTarget, Pace, PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing,
     Substitutions, SummonBlow, SummonOrder, SummonOutcome, SummonRefusal, SummonRules, SwingPace, Terrain, World,
 };
@@ -48,6 +48,12 @@ fn cell(x: u8, y: u8) -> Cell {
 fn millis(value: u64) -> Duration {
     Duration::from_millis(value)
 }
+
+const LIMITS: AreaLimits = AreaLimits {
+    window: Duration::from_secs(3),
+    lists_per_cast: 1,
+    targets_per_list: 5,
+};
 
 fn summon_rules() -> SummonRules {
     SummonRules {
@@ -136,6 +142,7 @@ fn summon_skill(number: u8, mana: u16, species: u16) -> SkillKind {
         effect: SkillEffect::Summon { species },
         weapon_scaling: None,
         equipment_only: false,
+        shoots: false,
     }
 }
 
@@ -268,6 +275,8 @@ impl Arena {
             vitals: Vitals::new(200, self.mana, 0),
             book: &self.book,
             skills: &self.skills,
+            limits: LIMITS,
+            shot: Ok(None),
         };
         let order = SummonOrder {
             player,
@@ -807,6 +816,104 @@ fn a_summon_with_no_target_takes_its_elfs() {
     arena.run(4_000);
 
     assert!(arena.summon_targets().contains(&distant), "it did not take the target");
+}
+
+#[test]
+fn a_skill_cast_on_a_monster_is_paid_once_and_sends_the_summon_after_it() {
+    let dens = [Den {
+        at: cell(106, 101),
+        count: 1,
+    }];
+    let mut arena = Arena::new(&[], &dens, species());
+    arena.call();
+    let distant = arena.wild().index;
+    let mut skill = summon_skill(GOBLIN, 10, 26);
+    skill.range = 8;
+    skill.effect = SkillEffect::TargetedThenListed { radius: 2 };
+    let mut skills = SkillCatalog::default();
+    skills.insert(skill).expect("one skill");
+    let attacker = elf();
+    let caster = Caster {
+        attacker: &attacker,
+        wizardry: None,
+        energy: 0,
+        magic_gladiator: false,
+        vitals: Vitals::new(200, arena.mana, 0),
+        book: &arena.book,
+        skills: &skills,
+        limits: LIMITS,
+        shot: Ok(None),
+    };
+    let cast = Cast {
+        player: arena.elf,
+        skill: GOBLIN,
+        target: arena.world.monster_at(arena.elf, distant).expect("installed"),
+        now: millis(arena.now),
+    };
+    let judges = AttackJudges {
+        dice: &mut Lowest,
+        pace: &mut Timing(Pace::OnTime),
+    };
+
+    let outcome = arena.world.cast(cast, &caster, judges, &mut arena.facts);
+    arena.run(4_000);
+
+    assert_eq!(outcome.map(|outcome| outcome.mana), Ok(Amount::from_units(940)));
+    assert!(arena.summon_targets().contains(&distant), "it did not take the target");
+}
+
+#[test]
+fn a_summon_skill_is_neither_cast_on_a_target_nor_announced_on_a_cell() {
+    let mut arena = Arena::with_wild(cell(101, 100));
+    let attacker = elf();
+    let caster = Caster {
+        attacker: &attacker,
+        wizardry: None,
+        energy: 0,
+        magic_gladiator: false,
+        vitals: Vitals::new(200, arena.mana, 0),
+        book: &arena.book,
+        skills: &arena.skills,
+        limits: LIMITS,
+        shot: Ok(None),
+    };
+    let index = arena.wild().index;
+    let cast = Cast {
+        player: arena.elf,
+        skill: GOBLIN,
+        target: arena.world.monster_at(arena.elf, index).expect("installed"),
+        now: millis(0),
+    };
+    let announced = AreaCast {
+        player: arena.elf,
+        skill: GOBLIN,
+        cell: HOME,
+        heading: 0,
+        now: millis(0),
+    };
+    let mut pace = Timing(Pace::OnTime);
+
+    let targeted = arena.world.cast(
+        cast,
+        &caster,
+        AttackJudges {
+            dice: &mut Lowest,
+            pace: &mut pace,
+        },
+        &mut arena.facts,
+    );
+    let area = arena.world.cast_area(
+        announced,
+        &caster,
+        AttackJudges {
+            dice: &mut Lowest,
+            pace: &mut pace,
+        },
+        &mut arena.facts,
+    );
+
+    assert_eq!(targeted.err(), Some(CastRefusal::NotTargeted));
+    assert_eq!(area.err(), Some(CastRefusal::NotArea));
 }
 
 #[test]

@@ -32,8 +32,9 @@ mana = 5
 ag = 0
 range = 6
 classes = [{ key = "fairy_elf" }]
-effect = "area"
+effect = { listed = { radius = 8 } }
 equipment_only = true
+shoots = true
 
 # A skill with `weapon_scaling` hits with the weapon and ignores its own damage.
 [[skill]]
@@ -187,3 +188,201 @@ ag = 0
 range = 0
 classes = [{ key = "fairy_elf" }]
 effect = { summon = { species = 151 } }
+
+# `around` hits all near the announced cell, `listed` what the client names; radius 9, 12, 24, 51, 52, 55: range + 2, a guess.
+[[skill]]
+key = "flame"
+number = 5
+required_level = 35
+damage = 25
+mana = 50
+ag = 0
+range = 6
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+effect = { listed = { radius = 2 } }
+
+[[skill]]
+key = "twister"
+number = 8
+required_level = 40
+damage = 35
+mana = 60
+ag = 0
+range = 6
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+effect = { listed = { radius = 2 } }
+
+[[skill]]
+key = "evil_spirit"
+number = 9
+required_level = 50
+damage = 45
+mana = 90
+ag = 0
+range = 6
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+effect = { listed = { radius = 8 } }
+
+[[skill]]
+key = "hellfire"
+number = 10
+required_level = 60
+damage = 120
+mana = 160
+ag = 0
+range = 0
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+effect = { listed = { radius = 3 } }
+
+[[skill]]
+key = "aqua_beam"
+number = 12
+required_level = 74
+damage = 80
+mana = 140
+ag = 0
+range = 6
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+effect = { listed = { radius = 8 } }
+
+[[skill]]
+key = "cometfall"
+number = 13
+required_level = 80
+damage = 70
+mana = 150
+ag = 0
+range = 3
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+effect = { targeted_then_listed = { radius = 2 } }
+
+[[skill]]
+key = "inferno"
+number = 14
+required_level = 88
+damage = 100
+mana = 200
+ag = 0
+range = 0
+classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }]
+effect = { listed = { radius = 3 } }
+
+[[skill]]
+key = "decay"
+number = 38
+required_level = 96
+damage = 95
+mana = 110
+ag = 7
+range = 6
+classes = [{ key = "dark_wizard", promoted = true }]
+effect = { around = { radius = 4 } }
+
+[[skill]]
+key = "ice_storm"
+number = 39
+required_level = 93
+damage = 80
+mana = 100
+ag = 5
+range = 6
+classes = [{ key = "dark_wizard", promoted = true }]
+effect = { around = { radius = 4 } }
+
+[[skill]]
+key = "nova"
+number = 40
+required_level = 100
+damage = 250
+mana = 180
+ag = 45
+range = 10
+classes = [{ key = "dark_wizard", promoted = true }]
+effect = { around = { radius = 10 } }
+
+[[skill]]
+key = "twisting_slash"
+number = 41
+required_level = 80
+damage = 50
+mana = 10
+ag = 10
+range = 4
+classes = [{ key = "dark_knight" }, { key = "magic_gladiator" }]
+effect = { around = { radius = 4 } }
+weapon_scaling = { percent = 200, energy_divisor = 10, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "rageful_blow"
+number = 42
+required_level = 170
+damage = 60
+mana = 25
+ag = 20
+range = 3
+classes = [{ key = "dark_knight", promoted = true }]
+effect = { around = { radius = 4 } }
+weapon_scaling = { percent = 240, energy_divisor = 10, magic_gladiator_energy_divisor = 10 }
+
+[[skill]]
+key = "ice_arrow"
+number = 51
+required_level = 0
+damage = 105
+mana = 10
+ag = 12
+range = 8
+classes = [{ key = "fairy_elf", promoted = true }]
+effect = { targeted_then_listed = { radius = 10 } }
+weapon_scaling = { percent = 200 }
+shoots = true
+
+[[skill]]
+key = "penetration"
+number = 52
+required_level = 130
+damage = 70
+mana = 7
+ag = 9
+range = 6
+classes = [{ key = "fairy_elf" }]
+effect = { listed = { radius = 8 } }
+weapon_scaling = { percent = 250 }
+shoots = true
+
+[[skill]]
+key = "fire_slash"
+number = 55
+required_level = 0
+damage = 75
+mana = 15
+ag = 20
+range = 2
+classes = [{ key = "magic_gladiator" }]
+effect = { listed = { radius = 4 } }
+weapon_scaling = { percent = 230, energy_divisor = 30, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "power_slash"
+number = 56
+required_level = 0
+damage = 90
+mana = 25
+ag = 8
+range = 10
+classes = [{ key = "magic_gladiator" }]
+effect = { around = { radius = 5 } }
+equipment_only = true
+weapon_scaling = { percent = 230, energy_divisor = 30, magic_gladiator_energy_divisor = 30 }
+
+[[skill]]
+key = "electric_spike"
+number = 65
+required_level = 92
+damage = 250
+mana = 100
+ag = 50
+range = 10
+classes = [{ key = "dark_lord" }]
+effect = { around = { radius = 4 } }
+weapon_scaling = { percent = 230, energy_divisor = 30, magic_gladiator_energy_divisor = 30 }

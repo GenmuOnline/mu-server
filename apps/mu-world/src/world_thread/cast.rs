@@ -50,6 +50,7 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
     };
     let (speed, reach, skills) = (rules.speed, rules.reach, rules.skills.clone());
     let attributes = *combat.attributes();
+    let limits = rules.area_skills;
     let attacker = attacker(combat.life(), &attributes, reach);
     let caster = Caster {
         attacker: &attacker,
@@ -59,6 +60,9 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
         vitals: actor.purse.unwrap_or_else(|| combat.vitals()),
         book: combat.skills(),
         skills: &skills,
+        limits,
+        // Skills that shoot are area skills, so this path refuses them until their ammunition is wired.
+        shot: Ok(None),
     };
     let cast = Cast {
         player: actor.player,

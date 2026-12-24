@@ -246,6 +246,16 @@ impl Map {
     }
 
     fn check_reach(&self, player: PlayerId, aim: Aim, reach: u8) -> Result<(), AttackRefusal> {
+        let target = self.visible_target(player, aim)?;
+        let player = self.players.get(player).ok_or(AttackRefusal::AttackerDead)?;
+        if !target.within_tenths(player.cell, reach) {
+            return Err(AttackRefusal::OutOfRange);
+        }
+        Ok(())
+    }
+
+    /// Where the monster stands, if the player sees it and may attack it at any distance.
+    pub(super) fn visible_target(&self, player: PlayerId, aim: Aim) -> Result<Cell, AttackRefusal> {
         let player = self.players.get(player).ok_or(AttackRefusal::AttackerDead)?;
         if !player.view.contains(Subject::Monster(aim.index)) {
             return Err(AttackRefusal::OutOfView);
@@ -257,10 +267,7 @@ impl Map {
         if crosses_safe_zone(&self.rules.terrain, player.cell, target) {
             return Err(AttackRefusal::SafeZone);
         }
-        if !target.within_tenths(player.cell, reach) {
-            return Err(AttackRefusal::OutOfRange);
-        }
-        Ok(())
+        Ok(target)
     }
 
     /// Turns the attacker, notes when, and shows it to whoever sees them.
