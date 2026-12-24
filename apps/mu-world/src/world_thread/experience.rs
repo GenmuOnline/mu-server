@@ -19,6 +19,8 @@ use crate::monster_experience::{
 };
 
 #[cfg(test)]
+mod load;
+#[cfg(test)]
 mod tests;
 
 /// What the operator sees of the experience of this run.
