@@ -10,7 +10,7 @@ use tokio::sync::Notify;
 /// Level, free points and VIP time of one character; only the world thread changes level and points.
 pub(crate) struct LiveCharacter {
     state: Mutex<State>,
-    /// Woken by each level, which is saved without waiting for the next periodic save.
+    /// Woken by what is saved without waiting for the next periodic save.
     pub(crate) level_reached: Notify,
 }
 
@@ -79,6 +79,13 @@ impl LiveCharacter {
     pub(crate) fn reach(&self, points: StatPoints) {
         self.spend(points);
         self.level_reached.notify_one();
+    }
+
+    /// Wakes the save for points that something kept from being stored.
+    pub(crate) fn save_unsaved(&self) {
+        if self.unsaved().is_some() {
+            self.level_reached.notify_one();
+        }
     }
 
     pub(crate) fn unsaved(&self) -> Option<StatPoints> {

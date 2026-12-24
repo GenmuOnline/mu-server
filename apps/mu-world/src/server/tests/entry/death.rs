@@ -151,6 +151,54 @@ async fn a_periodic_save_keeps_the_experience_until_the_zen_is_charged(pool: PgP
     Ok(())
 }
 
+#[sqlx::test]
+async fn growth_that_waited_for_the_zen_is_stored_as_soon_as_it_is_charged(pool: PgPool) -> TestResult {
+    let rule = RuleFile::write("growth", TAKES_FROM_THE_VAULTS)?;
+    let mut world = TestWorld::start(&pool, &rule).await?;
+    refuse_charges(&pool).await?;
+    world.kill_knight().await?;
+    // A level with one of its points already spent, as the simulation leaves it to be stored.
+    let inventory = world.server.presence.active_inventory_for_test().await;
+    inventory.live.reach(storage::StatPoints {
+        level: 11,
+        strength: 29,
+        agility: 20,
+        vitality: 25,
+        energy: 10,
+        command: 0,
+        unspent_stat_points: 4,
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(stored_growth(&pool).await?, (10, EXPERIENCE, 28, 0));
+
+    sqlx::raw_sql("DROP TRIGGER refuse_charge ON characters")
+        .execute(&pool)
+        .await?;
+    assert_eq!(zen_told(&mut world.traveler).await?, 95_000);
+
+    // The periodic save is minutes away and the server is still running.
+    let waited = timeout(WAIT, async {
+        while stored_growth(&pool).await? != (11, EXPERIENCE_AFTER, 29, 4) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await;
+    match waited {
+        Ok(read) => read?,
+        Err(_) => panic!("stored {:?}", stored_growth(&pool).await?),
+    }
+    world.stop().await;
+    Ok(())
+}
+
+/// Level, experience, strength and free points as stored.
+async fn stored_growth(pool: &PgPool) -> Result<(i32, i64, i32, i32), sqlx::Error> {
+    sqlx::query_as("SELECT level, experience, strength, unspent_stat_points FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+}
+
 async fn refuse_charges(pool: &PgPool) -> TestResult {
     sqlx::raw_sql(
         "CREATE FUNCTION refuse_charge() RETURNS trigger LANGUAGE plpgsql AS $$
