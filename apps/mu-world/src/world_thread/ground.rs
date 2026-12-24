@@ -9,6 +9,7 @@ use game::{
 use tokio::sync::oneshot;
 
 use super::{Attachment, Simulation, ToWorld, WorldGone, WorldHandle};
+use crate::profile::items::zen_floor_bytes;
 
 #[derive(Clone, Copy, Debug)]
 pub struct GroundDropLease {
@@ -26,8 +27,21 @@ pub struct GroundPickupLease {
 /// What a monster left, as a pickup has to turn it into property.
 #[derive(Clone, Debug)]
 pub enum LootGoods {
-    Item(ItemInstance),
+    /// Its bytes on the floor need the catalog, so whoever drops it encodes them.
+    Item {
+        instance: ItemInstance,
+        bytes: [u8; 7],
+    },
     Zen(NonZeroU32),
+}
+
+impl LootGoods {
+    fn floor_bytes(&self) -> [u8; 7] {
+        match self {
+            Self::Item { bytes, .. } => *bytes,
+            Self::Zen(amount) => zen_floor_bytes(amount.get()),
+        }
+    }
 }
 
 /// What a reserved drop holds, and so how it is saved.
@@ -49,8 +63,6 @@ pub struct LootDrop {
     pub priority: Duration,
     pub lifetime: Duration,
     pub goods: LootGoods,
-    /// How the client draws it on the floor.
-    pub bytes: [u8; 7],
 }
 
 pub struct PublishedGroundItem {
@@ -106,6 +118,7 @@ pub enum GroundCommand {
         cell: Cell,
         reply: oneshot::Sender<GroundDropReservation>,
     },
+    /// Only tests send it: the death draw, which runs inside a turn, is not wired yet.
     PlaceLoot {
         drop: LootDrop,
         reply: oneshot::Sender<Result<PlacedLoot, LootRefusal>>,
@@ -173,7 +186,7 @@ impl WorldHandle {
         received.await.ok()
     }
 
-    /// Leaves a drop of a death on the floor; `None` once the world has stopped.
+    /// Places a drop from outside a turn, `None` once stopped; only tests do until a death draws loot.
     pub async fn place_loot(&self, drop: LootDrop) -> Option<Result<PlacedLoot, LootRefusal>> {
         let (reply, received) = oneshot::channel();
         self.send(ToWorld::Ground(GroundCommand::PlaceLoot { drop, reply }))
@@ -423,7 +436,7 @@ impl Simulation {
         let claim = GroundClaim::new(drop.owner, self.now, drop.priority, drop.lifetime);
         let mut facts = Vec::new();
         let placed = self.world.place_loot(drop.map, drop.cell, claim, &mut facts)?;
-        self.ground_items.insert(placed.identity, drop.bytes);
+        self.ground_items.insert(placed.identity, drop.goods.floor_bytes());
         self.loot.insert(placed.identity, drop.goods);
         self.send_facts(facts, None);
         Ok(placed)

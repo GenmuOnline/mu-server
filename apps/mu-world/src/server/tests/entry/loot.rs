@@ -82,6 +82,20 @@ async fn the_zen_cap_refuses_the_whole_pile_and_keeps_it(pool: PgPool) -> TestRe
 }
 
 #[sqlx::test]
+async fn large_piles_show_the_client_maximum(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    world.zen(60_007, 0, 30).await?;
+    assert_eq!(world.drawn(), [0xcf, 0x00, 0xea, 0x80, 0x67, 0x00, 0x00]);
+
+    let pile = world.zen(16_777_216, 0, 30).await?;
+    assert_eq!(world.drawn(), [0xcf, 0xff, 0xff, 0x80, 0xff, 0x00, 0x00]);
+    world.pick_up(pile).await?;
+    assert_eq!(zen(&pool, "Knight").await?, 16_777_216);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
 async fn a_picked_up_item_is_saved_with_its_options(pool: PgPool) -> TestResult {
     let mut world = TestWorld::start(&pool, 0).await?;
     let loot = world.kris(None).await?;
@@ -259,6 +273,8 @@ struct TestWorld {
     simulation: Simulation,
     address: SocketAddr,
     knight: Wire,
+    /// The last appearance the knight was told.
+    appearance: Vec<u8>,
 }
 
 impl TestWorld {
@@ -298,6 +314,7 @@ impl TestWorld {
             simulation,
             address,
             knight,
+            appearance: Vec::new(),
         })
     }
 
@@ -330,8 +347,7 @@ impl TestWorld {
 
     async fn zen(&mut self, amount: u32, priority: u64, lifetime: u64) -> TestResult<PlacedLoot> {
         let goods = LootGoods::Zen(NonZeroU32::new(amount).ok_or("a pile holds something")?);
-        self.place(None, goods, [0xcf, 0, 0, 0x80, 0, 0, 0], (priority, lifetime))
-            .await
+        self.place(None, goods, (priority, lifetime)).await
     }
 
     async fn kris(&mut self, owner: Option<PlayerId>) -> TestResult<PlacedLoot> {
@@ -341,7 +357,11 @@ impl TestWorld {
             durability: 20,
             options: [(OptionKind::Luck, 1)].into(),
         };
-        self.place(owner, LootGoods::Item(item), KRIS, (30, 60)).await
+        let goods = LootGoods::Item {
+            instance: item,
+            bytes: KRIS,
+        };
+        self.place(owner, goods, (30, 60)).await
     }
 
     /// Puts the clock at the instant of appearance and waits until the knight sees the drop.
@@ -349,7 +369,6 @@ impl TestWorld {
         &mut self,
         owner: Option<PlayerId>,
         goods: LootGoods,
-        bytes: [u8; 7],
         (priority, lifetime): (u64, u64),
     ) -> TestResult<PlacedLoot> {
         self.clock(APPEARS * 1_000)?;
@@ -360,7 +379,6 @@ impl TestWorld {
             priority: Duration::from_secs(priority),
             lifetime: Duration::from_secs(lifetime),
             goods,
-            bytes,
         };
         let placed = self
             .simulation
@@ -368,8 +386,13 @@ impl TestWorld {
             .place_loot(drop)
             .await
             .ok_or("the world stopped")??;
-        receive_code(&mut self.knight, 0x20).await;
+        self.appearance = receive_code(&mut self.knight, 0x20).await.as_bytes().to_vec();
         Ok(placed)
+    }
+
+    /// The seven bytes of the last drop the knight saw appear.
+    fn drawn(&self) -> &[u8] {
+        &self.appearance[self.appearance.len() - 7..]
     }
 
     async fn pick_up(&mut self, loot: PlacedLoot) -> TestResult<Vec<u8>> {

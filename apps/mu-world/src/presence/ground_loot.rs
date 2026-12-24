@@ -149,7 +149,7 @@ fn plan(played: &Played, goods: &LootGoods) -> Option<(Vec<InventoryChange>, Rep
     let state = played.inventory.state.lock().ok()?;
     let character = played.character.id;
     match goods {
-        LootGoods::Item(instance) => {
+        LootGoods::Item { instance, .. } => {
             let cell = item_cell(&state, instance)?;
             let definition = state.catalog.validate_instance(instance).ok()?;
             let bytes = inventory_bytes(Item { definition, instance }).ok()?;
