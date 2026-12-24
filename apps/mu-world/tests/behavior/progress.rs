@@ -290,7 +290,7 @@ async fn command_of_a_knight_and_unknown_attributes_are_refused_without_spending
     wait_for_stored(&pool, (29, 25, 10, 0)).await;
 }
 
-/// AG weighs a Dark Lord's command at 0.30: from 26 to 27 it goes from 23 to 24.
+/// Command adds no AG, and the answer still carries the maximum: 16 with these attributes.
 #[sqlx::test]
 async fn a_dark_lord_spends_a_point_on_command_and_keeps_it(pool: PgPool) {
     seed_points(&pool, 26, 1).await;
@@ -306,11 +306,7 @@ async fn a_dark_lord_spends_a_point_on_command_and_keeps_it(pool: PgPool) {
 
     let told = spend_with_notices(&mut player, COMMAND).await;
 
-    let expected: [&[u8]; 2] = [
-        &[0xc1, 8, 0x27, 0xfe, 0, 60, 0, 24],
-        &[0xc1, 10, 0xf3, 6, 0x14, 0, 0, 0, 24, 0],
-    ];
-    assert_eq!(told, expected);
+    assert_eq!(told, [[0xc1, 10, 0xf3, 6, 0x14, 0, 0, 0, 16, 0]]);
     wait_for_stored(&pool, (26, 20, 15, 0)).await;
     let command: i32 = sqlx::query_scalar("SELECT command FROM characters WHERE name = 'Knight'")
         .fetch_one(&pool)

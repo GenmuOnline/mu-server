@@ -87,8 +87,7 @@ fn announce(outbox: &Outbox, lost: &[(u8, u8)]) {
 impl Simulation {
     pub(super) fn track_gear(&mut self, player: PlayerId, gear: GearTracking) {
         if self.clients.contains_key(&player) {
-            // The classes with command are the ones whose AG weighs it.
-            self.record_attributes(player, &gear.character, gear.inventory.class.bp_weights[4] != 0);
+            self.record_attributes(player, &gear.character, gear.inventory.takes_command);
             self.gear.insert(player, gear);
         }
     }

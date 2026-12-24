@@ -321,6 +321,7 @@ impl PlayingService {
                 state: Arc::new(Mutex::new(state)),
                 trade: Arc::default(),
                 class: Arc::new(class),
+                takes_command: self.intro.takes_command(&character.class),
                 rules: self.intro.wear_rules(),
                 economy: Arc::default(),
             };
