@@ -717,3 +717,63 @@ Las declaraciones fechadas recogen lo que el dueño comunicó el 22 y el 23 de d
 - **Deducido · P08, P13, P15–P20, P23–P25 y P27–P42.** ¿Qué opcode, largo y cifrado tienen las variantes sin muestra al morir el personaje, subir, aprender o perder la última habilidad, usar blanco, área con varios blancos, trasladar, reparar, agrupar, cambiar reputación, cancelar o invocar? ¿Qué tamaño tienen la máscara y el alta de invocación?
 - **Deducido · F29, F53–F54, F64–F72, F79–F81.** Con el repack cargado, ¿qué límites de velocidad, puntos después de 220, protección entre compañeros, vencimiento de defensa propia, rechazo de NPC y divisor Excelente rigen? ¿Está habilitado el duelo? ¿Qué resultado reciben la autoinvitación y la invitación fuera de vista?
 - **Deducido · F90–F93, F102, F107–F108.** ¿Qué efectos visibles, cobros y blancos dañados resultan al cancelar una invocación, repetir claves, usar una lista sin anuncio y cargar o soltar Nova? Para 64 comparar el máximo de la mano izquierda, la frecuencia de críticos y el vencimiento al repetir con otro lanzador. Registrar en el servidor la versión, los módulos y los datos activos de esa misma partida.
+
+## Medición de la fórmula de XP (tarea 14)
+
+**Medido el 23 y 24/12/2026.** Máquina virtual de 4 núcleos (Intel Xeon 2,20 GHz) y 16 GiB, Linux 6.1.0-59, Rust 1.97.1. Código de `mu-server` en `0c47a2f`, MUna `2e9fcc9`, `mlua` 0.12.3, Criterion 0.8.2. Perfil `release` de Cargo en modo liviano (`compilar-liviano`, dos trabajos de compilación, sin incremental). Las mediciones tomaron los tres cupos de compilación de la máquina (`exclusivo`); eso no garantiza que no hubiera otros procesos.
+
+### Una evaluación
+
+`cargo bench -p mu-world --locked --bench monster_experience`, sobre el script del repositorio con los límites de ensayo y una VM nueva por iteración. Criterion informa el intervalo [inferior, estimado, superior].
+
+| Caso | Tiempo | Menor memoria de VM que alcanza | Datos prestados por pedido |
+|---|---|---|---|
+| Leer, compilar y validar la regla | 569, 573, 577 µs | — | 3.642 B de fuente |
+| Individual, un aportante | 399, 403, 406 µs | 613.376 B | 155 B |
+| Grupo de cinco | 471, 476, 482 µs | 629.760 B | 399 B |
+| 40 aportantes | 866, 891, 921 µs | 630.784 B | 2.430 B |
+| Regla que no termina (ejecución de 200 ms) | 200,15, 200,16, 200,17 ms | — | — |
+
+La menor memoria se halló por bisección de `memory_bytes`, con resolución de 1 KiB. El presupuesto de la VM no cubre el compilador ni la memoria del proceso: el pico de memoria residente de las corridas de carga fue de 16 a 28 MB, compilador de la regla incluido.
+
+### Un minuto a 1.500 muertes por segundo
+
+Ensayo `world_thread::experience::load`, que se corre a mano con `--release` y `--ignored`, una prueba por proceso. Cada corrida son 1.200 vueltas cada 50 ms con 75 bajas (90.000 pedidos). La vuelta es la del mundo real; las bajas se producen golpeando monstruos sin pasar por el combate, y ese golpe no se cronometra. Hay 4.000 monstruos, con un pulso de renacimiento de 100 ms, sin gracia y período de 500 ms (con los valores por defecto no alcanzan los vivos). Todas las bajas son individuales, con 1 o con 5 aportantes: el servidor todavía no arma grupos. Cola de 256, propuesta de 200 ms y ejecución de 200 ms. Tiempos en ms, como p50 / p95 / p99 / máximo.
+
+| Corrida | Vuelta | Parte de XP en la vuelta | Evaluación | Vueltas > 50 ms | CPU del proceso |
+|---|---|---|---|---|---|
+| Sin fórmula, 1 | 0,10 / 0,26 / 0,31 / 0,52 | 0,01 / 0,02 / 0,04 / 0,10 | — | 0 | 1,2 s |
+| Dentro del hilo, 1 | 40,1 / 49,9 / 103 / 385 | 40,0 / 49,6 / 103 / 385 | 0,51 / 0,76 / 1,13 / 157 | 57 | 50,1 s |
+| Trabajador, 1, primera | 0,29 / 0,53 / 0,64 / 2,5 | 0,19 / 0,31 / 0,38 / 0,59 | 0,58 / 0,83 / 1,00 / 128 | 0 | 55,9 s |
+| Trabajador, 1, segunda | 0,29 / 0,51 / 1,08 / 17,1 | 0,20 / 0,30 / 0,63 / 16,5 | 0,60 / 0,91 / 1,17 / 25 | 0 | 59,1 s |
+| Sin fórmula, 5 | 0,12 / 0,38 / 0,44 / 0,71 | 0,04 / 0,08 / 0,13 / 0,25 | — | 0 | 3,9 s |
+| Dentro del hilo, 5 | 35,5 / 44,4 / 48,4 / 58,3 | 35,4 / 44,3 / 48,1 / 58,1 | 0,44 / 0,66 / 0,86 / 3,0 | 4 | 47,5 s |
+| Trabajador, 5, primera | 0,48 / 0,78 / 0,92 / 1,9 | 0,35 / 0,54 / 0,62 / 1,9 | 0,63 / 0,84 / 0,99 / 5,3 | 0 | 62,5 s |
+| Trabajador, 5, segunda | 0,49 / 0,76 / 1,03 / 12,8 | 0,37 / 0,56 / 0,88 / 12,6 | 0,63 / 0,92 / 1,06 / 136 | 0 | 61,6 s |
+
+| Corrida con trabajador | Admitidas | Propuestas | Cola llena | Vencidas | Respuestas tardías | Máx. pendientes / en cola | Espera en cola |
+|---|---|---|---|---|---|---|---|
+| 1 aportante, primera | 89.289 | 88.318 (98,1 %) | 711 | 971 | 971 | 263 / 256 | 24,5 / 58,1 / 183 / 479 |
+| 1 aportante, segunda | 87.458 | 80.083 (89,0 %) | 2.542 | 7.375 | 7.375 | 266 / 256 | 57,9 / 186 / 229 / 299 |
+| 5 aportantes, primera | 89.598 | 86.107 (95,7 %) | 402 | 3.491 | 3.491 | 283 / 256 | 47,7 / 153 / 172 / 235 |
+| 5 aportantes, segunda | 87.354 | 75.096 (83,4 %) | 2.646 | 12.258 | 12.258 | 285 / 256 | 121 / 176 / 219 / 397 |
+
+El tiempo hasta aceptar la respuesta, medido solo en la segunda tanda, fue de 85 / 196 / 200 / 200 con un aportante y de 149 / 199 / 200 / 200 con cinco. La primera tanda mezclaba ahí las aceptadas con las vencidas y esa cifra se descartó. La segunda tanda arrancó con más carga previa (promedio de 3,9 y 2,3 contra 0,9 y 0,7).
+
+### Decisión: trabajador fuera del hilo
+
+**La medición sostiene el trabajador.** Evaluar dentro del hilo ocupa entre 35 y 40 ms de cada vuelta de 50 ms en la mediana, pasa de 50 ms en 4 a 57 vueltas y llegó a 385 ms, sin contar el resto del juego. Con el trabajador, la vuelta queda en 1,1 ms o menos en el p99.
+
+**Un solo trabajador no sostiene 1.500 muertes por segundo.** Usa casi un núcleo entero (cerca de 0,6 ms por evaluación durante la carga) y se pierde entre el 1,9 % y el 17 % de las bajas, que quedan sin XP. La pérdida varió mucho entre dos corridas iguales porque trabaja cerca de su capacidad. Antes de prometer esa tasa hay que sumar trabajadores o abaratar la evaluación; ninguna de las dos cosas se midió.
+
+### Propuesta de valores de producción
+
+Los fija el dueño. Los de ensayo siguen en el ejemplo de configuración.
+
+| Límite | Propuesta | Por qué |
+|---|---|---|
+| `queue_capacity` | 256 | Con un trabajador saturado, una cola mayor cambia rechazos por vencimientos |
+| `proposal_milliseconds` | 200 | La espera en cola ya consume ese plazo al saturarse; subirlo demora la XP |
+| `execution_milliseconds` | 200 | Con 50 ms fallaron cargas de la regla bajo CPU ocupada, y hubo evaluaciones aisladas de 128 a 157 ms sin explicación. El p99 es de 1,2 ms: conviene separar el límite de carga del de evaluación y entonces bajar este último |
+| `memory_bytes` | 4 MiB | Unas 6 veces la menor memoria que alcanzó |
+| `source_bytes` | 64 KiB | El script actual pesa 3.642 B |
