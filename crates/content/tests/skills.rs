@@ -1036,3 +1036,60 @@ fn a_guard_that_grows_up_to_the_whole_blow_is_accepted() {
         assert_eq!(error_with_guard(numbers).unwrap(), "the generation loaded", "{numbers}");
     }
 }
+
+const GUARD_CLASSES: &str = "client = { number = 18 }\nclasses = [\"dark_knight\", \"magic_gladiator\"]";
+const CRITICAL_CLASSES: &str = "client = { number = 64 }\nclasses = [\"dark_lord\"]";
+
+/// The message of loading season 1 with no class left for a skill and one of its numbers rewritten.
+fn error_without_classes(classes: &str, (from, to): (&str, &str)) -> io::Result<String> {
+    let (client, _) = classes.split_once('\n').unwrap_or((classes, ""));
+    error_after("skills.toml", |text| {
+        text.replacen(classes, &format!("{client}\nclasses = []"), 1)
+            .replacen(from, to, 1)
+    })
+}
+
+#[test]
+fn a_support_without_classes_still_has_its_common_numbers_checked() {
+    let cases = [
+        (
+            GUARD_CLASSES,
+            (GUARD, "percent = 101, seconds = 4"),
+            "percent must not exceed 100",
+        ),
+        (
+            GUARD_CLASSES,
+            (GUARD, "percent = 50, seconds = 0"),
+            "seconds must not be zero",
+        ),
+        (
+            CRITICAL_CLASSES,
+            ("percent = 150,", "percent = 99,"),
+            "percent must be at least 100",
+        ),
+    ];
+    for (classes, change, problem) in cases {
+        let error = error_without_classes(classes, change).unwrap();
+        assert!(
+            error.contains("skills.toml:") && error.contains(problem),
+            "{change:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_support_can_be_left_without_classes() {
+    for classes in [GUARD_CLASSES, CRITICAL_CLASSES] {
+        let outcome = error_without_classes(classes, ("", "")).unwrap();
+        assert_eq!(outcome, "the generation loaded", "{classes}");
+    }
+}
+
+#[test]
+fn a_common_number_that_every_class_replaces_is_not_checked() {
+    let percent = "{ base = 101, by_class = { dark_knight = { base = 50 }, magic_gladiator = { base = 50 } } }";
+
+    let outcome = error_with_guard(&format!("percent = {percent}, seconds = 4")).unwrap();
+
+    assert_eq!(outcome, "the generation loaded");
+}
