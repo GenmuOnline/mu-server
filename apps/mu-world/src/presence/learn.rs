@@ -1,5 +1,7 @@
 //! Spends a scroll or an orb and teaches its skill.
 
+use std::sync::atomic::Ordering;
+
 use game::ClassKey;
 use game::inventory::equipment::EquipmentItem;
 use game::skills::{LearningRefusal, SkillBook, SkillCatalog, SkillPlace, plan_learning};
@@ -13,7 +15,7 @@ use super::consume::{
 };
 use super::{Played, Presence, database_deadline};
 use crate::character_inventory::{CharacterInventory, wearer};
-use crate::world_thread::{ConsumeRequest, Readiness};
+use crate::world_thread::Readiness;
 
 /// What one request to use an item settled before touching the inventory.
 #[derive(Clone, Copy)]
@@ -78,32 +80,32 @@ impl Presence {
         };
         match self.0.world.learn(played.player, place, item.clone()).await {
             Some(true) => Flow::Reply(Vec::new()),
-            Some(false) => self.relist(played, item).await,
+            Some(false) => match self.reload_book(played, Some(item)).await {
+                Some(true) => Flow::Reply(Vec::new()),
+                Some(false) => Flow::Close(CloseReason::Refused),
+                None => Flow::Close(CloseReason::Shutdown),
+            },
             None => Flow::Close(CloseReason::Shutdown),
         }
     }
 
-    /// The list in memory had no room for what was saved, so the saved one replaces it.
-    async fn relist(&self, played: &Played, item: Packet) -> Flow {
+    /// Replaces the list in the world with the saved one, and keeps saying so until that was done.
+    pub(super) async fn reload_book(&self, played: &Played, item: Option<Packet>) -> Option<bool> {
+        played.progress.skills_unsynced.store(true, Ordering::Release);
         let query = self.0.database.load_skills(played.character.id);
         let saved = database_deadline(self.0.limits.database_timeout, "read the skills again", query).await;
         let saved = match saved {
             Ok(saved) => saved.into_iter().map(listed_place).collect(),
             Err(error) => {
-                // The skill is saved: the next entry reads it.
                 warn!(%error, "cannot read the skills again");
-                return Flow::Close(CloseReason::Refused);
+                return Some(false);
             }
         };
-        let request = ConsumeRequest::Relist {
-            player: played.player,
-            saved,
-            item,
-        };
-        match self.0.world.consume(request) {
-            Ok(()) => Flow::Reply(Vec::new()),
-            Err(_) => Flow::Close(CloseReason::Shutdown),
+        let installed = self.0.world.relist(played.player, saved, item).await?;
+        if installed {
+            played.progress.skills_unsynced.store(false, Ordering::Release);
         }
+        Some(installed)
     }
 }
 

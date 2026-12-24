@@ -3,6 +3,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use tokio::sync::oneshot;
 
 use super::reconcile::wait_for_session_lock;
+use super::reentry::reservation;
 use super::wire::Wire;
 use super::{WAIT, example, login, receive, send, start, start_with_config};
 
@@ -112,6 +113,60 @@ async fn a_use_that_waits_too_long_for_the_character_is_refused_and_the_next_one
     assert_eq!(answer(&mut client).await[2..4], [0x28, FIRST_CELL]);
     assert_eq!(counts(&pool).await?, (0, 1));
 
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_return_in_grace_lists_the_saved_skills_after_the_list_could_not_be_read_again(pool: PgPool) -> TestResult {
+    let (server, simulation, address, account) = start(pool.clone(), 65_536).await?;
+    let mut client = student(&pool, address).await?;
+    // The skills are read again only if the list in the world lost the place the saved skill took.
+    sqlx::raw_sql(
+        "CREATE FUNCTION hide_skills() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN ALTER TABLE character_skills RENAME TO hidden_skills; RETURN NEW; END $$;
+         CREATE TRIGGER hide_skills BEFORE INSERT ON applied_operations
+             FOR EACH ROW EXECUTE FUNCTION hide_skills();",
+    )
+    .execute(&pool)
+    .await?;
+    let (player, _, _) = server
+        .presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("no player")?;
+    let (lock, blocker) = lock_character(&pool).await?;
+
+    use_scroll(&mut client).await?;
+    wait_for_session_lock(&pool, blocker).await;
+    assert!(
+        server
+            .presence
+            .replace_skills_for_test(player, &[(0, 17), (2, 4)])
+            .await
+    );
+    lock.commit().await?;
+    reservation(&server, account).await;
+    sqlx::raw_sql(
+        "ALTER TABLE hidden_skills RENAME TO character_skills; DROP TRIGGER hide_skills ON applied_operations",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(counts(&pool).await?, (0, 1));
+
+    let mut returned = login(address, "Player", 1).await;
+    send(&mut returned, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
+    let list = loop {
+        let packet = receive(&mut returned).await;
+        if packet.as_bytes()[2..4] == [0xf3, 0x11] {
+            break packet.as_bytes().to_vec();
+        }
+    };
+    assert_eq!(list, [0xc1, 11, 0xf3, 0x11, 2, 0, 17, 1, 1, 4, 4]);
+
+    drop(returned);
     drop(client);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);

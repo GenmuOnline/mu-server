@@ -51,11 +51,12 @@ pub enum ConsumeRequest {
         item: Packet,
         reply: oneshot::Sender<bool>,
     },
-    /// The saved skills again, for a list that no longer matched them.
+    /// The saved skills again, for a list that no longer matched them; answers whether they were installed.
     Relist {
         player: PlayerId,
         saved: Vec<SkillPlace>,
-        item: Packet,
+        item: Option<Packet>,
+        reply: oneshot::Sender<bool>,
     },
 }
 
@@ -88,6 +89,19 @@ impl WorldHandle {
         let request = ConsumeRequest::Learn {
             player,
             place,
+            item,
+            reply,
+        };
+        self.consume(request).ok()?;
+        answered.await.ok()
+    }
+
+    /// Nothing when the world is gone; `false` when no character was there to take the list.
+    pub(crate) async fn relist(&self, player: PlayerId, saved: Vec<SkillPlace>, item: Option<Packet>) -> Option<bool> {
+        let (reply, answered) = oneshot::channel();
+        let request = ConsumeRequest::Relist {
+            player,
+            saved,
             item,
             reply,
         };
@@ -133,7 +147,12 @@ impl Simulation {
                 item,
                 reply,
             } => reply_if_present(reply, Some(self.learn(player, place, item))),
-            ConsumeRequest::Relist { player, saved, item } => self.relist(player, saved, item),
+            ConsumeRequest::Relist {
+                player,
+                saved,
+                item,
+                reply,
+            } => reply_if_present(reply, Some(self.relist(player, saved, item))),
         }
     }
 
@@ -191,17 +210,19 @@ impl Simulation {
         true
     }
 
-    fn relist(&mut self, player: PlayerId, saved: Vec<SkillPlace>, item: Packet) {
+    fn relist(&mut self, player: PlayerId, saved: Vec<SkillPlace>, item: Option<Packet>) -> bool {
         let Some(client) = self.clients.get_mut(&player) else {
-            return;
+            return false;
         };
-        let list = client.combat.as_mut().map(|combat| {
-            combat.reload_skills(saved);
-            combat.skill_list()
-        });
-        if let Some(list) = list {
+        let Some(combat) = client.combat.as_mut() else {
+            return false;
+        };
+        combat.reload_skills(saved);
+        let list = combat.skill_list();
+        if let Some(item) = item {
             send_skills(client, list, item);
         }
+        true
     }
 
     /// Detached players recover too: they are still in the world.

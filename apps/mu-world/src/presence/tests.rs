@@ -272,6 +272,19 @@ impl super::Presence {
         let _ = release.await;
     }
 
+    /// Puts the given `(position, number)` pairs in the world's list of `player`, without waiting for the character.
+    pub(crate) async fn replace_skills_for_test(&self, player: game::PlayerId, saved: &[(u8, u8)]) -> bool {
+        let saved = saved
+            .iter()
+            .map(|&(position, number)| game::skills::SkillPlace {
+                position,
+                number,
+                level: 0,
+            })
+            .collect();
+        self.0.world.relist(player, saved, None).await == Some(true)
+    }
+
     pub(crate) async fn last_message_for_test(&self) -> Option<u8> {
         self.only_online_link().await.last_message()
     }

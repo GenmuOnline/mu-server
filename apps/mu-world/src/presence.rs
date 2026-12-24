@@ -1264,6 +1264,13 @@ impl PresenceSession {
         {
             return None;
         }
+        // The list shown on return is the one in the world, so it must match the saved one first.
+        let played = &detached.played;
+        if played.progress.skills_unsynced.load(Ordering::Acquire)
+            && self.presence.reload_book(played, None).await != Some(true)
+        {
+            return None;
+        }
         self.presence
             .recover_settings(&mut detached.played, detached.expires)
             .await;
