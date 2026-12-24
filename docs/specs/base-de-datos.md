@@ -69,7 +69,7 @@ Pedido por Emanuel el 2026-12-17: igual que OpenMU, el servidor no cambia una ba
 La prueba está en `apps/mu-world/tests/behavior/program/schema_updates.rs` y `apps/mu-login/tests/behavior/schema_updates.rs`: base vacía sin pregunta; `y` aplica y conserva los datos; `n` y la falta de terminal dejan `_sqlx_migrations` como estaba; `apply` actualiza sin preguntar (`program/upgrade.rs`).
 
 ## Habilidades
-`character_skills` guarda solo lo aprendido; lo que da el equipo no se guarda. La migración `0011` acota `skill_number` y `position` de 0 a 255, lo que entra en un byte de `F3 11`, y `level` de 0 a 31, lo que entra en sus cinco bits. El tope de 20 lugares es de la generación y lo comprueba el mundo al arrancar.
+`character_skills` guarda solo lo aprendido; lo que da el equipo no se guarda. Cada fila nombra la habilidad por su clave del catálogo (`skill_key`, con la forma `[a-z][a-z0-9_]*`), que no cambia aunque cambie el nombre visible, la fuente o el número de otro perfil. El número del cliente queda en el catálogo y se resuelve al escribir cada paquete. La migración `0011` exige esa forma, acota `position` de 0 a 255, lo que entra en un byte de `F3 11`, y `level` de 0 a 31, lo que entra en sus cinco bits. El tope de 20 lugares es de la generación y lo comprueba el mundo al arrancar.
 
 ## Tablas que llegan con su sistema
 Alianzas, matrimonio, castillo (una fila por puerta y estatua), inscripciones al asedio y puntajes de eventos.

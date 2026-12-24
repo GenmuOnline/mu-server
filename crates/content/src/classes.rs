@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use game::items::{ItemCatalog, ItemInstance};
-use game::skills::SkillCatalog;
+use game::skills::{SkillCatalog, SkillKey};
 use game::{Cell, ClassCombat, ClassKey, CombatRules, MapNumber, MapRules};
 use serde::Deserialize;
 use toml::Spanned;
@@ -53,8 +53,8 @@ pub struct ClassData {
     pub start_cell: Cell,
     /// Minimum level of an existing character required to create this class.
     pub needs_a_character_of_level: Option<u16>,
-    /// Numbers of the skills a new character knows.
-    pub starting_skills: Vec<u8>,
+    /// Keys of the skills a new character knows.
+    pub starting_skills: Vec<SkillKey>,
     /// Starting items keyed by absolute character slot, including the backpack.
     pub starter_items: BTreeMap<u8, ItemInstance>,
     starter_origins: BTreeMap<u8, (PathBuf, usize)>,
@@ -204,12 +204,12 @@ impl ClassRecord {
         source: &Source,
         class: &ClassKey,
         skills: &SkillCatalog,
-    ) -> Result<Vec<u8>, ContentError> {
-        let mut numbers = Vec::with_capacity(self.starting_skills.len());
+    ) -> Result<Vec<SkillKey>, ContentError> {
+        let mut keys = Vec::with_capacity(self.starting_skills.len());
         for name in &self.starting_skills {
             let key = name.get_ref();
             let skill = skills
-                .find(key)
+                .get(key)
                 .ok_or_else(|| source.wrong(name, format!("unknown skill {key:?}")))?;
             if !skill.allows(class) {
                 return Err(source.wrong(name, format!("class {} cannot start with {key:?}", class.0)));
@@ -220,12 +220,12 @@ impl ClassRecord {
                     format!("only equipment gives {key:?}, so no class starts with it"),
                 ));
             }
-            if numbers.contains(&skill.number) {
+            if keys.contains(&skill.key) {
                 return Err(source.wrong(name, format!("starting skill {key:?} is repeated")));
             }
-            numbers.push(skill.number);
+            keys.push(skill.key.clone());
         }
-        Ok(numbers)
+        Ok(keys)
     }
 
     fn to_data(

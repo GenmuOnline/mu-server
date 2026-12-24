@@ -28,17 +28,17 @@ async fn seed_wizard_without_teleport(pool: &PgPool, cell: [u8; 2], mana: f32) {
         .execute(pool)
         .await
         .unwrap();
-    learn(pool, 17, 0).await;
+    learn(pool, "energy_ball", 0).await;
 }
 
 async fn seed_wizard(pool: &PgPool, cell: [u8; 2], mana: f32) {
     seed_wizard_without_teleport(pool, cell, mana).await;
-    learn(pool, 6, 1).await;
+    learn(pool, "teleport", 1).await;
 }
 
-async fn learn(pool: &PgPool, skill: i16, place: i16) {
+async fn learn(pool: &PgPool, skill: &str, place: i16) {
     sqlx::query(
-        "INSERT INTO character_skills (character_id, skill_number, position, level)
+        "INSERT INTO character_skills (character_id, skill_key, position, level)
          SELECT id, $1, $2, 0 FROM characters WHERE name = 'Knight'",
     )
     .bind(skill)

@@ -4,12 +4,13 @@ use std::num::NonZeroU16;
 use std::path::Path;
 use std::time::Duration;
 
-use game::skills::{SkillCatalog, SkillEffect, SkillKind, WeaponScaling};
+use game::skills::{SkillCatalog, SkillEffect, SkillKey, SkillKind, WeaponScaling};
 use game::{Barrier, ClassKey, CriticalIncrease, Fortitude, Growth, Halving, Raise, Support};
 use serde::Deserialize;
 use toml::Spanned;
 
 use crate::requirements::{self, ClassRecord};
+use crate::vip::valid_key;
 use crate::{ClassData, ContentError, FileError, Source};
 
 // 1.02i keeps 20 places (F86); the client counts 64 and the message could carry 83.
@@ -40,6 +41,7 @@ struct SkillRecord {
     key: String,
     number: u8,
     required_level: u16,
+    required_energy: u16,
     damage: u16,
     mana: u16,
     ag: u16,
@@ -243,6 +245,10 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
             .check(classes)
             .map_err(|problem| source.wrong(entry, problem))?;
         let skill = entry.get_ref().kind(&source, classes)?;
+        if !valid_key(&skill.key.0) {
+            let message = format!("skill key {:?} must match [a-z][a-z0-9_]*", skill.key.0);
+            return Err(source.wrong(entry, message));
+        }
         if skill.number == EMPTY_PLACE {
             return Err(source.wrong(entry, "skill number 0 is an empty place to the client"));
         }
@@ -270,9 +276,10 @@ impl SkillRecord {
 
     fn kind(&self, source: &Source, classes: &[ClassData]) -> Result<SkillKind, ContentError> {
         Ok(SkillKind {
-            key: self.key.clone(),
+            key: SkillKey(self.key.clone()),
             number: self.number,
             required_level: self.required_level,
+            required_energy: self.required_energy,
             damage: self.damage,
             mana: self.mana,
             ag: self.ag,

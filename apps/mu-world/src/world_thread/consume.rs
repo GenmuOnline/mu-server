@@ -1,12 +1,14 @@
 //! What the world knows before an item is spent, and what a potion does once it was.
 
 use game::recovery::Potion;
+use game::skills::{SkillBook, SkillPlace};
 use game::{MonsterTarget, PlayerId};
 use protocol::Packet;
 use tokio::sync::oneshot;
 
 use super::{Attachment, Client, NpcInteraction, Simulation, ToWorld, WorldGone, WorldHandle, reply_if_present};
 use crate::combat::resource_word;
+use crate::profile::skills::SkillPacketError;
 
 /// Whether a character can spend an item now.
 #[derive(Debug, Clone, Copy)]
@@ -37,6 +39,25 @@ pub enum ConsumeRequest {
         level: u16,
         item: Packet,
     },
+    /// What the character already knows, asked before a scroll or an orb is spent.
+    Book {
+        player: PlayerId,
+        reply: oneshot::Sender<SkillBook>,
+    },
+    /// The item is gone and the skill saved; answers whether the place could be listed.
+    Learn {
+        player: PlayerId,
+        place: SkillPlace,
+        item: Packet,
+        reply: oneshot::Sender<bool>,
+    },
+    /// The saved skills again, for a list that no longer matched them; answers whether they were installed.
+    Relist {
+        player: PlayerId,
+        saved: Vec<SkillPlace>,
+        item: Option<Packet>,
+        reply: oneshot::Sender<bool>,
+    },
 }
 
 impl WorldHandle {
@@ -50,6 +71,38 @@ impl WorldHandle {
         let request = ConsumeRequest::Ready {
             player,
             player_index,
+            reply,
+        };
+        self.consume(request).ok()?;
+        answered.await.ok()
+    }
+
+    pub(crate) async fn skill_book(&self, player: PlayerId) -> Option<SkillBook> {
+        let (reply, answered) = oneshot::channel();
+        self.consume(ConsumeRequest::Book { player, reply }).ok()?;
+        answered.await.ok()
+    }
+
+    /// Nothing when the world is gone; `false` asks for the saved list again.
+    pub(crate) async fn learn(&self, player: PlayerId, place: SkillPlace, item: Packet) -> Option<bool> {
+        let (reply, answered) = oneshot::channel();
+        let request = ConsumeRequest::Learn {
+            player,
+            place,
+            item,
+            reply,
+        };
+        self.consume(request).ok()?;
+        answered.await.ok()
+    }
+
+    /// Nothing when the world is gone; `false` when no character was there to take the list.
+    pub(crate) async fn relist(&self, player: PlayerId, saved: Vec<SkillPlace>, item: Option<Packet>) -> Option<bool> {
+        let (reply, answered) = oneshot::channel();
+        let request = ConsumeRequest::Relist {
+            player,
+            saved,
+            item,
             reply,
         };
         self.consume(request).ok()?;
@@ -82,6 +135,24 @@ impl Simulation {
                 level,
                 item,
             } => self.drink(player, (potion, level), item),
+            ConsumeRequest::Book { player, reply } => {
+                let combat = self.clients.get(&player).and_then(|client| client.combat.as_ref());
+                if let Some(combat) = combat {
+                    reply_if_present(reply, Some(combat.skill_book()));
+                }
+            }
+            ConsumeRequest::Learn {
+                player,
+                place,
+                item,
+                reply,
+            } => reply_if_present(reply, Some(self.learn(player, place, item))),
+            ConsumeRequest::Relist {
+                player,
+                saved,
+                item,
+                reply,
+            } => reply_if_present(reply, Some(self.relist(player, saved, item))),
         }
     }
 
@@ -126,12 +197,54 @@ impl Simulation {
         }
     }
 
+    /// A detached player learns too, and hears the list on return.
+    fn learn(&mut self, player: PlayerId, place: SkillPlace, item: Packet) -> bool {
+        let Some(client) = self.clients.get_mut(&player) else {
+            return false;
+        };
+        let added = client.combat.as_mut().and_then(|combat| combat.learned(place));
+        let Some(added) = added else {
+            return false;
+        };
+        send_skills(client, added, item);
+        true
+    }
+
+    fn relist(&mut self, player: PlayerId, saved: Vec<SkillPlace>, item: Option<Packet>) -> bool {
+        let Some(client) = self.clients.get_mut(&player) else {
+            return false;
+        };
+        let Some(combat) = client.combat.as_mut() else {
+            return false;
+        };
+        combat.reload_skills(saved);
+        let list = combat.skill_list();
+        if let Some(item) = item {
+            send_skills(client, list, item);
+        }
+        true
+    }
+
     /// Detached players recover too: they are still in the world.
     pub(super) fn recover_players(&mut self) {
         let world = &self.world;
         for (&player, client) in &mut self.clients {
             recover(client, self.now, world.is_in_a_safe_zone(player));
         }
+    }
+}
+
+/// The skills first: the item's packet is what frees the client's inventory.
+fn send_skills(client: &mut Client, skills: Result<Packet, SkillPacketError>, item: Packet) {
+    let packets = match skills {
+        Ok(skills) => vec![skills, item],
+        Err(error) => {
+            tracing::warn!(%error, "cannot tell what was learned");
+            vec![item]
+        }
+    };
+    if let Some(connection) = client.connection() {
+        let _ = connection.outbox.push_all(packets);
     }
 }
 

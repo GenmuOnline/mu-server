@@ -3,10 +3,10 @@ use std::time::Duration;
 use protocol::Packet;
 use sqlx::PgPool;
 
-use crate::characters::create;
+use crate::characters::{Generation, create};
 use crate::inventory::request;
 use crate::login::start;
-use crate::program::{Running, read_stderr, spawn, wait_for_exit};
+use crate::program::{Running, read_stderr, spawn, type_into, wait_for_exit};
 use crate::support::{account, config_text, url_of};
 use crate::world::{OPEN_CELL, Player, seed};
 
@@ -57,8 +57,8 @@ async fn created(pool: &PgPool, label: &str, class: u8) -> (Running, Player) {
     (running, player)
 }
 
-async fn saved_skills(pool: &PgPool) -> Vec<(i16, i16)> {
-    sqlx::query_as("SELECT position, skill_number FROM character_skills ORDER BY position")
+async fn saved_skills(pool: &PgPool) -> Vec<(i16, String)> {
+    sqlx::query_as("SELECT position, skill_key FROM character_skills ORDER BY position")
         .fetch_all(pool)
         .await
         .unwrap()
@@ -67,7 +67,7 @@ async fn saved_skills(pool: &PgPool) -> Vec<(i16, i16)> {
 #[sqlx::test]
 async fn a_new_dark_wizard_knows_energy_ball(pool: PgPool) {
     let (_running, mut player) = created(&pool, "new-wizard-skill", DARK_WIZARD).await;
-    assert_eq!(saved_skills(&pool).await, [(0, 17)]);
+    assert_eq!(saved_skills(&pool).await, [(0, "energy_ball".to_owned())]);
 
     let entry = enter(&mut player, "Tester").await;
 
@@ -97,7 +97,7 @@ async fn an_old_dark_wizard_recovers_energy_ball(pool: PgPool) {
     let entry = enter(&mut player, "Tester").await;
 
     assert_eq!(entry.list.as_bytes(), ENERGY_BALL_LIST);
-    assert_eq!(saved_skills(&pool).await, [(0, 17)]);
+    assert_eq!(saved_skills(&pool).await, [(0, "energy_ball".to_owned())]);
 }
 
 /// A new elf whose Short Bow has the skill option.
@@ -155,12 +155,12 @@ async fn taking_off_a_weapon_removes_its_skill_and_putting_it_on_gives_it_back(p
     assert_eq!(saved_skills(&pool).await, []);
 }
 
-async fn save_skill(pool: &PgPool, number: i16, position: i16, level: i16) {
+async fn save_skill(pool: &PgPool, key: &str, position: i16, level: i16) {
     sqlx::query(
-        "INSERT INTO character_skills (character_id, skill_number, position, level)
+        "INSERT INTO character_skills (character_id, skill_key, position, level)
          SELECT id, $1, $2, $3 FROM characters",
     )
-    .bind(number)
+    .bind(key)
     .bind(position)
     .bind(level)
     .execute(pool)
@@ -169,9 +169,9 @@ async fn save_skill(pool: &PgPool, number: i16, position: i16, level: i16) {
 }
 
 /// The diagnostic of a start refused over one saved skill, which must register nothing.
-async fn refused_start(pool: &PgPool, label: &str, number: i16, position: i16) -> String {
+async fn refused_start(pool: &PgPool, label: &str, key: &str, position: i16) -> String {
     seed(pool, "Player", "Knight", OPEN_CELL).await;
-    save_skill(pool, number, position, 0).await;
+    save_skill(pool, key, position, 0).await;
 
     let mut world = spawn(label, Some(&url_of(pool)), config_text);
 
@@ -184,22 +184,33 @@ async fn refused_start(pool: &PgPool, label: &str, number: i16, position: i16) -
     read_stderr(&mut world)
 }
 
+async fn row_of(pool: &PgPool, key: &str, position: i16) -> String {
+    let id: i64 = sqlx::query_scalar("SELECT id FROM characters")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    format!("character {id} holds skill {key} in place {position}")
+}
+
 #[sqlx::test]
 async fn an_unknown_saved_skill_stops_the_start(pool: PgPool) {
-    let error = refused_start(&pool, "unknown-saved-skill", 200, 0).await;
-    assert!(error.contains("which the skill catalog lacks: [200]"), "{error}");
+    let error = refused_start(&pool, "unknown-saved-skill", "nova", 0).await;
+    let row = row_of(&pool, "nova", 0).await;
+    assert!(error.contains("character_skills") && error.contains(&row), "{error}");
 }
 
 #[sqlx::test]
 async fn a_saved_skill_beyond_the_places_stops_the_start(pool: PgPool) {
-    let error = refused_start(&pool, "misplaced-saved-skill", 17, 20).await;
-    assert!(error.contains("skill 17 in place 20"), "{error}");
+    let error = refused_start(&pool, "misplaced-saved-skill", "energy_ball", 20).await;
+    let row = row_of(&pool, "energy_ball", 20).await;
+    assert!(error.contains("character_skills") && error.contains(&row), "{error}");
 }
 
 #[sqlx::test]
 async fn a_saved_skill_only_equipment_gives_stops_the_start(pool: PgPool) {
-    let error = refused_start(&pool, "equipment-saved-skill", 24, 0).await;
-    assert!(error.contains("skill 24 in place 0"), "{error}");
+    let error = refused_start(&pool, "equipment-saved-skill", "triple_shot", 0).await;
+    let row = row_of(&pool, "triple_shot", 0).await;
+    assert!(error.contains(&row), "{error}");
 }
 
 #[sqlx::test]
@@ -214,7 +225,7 @@ async fn a_row_the_book_cannot_hold_does_not_keep_its_owner_out(pool: PgPool) {
     let entry = enter(&mut player, "Tester").await;
 
     assert_eq!(entry.list.as_bytes(), EMPTY_LIST);
-    assert_eq!(saved_skills(&pool).await, [(20, 17)]);
+    assert_eq!(saved_skills(&pool).await, [(20, "energy_ball".to_owned())]);
 }
 
 #[sqlx::test]
@@ -255,9 +266,28 @@ async fn a_dark_lord_sees_a_saved_fire_ball(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    save_skill(&pool, 4, 0, 0).await;
+    save_skill(&pool, "fire_ball", 0, 0).await;
 
     let entry = enter(&mut player, "Tester").await;
 
     assert_eq!(entry.list.as_bytes(), [0xc1, 8, 0xf3, 0x11, 1, 0, 4, 4]);
+}
+
+#[sqlx::test]
+async fn a_saved_skill_survives_a_new_client_number(pool: PgPool) {
+    let (mut running, mut player) = created(&pool, "before-renumbering", DARK_WIZARD).await;
+    enter(&mut player, "Tester").await;
+    drop(player);
+    // A killed world keeps its number taken until its row goes quiet.
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+
+    let generation = Generation::copy("renumbered-skill");
+    let skills = include_str!("../../../../generations/season-1/content/skills.toml");
+    generation.write("content/skills.toml", &skills.replace("number = 17\n", "number = 90\n"));
+    let running = start(&pool, "after-renumbering", "", |config| generation.apply(config)).await;
+    let mut returning = Player::login(&running, "Player", false).await;
+    let entry = enter(&mut returning, "Tester").await;
+
+    assert_eq!(entry.list.as_bytes(), [0xc1, 8, 0xf3, 0x11, 1, 0, 90, 2]);
 }
