@@ -1,9 +1,7 @@
 # 1.02i values (Muserver 1.2i 2020) for skills in use; a class column 2 is `promoted`, but Dark Lord in MG/DL.
 places = 20
 
-# The server normally computes required_energy as table energy factor x level x 4 / 10 + 20.
-# Rule F88 in docs/specs/evidencia/etapa-4.md sets fixed values for summons 30–36
-# and zero for skills 41–43, 47–49, 51, 52 and 55.
+# Under F88, required_energy defaults to the table's energy factor × level × 4 / 10 + 20.
 
 # MyDll (0x100291dc) also lets a Dark Lord hold skills 2 to 7, which the table does not give that class.
 [[skill]]
@@ -19,8 +17,7 @@ classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }, { key = "dark_l
 effect = "targeted"
 
 [[skill]]
-# Teleport uses skill(Kor).txt from the extracted package (D, line 23, level 17).
-# The VM copy (V, line 16) gives level 35, which would require 160 energy.
+# Teleport follows the packaged skill(Kor).txt (D, line 23, level 17) over the VM copy (V, line 16, level 35).
 key = "teleport"
 number = 6
 required_level = 17
@@ -142,6 +139,7 @@ weapon_scaling = { percent = 230, energy_divisor = 10, magic_gladiator_energy_di
 
 # A summon brings the monster with this species number to the caster's side.
 [[skill]]
+# F88 gives summons 30–36 fixed energy requirements regardless of level.
 key = "summon_goblin"
 number = 30
 required_level = 0
@@ -372,6 +370,7 @@ classes = [{ key = "dark_knight", promoted = true }]
 effect = { around = { radius = 4 } }
 weapon_scaling = { percent = 240, energy_divisor = 10, magic_gladiator_energy_divisor = 10 }
 
+# F88 waives the energy requirement for skills 51, 52 and 55.
 [[skill]]
 key = "ice_arrow"
 number = 51
