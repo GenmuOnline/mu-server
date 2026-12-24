@@ -272,13 +272,13 @@ impl super::Presence {
         let _ = release.await;
     }
 
-    /// Puts the given `(position, number)` pairs in the world's list of `player`, without waiting for the character.
-    pub(crate) async fn replace_skills_for_test(&self, player: game::PlayerId, saved: &[(u8, u8)]) -> bool {
+    /// Puts the given `(position, key)` pairs in the world's list of `player`, without waiting for the character.
+    pub(crate) async fn replace_skills_for_test(&self, player: game::PlayerId, saved: &[(u8, &str)]) -> bool {
         let saved = saved
             .iter()
-            .map(|&(position, number)| game::skills::SkillPlace {
+            .map(|&(position, key)| game::skills::SkillPlace {
                 position,
-                number,
+                skill: game::skills::SkillKey(key.to_owned()),
                 level: 0,
             })
             .collect();

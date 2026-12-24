@@ -20,6 +20,13 @@ pub use skills::StoredSkill;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CharacterId(pub(crate) i64);
 
+/// The number an operator finds in the character's row.
+impl std::fmt::Display for CharacterId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
 /// The revision of the last committed position for this character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SaveVersion(pub(crate) i64);
@@ -72,8 +79,8 @@ pub struct NewCharacterWithItems<'a> {
     pub character: &'a NewCharacter,
     pub slots: u8,
     pub items: &'a [NewItem],
-    /// Numbers of the skills the character is born with, in list order.
-    pub skills: &'a [u8],
+    /// Keys of the skills the character is born with, in list order.
+    pub skills: &'a [&'a str],
 }
 
 #[derive(Debug, Clone)]
@@ -481,7 +488,7 @@ async fn lock_purge_candidates(connection: &mut PgConnection, older_than_days: u
 /// What a character receives in the same transaction that creates it.
 struct Grants<'a> {
     items: &'a [NewItem],
-    skills: &'a [u8],
+    skills: &'a [&'a str],
 }
 
 impl Grants<'_> {

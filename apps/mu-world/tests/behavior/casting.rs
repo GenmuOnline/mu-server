@@ -131,8 +131,8 @@ async fn energy_ball_hurts_the_monster_costs_mana_and_is_shown(pool: PgPool) {
 async fn a_cast_without_mana_spends_the_attack_turn_and_nothing_else(pool: PgPool) {
     seed_wizard(&pool, OPEN_CELL).await;
     sqlx::query(
-        "INSERT INTO character_skills (character_id, position, skill_number, level)
-         SELECT id, 1, 4, 0 FROM characters WHERE name = 'Caster'",
+        "INSERT INTO character_skills (character_id, position, skill_key, level)
+         SELECT id, 1, 'fire_ball', 0 FROM characters WHERE name = 'Caster'",
     )
     .execute(&pool)
     .await
@@ -208,8 +208,8 @@ async fn seed_knight_with_a_broken_kris(pool: &PgPool) {
     seed(pool, "Player", "Caster", OPEN_CELL).await;
     seed(pool, "Second", "Watcher", WATCHER_CELL).await;
     for statement in [
-        "INSERT INTO character_skills (character_id, position, skill_number, level)
-         SELECT id, 0, 19, 0 FROM characters WHERE name = 'Caster'",
+        "INSERT INTO character_skills (character_id, position, skill_key, level)
+         SELECT id, 0, 'falling_slash', 0 FROM characters WHERE name = 'Caster'",
         "INSERT INTO items (character_id, location, slot, definition, level, durability)
          SELECT id, 'equipment', 0, 'kris', 0, 0 FROM characters WHERE name = 'Caster'",
     ] {

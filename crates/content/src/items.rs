@@ -5,7 +5,7 @@ use game::items::{
     ClassRequirement, ClientItem, DurabilityRules, EquipKind, ItemCatalog, ItemDefinition, ItemKey, ItemProblem,
     OptionKind, Requirements, Weapon,
 };
-use game::skills::SkillCatalog;
+use game::skills::{SkillCatalog, SkillKey};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -198,7 +198,7 @@ impl ItemRecord {
         let Some(name) = &self.skill else {
             return Ok(());
         };
-        let Some(skill) = skills.find(name.get_ref()) else {
+        let Some(skill) = skills.get(name.get_ref()) else {
             return Ok(());
         };
         if skill.equipment_only {
@@ -210,14 +210,14 @@ impl ItemRecord {
         Ok(())
     }
 
-    fn skill(&self, source: &Source, skills: &SkillCatalog) -> Result<Option<u8>, ContentError> {
+    fn skill(&self, source: &Source, skills: &SkillCatalog) -> Result<Option<SkillKey>, ContentError> {
         self.skill
             .as_ref()
             .map(|name| {
                 let key = name.get_ref();
                 skills
-                    .find(key)
-                    .map(|skill| skill.number)
+                    .get(key)
+                    .map(|skill| skill.key.clone())
                     .ok_or_else(|| source.wrong(name, format!("unknown skill {key:?}")))
             })
             .transpose()

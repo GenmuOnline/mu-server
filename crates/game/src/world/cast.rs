@@ -193,11 +193,12 @@ impl<'a> Caster<'a> {
     }
 
     fn targeted(&self, number: u8) -> Result<&'a SkillKind, CastRefusal> {
-        let held = self.book.listed().iter().any(|place| place.number == number);
         let skill = self
-            .skills
-            .get(number)
-            .filter(|_| held)
+            .book
+            .listed()
+            .iter()
+            .filter_map(|place| self.skills.get(&place.skill.0))
+            .find(|kind| kind.number == number)
             .ok_or(CastRefusal::UnknownSkill)?;
         match skill.effect {
             SkillEffect::Targeted => Ok(skill),

@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 
 use game::ClassKey;
 use game::inventory::equipment::EquipmentItem;
-use game::skills::{LearningRefusal, SkillBook, SkillCatalog, SkillPlace, plan_learning};
+use game::skills::{LearningRefusal, SkillBook, SkillCatalog, SkillKey, SkillPlace, plan_learning};
 use protocol::Packet;
 use runtime::{CloseReason, Flow};
 use storage::{InventoryOperation, OperationId, SessionToken, StoredSkill};
@@ -112,7 +112,7 @@ impl Presence {
 fn listed_place(skill: StoredSkill) -> SkillPlace {
     SkillPlace {
         position: skill.position,
-        number: skill.number,
+        skill: SkillKey(skill.key),
         level: skill.level,
     }
 }
@@ -131,7 +131,7 @@ fn reserve_lesson(played: &Played, used: Use, catalog: &SkillCatalog, book: &Ski
     let place = planned_place(played, &state, used.slot, (catalog, book))?;
     let item = state.slots.get(&used.slot).ok_or(Declined::Vetoed)?;
     let skill = StoredSkill {
-        number: place.number,
+        key: place.skill.0.clone(),
         position: place.position,
         level: place.level,
     };

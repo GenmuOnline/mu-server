@@ -239,7 +239,7 @@ async fn write_change(
         InventoryChange::SetVaultZen(change) => vault_zen::write(connection, change).await?,
         InventoryChange::LearnSkill { id, at, skill } => {
             destroy_item(connection, operation, *id).await?;
-            skills::insert_skill(connection, at.character, *skill).await?;
+            skills::insert_skill(connection, at.character, skill).await?;
         }
     }
     Ok(None)

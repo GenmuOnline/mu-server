@@ -92,7 +92,8 @@ fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), 
             command.push(9);
             command.extend(id.0.as_bytes());
             position(command, *at);
-            command.extend([skill.number, skill.position, skill.level]);
+            string(command, &skill.key)?;
+            command.extend([skill.position, skill.level]);
         }
     }
     Ok(())

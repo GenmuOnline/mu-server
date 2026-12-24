@@ -314,7 +314,7 @@ impl PlayingService {
             let attributes = state.combat_attributes(&class, character)?;
             let mut combat = PlayerCombat::entering(attributes, character.current_health, character.current_mana)
                 .with_experience(character.experience)
-                .with_skills(skills)
+                .with_skills(skills, self.intro.skills.catalog.clone())
                 .of_class(&character.class);
             combat.wear_skills(&granted_skills(equipped))?;
             if let Some(rules) = self.intro.recovery() {
@@ -1130,7 +1130,7 @@ fn reply(packet: Result<Packet, WriteError>) -> Flow {
     }
 }
 
-fn log_write_failure(problem: &WriteError) {
+fn log_write_failure(problem: &impl std::fmt::Display) {
     error!(%problem, "cannot write playing packet");
 }
 

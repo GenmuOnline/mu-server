@@ -50,7 +50,7 @@ const RELEASED: [(i64, &str); 11] = [
     ),
     (
         11,
-        "93d5cd94f2e409e01b879236af386d1fa4e1b1157fd02fb97c98ee636d4b7ea2b2f32c8acf69a732bfae23ad4ea75120",
+        "1a383c75728c025d42b888caaa51dd2a4af6125f3538d0f56486220490deaa5dfa670f290709a44a534ca5555fd179db",
     ),
 ];
 

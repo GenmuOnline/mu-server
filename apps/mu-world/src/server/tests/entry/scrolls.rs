@@ -54,7 +54,7 @@ async fn counts(pool: &PgPool) -> Result<(i64, i64), sqlx::Error> {
     let scrolls = sqlx::query_scalar("SELECT count(*) FROM items WHERE definition = 'scroll_of_fire_ball'")
         .fetch_one(pool)
         .await?;
-    let known = sqlx::query_scalar("SELECT count(*) FROM character_skills WHERE skill_number = 4")
+    let known = sqlx::query_scalar("SELECT count(*) FROM character_skills WHERE skill_key = 'fire_ball'")
         .fetch_one(pool)
         .await?;
     Ok((scrolls, known))
@@ -144,7 +144,7 @@ async fn a_return_in_grace_lists_the_saved_skills_after_the_list_could_not_be_re
     assert!(
         server
             .presence
-            .replace_skills_for_test(player, &[(0, 17), (2, 4)])
+            .replace_skills_for_test(player, &[(0, "energy_ball"), (2, "fire_ball")])
             .await
     );
     lock.commit().await?;
