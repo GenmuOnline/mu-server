@@ -2,13 +2,14 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+use std::collections::BTreeSet;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use game::items::ClassRequirement;
 use game::recovery::{Amount, Shortage, Vitals};
-use game::skills::{SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace, WeaponScaling};
+use game::skills::{Restored, SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace, WeaponScaling};
 use game::{
     Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal, Caster, Cell, ClassKey,
     CountedHands, DamageRange, Dice, Direction, Fact, Hit, MapNumber, MapRules, MonsterKind, MonsterTarget, Pace,
@@ -85,6 +86,7 @@ fn kind(key: &str, number: u8, damage: u16, [mana, ag]: [u16; 2], effect: SkillE
             promoted: false,
         }],
         effect,
+        equipment_only: false,
         weapon_scaling: None,
     }
 }
@@ -130,7 +132,17 @@ fn catalog() -> SkillCatalog {
 
 /// Knows every skill of the catalog except Meteorite.
 fn book() -> SkillBook {
-    let mut book = SkillBook::new(20);
+    // Lists the other classes' skills too, so that the cast has to refuse them itself.
+    let usable = BTreeSet::from([
+        ENERGY_BALL,
+        FIRE_BALL,
+        TWISTING_SLASH,
+        FALLING_SLASH,
+        DEATH_STAB,
+        DEFENSE,
+        RAGEFUL_BLOW,
+    ]);
+    let mut book = SkillBook::new(20, usable);
     for (position, number) in [
         (0, ENERGY_BALL),
         (1, FIRE_BALL),
@@ -145,7 +157,7 @@ fn book() -> SkillBook {
             number,
             level: 0,
         };
-        assert!(book.restore(place, true));
+        assert_eq!(book.restore(place), Restored::Listed);
     }
     book
 }
