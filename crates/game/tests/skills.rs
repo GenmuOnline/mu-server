@@ -15,6 +15,7 @@ fn kind(key: &str, number: u8) -> SkillKind {
         key: key.to_owned(),
         number,
         required_level: 1,
+        required_energy: 0,
         damage: 3,
         mana: 1,
         ag: 0,
@@ -107,6 +108,17 @@ fn a_worn_out_weapon_still_gives_its_skill() {
         instance: &worn_out,
     })]);
     assert_eq!(skills, [(CYCLONE, 3)]);
+}
+
+#[test]
+fn reloading_the_saved_skills_keeps_what_the_equipment_gives() {
+    let mut book = book();
+    book.equip(&[(CYCLONE, 0)]);
+
+    book.reload([place(0, ENERGY_BALL, 0)]);
+
+    assert_eq!(book.listed(), [place(0, ENERGY_BALL, 0), place(1, CYCLONE, 0)]);
+    assert_eq!(book.granted(), [place(1, CYCLONE, 0)]);
 }
 
 #[test]

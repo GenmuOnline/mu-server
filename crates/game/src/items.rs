@@ -119,7 +119,7 @@ pub struct ItemDefinition {
     pub base_level: u16,
     /// Class-independent base requirements.
     pub requirements: Requirements,
-    /// Classes permitted to equip the item.
+    /// Classes permitted to equip the item, or to learn from it.
     pub classes: Vec<ClassRequirement>,
     /// Equipment placement rules, if the item can be equipped.
     pub equip: Option<EquipKind>,
@@ -135,7 +135,7 @@ pub struct ItemDefinition {
     pub options: BTreeSet<OptionKind>,
     /// Ice, poison, lightning and fire resistance per upgrade level.
     pub resistance: [u8; 4],
-    /// Number of the skill a copy with the skill option gives while worn.
+    /// Skill a worn copy with the skill option gives, or an item that is not worn teaches.
     pub skill: Option<u8>,
 }
 
@@ -226,6 +226,11 @@ pub enum ItemProblem {
 }
 
 impl ItemDefinition {
+    /// The skill using this item teaches; worn gear gives its skill instead.
+    pub fn taught_skill(&self) -> Option<u8> {
+        self.skill.filter(|_| self.equip.is_none())
+    }
+
     /// Checks that an instance refers to this definition and uses its allowed levels and options.
     pub fn validate_instance(&self, item: &ItemInstance) -> Result<(), CatalogError> {
         if self.key != item.definition {

@@ -1,0 +1,368 @@
+//! What a player sees and keeps after using a scroll.
+
+use std::time::Duration;
+
+use protocol::Packet;
+use sqlx::PgPool;
+
+use crate::characters::Generation;
+use crate::login::start;
+use crate::program::Running;
+use crate::support::WAIT;
+use crate::world::{OPEN_CELL, Player, seed};
+
+/// The first cell of the backpack as the client numbers it.
+const FIRST_CELL: u8 = 12;
+const NOTHING_USED: [u8; 7] = [0xc1, 7, 0x26, 0xfd, 0, 40, 0];
+/// What the original says when the scroll does not fit the character: no cell is cleared.
+const UNFIT: [u8; 5] = [0xc1, 5, 0x28, 0xff, 1];
+const FIRE_BALL_ADDED: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 0xfe, 1, 4, 0];
+const SCROLL_REMOVED: [u8; 5] = [0xc1, 5, 0x28, FIRST_CELL, 1];
+const BOTH_BALLS: [(i16, i16); 2] = [(0, 17), (1, 4)];
+const BOTH_BALLS_LISTED: [u8; 11] = [0xc1, 11, 0xf3, 0x11, 2, 0, 17, 1, 1, 4, 4];
+const EMPTY_BACKPACK: [u8; 6] = [0xc4, 0, 6, 0xf3, 0x10, 0];
+
+async fn put_scroll(pool: &PgPool, name: &str, cell: i16) {
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'inventory', $2, 'scroll_of_fire_ball', 0, 1 FROM characters WHERE name = $1",
+    )
+    .bind(name)
+    .bind(cell)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A hurt level 1 character of this class holding the scroll in the first backpack cell.
+async fn seed_student(pool: &PgPool, class: &str, energy: i32) {
+    seed(pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("UPDATE characters SET class = $1, energy = $2, current_health = 40, current_mana = 1")
+        .bind(class)
+        .bind(energy)
+        .execute(pool)
+        .await
+        .unwrap();
+    put_scroll(pool, "Knight", 0).await;
+}
+
+async fn playing(pool: &PgPool, label: &str) -> (Running, Player) {
+    let running = start(pool, label, "", |config| config).await;
+    let player = enter(&running).await;
+    (running, player)
+}
+
+/// Enters and returns once the entry, the inventory and the skill list arrived.
+async fn enter(running: &Running) -> Player {
+    let mut player = Player::login(running, "Player", false).await;
+    player.select("Knight").await;
+    skill_list_on_entry(&mut player).await;
+    player
+}
+
+async fn skill_list_on_entry(player: &mut Player) -> Vec<u8> {
+    assert_eq!(&player.client.receive().await.as_bytes()[2..4], &[0xf3, 3]);
+    assert_eq!(&player.client.receive().await.as_bytes()[3..5], &[0xf3, 0x10]);
+    let list = player.client.receive().await;
+    assert_eq!(&list.as_bytes()[2..4], &[0xf3, 0x11]);
+    list.as_bytes().to_vec()
+}
+
+async fn use_item(player: &mut Player, slot: u8, target: u8) {
+    let request = Packet::encrypted_short(0x26, &[slot, target, 0]).unwrap();
+    player.client.send(request).await;
+}
+
+/// The next packet that is not mana or AG returning by itself.
+async fn answer(player: &mut Player) -> Vec<u8> {
+    loop {
+        let packet = player.client.receive().await;
+        if packet.code() != 0x27 {
+            return packet.as_bytes().to_vec();
+        }
+    }
+}
+
+async fn saved_skills(pool: &PgPool) -> Vec<(i16, i16)> {
+    sqlx::query_as("SELECT position, skill_number FROM character_skills ORDER BY position")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+async fn scrolls(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM items")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// The use is refused and both the scroll and the saved skills stay as they were.
+async fn assert_keeps_the_scroll(pool: &PgPool, player: &mut Player, expected: &[u8]) {
+    let skills = saved_skills(pool).await;
+    let held = scrolls(pool).await;
+    use_item(player, FIRST_CELL, 0).await;
+    assert_eq!(answer(player).await, expected);
+    assert_eq!(scrolls(pool).await, held);
+    assert_eq!(saved_skills(pool).await, skills);
+}
+
+#[sqlx::test]
+async fn a_dark_wizard_learns_fire_ball_and_the_scroll_is_spent(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 40).await;
+    let (running, mut player) = playing(&pool, "scroll-learn").await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(answer(&mut player).await, FIRE_BALL_ADDED);
+    assert_eq!(answer(&mut player).await, SCROLL_REMOVED);
+    assert_eq!(scrolls(&pool).await, 0);
+    assert_eq!(saved_skills(&pool).await, BOTH_BALLS);
+    drop(player);
+    let mut returned = Player::login(&running, "Player", false).await;
+    returned.select("Knight").await;
+    let list = skill_list_on_entry(&mut returned).await;
+    assert_eq!(list, BOTH_BALLS_LISTED);
+}
+
+#[sqlx::test]
+async fn a_magic_gladiator_learns_fire_ball(pool: PgPool) {
+    seed_student(&pool, "magic_gladiator", 40).await;
+    let (_running, mut player) = playing(&pool, "scroll-gladiator").await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(answer(&mut player).await, [0xc1, 8, 0xf3, 0x11, 0xfe, 0, 4, 0]);
+    assert_eq!(answer(&mut player).await, SCROLL_REMOVED);
+}
+
+#[sqlx::test]
+async fn a_scroll_asks_for_the_energy_of_its_skill(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 39).await;
+    let (_running, mut player) = playing(&pool, "scroll-energy").await;
+
+    assert_keeps_the_scroll(&pool, &mut player, &NOTHING_USED).await;
+}
+
+#[sqlx::test]
+async fn a_dark_knight_keeps_the_scroll(pool: PgPool) {
+    seed_student(&pool, "dark_knight", 100).await;
+    let (_running, mut player) = playing(&pool, "scroll-knight").await;
+
+    assert_keeps_the_scroll(&pool, &mut player, &UNFIT).await;
+}
+
+// MyDll lets a Dark Lord hold Fire Ball, but the scroll's own classes refuse it.
+#[sqlx::test]
+async fn a_dark_lord_keeps_the_scroll(pool: PgPool) {
+    seed_student(&pool, "dark_lord", 100).await;
+    let (_running, mut player) = playing(&pool, "scroll-lord").await;
+
+    assert_keeps_the_scroll(&pool, &mut player, &UNFIT).await;
+}
+
+#[sqlx::test]
+async fn a_second_scroll_of_a_known_skill_is_kept(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 40).await;
+    put_scroll(&pool, "Knight", 1).await;
+    let (_running, mut player) = playing(&pool, "scroll-known").await;
+    use_item(&mut player, FIRST_CELL, 0).await;
+    assert_eq!(answer(&mut player).await, FIRE_BALL_ADDED);
+    assert_eq!(answer(&mut player).await, SCROLL_REMOVED);
+
+    use_item(&mut player, FIRST_CELL + 1, 0).await;
+
+    assert_eq!(answer(&mut player).await, UNFIT);
+    assert_eq!(scrolls(&pool).await, 1);
+    assert_eq!(saved_skills(&pool).await, BOTH_BALLS);
+}
+
+#[sqlx::test]
+async fn a_full_skill_list_keeps_the_scroll(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 40).await;
+    let generation = Generation::copy("scroll-full-list");
+    let skills = include_str!("../../../../generations/season-1/content/skills.toml");
+    generation.write("content/skills.toml", &skills.replace("places = 20", "places = 1"));
+    let (_running, mut player) = {
+        let running = start(&pool, "scroll-full-list", "", |config| generation.apply(config)).await;
+        let player = enter(&running).await;
+        (running, player)
+    };
+
+    assert_keeps_the_scroll(&pool, &mut player, &UNFIT).await;
+}
+
+#[sqlx::test]
+async fn two_uses_of_one_scroll_teach_once(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 40).await;
+    let (_running, mut player) = playing(&pool, "scroll-twice").await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    let mut answers = vec![answer(&mut player).await, answer(&mut player).await];
+    answers.push(answer(&mut player).await);
+    answers.sort();
+    let mut expected = vec![FIRE_BALL_ADDED.to_vec(), SCROLL_REMOVED.to_vec(), NOTHING_USED.to_vec()];
+    expected.sort();
+    assert_eq!(answers, expected);
+    assert_eq!(saved_skills(&pool).await, BOTH_BALLS);
+}
+
+#[sqlx::test]
+async fn a_scroll_used_on_itself_is_kept(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 40).await;
+    let (_running, mut player) = playing(&pool, "scroll-target").await;
+
+    use_item(&mut player, FIRST_CELL, FIRST_CELL).await;
+
+    assert_eq!(answer(&mut player).await, NOTHING_USED);
+    assert_eq!(scrolls(&pool).await, 1);
+}
+
+#[sqlx::test]
+async fn a_locked_character_keeps_the_scroll(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 40).await;
+    let (_running, mut player) = playing(&pool, "scroll-locked").await;
+    sqlx::query("UPDATE characters SET has_items_locked = true")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert_keeps_the_scroll(&pool, &mut player, &NOTHING_USED).await;
+}
+
+#[sqlx::test]
+async fn a_failed_write_keeps_the_scroll_and_the_next_use_learns(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 40).await;
+    let (_running, mut player) = playing(&pool, "scroll-failed-write").await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_skill() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RAISE EXCEPTION 'simulated failure'; END $$;
+         CREATE TRIGGER refuse_skill BEFORE INSERT ON character_skills
+             FOR EACH ROW EXECUTE FUNCTION refuse_skill();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_keeps_the_scroll(&pool, &mut player, &NOTHING_USED).await;
+
+    sqlx::raw_sql("DROP TRIGGER refuse_skill ON character_skills")
+        .execute(&pool)
+        .await
+        .unwrap();
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(answer(&mut player).await, FIRE_BALL_ADDED);
+}
+
+/// Waits until some session of this test is stuck behind the transaction of `blocker`.
+async fn wait_until_blocked_by(pool: &PgPool, blocker: i32) {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(blocker)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if blocked {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the use did not reach the locked scroll");
+}
+
+async fn wait_until_gone(pool: &PgPool, scroll: &str) {
+    tokio::time::timeout(WAIT, async {
+        while sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT FROM items WHERE id = $1::uuid)")
+            .bind(scroll)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the use never finished after the lock was released");
+}
+
+#[sqlx::test]
+async fn a_cut_in_the_middle_of_a_use_spends_the_scroll_and_the_return_lists_the_skill(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 40).await;
+    let (running, mut player) = playing(&pool, "scroll-and-cut").await;
+    let scroll: String = sqlx::query_scalar("SELECT id::text FROM items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut lock = pool.begin().await.unwrap();
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM items WHERE id = $1::uuid FOR UPDATE")
+        .bind(&scroll)
+        .fetch_one(&mut *lock)
+        .await
+        .unwrap();
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+    wait_until_blocked_by(&pool, blocker).await;
+    player.client.expect_silence(Duration::from_millis(200)).await;
+    drop(player);
+    lock.commit().await.unwrap();
+    wait_until_gone(&pool, &scroll).await;
+
+    let saved: Vec<(i16, i16, i16)> =
+        sqlx::query_as("SELECT position, skill_number, level FROM character_skills ORDER BY position")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(saved, [(0, 17, 0), (1, 4, 0)]);
+    let destroyed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM item_history_entries h JOIN applied_operations o ON o.id = h.operation_id
+         WHERE h.item_id = $1::uuid AND h.kind = 'destroyed' AND o.outcome = 'applied'",
+    )
+    .bind(&scroll)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(destroyed, 1);
+    let mut returned = Player::login(&running, "Player", false).await;
+    returned.select("Knight").await;
+    assert_eq!(&returned.client.receive().await.as_bytes()[2..4], &[0xf3, 3]);
+    assert_eq!(returned.client.receive().await.as_bytes(), EMPTY_BACKPACK);
+    let list = returned.client.receive().await;
+    assert_eq!(list.as_bytes(), BOTH_BALLS_LISTED);
+}
+
+async fn next_of_code(player: &mut Player, code: u8) -> Vec<u8> {
+    loop {
+        let packet = player.client.receive().await;
+        if packet.code() == code {
+            return packet.as_bytes().to_vec();
+        }
+    }
+}
+
+#[sqlx::test]
+async fn a_scroll_is_kept_while_a_trade_is_open(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 40).await;
+    seed(&pool, "Second", "Watcher", [178, 117]).await;
+    let (running, mut player) = playing(&pool, "scroll-trading").await;
+    let mut other = Player::login(&running, "Second", false).await;
+    other.select("Watcher").await;
+    skill_list_on_entry(&mut other).await;
+    let invitation = Packet::encrypted_short(0x36, &other.key).unwrap();
+    player.client.send(invitation).await;
+    next_of_code(&mut other, 0x36).await;
+    other.client.send(Packet::short(0x37, &[1]).unwrap()).await;
+    assert_eq!(next_of_code(&mut player, 0x37).await[3], 1);
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(next_of_code(&mut player, 0x26).await, NOTHING_USED);
+    assert_eq!(scrolls(&pool).await, 1);
+    assert_eq!(saved_skills(&pool).await, [(0, 17)]);
+}

@@ -80,6 +80,7 @@ fn kind(key: &str, number: u8, damage: u16, [mana, ag]: [u16; 2], effect: SkillE
         key: key.to_owned(),
         number,
         required_level: 1,
+        required_energy: 0,
         damage,
         mana,
         ag,

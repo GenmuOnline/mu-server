@@ -6,6 +6,7 @@ use super::{
     InventoryChange, InventoryOperation, InventoryRejection, ItemModification, ItemMove, ItemPosition, ZenChange,
     vault_zen,
 };
+use crate::characters::skills;
 use crate::error::classify;
 use crate::items::{insert_item, insert_options};
 use crate::{CharacterId, ItemId, OperationId, StorageError, StoredInventory, StoredItem, StoredItemOption};
@@ -15,7 +16,7 @@ pub(super) fn validate(changes: &[InventoryChange], inventories: &[StoredInvento
     let mut balances = BTreeSet::new();
     let mut versions = BTreeSet::new();
     let mut snapshots = BTreeSet::new();
-    if vault_zen::repeats_owner(changes) {
+    if vault_zen::repeats_owner(changes) || skills::teaches_more_than_once(changes) {
         return Err(InventoryRejection::InvalidChange);
     }
     for change in changes {
@@ -47,7 +48,7 @@ impl InventoryChange {
     fn item_id(&self) -> Option<ItemId> {
         match self {
             Self::Move(movement) => Some(movement.id),
-            Self::Destroy { id, .. } => Some(*id),
+            Self::Destroy { id, .. } | Self::LearnSkill { id, .. } => Some(*id),
             Self::Modify(modification) => Some(modification.id),
             Self::Create { .. }
             | Self::SetZen(_)
@@ -86,7 +87,7 @@ fn validate_change(change: &InventoryChange, inventories: &[StoredInventory]) ->
                 return Err(InventoryRejection::InvalidChange);
             }
         }
-        InventoryChange::Destroy { id, at } => {
+        InventoryChange::Destroy { id, at } | InventoryChange::LearnSkill { id, at, .. } => {
             item_at(inventories, *at, *id)?;
         }
         InventoryChange::Modify(change) => {
@@ -215,20 +216,33 @@ pub(super) async fn write(
 ) -> Result<Vec<ItemId>, StorageError> {
     let mut created = Vec::new();
     for change in &operation.changes {
-        match change {
-            InventoryChange::CheckVersion { .. } | InventoryChange::CheckItem(_) => {}
-            InventoryChange::AdvanceVersion { character, .. } => advance_version(connection, *character).await?,
-            InventoryChange::Move(movement) => move_item(connection, operation.id, *movement).await?,
-            InventoryChange::Create { character, item } => {
-                created.push(insert_item(connection, operation.id, *character, item).await?);
-            }
-            InventoryChange::Destroy { id, .. } => destroy_item(connection, operation.id, *id).await?,
-            InventoryChange::Modify(modification) => modify_item(connection, operation.id, modification).await?,
-            InventoryChange::SetZen(balance) => set_zen(connection, *balance).await?,
-            InventoryChange::SetVaultZen(change) => vault_zen::write(connection, change).await?,
-        }
+        created.extend(write_change(connection, operation.id, change).await?);
     }
     Ok(created)
+}
+
+async fn write_change(
+    connection: &mut PgConnection,
+    operation: OperationId,
+    change: &InventoryChange,
+) -> Result<Option<ItemId>, StorageError> {
+    match change {
+        InventoryChange::CheckVersion { .. } | InventoryChange::CheckItem(_) => {}
+        InventoryChange::AdvanceVersion { character, .. } => advance_version(connection, *character).await?,
+        InventoryChange::Move(movement) => move_item(connection, operation, *movement).await?,
+        InventoryChange::Create { character, item } => {
+            return insert_item(connection, operation, *character, item).await.map(Some);
+        }
+        InventoryChange::Destroy { id, .. } => destroy_item(connection, operation, *id).await?,
+        InventoryChange::Modify(modification) => modify_item(connection, operation, modification).await?,
+        InventoryChange::SetZen(balance) => set_zen(connection, *balance).await?,
+        InventoryChange::SetVaultZen(change) => vault_zen::write(connection, change).await?,
+        InventoryChange::LearnSkill { id, at, skill } => {
+            destroy_item(connection, operation, *id).await?;
+            skills::insert_skill(connection, at.character, *skill).await?;
+        }
+    }
+    Ok(None)
 }
 
 // The version was checked under the owner lock in this transaction.

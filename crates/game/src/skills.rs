@@ -1,5 +1,7 @@
 //! What skills exist and which ones a character holds.
 
+mod learning;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU16;
 
@@ -11,6 +13,8 @@ use crate::items::{ClassRequirement, OptionKind};
 
 /// The highest level a skill can have: F3 11 packs it in five bits.
 pub const HIGHEST_SKILL_LEVEL: u8 = 31;
+
+pub use learning::{LearningRefusal, plan_learning};
 
 /// How a skill acts once cast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +57,8 @@ pub struct SkillKind {
     pub number: u8,
     /// The skill table's level column, from which the energy requirement derives.
     pub required_level: u16,
+    /// Energy required to learn it.
+    pub required_energy: u16,
     /// Base damage.
     pub damage: u16,
     /// Mana spent on each use.
@@ -245,6 +251,16 @@ impl SkillBook {
         restored
     }
 
+    /// Replaces the learned skills with the saved ones; what the equipment gives takes the free places.
+    pub fn reload(&mut self, saved: impl IntoIterator<Item = SkillPlace>) {
+        let worn: Vec<(u8, u8)> = self.granted().iter().map(|held| (held.number, held.level)).collect();
+        self.entries.clear();
+        for place in saved {
+            self.restore(place);
+        }
+        self.equip(&worn);
+    }
+
     /// Takes the first free place for a new skill; nothing when it cannot be learned or the list is full.
     pub fn learn(&mut self, number: u8, level: u8) -> Option<SkillPlace> {
         let learnable = self.usable.contains(&number) && !self.equipment_only.contains(&number);
@@ -304,11 +320,15 @@ impl SkillBook {
             .any(|entry| entry.number == number && entry.origin != Origin::Unreadable)
     }
 
+    fn free_place(&self) -> Option<u8> {
+        (0..self.places).find(|position| !self.entries.contains_key(position))
+    }
+
     fn add(&mut self, number: u8, level: u8, origin: Origin) -> Option<SkillPlace> {
         if self.holds(number) {
             return None;
         }
-        let position = (0..self.places).find(|position| !self.entries.contains_key(position))?;
+        let position = self.free_place()?;
         let entry = Entry { number, level, origin };
         self.entries.insert(position, entry);
         Some(entry.place(position))
