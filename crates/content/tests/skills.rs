@@ -79,11 +79,13 @@ fn a_raise_for_an_unknown_class_is_rejected_with_its_line() {
     );
 }
 
+/// Key, its number, required level, mana, AG and reach, and the classes that can hold it.
+type Row = (&'static str, (u8, u16, u16, u16, u8), &'static [&'static str]);
+
 #[test]
 fn every_support_skill_has_the_numbers_and_classes_of_the_table() {
     let season = season().unwrap();
-    // Number, required level, mana, AG, reach and the classes that can hold it.
-    let table: [(&str, (u8, u16, u16, u16, u8), &[&str]); 7] = [
+    let table: [Row; 7] = [
         ("soul_barrier", (16, 0, 70, 22, 6), &["dark_wizard"]),
         ("defense", (18, 0, 30, 0, 0), &["dark_knight", "magic_gladiator"]),
         ("heal", (26, 8, 20, 0, 6), &["fairy_elf"]),
