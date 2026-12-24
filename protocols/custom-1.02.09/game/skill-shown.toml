@@ -6,8 +6,8 @@ encrypted = true
 exact_length = true
 status    = "inferred"
 sent_when = "Un jugador a la vista usó una habilidad sobre un blanco, acierte o no. También lo recibe quien la usa."
-effect    = "El cliente muestra la animación. El bit 15 del blanco indica que la habilidad acertó."
-evidence  = ["docs/specs/evidencia/etapa-4.md", "GameServer 1.02i, GCMagicAttackNumberSend (protocol.cpp)"]
+effect    = "El cliente muestra la animación. El bit 15 del blanco indica que el efecto no fue resistido; fallar la puntería no lo apaga."
+evidence  = ["docs/specs/evidencia/etapa-4.md, P20", "GameServer 1.02i, GCMagicAttackNumberSend (protocol.cpp:6891-6893)"]
 
 [[field]]
 at   = 3

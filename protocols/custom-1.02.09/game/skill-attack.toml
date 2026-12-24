@@ -7,7 +7,7 @@ exact_length = true
 status    = "inferred"
 sent_when = "El jugador usa una habilidad sobre un blanco. El cliente arma 19 y la capa lo manda como A5."
 effect    = "El servidor comprueba blanco, habilidad, velocidad y recursos antes de cobrar y resolver."
-evidence  = ["docs/specs/evidencia/etapa-4.md", "GameServer 1.02i, CGMagicAttack (protocol.cpp)"]
+evidence  = ["docs/specs/evidencia/etapa-4.md, P19", "GameServer 1.02i, CGMagicAttack (protocol.cpp)"]
 
 [[field]]
 at   = 3

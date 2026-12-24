@@ -10,7 +10,7 @@
 | Estado | deducido |
 | Se manda cuando | El jugador usa una habilidad sobre un blanco. El cliente arma 19 y la capa lo manda como A5. |
 | Qué provoca | El servidor comprueba blanco, habilidad, velocidad y recursos antes de cobrar y resolver. |
-| Evidencia | `docs/specs/evidencia/etapa-4.md`, `GameServer 1.02i, CGMagicAttack (protocol.cpp)` |
+| Evidencia | `docs/specs/evidencia/etapa-4.md, P19`, `GameServer 1.02i, CGMagicAttack (protocol.cpp)` |
 
 ## Campos
 

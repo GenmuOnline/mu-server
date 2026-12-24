@@ -9,8 +9,8 @@
 | Cabecera y código | `C1 19` |
 | Estado | deducido |
 | Se manda cuando | Un jugador a la vista usó una habilidad sobre un blanco, acierte o no. También lo recibe quien la usa. |
-| Qué provoca | El cliente muestra la animación. El bit 15 del blanco indica que la habilidad acertó. |
-| Evidencia | `docs/specs/evidencia/etapa-4.md`, `GameServer 1.02i, GCMagicAttackNumberSend (protocol.cpp)` |
+| Qué provoca | El cliente muestra la animación. El bit 15 del blanco indica que el efecto no fue resistido; fallar la puntería no lo apaga. |
+| Evidencia | `docs/specs/evidencia/etapa-4.md, P20`, `GameServer 1.02i, GCMagicAttackNumberSend (protocol.cpp:6891-6893)` |
 
 ## Campos
 
