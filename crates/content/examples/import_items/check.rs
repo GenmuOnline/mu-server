@@ -1,114 +1,35 @@
-//! Refuses, with the source line, a definition the world would not load.
+//! Refuses, with the source line, a catalog the world would not load.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
+use content::check_item_catalog;
 use game::ClassKey;
-use game::items::{
-    ClassRequirement, ClientItem, DurabilityRules, EquipKind, ItemCatalog, ItemDefinition, ItemKey, OptionKind,
-    Requirements, Weapon,
-};
 
-use super::definition::{Definition, Durability, equip_name};
 use super::source::Row;
 use crate::importing::LineError;
 
-// The loader keeps every footprint inside the eight cells of an inventory edge.
-const INVENTORY_EDGE: u8 = 8;
-
-pub(crate) fn check(
-    definitions: &[Definition],
-    rows: &BTreeMap<(u8, u8), Row>,
-    rules: &Durability,
-) -> Result<(), LineError> {
-    let mut catalog = ItemCatalog::new(DurabilityRules {
-        normal_bonus: rules.normal_bonus,
-        excellent_bonus: rules.excellent_bonus,
-    });
-    for definition in definitions {
-        let (group, number) = (definition.client.group, definition.client.number);
-        let line = rows.get(&(group, number)).map_or(1, |row| row.line);
-        loadable(definition)
-            .and_then(|item| catalog.insert(item).map_err(|error| error.to_string()))
-            .map_err(|reason| LineError::new(line, format!("group {group} number {number}: {reason}")))?;
-    }
-    Ok(())
-}
-
-fn loadable(definition: &Definition) -> Result<ItemDefinition, String> {
-    let size = definition.size;
-    if size.into_iter().any(|edge| edge == 0 || edge > INVENTORY_EDGE) {
-        return Err(format!("size {size:?} cannot fit the inventory"));
-    }
-    if let Some(weapon) = definition.weapon
-        && weapon.damage[0] > weapon.damage[1]
-    {
-        return Err(format!("damage {:?} has its minimum above its maximum", weapon.damage));
-    }
-    let durability = definition.durability;
-    let durability =
-        u8::try_from(durability).map_err(|error| format!("durability {durability} is not a byte: {error}"))?;
-    let client = definition.client;
-    Ok(ItemDefinition {
-        key: ItemKey(definition.key.clone()),
-        client: ClientItem {
-            group: client.group,
-            number: client.number,
-            level: client.level,
-        },
-        size,
-        durability,
-        base_level: definition.base_level,
-        requirements: requirements(definition),
-        classes: classes(definition),
-        equip: equip(definition.equip.as_deref())?,
-        weapon: definition.weapon.map(|weapon| Weapon {
-            damage: weapon.damage,
-            attack_speed: weapon.attack_speed,
-        }),
-        defense: definition.defense,
-        blocking: definition.blocking,
-        max_level: definition.max_level,
-        options: definition
-            .options
-            .iter()
-            .map(|name| OptionKind::from_key(name).ok_or_else(|| format!("unknown option {name}")))
-            .collect::<Result<_, _>>()?,
-        resistance: definition.resistance,
-        drops: definition.drops,
+pub(crate) fn loadable(items: &str, classes: &[ClassKey], rows: &BTreeMap<(u8, u8), Row>) -> Result<(), LineError> {
+    check_item_catalog(Path::new("items.toml"), items, classes).map_err(|error| {
+        let Some((line, reason)) = error.location() else {
+            return LineError::new(1, error.to_string());
+        };
+        let Some(row) = row_behind(items, line, rows) else {
+            return LineError::new(1, error.to_string());
+        };
+        let (group, number) = (row.group, row.number);
+        LineError::new(row.line, format!("group {group} number {number}: {reason}"))
     })
 }
 
-fn requirements(definition: &Definition) -> Requirements {
-    let found = definition.requirements;
-    Requirements {
-        level: found.level,
-        strength: found.strength,
-        agility: found.agility,
-        vitality: found.vitality,
-        energy: found.energy,
-        command: found.command,
-    }
-}
-
-fn classes(definition: &Definition) -> Vec<ClassRequirement> {
-    definition
-        .classes
-        .iter()
-        .map(|class| ClassRequirement {
-            key: ClassKey(class.key.clone()),
-            promoted: class.promoted,
-        })
-        .collect()
-}
-
-fn equip(name: Option<&str>) -> Result<Option<EquipKind>, String> {
-    use EquipKind::{Arrow, Bow, OneHand, Raven, Ring, Shield, Wings};
-    let Some(name) = name else {
-        return Ok(None);
-    };
-    [OneHand, Bow, Arrow, Shield, Wings, Raven, Ring]
-        .into_iter()
-        .find(|kind| equip_name(*kind) == name)
-        .map(Some)
-        .ok_or_else(|| format!("unknown equipment type {name}"))
+// Every generated record opens with its key and states its identity on the next line.
+fn row_behind<'a>(items: &str, line: usize, rows: &'a BTreeMap<(u8, u8), Row>) -> Option<&'a Row> {
+    let before: Vec<_> = items.lines().take(line).collect();
+    let start = before.iter().rposition(|line| *line == "[[item]]")?;
+    let client = items.lines().skip(start).find(|line| line.starts_with("client = "))?;
+    let mut numbers = client
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty());
+    let pair = (numbers.next()?.parse().ok()?, numbers.next()?.parse().ok()?);
+    rows.get(&pair)
 }

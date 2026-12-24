@@ -168,6 +168,14 @@ fn read_columns(row: &mut Row, columns: &[&str]) -> Result<(), LineError> {
 fn read_weapon(row: &mut Row, columns: &mut Columns<'_>) -> Result<(), LineError> {
     row.level = columns.next("level")?;
     row.damage = [columns.next("minimum damage")?, columns.next("maximum damage")?];
+    // Checked here: a range without a maximum would otherwise read as no weapon at all.
+    if row.damage[0] > row.damage[1] {
+        let message = format!(
+            "group {} number {}: damage {:?} has its minimum above its maximum",
+            row.group, row.number, row.damage
+        );
+        return Err(LineError::new(row.line, message));
+    }
     row.attack_speed = columns.next("attack speed")?;
     let durability = columns.next("durability")?;
     // Staffs carry theirs in the magic column; the server adds both.

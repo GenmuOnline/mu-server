@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use game::ClassKey;
 use game::items::{
     ClassRequirement, ClientItem, DurabilityRules, EquipKind, ItemCatalog, ItemDefinition, ItemKey, ItemProblem,
     OptionKind, Requirements, Weapon,
@@ -107,7 +108,20 @@ pub(crate) fn load(
     classes: &[ClassData],
     previous: Option<&ItemCatalog>,
 ) -> Result<ItemCatalog, ContentError> {
-    let source = Source::open(path.to_owned())?;
+    let classes: Vec<_> = classes.iter().map(|class| class.key.clone()).collect();
+    read(&Source::open(path.to_owned())?, &classes, previous)
+}
+
+/// Checks `text`, named `path` in errors, as the world would when loading it as its item catalog.
+pub fn check_item_catalog(path: &Path, text: &str, classes: &[ClassKey]) -> Result<(), ContentError> {
+    let source = Source {
+        path: path.to_owned(),
+        text: text.to_owned(),
+    };
+    read(&source, classes, None).map(drop)
+}
+
+fn read(source: &Source, classes: &[ClassKey], previous: Option<&ItemCatalog>) -> Result<ItemCatalog, ContentError> {
     let file: ItemFile = source.parse()?;
     let mut catalog = ItemCatalog::new(DurabilityRules {
         normal_bonus: file.durability.normal_bonus,
@@ -115,7 +129,7 @@ pub(crate) fn load(
     });
     for entry in &file.items {
         let record = entry.get_ref();
-        let item = record.definition(&source, classes)?;
+        let item = record.definition(source, classes)?;
         catalog.insert(item).map_err(|error| match error.problem {
             ItemProblem::AmbiguousDrop { group, number } => {
                 let first = catalog
@@ -131,7 +145,7 @@ pub(crate) fn load(
         })?;
     }
     if let Some(previous) = previous {
-        check_replacement(&source, &file, &catalog, previous)?;
+        check_replacement(source, &file, &catalog, previous)?;
     }
     Ok(catalog)
 }
@@ -159,7 +173,7 @@ fn check_replacement(
 }
 
 impl ItemRecord {
-    fn definition(&self, source: &Source, classes: &[ClassData]) -> Result<ItemDefinition, ContentError> {
+    fn definition(&self, source: &Source, classes: &[ClassKey]) -> Result<ItemDefinition, ContentError> {
         let name = self.key.get_ref();
         let size = *self.size.get_ref();
         if size.into_iter().any(|edge| edge == 0 || edge > INVENTORY_EDGE) {
@@ -198,7 +212,7 @@ impl ItemRecord {
         Ok(ClientItem { group, number, level })
     }
 
-    fn classes(&self, source: &Source, classes: &[ClassData]) -> Result<Vec<ClassRequirement>, ContentError> {
+    fn classes(&self, source: &Source, classes: &[ClassKey]) -> Result<Vec<ClassRequirement>, ContentError> {
         let mut seen = BTreeSet::new();
         self.classes
             .iter()
@@ -209,10 +223,10 @@ impl ItemRecord {
                 }
                 let class = classes
                     .iter()
-                    .find(|class| class.key.0 == *key)
+                    .find(|class| class.0 == *key)
                     .ok_or_else(|| source.wrong(entry, format!("unknown class {key:?}")))?;
                 Ok(ClassRequirement {
-                    key: class.key.clone(),
+                    key: class.clone(),
                     promoted: *promoted,
                 })
             })

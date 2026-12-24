@@ -25,10 +25,16 @@ use toml::Spanned;
 pub use classes::ClassData;
 pub use classes::grants::StarterAddition;
 pub use generation::{CharacterRules, Generation, load_for_database, load_for_world};
+pub use items::check_item_catalog;
 pub use profile::{GameRules, LootAccess, LootRule, LootRules, RewardRate, RewardRates, validate_game_profile_name};
 pub use shops::{ShopEntry, ShopStock};
 pub use vip::{VipBonuses, VipCatalog, VipPackage};
 pub use wear::WearSettings;
+
+/// The class keys that the `classes.toml` of a content folder defines.
+pub fn class_keys(content_folder: &Path) -> Result<Vec<game::ClassKey>, ContentError> {
+    classes::ClassContent::load(content_folder)?.keys()
+}
 
 /// A generation or settings file could not be read or contained invalid data.
 #[derive(Debug, Error)]
@@ -58,6 +64,14 @@ impl ContentError {
     /// A missing profile points back to the caller that selected its name.
     pub fn is_missing_game_profile(&self) -> bool {
         matches!(self.0, FileError::MissingProfile { .. })
+    }
+
+    /// The line and reason of a mistake that sits on one line of a file.
+    pub fn location(&self) -> Option<(usize, &str)> {
+        match &self.0 {
+            FileError::Invalid { line, reason, .. } => Some((*line, reason)),
+            _ => None,
+        }
     }
 
     fn new(path: &Path, line: usize, reason: impl Into<String>) -> Self {

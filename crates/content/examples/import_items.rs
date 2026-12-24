@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
+use std::fmt::{self, Display};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod import_items {
@@ -13,6 +14,9 @@ mod import_items {
 }
 mod importing;
 
+use content::{check_item_catalog, class_keys};
+use game::ClassKey;
+use import_items::check;
 use import_items::convert::{Report, merge};
 use import_items::definition::{Durability, Published};
 use import_items::source;
@@ -46,8 +50,15 @@ fn import_items() -> Result<(), String> {
     };
     let [source, published, output] = [source, published, output].map(PathBuf::from);
     let digest = digest.to_str().filter(|digest| is_sha256(digest)).ok_or(USAGE)?;
-    let published = fs::read_to_string(&published).map_err(|error| format!("{}: {error}", published.display()))?;
-    let found = convert(&read(&source)?, &published, digest).map_err(|error| error.in_file(&source))?;
+    let text = fs::read_to_string(&published).map_err(|error| format!("{}: {error}", published.display()))?;
+    let folder = published.parent().unwrap_or(Path::new(""));
+    let classes = class_keys(folder).map_err(|error| error.to_string())?;
+    let catalog = Catalog {
+        path: &published,
+        text: &text,
+        classes: &classes,
+    };
+    let found = convert(&read(&source)?, &catalog, digest).map_err(|failure| failure.in_table(&source))?;
     for line in &found.differences {
         eprintln!("{line}");
     }
@@ -60,6 +71,38 @@ fn import_items() -> Result<(), String> {
     )
 }
 
+/// The published catalog a package is laid over, with the classes its items may name.
+struct Catalog<'a> {
+    path: &'a Path,
+    text: &'a str,
+    classes: &'a [ClassKey],
+}
+
+#[derive(Debug)]
+enum Failure {
+    Table(LineError),
+    Keys(LineError),
+    Published(String),
+}
+
+impl Failure {
+    fn in_table(self, table: &Path) -> String {
+        match self {
+            Self::Table(error) => error.in_file(table),
+            other => other.to_string(),
+        }
+    }
+}
+
+impl Display for Failure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Table(error) | Self::Keys(error) => Display::fmt(error, formatter),
+            Self::Published(message) => formatter.write_str(message),
+        }
+    }
+}
+
 fn is_sha256(digest: &str) -> bool {
     digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
@@ -68,13 +111,19 @@ fn lines(found: &[String]) -> String {
     found.iter().map(|line| format!("{line}\n")).collect()
 }
 
-fn convert(source: &str, published: &str, digest: &str) -> Result<Conversion, LineError> {
-    let rows = source::parse(source)?;
-    let published: Published =
-        toml::from_str(published).map_err(|error| LineError::new(1, format!("published catalog: {error}")))?;
-    let report = merge(&rows, &published, &parse_keys(KEYS)?)?;
+fn convert(source: &str, published: &Catalog<'_>, digest: &str) -> Result<Conversion, Failure> {
+    // The published file is checked first, so that its mistakes are not blamed on the table.
+    check_item_catalog(published.path, published.text, published.classes)
+        .map_err(|error| Failure::Published(error.to_string()))?;
+    let rows = source::parse(source).map_err(Failure::Table)?;
+    let before: Published = toml::from_str(published.text)
+        .map_err(|error| Failure::Published(format!("{}: {error}", published.path.display())))?;
+    let keys = parse_keys(KEYS).map_err(Failure::Keys)?;
+    let report = merge(&rows, &before, &keys).map_err(Failure::Table)?;
+    let items = render(&report, &before.durability, rows.len(), digest);
+    check::loadable(&items, published.classes, &rows).map_err(Failure::Table)?;
     Ok(Conversion {
-        items: render(&report, &published.durability, rows.len(), digest),
+        items,
         differences: report.differences,
     })
 }

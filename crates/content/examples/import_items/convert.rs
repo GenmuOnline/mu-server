@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::check::check;
 use super::defaults;
 use super::definition::{
     Class, Client, Definition, Durability, Published, Requirements, Weapon, equip_name, option_name,
@@ -67,7 +66,6 @@ pub(crate) fn merge(
     report
         .definitions
         .sort_by_key(|item| (item.client.group, item.client.number, item.client.level));
-    check(&report.definitions, rows, &published.durability)?;
     Ok(report)
 }
 

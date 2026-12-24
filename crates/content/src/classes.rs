@@ -165,6 +165,15 @@ impl ClassContent {
         Ok(Self { source, file })
     }
 
+    pub(crate) fn keys(&self) -> Result<Vec<ClassKey>, ContentError> {
+        let mut seen = BTreeSet::new();
+        self.file
+            .classes
+            .iter()
+            .map(|class| check_key(&self.source, &class.key, &mut seen))
+            .collect()
+    }
+
     pub(crate) fn data(&self, maps: &BTreeMap<MapNumber, MapRules>) -> Result<Vec<ClassData>, ContentError> {
         let mut seen = BTreeSet::new();
         self.file

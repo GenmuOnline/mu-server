@@ -1,6 +1,10 @@
+use std::path::Path;
+
+use game::ClassKey;
+
 use super::convert;
 use super::import_items::definition::{Definition, Published};
-use super::{is_sha256, parse_keys};
+use super::{Catalog, Conversion, Failure, is_sha256, parse_keys};
 
 const PUBLISHED: &str = "
 [durability]
@@ -64,12 +68,29 @@ fn source(sections: &[(u8, &[&str])]) -> String {
         .collect()
 }
 
+fn try_convert(sections: &[(u8, &[&str])], published: &str) -> Result<Conversion, Failure> {
+    let classes = [
+        "dark_wizard",
+        "dark_knight",
+        "fairy_elf",
+        "magic_gladiator",
+        "dark_lord",
+    ]
+    .map(|key| ClassKey(key.to_owned()));
+    let catalog = Catalog {
+        path: Path::new("published"),
+        text: published,
+        classes: &classes,
+    };
+    convert(&source(sections), &catalog, "feed")
+}
+
 #[allow(
     clippy::expect_used,
     reason = "clippy.toml allows `expect` in #[test] functions, not in their helpers"
 )]
 fn import(sections: &[(u8, &[&str])]) -> Imported {
-    let conversion = convert(&source(sections), PUBLISHED, "feed").unwrap_or_else(|error| panic!("{error}"));
+    let conversion = try_convert(sections, PUBLISHED).unwrap_or_else(|error| panic!("{error}"));
     Imported {
         catalog: toml::from_str(&conversion.items).expect("catalog"),
         differences: conversion.differences,
@@ -77,7 +98,7 @@ fn import(sections: &[(u8, &[&str])]) -> Imported {
 }
 
 fn refused(sections: &[(u8, &[&str])]) -> String {
-    convert(&source(sections), PUBLISHED, "feed")
+    try_convert(sections, PUBLISHED)
         .expect_err("refused source")
         .to_string()
 }
@@ -291,9 +312,12 @@ fn a_bad_row_is_refused_with_its_line() {
         (&[KRIS_ROW, nameless][..], "line 4: no key for group 0 number 30"),
         (&[KRIS_ROW, drop_flag][..], "line 4: drop `2` is not 0 or 1"),
         (&[KRIS_ROW, overflow][..], "line 4: durability 65535 + 1"),
-        (&[KRIS_ROW, too_durable][..], "line 4: group 0 number 1: durability 256"),
+        (
+            &[KRIS_ROW, too_durable][..],
+            "line 4: group 0 number 1: invalid value: integer `256`, expected u8",
+        ),
         (&[KRIS_ROW, too_durable_when_excellent][..], "line 4: group 0 number 1:"),
-        (&[KRIS_ROW, no_width][..], "line 4: group 0 number 1: size [0, 3]"),
+        (&[KRIS_ROW, no_width][..], "line 4: group 0 number 1: item size [0, 3]"),
         (&[KRIS_ROW, backwards][..], "line 4: group 0 number 1: damage [8, 7]"),
     ] {
         let error = refused(&[(0, rows)]);
@@ -361,8 +385,59 @@ fn an_item_the_server_draws_from_its_own_list_has_no_upgrades() {
 
 #[test]
 fn the_header_counts_the_marked_rows_without_promising_that_they_drop() {
-    let conversion = convert(&source(&[]), PUBLISHED, "feed").unwrap_or_else(|error| panic!("{error}"));
+    let conversion = try_convert(&[], PUBLISHED).unwrap_or_else(|error| panic!("{error}"));
     let header = conversion.items.lines().next().unwrap_or_default();
 
     assert!(header.contains("2 marked Drop"), "{header}");
+}
+
+#[test]
+fn a_catalog_the_world_would_not_load_is_refused_with_its_origin_and_line() {
+    let options = "options = [\"luck\"]";
+    let wizard = "{ key = \"dark_wizard\" }";
+    let cases = [
+        (
+            options,
+            "options = [\"luck\", \"luck\"]",
+            "published:17: unsupported or duplicate",
+        ),
+        (
+            options,
+            "options = [\"wing_special\"]",
+            "published:17: unsupported or duplicate",
+        ),
+        (options, "options = [\"wings\"]", "published:17: unknown item option"),
+        (
+            wizard,
+            "{ key = \"dark_wizard\" }, { key = \"dark_wizard\" }",
+            "published:14: duplicate class",
+        ),
+        (wizard, "{ key = \"summoner\" }", "published:14: unknown class"),
+        (
+            "level = 11",
+            "level = 16",
+            "published:21: item identity or upgrade level exceeds",
+        ),
+        ("size = [1, 2]", "size = [1, 2", "published:"),
+    ];
+    let mut wrong = Vec::new();
+    for (from, to, expected) in cases {
+        let published = PUBLISHED.replacen(from, to, 1);
+        assert_ne!(published, PUBLISHED, "{from}");
+        match try_convert(&[], &published) {
+            Ok(_) => wrong.push(format!("accepted {to}")),
+            Err(error) if !error.to_string().starts_with(expected) => wrong.push(error.to_string()),
+            Err(_) => {}
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_damage_range_without_its_maximum_is_refused_instead_of_dropped() {
+    let no_maximum = "1 1 3 1 1 1 \"Row\" 3 8 0 20 22 0 60 0 1 1 1 1";
+
+    let error = refused(&[(0, &[KRIS_ROW, no_maximum])]);
+
+    assert!(error.contains("line 4: group 0 number 1: damage [8, 0]"), "{error}");
 }
