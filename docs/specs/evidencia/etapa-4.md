@@ -738,11 +738,13 @@ La menor memoria se halló por bisección de `memory_bytes`, con resolución de 
 
 ### Un minuto a 1.500 muertes por segundo
 
-Ensayo `world_thread::experience::load`, que se corre a mano con `--release` y `--ignored`, una prueba por proceso. Cada corrida son 1.200 vueltas cada 50 ms con 75 bajas (90.000 pedidos). Las bajas se producen golpeando monstruos antes de la vuelta, sin pasar por el combate, y ese golpe no se cronometra. Hay 4.000 monstruos, con un pulso de renacimiento de 100 ms, sin gracia y período de 500 ms (con los valores por defecto no alcanzan los vivos). Todas las bajas son individuales, con 1 o con 5 aportantes: el servidor todavía no arma grupos. Cola de 256, propuesta de 200 ms y ejecución de 200 ms. Tiempos en ms, como p50 / p95 / p99 / máximo.
+Ensayo `world_thread::experience::load`, que se corre a mano con `--release` y `--ignored`, una prueba por proceso. Cada corrida son 1.200 vueltas cada 50 ms con 75 bajas (90.000 pedidos). Las bajas se producen golpeando monstruos antes de la vuelta, sin pasar por el combate, y ese golpe no se cronometra. Ese orden es el de las corridas con trabajador; el de las otras figura abajo. Hay 4.000 monstruos, con un pulso de renacimiento de 100 ms, sin gracia y período de 500 ms (con los valores por defecto no alcanzan los vivos). Todas las bajas son individuales, con 1 o con 5 aportantes: el servidor todavía no arma grupos. Cola de 256, propuesta de 200 ms y ejecución de 200 ms. Tiempos en ms, como p50 / p95 / p99 / máximo.
 
 #### Con trabajador
 
 Cada vuelta es una sola `Simulation::turn`, con las bajas entregadas al pedido normal: las respuestas se recogen una vez por vuelta, como en producción. «Con propuesta» es una respuesta aceptada dentro del plazo.
+
+**Hay dos relojes.** El plazo de propuesta es lógico: la baja toma la hora de simulación de su vuelta, fijada antes de preparar los golpes, y vence en la primera vuelta cuya hora llega a 200 ms más, antes de leer respuestas. «Envío a inicio» y «envío a aceptación» son tiempos reales (`Instant`) entre el envío del pedido y cada suceso. Como la vuelta que acepta procesa las respuestas después de fijar su hora, una aceptación puede superar 200 ms reales desde el envío: por los percentiles, al menos 741 con un aportante y 3.046 con cinco, hasta 206,9 y 223,4 ms (223,412). El límite de 200 ms no es un máximo de tiempo real, y estos datos no separan cuánto del exceso es preparación de golpes y cuánto planificación del sistema.
 
 | Corrida | Vuelta | Evaluación | Envío a inicio | Envío a aceptación | Vueltas > 50 ms | CPU del proceso |
 |---|---|---|---|---|---|---|
@@ -754,13 +756,13 @@ Cada vuelta es una sola `Simulation::turn`, con las bajas entregadas al pedido n
 | 1 aportante | 85.326 | 74.077 (82,3 %) | 4.674 (5,2 %) | 11.249 (12,5 %) | 11.249 | 258 / 256 |
 | 5 aportantes | 84.211 | 60.912 (67,7 %) | 5.789 (6,4 %) | 23.299 (25,9 %) | 23.299 | 261 / 256 |
 
-Cada porcentaje es sobre las 90.000 bajas; no quedó ninguna sin desenlace ni hubo fallos de la regla. Es una sola corrida de cada variante, con un promedio de carga previo de 3,1 y 1,9.
+Cada porcentaje es sobre las 90.000 bajas y todas tuvieron desenlace. Ninguna se cerró por un fallo comunicado dentro del plazo. De las 34.548 respuestas descartadas por tardías (11.249 y 23.299) no se registró el resultado, así que no se sabe si alguna era un fallo de la regla. Es una sola corrida de cada variante, con un promedio de carga previo de 3,1 y 1,9.
 
-**Estas cifras reemplazan a las publicadas antes** (98,1 % y 89,0 % con un aportante, 95,7 % y 83,4 % con cinco, con `0c47a2f`). Aquel arnés recogía las respuestas dos veces por vuelta, de modo que podía aceptar propuestas que producción habría dejado vencer, y su «espera en cola» incluía la preparación del lote. No se puede separar cuánto de la diferencia se debe a eso y cuánto a la variación entre corridas.
+**Estas cifras reemplazan a las publicadas antes** (98,1 % y 89,0 % con un aportante, 95,7 % y 83,4 % con cinco, con `0c47a2f`). Aquel arnés recogía las respuestas dos veces por vuelta, de modo que podía aceptar propuestas que producción habría dejado vencer, y su «espera en cola» incluía la preparación del lote. No se puede separar cuánto de la diferencia se debe a eso y cuánto a la variación entre corridas. La primera tanda de aquel arnés medía además el tiempo hasta la aceptación mezclando pedidos aceptados y vencidos, por eso esa serie se descartó; sus contadores de propuestas no dependían de ello.
 
 #### Sin trabajador
 
-Medidas con `0c47a2f`. No usan la recogida de respuestas, así que aquel defecto no las afecta; no se repitieron.
+Medidas con `0c47a2f`; no se repitieron. En aquel arnés el orden era otro: corría la vuelta, después se producían las bajas fuera del cronómetro y por último se procesaba el lote, cuyo costo se sumaba al de la vuelta. Sin trabajador no hay receptor de respuestas, así que la doble recogida no les dio nada de más. Son corridas separadas de las de arriba: sirven para estimar el costo en el hilo del mundo.
 
 | Corrida | Vuelta | Parte de XP en la vuelta | Evaluación | Vueltas > 50 ms | CPU del proceso |
 |---|---|---|---|---|---|
@@ -769,27 +771,38 @@ Medidas con `0c47a2f`. No usan la recogida de respuestas, así que aquel defecto
 | Sin fórmula, 5 | 0,12 / 0,38 / 0,44 / 0,71 | 0,04 / 0,08 / 0,13 / 0,25 | — | 0 | 3,9 s |
 | Dentro del hilo, 5 | 35,5 / 44,4 / 48,4 / 58,3 | 35,4 / 44,3 / 48,1 / 58,1 | 0,44 / 0,66 / 0,86 / 3,0 | 4 | 47,5 s |
 
-«Dentro del hilo» cuenta evaluaciones válidas sin plazo: no son propuestas aceptadas y no se comparan con los porcentajes de arriba.
+«Dentro del hilo» cuenta evaluaciones válidas sin plazo de propuesta (el de ejecución de la VM sigue rigiendo): no son propuestas aceptadas y no se comparan con los porcentajes de arriba.
 
 ### Decisión: trabajador fuera del hilo
 
 **La medición sostiene el trabajador.** Evaluar dentro del hilo ocupa entre 35 y 40 ms de cada vuelta de 50 ms en la mediana, pasa de 50 ms en 4 a 57 vueltas y llegó a 385 ms, sin contar el resto del juego. Con el trabajador, la vuelta queda en 2,2 ms o menos en el p99 y 12,6 ms en el máximo.
 
-**Un solo trabajador no sostiene 1.500 muertes por segundo.** Usa casi un núcleo entero (cerca de 0,6 ms por evaluación durante la carga) y se perdió el 17,7 % de las bajas con un aportante y el 32,3 % con cinco, que quedan sin XP. Trabaja cerca de su capacidad, y las corridas anteriores ya habían variado mucho entre dos iguales. Antes de prometer esa tasa hay que sumar trabajadores o abaratar la evaluación; ninguna de las dos cosas se midió.
+**Un solo trabajador no sostiene 1.500 muertes por segundo.** El proceso ensayado usa cerca de un núcleo entero (cada evaluación tarda cerca de 0,6 ms durante la carga) y se perdió el 17,7 % de las bajas con un aportante y el 32,3 % con cinco, que quedan sin XP. Trabaja cerca de su capacidad, y las corridas anteriores ya habían variado mucho entre dos iguales. Antes de prometer esa tasa hay que sumar trabajadores o abaratar la evaluación; ninguna de las dos cosas se midió.
 
-### Propuesta de valores de producción
+### Valores aceptados
 
-Los fija el dueño. Los de ensayo siguen en el ejemplo de configuración.
+El dueño aceptó estos límites el 24/12/2026. El ejemplo de configuración conserva los mismos.
 
-| Límite | Propuesta | Por qué |
+| Límite | Valor | Por qué |
 |---|---|---|
-| `queue_capacity` | 256 | Con un trabajador saturado, una cola mayor cambia rechazos por vencimientos |
+| `queue_capacity` | 256 | Con un trabajador saturado, una cola mayor probablemente cambiaría rechazos por vencimientos; solo se ensayó 256 |
 | `proposal_milliseconds` | 200 | La espera en cola ya consume ese plazo al saturarse; subirlo demora la XP |
-| `execution_milliseconds` | 200 | Con 50 ms fallaron cargas de la regla bajo CPU ocupada, y hubo evaluaciones aisladas de 128 a 194 ms sin explicación. El p99 es de 1,3 ms o menos: conviene separar el límite de carga del de evaluación y entonces bajar este último |
+| `execution_milliseconds` | 200 | Con 50 ms fallaron cargas de la regla bajo CPU ocupada, y hubo evaluaciones aisladas de 128 a 194 ms sin explicación. El p99 llega a 1,31 ms: conviene separar el límite de carga del de evaluación y entonces bajar este último |
 | `memory_bytes` | 4 MiB | Unas 6 veces la menor memoria que alcanzó |
 | `source_bytes` | 64 KiB | El script actual pesa 3.642 B |
 
 El antecedente de los 50 ms (37 cargas fallidas de 2.000) se conserva como se informó: no quedó el registro de esa prueba.
+
+### Capacidad que se publica
+
+**Decisión del dueño:** se publica con un trabajador y no se prometen 1.500 bajas por segundo.
+
+- **Techo medido:** unas 1.400 evaluaciones por segundo con un trabajador (85.326 y 84.211 en 60 s). Esa cifra incluye las de bajas que ya habían vencido.
+- **Techo del contenido publicado (cuenta, no medición):** 931 plazas de monstruos que reaparecen en unos 10 a 11 s dan unas 85 bajas por segundo sostenidas, aun rematando cada una al instante. Las ráfagas pueden concentrarse en una vuelta.
+- **Un mundo 1.02i completo (estimación):** unas 330 bajas por segundo, con unos 3.600 monstruos de mapa y suponiendo el mismo tiempo de reaparición.
+- **Objetivo propuesto, todavía no fijado:** sin pérdida hasta 300 bajas por segundo; 1.500 como prueba de sobrecarga, que degrada contando la pérdida. No se midió ninguna carga por debajo de 1.500.
+
+**Cambio futuro, decidido por el dueño:** MUna va a reutilizar una máquina de Luau entre evaluaciones de eventos frecuentes, con un entorno limpio por muerte. Un análisis estima que una evaluación individual costaría de 8 a 14 veces menos y una de grupo de cinco unas 4 veces menos; no está medido. **Todas las cifras de esta sección son con una máquina por evaluación.**
 
 ### `finishing_damage`
 
