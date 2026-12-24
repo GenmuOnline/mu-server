@@ -80,6 +80,16 @@ impl ExperienceRequest {
             .ok_or(RequestError::TooManyRecipients)
     }
 
+    /// Inline size plus what it owns on the heap.
+    pub(crate) fn lent_bytes(&self) -> usize {
+        let classes: usize = self.lent.iter().map(|lent| lent.class.0.len()).sum();
+        std::mem::size_of::<Self>()
+            + std::mem::size_of_val(self.lent.as_slice())
+            + std::mem::size_of_val(self.contributions.as_slice())
+            + std::mem::size_of_val(self.members.as_slice())
+            + classes
+    }
+
     pub(super) fn kill(&self) -> KillId {
         self.kill
     }
@@ -123,7 +133,7 @@ impl ExperienceRequest {
         Some(ExperienceMember {
             recipient,
             level: person.level,
-            class_key: &person.class.0,
+            class: &person.class.0,
         })
     }
 

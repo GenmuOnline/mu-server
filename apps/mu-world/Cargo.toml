@@ -14,7 +14,7 @@ obfuscation = ["dep:obfuscation"]
 argon2.workspace = true
 content.workspace = true
 game.workspace = true
-muna = { git = "https://github.com/GenmuOnline/MUna", rev = "5216b0fa8a377a3f97557697885cd87c532b33bc" }
+muna = { git = "https://github.com/GenmuOnline/MUna", rev = "2e9fcc919e8c495f0317d990a087e3218ee56b9f" }
 protocol.workspace = true
 obfuscation = { workspace = true, optional = true }
 config.workspace = true
@@ -34,11 +34,16 @@ tracing.workspace = true
 workspace = true
 
 [dev-dependencies]
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 portable-pty.workspace = true
 protocol = { workspace = true, features = ["client"] }
 sqlx = { workspace = true, features = ["postgres", "migrate", "macros", "runtime-tokio"] }
 tokio = { workspace = true, features = ["time", "io-util", "rt", "macros", "test-util"] }
+
+[[bench]]
+name = "monster_experience"
+harness = false
 
 [[example]]
 name = "spot_editor"

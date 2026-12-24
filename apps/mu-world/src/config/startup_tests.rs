@@ -404,7 +404,7 @@ fn refuses_a_generation_for_a_different_protocol() {
     config.world.generation = scratch.0.clone();
     scratch.write(
         "generation.toml",
-        "name = \"season-1\"\nprotocol = \"different-profile\"\n",
+        &format!("name = \"season-1\"\nprotocol = \"different-profile\"\n{PROGRESSION}"),
     );
     let error = config
         .load_generation()
@@ -421,7 +421,10 @@ fn accepts_the_deployed_webzen_profile_as_a_generation_alias() {
     let mut config = example_config();
     scratch.copy_generation(&config.world.generation);
     config.world.generation = scratch.0.clone();
-    scratch.write("generation.toml", "name = \"season-1\"\nprotocol = \"webzen-1.02i\"\n");
+    scratch.write(
+        "generation.toml",
+        &format!("name = \"season-1\"\nprotocol = \"webzen-1.02i\"\n{PROGRESSION}"),
+    );
 
     let generation = config
         .load_generation()
@@ -598,6 +601,10 @@ fn example_config() -> Config {
     config
 }
 
+// What the copied profile does not declare of the leveling rules.
+const PROGRESSION: &str = "[progression]\nmaximum_level = 400\nmaximum_stat_value = 64000\n\
+[progression.stat_points.magic_gladiator]\nby_level = [{ from_level = 2, points = 7 }]\n";
+
 const ATTACK_TABLES: &str = "attack_speed = { mode = 'observe', credits = 2, base_interval_milliseconds = 800, \
     milliseconds_per_speed = 5.33, minimum_interval_milliseconds = 200 }\n\
     attack_reach = { hand_tenths = 18, spear_tenths = 22, bow_tenths = 60 }\n";
@@ -639,6 +646,26 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_broken_experience_rule_stops_the_start_naming_its_file() {
+    let scratch = Scratch::new("broken-experience");
+    std::fs::create_dir_all(scratch.0.join("scripts")).expect("scripts folder");
+    let mut config = example_config();
+    config.commands.movement = None;
+    let generation = config.load_generation().expect("the example generation");
+    config.world.generation = scratch.0.clone();
+
+    for (source, phase) in [("local =", "(compile): "), ("error('broken')", ": load: ")] {
+        scratch.write("scripts/monster_experience.luau", source);
+        let error = crate::session::GameServices::prepare_rules(&config, &generation)
+            .map(drop)
+            .expect_err("the rule is mandatory");
+
+        assert!(error.contains("monster_experience.luau:1:"), "{error}");
+        assert!(error.contains(phase), "{error}");
     }
 }
 

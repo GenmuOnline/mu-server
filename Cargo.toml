@@ -53,3 +53,7 @@ too_many_lines = "deny"
 unimplemented = "deny"
 unwrap_used = "deny"
 wildcard_imports = "deny"
+
+# Password hashing dominates login time when unoptimized; release builds are not affected.
+[profile.dev.package.argon2]
+opt-level = 3

@@ -2,10 +2,12 @@ use sqlx::PgPool;
 
 use super::playing;
 use crate::{
-    AccountId, AfterSave, CharacterCondition, CharacterSave, Database, PositionSave, Recovery, SaveResult, SaveVersion,
+    AccountId, AfterSave, CharacterCondition, CharacterSave, Database, LevelReached, PositionSave, Recovery,
+    SaveResult, SaveVersion,
 };
 
 const HURT: CharacterCondition = CharacterCondition {
+    level_up: None,
     experience: Some(1_432_142),
     health: 12.5,
     mana: 3.25,
@@ -87,6 +89,7 @@ async fn an_unknown_experience_keeps_the_stored_one(pool: PgPool) {
     let database = Database { pool };
     let (owner, run, token, save) = playing(&database).await;
     let condition = CharacterCondition {
+        level_up: None,
         experience: None,
         ..HURT
     };
@@ -119,6 +122,38 @@ async fn recovery_does_not_claim_a_revision_with_another_condition(pool: PgPool)
 
     assert_eq!(
         database.recover_character(run, token, hurt(save)).await.unwrap(),
+        Recovery::Stale
+    );
+}
+
+#[sqlx::test]
+async fn a_level_is_stored_with_its_experience_and_recovery_compares_it(pool: PgPool) {
+    let database = Database { pool };
+    let (owner, run, token, save) = playing(&database).await;
+    let reached = |level| CharacterSave {
+        position: save,
+        condition: Some(CharacterCondition {
+            level_up: Some(LevelReached {
+                level,
+                unspent_stat_points: 5,
+            }),
+            ..HURT
+        }),
+    };
+
+    database
+        .save_character(run, token, reached(2), AfterSave::KeepPlaying)
+        .await
+        .unwrap();
+
+    let character = database.load_character(owner, "Anna").await.unwrap().unwrap();
+    assert_eq!((character.level, character.unspent_stat_points), (2, 5));
+    assert_eq!(
+        database.recover_character(run, token, reached(2)).await.unwrap(),
+        Recovery::Committed(SaveVersion(1))
+    );
+    assert_eq!(
+        database.recover_character(run, token, reached(3)).await.unwrap(),
         Recovery::Stale
     );
 }

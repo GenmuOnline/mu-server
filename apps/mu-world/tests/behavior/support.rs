@@ -16,8 +16,14 @@ pub(super) fn free_address() -> SocketAddr {
         .expect("read the local address")
 }
 
-/// A long grace period or a second login can outlast the first automatic resource update.
+/// For settings files a test writes itself, which replace the shared one.
+pub(super) const DELAYED_RESOURCES: &str = include_str!("../shared/delayed-resources.toml");
+
+/// An automatic resource update must not reach a test that waits for something else.
 pub(super) fn delay_resources(config: String) -> String {
+    if config.contains("content_settings") {
+        return config;
+    }
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shared/delayed-resources.toml");
     config.replacen("[world]", &format!("[world]\ncontent_settings = '{path}'"), 1)
 }

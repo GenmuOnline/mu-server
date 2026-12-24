@@ -31,3 +31,22 @@ chase_milliseconds = 400 # Wait after setting off towards a quarry.
 blocked_milliseconds = 400 # Wait when the way to a quarry is blocked.
 flee_milliseconds = 800 # Wait after running from an attacker.
 reaction_milliseconds = 100 # Delay between a hit and the answer to it.
+
+[progression]
+maximum_level = 400
+maximum_stat_value = 64000
+
+[progression.stat_points.dark_knight]
+by_level = [{ from_level = 2, points = 5 }]
+
+[progression.stat_points.dark_wizard]
+by_level = [{ from_level = 2, points = 5 }]
+
+[progression.stat_points.fairy_elf]
+by_level = [{ from_level = 2, points = 5 }]
+
+[progression.stat_points.magic_gladiator]
+by_level = [{ from_level = 2, points = 7 }]
+
+[progression.stat_points.dark_lord]
+by_level = [{ from_level = 2, points = 5 }]
