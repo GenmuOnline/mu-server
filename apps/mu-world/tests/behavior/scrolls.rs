@@ -19,6 +19,8 @@ const UNFIT: [u8; 5] = [0xc1, 5, 0x28, 0xff, 1];
 const FIRE_BALL_ADDED: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 0xfe, 1, 4, 0];
 const SCROLL_REMOVED: [u8; 5] = [0xc1, 5, 0x28, FIRST_CELL, 1];
 const BOTH_BALLS: [(i16, i16); 2] = [(0, 17), (1, 4)];
+const BOTH_BALLS_LISTED: [u8; 11] = [0xc1, 11, 0xf3, 0x11, 2, 0, 17, 1, 1, 4, 4];
+const EMPTY_BACKPACK: [u8; 6] = [0xc4, 0, 6, 0xf3, 0x10, 0];
 
 async fn put_scroll(pool: &PgPool, name: &str, cell: i16) {
     sqlx::query(
@@ -120,7 +122,7 @@ async fn a_dark_wizard_learns_fire_ball_and_the_scroll_is_spent(pool: PgPool) {
     let mut returned = Player::login(&running, "Player", false).await;
     returned.select("Knight").await;
     let list = skill_list_on_entry(&mut returned).await;
-    assert_eq!(list, [0xc1, 11, 0xf3, 0x11, 2, 0, 17, 1, 1, 4, 4]);
+    assert_eq!(list, BOTH_BALLS_LISTED);
 }
 
 #[sqlx::test]
@@ -254,13 +256,14 @@ async fn a_failed_write_keeps_the_scroll_and_the_next_use_learns(pool: PgPool) {
     assert_eq!(answer(&mut player).await, FIRE_BALL_ADDED);
 }
 
-async fn wait_until_blocked(pool: &PgPool) {
+/// Waits until some session of this test is stuck behind the transaction of `blocker`.
+async fn wait_until_blocked_by(pool: &PgPool, blocker: i32) {
     tokio::time::timeout(WAIT, async {
         loop {
             let blocked: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT FROM pg_stat_activity
-                 WHERE datname = current_database() AND wait_event_type = 'Lock')",
+                "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))",
             )
+            .bind(blocker)
             .fetch_one(pool)
             .await
             .unwrap();
@@ -274,27 +277,64 @@ async fn wait_until_blocked(pool: &PgPool) {
     .expect("the use did not reach the locked scroll");
 }
 
+async fn wait_until_gone(pool: &PgPool, scroll: &str) {
+    tokio::time::timeout(WAIT, async {
+        while sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT FROM items WHERE id = $1::uuid)")
+            .bind(scroll)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the use never finished after the lock was released");
+}
+
 #[sqlx::test]
 async fn a_cut_in_the_middle_of_a_use_spends_the_scroll_and_the_return_lists_the_skill(pool: PgPool) {
     seed_student(&pool, "dark_wizard", 40).await;
     let (running, mut player) = playing(&pool, "scroll-and-cut").await;
+    let scroll: String = sqlx::query_scalar("SELECT id::text FROM items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     let mut lock = pool.begin().await.unwrap();
-    sqlx::query("SELECT id FROM items FOR UPDATE")
-        .fetch_all(&mut *lock)
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM items WHERE id = $1::uuid FOR UPDATE")
+        .bind(&scroll)
+        .fetch_one(&mut *lock)
         .await
         .unwrap();
 
     use_item(&mut player, FIRST_CELL, 0).await;
-    wait_until_blocked(&pool).await;
+    wait_until_blocked_by(&pool, blocker).await;
+    player.client.expect_silence(Duration::from_millis(200)).await;
     drop(player);
     lock.commit().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    wait_until_gone(&pool, &scroll).await;
 
+    let saved: Vec<(i16, i16, i16)> =
+        sqlx::query_as("SELECT position, skill_number, level FROM character_skills ORDER BY position")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(saved, [(0, 17, 0), (1, 4, 0)]);
+    let destroyed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM item_history_entries h JOIN applied_operations o ON o.id = h.operation_id
+         WHERE h.item_id = $1::uuid AND h.kind = 'destroyed' AND o.outcome = 'applied'",
+    )
+    .bind(&scroll)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(destroyed, 1);
     let mut returned = Player::login(&running, "Player", false).await;
     returned.select("Knight").await;
-    let list = skill_list_on_entry(&mut returned).await;
-    assert_eq!(list, [0xc1, 11, 0xf3, 0x11, 2, 0, 17, 1, 1, 4, 4]);
-    assert_eq!(scrolls(&pool).await, 0);
+    assert_eq!(&returned.client.receive().await.as_bytes()[2..4], &[0xf3, 3]);
+    assert_eq!(returned.client.receive().await.as_bytes(), EMPTY_BACKPACK);
+    let list = returned.client.receive().await;
+    assert_eq!(list.as_bytes(), BOTH_BALLS_LISTED);
 }
 
 async fn next_of_code(player: &mut Player, code: u8) -> Vec<u8> {
