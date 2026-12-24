@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use mu_world::config::MonsterExperienceLimits;
-use mu_world::measurement::{Death, Rule, minimum_memory};
+use mu_world::measurement::{Death, Rule, minimum_memory, new_folder};
 
 /// Name, contributors and party members of each fixture.
 const DEATHS: [(&str, usize, Option<usize>); 3] = [
@@ -51,7 +51,10 @@ fn evaluate(criterion: &mut Criterion) {
 
 /// A rule which never ends costs its whole execution budget.
 fn runaway(criterion: &mut Criterion) {
-    let folder = std::env::temp_dir().join(format!("mu-experience-bench-{}", std::process::id()));
+    let folder = match new_folder(&std::env::temp_dir(), "mu-experience-bench") {
+        Ok(folder) => folder,
+        Err(error) => panic!("cannot create a scratch folder: {error}"),
+    };
     let scripts = folder.join("scripts");
     let source = "MUna.on_monster_experience(function() while true do end end)";
     let written = std::fs::create_dir_all(&scripts)
