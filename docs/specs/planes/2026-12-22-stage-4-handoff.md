@@ -27,6 +27,13 @@ La referencia histórica sigue siendo el proceso que atendió la captura C. La [
 - **MyDll y cliente.** La [conversión][convierte] copia ese byte a +12. El [lector de `main.exe`][cliente] toma los cuatro bits altos y guarda el ángulo. Para el modelo ordinario, `(14 − 1) × 45° = 585°`. Enviar `60` daría `(6 − 1) × 45° = 225°`. Los valores difieren en una vuelta. Según la [selección del modelo][modelos] y su [tabla][tabla], ninguno de los tipos 0, 4, 5, 9, 14, 28, 31 y 32 pasa por el [caso especial de modelo `0x1B5`][especial]. Esta verificación fue estática. No se comprobó el resultado en pantalla.
 - **Comprobación visual pendiente.** La [prueba del anuncio inicial](../../../apps/mu-world/tests/behavior/monsters.rs#L48) verifica el byte y la [prueba de movimiento](../../../crates/game/tests/monster_wandering.rs#L239) verifica la orientación al elegir el camino. Dar de alta a un Bull Fighter de la fila 300 ante un jugador. Comprobar `E0` en +12. Repetir ante otro observador después de [preparar un camino][camino] y antes del primer paso: debe llevar la dirección del último paso del camino. De (180,127) a (182,128) el recorrido es sudeste y este, así que ese anuncio lleva `30`; tras el primer [paso][paso] lleva `40` y al llegar, `30`. Al preparar el camino, el original arma el byte `Dir` con `0E` (los cuatro bits bajos de `FE`), pero enseguida entrega ese mismo paquete al manejador de movimiento (`004077d0.c:76–85`), que guarda como `Dir` la dirección del último paso (`00424470.c:51`).
 
+## Defectos conocidos de la entrega de XP
+
+Aparecen cuando el trabajador se satura, como en la [medición de la tarea 14](../evidencia/etapa-4.md#medición-de-la-fórmula-de-xp-tarea-14). Quedan para una tarea aparte.
+
+- **El pedido no lleva su vencimiento.** El trabajador evalúa también bajas que el mundo ya cerró: entre el 13 % y el 28 % de las evaluaciones medidas.
+- **Pierden siempre los mismos.** Los pedidos se ofrecen en el orden en que la vuelta recorre a los jugadores que rematan, ascendente por `PlayerId`. Con la cola llena, quedan sin XP las bajas rematadas por los identificadores más altos. Lo segundo se dedujo del código; la carga no lo midió.
+
 ## Comprobaciones del importador
 
 Para interpretar los resultados, distinguir la reconstrucción histórica del criterio que se eligió para el mundo jugable.
