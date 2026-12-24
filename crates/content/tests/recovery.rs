@@ -7,7 +7,7 @@ use game::recovery::Potion;
 
 fn season_one() -> Result<content::Generation, content::ContentError> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    content::load_for_database(&folder, "repack-1.02i", None, None)
+    content::load_for_database(&folder, "repack-1.02i", None, None).map(|server| server.generation)
 }
 
 #[test]

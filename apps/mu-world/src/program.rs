@@ -1,6 +1,6 @@
 //! Starts the game after registration and retires it after the last connection.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,6 +15,7 @@ use tracing::info;
 use crate::command::{self, Command};
 use crate::config::{self, Config, ConfigError};
 use crate::countdown::Countdown;
+use crate::preparation::PreparedWorld;
 use crate::registry::{Outcome, Presence, Registration, Registry};
 use crate::report::{self, WorldState};
 use crate::server::Server;
@@ -170,11 +171,20 @@ impl StopReason {
     }
 }
 
+/// The editor declarations of the configured generation, without opening or running anything.
+pub fn muna_types(config_path: &Path) -> Result<String, StartError> {
+    let config = config::load(config_path)?;
+    let content = config.read_content()?;
+    if let Some(settings) = &content.muna {
+        crate::muna::check_api(settings).map_err(|error| config.muna_closed(error))?;
+    }
+    Ok(crate::muna::declarations(&content.generation))
+}
+
 /// Runs until it is asked to stop, another `mu-world` takes its number or the database refuses the world.
 pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let config = config::load(&config_path)?;
-    let mut generation = config.load_database_generation()?;
-    let rules = GameServices::prepare_rules(&config, &generation).map_err(StartError::GameRules)?;
+    let PreparedWorld { mut generation, rules } = PreparedWorld::of(&config)?;
     let (console, log) = open_console_and_log(&config)?;
     let database = open_database(&config).await?;
     load_population(&database, &mut generation, &config.world.generation).await?;

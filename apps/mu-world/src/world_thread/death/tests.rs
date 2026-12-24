@@ -97,6 +97,16 @@ async fn the_return_waits_for_the_carried_balance() {
 }
 
 #[tokio::test]
+async fn a_death_keeps_the_level_held_when_it_happened() {
+    let mut arena = Arena::new().await;
+    let hero = arena.hero("Alice", 1).await;
+    arena.sim.reach_level(hero.player, 99, 0);
+    arena.hit(hero.player, 500);
+    arena.sim.reach_level(hero.player, 100, 0);
+    assert_eq!(hero.handle.inbox.pop().map(|facts| facts.level), Some(99));
+}
+
+#[tokio::test]
 async fn leaving_while_fallen_saves_the_respawn_cell() {
     let mut arena = Arena::new().await;
     let hero = arena.hero("Alice", 1).await;

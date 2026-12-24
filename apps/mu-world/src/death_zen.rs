@@ -13,7 +13,7 @@ use tokio_util::task::AbortOnDropHandle;
 use tracing::warn;
 
 use crate::config::DeathZenModuleConfig;
-use crate::luau_module::{limits, read_source};
+use crate::luau_module::{Scripts, exhausted_budget, limits};
 
 mod account;
 #[cfg(test)]
@@ -83,6 +83,7 @@ impl DeathZen {
     /// `rules` are the effective ones of the world. Only a wrong host configuration is an error.
     pub(crate) fn prepare(
         config: Option<&DeathZenModuleConfig>,
+        scripts: &Scripts,
         rules: Option<&DeathRules>,
         extra_count: u16,
     ) -> Result<Self, String> {
@@ -94,13 +95,29 @@ impl DeathZen {
         };
         let name = content::diagnostic_path(&config.path);
         let rules = check_host(config, rules).map_err(|error| format!("{name}: {error}"))?;
-        let loaded = read_source(&config.path, config.memory_bytes)
+        let loaded = scripts
+            .read(&config.path, config.memory_bytes.get())
+            .map_err(|error| error.to_string())
             .and_then(|source| ScriptDeathZen::compile(&name, &source, config, rules, extra_count));
         let rule = match loaded {
             Ok(script) => Rule::Script(script),
-            Err(reason) => Rule::Unloaded(format!("{name}: {reason}")),
+            Err(reason) => {
+                let duration = Duration::from_millis(config.execution_milliseconds.get());
+                // These causes are the fixed texts of this file, never a script's words.
+                let cause = reason.trim_start_matches("startup sample: ");
+                let limit = exhausted_budget(cause, "death_zen_module", config.memory_bytes, duration);
+                Rule::Unloaded(format!("{name}: {reason}{limit}"))
+            }
         };
         Ok(Self { extra_count, rule })
+    }
+
+    /// Keeps where the rule was asked for with the reason it was not loaded.
+    pub(crate) fn declared_at(mut self, origin: &str) -> Self {
+        if let Rule::Unloaded(reason) = &mut self.rule {
+            reason.insert_str(0, origin);
+        }
+        self
     }
 
     /// Call once the log is open.

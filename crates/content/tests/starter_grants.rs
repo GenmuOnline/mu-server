@@ -17,7 +17,7 @@ fn world(settings: &str) -> Result<Generation, Box<dyn std::error::Error>> {
     let root = TestDirectory::new()?;
     let path = root.path().join("rewards.toml");
     fs::write(&path, settings)?;
-    Ok(load_for_world(Path::new(SEASON), "repack-1.02i", Some(&path), None)?)
+    Ok(load_for_world(Path::new(SEASON), "repack-1.02i", Some(&path), None).map(|server| server.generation)?)
 }
 
 fn class<'a>(world: &'a Generation, name: &str) -> Option<&'a ClassData> {
@@ -26,7 +26,9 @@ fn class<'a>(world: &'a Generation, name: &str) -> Option<&'a ClassData> {
 
 #[test]
 fn the_example_grants_no_extra_items_until_enabled() {
-    let normal = load_for_world(Path::new(SEASON), "repack-1.02i", None, None).expect("season 1");
+    let normal = load_for_world(Path::new(SEASON), "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .expect("season 1");
     let example = world(EXAMPLE).unwrap();
     let enabled = world(&EXAMPLE.replacen("enabled = false", "enabled = true", 1)).unwrap();
     for base in &normal.classes {
@@ -45,7 +47,9 @@ fn the_example_grants_no_extra_items_until_enabled() {
 
 #[test]
 fn the_fixed_ring_level_selects_the_name_but_both_fingers_require_level_94() {
-    let world = load_for_world(Path::new(SEASON), "repack-1.02i", None, None).expect("season 1");
+    let world = load_for_world(Path::new(SEASON), "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .expect("season 1");
     for (level, name, durability) in [
         (0, "wizard_ring", 30),
         (1, "ring_of_warrior_40", 31),
