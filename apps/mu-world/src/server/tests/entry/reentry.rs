@@ -589,3 +589,69 @@ async fn a_level_already_listed_is_not_told_again(pool: sqlx::PgPool) {
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
 }
+
+#[sqlx::test]
+async fn a_late_level_is_not_told_again_after_returning_to_the_selection(pool: sqlx::PgPool) {
+    let (server, simulation, mut client) = listed_pair(&pool).await.unwrap();
+    raise_both(&pool).await.unwrap();
+    select_knight(&mut client).await.unwrap();
+    for code in [0xf3, 0x26, 0x27] {
+        assert_eq!(receive(&mut client).await.code(), code);
+    }
+    expect_lumen(&mut client).await;
+    back_to_the_selection(&mut client).await.unwrap();
+
+    select_knight(&mut client).await.unwrap();
+    expect_lumen(&mut client).await;
+    back_to_the_selection(&mut client).await.unwrap();
+
+    // The other character still shows the level that was listed.
+    send(&mut client, Packet::short(0xf3, b"\x03Squire\0\0\0\0").unwrap()).await;
+    assert_eq!(&receive(&mut client).await.as_bytes()[2..4], &[0xf3, 3]);
+    expect_inventory(&mut client).await;
+    assert_eq!(receive(&mut client).await.as_bytes()[2..6], [0xf3, 0x05, 2, 0]);
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}
+
+#[sqlx::test]
+async fn a_level_reached_while_playing_is_not_told_on_entering_again(pool: sqlx::PgPool) {
+    let (server, simulation, mut client) = listed_pair(&pool).await.unwrap();
+    select_knight(&mut client).await.unwrap();
+    expect_lumen(&mut client).await;
+    back_to_the_selection(&mut client).await.unwrap();
+    // Stands for a level reached in play, which the world tells at once.
+    raise_both(&pool).await.unwrap();
+
+    select_knight(&mut client).await.unwrap();
+    expect_lumen(&mut client).await;
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}
+
+/// A connection that listed a level 1 Knight and a level 1 Squire.
+async fn listed_pair(pool: &sqlx::PgPool) -> Result<(Server, Simulation, Wire), Box<dyn std::error::Error>> {
+    let mut config = super::example()?;
+    config.presence.leave_seconds = 1.try_into()?;
+    let (server, simulation, address, _) = super::start_with_config(pool.clone(), 65_536, config).await?;
+    let mut client = login(address, "Player", 1).await;
+    for creation in [b"\x01Knight\0\0\0\0\x10", b"\x01Squire\0\0\0\0\x10"] {
+        send(&mut client, Packet::short(0xf3, creation)?).await;
+        receive(&mut client).await;
+    }
+    list_characters(&mut client).await?;
+    Ok((server, simulation, client))
+}
+
+async fn raise_both(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE characters SET level = 2").execute(pool).await?;
+    Ok(())
+}
+
+async fn back_to_the_selection(client: &mut Wire) -> Result<(), protocol::PacketError> {
+    send(client, Packet::encrypted_short(0xf1, &[2, 1])?).await;
+    while super::receive_code(client, 0xf1).await.body() != [2, 1] {}
+    Ok(())
+}

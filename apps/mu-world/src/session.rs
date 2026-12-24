@@ -1007,6 +1007,7 @@ impl GameSession {
         {
             Ok(player) => {
                 self.exit = exit::Exit::None;
+                self.listed.forget(name);
                 *playing = Some(player);
                 Flow::Reply(Vec::new())
             }

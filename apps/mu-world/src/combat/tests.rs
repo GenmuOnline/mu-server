@@ -177,7 +177,7 @@ fn a_level_refills_life_and_mana_to_the_new_base_but_never_revives() {
 
     for combat in [&mut hurt, &mut fallen] {
         combat.refit(grown).expect("packets");
-        combat.refill_for_level(&grown).expect("packets");
+        combat.refill_for_level(&grown);
     }
 
     assert_eq!((hurt.life(), hurt.mana()), (120.0, 25.0));

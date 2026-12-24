@@ -49,6 +49,12 @@ impl ListedLevels {
         let listed = self.0.iter().find(|(listed, _)| listed.to_lowercase() == name)?;
         Some(listed.1)
     }
+
+    /// Drops a character who entered: from then on the client hears its levels as they happen.
+    pub(crate) fn forget(&mut self, name: &str) {
+        let name = name.to_lowercase();
+        self.0.retain(|(listed, _)| listed.to_lowercase() != name);
+    }
 }
 
 pub(crate) struct CharacterSession<'a> {

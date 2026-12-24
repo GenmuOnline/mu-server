@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use game::skills::SkillBook;
-use game::{Arrival, ClassKey, Direction, MapNumber, Progress};
+use game::{Arrival, ClassKey, Direction, MapNumber, PlayerId, Progress};
 use protocol::Packet;
 use sqlx::PgPool;
 use storage::{Creation, Database, ItemId, ItemSlot, NewAccount, NewCharacter, PoolLimits};
@@ -17,6 +17,7 @@ use super::super::super::wear::GearTracking;
 use super::super::super::{EquipmentChange, JoiningOutput, PlayerCombat, VisibleIndex};
 use super::{AT, Arena, Hero};
 use crate::character_inventory::{CharacterInventory, SharedInventory, granted_skills};
+use crate::combat::{ag_word, resource_word};
 use crate::death::DeathHandle;
 use crate::live_character::LiveCharacter;
 use crate::profile::items::appearance_equipment;
@@ -201,4 +202,77 @@ async fn a_bow_prepared_before_a_level_keeps_the_level_and_gives_its_skill_once(
     hero.expects(&LAST).await;
     assert_eq!(times(&hero.seen, &TRIPLE_SHOT_ADDED), 1, "{:x?}", hero.seen);
     assert_eq!(times(&hero.seen, &TRIPLE_SHOT_REMOVED), 0, "{:x?}", hero.seen);
+}
+
+/// The `F3 05`, `26` and `27` packets sent from the level on, in the order of the wire.
+async fn told_from_the_level(hero: &mut Hero, arena: &Arena) -> Vec<Vec<u8>> {
+    let connection = arena.sim.clients[&hero.player].connection().expect("online");
+    let marker = Packet::short(0xfb, &LAST[3..]).expect("marker");
+    assert!(connection.outbox.push_all(vec![marker]).is_ok());
+    hero.expects(&LAST).await;
+    let mut rest = hero.seen.as_slice();
+    let mut packets = Vec::new();
+    while let [header, length, ..] = *rest {
+        let length = match header {
+            0xc1 | 0xc3 => usize::from(length),
+            _ => usize::from(u16::from_be_bytes([rest[1], rest[2]])),
+        };
+        let (packet, left) = rest.split_at(length);
+        packets.push(packet.to_vec());
+        rest = left;
+    }
+    let level = |packet: &Vec<u8>| packet[2..4] == [0xf3, 0x05];
+    let from = packets.iter().position(level).expect("the level");
+    let resources = |packet: &Vec<u8>| level(packet) || matches!(packet[2], 0x26 | 0x27);
+    packets.split_off(from).into_iter().filter(resources).collect()
+}
+
+fn current_resources(arena: &Arena, player: PlayerId) -> [Vec<u8>; 2] {
+    let combat = arena.sim.clients[&player].combat.as_ref().expect("combat");
+    let [life_high, life_low] = resource_word(combat.life()).to_be_bytes();
+    let [mana_high, mana_low] = resource_word(combat.mana()).to_be_bytes();
+    let [ag_high, ag_low] = ag_word(combat.ag()).to_be_bytes();
+    [
+        vec![0xc1, 7, 0x26, 0xff, life_high, life_low, 0],
+        vec![0xc1, 8, 0x27, 0xff, mana_high, mana_low, ag_high, ag_low],
+    ]
+}
+
+/// What follows the level that tells current values, which the client would otherwise take as full.
+fn current_values(told: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    told.iter().filter(|packet| packet[3] == 0xff).cloned().collect()
+}
+
+#[sqlx::test]
+async fn a_level_reached_while_fallen_is_followed_by_the_empty_life(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut hero, ..) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    let fallen = arena
+        .sim
+        .clients
+        .get_mut(&hero.player)
+        .and_then(|client| client.combat.as_mut());
+    assert!(fallen.expect("combat").damage(500));
+
+    arena.sim.reach_level(hero.player, 2, 5);
+
+    let told = told_from_the_level(&mut hero, &arena).await;
+    let [life, mana] = current_resources(&arena, hero.player);
+    assert_eq!(life[4..6], [0, 0]);
+    assert_eq!(current_values(&told), [life, mana], "{told:x?}");
+}
+
+#[sqlx::test]
+async fn a_level_reached_alive_tells_each_current_value_once(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut hero, ..) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+
+    arena.sim.reach_level(hero.player, 2, 5);
+
+    let told = told_from_the_level(&mut hero, &arena).await;
+    assert_eq!(
+        current_values(&told),
+        current_resources(&arena, hero.player),
+        "{told:x?}"
+    );
 }

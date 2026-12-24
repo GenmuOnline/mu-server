@@ -8,7 +8,7 @@ use game::skills::{SkillBook, SkillCatalog, SkillKey};
 use game::{CombatAttributes, Progress};
 use protocol::Packet;
 use protocol::profiles::WriteError;
-use protocol::profiles::custom_1_02_09::game::{Life, Mana};
+use protocol::profiles::custom_1_02_09::game::{LevelUp, Life, Mana};
 use storage::{CharacterCondition, LevelReached};
 
 use crate::profile::skills::{SkillPacketError, skill_addition, skill_change, skill_list};
@@ -20,7 +20,7 @@ mod tests;
 
 // The `26` and `27` packets tell maximums and current values apart by this byte.
 const MAXIMUM: u8 = 0xfe;
-pub(crate) const CURRENT: u8 = 0xff;
+const CURRENT: u8 = 0xff;
 
 /// Attributes of the worn equipment and what the character has now: life, mana, AG and experience.
 #[derive(Debug, Clone)]
@@ -241,14 +241,27 @@ impl PlayerCombat {
     }
 
     /// Fills life and mana to the new base of a level, which leaves a fallen character down.
-    pub(crate) fn refill_for_level(&mut self, base: &CombatAttributes) -> Result<Vec<Packet>, WriteError> {
-        let before = Shown::of(self);
+    pub(crate) fn refill_for_level(&mut self, base: &CombatAttributes) {
         self.base_life = base.max_health;
         self.base_mana = base.max_mana;
         self.base_ag = base.max_ag;
         let refilled = self.vitals().refilled_by_level_up(self.maxima());
         self.put(refilled);
-        Shown::of(self).changes_since(before)
+    }
+
+    /// Life, then mana and AG, changed or not: the client refills them all when it is told a level.
+    pub(crate) fn current_resources(&self) -> Result<[Packet; 2], WriteError> {
+        let shown = Shown::of(self);
+        let life = Life {
+            slot: CURRENT,
+            amount: shown.life,
+        };
+        let mana = Mana {
+            kind: CURRENT,
+            mana: shown.mana,
+            ag: shown.ag,
+        };
+        Ok([life.write()?, mana.write()?])
     }
 
     /// Applies every recovery pulse due by `now` and returns what changed for the client.
@@ -318,6 +331,20 @@ impl PlayerCombat {
             ag: Pool::whole(self.base_ag, self.attributes.max_ag.saturating_sub(self.base_ag)),
         }
     }
+}
+
+/// The level and free points, with the maxima they bring.
+pub(crate) fn level_packet(level: u16, points: u16, attributes: &CombatAttributes) -> Result<Packet, WriteError> {
+    LevelUp {
+        level,
+        points_to_assign: points,
+        max_life: resource_word(attributes.max_health),
+        max_mana: resource_word(attributes.max_mana),
+        max_ability_points: ag_word(attributes.max_ag),
+        added_points: 0,
+        max_added_points: 0,
+    }
+    .write()
 }
 
 /// The resources in wire units.
