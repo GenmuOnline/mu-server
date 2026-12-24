@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 
 use game::Stat;
 use runtime::{CloseReason, Flow};
-use storage::{CharacterSave, PositionSave, SaveResult, SessionToken, StatPoints, StorageError};
+use storage::{AfterSave, CharacterSave, PositionSave, SaveResult, SessionToken, StatPoints, StorageError};
 use tokio::time::timeout;
 use tracing::warn;
 
@@ -127,20 +127,14 @@ impl Presence {
         if let Some(refusal) = wear.refusal() {
             return Ok(Some(refusal));
         }
-        let Some(points) = checkpoint.live.unsaved() else {
+        let Some(save) = self.milestone(played, checkpoint).await else {
             return Ok(None);
         };
-        let position = PositionSave {
-            character: played.character.id,
-            expected: checkpoint.version,
-            position: checkpoint.position(),
-        };
-        let save = CharacterSave {
-            stat_points: Some(points),
-            ..position.into()
-        };
         checkpoint.uncertain = Some(save);
-        let write = self.0.database.save_stat_point(self.0.run, token, position, points);
+        let write = self
+            .0
+            .database
+            .save_character(self.0.run, token, save, AfterSave::KeepPlaying);
         let result = database_deadline(self.0.limits.database_timeout, "save_stat_point", write).await?;
         checkpoint.uncertain = None;
         match result {
@@ -149,6 +143,21 @@ impl Presence {
             SaveResult::NotPlaying => {}
         }
         Ok(Some(result))
+    }
+
+    /// The unsaved points, with their experience when they also bring a level.
+    async fn milestone(&self, played: &Played, checkpoint: &Checkpoint) -> Option<CharacterSave> {
+        let position = PositionSave {
+            character: played.character.id,
+            expected: checkpoint.version,
+            position: checkpoint.position(),
+        };
+        let (condition, stat_points) = self.growth_to_store(played, checkpoint).await?;
+        Some(CharacterSave {
+            position,
+            condition,
+            stat_points: Some(stat_points),
+        })
     }
 }
 

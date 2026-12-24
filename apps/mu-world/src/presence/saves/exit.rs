@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use storage::{CharacterCondition, CharacterPosition, PaidTravel, SessionToken, StorageError, TravelRecovery};
+use storage::{CharacterPosition, PaidTravel, SessionToken, StorageError, TravelRecovery};
 use tokio::time::Instant;
 
 use super::{Checkpoint, Sample};
@@ -32,13 +32,14 @@ enum Debt {
 }
 
 impl Sample {
-    /// Adopts the experience granted since this state was taken.
-    fn gain(&mut self, later: Option<CharacterCondition>) {
-        let (Some(kept), Some(later)) = (self.condition.as_mut(), later) else {
+    /// Adopts the experience granted since this state was taken, with the level and points it brought.
+    fn gain(&mut self, later: Sample) {
+        let (Some(kept), Some(condition)) = (self.condition.as_mut(), later.condition) else {
             return;
         };
-        if later.experience > kept.experience {
-            kept.experience = later.experience;
+        if condition.experience >= kept.experience {
+            kept.experience = condition.experience;
+            self.growth = later.growth;
         }
     }
 }
@@ -52,7 +53,7 @@ pub(super) enum Unshown {
 impl ExitState {
     pub(super) fn freeze(&mut self, taken: Option<Sample>) -> Option<Sample> {
         match (&mut self.frozen, taken) {
-            (Some(frozen), Some(later)) => frozen.gain(later.condition),
+            (Some(frozen), Some(later)) => frozen.gain(later),
             (None, taken) => self.frozen = taken,
             (Some(_), None) => {}
         }
@@ -200,6 +201,7 @@ impl Presence {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use storage::CharacterCondition;
 
     fn at(map_number: u8) -> CharacterPosition {
         CharacterPosition {
@@ -214,6 +216,7 @@ mod tests {
         Some(Sample {
             position: at(map_number),
             condition: None,
+            growth: None,
         })
     }
 
@@ -238,6 +241,7 @@ mod tests {
                 health,
                 mana: 1.0,
             }),
+            growth: None,
         })
     }
 

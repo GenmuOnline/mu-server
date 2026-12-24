@@ -2,8 +2,8 @@ use sqlx::PgPool;
 
 use super::playing;
 use crate::{
-    AccountId, AfterSave, CharacterSave, Database, PositionSave, Recovery, SaveResult, SaveVersion, StatPoints,
-    StoredCharacter,
+    AccountId, AfterSave, CharacterSave, Database, PositionSave, Recovery, RunId, SaveResult, SaveVersion,
+    SessionToken, StatPoints, StorageError, StoredCharacter,
 };
 
 const SPENT: StatPoints = StatPoints {
@@ -22,6 +22,17 @@ fn milestone(position: PositionSave) -> CharacterSave {
         condition: None,
         stat_points: Some(SPENT),
     }
+}
+
+async fn spend(
+    database: &Database,
+    run: RunId,
+    token: SessionToken,
+    position: PositionSave,
+) -> Result<SaveResult, StorageError> {
+    database
+        .save_character(run, token, milestone(position), AfterSave::KeepPlaying)
+        .await
 }
 
 async fn anna(database: &Database, owner: AccountId) -> StoredCharacter {
@@ -45,7 +56,7 @@ async fn a_stat_milestone_stores_the_attributes_and_the_free_points_at_once(pool
     let database = Database { pool };
     let (owner, run, token, position) = playing(&database).await;
 
-    let saved = database.save_stat_point(run, token, position, SPENT).await.unwrap();
+    let saved = spend(&database, run, token, position).await.unwrap();
 
     assert_eq!(saved, SaveResult::Saved(SaveVersion(1)));
     let after = anna(&database, owner).await;
@@ -59,7 +70,7 @@ async fn a_stat_milestone_keeps_the_life_mana_and_experience_stored(pool: PgPool
     let (owner, run, token, position) = playing(&database).await;
     let before = anna(&database, owner).await;
 
-    database.save_stat_point(run, token, position, SPENT).await.unwrap();
+    spend(&database, run, token, position).await.unwrap();
 
     let after = anna(&database, owner).await;
     assert_eq!(
@@ -75,7 +86,7 @@ async fn an_unwritten_stat_milestone_is_told_apart_from_a_written_one(pool: PgPo
     let attempt = milestone(position);
 
     let before = database.recover_character(run, token, attempt).await.unwrap();
-    database.save_stat_point(run, token, position, SPENT).await.unwrap();
+    spend(&database, run, token, position).await.unwrap();
     let after = database.recover_character(run, token, attempt).await.unwrap();
 
     assert_eq!(before, Recovery::NotCommitted);
@@ -87,9 +98,9 @@ async fn an_unwritten_stat_milestone_is_told_apart_from_a_written_one(pool: PgPo
 async fn retrying_a_stat_milestone_cannot_spend_it_twice(pool: PgPool) {
     let database = Database { pool };
     let (owner, run, token, position) = playing(&database).await;
-    database.save_stat_point(run, token, position, SPENT).await.unwrap();
+    spend(&database, run, token, position).await.unwrap();
 
-    let retried = database.save_stat_point(run, token, position, SPENT).await.unwrap();
+    let retried = spend(&database, run, token, position).await.unwrap();
 
     assert_eq!(retried, SaveResult::Stale);
     assert_eq!(points(&anna(&database, owner).await), SPENT);
