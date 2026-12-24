@@ -64,7 +64,7 @@ fn the_loaded_skills_have_their_published_values() {
             (skill.client.number, skill.mana, skill.ag, skill.range),
             classes,
             skill.requires,
-            (skill.target, skill.damage),
+            (skill.target, skill.damage.clone()),
         )
     };
     let magic = |base, element| SkillDamage::Magic { base, element };
@@ -514,4 +514,238 @@ fn a_class_cannot_start_with_a_skill_of_its_evolved_class() {
         error.contains("classes.toml:") && error.contains("energy_ball"),
         "{error}"
     );
+}
+
+/// Client number, mana, AG and range, then the percentage with 300 energy of a knight and a gladiator.
+fn weapon_skill(season: &Generation, key: &str) -> ((u8, u16, u16, u8), [u32; 2]) {
+    let Some(skill) = season.skills().get(key) else {
+        panic!("missing skill {key}");
+    };
+    let SkillDamage::Weapon { percent, .. } = &skill.damage else {
+        panic!("{key} does not hit with the weapon");
+    };
+    let at = |class: &str| percent.of(&ClassKey(class.to_owned()), 300);
+    assert_eq!(skill.target, SkillTarget::Enemy, "{key}");
+    (
+        (skill.client.number, skill.mana, skill.ag, skill.range),
+        [at("dark_knight"), at("magic_gladiator")],
+    )
+}
+
+#[test]
+fn the_skills_a_weapon_gives_ask_for_nothing_and_multiply_the_weapon() {
+    let season = season().unwrap();
+    for (key, numbers) in [
+        ("falling_slash", (19, 9, 0, 3)),
+        ("lunge", (20, 9, 0, 2)),
+        ("uppercut", (21, 8, 0, 2)),
+        ("cyclone", (22, 9, 0, 2)),
+        ("slash", (23, 10, 0, 2)),
+    ] {
+        // 200 + 300 / 10, or 300 / 30 for a Magic Gladiator.
+        assert_eq!(weapon_skill(&season, key), (numbers, [230, 210]), "{key}");
+        let requires = season.skills().get(key).unwrap().requires;
+        assert_eq!(requires, SkillRequirements::default(), "{key}");
+    }
+}
+
+#[test]
+fn death_stab_asks_for_its_level_and_multiplies_the_weapon() {
+    let season = season().unwrap();
+
+    assert_eq!(weapon_skill(&season, "death_stab").0, (43, 15, 12, 2));
+    assert_eq!(weapon_skill(&season, "death_stab").1[0], 260);
+    let death_stab = season.skills().get("death_stab").unwrap();
+    assert_eq!(
+        death_stab.requires,
+        SkillRequirements {
+            level: 160,
+            ..SkillRequirements::default()
+        }
+    );
+    assert!(matches!(
+        death_stab.damage,
+        SkillDamage::Weapon {
+            element: Some(Element::Wind),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_weapon_skill_cannot_add_a_damage_of_its_own() {
+    let error = error_after("skills.toml", |text| {
+        text.replace("school = \"weapon\"\n", "school = \"weapon\"\nbase = 70\n")
+    })
+    .unwrap();
+    assert!(error.contains("skills.toml:") && error.contains("base"), "{error}");
+}
+
+#[test]
+fn a_percentage_cannot_change_for_an_unknown_class() {
+    let error = error_after("skills.toml", |text| {
+        text.replace("by_class = { magic_gladiator", "by_class = { summoner")
+    })
+    .unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("unknown class \"summoner\""),
+        "{error}"
+    );
+}
+
+const WEAPON_PERCENT: &str =
+    "percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { energy_divisor = 30 } } }";
+
+/// The message of loading season 1 with the percentage of the first weapon skill written this way.
+fn error_with_percent(percent: &str) -> io::Result<String> {
+    error_after("skills.toml", |text| text.replacen(WEAPON_PERCENT, percent, 1))
+}
+
+#[test]
+fn a_loose_number_is_the_base_of_a_percentage() {
+    let directory = changed("skills.toml", |text| text.replace(WEAPON_PERCENT, "percent = 180")).unwrap();
+
+    let season = load_for_database(directory.path(), "repack-1.02i", None, None).unwrap();
+
+    assert_eq!(weapon_skill(&season, "lunge").1, [180, 180]);
+}
+
+#[test]
+fn a_percentage_that_does_not_fit_its_number_is_rejected_with_its_line() {
+    for percent in ["percent = -1", "percent = 65536"] {
+        let error = error_with_percent(percent).unwrap();
+        assert!(
+            error.contains("skills.toml:") && error.contains("u16"),
+            "{percent}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_percentage_with_an_unknown_term_is_rejected() {
+    let error = error_with_percent("percent = { base = 200, luck_divisor = 10 }").unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("luck_divisor"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_percentage_that_adds_nothing_is_rejected_with_its_line() {
+    for percent in [
+        "percent = 0",
+        "percent = {}",
+        "percent = { base = 0 }",
+        "percent = { by_class = { magic_gladiator = { base = 200 } } }",
+    ] {
+        let error = error_with_percent(percent).unwrap();
+        assert!(
+            error.contains("skills.toml:") && error.contains("percent adds nothing"),
+            "{percent}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_class_change_cannot_leave_that_class_with_nothing() {
+    let error = error_with_percent("percent = { base = 200, by_class = { magic_gladiator = { base = 0 } } }").unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("percent adds nothing"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_class_change_can_drop_the_base_and_keep_the_common_divisor() {
+    let percent = "percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { base = 0 } } }";
+
+    assert_eq!(error_with_percent(percent).unwrap(), "the generation loaded");
+}
+
+// A Dark Knight starts with 10 energy, so a divisor of 30 alone leaves 0 percent.
+#[test]
+fn a_percentage_has_to_hit_with_the_energy_a_class_starts_with() {
+    let percent = "percent = { base = 200, by_class = { dark_knight = { base = 0, energy_divisor = 30 } } }";
+    let error = error_with_percent(percent).unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("percent adds nothing for \"dark_knight\""),
+        "{error}"
+    );
+
+    let percent = "percent = { base = 200, by_class = { dark_knight = { base = 0, energy_divisor = 10 } } }";
+    assert_eq!(error_with_percent(percent).unwrap(), "the generation loaded");
+}
+
+// Whoever learned before a requirement was raised keeps the skill, so it guarantees no energy.
+#[test]
+fn a_required_energy_does_not_make_up_for_a_percentage_of_nothing() {
+    let error = error_after("skills.toml", |text| {
+        text.replacen(WEAPON_PERCENT, "percent = { energy_divisor = 30 }", 1)
+            .replace(
+                "client = { number = 19 }",
+                "client = { number = 19 }\nrequires = { energy = 300 }",
+            )
+    })
+    .unwrap();
+    assert!(error.contains("percent adds nothing"), "{error}");
+}
+
+#[test]
+fn a_change_for_a_class_the_skill_does_not_admit_is_rejected_with_its_line() {
+    let error = error_with_percent("percent = { base = 200, by_class = { fairy_elf = { base = 300 } } }").unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("fairy_elf") && error.contains("cannot use the skill"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_class_change_that_changes_nothing_is_rejected_with_its_line() {
+    let error = error_with_percent("percent = { base = 200, by_class = { magic_gladiator = {} } }").unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("magic_gladiator") && error.contains("changes no term"),
+        "{error}"
+    );
+}
+
+// Casting spends no arrow yet, so the one target of a bow skill cannot be served.
+#[test]
+fn a_bow_skill_cannot_take_a_single_target() {
+    let error = error_after("skills.toml", |text| {
+        text.replace(
+            "target = { kind = \"listed\", radius = 8 }",
+            "target = { kind = \"enemy\" }",
+        )
+    })
+    .unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("triple_shot") && error.contains("bow"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_percentage_cannot_be_divided_by_zero_energy() {
+    let error = error_after("skills.toml", |text| {
+        text.replace("energy_divisor = 30", "energy_divisor = 0")
+    })
+    .unwrap();
+    assert!(error.contains("skills.toml:") && error.contains("nonzero"), "{error}");
+}
+
+#[test]
+fn death_stab_is_out_of_reach_of_a_knight_who_has_not_evolved() {
+    let season = season().unwrap();
+    let death_stab = season.skills().get("death_stab").unwrap();
+
+    assert!(!death_stab.allows(&ClassKey("dark_knight".to_owned())));
+}
+
+#[test]
+fn a_skill_can_reach_twenty_five_cells_and_no_farther() {
+    let at = |range| error_after("skills.toml", move |text| text.replace("range = 3\n", range)).unwrap();
+
+    assert_eq!(at("range = 25\n"), "the generation loaded");
+    let error = at("range = 26\n");
+    assert!(error.contains("skills.toml:") && error.contains("range"), "{error}");
 }

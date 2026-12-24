@@ -391,7 +391,21 @@ pub(crate) fn items_without_the_scroll() -> String {
     format!("{}{}", &ITEMS[..start], &ITEMS[end..])
 }
 
-/// The warnings about skills without a source from a world that loads these skills.
+// No item of season 1 gives these yet: the weapons and the orb of the client table are not in the catalog.
+const WAITING_FOR_THEIR_ITEM: [&str; 6] = ["cyclone", "death_stab", "falling_slash", "lunge", "slash", "uppercut"];
+
+/// The skills that are still waiting for their item, and these besides, in key order.
+fn waiting_and(others: &[&str]) -> Vec<String> {
+    let mut keys: Vec<String> = WAITING_FOR_THEIR_ITEM
+        .iter()
+        .chain(others)
+        .map(|&key| key.to_owned())
+        .collect();
+    keys.sort_unstable();
+    keys
+}
+
+/// The skills a world that loads these files warns about having no source, in key order.
 async fn unobtainable_warnings(pool: &PgPool, label: &str, (skills, items): (&str, &str)) -> Vec<String> {
     let generation = Generation::copy(label);
     generation.write("content/skills.toml", skills);
@@ -401,11 +415,14 @@ async fn unobtainable_warnings(pool: &PgPool, label: &str, (skills, items): (&st
     })
     .await;
     stop(&mut running);
-    log_text(&running)
+    let mut keys: Vec<String> = log_text(&running)
         .lines()
         .filter(|line| line.contains("WARN") && line.contains("nothing gives"))
+        .filter_map(|line| line.split_once(r#""skill":""#)?.1.split('"').next())
         .map(str::to_owned)
-        .collect()
+        .collect();
+    keys.sort_unstable();
+    keys
 }
 
 // Fire Ball comes from its scroll, Energy Ball from the class and Triple Shot from the bows.
@@ -413,7 +430,7 @@ async fn unobtainable_warnings(pool: &PgPool, label: &str, (skills, items): (&st
 async fn the_start_does_not_warn_about_a_skill_an_item_teaches(pool: PgPool) {
     let warnings = unobtainable_warnings(&pool, "every-skill-has-a-source", (SKILLS, ITEMS)).await;
 
-    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(warnings, waiting_and(&[]));
 }
 
 #[sqlx::test]
@@ -422,10 +439,7 @@ async fn the_start_warns_about_a_skill_nothing_gives(pool: PgPool) {
 
     let warnings = unobtainable_warnings(&pool, "unobtainable-skill", (SKILLS, &items)).await;
 
-    assert!(
-        matches!(&warnings[..], [warning] if warning.contains("fire_ball")),
-        "{warnings:?}"
-    );
+    assert_eq!(warnings, waiting_and(&["fire_ball"]));
 }
 
 #[sqlx::test]
@@ -434,10 +448,7 @@ async fn the_start_warns_about_a_skill_no_wearer_of_its_item_can_hold(pool: PgPo
 
     let warnings = unobtainable_warnings(&pool, "bow-for-another-class", (&skills, ITEMS)).await;
 
-    assert!(
-        matches!(&warnings[..], [warning] if warning.contains("triple_shot")),
-        "{warnings:?}"
-    );
+    assert_eq!(warnings, waiting_and(&["triple_shot"]));
 }
 
 // Nobody is promoted yet, but the bow's class is the one that will be.
@@ -447,5 +458,5 @@ async fn the_start_does_not_warn_about_an_evolution_of_its_items_class(pool: PgP
 
     let warnings = unobtainable_warnings(&pool, "bow-for-the-evolution", (&skills, ITEMS)).await;
 
-    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(warnings, waiting_and(&[]));
 }

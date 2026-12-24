@@ -3,9 +3,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use game::CombatAttributes;
 use game::recovery::{Amount, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, Surroundings, Vitals};
 use game::skills::{Restored, SkillBook, SkillCatalog, SkillKey, SkillPlace};
+use game::{CombatAttributes, Wizardry};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{Life, Mana};
@@ -39,8 +39,17 @@ pub struct PlayerCombat {
     rules: Option<Arc<RecoveryRules>>,
     /// Learned skills and those the equipment gives.
     skills: SkillBook,
+    calling: Calling,
     /// Gives each skill the number its client knows it by.
     catalog: Arc<SkillCatalog>,
+}
+
+/// What the class decides about casting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Calling {
+    Fighter,
+    Wizard,
+    Gladiator,
 }
 
 /// The only copy of what the character has, with or without a running recovery clock.
@@ -66,6 +75,7 @@ impl PlayerCombat {
             knight: false,
             rules: None,
             skills: SkillBook::new(0, Default::default()),
+            calling: Calling::Fighter,
             catalog: Arc::default(),
             revision: 0,
             attributes,
@@ -82,6 +92,33 @@ impl PlayerCombat {
         self.skills = skills;
         self.catalog = catalog;
         self
+    }
+
+    /// Says which class casts, which decides how its skills hit.
+    pub(crate) fn of_class(mut self, class: &str) -> Self {
+        self.calling = match class {
+            "dark_wizard" => Calling::Wizard,
+            "magic_gladiator" => Calling::Gladiator,
+            _ => Calling::Fighter,
+        };
+        self
+    }
+
+    pub(crate) fn skills(&self) -> &SkillBook {
+        &self.skills
+    }
+
+    /// The magic count of the classes that have one.
+    pub(crate) fn wizardry(&self) -> Option<Wizardry> {
+        matches!(self.calling, Calling::Wizard | Calling::Gladiator).then(|| self.attributes.wizardry())
+    }
+
+    /// Keeps what a paid skill left; life follows its own path.
+    pub(crate) fn spend(&mut self, paid: Vitals) {
+        let mut vitals = self.vitals();
+        vitals.mana = paid.mana;
+        vitals.ag = paid.ag;
+        self.put(vitals);
     }
 
     /// The addition of each skill the equipment gives, sent ahead of the entry.
@@ -262,7 +299,7 @@ impl PlayerCombat {
         }
     }
 
-    fn vitals(&self) -> Vitals {
+    pub(crate) fn vitals(&self) -> Vitals {
         match &self.resources {
             Resources::Still(vitals) => *vitals,
             Resources::Recovering(recovery) => recovery.vitals(),
