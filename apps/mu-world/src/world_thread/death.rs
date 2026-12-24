@@ -112,6 +112,7 @@ impl Simulation {
             cause,
             map,
             cell,
+            level: death.level(),
         });
         self.announce_death(player);
     }
