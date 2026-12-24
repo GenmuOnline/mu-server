@@ -249,7 +249,7 @@ impl PlayerCombat {
         self.put(refilled);
     }
 
-    /// Life, then mana and AG, changed or not: the client refills them all when it is told a level.
+    /// A level notice fills the client's life and mana bars. The mana packet also carries current AG.
     pub(crate) fn current_resources(&self) -> Result<[Packet; 2], WriteError> {
         let shown = Shown::of(self);
         let life = Life {
