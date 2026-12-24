@@ -34,11 +34,16 @@ tracing.workspace = true
 workspace = true
 
 [dev-dependencies]
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 portable-pty.workspace = true
 protocol = { workspace = true, features = ["client"] }
 sqlx = { workspace = true, features = ["postgres", "migrate", "macros", "runtime-tokio"] }
 tokio = { workspace = true, features = ["time", "io-util", "rt", "macros", "test-util"] }
+
+[[bench]]
+name = "monster_experience"
+harness = false
 
 [[example]]
 name = "spot_editor"
