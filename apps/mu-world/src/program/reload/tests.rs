@@ -85,8 +85,12 @@ async fn a_publication_that_won_is_reported_even_when_the_world_is_closing() -> 
     let mut running = running()?;
     let reloads = &mut running.reloads;
     reloads.begin(|| candidate(5.0));
-    // Sends the candidate and stops listening for its channel.
-    assert!(silent_until_sent(reloads).await);
+    // Sends the candidate and never waits for its channel.
+    let Pending::Reading(task) = std::mem::replace(&mut reloads.pending, Pending::Idle) else {
+        return Err("a read in progress".into());
+    };
+    let read = task.await?;
+    assert_eq!(reloads.take_reading(read), None);
     while reloads.published.current().number != 2 {
         sleep(Duration::from_millis(10)).await;
     }
@@ -97,18 +101,6 @@ async fn a_publication_that_won_is_reported_even_when_the_world_is_closing() -> 
     assert!(answer.contains(" applied_xp=5.0 "), "{answer}");
     assert_eq!(reloads.close(), None);
     Ok(())
-}
-
-// Polls the pending order once, enough for a read that already ended to be sent.
-async fn silent_until_sent(reloads: &mut Reloads) -> bool {
-    while matches!(reloads.pending, Pending::Reading(_)) {
-        tokio::select! {
-            biased;
-            _ = reloads.answer() => return false,
-            () = sleep(Duration::from_millis(1)) => {}
-        }
-    }
-    true
 }
 
 #[tokio::test]
