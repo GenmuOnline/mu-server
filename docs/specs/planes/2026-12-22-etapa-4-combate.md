@@ -609,12 +609,12 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 **Consola y continuidad**
 
 - [ ] Editar tasas y fórmula sin dar la orden deja vigentes las tres tasas y la fórmula anterior. Tras una recarga correcta, editar otra vez sin dar la orden y reiniciar: rigen los últimos archivos.
-- [ ] `help` muestra el texto previsto. `reload ahora` responde `usage: reload` sin invocar la lectura ni dejar un evento.
+- [x] `help` muestra el texto previsto. `reload ahora` responde `usage: reload` sin invocar la lectura ni dejar un evento.
 - [ ] Por tubería, enviar `reload`, `vip status account` y `reload`. Con VIP pendiente, tanto durante la lectura como después del envío al hilo, el segundo `reload` recibe enseguida `reload refused: a reload is already pending` y un único `warn!` con ese motivo. Las primeras dos órdenes terminan normalmente. Conservar `piped_vip_commands_finish_in_order_before_quit`.
 - [ ] Con 41 vueltas terminadas y reloj en 2100 ms, la respuesta y el único `info!` coinciden con el ejemplo después de publicar. Con parte 3, A da 4 de XP y B da 15.
-- [ ] Los jugadores conectados siguen jugando en la misma sesión.
+- [x] Los jugadores conectados siguen jugando en la misma sesión.
 - [ ] Con el guardado periódico fuera del intervalo de prueba y sin hitos, la recarga no fuerza un guardado.
-- [ ] Ningún jugador recibe un anuncio de la recarga.
+- [x] Ningún jugador recibe un anuncio de la recarga.
 
 **Aplicación y reinicio**
 
@@ -635,7 +635,7 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 
 **Operaciones en curso y S3**
 
-- [ ] En la misma sesión, probar un viaje permitido, volver al origen y publicar un filtro que lo deniega. Repetir el viaje ya no mueve ni cobra.
+- [x] En la misma sesión, probar un viaje permitido, volver al origen y publicar un filtro que lo deniega. Repetir el viaje ya no mueve ni cobra.
 - [ ] En la misma sesión, cambiar la comisión programada de 1 Zen a 0. Un retiro iniciado antes y detenido antes de cotizar paga 1; el siguiente paga 0. Probar con Zen y con ítems.
 - [ ] Con un solo cupo ocupado por una evaluación anterior, la nueva revisión rechaza otra cotización hasta que se libere el cupo.
 - [ ] Retirar `welcome` con `reload`. El alta de Dark Lord ya iniciada conserva sus dos anillos y la siguiente nace sin ellos.
