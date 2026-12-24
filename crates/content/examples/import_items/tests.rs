@@ -3,7 +3,9 @@ use std::path::Path;
 use game::ClassKey;
 
 use super::convert;
+use super::import_items::defaults::wear_rule;
 use super::import_items::definition::{Definition, Published};
+use super::import_items::source::Row;
 use super::{Catalog, Conversion, Failure, is_sha256, parse_keys};
 
 const PUBLISHED: &str = "
@@ -456,4 +458,39 @@ fn a_published_fixed_variant_cannot_carry_the_drop_mark() {
         error.starts_with("published: published item healing_potion_11 is a fixed variant"),
         "{error}"
     );
+}
+
+#[test]
+fn the_wear_table_also_covers_the_rows_that_are_carried_or_left_out() {
+    for (number, only, level) in [(20, None, 94), (30, Some("dark_lord"), 180)] {
+        let row = Row {
+            group: 13,
+            number,
+            ..Row::default()
+        };
+
+        let rule = wear_rule(&row).expect("listed item");
+
+        assert_eq!((rule.only, rule.level), (only, level), "13 {number}");
+    }
+}
+
+// Columns after the durabilities: strength, agility, then wizard, knight, elf and gladiator or lord.
+#[test]
+fn a_spear_skill_needs_its_class_column_and_a_two_handed_weapon_has_no_options_yet() {
+    let spear = "10 1 4 1 1 1 \"Row\" 9 6 10 20 60 0 90 0 0 1 0 0";
+    let wide = [
+        "10 2 4 1 1 1 \"Row\" 9 6 10 20 60 0 90 0 0 1 0 0",
+        "21 2 4 1 1 1 \"Row\" 9 6 10 20 60 0 90 0 0 0 0 1",
+        "31 2 4 1 1 1 \"Row\" 9 6 10 20 60 0 90 0 0 0 0 1",
+    ];
+    let without_knight = "10 1 4 1 1 1 \"Row\" 9 6 10 20 60 0 90 0 1 0 0 0";
+    let skill = |imported: &Imported, key: &str| imported.item(key).options.contains(&"skill".to_owned());
+
+    assert!(skill(&import(&[(3, &[spear])]), "dragon_spear"));
+    assert!(!skill(&import(&[(3, &[without_knight])]), "dragon_spear"));
+    let imported = import(&[(3, &wide[..1]), (0, &[KRIS_ROW, wide[1], wide[2]])]);
+    for key in ["dragon_spear", "dark_reign_blade", "rune_blade"] {
+        assert!(imported.item(key).options.is_empty(), "{key}");
+    }
 }
