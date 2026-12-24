@@ -2,7 +2,7 @@
 
 **Objetivo.** Definir quién puede levantar un ítem caído de un monstruo y cuándo desaparece. Este plan acompaña el trabajo de monstruos y grupos de la etapa 4.
 
-**Estado tras la tarea 13.** El mundo ya valida el acceso y los plazos de botín al cargar el perfil, también los del Zen. El mundo ya deja una caída en el piso, la retira al vencer y guarda su recogida, pero todavía ninguna muerte la crea: falta enganchar el sorteo en el hilo del mundo. Hasta que existan los grupos, el acceso de grupo se comporta como individual. Ver las [pruebas de configuración](../../../apps/mu-world/src/config/startup_tests/game_profile.rs) y el [relevo de combate](2026-12-22-stage-4-handoff.md).
+**Estado tras la tarea 19.** El mundo ya valida el acceso y los plazos de botín al cargar el perfil, también los del Zen. El mundo ya deja una caída en el piso, la retira al vencer y guarda su recogida, pero todavía ninguna muerte la crea: falta enganchar el sorteo en el hilo del mundo. Hasta que existan los grupos, el acceso de grupo se comporta como individual. Ver las [pruebas de configuración](../../../apps/mu-world/src/config/startup_tests/game_profile.rs) y el [relevo de combate](2026-12-22-stage-4-handoff.md).
 
 **Base.** El [modelo de ítems](../items.md) define el catálogo y los ejemplares. La [etapa 3](2026-12-17-etapa-3-items-y-guardado.md#13-tirar-y-levantar) aporta la interacción con el piso y la transacción de inventario. El servidor decide el destinatario, el instante de vencimiento y la única recogida que puede confirmarse.
 
@@ -46,9 +46,17 @@ El Zen no hereda ningún plazo del equipo, ni el general, ni el Excelente, ni el
 
 Una caída que nace sin titular es de todos desde que aparece, cualquiera sea el acceso configurado. En cambio, si el titular sale del mundo, la caída conserva sus plazos hasta vencer. En un reparto de grupo sin elegibles no hay montones de Zen ni se cuenta una pérdida; el ítem conserva su titular.
 
+## Conductas conocidas
+
+- **Titular que sale del todo y vuelve.** Una reconexión dentro de la espera conserva la prioridad. Quien sale del mundo y vuelve a entrar es otro jugador para el piso: pierde la prioridad, no puede recoger la caída hasta que se hace pública y puede hacerlo desde entonces, como cualquiera.
+- **Caída reservada con la base sin responder.** Sigue a la vista, aun pasada su vida, hasta conocer el resultado de la recogida. Nadie más puede pedirla.
+- **Lugares del suelo.** Los 300 lugares de cada mapa se comparten con lo que tiran los jugadores: con el piso lleno de botín no entra una tirada, y al revés.
+- **Reconexión con la recogida en vuelo.** La recogida se guarda o no igual, pero la respuesta solo va a la misma partida. Quien reconecta ve el inventario guardado al entrar, sin respuesta a su pedido.
+- **Costo por recogida.** Cada una hace tres viajes a la base (identificador, escritura y lectura del recibo), como la recogida de ítems tirados. El vencimiento recorre en cada vuelta todo lo que hay en el piso.
+
 ## Identidad y persistencia
 
-El botín recién generado conserva en memoria su identidad, las propiedades ya sorteadas y los dos vencimientos. Solo una reserva de recogida puede reclamar esa caída. Al confirmar, el servidor escribe el ejemplar en el inventario y registra el resultado en la misma transacción. Repetir el pedido recupera ese resultado. Si una recogida ya reservó el ítem antes de vencer, puede completar su transacción. Un pedido nuevo en el instante de vencimiento se rechaza.
+El botín recién generado conserva en memoria su identidad, las propiedades ya sorteadas y los dos vencimientos. Solo una reserva de recogida puede reclamar esa caída. Al confirmar, el servidor escribe el ejemplar en el inventario y registra el resultado en la misma transacción. Si no sabe si se confirmó, lee ese recibo antes de soltar la reserva. Un pedido repetido del cliente se rechaza, porque la caída está reservada o ya no está. Si una recogida ya reservó el ítem antes de vencer, puede completar su transacción. Un pedido nuevo en el instante de vencimiento se rechaza.
 
 Si el ítem vence sin recogida o el mundo se reinicia, la caída generada se descarta. Los ítems que un jugador saca de su inventario y tira al piso conservan el mismo UUID y la transferencia confirmada de [#130](https://github.com/GenmuOnline/mu-server/pull/130).
 
@@ -56,4 +64,6 @@ Si el ítem vence sin recogida o el mundo se reinicia, la caída generada se des
 
 - [x] **Resolver la configuración.** Probar dos mundos de la misma generación con modos de acceso distintos. Verificar 30 y 60 segundos para equipo normal y Excelente en el perfil 1.02i. Probar una regla Excelente y un ajuste de ítem especial que coincidan, incluida la herencia de un plazo que la regla especial omite. Rechazar vida cero, prioridad mayor que la vida, prioridad positiva con acceso público y una clave de catálogo inexistente.
 - [ ] **Aplicar los dos plazos.** Con un reloj controlado, comprobar a 29,999 s, 30 s, 59,999 s y 60 s qué ocurre con el personaje premiado, su grupo y un tercero. Probar los tres modos, al personaje sin grupo y prioridad igual a vida total. Comprobar que el vencimiento retira la caída y que los observadores ven su desaparición.
+  Falta el grupo (su acceso y el reparto sin elegibles) y la recarga de los plazos en caliente.
 - [ ] **Confirmar una sola recogida.** Probar dos pedidos sobre la misma caída, una recogida reservada antes del vencimiento y un pedido nuevo al cumplirse. Cortar el mundo antes de confirmar y comprobar que la caída generada queda fuera del inventario. Cortarlo después y comprobar que el ejemplar con sus opciones ya está guardado, que el reintento devuelve el resultado original y que un vencimiento atrasado no retira un ítem recogido.
+  Los dos cortes del mundo se prueban con el enganche del sorteo; hoy los cubren una escritura que falla, un commit tardío y una desconexión.
