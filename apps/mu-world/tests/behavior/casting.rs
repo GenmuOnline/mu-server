@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use protocol::Packet;
+use protocol::profiles::custom_1_02_09::game::LevelUp;
 use sqlx::PgPool;
 
 use crate::attack::{arrivals, attack, next, still_monster};
@@ -144,6 +145,11 @@ async fn a_monster_felled_by_a_skill_costs_one_cast_and_gives_one_reward(pool: P
     let (before, reward) = until_experience(&mut scene.caster).await;
 
     // A level reached by this kill refills the mana above what the cast left.
+    let level = before
+        .iter()
+        .find_map(|packet| LevelUp::read(packet).unwrap())
+        .expect("the kill raises a level");
+    assert_eq!(level.level, 2);
     let mana: Vec<u16> = before
         .iter()
         .map(Packet::as_bytes)
@@ -152,6 +158,7 @@ async fn a_monster_felled_by_a_skill_costs_one_cast_and_gives_one_reward(pool: P
         .collect();
     assert_eq!(mana.first(), Some(&399), "{mana:?}");
     assert!(mana[1..].iter().all(|&left| left > 399), "{mana:?}");
+    assert_eq!(mana.last(), Some(&level.max_mana), "{mana:?}");
     assert!(reward.experience > 0);
     for opcode in [0x16, 0x27] {
         scene
