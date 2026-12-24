@@ -45,7 +45,7 @@ pub fn plan_learning(
     let definition = item.definition;
     let skill = definition
         .taught_skill()
-        .and_then(|number| skills.get(number))
+        .and_then(|key| skills.get(&key.0))
         .filter(|skill| !skill.equipment_only)
         .ok_or(LearningRefusal::NotTeaching)?;
     // The original item's energy, 170 for Fire Ball, is never compared; the skill's 40 stands for the client's.
@@ -68,13 +68,13 @@ pub fn plan_learning(
     if student.stats.energy < skill.required_energy {
         return Err(LearningRefusal::NotEnoughEnergy);
     }
-    if book.holds(skill.number) {
+    if book.holds(&skill.key) {
         return Err(LearningRefusal::AlreadyKnown);
     }
     let position = book.free_place().ok_or(LearningRefusal::ListFull)?;
     Ok(SkillPlace {
         position,
-        number: skill.number,
+        skill: skill.key.clone(),
         level: 0,
     })
 }

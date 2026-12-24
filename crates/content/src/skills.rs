@@ -1,11 +1,12 @@
 use std::io;
 use std::path::Path;
 
-use game::skills::{SkillCatalog, SkillEffect, SkillKind};
+use game::skills::{SkillCatalog, SkillEffect, SkillKey, SkillKind};
 use serde::Deserialize;
 use toml::Spanned;
 
 use crate::requirements::{self, ClassRecord};
+use crate::vip::valid_key;
 use crate::{ClassData, ContentError, FileError, Source};
 
 // 1.02i keeps 20 places (F86); the client counts 64 and the message could carry 83.
@@ -69,6 +70,10 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
     let mut catalog = SkillCatalog::default();
     for entry in &file.skills {
         let skill = entry.get_ref().kind(&source, classes)?;
+        if !valid_key(&skill.key.0) {
+            let message = format!("skill key {:?} must match [a-z][a-z0-9_]*", skill.key.0);
+            return Err(source.wrong(entry, message));
+        }
         if skill.number == EMPTY_PLACE {
             return Err(source.wrong(entry, "skill number 0 is an empty place to the client"));
         }
@@ -82,7 +87,7 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
 impl SkillRecord {
     fn kind(&self, source: &Source, classes: &[ClassData]) -> Result<SkillKind, ContentError> {
         Ok(SkillKind {
-            key: self.key.clone(),
+            key: SkillKey(self.key.clone()),
             number: self.number,
             required_level: self.required_level,
             required_energy: self.required_energy,

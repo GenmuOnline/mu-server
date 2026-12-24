@@ -6,7 +6,7 @@ use std::{fs, io};
 use content::{ContentError, Generation, load_for_database};
 use game::ClassKey;
 use game::items::Requirements;
-use game::skills::SkillEffect;
+use game::skills::{SkillEffect, SkillKey};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -54,7 +54,7 @@ fn error_after(file: &str, change: impl FnOnce(String) -> String) -> io::Result<
 fn the_loaded_skills_have_their_published_values() {
     let season = season().unwrap();
     let skill = |key| {
-        let skill = season.skills().find(key).expect(key);
+        let skill = season.skills().get(key).expect(key);
         let classes: Vec<&str> = skill.classes.iter().map(|class| class.key.0.as_str()).collect();
         (
             (skill.number, skill.required_level, skill.damage),
@@ -91,10 +91,7 @@ fn the_loaded_skills_have_their_published_values() {
 #[test]
 fn fire_ball_asks_for_its_nominal_energy() {
     let season = season().unwrap();
-    assert_eq!(
-        season.skills().find("fire_ball").expect("fire_ball").required_energy,
-        40
-    );
+    assert_eq!(season.skills().get("fire_ball").expect("fire_ball").required_energy, 40);
 }
 
 #[test]
@@ -110,12 +107,13 @@ fn a_skill_without_its_required_energy_is_rejected_with_its_line() {
 fn only_the_dark_wizard_is_born_with_a_skill() {
     let season = season().unwrap();
     for class in &season.classes {
-        let expected: &[u8] = if class.key == ClassKey("dark_wizard".to_owned()) {
-            &[17]
+        let expected: &[&str] = if class.key == ClassKey("dark_wizard".to_owned()) {
+            &["energy_ball"]
         } else {
             &[]
         };
-        assert_eq!(class.starting_skills, expected, "{}", class.key.0);
+        let born_with: Vec<&str> = class.starting_skills.iter().map(|key| key.0.as_str()).collect();
+        assert_eq!(born_with, expected, "{}", class.key.0);
     }
 }
 
@@ -129,6 +127,15 @@ fn a_repeated_skill_is_rejected_with_its_line() {
     let error = error_after("skills.toml", |text| text.replace("number = 4\n", "number = 17\n")).unwrap();
     assert!(
         error.contains("skills.toml:") && error.contains("skill number 17 is repeated"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_malformed_skill_key_is_rejected_with_its_line() {
+    let error = error_after("skills.toml", |text| text.replace("\"fire_ball\"", "\"Fire-Ball\"")).unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("skill key \"Fire-Ball\""),
         "{error}"
     );
 }
@@ -226,7 +233,10 @@ fn an_item_that_names_a_skill_must_offer_the_option() {
 #[test]
 fn the_short_bow_gives_triple_shot() {
     let season = season().unwrap();
-    assert_eq!(season.items().get("short_bow").unwrap().skill, Some(24));
+    assert_eq!(
+        season.items().get("short_bow").unwrap().skill,
+        Some(SkillKey("triple_shot".to_owned()))
+    );
     assert_eq!(season.items().get("short_sword").unwrap().skill, None);
 }
 
@@ -236,7 +246,8 @@ fn the_fire_ball_scroll_teaches_fire_ball_to_its_classes() {
     let scroll = season.items().get("scroll_of_fire_ball").expect("scroll_of_fire_ball");
     let classes: Vec<&str> = scroll.classes.iter().map(|class| class.key.0.as_str()).collect();
     assert_eq!((scroll.client.group, scroll.client.number), (15, 3));
-    assert_eq!((scroll.skill, scroll.equip), (Some(4), None));
+    assert_eq!(scroll.skill, Some(SkillKey("fire_ball".to_owned())));
+    assert_eq!(scroll.equip, None);
     assert_eq!(classes, ["dark_wizard", "magic_gladiator"]);
     assert_eq!(scroll.requirements, Requirements::default());
 }
@@ -297,7 +308,7 @@ fn a_skill_of_the_evolved_class_is_out_of_reach_of_the_base_class() {
     let directory = changed("skills.toml", |text| text.replace(ELF, EVOLVED_ELF)).unwrap();
     let season = load_for_database(directory.path(), "repack-1.02i", None, None).unwrap();
 
-    let triple_shot = season.skills().find("triple_shot").unwrap();
+    let triple_shot = season.skills().get("triple_shot").unwrap();
 
     assert!(!triple_shot.allows(&ClassKey("fairy_elf".to_owned())));
 }

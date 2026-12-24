@@ -3,6 +3,7 @@ places = 20
 
 # required_energy = table energy factor x level x 4 / 10 + 20, computed and not a table column.
 
+# MyDll (0x100291dc) also lets a Dark Lord hold skills 2 to 7, which the table does not give that class.
 [[skill]]
 key = "fire_ball"
 number = 4

@@ -4,11 +4,11 @@ use game::recovery::Potion;
 use game::skills::{SkillBook, SkillPlace};
 use game::{MonsterTarget, PlayerId};
 use protocol::Packet;
-use protocol::profiles::WriteError;
 use tokio::sync::oneshot;
 
 use super::{Attachment, Client, NpcInteraction, Simulation, ToWorld, WorldGone, WorldHandle, reply_if_present};
 use crate::combat::resource_word;
+use crate::profile::skills::SkillPacketError;
 
 /// Whether a character can spend an item now.
 #[derive(Debug, Clone, Copy)]
@@ -235,7 +235,7 @@ impl Simulation {
 }
 
 /// The skills first: the item's packet is what frees the client's inventory.
-fn send_skills(client: &mut Client, skills: Result<Packet, WriteError>, item: Packet) {
+fn send_skills(client: &mut Client, skills: Result<Packet, SkillPacketError>, item: Packet) {
     let packets = match skills {
         Ok(skills) => vec![skills, item],
         Err(error) => {

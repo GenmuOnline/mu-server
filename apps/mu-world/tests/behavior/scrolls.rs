@@ -18,7 +18,6 @@ const NOTHING_USED: [u8; 7] = [0xc1, 7, 0x26, 0xfd, 0, 40, 0];
 const UNFIT: [u8; 5] = [0xc1, 5, 0x28, 0xff, 1];
 const FIRE_BALL_ADDED: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 0xfe, 1, 4, 0];
 const SCROLL_REMOVED: [u8; 5] = [0xc1, 5, 0x28, FIRST_CELL, 1];
-const BOTH_BALLS: [(i16, i16); 2] = [(0, 17), (1, 4)];
 const BOTH_BALLS_LISTED: [u8; 11] = [0xc1, 11, 0xf3, 0x11, 2, 0, 17, 1, 1, 4, 4];
 const EMPTY_BACKPACK: [u8; 6] = [0xc4, 0, 6, 0xf3, 0x10, 0];
 
@@ -83,8 +82,19 @@ async fn answer(player: &mut Player) -> Vec<u8> {
     }
 }
 
-async fn saved_skills(pool: &PgPool) -> Vec<(i16, i16)> {
-    sqlx::query_as("SELECT position, skill_number FROM character_skills ORDER BY position")
+fn saved(skills: &[(i16, &str)]) -> Vec<(i16, String)> {
+    skills
+        .iter()
+        .map(|&(position, key)| (position, key.to_owned()))
+        .collect()
+}
+
+fn both_balls() -> Vec<(i16, String)> {
+    saved(&[(0, "energy_ball"), (1, "fire_ball")])
+}
+
+async fn saved_skills(pool: &PgPool) -> Vec<(i16, String)> {
+    sqlx::query_as("SELECT position, skill_key FROM character_skills ORDER BY position")
         .fetch_all(pool)
         .await
         .unwrap()
@@ -117,7 +127,7 @@ async fn a_dark_wizard_learns_fire_ball_and_the_scroll_is_spent(pool: PgPool) {
     assert_eq!(answer(&mut player).await, FIRE_BALL_ADDED);
     assert_eq!(answer(&mut player).await, SCROLL_REMOVED);
     assert_eq!(scrolls(&pool).await, 0);
-    assert_eq!(saved_skills(&pool).await, BOTH_BALLS);
+    assert_eq!(saved_skills(&pool).await, both_balls());
     drop(player);
     let mut returned = Player::login(&running, "Player", false).await;
     returned.select("Knight").await;
@@ -174,7 +184,7 @@ async fn a_second_scroll_of_a_known_skill_is_kept(pool: PgPool) {
 
     assert_eq!(answer(&mut player).await, UNFIT);
     assert_eq!(scrolls(&pool).await, 1);
-    assert_eq!(saved_skills(&pool).await, BOTH_BALLS);
+    assert_eq!(saved_skills(&pool).await, both_balls());
 }
 
 #[sqlx::test]
@@ -206,7 +216,7 @@ async fn two_uses_of_one_scroll_teach_once(pool: PgPool) {
     let mut expected = vec![FIRE_BALL_ADDED.to_vec(), SCROLL_REMOVED.to_vec(), NOTHING_USED.to_vec()];
     expected.sort();
     assert_eq!(answers, expected);
-    assert_eq!(saved_skills(&pool).await, BOTH_BALLS);
+    assert_eq!(saved_skills(&pool).await, both_balls());
 }
 
 #[sqlx::test]
@@ -314,12 +324,12 @@ async fn a_cut_in_the_middle_of_a_use_spends_the_scroll_and_the_return_lists_the
     lock.commit().await.unwrap();
     wait_until_gone(&pool, &scroll).await;
 
-    let saved: Vec<(i16, i16, i16)> =
-        sqlx::query_as("SELECT position, skill_number, level FROM character_skills ORDER BY position")
+    let rows: Vec<(i16, String, i16)> =
+        sqlx::query_as("SELECT position, skill_key, level FROM character_skills ORDER BY position")
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(saved, [(0, 17, 0), (1, 4, 0)]);
+    assert_eq!(rows, [(0, "energy_ball".to_owned(), 0), (1, "fire_ball".to_owned(), 0)]);
     let destroyed: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM item_history_entries h JOIN applied_operations o ON o.id = h.operation_id
          WHERE h.item_id = $1::uuid AND h.kind = 'destroyed' AND o.outcome = 'applied'",
@@ -364,5 +374,5 @@ async fn a_scroll_is_kept_while_a_trade_is_open(pool: PgPool) {
 
     assert_eq!(next_of_code(&mut player, 0x26).await, NOTHING_USED);
     assert_eq!(scrolls(&pool).await, 1);
-    assert_eq!(saved_skills(&pool).await, [(0, 17)]);
+    assert_eq!(saved_skills(&pool).await, saved(&[(0, "energy_ball")]));
 }

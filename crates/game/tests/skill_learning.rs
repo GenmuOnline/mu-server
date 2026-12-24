@@ -4,10 +4,16 @@ use game::ClassKey;
 use game::inventory::equipment::{EquipmentItem, Wearer};
 use game::items::{ClassRequirement, ClientItem, ItemDefinition, ItemInstance, ItemKey, Requirements};
 use game::skills::{
-    LearningRefusal, Restored, SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace, plan_learning,
+    LearningRefusal, Restored, SkillBook, SkillCatalog, SkillEffect, SkillKey, SkillKind, SkillPlace, plan_learning,
 };
 
-const FIRE_BALL: u8 = 4;
+const FIRE_BALL: &str = "fire_ball";
+const ENERGY_BALL: &str = "energy_ball";
+const CYCLONE: &str = "cyclone";
+
+fn id(name: &str) -> SkillKey {
+    SkillKey(name.to_owned())
+}
 
 fn class(key: &str) -> ClassRequirement {
     ClassRequirement {
@@ -20,8 +26,8 @@ fn class(key: &str) -> ClassRequirement {
 fn catalog() -> SkillCatalog {
     let mut catalog = SkillCatalog::default();
     let fire_ball = SkillKind {
-        key: "fire_ball".to_owned(),
-        number: FIRE_BALL,
+        key: id(FIRE_BALL),
+        number: 4,
         required_level: 5,
         required_energy: 40,
         damage: 8,
@@ -38,7 +44,7 @@ fn catalog() -> SkillCatalog {
 
 /// A wizard's empty list: Fire Ball, Energy Ball and Cyclone are his to use.
 fn new_book() -> SkillBook {
-    SkillBook::new(20, BTreeSet::from([FIRE_BALL, 17, 22]))
+    SkillBook::new(20, BTreeSet::from([id(FIRE_BALL), id(ENERGY_BALL), id(CYCLONE)]))
 }
 
 fn scroll() -> ItemDefinition {
@@ -66,7 +72,7 @@ fn scroll() -> ItemDefinition {
         max_level: 0,
         options: BTreeSet::new(),
         resistance: [0; 4],
-        skill: Some(FIRE_BALL),
+        skill: Some(id(FIRE_BALL)),
     }
 }
 
@@ -117,10 +123,10 @@ fn study_from(
     plan_learning(held, skills, book, &wearer)
 }
 
-fn place(position: u8, number: u8) -> SkillPlace {
+fn place(position: u8, name: &str) -> SkillPlace {
     SkillPlace {
         position,
-        number,
+        skill: id(name),
         level: 0,
     }
 }
@@ -128,10 +134,10 @@ fn place(position: u8, number: u8) -> SkillPlace {
 #[test]
 fn a_dark_wizard_with_the_level_and_energy_takes_the_first_free_place() {
     let mut book = new_book();
-    book.restore(place(0, 17));
+    book.restore(place(0, ENERGY_BALL));
 
     assert_eq!(study(&scroll(), &wizard(), &book), Ok(place(1, FIRE_BALL)));
-    assert_eq!(book.listed(), [place(0, 17)], "planning changes nothing");
+    assert_eq!(book.listed(), [place(0, ENERGY_BALL)], "planning changes nothing");
 }
 
 #[test]
@@ -269,13 +275,13 @@ fn an_item_the_catalog_cannot_describe_is_refused() {
     let outcome = study_from(&catalog(), 1, &item, &wizard(), &book);
 
     assert!(matches!(outcome, Err(LearningRefusal::InvalidItem(_))), "{outcome:?}");
-    assert!(book.learn(FIRE_BALL, 0).is_some());
+    assert!(book.learn(&id(FIRE_BALL), 0).is_some());
 }
 
 #[test]
 fn the_planned_place_is_the_one_the_list_takes() {
     let mut book = new_book();
-    book.equip(&[(22, 0)]);
+    book.equip(&[(id(CYCLONE), 0)]);
     let planned = study(&scroll(), &wizard(), &book).expect("the wizard meets everything");
 
     // The weapon comes off while the learning is being saved.
@@ -297,7 +303,7 @@ fn a_known_skill_is_not_learned_again() {
 fn a_full_list_has_no_room_for_a_new_skill() {
     let mut book = new_book();
     for position in 0..20 {
-        book.restore(place(position, position + 100));
+        book.restore(place(position, &format!("filler_{position}")));
     }
 
     assert_eq!(study(&scroll(), &wizard(), &book), Err(LearningRefusal::ListFull));
