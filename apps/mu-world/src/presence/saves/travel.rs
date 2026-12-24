@@ -51,7 +51,7 @@ impl PresenceSession {
             return None;
         }
         let zen = inventory.zen;
-        Some((played.character.clone(), zen))
+        Some((Arc::new(played.character_now()), zen))
     }
 
     pub(crate) async fn pay_for_travel(

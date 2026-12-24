@@ -1,5 +1,6 @@
 //! Killing a monster from the client's swing to the experience, the level and what stays saved.
 
+use std::io::BufRead;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
@@ -8,10 +9,10 @@ use protocol::profiles::custom_1_02_09::game::{EnterWorld, ExperienceGained, Lev
 use sqlx::PgPool;
 use storage::{VipSchedule, VipTerms};
 
-use crate::attack::still_monster;
+use crate::attack::{still_monster, still_monsters};
 use crate::characters::Generation;
 use crate::login::start;
-use crate::program::{Running, send_terminate, wait_for_exit};
+use crate::program::{Running, send_terminate, type_into, wait_for_exit};
 use crate::support::{WAIT, database_of};
 use crate::world::{OPEN_CELL, Player, seed};
 
@@ -206,4 +207,191 @@ async fn the_vip_bonus_held_at_the_death_adds_to_the_world_rate(pool: PgPool) {
 
     // The bonus alone pays the base: 14 and up to half as much again for a Budge Dragon.
     assert!((14..=20).contains(&gained.experience), "{gained:?}");
+}
+
+/// A trip that asks for the level the knight reaches by this kill, so only the live level opens it.
+fn trip_for_level_two(label: &str) -> String {
+    let script = std::env::temp_dir().join(format!("{label}-{}.luau", std::process::id()));
+    std::fs::write(
+        &script,
+        "MUna.on_command('move', function(player, command)
+            if player.level < 2 then
+                return command:deny('You must be level 2 to travel.')
+            end
+            return command:allow_with_zen_cost(0)
+        end)",
+    )
+    .unwrap();
+    format!(
+        "[commands.move]\nmodule='{}'\nmemory_bytes=1048576\nexecution_milliseconds=1000\n[commands.move.travel]\nenabled=true\n[commands.move.travel.arrivals]\nnoria={{x=175,y=112}}\n",
+        script.display()
+    )
+}
+
+#[sqlx::test]
+async fn a_level_reached_in_play_opens_the_trip_that_asks_for_it(pool: PgPool) {
+    seed_hunt(&pool).await;
+    let running = start(
+        &pool,
+        "experience-travel",
+        &trip_for_level_two("experience-travel"),
+        |config| config,
+    )
+    .await;
+    let (mut knight, _, monster) = enter(&running).await;
+    hunt(&mut knight, monster).await;
+    until_experience(&mut knight).await;
+
+    knight
+        .client
+        .send(Packet::short(0x00, b"Knight\0\0\0\0/move noria\0").unwrap())
+        .await;
+
+    let answer = loop {
+        let packet = knight.client.receive().await;
+        if matches!(packet.code(), 0x0d | 0x1c) {
+            break packet;
+        }
+    };
+    assert_eq!(answer.code(), 0x1c, "the trip was refused: {answer:?}");
+}
+
+#[sqlx::test]
+async fn a_grant_given_by_the_console_while_playing_counts_at_once(pool: PgPool) {
+    seed_hunt(&pool).await;
+    let generation = faint_experience("experience-grant-in-play");
+    let mut running = start(&pool, "experience-grant-in-play", "", |config| {
+        with_vip(&generation, config)
+    })
+    .await;
+    let (mut knight, _, monster) = enter(&running).await;
+
+    let console = running.child.stdout.take().expect("piped stdout");
+    type_into(&mut running, "vip grant Player gold 1\n");
+    // The console answers once the grant is written and applied to the character that plays.
+    let answered = tokio::task::spawn_blocking(move || {
+        std::io::BufReader::new(console)
+            .lines()
+            .map_while(Result::ok)
+            .any(|line| line.contains("VIP gold granted to Player"))
+    });
+    assert!(tokio::time::timeout(WAIT, answered).await.unwrap().unwrap());
+    hunt(&mut knight, monster).await;
+    let (_, gained) = until_experience(&mut knight).await;
+
+    // The bonus alone pays the base: 14 and up to half as much again for a Budge Dragon.
+    assert!((14..=20).contains(&gained.experience), "{gained:?}");
+}
+
+#[sqlx::test]
+async fn a_character_enters_without_the_bonus_when_the_grants_cannot_be_read(pool: PgPool) {
+    seed_hunt(&pool).await;
+    sqlx::query("ALTER TABLE account_vip_grants RENAME TO account_vip_grants_unreadable")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let running = start(&pool, "experience-grants-unreadable", "", |config| config).await;
+
+    let (_knight, entry, _) = enter(&running).await;
+
+    assert_eq!(entry.experience, 0);
+}
+
+/// Enters beside several monsters and returns their object numbers.
+async fn enter_among(running: &Running, count: usize) -> (Player, Vec<[u8; 2]>) {
+    let mut knight = Player::login(running, "Player", false).await;
+    knight.select("Knight").await;
+    EnterWorld::read(&knight.client.receive().await).unwrap().unwrap();
+    loop {
+        let packet = knight.client.receive().await;
+        if packet.code() == 0x13 {
+            let bytes = packet.as_bytes();
+            let keys = (0..usize::from(bytes[4]))
+                .map(|index| [bytes[5 + 16 * index] & 0x7f, bytes[6 + 16 * index]])
+                .collect::<Vec<_>>();
+            assert_eq!(keys.len(), count, "{packet:?}");
+            return (knight, keys);
+        }
+    }
+}
+
+/// A rule that keeps the worker busy for as long as the budget lets it.
+const NEVER_ENDS: &str = "MUna.on_monster_experience(function(kill, classes) while true do end end)";
+
+/// The generation goes back too, since it is deleted when dropped.
+async fn start_with_rule(pool: &PgPool, label: &str, rule: &str, limits: &str) -> (Running, Generation) {
+    let generation = Generation::copy(label);
+    generation.write("scripts/monster_experience.luau", rule);
+    let settings = format!("[limits.monster_experience]\n{limits}\n[log]\ndirectory = \"logs\"\n");
+    let running = start(pool, label, &settings, |config| generation.apply(config)).await;
+    (running, generation)
+}
+
+async fn kill_all(knight: &mut Player, monsters: &[[u8; 2]]) {
+    for &monster in monsters {
+        hunt(knight, monster).await;
+    }
+}
+
+async fn stopped_log(mut running: Running) -> String {
+    send_terminate(&running);
+    assert!(wait_for_exit(&mut running).success());
+    written_log(&running)
+}
+
+#[sqlx::test]
+async fn a_rule_that_fails_grants_nothing_and_is_recorded(pool: PgPool) {
+    seed_hunt(&pool).await;
+    let rule = "MUna.on_monster_experience(function(kill, classes) error('broken rule') end)";
+    let (running, _generation) = start_with_rule(&pool, "experience-broken", rule, "").await;
+    let (mut knight, _, monster) = enter(&running).await;
+
+    hunt(&mut knight, monster).await;
+
+    knight.client.expect_no_opcode(0x16, Duration::from_millis(1500)).await;
+    let log = stopped_log(running).await;
+    assert!(log.contains("kill closed without experience"), "{log}");
+    assert!(log.contains("broken rule"), "{log}");
+    assert_eq!(stored(&pool).await, (1, 0, 0));
+}
+
+#[sqlx::test]
+async fn a_full_queue_grants_nothing_to_the_kill_it_refuses(pool: PgPool) {
+    still_monsters(&pool, 3).await;
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("UPDATE characters SET strength = 2000, agility = 2000 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let limits = "queue_capacity = 1\nproposal_milliseconds = 4000\nexecution_milliseconds = 3500";
+    let (running, _generation) = start_with_rule(&pool, "experience-queue", NEVER_ENDS, limits).await;
+    let (mut knight, monsters) = enter_among(&running, 3).await;
+
+    // The worker holds the first, the queue the second, and the third finds no room.
+    kill_all(&mut knight, &monsters).await;
+
+    knight.client.expect_no_opcode(0x16, Duration::from_millis(500)).await;
+    let log = stopped_log(running).await;
+    assert!(log.contains("the experience queue is full"), "{log}");
+    assert_eq!(stored(&pool).await, (1, 0, 0));
+}
+
+#[sqlx::test]
+async fn a_death_beyond_those_awaited_grants_nothing_and_is_recorded(pool: PgPool) {
+    still_monsters(&pool, 2).await;
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("UPDATE characters SET strength = 2000, agility = 2000 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let limits = "pending_capacity = 1\nproposal_milliseconds = 4000\nexecution_milliseconds = 3500";
+    let (running, _generation) = start_with_rule(&pool, "experience-crowded", NEVER_ENDS, limits).await;
+    let (mut knight, monsters) = enter_among(&running, 2).await;
+
+    kill_all(&mut knight, &monsters).await;
+
+    knight.client.expect_no_opcode(0x16, Duration::from_millis(500)).await;
+    let log = stopped_log(running).await;
+    assert!(log.contains("too many deaths await experience"), "{log}");
+    assert_eq!(stored(&pool).await, (1, 0, 0));
 }

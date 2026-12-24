@@ -194,7 +194,11 @@ impl PlayingService {
             cell: arrival.cell,
             facing: arrival.facing,
         };
-        let vip = self.query(presence.vip_windows()).await?;
+        // Entering must not depend on a table the rest of the entry never reads.
+        let vip = presence.vip_windows().await.unwrap_or_else(|error| {
+            warn!(%error, "cannot read the VIP grants; entering without a bonus");
+            Vec::new()
+        });
         let (loaded, combat) = self.load_inventory(&character, vip).await?;
         let (inventory, packet, equipment) = loaded;
         let mut intro = self

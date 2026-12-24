@@ -299,7 +299,30 @@ impl Presence {
         .await
     }
 
-    // A grant given while playing counts from the next save; a failed read keeps the last one.
+    /// Applies a grant just given to the account's character that is playing, if any.
+    pub(crate) async fn vip_granted(&self, granted: AccountId) {
+        let Some(account) = self.0.accounts.live().into_iter().find(|account| account.id == granted) else {
+            return;
+        };
+        let played = {
+            let owner = account.owner.lock().await;
+            match owner.as_ref().map(|current| &current.state) {
+                Some(OwnerState::Online(link)) => link
+                    .playing
+                    .lock()
+                    .await
+                    .as_ref()
+                    .map(|playing| playing.played().clone()),
+                Some(OwnerState::Detached(detached)) => Some(detached.played.clone()),
+                None => None,
+            }
+        };
+        if let Some(played) = played {
+            self.refresh_vip(&played).await;
+        }
+    }
+
+    // A grant given by another process counts from the next save; a failed read keeps the last grants.
     async fn refresh_vip(&self, played: &Played) {
         match self.vip_windows(played.account).await {
             Ok(windows) => played.inventory.live.set_vip(windows),
