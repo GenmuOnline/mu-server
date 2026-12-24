@@ -480,6 +480,7 @@ async fn lesson_left_in_doubt(pool: &PgPool, server: &Server, client: &mut Wire,
 
 async fn wait_for_table_lock(pool: &PgPool, table: &str) -> TestResult {
     let waiting = "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND relation = $1::regclass
+                                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
                                   AND mode = 'AccessExclusiveLock')";
     tokio::time::timeout(WAIT, async {
         while !sqlx::query_scalar::<_, bool>(waiting)
@@ -767,16 +768,16 @@ async fn a_return_overtaken_while_settling_the_doubt_leaves_the_character_to_the
     let worn = stored_axe(&pool).await? - 1;
     let mut overtaken = login(address, "Player", 1).await;
     let mut held = pool.begin().await?;
-    sqlx::query("SELECT token FROM account_sessions FOR UPDATE")
-        .execute(&mut *held)
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM account_sessions FOR UPDATE")
+        .fetch_one(&mut *held)
         .await?;
     // The takeover queues first, so the return that asks after it finds its token replaced.
     let mut successor = Wire::connect(address, true, None).await?;
     receive(&mut successor).await;
     send(&mut successor, login_packet("Player", PASSWORD, b"10209", true)).await;
-    wait_for_waiting_locks(&pool, 1).await?;
+    wait_for_session_lock(&pool, blocker).await;
     send(&mut overtaken, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
-    wait_for_waiting_locks(&pool, 2).await?;
+    wait_for_a_second_waiter(&pool, blocker).await?;
     held.commit().await?;
     assert_eq!(receive(&mut successor).await.as_bytes(), [0xc1, 5, 0xf1, 1, 1]);
     until_closed(&mut overtaken).await;
@@ -790,21 +791,6 @@ async fn a_return_overtaken_while_settling_the_doubt_leaves_the_character_to_the
     drop(successor);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
-    Ok(())
-}
-
-async fn wait_for_waiting_locks(pool: &PgPool, waiting: i64) -> Result<(), Box<dyn std::error::Error>> {
-    tokio::time::timeout(WAIT, async {
-        while sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pg_locks WHERE NOT granted")
-            .fetch_one(pool)
-            .await?
-            < waiting
-        {
-            tokio::task::yield_now().await;
-        }
-        Ok::<_, sqlx::Error>(())
-    })
-    .await??;
     Ok(())
 }
 
