@@ -2,7 +2,7 @@
 
 > Para ejecutar el plan con agentes, usar `superpowers:subagent-driven-development` o `superpowers:executing-plans` por tarea. Las casillas indican resultados comprobados.
 
-**Estado al 23 de diciembre de 2026.** En [`main` tras #183](https://github.com/GenmuOnline/mu-server/commit/832b4f2cdbad93345ae41136cbc823b6c7d5d769) están integrados los bloques A, B y C, tareas 1 a 13. La primera tarea pendiente es la 14, sobre la fórmula de XP. El [relevo](2026-12-22-stage-4-handoff.md) separa las entregas de las comprobaciones pendientes con el cliente.
+**Estado al 24 de diciembre de 2026.** Las tareas 1 a 14 están en `main`. La [tarea 14](https://github.com/GenmuOnline/mu-server/commit/01db92c823bd482c6cf7c83c63d6fd1bfd489f10) calcula la experiencia por baja. La [tarea 15](#15-entregar-xp-y-subir-de-nivel) la entrega y guarda la subida. El [relevo](2026-12-22-stage-4-handoff.md) separa las entregas de las comprobaciones pendientes con el cliente.
 
 Emanuel aprobó el [plan original](https://github.com/GenmuOnline/mu-server/pull/155) el 22 de diciembre, tomó por tarjeta las [seis decisiones](#decisiones) y sumó la pelea entre jugadores. Las propuestas nuevas para las tareas 15a y 15b y el Zen se distinguen de las decisiones ya tomadas.
 
@@ -501,13 +501,13 @@ Al confirmar, el hilo de `mu-world` guarda por `KillId` el `Kill`, la revisión 
 
 ### 15. Entregar XP y subir de nivel
 
-**Archivos.** `crates/game/src/experience.rs`. `protocols/custom-1.02.09/game/{experience-gained.toml,level-up.toml}`. `crates/storage/src/characters/progress.rs` y `.sqlx/`. `apps/mu-world/src/presence/saves/`.
+**Archivos.** `crates/game/src/experience.rs`. `protocols/custom-1.02.09/game/{experience-gained.toml,level-up.toml}`. `crates/game/src/world/experience.rs`. `crates/storage/src/sessions/position.rs` y `.sqlx/`. `apps/mu-world/src/world_thread/experience.rs` y `apps/mu-world/src/presence/saves.rs`.
 
-**Interfaz.** El hilo del mundo acepta la primera respuesta en plazo con el `Kill` y la revisión guardados para ese pedido. Tras la conversión de la tarea 14, `experience::grant(kill, proposal, vip)` exige exactamente una parte por destinatario elegible al confirmar, aun si vale cero: en individual los aportantes válidos con daño positivo; en grupo los de la tarea 27. El último golpe por sí solo no habilita. Omitir al rematador es correcto solo si quedó fuera. Un duplicado, una ausencia indebida, un destinatario ajeno o un total común que falta o sobra según el modo invalidan toda la propuesta antes de abonar.
+**Interfaz.** El hilo del mundo acepta la primera respuesta en plazo con el `Kill` y la revisión guardados para ese pedido. Tras la conversión de la tarea 14, `experience::grant(kill, party, proposal, recipients)` exige exactamente una parte por destinatario elegible al confirmar, aun si vale cero: en individual los aportantes válidos con daño positivo; en grupo los de la tarea 27. El último golpe por sí solo no habilita. Omitir al rematador es correcto solo si quedó fuera. Un duplicado, una ausencia indebida, un destinatario ajeno o un total común que falta o sobra según el modo invalidan toda la propuesta antes de abonar.
 
 Para otorgar XP, limita cada parte en `u64` al tope del nivel antes de reducir su representación, aplica una vez `kill.rates.monster_experience_multiplier` con el bono de VIP sumado a esa tasa, y trunca. Verifica todos los abonos y saldos acumulados antes de entregar nada. Un desborde de XP invalida toda la propuesta. Solo después de validar la XP, la tarea 18 puede sumar las partes base originales o usar `party_total`. Un desborde al calcular el Zen conserva la XP válida.
 
-Los puntos libres que da la subida salen de la tabla de progresión: un dato por clase y tramo de nivel, comparado con el nivel nuevo, con una regla opcional de MUna para lo complejo. El tramo se compara con el nivel nuevo y el nivel máximo inicial es 400. La tabla acordada es:
+La tabla de progresión indica cuántos puntos libres da cada subida según la clase y el nivel alcanzado. El nivel máximo inicial es 400. La [tarea 15a](#15a-preparar-y-validar-las-reglas-del-mundo) permite ajustar los puntos con una regla opcional de MUna.
 
 | Clase | Base, según el GameServer original | Perfil `repack-1.02i` |
 |---|---:|---|
@@ -517,15 +517,17 @@ Los puntos libres que da la subida salen de la tabla de progresión: un dato por
 
 La casilla de subida usa el tramo anterior a 221.
 
-`World::apply_experience(grants, now)` suma, sube un nivel como máximo y emite `Fact::ExperienceGained` y `Fact::LeveledUp`. Un reintento conserva la misma resolución. El hilo suelta la muerte y su revisión al resolver XP y botín o al cerrar sin propuesta válida. El guardado periódico pasa a llevar XP, vida y maná reales. `Database::save_level_up` guarda el hito en el momento.
+`World::apply_experience(kill, answer, now, facts)` suma, sube un nivel como máximo y emite `Fact::ExperienceGained` y `Fact::LeveledUp`. Un reintento conserva la misma resolución. El hilo suelta la muerte y su revisión al resolver XP y botín o al cerrar sin propuesta válida. El guardado periódico lleva la XP, la vida y el maná reales. Una subida adelanta el guardado. [`Database::save_character`](../../../crates/storage/src/sessions/position.rs) graba nivel, XP y puntos en la misma revisión. Si una deuda de Zen impide guardar la subida, se vuelve a intentar al resolverla. Para [aprender una habilidad](../habilidades.md#aprender) cuenta el nivel ya guardado.
 
-- [ ] Las comprobaciones de «Entregar XP por monstruos» del plan de recompensas: `3 × 1.5 → 4`, `100 × 2500 → 250000`, tasa `0.0`, XP acumulada y desbordes intermedios.
-- [ ] Un personaje de nivel 1 que recibe 15.000 de XP sube a nivel 2 y queda con 100, con los puntos que la tabla de progresión da a su clase al nivel alcanzado (5 en ese tramo) y vida y maná completos. Un Magic Gladiator recibe 7. A nivel 400 no sube.
-- [ ] Con el perfil `repack-1.02i`, un Dark Knight recibe 5 al alcanzar 220 y 6 al alcanzar 221. Un Dark Lord recibe 7 con ese perfil y 5 con la base.
-- [ ] Una propuesta con un destinatario que no está en la muerte, con una parte negativa o con una parte que no es un número se descarta entera y se cuenta. Una propuesta repetida para el mismo `KillId` no entrega dos veces.
-- [ ] Aceptar las partes de los 40 aportantes sin el atacante 41 que remató y quedó fuera. Si el rematador era elegible y falta o aparece dos veces, nadie recibe XP. Un segundo envío tras una entrega válida cuenta un descarte y conserva el primer abono.
-- [ ] Los [casos de revisión](#casos-para-la-revisión) de la XP tardía y de la caída entre el nivel y el hito.
-- [ ] La XP que ve el cliente sigue la representación que fijó la tarea 1 y no cambia la XP guardada.
+- [x] Las comprobaciones de «Entregar XP por monstruos» del plan de recompensas cubren `3 × 1.5 → 4`, `100 × 2500 → 250000`, tasa `0.0`, XP acumulada y desbordes intermedios.
+- [x] Un personaje de nivel 1 que recibe 15.000 de XP sube a nivel 2 y queda con 100, con los puntos que la tabla de progresión da a su clase al nivel alcanzado (5 en ese tramo) y vida y maná completos. Un Magic Gladiator recibe 7. A nivel 400 no sube.
+- [x] Con el perfil `repack-1.02i`, un Dark Knight recibe 5 al alcanzar 220 y 6 al alcanzar 221. Un Dark Lord recibe 7 con ese perfil y 5 con la base.
+- [x] Una propuesta con un destinatario que no está en la muerte, con una parte negativa o con una parte que no es un número se descarta entera y se cuenta. Una propuesta repetida para el mismo `KillId` no entrega dos veces.
+- [x] Aceptar las partes de los 40 aportantes sin el atacante 41 que remató y quedó fuera. Si el rematador era elegible y falta o aparece dos veces, nadie recibe XP. Un segundo envío tras una entrega válida cuenta un descarte y conserva el primer abono.
+- [x] Los [casos de revisión](#casos-para-la-revisión) de la XP tardía y de la caída entre el nivel y el hito.
+- [x] La XP que ve el cliente sigue la representación que fijó la tarea 1 y no cambia la XP guardada.
+
+Las pruebas de [reparto](../../../crates/game/tests/experience.rs), [subida](../../../crates/game/tests/level_up.rs) y [puntos por clase](../../../crates/content/tests/progression.rs) cubren los cálculos. Las de [respuesta de MUna](../../../apps/mu-world/src/monster_experience/tests.rs), [entrega y salida](../../../apps/mu-world/src/world_thread/experience/tests.rs) y [vuelta al mundo](../../../apps/mu-world/tests/behavior/experience.rs) cubren respuestas tardías y guardado. La [prueba de recuperación](../../../crates/storage/src/sessions/tests/position/condition.rs) compara la revisión completa. La [prueba de caída](../../../apps/mu-world/tests/behavior/experience.rs) interrumpe el mundo cuando el cliente ya recibió la subida y PostgreSQL aún espera para guardarla. Al volver se recuperan juntos el nivel, la XP y los puntos anteriores.
 
 ### 15a. Preparar y validar las reglas del mundo
 
