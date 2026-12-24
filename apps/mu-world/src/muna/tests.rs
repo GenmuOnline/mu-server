@@ -329,6 +329,21 @@ fn two_names_for_one_file_are_refused_with_both_declarations() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_hard_linked_module_is_refused_before_it_is_read_again() {
+    let modules = Modules::new(&[("welcome", FESTIVAL)]);
+    let link = modules.0.join("scripts/festival.luau");
+    std::fs::hard_link(modules.0.join("scripts/welcome.luau"), link).expect("link");
+    let mut limited = settings(&["welcome", "festival"]);
+    // Nothing is left for a second read, so reading first would report the budget.
+    limited.limits.source_bytes = not_zero(FESTIVAL.len());
+    let error = modules.prepare(&limited).expect_err("one file");
+    for detail in ["is the same file", "world-settings.toml:4:", "world-settings.toml:3"] {
+        assert!(error.contains(detail), "{error}");
+    }
+}
+
 #[test]
 fn the_host_checks_count_against_the_preparation_deadline() {
     let modules = Modules::new(&[("welcome", FESTIVAL)]);

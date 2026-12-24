@@ -31,11 +31,40 @@ pub enum SourceError {
     Encoding(#[from] std::string::FromUtf8Error),
 }
 
-/// One module's text and the file it was read from, with links resolved.
+/// A module file that passed the boundary and is still to be read.
 #[derive(Debug)]
-pub(crate) struct Source {
+pub(crate) struct Opened {
+    handle: File,
+    /// Where the open file really is.
     pub(crate) file: PathBuf,
-    pub(crate) text: String,
+    /// The same for every name of one file.
+    pub(crate) identity: FileId,
+}
+
+impl Opened {
+    pub(crate) fn read(&self, maximum: usize) -> Result<String, SourceError> {
+        read_bounded(&self.handle, maximum)
+    }
+}
+
+#[cfg(unix)]
+pub(crate) type FileId = (u64, u64);
+
+#[cfg(unix)]
+fn identity(handle: &File, _file: &Path) -> io::Result<FileId> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = handle.metadata()?;
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+// Without a stable file number in the standard library, hard links pass as two files.
+#[cfg(not(unix))]
+pub(crate) type FileId = PathBuf;
+
+#[cfg(not(unix))]
+fn identity(_handle: &File, file: &Path) -> io::Result<FileId> {
+    Ok(file.to_owned())
 }
 
 /// The only folder a world's kits, `/move` and vault fee modules may come from.
@@ -54,7 +83,11 @@ impl Scripts {
         self.generation.join("scripts").join(format!("{name}.luau"))
     }
 
-    pub(crate) fn read(&self, path: &Path, maximum: usize) -> Result<Source, SourceError> {
+    pub(crate) fn read(&self, path: &Path, maximum: usize) -> Result<String, SourceError> {
+        self.open(path)?.read(maximum)
+    }
+
+    pub(crate) fn open(&self, path: &Path) -> Result<Opened, SourceError> {
         let resolved = path.canonicalize()?;
         // A literal `scripts` under the real generation: a linked folder cannot move the boundary.
         let folder = self.generation.canonicalize()?.join("scripts");
@@ -62,13 +95,14 @@ impl Scripts {
         if !resolved.starts_with(&folder) {
             return Err(outside());
         }
-        let file = open_regular(&resolved)?;
+        let handle = open_regular(&resolved)?;
         // The name can be swapped after that check, so the opened file is judged again.
-        if !opened_path(&file, &resolved)?.starts_with(&folder) {
+        let file = opened_path(&handle, &resolved)?;
+        if !file.starts_with(&folder) {
             return Err(outside());
         }
-        let text = read_bounded(file, maximum)?;
-        Ok(Source { file: resolved, text })
+        let identity = identity(&handle, &file)?;
+        Ok(Opened { handle, file, identity })
     }
 }
 
@@ -98,7 +132,7 @@ fn open_regular(path: &Path) -> Result<File, SourceError> {
 }
 
 /// Reads at most one byte past the budget, so a huge file cannot fill memory.
-fn read_bounded(file: File, maximum: usize) -> Result<String, SourceError> {
+fn read_bounded(file: &File, maximum: usize) -> Result<String, SourceError> {
     let mut bytes = Vec::new();
     let limit = u64::try_from(maximum).unwrap_or(u64::MAX).saturating_add(1);
     file.take(limit).read_to_end(&mut bytes)?;
@@ -111,7 +145,7 @@ fn read_bounded(file: File, maximum: usize) -> Result<String, SourceError> {
 /// A rule read from any folder, within its budget.
 pub(crate) fn read_source(path: &Path, maximum: NonZeroUsize) -> Result<String, String> {
     open_regular(path)
-        .and_then(|file| read_bounded(file, maximum.get()))
+        .and_then(|file| read_bounded(&file, maximum.get()))
         .map_err(|error| error.to_string())
 }
 
