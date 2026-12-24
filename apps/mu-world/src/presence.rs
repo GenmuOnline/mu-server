@@ -6,6 +6,7 @@ pub(crate) mod death;
 mod gear;
 mod ground;
 mod ground_expiry;
+mod ground_loot;
 mod heartbeats;
 mod inventory;
 pub(crate) use inventory::matches_cursor as item_cursor_matches;

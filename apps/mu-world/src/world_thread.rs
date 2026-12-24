@@ -39,7 +39,10 @@ pub use combat::{EquipmentChange, Reentry};
 pub use consume::{ConsumeRequest, Readiness};
 pub use death::DamageOutcome;
 use delivery::Deliveries;
-pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
+pub use ground::{
+    GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, LootDrop, LootGoods, PickupGoods,
+    PublishedGroundItem,
+};
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 pub use shop::ShopCommand;
@@ -577,6 +580,7 @@ fn simulation(
         clients: BTreeMap::new(),
         ground_items: BTreeMap::new(),
         ground_instances: BTreeMap::new(),
+        loot: BTreeMap::new(),
         ground_holds: BTreeMap::new(),
         trades: game::trade::TradeBook::new(),
         trade_reservations: BTreeMap::new(),
@@ -880,6 +884,7 @@ struct Simulation {
     clients: BTreeMap<PlayerId, Client>,
     ground_items: BTreeMap<GroundIdentity, [u8; 7]>,
     ground_instances: BTreeMap<GroundIdentity, ground::GroundInstance>,
+    loot: BTreeMap<GroundIdentity, LootGoods>,
     ground_holds: BTreeMap<PlayerId, u64>,
     trades: game::trade::TradeBook<PlayerId, u128, TradeItemSnapshot>,
     trade_reservations: BTreeMap<PlayerId, TradeReservation>,
@@ -1618,6 +1623,7 @@ impl Simulation {
         let started = Instant::now();
         self.prune_disconnected();
         self.now = self.now.max(now);
+        self.expire_loot();
         for players in self.trades.expire(trade::ticks(self.now)) {
             self.trade_reservations.remove(&players[0]);
             if self.trade_invitations.remove(&players[0]).is_some() {
