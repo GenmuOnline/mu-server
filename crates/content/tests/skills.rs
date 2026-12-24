@@ -5,7 +5,7 @@ use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_database};
 use game::ClassKey;
-use game::skills::SkillEffect;
+use game::skills::SkillEffect::{self, Around, Listed, TargetedThenListed};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -83,7 +83,7 @@ fn the_loaded_skills_have_their_published_values() {
     );
     assert_eq!(
         skill("triple_shot"),
-        ((24, 0, 0), (5, 0, 6), vec!["fairy_elf"], (SkillEffect::Area, true))
+        ((24, 0, 0), (5, 0, 6), vec!["fairy_elf"], (Listed { radius: 8 }, true))
     );
 }
 
@@ -140,8 +140,11 @@ fn a_class_cannot_start_with_a_skill_it_cannot_hold() {
 
 #[test]
 fn a_class_cannot_start_with_a_missing_skill() {
-    let error = error_after("classes.toml", |text| text.replace("\"energy_ball\"", "\"nova\"")).unwrap();
-    assert!(error.contains("unknown skill \"nova\""), "{error}");
+    let error = error_after("classes.toml", |text| {
+        text.replace("\"energy_ball\"", "\"no_such_skill\"")
+    })
+    .unwrap();
+    assert!(error.contains("unknown skill \"no_such_skill\""), "{error}");
 }
 
 #[test]
@@ -213,9 +216,12 @@ fn the_short_bow_gives_triple_shot() {
 
 #[test]
 fn an_item_cannot_give_a_missing_skill() {
-    let error = error_after("items.toml", |text| text.replace("\"triple_shot\"", "\"nova\"")).unwrap();
+    let error = error_after("items.toml", |text| {
+        text.replace("\"triple_shot\"", "\"no_such_skill\"")
+    })
+    .unwrap();
     assert!(
-        error.contains("items.toml:") && error.contains("unknown skill \"nova\""),
+        error.contains("items.toml:") && error.contains("unknown skill \"no_such_skill\""),
         "{error}"
     );
 }
@@ -301,4 +307,94 @@ fn a_skill_can_reach_twenty_five_cells_and_no_farther() {
     assert_eq!(at("range = 25\n"), "the generation loaded");
     let error = at("range = 26\n");
     assert!(error.contains("skills.toml:") && error.contains("range"), "{error}");
+}
+
+#[test]
+fn the_area_skills_have_their_published_numbers_and_reach() {
+    let season = season().unwrap();
+    // Number, level, damage, mana, AG and range, then how the targets are chosen.
+    let table: [(&str, [u16; 6], SkillEffect); 17] = [
+        ("flame", [5, 35, 25, 50, 0, 6], Listed { radius: 2 }),
+        ("twister", [8, 40, 35, 60, 0, 6], Listed { radius: 2 }),
+        ("evil_spirit", [9, 50, 45, 90, 0, 6], Listed { radius: 8 }),
+        ("hellfire", [10, 60, 120, 160, 0, 0], Listed { radius: 3 }),
+        ("aqua_beam", [12, 74, 80, 140, 0, 6], Listed { radius: 8 }),
+        ("cometfall", [13, 80, 70, 150, 0, 3], TargetedThenListed { radius: 2 }),
+        ("inferno", [14, 88, 100, 200, 0, 0], Listed { radius: 3 }),
+        ("decay", [38, 96, 95, 110, 7, 6], Around { radius: 4 }),
+        ("ice_storm", [39, 93, 80, 100, 5, 6], Around { radius: 4 }),
+        ("nova", [40, 100, 250, 180, 45, 10], Around { radius: 10 }),
+        ("twisting_slash", [41, 80, 50, 10, 10, 4], Around { radius: 4 }),
+        ("rageful_blow", [42, 170, 60, 25, 20, 3], Around { radius: 4 }),
+        ("ice_arrow", [51, 0, 105, 10, 12, 8], TargetedThenListed { radius: 10 }),
+        ("penetration", [52, 130, 70, 7, 9, 6], Listed { radius: 8 }),
+        ("fire_slash", [55, 0, 75, 15, 20, 2], Listed { radius: 4 }),
+        ("power_slash", [56, 0, 90, 25, 8, 10], Around { radius: 5 }),
+        ("electric_spike", [65, 92, 250, 100, 50, 10], Around { radius: 4 }),
+    ];
+    for (key, numbers, effect) in table {
+        assert_eq!(published(&season, key).0, numbers, "{key}");
+        assert_eq!(
+            season.skills().find(key).map(|skill| skill.effect),
+            Some(effect),
+            "{key}"
+        );
+    }
+    let triple_shot = season.skills().find("triple_shot").map(|skill| skill.effect);
+    assert_eq!(triple_shot, Some(Listed { radius: 8 }));
+}
+
+#[test]
+fn only_the_bow_skills_take_ammunition() {
+    let season = season().unwrap();
+    let shooting: Vec<u8> = (0..=u8::MAX)
+        .filter_map(|number| season.skills().get(number))
+        .filter(|skill| skill.shoots)
+        .map(|skill| skill.number)
+        .collect();
+    assert_eq!(shooting, [24, 51, 52]);
+}
+
+#[test]
+fn the_area_weapon_skills_have_their_published_percentages() {
+    let season = season().unwrap();
+    // Percentage with 300 energy, then the same for a Magic Gladiator.
+    for (key, percentages) in [
+        ("twisting_slash", (230, 210)),
+        ("rageful_blow", (270, 270)),
+        ("ice_arrow", (200, 200)),
+        ("penetration", (250, 250)),
+        ("fire_slash", (240, 240)),
+        ("power_slash", (240, 240)),
+        ("electric_spike", (240, 240)),
+    ] {
+        assert_eq!(published(&season, key).1, Some(percentages), "{key}");
+    }
+    assert_eq!(published(&season, "triple_shot").1, None);
+}
+
+#[test]
+fn nobody_of_a_base_class_holds_a_skill_of_the_evolved_one() {
+    let season = season().unwrap();
+    for (key, class) in [
+        ("decay", "dark_wizard"),
+        ("ice_storm", "dark_wizard"),
+        ("nova", "dark_wizard"),
+        ("rageful_blow", "dark_knight"),
+        ("ice_arrow", "fairy_elf"),
+    ] {
+        let allows = season
+            .skills()
+            .find(key)
+            .map(|skill| skill.allows(&ClassKey(class.to_owned())));
+        assert_eq!(allows, Some(false), "{key}");
+    }
+}
+
+#[test]
+fn an_area_skill_whose_radius_reaches_nothing_or_too_far_is_rejected_with_its_line() {
+    for radius in ["radius = 0 }", "radius = 26 }"] {
+        let error = error_after("skills.toml", move |text| text.replacen("radius = 4 }", radius, 1)).unwrap();
+        assert!(error.contains("skills.toml:") && error.contains("radius"), "{error}");
+    }
 }

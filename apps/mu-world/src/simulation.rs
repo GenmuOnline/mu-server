@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use content::Generation;
+use game::skills::AreaLimits;
 use game::{KillRates, World};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
@@ -114,6 +115,12 @@ fn attack_rules(generation: &Generation) -> Option<AttackRules> {
         speed: rules.attack_speed?,
         reach: rules.attack_reach?,
         skills: Arc::new(generation.skills().clone()),
+        // The limits are not read from the profile yet, so no target list counts.
+        area_skills: AreaLimits {
+            window: Duration::ZERO,
+            lists_per_cast: 0,
+            targets_per_list: 0,
+        },
     })
 }
 

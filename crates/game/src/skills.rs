@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU16;
+use std::time::Duration;
 
 use thiserror::Error;
 
@@ -12,13 +13,37 @@ use crate::items::{ClassRequirement, OptionKind};
 /// The highest level a skill can have: F3 11 packs it in five bits.
 pub const HIGHEST_SKILL_LEVEL: u8 = 31;
 
-/// How a skill acts once cast.
+/// How a skill acts once cast. A radius is in cells, measured from the cell the cast is centred on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkillEffect {
     /// Hits the target the caster names.
     Targeted,
-    /// Hits several targets around a cell.
-    Area,
+    /// Hits the target the caster names, then the targets the client lists around it.
+    TargetedThenListed {
+        /// How far from the target a listed monster may stand.
+        radius: u8,
+    },
+    /// Announced on a cell; the server hits every monster around it.
+    Around {
+        /// How far from the announced cell a monster is hit.
+        radius: u8,
+    },
+    /// Announced on a cell; the client then lists the targets.
+    Listed {
+        /// How far from the announced cell a listed monster may stand.
+        radius: u8,
+    },
+}
+
+/// What bounds the lists of targets that follow one announcement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AreaLimits {
+    /// How long after the announcement a list still counts.
+    pub window: Duration,
+    /// Lists that count for one announcement.
+    pub lists_per_cast: u8,
+    /// Entries read from one list.
+    pub targets_per_list: u8,
 }
 
 /// How a skill that hits with the weapon scales the damage left after defense.
@@ -26,10 +51,10 @@ pub enum SkillEffect {
 pub struct WeaponScaling {
     /// Percentage before energy.
     pub percent: u16,
-    /// Energy per extra point of percentage.
-    pub energy_divisor: NonZeroU16,
+    /// Energy per extra point of percentage; absent, energy adds nothing.
+    pub energy_divisor: Option<NonZeroU16>,
     /// The same for a Magic Gladiator.
-    pub magic_gladiator_energy_divisor: NonZeroU16,
+    pub magic_gladiator_energy_divisor: Option<NonZeroU16>,
 }
 
 impl WeaponScaling {
@@ -40,7 +65,7 @@ impl WeaponScaling {
         } else {
             self.energy_divisor
         };
-        u32::from(self.percent) + u32::from(energy / divisor)
+        u32::from(self.percent) + divisor.map_or(0, |divisor| u32::from(energy / divisor))
     }
 }
 
@@ -69,6 +94,8 @@ pub struct SkillKind {
     pub equipment_only: bool,
     /// Present when it hits with the weapon instead of using the magic count.
     pub weapon_scaling: Option<WeaponScaling>,
+    /// Takes a bow or crossbow and spends one arrow or bolt on each cast.
+    pub shoots: bool,
 }
 
 impl SkillKind {

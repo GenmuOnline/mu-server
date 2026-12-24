@@ -90,6 +90,19 @@ pub enum Fact {
         /// Off only when a resistance or a running state stopped its effect; a miss leaves it on.
         succeeded: bool,
     },
+    /// A player in view announced an area skill on a cell; also told to the caster.
+    AreaSkillCast {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Casting player.
+        who: PlayerId,
+        /// Skill number.
+        skill: u8,
+        /// Announced cell.
+        cell: Cell,
+        /// Direction byte of the announcement, shown unchanged.
+        heading: u8,
+    },
     /// The outcome of the recipient's own swing on a monster that survived it.
     AttackResult {
         /// The attacker.

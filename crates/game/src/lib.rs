@@ -57,8 +57,8 @@ pub use vault::{
 pub use view::{Fact, GroundSighting, Sighting, VisibilityUpdate};
 pub use walk::Path;
 pub use world::{
-    Arrival, AttackJudges, AttackOrder, AttackRefusal, Cast, CastOutcome, CastRefusal, Caster, ClassKey, EnterError,
-    Finisher, GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates, Location, MapNumber, MapRules,
-    MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlayerId, RelocateError, ShareMode, SpawnError, Strike,
-    StrikeOutcome, StrikeRefusal, SwingPace, Victim, World,
+    AreaBlow, AreaCast, AreaList, AreaOutcome, Arrival, AttackJudges, AttackOrder, AttackRefusal, Cast, CastOutcome,
+    CastRefusal, Caster, ClassKey, EnterError, Finisher, GroundDropReservation, GroundPickupReservation, Kill, KillId,
+    KillRates, Location, MapNumber, MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlayerId,
+    RelocateError, ShareMode, SpawnError, Strike, StrikeOutcome, StrikeRefusal, SwingPace, Victim, World,
 };

@@ -5,6 +5,7 @@ use std::time::Duration;
 use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 use thiserror::Error;
 
+mod area;
 mod cast;
 mod combat;
 mod hunting;
@@ -16,6 +17,7 @@ mod wandering;
 use crate::view::Grid;
 use crate::walk::Walk;
 use crate::{Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate};
+pub use area::{AreaBlow, AreaCast, AreaList, AreaOutcome};
 pub use cast::{Cast, CastOutcome, CastRefusal, Caster};
 pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
 pub use hunting::Victim;
@@ -267,6 +269,7 @@ impl World {
                 fallen: false,
                 game_master: false,
                 last_swing: None,
+                area: None,
             },
             facts,
         );
@@ -299,6 +302,7 @@ impl World {
         character.cell = destination.cell;
         character.facing = destination.facing;
         character.walk = Walk::default();
+        character.area = None;
         let Some(map) = self.maps.get_mut(&destination.map) else {
             unreachable!("validated destination map must still exist");
         };
@@ -529,6 +533,8 @@ struct Player {
     last_swing: Option<Duration>,
     fallen: bool,
     game_master: bool,
+    /// The announcement whose lists of targets still count.
+    area: Option<area::AreaWindow>,
 }
 
 struct Map {

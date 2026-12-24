@@ -57,7 +57,9 @@ pub(crate) fn packets(
         | Fact::MonsterDied { .. }
         | Fact::MonstersDisappeared { .. }
         | Fact::MonsterWalking { .. }
-        | Fact::NpcRangeLost { .. } => Vec::new(),
+        | Fact::NpcRangeLost { .. }
+        // Area casting is not wired yet, so there is nothing to show.
+        | Fact::AreaSkillCast { .. } => Vec::new(),
         Fact::SkillCast { .. } => skills::skill_shown(&fact, appearance),
         Fact::Attacked { .. }
         | Fact::AttackResult { .. }
