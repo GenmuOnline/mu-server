@@ -55,6 +55,27 @@ impl Presence {
         }
     }
 
+    /// Stores any pending progress before an item is spent on it; false while some stays unsaved.
+    pub(super) async fn confirm_growth(&self, played: &Played, token: SessionToken) -> bool {
+        let (live, progress) = (&played.inventory.live, &played.progress);
+        let pending = || progress.may_spend() && live.unsaved().is_some();
+        if pending() {
+            let wait = self.0.limits.database_timeout;
+            let Ok(mut checkpoint) = timeout(wait, progress.checkpoint.lock()).await else {
+                return false;
+            };
+            // The wait may have cost the session, or let another writer store it all.
+            // Ownership is not settled here: the use already holds the playing lock that it needs.
+            if pending()
+                && let Err(error) = self.save_points(played, token, &mut checkpoint).await
+            {
+                warn!(character = ?played.character.id, %error, "cannot save progress before spending an item");
+            }
+        }
+        // Only a confirmed write clears what was unsaved.
+        progress.may_spend() && live.unsaved().is_none()
+    }
+
     // The session never waits for PostgreSQL; one waiting writer takes whatever is pending.
     fn queue_milestone(&self, played: Arc<Played>, owner: (SessionToken, Weak<Account>)) {
         if played.progress.milestone_queued.swap(true, Ordering::AcqRel) {

@@ -57,6 +57,10 @@ fn may_study(ready: Readiness, reserved: bool, slot: u8) -> bool {
 
 impl Presence {
     pub(super) async fn study(&self, played: &Played, token: SessionToken, used: Use, catalog: &SkillCatalog) -> Flow {
+        // A skill must not outlive, after a crash, the points or the level that allowed it.
+        if !self.confirm_growth(played, token).await {
+            return refused(used.ready.life);
+        }
         let asked = self.0.world.skill_book(played.player);
         let Ok(Some(book)) = tokio::time::timeout(self.0.limits.database_timeout, asked).await else {
             return refused(used.ready.life);
@@ -133,6 +137,10 @@ fn reserve_lesson(played: &Played, used: Use, catalog: &SkillCatalog, book: &Ski
         return Err(Declined::Vetoed);
     }
     let place = planned_place(played, &state, used.slot, (catalog, book))?;
+    // Read after the plan: a level reached meanwhile may be what it rests on.
+    if played.inventory.live.unsaved().is_some() {
+        return Err(Declined::Vetoed);
+    }
     let item = state.slots.get(&used.slot).ok_or(Declined::Vetoed)?;
     let skill = StoredSkill {
         key: place.skill.0.clone(),

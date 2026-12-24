@@ -375,6 +375,15 @@ async fn without_free_points_the_request_is_refused(pool: PgPool) {
     assert_eq!(stored(&pool).await, (28, 25, 10, 0));
 }
 
+pub(crate) async fn wait_for_failed_milestone(running: &Running) {
+    let failed = tokio::time::timeout(WAIT, async {
+        while !log_text(running).contains("cannot save a spent point yet") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    assert!(failed.await.is_ok(), "the milestone must have failed");
+}
+
 #[sqlx::test]
 async fn a_point_whose_milestone_failed_is_stored_by_a_later_save(pool: PgPool) {
     seed_points(&pool, 28, 1).await;
@@ -387,12 +396,7 @@ async fn a_point_whose_milestone_failed_is_stored_by_a_later_save(pool: PgPool) 
 
     let answer = spend(&mut player, STRENGTH).await;
     assert_eq!(answer[4], 0x10);
-    let failed = tokio::time::timeout(WAIT, async {
-        while !log_text(&running).contains("cannot save a spent point yet") {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    });
-    assert!(failed.await.is_ok(), "the milestone must have failed");
+    wait_for_failed_milestone(&running).await;
     assert_eq!(stored(&pool).await, (28, 25, 10, 1));
 
     sqlx::query("ALTER TABLE characters DROP CONSTRAINT refuse_spending")

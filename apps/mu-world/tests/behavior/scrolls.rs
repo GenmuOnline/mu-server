@@ -9,6 +9,7 @@ use crate::characters::Generation;
 use crate::experience::{enter as enter_hunt, hunt, seed_hunt, until_experience};
 use crate::login::start;
 use crate::program::{Running, type_into, wait_for_exit};
+use crate::progress::wait_for_failed_milestone;
 use crate::support::WAIT;
 use crate::world::{OPEN_CELL, Player, seed};
 
@@ -186,30 +187,119 @@ async fn an_energy_point_spent_in_play_lets_the_scroll_teach(pool: PgPool) {
     assert_eq!(saved_skills(&pool).await, both_balls());
 }
 
+/// Energy and free points as stored, which a world killed now would come back with.
+async fn saved_energy(pool: &PgPool) -> (i32, i32) {
+    sqlx::query_as("SELECT energy, unspent_stat_points FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 #[sqlx::test]
-async fn a_level_reached_in_play_lets_the_scroll_that_asks_for_it_teach(pool: PgPool) {
-    seed_hunt(&pool).await;
-    sqlx::query("UPDATE characters SET class = 'dark_wizard', energy = 40")
+async fn a_scroll_is_not_spent_on_energy_that_could_not_be_saved(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 39).await;
+    sqlx::query("UPDATE characters SET unspent_stat_points = 1")
         .execute(&pool)
         .await
         .unwrap();
-    put_scroll(&pool, "Knight", 0).await;
+    let logged = "[log]\nlevel = \"debug\"\ndirectory = \"logs\"";
+    let running = start(&pool, "scroll-unsaved-energy", logged, |config| config).await;
+    let mut player = enter(&running).await;
+    // Each test has its own database, so the constraint cannot reach another one.
+    sqlx::query("ALTER TABLE characters ADD CONSTRAINT refuse_spending CHECK (unspent_stat_points > 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let point = Packet::short(0xf3, &[6, ENERGY]).unwrap();
+    player.client.send(point).await;
+    assert_eq!(next_of_code(&mut player, 0xf3).await[3..5], [6, 0x10 | ENERGY]);
+    wait_for_failed_milestone(&running).await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+    let outcome = use_outcome(&mut player).await;
+
+    // Read while the player is still inside: leaving would write the point and hide the gap.
+    assert_eq!(saved_skills(&pool).await, saved(&[(0, "energy_ball")]));
+    assert_eq!((scrolls(&pool).await, saved_energy(&pool).await), (1, (39, 1)));
+    assert_eq!(outcome, NOTHING_USED);
+
+    sqlx::query("ALTER TABLE characters DROP CONSTRAINT refuse_spending")
+        .execute(&pool)
+        .await
+        .unwrap();
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(use_outcome(&mut player).await, FIRE_BALL_ADDED);
+    assert_eq!(saved_energy(&pool).await, (40, 0));
+    assert_eq!(scrolls(&pool).await, 0);
+    assert_eq!(saved_skills(&pool).await, both_balls());
+}
+
+/// A level 1 wizard beside a monster, holding a scroll that asks for level 2 and already refused it.
+async fn scroll_for_level_two(pool: &PgPool, label: &str) -> (Generation, Running, Player, [u8; 2]) {
+    seed_hunt(pool).await;
+    sqlx::query("UPDATE characters SET class = 'dark_wizard', energy = 40")
+        .execute(pool)
+        .await
+        .unwrap();
+    put_scroll(pool, "Knight", 0).await;
     // No packaged scroll asks for a level, so this generation makes Fire Ball's ask for the second.
-    let generation = Generation::copy("scroll-level");
+    let generation = Generation::copy(label);
     let items = include_str!("../../../../generations/season-1/content/items.toml");
     let scroll = "key = \"scroll_of_fire_ball\"\n";
     let demanding = format!("{scroll}requirements = {{ level = 2 }}\n");
     generation.write("content/items.toml", &items.replace(scroll, &demanding));
-    let running = start(&pool, "scroll-level", "", |config| generation.apply(config)).await;
+    let running = start(pool, label, "", |config| generation.apply(config)).await;
     let (mut player, _, monster) = enter_hunt(&running).await;
     use_item(&mut player, FIRST_CELL, 0).await;
     assert_eq!(use_outcome(&mut player).await[2..4], [0x26, 0xfd]);
+    (generation, running, player, monster)
+}
+
+#[sqlx::test]
+async fn a_level_reached_in_play_lets_the_scroll_that_asks_for_it_teach(pool: PgPool) {
+    let (_generation, _running, mut player, monster) = scroll_for_level_two(&pool, "scroll-level").await;
 
     hunt(&mut player, monster).await;
     until_experience(&mut player).await;
     use_item(&mut player, FIRST_CELL, 0).await;
 
     assert_eq!(use_outcome(&mut player).await, FIRE_BALL_ADDED);
+    assert_eq!(saved_skills(&pool).await, both_balls());
+}
+
+async fn saved_level(pool: &PgPool) -> (i32, i64) {
+    sqlx::query_as("SELECT level, experience FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test]
+async fn a_scroll_is_not_spent_on_a_level_that_could_not_be_saved(pool: PgPool) {
+    let (_generation, _running, mut player, monster) = scroll_for_level_two(&pool, "scroll-unsaved-level").await;
+    sqlx::query("ALTER TABLE characters ADD CONSTRAINT refuse_level CHECK (level = 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    hunt(&mut player, monster).await;
+    until_experience(&mut player).await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+    let outcome = use_outcome(&mut player).await;
+
+    assert_eq!(saved_skills(&pool).await, saved(&[(0, "energy_ball")]));
+    assert_eq!((scrolls(&pool).await, saved_level(&pool).await), (1, (1, 0)));
+    assert_eq!(outcome[2..4], [0x26, 0xfd]);
+
+    sqlx::query("ALTER TABLE characters DROP CONSTRAINT refuse_level")
+        .execute(&pool)
+        .await
+        .unwrap();
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(use_outcome(&mut player).await, FIRE_BALL_ADDED);
+    assert_eq!((scrolls(&pool).await, saved_level(&pool).await), (0, (2, 100)));
     assert_eq!(saved_skills(&pool).await, both_balls());
 }
 
