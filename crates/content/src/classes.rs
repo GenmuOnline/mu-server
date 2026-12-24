@@ -7,6 +7,7 @@ use game::{Cell, ClassCombat, ClassKey, CombatRules, MapNumber, MapRules};
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::vip::valid_key;
 use crate::{ContentError, Source};
 
 mod combat;
@@ -55,6 +56,8 @@ pub struct ClassData {
     pub needs_a_character_of_level: Option<u16>,
     /// Numbers of the skills a new character knows.
     pub starting_skills: Vec<SkillKey>,
+    /// Name of the class this one is promoted to, as skills refer to it.
+    pub(crate) evolution: Option<String>,
     /// Starting items keyed by absolute character slot, including the backpack.
     pub starter_items: BTreeMap<u8, ItemInstance>,
     starter_origins: BTreeMap<u8, (PathBuf, usize)>,
@@ -131,6 +134,7 @@ struct ClassRecord {
     starter_items: Option<StarterRecords>,
     #[serde(default)]
     starting_skills: Vec<Spanned<String>>,
+    evolution: Option<Spanned<String>>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -186,6 +190,7 @@ impl ClassContent {
     }
 
     pub(crate) fn data(&self, maps: &BTreeMap<MapNumber, MapRules>) -> Result<Vec<ClassData>, ContentError> {
+        self.check_evolutions()?;
         let mut seen = BTreeSet::new();
         self.file
             .classes
@@ -195,6 +200,22 @@ impl ClassContent {
                 class.to_data(&self.source, maps, key)
             })
             .collect()
+    }
+
+    // A skill names a class or an evolution, so each name can mean only one.
+    fn check_evolutions(&self) -> Result<(), ContentError> {
+        let classes = self.file.classes.iter();
+        let mut taken: BTreeSet<&str> = classes.map(|class| class.key.get_ref().as_str()).collect();
+        for name in self.file.classes.iter().filter_map(|class| class.evolution.as_ref()) {
+            if !valid_key(name.get_ref()) || !taken.insert(name.get_ref()) {
+                let reason = format!(
+                    "evolution {:?} must be a new name matching [a-z][a-z0-9_]*",
+                    name.get_ref()
+                );
+                return Err(self.source.wrong(name, reason));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -213,12 +234,6 @@ impl ClassRecord {
                 .ok_or_else(|| source.wrong(name, format!("unknown skill {key:?}")))?;
             if !skill.allows(class) {
                 return Err(source.wrong(name, format!("class {} cannot start with {key:?}", class.0)));
-            }
-            if skill.equipment_only {
-                return Err(source.wrong(
-                    name,
-                    format!("only equipment gives {key:?}, so no class starts with it"),
-                ));
             }
             if keys.contains(&skill.key) {
                 return Err(source.wrong(name, format!("starting skill {key:?} is repeated")));
@@ -262,6 +277,7 @@ impl ClassRecord {
             start_cell,
             needs_a_character_of_level: self.needs_a_character_of_level.filter(|&level| level != 0),
             starting_skills: Vec::new(),
+            evolution: self.evolution.as_ref().map(|name| name.get_ref().clone()),
             starter_items: BTreeMap::new(),
             starter_origins: BTreeMap::new(),
             starter_kit,

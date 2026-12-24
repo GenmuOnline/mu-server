@@ -1,11 +1,13 @@
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
-use game::skills::{SkillCatalog, SkillEffect, SkillKey, SkillKind};
+use game::items::Requirements;
+use game::skills::{ClientSkill, Element, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillTarget};
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::requirements::{self, ClassRecord};
+use crate::requirements;
 use crate::vip::valid_key;
 use crate::{ClassData, ContentError, FileError, Source};
 
@@ -25,31 +27,72 @@ pub(crate) struct Skills {
 #[serde(deny_unknown_fields)]
 struct SkillFile {
     places: Spanned<u8>,
-    #[serde(default, rename = "skill")]
-    skills: Vec<Spanned<SkillRecord>>,
+    #[serde(default)]
+    skills: BTreeMap<Spanned<String>, SkillRecord>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SkillRecord {
-    key: String,
+    client: Spanned<ClientRecord>,
+    classes: Vec<Spanned<String>>,
+    #[serde(default)]
+    requires: RequiresRecord,
+    #[serde(default)]
+    cost: CostRecord,
+    #[serde(default)]
+    range: u8,
+    target: TargetRecord,
+    damage: DamageRecord,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClientRecord {
     number: u8,
-    required_level: u16,
-    damage: u16,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RequiresRecord {
+    level: u16,
+    strength: u16,
+    agility: u16,
+    energy: u16,
+    command: u16,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct CostRecord {
     mana: u16,
     ag: u16,
-    range: u8,
-    classes: Vec<Spanned<ClassRecord>>,
-    effect: EffectRecord,
-    #[serde(default)]
-    equipment_only: bool,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum TargetRecord {
+    Enemy {},
+    Listed { radius: u8 },
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(tag = "school", rename_all = "snake_case", deny_unknown_fields)]
+enum DamageRecord {
+    Magic {
+        base: u16,
+        element: Option<ElementRecord>,
+    },
+    Bow {
+        percent: u16,
+        element: Option<ElementRecord>,
+    },
 }
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum EffectRecord {
-    Targeted,
-    Area,
+enum ElementRecord {
+    Fire,
 }
 
 // A generation without the file has no skills.
@@ -67,38 +110,88 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
         return Err(source.wrong(&file.places, format!("places must not exceed {MOST_PLACES}")));
     }
     let mut catalog = SkillCatalog::default();
-    for entry in &file.skills {
-        let skill = entry.get_ref().kind(&source, classes)?;
-        if !valid_key(&skill.key.0) {
-            let message = format!("skill key {:?} must match [a-z][a-z0-9_]*", skill.key.0);
-            return Err(source.wrong(entry, message));
+    for (key, record) in &file.skills {
+        let skill = record.kind(&source, classes, key.get_ref())?;
+        if !valid_key(key.get_ref()) {
+            let message = format!("skill key {:?} must match [a-z][a-z0-9_]*", key.get_ref());
+            return Err(source.wrong(key, message));
         }
-        if skill.number == EMPTY_PLACE {
-            return Err(source.wrong(entry, "skill number 0 is an empty place to the client"));
+        if skill.client.number == EMPTY_PLACE {
+            return Err(source.wrong(&record.client, "skill number 0 is an empty place to the client"));
         }
         catalog
             .insert(skill)
-            .map_err(|error| source.wrong(entry, error.to_string()))?;
+            .map_err(|error| source.wrong(&record.client, error.to_string()))?;
     }
     Ok(Skills { places, catalog })
 }
 
 impl SkillRecord {
-    fn kind(&self, source: &Source, classes: &[ClassData]) -> Result<SkillKind, ContentError> {
+    fn kind(&self, source: &Source, classes: &[ClassData], key: &str) -> Result<SkillKind, ContentError> {
         Ok(SkillKind {
-            key: SkillKey(self.key.clone()),
-            number: self.number,
-            required_level: self.required_level,
-            damage: self.damage,
-            mana: self.mana,
-            ag: self.ag,
-            range: self.range,
-            classes: requirements::resolve(source, classes, &self.classes)?,
-            equipment_only: self.equipment_only,
-            effect: match self.effect {
-                EffectRecord::Targeted => SkillEffect::Targeted,
-                EffectRecord::Area => SkillEffect::Area,
+            key: SkillKey(key.to_owned()),
+            client: ClientSkill {
+                number: self.client.get_ref().number,
             },
+            classes: requirements::resolve_names(source, classes, &self.classes)?,
+            requires: self.requires.into(),
+            mana: self.cost.mana,
+            ag: self.cost.ag,
+            range: self.range,
+            target: self.target.into(),
+            damage: self.damage.into(),
         })
+    }
+}
+
+impl From<RequiresRecord> for Requirements {
+    fn from(value: RequiresRecord) -> Self {
+        let RequiresRecord {
+            level,
+            strength,
+            agility,
+            energy,
+            command,
+        } = value;
+        Self {
+            level,
+            strength,
+            agility,
+            energy,
+            command,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<TargetRecord> for SkillTarget {
+    fn from(value: TargetRecord) -> Self {
+        match value {
+            TargetRecord::Enemy {} => Self::Enemy,
+            TargetRecord::Listed { radius } => Self::Listed { radius },
+        }
+    }
+}
+
+impl From<DamageRecord> for SkillDamage {
+    fn from(value: DamageRecord) -> Self {
+        match value {
+            DamageRecord::Magic { base, element } => Self::Magic {
+                base,
+                element: element.map(Element::from),
+            },
+            DamageRecord::Bow { percent, element } => Self::Bow {
+                percent,
+                element: element.map(Element::from),
+            },
+        }
+    }
+}
+
+impl From<ElementRecord> for Element {
+    fn from(value: ElementRecord) -> Self {
+        match value {
+            ElementRecord::Fire => Self::Fire,
+        }
     }
 }

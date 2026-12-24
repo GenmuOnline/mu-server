@@ -21,7 +21,7 @@ pub enum SavedSkillError {
     #[error("cannot read the saved skills: {0}")]
     Read(#[from] StorageError),
     #[error(
-        "skills in character_skills are unknown to the catalog, come only from equipment or do not fit the {places} places (first 20 shown): {rows}"
+        "skills in character_skills are unknown to the catalog or do not fit the {places} places (first 20 shown): {rows}"
     )]
     Misfit { places: u8, rows: String },
 }
@@ -31,12 +31,8 @@ pub(super) async fn check_saved_skills(
     database: &Database,
     (catalog, places): (&SkillCatalog, u8),
 ) -> Result<(), SavedSkillError> {
-    let learnable: Vec<&str> = catalog
-        .kinds()
-        .filter(|skill| !skill.equipment_only)
-        .map(|skill| skill.key.0.as_str())
-        .collect();
-    let misfits = database.misfit_skills(places, &learnable).await?;
+    let known: Vec<&str> = catalog.kinds().map(|skill| skill.key.0.as_str()).collect();
+    let misfits = database.misfit_skills(places, &known).await?;
     if misfits.is_empty() {
         return Ok(());
     }

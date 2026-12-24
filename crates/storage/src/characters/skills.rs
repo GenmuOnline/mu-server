@@ -85,20 +85,20 @@ impl Database {
         }
     }
 
-    /// Saved skills at or beyond `places`, or not among `learnable`, with their owners.
+    /// Saved skills at or beyond `places`, or not among `known`, with their owners.
     pub async fn misfit_skills(
         &self,
         places: u8,
-        learnable: &[&str],
+        known: &[&str],
     ) -> Result<Vec<(CharacterId, StoredSkill)>, StorageError> {
-        let learnable: Vec<String> = learnable.iter().copied().map(str::to_owned).collect();
+        let known: Vec<String> = known.iter().copied().map(str::to_owned).collect();
         sqlx::query!(
             "SELECT character_id, skill_key, position, level FROM character_skills
              WHERE position >= $1 OR skill_key <> ALL($2)
              ORDER BY character_id, position
              LIMIT 20",
             i16::from(places),
-            &learnable,
+            &known,
         )
         .fetch_all(&self.pool)
         .await
