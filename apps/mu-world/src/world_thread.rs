@@ -90,6 +90,8 @@ pub enum ToWorld {
         outbox: Outbox,
         equipment: [u8; 17],
         combat: PlayerCombat,
+        /// Installed with the entry, so that a lost reply cannot leave the character without it.
+        gear: Box<wear::GearTracking>,
         trade_link: TradeLink,
         /// Absent when the world has no death rules.
         death: Option<DeathHandle>,
@@ -201,11 +203,6 @@ pub enum ToWorld {
     Leave {
         player: PlayerId,
     },
-    /// Starts wearing the equipment of a player who entered with a character.
-    Wear {
-        player: PlayerId,
-        gear: Box<wear::GearTracking>,
-    },
     FinishExit {
         player: PlayerId,
         response: Packet,
@@ -248,7 +245,6 @@ impl ToWorld {
             Self::Snapshot { .. } => "save snapshot",
             Self::Relocation(_) => "relocation",
             Self::Leave { .. } => "leave",
-            Self::Wear { .. } => "wear tracking",
             Self::FinishExit { .. } => "finish exit",
             Self::Time(_) => "turn",
             Self::Stop => "stop",
@@ -703,6 +699,7 @@ struct JoiningOutput {
     outbox: Outbox,
     equipment: [u8; 17],
     combat: Option<PlayerCombat>,
+    gear: Option<Box<wear::GearTracking>>,
     trade_link: Option<TradeLink>,
     death: Option<DeathHandle>,
     game_master: bool,
@@ -715,6 +712,7 @@ impl JoiningOutput {
             outbox,
             equipment,
             combat: None,
+            gear: None,
             trade_link: None,
             death: None,
             game_master: false,
@@ -1040,6 +1038,7 @@ impl Simulation {
                 outbox,
                 equipment,
                 combat,
+                gear,
                 trade_link,
                 death,
                 game_master,
@@ -1051,6 +1050,7 @@ impl Simulation {
                     combat.start_clock(self.now);
                     combat
                 });
+                output.gear = Some(gear);
                 output.trade_link = Some(trade_link);
                 output.death = death;
                 output.game_master = game_master;
@@ -1128,7 +1128,6 @@ impl Simulation {
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
-            ToWorld::Wear { player, gear } => self.track_gear(player, *gear),
             #[cfg(test)]
             ToWorld::CombatValues { player, reply } => {
                 let combat = self.clients.get(&player).and_then(|client| client.combat.as_ref());
@@ -1472,6 +1471,7 @@ impl Simulation {
             outbox,
             equipment,
             combat,
+            gear,
             trade_link,
             death,
             game_master,
@@ -1518,12 +1518,16 @@ impl Simulation {
                 fallen: None,
             },
         );
+        if let Some(gear) = gear {
+            self.track_gear(player, *gear);
+        }
         self.publish_presence();
         // A lost reply after a confirmed entry is a disconnect, so the session owns cleanup.
         if entered.send(Ok(player)).is_err() && !retained {
             self.world.leave(player, &mut Vec::new());
             self.movements.disconnect(player);
             self.clients.remove(&player);
+            self.gear.remove(&player);
             self.publish_presence();
             return;
         }
