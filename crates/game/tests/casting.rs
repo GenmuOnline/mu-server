@@ -7,12 +7,13 @@ use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use game::items::ClassRequirement;
-use game::recovery::{Shortage, Vitals};
+use game::recovery::{Amount, Shortage, Vitals};
 use game::skills::{SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace, WeaponScaling};
 use game::{
     Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal, Caster, Cell, ClassKey,
     CountedHands, DamageRange, Dice, Direction, Fact, Hit, MapNumber, MapRules, MonsterKind, MonsterTarget, Pace,
-    PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Substitutions, SwingPace, Terrain, Wizardry, World,
+    PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Spellcasting, Substitutions, SwingPace, Terrain, Wizardry,
+    World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -23,6 +24,10 @@ const ENERGY_BALL: u8 = 17;
 const METEORITE: u8 = 2;
 const FALLING_SLASH: u8 = 19;
 const DEATH_STAB: u8 = 43;
+const DEFENSE: u8 = 18;
+const RAGEFUL_BLOW: u8 = 42;
+const POISON: u8 = 1;
+const ICE: u8 = 7;
 
 /// Rolls in order, each with the number of sides the game is expected to ask for.
 struct Scripted(VecDeque<(u32, u32)>);
@@ -49,6 +54,19 @@ impl SwingPace for Verdict {
     }
 }
 
+/// Saved attack turns that never come back.
+struct Turns(u8);
+
+impl SwingPace for Turns {
+    fn admit(&mut self, _player: PlayerId, _now: Duration) -> Pace {
+        let Some(left) = self.0.checked_sub(1) else {
+            return Pace::Refused;
+        };
+        self.0 = left;
+        Pace::OnTime
+    }
+}
+
 fn cell(x: u8, y: u8) -> Cell {
     Cell { x, y }
 }
@@ -71,7 +89,17 @@ fn kind(key: &str, number: u8, damage: u16, [mana, ag]: [u16; 2], effect: SkillE
     }
 }
 
-fn weapon_skill(key: &str, number: u8, percent: u16, [energy, gladiator]: [u16; 2]) -> SkillKind {
+fn only_for(class: &str, promoted: bool, number: u8) -> SkillKind {
+    SkillKind {
+        classes: vec![ClassRequirement {
+            key: ClassKey(class.to_owned()),
+            promoted,
+        }],
+        ..kind(class, number, 0, [0, 0], SkillEffect::Targeted)
+    }
+}
+
+fn weapon_skill(key: &str, number: u8, percent: u16, [energy, gladiator]: [u16; 2], costs: [u16; 2]) -> SkillKind {
     let divisor = |value| NonZeroU16::new(value).expect("divisor");
     SkillKind {
         weapon_scaling: Some(WeaponScaling {
@@ -79,7 +107,7 @@ fn weapon_skill(key: &str, number: u8, percent: u16, [energy, gladiator]: [u16; 
             energy_divisor: divisor(energy),
             magic_gladiator_energy_divisor: divisor(gladiator),
         }),
-        ..kind(key, number, 0, [0, 0], SkillEffect::Targeted)
+        ..kind(key, number, 0, costs, SkillEffect::Targeted)
     }
 }
 
@@ -90,8 +118,10 @@ fn catalog() -> SkillCatalog {
         kind("fire_ball", FIRE_BALL, 8, [3, 0], SkillEffect::Targeted),
         kind("meteorite", METEORITE, 21, [12, 0], SkillEffect::Targeted),
         kind("twisting_slash", TWISTING_SLASH, 0, [10, 10], SkillEffect::Area),
-        weapon_skill("falling_slash", FALLING_SLASH, 200, [10, 30]),
-        weapon_skill("death_stab", DEATH_STAB, 230, [10, 10]),
+        weapon_skill("falling_slash", FALLING_SLASH, 200, [10, 30], [9, 0]),
+        weapon_skill("death_stab", DEATH_STAB, 230, [10, 10], [15, 12]),
+        only_for("dark_knight", false, DEFENSE),
+        only_for("dark_wizard", true, RAGEFUL_BLOW),
     ] {
         catalog.insert(skill).expect("distinct skills");
     }
@@ -107,6 +137,8 @@ fn book() -> SkillBook {
         (2, TWISTING_SLASH),
         (3, FALLING_SLASH),
         (4, DEATH_STAB),
+        (5, DEFENSE),
+        (6, RAGEFUL_BLOW),
     ] {
         let place = SkillPlace {
             position,
@@ -147,6 +179,7 @@ fn wizard() -> Attacker {
 const ENERGY_30: Wizardry = Wizardry {
     damage: DamageRange { min: 3, max: 7 },
     rise: 0,
+    bonus: 0,
 };
 
 fn bull_fighter() -> MonsterKind {
@@ -203,6 +236,10 @@ struct Duel {
 impl Duel {
     /// A wizard at (100, 100) and a Bull Fighter at `monster`.
     fn at(monster: Cell, safe: &[Cell]) -> Self {
+        Self::against(bull_fighter(), monster, safe)
+    }
+
+    fn against(kind: MonsterKind, monster: Cell, safe: &[Cell]) -> Self {
         let mut cells = Box::new([0; 65_536]);
         for cell in safe {
             cells[usize::from(cell.y) * 256 + usize::from(cell.x)] = SAFE;
@@ -227,7 +264,7 @@ impl Duel {
             life: None,
             respawn: None,
         };
-        let omitted = world.set_monsters(&[bull_fighter()], &[spawn], &mut Scripted::new([]));
+        let omitted = world.set_monsters(&[kind], &[spawn], &mut Scripted::new([]));
         assert_eq!(omitted, Ok(Vec::new()));
         let player = enter(&mut world, "Caster", cell(100, 100));
         let index = world.monster_sightings(player).first().expect("in view").index;
@@ -251,8 +288,8 @@ impl Duel {
 
     fn cast_paced(
         &mut self,
-        skill: u8,
-        (millis, pace): (u64, Pace),
+        (skill, millis): (u8, u64),
+        pace: &mut dyn SwingPace,
         dice: &mut Scripted,
         facts: &mut Vec<Fact>,
     ) -> Result<CastOutcome, CastRefusal> {
@@ -272,22 +309,21 @@ impl Duel {
             target: self.target,
             now: Duration::from_millis(millis),
         };
-        let judges = AttackJudges {
-            dice,
-            pace: &mut Verdict(pace),
-        };
-        self.world.cast(cast, &caster, judges, facts)
+        self.world.cast(cast, &caster, AttackJudges { dice, pace }, facts)
     }
 
     fn cast(&mut self, skill: u8, dice: &mut Scripted) -> Result<CastOutcome, CastRefusal> {
-        self.cast_paced(skill, (0, Pace::OnTime), dice, &mut Vec::new())
+        self.cast_paced((skill, 0), &mut Verdict(Pace::OnTime), dice, &mut Vec::new())
     }
 
-    /// Refused: nothing rolls, nobody sees anything and the clock is not moved.
+    /// Refused before the attack turn is spent: nothing rolls, nobody sees it and the clock stays.
     fn refused(&mut self, skill: u8, pace: Pace) -> CastRefusal {
         let mut facts = Vec::new();
-        let outcome = self.cast_paced(skill, (0, pace), &mut Scripted::new([]), &mut facts);
+        let pace = &mut Verdict(pace);
+        let swung = self.world.last_swing(self.player);
+        let outcome = self.cast_paced((skill, 0), pace, &mut Scripted::new([]), &mut facts);
         assert!(facts.is_empty(), "nothing is shown: {facts:?}");
+        assert_eq!(self.world.last_swing(self.player), swung);
         outcome.expect_err("the cast landed")
     }
 }
@@ -313,7 +349,10 @@ fn energy_ball_starts_at_six_before_the_defense_and_costs_one_mana() {
     let outcome = duel.cast(ENERGY_BALL, &mut magic_hit(6, 0)).expect("cast");
 
     assert_eq!(outcome.attack.hit, hit_for(0));
-    assert_eq!(outcome.paid, Vitals::new(60, 59, 20));
+    assert_eq!(
+        (outcome.mana, outcome.ag),
+        (Amount::from_units(59), Amount::from_units(20))
+    );
 }
 
 #[test]
@@ -335,7 +374,7 @@ fn fire_ball_rolls_with_its_own_damage_and_cost() {
     let outcome = duel.cast(FIRE_BALL, &mut dice).expect("cast");
 
     assert_eq!(outcome.attack.hit, hit_for(13));
-    assert_eq!(outcome.paid, Vitals::new(60, 57, 20));
+    assert_eq!(outcome.mana, Amount::from_units(57));
 }
 
 #[test]
@@ -356,7 +395,7 @@ fn a_miss_still_costs_the_mana() {
     let outcome = duel.cast(ENERGY_BALL, &mut Scripted::new([(42, 2)])).expect("cast");
 
     assert_eq!(outcome.attack.hit, Hit::Missed);
-    assert_eq!(outcome.paid, Vitals::new(60, 59, 20));
+    assert_eq!(outcome.mana, Amount::from_units(59));
 }
 
 #[test]
@@ -366,7 +405,7 @@ fn the_caster_and_the_observers_see_the_skill_and_the_caster_gets_the_damage() {
     let mut facts = Vec::new();
     let mut dice = Scripted::new([(42, 3), (1, 0), (6, 5), (26, 1)]);
 
-    duel.cast_paced(ENERGY_BALL, (700, Pace::OnTime), &mut dice, &mut facts)
+    duel.cast_paced((ENERGY_BALL, 700), &mut Verdict(Pace::OnTime), &mut dice, &mut facts)
         .expect("cast");
 
     let shown = |to| Fact::SkillCast {
@@ -374,7 +413,7 @@ fn the_caster_and_the_observers_see_the_skill_and_the_caster_gets_the_damage() {
         who: duel.player,
         skill: ENERGY_BALL,
         target: duel.index,
-        landed: true,
+        succeeded: true,
     };
     let result = Fact::AttackResult {
         to: duel.player,
@@ -386,22 +425,12 @@ fn the_caster_and_the_observers_see_the_skill_and_the_caster_gets_the_damage() {
 }
 
 #[test]
-fn a_missed_skill_is_shown_as_not_landed() {
+fn a_missed_skill_is_still_shown_as_successful() {
     let mut duel = Duel::beside();
-    let mut facts = Vec::new();
-    let mut dice = Scripted::new([(42, 2)]);
 
-    duel.cast_paced(ENERGY_BALL, (0, Pace::OnTime), &mut dice, &mut facts)
-        .expect("cast");
+    let shown = echo_of(&mut duel, ENERGY_BALL, Scripted::new([(42, 2)]));
 
-    let shown = Fact::SkillCast {
-        to: duel.player,
-        who: duel.player,
-        skill: ENERGY_BALL,
-        target: duel.index,
-        landed: false,
-    };
-    assert_eq!(facts.first(), Some(&shown));
+    assert_eq!(shown, (ENERGY_BALL, true));
 }
 
 #[test]
@@ -432,13 +461,100 @@ fn an_area_skill_cannot_be_cast_on_one_target() {
 }
 
 #[test]
-fn a_skill_without_enough_mana_is_refused() {
+fn a_cast_without_mana_spends_the_attack_turn_and_nothing_else() {
     let mut duel = Duel::beside();
     duel.vitals = Vitals::new(60, 2, 20);
+    let mut turns = Turns(1);
+    let mut facts = Vec::new();
+
+    let refused = duel.cast_paced((FIRE_BALL, 700), &mut turns, &mut Scripted::new([]), &mut facts);
+    let next = duel.cast_paced((ENERGY_BALL, 700), &mut turns, &mut Scripted::new([]), &mut facts);
+
+    assert_eq!(refused, Err(CastRefusal::Shortage(Shortage::Mana)));
+    assert_eq!(next, Err(CastRefusal::Attack(AttackRefusal::TooFast)));
+    assert_eq!(duel.world.last_swing(duel.player), Some(Duration::from_millis(700)));
+    assert!(facts.is_empty(), "nothing is shown: {facts:?}");
+}
+
+#[test]
+fn a_skill_without_enough_ag_is_refused() {
+    let mut duel = Duel::beside();
+    duel.vitals = Vitals::new(60, 60, 11);
+
+    let refused = duel.cast(DEATH_STAB, &mut Scripted::new([]));
+
+    assert_eq!(refused, Err(CastRefusal::Shortage(Shortage::Ag)));
+}
+
+#[test]
+fn a_cast_under_observation_reports_that_it_came_too_soon() {
+    let mut duel = Duel::beside();
+    let mut dice = Scripted::new([(42, 2)]);
+
+    let outcome = duel
+        .cast_paced((ENERGY_BALL, 0), &mut Verdict(Pace::Excess), &mut dice, &mut Vec::new())
+        .expect("cast");
+
+    assert_eq!(outcome.attack.pace, Pace::Excess);
+}
+
+#[test]
+fn a_skill_of_another_class_is_refused() {
+    let mut duel = Duel::beside();
+    assert_eq!(duel.refused(DEFENSE, Pace::OnTime), CastRefusal::WrongClass);
+}
+
+#[test]
+fn a_skill_of_the_evolved_class_is_refused_before_evolving() {
+    let mut duel = Duel::beside();
+    assert_eq!(duel.refused(RAGEFUL_BLOW, Pace::OnTime), CastRefusal::WrongClass);
+}
+
+#[test]
+fn a_dead_monster_wins_over_an_unknown_skill() {
+    let mut duel = Duel::beside();
+    kill(&mut duel);
     assert_eq!(
-        duel.refused(FIRE_BALL, Pace::OnTime),
-        CastRefusal::Shortage(Shortage::Mana)
+        duel.refused(METEORITE, Pace::OnTime),
+        CastRefusal::Attack(AttackRefusal::TargetDead)
     );
+}
+
+#[test]
+fn damage_that_cannot_be_rolled_is_refused_before_the_attack_turn() {
+    let mut duel = Duel::beside();
+    duel.attacker.damage.left = DamageRange { min: 5, max: 4 };
+
+    let refusal = duel.refused(ENERGY_BALL, Pace::OnTime);
+
+    assert!(
+        matches!(refusal, CastRefusal::Attack(AttackRefusal::InvalidDamage(_))),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn a_monster_the_caster_does_not_see_cannot_be_cast_on() {
+    let mut duel = Duel::beside();
+    duel.player = enter(&mut duel.world, "Far", cell(140, 100));
+    assert_eq!(
+        duel.refused(ENERGY_BALL, Pace::OnTime),
+        CastRefusal::Attack(AttackRefusal::OutOfView)
+    );
+}
+
+#[test]
+fn a_cast_never_lands_on_the_next_life() {
+    let mut duel = Duel::beside();
+    kill(&mut duel);
+    let mut facts = Vec::new();
+    duel.world
+        .advance(Duration::from_secs(12), &mut Scripted::new([]), &mut facts);
+    assert_eq!(duel.world.monster_sightings(duel.player).len(), 1, "reborn");
+
+    let refusal = duel.cast(ENERGY_BALL, &mut Scripted::new([]));
+
+    assert_eq!(refusal, Err(CastRefusal::Attack(AttackRefusal::TargetDead)));
 }
 
 #[test]
@@ -448,23 +564,6 @@ fn a_dead_caster_is_refused() {
     assert_eq!(
         duel.refused(ENERGY_BALL, Pace::OnTime),
         CastRefusal::Attack(AttackRefusal::AttackerDead)
-    );
-}
-
-#[test]
-fn a_dead_monster_is_refused() {
-    let mut duel = Duel::beside();
-    duel.wizardry = Some(Wizardry {
-        damage: DamageRange { min: 200, max: 200 },
-        rise: 0,
-    });
-    // From 203 to 204.
-    let mut dice = Scripted::new([(42, 3), (1, 0), (2, 0), (26, 1)]);
-    duel.cast(ENERGY_BALL, &mut dice).expect("the killing cast");
-
-    assert_eq!(
-        duel.refused(ENERGY_BALL, Pace::OnTime),
-        CastRefusal::Attack(AttackRefusal::TargetDead)
     );
 }
 
@@ -508,6 +607,10 @@ fn a_weapon_skill_scales_the_damage_after_defense() {
     let outcome = swordsman(50).cast(DEATH_STAB, &mut weapon_hit()).expect("cast");
 
     assert_eq!(outcome.attack.hit, hit_for(235));
+    assert_eq!(
+        (outcome.mana, outcome.ag),
+        (Amount::from_units(45), Amount::from_units(8))
+    );
 }
 
 #[test]
@@ -529,4 +632,148 @@ fn a_magic_gladiator_gains_less_from_energy() {
 
     // 200 + 60 / 30 = 202 percent.
     assert_eq!(outcome.attack.hit, hit_for(202));
+}
+
+/// Leaves the monster dead with one huge Energy Ball; the clock of the caster stays where it moved.
+fn kill(duel: &mut Duel) {
+    let wizardry = duel.wizardry;
+    duel.wizardry = Some(Wizardry {
+        damage: DamageRange { min: 200, max: 200 },
+        rise: 0,
+        bonus: 0,
+    });
+    // From 203 to 204.
+    let mut dice = Scripted::new([(42, 3), (1, 0), (2, 0), (26, 1)]);
+    duel.cast(ENERGY_BALL, &mut dice).expect("the killing cast");
+    duel.wizardry = wizardry;
+}
+
+/// The skill and the success bit the caster is shown.
+fn echo_of(duel: &mut Duel, skill: u8, mut dice: Scripted) -> (u8, bool) {
+    let mut facts = Vec::new();
+    duel.cast_paced((skill, 0), &mut Verdict(Pace::OnTime), &mut dice, &mut facts)
+        .expect("cast");
+    let Some(&Fact::SkillCast { skill, succeeded, .. }) = facts.first() else {
+        panic!("no skill shown: {facts:?}");
+    };
+    (skill, succeeded)
+}
+
+#[test]
+fn the_flat_magic_bonus_is_added_after_the_defense() {
+    let mut duel = Duel::beside();
+    duel.wizardry = Some(Wizardry { bonus: 10, ..ENERGY_30 });
+    let mut dice = Scripted::new([(42, 3), (1, 0), (6, 5), (26, 1)]);
+
+    let outcome = duel.cast(ENERGY_BALL, &mut dice).expect("cast");
+
+    assert_eq!(outcome.attack.hit, hit_for(15));
+}
+
+/// The Crystal Sword turns one attack in twenty into ice, before the accuracy roll.
+fn sword_and_hit(roll: u32) -> Scripted {
+    Scripted::new([(20, roll), (42, 3), (1, 0), (1, 0), (26, 1)])
+}
+
+#[test]
+fn a_crystal_sword_turns_a_weapon_skill_into_an_unscaled_ice_blow() {
+    let mut duel = swordsman(60);
+    duel.wizardry = None;
+    duel.attacker.substitutions.crystal_sword = true;
+    let mut facts = Vec::new();
+
+    let outcome = duel
+        .cast_paced(
+            (FALLING_SLASH, 0),
+            &mut Verdict(Pace::OnTime),
+            &mut sword_and_hit(0),
+            &mut facts,
+        )
+        .expect("cast");
+
+    assert_eq!(outcome.attack.hit, hit_for(100));
+    // The requested skill is the one paid.
+    assert_eq!(outcome.mana, Amount::from_units(51));
+    assert!(
+        matches!(facts.first(), Some(&Fact::SkillCast { skill: ICE, .. })),
+        "{facts:?}"
+    );
+}
+
+#[test]
+fn a_crystal_sword_that_does_not_trigger_leaves_the_skill_as_asked() {
+    let mut duel = swordsman(60);
+    duel.wizardry = None;
+    duel.attacker.substitutions.crystal_sword = true;
+
+    let outcome = duel.cast(FALLING_SLASH, &mut sword_and_hit(1)).expect("cast");
+
+    assert_eq!(outcome.attack.hit, hit_for(206));
+}
+
+/// A wizard whose poison and ice skills roll from 15 to 25.
+fn enchanted(duel: &mut Duel) {
+    let range = DamageRange { min: 15, max: 25 };
+    duel.attacker.spellcasting = Some(Spellcasting {
+        poison: range,
+        ice: range,
+        bonus: 0,
+    });
+}
+
+#[test]
+fn a_transformation_ring_turns_a_magic_skill_into_poison() {
+    let mut duel = Duel::beside();
+    enchanted(&mut duel);
+    duel.attacker.substitutions.transformation_eight = true;
+    let dice = Scripted::new([(42, 3), (1, 0), (11, 10), (26, 1)]);
+
+    let shown = echo_of(&mut duel, ENERGY_BALL, dice);
+
+    assert_eq!(shown, (POISON, true));
+}
+
+#[test]
+fn a_crystal_sword_takes_over_from_the_ring() {
+    let mut duel = Duel::beside();
+    enchanted(&mut duel);
+    duel.attacker.substitutions = Substitutions {
+        transformation_eight: true,
+        crystal_sword: true,
+    };
+    let dice = Scripted::new([(20, 0), (42, 3), (1, 0), (11, 10), (26, 1)]);
+
+    let shown = echo_of(&mut duel, ENERGY_BALL, dice);
+
+    assert_eq!(shown, (ICE, true));
+}
+
+#[test]
+fn a_resisted_replacement_is_shown_as_unsuccessful() {
+    let kind = MonsterKind {
+        resistances: [3, 0, 0, 0],
+        ..bull_fighter()
+    };
+    let mut duel = Duel::against(kind, cell(101, 100), &[]);
+    duel.attacker.substitutions.crystal_sword = true;
+    enchanted(&mut duel);
+    // The ice resistance of three stops it on any roll of four but zero.
+    let dice = Scripted::new([(20, 0), (4, 1), (42, 2)]);
+
+    let shown = echo_of(&mut duel, ENERGY_BALL, dice);
+
+    assert_eq!(shown, (ICE, false));
+}
+
+#[test]
+fn a_monster_can_be_frozen_again_while_ice_does_not_last() {
+    let mut duel = Duel::beside();
+    enchanted(&mut duel);
+    duel.attacker.substitutions.crystal_sword = true;
+    let dice = || Scripted::new([(20, 0), (42, 2)]);
+
+    let first = echo_of(&mut duel, ENERGY_BALL, dice());
+    let second = echo_of(&mut duel, ENERGY_BALL, dice());
+
+    assert_eq!((first, second), ((ICE, true), (ICE, true)));
 }

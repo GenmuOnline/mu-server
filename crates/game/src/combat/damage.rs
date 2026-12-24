@@ -225,12 +225,16 @@ impl Attacker {
     }
 
     /// Refuses a skill range that cannot be rolled or would not fit.
-    pub(super) fn check_magic(&self, range: DamageRange) -> Result<(), DamageError> {
+    pub(super) fn check_magic(&self, range: DamageRange, bonus: u32) -> Result<(), DamageError> {
         range.check(DamageSource::Skill)?;
         let max = u64::from(range.max);
-        let extra = max * EXCELLENT_PERCENT.unsigned_abs() / 100;
+        let extra = if self.damage.excellent_rate > 0 {
+            max * EXCELLENT_PERCENT.unsigned_abs() / 100
+        } else {
+            0
+        };
         self.damage
-            .check_boosted(max + extra + u64::from(self.damage.bonus))
+            .check_boosted(max + extra + u64::from(self.damage.bonus) + u64::from(bonus))
             .map(|_| ())
     }
 }

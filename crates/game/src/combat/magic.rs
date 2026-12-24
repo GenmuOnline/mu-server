@@ -9,6 +9,8 @@ pub struct Wizardry {
     pub damage: DamageRange,
     /// Percentage the item in the right hand adds to each end.
     pub rise: u32,
+    /// Flat magic damage from drinks and effects, added after defense.
+    pub bonus: u32,
 }
 
 impl Wizardry {

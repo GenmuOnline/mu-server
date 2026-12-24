@@ -134,29 +134,39 @@ pub fn resolve_hit(attacker: &Attacker, defender: Defender, dice: &mut dyn Dice)
 /// What a cast skill hits with.
 #[derive(Clone, Copy)]
 pub(crate) enum SkillForce {
-    /// The magic damage range of the skill.
-    Magic(DamageRange),
+    /// The magic damage range of the skill and the flat bonus added after defense.
+    Magic(DamageRange, u32),
     /// The hands, scaled after defense.
     Hands { percent: u32 },
 }
 
-/// The blow of a cast skill.
+impl Attacker {
+    /// Refuses a skill whose damage cannot be rolled, before anything is spent or drawn.
+    pub(crate) fn check_skill(&self, force: SkillForce) -> Result<(), DamageError> {
+        self.check_damage()?;
+        match force {
+            SkillForce::Magic(range, bonus) => self.check_magic(range, bonus),
+            SkillForce::Hands { percent } => self.check_scaled(percent),
+        }
+    }
+}
+
+/// The blow of a cast skill, or of the skill the equipment turns it into.
 pub(crate) fn resolve_skill_hit(
     attacker: &Attacker,
     force: SkillForce,
     defender: Defender,
     dice: &mut dyn Dice,
 ) -> Result<AttackOutcome, DamageError> {
-    attacker.check_damage()?;
-    let (magic, percent) = match force {
-        SkillForce::Magic(range) => {
-            attacker.check_magic(range)?;
-            (Some((range, 0)), 100)
-        }
-        SkillForce::Hands { percent } => {
-            attacker.check_scaled(percent)?;
-            (None, percent)
-        }
+    attacker.check_skill(force)?;
+    // Equipment rolls before accuracy, as on a swing, and takes the whole blow over.
+    let (spell, ailment) = attacker
+        .substitutions
+        .roll(defender.resistances, defender.running, dice);
+    let (magic, percent) = match (spell, force) {
+        (Some(_), _) => (attacker.substituted(spell), 100),
+        (None, SkillForce::Magic(range, bonus)) => (Some((range, bonus)), 100),
+        (None, SkillForce::Hands { percent }) => (None, percent),
     };
     let landing = Landing {
         magic,
@@ -165,7 +175,11 @@ pub(crate) fn resolve_skill_hit(
         defense: defender.defense,
         reduced: false,
     };
-    let unresolved = AttackOutcome::missed(attacker);
+    let unresolved = AttackOutcome {
+        spell,
+        ailment,
+        ..AttackOutcome::missed(attacker)
+    };
     strike(attacker, defender.evasion, landing, unresolved, dice)
 }
 

@@ -87,8 +87,8 @@ pub enum Fact {
         skill: u8,
         /// Object number of the target.
         target: u16,
-        /// Whether it connected.
-        landed: bool,
+        /// Off only when a resistance or a running state stopped its effect; a miss leaves it on.
+        succeeded: bool,
     },
     /// The outcome of the recipient's own swing on a monster that survived it.
     AttackResult {
