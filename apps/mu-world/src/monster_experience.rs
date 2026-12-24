@@ -1,7 +1,6 @@
 //! The world's rule for the base experience of a monster death.
 
 use std::num::NonZeroU32;
-use std::path::Path;
 use std::time::Duration;
 
 use game::{Dice, ExperienceProposal, ExperienceShare, PlayerId};
@@ -59,11 +58,10 @@ pub(crate) enum EvaluationError {
 
 impl MonsterExperienceRule {
     pub(crate) fn load(
-        generation: &Path,
+        scripts: &Scripts,
         budget: &MonsterExperienceLimits,
         classes: Vec<String>,
     ) -> Result<Self, LoadError> {
-        let scripts = Scripts::of(generation);
         let path = scripts.module(MODULE);
         let name = content::diagnostic_path(&path);
         let source = scripts

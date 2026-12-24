@@ -1,3 +1,4 @@
+use crate::vault_fee::VaultFees;
 use game::VaultFee;
 use game::VaultTransferError;
 use game::inventory::{Grid, Inventory, Size};
@@ -66,21 +67,24 @@ impl PlayingService {
         player_index: u16,
         request: MoveItem,
     ) -> Flow {
+        // Taken before the first wait: the withdrawal pays what the rules then in force say.
+        let revision = self.published.current();
         // Wear is saved before the rows are read and stays frozen until the transfer ends.
         let Some(_hold) = presence.hold_wear().await else {
             return rejected_move();
         };
-        self.held_vault_transfer(presence, playing, player_index, request).await
+        let quoting = (player_index, &revision.vault_fees);
+        self.held_vault_transfer(presence, playing, quoting, request).await
     }
 
     async fn held_vault_transfer(
         &self,
         presence: &PresenceSession,
         playing: &Playing,
-        player_index: u16,
+        quoting: (u16, &VaultFees),
         request: MoveItem,
     ) -> Flow {
-        let prepared = match self.prepare_vault_item(presence, playing, player_index, &request).await {
+        let prepared = match self.prepare_vault_item(presence, playing, quoting, &request).await {
             Ok(prepared) => prepared,
             Err(flow) => return flow,
         };
@@ -144,7 +148,7 @@ impl PlayingService {
         &self,
         presence: &PresenceSession,
         playing: &Playing,
-        player_index: u16,
+        (player_index, fees): (u16, &VaultFees),
         request: &MoveItem,
     ) -> Result<PreparedVaultItem, Flow> {
         let Ok(live) = presence.vault_action_guard().await else {
@@ -188,7 +192,7 @@ impl PlayingService {
             return Err(rejected_move());
         };
         let (balances, fee, fee_source) = self
-            .quote_item_change(playing.inventory.live.level(), &snapshot, withdrawing)
+            .quote_item_change((playing.inventory.live.level(), fees), &snapshot, withdrawing)
             .await?;
         let operation_id = self.query(self.database.new_operation_id()).await?;
         Ok(PreparedVaultItem {
@@ -206,13 +210,12 @@ impl PlayingService {
 
     async fn quote_item_change(
         &self,
-        level: u16,
+        (level, fees): (u16, &VaultFees),
         snapshot: &storage::VaultOperationSnapshot,
         withdrawing: bool,
     ) -> Result<(VaultBalanceChange, u32, Option<VaultFeeSource>), Flow> {
         let fee = if withdrawing {
-            self.vault_fees
-                .quote(level, snapshot.has_pin, VaultWithdrawalKind::Item)
+            fees.quote(level, snapshot.has_pin, VaultWithdrawalKind::Item)
                 .await
                 .ok_or_else(rejected_move)?
         } else {

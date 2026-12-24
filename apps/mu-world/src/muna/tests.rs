@@ -3,6 +3,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::luau_module::Scripts;
 use content::{ClassData, Generation, MunaLimits, MunaModule, MunaSettings, load_for_world};
 use game::items::OptionKind;
 
@@ -10,7 +11,7 @@ use super::{ModuleProblem, MunaError};
 use crate::luau_module::SourceError;
 
 fn prepare(folder: &Path, base: &Generation, settings: &MunaSettings) -> Result<Vec<ClassData>, String> {
-    let classes = super::prepare(folder, base, settings).and_then(super::Prepared::in_time);
+    let classes = super::prepare(&Scripts::of(folder), base, settings).and_then(super::Prepared::in_time);
     classes.map_err(|error| error.to_string())
 }
 
@@ -246,7 +247,7 @@ fn a_modules_own_message_never_names_a_limit() {
 }
 
 fn typed_problem(modules: &Modules, settings: &MunaSettings) -> ModuleProblem {
-    let error = super::prepare(&modules.0, &base(), settings).expect_err("a rejected module");
+    let error = super::prepare(&Scripts::of(&modules.0), &base(), settings).expect_err("a rejected module");
     match error {
         MunaError::Module { problem, .. } => *problem,
         other => panic!("not about a module: {other}"),
@@ -349,7 +350,7 @@ fn the_host_checks_count_against_the_preparation_deadline() {
     let modules = Modules::new(&[("welcome", FESTIVAL)]);
     let mut limited = settings(&["welcome"]);
     limited.limits.timeout_ms = NonZeroU64::new(1_000).expect("positive");
-    let prepared = super::prepare(&modules.0, &base(), &limited).expect("in time");
+    let prepared = super::prepare(&Scripts::of(&modules.0), &base(), &limited).expect("in time");
     std::thread::sleep(std::time::Duration::from_millis(1_000));
     let error = prepared.in_time().expect_err("the checks ended late").to_string();
     assert!(error.contains("world-settings.toml: time limit exceeded"), "{error}");

@@ -6,6 +6,7 @@ use storage::AccountRole;
 
 pub(super) const MOVE_PERMISSION: &str = "player.move";
 
+#[derive(Clone)]
 pub(super) struct Roles {
     moderator: bool,
     game_master: bool,
@@ -40,6 +41,12 @@ impl Roles {
         let source =
             fs::read_to_string(path).map_err(|error| format!("{}: {error}", content::diagnostic_path(path)))?;
         Self::parse(&source).map_err(|error| format!("{}: {error}", content::diagnostic_path(path)))
+    }
+
+    /// The bytes of a permissions file that parses.
+    pub(super) fn checked_file(path: &Path) -> Result<Vec<u8>, String> {
+        Self::load(path)?;
+        fs::read(path).map_err(|error| format!("{}: {error}", content::diagnostic_path(path)))
     }
 
     pub(super) fn may_move(&self, grants: &[AccountRole]) -> bool {

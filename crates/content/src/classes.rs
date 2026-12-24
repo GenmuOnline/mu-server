@@ -6,6 +6,7 @@ use game::{Cell, ClassCombat, ClassKey, CombatRules, MapNumber, MapRules};
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::Reader;
 use crate::{ContentError, Source};
 
 mod combat;
@@ -159,8 +160,8 @@ pub(crate) struct ClassContent {
 }
 
 impl ClassContent {
-    pub(crate) fn load(content: &Path) -> Result<Self, ContentError> {
-        let source = Source::open(content.join("classes.toml"))?;
+    pub(crate) fn load(files: &mut Reader, content: &Path) -> Result<Self, ContentError> {
+        let source = files.open(content.join("classes.toml"))?;
         let file = source.parse()?;
         Ok(Self { source, file })
     }

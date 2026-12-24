@@ -1,0 +1,448 @@
+//! What the operator and the players see of a `reload`.
+
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
+
+use protocol::Packet;
+use sqlx::PgPool;
+
+use crate::characters::Generation;
+use crate::login::{log_text, start};
+use crate::program::{Running, type_into, wait_for_exit};
+use crate::support::{Client, PASSWORD, WAIT, account};
+use crate::world::{OPEN_CELL, Player, seed};
+
+const WELCOME: &str = include_str!("../../../../generations/season-1/scripts/welcome.luau");
+const MUNA: &str = include_str!("../../../../config/muna.example.toml");
+const UNCHANGED: &str = "the file is good; the reward rates did not change";
+const REPACK: &str = "previous_xp=1000.0 previous_common_chance=0.42857142857142855 previous_zen=2500.0";
+
+/// Every line `mu-world` answers from now on.
+pub(super) fn answers_of(running: &mut Running) -> Receiver<String> {
+    let stdout = running.child.stdout.take().expect("piped stdout");
+    let (sender, answers) = channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let _ = sender.send(line);
+        }
+    });
+    answers
+}
+
+/// A running world whose generation and settings the test can edit.
+struct World {
+    running: Running,
+    answers: Receiver<String>,
+    generation: Generation,
+    settings: PathBuf,
+}
+
+impl World {
+    async fn start(pool: &PgPool, label: &str, settings: &str) -> Self {
+        Self::amended(pool, label, settings, |config| config).await
+    }
+
+    async fn amended(pool: &PgPool, label: &str, settings: &str, amend: impl FnOnce(String) -> String) -> Self {
+        let generation = Generation::copy(label);
+        generation.add_module("welcome", WELCOME);
+        generation.write("world.toml", settings);
+        let path = generation.path().join("world.toml");
+        let line = format!("[world]\ncontent_settings = '{}'\n", path.display());
+        let mut running = start(pool, label, "[log]\ndirectory = \"logs\"", |config| {
+            amend(generation.apply(config).replace("[world]\n", &line))
+        })
+        .await;
+        let answers = answers_of(&mut running);
+        Self {
+            running,
+            answers,
+            generation,
+            settings: path,
+        }
+    }
+
+    fn type_line(&mut self, line: &str) {
+        type_into(&mut self.running, &format!("{line}\n"));
+    }
+
+    fn answer(&self) -> String {
+        self.answers.recv_timeout(WAIT).expect("an answer from mu-world")
+    }
+
+    fn reload(&mut self) -> String {
+        self.type_line("reload");
+        self.answer()
+    }
+
+    fn edit(&self, file: &str, from: &str, to: &str) {
+        let path = self.generation.path().join(file);
+        let text = fs::read_to_string(&path).expect("read a file of the world");
+        assert!(text.contains(from), "{file} lacks {from:?}");
+        fs::write(path, text.replacen(from, to, 1)).expect("edit a file of the world");
+    }
+
+    fn set_experience(&self, rate: &str) {
+        let settings = fs::read_to_string(&self.settings).expect("the settings");
+        let kept = settings.split("\n[rewards.experience]").next().unwrap_or_default();
+        fs::write(
+            &self.settings,
+            format!("{kept}\n[rewards.experience]\nmonster_multiplier = {rate}\n"),
+        )
+        .expect("the settings");
+    }
+
+    fn edit_config(&self, from: &str, to: &str) {
+        let path = self.running.scratch.join("mu-world.toml");
+        let text = fs::read_to_string(&path).expect("read the configuration");
+        assert!(text.contains(from), "the configuration lacks {from:?}");
+        fs::write(path, text.replacen(from, to, 1)).expect("edit the configuration");
+    }
+
+    fn quit(self) -> Vec<String> {
+        self.quit_and_read_log().0
+    }
+
+    /// The log file is written in the background, so it is only complete once the world has stopped.
+    fn quit_and_read_log(mut self) -> (Vec<String>, String) {
+        self.type_line("quit");
+        assert!(wait_for_exit(&mut self.running).success());
+        let log = log_text(&self.running);
+        (self.answers.iter().collect(), log)
+    }
+}
+
+/// `turn` and `now_ms` depend on when the order arrived; every other field is fixed.
+fn assert_applied(answer: &str, headline: &str, values: &str) {
+    let expected = format!("{headline} {values} world=0 turn=");
+    let rest = answer
+        .strip_prefix(&expected)
+        .unwrap_or_else(|| panic!("{answer}\nexpected {expected}"));
+    let (turn, now) = rest.split_once(" now_ms=").expect("the time of the turn");
+    assert!(turn.parse::<u64>().is_ok_and(|turn| turn > 0), "{answer}");
+    assert!(now.parse::<u64>().is_ok(), "{answer}");
+}
+
+#[sqlx::test]
+async fn reload_with_arguments_shows_its_usage_and_reads_nothing(pool: PgPool) {
+    let mut world = World::start(&pool, "reload-usage", "").await;
+    fs::write(&world.settings, "not toml").expect("break the settings");
+    world.type_line("reload ahora");
+
+    assert_eq!(world.answer(), "usage: reload");
+    let (_, log) = world.quit_and_read_log();
+    assert!(!log.contains("reload refused"), "{log}");
+}
+
+#[sqlx::test]
+async fn new_rates_apply_without_cutting_or_telling_the_players(pool: PgPool) {
+    seed(&pool, "Playing", "Knight", OPEN_CELL).await;
+    let mut world = World::start(&pool, "reload-rates", "").await;
+    let mut player = Player::login(&world.running, "Playing", false).await;
+    player.enter("Knight", OPEN_CELL).await;
+
+    world.set_experience("5.0");
+    let answer = world.reload();
+
+    let values = format!("{REPACK} applied_xp=5.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0");
+    assert_applied(&answer, "reward rates applied", &values);
+    player.client.expect_silence(Duration::from_millis(300)).await;
+    player.step_east(OPEN_CELL, false).await;
+    player
+        .sees_move(player.key, [OPEN_CELL[0] + 1, OPEN_CELL[1]], 0x70)
+        .await;
+    let (_, log) = world.quit_and_read_log();
+    assert_eq!(log.matches("reward rates applied").count(), 1, "{log}");
+    assert!(log.contains(r#""applied_xp":"5.0""#), "{log}");
+}
+
+#[sqlx::test]
+async fn a_second_reload_without_edits_changes_nothing(pool: PgPool) {
+    let mut world = World::start(&pool, "reload-equal", "").await;
+    assert_eq!(world.reload(), UNCHANGED);
+
+    world.set_experience("1000.0");
+    assert_eq!(world.reload(), UNCHANGED);
+    let (unread, log) = world.quit_and_read_log();
+    assert_eq!(log.matches(UNCHANGED).count(), 2, "{log}");
+    assert_eq!(unread, Vec::<String>::new());
+}
+
+#[sqlx::test]
+async fn a_setting_that_needs_a_restart_is_listed_next_to_what_was_applied(pool: PgPool) {
+    let mut world = World::start(&pool, "reload-restart", "").await;
+    world.set_experience("5.0");
+    world.edit_config("[client]", "[limits]\nconnections_per_address = 3\n\n[client]");
+
+    assert!(world.reload().starts_with("reward rates applied "));
+    assert_eq!(world.answer(), "restart to apply: limits");
+    assert_eq!(world.reload(), UNCHANGED);
+    assert_eq!(world.answer(), "restart to apply: limits");
+    let (_, log) = world.quit_and_read_log();
+    assert_eq!(log.matches(r#""restart_to_apply":"limits""#).count(), 2, "{log}");
+}
+
+#[sqlx::test]
+async fn an_invalid_file_or_module_keeps_everything_in_force(pool: PgPool) {
+    let settings = MUNA.replace("modules = []", "modules = ['welcome']");
+    let mut world = World::start(&pool, "reload-invalid", &settings).await;
+    world.set_experience("-1.0");
+    let refused = world.reload();
+    assert!(
+        refused.starts_with("reload refused: ") && refused.contains("world.toml:"),
+        "{refused}"
+    );
+
+    world.set_experience("2.0");
+    world.generation.add_module("welcome", "this is not Luau");
+    let refused = world.reload();
+    assert!(
+        refused.starts_with("reload refused: ") && refused.contains("welcome.luau"),
+        "{refused}"
+    );
+
+    world.generation.add_module("welcome", WELCOME);
+    let answer = world.reload();
+    let values = format!("{REPACK} applied_xp=2.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0");
+    assert_applied(&answer, "reward rates applied", &values);
+    let (_, log) = world.quit_and_read_log();
+    assert_eq!(log.matches("reload refused").count(), 2, "{log}");
+}
+
+#[sqlx::test]
+async fn an_edited_module_applies_the_rules_and_keeps_the_rates(pool: PgPool) {
+    let settings = MUNA.replace("modules = []", "modules = ['welcome']");
+    let mut world = World::start(&pool, "reload-rules", &settings).await;
+    world.generation.add_module("welcome", &format!("{WELCOME}-- edited\n"));
+
+    let values = format!("{REPACK} applied_xp=1000.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0");
+    assert_applied(&world.reload(), "MUna rules applied", &values);
+
+    world.generation.add_module("welcome", WELCOME);
+    world.set_experience("5.0");
+    let values = format!("{REPACK} applied_xp=5.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0");
+    assert_applied(&world.reload(), "reward rates and MUna rules applied", &values);
+}
+
+#[sqlx::test]
+async fn an_edited_experience_rule_applies_and_a_broken_one_is_refused(pool: PgPool) {
+    let mut world = World::start(&pool, "reload-experience", "").await;
+    let file = "scripts/monster_experience.luau";
+    let rule = fs::read_to_string(world.generation.path().join(file)).expect("the experience rule");
+    world.generation.write(file, "this is not Luau");
+    let refused = world.reload();
+    assert!(
+        refused.starts_with("reload refused: monster experience: ") && refused.contains("monster_experience.luau"),
+        "{refused}"
+    );
+
+    world.generation.write(file, &format!("{rule}-- edited\n"));
+    let values = format!("{REPACK} applied_xp=1000.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0");
+    assert_applied(&world.reload(), "MUna rules applied", &values);
+}
+
+#[sqlx::test]
+async fn a_new_module_list_grants_its_kit_to_later_characters(pool: PgPool) {
+    account(&pool, "Before").await;
+    account(&pool, "After").await;
+    let mut world = World::start(&pool, "reload-kits", MUNA).await;
+    create_dark_lord(&world.running, "Before").await;
+
+    world.edit("world.toml", "modules = []", "modules = ['welcome']");
+    assert!(world.reload().starts_with("MUna rules applied "));
+    create_dark_lord(&world.running, "After").await;
+
+    let rings: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT c.name, count(*) FROM items i JOIN characters c ON c.id = i.character_id \
+         WHERE i.definition LIKE 'ring_of_warrior%' GROUP BY c.name",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("the rings");
+    assert_eq!(rings, [("After".to_owned(), 2)]);
+}
+
+#[sqlx::test]
+async fn another_game_profile_waits_for_a_restart_with_everything_else(pool: PgPool) {
+    let mut world = World::start(&pool, "reload-profile", "").await;
+    let profiles = world.generation.path().join("profiles");
+    fs::copy(profiles.join("repack-1.02i.toml"), profiles.join("other.toml")).expect("a second profile");
+    world.edit(
+        "profiles/other.toml",
+        "monster_multiplier = 1000.0",
+        "monster_multiplier = 3.0",
+    );
+    world.edit_config("game_profile = \"repack-1.02i\"", "game_profile = \"other\"");
+
+    assert_eq!(world.reload(), UNCHANGED);
+    assert_eq!(world.answer(), "restart to apply: world.game_profile");
+}
+
+#[sqlx::test]
+async fn adding_muna_or_changing_how_vaults_charge_keeps_the_rates_too(pool: PgPool) {
+    let mut world = World::start(&pool, "reload-modality", "").await;
+    world.set_experience("2.0");
+    let base = fs::read_to_string(&world.settings).expect("the settings");
+    let muna = MUNA.replace("modules = []", "modules = ['welcome']");
+    fs::write(&world.settings, format!("{base}\n{muna}")).expect("add MUna");
+
+    assert_eq!(world.reload(), UNCHANGED);
+    assert_eq!(world.answer(), "restart to apply: generation");
+
+    fs::write(&world.settings, base).expect("remove MUna");
+    world.edit_config("[client]", "[vaults]\nwithdrawal_fee_zen = 1\n\n[client]");
+    assert_eq!(world.reload(), UNCHANGED);
+    assert_eq!(world.answer(), "restart to apply: vaults");
+}
+
+#[sqlx::test]
+async fn an_edited_shop_or_catalog_only_asks_for_a_restart(pool: PgPool) {
+    let mut world = World::start(&pool, "reload-shop", "").await;
+    world.edit("content/items.toml", "\n", "\n# edited\n");
+
+    assert_eq!(world.reload(), UNCHANGED);
+    assert_eq!(world.answer(), "restart to apply: generation");
+}
+
+#[sqlx::test]
+async fn a_piped_reload_is_refused_while_another_is_pending(pool: PgPool) {
+    let mut world = slow_world(&pool, "reload-piped").await;
+    account(&pool, "Nora").await;
+    type_into(&mut world.running, "reload\nvip status Nora\nreload\n");
+
+    assert_eq!(world.answer(), "reload refused: a reload is already pending");
+    let mut rest = world.answer();
+    while !rest.starts_with("reload refused: ") {
+        rest = world.answer();
+    }
+    assert!(rest.contains("welcome"), "{rest}");
+    let (_, log) = world.quit_and_read_log();
+    assert_eq!(log.matches("a reload is already pending").count(), 1, "{log}");
+}
+
+#[sqlx::test]
+async fn a_countdown_cancels_the_pending_reload_and_refuses_new_ones(pool: PgPool) {
+    let mut world = slow_world(&pool, "reload-countdown").await;
+    type_into(&mut world.running, "reload\nshutdown 30\nreload\n");
+
+    assert_eq!(world.answer(), "reload refused: the world is shutting down");
+    assert_eq!(world.answer(), "stopping in 30 s");
+    assert_eq!(world.answer(), "reload refused: the world is shutting down");
+    assert_eq!(world.quit(), Vec::<String>::new());
+}
+
+#[sqlx::test]
+async fn a_countdown_that_is_too_long_leaves_the_reload_running(pool: PgPool) {
+    let mut world = slow_world(&pool, "reload-too-long").await;
+    type_into(&mut world.running, "reload\nshutdown 999999\n");
+
+    assert!(world.answer().contains("shutdown.longest_countdown_seconds"));
+    let finished = world.answer();
+    assert!(
+        finished.starts_with("reload refused: ") && finished.contains("welcome"),
+        "{finished}"
+    );
+}
+
+#[sqlx::test]
+async fn quitting_stops_without_answering_the_pending_reload(pool: PgPool) {
+    let mut world = slow_world(&pool, "reload-quit").await;
+    world.type_line("reload");
+
+    assert_eq!(world.quit(), Vec::<String>::new());
+}
+
+/// A module that never ends keeps the reading busy for its whole budget.
+async fn slow_world(pool: &PgPool, label: &str) -> World {
+    let settings = MUNA
+        .replace("modules = []", "modules = ['welcome']")
+        .replace("timeout_ms = 500", "timeout_ms = 3000");
+    let world = World::start(pool, label, &settings).await;
+    world.generation.add_module("welcome", "while true do end");
+    world
+}
+
+async fn create_dark_lord(running: &Running, account: &str) {
+    let mut client = Client::connect(running.address, false).await;
+    client.receive().await;
+    client.login(account, PASSWORD, b"10209", true).await;
+    client.expect_login_result(1).await;
+    let mut body = [0; 12];
+    body[0] = 1;
+    body[1..1 + account.len()].copy_from_slice(account.as_bytes());
+    body[11] = 4 << 4;
+    client
+        .send(protocol::Packet::short(0xf3, &body).expect("a creation request"))
+        .await;
+    let reply = client.receive().await;
+    assert_eq!(&reply.as_bytes()[2..5], &[0xf3, 1, 1]);
+}
+
+const CLOSED: &str = "MUna.on_command('move', function(_, command) return command:deny('Closed.') end)";
+
+async fn wait_for_place(pool: &PgPool, map: i16, zen: i64) {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let saved: (i16, i64) = sqlx::query_as("SELECT map_number, zen FROM characters WHERE name='Knight'")
+                .fetch_one(pool)
+                .await
+                .expect("the character");
+            if saved == (map, zen) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the character was moved and charged");
+}
+
+async fn say(player: &mut Player, text: &str) {
+    let body = format!("Knight\0\0\0\0{text}\0");
+    player.client.send(Packet::short(0x00, body.as_bytes()).unwrap()).await;
+}
+
+#[sqlx::test]
+async fn a_new_move_filter_rules_the_next_travel_of_the_same_session(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("UPDATE characters SET level=50, zen=10000 WHERE name='Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let generation = Generation::copy("reload-move");
+    generation.add_module(
+        "move",
+        include_str!("../../../../generations/season-1/scripts/move.luau"),
+    );
+    let script = generation.path().join("scripts/move.luau");
+    let settings = format!(
+        "[log]\ndirectory='logs'\n[commands.move]\nmodule='{}'\nmemory_bytes=1048576\nexecution_milliseconds=1000\n\
+         [commands.move.travel]\nenabled=true\n[commands.move.travel.arrivals]\nnoria={{x=175,y=112}}\n\
+         lorencia={{x=133,y=127}}\n",
+        script.display()
+    );
+    let mut running = start(&pool, "reload-move", &settings, |config| generation.apply(config)).await;
+    let answers = answers_of(&mut running);
+    let mut player = Player::login(&running, "Player", false).await;
+    player.select("Knight").await;
+    say(&mut player, "/move noria").await;
+    wait_for_place(&pool, 3, 8000).await;
+    say(&mut player, "/move lorencia").await;
+    wait_for_place(&pool, 0, 6000).await;
+
+    fs::write(&script, CLOSED).expect("close the travel");
+    type_into(&mut running, "reload\n");
+    let answer = answers.recv_timeout(WAIT).expect("an answer");
+    assert!(answer.starts_with("MUna rules applied "), "{answer}");
+    say(&mut player, "/move noria").await;
+
+    loop {
+        let packet = player.client.receive().await;
+        if packet.code() == 0x0d && packet.as_bytes().windows(7).any(|word| word == b"Closed.") {
+            break;
+        }
+    }
+    wait_for_place(&pool, 0, 6000).await;
+}

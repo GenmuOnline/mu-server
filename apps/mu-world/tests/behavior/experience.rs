@@ -277,7 +277,7 @@ fn faint_experience(label: &str) -> Generation {
 
 fn with_vip(generation: &Generation, config: String) -> String {
     let config = generation.apply(config);
-    let vip = generation.path("vip.toml");
+    let vip = generation.path().join("vip.toml");
     config.replace("[world]", &format!("[world]\nvip_profile = {vip:?}"))
 }
 
@@ -331,7 +331,7 @@ fn trip_for_level_two(label: &str) -> (Generation, String) {
     );
     let settings = format!(
         "[commands.move]\nmodule='{}'\nmemory_bytes=1048576\nexecution_milliseconds=1000\n[commands.move.travel]\nenabled=true\n[commands.move.travel.arrivals]\nnoria={{x=175,y=112}}\n",
-        generation.path("scripts/trip.luau").display()
+        generation.path().join("scripts/trip.luau").display()
     );
     (generation, settings)
 }

@@ -42,6 +42,13 @@ impl VaultFees {
         }
     }
 
+    /// The slots for concurrent evaluations are the world's, whatever rule is in force.
+    pub(crate) fn share_slots_of(&mut self, running: &Self) {
+        if let (Self::Script(next), Self::Script(running)) = (self, running) {
+            next.concurrency = Arc::clone(&running.concurrency);
+        }
+    }
+
     pub(crate) async fn quote(&self, level: u16, has_pin: bool, kind: VaultWithdrawalKind) -> Option<VaultFee> {
         match self {
             Self::Default => Some(VaultFee::withdrawal(level, true, has_pin)),

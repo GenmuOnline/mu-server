@@ -80,7 +80,11 @@ fn season_one() -> Arc<MonsterExperienceRule> {
         "dark_lord",
     ];
     let budget = MonsterExperienceLimits::default();
-    let rule = MonsterExperienceRule::load(&generation, &budget, classes.map(String::from).into());
+    let rule = MonsterExperienceRule::load(
+        &crate::luau_module::Scripts::of(&generation),
+        &budget,
+        classes.map(String::from).into(),
+    );
     Arc::new(rule.expect("the rule of the repository"))
 }
 

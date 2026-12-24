@@ -62,7 +62,7 @@ pub struct GroundPickupReservation {
 pub struct ClassKey(pub String);
 
 /// Terrain and movement settings owned by a map.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct MapRules {
     /// Cell attributes.
     pub terrain: Terrain,
