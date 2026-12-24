@@ -232,14 +232,7 @@ impl MonsterDraft {
             let milliseconds = value.ok_or_else(|| missing(profile, field))?;
             Ok::<_, ContentError>(Duration::from_millis(milliseconds.get().into()))
         };
-        let summon = SummonRules {
-            leash_cells: self.summon_leash.ok_or_else(|| absent("monsters.summon_leash_cells"))?,
-            roam_cells: self.summon_roam.ok_or_else(|| absent("monsters.summon_roam_cells"))?,
-            step: period(self.summon_step, "monsters.summon_step_milliseconds")?,
-            follow_wait: period(self.summon_follow, "monsters.summon_follow_milliseconds")?,
-        };
         let movement = MonsterRules {
-            summon,
             decision: period(self.decision, "monsters.decision_milliseconds")?,
             chase: period(self.chase, "monsters.chase_milliseconds")?,
             blocked: period(self.blocked, "monsters.blocked_milliseconds")?,
@@ -256,6 +249,12 @@ impl MonsterDraft {
             diagonal_percent: self
                 .diagonal_percent
                 .ok_or_else(|| absent("monsters.diagonal_percent"))?,
+            summon: SummonRules {
+                leash_cells: self.summon_leash.ok_or_else(|| absent("monsters.summon_leash_cells"))?,
+                roam_cells: self.summon_roam.ok_or_else(|| absent("monsters.summon_roam_cells"))?,
+                step: period(self.summon_step, "monsters.summon_step_milliseconds")?,
+                follow_wait: period(self.summon_follow, "monsters.summon_follow_milliseconds")?,
+            },
         };
         let lifecycle = LifecycleRules {
             state_pulse: period(self.state_pulse, "monsters.state_pulse_milliseconds")?,

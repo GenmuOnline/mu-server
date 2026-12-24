@@ -206,6 +206,10 @@ fn a_monster_limit_of_zero_is_rejected_where_it_is_written() -> io::Result<()> {
         "blocked_milliseconds",
         "flee_milliseconds",
         "reaction_milliseconds",
+        "summon_leash_cells",
+        "summon_roam_cells",
+        "summon_step_milliseconds",
+        "summon_follow_milliseconds",
     ] {
         let error = rejection(&format!("[monsters]\n{field} = 0\n"))?;
 

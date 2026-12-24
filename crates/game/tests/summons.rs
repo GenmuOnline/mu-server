@@ -679,6 +679,8 @@ fn the_pace_behind_the_elf_comes_from_the_rules() {
         let mut arena = Arena::empty();
         arena.world.set_monster_rules(with_summon(rules));
         let summon = arena.call();
+        // Its first turn finds the elf beside it and starts the wait.
+        arena.run(1_000);
         arena.place_elf(MAP, cell(108, 101));
 
         arena.run(5_000);
