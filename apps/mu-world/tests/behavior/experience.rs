@@ -13,7 +13,7 @@ use crate::attack::{still_monster, still_monsters};
 use crate::characters::Generation;
 use crate::login::start;
 use crate::program::{Running, send_terminate, type_into, wait_for_exit};
-use crate::support::{WAIT, database_of};
+use crate::support::{WAIT, database_of, delay_resources};
 use crate::world::{OPEN_CELL, Player, seed};
 
 const ACTION: u8 = 0x78;
@@ -161,11 +161,11 @@ async fn a_kill_raises_a_level_that_is_told_saved_at_once_and_kept_on_return(poo
     );
 }
 
-/// The hunting knight turned into a wizard whose Energy Ball fells the monster beside it.
+/// The hunting knight turned into a weak wizard, short of mana, whose Energy Ball alone fells the monster at once.
 async fn seed_skill_hunt(pool: &PgPool) {
     seed_hunt(pool).await;
     for statement in [
-        "UPDATE characters SET class = 'dark_wizard', energy = 2000, current_mana = 10000",
+        "UPDATE characters SET class = 'dark_wizard', strength = 28, energy = 2000, current_mana = 50",
         "INSERT INTO character_skills (character_id, position, skill_key, level)
          SELECT id, 0, 'energy_ball', 0 FROM characters WHERE name = 'Knight'",
     ] {
@@ -173,11 +173,45 @@ async fn seed_skill_hunt(pool: &PgPool) {
     }
 }
 
+/// The current mana of each mana packet, in the order they arrived.
+fn mana_told(packets: &[Packet]) -> Vec<u16> {
+    packets
+        .iter()
+        .map(Packet::as_bytes)
+        .filter(|bytes| bytes.get(2..4) == Some(&[0x27, 0xff]))
+        .map(|bytes| u16::from_be_bytes([bytes[4], bytes[5]]))
+        .collect()
+}
+
+/// Each cast that reached the monster cost Energy Ball's one mana, and the level then filled the bar.
+fn assert_paid_before_the_level_and_refilled_after(packets: &[Packet], max_mana: u16) {
+    let is_level = |packet: &Packet| LevelUp::read(packet).unwrap().is_some();
+    let at = packets.iter().position(is_level).expect("a level");
+    let (before, after) = packets.split_at(at);
+    // Counted from the first echo, past whatever the entry still had to tell.
+    let cast = before.iter().position(|packet| packet.code() == 0x19).expect("an echo");
+    let paid = mana_told(&before[cast..]);
+    // A blow that misses is paid too, so one of the five casts is not always enough.
+    assert!((1..=5).contains(&paid.len()), "{paid:?}");
+    assert!(paid.iter().copied().eq((0..50).rev().take(paid.len())), "{paid:?}");
+    assert_eq!(mana_told(after), [max_mana]);
+}
+
+async fn character_skills(pool: &PgPool) -> Vec<(i16, String)> {
+    sqlx::query_as("SELECT position, skill_key FROM character_skills ORDER BY position")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
 #[sqlx::test]
 async fn a_kill_by_a_skill_raises_one_level_that_is_saved_and_keeps_the_skill(pool: PgPool) {
     seed_skill_hunt(&pool).await;
-    let running = start(&pool, "experience-skill", "", |config| config).await;
-    let (mut wizard, _, [high, low]) = enter(&running).await;
+    // No recovery pulse, so that only paying and levelling move the mana.
+    let running = start(&pool, "experience-skill", "", delay_resources).await;
+    let (mut wizard, entry, [high, low]) = enter(&running).await;
+    // A dark wizard has 60 mana at 30 energy and 2 more for each point above.
+    assert_eq!((entry.mana, entry.max_mana), (50, 4000));
     let cast = || Packet::encrypted_short(0x19, &[ENERGY_BALL, high, low]).unwrap();
 
     wizard
@@ -189,9 +223,11 @@ async fn a_kill_by_a_skill_raises_one_level_that_is_saved_and_keeps_the_skill(po
     let levels: Vec<_> = before
         .iter()
         .filter_map(|packet| LevelUp::read(packet).unwrap())
-        .map(|level| level.level)
+        .map(|level| (level.level, level.max_mana))
         .collect();
-    assert_eq!(levels, [2]);
+    // Each level of a dark wizard adds 2 mana.
+    assert_eq!(levels, [(2, 4002)]);
+    assert_paid_before_the_level_and_refilled_after(&before, 4002);
     assert!(gained.experience > 0 && gained.damage > 0, "{gained:?}");
     assert!(before.iter().any(|packet| packet.code() == 0x19), "{before:?}");
     wizard
@@ -205,6 +241,8 @@ async fn a_kill_by_a_skill_raises_one_level_that_is_saved_and_keeps_the_skill(po
     })
     .await;
     assert!(saved.is_ok(), "stored {:?}", stored(&pool).await);
+    // Read before returning, since an entry could make up a missing starting skill.
+    assert_eq!(character_skills(&pool).await, [(0, "energy_ball".to_owned())]);
 
     drop(wizard);
     let mut returned = Player::login(&running, "Player", false).await;
