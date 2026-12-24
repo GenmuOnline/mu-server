@@ -534,6 +534,26 @@ fn damage_that_cannot_be_rolled_is_refused_before_the_attack_turn() {
 }
 
 #[test]
+fn the_physical_bonus_does_not_count_against_the_room_of_a_magic_blow() {
+    let mut duel = Duel::beside();
+    duel.attacker.damage.bonus = 700_000_000;
+    duel.wizardry = Some(Wizardry {
+        damage: DamageRange {
+            min: 3_600_000_000,
+            max: 3_600_000_000,
+        },
+        rise: 0,
+        bonus: 10,
+    });
+    let mut dice = Scripted::new([(42, 3), (1, 0), (2, 0), (26, 1)]);
+
+    let outcome = duel.cast(ENERGY_BALL, &mut dice).expect("cast");
+
+    // 3,600,000,003 minus the defense of six, plus the magic bonus alone.
+    assert_eq!(outcome.attack.hit, hit_for(3_600_000_007));
+}
+
+#[test]
 fn a_monster_the_caster_does_not_see_cannot_be_cast_on() {
     let mut duel = Duel::beside();
     duel.player = enter(&mut duel.world, "Far", cell(140, 100));

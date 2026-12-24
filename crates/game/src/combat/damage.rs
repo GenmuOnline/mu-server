@@ -233,9 +233,8 @@ impl Attacker {
         } else {
             0
         };
-        self.damage
-            .check_boosted(max + extra + u64::from(self.damage.bonus) + u64::from(bonus))
-            .map(|_| ())
+        // A magic blow adds only its own flat bonus, never the physical one.
+        self.damage.check_boosted(max + extra + u64::from(bonus)).map(|_| ())
     }
 }
 
