@@ -12,7 +12,7 @@ En `e42459b` no hay habilidades. Un ejemplar puede traer la opción de habilidad
 
 | Pieza | Qué traen las ramas | A implementar |
 |---|---|---|
-| Catálogo | 41 habilidades en `skills.toml`, entre las tareas 20 a 25. Las tres de la tarea 20 ya están en el formato nuevo (E1, #190) | El formato para las demás (E2, E3) y la revisión publicada (P1, P2) |
+| Catálogo | 41 habilidades en `skills.toml`, entre las tareas 20 a 25. Las tres de la tarea 20 (E1, #190) y las seis de la tarea 22 ya están en el formato nuevo | El formato para las demás (E2, E3) y la revisión publicada (P1, P2) |
 | Las otras trece | Nada | [Cada una con la regla que necesita](#las-trece-que-todavía-no-tienen-rama) |
 | Habilidades aprendidas | La tabla `character_skills`, [por clave](#habilidades-aprendidas) (E1, #190) | La revisión publicada contra la que se comprueban las claves (P1, P2) |
 | Aprender con un pergamino o un orbe | Sí (tarea 21), con `teaches_skill` separado de `grants_skill` (E2) | Los pergaminos y orbes de las demás habilidades |
