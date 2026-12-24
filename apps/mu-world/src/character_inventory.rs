@@ -302,7 +302,7 @@ impl CharacterInventory {
     }
 }
 
-/// Number and level of each skill the worn items give.
+/// Key and level of each skill the worn items give.
 pub(crate) fn granted_skills(equipped: Equipment<'_>) -> Vec<(SkillKey, u8)> {
     worn_skills(&pieces(equipped))
 }
