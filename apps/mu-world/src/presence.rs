@@ -37,7 +37,7 @@ use protocol::profiles::custom_1_02_09::game::{ClientSettings, Ping};
 use runtime::{CloseReason, Outbox};
 use storage::{
     AccountId, AccountRole, AfterSave, CharacterId, Database, Opening, RunId, Selection, SessionObservation,
-    SessionToken, StorageError, StoredCharacter, Takeover, WorldId,
+    SessionToken, StorageError, StoredCharacter, Takeover, VipWindow, WorldId,
 };
 use tokio::sync::{Semaphore, watch};
 use tokio::time::{Instant, sleep_until};
@@ -1038,7 +1038,7 @@ fn reservable_selection(
         played.character.id,
         TradePerson {
             name: played.character.name.clone(),
-            level: played.character.level,
+            level: played.inventory.live.level(),
         },
     ))
 }
@@ -1051,7 +1051,7 @@ pub(crate) struct PresenceSession {
 }
 
 pub(crate) enum Resume {
-    Resumed(PlayerId, SharedInventory, u16),
+    Resumed(PlayerId, SharedInventory),
     Missing,
     Unavailable,
 }
@@ -1202,7 +1202,7 @@ impl PresenceSession {
         }
         let cut = detached.cut;
         let played = detached.played.clone();
-        let resumed = Resume::Resumed(played.player, played.inventory.clone(), played.character.level);
+        let resumed = Resume::Resumed(played.player, played.inventory.clone());
         let cuts = self.presence.0.cuts.clone();
         let death = played.death.clone();
         // A cancelled request can still be preparing packets on the simulation thread.
@@ -1220,7 +1220,7 @@ impl PresenceSession {
                     let (Some(packet), Some(combat)) = (resume_inventory(&played.inventory), combat) else {
                         return false;
                     };
-                    let Some(mut packets) = intro(&played.character, position, packet, &combat) else {
+                    let Some(mut packets) = intro(&played.character_now(), position, packet, &combat) else {
                         return false;
                     };
                     packets.extend(played.settings.packet());
@@ -1273,6 +1273,11 @@ impl PresenceSession {
         })
     }
 
+    /// The VIP time this account has on this world, read now.
+    pub(crate) async fn vip_windows(&self) -> Result<Vec<VipWindow>, StorageError> {
+        self.presence.vip_windows(self.account.id).await
+    }
+
     pub(crate) async fn release_expired(&self) -> RetainedSelection {
         self.supervised(|presence, link, token| async move { presence.expire_while_online(&link, token).await })
             .await
@@ -1309,7 +1314,7 @@ impl PresenceSession {
         let mut playing = self.link.playing.clone().lock_owned().await;
         let gone = self.link.gone.clone();
         let account = self.account.id;
-        let (progress, confirmed) = self.prepare_position(&character, death.clone());
+        let (progress, confirmed) = self.prepare_position(&character, &inventory, death.clone());
         pending_introduction(move |player, outbox| {
             if gone.is_cancelled() || playing.is_some() {
                 return false;

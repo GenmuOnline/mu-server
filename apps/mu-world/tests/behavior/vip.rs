@@ -13,8 +13,9 @@ use crate::terminal::Terminal;
 async fn vip_bonuses_follow_active_terms_and_gold_still_allows_reconnection(pool: PgPool) {
     account(&pool, "Nora").await;
     let profile = std::env::temp_dir().join(format!(
-        "vip-effects-{}.toml",
-        pool.connect_options().get_database().unwrap()
+        "vip-effects-{}-{}.toml",
+        pool.connect_options().get_database().unwrap(),
+        std::process::id()
     ));
     std::fs::write(&profile, "[vip]\nexperience_stacking = { sum_cap_percent = 50 }\npackages = [{ key = 'gold', name = 'Gold', experience_bonus_percent = 30, allow_overlap = true }, { key = 'hunter', name = 'Hunter', item_drop_bonus_percent = 10 }]\n").unwrap();
     let address = free_address();

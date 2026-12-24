@@ -6,6 +6,7 @@ use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 use thiserror::Error;
 
 mod combat;
+mod experience;
 mod hunting;
 mod kills;
 mod monsters;
@@ -19,6 +20,7 @@ use crate::{
     VisibilityUpdate,
 };
 pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
+pub use experience::{ExperienceAnswer, ExperienceWaiting, Settlement};
 pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
@@ -57,7 +59,7 @@ pub struct GroundPickupReservation {
 }
 
 /// Identifies a character class.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ClassKey(pub String);
 
 /// Terrain and movement settings owned by a map.
@@ -174,6 +176,7 @@ pub struct World {
     confirmed_kills: u64,
     /// Numbers the loot, so its identity never repeats until restart.
     next_loot: u64,
+    experience: Option<experience::Ledger>,
 }
 
 impl World {
@@ -200,6 +203,7 @@ impl World {
             kill_rates: KillRates::NEUTRAL,
             confirmed_kills: 0,
             next_loot: 0,
+            experience: None,
         }
     }
 
@@ -299,6 +303,7 @@ impl World {
                 fallen: false,
                 game_master: false,
                 last_swing: None,
+                progress: None,
             },
             facts,
         );
@@ -370,6 +375,7 @@ impl World {
             self.decide_monsters(now, dice, facts);
         }
         self.respawn_monsters(now, dice, facts);
+        self.expire_experience(now, facts);
     }
 
     fn advance_players(&mut self, until: Duration, facts: &mut Vec<Fact>) {
@@ -567,6 +573,12 @@ impl World {
         true
     }
 
+    /// The class the player entered with.
+    pub fn class_of(&self, player: PlayerId) -> Option<&ClassKey> {
+        let map = self.maps.get(self.player_maps.get(player)?)?;
+        Some(&map.players.get(player)?.class)
+    }
+
     /// The direction in which a player is facing.
     pub fn facing(&self, player: PlayerId) -> Option<Direction> {
         let map = self.maps.get(self.player_maps.get(player)?)?;
@@ -602,6 +614,7 @@ struct Player {
     last_swing: Option<Duration>,
     fallen: bool,
     game_master: bool,
+    progress: Option<crate::experience::Progress>,
 }
 
 struct Map {

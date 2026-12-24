@@ -5,7 +5,7 @@ use crate::{KillId, PlayerId};
 pub struct ExperienceProposal {
     /// The death it answers.
     pub kill: KillId,
-    /// One share for each recipient, in the order the rule listed them.
+    /// One share for each recipient, in the order the recipients were supplied to the rule.
     pub shares: Vec<ExperienceShare>,
     /// Common total before division, present only for a party death.
     pub party_total: Option<u64>,
