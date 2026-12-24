@@ -331,6 +331,8 @@ Son siete: `heal`, `greater_defense`, `greater_damage`, `greater_fortitude`, `so
 - **Ningún ítem las enseña ni las otorga,** así que el arranque avisa por las siete.
 - **Un efecto por habilidad, y sin daño a la vez.** `heal`, `raise_defense` y `raise_damage` piden `target = ally`. Los otros cuatro piden `self` hasta que haya grupos.
 - **Un nivel de habilidad de más de 7 cuenta como 0** (F101).
+- **Al cargar se mira lo máximo que puede dar cada cantidad,** por clase: nivel de habilidad 7 y cada atributo en 65.535. Una duración que aun así da 0 es un error.
+- **El porcentaje de `reduce_damage` no puede pasar de 100** con esos mismos máximos, aunque crezca con el nivel o un atributo.
 
 ### Las trece que todavía no tienen rama
 

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use game::ClassKey;
 use game::items::ClassRequirement;
-use game::skills::{Quantity, SkillTarget, Terms};
+use game::skills::{Quantity, SkillTarget};
 use game::{Barrier, CriticalIncrease, Fortitude, Halving, Raise, Support};
 use serde::Deserialize;
 
@@ -114,15 +114,11 @@ impl Reading<'_> {
 
     fn seconds(&self, record: &QuantityRecord) -> Result<Quantity, String> {
         let seconds = self.quantity("seconds", record)?;
-        let nothing = |terms: Terms| {
-            let grows = terms.per_skill_level.is_some()
-                || terms.strength_divisor.is_some()
-                || terms.agility_divisor.is_some()
-                || terms.vitality_divisor.is_some()
-                || terms.energy_divisor.is_some();
-            !grows && terms.base.unwrap_or_default() == 0
-        };
-        if self.admitted.iter().any(|class| nothing(seconds.terms_for(&class.key))) {
+        if self
+            .admitted
+            .iter()
+            .any(|class| seconds.support_ceiling(&class.key) == 0)
+        {
             return Err("seconds must not be zero".to_owned());
         }
         Ok(seconds)
@@ -151,7 +147,7 @@ impl Reading<'_> {
 
     fn guard(&self, percent: &QuantityRecord, seconds: &QuantityRecord) -> Result<Halving, String> {
         let percent = self.quantity("percent", percent)?;
-        let above = |class: &ClassRequirement| percent.terms_for(&class.key).base > Some(100);
+        let above = |class: &ClassRequirement| percent.support_ceiling(&class.key) > 100;
         if self.admitted.iter().any(above) {
             return Err("percent must not exceed 100".to_owned());
         }

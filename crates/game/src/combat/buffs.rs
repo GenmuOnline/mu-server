@@ -204,6 +204,22 @@ impl Raise {
 // The original uses level 0 for anything past the highest skill level.
 const HIGHEST_SKILL_LEVEL: u8 = 7;
 
+impl Quantity {
+    /// The most a support of this class can read from it.
+    pub fn support_ceiling(&self, class: &ClassKey) -> u32 {
+        // Terms only add, so the highest attributes and skill level give the maximum.
+        let stats = Requirements {
+            level: u16::MAX,
+            strength: u16::MAX,
+            agility: u16::MAX,
+            vitality: u16::MAX,
+            energy: u16::MAX,
+            command: u16::MAX,
+        };
+        self.value(class, stats, HIGHEST_SKILL_LEVEL)
+    }
+}
+
 /// What the quantities of a support read from whoever casts it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CasterStats<'a> {
