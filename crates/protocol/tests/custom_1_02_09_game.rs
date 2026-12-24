@@ -13,10 +13,10 @@ use protocol::profiles::custom_1_02_09::game::{
     Keepalive, Life, Login, LoginResult, Mana, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow, NpcsAppear,
     NpcsAppearNpc, ObjectDied, ObjectsDisappear, ObjectsDisappearObject, PickUpItem, Ping, PingReply, PlayersAppear,
     PlayersAppearPlayer, QuestState, QuestStateRequest, RepairItem, RepairResult, Respawn, SaveClientSettings,
-    SelectCharacter, SellItem, SellItemResult, ShopTax, SkillAttack, SkillShown, TalkToNpc, TradeAnswer,
-    TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd,
-    TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, UseItem, VaultClosed, VaultPinAction,
-    VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
+    SelectCharacter, SellItem, SellItemResult, ShopTax, SkillAttack, SkillShown, SummonLife, SummonsAppear,
+    SummonsAppearSummon, TalkToNpc, TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation,
+    TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer,
+    TradeZenResult, UseItem, VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -2041,6 +2041,67 @@ fn skill_shown_example_1_writes_as_its_bytes() {
     assert_eq!(
         value.write().unwrap().as_bytes(),
         [0xc3, 0x08, 0x19, 0x11, 0x12, 0xc0, 0x82, 0xb4]
+    );
+}
+
+#[test]
+fn summon_life_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0xf3, 0x20, 0x64]).unwrap();
+    assert_eq!(SummonLife::read(&packet), Ok(Some(SummonLife { percent: 100 })));
+}
+
+#[test]
+fn summon_life_example_1_writes_as_its_bytes() {
+    let value = SummonLife { percent: 100 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0xf3, 0x20, 0x64]);
+}
+
+#[test]
+fn summons_appear_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc2, 0x00, 0x1d, 0x1f, 0x01, 0x92, 0xc0, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x00, 0x63, 0x65, 0x63, 0x65, 0x20,
+        0x54, 0x65, 0x73, 0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        SummonsAppear::read(&packet, TextEncoding::Ascii),
+        Ok(Some(SummonsAppear {
+            summons: vec![SummonsAppearSummon {
+                key: 37568,
+                class: 26,
+                effects: 0,
+                x: 99,
+                y: 101,
+                target_x: 99,
+                target_y: 101,
+                facing_and_pk: 32,
+                owner: "Tester".to_owned()
+            }]
+        }))
+    );
+}
+
+#[test]
+fn summons_appear_example_1_writes_as_its_bytes() {
+    let value = SummonsAppear {
+        summons: vec![SummonsAppearSummon {
+            key: 37568,
+            class: 26,
+            effects: 0,
+            x: 99,
+            y: 101,
+            target_x: 99,
+            target_y: 101,
+            facing_and_pk: 32,
+            owner: "Tester".to_owned(),
+        }],
+    };
+    assert_eq!(
+        value.write(TextEncoding::Ascii).unwrap().as_bytes(),
+        [
+            0xc2, 0x00, 0x1d, 0x1f, 0x01, 0x92, 0xc0, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x00, 0x63, 0x65, 0x63, 0x65, 0x20,
+            0x54, 0x65, 0x73, 0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x00
+        ]
     );
 }
 
