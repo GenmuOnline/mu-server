@@ -179,10 +179,19 @@ async fn a_proposal_after_its_deadline_grants_nothing_and_is_recorded(pool: PgPo
 
 /// A rate so low that only the VIP bonus is worth a whole point.
 fn faint_experience(label: &str) -> Generation {
+    experience_with_gold(label, "0.000001")
+}
+
+/// A world at `rate` whose gold package doubles what a rate of one pays.
+fn experience_with_gold(label: &str, rate: &str) -> Generation {
     let generation = Generation::copy(label);
     let shipped = include_str!("../../../../generations/season-1/profiles/repack-1.02i.toml");
-    let faint = shipped.replacen("monster_multiplier = 1000.0", "monster_multiplier = 0.000001", 1);
-    generation.write("profiles/repack-1.02i.toml", &faint);
+    let rated = shipped.replacen(
+        "monster_multiplier = 1000.0",
+        &format!("monster_multiplier = {rate}"),
+        1,
+    );
+    generation.write("profiles/repack-1.02i.toml", &rated);
     generation.write(
         "vip.toml",
         "[vip]\npackages = [{ key = 'gold', name = 'Gold', experience_bonus_percent = 100 }]\n",
@@ -280,7 +289,7 @@ async fn a_return_whose_grants_cannot_be_read_earns_without_the_bonus(pool: PgPo
         .execute(&pool)
         .await
         .unwrap();
-    let generation = faint_experience("experience-vip-lost-on-return");
+    let generation = experience_with_gold("experience-vip-lost-on-return", "1.0");
     let mut running = start(&pool, "experience-vip-lost-on-return", "", |config| {
         with_vip(&generation, config)
     })
@@ -288,7 +297,9 @@ async fn a_return_whose_grants_cannot_be_read_earns_without_the_bonus(pool: PgPo
     grant_by_console(&mut running).await;
     let (mut knight, monsters) = enter_among(&running, 2).await;
     hunt(&mut knight, monsters[0]).await;
-    until_experience(&mut knight).await;
+    let (_, with_gold) = until_experience(&mut knight).await;
+    // The rate and the bonus each pay the base: 14 to 20 for a Budge Dragon.
+    assert!((28..=40).contains(&with_gold.experience), "{with_gold:?}");
 
     back_to_the_selection(&mut knight).await;
     sqlx::query("ALTER TABLE account_vip_grants RENAME TO account_vip_grants_unreadable")
@@ -297,8 +308,9 @@ async fn a_return_whose_grants_cannot_be_read_earns_without_the_bonus(pool: PgPo
         .unwrap();
     knight.select("Knight").await;
     hunt(&mut knight, monsters[1]).await;
+    let (_, without) = until_experience(&mut knight).await;
 
-    knight.client.expect_no_opcode(0x16, Duration::from_millis(1500)).await;
+    assert!((14..=20).contains(&without.experience), "{without:?}");
 }
 
 async fn back_to_the_selection(knight: &mut Player) {
