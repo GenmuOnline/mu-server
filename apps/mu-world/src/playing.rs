@@ -213,7 +213,10 @@ impl PlayingService {
         let game_master = self.claim_character(presence, &character).await?;
         let death = self.death_session(&inventory, &character);
         let death_handle = death.as_ref().map(|session| session.handle.clone());
-        let tracked = Arc::new(character.clone());
+        let gear = Box::new(GearTracking {
+            inventory: inventory.clone(),
+            character: Arc::new(character.clone()),
+        });
         let (_request, introduce) = presence
             .prepare_entry(character, inventory.clone(), (settings, death), intro)
             .await;
@@ -228,6 +231,7 @@ impl PlayingService {
                 trade_link: presence.trade_link(),
                 death: death_handle,
                 game_master,
+                gear,
                 introduce,
                 entered,
             })
@@ -236,7 +240,6 @@ impl PlayingService {
             .await
             .map_err(|_| Flow::Close(CloseReason::Shutdown))?
             .map_err(refuse_arrival)?;
-        self.track_gear(player, &inventory, tracked)?;
         Ok(Playing {
             player,
             inventory,
@@ -263,21 +266,6 @@ impl PlayingService {
         let rank = rules.rank_on_load(reputation_of(&character.reputation));
         let handle = DeathHandle::new(rules, carried, character.level).ranked(rank);
         Some(Arc::new(DeathSession::new(handle, Arc::clone(&self.death_zen))))
-    }
-
-    fn track_gear(
-        &self,
-        player: PlayerId,
-        inventory: &SharedInventory,
-        character: Arc<StoredCharacter>,
-    ) -> Result<(), Flow> {
-        let gear = Box::new(GearTracking {
-            inventory: inventory.clone(),
-            character,
-        });
-        self.world
-            .send(ToWorld::Wear { player, gear })
-            .map_err(|_| Flow::Close(CloseReason::Shutdown))
     }
 
     /// Binds the session to the character and returns whether monsters must ignore its account.

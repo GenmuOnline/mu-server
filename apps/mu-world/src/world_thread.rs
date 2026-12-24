@@ -89,6 +89,8 @@ pub enum ToWorld {
         /// Absent when the world has no death rules.
         death: Option<DeathHandle>,
         game_master: bool,
+        /// Worn from the confirmed entry on, even when the session never hears of it.
+        gear: Box<wear::GearTracking>,
         introduce: Introduction<PlayerId>,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
     },
@@ -187,11 +189,6 @@ pub enum ToWorld {
     Leave {
         player: PlayerId,
     },
-    /// Starts wearing the equipment of a player who entered with a character.
-    Wear {
-        player: PlayerId,
-        gear: Box<wear::GearTracking>,
-    },
     FinishExit {
         player: PlayerId,
         response: Packet,
@@ -230,7 +227,6 @@ impl ToWorld {
             Self::Snapshot { .. } => "save snapshot",
             Self::Relocation(_) => "relocation",
             Self::Leave { .. } => "leave",
-            Self::Wear { .. } => "wear tracking",
             Self::FinishExit { .. } => "finish exit",
             Self::Time(_) => "turn",
             Self::Stop => "stop",
@@ -686,6 +682,7 @@ struct JoiningOutput {
     trade_link: Option<TradeLink>,
     death: Option<DeathHandle>,
     game_master: bool,
+    gear: Option<Box<wear::GearTracking>>,
 }
 
 impl JoiningOutput {
@@ -698,6 +695,7 @@ impl JoiningOutput {
             trade_link: None,
             death: None,
             game_master: false,
+            gear: None,
         }
     }
 }
@@ -1021,6 +1019,7 @@ impl Simulation {
                 trade_link,
                 death,
                 game_master,
+                gear,
                 introduce,
                 entered,
             } => {
@@ -1032,6 +1031,7 @@ impl Simulation {
                 output.trade_link = Some(trade_link);
                 output.death = death;
                 output.game_master = game_master;
+                output.gear = Some(gear);
                 self.enter(arrival, output, entered, introduce);
             }
             ToWorld::Snapshot { player, exiting, reply } => self.answer_snapshot(player, exiting, reply),
@@ -1105,7 +1105,6 @@ impl Simulation {
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
-            ToWorld::Wear { player, gear } => self.track_gear(player, *gear),
             ToWorld::Leave { player } => self.leave(player),
             ToWorld::FinishExit {
                 player,
@@ -1446,6 +1445,7 @@ impl Simulation {
             trade_link,
             death,
             game_master,
+            gear,
         }: JoiningOutput,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
         introduce: impl FnOnce(PlayerId, &Outbox) -> bool,
@@ -1497,6 +1497,9 @@ impl Simulation {
             self.clients.remove(&player);
             self.publish_presence();
             return;
+        }
+        if let Some(gear) = gear {
+            self.track_gear(player, *gear);
         }
         self.send_facts(facts, Some(player));
     }

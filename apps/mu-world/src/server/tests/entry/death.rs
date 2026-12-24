@@ -254,6 +254,70 @@ async fn a_scroll_is_not_spent_on_a_level_held_back_by_a_debt(pool: PgPool) -> T
     Ok(())
 }
 
+#[sqlx::test]
+async fn an_entry_cut_before_its_reply_still_follows_the_level_and_the_vip_bonus(pool: PgPool) -> TestResult {
+    // At this rate only a huge VIP bonus can pay the experience of a level.
+    let generation = GenerationCopy::paying_only_through_vip()?;
+    let mut config = example()?;
+    config.world.generation.clone_from(&generation.0);
+    config.world.vip_profile = Some(generation.0.join("vip.toml"));
+    let (server, simulation, address, account) = start_beside_a_still_monster(&pool, config.clone()).await?;
+    let mut knight = login(address, "Player", 1).await;
+    send(&mut knight, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(&mut knight).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    sqlx::query(
+        "UPDATE characters SET position_x = 178, position_y = 116, strength = 2000, agility = 2000
+         WHERE name = 'Knight'",
+    )
+    .execute(&pool)
+    .await?;
+    let terms = storage::VipTerms {
+        package: "gold",
+        world: None,
+        days: std::num::NonZeroU32::MIN,
+        schedule: storage::VipSchedule::Consecutive,
+    };
+    database_of(&pool, &config).await?.grant_vip(account, terms).await?;
+
+    let resume = super::pause_count_update(&simulation.handle).await;
+    let select = Packet::short(0xf3, b"\x03Knight\0\0\0\0")?;
+    send(&mut knight, select.clone()).await;
+    assert_eq!(&receive(&mut knight).await.as_bytes()[2..4], &[0xf3, 3]);
+    drop(knight);
+    timeout(WAIT, async {
+        while !server.clients.outboxes().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    resume.send(()).map_err(|_| "the world must still be paused")?;
+    reservation(&server, account).await;
+
+    let mut returned = login(address, "Player", 1).await;
+    send(&mut returned, select).await;
+    let monster = receive_matching_code(&mut returned, 0x13).await?;
+    let monster = [monster.as_bytes()[5] & 0x7f, monster.as_bytes()[6]];
+    let swing = Packet::short(0xd7, &[monster[0], monster[1], 0x78, 3])?;
+    for _ in 0..5 {
+        send(&mut returned, swing.clone()).await;
+    }
+    let level = timeout(WAIT, async {
+        loop {
+            let packet = receive(&mut returned).await;
+            if packet.as_bytes().get(2..4) == Some(&[0xf3, 5]) {
+                return packet;
+            }
+        }
+    })
+    .await?;
+
+    assert_eq!(level.as_bytes()[4..6], [2, 0]);
+    drop(returned);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
 /// Uses the first backpack cell and returns the refusal or the list addition that answers it.
 async fn use_the_scroll(client: &mut Wire) -> TestResult<Vec<u8>> {
     send(client, Packet::encrypted_short(0x26, &[12, 0, 0])?).await;
@@ -282,10 +346,31 @@ async fn scrolls_and_fire_balls(pool: &PgPool) -> Result<(i64, i64), sqlx::Error
 struct GenerationCopy(PathBuf);
 
 impl GenerationCopy {
-    fn asking_level_two_for_fire_ball() -> std::io::Result<Self> {
+    fn of_the_packaged(label: &str) -> std::io::Result<Self> {
         let packaged = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1"));
-        let copy = Self(std::env::temp_dir().join(format!("mu-debt-scroll-{}", std::process::id())));
+        let copy = Self(std::env::temp_dir().join(format!("mu-{label}-{}", std::process::id())));
         copy_tree(&packaged, &copy.0)?;
+        Ok(copy)
+    }
+
+    fn paying_only_through_vip() -> std::io::Result<Self> {
+        let copy = Self::of_the_packaged("cut-entry")?;
+        let profile = copy.0.join("profiles/repack-1.02i.toml");
+        let rated = std::fs::read_to_string(&profile)?.replacen(
+            "monster_multiplier = 1000.0",
+            "monster_multiplier = 0.000001",
+            1,
+        );
+        std::fs::write(profile, rated)?;
+        std::fs::write(
+            copy.0.join("vip.toml"),
+            "[vip]\npackages = [{ key = 'gold', name = 'Gold', experience_bonus_percent = 100000 }]\n",
+        )?;
+        Ok(copy)
+    }
+
+    fn asking_level_two_for_fire_ball() -> std::io::Result<Self> {
+        let copy = Self::of_the_packaged("debt-scroll")?;
         let skills = copy.0.join("content/skills.toml");
         let demanding = std::fs::read_to_string(&skills)?
             .replace("requires = { energy = 40 }", "requires = { level = 2, energy = 40 }");
