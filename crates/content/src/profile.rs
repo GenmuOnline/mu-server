@@ -38,7 +38,7 @@ const COMMON_CHANCE: &str = "rewards.loot.monsters.common_chance_multiplier";
 const ZEN_AMOUNT: &str = "rewards.loot.monsters.zen_amount_multiplier";
 
 /// Each field uses the world override, then the selected profile, then the generation.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct GameRules {
     /// All three rates must be declared somewhere, so a missing value cannot silently become 1.
     pub rewards: RewardRates,

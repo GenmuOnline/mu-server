@@ -26,7 +26,7 @@ use crate::{WearSettings, npcs, shops, spawns, wear};
 /// The catalog and its resolved loot rules must change together.
 #[doc = "\n```compile_fail,E0616\nfn replace(a: &mut content::Generation, b: content::Generation) { a.items = b.items; }\n```"]
 #[doc = "\n```compile_fail,E0616\nfn replace(a: &mut content::Generation, b: content::Generation) { a.game_rules = b.game_rules; }\n```"]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Generation {
     /// Generation name.
     pub name: String,
@@ -72,7 +72,7 @@ pub struct ServerContent {
 }
 
 /// Rules for creating characters on an account.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct CharacterRules {
     /// Maximum number of characters on an account.
     pub per_account: u8,
