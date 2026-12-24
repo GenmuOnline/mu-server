@@ -39,6 +39,8 @@ pub struct MonsterExperienceLimits {
     pub queue_capacity: NonZeroUsize,
     /// From the death until it is closed without experience, queue included.
     pub proposal_milliseconds: NonZeroU64,
+    /// Deaths the world awaits at once; a further one gets no experience.
+    pub pending_capacity: NonZeroUsize,
 }
 
 impl Default for MonsterExperienceLimits {
@@ -49,6 +51,7 @@ impl Default for MonsterExperienceLimits {
             execution_milliseconds: NonZeroU64::new(200).unwrap_or(NonZeroU64::MIN),
             queue_capacity: NonZeroUsize::new(256).unwrap_or(NonZeroUsize::MIN),
             proposal_milliseconds: NonZeroU64::new(200).unwrap_or(NonZeroU64::MIN),
+            pending_capacity: NonZeroUsize::new(1024).unwrap_or(NonZeroUsize::MIN),
         }
     }
 }

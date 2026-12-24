@@ -6,13 +6,15 @@ use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::time::Duration;
 
-use game::{Dice, Fact, Kill, KillId, PlayerId};
+use content::VipCatalog;
+use game::{Dice, ExperienceAnswer, ExperienceError, Fact, Kill, KillId, PlayerId, Recipient, World};
 use thiserror::Error;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc::{self, error::TrySendError};
 use tracing::{debug, warn};
 
-use super::Simulation;
+use super::delivery::Deliveries;
+use super::{Client, Simulation};
 use crate::config::MonsterExperienceLimits;
 use crate::monster_experience::{
     EvaluationError, ExperienceRequest, Job, MonsterExperienceRule, Participant, Reply, RequestError, Ticket,
@@ -29,6 +31,8 @@ mod tests;
 enum Cause {
     #[error("no proposal before the deadline")]
     Expired,
+    #[error("too many deaths await experience")]
+    Crowded,
     #[error("the experience queue is full")]
     QueueFull,
     #[error("the experience worker stopped")]
@@ -37,6 +41,8 @@ enum Cause {
     Request(#[from] RequestError),
     #[error(transparent)]
     Rule(#[from] EvaluationError),
+    #[error(transparent)]
+    Unpaid(#[from] ExperienceError),
 }
 
 /// One thing that happened to a kill, as the tests and the load runs read it.
@@ -50,6 +56,8 @@ pub(crate) enum Step {
     WorkerStopped,
     Refused,
     Failed,
+    Crowded,
+    Unpaid,
 }
 
 #[cfg(test)]
@@ -61,6 +69,8 @@ impl Cause {
             Self::WorkerStopped => Step::WorkerStopped,
             Self::Request(_) => Step::Refused,
             Self::Rule(_) => Step::Failed,
+            Self::Crowded => Step::Crowded,
+            Self::Unpaid(_) => Step::Unpaid,
         }
     }
 }
@@ -82,7 +92,8 @@ struct Pending {
     kill: Kill,
     /// The revision this death is judged with.
     rule: Arc<MonsterExperienceRule>,
-    deadline: Duration,
+    /// Level and bonus of each contributor as they were at the death.
+    recipients: Vec<Recipient>,
 }
 
 pub(crate) struct Experience {
@@ -90,8 +101,7 @@ pub(crate) struct Experience {
     jobs: mpsc::Sender<Job>,
     /// Holds at most one reply per job sent since the last turn drained it.
     replies: mpsc::UnboundedReceiver<Reply>,
-    wait: Duration,
-    /// Kill identities grow with the clock, so the first one is the first to expire.
+    vip: VipCatalog,
     pending: BTreeMap<KillId, Pending>,
     stats: ExperienceStats,
     #[cfg(test)]
@@ -114,7 +124,7 @@ impl Experience {
             rule,
             jobs,
             replies,
-            wait: Duration::from_millis(budget.proposal_milliseconds.get()),
+            vip: VipCatalog::default(),
             pending: BTreeMap::new(),
             stats: ExperienceStats::default(),
             #[cfg(test)]
@@ -123,6 +133,11 @@ impl Experience {
             injected: Vec::new(),
         };
         (experience, queued, answers)
+    }
+
+    pub(crate) fn with_vip(mut self, vip: VipCatalog) -> Self {
+        self.vip = vip;
+        self
     }
 
     pub(crate) fn start(
@@ -136,34 +151,55 @@ impl Experience {
     }
 
     /// Expires before reading replies, so that the deadline wins within one turn.
-    fn settle(&mut self, now: Duration) {
-        while let Some(entry) = self.pending.first_entry() {
-            if now < entry.get().deadline {
-                break;
-            }
-            let expired = entry.remove();
-            self.close(&expired.kill, &Cause::Expired);
-        }
+    fn settle(&mut self, now: Duration, world: &mut World, facts: &mut Vec<Fact>) {
+        world.expire_experience(now, facts);
+        self.count_expired(facts);
         while let Ok(reply) = self.replies.try_recv() {
-            self.accept(reply);
+            self.accept(reply, world, now, facts);
         }
     }
 
-    fn accept(&mut self, reply: Reply) {
+    /// The world is who knows that a death waited too long, and says so with a fact.
+    fn count_expired(&mut self, facts: &[Fact]) {
+        for fact in facts {
+            if let Fact::ExperienceExpired(kill) = fact
+                && let Some(expired) = self.pending.remove(kill)
+            {
+                self.close(&expired.kill, &Cause::Expired);
+            }
+        }
+    }
+
+    fn accept(&mut self, reply: Reply, world: &mut World, now: Duration, facts: &mut Vec<Fact>) {
         let Some(pending) = self.claim(&reply.ticket) else {
             return self.discard(&reply.ticket);
         };
-        match reply.outcome {
-            // Nothing grants it yet.
-            Ok(proposal) => {
-                self.stats.proposals += 1;
-                #[cfg(test)]
-                self.note(proposal.kill, Step::Accepted);
-                let shares = proposal.shares.len();
-                debug!(kill = ?proposal.kill, monster = pending.kill.number, shares, "experience proposed");
+        let proposal = match reply.outcome {
+            Ok(proposal) => proposal,
+            Err(error) => return self.give_up(world, &pending.kill, &error.into()),
+        };
+        self.stats.proposals += 1;
+        #[cfg(test)]
+        self.note(proposal.kill, Step::Accepted);
+        let answer = ExperienceAnswer {
+            party: &[],
+            proposal: &proposal,
+            recipients: &pending.recipients,
+        };
+        match world.apply_experience(&pending.kill, answer, now, facts) {
+            Ok(settlement) => {
+                debug!(kill = ?pending.kill.id, left = settlement.left.len(), "experience granted");
             }
+            // Its fact counts it.
+            Err(ExperienceError::Expired(_)) => {}
             Err(error) => self.close(&pending.kill, &error.into()),
         }
+    }
+
+    /// The players a reply read now could pay.
+    fn awaited_players(&self) -> Vec<PlayerId> {
+        let recipients = self.pending.values().flat_map(|pending| &pending.recipients);
+        recipients.map(|recipient| recipient.player).collect()
     }
 
     /// The kill this job was sent for, only while it still waits for that job.
@@ -182,16 +218,19 @@ impl Experience {
         }
     }
 
-    fn request(&mut self, kill: Kill, people: &[Participant]) {
+    fn request(&mut self, world: &mut World, kill: Kill, (people, recipients): (Vec<Participant>, Vec<Recipient>)) {
+        if !world.awaits_experience(kill.id) {
+            return self.close(&kill, &Cause::Crowded);
+        }
         // No party exists yet, so none of its members is eligible.
-        let request = match ExperienceRequest::new(&kill, people, &[]) {
+        let request = match ExperienceRequest::new(&kill, &people, &[]) {
             Ok(request) => request,
-            Err(error) => return self.close(&kill, &error.into()),
+            Err(error) => return self.give_up(world, &kill, &error.into()),
         };
         let pending = Pending {
             ticket: Ticket::new(kill.id),
-            deadline: kill.at.saturating_add(self.wait),
             rule: Arc::clone(&self.rule),
+            recipients,
             kill,
         };
         let job = Job::new(Arc::clone(&pending.ticket), Arc::clone(&pending.rule), request);
@@ -203,9 +242,15 @@ impl Experience {
                 self.trace.push((pending.kill.id, sending, Step::Sent));
                 self.pending.insert(pending.kill.id, pending);
             }
-            Err(TrySendError::Full(_)) => self.close(&pending.kill, &Cause::QueueFull),
-            Err(TrySendError::Closed(_)) => self.close(&pending.kill, &Cause::WorkerStopped),
+            Err(TrySendError::Full(_)) => self.give_up(world, &pending.kill, &Cause::QueueFull),
+            Err(TrySendError::Closed(_)) => self.give_up(world, &pending.kill, &Cause::WorkerStopped),
         }
+    }
+
+    /// Closes a death the world still awaits.
+    fn give_up(&mut self, world: &mut World, kill: &Kill, reason: &Cause) {
+        world.close_experience(kill.id);
+        self.close(kill, reason);
     }
 
     #[cfg(test)]
@@ -228,6 +273,14 @@ impl Experience {
     }
 }
 
+/// The deaths that stopped waiting while a new one was taken in.
+pub(super) fn expired_in(facts: &[Fact]) -> impl Iterator<Item = Fact> {
+    facts
+        .iter()
+        .filter(|fact| matches!(fact, Fact::ExperienceExpired(_)))
+        .cloned()
+}
+
 /// The deaths among the facts of one movement.
 pub(super) fn kills_in(facts: &[Fact]) -> impl Iterator<Item = Kill> {
     facts.iter().filter_map(|fact| match fact {
@@ -237,9 +290,50 @@ pub(super) fn kills_in(facts: &[Fact]) -> impl Iterator<Item = Kill> {
 }
 
 impl Simulation {
+    /// Applies the proposals that arrived and tells their recipients.
     pub(super) fn settle_experience(&mut self) {
+        let Some(experience) = &mut self.experience else {
+            return;
+        };
+        for player in experience.awaited_players() {
+            let progress = self
+                .clients
+                .get(&player)
+                .and_then(|client| client.combat.as_ref()?.progress());
+            if let Some(progress) = progress {
+                self.world.set_progress(player, progress);
+            }
+        }
+        let mut facts = Vec::new();
+        experience.settle(self.now, &mut self.world, &mut facts);
+        self.keep_grants(&facts);
+        Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding).queue(&self.world, facts, None);
+    }
+
+    /// A level is told before the experience that brought it, as the original does.
+    fn keep_grants(&mut self, facts: &[Fact]) {
+        for fact in facts {
+            let &(Fact::ExperienceGained { to, .. } | Fact::LeveledUp { to, .. }) = fact else {
+                continue;
+            };
+            let progress = self.world.progress(to);
+            if let (Some(progress), Some(combat)) = (progress, self.clients.get_mut(&to).and_then(Client::combat_mut)) {
+                combat.set_progress(progress);
+            }
+            if let &Fact::LeveledUp {
+                level,
+                unspent_stat_points,
+                ..
+            } = fact
+            {
+                self.reach_level(to, level, unspent_stat_points);
+            }
+        }
+    }
+
+    pub(super) fn count_expired_experience(&mut self, facts: &[Fact]) {
         if let Some(experience) = &mut self.experience {
-            experience.settle(self.now);
+            experience.count_expired(facts);
         }
     }
 
@@ -248,13 +342,14 @@ impl Simulation {
         #[cfg(test)]
         let kills = self.with_injected(kills);
         for kill in kills {
-            let people: Vec<_> = kill
-                .contributions
-                .iter()
-                .filter_map(|contribution| self.participant(contribution.player))
+            let contributors = kill.contributions.iter().map(|contribution| contribution.player);
+            let people: Vec<_> = contributors
+                .clone()
+                .filter_map(|player| self.participant(player))
                 .collect();
+            let recipients: Vec<_> = contributors.filter_map(|player| self.recipient(player)).collect();
             if let Some(experience) = &mut self.experience {
-                experience.request(kill, &people);
+                experience.request(&mut self.world, kill, (people, recipients));
             }
         }
     }
@@ -277,8 +372,19 @@ impl Simulation {
         let combat = self.clients.get(&player)?.combat.as_ref()?;
         Some(Participant {
             player,
-            level: NonZeroU16::new(combat.attributes().level)?,
+            level: NonZeroU16::new(combat.level())?,
             class: self.world.class_of(player)?.clone(),
+        })
+    }
+
+    fn recipient(&self, player: PlayerId) -> Option<Recipient> {
+        let level = self.clients.get(&player)?.combat.as_ref()?.level();
+        let catalog = &self.experience.as_ref()?.vip;
+        let live = self.gear.get(&player).map(|gear| &gear.inventory.live);
+        Some(Recipient {
+            player,
+            level,
+            vip_bonus_percent: live.map_or(0, |live| live.experience_bonus_percent(catalog)),
         })
     }
 }

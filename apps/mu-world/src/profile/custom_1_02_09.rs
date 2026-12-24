@@ -7,7 +7,7 @@ use game::{Cell, ClassKey, Direction, Fact, PlayerId, Sighting, World};
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::MAX_CHARACTER_NAME_BYTES;
 use protocol::profiles::custom_1_02_09::game::{
-    ActionShown, Moved, ObjectsDisappear, ObjectsDisappearObject, PlayersAppear, PlayersAppearPlayer,
+    ActionShown, ExperienceGained, Moved, ObjectsDisappear, ObjectsDisappearObject, PlayersAppear, PlayersAppearPlayer,
 };
 use protocol::{Packet, TextEncoding};
 use tracing::warn;
@@ -57,9 +57,9 @@ pub(crate) fn packets(
         | Fact::MonstersDisappeared { .. }
         | Fact::MonsterWalking { .. }
         | Fact::NpcRangeLost { .. }
-        | Fact::ExperienceGained { .. }
         | Fact::ExperienceExpired(_)
         | Fact::LeveledUp { .. } => Vec::new(),
+        Fact::ExperienceGained { .. } => experience_packets(&fact),
         Fact::Attacked { .. }
         | Fact::AttackResult { .. }
         | Fact::MonsterAttacked { .. }
@@ -105,6 +105,29 @@ pub(crate) fn packets(
             .into_iter()
             .collect(),
     }
+}
+
+fn experience_packets(fact: &Fact) -> Vec<Result<Packet, WriteError>> {
+    let &Fact::ExperienceGained {
+        monster,
+        experience,
+        finishing_damage,
+        ..
+    } = fact
+    else {
+        return Vec::new();
+    };
+    let gained = ExperienceGained {
+        key: monster,
+        experience: low_word(experience),
+        damage: low_word(u64::from(finishing_damage)),
+    };
+    vec![gained.write()]
+}
+
+// The packet has two bytes for each amount and the original sends the low ones.
+fn low_word(value: u64) -> u16 {
+    u16::try_from(value & 0xffff).unwrap_or(u16::MAX)
 }
 
 pub(crate) fn disappearances(keys: impl Iterator<Item = u16>) -> Vec<Result<Packet, WriteError>> {

@@ -1,9 +1,10 @@
 use std::sync::{Arc, Once, Weak};
+use std::time::Duration;
 
 use game::PlayerId;
 use storage::{
-    AfterSave, CharacterCondition, CharacterPosition, CharacterSave, PositionSave, Recovery, SaveResult, SaveVersion,
-    SessionToken, StorageError, StoredCharacter,
+    AccountId, AfterSave, CharacterCondition, CharacterPosition, CharacterSave, PositionSave, Recovery, SaveResult,
+    SaveVersion, SessionToken, StorageError, StoredCharacter, VipWindow,
 };
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::{Instant, sleep_until, timeout};
@@ -14,6 +15,8 @@ use super::death::{DeathSession, Untrusted};
 use super::gear::GearAttempt;
 use super::schedule::{first_save, next_save};
 use super::{Account, OwnerState, Played, Presence, PresenceSession, database_deadline};
+use crate::character_inventory::SharedInventory;
+use crate::live_character::LiveCharacter;
 use crate::profile::direction_byte;
 
 mod exit;
@@ -79,6 +82,14 @@ fn stored_condition(character: &StoredCharacter) -> CharacterCondition {
     }
 }
 
+// A save brought forward by a level leaves the periodic one where it was.
+fn due_after(due: Instant, interval: Duration, started: Instant) -> Instant {
+    if started < due {
+        return due;
+    }
+    next_save(due, interval, started)
+}
+
 fn stored_position(character: &StoredCharacter) -> CharacterPosition {
     CharacterPosition {
         map_number: character.map_number,
@@ -117,6 +128,7 @@ impl PresenceSession {
     pub(super) fn prepare_position(
         &self,
         character: &StoredCharacter,
+        inventory: &SharedInventory,
         death: Option<Arc<DeathSession>>,
     ) -> (Arc<Progress>, tokio::sync::oneshot::Sender<PlayerId>) {
         let stopped = CancellationToken::new();
@@ -134,6 +146,7 @@ impl PresenceSession {
         });
         let account = Arc::downgrade(&self.account);
         let presence = self.presence.clone();
+        let live = Arc::clone(&inventory.live);
         let charges = (presence.clone(), account.clone(), stopped.clone());
         let (confirmed, entered) = tokio::sync::oneshot::channel();
         let _ = self.presence.0.jobs.spawn(async move {
@@ -144,7 +157,7 @@ impl PresenceSession {
             if let Some(death) = death {
                 charge_deaths(charges, player, death);
             }
-            presence.periodic_saves(account, player, stopped, due).await;
+            presence.periodic_saves(account, (player, live), stopped, due).await;
         });
         (progress, confirmed)
     }
@@ -199,7 +212,7 @@ impl Presence {
         &self,
         account: &Weak<Account>,
         stopped: &CancellationToken,
-        player: PlayerId,
+        (player, live): &(PlayerId, Arc<LiveCharacter>),
         wake: Instant,
     ) -> Option<(SessionToken, Arc<Played>)> {
         tokio::select! {
@@ -207,16 +220,34 @@ impl Presence {
             () = self.0.jobs.shutdown.cancelled() => None,
             () = stopped.cancelled() => None,
             current = async {
-                sleep_until(wake).await;
-                current_player(account, player).await
+                // A level is stored as soon as it is reached.
+                tokio::select! {
+                    () = sleep_until(wake) => {}
+                    () = live.level_reached.notified() => {}
+                }
+                current_player(account, *player).await
             } => current,
         }
+    }
+
+    async fn save_and_refresh(
+        &self,
+        account: &Weak<Account>,
+        token: SessionToken,
+        played: Arc<Played>,
+        timing: SaveTiming,
+    ) -> Result<bool, StorageError> {
+        let written = Arc::clone(&played);
+        let saved = self.periodic_save(account, token, played, timing).await;
+        // Read after the write, so that a slow read never delays it.
+        self.refresh_vip(&written).await;
+        saved
     }
 
     async fn periodic_saves(
         &self,
         account: Weak<Account>,
-        player: PlayerId,
+        (player, live): (PlayerId, Arc<LiveCharacter>),
         stopped: CancellationToken,
         mut due: Instant,
     ) {
@@ -224,12 +255,13 @@ impl Presence {
         let mut retry = limits.retry_interval.min(limits.save_interval);
         let mut wake = due;
         let mut idle = IdlePosition::Skip;
+        let watched = (player, live);
         loop {
-            let current = self.wait_for_save(&account, &stopped, player, wake).await;
+            let current = self.wait_for_save(&account, &stopped, &watched, wake).await;
             let Some((token, played)) = current else { return };
             let started = Instant::now();
             match self
-                .periodic_save(
+                .save_and_refresh(
                     &account,
                     token,
                     played,
@@ -243,8 +275,8 @@ impl Presence {
                 Ok(resolved) => {
                     // A busy session may return to its original cell before we can check it again.
                     idle = IdlePosition::after_check(resolved);
-                    // A deadline crossed during SQL calls for one fresh snapshot as soon as the write finishes.
-                    due = next_save(due, limits.save_interval, started);
+                    // A deadline crossed during SQL asks for one fresh snapshot; a save brought forward keeps it.
+                    due = due_after(due, limits.save_interval, started);
                     wake = due;
                     retry = limits.retry_interval.min(limits.save_interval);
                 }
@@ -255,6 +287,23 @@ impl Presence {
                     retry = retry.saturating_mul(2).min(limits.save_interval);
                 }
             }
+        }
+    }
+
+    pub(super) async fn vip_windows(&self, account: AccountId) -> Result<Vec<VipWindow>, StorageError> {
+        database_deadline(
+            self.0.limits.database_timeout,
+            "vip_windows",
+            self.0.database.vip_windows(account, self.0.world_id),
+        )
+        .await
+    }
+
+    // A grant given while playing counts from the next save; a failed read keeps the last one.
+    async fn refresh_vip(&self, played: &Played) {
+        match self.vip_windows(played.account).await {
+            Ok(windows) => played.inventory.live.set_vip(windows),
+            Err(error) => warn!(%error, "cannot read the VIP grants"),
         }
     }
 

@@ -45,6 +45,7 @@ memory_bytes = 4194304
 execution_milliseconds = 200    # trial value: 50 failed 37 of 2000 rule loads with 8 busy loops on 4 cores (worst 106 ms)
 queue_capacity = 256            # kills waiting for the worker; beyond this a kill gives no experience
 proposal_milliseconds = 200     # from the death until the kill is closed without experience
+pending_capacity = 1024         # deaths awaiting experience at once; a further one gets none
 
 [login]
 timeout_seconds = 30             # time from connecting to logging in

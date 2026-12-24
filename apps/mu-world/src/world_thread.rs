@@ -647,6 +647,10 @@ enum Attachment {
 }
 
 impl Client {
+    fn combat_mut(&mut self) -> Option<&mut PlayerCombat> {
+        self.combat.as_mut()
+    }
+
     fn connection(&self) -> Option<&Connection> {
         match &self.attachment {
             Attachment::Online(connection) => Some(connection),
@@ -891,6 +895,7 @@ struct Moved {
     struck: Vec<(PlayerId, u32)>,
     closed_interactions: Vec<PlayerId>,
     kills: Vec<game::Kill>,
+    expired: Vec<Fact>,
 }
 
 struct Simulation {
@@ -1665,6 +1670,7 @@ impl Simulation {
         for player in moved.closed_interactions {
             self.clear_npc_interaction(player);
         }
+        self.count_expired_experience(&moved.expired);
         self.request_experience(moved.kills);
         self.forget_lost_npcs(lost_npcs);
         let finished = Instant::now();
@@ -1696,6 +1702,7 @@ impl Simulation {
                     .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
                 moved.struck.extend(landed.map(|defense| (player, defense)));
                 moved.kills.extend(experience::kills_in(&facts));
+                moved.expired.extend(experience::expired_in(&facts));
                 collect_npc_losses(&facts, lost_npcs);
                 deliveries.queue(&self.world, facts, None);
             }

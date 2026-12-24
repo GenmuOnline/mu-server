@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use game::{
     Arrival, AttackReachRules, AttackSpeedMode, AttackSpeedRules, Attribute, Cell, ClassKey, CombatAttributes,
-    CountedHands, Dice, Direction, MapNumber, MapRules, MonsterKind, PlayerId, Spawn, SpawnFacing, Terrain,
-    WeaponReach, World,
+    CountedHands, Dice, Direction, ExperienceWaiting, LevelPoints, MapNumber, MapRules, MonsterKind, PlayerId,
+    PointTier, ProgressionRules, Spawn, SpawnFacing, Terrain, WeaponReach, World,
 };
 use protocol::TextEncoding;
 use tokio::sync::mpsc;
@@ -79,6 +79,29 @@ fn fixed_rule(name: &str) -> MonsterExperienceRule {
     .expect("a valid rule")
 }
 
+/// The rules without which a world awaits no experience at all.
+pub(super) fn await_experience(world: &mut World) {
+    await_at_most(world, 1024);
+}
+
+fn await_at_most(world: &mut World, deaths: usize) {
+    let tier = PointTier {
+        from_level: 2,
+        points: 5,
+    };
+    let points = LevelPoints::new(vec![tier]).expect("covers the first level");
+    let rules = ProgressionRules {
+        maximum_level: 400,
+        maximum_stat_value: 64_000,
+        stat_points: BTreeMap::from([(ClassKey("dark_knight".into()), points)]),
+    };
+    let waiting = ExperienceWaiting {
+        capacity: NonZeroUsize::new(deaths).expect("positive"),
+        wait: Duration::from_millis(200),
+    };
+    world.set_progression_rules(rules, waiting);
+}
+
 fn arena(experience: Experience) -> Arena {
     let map = MapRules {
         terrain: Terrain::new(Box::new([0; 65_536])),
@@ -98,6 +121,7 @@ fn arena(experience: Experience) -> Arena {
         cell: HERO,
         facing: Direction::South,
     };
+    await_experience(&mut world);
     let hero = world.enter(arrival, &mut Vec::new()).expect("the hero enters");
     let limits = WorldLimits {
         pending_messages_per_player: NonZeroUsize::MIN,
@@ -127,7 +151,7 @@ pub(super) fn client() -> Client {
         index: VisibleIndex::Unmanaged(1),
         attachment: Attachment::Detached,
         equipment: crate::profile::EMPTY_APPEARANCE,
-        combat: Some(PlayerCombat::entering(knight(), 110.0, 20.0)),
+        combat: Some(PlayerCombat::entering(knight(), 110.0, 20.0).with_experience(0)),
         death: None,
         fallen: None,
     }
@@ -512,6 +536,35 @@ fn the_worker_answers_the_rule_of_the_repository() {
     turn_until(&mut arena, |stats| stats.proposals == 1);
 
     assert_eq!(counts(&arena), (1, 0, 0));
+}
+
+#[test]
+fn an_accepted_proposal_adds_to_the_experience_of_the_character() {
+    let (mut arena, mut worker) = held(fixed_rule("paid"), 1);
+    arena.kill(1, 1_000);
+    let reply = worker.evaluate_next();
+
+    worker.answer(reply);
+    arena.turn(1_100);
+
+    let combat = arena.sim.clients[&arena.hero].combat.as_ref().expect("combat");
+    assert_eq!(combat.experience(), Some(24));
+}
+
+#[test]
+fn a_death_beyond_those_awaited_is_counted_and_not_offered() {
+    let (mut arena, mut worker) = held(fixed_rule("crowded"), 4);
+    await_at_most(&mut arena.sim.world, 1);
+
+    arena.kill(1, 1_000);
+    arena.kill(2, 1_050);
+
+    assert_eq!(counts(&arena), (0, 1, 0));
+    assert_eq!(arena.stats().queued, 1);
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(1_100);
+    assert_eq!(counts(&arena), (1, 1, 0));
 }
 
 /// Turns without moving the clock until the worker has been heard.

@@ -124,6 +124,11 @@ impl DeathHandle {
         }
     }
 
+    /// A level reached while playing changes what the next death takes.
+    pub(crate) fn set_level(&mut self, level: u16) {
+        self.level = level;
+    }
+
     /// The rank held when the character was loaded.
     pub(crate) fn ranked(mut self, reputation: Reputation) -> Self {
         self.reputation = reputation;

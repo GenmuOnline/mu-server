@@ -23,7 +23,13 @@ pub struct Reentry {
 
 impl Simulation {
     pub(super) fn change_equipment(&mut self, player: PlayerId, change: EquipmentChange) {
-        self.refit_player(player, change.attributes);
+        // The session may have calculated them a moment before a level was reached.
+        let level = self.combat_of(player).map(PlayerCombat::level);
+        let attributes = match level {
+            Some(level) if change.attributes.level < level => self.gear_attributes(player).unwrap_or(change.attributes),
+            _ => change.attributes,
+        };
+        self.refit_player(player, attributes);
         self.show_equipment(player, change.equipment, change.changes);
     }
 
