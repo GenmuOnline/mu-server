@@ -9,7 +9,7 @@ use std::time::Duration;
 use game::{
     Arrival, AttackJudges, AttackOrder, Attacker, Attribute, Cell, ClassKey, CountedHands, DamageRange, Dice,
     Direction, Fact, Hit, MapNumber, MapRules, MonsterId, MonsterKind, MonsterRules, Pace, Path, PhysicalDamage,
-    PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Substitutions, SwingPace, Terrain, Victim, World,
+    PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Substitutions, SummonRules, SwingPace, Terrain, Victim, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -52,6 +52,12 @@ fn millis(value: u64) -> Duration {
 
 fn rules() -> MonsterRules {
     MonsterRules {
+        summon: SummonRules {
+            leash_cells: NonZeroU8::MIN.saturating_add(13),
+            roam_cells: NonZeroU8::MIN.saturating_add(14),
+            step: millis(200),
+            follow_wait: millis(1000),
+        },
         decision: millis(500),
         path_step: millis(300),
         path_nodes: 14,

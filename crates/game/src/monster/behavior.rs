@@ -35,6 +35,21 @@ pub struct MonsterRules {
     pub flee: Duration,
     /// Delay between a hit and the monster's answer to it.
     pub reaction: Duration,
+    /// How a summon keeps by its owner.
+    pub summon: SummonRules,
+}
+
+/// The distances and waits of a summon, the same for every species.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SummonRules {
+    /// A summon farther than this from its owner is brought back.
+    pub leash_cells: NonZeroU8,
+    /// Roaming range it arrives with, in place of its species'.
+    pub roam_cells: NonZeroU8,
+    /// Time of one step, in place of its species'.
+    pub step: Duration,
+    /// Wait between an idle summon's steps after its owner.
+    pub follow_wait: Duration,
 }
 
 /// Whether a monster is still tied to its birthplace.

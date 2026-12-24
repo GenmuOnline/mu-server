@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use game::{
     Arrival, Attribute, Cell, ClassKey, Dice, Direction, MapNumber, MapRules, MonsterKind, MonsterRules, Path,
-    PlayerId, Spawn, SpawnFacing, Terrain, World, path,
+    PlayerId, Spawn, SpawnFacing, SummonRules, Terrain, World, path,
 };
 use mu_world::world_thread::{
     AttackRequest, ConnectionIdentity, GroundDropCompletion, PlayerPosition, PublishedGroundItem, ToWorld, WorldHandle,
@@ -1139,6 +1139,12 @@ fn world_with_a_monster_at(cell: Cell) -> World {
     let mut world = open_world();
     assert_eq!(world.set_monsters(&[kind], &[spawn], &mut NoRolls), Ok(Vec::new()));
     world.set_monster_rules(MonsterRules {
+        summon: SummonRules {
+            leash_cells: NonZeroU8::MIN.saturating_add(13),
+            roam_cells: NonZeroU8::MIN.saturating_add(14),
+            step: Duration::from_millis(200),
+            follow_wait: Duration::from_millis(1000),
+        },
         decision: Duration::from_millis(500),
         path_step: Duration::from_millis(300),
         path_nodes: 14,

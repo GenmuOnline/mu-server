@@ -1,5 +1,6 @@
 //! Monsters going after their quarry: their turns, their answer to a hit and the blows they order.
 
+use std::num::NonZeroU8;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,10 +18,6 @@ use crate::{Cell, Direction, Emotion, Fact, Hit, MonsterKind, MonsterRules, path
 
 /// Messages a monster can hold while their delay runs, as many as the original's object queue.
 const PENDING_MESSAGES: usize = 10;
-// A summon farther than this from its owner is brought back, as in 1.02i.
-const LEASH_CELLS: u32 = 14;
-// How long an idle summon waits between steps after its owner, as in 1.02i.
-const FOLLOW_WAIT: Duration = Duration::from_millis(1000);
 
 /// What a player opposes to a monster's blow, read at the instant it lands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -172,7 +169,7 @@ impl Map {
     /// One decision of a monster somebody has on screen, or of a summon.
     pub(super) fn hunt(&mut self, key: u16, monster: &mut Monster, turn: &mut Turn<'_>) {
         let owner = self.summons.get(&key).copied();
-        if let Some(owner) = owner.filter(|&owner| self.left_behind(key, owner)) {
+        if let Some(owner) = owner.filter(|&owner| self.left_behind(key, owner, turn.rules.summon.leash_cells)) {
             self.bring_back(key, monster, owner, turn.facts);
             return;
         }
@@ -216,10 +213,10 @@ impl Map {
         monster.hunt.mind.turn(&hunter, &around, &tempo)
     }
 
-    fn left_behind(&self, key: u16, owner: PlayerId) -> bool {
+    fn left_behind(&self, key: u16, owner: PlayerId, leash: NonZeroU8) -> bool {
         let cell = self.monsters[&key].cell;
         let owner = self.players.get(owner);
-        owner.is_some_and(|owner| distance(cell, owner.cell) > LEASH_CELLS)
+        owner.is_some_and(|owner| distance(cell, owner.cell) > u32::from(leash.get()))
     }
 
     /// Puts a summon back beside its owner, forgetting what it was doing.
@@ -227,12 +224,17 @@ impl Map {
         let Some(at) = self.players.get(owner).map(|owner| owner.cell) else {
             return;
         };
-        let Some(mut sighting) = self.monsters.get(&key).copied() else {
+        let Some(sighting) = self.monsters.get(&key).copied() else {
             return;
         };
         monster.hunt.forget();
         monster.routine.path.clear();
         self.withdraw(key, facts);
+        self.put_beside(sighting, at, facts);
+    }
+
+    /// Stands a summon one cell east of its owner, as 1.02i does without looking at the terrain.
+    pub(super) fn put_beside(&mut self, mut sighting: MonsterSighting, at: Cell, facts: &mut Vec<Fact>) {
         sighting.cell = Cell {
             x: at.x.saturating_add(1),
             y: at.y,
@@ -302,7 +304,7 @@ impl Map {
     }
 
     fn follow(&mut self, key: u16, monster: &mut Monster, owner: PlayerId, turn: &mut Turn<'_>) {
-        monster.routine.wait = FOLLOW_WAIT;
+        monster.routine.wait = turn.rules.summon.follow_wait;
         let Some(owner) = self.players.get(owner).map(|owner| owner.cell) else {
             return;
         };

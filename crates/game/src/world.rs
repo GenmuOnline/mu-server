@@ -293,14 +293,6 @@ impl World {
             .get(&destination.map)
             .ok_or(EnterError::UnknownMap(destination.map))?;
         map.validate_arrival(destination.cell)?;
-        if *map_number != destination.map {
-            self.dismiss(player, facts);
-        }
-        let map_number = self
-            .player_maps
-            .get_mut(player)
-            .ok_or(RelocateError::UnknownPlayer(player))?;
-
         let local = (*map_number == destination.map).then_some(destination.cell);
         let mut character = self
             .maps
@@ -315,6 +307,7 @@ impl World {
         };
         map.enter(player, character, facts);
         *map_number = destination.map;
+        self.follow_owner(player, facts);
         Ok(())
     }
 

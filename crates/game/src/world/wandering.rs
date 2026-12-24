@@ -10,7 +10,9 @@ use super::monsters::Monster;
 use super::{Map, MonsterId, World};
 use crate::monster::behavior::{Idle, Roaming, idle};
 use crate::path::SafeGround;
-use crate::{Cell, Dice, Direction, Fact, MonsterKind, MonsterRules, PlayerId, Spawn, VisibilityUpdate, path};
+use crate::{
+    Cell, Dice, Direction, Fact, MonsterKind, MonsterRules, PlayerId, Spawn, SummonRules, VisibilityUpdate, path,
+};
 
 pub(super) struct Wandering {
     decisions: Pulse,
@@ -21,6 +23,10 @@ pub(super) struct Wandering {
 impl Wandering {
     pub(super) fn reaction(&self) -> Duration {
         self.rules.reaction
+    }
+
+    pub(super) fn summon(&self) -> SummonRules {
+        self.rules.summon
     }
 
     pub(super) fn new(rules: MonsterRules) -> Self {

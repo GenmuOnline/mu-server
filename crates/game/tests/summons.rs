@@ -13,13 +13,14 @@ use game::{
     Arrival, AttackJudges, AttackOrder, AttackRefusal, Attacker, Attribute, CastRefusal, Caster, Cell, ClassKey,
     CountedHands, DamageRange, Dice, Direction, Fact, Location, MapNumber, MapRules, MonsterId, MonsterKind,
     MonsterRules, MonsterSighting, MonsterTarget, Pace, PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing,
-    Substitutions, SummonBlow, SummonOrder, SummonOutcome, SummonRefusal, SwingPace, Terrain, World,
+    Substitutions, SummonBlow, SummonOrder, SummonOutcome, SummonRefusal, SummonRules, SwingPace, Terrain, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
 const ELSEWHERE: MapNumber = MapNumber(3);
 const ICARUS: MapNumber = MapNumber(10);
 const SAFE: u8 = 0x01;
+const BLOCKED: u8 = 0x04;
 const GOBLIN: u8 = 30;
 const HOME: Cell = Cell { x: 100, y: 100 };
 
@@ -48,8 +49,22 @@ fn millis(value: u64) -> Duration {
     Duration::from_millis(value)
 }
 
+fn summon_rules() -> SummonRules {
+    SummonRules {
+        leash_cells: NonZeroU8::new(14).expect("cells"),
+        roam_cells: NonZeroU8::new(15).expect("cells"),
+        step: millis(200),
+        follow_wait: millis(1000),
+    }
+}
+
+fn with_summon(summon: SummonRules) -> MonsterRules {
+    MonsterRules { summon, ..rules() }
+}
+
 fn rules() -> MonsterRules {
     MonsterRules {
+        summon: summon_rules(),
         decision: millis(500),
         path_step: millis(300),
         path_nodes: 14,
@@ -583,18 +598,94 @@ fn a_summon_leaves_when_its_elf_dies_or_loses_the_connection() {
 }
 
 #[test]
-fn a_summon_leaves_on_a_change_of_map_and_survives_a_move_within_it() {
+fn a_summon_follows_its_elf_to_another_map() {
     let mut arena = Arena::empty();
     let summon = arena.call();
-    arena.place_elf(MAP, cell(105, 105));
-    assert_eq!(arena.world.summon_of(arena.elf), Some(summon));
+    let index = arena.seen(summon).expect("in view").index;
 
     arena.place_elf(ELSEWHERE, HOME);
+    arena.run(500);
+
+    assert_eq!(arena.world.summon_of(arena.elf), Some(summon));
+    let followed = arena.seen(summon).expect("it came along");
+    assert_eq!((followed.index, followed.cell), (index, cell(101, 100)));
+    arena.place_elf(MAP, cell(105, 105));
+    assert_eq!(arena.seen(summon).expect("and back").cell, cell(106, 105));
+}
+
+#[test]
+fn a_summon_is_dismissed_when_its_elf_enters_icarus() {
+    let mut arena = Arena::empty();
+    arena.call();
+    arena.facts.clear();
+
+    arena.place_elf(ICARUS, HOME);
 
     assert_eq!(arena.world.summon_of(arena.elf), None);
     assert!(arena.world.monster_sightings(arena.elf).is_empty());
-    arena.place_elf(MAP, cell(105, 105));
+    assert_eq!(arena.life_reports(), vec![0]);
+    arena.place_elf(MAP, HOME);
     assert!(arena.world.monster_sightings(arena.elf).is_empty());
+}
+
+#[test]
+fn a_move_within_the_map_keeps_the_summon() {
+    let mut arena = Arena::empty();
+    let summon = arena.call();
+
+    arena.place_elf(MAP, cell(105, 105));
+
+    assert_eq!(arena.world.summon_of(arena.elf), Some(summon));
+}
+
+#[test]
+fn a_summon_is_born_on_its_cell_even_when_nobody_can_walk_there() {
+    let dens: [Den; 0] = [];
+    let mut arena = Arena::new(&[(cell(99, 101), BLOCKED)], &dens, species());
+
+    let summon = arena.call();
+
+    assert_eq!(arena.seen(summon).expect("in view").cell, cell(99, 101));
+}
+
+#[test]
+fn the_leash_comes_from_the_rules() {
+    let mut arena = Arena::empty();
+    arena.world.set_monster_rules(with_summon(SummonRules {
+        leash_cells: NonZeroU8::new(5).expect("cells"),
+        ..summon_rules()
+    }));
+    let summon = arena.call();
+    arena.place_elf(MAP, cell(105, 101));
+
+    arena.run(500);
+
+    assert_eq!(arena.seen(summon).expect("in view").cell, cell(106, 101));
+}
+
+#[test]
+fn the_pace_behind_the_elf_comes_from_the_rules() {
+    let slow = [
+        SummonRules {
+            step: millis(60_000),
+            ..summon_rules()
+        },
+        SummonRules {
+            follow_wait: millis(60_000),
+            ..summon_rules()
+        },
+    ];
+    for rules in slow {
+        let mut arena = Arena::empty();
+        arena.world.set_monster_rules(with_summon(rules));
+        let summon = arena.call();
+        arena.place_elf(MAP, cell(108, 101));
+
+        arena.run(5_000);
+
+        let at = arena.seen(summon).expect("in view").cell;
+        assert!(at.x <= 101, "walked to {at:?} with {rules:?}");
+    }
 }
 
 #[test]

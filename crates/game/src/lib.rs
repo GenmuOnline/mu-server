@@ -45,7 +45,7 @@ pub use experience::experience_to_leave;
 pub use ground::GroundIndex;
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 pub use monster::{
-    Attribute, Contribution, Emotion, LifecycleRules, MonsterKind, MonsterRules, Spawn, SpawnFacing,
+    Attribute, Contribution, Emotion, LifecycleRules, MonsterKind, MonsterRules, Spawn, SpawnFacing, SummonRules,
     accepts_destination, path,
 };
 pub use npc::{Npc, NpcKind};

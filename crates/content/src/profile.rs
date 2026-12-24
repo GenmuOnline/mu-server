@@ -14,7 +14,7 @@ use std::time::Duration;
 use game::DeathRules;
 use game::items::ItemCatalog;
 use game::recovery::RecoveryRules;
-use game::{LifecycleRules, MonsterRules};
+use game::{LifecycleRules, MonsterRules, SummonRules};
 use serde::{Deserialize, Deserializer, de};
 use toml::Spanned;
 
@@ -111,6 +111,10 @@ pub(super) struct MonsterLayer {
     blocked_milliseconds: Option<NonZeroU32>,
     flee_milliseconds: Option<NonZeroU32>,
     reaction_milliseconds: Option<NonZeroU32>,
+    summon_leash_cells: Option<NonZeroU8>,
+    summon_roam_cells: Option<NonZeroU8>,
+    summon_step_milliseconds: Option<NonZeroU32>,
+    summon_follow_milliseconds: Option<NonZeroU32>,
     path_step_milliseconds: Option<NonZeroU32>,
     path_nodes: Option<Spanned<u8>>,
     path_retreats: Option<u8>,
@@ -203,6 +207,10 @@ struct MonsterDraft {
     blocked: Option<NonZeroU32>,
     flee: Option<NonZeroU32>,
     reaction: Option<NonZeroU32>,
+    summon_leash: Option<NonZeroU8>,
+    summon_roam: Option<NonZeroU8>,
+    summon_step: Option<NonZeroU32>,
+    summon_follow: Option<NonZeroU32>,
     path_step: Option<NonZeroU32>,
     path_nodes: Option<u8>,
     path_retreats: Option<u8>,
@@ -224,7 +232,14 @@ impl MonsterDraft {
             let milliseconds = value.ok_or_else(|| missing(profile, field))?;
             Ok::<_, ContentError>(Duration::from_millis(milliseconds.get().into()))
         };
+        let summon = SummonRules {
+            leash_cells: self.summon_leash.ok_or_else(|| absent("monsters.summon_leash_cells"))?,
+            roam_cells: self.summon_roam.ok_or_else(|| absent("monsters.summon_roam_cells"))?,
+            step: period(self.summon_step, "monsters.summon_step_milliseconds")?,
+            follow_wait: period(self.summon_follow, "monsters.summon_follow_milliseconds")?,
+        };
         let movement = MonsterRules {
+            summon,
             decision: period(self.decision, "monsters.decision_milliseconds")?,
             chase: period(self.chase, "monsters.chase_milliseconds")?,
             blocked: period(self.blocked, "monsters.blocked_milliseconds")?,
@@ -295,6 +310,10 @@ impl GameRuleLayers {
         draft.blocked = layer.blocked_milliseconds.or(draft.blocked);
         draft.flee = layer.flee_milliseconds.or(draft.flee);
         draft.reaction = layer.reaction_milliseconds.or(draft.reaction);
+        draft.summon_leash = layer.summon_leash_cells.or(draft.summon_leash);
+        draft.summon_roam = layer.summon_roam_cells.or(draft.summon_roam);
+        draft.summon_step = layer.summon_step_milliseconds.or(draft.summon_step);
+        draft.summon_follow = layer.summon_follow_milliseconds.or(draft.summon_follow);
         draft.path_step = layer.path_step_milliseconds.or(draft.path_step);
         draft.path_retreats = layer.path_retreats.or(draft.path_retreats);
         draft.rest = layer.rest_milliseconds.or(draft.rest);

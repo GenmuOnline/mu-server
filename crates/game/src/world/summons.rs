@@ -9,6 +9,7 @@ use slotmap::SlotMap;
 use thiserror::Error;
 
 use super::monsters::{Birth, LAST_OBJECT, Monster};
+use super::wandering::Wandering;
 use super::{CastRefusal, Caster, MapNumber, MonsterId, MonsterTarget, PlayerId, ShareMode, Strike, SwingPace, World};
 use crate::engagement::Quarry;
 use crate::monster::SUMMON;
@@ -20,9 +21,7 @@ use crate::{
 
 // Icarus admits no summon in 1.02i.
 const FORBIDDEN_MAP: MapNumber = MapNumber(10);
-// What 1.02i gives a summon whatever its species: roaming range, step interval and facing.
-const MOVE_RANGE: u8 = 15;
-const MOVE_INTERVAL: Duration = Duration::from_millis(200);
+// The facing 1.02i gives a summon at birth.
 const FACING: u8 = 2;
 
 /// One request to summon, or to dismiss the summon already there.
@@ -169,6 +168,7 @@ impl World {
             .species
             .get(&species)
             .ok_or(SummonRefusal::UnknownSpecies)?;
+        let rules = self.wandering.as_ref().map(Wandering::summon);
         let arrival = Arrival {
             owner: order.player,
             map,
@@ -182,8 +182,8 @@ impl World {
                 .ok_or(SummonRefusal::NoFreeNumber)?,
             kind: Arc::new(MonsterKind {
                 attribute: SUMMON,
-                move_range: MOVE_RANGE,
-                move_interval: MOVE_INTERVAL,
+                move_range: rules.map_or(kind.move_range, |rules| rules.roam_cells.get()),
+                move_interval: rules.map_or(kind.move_interval, |rules| rules.step),
                 ..MonsterKind::clone(kind)
             }),
         };
@@ -302,6 +302,41 @@ impl World {
             facts.push(Fact::SummonLife { to: owner, percent: 0 });
         }
         true
+    }
+
+    /// Takes the summon to the map its owner is now on; only Icarus turns it away, as in 1.02i.
+    pub(super) fn follow_owner(&mut self, owner: PlayerId, facts: &mut Vec<Fact>) {
+        let Some(&summon) = self.summoning.by_owner.get(&owner) else {
+            return;
+        };
+        let Some((destination, at)) = self.where_is(owner) else {
+            return;
+        };
+        if destination == FORBIDDEN_MAP {
+            self.dismiss(owner, facts);
+            return;
+        }
+        let Some(monster) = self
+            .monsters
+            .get_mut(summon)
+            .filter(|monster| monster.map != destination)
+        else {
+            return;
+        };
+        monster.hunt.forget();
+        monster.routine.path.clear();
+        let index = monster.index;
+        let origin = std::mem::replace(&mut monster.map, destination);
+        let Some(map) = self.maps.get_mut(&origin) else {
+            return;
+        };
+        map.summons.remove(&index);
+        let sighting = map.monsters.get(&index).copied();
+        map.withdraw(index, facts);
+        if let (Some(sighting), Some(map)) = (sighting, self.maps.get_mut(&destination)) {
+            map.summons.insert(index, owner);
+            map.put_beside(sighting, at, facts);
+        }
     }
 
     /// Retires the summons of the dead and of those without a connection.
