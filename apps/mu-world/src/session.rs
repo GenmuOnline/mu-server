@@ -5,6 +5,7 @@ use crate::config::{Config, RuleModule};
 use crate::death_zen::DeathZen;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
 use crate::luau_module::Scripts;
+use crate::monster_experience::MonsterExperienceRule;
 use crate::move_command::{ChatCommand, MoveService};
 use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession, VaultPlayerUnavailable};
 use crate::registry::Presence as RegistryPresence;
@@ -59,6 +60,7 @@ pub(super) struct SessionRules {
     vault_fees: VaultFees,
     death_zen: DeathZen,
     rates: KillRates,
+    experience: Arc<MonsterExperienceRule>,
     /// The modules that were read, in order: two equal lists decide the same.
     sources: Vec<(PathBuf, String)>,
 }
@@ -66,6 +68,11 @@ pub(super) struct SessionRules {
 impl SessionRules {
     pub(super) fn read_before(&mut self, sources: Vec<(PathBuf, String)>) {
         self.sources.splice(0..0, sources);
+    }
+
+    /// The rule the simulation starts with; a `reload` publishes the ones after it.
+    pub(super) fn experience_rule(&self) -> Arc<MonsterExperienceRule> {
+        Arc::clone(&self.experience)
     }
 }
 
@@ -82,11 +89,13 @@ impl GameServices {
         let rates = crate::preparation::kill_rates(generation)?;
         let (moves, vault_fees) = Self::prepare_reloadable(config, &scripts, generation)?;
         let death_zen = Self::prepare_death_zen(config, &Scripts::of(&config.world.generation), generation)?;
+        let experience = Self::prepare_experience(config, &scripts, generation)?;
         Ok(SessionRules {
             moves,
             vault_fees,
             death_zen,
             rates,
+            experience,
             sources: scripts.into_reads(),
         })
     }
@@ -122,6 +131,18 @@ impl GameServices {
         .map_err(|error| format!("death Zen loss: {origin}{error}"))
     }
 
+    /// The mandatory rule, part of every revision.
+    pub(super) fn prepare_experience(
+        config: &Config,
+        scripts: &Scripts,
+        generation: &content::Generation,
+    ) -> Result<Arc<MonsterExperienceRule>, String> {
+        let classes = generation.classes.iter().map(|class| class.key.0.clone()).collect();
+        MonsterExperienceRule::load(scripts, &config.limits.monster_experience, classes)
+            .map(Arc::new)
+            .map_err(|error| format!("monster experience: {error}"))
+    }
+
     fn prepare_moves(
         config: &Config,
         scripts: &Scripts,
@@ -149,6 +170,7 @@ impl GameServices {
             classes: Classes::from(&generation.classes[..]),
             moves: rules.moves,
             vault_fees: rules.vault_fees,
+            experience: rules.experience,
         });
         Ok(Self {
             characters: crate::characters::CharacterService::new(

@@ -7,6 +7,7 @@ use game::KillRates;
 use tokio::sync::watch;
 
 use crate::characters::classes::Classes;
+use crate::monster_experience::MonsterExperienceRule;
 use crate::move_command::MoveService;
 use crate::vault_fee::VaultFees;
 
@@ -20,6 +21,8 @@ pub(crate) struct GameRevision {
     pub(crate) classes: Classes,
     pub(crate) moves: Option<MoveService>,
     pub(crate) vault_fees: VaultFees,
+    /// The rule of the deaths confirmed while this revision is in force.
+    pub(crate) experience: Arc<MonsterExperienceRule>,
 }
 
 /// The one revision that new operations take.

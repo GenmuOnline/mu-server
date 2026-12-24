@@ -702,7 +702,7 @@ impl Wallet for SessionWallet<'_> {
     fn standing(&self) -> (u16, Reputation) {
         let rules = &self.session.handle.rules;
         let reputation = rules.rank_on_load(reputation_of(&self.played.character.reputation));
-        (self.played.character.level, reputation)
+        (self.played.inventory.live.level(), reputation)
     }
 
     fn balance(&self) -> Option<u64> {

@@ -10,6 +10,7 @@ use tokio::time::{sleep, timeout};
 use super::*;
 use crate::characters::classes::Classes;
 use crate::config::{self, Config};
+use crate::monster_experience::tests::season_one;
 use crate::preparation::PreparedWorld;
 use crate::simulation::Simulation;
 use crate::vault_fee::VaultFees;
@@ -33,6 +34,7 @@ fn revision(number: u64, experience: f64) -> Result<GameRevision, &'static str> 
         classes: Classes::from(&[][..]),
         moves: None,
         vault_fees: VaultFees::Default,
+        experience: Arc::new(season_one()),
     })
 }
 
@@ -41,9 +43,9 @@ fn running() -> Result<Running, Box<dyn Error>> {
     let PreparedWorld {
         mut generation,
         startup,
-        ..
+        rules,
     } = PreparedWorld::of(&config)?;
-    let simulation = Simulation::start(&config, &mut generation)?;
+    let simulation = Simulation::start(&config, &mut generation, rules.experience_rule())?;
     let published = Published::new(revision(1, 1.0)?);
     Ok(Running {
         reloads: Reloads::new(startup, published, simulation.handle.clone()),

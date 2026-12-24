@@ -227,6 +227,23 @@ async fn an_edited_module_applies_the_rules_and_keeps_the_rates(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn an_edited_experience_rule_applies_and_a_broken_one_is_refused(pool: PgPool) {
+    let mut world = World::start(&pool, "reload-experience", "").await;
+    let file = "scripts/monster_experience.luau";
+    let rule = fs::read_to_string(world.generation.path().join(file)).expect("the experience rule");
+    world.generation.write(file, "this is not Luau");
+    let refused = world.reload();
+    assert!(
+        refused.starts_with("reload refused: monster experience: ") && refused.contains("monster_experience.luau"),
+        "{refused}"
+    );
+
+    world.generation.write(file, &format!("{rule}-- edited\n"));
+    let values = format!("{REPACK} applied_xp=1000.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0");
+    assert_applied(&world.reload(), "MUna rules applied", &values);
+}
+
+#[sqlx::test]
 async fn a_new_module_list_grants_its_kit_to_later_characters(pool: PgPool) {
     account(&pool, "Before").await;
     account(&pool, "After").await;

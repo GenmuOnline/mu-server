@@ -962,3 +962,34 @@ async fn vip_grants_record_the_schedule_in_global_and_world_scope(pool: PgPool) 
 }
 
 mod ground;
+
+#[sqlx::test]
+async fn vip_windows_give_the_time_left_of_the_grants_of_the_world(pool: PgPool) {
+    use crate::{VipSchedule, VipTerms};
+    use std::num::NonZeroU32;
+    let database = Database { pool };
+    let owner = account(&database, "viptester").await;
+    let (here, elsewhere) = (world(&database, 10).await, world(&database, 11).await);
+    let terms = |package, world| VipTerms {
+        package,
+        world,
+        days: NonZeroU32::MIN,
+        schedule: VipSchedule::Consecutive,
+    };
+    database.grant_vip(owner, terms("gold", None)).await.unwrap();
+    database.grant_vip(owner, terms("gold", None)).await.unwrap();
+    database
+        .grant_vip(owner, terms("hunter", Some(elsewhere)))
+        .await
+        .unwrap();
+
+    let windows = database.vip_windows(owner, here).await.unwrap();
+
+    let day = Duration::from_secs(86_400);
+    let [running, later] = windows.as_slice() else {
+        panic!("two grants of this world: {windows:?}");
+    };
+    assert_eq!((running.package.as_str(), running.starts_in), ("gold", Duration::ZERO));
+    assert!(running.ends_in > day - Duration::from_secs(60) && running.ends_in <= day);
+    assert!(later.starts_in > Duration::ZERO && later.ends_in > later.starts_in);
+}

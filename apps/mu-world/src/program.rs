@@ -19,7 +19,7 @@ use crate::preparation::PreparedWorld;
 use crate::registry::{Outcome, Presence, Registration, Registry};
 use crate::report::{self, WorldState};
 use crate::server::Server;
-use crate::session::{GameServices, Services};
+use crate::session::{GameServices, Services, SessionRules};
 use crate::simulation::Simulation;
 use crate::supervision::{Failure, watch_world};
 
@@ -198,9 +198,7 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let database = open_database(&config).await?;
     load_population(&database, &mut generation, &config.world.generation).await?;
     catalog::register(&database, generation.items()).await?;
-    let simulation = Simulation::start(&config, &mut generation).map_err(StartError::WorldThread)?;
-    let limit = Duration::from_secs(config.supervision.watchdog_seconds.get());
-    let watch = watch_world(simulation.handle.clone(), limit).map_err(StartError::Watchdog)?;
+    let (simulation, watch) = start_world(&config, &mut generation, &rules)?;
     let game = Arc::new(GameServices::new(
         &config,
         &generation,
@@ -247,6 +245,18 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     lines.close();
     stopped?;
     reason.into_result()
+}
+
+/// The simulation and the watchdog that ends the program when it stops turning.
+fn start_world(
+    config: &Config,
+    generation: &mut Generation,
+    rules: &SessionRules,
+) -> Result<(Simulation, impl Future<Output = Failure> + use<>), StartError> {
+    let simulation = Simulation::start(config, generation, rules.experience_rule()).map_err(StartError::WorldThread)?;
+    let limit = Duration::from_secs(config.supervision.watchdog_seconds.get());
+    let watch = watch_world(simulation.handle.clone(), limit).map_err(StartError::Watchdog)?;
+    Ok((simulation, watch))
 }
 
 fn announce_stopping(reason: &StopReason) {
@@ -591,6 +601,7 @@ impl Program<'_> {
             database: self.database.clone(),
             vip: self.vip.clone(),
             world: storage::WorldId::new(self.config.world.id),
+            presence: self.server.as_ref().map(|server| server.presence.clone()),
         };
         let timeout = Duration::from_secs(self.config.database.acquire_seconds.get());
         self.vip_job = Some(tokio::spawn(async move {

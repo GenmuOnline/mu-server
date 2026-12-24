@@ -138,8 +138,9 @@ async fn vip_world_checks_password_then_requires_a_current_membership(pool: PgPo
 
     let player = account(&pool, "Arriving").await;
     let profile = std::env::temp_dir().join(format!(
-        "vip-admission-{}.toml",
-        pool.connect_options().get_database().unwrap()
+        "vip-admission-{}-{}.toml",
+        pool.connect_options().get_database().unwrap(),
+        std::process::id()
     ));
     std::fs::write(&profile, "[vip]\npackages = [{ key = 'gold', name = 'Gold' }]\n").unwrap();
     let world = start(&pool, "vip-admission", "", |config| {
@@ -213,8 +214,9 @@ async fn console_grants_renew_consecutively_and_reports_active_bonuses(pool: PgP
 
     account(&pool, "Nora").await;
     let profile = std::env::temp_dir().join(format!(
-        "vip-console-{}.toml",
-        pool.connect_options().get_database().unwrap()
+        "vip-console-{}-{}.toml",
+        pool.connect_options().get_database().unwrap(),
+        std::process::id()
     ));
     std::fs::write(&profile, "[vip]\npackages = [{ key = 'gold', name = 'Gold', experience_bonus_percent = 20, item_drop_bonus_percent = 10 }]\n").unwrap();
     let config = config_text(free_address()).replace("[world]", &format!("[world]\nvip_profile = {:?}", profile));
@@ -253,8 +255,9 @@ async fn an_operator_can_quit_while_a_vip_grant_waits_for_an_account_lock(pool: 
 
     account(&pool, "Locked").await;
     let profile = std::env::temp_dir().join(format!(
-        "vip-lock-{}.toml",
-        pool.connect_options().get_database().unwrap()
+        "vip-lock-{}-{}.toml",
+        pool.connect_options().get_database().unwrap(),
+        std::process::id()
     ));
     std::fs::write(&profile, "[vip]\npackages = [{ key = 'gold', name = 'Gold' }]\n").unwrap();
     let config = config_text(free_address()).replace("[world]", &format!("[world]\nvip_profile = {:?}", profile));
@@ -290,8 +293,9 @@ async fn piped_vip_commands_finish_in_order_before_quit(pool: PgPool) {
     use crate::program::{read_stdout, wait_for_exit};
     account(&pool, "Nora").await;
     let profile = std::env::temp_dir().join(format!(
-        "vip-pipe-{}.toml",
-        pool.connect_options().get_database().unwrap()
+        "vip-pipe-{}-{}.toml",
+        pool.connect_options().get_database().unwrap(),
+        std::process::id()
     ));
     std::fs::write(&profile, "[vip]\npackages = [{ key = 'gold', name = 'Gold' }]\n").unwrap();
     let mut world = start(&pool, "vip-pipe", "", |config| {

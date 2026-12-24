@@ -34,6 +34,7 @@ pub(super) fn read(startup: &Startup) -> Result<Reading, String> {
     let scripts = Scripts::of(&effective.world.generation);
     let classes = classes(startup, &effective, &scripts, content.muna)?;
     let (moves, vault_fees) = GameServices::prepare_reloadable(&effective, &scripts, &startup.generation)?;
+    let experience = GameServices::prepare_experience(&effective, &scripts, &startup.generation)?;
     check_declared_aliases(&effective, &read.config, &startup.generation)?;
     let candidate = GameRevision {
         number: 0,
@@ -42,6 +43,7 @@ pub(super) fn read(startup: &Startup) -> Result<Reading, String> {
         classes: Classes::from(&classes[..]),
         moves,
         vault_fees,
+        experience,
     };
     Ok(Reading::Candidate(Box::new(candidate), restart))
 }
@@ -51,6 +53,7 @@ fn effective(started: &Config, read: &Config) -> Config {
     let mut effective = read.clone();
     effective.world = started.world.clone();
     effective.client = started.client.clone();
+    effective.limits = started.limits.clone();
     effective.vaults = started.vaults.clone();
     if let (Some(fee), Some(new)) = (&mut effective.vaults.fee_module, &read.vaults.fee_module) {
         fee.path.clone_from(&new.path);

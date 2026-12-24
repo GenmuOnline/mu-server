@@ -62,6 +62,9 @@ impl super::Simulation {
                 return Settled::Stale;
             }
             self.world.set_kill_rates(publication.candidate.rates);
+            if let Some(experience) = &mut self.experience {
+                experience.use_rule(Arc::clone(&publication.candidate.experience));
+            }
             publication.published.replace(publication.candidate);
             Settled::Published { turn, now: self.now }
         });
@@ -83,8 +86,9 @@ mod tests {
     use super::*;
     use crate::characters::classes::Classes;
     use crate::dice::SystemDice;
+    use crate::monster_experience::tests::season_one;
     use crate::vault_fee::VaultFees;
-    use crate::world_thread::{Simulation, WorldLimits, simulation};
+    use crate::world_thread::{Features, Simulation, WorldLimits, simulation};
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -96,6 +100,7 @@ mod tests {
             classes: Classes::from(&[][..]),
             moves: None,
             vault_fees: VaultFees::Default,
+            experience: Arc::new(season_one()),
         })
     }
 
@@ -107,7 +112,7 @@ mod tests {
             trade_invite_duration: Duration::from_secs(30),
         };
         let dice = SystemDice::from_system()?;
-        Ok(simulation(World::new(Default::default()), limits, Default::default(), dice, None).1)
+        Ok(simulation(World::new(Default::default()), limits, dice, Features::default()).1)
     }
 
     fn publication(

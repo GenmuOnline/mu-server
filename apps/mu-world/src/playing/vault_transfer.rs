@@ -192,7 +192,7 @@ impl PlayingService {
             return Err(rejected_move());
         };
         let (balances, fee, fee_source) = self
-            .quote_item_change((playing.level, fees), &snapshot, withdrawing)
+            .quote_item_change((playing.inventory.live.level(), fees), &snapshot, withdrawing)
             .await?;
         let operation_id = self.query(self.database.new_operation_id()).await?;
         Ok(PreparedVaultItem {

@@ -26,7 +26,7 @@ mod vaults;
 pub(crate) use death::DeathZenModuleConfig;
 pub(crate) use generation::Content;
 pub use generation::{GenerationError, ProfileProblem};
-pub use limits::LimitsConfig;
+pub use limits::{LimitsConfig, MonsterExperienceLimits};
 pub use login::LoginConfig;
 pub use moves::{CommandsConfig, MoveConfig, StaffConfig, TravelConfig};
 pub use presence::PresenceConfig;
