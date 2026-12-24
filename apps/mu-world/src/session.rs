@@ -756,7 +756,7 @@ impl GameSession {
         let _request = presence.handling_character_request();
         // A player on the way out is told that nothing was used.
         let open = self.services.presence.economy_open() && self.exit.deadline().is_none();
-        let rules = self.services.game.playing.recovery();
+        let rules = self.services.game.playing.use_rules();
         presence.use_item(request, rules, slot.index(), open).await
     }
 

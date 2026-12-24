@@ -1,5 +1,7 @@
 //! What skills exist and which ones a character holds.
 
+mod learning;
+
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,6 +23,8 @@ impl Borrow<str> for SkillKey {
         &self.0
     }
 }
+
+pub use learning::{LearningRefusal, plan_learning};
 
 /// How a client knows a skill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,7 +177,7 @@ pub fn worn_skills(worn: &[Option<EquipmentItem<'_>>]) -> Vec<(SkillKey, u8)> {
     worn.iter()
         .flatten()
         .filter(|item| item.instance.options.contains_key(&OptionKind::Skill))
-        .filter_map(|item| Some((item.definition.skill.clone()?, item.instance.level)))
+        .filter_map(|item| Some((item.definition.granted_skill()?.clone(), item.instance.level)))
         .collect()
 }
 
@@ -262,6 +266,20 @@ impl SkillBook {
         restored
     }
 
+    /// Replaces the learned skills with the saved ones; what the equipment gives takes the free places.
+    pub fn reload(&mut self, saved: impl IntoIterator<Item = SkillPlace>) {
+        let worn: Vec<(SkillKey, u8)> = self
+            .granted()
+            .into_iter()
+            .map(|held| (held.skill, held.level))
+            .collect();
+        self.entries.clear();
+        for place in saved {
+            self.restore(place);
+        }
+        self.equip(&worn);
+    }
+
     /// Takes the first free place for a new skill; nothing when it cannot be learned or the list is full.
     pub fn learn(&mut self, skill: &SkillKey, level: u8) -> Option<SkillPlace> {
         if !self.usable.contains(skill) || level > HIGHEST_SKILL_LEVEL {
@@ -320,11 +338,15 @@ impl SkillBook {
             .any(|entry| entry.skill == *skill && entry.origin != Origin::Unreadable)
     }
 
+    fn free_place(&self) -> Option<u8> {
+        (0..self.places).find(|position| !self.entries.contains_key(position))
+    }
+
     fn add(&mut self, skill: &SkillKey, level: u8, origin: Origin) -> Option<SkillPlace> {
         if self.holds(skill) {
             return None;
         }
-        let position = (0..self.places).find(|position| !self.entries.contains_key(position))?;
+        let position = self.free_place()?;
         let entry = Entry::new(skill.clone(), level, origin);
         let placed = entry.place(position);
         self.entries.insert(position, entry);

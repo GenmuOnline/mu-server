@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use game::ClassKey;
 use game::inventory::equipment::EquipmentItem;
-use game::items::{ClassRequirement, ItemDefinition, ItemInstance, ItemKey, OptionKind};
+use game::items::{ClassRequirement, ItemDefinition, ItemInstance, ItemKey, ItemSkill, OptionKind};
 use game::skills::{
     ClientSkill, Restored, SkillBook, SkillCatalog, SkillCatalogError, SkillChange, SkillDamage, SkillKey, SkillKind,
     SkillPlace, SkillRequirements, SkillTarget, worn_skills,
@@ -75,7 +75,7 @@ fn bow_definition() -> ItemDefinition {
         max_level: 13,
         options: BTreeSet::from([OptionKind::Skill]),
         resistance: [0; 4],
-        skill: Some(id(CYCLONE)),
+        skill: Some(ItemSkill::Grants(id(CYCLONE))),
     }
 }
 
@@ -104,6 +104,23 @@ fn a_worn_item_with_the_skill_option_gives_its_skill_at_the_items_level() {
     assert_eq!(worn(&without), []);
 }
 
+// The catalog never gives a teaching item the skill option; wearing one must still give nothing.
+#[test]
+fn a_worn_item_that_teaches_never_gives_its_skill() {
+    let definition = ItemDefinition {
+        skill: Some(ItemSkill::Teaches(id(CYCLONE))),
+        ..bow_definition()
+    };
+    let with_option = bow(13, BTreeMap::from([(OptionKind::Skill, 1)]));
+
+    let skills = worn_skills(&[Some(EquipmentItem {
+        definition: &definition,
+        instance: &with_option,
+    })]);
+
+    assert_eq!(skills, []);
+}
+
 // 1.02i removes the skill only when the item leaves its slot.
 #[test]
 fn a_worn_out_weapon_still_gives_its_skill() {
@@ -115,6 +132,17 @@ fn a_worn_out_weapon_still_gives_its_skill() {
         instance: &worn_out,
     })]);
     assert_eq!(skills, [(id(CYCLONE), 3)]);
+}
+
+#[test]
+fn reloading_the_saved_skills_keeps_what_the_equipment_gives() {
+    let mut book = book();
+    book.equip(&[(id(CYCLONE), 0)]);
+
+    book.reload([place(0, ENERGY_BALL, 0)]);
+
+    assert_eq!(book.listed(), [place(0, ENERGY_BALL, 0), place(1, CYCLONE, 0)]);
+    assert_eq!(book.granted(), [place(1, CYCLONE, 0)]);
 }
 
 #[test]

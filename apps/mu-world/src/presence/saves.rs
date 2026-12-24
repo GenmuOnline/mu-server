@@ -1,3 +1,4 @@
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Once, Weak};
 use std::time::Duration;
 
@@ -29,6 +30,8 @@ pub(super) struct Progress {
     pub(super) checkpoint: Mutex<Checkpoint>,
     pub(super) stopped: CancellationToken,
     pub(super) stale: Once,
+    /// The skills in the world may differ from the saved ones until they are read and installed again.
+    pub(super) skills_unsynced: AtomicBool,
 }
 
 impl Drop for Progress {
@@ -151,6 +154,7 @@ impl PresenceSession {
             }),
             stopped: stopped.clone(),
             stale: Once::new(),
+            skills_unsynced: AtomicBool::new(false),
         });
         let account = Arc::downgrade(&self.account);
         let presence = self.presence.clone();

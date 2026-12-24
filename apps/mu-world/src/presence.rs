@@ -10,6 +10,7 @@ mod heartbeats;
 mod inventory;
 pub(crate) use inventory::matches_cursor as item_cursor_matches;
 mod jobs;
+mod learn;
 mod owners;
 mod probe;
 mod saves;
@@ -52,6 +53,7 @@ use crate::world_thread::{
     Introduction, PlayerPosition, Reentry, ReturningSession, ToWorld, WorldHandle, pending_introduction,
 };
 
+pub(crate) use self::consume::UseRules;
 pub(crate) use self::creation::CreationFailure;
 use self::cuts::Cuts;
 pub(crate) use self::cuts::{Cut, CutCounts};
@@ -1257,9 +1259,13 @@ impl PresenceSession {
         {
             return None;
         }
-        // A busy inventory is settled by whoever holds it; re-entry does not wait for a death charge.
-        if let Some(_hold) = detached.played.inventory.try_hold()
-            && self.presence.reconcile_inventory(&detached.played).await.is_none()
+        if !self.presence.inventory_fits_return(&detached.played).await {
+            return None;
+        }
+        // The list shown on return is the one in the world, so it must match the saved one first.
+        let played = &detached.played;
+        if played.progress.skills_unsynced.load(Ordering::Acquire)
+            && self.presence.reload_book(played, None).await != Some(true)
         {
             return None;
         }

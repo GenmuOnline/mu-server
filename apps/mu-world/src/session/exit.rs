@@ -37,6 +37,7 @@ impl Exit {
                 message,
                 ClientMessage::ActionRequest(_)
                     | ClientMessage::MoveItem(_)
+                    | ClientMessage::UseItem(_)
                     | ClientMessage::DropItem(_)
                     | ClientMessage::PickUpItem(_)
                     | ClientMessage::Walk(_)

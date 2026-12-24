@@ -12,12 +12,12 @@ En `e42459b` no hay habilidades. Un ejemplar puede traer la opción de habilidad
 
 | Pieza | Qué traen las ramas | A implementar |
 |---|---|---|
-| Catálogo | 41 habilidades en `skills.toml`, entre las tareas 20 a 25. El borrador #190, sin integrar, escribe las tres de la tarea 20 en el formato nuevo (E1) | El formato para las demás (E2, E3) y la revisión publicada (P1, P2) |
+| Catálogo | 41 habilidades en `skills.toml`, entre las tareas 20 a 25. Las tres de la tarea 20 ya están en el formato nuevo (E1, #190) | El formato para las demás (E2, E3) y la revisión publicada (P1, P2) |
 | Las otras trece | Nada | [Cada una con la regla que necesita](#las-trece-que-todavía-no-tienen-rama) |
-| Habilidades aprendidas | La tabla `character_skills`, [por clave](#habilidades-aprendidas) en el borrador #190, sin integrar (E1) | La revisión publicada contra la que se comprueban las claves (P1, P2) |
-| Aprender con un pergamino o un orbe | Sí (tarea 21) | Separar enseñar de otorgar (E2) |
+| Habilidades aprendidas | La tabla `character_skills`, [por clave](#habilidades-aprendidas) (E1, #190) | La revisión publicada contra la que se comprueban las claves (P1, P2) |
+| Aprender con un pergamino o un orbe | Sí (tarea 21), con `teaches_skill` separado de `grants_skill` (E2) | Los pergaminos y orbes de las demás habilidades |
 | Usarlas | Sí (tareas 22 a 25) | Escribirlas en el formato nuevo, con los números del cliente (E3) |
-| Habilidad que da el equipo | Se suma a la lista mientras la pieza está puesta (tarea 20) | `grants_skill` en el ítem (E2) |
+| Habilidad que da el equipo | Se suma a la lista mientras la pieza está puesta (tarea 20) | Con `grants_skill` en el ítem (E2) |
 | Editor | No | P5 |
 
 ## Decisiones del 2026-12-24
@@ -117,7 +117,7 @@ Van en la habilidad y no en el pergamino. Son números finales: 40 de energía e
 
 **Al usarla el servidor no vuelve a mirarlos,** igual que el original ([F89](evidencia/etapa-4.md#habilidades)). El cliente sí vuelve a mirar la energía, con su tabla: `nivel × energía × 4 / 100 + 20`, o nada si la energía es 0 (MuRet `e4b5ed16`, `Client/src/game/Skills/Skill551f40.cpp:26–41`). Al Dark Lord le mira además el mando (`Client/src/game/Skills/HeroSkillsKnight.cpp:179–191`). En las que vienen con el arma o el escudo, de la 18 a la 23, solo mira el maná y la espera (`Client/src/game/Skills/HeroSkillCasts.cpp:669–720`).
 
-**Una habilidad que nadie enseña no lleva `requires`.** Energy Ball viene con el Dark Wizard y Triple Shot la da el arco. La rama de la tarea 21 les escribió 28 y 20 de energía. El cliente no les pide nada, así que se quitan (E2).
+**Una habilidad que nadie enseña no lleva `requires`.** Energy Ball viene con el Dark Wizard y Triple Shot la da el arco. La tarea 21 les había escrito 28 y 20 de energía. El cliente no les pide nada, así que no se piden (E2).
 
 ### El blanco
 
@@ -346,7 +346,7 @@ El perfil de cliente traduce la clave al número. Hoy hay uno, `custom-1.02.09`.
 
 ## Habilidades aprendidas
 
-Implementado en el borrador #190, todavía sin integrar a `main` (E1). Publicar el catálogo en la base es de P1 y P2. `character_skills` guarda una fila por habilidad aprendida. La trae la migración 0011 de la tarea 20, que se corrige en el lugar porque todavía no se publicó.
+Integrado a `main` con #190 (E1). Publicar el catálogo en la base es de P1 y P2. `character_skills` guarda una fila por habilidad aprendida. La trae la migración 0011 de la tarea 20, que se corrige en el lugar porque todavía no se publicó.
 
 | Columna | Qué guarda |
 |---|---|
@@ -377,15 +377,16 @@ Implementado en el borrador #190, todavía sin integrar a `main` (E1). Publicar 
 
 La trae la tarea 21. El orden de los controles no cambia con el formato.
 
-1. El ítem enseña una habilidad del catálogo, y está en la mochila.
-2. El ítem y la habilidad admiten la clase.
-3. Se cumple lo que pide.
-4. El personaje no la tiene.
-5. Hay un lugar libre.
+1. El ítem está en la mochila, enseña una habilidad del catálogo y el ejemplar es válido.
+2. Alcanzan la fuerza y la agilidad. Van antes que la clase, como en el original.
+3. El ítem y la habilidad admiten la clase.
+4. Alcanzan el nivel, la energía y el mando, en ese orden.
+5. El personaje no la tiene.
+6. Hay un lugar libre.
 
 Después el ítem se destruye y la habilidad se guarda en la misma transacción. Un corte no deja las dos cosas ni ninguna.
 
-**`teaches_skill` y `grants_skill` son dos campos del ítem** (E2). Hoy la rama de la tarea 21 usa uno solo, `skill`, y distingue por el tipo de ítem. Un pergamino con `grants_skill` o un arma con `teaches_skill` son un error al cargar. El Orb of Summoning son siete ítems con [nivel fijo](items.md#tres-cosas-separadas), uno por habilidad.
+**`teaches_skill` y `grants_skill` son dos campos del ítem** (E2). Un pergamino con `grants_skill` o un arma con `teaches_skill` son un error al cargar. El Orb of Summoning son siete ítems con [nivel fijo](items.md#tres-cosas-separadas), uno por habilidad.
 
 ### Usar
 

@@ -55,7 +55,7 @@ pub(super) async fn check_saved_skills(
     })
 }
 
-/// Data may arrive before the item that gives its skill, so this never stops a start.
+/// Data may arrive before the item that gives or teaches its skill, so this never stops a start.
 pub(super) fn warn_unobtainable_skills(generation: &Generation) {
     let born_with: BTreeSet<_> = generation
         .classes
@@ -65,17 +65,17 @@ pub(super) fn warn_unobtainable_skills(generation: &Generation) {
     let unobtainable = generation
         .skills()
         .kinds()
-        .filter(|skill| !born_with.contains(&skill.key) && !worn_item_gives(generation.items(), skill));
+        .filter(|skill| !born_with.contains(&skill.key) && !item_provides(generation.items(), skill));
     for skill in unobtainable {
         warn!(skill = %skill.key.0, "no item and no class gives this skill, so nothing gives it to a player");
     }
 }
 
-// A class that may wear the item must be able to hold the skill, now or once promoted.
-fn worn_item_gives(items: &ItemCatalog, skill: &SkillKind) -> bool {
+// A class that may wear or use the item must be able to hold the skill, now or once promoted.
+fn item_provides(items: &ItemCatalog, skill: &SkillKind) -> bool {
     items
         .definitions()
-        .filter(|item| item.skill.as_ref() == Some(&skill.key))
+        .filter(|item| item.granted_skill().or(item.taught_skill()) == Some(&skill.key))
         .flat_map(|item| &item.classes)
-        .any(|wearer| skill.classes.iter().any(|class| class.key == wearer.key))
+        .any(|user| skill.classes.iter().any(|class| class.key == user.key))
 }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use game::recovery::{Amount, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, Surroundings, Vitals};
-use game::skills::{SkillBook, SkillCatalog, SkillKey};
+use game::skills::{Restored, SkillBook, SkillCatalog, SkillKey, SkillPlace};
 use game::{CombatAttributes, Progress};
 use protocol::Packet;
 use protocol::profiles::WriteError;
@@ -131,6 +131,22 @@ impl PlayerCombat {
     /// Every skill the character has.
     pub(crate) fn skill_list(&self) -> Result<Packet, SkillPacketError> {
         skill_list(&self.catalog, &self.skills.listed())
+    }
+
+    pub(crate) fn skill_book(&self) -> SkillBook {
+        self.skills.clone()
+    }
+
+    /// The addition to tell the player, once the saved skill is in the list.
+    pub(crate) fn learned(&mut self, saved: SkillPlace) -> Option<Result<Packet, SkillPacketError>> {
+        (self.skills.restore(saved.clone()) == Restored::Listed).then(|| skill_addition(&self.catalog, &saved))
+    }
+
+    /// Whether the list the player sees changed.
+    pub(crate) fn reload_skills(&mut self, saved: Vec<SkillPlace>) -> bool {
+        let shown = self.skills.listed();
+        self.skills.reload(saved);
+        self.skills.listed() != shown
     }
 
     /// Follows a change of equipment, given as key and level of each worn skill.

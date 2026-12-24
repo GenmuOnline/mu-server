@@ -1,6 +1,6 @@
 mod death;
 mod equipment;
-mod skills;
+pub(crate) mod skills;
 
 use sqlx::PgConnection;
 

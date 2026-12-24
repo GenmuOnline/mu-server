@@ -296,9 +296,12 @@ impl Generation {
         Ok(classes)
     }
 
-    /// Publish the replacement only if both starter kits and newly available loot variants are valid.
+    /// Publish the replacement only if its potions, starter kits and newly available loot variants are valid.
     pub fn reload_items(&mut self, file: &Path) -> Result<(), ContentError> {
         let items = items::load(file, (&self.classes, &self.skills), Some(&self.items))?;
+        self.game_rules
+            .check_potions(&items)
+            .map_err(|reason| ContentError::unlocated(file, reason))?;
         let mut classes = self.classes.clone();
         rebuild_kits(&mut classes, &items)?;
         self.game_rules.loot.reload_items(&items)?;
