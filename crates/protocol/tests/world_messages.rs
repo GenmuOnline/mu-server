@@ -66,6 +66,14 @@ fn an_empty_skill_list_has_only_its_count() {
 }
 
 #[test]
+fn a_full_list_of_twenty_skills_fits_one_short_packet() {
+    let skills = (0..20).map(|place| listed(place, place + 1, 0)).collect();
+    let packet = SkillList::Full(skills).write().unwrap();
+    assert_eq!(packet.as_bytes()[..5], [0xC1, 65, 0xF3, 0x11, 20]);
+    assert_eq!(packet.as_bytes()[62..], [19, 20, 4]);
+}
+
+#[test]
 fn a_removed_skill_carries_its_level_like_an_addition() {
     let removed = SkillList::Removed(listed(4, 22, 13));
     assert_eq!(

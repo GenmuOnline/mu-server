@@ -9,7 +9,7 @@ use std::time::Duration;
 use game::ammunition::{NoAmmunition, Shot};
 use game::items::ClassRequirement;
 use game::recovery::{Amount, Shortage, Vitals};
-use game::skills::{AreaLimits, Restored, SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace};
+use game::skills::{AreaLimits, Restored, SkillBook, SkillCatalog, SkillEffect, SkillKey, SkillKind, SkillPlace};
 use game::{
     AreaBlow, AreaCast, AreaList, AreaOutcome, Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Boost, Cast,
     CastRefusal, Caster, Cell, ClassKey, CountedHands, DamageRange, Dice, Direction, Fact, Hit, Location, MapNumber,
@@ -65,9 +65,10 @@ fn cell(x: u8, y: u8) -> Cell {
 
 fn kind(key: &str, number: u8, range: u8, effect: SkillEffect) -> SkillKind {
     SkillKind {
-        key: key.to_owned(),
+        key: SkillKey(key.to_owned()),
         number,
         required_level: 0,
+        required_energy: 0,
         damage: 0,
         mana: 10,
         ag: 10,
@@ -111,31 +112,21 @@ fn catalog() -> SkillCatalog {
 
 /// Knows every skill of the catalog but Meteorite.
 fn book() -> SkillBook {
-    let usable = BTreeSet::from([
-        ENERGY_BALL,
-        TWISTING_SLASH,
-        EVIL_SPIRIT,
-        AQUA_BEAM,
-        COMETFALL,
-        TRIPLE_SHOT,
-        ICE_ARROW,
-    ]);
-    let mut book = SkillBook::new(20, usable);
-    for (position, number) in [
-        ENERGY_BALL,
-        TWISTING_SLASH,
-        EVIL_SPIRIT,
-        AQUA_BEAM,
-        COMETFALL,
-        TRIPLE_SHOT,
-        ICE_ARROW,
+    let held = [
+        "energy_ball",
+        "twisting_slash",
+        "evil_spirit",
+        "aqua_beam",
+        "cometfall",
+        "triple_shot",
+        "ice_arrow",
     ]
-    .into_iter()
-    .enumerate()
-    {
+    .map(|key| SkillKey(key.to_owned()));
+    let mut book = SkillBook::new(20, BTreeSet::from(held.clone()));
+    for (position, skill) in held.into_iter().enumerate() {
         let place = SkillPlace {
             position: u8::try_from(position).expect("few skills"),
-            number,
+            skill,
             level: 0,
         };
         assert_eq!(book.restore(place), Restored::Listed);

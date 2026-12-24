@@ -65,6 +65,7 @@ const SUMMON: &str = "places = 20
 key = 'summon_goblin'
 number = 30
 required_level = 0
+required_energy = 300
 damage = 0
 mana = 50
 ag = 0

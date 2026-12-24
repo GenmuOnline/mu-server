@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use game::skills::SkillKey;
 use game::{CombatAttributes, PlayerId};
 
 use super::movement::Movement;
@@ -12,8 +13,8 @@ pub struct EquipmentChange {
     pub equipment: [u8; 17],
     pub changes: Vec<[u8; 7]>,
     pub attributes: CombatAttributes,
-    /// Number and level of each skill the worn items give.
-    pub skills: Vec<(u8, u8)>,
+    /// Key and level of each skill the worn items give.
+    pub skills: Vec<(SkillKey, u8)>,
 }
 
 /// What the world kept of a player who is coming back.
@@ -30,7 +31,7 @@ impl Simulation {
         self.show_equipment(player, change.equipment, change.changes);
     }
 
-    fn wear_skills(&mut self, player: PlayerId, worn: &[(u8, u8)]) {
+    fn wear_skills(&mut self, player: PlayerId, worn: &[(SkillKey, u8)]) {
         let Some(client) = self.clients.get_mut(&player) else {
             return;
         };

@@ -6,7 +6,9 @@ use std::time::Duration;
 use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_database, load_for_world};
+use game::items::Requirements;
 use game::skills::SkillEffect::{self, Around, Listed, TargetedThenListed};
+use game::skills::SkillKey;
 use game::{Barrier, ClassKey, CriticalIncrease, Fortitude, Growth, Halving, Raise, Support};
 use support::TestDirectory;
 
@@ -55,7 +57,7 @@ fn error_after(file: &str, change: impl FnOnce(String) -> String) -> io::Result<
 fn the_loaded_skills_have_their_published_values() {
     let season = season().unwrap();
     let skill = |key| {
-        let skill = season.skills().find(key).expect(key);
+        let skill = season.skills().get(key).expect(key);
         let classes: Vec<&str> = skill.classes.iter().map(|class| class.key.0.as_str()).collect();
         (
             (skill.number, skill.required_level, skill.damage),
@@ -109,6 +111,28 @@ fn a_raise_for_an_unknown_class_is_rejected_with_its_line() {
     );
 }
 
+#[test]
+fn fire_ball_asks_for_its_nominal_energy() {
+    let season = season().unwrap();
+    assert_eq!(season.skills().get("fire_ball").expect("fire_ball").required_energy, 40);
+}
+
+#[test]
+fn teleport_asks_for_its_nominal_energy() {
+    let season = season().unwrap();
+    // 10 x 17 x 4 / 10 + 20, with the factor and level of the skill table.
+    assert_eq!(season.skills().get("teleport").expect("teleport").required_energy, 88);
+}
+
+#[test]
+fn a_skill_without_its_required_energy_is_rejected_with_its_line() {
+    let error = error_after("skills.toml", |text| text.replacen("required_energy = 40\n", "", 1)).unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("required_energy"),
+        "{error}"
+    );
+}
+
 /// Key, its number, required level, mana, AG and reach, and the classes that can hold it.
 type Row = (&'static str, (u8, u16, u16, u16, u8), &'static [&'static str]);
 
@@ -125,7 +149,7 @@ fn every_support_skill_has_the_numbers_and_classes_of_the_table() {
         ("critical_damage_increase", (64, 82, 50, 50, 0), &["dark_lord"]),
     ];
     for (key, numbers, holders) in table {
-        let skill = season.skills().find(key).expect(key);
+        let skill = season.skills().get(key).expect(key);
         let allowed: Vec<&str> = season
             .classes
             .iter()
@@ -143,9 +167,25 @@ fn every_support_skill_has_the_numbers_and_classes_of_the_table() {
 }
 
 #[test]
+fn the_support_skills_ask_for_their_nominal_energy() {
+    let season = season().unwrap();
+    for (key, energy) in [
+        ("soul_barrier", 20),
+        ("defense", 20),
+        ("heal", 52),
+        ("greater_defense", 72),
+        ("greater_damage", 92),
+        ("greater_fortitude", 0),
+        ("critical_damage_increase", 20),
+    ] {
+        assert_eq!(season.skills().get(key).expect(key).required_energy, energy, "{key}");
+    }
+}
+
+#[test]
 fn the_support_skills_have_the_numbers_of_the_evidence() {
     let season = season().unwrap();
-    let support = |key| match &season.skills().find(key).expect(key).effect {
+    let support = |key| match &season.skills().get(key).expect(key).effect {
         SkillEffect::Support(support) => support.clone(),
         other => panic!("{key}: {other:?}"),
     };
@@ -208,24 +248,25 @@ fn the_support_skills_have_the_numbers_of_the_evidence() {
 #[test]
 fn an_elf_has_a_skill_for_each_species_she_summons() {
     let season = load_for_world(&season_one(), "repack-1.02i", None, None).unwrap();
-    // Number, species and mana of the 1.02i table; none costs AG.
+    // Number, species, mana and required energy (F88) of the 1.02i table; none costs AG.
     let rows = [
-        (30, "summon_goblin", 26, 50),
-        (31, "summon_stone_golem", 32, 100),
-        (32, "summon_assassin", 21, 150),
-        (33, "summon_elite_yeti", 20, 200),
-        (34, "summon_dark_knight", 10, 250),
-        (35, "summon_bali", 150, 300),
-        (36, "summon_soldier", 151, 400),
+        (30, "summon_goblin", 26, 50, 300),
+        (31, "summon_stone_golem", 32, 100, 600),
+        (32, "summon_assassin", 21, 150, 900),
+        (33, "summon_elite_yeti", 20, 200, 1300),
+        (34, "summon_dark_knight", 10, 250, 1700),
+        (35, "summon_bali", 150, 300, 2100),
+        (36, "summon_soldier", 151, 400, 3000),
     ];
     let elf = ClassKey("fairy_elf".to_owned());
     let knight = ClassKey("dark_knight".to_owned());
-    for (number, key, species, mana) in rows {
-        let skill = season.skills().get(number).expect(key);
+    for (number, key, species, mana, energy) in rows {
+        let skill = season.skills().get(key).expect(key);
         assert_eq!(
-            (skill.key.as_str(), skill.effect.clone()),
-            (key, SkillEffect::Summon { species })
+            (skill.number, skill.effect.clone()),
+            (number, SkillEffect::Summon { species })
         );
+        assert_eq!(skill.required_energy, energy, "{key}");
         assert_eq!(
             (skill.mana, skill.ag, skill.damage, skill.required_level),
             (mana, 0, 0, 0),
@@ -240,12 +281,13 @@ fn an_elf_has_a_skill_for_each_species_she_summons() {
 fn only_the_dark_wizard_is_born_with_a_skill() {
     let season = season().unwrap();
     for class in &season.classes {
-        let expected: &[u8] = if class.key == ClassKey("dark_wizard".to_owned()) {
-            &[17]
+        let expected: &[&str] = if class.key == ClassKey("dark_wizard".to_owned()) {
+            &["energy_ball"]
         } else {
             &[]
         };
-        assert_eq!(class.starting_skills, expected, "{}", class.key.0);
+        let born_with: Vec<&str> = class.starting_skills.iter().map(|key| key.0.as_str()).collect();
+        assert_eq!(born_with, expected, "{}", class.key.0);
     }
 }
 
@@ -259,6 +301,15 @@ fn a_repeated_skill_is_rejected_with_its_line() {
     let error = error_after("skills.toml", |text| text.replace("number = 4\n", "number = 17\n")).unwrap();
     assert!(
         error.contains("skills.toml:") && error.contains("skill number 17 is repeated"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_malformed_skill_key_is_rejected_with_its_line() {
+    let error = error_after("skills.toml", |text| text.replace("\"fire_ball\"", "\"Fire-Ball\"")).unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("skill key \"Fire-Ball\""),
         "{error}"
     );
 }
@@ -359,8 +410,62 @@ fn an_item_that_names_a_skill_must_offer_the_option() {
 #[test]
 fn the_short_bow_gives_triple_shot() {
     let season = season().unwrap();
-    assert_eq!(season.items().get("short_bow").unwrap().skill, Some(24));
+    assert_eq!(
+        season.items().get("short_bow").unwrap().skill,
+        Some(SkillKey("triple_shot".to_owned()))
+    );
     assert_eq!(season.items().get("short_sword").unwrap().skill, None);
+}
+
+#[test]
+fn the_fire_ball_scroll_teaches_fire_ball_to_its_classes() {
+    let season = season().unwrap();
+    let scroll = season.items().get("scroll_of_fire_ball").expect("scroll_of_fire_ball");
+    let classes: Vec<&str> = scroll.classes.iter().map(|class| class.key.0.as_str()).collect();
+    assert_eq!((scroll.client.group, scroll.client.number), (15, 3));
+    assert_eq!(scroll.skill, Some(SkillKey("fire_ball".to_owned())));
+    assert_eq!(scroll.equip, None);
+    assert_eq!(classes, ["dark_wizard", "magic_gladiator"]);
+    assert_eq!(scroll.requirements, Requirements::default());
+}
+
+#[test]
+fn a_scroll_cannot_teach_a_skill_only_equipment_gives() {
+    let error = error_after("items.toml", |text| {
+        text.replace("skill = \"fire_ball\"", "skill = \"triple_shot\"")
+    })
+    .unwrap();
+    assert!(
+        error.contains("items.toml:") && error.contains("only equipment gives"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_scroll_needs_a_class_its_skill_admits() {
+    let error = error_after("items.toml", |text| {
+        text.replace(
+            "classes = [{ key = \"dark_wizard\" }, { key = \"magic_gladiator\" }]\nskill = \"fire_ball\"",
+            "classes = [{ key = \"dark_knight\" }]\nskill = \"fire_ball\"",
+        )
+    })
+    .unwrap();
+    assert!(
+        error.contains("items.toml:") && error.contains("class that its skill admits"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_potion_cannot_also_teach() {
+    let error = error_after("items.toml", |text| {
+        text.replace(
+            "key = \"apple\"\nclient = { group = 14, number = 0 }",
+            "key = \"apple\"\nskill = \"fire_ball\"\nclasses = [{ key = \"dark_wizard\" }]\nclient = { group = 14, number = 0 }",
+        )
+    })
+    .unwrap();
+    assert!(error.contains("cannot also restore"), "{error}");
 }
 
 #[test]
@@ -383,7 +488,7 @@ fn a_skill_of_the_evolved_class_is_out_of_reach_of_the_base_class() {
     let directory = changed("skills.toml", |text| text.replace(ELF, EVOLVED_ELF)).unwrap();
     let season = load_for_database(directory.path(), "repack-1.02i", None, None).unwrap();
 
-    let triple_shot = season.skills().find("triple_shot").unwrap();
+    let triple_shot = season.skills().get("triple_shot").unwrap();
 
     assert!(!triple_shot.allows(&ClassKey("fairy_elf".to_owned())));
 }
@@ -433,7 +538,7 @@ fn a_guard_that_adds_damage_is_rejected_with_its_line() {
 
 /// Number, level, damage, mana, AG and range, then the percentage with 300 energy.
 fn published(season: &Generation, key: &str) -> ([u16; 6], Option<(u32, u32)>) {
-    let Some(skill) = season.skills().find(key) else {
+    let Some(skill) = season.skills().get(key) else {
         panic!("missing skill {key}");
     };
     let numbers = [
@@ -503,7 +608,7 @@ fn a_support_that_would_practically_never_end_is_rejected() {
 #[test]
 fn death_stab_is_out_of_reach_of_a_knight_who_has_not_evolved() {
     let season = season().unwrap();
-    let death_stab = season.skills().find("death_stab").unwrap();
+    let death_stab = season.skills().get("death_stab").unwrap();
 
     assert!(!death_stab.allows(&ClassKey("dark_knight".to_owned())));
 }
@@ -543,23 +648,52 @@ fn the_area_skills_have_their_published_numbers_and_reach() {
     for (key, numbers, effect) in table {
         assert_eq!(published(&season, key).0, numbers, "{key}");
         assert_eq!(
-            season.skills().find(key).map(|skill| skill.effect.clone()),
+            season.skills().get(key).map(|skill| skill.effect.clone()),
             Some(effect),
             "{key}"
         );
     }
-    let triple_shot = season.skills().find("triple_shot").map(|skill| skill.effect.clone());
+    let triple_shot = season.skills().get("triple_shot").map(|skill| skill.effect.clone());
     assert_eq!(triple_shot, Some(Listed { radius: 8 }));
+}
+
+#[test]
+fn the_area_skills_ask_for_their_nominal_energy() {
+    let season = season().unwrap();
+    // Factor x level x 4 / 10 + 20 of the skill table; 41, 42, 51, 52 and 55 are forced to zero.
+    for (key, energy) in [
+        ("flame", 160),
+        ("twister", 180),
+        ("evil_spirit", 220),
+        ("hellfire", 260),
+        ("aqua_beam", 345),
+        ("cometfall", 436),
+        ("inferno", 548),
+        ("decay", 404),
+        ("ice_storm", 392),
+        ("nova", 620),
+        ("twisting_slash", 0),
+        ("rageful_blow", 0),
+        ("ice_arrow", 0),
+        ("penetration", 0),
+        ("fire_slash", 0),
+        ("power_slash", 20),
+        ("electric_spike", 719),
+    ] {
+        assert_eq!(season.skills().get(key).expect(key).required_energy, energy, "{key}");
+    }
 }
 
 #[test]
 fn only_the_bow_skills_take_ammunition() {
     let season = season().unwrap();
-    let shooting: Vec<u8> = (0..=u8::MAX)
-        .filter_map(|number| season.skills().get(number))
+    let mut shooting: Vec<u8> = season
+        .skills()
+        .kinds()
         .filter(|skill| skill.shoots)
         .map(|skill| skill.number)
         .collect();
+    shooting.sort_unstable();
     assert_eq!(shooting, [24, 51, 52]);
 }
 
@@ -593,7 +727,7 @@ fn nobody_of_a_base_class_holds_a_skill_of_the_evolved_one() {
     ] {
         let allows = season
             .skills()
-            .find(key)
+            .get(key)
             .map(|skill| skill.allows(&ClassKey(class.to_owned())));
         assert_eq!(allows, Some(false), "{key}");
     }

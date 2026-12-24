@@ -116,9 +116,9 @@ impl Generation {
         if monsters.is_empty() {
             return Ok(());
         }
-        let missing = self.skills().iter().find_map(|skill| match skill.effect {
+        let missing = self.skills().kinds().find_map(|skill| match skill.effect {
             SkillEffect::Summon { species } if monsters.iter().all(|kind| kind.number != species) => {
-                Some((&skill.key, species))
+                Some((&skill.key.0, species))
             }
             SkillEffect::Summon { .. }
             | SkillEffect::Targeted

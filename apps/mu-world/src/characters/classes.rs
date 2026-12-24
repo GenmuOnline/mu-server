@@ -1,5 +1,6 @@
 use content::{ClassData, Generation};
 use game::items::ItemCatalog;
+use game::skills::SkillKey;
 use storage::{CharacterSummary, ItemSlot, NewCharacter, NewItem, StoredItemOption};
 
 use crate::character_inventory::equipment;
@@ -84,7 +85,7 @@ impl CreationClass {
         }
     }
 
-    pub(super) fn starting_skills(&self) -> Vec<u8> {
+    pub(super) fn starting_skills(&self) -> Vec<SkillKey> {
         self.data.starting_skills.clone()
     }
 

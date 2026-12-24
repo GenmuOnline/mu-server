@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use game::items::ClassRequirement;
 use game::recovery::{Amount, Shortage, Vitals};
-use game::skills::{AreaLimits, Restored, SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace};
+use game::skills::{AreaLimits, Restored, SkillBook, SkillCatalog, SkillEffect, SkillKey, SkillKind, SkillPlace};
 use game::{
     AreaCast, Arrival, AttackJudges, AttackOrder, AttackRefusal, Attacker, Attribute, Cast, CastRefusal, Caster, Cell,
     ClassKey, CountedHands, DamageRange, Dice, Direction, Fact, Location, MapNumber, MapRules, MonsterId, MonsterKind,
@@ -128,9 +128,10 @@ fn species() -> Vec<MonsterKind> {
 
 fn summon_skill(number: u8, mana: u16, species: u16) -> SkillKind {
     SkillKind {
-        key: format!("summon_{number}"),
+        key: SkillKey(format!("summon_{number}")),
         number,
         required_level: 0,
+        required_energy: 0,
         damage: 0,
         mana,
         ag: 0,
@@ -245,7 +246,7 @@ impl Arena {
         for (position, number) in (0..).zip(GOBLIN..GOBLIN + 7) {
             let place = SkillPlace {
                 position,
-                number,
+                skill: SkillKey(format!("summon_{number}")),
                 level: 0,
             };
             assert_eq!(book.restore(place), Restored::Listed);

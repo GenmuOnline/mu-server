@@ -117,8 +117,7 @@ async fn energy_ball_hurts_the_monster_costs_mana_and_is_shown(pool: PgPool) {
             &damage.as_bytes()[..5],
             &[0xc1, 8, 0xd7, scene.monster[0], scene.monster[1]]
         );
-        // Energy 200 gives a wizard 200 / 9 + 3 = 25 to 200 / 4 + 3 + 1 = 54 from the wand of magic
-        // that Energy Ball is; bare hands with Strength 28 only reach 3 to 7.
+        // Energy 200: Energy Ball deals 200/9+3 = 25 to 200/4+3+1 = 54; Strength 28 bare hands only 3 to 7.
         let dealt = u16::from_be_bytes([damage.as_bytes()[5], damage.as_bytes()[6]]);
         assert!((25..=54).contains(&dealt), "{dealt}");
         let mana = scene.caster.client.receive().await;
@@ -132,8 +131,8 @@ async fn energy_ball_hurts_the_monster_costs_mana_and_is_shown(pool: PgPool) {
 async fn a_cast_without_mana_spends_the_attack_turn_and_nothing_else(pool: PgPool) {
     seed_wizard(&pool, OPEN_CELL).await;
     sqlx::query(
-        "INSERT INTO character_skills (character_id, position, skill_number, level)
-         SELECT id, 1, 4, 0 FROM characters WHERE name = 'Caster'",
+        "INSERT INTO character_skills (character_id, position, skill_key, level)
+         SELECT id, 1, 'fire_ball', 0 FROM characters WHERE name = 'Caster'",
     )
     .execute(&pool)
     .await
@@ -179,8 +178,7 @@ async fn assert_nothing_was_paid(scene: &mut Scene) {
 
 #[sqlx::test]
 async fn a_skill_the_character_does_not_hold_is_not_cast_and_pays_nothing(pool: PgPool) {
-    // A class never holds another class's skill, so this also covers a skill of another class:
-    // the book keeps those out, and `game` tests the class check itself.
+    // Also covers another class's skill, which the book keeps out; `game` tests the class check itself.
     seed(&pool, "Player", "Caster", OPEN_CELL).await;
     seed(&pool, "Second", "Watcher", WATCHER_CELL).await;
     soft_monster(&pool).await;
@@ -210,8 +208,8 @@ async fn seed_knight_with_a_broken_kris(pool: &PgPool) {
     seed(pool, "Player", "Caster", OPEN_CELL).await;
     seed(pool, "Second", "Watcher", WATCHER_CELL).await;
     for statement in [
-        "INSERT INTO character_skills (character_id, position, skill_number, level)
-         SELECT id, 0, 19, 0 FROM characters WHERE name = 'Caster'",
+        "INSERT INTO character_skills (character_id, position, skill_key, level)
+         SELECT id, 0, 'falling_slash', 0 FROM characters WHERE name = 'Caster'",
         "INSERT INTO items (character_id, location, slot, definition, level, durability)
          SELECT id, 'equipment', 0, 'kris', 0, 0 FROM characters WHERE name = 'Caster'",
     ] {
