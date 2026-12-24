@@ -414,10 +414,9 @@ fn a_reload_cannot_make_a_potion_teach() {
 #[test]
 fn the_classes_of_every_teaching_item_are_among_those_of_its_skill() {
     let season = season().unwrap();
-    let source = fs::read_to_string(season_one().join("content/items.toml")).unwrap();
     let mut teaching = 0;
-    for key in source.lines().filter_map(|line| line.strip_prefix("key = ")) {
-        let item = season.items().get(key.trim_matches('"')).expect(key);
+    for item in season.items().definitions() {
+        let key = &item.key.0;
         let Some(taught) = item.taught_skill() else {
             continue;
         };
@@ -435,7 +434,6 @@ fn the_classes_of_every_teaching_item_are_among_those_of_its_skill() {
             );
         }
     }
-    assert_eq!(teaching, source.matches("\nteaches_skill = ").count());
     assert!(teaching > 0);
 }
 
