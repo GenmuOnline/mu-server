@@ -10,6 +10,7 @@ mod heartbeats;
 mod inventory;
 pub(crate) use inventory::matches_cursor as item_cursor_matches;
 mod jobs;
+mod learn;
 mod owners;
 mod probe;
 mod saves;
@@ -51,6 +52,7 @@ use crate::world_thread::{
     Introduction, PlayerPosition, Reentry, ReturningSession, ToWorld, WorldHandle, pending_introduction,
 };
 
+pub(crate) use self::consume::UseRules;
 pub(crate) use self::creation::CreationFailure;
 use self::cuts::Cuts;
 pub(crate) use self::cuts::{Cut, CutCounts};

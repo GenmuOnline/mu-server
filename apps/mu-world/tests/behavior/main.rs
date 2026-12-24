@@ -43,6 +43,8 @@ mod repair;
 #[cfg(test)]
 mod saves;
 #[cfg(test)]
+mod scrolls;
+#[cfg(test)]
 mod skills;
 #[cfg(test)]
 mod support;

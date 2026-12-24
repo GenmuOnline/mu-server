@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use game::recovery::{PotionUse, RecoveryRules, Stack, UseState, plan_use};
+use game::skills::SkillCatalog;
 use protocol::Packet;
 use protocol::profiles::custom_1_02_09::game::{ItemDurability, ItemRemoved, Life, UseItem};
 use runtime::{CloseReason, Flow};
@@ -14,17 +15,25 @@ use storage::{
 use tracing::warn;
 
 use super::inventory::Resolution;
+use super::learn::{Use, holds_teaching_item};
 use super::{Played, Playing, Presence, PresenceSession, database_deadline};
 use crate::character_inventory::{CharacterInventory, CharacterItem, release};
 use crate::world_thread::{ConsumeRequest, Readiness};
 
 /// The first cell of the backpack, counted over all the places of a character.
-const BACKPACK: u8 = 12;
-const PLACES: u8 = BACKPACK + 64;
+pub(super) const BACKPACK: u8 = 12;
+pub(super) const PLACES: u8 = BACKPACK + 64;
 /// The `26` slot by which the original says that nothing was used.
 const REFUSED: u8 = 0xfd;
-/// The mark the original puts on an item spent by drinking it.
-const DRUNK: u8 = 1;
+/// The mark the original puts on an item spent by drinking or studying it.
+pub(super) const USED_UP: u8 = 1;
+
+/// What decides the use of an item.
+pub(crate) struct UseRules {
+    /// Absent when the generation has no potion numbers.
+    pub(crate) recovery: Option<Arc<RecoveryRules>>,
+    pub(crate) skills: Arc<SkillCatalog>,
+}
 
 /// One unit about to be taken from the item in a place.
 pub(super) struct Unit {
@@ -58,7 +67,7 @@ pub(super) fn unit_packet(unit: &Unit, mark: u8) -> Option<Packet> {
         .ok()
 }
 
-fn refused(life: u16) -> Flow {
+pub(super) fn refused(life: u16) -> Flow {
     let packet = Life {
         slot: REFUSED,
         amount: life,
@@ -69,13 +78,7 @@ fn refused(life: u16) -> Flow {
 }
 
 impl PresenceSession {
-    pub(crate) async fn use_item(
-        &self,
-        request: UseItem,
-        rules: Option<Arc<RecoveryRules>>,
-        index: u16,
-        open: bool,
-    ) -> Flow {
+    pub(crate) async fn use_item(&self, request: UseItem, rules: UseRules, index: u16, open: bool) -> Flow {
         let wait = self.presence.0.limits.database_timeout;
         let Ok(session) = tokio::time::timeout(wait, self.link.playing.clone().lock_owned()).await else {
             return Flow::Ignore;
@@ -111,7 +114,7 @@ impl PresenceSession {
 
 struct Drink {
     request: UseItem,
-    rules: Option<Arc<RecoveryRules>>,
+    rules: UseRules,
     index: u16,
     open: bool,
 }
@@ -123,9 +126,9 @@ impl Presence {
         };
         let request = drink.request;
         let usable = drink.open && !played.progress.stale.is_completed() && request.slot != request.target;
-        let Some(rules) = drink.rules.filter(|_| usable) else {
+        if !usable {
             return refused(ready.life);
-        };
+        }
         // Kept until the outcome is installed, so no death charge takes this write for abandoned.
         let Some(_hold) = played.inventory.try_hold() else {
             return refused(ready.life);
@@ -135,6 +138,17 @@ impl Presence {
             return refused(ready.life);
         };
         let Some(id) = self.spend_id().await else {
+            return refused(ready.life);
+        };
+        if holds_teaching_item(played, request.slot) {
+            let used = Use {
+                id,
+                slot: request.slot,
+                ready,
+            };
+            return self.study(played, token, used, &drink.rules.skills).await;
+        }
+        let Some(rules) = drink.rules.recovery else {
             return refused(ready.life);
         };
         let Some((operation, unit, used)) = reserve_potion(played, id, request.slot, &rules, ready) else {
@@ -162,7 +176,7 @@ impl Presence {
 
     /// Cures only once the unit is gone for good, so that no cut can give a second cure.
     fn pour(&self, played: &Played, used: PotionUse, unit: &Unit) -> Flow {
-        let Some(item) = unit_packet(unit, DRUNK) else {
+        let Some(item) = unit_packet(unit, USED_UP) else {
             return Flow::Close(CloseReason::CannotSend);
         };
         let request = ConsumeRequest::Drink {
@@ -307,19 +321,24 @@ pub(super) fn inventory_reserved(played: &Played, state: &CharacterInventory) ->
     played.inventory.trade.is_reserved() || state.pending.is_some() || state.economic_operation_is_pending()
 }
 
+/// Where the item in a place of the client is stored.
+pub(super) fn item_position(played: &Played, slot: u8) -> Option<ItemPosition> {
+    Some(ItemPosition {
+        character: played.character.id,
+        slot: match slot {
+            0..BACKPACK => ItemSlot::Equipment(slot),
+            _ => ItemSlot::Inventory(slot.checked_sub(BACKPACK)?),
+        },
+    })
+}
+
 pub(super) fn spend_operation(
     id: OperationId,
     played: &Played,
     item: &CharacterItem,
     unit: &Unit,
 ) -> Option<InventoryOperation> {
-    let at = ItemPosition {
-        character: played.character.id,
-        slot: match unit.slot {
-            0..BACKPACK => ItemSlot::Equipment(unit.slot),
-            _ => ItemSlot::Inventory(unit.slot.checked_sub(BACKPACK)?),
-        },
-    };
+    let at = item_position(played, unit.slot)?;
     if unit.remaining == 0 {
         return Some(InventoryOperation::spend_last_unit(id, item.id, at));
     }
