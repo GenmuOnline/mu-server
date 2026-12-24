@@ -701,7 +701,7 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 
 ### 17. Completar el catálogo de ítems que caen
 
-**Sale de la pila,** por [decisión del dueño](2026-12-24-catalogo-de-datos.md#decisiones-del-dueño) del 24 de diciembre. La rama `feat/droppable-item-catalog` no se publica, ni como puente. Trae dos paquetes convertidos de las tablas del repack, de 348 y 363 ítems, con el formato de esas tablas. Queda como cantera, con [la lista de lo que se rescata](2026-12-24-catalogo-de-datos.md#qué-se-rescata-de-la-tarea-17).
+**Propuesta de integración.** La rama [`feat/droppable-item-catalog`](https://github.com/GenmuOnline/mu-server/tree/3d60d370e2036910604f8a6e1f327887f9a8fdf1) está publicada como respaldo. Conserva dos paquetes de 348 y 363 ítems en el formato de las tablas del repack. El [plan del catálogo](2026-12-24-catalogo-de-datos.md#las-ramas-en-curso) propone dejar esa rama fuera de la secuencia de integración y [reutilizar sus datos, lectores y pruebas](2026-12-24-catalogo-de-datos.md#qué-se-rescata-de-la-tarea-17) en las unidades que siguen.
 
 **Quién toma cada comprobación.** Las unidades están en el [catálogo de datos](2026-12-24-catalogo-de-datos.md#las-unidades).
 
@@ -711,7 +711,7 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 
 ### 18. Sortear el botín ordinario y el Zen
 
-**Se entrega en dos partes,** por [decisión del dueño](2026-12-24-catalogo-de-datos.md#decisiones-del-dueño) del 24 de diciembre.
+**El [plan del catálogo](2026-12-24-catalogo-de-datos.md#las-ramas-en-curso) propone dos entregas.**
 
 - **Esta tarea** trae el sorteo completo y el Zen, con las listas de ítems vacías. Las comprobaciones con ítem usan listas de ensayo.
 - **La unidad [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems)** llena las listas y activa la caída, cuando ese equipo ya se puede usar.

@@ -23,8 +23,7 @@ Todas del 24 de diciembre de 2026.
 | 5 | **Dark Lord:** no tiene la habilidad 18 ni las 19 a 23, como se leyó en los ejecutables descompilados | [Excepción documentada](../habilidades.md#el-dark-lord) |
 | 6 | **Equipo que falta:** se puede usar antes de activar la caída. Incluye armaduras, armas de dos manos, ballestas, virotes, báculos, los seis colgantes, las cuatro mascotas y el anillo de transformación | E11 va antes de E10 |
 | 7 | **Partidas guardadas:** no hay ninguna base con partidas que conservar donde se haya aplicado la migración de habilidades ni se hayan entregado ítems de los paquetes de la tarea 17 | Las claves nuevas nacen definitivas y nada se convierte |
-| 8 | **Ramas:** la 17 no se publica, ni como puente. La 18 se publica con su lógica y el Zen, con las listas de ítems vacías. La 19, como está. Las habilidades, de la 20 a la 25, con los ajustes de formato | [Las ramas en curso](#las-ramas-en-curso) |
-| 9 | **Siguen vigentes:** la publicación por lotes. Los límites de la cola de experiencia: 256 lugares, 200 ms para la propuesta, 200 ms de ejecución, 4 MiB de memoria y 64 KiB de fuente. Y que MUna reutilice la máquina de Luau en eventos frecuentes | Nada acá. Las dos últimas son de las tareas 14 y 15 y del plan de MUna |
+| 8 | **Siguen vigentes:** la publicación por lotes. Los límites de la cola de experiencia: 256 lugares, 200 ms para la propuesta, 200 ms de ejecución, 4 MiB de memoria y 64 KiB de fuente. Y que MUna reutilice la máquina de Luau en eventos frecuentes | Nada acá. Las dos últimas son de las tareas 14 y 15 y del plan de MUna |
 
 ## Qué aprueba este plan
 
@@ -126,11 +125,13 @@ Es el camino principal. Lo exacto está en la columna «Espera a».
 
 ## Las ramas en curso
 
-Leídas el 24 de diciembre de 2026 en estos commits. Varias se siguen moviendo.
+Estos commits corresponden a la revisión del 24 de diciembre de 2026. Las ramas siguen cambiando. El orden que sigue es una propuesta de integración.
+
+La [rama de la tarea 17](https://github.com/GenmuOnline/mu-server/tree/3d60d370e2036910604f8a6e1f327887f9a8fdf1) está respaldada en GitHub. Sus [25 commits sobre la base de #185](https://github.com/GenmuOnline/mu-server/compare/10aa1f441a25899078eaad43c4d0dbdb5023e5c1...3d60d370e2036910604f8a6e1f327887f9a8fdf1) conservan los lectores, datos y pruebas del primer catálogo. El plan propone reutilizarlos por partes porque el formato de los paquetes del repack difiere del modelo de edición y publicación por revisión. La tarea 18 puede avanzar con Zen y las listas de ítems vacías hasta E10.
 
 | Tarea | Rama y commit | Qué pasa con ella | Qué ajusta |
 |---|---|---|---|
-| 17 | `feat/droppable-item-catalog` `3d60d37` | No se publica, ni como puente | [Se rescata una parte](#qué-se-rescata-de-la-tarea-17) |
+| 17 | `feat/droppable-item-catalog` `3d60d37` | Respaldo publicado, fuera de la secuencia de integración | [Se rescata una parte](#qué-se-rescata-de-la-tarea-17) |
 | 18 | `feat/monster-loot` `6b94a31` | Se publica con su lógica y el Zen | Las listas de ítems van vacías hasta E10 |
 | 19 | `feat/zen-loot-deadlines` `7cdc2bd` | Se publica como está | |
 | 20 | `feat/skill-list` `882bfd0` | Es E1 | |
