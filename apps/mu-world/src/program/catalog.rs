@@ -1,6 +1,10 @@
+use std::collections::BTreeSet;
+
+use content::Generation;
 use game::items::ItemCatalog;
 use game::skills::SkillCatalog;
 use storage::{Database, InventoryCatalogError, InventoryCatalogLayout, StorageError};
+use tracing::warn;
 
 pub(super) async fn register(database: &Database, catalog: &ItemCatalog) -> Result<(), InventoryCatalogError> {
     let layouts: Vec<_> = catalog
@@ -49,4 +53,14 @@ pub(super) async fn check_saved_skills(
         places,
         rows: rows.join("; "),
     })
+}
+
+/// Data may arrive before the item that gives its skill, so this never stops a start.
+pub(super) fn warn_unobtainable_skills(generation: &Generation) {
+    let worn = generation.items().definitions().filter_map(|item| item.skill.as_ref());
+    let born_with = generation.classes.iter().flat_map(|class| &class.starting_skills);
+    let given: BTreeSet<_> = worn.chain(born_with).collect();
+    for skill in generation.skills().kinds().filter(|skill| !given.contains(&skill.key)) {
+        warn!(skill = %skill.key.0, "no item and no class gives this skill, so nothing gives it to a player");
+    }
 }

@@ -297,14 +297,16 @@ fn an_item_cannot_give_a_missing_skill() {
     );
 }
 
-fn loaded_after(change: impl FnOnce(String) -> String) -> Generation {
-    let directory = changed("skills.toml", change).unwrap();
-    load_for_database(directory.path(), "repack-1.02i", None, None).unwrap()
+fn loaded_after(change: impl FnOnce(String) -> String) -> io::Result<Result<Generation, ContentError>> {
+    let directory = changed("skills.toml", change)?;
+    Ok(load_for_database(directory.path(), "repack-1.02i", None, None))
 }
 
 #[test]
 fn a_skill_of_the_evolved_class_is_out_of_reach_of_the_base_class() {
-    let season = loaded_after(|text| text.replace("\"fairy_elf\"", "\"muse_elf\""));
+    let season = loaded_after(|text| text.replace("\"fairy_elf\"", "\"muse_elf\""))
+        .unwrap()
+        .unwrap();
 
     let triple_shot = season.skills().get("triple_shot").unwrap();
 
@@ -313,7 +315,9 @@ fn a_skill_of_the_evolved_class_is_out_of_reach_of_the_base_class() {
 
 #[test]
 fn each_evolution_is_declared_by_its_base_class() {
-    let season = loaded_after(|text| text.replace("\"fairy_elf\"", "\"soul_master\", \"blade_knight\", \"muse_elf\""));
+    let season = loaded_after(|text| text.replace("\"fairy_elf\"", "\"soul_master\", \"blade_knight\", \"muse_elf\""))
+        .unwrap()
+        .unwrap();
 
     let classes: Vec<(&str, bool)> = season
         .skills()

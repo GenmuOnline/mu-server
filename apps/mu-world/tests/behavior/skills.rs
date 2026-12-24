@@ -5,7 +5,7 @@ use sqlx::PgPool;
 
 use crate::characters::{Generation, create};
 use crate::inventory::request;
-use crate::login::start;
+use crate::login::{log_text, start};
 use crate::program::{Running, read_stderr, spawn, type_into, wait_for_exit};
 use crate::support::{account, config_text, url_of};
 use crate::world::{OPEN_CELL, Player, seed};
@@ -370,4 +370,25 @@ async fn a_saved_skill_survives_a_new_client_number(pool: PgPool) {
 
     assert_eq!(entry.list.as_bytes(), [0xc1, 8, 0xf3, 0x11, 1, 0, 90, 2]);
     assert_eq!(saved_skills(&pool).await, [(0, "energy_ball".to_owned())]);
+}
+
+#[sqlx::test]
+async fn the_start_warns_about_a_skill_nothing_gives(pool: PgPool) {
+    let mut running = start(&pool, "unobtainable-skill", "[log]\ndirectory = \"logs\"", |config| {
+        config
+    })
+    .await;
+    stop(&mut running);
+
+    let log = log_text(&running);
+    let warnings: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("WARN") && line.contains("nothing gives"))
+        .collect();
+
+    // Season 1 has no scroll yet; a class is born with Energy Ball and the bows give Triple Shot.
+    assert!(
+        matches!(warnings[..], [warning] if warning.contains("fire_ball")),
+        "{log}"
+    );
 }

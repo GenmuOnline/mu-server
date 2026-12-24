@@ -182,6 +182,7 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     load_population(&database, &mut generation, &config.world.generation).await?;
     // Before registering, so that a refused start leaves the database as it was.
     catalog::check_saved_skills(&database, (generation.skills(), generation.skill_places())).await?;
+    catalog::warn_unobtainable_skills(&generation);
     catalog::register(&database, generation.items()).await?;
     let simulation = Simulation::start(&config, &mut generation).map_err(StartError::WorldThread)?;
     let limit = Duration::from_secs(config.supervision.watchdog_seconds.get());

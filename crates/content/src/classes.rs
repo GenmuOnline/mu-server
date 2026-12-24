@@ -54,7 +54,7 @@ pub struct ClassData {
     pub start_cell: Cell,
     /// Minimum level of an existing character required to create this class.
     pub needs_a_character_of_level: Option<u16>,
-    /// Numbers of the skills a new character knows.
+    /// Keys of the skills a new character knows.
     pub starting_skills: Vec<SkillKey>,
     /// Name of the class this one is promoted to, as skills refer to it.
     pub(crate) evolution: Option<String>,

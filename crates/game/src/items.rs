@@ -136,7 +136,7 @@ pub struct ItemDefinition {
     pub options: BTreeSet<OptionKind>,
     /// Ice, poison, lightning and fire resistance per upgrade level.
     pub resistance: [u8; 4],
-    /// Number of the skill a copy with the skill option gives while worn.
+    /// Key of the skill a copy with the skill option gives while worn.
     pub skill: Option<SkillKey>,
 }
 
