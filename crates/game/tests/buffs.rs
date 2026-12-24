@@ -429,7 +429,8 @@ fn cast_fortitude(world: &mut World, knight: PlayerId, now: Duration) {
         vitality: 100,
         ..stats(60)
     };
-    cast_with(world, &greater_fortitude(), (knight, knight), strong, now).expect("self");
+    let cast = cast_with(world, &greater_fortitude(), (knight, knight), strong, now);
+    assert_eq!(cast, Ok(Aid::Buffed));
 }
 
 #[test]
@@ -497,6 +498,15 @@ fn a_barrier_spends_two_percent_of_mana() {
     cast_barrier(&mut world, wizard);
 
     assert_eq!(softened(&world, wizard, 100, 100), (95, Amount::from_units(98)));
+}
+
+#[test]
+fn a_barrier_lasts_longer_with_more_energy() {
+    let mut world = world();
+    let wizard = enter(&mut world, "dark_wizard", 100);
+
+    cast_barrier(&mut world, wizard);
+
     assert!(world.expire_buffs(wizard, millis(7_999)).is_empty());
     assert!(!world.expire_buffs(wizard, seconds(8)).is_empty());
     assert_eq!(softened(&world, wizard, 100, 100), (100, Amount::from_units(100)));
@@ -531,6 +541,7 @@ fn a_barrier_only_protects_its_caster_without_a_party() {
     let on_friend = cast(&mut world, &soul_barrier(), (wizard, friend), 300);
 
     assert_eq!(on_friend, Err(SupportRefusal::OnlyOnSelf));
+    assert_eq!(softened(&world, friend, 100, 100), (100, Amount::from_units(100)));
     assert_eq!(
         cast(&mut world, &soul_barrier(), (wizard, wizard), 300),
         Ok(Aid::Buffed)
@@ -546,6 +557,15 @@ fn defense_halves_damage_above_one() {
 
     assert_eq!(softened(&world, knight, 1, 0).0, 1);
     assert_eq!(softened(&world, knight, 9, 0).0, 4);
+}
+
+#[test]
+fn the_shield_defense_lasts_four_seconds() {
+    let mut world = world();
+    let knight = enter(&mut world, "dark_knight", 100);
+
+    cast(&mut world, &shield_defense(), (knight, knight), 0).expect("self");
+
     assert!(world.expire_buffs(knight, millis(3_999)).is_empty());
     assert!(!world.expire_buffs(knight, seconds(4)).is_empty());
 }
@@ -755,4 +775,58 @@ fn an_expiry_names_the_skills_that_ended() {
 
     assert_eq!(world.expire_buffs(elf, seconds(60)), [27]);
     assert_eq!(world.expire_buffs(elf, seconds(90)), [28]);
+}
+
+#[test]
+fn a_heal_gives_back_exactly_its_amount() {
+    let mut world = world();
+    let elf = enter(&mut world, ELF, 100);
+    let mut vitals = Vitals::new(50, 0, 0);
+
+    let Ok(Aid::Heal(points)) = cast(&mut world, &heal(), (elf, elf), 50) else {
+        panic!("expected a heal");
+    };
+    vitals.heal(points, Pool::whole(100, 0));
+
+    assert_eq!(vitals.life, Amount::from_units(65));
+}
+
+#[test]
+fn a_heal_reaches_the_maximum_with_its_additions() {
+    let mut vitals = Vitals::new(99, 0, 0);
+
+    vitals.heal(15, Pool::whole(90, 20));
+
+    assert_eq!(vitals.life, Amount::from_units(110));
+}
+
+#[test]
+fn a_heal_grows_with_the_skill_level_up_to_the_seventh() {
+    let mut world = world();
+    let elf = enter(&mut world, ELF, 100);
+    let heal = heal();
+
+    for (skill_level, points) in [(0, 15), (7, 50), (8, 15)] {
+        let order = SupportCast {
+            skill_level,
+            ..order(&heal, (elf, elf), stats(50))
+        };
+
+        assert_eq!(
+            world.support(order, Duration::ZERO),
+            Ok(Aid::Heal(points)),
+            "level {skill_level}"
+        );
+    }
+}
+
+#[test]
+fn greater_defense_drops_the_energy_fraction_before_the_class_share() {
+    let mut world = world();
+    let elf = enter(&mut world, ELF, 100);
+    let knight = enter(&mut world, "dark_knight", 101);
+
+    cast(&mut world, &greater_defense(), (elf, knight), 44).expect("in view");
+
+    assert_eq!(boosted(&world, knight).defense, 17);
 }
