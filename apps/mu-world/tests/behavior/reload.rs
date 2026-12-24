@@ -101,10 +101,16 @@ impl World {
         fs::write(path, text.replacen(from, to, 1)).expect("edit the configuration");
     }
 
-    fn quit(mut self) -> Vec<String> {
+    fn quit(self) -> Vec<String> {
+        self.quit_and_read_log().0
+    }
+
+    /// The log file is written in the background, so it is only complete once the world has stopped.
+    fn quit_and_read_log(mut self) -> (Vec<String>, String) {
         self.type_line("quit");
         assert!(wait_for_exit(&mut self.running).success());
-        self.answers.iter().collect()
+        let log = log_text(&self.running);
+        (self.answers.iter().collect(), log)
     }
 }
 
@@ -126,7 +132,7 @@ async fn reload_with_arguments_shows_its_usage_and_reads_nothing(pool: PgPool) {
     world.type_line("reload ahora");
 
     assert_eq!(world.answer(), "usage: reload");
-    let log = log_text(&world.running);
+    let (_, log) = world.quit_and_read_log();
     assert!(!log.contains("reload refused"), "{log}");
 }
 
@@ -147,7 +153,7 @@ async fn new_rates_apply_without_cutting_or_telling_the_players(pool: PgPool) {
     player
         .sees_move(player.key, [OPEN_CELL[0] + 1, OPEN_CELL[1]], 0x70)
         .await;
-    let log = log_text(&world.running);
+    let (_, log) = world.quit_and_read_log();
     assert_eq!(log.matches("reward rates applied").count(), 1, "{log}");
     assert!(log.contains(r#""applied_xp":"5.0""#), "{log}");
 }
@@ -159,9 +165,9 @@ async fn a_second_reload_without_edits_changes_nothing(pool: PgPool) {
 
     world.set_experience("1000.0");
     assert_eq!(world.reload(), UNCHANGED);
-    let log = log_text(&world.running);
+    let (unread, log) = world.quit_and_read_log();
     assert_eq!(log.matches(UNCHANGED).count(), 2, "{log}");
-    assert_eq!(world.quit(), Vec::<String>::new());
+    assert_eq!(unread, Vec::<String>::new());
 }
 
 #[sqlx::test]
@@ -174,7 +180,7 @@ async fn a_setting_that_needs_a_restart_is_listed_next_to_what_was_applied(pool:
     assert_eq!(world.answer(), "restart to apply: limits");
     assert_eq!(world.reload(), UNCHANGED);
     assert_eq!(world.answer(), "restart to apply: limits");
-    let log = log_text(&world.running);
+    let (_, log) = world.quit_and_read_log();
     assert_eq!(log.matches(r#""restart_to_apply":"limits""#).count(), 2, "{log}");
 }
 
@@ -201,7 +207,7 @@ async fn an_invalid_file_or_module_keeps_everything_in_force(pool: PgPool) {
     let answer = world.reload();
     let values = format!("{REPACK} applied_xp=2.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0");
     assert_applied(&answer, "reward rates applied", &values);
-    let log = log_text(&world.running);
+    let (_, log) = world.quit_and_read_log();
     assert_eq!(log.matches("reload refused").count(), 2, "{log}");
 }
 
@@ -295,7 +301,7 @@ async fn a_piped_reload_is_refused_while_another_is_pending(pool: PgPool) {
         rest = world.answer();
     }
     assert!(rest.contains("welcome"), "{rest}");
-    let log = log_text(&world.running);
+    let (_, log) = world.quit_and_read_log();
     assert_eq!(log.matches("a reload is already pending").count(), 1, "{log}");
 }
 
