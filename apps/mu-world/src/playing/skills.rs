@@ -30,7 +30,8 @@ impl SkillRules {
                 level: skill.level,
             });
             if restored != Restored::Listed {
-                warn!(character = ?character.id, ?skill, ?restored, "a saved skill is not listed");
+                let known = self.catalog.get(skill.number).is_some();
+                warn!(character = ?character.id, ?class, ?skill, ?restored, known, "a saved skill is not listed");
             }
         }
         book
