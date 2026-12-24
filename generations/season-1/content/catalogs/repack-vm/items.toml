@@ -1,4 +1,4 @@
-# Written by import_items from item(Kor).txt, SHA-256 1aefed8c684287d28080ed184705ccdb074416da46eef057884d9fc810a9f07f: 391 rows, 348 definitions, 330 droppable, 9 skipped above number 31.
+# Written by import_items from item(Kor).txt, SHA-256 1aefed8c684287d28080ed184705ccdb074416da46eef057884d9fc810a9f07f: 391 rows, 348 definitions, 330 marked Drop, 9 skipped above number 31.
 [durability]
 normal_bonus = [0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 17, 21, 26, 32, 38, 44]
 excellent_bonus = 15
@@ -3663,7 +3663,6 @@ durability = 0
 base_level = 78
 requirements = { level = 78 }
 classes = [{ key = "dark_wizard" }, { key = "dark_knight" }, { key = "fairy_elf" }, { key = "magic_gladiator" }, { key = "dark_lord" }]
-max_level = 5
 drops = true
 
 [[item]]

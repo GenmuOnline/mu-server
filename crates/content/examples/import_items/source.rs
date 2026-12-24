@@ -32,7 +32,7 @@ pub(crate) struct Row {
 
 // The server's draw takes the number modulo 32, so higher rows never come out of it.
 impl Row {
-    pub(crate) fn drawn(&self) -> bool {
+    pub(crate) fn marked_in_range(&self) -> bool {
         self.drops && self.number < DRAWN_NUMBERS
     }
 }

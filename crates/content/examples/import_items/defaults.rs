@@ -85,8 +85,10 @@ pub(crate) fn max_level(row: &Row) -> u8 {
         // These two tell their variants apart by level.
         (12, 11) => 6,
         (13, 10) => 5,
-        // The draw's general filter gives any other helper with a level up to five upgrades.
-        (13, _) if row.drawn() && row.level > 0 => 5,
+        // Rings and pendants drop upgraded, and their resistance grows with it.
+        (13, 8 | 9 | 12 | 13 | 21..=28) => 5,
+        // The general filter also upgrades Fruit; the server's own lists insert their items at +0.
+        (13, 15) if row.marked_in_range() && row.level > 0 => 5,
         _ => 0,
     }
 }

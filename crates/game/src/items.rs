@@ -135,7 +135,7 @@ pub struct ItemDefinition {
     pub options: BTreeSet<OptionKind>,
     /// Ice, poison, lightning and fire resistance per upgrade level.
     pub resistance: [u8; 4],
-    /// Whether monsters can drop this variant.
+    /// Whether the source table marks this variant with `Drop`; the server's lists and filters decide what drops.
     pub drops: bool,
 }
 

@@ -305,3 +305,23 @@ fn an_upgraded_server_ring_asks_more_levels() {
         assert_eq!(found.level, required, "+{level}");
     }
 }
+
+#[test]
+fn a_dropped_feather_is_never_upgraded() {
+    for catalog in [VM, EXTRACTED] {
+        let generation = with_catalog(catalog);
+
+        assert!(
+            generation
+                .items()
+                .validate_instance(&upgraded("blue_feather", 0))
+                .is_ok()
+        );
+        assert!(
+            generation
+                .items()
+                .validate_instance(&upgraded("blue_feather", 1))
+                .is_err()
+        );
+    }
+}

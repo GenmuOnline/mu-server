@@ -40,7 +40,7 @@ pub(crate) fn merge(
     let mut report = Report {
         definitions: Vec::new(),
         differences: Vec::new(),
-        skipped: rows.values().filter(|row| row.drops && !row.drawn()).count(),
+        skipped: rows.values().filter(|row| row.drops && !row.marked_in_range()).count(),
     };
     for definition in &published.items {
         report.add_published(definition, rows)?;
@@ -54,7 +54,7 @@ pub(crate) fn merge(
         .collect();
     for (&(group, number), row) in rows {
         // Every package needs the ammunition its crossbows shoot, whether or not it drops.
-        let wanted = row.drawn() || listed_by_the_server(group, number) || (group, number) == BOLT;
+        let wanted = row.marked_in_range() || listed_by_the_server(group, number) || (group, number) == BOLT;
         if wanted && !taken.contains(&(group, number)) {
             let key = keys
                 .get(&(group, number))

@@ -351,3 +351,18 @@ fn the_source_digest_is_sixty_four_hexadecimal_digits() {
     assert!(!is_sha256("feed"));
     assert!(!is_sha256(&"0g".repeat(32)));
 }
+
+#[test]
+fn an_item_the_server_draws_from_its_own_list_has_no_upgrades() {
+    let imported = import(&[(13, &["14 1 2 1 0 1 \"Row\" 13 0 0 0 0 0 1 1 1 1"])]);
+
+    assert_eq!(imported.item("blue_feather").max_level, 0);
+}
+
+#[test]
+fn the_header_counts_the_marked_rows_without_promising_that_they_drop() {
+    let conversion = convert(&source(&[]), PUBLISHED, "feed").unwrap_or_else(|error| panic!("{error}"));
+    let header = conversion.items.lines().next().unwrap_or_default();
+
+    assert!(header.contains("2 marked Drop"), "{header}");
+}

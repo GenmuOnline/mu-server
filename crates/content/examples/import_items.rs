@@ -106,7 +106,7 @@ fn render(report: &Report, durability: &Durability, rows: usize, digest: &str) -
     let droppable = report.definitions.iter().filter(|item| item.drops).count();
     let header = format!(
         "# Written by import_items from item(Kor).txt, SHA-256 {digest}: {rows} rows, {} definitions, \
-         {droppable} droppable, {} skipped above number 31.\n",
+         {droppable} marked Drop, {} skipped above number 31.\n",
         report.definitions.len(),
         report.skipped
     );
