@@ -39,6 +39,18 @@ pub(crate) struct CharacterService {
     database_notice: Notice,
 }
 
+/// The level of each character in the last list the client got.
+#[derive(Default)]
+pub(crate) struct ListedLevels(Vec<(String, u16)>);
+
+impl ListedLevels {
+    pub(crate) fn of(&self, name: &str) -> Option<u16> {
+        let name = name.to_lowercase();
+        let listed = self.0.iter().find(|(listed, _)| listed.to_lowercase() == name)?;
+        Some(listed.1)
+    }
+}
+
 pub(crate) struct CharacterSession<'a> {
     pub(crate) account: &'a AccountForLogin,
     pub(crate) presence: &'a crate::presence::PresenceSession,
@@ -61,7 +73,8 @@ impl CharacterService {
         })
     }
 
-    pub(crate) async fn list(&self, account: AccountId, packet: &Packet) -> Flow {
+    /// Answers the list and keeps in `listed` what a sent one says of each level.
+    pub(crate) async fn list(&self, account: AccountId, packet: &Packet, listed: &mut ListedLevels) -> Flow {
         if !matches!(CharacterListRequest::read(packet), Ok(Some(_))) {
             return Flow::Close(CloseReason::BadPacket);
         }
@@ -83,7 +96,13 @@ impl CharacterService {
                 Some((character, self.equipment_preview(inventory)))
             })
             .collect();
-        reply(list_packet(characters, highest, self.encoding))
+        match list_packet(characters, highest, self.encoding) {
+            Ok((packet, levels)) => {
+                *listed = levels;
+                Flow::Reply(vec![packet])
+            }
+            Err(error) => reply(Err(error)),
+        }
     }
 
     fn equipment_preview(&self, mut stored: StoredInventory) -> [u8; 17] {

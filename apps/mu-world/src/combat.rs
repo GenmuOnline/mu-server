@@ -20,7 +20,7 @@ mod tests;
 
 // The `26` and `27` packets tell maximums and current values apart by this byte.
 const MAXIMUM: u8 = 0xfe;
-const CURRENT: u8 = 0xff;
+pub(crate) const CURRENT: u8 = 0xff;
 
 /// Attributes of the worn equipment and what the character has now: life, mana, AG and experience.
 #[derive(Debug, Clone)]

@@ -5,6 +5,7 @@ use protocol::{Packet, TextEncoding};
 use storage::CharacterSummary;
 use tracing::warn;
 
+use super::ListedLevels;
 use crate::profile::{class_byte, name_fits};
 
 const NO_GUILD: u8 = 0xFF;
@@ -14,15 +15,22 @@ pub(super) fn list_packet(
     characters: Vec<(CharacterSummary, [u8; 17])>,
     highest_class: u16,
     encoding: TextEncoding,
-) -> Result<Packet, WriteError> {
-    CharacterList {
-        highest_class,
-        characters: characters
-            .into_iter()
-            .filter_map(|(character, equipment)| list_entry(character, equipment, encoding))
+) -> Result<(Packet, ListedLevels), WriteError> {
+    let characters: Vec<_> = characters
+        .into_iter()
+        .filter_map(|(character, equipment)| list_entry(character, equipment, encoding))
+        .collect();
+    let levels = ListedLevels(
+        characters
+            .iter()
+            .map(|character| (character.name.clone(), character.level))
             .collect(),
-    }
-    .write(encoding)
+    );
+    let list = CharacterList {
+        highest_class,
+        characters,
+    };
+    Ok((list.write(encoding)?, levels))
 }
 
 fn list_entry(

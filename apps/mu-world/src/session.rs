@@ -1,6 +1,6 @@
 //! The hello index belongs to a connection until it leaves, including during a countdown.
 
-use crate::characters::CharacterSession;
+use crate::characters::{CharacterSession, ListedLevels};
 use crate::config::Config;
 use crate::death_zen::DeathZen;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
@@ -238,6 +238,7 @@ impl Clients {
             services,
             address,
             last_message: None,
+            listed: ListedLevels::default(),
             exit: exit::Exit::None,
             state: State::Greeted {
                 attempts: LoginAttempts::default(),
@@ -288,6 +289,7 @@ pub(super) struct GameSession {
     address: IpAddr,
     services: Arc<Services>,
     last_message: Option<u8>,
+    listed: ListedLevels,
     state: State,
     exit: exit::Exit,
 }
@@ -380,7 +382,7 @@ impl Session for GameSession {
             match (packet.code(), packet.body().first()) {
                 (0xf3, Some(0)) => {
                     self.exit = exit::Exit::None;
-                    return characters.list(account.id, &packet).await;
+                    return characters.list(account.id, &packet, &mut self.listed).await;
                 }
                 (0xf3, Some(1)) => return characters.create(&session, &packet).await,
                 (0xf3, Some(2)) => return characters.delete(&session, &self.services.login, &packet).await,
@@ -1000,7 +1002,7 @@ impl GameSession {
             .services
             .game
             .playing
-            .enter(session, slot.clone(), self.outbox.clone(), name)
+            .enter(session, slot.clone(), self.outbox.clone(), (name, self.listed.of(name)))
             .await
         {
             Ok(player) => {

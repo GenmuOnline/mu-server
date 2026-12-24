@@ -142,13 +142,13 @@ impl PlayingService {
         presence: &PresenceSession,
         slot: PlayerSlot,
         outbox: Outbox,
-        name: &str,
+        (name, listed): (&str, Option<u16>),
     ) -> Result<Playing, Flow> {
         let intro = self.intro.clone();
         match presence
             .resume(name, move |character, position, inventory, combat| {
                 intro
-                    .write(character, position, inventory, combat)
+                    .write((character, listed), position, inventory, combat)
                     .inspect_err(log_write_failure)
                     .ok()
             })
@@ -182,7 +182,7 @@ impl PlayingService {
                 .map_err(|_| Flow::Close(CloseReason::Shutdown))?
                 .map_err(refuse_arrival)?;
         }
-        self.join(presence, slot, outbox, (character, arrival)).await
+        self.join(presence, slot, outbox, ((character, listed), arrival)).await
     }
 
     async fn join(
@@ -190,7 +190,7 @@ impl PlayingService {
         presence: &PresenceSession,
         slot: PlayerSlot,
         outbox: Outbox,
-        (character, arrival): (StoredCharacter, Arrival),
+        ((character, listed), arrival): ((StoredCharacter, Option<u16>), Arrival),
     ) -> Result<Playing, Flow> {
         let position = PlayerPosition {
             map: arrival.map,
@@ -203,7 +203,7 @@ impl PlayingService {
         let (inventory, packet, equipment) = loaded;
         let mut intro = self
             .intro
-            .write(&character, position, packet, &combat)
+            .write((&character, listed), position, packet, &combat)
             .inspect_err(log_write_failure)
             .map_err(|_| Flow::Close(CloseReason::CannotSend))?;
         let settings = self

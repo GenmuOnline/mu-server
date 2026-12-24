@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::combat::{PlayerCombat, ag_word, resource_word};
+use crate::combat::{CURRENT, PlayerCombat, ag_word, resource_word};
 use crate::profile::direction_byte;
 use crate::profile::skills::SkillPacketError;
 use content::{ClassData, Generation, WearSettings};
@@ -8,7 +8,8 @@ use game::recovery::RecoveryRules;
 use game::skills::{SkillCatalog, SkillKey};
 use game::{ClassCombat, experience_to_leave};
 use protocol::Packet;
-use protocol::profiles::custom_1_02_09::game::EnterWorld;
+use protocol::profiles::WriteError;
+use protocol::profiles::custom_1_02_09::game::{EnterWorld, LevelUp, Life, Mana};
 use storage::StoredCharacter;
 
 use super::skills::SkillRules;
@@ -57,7 +58,7 @@ impl EntryPackets {
 
     pub(super) fn write(
         &self,
-        character: &StoredCharacter,
+        (character, listed_level): (&StoredCharacter, Option<u16>),
         position: PlayerPosition,
         (inventory, zen): (Packet, u64),
         combat: &PlayerCombat,
@@ -68,8 +69,35 @@ impl EntryPackets {
         packets.push(entry.write()?);
         packets.push(inventory);
         packets.push(combat.skill_list()?);
+        if listed_level.is_some_and(|listed| listed < character.level) {
+            packets.extend(level_told_late(character, combat)?);
+        }
         Ok(packets)
     }
+}
+
+// The entry carries no level. The client refills on being told one, so the current values follow.
+fn level_told_late(character: &StoredCharacter, combat: &PlayerCombat) -> Result<[Packet; 3], WriteError> {
+    let attributes = combat.attributes();
+    let level = LevelUp {
+        level: character.level,
+        points_to_assign: character.unspent_stat_points,
+        max_life: resource_word(attributes.max_health),
+        max_mana: resource_word(attributes.max_mana),
+        max_ability_points: ag_word(attributes.max_ag),
+        added_points: 0,
+        max_added_points: 0,
+    };
+    let life = Life {
+        slot: CURRENT,
+        amount: resource_word(combat.life()),
+    };
+    let mana = Mana {
+        kind: CURRENT,
+        mana: resource_word(combat.mana()),
+        ag: ag_word(combat.ag()),
+    };
+    Ok([level.write()?, life.write()?, mana.write()?])
 }
 
 fn entry_packet(character: &StoredCharacter, position: PlayerPosition, zen: u64, combat: &PlayerCombat) -> EnterWorld {
