@@ -100,6 +100,22 @@ impl super::Presence {
         }
     }
 
+    /// Holds what every writer of the playing character waits for.
+    pub(crate) async fn hold_checkpoint_for_test(&self, held: oneshot::Sender<()>, release: oneshot::Receiver<()>) {
+        let link = self.only_online_link().await;
+        let played = link
+            .playing
+            .lock()
+            .await
+            .as_ref()
+            .expect("a character")
+            .played()
+            .clone();
+        let _checkpoint = played.progress.checkpoint.lock().await;
+        let _ = held.send(());
+        let _ = release.await;
+    }
+
     pub(crate) async fn set_ground_pending_for_test(&self, name: &str, pending: bool) -> bool {
         for account in self.0.accounts.live() {
             let owner = account.owner.lock().await;

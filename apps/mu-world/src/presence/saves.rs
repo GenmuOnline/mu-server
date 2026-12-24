@@ -25,6 +25,14 @@ mod reconcile;
 mod travel;
 pub(crate) use travel::{TravelDestination, TravelError};
 
+/// Why something a use needs written is not.
+pub(super) enum Blocked {
+    /// The write may succeed later; only this use is refused.
+    ForNow,
+    /// The token no longer writes this character.
+    SelectionLost,
+}
+
 // Shared across reconnects and copy-on-write updates of the walk and settings caches.
 pub(super) struct Progress {
     pub(super) checkpoint: Mutex<Checkpoint>,
@@ -372,11 +380,11 @@ impl Presence {
         Ok(played.position_saved(outcome))
     }
 
-    /// Saves a newer level if it can and returns the stored one; `None` when the selection is lost.
-    pub(super) async fn save_level(&self, played: &Played, token: SessionToken) -> Option<u16> {
+    /// Saves a newer level if it can and returns the stored one.
+    pub(super) async fn save_level(&self, played: &Played, token: SessionToken) -> Result<u16, Blocked> {
         let stored = played.stored_level().await;
         if stored >= played.inventory.live.level() {
-            return Some(stored);
+            return Ok(stored);
         }
         let timing = SaveTiming {
             idle: IdlePosition::Skip,
@@ -386,11 +394,23 @@ impl Presence {
             .save_checkpoint(played, token, AfterSave::KeepPlaying, timing)
             .await
         {
-            Ok(Some(SaveResult::NotPlaying | SaveResult::Stale)) => return None,
+            Ok(Some(SaveResult::NotPlaying | SaveResult::Stale)) => return Err(Blocked::SelectionLost),
             Ok(_) => {}
             Err(error) => warn!(character = ?played.character.id, %error, "cannot save a level before learning"),
         }
-        Some(played.stored_level().await)
+        Ok(played.stored_level().await)
+    }
+
+    /// Drops what is held of a character whose selection is gone, so that no return brings it back.
+    pub(super) async fn discard_if_disowned(&self, played: &Played, token: SessionToken) {
+        // Another token may already play this same character, and it decides what becomes of it.
+        match self.holds_session(played, token).await {
+            Ok(true) => played.progress.stale.call_once(|| {
+                warn!(character = %played.character.name, "discarding local progress because the selection is lost");
+            }),
+            Ok(false) => {}
+            Err(error) => warn!(character = ?played.character.id, %error, "cannot tell who plays the character"),
+        }
     }
 
     async fn capture_position<'a>(

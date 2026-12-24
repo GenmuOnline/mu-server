@@ -58,8 +58,9 @@ fn may_study(ready: Readiness, reserved: bool, slot: u8) -> bool {
 impl Presence {
     pub(super) async fn study(&self, played: &Played, token: SessionToken, used: Use, catalog: &SkillCatalog) -> Flow {
         // A skill must not outlive a crash that forgets the level that allowed it.
-        let Some(level) = self.save_level(played, token).await else {
-            return Flow::Close(CloseReason::Refused);
+        let level = match self.save_level(played, token).await {
+            Ok(level) => level,
+            Err(blocked) => return self.blocked_use(played, token, blocked, used.ready.life).await,
         };
         let student = StoredCharacter {
             level,

@@ -6,7 +6,7 @@ use tokio::sync::oneshot;
 use super::reconcile::wait_for_session_lock;
 use super::reentry::reservation;
 use super::wire::Wire;
-use super::{Server, WAIT, example, login, receive, send, start, start_with_config};
+use super::{Server, Simulation, WAIT, example, login, receive, send, start, start_with_config};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -528,4 +528,96 @@ async fn a_return_does_not_enter_while_another_holds_a_lesson_in_doubt(pool: PgP
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
     Ok(())
+}
+
+/// Reads whatever was still on its way until the world closes the connection.
+async fn until_closed(client: &mut Wire) {
+    tokio::time::timeout(WAIT, async { while let Ok(Some(_)) = client.next().await {} })
+        .await
+        .unwrap_or_else(|_| panic!("the connection must close"));
+}
+
+async fn worn_student(
+    pool: &PgPool,
+    server: &Server,
+    address: std::net::SocketAddr,
+) -> Result<Wire, Box<dyn std::error::Error>> {
+    let client = student(pool, address).await?;
+    server.presence.wear_weapon_for_test().await;
+    Ok(client)
+}
+
+#[sqlx::test]
+async fn a_selection_found_lost_while_saving_wear_discards_the_character(pool: PgPool) -> TestResult {
+    let (server, simulation, address, account) = start(pool.clone(), 65_536).await?;
+    let mut client = worn_student(&pool, &server, address).await?;
+    sqlx::query("UPDATE account_sessions SET character_id = NULL")
+        .execute(&pool)
+        .await?;
+
+    use_scroll(&mut client).await?;
+    until_closed(&mut client).await;
+
+    wait_until_released(&server, &simulation, account).await;
+    assert_eq!(counts(&pool).await?, (1, 0));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_rotated_token_found_while_saving_wear_leaves_the_character_to_its_owner(pool: PgPool) -> TestResult {
+    let (server, simulation, address, account) = start(pool.clone(), 65_536).await?;
+    let mut client = worn_student(&pool, &server, address).await?;
+    sqlx::query("UPDATE account_sessions SET token = gen_random_uuid()")
+        .execute(&pool)
+        .await?;
+
+    use_scroll(&mut client).await?;
+    until_closed(&mut client).await;
+
+    reservation(&server, account).await;
+    assert_eq!(counts(&pool).await?, (1, 0));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn wear_that_cannot_be_saved_for_now_only_refuses_the_use(pool: PgPool) -> TestResult {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut client = worn_student(&pool, &server, address).await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_wear() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RAISE EXCEPTION 'not now'; END $$;
+         CREATE TRIGGER refuse_wear BEFORE UPDATE OF durability ON items
+             FOR EACH ROW EXECUTE FUNCTION refuse_wear();",
+    )
+    .execute(&pool)
+    .await?;
+
+    use_scroll(&mut client).await?;
+    assert_eq!(answer(&mut client).await[2..4], [0x26, 0xfd]);
+    sqlx::raw_sql("DROP TRIGGER refuse_wear ON items")
+        .execute(&pool)
+        .await?;
+    use_scroll(&mut client).await?;
+
+    assert_eq!(answer(&mut client).await[2..4], [0x28, FIRST_CELL]);
+    assert_eq!(counts(&pool).await?, (0, 1));
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+/// The character left the world and nothing of it is kept for a return.
+async fn wait_until_released(server: &Server, simulation: &Simulation, account: AccountId) {
+    tokio::time::timeout(WAIT, async {
+        while !simulation.handle.players().is_empty() || server.presence.reservation(account).await.is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("a character without a selection must not wait for a return"));
 }
