@@ -279,3 +279,36 @@ fn a_class_cannot_start_with_a_skill_of_its_evolved_class() {
         "{error}"
     );
 }
+
+#[test]
+fn a_guard_that_adds_damage_is_rejected_with_its_line() {
+    let error = error_after("skills.toml", |text| {
+        text.replace("damage_percent = 50", "damage_percent = 101")
+    })
+    .unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("damage_percent must not exceed 100"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_critical_increase_that_lowers_the_damage_is_rejected_with_its_line() {
+    let error = error_after("skills.toml", |text| {
+        text.replace("left_max_percent = 150", "left_max_percent = 99")
+    })
+    .unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("left_max_percent must be at least 100"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_support_that_would_practically_never_end_is_rejected() {
+    let error = error_after("skills.toml", |text| {
+        text.replacen("seconds = 60,", "seconds = 65536,", 1)
+    })
+    .unwrap();
+    assert!(error.contains("skills.toml:") && error.contains("65536"), "{error}");
+}

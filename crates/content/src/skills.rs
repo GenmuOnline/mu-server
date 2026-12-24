@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::io;
-use std::num::{NonZeroU16, NonZeroU64};
+use std::num::NonZeroU16;
 use std::path::Path;
 use std::time::Duration;
 
@@ -59,13 +59,13 @@ enum EffectRecord {
     Barrier(BarrierRecord),
     Halving {
         damage_percent: u16,
-        seconds: NonZeroU64,
+        seconds: NonZeroU16,
         shield_group: u8,
         lowest_shield_number: u8,
     },
     CriticalIncrease {
         left_max_percent: u16,
-        seconds: NonZeroU64,
+        seconds: NonZeroU16,
     },
 }
 
@@ -120,7 +120,7 @@ impl FortitudeRecord {
 struct RaiseRecord {
     per_level: u16,
     energy_divisor: NonZeroU16,
-    seconds: NonZeroU64,
+    seconds: NonZeroU16,
     #[serde(default)]
     class_percents: BTreeMap<String, u16>,
 }
@@ -132,7 +132,7 @@ impl RaiseRecord {
                 per_level: self.per_level,
                 energy_divisor: self.energy_divisor,
             },
-            lasting: Duration::from_secs(self.seconds.get()),
+            lasting: Duration::from_secs(self.seconds.get().into()),
             class_percents: self
                 .class_percents
                 .iter()
@@ -155,6 +155,17 @@ impl EffectRecord {
         raise.into_iter().flat_map(RaiseRecord::classes)
     }
 
+    fn check_percents(&self) -> Result<(), String> {
+        let problem = match *self {
+            Self::Halving { damage_percent, .. } if damage_percent > 100 => "damage_percent must not exceed 100",
+            Self::CriticalIncrease { left_max_percent, .. } if left_max_percent < 100 => {
+                "left_max_percent must be at least 100"
+            }
+            _ => return Ok(()),
+        };
+        Err(problem.to_owned())
+    }
+
     fn effect(&self) -> SkillEffect {
         match *self {
             Self::DefenseRaise(ref raise) => SkillEffect::Support(Support::RaiseDefense(raise.raise())),
@@ -168,7 +179,7 @@ impl EffectRecord {
                 lowest_shield_number,
             } => SkillEffect::Support(Support::Halving(Halving {
                 damage_percent,
-                lasting: Duration::from_secs(seconds.get()),
+                lasting: Duration::from_secs(seconds.get().into()),
                 shield_group,
                 lowest_shield_number,
             })),
@@ -177,7 +188,7 @@ impl EffectRecord {
                 seconds,
             } => SkillEffect::Support(Support::CriticalIncrease(CriticalIncrease {
                 left_max_percent,
-                lasting: Duration::from_secs(seconds.get()),
+                lasting: Duration::from_secs(seconds.get().into()),
             })),
             Self::Targeted => SkillEffect::Targeted,
             Self::Area => SkillEffect::Area,
@@ -210,8 +221,8 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
     for entry in &file.skills {
         entry
             .get_ref()
-            .check_named_classes(classes)
-            .map_err(|class| source.wrong(entry, format!("unknown class {class:?}")))?;
+            .check(classes)
+            .map_err(|problem| source.wrong(entry, problem))?;
         let skill = entry.get_ref().kind(&source, classes)?;
         catalog
             .insert(skill)
@@ -221,12 +232,12 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
 }
 
 impl SkillRecord {
-    fn check_named_classes(&self, classes: &[ClassData]) -> Result<(), &String> {
-        let unknown = self
-            .effect
-            .named_classes()
-            .find(|named| !classes.iter().any(|class| class.key.0 == **named));
-        unknown.map_or(Ok(()), Err)
+    fn check(&self, classes: &[ClassData]) -> Result<(), String> {
+        let declared = |named: &String| classes.iter().any(|class| class.key.0 == *named);
+        if let Some(class) = self.effect.named_classes().find(|named| !declared(named)) {
+            return Err(format!("unknown class {class:?}"));
+        }
+        self.effect.check_percents()
     }
 
     fn kind(&self, source: &Source, classes: &[ClassData]) -> Result<SkillKind, ContentError> {
