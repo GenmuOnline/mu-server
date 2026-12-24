@@ -11,6 +11,7 @@ use game::{
 use super::request::{Participant, RequestError};
 use super::{EvaluationError, ExperienceRequest, MonsterExperienceRule, answer};
 use crate::config::MonsterExperienceLimits;
+use crate::measurement::new_folder;
 use muna::{ExperienceRecipient, MonsterExperienceProposal};
 
 /// Raw draws in the order the rule must ask for them.
@@ -50,8 +51,9 @@ struct Generation(PathBuf);
 
 impl Generation {
     fn new(name: &str, source: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!("mu-experience-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(folder.join("scripts")).expect("scratch folder");
+        let root = std::env::temp_dir();
+        let folder = new_folder(&root, &format!("mu-experience-{name}")).expect("scratch folder");
+        std::fs::create_dir(folder.join("scripts")).expect("scripts folder");
         std::fs::write(folder.join("scripts/monster_experience.luau"), source).expect("scratch rule");
         Self(folder)
     }
@@ -71,6 +73,27 @@ pub(crate) fn custom(
     let source = format!("MUna.on_monster_experience(function(kill, classes)\n{body}\nend)\n");
     let generation = Generation::new(name, &source);
     MonsterExperienceRule::load(&generation.0, budget, classes()).map_err(|error| error.to_string())
+}
+
+/// A rule that never ends: it registers with the patient budget and only evaluations get a short one.
+pub(crate) fn endless(name: &str) -> MonsterExperienceRule {
+    let mut rule = custom(name, "while true do end", &budget()).expect("registration ends");
+    rule.budget.execution_milliseconds = NonZeroU64::new(200).expect("positive");
+    rule
+}
+
+#[test]
+fn a_scratch_generation_leaves_an_earlier_folder_alone() {
+    let name = format!("mu-experience-kept-{}-0", std::process::id());
+    let earlier = std::env::temp_dir().join(name);
+    std::fs::create_dir(&earlier).expect("an earlier folder");
+    std::fs::write(earlier.join("witness"), "kept").expect("its file");
+
+    drop(Generation::new("kept", "return"));
+
+    let witness = std::fs::read_to_string(earlier.join("witness"));
+    std::fs::remove_dir_all(&earlier).expect("cleanup");
+    assert_eq!(witness.expect("the earlier file survives"), "kept");
 }
 
 fn field_of(monster: MonsterKind) -> World {
@@ -412,16 +435,15 @@ fn parts_and_group_totals_require_exact_unsigned_values() {
 
 #[test]
 fn a_rule_that_never_ends_supplies_no_proposal() {
-    let short = MonsterExperienceLimits {
-        execution_milliseconds: NonZeroU64::new(20).expect("positive"),
-        ..budget()
-    };
-    let rule = custom("endless", "while true do end", &short).expect("registration ends");
+    let rule = endless("endless");
     let (request, _) = request(&BULL_FIGHTER, &[knight(1, 120)], None);
 
     let failure = propose(&rule, &request, []).expect_err("no proposal");
 
-    assert!(failure.contains("time limit exceeded"), "{failure}");
+    assert!(
+        failure.contains("call: runtime error: time limit exceeded"),
+        "{failure}"
+    );
 }
 
 #[test]

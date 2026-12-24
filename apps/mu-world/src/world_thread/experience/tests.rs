@@ -16,7 +16,7 @@ use crate::combat::PlayerCombat;
 use crate::config::MonsterExperienceLimits;
 use crate::dice::SystemDice;
 use crate::luau_module::captured_warnings::capture;
-use crate::monster_experience::tests::{custom, season_one};
+use crate::monster_experience::tests::{custom, endless, season_one};
 use crate::monster_experience::{Job, MonsterExperienceRule, Reply};
 use crate::world_thread::movement::Movement;
 use crate::world_thread::{
@@ -366,11 +366,35 @@ fn each_kill_without_experience_leaves_one_warning_with_its_reason() {
     arena.turn(1_500);
 
     let lines = warnings.lock().expect("the captured warnings").clone();
-    assert_eq!(lines.len(), 2, "{lines:?}");
     let reasons = ["the experience queue is full", "no proposal before the deadline"];
+    assert_two_kills_warned(&lines, reasons);
+}
+
+#[test]
+fn a_failed_rule_and_a_stopped_worker_leave_one_warning_each() {
+    let (warnings, _guard) = capture("mu_world::world_thread::experience");
+    let rule = custom("warnings-failing", "error('broken rule')", &budget(1)).expect("registers");
+    let (mut arena, mut worker) = held(rule, 1);
+
+    arena.kill(1, 1_000);
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(1_050);
+    drop(worker);
+    arena.kill(2, 1_060);
+    arena.turn(1_500);
+
+    let lines = warnings.lock().expect("the captured warnings").clone();
+    assert_two_kills_warned(&lines, ["broken rule", "the experience worker stopped"]);
+}
+
+/// One warning for each of two different kills, in order, each naming its reason.
+fn assert_two_kills_warned(lines: &[String], reasons: [&str; 2]) {
+    assert_eq!(lines.len(), 2, "{lines:?}");
     for (line, reason) in lines.iter().zip(reasons) {
         assert!(line.contains("kill=KillId"), "{line}");
-        assert!(line.contains(&format!("reason={reason}")), "{line}");
+        assert!(line.contains("reason="), "{line}");
+        assert!(line.contains(reason), "{line}");
     }
     let identity = |line: &String| {
         line.split(' ')
@@ -382,18 +406,20 @@ fn each_kill_without_experience_leaves_one_warning_with_its_reason() {
 
 #[test]
 fn a_rule_that_runs_out_of_time_closes_one_kill() {
-    let short = MonsterExperienceLimits {
-        execution_milliseconds: NonZeroU64::new(20).expect("positive"),
-        ..budget(1)
-    };
-    let rule = custom("slow", "while true do end", &short).expect("registers");
-    let (mut arena, mut worker) = held(rule, 1);
+    let (mut arena, mut worker) = held(endless("slow"), 1);
 
     arena.kill(1, 1_000);
     let reply = worker.evaluate_next();
+    let failure = reply.outcome.as_ref().expect_err("no proposal").to_string();
+    assert!(
+        failure.contains("call: runtime error: time limit exceeded"),
+        "{failure}"
+    );
     worker.answer(reply);
     arena.turn(1_050);
+    arena.turn(1_250);
 
+    assert_eq!(steps(&arena), [Step::Sent, Step::Failed]);
     assert_eq!(counts(&arena), (0, 1, 0));
 }
 
