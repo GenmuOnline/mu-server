@@ -63,6 +63,12 @@ impl Checkpoint {
         self.uncertain = None;
     }
 
+    /// The level that loading the character from the store would find.
+    fn stored_level(&self, loaded: &StoredCharacter) -> u16 {
+        let reached = self.condition.and_then(|condition| condition.level_up);
+        reached.map_or(loaded.level, |reached| reached.level)
+    }
+
     fn holds(&self, save: CharacterSave) -> bool {
         self.position == save.position.position
             && save.condition.is_none_or(|condition| self.condition == Some(condition))
@@ -121,10 +127,12 @@ impl Played {
 
     /// The death whose debt may be keeping a reached level out of the store.
     async fn level_held(&self) -> Option<Arc<DeathSession>> {
-        let checkpoint = self.progress.checkpoint.lock().await;
-        let reached = checkpoint.condition.and_then(|condition| condition.level_up);
-        let stored = reached.map_or(self.character.level, |reached| reached.level);
+        let stored = self.stored_level().await;
         self.death.clone().filter(|_| self.inventory.live.level() > stored)
+    }
+
+    async fn stored_level(&self) -> u16 {
+        self.progress.checkpoint.lock().await.stored_level(&self.character)
     }
 
     pub(super) fn stale_position(&self) -> SaveResult {
@@ -362,6 +370,27 @@ impl Presence {
             )
             .await?;
         Ok(played.position_saved(outcome))
+    }
+
+    /// Saves a newer level if it can and returns the stored one; `None` when the selection is lost.
+    pub(super) async fn save_level(&self, played: &Played, token: SessionToken) -> Option<u16> {
+        let stored = played.stored_level().await;
+        if stored >= played.inventory.live.level() {
+            return Some(stored);
+        }
+        let timing = SaveTiming {
+            idle: IdlePosition::Skip,
+            deadline: None,
+        };
+        match self
+            .save_checkpoint(played, token, AfterSave::KeepPlaying, timing)
+            .await
+        {
+            Ok(Some(SaveResult::NotPlaying | SaveResult::Stale)) => return None,
+            Ok(_) => {}
+            Err(error) => warn!(character = ?played.character.id, %error, "cannot save a level before learning"),
+        }
+        Some(played.stored_level().await)
     }
 
     async fn capture_position<'a>(

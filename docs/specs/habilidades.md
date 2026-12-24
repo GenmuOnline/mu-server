@@ -386,6 +386,8 @@ La trae la tarea 21. El orden de los controles no cambia con el formato.
 
 Después el ítem se destruye y la habilidad se guarda en la misma transacción. Un corte no deja las dos cosas ni ninguna.
 
+**El nivel es el alcanzado jugando y ya guardado.** Si hay uno más nuevo sin guardar, el mundo lo guarda antes de enseñar. Mientras no pueda (falló la escritura o el cobro de Zen de una muerte lo retiene), la habilidad que lo pide se rechaza con `26 FD` y el ítem queda. Una habilidad que no pide más que el nivel guardado se aprende igual. Si al guardar se descubre que la selección ya no es de esta conexión, la conexión se cierra sin gastar nada. Los demás requisitos salen del personaje cargado, porque en el juego todavía no cambian.
+
 **`teaches_skill` y `grants_skill` son dos campos del ítem** (E2). Un pergamino con `grants_skill` o un arma con `teaches_skill` son un error al cargar. El Orb of Summoning son siete ítems con [nivel fijo](items.md#tres-cosas-separadas), uno por habilidad.
 
 ### Usar

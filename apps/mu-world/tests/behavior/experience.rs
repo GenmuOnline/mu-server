@@ -20,7 +20,7 @@ const ACTION: u8 = 0x78;
 const EAST: u8 = 3;
 
 /// A knight that fells a Budge Dragon with one blow, beside one that never wanders.
-async fn seed_hunt(pool: &PgPool) {
+pub(super) async fn seed_hunt(pool: &PgPool) {
     seed(pool, "Player", "Knight", OPEN_CELL).await;
     sqlx::query("UPDATE characters SET strength = 2000, agility = 2000 WHERE name = 'Knight'")
         .execute(pool)
@@ -38,7 +38,7 @@ async fn enter_alone(running: &Running) -> (Player, EnterWorld) {
 }
 
 /// Enters and also returns the monster beside the character.
-async fn enter(running: &Running) -> (Player, EnterWorld, [u8; 2]) {
+pub(super) async fn enter(running: &Running) -> (Player, EnterWorld, [u8; 2]) {
     let (mut knight, entry) = enter_alone(running).await;
     let monster = monster_beside(&mut knight).await;
     (knight, entry, monster)
@@ -67,7 +67,7 @@ async fn grant_by_console(running: &mut Running) {
 }
 
 /// Swings several times, so that one connects, and returns what arrives up to the death.
-async fn hunt(knight: &mut Player, [high, low]: [u8; 2]) -> Vec<Packet> {
+pub(super) async fn hunt(knight: &mut Player, [high, low]: [u8; 2]) -> Vec<Packet> {
     let swing = || Packet::short(0xd7, &[high, low, ACTION, EAST]).unwrap();
     knight
         .client
@@ -85,7 +85,7 @@ async fn hunt(knight: &mut Player, [high, low]: [u8; 2]) -> Vec<Packet> {
 }
 
 /// Reads until the experience arrives, keeping what came before it.
-async fn until_experience(knight: &mut Player) -> (Vec<Packet>, ExperienceGained) {
+pub(super) async fn until_experience(knight: &mut Player) -> (Vec<Packet>, ExperienceGained) {
     let mut before = Vec::new();
     loop {
         let packet = knight.client.receive().await;

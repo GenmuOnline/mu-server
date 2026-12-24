@@ -83,6 +83,23 @@ impl super::Presence {
         false
     }
 
+    /// As after a charge nobody could confirm: the character plays on, and its losses stay unsaved.
+    pub(crate) async fn give_up_zen_for_test(&self, name: &str) {
+        for account in self.0.accounts.live() {
+            let owner = account.owner.lock().await;
+            let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+                continue;
+            };
+            let playing = link.playing.lock().await;
+            let Some(super::Playing::Active(played)) = playing.as_ref() else {
+                continue;
+            };
+            if let Some(death) = played.death.as_ref().filter(|_| played.character.name == name) {
+                death.handle.inbox.abandon_zen();
+            }
+        }
+    }
+
     pub(crate) async fn set_ground_pending_for_test(&self, name: &str, pending: bool) -> bool {
         for account in self.0.accounts.live() {
             let owner = account.owner.lock().await;

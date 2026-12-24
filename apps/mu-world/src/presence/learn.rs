@@ -7,7 +7,7 @@ use game::inventory::equipment::EquipmentItem;
 use game::skills::{LearningRefusal, SkillBook, SkillCatalog, SkillKey, SkillPlace, plan_learning};
 use protocol::Packet;
 use runtime::{CloseReason, Flow};
-use storage::{InventoryOperation, OperationId, SessionToken, StoredSkill};
+use storage::{InventoryOperation, OperationId, SessionToken, StoredCharacter, StoredSkill};
 use tracing::warn;
 
 use super::consume::{
@@ -57,11 +57,19 @@ fn may_study(ready: Readiness, reserved: bool, slot: u8) -> bool {
 
 impl Presence {
     pub(super) async fn study(&self, played: &Played, token: SessionToken, used: Use, catalog: &SkillCatalog) -> Flow {
+        // A skill must not outlive a crash that forgets the level that allowed it.
+        let Some(level) = self.save_level(played, token).await else {
+            return Flow::Close(CloseReason::Refused);
+        };
+        let student = StoredCharacter {
+            level,
+            ..played.character_now()
+        };
         let asked = self.0.world.skill_book(played.player);
         let Ok(Some(book)) = tokio::time::timeout(self.0.limits.database_timeout, asked).await else {
             return refused(used.ready.life);
         };
-        let lesson = match reserve_lesson(played, used, catalog, &book) {
+        let lesson = match reserve_lesson(played, used, &student, (catalog, &book)) {
             Ok(lesson) => lesson,
             Err(Declined::Vetoed) => return refused(used.ready.life),
             Err(Declined::Unfit) => return kept_unused(),
@@ -129,7 +137,12 @@ fn listed_place(skill: StoredSkill) -> SkillPlace {
 }
 
 /// Decides and reserves under one lock, so that nothing else can take the item in between.
-fn reserve_lesson(played: &Played, used: Use, catalog: &SkillCatalog, book: &SkillBook) -> Result<Lesson, Declined> {
+fn reserve_lesson(
+    played: &Played,
+    used: Use,
+    student: &StoredCharacter,
+    (catalog, book): (&SkillCatalog, &SkillBook),
+) -> Result<Lesson, Declined> {
     let mut state = played.inventory.state.lock().map_err(|_| Declined::Vetoed)?;
     // The answer of the world may be older than a blow that already killed the character.
     let ready = Readiness {
@@ -139,7 +152,7 @@ fn reserve_lesson(played: &Played, used: Use, catalog: &SkillCatalog, book: &Ski
     if !may_study(ready, inventory_reserved(played, &state), used.slot) {
         return Err(Declined::Vetoed);
     }
-    let place = planned_place(played, &state, used.slot, (catalog, book))?;
+    let place = planned_place(student, &state, used.slot, (catalog, book))?;
     let item = state.slots.get(&used.slot).ok_or(Declined::Vetoed)?;
     let skill = StoredSkill {
         key: place.skill.0.clone(),
@@ -157,16 +170,16 @@ fn reserve_lesson(played: &Played, used: Use, catalog: &SkillCatalog, book: &Ski
 }
 
 fn planned_place(
-    played: &Played,
+    student: &StoredCharacter,
     state: &CharacterInventory,
     slot: u8,
     (catalog, book): (&SkillCatalog, &SkillBook),
 ) -> Result<SkillPlace, Declined> {
     let instance = &state.slots.get(&slot).ok_or(Declined::Vetoed)?.instance;
     let definition = state.catalog.validate_instance(instance).map_err(|_| Declined::Unfit)?;
-    let class = ClassKey(played.character.class.clone());
+    let class = ClassKey(student.class.clone());
     let item = EquipmentItem { definition, instance };
-    plan_learning(item, catalog, book, &wearer(&played.character, &class)).map_err(declined)
+    plan_learning(item, catalog, book, &wearer(student, &class)).map_err(declined)
 }
 
 /// The original refuses by class, duplicate and a full list, or a failed conversion, with another answer than the rest.

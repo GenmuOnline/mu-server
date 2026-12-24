@@ -43,7 +43,7 @@ impl Client {
         assert!(response.is_err(), "unexpected traffic or close: {response:?}");
     }
 
-    async fn next(&mut self) -> Option<Packet> {
+    pub(crate) async fn next(&mut self) -> Option<Packet> {
         self.0.next().await.expect("read from the world")
     }
 

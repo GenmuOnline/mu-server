@@ -210,6 +210,110 @@ async fn a_level_held_back_by_a_debt_is_saved_as_soon_as_the_zen_is_charged(pool
     Ok(())
 }
 
+#[sqlx::test]
+async fn a_scroll_is_not_spent_on_a_level_held_back_by_a_debt(pool: PgPool) -> TestResult {
+    let generation = GenerationCopy::asking_level_two_for_fire_ball()?;
+    let mut config = example()?;
+    config.world.generation.clone_from(&generation.0);
+    config.presence.save_interval_seconds = 3600.try_into()?;
+    let (server, simulation, address, _) = start_beside_a_still_monster(&pool, config).await?;
+    let mut wizard = login(address, "Player", 1).await;
+    send(&mut wizard, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(&mut wizard).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    sqlx::query(
+        "UPDATE characters SET class = 'dark_wizard', energy = 40, position_x = 178, position_y = 116,
+         strength = 2000, agility = 2000, zen = $1 WHERE name = 'Knight'",
+    )
+    .bind(CARRIED)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'inventory', 0, 'scroll_of_fire_ball', 0, 1 FROM characters WHERE name = 'Knight'",
+    )
+    .execute(&pool)
+    .await?;
+    // A wizard is listed with its starting skill, so the knight's selection helper does not fit.
+    send(&mut wizard, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
+    let monster = receive_matching_code(&mut wizard, 0x13).await?;
+    let monster = [monster.as_bytes()[5] & 0x7f, monster.as_bytes()[6]];
+    server.presence.give_up_zen_for_test("Knight").await;
+    let swing = Packet::short(0xd7, &[monster[0], monster[1], 0x78, 3])?;
+    for _ in 0..5 {
+        send(&mut wizard, swing.clone()).await;
+    }
+    receive_matching_code(&mut wizard, 0x16).await?;
+
+    assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0x26, 0xfd]);
+    assert_eq!(stored_level(&pool).await?, (1, 0, 0));
+    assert_eq!(scrolls_and_fire_balls(&pool).await?, (1, 0));
+
+    drop(wizard);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+/// Uses the first backpack cell and returns the refusal or the list addition that answers it.
+async fn use_the_scroll(client: &mut Wire) -> TestResult<Vec<u8>> {
+    send(client, Packet::encrypted_short(0x26, &[12, 0, 0])?).await;
+    Ok(timeout(WAIT, async {
+        loop {
+            let packet = receive(client).await;
+            let bytes = packet.as_bytes();
+            if (packet.code() == 0x26 && bytes[3] == 0xfd) || bytes.get(2..4) == Some(&[0xf3, 0x11]) {
+                return bytes.to_vec();
+            }
+        }
+    })
+    .await?)
+}
+
+async fn scrolls_and_fire_balls(pool: &PgPool) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as(
+        "SELECT (SELECT count(*) FROM items WHERE definition = 'scroll_of_fire_ball'),
+         (SELECT count(*) FROM character_skills WHERE skill_key = 'fire_ball')",
+    )
+    .fetch_one(pool)
+    .await
+}
+
+/// The packaged generation, copied for one test so that a skill can ask for a level.
+struct GenerationCopy(PathBuf);
+
+impl GenerationCopy {
+    fn asking_level_two_for_fire_ball() -> std::io::Result<Self> {
+        let packaged = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1"));
+        let copy = Self(std::env::temp_dir().join(format!("mu-debt-scroll-{}", std::process::id())));
+        copy_tree(&packaged, &copy.0)?;
+        let skills = copy.0.join("content/skills.toml");
+        let demanding = std::fs::read_to_string(&skills)?
+            .replace("requires = { energy = 40 }", "requires = { level = 2, energy = 40 }");
+        std::fs::write(skills, demanding)?;
+        Ok(copy)
+    }
+}
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+impl Drop for GenerationCopy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 async fn start_beside_a_still_monster(
     pool: &PgPool,
     config: Config,
