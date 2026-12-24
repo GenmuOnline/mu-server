@@ -216,34 +216,29 @@ async fn the_vip_bonus_held_at_the_death_adds_to_the_world_rate(pool: PgPool) {
 }
 
 /// A trip that asks for the level the knight reaches by this kill, so only the live level opens it.
-fn trip_for_level_two(label: &str) -> String {
-    let script = std::env::temp_dir().join(format!("{label}-{}.luau", std::process::id()));
-    std::fs::write(
-        &script,
+fn trip_for_level_two(label: &str) -> (Generation, String) {
+    let generation = Generation::copy(label);
+    generation.write(
+        "scripts/trip.luau",
         "MUna.on_command('move', function(player, command)
             if player.level < 2 then
                 return command:deny('You must be level 2 to travel.')
             end
             return command:allow_with_zen_cost(0)
         end)",
-    )
-    .unwrap();
-    format!(
+    );
+    let settings = format!(
         "[commands.move]\nmodule='{}'\nmemory_bytes=1048576\nexecution_milliseconds=1000\n[commands.move.travel]\nenabled=true\n[commands.move.travel.arrivals]\nnoria={{x=175,y=112}}\n",
-        script.display()
-    )
+        generation.path("scripts/trip.luau").display()
+    );
+    (generation, settings)
 }
 
 #[sqlx::test]
 async fn a_level_reached_in_play_opens_the_trip_that_asks_for_it(pool: PgPool) {
     seed_hunt(&pool).await;
-    let running = start(
-        &pool,
-        "experience-travel",
-        &trip_for_level_two("experience-travel"),
-        |config| config,
-    )
-    .await;
+    let (generation, trip) = trip_for_level_two("experience-travel");
+    let running = start(&pool, "experience-travel", &trip, |config| generation.apply(config)).await;
     let (mut knight, _, monster) = enter(&running).await;
     hunt(&mut knight, monster).await;
     until_experience(&mut knight).await;
