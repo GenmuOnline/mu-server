@@ -49,6 +49,7 @@ struct SkillRecord {
 enum EffectRecord {
     Targeted,
     Area,
+    Teleport { reach: u8 },
 }
 
 // A generation without the file has no skills.
@@ -93,6 +94,7 @@ impl SkillRecord {
             effect: match self.effect {
                 EffectRecord::Targeted => SkillEffect::Targeted,
                 EffectRecord::Area => SkillEffect::Area,
+                EffectRecord::Teleport { reach } => SkillEffect::Teleport { reach },
             },
         })
     }

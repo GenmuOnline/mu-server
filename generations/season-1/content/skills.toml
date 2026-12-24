@@ -13,6 +13,17 @@ classes = [{ key = "dark_wizard" }, { key = "magic_gladiator" }, { key = "dark_l
 effect = "targeted"
 
 [[skill]]
+key = "teleport"
+number = 6
+required_level = 17
+damage = 0
+mana = 30
+ag = 0
+range = 6
+classes = [{ key = "dark_wizard" }]
+effect = { teleport = { reach = 8 } }
+
+[[skill]]
 key = "energy_ball"
 number = 17
 required_level = 2

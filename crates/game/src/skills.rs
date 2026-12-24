@@ -18,6 +18,11 @@ pub enum SkillEffect {
     Targeted,
     /// Hits several targets around a cell.
     Area,
+    /// Moves the caster to a cell of the same map.
+    Teleport {
+        /// Farthest it jumps, in cells on each axis.
+        reach: u8,
+    },
 }
 
 /// What a skill is, whoever holds it.
@@ -93,6 +98,14 @@ impl SkillCatalog {
     /// Finds a skill by stable name.
     pub fn find(&self, key: &str) -> Option<&SkillKind> {
         self.skills.values().find(|skill| skill.key == key)
+    }
+
+    /// The skill that moves its caster, with its reach.
+    pub fn teleport(&self) -> Option<(&SkillKind, u8)> {
+        self.skills.values().find_map(|skill| match skill.effect {
+            SkillEffect::Teleport { reach } => Some((skill, reach)),
+            SkillEffect::Targeted | SkillEffect::Area => None,
+        })
     }
 
     /// Numbers of the skills a character of this class can hold.

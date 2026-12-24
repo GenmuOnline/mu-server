@@ -85,6 +85,14 @@ fn the_loaded_skills_have_their_published_values() {
         skill("triple_shot"),
         ((24, 0, 0), (5, 0, 6), vec!["fairy_elf"], (SkillEffect::Area, true))
     );
+    // The reach is not a column of the table: 1.02i checks it apart (F97).
+    let teleport = SkillEffect::Teleport { reach: 8 };
+    assert_eq!(
+        skill("teleport"),
+        ((6, 17, 0), (30, 0, 6), vec!["dark_wizard"], (teleport, false))
+    );
+    let (found, reach) = season.skills().teleport().expect("teleport");
+    assert_eq!((found.number, reach), (6, 8));
 }
 
 #[test]
