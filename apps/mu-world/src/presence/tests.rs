@@ -285,6 +285,19 @@ impl super::Presence {
         self.0.world.relist(player, saved, None).await == Some(true)
     }
 
+    /// The inventory in memory of `name`, to hold while its player is busy with a request.
+    pub(crate) async fn inventory_for_test(
+        &self,
+        name: &str,
+    ) -> Option<std::sync::Arc<std::sync::Mutex<crate::character_inventory::CharacterInventory>>> {
+        let link = self.only_online_link().await;
+        let playing = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = playing.as_ref() else {
+            return None;
+        };
+        (played.character.name == name).then(|| played.inventory.state.clone())
+    }
+
     pub(crate) async fn last_message_for_test(&self) -> Option<u8> {
         self.only_online_link().await.last_message()
     }

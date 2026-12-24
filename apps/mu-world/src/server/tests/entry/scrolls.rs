@@ -172,3 +172,50 @@ async fn a_return_in_grace_lists_the_saved_skills_after_the_list_could_not_be_re
     assert!(simulation.stop().await);
     Ok(())
 }
+
+#[sqlx::test]
+async fn a_return_in_grace_lists_a_skill_saved_by_a_use_that_memory_could_not_reflect(pool: PgPool) -> TestResult {
+    let (server, simulation, address, account) = start(pool.clone(), 65_536).await?;
+    let mut client = student(&pool, address).await?;
+    // Holds the commit, after the last check against memory, until the test lets go.
+    sqlx::raw_sql(
+        "CREATE FUNCTION pause_commit() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN PERFORM pg_advisory_xact_lock(7); RETURN NEW; END $$;
+         CREATE CONSTRAINT TRIGGER pause_commit AFTER INSERT ON applied_operations
+             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pause_commit();",
+    )
+    .execute(&pool)
+    .await?;
+    let inventory = server.presence.inventory_for_test("Knight").await.ok_or("no player")?;
+    let mut lock = pool.begin().await?;
+    let blocker = sqlx::query_scalar("SELECT pg_backend_pid() FROM pg_advisory_xact_lock(7)")
+        .fetch_one(&mut *lock)
+        .await?;
+
+    use_scroll(&mut client).await?;
+    wait_for_session_lock(&pool, blocker).await;
+    let forgotten = inventory.lock().map_err(|_| "poisoned")?.slots.remove(&FIRST_CELL);
+    assert!(forgotten.is_some());
+    lock.commit().await?;
+    reservation(&server, account).await;
+    assert_eq!(counts(&pool).await?, (0, 1));
+
+    let mut returned = login(address, "Player", 1).await;
+    send(&mut returned, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
+    let list = loop {
+        let packet = receive(&mut returned).await;
+        if packet.as_bytes()[2..4] == [0xf3, 0x11] {
+            break packet.as_bytes().to_vec();
+        }
+    };
+    assert_eq!(list, [0xc1, 11, 0xf3, 0x11, 2, 0, 17, 1, 1, 4, 4]);
+    use_scroll(&mut returned).await?;
+    assert_eq!(answer(&mut returned).await[2..4], [0x26, 0xfd]);
+    assert_eq!(counts(&pool).await?, (0, 1));
+
+    drop(returned);
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
