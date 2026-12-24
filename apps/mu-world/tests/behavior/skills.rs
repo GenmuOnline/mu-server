@@ -1,13 +1,16 @@
 use std::time::Duration;
 
 use protocol::Packet;
+use protocol::profiles::custom_1_02_09::game::EnterWorld;
 use sqlx::PgPool;
 
+use crate::attack::still_monster;
 use crate::characters::{Generation, create};
 use crate::inventory::request;
 use crate::login::{log_text, start};
+use crate::monsters::quiet_population;
 use crate::program::{Running, read_stderr, spawn, type_into, wait_for_exit};
-use crate::support::{account, config_text, url_of};
+use crate::support::{account, config_text, database_of, url_of};
 use crate::world::{OPEN_CELL, Player, seed};
 
 const DARK_WIZARD: u8 = 0;
@@ -27,6 +30,7 @@ const TRIPLE_SHOT_LIST: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 1, 0, 24, 0];
 /// The packets of one entry up to the skill list, and the list.
 struct Entry {
     before_entry: Vec<Packet>,
+    world: Packet,
     inventory: Packet,
     list: Packet,
 }
@@ -34,18 +38,19 @@ struct Entry {
 async fn enter(player: &mut Player, name: &str) -> Entry {
     player.select(name).await;
     let mut before_entry = Vec::new();
-    loop {
+    let world = loop {
         let packet = player.client.receive().await;
         if packet.as_bytes()[2..4] == [0xf3, 3] {
-            break;
+            break packet;
         }
         before_entry.push(packet);
-    }
+    };
     let inventory = player.client.receive().await;
     assert_eq!(&inventory.as_bytes()[3..5], &[0xf3, 0x10]);
     let list = player.client.receive().await;
     Entry {
         before_entry,
+        world,
         inventory,
         list,
     }
@@ -321,6 +326,84 @@ async fn a_returning_wizard_gets_the_same_list(pool: PgPool) {
 
     assert!(entry.before_entry.is_empty());
     assert_eq!(entry.list.as_bytes(), ENERGY_BALL_LIST);
+}
+
+/// A Dark Wizard that fells a still Budge Dragon with one blow, already entered.
+async fn wizard_beside_a_monster(pool: &PgPool) -> (Running, Player, Entry) {
+    account(pool, "Player").await;
+    quiet_population(&database_of(pool).await).await;
+    still_monster(pool).await;
+    let running = start(pool, "wizard-level", "", |config| config).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    create(&mut player.client, b"Tester", DARK_WIZARD, 1).await;
+    let [x, y] = OPEN_CELL;
+    sqlx::query(
+        "UPDATE characters SET strength = 2000, agility = 2000, map_number = 0, position_x = $1, position_y = $2",
+    )
+    .bind(i16::from(x))
+    .bind(i16::from(y))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let entry = enter(&mut player, "Tester").await;
+    // One carried item, so that an inventory lost on return cannot look the same.
+    assert_eq!(entry.inventory.as_bytes()[5], 1);
+    (running, player, entry)
+}
+
+/// Swings at the first monster in view until its experience arrives.
+async fn kill_the_monster(player: &mut Player) {
+    let [high, low] = loop {
+        let packet = player.client.receive().await;
+        if packet.code() == 0x13 {
+            break [packet.as_bytes()[5] & 0x7f, packet.as_bytes()[6]];
+        }
+    };
+    let swing = || Packet::short(0xd7, &[high, low, 0x78, 3]).unwrap();
+    player
+        .client
+        .send_sequence([swing(), swing(), swing(), swing(), swing()])
+        .await;
+    while player.client.receive_within(Duration::from_secs(5)).await.code() != 0x16 {}
+}
+
+fn expect_risen_wizard(entry: &Entry, inventory: &Packet) {
+    let world = EnterWorld::read(&entry.world).unwrap().unwrap();
+    assert_eq!(
+        (world.experience, world.next_level_experience, world.points_to_assign),
+        (100, 440, 5)
+    );
+    assert!(entry.before_entry.is_empty(), "{:?}", entry.before_entry);
+    assert_eq!(entry.inventory.as_bytes(), inventory.as_bytes());
+    assert_eq!(entry.list.as_bytes(), ENERGY_BALL_LIST);
+}
+
+#[sqlx::test]
+async fn a_wizard_who_rose_a_level_returns_with_the_progress_the_inventory_and_the_list(pool: PgPool) {
+    let (mut running, mut player, first) = wizard_beside_a_monster(&pool).await;
+    kill_the_monster(&mut player).await;
+    drop(player);
+
+    // The first return finds the character still in the world.
+    let mut returning = Player::login(&running, "Player", false).await;
+    let entry = enter(&mut returning, "Tester").await;
+    expect_risen_wizard(&entry, &first.inventory);
+    drop(returning);
+
+    // After a restart everything comes from the database.
+    stop(&mut running);
+    let running = start(&pool, "wizard-level-restart", "", |config| config).await;
+    let mut restarted = Player::login(&running, "Player", false).await;
+    let entry = enter(&mut restarted, "Tester").await;
+    expect_risen_wizard(&entry, &first.inventory);
+    assert_eq!(saved_skills(&pool).await, [(0, "energy_ball".to_owned())]);
 }
 
 #[sqlx::test]
