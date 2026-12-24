@@ -144,21 +144,6 @@ impl Database {
         Ok(SaveResult::Saved(version))
     }
 
-    /// Commits a spent point at once, as the attributes and free points it left.
-    pub async fn save_stat_point(
-        &self,
-        run: RunId,
-        token: SessionToken,
-        position: PositionSave,
-        points: StatPoints,
-    ) -> Result<SaveResult, StorageError> {
-        let save = CharacterSave {
-            stat_points: Some(points),
-            ..position.into()
-        };
-        self.save_character(run, token, save, AfterSave::KeepPlaying).await
-    }
-
     /// Resolves an uncertain save without writing or releasing the session.
     pub async fn recover_position(
         &self,
