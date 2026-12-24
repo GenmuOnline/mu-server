@@ -244,7 +244,7 @@ La biblioteca recibe el código fuente y una función Rust del adaptador que con
 
 La entrada original de M1 reexporta `muna::mlua`. El adaptador puede usar la entrada tipada de M2, `Module::prepare_kit`, implementando `muna::ItemDefinition` sobre una vista local. La biblioteca devuelve `StarterGrant` con la línea de cada solicitud. Esto permite reutilizar las comprobaciones de la interfaz y conservar el origen de cada diagnóstico. MUna carece de dependencias de `mu-server`. Una segunda copia de `game` obtenida por Git tendría tipos distintos de los del espacio de trabajo y complicaría esos préstamos.
 
-El [PR #123](https://github.com/GenmuOnline/mu-server/pull/123) fijó por primera vez la dependencia requerida en `96b933ed1610122e363e809c71df53e67ebdd1f0`. La [comisión de retiro del baúl](planes/2026-12-21-comision-de-baul.md#resultado-local) se integró con `2df7c16`. [El manifiesto](../../apps/mu-world/Cargo.toml) y [Cargo.lock](../../Cargo.lock) fijan `2e9fcc919e8c495f0317d990a087e3218ee56b9f`, la revisión del [PR #20 de MUna](https://github.com/GenmuOnline/MUna/pull/20) que agrega el contrato de experiencia por monstruo. `--no-default-features` desactiva la ofuscación y conserva MUna. Cada mundo elige qué módulos activa. El plan de kits mantiene la comprobación del origen Git, las licencias y la resolución desde una copia limpia. La versión del contrato de scripts, `api = 1`, es independiente de la revisión de la biblioteca y del protocolo de la generación.
+El [PR #123](https://github.com/GenmuOnline/mu-server/pull/123) fijó por primera vez la dependencia requerida en `96b933ed1610122e363e809c71df53e67ebdd1f0`. La [comisión de retiro del baúl](planes/2026-12-21-comision-de-baul.md#resultado-local) se integró con `2df7c16`. [El manifiesto](../../apps/mu-world/Cargo.toml) y [Cargo.lock](../../Cargo.lock) fijan `a3d01c7ff29da3d8289fa50a56463576033913e9`, la revisión integrada del [PR #20 de MUna](https://github.com/GenmuOnline/MUna/pull/20) que agrega el contrato de experiencia por monstruo. `--no-default-features` desactiva la ofuscación y conserva MUna. Cada mundo elige qué módulos activa. El plan de kits mantiene la comprobación del origen Git, las licencias y la resolución desde una copia limpia. La versión del contrato de scripts, `api = 1`, es independiente de la revisión de la biblioteca y del protocolo de la generación.
 
 ### Qué ve el autor de una regla
 
@@ -349,7 +349,7 @@ La consola muestra una posible corrección. El administrador decide qué objeto 
 
 Un reintento interno conserva el resultado preparado y el comprobante de la operación. La recarga jamás vuelve a ejecutar un premio a raíz de una confirmación incierta. Si se retira una campaña, todavía puede terminar un alta que ya había tomado la revisión anterior.
 
-Para volver atrás, restaurá las fuentes y la lista deseadas y repetí `muna check` y `muna apply`. Se vuelven a validar sobre la base vigente. Las entregas confirmadas quedan firmes. Los identificadores de revisión son locales al arranque y el primer alcance no requiere un historial persistente de scripts.
+Para volver atrás, restaurá las fuentes y la lista deseadas y repetí `muna check` y `muna apply`. Se vuelven a validar sobre la base vigente. Las entregas confirmadas quedan firmes. Los identificadores de la revisión de reglas son locales al arranque y el primer alcance no requiere un historial persistente de scripts.
 
 ## Cómo crece el catálogo
 
@@ -359,7 +359,7 @@ El [contrato de ítems del PR #114](https://github.com/GenmuOnline/mu-server/blo
 |---|---|---|
 | Una Kris +3 con suerte para los nuevos | `kit:add(items.kris, { level = 3, options = { luck = 1 } })` | Disponible en la API propuesta. La pieza sigue siendo una Kris con los valores guardados |
 | Reutilizar la misma variante en varias reglas | Una plantilla con clave propia como `welcome_kris` | Extensión del contrato anterior. Se resuelve al cargar y se valida como cualquier pedido. Retirarla deja los ejemplares entregados |
-| Una espada distinta | Una entrada `[[item]]` con clave estable y representación propia en el TOML de la generación | El catálogo ya acepta definiciones del modelo conocido. Después de validarla y desplegarla se podrá usar desde `items` y completar su nombre en el editor |
+| Una espada distinta | Una entrada `[[item]]` con clave estable y representación propia en el TOML de la generación. Con el [catálogo de datos](planes/2026-12-24-catalogo-de-datos.md), una revisión publicada desde el panel | El catálogo ya acepta definiciones del modelo conocido. Después de validarla y desplegarla se podrá usar desde `items` y completar su nombre en el editor |
 | Cambiar una restricción para todas las Kris de un mundo | Declarar una propiedad como `min_trade_level` y el permiso que la consume | Extensión futura por mundo e ítem. Se aplica también a las Kris existentes cuando se evalúa el permiso en ese mundo |
 | Ligar una pieza a una cuenta | Rasgo persistente del ejemplar | Exige guardar el vínculo y comprobar todos los caminos de transferencia, incluidos mundos compartidos y restauración |
 | Dar un efecto nuevo a una espada | Definir el significado del efecto en Rust y los valores configurables en datos | Requiere un consumidor y compatibilidad con el cliente. Los atributos calculados se obtienen de la definición y el ejemplar |
