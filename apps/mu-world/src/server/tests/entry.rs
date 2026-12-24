@@ -650,6 +650,9 @@ async fn start_arranged(
     arrange: impl FnOnce(&mut content::Generation),
 ) -> Result<(Server, Simulation, SocketAddr, storage::AccountId), Box<dyn std::error::Error>> {
     config.limits.outbox_bytes = outbox_bytes;
+    if config.world.content_settings.is_none() {
+        delay_resource_updates(&mut config);
+    }
     assert!(config.client.obfuscation);
     config.client.listen = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
     let (database, run) = announced_world(&pool, &config).await?;
