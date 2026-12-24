@@ -293,6 +293,35 @@ fn prepare(played: &Played, request: ShopRequest, lease: &ShopLease) -> Option<P
     }
 }
 
+/// The first backpack cell where something of this size fits.
+pub(super) fn free_backpack_cell(state: &crate::character_inventory::CharacterInventory, size: Size) -> Option<u8> {
+    (0..64).find(|&cell| {
+        Grid::backpack()
+            .position(cell)
+            .ok()
+            .and_then(|position| state.backpack.overlapping(position, size).ok())
+            .is_some_and(|mut found| found.next().is_none())
+    })
+}
+
+/// The row of a new item in a backpack cell.
+pub(super) fn new_item(cell: u8, instance: &ItemInstance) -> NewItem {
+    NewItem {
+        slot: ItemSlot::Inventory(cell),
+        definition: instance.definition.0.clone(),
+        level: instance.level,
+        durability: u16::from(instance.durability),
+        options: instance
+            .options
+            .iter()
+            .map(|(key, rank)| StoredItemOption {
+                definition: key.key().into(),
+                rank: *rank,
+            })
+            .collect(),
+    }
+}
+
 fn prepare_buy(
     state: &crate::character_inventory::CharacterInventory,
     character: storage::CharacterId,
@@ -302,33 +331,13 @@ fn prepare_buy(
     let definition = state.catalog.validate_instance(&entry.item).ok()?;
     let [width, height] = definition.size;
     let size = Size { width, height };
-    let cell = (0..64).find(|&cell| {
-        Grid::backpack()
-            .position(cell)
-            .ok()
-            .and_then(|position| state.backpack.overlapping(position, size).ok())
-            .is_some_and(|mut found| found.next().is_none())
-    })?;
+    let cell = free_backpack_cell(state, size)?;
     let bytes = inventory_bytes(Item {
         definition,
         instance: &entry.item,
     })
     .ok()?;
-    let item = NewItem {
-        slot: ItemSlot::Inventory(cell),
-        definition: entry.item.definition.0.clone(),
-        level: entry.item.level,
-        durability: u16::from(entry.item.durability),
-        options: entry
-            .item
-            .options
-            .iter()
-            .map(|(key, rank)| StoredItemOption {
-                definition: key.key().into(),
-                rank: *rank,
-            })
-            .collect(),
-    };
+    let item = new_item(cell, &entry.item);
     Some(Plan {
         changes: vec![
             InventoryChange::Create { character, item },
