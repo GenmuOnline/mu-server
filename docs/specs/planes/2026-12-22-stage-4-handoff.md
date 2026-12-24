@@ -9,12 +9,13 @@ La primera tarea pendiente es la [14, fórmula de XP y medición](2026-12-22-eta
 - **Para verificar el mundo actual**, comprobar la publicación de especies y zonas en PostgreSQL, la orientación al nacer y el intervalo entre golpes del Bull Fighter. Las [pruebas del mundo](../../../apps/mu-world/tests/behavior/monsters.rs) cubren el catálogo, la vista inicial y la reconexión. Faltan las [mediciones con el cliente original](../evidencia/etapa-4.md#preguntas-para-la-guía-de-windows).
 - **Para actualizar una instalación personalizada**, conservar las modificaciones antes de la migración 0010 e [importarlas en el editor](../../../tools/spot-editor/README.md). El mundo carga la publicación al arrancar. Los TXT del repack se usan para la conversión. Las tareas 6 a 13 no agregaron migraciones.
 - **Para revisar el plan**, contrastar cada bloque con las [correcciones de la evidencia](../evidencia/etapa-4.md#correcciones-al-plan). Las líneas de ese índice corresponden a una versión anterior. Buscar por tarea y por regla.
+- **Para ítems y habilidades**, seguir el [catálogo de datos](2026-12-24-catalogo-de-datos.md#qué-puede-empezar-ya). Dice qué puede empezar ya y qué espera. Lo que queda abierto está [más abajo](#ítems-y-habilidades-qué-queda-abierto).
 
 Antes de trabajar, leer [AGENTS.md](../../../AGENTS.md) y el [índice](../README.md), y comprobar el estado actual de la rama y los PR. Mantener una tarea por PR y hacer una revisión adversarial antes de presentar cada uno. Solo fusionar por pedido expreso de Emanuel.
 
 ## Dos decisiones de Emanuel para la tarea 4
 
-**Catálogos del mundo jugable, 22 de diciembre de 2026.** Usar por ahora `Monster.txt` y `MonsterSetBase.txt` del repack extraído, identificado como **D** en la [procedencia de los datos](../evidencia/etapa-4.md#procedencia-de-los-datos). Esta elección abarca los monstruos y las apariciones de Lorencia y Noria. Los ítems y las habilidades se resolverán por separado.
+**Catálogos del mundo jugable, 22 de diciembre de 2026.** Usar por ahora `Monster.txt` y `MonsterSetBase.txt` del repack extraído, identificado como **D** en la [procedencia de los datos](../evidencia/etapa-4.md#procedencia-de-los-datos). Esta elección abarca los monstruos y las apariciones de Lorencia y Noria. Los ítems y las habilidades se resolvieron el 24 de diciembre con otra fuente: [manda la tabla del cliente](2026-12-24-catalogo-de-datos.md#decisiones-del-dueño).
 
 La referencia histórica sigue siendo el proceso que atendió la captura C. La [reconstrucción de la carga inicial](../evidencia/etapa-4.md#contraste-de-instalaciones) de D coincide en 27 de 27 pares de clave y tipo. La de la VM coincide en 0 de 27. Esos pares admiten más de un orden de filas y no identifican los archivos efectivos de C.
 
@@ -54,13 +55,29 @@ Para interpretar los resultados, distinguir la reconstrucción histórica del cr
 | 14 y 18 · Zen | **Resuelta el 2026-12-23.** La base de grupo es el total común `party_total` y, además del montón ordinario, puede haber hasta [cuatro montones extra](2026-12-22-etapa-4-combate.md#qué-aprueba-este-plan), incluso si cayó un ítem. |
 | 15 · Nivel y VIP | **Puntos resueltos el 2026-12-23** con la [tabla de la tarea 15](2026-12-22-etapa-4-combate.md#15-entregar-xp-y-subir-de-nivel), también después del nivel 220. Elegir los importes de los demás paquetes (V1 arranca en +0 de XP y +0 de botín). También siguen pendientes los puntos por nivel por paquete VIP. |
 | 16 · Puntos | Aprobar o no la propuesta de rechazar sin gastar el tipo 4 (mando). |
-| 17 y 20 · Ítems y habilidades | Elegir entre los datos D y V para ítems y habilidades. El formato de salida TOML ya está decidido. |
+| 17 y 20 · Ítems y habilidades | **Resuelta el 2026-12-24.** No se elige entre D y V: manda la tabla del cliente. Los datos se publican por revisión en PostgreSQL y se editan desde el panel. La tarea 17 sale de la pila. Quedan [seis preguntas](2026-12-24-catalogo-de-datos.md#preguntas-para-el-dueño), y ninguna frena el comienzo. |
 | 15b · Recarga | **Resuelta el 2026-12-23.** El alcance de `reload` es el que describe la [tarea 15b](2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente). |
 | 23 · Área | **Resuelta el 2026-12-23.** Sin tope de golpes por blanco por ahora. Se conservan el anuncio y los límites de tiempo, listas y entradas. |
 | 27 · XP de grupo | Emanuel pidió comparar el original con OpenMU. El [plan][decisiones] da por aprobadas reglas que [la evidencia][grupo] deja como propuestas. Confirmar si cuentan los muertos conectados a menos de 10 celdas, qué conserva el desconectado durante 60 s y qué porcentajes y combinaciones de clases se usan. |
 | 33 y 34 · Reputación y guardias | Resolver `PKTIME` (1 en D, 10 en la VM). Los [ocho guardias de tipo 249][guardias] que exige la tarea 34 son de la VM. D no los trae en Lorencia. Decidir cómo incorporarlos o ajustar la prueba. |
 | 35 · Velocidad | [Emanuel eligió](../evidencia/etapa-4.md#control-de-velocidad-del-golpe-básico) observar por defecto y permitir limitar los golpes básicos sin expulsar ni encolar. La [prueba de la tarea 35](2026-12-22-etapa-4-combate.md#35-controlar-velocidad-y-alcance) todavía propone desconectar a la tercera falta. Revisar ese criterio y las tolerancias con clientes de más de 30 FPS antes de implementarlo. |
 | 37 · Paridad | Elegir las versiones de referencia y las diferencias admitidas. Separar un banco histórico de otro jugable sigue siendo [una propuesta](../evidencia/etapa-4.md#propuestas-del-coordinador). |
+
+## Ítems y habilidades: qué queda abierto
+
+El modelo está en [Ítems](../items.md) y [Habilidades](../habilidades.md). El orden y las [nueve decisiones del dueño](2026-12-24-catalogo-de-datos.md#decisiones-del-dueño) están en el [catálogo de datos](2026-12-24-catalogo-de-datos.md). Falta que apruebe esos tres documentos.
+
+| A cargo de | Qué queda |
+|---|---|
+| Ramas 20 a 25 (E1 a E3) | Pasar cada una al formato nuevo, con [sus ajustes](2026-12-24-catalogo-de-datos.md#e3-las-demás-habilidades). |
+| Tarea 22, una parte sin rama | Seis habilidades con un blanco: Poison, Meteorite, Lightning, Ice, Power Wave y Fire Burst. Y los [efectos que duran sobre un monstruo](../habilidades.md#los-efectos): veneno, hielo, empuje, dejar quieto y bajar la defensa. Sus pergaminos entran al catálogo cuando esas habilidades existan. |
+| Tarea 18 y E10 | La 18 entrega el sorteo y el Zen con las listas de ítems vacías. E10 las llena y activa la caída. |
+| E11 | Usar armaduras, armas de dos manos, ballestas, virotes, báculos, colgantes, mascotas y el anillo de transformación. Conectar el efecto de las alas y las mascotas, que hoy no se aplica. Leer en los descompilados qué daño suben los colgantes 25 a 28. |
+| P3, puede empezar ya | Dejar entrar a quien tiene un ítem que su mundo no conoce, o puesta una pieza a la que se le quitó la clase. Hoy no puede. |
+| E8a, puede empezar ya | Escribir los hechos de las tres tablas de datos. De ahí sale también la tabla de puertas, que espera la parte de puertas de la tarea 25. |
+| P2 | Cambiar la casilla de la 15b que edita `items.toml` para subir la durabilidad de `kris`. Desde P2 el mundo no lee ese archivo. |
+| E9 | Vaciar la salida del proceso hijo en el [lanzador](../../../apps/mu-world/tests/behavior/program.rs) antes de cargar el catálogo completo. Si no, la prueba se cuelga. |
+| Sin tarea | Evolucionar de clase: lo piden siete habilidades. Force Wave, la de los cetros: su porcentaje tiene [dos lecturas](../habilidades.md#las-trece-que-todavía-no-tienen-rama). |
 
 ## Qué está integrado y qué queda por alinear
 
@@ -90,7 +107,7 @@ Los [bloques A a C](2026-12-22-etapa-4-combate.md#orden-y-alcance) cubren la ref
 
 - **15a.** Conservar las dos validaciones de plazos del botín. Validar [cada plazo declarado](../../../crates/content/src/profile/loot.rs#L277-L313) contra el reloj y exigir una vida positiva, incluso si otra capa la reemplaza. [Al resolver las capas](../../../crates/content/src/profile/loot.rs#L328-L341) se compara la prioridad con la vida y el acceso efectivos. Probar un perfil de grupo con 30 s de prioridad y 20 s de vida. Si el mundo eleva la vida a 60 s, debe aceptarse el resultado de 30/60 s. Si el perfil declara [vida de 0 s](../../../apps/mu-world/src/config/startup_tests/game_profile/loot.rs#L135-L142), debe rechazarse aunque el mundo la reemplace.
 - **15b.** A qué cambios se refiere [«retener todo»][reinicio] ya está resuelto, y hay tres resultados que no se confunden. Cuando el archivo trae un cambio recargable junto con otro que pide reinicio, como subir `limits.connections_per_address` junto con la tasa de XP, se publica entera la parte recargable, tasas y reglas de MUna como una sola unidad, y el límite anterior sigue en uso hasta reiniciar. Cuando cambia una modalidad, como un modo de `/move`, o la selección de perfil, generación o ruta de ajustes, el conjunto entero queda para el reinicio aunque las tasas sean válidas. Un alias que choca con `vault` o `wh` es un rechazo, con su origen, y no cambia nada. En los [ejemplos del plan][recargas], cambiar el límite de conexiones por dirección permite aplicar la nueva tasa de XP y deja el límite para el reinicio. Si cambia un modo de `/move`, tanto el modo como la tasa de XP esperan al reinicio. Distinguir ambos casos del rechazo por un alias en conflicto con el baúl. Comprobar en cada caso la tasa y la fórmula vigentes y el aviso que recibe el operador.
-- **17 y 18.** La [validación de ítems](../../../crates/game/src/items.rs#L331-L338) distingue grupo, número y nivel. [Tres anillos](../../../generations/season-1/content/items.toml#L116-L138) comparten el par (13,20). Revisar la unicidad de la tarea 17. En 18 separar el umbral de referencia 70 del [umbral de ensayo 40](stage-4-monster-rewards.md#recarga-de-tasas) y corregir la prueba de opciones comunes según [F80][opciones]. Primero se sortea habilidad (`< 6`) y después suerte (`< 4`).
+- **17 y 18.** La [validación de ítems](../../../crates/game/src/items.rs#L331-L338) distingue grupo, número y nivel. [Tres anillos](../../../generations/season-1/content/items.toml#L116-L138) comparten el par (13,20). La unicidad pasa a la [unidad E4](2026-12-24-catalogo-de-datos.md#e4-el-formato-de-los-ítems), que tiene que conservar esa regla. En 18 separar el umbral de referencia 70 del [umbral de ensayo 40](stage-4-monster-rewards.md#recarga-de-tasas) y corregir la prueba de opciones comunes según [F80][opciones]. Primero se sortea habilidad (`< 6`) y después suerte (`< 4`).
 - **Tarea 19.** Conservar el retiro exacto en un paso y respetar una recogida ya reservada. El equipo tiene 30 s de prioridad y 60 s de vida. Los plazos propios del Zen, 0 y 30 s, se agregan en esa tarea.
 
 ## Controles y fallos intermitentes
