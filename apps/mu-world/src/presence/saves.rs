@@ -5,7 +5,7 @@ use std::time::Duration;
 use game::PlayerId;
 use storage::{
     AccountId, AfterSave, CharacterCondition, CharacterPosition, CharacterSave, PositionSave, Recovery, SaveResult,
-    SaveVersion, SessionToken, StorageError, StoredCharacter, VipWindow,
+    SaveVersion, SessionToken, StatPoints, StorageError, StoredCharacter, VipWindow,
 };
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::{Instant, sleep_until, timeout};
@@ -52,9 +52,11 @@ pub(super) struct Checkpoint {
     pub(super) version: SaveVersion,
     position: CharacterPosition,
     condition: Option<CharacterCondition>,
+    /// The level as stored.
+    level: u16,
     pub(super) uncertain: Option<CharacterSave>,
     pub(super) gear: Option<GearAttempt>,
-    /// Level and points are read from here at each write, so none is ever older than a stored one.
+    /// Told what each write stored, so that it stops offering it.
     pub(super) live: Arc<LiveCharacter>,
     exit: exit::ExitState,
 }
@@ -63,6 +65,7 @@ impl Checkpoint {
     /// A confirmed write of everything in `save`; what it left out stays as stored.
     pub(super) fn confirm(&mut self, version: SaveVersion, save: CharacterSave) {
         self.condition = save.condition.or(self.condition);
+        self.level = save.stat_points.map_or(self.level, |points| points.level);
         self.live.confirm(save.stat_points);
         self.moved(version, save.position.position);
     }
@@ -90,6 +93,16 @@ impl Checkpoint {
 struct Sample {
     position: CharacterPosition,
     condition: Option<CharacterCondition>,
+    growth: Option<StatPoints>,
+}
+
+/// A level is only written with the experience of its own snapshot; until then its points wait too.
+fn writable_growth(
+    growth: Option<StatPoints>,
+    stored_level: u16,
+    condition: Option<CharacterCondition>,
+) -> Option<StatPoints> {
+    growth.filter(|points| points.level == stored_level || condition.is_some())
 }
 
 fn stored_condition(character: &StoredCharacter) -> CharacterCondition {
@@ -155,6 +168,7 @@ impl PresenceSession {
                 version: character.save_version,
                 position: stored_position(character),
                 condition: Some(stored_condition(character)),
+                level: character.level,
                 uncertain: None,
                 gear: None,
                 live: Arc::clone(&inventory.live),
@@ -462,14 +476,15 @@ impl Presence {
         let Some(sample) = self.latest_sample(played, sample, periodic, &mut checkpoint).await else {
             return Ok(None);
         };
+        let condition = played.storable(sample.condition, periodic);
         let save = CharacterSave {
             position: PositionSave {
                 character: played.character.id,
                 expected: checkpoint.version,
                 position: sample.position,
             },
-            condition: played.storable(sample.condition, periodic),
-            stat_points: checkpoint.live.unsaved(),
+            condition,
+            stat_points: writable_growth(sample.growth, checkpoint.level, condition),
         };
         let result = if periodic && checkpoint.holds(save) {
             if pending.is_some() || matches!(timing.idle, IdlePosition::Skip) {
@@ -524,6 +539,18 @@ impl Presence {
         Ok(None)
     }
 
+    /// What a spent point stores now; nothing while a new level has to wait for its experience.
+    pub(super) async fn growth_to_store(
+        &self,
+        played: &Played,
+        checkpoint: &Checkpoint,
+    ) -> Option<(Option<CharacterCondition>, StatPoints)> {
+        let sample = self.snapshot(played, true).await?;
+        let leveled = sample.growth?.level != checkpoint.level;
+        let condition = played.storable(sample.condition, true).filter(|_| leveled);
+        Some((condition, writable_growth(sample.growth, checkpoint.level, condition)?))
+    }
+
     async fn snapshot(&self, played: &Played, periodic: bool) -> Option<Sample> {
         let snapshot = self
             .0
@@ -540,6 +567,7 @@ impl Presence {
                 facing_direction: direction_byte(position.facing),
             },
             condition: snapshot.condition,
+            growth: snapshot.growth,
         })
     }
 
@@ -623,5 +651,32 @@ impl Presence {
                 .await;
             self.remove_player(Some(played.player));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_level_is_not_written_while_its_experience_is_withheld() {
+        let points = StatPoints {
+            level: 2,
+            strength: 29,
+            agility: 20,
+            vitality: 25,
+            energy: 10,
+            command: 0,
+            unspent_stat_points: 4,
+        };
+        let condition = CharacterCondition {
+            experience: Some(100),
+            health: 1.0,
+            mana: 1.0,
+        };
+
+        assert_eq!(writable_growth(Some(points), 1, None), None);
+        assert_eq!(writable_growth(Some(points), 1, Some(condition)), Some(points));
+        assert_eq!(writable_growth(Some(points), 2, None), Some(points));
     }
 }

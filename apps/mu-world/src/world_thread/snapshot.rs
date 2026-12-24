@@ -1,7 +1,7 @@
 //! What a save reads from the simulation in one turn.
 
 use game::PlayerId;
-use storage::CharacterCondition;
+use storage::{CharacterCondition, StatPoints};
 use tokio::sync::oneshot;
 
 use super::{PlayerPosition, Simulation, ToWorld, WorldHandle};
@@ -12,6 +12,8 @@ pub struct SaveSnapshot {
     pub position: PlayerPosition,
     /// Absent for a player who entered without a character session.
     pub condition: Option<CharacterCondition>,
+    /// Level and points not yet stored, of the same turn as the condition they are written with.
+    pub growth: Option<StatPoints>,
 }
 
 impl WorldHandle {
@@ -56,6 +58,12 @@ impl Simulation {
             .clients
             .get(&player)
             .and_then(|client| client.combat.as_ref().map(super::PlayerCombat::condition));
-        Some(SaveSnapshot { position, condition })
+        let gear = self.gear.get(&player);
+        let growth = gear.and_then(|gear| gear.inventory.live.unsaved());
+        Some(SaveSnapshot {
+            position,
+            condition,
+            growth,
+        })
     }
 }
