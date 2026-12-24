@@ -237,6 +237,16 @@ impl World {
         self.strike_by(aim, (strike, false), now, facts)
     }
 
+    fn check_strikable(&self, aim: MonsterTarget) -> Result<(), StrikeRefusal> {
+        if !self.monsters.contains_key(aim.monster) {
+            return Err(StrikeRefusal::UnknownMonster);
+        }
+        if self.living(aim).is_none() {
+            return Err(StrikeRefusal::TargetDead);
+        }
+        Ok(())
+    }
+
     pub(super) fn strike_by(
         &mut self,
         aim: MonsterTarget,
@@ -244,13 +254,8 @@ impl World {
         now: Duration,
         facts: &mut Vec<Fact>,
     ) -> Result<StrikeOutcome, StrikeRefusal> {
+        self.check_strikable(aim)?;
         let target = aim.monster;
-        if !self.monsters.contains_key(target) {
-            return Err(StrikeRefusal::UnknownMonster);
-        }
-        if self.living(aim).is_none() {
-            return Err(StrikeRefusal::TargetDead);
-        }
         let monster = self.monsters.get_mut(target).ok_or(StrikeRefusal::UnknownMonster)?;
         let map = self.maps.get_mut(&monster.map).ok_or(StrikeRefusal::UnknownMonster)?;
         if !map.players.contains_key(strike.attacker) {
