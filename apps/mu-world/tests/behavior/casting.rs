@@ -9,7 +9,7 @@ use crate::attack::{arrivals, attack, next, still_monster};
 use crate::characters::Generation;
 use crate::login::start;
 use crate::program::Running;
-use crate::support::database_of;
+use crate::support::{database_of, delay_resources};
 use crate::world::{OPEN_CELL, Player, seed};
 
 const WATCHER_CELL: [u8; 2] = [178, 117];
@@ -218,4 +218,36 @@ async fn a_learned_skill_is_cast_with_a_broken_weapon(pool: PgPool) {
     assert!((8..=14).contains(&dealt), "{dealt}");
     let mana = next(&mut scene.caster.client, 0x27).await;
     assert_eq!(&mana.as_bytes()[3..6], &[0xff, 0, 11]);
+}
+
+#[sqlx::test]
+async fn a_skill_asked_during_the_exit_countdown_is_neither_cast_nor_paid(pool: PgPool) {
+    seed_wizard(&pool, OPEN_CELL).await;
+    let running = start(
+        &pool,
+        "cast-leaving",
+        "[presence]\nleave_seconds = 3",
+        crate::support::delay_resources,
+    )
+    .await;
+    let mut scene = scene(running).await;
+    scene
+        .caster
+        .client
+        .send(Packet::encrypted_short(0xf1, &[2, 1]).unwrap())
+        .await;
+    // The first notice shows that the countdown runs.
+    assert_eq!(scene.caster.client.receive().await.code(), 0x0d);
+
+    scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
+
+    // The original drops a skill once the exit countdown runs: no echo, damage or mana.
+    for opcode in [0x19, 0xd7, 0x27] {
+        scene
+            .caster
+            .client
+            .expect_no_opcode(opcode, Duration::from_millis(400))
+            .await;
+    }
+    assert_nothing_was_cast(&mut scene).await;
 }

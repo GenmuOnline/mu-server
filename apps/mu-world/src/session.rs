@@ -886,6 +886,10 @@ impl GameSession {
     }
 
     async fn cast(&self, request: game::SkillAttack) -> Flow {
+        // The original drops a skill once the exit countdown runs.
+        if self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
         let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
             return Flow::Close(CloseReason::BadPacket);
         };
