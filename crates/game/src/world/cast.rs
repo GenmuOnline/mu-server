@@ -98,6 +98,7 @@ impl World {
         let mut attack =
             resolve_skill_hit(caster.attacker, force, aim.defender, judges.dice).map_err(AttackRefusal::from)?;
         attack.pace = aim.pace;
+        self.point_summon(cast.player, cast.target);
         // The original reports a missed blow before it echoes the skill.
         let missed = matches!(attack.hit, Hit::Missed);
         if !missed {
@@ -192,13 +193,16 @@ impl<'a> Caster<'a> {
         }
     }
 
-    fn targeted(&self, number: u8) -> Result<&'a SkillKind, CastRefusal> {
+    pub(super) fn held(&self, number: u8) -> Result<&'a SkillKind, CastRefusal> {
         let held = self.book.listed().iter().any(|place| place.number == number);
-        let skill = self
-            .skills
+        self.skills
             .get(number)
             .filter(|_| held)
-            .ok_or(CastRefusal::UnknownSkill)?;
+            .ok_or(CastRefusal::UnknownSkill)
+    }
+
+    fn targeted(&self, number: u8) -> Result<&'a SkillKind, CastRefusal> {
+        let skill = self.held(number)?;
         match skill.effect {
             SkillEffect::Targeted => Ok(skill),
             SkillEffect::Area | SkillEffect::Summon { .. } => Err(CastRefusal::NotTargeted),

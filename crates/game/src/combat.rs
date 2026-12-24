@@ -197,9 +197,13 @@ fn strike(
         Accuracy::Reduced => true,
     };
     (outcome.hit, outcome.base_damaged, outcome.life_left) = attacker.land(landing, dice)?;
-    outcome.provokes = matches!(outcome.hit, Hit::Damaged { amount, .. } if amount >= PROVOKING_DAMAGE)
-        && dice.roll(PROVOCATION_SIDES) == 0;
+    outcome.provokes = provokes(outcome.hit, dice);
     Ok(outcome)
+}
+
+/// Whether a hit also interrupts the monster that takes it.
+pub(crate) fn provokes(hit: Hit, dice: &mut dyn Dice) -> bool {
+    matches!(hit, Hit::Damaged { amount, .. } if amount >= PROVOKING_DAMAGE) && dice.roll(PROVOCATION_SIDES) == 0
 }
 
 impl AttackOutcome {

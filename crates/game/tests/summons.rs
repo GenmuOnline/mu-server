@@ -1,0 +1,863 @@
+//! An elf summons a monster that follows and fights for her, and leaves with her.
+
+#![allow(clippy::expect_used, reason = "test helpers fail loudly")]
+
+use std::collections::BTreeMap;
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
+use std::time::Duration;
+
+use game::items::ClassRequirement;
+use game::recovery::{Amount, Shortage, Vitals};
+use game::skills::{Restored, SkillBook, SkillCatalog, SkillEffect, SkillKind, SkillPlace};
+use game::{
+    Arrival, AttackJudges, AttackOrder, AttackRefusal, Attacker, Attribute, CastRefusal, Caster, Cell, ClassKey,
+    CountedHands, DamageRange, Dice, Direction, Fact, Location, MapNumber, MapRules, MonsterId, MonsterKind,
+    MonsterRules, MonsterSighting, MonsterTarget, Pace, PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing,
+    Substitutions, SummonBlow, SummonOrder, SummonOutcome, SummonRefusal, SwingPace, Terrain, World,
+};
+
+const MAP: MapNumber = MapNumber(0);
+const ELSEWHERE: MapNumber = MapNumber(3);
+const ICARUS: MapNumber = MapNumber(10);
+const SAFE: u8 = 0x01;
+const GOBLIN: u8 = 30;
+const HOME: Cell = Cell { x: 100, y: 100 };
+
+/// Every die shows its lowest face: idle monsters rest and every blow lands for its minimum.
+struct Lowest;
+
+impl Dice for Lowest {
+    fn roll(&mut self, _sides: NonZeroU32) -> u32 {
+        0
+    }
+}
+
+struct Timing(Pace);
+
+impl SwingPace for Timing {
+    fn admit(&mut self, _player: PlayerId, _now: Duration) -> Pace {
+        self.0
+    }
+}
+
+fn cell(x: u8, y: u8) -> Cell {
+    Cell { x, y }
+}
+
+fn millis(value: u64) -> Duration {
+    Duration::from_millis(value)
+}
+
+fn rules() -> MonsterRules {
+    MonsterRules {
+        decision: millis(500),
+        path_step: millis(300),
+        path_nodes: 14,
+        path_retreats: 9,
+        rest: millis(500),
+        stuck_rest: millis(1000),
+        destination_attempts: NonZeroU8::MIN.saturating_add(9),
+        diagonal_percent: NonZeroU16::MIN.saturating_add(129),
+        chase: millis(400),
+        blocked: millis(400),
+        flee: millis(800),
+        reaction: millis(100),
+    }
+}
+
+fn kind(number: u16, key: &str, life: u32, damage: u32) -> MonsterKind {
+    MonsterKind {
+        key: key.to_owned(),
+        number,
+        attribute: Attribute(2),
+        level: 6,
+        life: NonZeroU32::new(life).expect("positive"),
+        min_damage: damage,
+        max_damage: damage,
+        defense: 0,
+        magic_defense: 0,
+        accuracy: 100,
+        evasion: 0,
+        move_range: 3,
+        attack_type: 0,
+        attack_range: 1,
+        view_range: 5,
+        move_interval: millis(400),
+        attack_interval: millis(1600),
+        respawn: Duration::from_secs(10),
+        item_rate: NonZeroU32::MIN,
+        money_rate: NonZeroU32::MIN,
+        max_item_level: 5,
+        skill: 0,
+        resistances: [0; 4],
+    }
+}
+
+/// Goblin, golem, assassin, yeti, knight, bali and soldier, in skill order.
+const SPECIES: [u16; 7] = [26, 32, 21, 20, 10, 150, 151];
+
+fn species() -> Vec<MonsterKind> {
+    let mut kinds: Vec<MonsterKind> = SPECIES
+        .iter()
+        .map(|&number| kind(number, &format!("summon_{number}"), 60, 10))
+        .collect();
+    kinds.push(kind(0, "wild", 40, 20));
+    kinds
+}
+
+fn summon_skill(number: u8, mana: u16, species: u16) -> SkillKind {
+    SkillKind {
+        key: format!("summon_{number}"),
+        number,
+        required_level: 0,
+        damage: 0,
+        mana,
+        ag: 0,
+        range: 0,
+        classes: vec![ClassRequirement {
+            key: ClassKey("fairy_elf".to_owned()),
+            promoted: false,
+        }],
+        effect: SkillEffect::Summon { species },
+        weapon_scaling: None,
+        equipment_only: false,
+    }
+}
+
+fn catalog() -> SkillCatalog {
+    let mut catalog = SkillCatalog::default();
+    for (number, species) in (GOBLIN..).zip(SPECIES) {
+        catalog
+            .insert(summon_skill(number, 50, species))
+            .expect("distinct skills");
+    }
+    catalog
+}
+
+fn elf() -> Attacker {
+    let hand = DamageRange { min: 1, max: 1 };
+    Attacker {
+        alive: true,
+        life: 200.0,
+        level: 20,
+        attack_rating: 100,
+        reach: 80,
+        share: ShareMode::Individual,
+        spellcasting: None,
+        substitutions: Substitutions::default(),
+        damage: PhysicalDamage {
+            right: hand,
+            left: hand,
+            counted: CountedHands::Left,
+            bonus: 0,
+            boosts: Vec::new(),
+            ignore_defense_rate: 0,
+            critical_rate: 0,
+            excellent_rate: 0,
+        },
+    }
+}
+
+struct Arena {
+    world: World,
+    elf: PlayerId,
+    now: u64,
+    mana: u32,
+    skills: SkillCatalog,
+    book: SkillBook,
+    facts: Vec<Fact>,
+}
+
+/// Where a wild monster stands; `count` of them share the cell.
+#[derive(Clone, Copy)]
+struct Den {
+    at: Cell,
+    count: u16,
+}
+
+impl Arena {
+    fn empty() -> Self {
+        Self::new(&[], &[], species())
+    }
+
+    fn with_wild(at: Cell) -> Self {
+        Self::new(&[], &[Den { at, count: 1 }], species())
+    }
+
+    fn new(marks: &[(Cell, u8)], dens: &[Den], kinds: Vec<MonsterKind>) -> Self {
+        let maps = [MAP, ELSEWHERE, ICARUS].map(|number| {
+            let mut terrain: Box<[u8; 65_536]> = Box::new([0; 65_536]);
+            for &(at, attribute) in marks {
+                terrain[usize::from(at.y) * 256 + usize::from(at.x)] = attribute;
+            }
+            let rules = MapRules {
+                terrain: Terrain::new(terrain),
+                view_cells: 15,
+                step: millis(10),
+                start_tolerance_cells: 3,
+                longest_path_steps: 14,
+            };
+            (number, rules)
+        });
+        let mut world = World::new(BTreeMap::from(maps));
+        let spawns: Vec<Spawn> = dens
+            .iter()
+            .map(|den| Spawn {
+                id: None,
+                monster: "wild".into(),
+                map: MAP,
+                start: den.at,
+                end: den.at,
+                distance: 0,
+                facing: SpawnFacing::from(0),
+                count: NonZeroU16::new(den.count).expect("count"),
+                life: None,
+                respawn: None,
+            })
+            .collect();
+        assert_eq!(world.set_monsters(&kinds, &spawns, &mut Lowest), Ok(Vec::new()));
+        world.set_monster_rules(rules());
+        let mut facts = Vec::new();
+        let elf = enter(&mut world, "Elf", MAP, HOME, &mut facts);
+        let mut book = SkillBook::new(20, catalog().usable_by(&ClassKey("fairy_elf".into())));
+        for (position, number) in (0..).zip(GOBLIN..GOBLIN + 7) {
+            let place = SkillPlace {
+                position,
+                number,
+                level: 0,
+            };
+            assert_eq!(book.restore(place), Restored::Listed);
+        }
+        Self {
+            world,
+            elf,
+            now: 0,
+            mana: 1000,
+            skills: catalog(),
+            book,
+            facts,
+        }
+    }
+
+    fn cast(&mut self, player: PlayerId, skill: u8) -> Result<SummonOutcome, SummonRefusal> {
+        self.cast_paced(player, skill, Pace::OnTime)
+    }
+
+    fn cast_paced(&mut self, player: PlayerId, skill: u8, pace: Pace) -> Result<SummonOutcome, SummonRefusal> {
+        let attacker = elf();
+        let caster = Caster {
+            attacker: &attacker,
+            wizardry: None,
+            energy: 0,
+            magic_gladiator: false,
+            vitals: Vitals::new(200, self.mana, 0),
+            book: &self.book,
+            skills: &self.skills,
+        };
+        let order = SummonOrder {
+            player,
+            skill,
+            now: millis(self.now),
+        };
+        let outcome = self.world.summon(order, &caster, &mut Timing(pace), &mut self.facts);
+        if let Ok(SummonOutcome::Arrived { mana, .. }) = outcome {
+            self.mana = mana.units();
+        }
+        outcome
+    }
+
+    fn call(&mut self) -> MonsterId {
+        match self.cast(self.elf, GOBLIN) {
+            Ok(SummonOutcome::Arrived { summon, .. }) => summon,
+            other => panic!("no summon arrived: {other:?}"),
+        }
+    }
+
+    fn seen(&self, monster: MonsterId) -> Option<MonsterSighting> {
+        self.world
+            .monster_sightings(self.elf)
+            .into_iter()
+            .find(|sighting| sighting.monster == monster)
+    }
+
+    fn wild(&self) -> MonsterSighting {
+        self.world
+            .monster_sightings(self.elf)
+            .into_iter()
+            .find(|sighting| sighting.number == 0)
+            .expect("a wild monster in view")
+    }
+
+    /// Lets the clock run, keeping what happened.
+    fn run(&mut self, milliseconds: u64) {
+        let until = self.now + milliseconds;
+        while self.now < until {
+            self.now += 100;
+            self.world.advance(millis(self.now), &mut Lowest, &mut self.facts);
+        }
+    }
+
+    fn place_elf(&mut self, map: MapNumber, at: Cell) {
+        let location = Location {
+            map,
+            cell: at,
+            facing: Direction::South,
+        };
+        self.world
+            .relocate(self.elf, location, &mut self.facts)
+            .expect("open destination");
+    }
+
+    fn swing_at(&mut self, index: u16) {
+        let target = self.world.monster_at(self.elf, index).expect("installed");
+        let order = AttackOrder {
+            player: self.elf,
+            target,
+            action: 120,
+            facing: Direction::South,
+            now: millis(self.now),
+        };
+        let judges = AttackJudges {
+            dice: &mut Lowest,
+            pace: &mut Timing(Pace::OnTime),
+        };
+        self.world
+            .attack(order, &elf(), judges, &mut self.facts)
+            .expect("in reach");
+    }
+
+    /// Lands every summon blow ordered so far, as the program does after advancing.
+    fn land_summon_blows(&mut self) {
+        let blows: Vec<_> = self.facts.drain(..).collect::<Vec<_>>();
+        for fact in blows {
+            if let Fact::SummonStrike { summon, target } = fact {
+                let blow = blow(summon, target, millis(self.now));
+                self.world.summon_strike(blow, &mut Lowest, &mut self.facts);
+            } else {
+                self.facts.push(fact);
+            }
+        }
+    }
+
+    /// Runs and lands summon blows until the condition holds.
+    fn fight_until(&mut self, done: impl Fn(&Self) -> bool) {
+        for _ in 0..600 {
+            if done(self) {
+                return;
+            }
+            self.run(100);
+            self.land_summon_blows();
+        }
+        panic!("the fight never got there");
+    }
+
+    fn life_reports(&self) -> Vec<u8> {
+        self.facts
+            .iter()
+            .filter_map(|fact| match fact {
+                Fact::SummonLife { to, percent } if *to == self.elf => Some(*percent),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn summon_targets(&self) -> Vec<u16> {
+        self.facts
+            .iter()
+            .filter_map(|fact| match fact {
+                Fact::SummonStrike { target, .. } => self.world.monster_index(*target),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn blow(summon: MonsterId, target: MonsterTarget, now: Duration) -> SummonBlow {
+    SummonBlow {
+        summon,
+        target,
+        level: 20,
+        mode: ShareMode::Individual,
+        now,
+    }
+}
+
+fn enter(world: &mut World, name: &str, map: MapNumber, at: Cell, facts: &mut Vec<Fact>) -> PlayerId {
+    let arrival = Arrival {
+        name: name.into(),
+        class: ClassKey("fairy_elf".into()),
+        map,
+        cell: at,
+        facing: Direction::South,
+    };
+    world.enter(arrival, facts).expect("open arrival")
+}
+
+#[test]
+fn each_skill_summons_its_species_beside_the_elf() {
+    for (skill, number) in (GOBLIN..).zip(SPECIES) {
+        let mut arena = Arena::empty();
+
+        let outcome = arena.cast(arena.elf, skill);
+
+        let Ok(SummonOutcome::Arrived { summon, mana, .. }) = outcome else {
+            panic!("skill {skill}: {outcome:?}");
+        };
+        let sighting = arena.seen(summon).expect("the elf sees it");
+        assert_eq!(
+            (sighting.number, sighting.cell),
+            (number, cell(99, 101)),
+            "skill {skill}"
+        );
+        assert_eq!(mana, Amount::from_units(950));
+        assert_eq!(arena.world.summoner(summon), Some(arena.elf));
+        assert_eq!(arena.life_reports(), [100]);
+    }
+}
+
+#[test]
+fn a_second_cast_dismisses_for_free() {
+    let mut arena = Arena::empty();
+    let summon = arena.call();
+    arena.facts.clear();
+
+    let outcome = arena.cast(arena.elf, GOBLIN + 1);
+
+    assert_eq!(outcome, Ok(SummonOutcome::Dismissed));
+    assert_eq!((arena.seen(summon), arena.world.summon_of(arena.elf)), (None, None));
+    assert_eq!(arena.mana, 950);
+    assert_eq!(arena.life_reports(), [0]);
+    let gone = arena
+        .facts
+        .iter()
+        .any(|fact| matches!(fact, Fact::MonstersDisappeared { .. }));
+    assert!(gone, "the screen drops it: {:?}", arena.facts);
+}
+
+#[test]
+fn a_refused_summon_spends_nothing_and_brings_nobody() {
+    let mut poor = Arena::empty();
+    poor.mana = 49;
+    assert_eq!(
+        poor.cast(poor.elf, GOBLIN),
+        Err(SummonRefusal::Cast(CastRefusal::Shortage(Shortage::Mana)))
+    );
+    assert_eq!((poor.world.summon_of(poor.elf), poor.mana), (None, 49));
+
+    let mut arena = Arena::empty();
+    let hasty = arena.cast_paced(arena.elf, GOBLIN, Pace::Refused);
+    assert_eq!(hasty, Err(SummonRefusal::Cast(AttackRefusal::TooFast.into())));
+    let unknown = arena.cast(arena.elf, 99);
+    assert_eq!(unknown, Err(SummonRefusal::Cast(CastRefusal::UnknownSkill)));
+    let knight = {
+        let arrival = Arrival {
+            name: "Knight".into(),
+            class: ClassKey("dark_knight".into()),
+            map: MAP,
+            cell: HOME,
+            facing: Direction::South,
+        };
+        arena.world.enter(arrival, &mut arena.facts).expect("open arrival")
+    };
+    assert_eq!(
+        arena.cast(knight, GOBLIN),
+        Err(SummonRefusal::Cast(CastRefusal::WrongClass))
+    );
+    assert_eq!(arena.world.summon_of(arena.elf), None);
+    assert_eq!(arena.world.summon_of(knight), None);
+}
+
+#[test]
+fn repeating_without_the_mana_keeps_the_summon() {
+    let mut arena = Arena::empty();
+    let summon = arena.call();
+    arena.mana = 49;
+
+    let outcome = arena.cast(arena.elf, GOBLIN);
+
+    assert_eq!(outcome, Err(SummonRefusal::Cast(CastRefusal::Shortage(Shortage::Mana))));
+    assert_eq!(arena.world.summon_of(arena.elf), Some(summon));
+}
+
+#[test]
+fn nothing_is_summoned_in_icarus() {
+    let mut arena = Arena::empty();
+    arena.place_elf(ICARUS, HOME);
+
+    let outcome = arena.cast(arena.elf, GOBLIN);
+
+    assert_eq!(outcome, Err(SummonRefusal::ForbiddenMap));
+    assert_eq!((arena.world.summon_of(arena.elf), arena.mana), (None, 1000));
+}
+
+#[test]
+fn a_species_the_world_was_not_given_is_refused_without_charge() {
+    let mut arena = Arena::new(&[], &[], vec![kind(26, "goblin", 60, 10)]);
+
+    let outcome = arena.cast(arena.elf, GOBLIN + 1);
+
+    assert_eq!(outcome, Err(SummonRefusal::UnknownSpecies));
+    assert_eq!(arena.mana, 1000);
+}
+
+#[test]
+fn a_skill_that_summons_nothing_is_refused() {
+    let mut arena = Arena::empty();
+    let mut skill = summon_skill(GOBLIN, 50, 26);
+    skill.effect = SkillEffect::Targeted;
+    arena.skills = SkillCatalog::default();
+    arena.skills.insert(skill).expect("one skill");
+
+    assert_eq!(arena.cast(arena.elf, GOBLIN), Err(SummonRefusal::NotASummon));
+}
+
+#[test]
+fn a_summon_stays_at_fourteen_cells_and_returns_at_fifteen() {
+    let mut arena = Arena::empty();
+    let summon = arena.call();
+    // It stands at (99, 101); the elf moves so that the straight distance is 14 and then 15.
+    arena.place_elf(MAP, cell(113, 101));
+    arena.run(500);
+    let near = arena.seen(summon).expect("in view").cell;
+    assert_ne!(near, cell(114, 101), "fourteen cells is not too far");
+
+    let mut arena = Arena::empty();
+    let summon = arena.call();
+    arena.place_elf(MAP, cell(114, 101));
+    arena.run(500);
+
+    assert_eq!(arena.seen(summon).expect("in view").cell, cell(115, 101));
+}
+
+#[test]
+fn a_summon_left_far_behind_reappears_on_the_screen() {
+    let mut arena = Arena::empty();
+    let summon = arena.call();
+    arena.place_elf(MAP, cell(200, 200));
+    assert_eq!(arena.seen(summon), None);
+
+    arena.run(500);
+
+    assert_eq!(arena.seen(summon).expect("in view").cell, cell(201, 200));
+}
+
+#[test]
+fn an_idle_summon_walks_after_its_elf() {
+    let mut arena = Arena::empty();
+    let summon = arena.call();
+    arena.place_elf(MAP, cell(108, 101));
+
+    arena.run(5_000);
+
+    let at = arena.seen(summon).expect("in view").cell;
+    assert!(at.x.abs_diff(108) <= 1 && at.y.abs_diff(101) <= 1, "stayed at {at:?}");
+}
+
+#[test]
+fn a_summon_leaves_when_its_elf_leaves_the_world() {
+    let mut arena = Arena::empty();
+    let watcher = enter(&mut arena.world, "Watcher", MAP, cell(101, 100), &mut arena.facts);
+    let summon = arena.call();
+    arena.facts.clear();
+
+    arena.world.leave(arena.elf, &mut arena.facts);
+
+    assert_eq!(arena.world.summoner(summon), None);
+    assert!(arena.world.monster_sightings(watcher).is_empty());
+}
+
+#[test]
+fn a_summon_leaves_when_its_elf_dies_or_loses_the_connection() {
+    let kill: fn(&mut World, PlayerId) = |world, elf| world.set_fallen(elf, true);
+    let cut: fn(&mut World, PlayerId) = |world, elf| world.set_connected(elf, false);
+    for lose in [kill, cut] {
+        let mut arena = Arena::empty();
+        arena.call();
+
+        lose(&mut arena.world, arena.elf);
+        arena.run(100);
+
+        assert_eq!(arena.world.summon_of(arena.elf), None);
+        assert!(arena.world.monster_sightings(arena.elf).is_empty());
+    }
+}
+
+#[test]
+fn a_summon_leaves_on_a_change_of_map_and_survives_a_move_within_it() {
+    let mut arena = Arena::empty();
+    let summon = arena.call();
+    arena.place_elf(MAP, cell(105, 105));
+    assert_eq!(arena.world.summon_of(arena.elf), Some(summon));
+
+    arena.place_elf(ELSEWHERE, HOME);
+
+    assert_eq!(arena.world.summon_of(arena.elf), None);
+    assert!(arena.world.monster_sightings(arena.elf).is_empty());
+    arena.place_elf(MAP, cell(105, 105));
+    assert!(arena.world.monster_sightings(arena.elf).is_empty());
+}
+
+#[test]
+fn a_summon_never_leaves_the_object_numbers_exhausted() {
+    let mut arena = Arena::empty();
+    let mut previous = None;
+    for round in 0..10_000 {
+        arena.mana = 1000;
+        let summon = arena.call();
+        let index = arena.seen(summon).expect("in view").index;
+        assert!(index < 4800, "round {round}: players own the numbers from 4800 on");
+        assert_ne!(Some(index), previous, "round {round}: a number is not reused at once");
+        previous = Some(index);
+        assert_eq!(arena.cast(arena.elf, GOBLIN), Ok(SummonOutcome::Dismissed));
+        arena.facts.clear();
+    }
+}
+
+#[test]
+fn a_full_world_refuses_the_summon_without_charge() {
+    let dens = [Den {
+        at: cell(200, 200),
+        count: 4799,
+    }];
+    let mut arena = Arena::new(&[], &dens, species());
+
+    let outcome = arena.cast(arena.elf, GOBLIN);
+
+    assert_eq!(outcome, Err(SummonRefusal::NoFreeNumber));
+    assert_eq!(arena.mana, 1000);
+}
+
+#[test]
+fn a_stale_target_never_reaches_the_next_summon() {
+    let mut arena = Arena::empty();
+    let first = arena.call();
+    let index = arena.seen(first).expect("in view").index;
+    let stale = arena.world.monster_at(arena.elf, index).expect("installed");
+    assert_eq!(arena.cast(arena.elf, GOBLIN), Ok(SummonOutcome::Dismissed));
+    arena.call();
+
+    assert_eq!(arena.world.monster_index(stale), None);
+}
+
+#[test]
+fn nobody_attacks_a_summon() {
+    let mut arena = Arena::empty();
+    let other = enter(&mut arena.world, "Other", MAP, cell(99, 102), &mut arena.facts);
+    let summon = arena.call();
+    let index = arena.seen(summon).expect("in view").index;
+    for player in [arena.elf, other] {
+        let target = arena.world.monster_at(player, index).expect("installed");
+        let order = AttackOrder {
+            player,
+            target,
+            action: 120,
+            facing: Direction::South,
+            now: millis(arena.now),
+        };
+        let judges = AttackJudges {
+            dice: &mut Lowest,
+            pace: &mut Timing(Pace::OnTime),
+        };
+
+        let outcome = arena.world.attack(order, &elf(), judges, &mut arena.facts);
+
+        assert_eq!(outcome, Err(AttackRefusal::Untargetable));
+        assert!(arena.world.living_monster_in_view(player, index).is_none());
+    }
+}
+
+#[test]
+fn an_idle_summon_hunts_monsters_and_never_players() {
+    let mut arena = Arena::with_wild(cell(96, 101));
+    enter(&mut arena.world, "Other", MAP, cell(98, 101), &mut arena.facts);
+    arena.call();
+    let wild = arena.wild().index;
+
+    arena.run(3_000);
+
+    assert!(!arena.summon_targets().is_empty(), "it never struck");
+    assert!(arena.summon_targets().iter().all(|&index| index == wild));
+}
+
+#[test]
+fn an_idle_summon_only_looks_near_its_elf() {
+    // Four cells from the summon, inside its view of 5, and almost six from the elf.
+    let mut kinds = species();
+    let wild = kinds.iter_mut().find(|kind| kind.number == 0).expect("wild");
+    wild.attribute = Attribute(0);
+    let den = Den {
+        at: cell(95, 103),
+        count: 1,
+    };
+    let mut arena = Arena::new(&[], &[den], kinds);
+    arena.call();
+
+    arena.run(3_000);
+
+    assert!(arena.summon_targets().is_empty());
+}
+
+#[test]
+fn a_summon_with_no_target_takes_its_elfs() {
+    // Seven cells from the summon, whose view is 5, and six from the elf, whose swing reaches 8.
+    let dens = [Den {
+        at: cell(106, 101),
+        count: 1,
+    }];
+    let mut arena = Arena::new(&[], &dens, species());
+    arena.call();
+    let distant = arena.wild().index;
+    arena.run(600);
+    assert!(arena.summon_targets().is_empty(), "nothing in its view");
+
+    arena.swing_at(distant);
+    arena.run(4_000);
+
+    assert!(arena.summon_targets().contains(&distant), "it did not take the target");
+}
+
+#[test]
+fn a_summon_keeps_its_own_target_when_the_elf_changes_hers() {
+    // Object numbers follow the spawns: 1 is out of the summon's view and 2 is inside it.
+    let dens = [
+        Den {
+            at: cell(106, 101),
+            count: 1,
+        },
+        Den {
+            at: cell(96, 101),
+            count: 1,
+        },
+    ];
+    let mut arena = Arena::new(&[], &dens, species());
+    arena.call();
+    arena.run(600);
+    arena.swing_at(1);
+    arena.facts.clear();
+
+    arena.run(3_000);
+
+    assert!(!arena.summon_targets().is_empty(), "it never struck");
+    assert!(
+        arena.summon_targets().iter().all(|&index| index == 2),
+        "it dropped its own"
+    );
+}
+
+#[test]
+fn a_summons_kill_belongs_to_its_elf() {
+    // It hits too softly to bring the summon down before falling.
+    let mut kinds = species();
+    let wild = kinds.iter_mut().find(|kind| kind.number == 0).expect("wild");
+    (wild.min_damage, wild.max_damage) = (1, 1);
+    let mut arena = Arena::new(
+        &[],
+        &[Den {
+            at: cell(98, 101),
+            count: 1,
+        }],
+        kinds,
+    );
+    arena.call();
+
+    arena.fight_until(|arena| arena.facts.iter().any(|fact| matches!(fact, Fact::MonsterKilled(_))));
+
+    let kill = arena
+        .facts
+        .iter()
+        .find_map(|fact| match fact {
+            Fact::MonsterKilled(kill) => Some(kill),
+            _ => None,
+        })
+        .expect("a death");
+    assert_eq!((kill.finisher.player, kill.finisher.level), (arena.elf, 20));
+    assert!(kill.finisher.summoned);
+    assert_eq!(kill.top_damager, Some(arena.elf));
+    let paid: Vec<_> = kill.contributions.iter().map(|one| one.player).collect();
+    assert_eq!(paid, [arena.elf]);
+}
+
+#[test]
+fn a_summon_in_a_safe_zone_takes_no_life() {
+    let marks = [(cell(99, 101), SAFE)];
+    let mut arena = Arena::new(
+        &marks,
+        &[Den {
+            at: cell(98, 101),
+            count: 1,
+        }],
+        species(),
+    );
+    arena.call();
+    let target = arena
+        .world
+        .monster_at(arena.elf, arena.wild().index)
+        .expect("installed");
+    let summon = arena.world.summon_of(arena.elf).expect("summoned");
+
+    let order = blow(summon, target, millis(0));
+    let hit = arena.world.summon_strike(order, &mut Lowest, &mut arena.facts);
+
+    assert_eq!(hit, None);
+}
+
+/// A summon that notices nothing, so only the wild monster could start a fight.
+fn blind_species() -> Vec<MonsterKind> {
+    let mut kinds = species();
+    for summonable in kinds.iter_mut().filter(|kind| kind.number != 0) {
+        summonable.view_range = 0;
+    }
+    kinds
+}
+
+#[test]
+fn monsters_notice_and_attack_a_summon_that_has_not_struck() {
+    // Five cells from the elf, out of the wild monster's view; four from the summon, inside it.
+    let den = Den {
+        at: cell(95, 101),
+        count: 1,
+    };
+    let mut arena = Arena::new(&[], &[den], blind_species());
+    let summon = arena.call();
+    arena.facts.clear();
+
+    arena.run(5_000);
+
+    assert!(
+        arena.life_reports().iter().any(|&percent| percent < 100),
+        "it left the summon alone: {:?}",
+        arena.facts
+    );
+    assert!(arena.seen(summon).is_some() || arena.life_reports().last() == Some(&0));
+    let struck_the_elf = arena
+        .facts
+        .iter()
+        .any(|fact| matches!(fact, Fact::MonsterStrike { .. }));
+    assert!(!struck_the_elf);
+}
+
+#[test]
+fn a_dead_summon_leaves_nothing_and_never_returns() {
+    let mut kinds = species();
+    let wild = kinds.iter_mut().find(|kind| kind.number == 0).expect("wild");
+    wild.life = NonZeroU32::new(4_000).expect("positive");
+    let mut arena = Arena::new(
+        &[],
+        &[Den {
+            at: cell(98, 101),
+            count: 1,
+        }],
+        kinds,
+    );
+    let summon = arena.call();
+    arena.facts.clear();
+
+    // The wild monster answers the summon that strikes it, until the summon falls.
+    arena.fight_until(|arena| arena.world.summon_of(arena.elf).is_none());
+
+    assert_eq!(arena.life_reports().last(), Some(&0));
+    assert!(!arena.facts.iter().any(|fact| matches!(fact, Fact::MonsterKilled(_))));
+    arena.run(30_000);
+    assert_eq!(arena.seen(summon), None);
+    assert_eq!(arena.world.monster_sightings(arena.elf).len(), 1);
+}

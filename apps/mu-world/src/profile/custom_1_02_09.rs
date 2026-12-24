@@ -57,7 +57,9 @@ pub(crate) fn packets(
         | Fact::MonsterDied { .. }
         | Fact::MonstersDisappeared { .. }
         | Fact::MonsterWalking { .. }
-        | Fact::NpcRangeLost { .. } => Vec::new(),
+        | Fact::NpcRangeLost { .. }
+        | Fact::SummonLife { .. }
+        | Fact::SummonStrike { .. } => Vec::new(),
         Fact::SkillCast { .. } => skills::skill_shown(&fact, appearance),
         Fact::Attacked { .. }
         | Fact::AttackResult { .. }

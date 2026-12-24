@@ -1487,7 +1487,9 @@ fn apply_visibility_fact(views: &mut PlayerViews, fact: Fact) {
         | Fact::SkillCast { .. }
         | Fact::MonsterAttacked { .. }
         | Fact::MonsterStrike { .. }
-        | Fact::PlayerDamaged { .. } => {}
+        | Fact::PlayerDamaged { .. }
+        | Fact::SummonLife { .. }
+        | Fact::SummonStrike { .. } => {}
     }
 }
 

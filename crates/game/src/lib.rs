@@ -35,7 +35,7 @@ pub use combat::{
     Accuracy, Ailment, Ailments, AttackOutcome, Attacker, Boost, DamageError, DamageRange, DamageSource, Defender, Hit,
     Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, Wizardry, resolve_hit, roll_accuracy,
 };
-pub(crate) use combat::{SkillForce, resolve_monster_hit, resolve_skill_hit};
+pub(crate) use combat::{SkillForce, provokes, resolve_monster_hit, resolve_skill_hit};
 pub use death::{
     DeathRules, ExperienceBand, ItemDrop, LevelTier, LevelTiers, PenaltyReply, PenaltySettlement, RankPenalty,
     Reputation, RespawnArea,
@@ -60,5 +60,5 @@ pub use world::{
     Arrival, AttackJudges, AttackOrder, AttackRefusal, Cast, CastOutcome, CastRefusal, Caster, ClassKey, EnterError,
     Finisher, GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates, Location, MapNumber, MapRules,
     MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlayerId, RelocateError, ShareMode, SpawnError, Strike,
-    StrikeOutcome, StrikeRefusal, SwingPace, Victim, World,
+    StrikeOutcome, StrikeRefusal, SummonBlow, SummonOrder, SummonOutcome, SummonRefusal, SwingPace, Victim, World,
 };

@@ -7,13 +7,14 @@ use slotmap::new_key_type;
 use thiserror::Error;
 
 use super::hunting::Hunt;
+use super::summons::Summoning;
 use super::wandering::Routine;
 use super::{Map, MapNumber, World};
 use crate::monster::{Contributions, Life};
 use crate::{Ailments, Cell, Defender, Dice, MonsterKind, Resistances, Spawn, Terrain};
 
 /// Object numbers from 4800 on belong to players.
-const LAST_OBJECT: usize = 4799;
+pub(super) const LAST_OBJECT: u16 = 4799;
 const AREA_ATTEMPTS: usize = 100;
 
 new_key_type! {
@@ -101,12 +102,12 @@ pub(super) struct Monster {
     pub(super) hunt: Hunt,
 }
 
-struct Birth<'a> {
-    spawn: &'a Arc<Spawn>,
-    kind: &'a Arc<MonsterKind>,
-    ordinal: u16,
-    index: u16,
-    facing: u8,
+pub(super) struct Birth<'a> {
+    pub(super) spawn: &'a Arc<Spawn>,
+    pub(super) kind: &'a Arc<MonsterKind>,
+    pub(super) ordinal: u16,
+    pub(super) index: u16,
+    pub(super) facing: u8,
 }
 
 impl World {
@@ -122,10 +123,13 @@ impl World {
         self.respawns.clear();
         for map in self.maps.values_mut() {
             map.monsters.clear();
+            map.summons.clear();
             map.walking.clear();
             map.monster_grid = crate::view::Grid::default();
         }
 
+        let births: usize = spawns.iter().map(|spawn| usize::from(spawn.count.get())).sum();
+        self.summoning = Summoning::new(kinds, self.npcs.len().saturating_add(births));
         let mut omitted = Vec::new();
         // The capacity check keeps every object number within u16.
         let mut indexes = (1_u16..).skip(self.npcs.len());
@@ -181,7 +185,7 @@ impl World {
         }
         let births: usize = spawns.iter().map(|spawn| usize::from(spawn.count.get())).sum();
         let objects = self.npcs.len() + births;
-        if objects > LAST_OBJECT {
+        if objects > usize::from(LAST_OBJECT) {
             return Err(SpawnError::TooManyObjects(objects));
         }
         (1..)
@@ -207,12 +211,18 @@ impl World {
     }
 
     fn give_birth(&mut self, birth: Birth<'_>, dice: &mut dyn Dice) -> bool {
-        let Some(map) = self.maps.get_mut(&birth.spawn.map) else {
+        let Some(map) = self.maps.get(&birth.spawn.map) else {
             return false;
         };
         let Some(cell) = birth_cell(birth.spawn, &map.rules.terrain, dice) else {
             return false;
         };
+        self.install(birth, cell);
+        true
+    }
+
+    /// Stands a new monster on its cell; showing it is up to the caller.
+    pub(super) fn install(&mut self, birth: Birth<'_>, cell: Cell) -> MonsterId {
         let monster = self.monsters.insert(Monster {
             map: birth.spawn.map,
             index: birth.index,
@@ -228,16 +238,18 @@ impl World {
             contributions: Contributions::default(),
             hunt: Hunt::new(Arc::clone(birth.kind)),
         });
-        map.place_monster(MonsterSighting {
-            monster,
-            index: birth.index,
-            number: birth.kind.number,
-            cell,
-            target: cell,
-            facing: birth.facing,
-            newborn: false,
-        });
-        true
+        if let Some(map) = self.maps.get_mut(&birth.spawn.map) {
+            map.place_monster(MonsterSighting {
+                monster,
+                index: birth.index,
+                number: birth.kind.number,
+                cell,
+                target: cell,
+                facing: birth.facing,
+                newborn: false,
+            });
+        }
+        monster
     }
 }
 

@@ -16,6 +16,9 @@ pub(crate) use contributions::{Contributions, Moment};
 pub(crate) use life::Life;
 pub use life::LifecycleRules;
 
+/// The attribute a summoned monster takes, whatever its species has.
+pub(crate) const SUMMON: Attribute = Attribute(100);
+
 const ROLLED_FACING: u8 = 0xFF;
 const DIRECTIONS: NonZeroU32 = NonZeroU32::MIN.saturating_add(7);
 

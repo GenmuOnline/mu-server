@@ -3,10 +3,10 @@
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
+use crate::monster::SUMMON;
 use crate::{Attribute, Cell, Dice, Terrain};
 
 const NEVER_ACTS: Attribute = Attribute(0);
-const SUMMON: Attribute = Attribute(100);
 
 /// The pulses and limits a world's monsters wander with.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,7 +81,7 @@ pub(crate) fn idle(roaming: &Roaming, at: Cell, terrain: &Terrain, attempts: Non
         return Idle::Immobile;
     }
     let rest = dice.roll(NonZeroU32::MIN.saturating_add(1)) == 0;
-    // The original sends a summon only after its owner, and no monster has one yet.
+    // The original sends a summon only after its owner, and a monster of the map has none.
     if roaming.attribute == SUMMON {
         return Idle::Immobile;
     }

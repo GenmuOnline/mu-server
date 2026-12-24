@@ -211,6 +211,20 @@ pub enum Fact {
         /// Their authoritative position.
         at: Cell,
     },
+    /// Life left of the player's summon, in percent; zero means there is none any more.
+    SummonLife {
+        /// The owner.
+        to: PlayerId,
+        /// From 0 to 100.
+        percent: u8,
+    },
+    /// A summon ordered a blow, for the caller to land with what its owner is now.
+    SummonStrike {
+        /// The striking summon.
+        summon: crate::MonsterId,
+        /// The struck monster.
+        target: crate::MonsterTarget,
+    },
 }
 
 #[derive(Default)]
