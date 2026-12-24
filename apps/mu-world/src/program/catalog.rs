@@ -20,10 +20,8 @@ pub(super) async fn register(database: &Database, catalog: &ItemCatalog) -> Resu
 pub enum SavedSkillError {
     #[error("cannot read the saved skills: {0}")]
     Read(#[from] StorageError),
-    #[error("characters have skills in character_skills which the skill catalog lacks: {0:?}")]
-    Unknown(Vec<u8>),
     #[error(
-        "skills in character_skills do not fit the {places} places or come only from equipment (first 20 shown): {rows}"
+        "skills in character_skills are unknown to the catalog, come only from equipment or do not fit the {places} places (first 20 shown): {rows}"
     )]
     Misfit { places: u8, rows: String },
 }
@@ -33,13 +31,12 @@ pub(super) async fn check_saved_skills(
     database: &Database,
     (catalog, places): (&SkillCatalog, u8),
 ) -> Result<(), SavedSkillError> {
-    let mut unknown = database.saved_skill_numbers().await?;
-    unknown.retain(|&number| catalog.get(number).is_none());
-    if !unknown.is_empty() {
-        return Err(SavedSkillError::Unknown(unknown));
-    }
-    let equipment_only: Vec<u8> = catalog.equipment_only().into_iter().collect();
-    let misfits = database.misfit_skills(places, &equipment_only).await?;
+    let learnable: Vec<&str> = catalog
+        .kinds()
+        .filter(|skill| !skill.equipment_only)
+        .map(|skill| skill.key.0.as_str())
+        .collect();
+    let misfits = database.misfit_skills(places, &learnable).await?;
     if misfits.is_empty() {
         return Ok(());
     }
@@ -48,7 +45,7 @@ pub(super) async fn check_saved_skills(
         .map(|(character, skill)| {
             format!(
                 "character {character} holds skill {} in place {}",
-                skill.number, skill.position
+                skill.key, skill.position
             )
         })
         .collect();

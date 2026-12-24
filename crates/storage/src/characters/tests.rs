@@ -455,7 +455,7 @@ async fn create_with_items(
                 character: &starter(name),
                 slots: 1,
                 items,
-                skills: &[17],
+                skills: &["energy_ball"],
             },
         )
         .await
@@ -600,7 +600,10 @@ async fn a_lost_starter_commit_acknowledgment_uses_the_exact_recorded_grant(pool
             .await,
         Ok(Creation::Created(character.clone()))
     );
-    assert_eq!(database.load_skills(character.id).await.unwrap(), [skill(0, 17)]);
+    assert_eq!(
+        database.load_skills(character.id).await.unwrap(),
+        [skill(0, "energy_ball")]
+    );
     assert_eq!(
         database
             .load_inventory(character.id)
@@ -642,7 +645,10 @@ async fn a_creation_receipt_survives_the_loss_of_the_write_future(pool: PgPool) 
         (character.name.as_str(), character.slot, character.level),
         ("Anna", 0, 1)
     );
-    assert_eq!(database.load_skills(character.id).await.unwrap(), [skill(0, 17)]);
+    assert_eq!(
+        database.load_skills(character.id).await.unwrap(),
+        [skill(0, "energy_ball")]
+    );
     sqlx::query("UPDATE characters SET slot = 2, level = 5 WHERE id = $1")
         .bind(character.id.0)
         .execute(&database.pool)
@@ -675,7 +681,7 @@ async fn create_without_reply(
                 character: &starter("Anna"),
                 slots: 5,
                 items: &[starting_item(crate::ItemSlot::Equipment(1))],
-                skills: &[17],
+                skills: &["energy_ball"],
             },
         )
         .await
@@ -685,7 +691,7 @@ async fn create_without_reply(
 async fn create_with_skills(
     database: &Database,
     owner: AccountId,
-    skills: &[u8],
+    skills: &[&str],
 ) -> Result<Creation, crate::StorageError> {
     let (run, _, token) = replaced_session(database, owner).await;
     database
@@ -704,9 +710,9 @@ async fn create_with_skills(
         .await
 }
 
-fn skill(position: u8, number: u8) -> crate::StoredSkill {
+fn skill(position: u8, key: &str) -> crate::StoredSkill {
     crate::StoredSkill {
-        number,
+        key: key.to_owned(),
         position,
         level: 0,
     }
@@ -716,13 +722,16 @@ fn skill(position: u8, number: u8) -> crate::StoredSkill {
 async fn a_new_character_is_saved_with_its_starting_skills_in_order(pool: PgPool) {
     let database = Database { pool };
     let owner = account(&database, "tester").await;
-    let Creation::Created(character) = create_with_skills(&database, owner, &[17, 4]).await.unwrap() else {
+    let Creation::Created(character) = create_with_skills(&database, owner, &["energy_ball", "fire_ball"])
+        .await
+        .unwrap()
+    else {
         panic!("character was not created")
     };
 
     assert_eq!(
         database.load_skills(character.id).await.unwrap(),
-        [skill(0, 17), skill(1, 4)]
+        [skill(0, "energy_ball"), skill(1, "fire_ball")]
     );
 }
 
@@ -732,7 +741,7 @@ async fn a_failed_starting_skill_leaves_no_character(pool: PgPool) {
     let owner = account(&database, "tester").await;
 
     assert_eq!(
-        create_with_skills(&database, owner, &[17, 17]).await,
+        create_with_skills(&database, owner, &["energy_ball", "energy_ball"]).await,
         Err(crate::StorageError::Failed(
             "grant_starting_skills: database error 23505 character_skills_pkey".into()
         ))
@@ -746,16 +755,15 @@ async fn a_learned_skill_takes_only_a_free_place_and_is_not_repeated(pool: PgPoo
     let owner = account(&database, "tester").await;
     let character = create(&database, owner, "Anna", 5).await.id;
 
-    assert!(database.learn_skill(character, skill(1, 4)).await.unwrap());
-    assert!(database.learn_skill(character, skill(0, 17)).await.unwrap());
-    assert!(!database.learn_skill(character, skill(2, 17)).await.unwrap());
-    assert!(!database.learn_skill(character, skill(1, 5)).await.unwrap());
+    assert!(database.learn_skill(character, &skill(1, "fire_ball")).await.unwrap());
+    assert!(database.learn_skill(character, &skill(0, "energy_ball")).await.unwrap());
+    assert!(!database.learn_skill(character, &skill(2, "energy_ball")).await.unwrap());
+    assert!(!database.learn_skill(character, &skill(1, "nova")).await.unwrap());
 
     assert_eq!(
         database.load_skills(character).await.unwrap(),
-        [skill(0, 17), skill(1, 4)]
+        [skill(0, "energy_ball"), skill(1, "fire_ball")]
     );
-    assert_eq!(database.saved_skill_numbers().await.unwrap(), [4, 17]);
 }
 
 #[sqlx::test]
@@ -764,27 +772,36 @@ async fn a_skill_row_outside_the_message_ranges_is_refused_by_the_schema(pool: P
     let owner = account(&database, "tester").await;
     let character = create(&database, owner, "Anna", 5).await.id;
 
-    for (number, position, level) in [(-1, 0, 0), (256, 0, 0), (0, -1, 0), (0, 256, 0), (0, 0, -1), (0, 0, 32)] {
+    let rows = [
+        ("", 0, 0),
+        ("Energy-Ball", 0, 0),
+        ("1_ball", 0, 0),
+        ("nova", -1, 0),
+        ("nova", 256, 0),
+        ("nova", 0, -1),
+        ("nova", 0, 32),
+    ];
+    for (key, position, level) in rows {
         let inserted = sqlx::query(
-            "INSERT INTO character_skills (character_id, skill_number, position, level) VALUES ($1, $2, $3, $4)",
+            "INSERT INTO character_skills (character_id, skill_key, position, level) VALUES ($1, $2, $3, $4)",
         )
         .bind(character.0)
-        .bind(number)
+        .bind(key)
         .bind(position)
         .bind(level)
         .execute(&database.pool)
         .await;
         assert!(
             matches!(&inserted, Err(sqlx::Error::Database(refusal)) if refusal.is_check_violation()),
-            "{number} {position} {level}: {inserted:?}"
+            "{key:?} {position} {level}: {inserted:?}"
         );
     }
     let limits = crate::StoredSkill {
-        number: 255,
+        key: "nova_2".to_owned(),
         position: 255,
         level: 31,
     };
-    assert!(database.learn_skill(character, limits).await.unwrap());
+    assert!(database.learn_skill(character, &limits).await.unwrap());
 }
 
 #[sqlx::test]
@@ -794,11 +811,14 @@ async fn a_skill_that_another_writer_saves_first_is_not_learned_again(pool: PgPo
     let character = create(&database, owner, "Anna", 5).await.id;
 
     // The same skill elsewhere, then another skill in the same place.
-    for (first, second) in [(skill(0, 17), skill(1, 17)), (skill(2, 4), skill(2, 5))] {
+    for (first, second) in [
+        (skill(0, "energy_ball"), skill(1, "energy_ball")),
+        (skill(2, "fire_ball"), skill(2, "nova")),
+    ] {
         let mut other = database.pool.begin().await.unwrap();
-        sqlx::query("INSERT INTO character_skills (character_id, skill_number, position) VALUES ($1, $2, $3)")
+        sqlx::query("INSERT INTO character_skills (character_id, skill_key, position) VALUES ($1, $2, $3)")
             .bind(character.0)
-            .bind(i16::from(first.number))
+            .bind(&first.key)
             .bind(i16::from(first.position))
             .execute(&mut *other)
             .await
@@ -818,7 +838,7 @@ async fn a_skill_that_another_writer_saves_first_is_not_learned_again(pool: PgPo
         };
         // Without the wait for the other writer's lock this would never commit.
         let (learned, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            tokio::join!(database.learn_skill(character, second), commit_once_waited_for)
+            tokio::join!(database.learn_skill(character, &second), commit_once_waited_for)
         })
         .await
         .expect("the second writer waits for the first");
@@ -831,12 +851,19 @@ async fn saved_skills_that_do_not_fit_the_book_are_named_with_their_owner(pool: 
     let database = Database { pool };
     let owner = account(&database, "tester").await;
     let character = create(&database, owner, "Anna", 5).await.id;
-    for saved in [skill(19, 17), skill(20, 4), skill(1, 24)] {
-        assert!(database.learn_skill(character, saved).await.unwrap());
+    for saved in [
+        skill(19, "energy_ball"),
+        skill(20, "fire_ball"),
+        skill(1, "triple_shot"),
+    ] {
+        assert!(database.learn_skill(character, &saved).await.unwrap());
     }
 
     assert_eq!(
-        database.misfit_skills(20, &[24]).await.unwrap(),
-        [(character, skill(1, 24)), (character, skill(20, 4))]
+        database.misfit_skills(20, &["energy_ball", "fire_ball"]).await.unwrap(),
+        [
+            (character, skill(1, "triple_shot")),
+            (character, skill(20, "fire_ball"))
+        ]
     );
 }

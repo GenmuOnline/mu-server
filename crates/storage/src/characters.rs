@@ -79,8 +79,8 @@ pub struct NewCharacterWithItems<'a> {
     pub character: &'a NewCharacter,
     pub slots: u8,
     pub items: &'a [NewItem],
-    /// Numbers of the skills the character is born with, in list order.
-    pub skills: &'a [u8],
+    /// Keys of the skills the character is born with, in list order.
+    pub skills: &'a [&'a str],
 }
 
 #[derive(Debug, Clone)]
@@ -488,7 +488,7 @@ async fn lock_purge_candidates(connection: &mut PgConnection, older_than_days: u
 /// What a character receives in the same transaction that creates it.
 struct Grants<'a> {
     items: &'a [NewItem],
-    skills: &'a [u8],
+    skills: &'a [&'a str],
 }
 
 impl Grants<'_> {

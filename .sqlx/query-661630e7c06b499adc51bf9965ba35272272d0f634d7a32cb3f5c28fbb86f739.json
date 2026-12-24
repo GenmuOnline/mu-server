@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT character_id, skill_number, position, level FROM character_skills\n             WHERE position >= $1 OR skill_number = ANY($2)\n             ORDER BY character_id, position\n             LIMIT 20",
+  "query": "SELECT character_id, skill_key, position, level FROM character_skills\n             WHERE position >= $1 OR skill_key <> ALL($2)\n             ORDER BY character_id, position\n             LIMIT 20",
   "describe": {
     "columns": [
       {
@@ -16,12 +16,12 @@
       },
       {
         "ordinal": 1,
-        "name": "skill_number",
-        "type_info": "Int2",
+        "name": "skill_key",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "character_skills",
-            "name": "skill_number"
+            "name": "skill_key"
           }
         }
       },
@@ -51,7 +51,7 @@
     "parameters": {
       "Left": [
         "Int2",
-        "Int2Array"
+        "TextArray"
       ]
     },
     "nullable": [
@@ -61,5 +61,5 @@
       false
     ]
   },
-  "hash": "8eca5fc7458bc16aee7267ac5db29ed9efdab4d1d9e3cce452972c44e7e2f9c4"
+  "hash": "661630e7c06b499adc51bf9965ba35272272d0f634d7a32cb3f5c28fbb86f739"
 }

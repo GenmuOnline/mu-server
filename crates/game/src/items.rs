@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 use crate::ClassKey;
+use crate::skills::SkillKey;
 
 /// Stable name used by game rules and persistence.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -136,7 +137,7 @@ pub struct ItemDefinition {
     /// Ice, poison, lightning and fire resistance per upgrade level.
     pub resistance: [u8; 4],
     /// Number of the skill a copy with the skill option gives while worn.
-    pub skill: Option<u8>,
+    pub skill: Option<SkillKey>,
 }
 
 /// Mutable attributes of an item instance, independent of ownership and placement.

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use game::ClassKey;
-use game::skills::{Restored, SkillBook, SkillCatalog, SkillPlace};
+use game::skills::{Restored, SkillBook, SkillCatalog, SkillKey, SkillPlace};
 use runtime::Flow;
 use storage::{StoredCharacter, StoredSkill};
 use tracing::warn;
@@ -26,11 +26,11 @@ impl SkillRules {
         for skill in saved {
             let restored = book.restore(SkillPlace {
                 position: skill.position,
-                number: skill.number,
+                skill: SkillKey(skill.key.clone()),
                 level: skill.level,
             });
             if restored != Restored::Listed {
-                let known = self.catalog.get(skill.number).is_some();
+                let known = self.catalog.get(&skill.key).is_some();
                 warn!(character = ?character.id, ?class, ?skill, ?restored, known, "a saved skill is not listed");
             }
         }
@@ -43,12 +43,12 @@ impl PlayingService {
     pub(super) async fn load_skills(&self, character: &StoredCharacter) -> Result<SkillBook, Flow> {
         let saved = self.query(self.database.load_skills(character.id)).await?;
         let mut book = self.intro.skills.book(character, &saved);
-        for &number in self.intro.starting_skills(&character.class) {
+        for key in self.intro.starting_skills(&character.class) {
             // A saved row is never written again, even when the list cannot show it.
-            if saved.iter().any(|skill| skill.number == number) {
+            if saved.iter().any(|skill| skill.key == key.0) {
                 continue;
             }
-            let Some(place) = book.learn(number, 0) else {
+            let Some(place) = book.learn(key, 0) else {
                 continue;
             };
             if !self.save_recovered(character, place).await? {
@@ -62,11 +62,11 @@ impl PlayingService {
     /// False when another writer took the skill or the place first.
     async fn save_recovered(&self, character: &StoredCharacter, place: SkillPlace) -> Result<bool, Flow> {
         let skill = StoredSkill {
-            number: place.number,
+            key: place.skill.0,
             position: place.position,
             level: place.level,
         };
-        let saved = self.query(self.database.learn_skill(character.id, skill)).await?;
+        let saved = self.query(self.database.learn_skill(character.id, &skill)).await?;
         if !saved {
             warn!(character = ?character.id, ?skill, "another writer saved first; reading the list again");
         }
