@@ -18,7 +18,7 @@ use content::{check_item_catalog, class_keys};
 use game::ClassKey;
 use import_items::check;
 use import_items::convert::{Report, merge};
-use import_items::definition::{Durability, Published};
+use import_items::definition::{Definition, Durability, Published};
 use import_items::source;
 use importing::{LineError, meaningful_lines, parse_number, publish_all, read};
 
@@ -118,6 +118,7 @@ fn convert(source: &str, published: &Catalog<'_>, digest: &str) -> Result<Conver
     let rows = source::parse(source).map_err(Failure::Table)?;
     let before: Published = toml::from_str(published.text)
         .map_err(|error| Failure::Published(format!("{}: {error}", published.path.display())))?;
+    refuse_marked_variants(published.path, &before)?;
     let keys = parse_keys(KEYS).map_err(Failure::Keys)?;
     let report = merge(&rows, &before, &keys).map_err(Failure::Table)?;
     let items = render(&report, &before.durability, rows.len(), digest);
@@ -126,6 +127,20 @@ fn convert(source: &str, published: &Catalog<'_>, digest: &str) -> Result<Conver
         items,
         differences: report.differences,
     })
+}
+
+// The mark goes on the plain item of a pair, so a fixed level of ours never carries it.
+fn refuse_marked_variants(path: &Path, published: &Published) -> Result<(), Failure> {
+    let marked = |item: &&Definition| item.drops && item.client.level.is_some_and(|level| level > 0);
+    let Some(item) = published.items.iter().find(marked) else {
+        return Ok(());
+    };
+    let message = format!(
+        "{}: published item {} is a fixed variant and cannot drop",
+        path.display(),
+        item.key
+    );
+    Err(Failure::Published(message))
 }
 
 fn parse_keys(table: &str) -> Result<BTreeMap<(u8, u8), &str>, LineError> {

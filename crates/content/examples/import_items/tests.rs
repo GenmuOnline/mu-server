@@ -441,3 +441,19 @@ fn a_damage_range_without_its_maximum_is_refused_instead_of_dropped() {
 
     assert!(error.contains("line 4: group 0 number 1: damage [8, 0]"), "{error}");
 }
+
+#[test]
+fn a_published_fixed_variant_cannot_carry_the_drop_mark() {
+    let fixed = "base_level = 21\n";
+    let published = PUBLISHED.replacen(fixed, "base_level = 21\ndrops = true\n", 1);
+    assert_ne!(published, PUBLISHED);
+
+    let error = try_convert(&[(14, &["2 1 1 0 0 0 \"Row\" 90 24"])], &published)
+        .expect_err("marked fixed variant")
+        .to_string();
+
+    assert!(
+        error.starts_with("published: published item healing_potion_11 is a fixed variant"),
+        "{error}"
+    );
+}
