@@ -3,7 +3,7 @@ mod support;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use content::{ContentError, Generation, load_for_database};
+use content::{ContentError, Generation, load_for_database, load_for_world};
 use game::ClassKey;
 use game::skills::SkillEffect;
 use support::TestDirectory;
@@ -85,6 +85,37 @@ fn the_loaded_skills_have_their_published_values() {
         skill("triple_shot"),
         ((24, 0, 0), (5, 0, 6), vec!["fairy_elf"], (SkillEffect::Area, true))
     );
+}
+
+#[test]
+fn an_elf_has_a_skill_for_each_species_she_summons() {
+    let season = load_for_world(&season_one(), "repack-1.02i", None, None).unwrap();
+    // Number, species and mana of the 1.02i table; none costs AG.
+    let rows = [
+        (30, "summon_goblin", 26, 50),
+        (31, "summon_stone_golem", 32, 100),
+        (32, "summon_assassin", 21, 150),
+        (33, "summon_elite_yeti", 20, 200),
+        (34, "summon_dark_knight", 10, 250),
+        (35, "summon_bali", 150, 300),
+        (36, "summon_soldier", 151, 400),
+    ];
+    let elf = ClassKey("fairy_elf".to_owned());
+    let knight = ClassKey("dark_knight".to_owned());
+    for (number, key, species, mana) in rows {
+        let skill = season.skills().get(number).expect(key);
+        assert_eq!(
+            (skill.key.as_str(), skill.effect),
+            (key, SkillEffect::Summon { species })
+        );
+        assert_eq!(
+            (skill.mana, skill.ag, skill.damage, skill.required_level),
+            (mana, 0, 0, 0),
+            "{key}"
+        );
+        assert!(skill.allows(&elf) && !skill.allows(&knight), "{key}");
+        assert!(season.monsters.iter().any(|kind| kind.number == species), "{key}");
+    }
 }
 
 #[test]

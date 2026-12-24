@@ -19,6 +19,11 @@ pub enum SkillEffect {
     Targeted,
     /// Hits several targets around a cell.
     Area,
+    /// Brings a monster to fight beside the caster.
+    Summon {
+        /// Client monster type that answers.
+        species: u16,
+    },
 }
 
 /// How a skill that hits with the weapon scales the damage left after defense.
@@ -114,6 +119,11 @@ impl SkillCatalog {
     /// Finds a skill by the client's number.
     pub fn get(&self, number: u8) -> Option<&SkillKind> {
         self.skills.get(&number)
+    }
+
+    /// Every skill, by number.
+    pub fn iter(&self) -> impl Iterator<Item = &SkillKind> {
+        self.skills.values()
     }
 
     /// Finds a skill by stable name.

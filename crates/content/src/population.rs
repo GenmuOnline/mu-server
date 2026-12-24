@@ -2,6 +2,9 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::path::PathBuf;
 
+use game::MonsterKind;
+use game::skills::SkillEffect;
+
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -99,9 +102,31 @@ impl Generation {
             let reason = format!("{actors} NPCs and monsters exceed the capacity of {ACTOR_CAPACITY}");
             return Err(unlocated(areas.path, reason));
         }
+        self.check_summonable(species.path, &monsters)?;
         self.monsters = monsters;
         self.spawns = spawns;
         Ok(())
+    }
+}
+
+impl Generation {
+    /// Refuses monsters that lack a species some skill summons: an elf would pay for nothing.
+    pub(crate) fn check_summonable(&self, path: PathBuf, monsters: &[MonsterKind]) -> Result<(), ContentError> {
+        // A world with no monster at all is judged by whoever requires some.
+        if monsters.is_empty() {
+            return Ok(());
+        }
+        let missing = self.skills().iter().find_map(|skill| match skill.effect {
+            SkillEffect::Summon { species } if monsters.iter().all(|kind| kind.number != species) => {
+                Some((&skill.key, species))
+            }
+            SkillEffect::Summon { .. } | SkillEffect::Targeted | SkillEffect::Area => None,
+        });
+        let Some((key, species)) = missing else {
+            return Ok(());
+        };
+        let reason = format!("skill {key:?} summons species {species}, which no monster defines");
+        Err(unlocated(path, reason))
     }
 }
 

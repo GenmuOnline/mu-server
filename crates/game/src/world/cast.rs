@@ -201,7 +201,7 @@ impl<'a> Caster<'a> {
             .ok_or(CastRefusal::UnknownSkill)?;
         match skill.effect {
             SkillEffect::Targeted => Ok(skill),
-            SkillEffect::Area => Err(CastRefusal::NotTargeted),
+            SkillEffect::Area | SkillEffect::Summon { .. } => Err(CastRefusal::NotTargeted),
         }
     }
 }

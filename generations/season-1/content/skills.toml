@@ -109,3 +109,81 @@ range = 2
 classes = [{ key = "dark_knight", promoted = true }]
 effect = "targeted"
 weapon_scaling = { percent = 230, energy_divisor = 10, magic_gladiator_energy_divisor = 10 }
+
+# A summon brings the monster with this species number to the caster's side.
+[[skill]]
+key = "summon_goblin"
+number = 30
+required_level = 0
+damage = 0
+mana = 50
+ag = 0
+range = 0
+classes = [{ key = "fairy_elf" }]
+effect = { summon = { species = 26 } }
+
+[[skill]]
+key = "summon_stone_golem"
+number = 31
+required_level = 0
+damage = 0
+mana = 100
+ag = 0
+range = 0
+classes = [{ key = "fairy_elf" }]
+effect = { summon = { species = 32 } }
+
+[[skill]]
+key = "summon_assassin"
+number = 32
+required_level = 0
+damage = 0
+mana = 150
+ag = 0
+range = 0
+classes = [{ key = "fairy_elf" }]
+effect = { summon = { species = 21 } }
+
+[[skill]]
+key = "summon_elite_yeti"
+number = 33
+required_level = 0
+damage = 0
+mana = 200
+ag = 0
+range = 0
+classes = [{ key = "fairy_elf" }]
+effect = { summon = { species = 20 } }
+
+[[skill]]
+key = "summon_dark_knight"
+number = 34
+required_level = 0
+damage = 0
+mana = 250
+ag = 0
+range = 0
+classes = [{ key = "fairy_elf" }]
+effect = { summon = { species = 10 } }
+
+[[skill]]
+key = "summon_bali"
+number = 35
+required_level = 0
+damage = 0
+mana = 300
+ag = 0
+range = 0
+classes = [{ key = "fairy_elf" }]
+effect = { summon = { species = 150 } }
+
+[[skill]]
+key = "summon_soldier"
+number = 36
+required_level = 0
+damage = 0
+mana = 400
+ag = 0
+range = 0
+classes = [{ key = "fairy_elf" }]
+effect = { summon = { species = 151 } }

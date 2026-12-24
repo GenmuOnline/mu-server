@@ -61,6 +61,7 @@ struct ScalingRecord {
 enum EffectRecord {
     Targeted,
     Area,
+    Summon { species: u16 },
 }
 
 // A generation without the file has no skills.
@@ -108,6 +109,7 @@ impl SkillRecord {
             effect: match self.effect {
                 EffectRecord::Targeted => SkillEffect::Targeted,
                 EffectRecord::Area => SkillEffect::Area,
+                EffectRecord::Summon { species } => SkillEffect::Summon { species },
             },
             weapon_scaling: self.weapon_scaling.map(|scaling| WeaponScaling {
                 percent: scaling.percent,

@@ -120,7 +120,10 @@ pub fn load_for_world(
     vip_profile: Option<&Path>,
 ) -> Result<Generation, ContentError> {
     let mut generation = load_for_database(folder, game_profile, settings, vip_profile)?;
-    (generation.monsters, generation.spawns) = spawns::load(&folder.join("content"), &generation.maps)?;
+    let content = folder.join("content");
+    let (monsters, spawns) = spawns::load(&content, &generation.maps)?;
+    generation.check_summonable(content.join("monsters.toml"), &monsters)?;
+    (generation.monsters, generation.spawns) = (monsters, spawns);
     Ok(generation)
 }
 

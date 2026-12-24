@@ -34,6 +34,45 @@ const MONSTER: &str = r#"{"key":"bull_fighter","number":0,"attribute":2,"level":
 const ROW: &str = r#"{"id":"east_field","monster":"bull_fighter","map":0,"distance":5,"start":[4,0],
 "end":[4,0],"facing":254,"count":15}"#;
 
+const MONSTER_FILE: &str = "
+[[monster]]
+key = 'bull_fighter'
+number = 0
+attribute = 2
+level = 6
+life = 120
+damage = [19, 26]
+defense = 6
+magic_defense = 0
+accuracy = 30
+evasion = 6
+move_range = 3
+attack_type = 0
+attack_range = 1
+view_range = 5
+move_milliseconds = 400
+attack_milliseconds = 1600
+respawn_seconds = 10
+item_rate = 130
+money_rate = 10
+max_item_level = 5
+skill = 0
+resistances = [0, 0, 0, 0]
+";
+
+const SUMMON: &str = "places = 20
+[[skill]]
+key = 'summon_goblin'
+number = 30
+required_level = 0
+damage = 0
+mana = 50
+ag = 0
+range = 0
+classes = [{ key = 'magic_gladiator' }]
+effect = { summon = { species = 26 } }
+";
+
 fn list(objects: &[&str]) -> String {
     format!("[{}]", objects.join(","))
 }
@@ -93,6 +132,40 @@ fn a_rejected_population_leaves_the_previous_one() -> io::Result<()> {
     assert!(generation.apply_population(&list(&[&other]), &list(&[ROW])).is_err());
     assert_eq!(generation.monsters[0].key, "bull_fighter");
     assert_eq!(generation.spawns.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_population_without_a_summoned_species_is_refused() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("content/skills.toml", SUMMON)?;
+    let mut generation = fixture.load().expect("monsters have not arrived yet");
+
+    let error = generation.apply_population(&list(&[MONSTER]), &list(&[ROW]));
+
+    let reason = error.err().map(|error| error.to_string()).unwrap_or_default();
+    assert!(reason.contains("summon_goblin") && reason.contains("26"), "{reason}");
+    assert!(generation.monsters.is_empty());
+    let goblin = MONSTER
+        .replace("bull_fighter", "goblin")
+        .replace("\"number\":0", "\"number\":26");
+    generation
+        .apply_population(&list(&[MONSTER, &goblin]), &list(&[ROW]))
+        .expect("the summoned species is published");
+    Ok(())
+}
+
+#[test]
+fn monster_files_without_a_summoned_species_are_refused() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("content/skills.toml", SUMMON)?;
+    fixture.write("content/monsters.toml", MONSTER_FILE)?;
+    fixture.write("content/spawns.toml", "")?;
+
+    let error = load_for_world(fixture.path(), "fixture", None, None);
+
+    let reason = error.err().map(|error| error.to_string()).unwrap_or_default();
+    assert!(reason.contains("summon_goblin"), "{reason}");
     Ok(())
 }
 
