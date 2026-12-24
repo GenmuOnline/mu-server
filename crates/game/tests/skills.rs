@@ -129,13 +129,13 @@ fn a_skill_number_or_key_cannot_repeat_in_the_catalog() {
 }
 
 #[test]
-fn a_weapon_skill_takes_the_first_place_after_the_learned_ones() {
+fn a_weapon_skill_takes_the_first_free_place_even_before_a_learned_one() {
     let mut book = book();
-    book.restore(place(0, ENERGY_BALL, 0));
+    book.restore(place(3, ENERGY_BALL, 0));
     let changes = book.equip(&[(CYCLONE, 13)]);
-    assert_eq!(changes, [SkillChange::Added(place(1, CYCLONE, 13))]);
-    assert_eq!(book.listed(), [place(0, ENERGY_BALL, 0), place(1, CYCLONE, 13)]);
-    assert_eq!(book.granted(), [place(1, CYCLONE, 13)]);
+    assert_eq!(changes, [SkillChange::Added(place(0, CYCLONE, 13))]);
+    assert_eq!(book.listed(), [place(0, CYCLONE, 13), place(3, ENERGY_BALL, 0)]);
+    assert_eq!(book.granted(), [place(0, CYCLONE, 13)]);
 }
 
 #[test]
