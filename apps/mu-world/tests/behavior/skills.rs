@@ -328,14 +328,8 @@ async fn a_returning_wizard_gets_the_same_list(pool: PgPool) {
     assert_eq!(entry.list.as_bytes(), ENERGY_BALL_LIST);
 }
 
-/// A Dark Wizard that fells a still Budge Dragon with one blow, already entered.
-async fn wizard_beside_a_monster(pool: &PgPool) -> (Running, Player, Entry) {
-    account(pool, "Player").await;
-    quiet_population(&database_of(pool).await).await;
-    still_monster(pool).await;
-    let running = start(pool, "wizard-level", "", |config| config).await;
-    let mut player = Player::login(&running, "Player", false).await;
-    create(&mut player.client, b"Tester", DARK_WIZARD, 1).await;
+/// Strong enough for one blow, beside the monster and with something in the backpack.
+async fn place_with_a_kris(pool: &PgPool) {
     let [x, y] = OPEN_CELL;
     sqlx::query(
         "UPDATE characters SET strength = 2000, agility = 2000, map_number = 0, position_x = $1, position_y = $2",
@@ -352,6 +346,23 @@ async fn wizard_beside_a_monster(pool: &PgPool) -> (Running, Player, Entry) {
     .execute(pool)
     .await
     .unwrap();
+}
+
+/// A world with one still Budge Dragon and a new Dark Wizard placed beside it.
+async fn world_with_a_wizard_and_a_monster(pool: &PgPool) -> (Running, Player) {
+    account(pool, "Player").await;
+    quiet_population(&database_of(pool).await).await;
+    still_monster(pool).await;
+    let running = start(pool, "wizard-level", "", |config| config).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    create(&mut player.client, b"Tester", DARK_WIZARD, 1).await;
+    place_with_a_kris(pool).await;
+    (running, player)
+}
+
+/// The same wizard, already entered.
+async fn wizard_beside_a_monster(pool: &PgPool) -> (Running, Player, Entry) {
+    let (running, mut player) = world_with_a_wizard_and_a_monster(pool).await;
     let entry = enter(&mut player, "Tester").await;
     // One carried item, so that an inventory lost on return cannot look the same.
     assert_eq!(entry.inventory.as_bytes()[5], 1);
