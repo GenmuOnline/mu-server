@@ -117,7 +117,10 @@ async fn energy_ball_hurts_the_monster_costs_mana_and_is_shown(pool: PgPool) {
             &damage.as_bytes()[..5],
             &[0xc1, 8, 0xd7, scene.monster[0], scene.monster[1]]
         );
-        assert_ne!(&damage.as_bytes()[5..7], &[0, 0]);
+        // Energy 200 gives a wizard 200 / 9 + 3 = 25 to 200 / 4 + 3 + 1 = 54 from the wand of magic
+        // that Energy Ball is; bare hands with Strength 28 only reach 3 to 7.
+        let dealt = u16::from_be_bytes([damage.as_bytes()[5], damage.as_bytes()[6]]);
+        assert!((25..=54).contains(&dealt), "{dealt}");
         let mana = scene.caster.client.receive().await;
         assert_eq!(&mana.as_bytes()[..4], &[0xc1, 8, 0x27, 0xff]);
         assert_eq!(&mana.as_bytes()[4..6], &left.to_be_bytes());
@@ -141,10 +144,10 @@ async fn a_cast_without_mana_spends_the_attack_turn_and_nothing_else(pool: PgPoo
         "content/skills.toml",
         &skills.replacen("mana = 3\n", "mana = 10000\n", 1),
     );
-    // A minute per swing, so that nothing is earned while the test runs.
+    // A minute per swing and no recovery of mana or AG, so that nothing is earned while the test runs.
     generation.write(
         "content/limit.toml",
-        "[attack_speed]\nmode = 'limit'\nbase_interval_milliseconds = 60000\n",
+        "[attack_speed]\nmode = 'limit'\nbase_interval_milliseconds = 60000\n\n[recovery.resources]\nevery_pulses = 86400\n",
     );
     let limit = generation.path("content/limit.toml");
     let running = start(&pool, "cast-shortage", "", |config| {
@@ -163,28 +166,43 @@ async fn a_cast_without_mana_spends_the_attack_turn_and_nothing_else(pool: PgPoo
     scene.caster.client.expect_silence(Duration::from_millis(150)).await;
 }
 
+/// The caster hears nothing of a refused cast: no damage, no mana, no echo.
+async fn assert_nothing_was_paid(scene: &mut Scene) {
+    for opcode in [0x19, 0xd7, 0x27] {
+        scene
+            .caster
+            .client
+            .expect_no_opcode(opcode, Duration::from_millis(100))
+            .await;
+    }
+}
+
 #[sqlx::test]
-async fn a_knight_cannot_cast_and_pays_nothing(pool: PgPool) {
+async fn a_skill_the_character_does_not_hold_is_not_cast_and_pays_nothing(pool: PgPool) {
+    // A class never holds another class's skill, so this also covers a skill of another class:
+    // the book keeps those out, and `game` tests the class check itself.
     seed(&pool, "Player", "Caster", OPEN_CELL).await;
     seed(&pool, "Second", "Watcher", WATCHER_CELL).await;
     soft_monster(&pool).await;
-    let running = start(&pool, "cast-knight", "", |config| config).await;
+    let running = start(&pool, "cast-unheld", "", delay_resources).await;
     let mut scene = scene(running).await;
 
     scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
 
     assert_nothing_was_cast(&mut scene).await;
+    assert_nothing_was_paid(&mut scene).await;
 }
 
 #[sqlx::test]
 async fn a_monster_past_the_range_of_the_skill_is_not_cast_on(pool: PgPool) {
     seed_wizard(&pool, FAR_CELL).await;
-    let running = start(&pool, "cast-far", "", |config| config).await;
+    let running = start(&pool, "cast-far", "", delay_resources).await;
     let mut scene = scene(running).await;
 
     scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
 
     assert_nothing_was_cast(&mut scene).await;
+    assert_nothing_was_paid(&mut scene).await;
 }
 
 /// Falling Slash learned, with a Kris worn down to nothing in the right hand.
@@ -250,4 +268,26 @@ async fn a_skill_asked_during_the_exit_countdown_is_neither_cast_nor_paid(pool: 
             .await;
     }
     assert_nothing_was_cast(&mut scene).await;
+}
+
+#[sqlx::test]
+async fn two_casts_of_one_turn_are_both_paid(pool: PgPool) {
+    seed_wizard(&pool, OPEN_CELL).await;
+    let running = start(&pool, "cast-twice", "", delay_resources).await;
+    let mut scene = scene(running).await;
+
+    // One write, so that the world takes both in the same turn.
+    scene
+        .caster
+        .client
+        .send_sequence([cast(ENERGY_BALL, scene.monster), cast(ENERGY_BALL, scene.monster)])
+        .await;
+
+    for left in [399_u16, 398] {
+        let mana = next(&mut scene.caster.client, 0x27).await;
+        assert_eq!(
+            &mana.as_bytes()[2..6],
+            &[0x27, 0xff, left.to_be_bytes()[0], left.to_be_bytes()[1]]
+        );
+    }
 }
