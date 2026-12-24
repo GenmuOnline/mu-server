@@ -26,3 +26,19 @@ pub(crate) fn skill_change(change: SkillChange) -> Result<Packet, WriteError> {
         SkillChange::Removed(place) => SkillList::Removed(listed(place)).write(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use game::skills::{SkillChange, SkillPlace};
+
+    #[test]
+    fn a_removed_skill_keeps_the_level_it_had() {
+        let removed = SkillChange::Removed(SkillPlace {
+            position: 4,
+            number: 22,
+            level: 13,
+        });
+        let packet = super::skill_change(removed).unwrap();
+        assert_eq!(packet.as_bytes(), [0xC1, 8, 0xF3, 0x11, 0xFF, 4, 22, 0x68]);
+    }
+}
