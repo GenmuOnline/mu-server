@@ -1,0 +1,580 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroU64, NonZeroUsize};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use game::skills::{SkillBook, SkillCatalog, SkillKey};
+use game::{
+    Arrival, AttackReachRules, AttackSpeedMode, AttackSpeedRules, Attribute, Cell, ClassKey, CombatAttributes,
+    CountedHands, Dice, Direction, MapNumber, MapRules, MonsterKind, PlayerId, Spawn, SpawnFacing, Terrain,
+    WeaponReach, World,
+};
+use protocol::TextEncoding;
+use tokio::sync::mpsc;
+
+use super::{Experience, ExperienceStats, Step};
+use crate::combat::PlayerCombat;
+use crate::config::MonsterExperienceLimits;
+use crate::dice::SystemDice;
+use crate::luau_module::captured_warnings::capture;
+use crate::monster_experience::tests::{custom, endless, season_one};
+use crate::monster_experience::{Job, MonsterExperienceRule, Reply};
+use crate::world_thread::cast::{CastRequest, QueuedCast};
+use crate::world_thread::movement::Movement;
+use crate::world_thread::{
+    Attachment, AttackRequest, AttackRules, Client, Features, Simulation, Swing, ToWorld, VisibleIndex, WorldHandle,
+    WorldLimits, simulation,
+};
+
+const MAP: MapNumber = MapNumber(0);
+const HERO: Cell = Cell { x: 100, y: 100 };
+
+/// Every raw draw is the lowest one.
+struct Lowest;
+
+impl Dice for Lowest {
+    fn roll(&mut self, _sides: NonZeroU32) -> u32 {
+        0
+    }
+}
+
+/// One hero beside monsters that any blow of theirs kills.
+struct Arena {
+    sim: Simulation,
+    handle: WorldHandle,
+    hero: PlayerId,
+}
+
+/// The test plays the worker: nothing is evaluated until it takes a job and answers it.
+struct Worker {
+    jobs: mpsc::Receiver<Job>,
+    replies: mpsc::UnboundedSender<Reply>,
+}
+
+impl Worker {
+    fn evaluate_next(&mut self) -> Reply {
+        self.jobs.try_recv().expect("a queued kill").evaluate(&mut Lowest)
+    }
+
+    fn answer(&self, reply: Reply) {
+        assert!(self.replies.send(reply).is_ok(), "the world reads replies");
+    }
+}
+
+fn budget(queue: usize) -> MonsterExperienceLimits {
+    MonsterExperienceLimits {
+        execution_milliseconds: NonZeroU64::new(5_000).expect("positive"),
+        queue_capacity: NonZeroUsize::new(queue).expect("positive"),
+        proposal_milliseconds: NonZeroU64::new(200).expect("positive"),
+        ..MonsterExperienceLimits::default()
+    }
+}
+
+fn fixed_rule(name: &str) -> MonsterExperienceRule {
+    custom(
+        name,
+        "local member = kill.contributions[1]
+         assert(member.level == 7 and member.class == classes.dark_knight, 'not the living hero')
+         return { shares = { { recipient = member.recipient, base_experience = 24 } } }",
+        &budget(1),
+    )
+    .expect("a valid rule")
+}
+
+fn arena(experience: Experience) -> Arena {
+    let map = MapRules {
+        terrain: Terrain::new(Box::new([0; 65_536])),
+        view_cells: 15,
+        step: Duration::from_millis(10),
+        start_tolerance_cells: 3,
+        longest_path_steps: 14,
+    };
+    let mut world = World::new(BTreeMap::from([(MAP, map)]));
+    let Ok(_) = world.set_monsters(&[monster()], &[four_of_them()], &mut Lowest) else {
+        panic!("invalid spawn");
+    };
+    let arrival = Arrival {
+        name: "Hero".into(),
+        class: ClassKey("dark_knight".into()),
+        map: MAP,
+        cell: HERO,
+        facing: Direction::South,
+    };
+    let hero = world.enter(arrival, &mut Vec::new()).expect("the hero enters");
+    let limits = WorldLimits {
+        pending_messages_per_player: NonZeroUsize::MIN,
+        messages_per_player_per_turn: NonZeroUsize::MIN,
+        text_encoding: TextEncoding::Windows1252,
+        trade_invite_duration: Duration::from_secs(30),
+    };
+    let dice = SystemDice::from_system().expect("dice");
+    let features = Features {
+        attacks: Some(attack_rules()),
+        experience: Some(experience),
+        ..Features::default()
+    };
+    let (handle, mut sim, _) = simulation(world, limits, dice, features);
+    sim.clients.insert(hero, client());
+    Arena { sim, handle, hero }
+}
+
+fn held(rule: MonsterExperienceRule, queue: usize) -> (Arena, Worker) {
+    let (experience, jobs, replies) = Experience::new(Arc::new(rule), &budget(queue));
+    (arena(experience), Worker { jobs, replies })
+}
+
+pub(super) fn client() -> Client {
+    Client {
+        name: "Hero".into(),
+        index: VisibleIndex::Unmanaged(1),
+        attachment: Attachment::Detached,
+        equipment: crate::profile::EMPTY_APPEARANCE,
+        combat: Some(PlayerCombat::entering(knight(), 110.0, 20.0)),
+        death: None,
+        fallen: None,
+    }
+}
+
+pub(super) fn knight() -> CombatAttributes {
+    CombatAttributes {
+        level: 7,
+        right_hand: [40, 70],
+        left_hand: [40, 70],
+        counted_hands: CountedHands::Left,
+        reach: WeaponReach::Hand,
+        magic_damage: [1, 2],
+        energy: 10,
+        magic_rise: 0,
+        attack_rating: 1_000,
+        defense: 3,
+        dodge: 6,
+        attack_speed: 1,
+        magic_speed: 1,
+        attack_interval_speed: 1,
+        critical_rate: 0,
+        excellent_rate: 0,
+        damage_reduction: 0,
+        damage_reflect: 0,
+        damage_bonus: 0,
+        resistances: [0; 4],
+        substitutions: Default::default(),
+        max_health: 110.0,
+        max_mana: 20.0,
+        max_ag: 25,
+    }
+}
+
+pub(super) fn attack_rules() -> AttackRules {
+    let tenths = |value| NonZeroU8::new(value).expect("a positive reach");
+    let ms = Duration::from_millis;
+    let speed = AttackSpeedRules::new(
+        AttackSpeedMode::Observe,
+        NonZeroU8::MIN,
+        ms(800),
+        Duration::ZERO,
+        ms(200),
+    );
+    AttackRules {
+        speed: speed.expect("valid rules"),
+        reach: AttackReachRules {
+            hand: tenths(18),
+            spear: tenths(22),
+            bow: tenths(60),
+        },
+        skills: Default::default(),
+    }
+}
+
+pub(super) fn monster() -> MonsterKind {
+    MonsterKind {
+        key: "bull_fighter".into(),
+        number: 0,
+        attribute: Attribute(2),
+        level: 6,
+        life: NonZeroU32::MIN,
+        min_damage: 1,
+        max_damage: 2,
+        defense: 0,
+        magic_defense: 0,
+        accuracy: 1,
+        evasion: 0,
+        move_range: 0,
+        attack_type: 0,
+        attack_range: 1,
+        view_range: 5,
+        move_interval: Duration::from_millis(400),
+        attack_interval: Duration::from_millis(1600),
+        respawn: Duration::from_secs(600),
+        item_rate: NonZeroU32::MIN,
+        money_rate: NonZeroU32::MIN,
+        max_item_level: 0,
+        skill: 0,
+        resistances: [0; 4],
+    }
+}
+
+fn four_of_them() -> Spawn {
+    Spawn {
+        id: None,
+        monster: "bull_fighter".into(),
+        map: MAP,
+        start: Cell { x: 101, y: 100 },
+        end: Cell { x: 101, y: 100 },
+        distance: 0,
+        facing: SpawnFacing::from(0),
+        count: NonZeroU16::MIN.saturating_add(3),
+        life: None,
+        respawn: None,
+    }
+}
+
+impl Arena {
+    fn turn(&mut self, milliseconds: u64) {
+        let before = self.handle.turns();
+        self.sim.handle(ToWorld::Time(Duration::from_millis(milliseconds)));
+        assert_eq!(self.handle.turns(), before + 1, "the world keeps turning");
+    }
+
+    /// Kills the monster with this object number during the turn at this instant.
+    fn kill(&mut self, target: u16, milliseconds: u64) {
+        let request = AttackRequest {
+            player: self.hero,
+            player_index: 1,
+            target,
+            action: 0x78,
+            facing: Direction::East,
+            received: Instant::now(),
+            aimed: None,
+            emptied: None,
+        };
+        let swing = Swing::admit(&self.sim.world, &request);
+        self.sim
+            .pending
+            .entry(self.hero)
+            .or_default()
+            .push_back(Movement::Attack(swing));
+        self.turn(milliseconds);
+        assert!(
+            self.sim.world.monster_at(self.hero, target).is_none(),
+            "monster {target} lives"
+        );
+    }
+
+    fn stats(&self) -> ExperienceStats {
+        self.handle.experience()
+    }
+}
+
+fn counts(arena: &Arena) -> (u64, u64, u64) {
+    let stats = arena.stats();
+    (stats.proposals, stats.without_experience, stats.discarded)
+}
+
+#[test]
+fn a_kill_is_offered_to_the_rule_with_the_hero_as_they_are_alive() {
+    let (mut arena, mut worker) = held(fixed_rule("offered"), 1);
+
+    arena.kill(1, 1_000);
+    assert_eq!(arena.stats().queued, 1);
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(1_050);
+
+    assert_eq!(counts(&arena), (1, 0, 0));
+    assert_eq!(arena.stats().queued, 0);
+}
+
+#[test]
+fn a_kill_by_a_skill_is_offered_to_the_rule_too() {
+    let (mut arena, _worker) = held(fixed_rule("cast"), 1);
+    let generation = season_skills();
+    let falling_slash = SkillKey("falling_slash".to_owned());
+    let mut book = SkillBook::new(20, BTreeSet::from([falling_slash.clone()]));
+    assert!(book.learn(&falling_slash, 0).is_some());
+    let combat = PlayerCombat::entering(knight(), 110.0, 20.0)
+        .of_class("dark_knight")
+        .with_skills(book, generation.clone());
+    arena
+        .sim
+        .clients
+        .get_mut(&arena.hero)
+        .expect("the hero's client")
+        .combat = Some(combat);
+    arena.sim.attacks.rules.as_mut().expect("attack rules").skills = generation;
+    let request = CastRequest {
+        player: arena.hero,
+        player_index: 1,
+        skill: Some(falling_slash.clone()),
+        target: 1,
+        received: Instant::now(),
+    };
+    let cast = QueuedCast::admit(&arena.sim.world, request);
+    arena
+        .sim
+        .pending
+        .entry(arena.hero)
+        .or_default()
+        .push_back(Movement::Cast(cast));
+
+    arena.turn(1_000);
+
+    assert!(arena.sim.world.monster_at(arena.hero, 1).is_none(), "the monster lives");
+    assert_eq!(arena.stats().queued, 1);
+}
+
+fn season_skills() -> Arc<SkillCatalog> {
+    let season = concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1");
+    let generation = content::load_for_database(Path::new(season), "repack-1.02i", None, None).expect("season 1");
+    Arc::new(generation.skills().clone())
+}
+
+#[test]
+fn a_full_queue_closes_one_kill() {
+    let (mut arena, mut worker) = held(fixed_rule("full"), 1);
+
+    arena.kill(1, 1_000);
+    arena.kill(2, 1_050);
+    arena.turn(1_100);
+    assert_eq!(counts(&arena), (0, 1, 0));
+
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(1_150);
+    assert_eq!(counts(&arena), (1, 1, 0));
+}
+
+#[test]
+fn a_failed_rule_closes_one_kill() {
+    let rule = custom("failing", "error('broken rule')", &budget(1)).expect("registers");
+    let (mut arena, mut worker) = held(rule, 1);
+
+    arena.kill(1, 1_000);
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(1_050);
+    arena.turn(1_500);
+
+    assert_eq!(counts(&arena), (0, 1, 0));
+}
+
+#[test]
+fn a_rejected_value_closes_one_kill() {
+    let body = "return { shares = { { recipient = 1, base_experience = -1 } } }";
+    let rule = custom("negative", body, &budget(1)).expect("registers");
+    let (mut arena, mut worker) = held(rule, 1);
+
+    arena.kill(1, 1_000);
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(1_050);
+
+    assert_eq!(counts(&arena), (0, 1, 0));
+}
+
+fn steps(arena: &Arena) -> Vec<Step> {
+    let experience = arena.sim.experience.as_ref().expect("experience");
+    experience.trace.iter().map(|&(_, _, step)| step).collect()
+}
+
+#[test]
+fn the_trace_names_how_each_kill_ended() {
+    let (mut arena, mut worker) = held(fixed_rule("trace"), 1);
+
+    arena.kill(1, 1_000);
+    arena.kill(2, 1_010);
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(1_050);
+    arena.kill(3, 1_060);
+    arena.turn(1_300);
+
+    let ended = [Step::Sent, Step::QueueFull, Step::Accepted, Step::Sent, Step::Expired];
+    assert_eq!(steps(&arena), ended);
+}
+
+#[test]
+fn a_rule_that_fails_in_time_is_not_read_as_an_expiry() {
+    let rule = custom("trace-failing", "error('broken rule')", &budget(1)).expect("registers");
+    let (mut arena, mut worker) = held(rule, 1);
+
+    arena.kill(1, 1_000);
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(1_050);
+
+    assert_eq!(steps(&arena), [Step::Sent, Step::Failed]);
+}
+
+#[test]
+fn each_kill_without_experience_leaves_one_warning_with_its_reason() {
+    let (warnings, _guard) = capture("mu_world::world_thread::experience");
+    let (mut arena, _worker) = held(fixed_rule("warnings"), 1);
+
+    arena.kill(1, 1_000);
+    arena.kill(2, 1_010);
+    arena.turn(1_300);
+    arena.turn(1_500);
+
+    let lines = warnings.lock().expect("the captured warnings").clone();
+    let reasons = ["the experience queue is full", "no proposal before the deadline"];
+    assert_two_kills_warned(&lines, reasons);
+}
+
+#[test]
+fn a_failed_rule_and_a_stopped_worker_leave_one_warning_each() {
+    let (warnings, _guard) = capture("mu_world::world_thread::experience");
+    let rule = custom("warnings-failing", "error('broken rule')", &budget(1)).expect("registers");
+    let (mut arena, mut worker) = held(rule, 1);
+
+    arena.kill(1, 1_000);
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(1_050);
+    drop(worker);
+    arena.kill(2, 1_060);
+    arena.turn(1_500);
+
+    let lines = warnings.lock().expect("the captured warnings").clone();
+    assert_two_kills_warned(&lines, ["broken rule", "the experience worker stopped"]);
+}
+
+/// One warning for each of two different kills, in order, each naming its reason.
+fn assert_two_kills_warned(lines: &[String], reasons: [&str; 2]) {
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    for (line, reason) in lines.iter().zip(reasons) {
+        assert!(line.contains("kill=KillId"), "{line}");
+        assert!(line.contains("reason="), "{line}");
+        assert!(line.contains(reason), "{line}");
+    }
+    let identity = |line: &String| {
+        line.split(' ')
+            .find(|field| field.starts_with("kill="))
+            .map(str::to_owned)
+    };
+    assert_ne!(identity(&lines[0]), identity(&lines[1]));
+}
+
+#[test]
+fn a_rule_that_runs_out_of_time_closes_one_kill() {
+    let (mut arena, mut worker) = held(endless("slow"), 1);
+
+    arena.kill(1, 1_000);
+    let reply = worker.evaluate_next();
+    let failure = reply.outcome.as_ref().expect_err("no proposal").to_string();
+    assert!(
+        failure.contains("call: runtime error: time limit exceeded"),
+        "{failure}"
+    );
+    worker.answer(reply);
+    arena.turn(1_050);
+    arena.turn(1_250);
+
+    assert_eq!(steps(&arena), [Step::Sent, Step::Failed]);
+    assert_eq!(counts(&arena), (0, 1, 0));
+}
+
+#[test]
+fn a_stopped_worker_closes_each_kill_at_once() {
+    let (mut arena, worker) = held(fixed_rule("stopped"), 1);
+    drop(worker);
+
+    arena.kill(1, 1_000);
+
+    assert_eq!(counts(&arena), (0, 1, 0));
+}
+
+#[test]
+fn a_worker_lost_with_the_kill_leaves_it_to_the_deadline() {
+    let (mut arena, mut worker) = held(fixed_rule("lost"), 1);
+    arena.kill(1, 1_000);
+    drop(worker.jobs.try_recv().expect("a queued kill"));
+
+    arena.turn(1_199);
+    assert_eq!(counts(&arena), (0, 0, 0));
+    arena.turn(1_200);
+    arena.turn(1_300);
+
+    assert_eq!(counts(&arena), (0, 1, 0));
+}
+
+#[test]
+fn the_deadline_wins_over_replies_in_the_same_turn() {
+    let (mut arena, mut worker) = held(fixed_rule("late"), 1);
+    arena.kill(1, 1_000);
+    let job = worker.jobs.try_recv().expect("a queued kill");
+    arena.turn(1_199);
+    assert_eq!(counts(&arena), (0, 0, 0));
+
+    worker.answer(job.evaluate(&mut Lowest));
+    arena.turn(1_200);
+    assert_eq!(counts(&arena), (0, 1, 1));
+    worker.answer(job.evaluate(&mut Lowest));
+    arena.turn(1_250);
+
+    assert_eq!(counts(&arena), (0, 1, 1));
+}
+
+#[test]
+fn a_reply_before_the_deadline_is_accepted_once() {
+    let (mut arena, mut worker) = held(fixed_rule("in-time"), 1);
+    arena.kill(1, 1_000);
+    let job = worker.jobs.try_recv().expect("a queued kill");
+
+    worker.answer(job.evaluate(&mut Lowest));
+    arena.turn(1_199);
+    worker.answer(job.evaluate(&mut Lowest));
+    worker.answer(job.evaluate(&mut Lowest));
+    arena.turn(1_250);
+
+    assert_eq!(counts(&arena), (1, 0, 1));
+}
+
+#[test]
+fn a_rule_that_never_ends_does_not_lengthen_the_turn() {
+    let patient = MonsterExperienceLimits {
+        execution_milliseconds: NonZeroU64::new(2_000).expect("positive"),
+        ..budget(4)
+    };
+    let rule = custom("endless-worker", "while true do end", &patient).expect("registers");
+    let experience = Experience::start(Arc::new(rule), &patient, Box::new(Lowest)).expect("a worker");
+    let mut arena = arena(experience);
+
+    let started = Instant::now();
+    arena.kill(1, 1_000);
+    arena.kill(2, 1_050);
+    arena.turn(1_250);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "turns took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(counts(&arena), (0, 2, 0));
+
+    turn_until(&mut arena, |stats| stats.discarded == 2);
+}
+
+#[test]
+fn the_worker_answers_the_rule_of_the_repository() {
+    let experience = Experience::start(Arc::new(season_one()), &budget(4), Box::new(Lowest)).expect("a worker");
+    let mut arena = arena(experience);
+
+    arena.kill(1, 1_000);
+    turn_until(&mut arena, |stats| stats.proposals == 1);
+
+    assert_eq!(counts(&arena), (1, 0, 0));
+}
+
+/// Turns without moving the clock until the worker has been heard.
+fn turn_until(arena: &mut Arena, done: impl Fn(ExperienceStats) -> bool) {
+    let patience = Instant::now() + Duration::from_secs(20);
+    while !done(arena.stats()) {
+        assert!(
+            Instant::now() < patience,
+            "the worker was not heard: {:?}",
+            arena.stats()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        arena.turn(1_100);
+    }
+}

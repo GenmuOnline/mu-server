@@ -136,8 +136,17 @@ pub struct ItemDefinition {
     pub options: BTreeSet<OptionKind>,
     /// Ice, poison, lightning and fire resistance per upgrade level.
     pub resistance: [u8; 4],
-    /// Skill a worn copy with the skill option gives, or an item that is not worn teaches.
-    pub skill: Option<SkillKey>,
+    /// What the item does with a skill, if anything.
+    pub skill: Option<ItemSkill>,
+}
+
+/// An item's tie to a skill: gear gives it while worn, a scroll or orb teaches it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemSkill {
+    /// A worn copy with the skill option gives it.
+    Grants(SkillKey),
+    /// Using the item teaches it and spends the item.
+    Teaches(SkillKey),
 }
 
 /// Mutable attributes of an item instance, independent of ownership and placement.
@@ -227,9 +236,20 @@ pub enum ItemProblem {
 }
 
 impl ItemDefinition {
-    /// The skill using this item teaches; worn gear gives its skill instead.
+    /// The skill using this item teaches.
     pub fn taught_skill(&self) -> Option<&SkillKey> {
-        self.skill.as_ref().filter(|_| self.equip.is_none())
+        match &self.skill {
+            Some(ItemSkill::Teaches(key)) => Some(key),
+            _ => None,
+        }
+    }
+
+    /// The skill a worn copy gives.
+    pub fn granted_skill(&self) -> Option<&SkillKey> {
+        match &self.skill {
+            Some(ItemSkill::Grants(key)) => Some(key),
+            _ => None,
+        }
     }
 
     /// Checks that an instance refers to this definition and uses its allowed levels and options.

@@ -154,7 +154,7 @@ options = ["luck", "additional", "excellent"]     # each type is provided by a s
 
 OpenMU se quedó corto también acá: `SocketCount`, `PetExperience` y `ExpiresAt` son columnas fijas de **todos** los ítems (`DataModel/Entities/Item.cs`), también en las versiones que no los tienen. Acá, lo que es de un sistema se guarda con ese sistema.
 
-Los datos del ejemplo son de muestra.
+Los datos del ejemplo son de muestra. La forma definitiva de un ítem está en [Ítems](items.md#la-definición). Desde el 24 de diciembre de 2026, los ítems se publican por revisión en la base en lugar de editar el archivo, y el cambio rige al reiniciar el mundo ([plan](planes/2026-12-24-catalogo-de-datos.md)).
 
 ## Los eventos: llegan nuevos y crecen los que están
 Pregunta del usuario (2026-12-15). Son dos casos distintos.

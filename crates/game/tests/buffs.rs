@@ -8,12 +8,13 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use game::inventory::equipment::EquipmentItem;
-use game::items::{ClientItem, ItemDefinition, ItemInstance, ItemKey, OptionKind, Requirements};
+use game::items::{ClientItem, ItemDefinition, ItemInstance, ItemKey, ItemSkill, OptionKind, Requirements};
 use game::recovery::{Amount, Pool, Vitals};
+use game::skills::{Quantity, SkillKey, Terms};
 use game::{
     Aid, Arrival, Attribute, Barrier, Cell, ClassKey, CombatAttributes, CountedHands, CriticalIncrease, Dice,
-    Direction, Fact, Fortitude, Growth, Halving, Hit, Location, MapNumber, MapRules, MonsterKind, PlayerId, Raise,
-    Spawn, SpawnFacing, Substitutions, Support, SupportCast, SupportRefusal, Terrain, Victim, WeaponReach, World,
+    Direction, Fact, Fortitude, Halving, Hit, Location, MapNumber, MapRules, MonsterKind, PlayerId, Raise, Spawn,
+    SpawnFacing, Substitutions, Support, SupportCast, SupportRefusal, Terrain, Victim, WeaponReach, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -52,15 +53,43 @@ fn stats(energy: u16) -> Requirements {
     }
 }
 
-fn divisor(value: u16) -> NonZeroU16 {
-    NonZeroU16::new(value).expect("a divisor")
+fn divisor(value: u16) -> Option<NonZeroU16> {
+    Some(NonZeroU16::new(value).expect("a divisor"))
+}
+
+fn quantity(terms: Terms) -> Quantity {
+    Quantity {
+        terms,
+        by_class: Vec::new(),
+    }
+}
+
+fn flat(base: u16) -> Quantity {
+    quantity(Terms {
+        base: Some(base),
+        ..Terms::default()
+    })
+}
+
+fn by_energy(base: u16, energy_divisor: u16) -> Quantity {
+    quantity(Terms {
+        base: Some(base),
+        energy_divisor: divisor(energy_divisor),
+        ..Terms::default()
+    })
+}
+
+fn by_level(per_level: u16, energy_divisor: u16) -> Quantity {
+    quantity(Terms {
+        base: Some(per_level),
+        per_skill_level: Some(per_level),
+        energy_divisor: divisor(energy_divisor),
+        ..Terms::default()
+    })
 }
 
 fn heal() -> Support {
-    Support::Heal(Growth {
-        per_level: 5,
-        energy_divisor: divisor(5),
-    })
+    Support::Heal(by_level(5, 5))
 }
 
 fn cast(world: &mut World, support: &Support, pair: (PlayerId, PlayerId), energy: u16) -> Result<Aid, SupportRefusal> {
@@ -91,7 +120,7 @@ fn order(support: &Support, (caster, receiver): (PlayerId, PlayerId), stats: Req
     SupportCast {
         caster,
         receiver,
-        skill: number_of(support),
+        skill: key_of(support),
         support,
         stats,
         skill_level: 0,
@@ -100,19 +129,33 @@ fn order(support: &Support, (caster, receiver): (PlayerId, PlayerId), stats: Req
     }
 }
 
-fn number_of(support: &Support) -> u8 {
+fn key_of(support: &Support) -> &'static SkillKey {
+    let [heal, defense, damage, fortitude, barrier, guard, critical] = &*KEYS;
     match support {
-        Support::Heal(_) => 26,
-        Support::RaiseDefense(_) => 27,
-        Support::RaiseDamage(_) => 28,
-        Support::Fortitude(_) => 48,
-        Support::Barrier(_) => 16,
-        Support::Halving(_) => 18,
-        Support::CriticalIncrease(_) => 64,
+        Support::Heal(_) => heal,
+        Support::RaiseDefense(_) => defense,
+        Support::RaiseDamage(_) => damage,
+        Support::Fortitude(_) => fortitude,
+        Support::Barrier(_) => barrier,
+        Support::Halving(_) => guard,
+        Support::CriticalIncrease(_) => critical,
     }
 }
 
-static SKILLED_SHIELD: LazyLock<Held> = LazyLock::new(|| held((6, 4), true));
+static KEYS: LazyLock<[SkillKey; 7]> = LazyLock::new(|| {
+    [
+        "heal",
+        "greater_defense",
+        "greater_damage",
+        "greater_fortitude",
+        "soul_barrier",
+        "defense",
+        "increase_critical_damage",
+    ]
+    .map(|key| SkillKey(key.to_owned()))
+});
+
+static SKILLED_SHIELD: LazyLock<Held> = LazyLock::new(|| held((6, 4), Some("defense"), true));
 
 type Held = (ItemDefinition, ItemInstance);
 
@@ -123,7 +166,7 @@ fn worn(held: &Held) -> EquipmentItem<'_> {
     }
 }
 
-fn held((group, number): (u8, u8), skill: bool) -> Held {
+fn held((group, number): (u8, u8), grants: Option<&str>, skill: bool) -> Held {
     let key = ItemKey(format!("item_{group}_{number}"));
     let definition = ItemDefinition {
         key: key.clone(),
@@ -144,7 +187,7 @@ fn held((group, number): (u8, u8), skill: bool) -> Held {
         max_level: 15,
         options: Default::default(),
         resistance: [0; 4],
-        skill: None,
+        skill: grants.map(|key| ItemSkill::Grants(SkillKey(key.to_owned()))),
     };
     let instance = ItemInstance {
         definition: key,
@@ -221,11 +264,8 @@ fn a_dead_caster_supports_nobody() {
 
 fn raise(per_level: u16, energy_divisor: u16) -> Raise {
     Raise {
-        growth: Growth {
-            per_level,
-            energy_divisor: divisor(energy_divisor),
-        },
-        lasting: seconds(60),
+        amount: by_level(per_level, energy_divisor),
+        seconds: flat(60),
         class_percents: vec![
             (ClassKey("dark_wizard".to_owned()), 90),
             (ClassKey("dark_knight".to_owned()), 110),
@@ -418,11 +458,13 @@ fn a_defense_buff_lowers_the_damage_received_while_it_lasts() {
 
 fn greater_fortitude() -> Support {
     Support::Fortitude(Fortitude {
-        base_percent: 12,
-        vitality_divisor: divisor(100),
-        energy_divisor: divisor(60),
-        base_seconds: 60,
-        seconds_energy_divisor: divisor(10),
+        percent: quantity(Terms {
+            base: Some(12),
+            vitality_divisor: divisor(100),
+            energy_divisor: divisor(60),
+            ..Terms::default()
+        }),
+        seconds: by_energy(60, 10),
     })
 }
 
@@ -461,21 +503,21 @@ fn renewing_fortitude_never_adds_to_the_maximum() {
 
 fn soul_barrier() -> Support {
     Support::Barrier(Barrier {
-        base_percent: 5,
-        agility_divisor: divisor(2000),
-        energy_divisor: divisor(900),
-        base_seconds: 5,
-        seconds_energy_divisor: divisor(100),
+        percent: quantity(Terms {
+            base: Some(5),
+            agility_divisor: divisor(2000),
+            energy_divisor: divisor(900),
+            ..Terms::default()
+        }),
         mana_cost_percent: 2,
+        seconds: by_energy(5, 100),
     })
 }
 
 fn shield_defense() -> Support {
     Support::Halving(Halving {
-        damage_percent: 50,
-        lasting: seconds(4),
-        shield_group: 6,
-        lowest_shield_number: 4,
+        percent: flat(50),
+        seconds: flat(4),
     })
 }
 
@@ -577,8 +619,8 @@ fn a_critical_increase_raises_the_left_hand_once_until_the_last_cast_ends() {
     let mut world = world();
     let lord = enter(&mut world, "dark_lord", 100);
     let increase = Support::CriticalIncrease(CriticalIncrease {
-        left_max_percent: 150,
-        lasting: seconds(60),
+        percent: flat(150),
+        seconds: flat(60),
     });
     let armed = CombatAttributes {
         left_hand: [40, 100],
@@ -709,10 +751,8 @@ fn a_buff_that_would_last_no_time_is_not_applied() {
     let knight = enter(&mut world, "dark_knight", 100);
     cast(&mut world, &shield_defense(), (knight, knight), 0).expect("self");
     let instant = Support::Halving(Halving {
-        damage_percent: 0,
-        lasting: Duration::ZERO,
-        shield_group: 6,
-        lowest_shield_number: 4,
+        percent: flat(100),
+        seconds: flat(0),
     });
 
     let refused = cast(&mut world, &instant, (knight, knight), 0);
@@ -749,7 +789,11 @@ fn a_refused_cast_and_a_received_support_keep_the_shield_defense() {
 fn the_shield_defense_needs_a_skilled_shield_in_the_left_hand() {
     let mut world = world();
     let knight = enter(&mut world, "dark_knight", 100);
-    let unfit = [held((6, 0), true), held((6, 4), false), held((0, 5), true)];
+    let unfit = [
+        held((6, 0), None, true),
+        held((6, 4), Some("defense"), false),
+        held((0, 5), Some("cyclone"), true),
+    ];
     let defense = shield_defense();
 
     for left_hand in std::iter::once(None).chain(unfit.iter().map(|item| Some(worn(item)))) {
@@ -775,8 +819,14 @@ fn an_expiry_names_the_skills_that_ended() {
     cast(&mut world, &greater_defense(), (elf, elf), 40).expect("self");
     cast_at(&mut world, &greater_damage(), (elf, elf), 40, seconds(30)).expect("self");
 
-    assert_eq!(world.expire_buffs(elf, seconds(60)), [27]);
-    assert_eq!(world.expire_buffs(elf, seconds(90)), [28]);
+    assert_eq!(
+        world.expire_buffs(elf, seconds(60)),
+        [SkillKey("greater_defense".to_owned())]
+    );
+    assert_eq!(
+        world.expire_buffs(elf, seconds(90)),
+        [SkillKey("greater_damage".to_owned())]
+    );
 }
 
 #[test]

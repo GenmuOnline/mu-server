@@ -1,5 +1,8 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+use game::skills::SkillCatalog;
 
 use game::{Cell, Direction, Fact, GroundSighting, PlayerId, World};
 use protocol::profiles::WriteError;
@@ -45,6 +48,8 @@ pub(super) struct Deliveries<'a> {
     clients: &'a BTreeMap<PlayerId, Client>,
     ground_items: &'a BTreeMap<u128, [u8; 7]>,
     encoding: TextEncoding,
+    // Turns the skills of the facts into the client's numbers.
+    skills: Arc<SkillCatalog>,
     recipients: HashMap<PlayerId, Recipient<'a>>,
 }
 
@@ -53,11 +58,13 @@ impl<'a> Deliveries<'a> {
         clients: &'a BTreeMap<PlayerId, Client>,
         ground_items: &'a BTreeMap<u128, [u8; 7]>,
         encoding: TextEncoding,
+        skills: Arc<SkillCatalog>,
     ) -> Self {
         Self {
             clients,
             ground_items,
             encoding,
+            skills,
             recipients: HashMap::new(),
         }
     }
@@ -86,6 +93,7 @@ impl<'a> Deliveries<'a> {
         let clients = self.clients;
         let ground_items = self.ground_items;
         let encoding = self.encoding;
+        let skills = Arc::clone(&self.skills);
         let mut previous = None;
         for fact in facts {
             // A kill is resolved by the game; no client is told about that fact itself.
@@ -116,7 +124,7 @@ impl<'a> Deliveries<'a> {
                     .map(|client| recipient.appearance(client, player == to))
             };
             let deaths = fallen_in_view(&fact, clients);
-            let mut packets = profile::packets(fact, appearance, newcomer, world, encoding);
+            let mut packets = profile::packets(fact, appearance, newcomer, world, (encoding, &skills));
             packets.extend(deaths);
             if let (Some(movement), [Ok(packet)]) = (movement, packets.as_slice()) {
                 previous = Some((movement, packet.clone()));

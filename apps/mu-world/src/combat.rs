@@ -113,10 +113,6 @@ impl PlayerCombat {
         matches!(self.calling, Calling::Wizard | Calling::Gladiator).then(|| self.attributes.wizardry())
     }
 
-    pub(crate) fn is_magic_gladiator(&self) -> bool {
-        self.calling == Calling::Gladiator
-    }
-
     /// Keeps what a paid skill left; life follows its own path.
     pub(crate) fn spend(&mut self, paid: Vitals) {
         let mut vitals = self.vitals();
@@ -148,8 +144,11 @@ impl PlayerCombat {
         (self.skills.restore(saved.clone()) == Restored::Listed).then(|| skill_addition(&self.catalog, &saved))
     }
 
-    pub(crate) fn reload_skills(&mut self, saved: Vec<SkillPlace>) {
+    /// Whether the list the player sees changed.
+    pub(crate) fn reload_skills(&mut self, saved: Vec<SkillPlace>) -> bool {
+        let shown = self.skills.listed();
         self.skills.reload(saved);
+        self.skills.listed() != shown
     }
 
     /// Follows a change of equipment, given as key and level of each worn skill.

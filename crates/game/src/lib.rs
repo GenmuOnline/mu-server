@@ -12,6 +12,7 @@ mod dice;
 pub mod durability;
 pub mod engagement;
 mod experience;
+mod experience_proposal;
 mod ground;
 pub mod inventory;
 pub mod items;
@@ -31,7 +32,7 @@ pub use attack_reach::{AttackReachRules, WeaponReach};
 pub use attack_speed::{AttackBudget, AttackSpeedError, AttackSpeedMode, AttackSpeedRules, AttackVerdict};
 pub use attributes::{ClassCombat, CombatAttributes, CombatRules, CountedHands};
 pub use cell::{Cell, Direction};
-pub use combat::buffs::{Barrier, Buffs, CriticalIncrease, Fortitude, Growth, Halving, Raise, Support};
+pub use combat::buffs::{Barrier, Buffs, CriticalIncrease, Fortitude, Halving, Raise, Support};
 pub use combat::{
     Accuracy, Ailment, Ailments, AttackOutcome, Attacker, Boost, DamageError, DamageRange, DamageSource, Defender, Hit,
     Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, Wizardry, resolve_hit, roll_accuracy,
@@ -43,6 +44,7 @@ pub use death::{
 };
 pub use dice::Dice;
 pub use experience::experience_to_leave;
+pub use experience_proposal::{ExperienceProposal, ExperienceShare};
 pub use ground::GroundIndex;
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 pub use monster::{

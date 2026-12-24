@@ -10,6 +10,7 @@ use storage::{
 };
 use tracing::warn;
 
+use super::consume::teaches;
 use super::{Played, Playing, Presence, PresenceSession, ToWorld, database_deadline};
 use crate::character_inventory::{CharacterInventory, awaits, claim, granted_skills, wearer};
 use crate::profile::items::{Item, appearance_equipment, inventory_bytes, shown_equipment};
@@ -169,6 +170,18 @@ impl Presence {
             return Flow::Close(CloseReason::CannotSend);
         }
         reply(plan.response)
+    }
+
+    /// A busy inventory is settled by whoever holds it; only a lesson in doubt keeps the player out meanwhile.
+    pub(super) async fn inventory_fits_return(&self, played: &Played) -> bool {
+        match played.inventory.try_hold() {
+            Some(_hold) => self.reconcile_inventory(played).await.is_some(),
+            None => played
+                .inventory
+                .state
+                .lock()
+                .is_ok_and(|state| !state.pending.as_ref().is_some_and(teaches)),
+        }
     }
 
     pub(super) async fn reconcile_inventory(&self, played: &Played) -> Option<Resolution> {

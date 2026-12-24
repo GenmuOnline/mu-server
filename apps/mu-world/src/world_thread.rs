@@ -21,6 +21,7 @@ mod combat;
 mod consume;
 mod death;
 mod delivery;
+mod experience;
 mod ground;
 mod monster_strikes;
 mod monsters;
@@ -43,7 +44,9 @@ pub use combat::{EquipmentChange, Reentry};
 pub use consume::{ConsumeRequest, Readiness};
 pub use death::DamageOutcome;
 use delivery::Deliveries;
+pub(crate) use experience::{Experience, ExperienceStats};
 use game::recovery::Vitals;
+use game::skills::SkillCatalog;
 pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
@@ -270,6 +273,7 @@ pub struct WorldHandle {
     stopping: Arc<AtomicBool>,
     turns: Arc<AtomicU64>,
     completed: watch::Receiver<(Instant, Option<Duration>)>,
+    experience: watch::Receiver<ExperienceStats>,
     last_message: watch::Receiver<&'static str>,
     names: watch::Receiver<Vec<String>>,
     count: watch::Receiver<u32>,
@@ -513,6 +517,10 @@ impl WorldHandle {
         self.completed.borrow().1
     }
 
+    pub(crate) fn experience(&self) -> ExperienceStats {
+        *self.experience.borrow()
+    }
+
     pub(crate) fn last_message(&self) -> &'static str {
         *self.last_message.borrow()
     }
@@ -531,17 +539,24 @@ impl WorldHandle {
 
 /// A world without attack rules, which resolves no basic attack.
 pub fn spawn_world(world: World, limits: WorldLimits) -> std::io::Result<(WorldHandle, JoinHandle<()>)> {
-    spawn_world_with_shops(world, limits, BTreeMap::new(), SystemDice::from_system()?, None)
+    spawn_world_with(world, limits, SystemDice::from_system()?, Features::default())
 }
 
-pub(crate) fn spawn_world_with_shops(
+/// What a world may have besides its maps and players.
+#[derive(Default)]
+pub(crate) struct Features {
+    pub(crate) shops: BTreeMap<String, Arc<ShopSnapshot>>,
+    pub(crate) attacks: Option<AttackRules>,
+    pub(crate) experience: Option<Experience>,
+}
+
+pub(crate) fn spawn_world_with(
     world: World,
     limits: WorldLimits,
-    shops: BTreeMap<String, Arc<ShopSnapshot>>,
     dice: SystemDice,
-    attacks: Option<AttackRules>,
+    features: Features,
 ) -> std::io::Result<(WorldHandle, JoinHandle<()>)> {
-    let (handle, simulation, receiver) = simulation(world, limits, shops, dice, attacks);
+    let (handle, simulation, receiver) = simulation(world, limits, dice, features);
     let thread = thread::Builder::new()
         .name("mu-simulation".to_owned())
         .spawn(move || simulation.run(receiver))?;
@@ -551,9 +566,8 @@ pub(crate) fn spawn_world_with_shops(
 fn simulation(
     world: World,
     limits: WorldLimits,
-    shops: BTreeMap<String, Arc<ShopSnapshot>>,
     dice: SystemDice,
-    attacks: Option<AttackRules>,
+    features: Features,
 ) -> (WorldHandle, Simulation, mpsc::UnboundedReceiver<ToWorld>) {
     let (inbox, receiver) = mpsc::unbounded_channel();
     let (active_names, names) = watch::channel(Vec::new());
@@ -562,9 +576,11 @@ fn simulation(
     let turns = Arc::new(AtomicU64::new(0));
     let (completion, completed) = watch::channel((Instant::now(), None));
     let (handling, last_message) = watch::channel("startup");
+    let (experience_stats, experience) = watch::channel(ExperienceStats::default());
     let handle = WorldHandle {
         last_message,
         completed,
+        experience,
         inbox,
         movements: Arc::downgrade(&movements),
         stopping: Arc::default(),
@@ -580,9 +596,11 @@ fn simulation(
         world,
         dice,
         limits,
-        shops,
+        shops: features.shops,
         movements,
-        attacks: Attacks::new(attacks),
+        attacks: Attacks::new(features.attacks),
+        experience: features.experience,
+        experience_stats,
         clients: BTreeMap::new(),
         ground_items: BTreeMap::new(),
         ground_instances: BTreeMap::new(),
@@ -877,6 +895,15 @@ impl Connection {
     }
 }
 
+/// What the movements of one turn leave for after them.
+#[derive(Default)]
+struct Moved {
+    struck: Vec<(PlayerId, Struck)>,
+    closed_interactions: Vec<PlayerId>,
+    kills: Vec<game::Kill>,
+    paid: Vec<(PlayerId, Vitals)>,
+}
+
 struct Simulation {
     completion: watch::Sender<(Instant, Option<Duration>)>,
     handling: watch::Sender<&'static str>,
@@ -886,6 +913,8 @@ struct Simulation {
     shops: BTreeMap<String, Arc<ShopSnapshot>>,
     movements: Arc<MovementSlots>,
     attacks: Attacks,
+    experience: Option<Experience>,
+    experience_stats: watch::Sender<ExperienceStats>,
     clients: BTreeMap<PlayerId, Client>,
     ground_items: BTreeMap<u128, [u8; 7]>,
     ground_instances: BTreeMap<u128, ground::GroundInstance>,
@@ -1414,8 +1443,9 @@ impl Simulation {
 
     /// Like an attack, the target is bound on arrival.
     fn queue_cast(&mut self, request: CastRequest) {
-        let queued = QueuedCast::admit(&self.world, &request);
-        self.queue_movement(request.player, Movement::Cast(queued), Some(request.player_index));
+        let (player, index) = (request.player, request.player_index);
+        let queued = QueuedCast::admit(&self.world, request);
+        self.queue_movement(player, Movement::Cast(queued), Some(index));
     }
 
     fn enter(
@@ -1640,33 +1670,39 @@ impl Simulation {
                 self.trade_result(players, 3);
             }
         }
+        self.settle_experience();
         self.recover_players();
         self.respawn_due();
         self.wear_due_gear();
         let mut facts = Vec::new();
-        let mut closed_interactions = Vec::new();
         let mut lost_npcs = Vec::new();
         self.world.advance(self.now, &mut self.dice, &mut facts);
         collect_npc_losses(&facts, &mut lost_npcs);
         self.land_monster_blows(facts);
-        let moved = self.move_players(&mut lost_npcs);
+        let moved = self.play_movements(&mut lost_npcs);
         // Paid before the wear, which may announce the values again.
         self.keep_payments(moved.paid);
         self.wear_weapons(moved.struck);
-        closed_interactions.extend(moved.moved);
-        for player in closed_interactions {
+        for player in moved.closed_interactions {
             self.clear_npc_interaction(player);
         }
+        self.request_experience(moved.kills);
         self.forget_lost_npcs(lost_npcs);
         let finished = Instant::now();
         self.completion.send_replace((finished, Some(finished - started)));
+        self.publish_experience();
         self.turns.fetch_add(1, Ordering::Release);
     }
 
-    /// Resolves the queued movements of each player, as many as one turn allows.
-    fn move_players(&mut self, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> Moved {
+    /// Resolves the movements and attacks that each player may spend in this turn.
+    fn play_movements(&mut self, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> Moved {
         let mut moved = Moved::default();
-        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
+        let mut deliveries = Deliveries::new(
+            &self.clients,
+            &self.ground_items,
+            self.limits.text_encoding,
+            self.skills(),
+        );
         for (player, mut movements) in std::mem::take(&mut self.pending) {
             let count = movements.len().min(self.limits.messages_per_player_per_turn.get());
             self.movements.release(player, count);
@@ -1686,9 +1722,10 @@ impl Simulation {
                     paid: &mut paid,
                 };
                 moved
-                    .moved
+                    .closed_interactions
                     .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
                 moved.struck.extend(struck.map(|struck| (player, struck)));
+                moved.kills.extend(experience::kills_in(&facts));
                 collect_npc_losses(&facts, lost_npcs);
                 deliveries.queue(&self.world, facts, None);
                 paid.inspect(|&left| deliveries.push(player, mana_left(left)));
@@ -1708,6 +1745,15 @@ impl Simulation {
                 combat.spend(left);
             }
         }
+    }
+
+    /// Empty when nobody can fight, and then no skill is ever cast.
+    fn skills(&self) -> Arc<SkillCatalog> {
+        self.attacks
+            .rules
+            .as_ref()
+            .map(|rules| Arc::clone(&rules.skills))
+            .unwrap_or_default()
     }
 
     fn forget_lost_npcs(&mut self, lost_npcs: Vec<(PlayerId, Vec<u16>)>) {
@@ -1739,21 +1785,14 @@ impl Simulation {
     }
 
     fn send_facts(&self, facts: Vec<Fact>, newcomer: Option<PlayerId>) {
-        Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding).queue(
-            &self.world,
-            facts,
-            newcomer,
-        );
+        Deliveries::new(
+            &self.clients,
+            &self.ground_items,
+            self.limits.text_encoding,
+            self.skills(),
+        )
+        .queue(&self.world, facts, newcomer);
     }
-}
-
-/// What the movements of one turn leave to be done once their packets are queued.
-#[derive(Default)]
-struct Moved {
-    /// Players whose movement closes what they had open.
-    moved: Vec<PlayerId>,
-    struck: Vec<(PlayerId, Struck)>,
-    paid: Vec<(PlayerId, Vitals)>,
 }
 
 #[cfg(test)]

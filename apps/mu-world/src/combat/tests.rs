@@ -65,13 +65,13 @@ pub(super) fn with_maxima(life: f32, mana: f32, ag: u32) -> CombatAttributes {
 fn only_wizards_and_gladiators_have_a_magic_count() {
     let casts = |class: &str| {
         let combat = PlayerCombat::entering(knight(), 60.0, 7.0).of_class(class);
-        (combat.wizardry().is_some(), combat.is_magic_gladiator())
+        combat.wizardry().is_some()
     };
 
-    assert_eq!(casts("dark_wizard"), (true, false));
-    assert_eq!(casts("magic_gladiator"), (true, true));
+    assert!(casts("dark_wizard"));
+    assert!(casts("magic_gladiator"));
     for class in ["dark_knight", "fairy_elf", "dark_lord"] {
-        assert_eq!(casts(class), (false, false), "{class}");
+        assert!(!casts(class), "{class}");
     }
 }
 

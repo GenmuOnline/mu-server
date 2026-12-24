@@ -38,6 +38,14 @@ messages_per_player_per_turn = 20
 turn_milliseconds = 50
 trade_balance_max = 2000000000 # maximum carried Zen after a trade, at most 2000000000
 
+# Trial budget of scripts/monster_experience.luau in the generation, pending measurement.
+[limits.monster_experience]
+source_bytes = 65536
+memory_bytes = 4194304
+execution_milliseconds = 200    # trial value: 50 failed 37 of 2000 rule loads with 8 busy loops on 4 cores (worst 106 ms)
+queue_capacity = 256            # kills waiting for the worker; beyond this a kill gives no experience
+proposal_milliseconds = 200     # from the death until the kill is closed without experience
+
 [login]
 timeout_seconds = 30             # time from connecting to logging in
 attempts_per_connection = 3      # the next login request closes the connection

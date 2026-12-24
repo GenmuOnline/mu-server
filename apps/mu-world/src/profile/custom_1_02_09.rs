@@ -4,6 +4,7 @@ mod attack;
 pub mod items;
 pub(crate) mod skills;
 
+use game::skills::SkillCatalog;
 use game::{Cell, ClassKey, Direction, Fact, PlayerId, Sighting, World};
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::MAX_CHARACTER_NAME_BYTES;
@@ -44,7 +45,7 @@ pub(crate) fn packets(
     appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
     newcomer: Option<PlayerId>,
     world: &World,
-    encoding: TextEncoding,
+    (encoding, skills): (TextEncoding, &SkillCatalog),
 ) -> Vec<Result<Packet, WriteError>> {
     match fact {
         Fact::GroundAppeared { .. }
@@ -58,7 +59,7 @@ pub(crate) fn packets(
         | Fact::MonstersDisappeared { .. }
         | Fact::MonsterWalking { .. }
         | Fact::NpcRangeLost { .. } => Vec::new(),
-        Fact::SkillCast { .. } => skills::skill_shown(&fact, appearance),
+        Fact::SkillCast { .. } => skills::skill_shown(&fact, skills, appearance),
         Fact::Attacked { .. }
         | Fact::AttackResult { .. }
         | Fact::MonsterAttacked { .. }

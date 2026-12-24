@@ -1,109 +1,83 @@
 //! Support skills: the numbers a catalog gives them and what they are worth.
 
 use std::mem::discriminant;
-use std::num::NonZeroU16;
 use std::time::Duration;
 
 use crate::attributes::truncate_to_u32;
 use crate::inventory::equipment::EquipmentItem;
 use crate::items::{OptionKind, Requirements};
 use crate::recovery::Amount;
+use crate::skills::{Quantity, SkillKey};
 use crate::{ClassKey, CombatAttributes};
-
-/// A value that grows with the level of the skill and the energy of the caster.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Growth {
-    /// Added once for the skill, and once more for each of its levels.
-    pub per_level: u16,
-    /// Energy of the caster per extra point.
-    pub energy_divisor: NonZeroU16,
-}
 
 /// A rise of an attribute for a while.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Raise {
     /// Points it adds.
-    pub growth: Growth,
-    /// How long it lasts.
-    pub lasting: Duration,
+    pub amount: Quantity,
+    /// Seconds it lasts.
+    pub seconds: Quantity,
     /// Percentage of the points some receiver classes get; the rest get them whole.
     pub class_percents: Vec<(ClassKey, u16)>,
 }
 
-/// A rise of the maximum life that grows with the vitality and energy of the caster.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A rise of the maximum life.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fortitude {
-    /// Percentage of the receiver's maximum life before any share.
-    pub base_percent: u16,
-    /// Vitality of the caster per extra percent.
-    pub vitality_divisor: NonZeroU16,
-    /// Energy of the caster per extra percent.
-    pub energy_divisor: NonZeroU16,
-    /// Duration before the energy share.
-    pub base_seconds: u16,
-    /// Energy of the caster per extra second.
-    pub seconds_energy_divisor: NonZeroU16,
+    /// Percentage of the receiver's maximum life.
+    pub percent: Quantity,
+    /// Seconds it lasts.
+    pub seconds: Quantity,
 }
 
 /// A shield of mana: it takes a share of every blow while the holder can pay for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Barrier {
-    /// Percentage removed before any share.
-    pub base_percent: u16,
-    /// Agility of the caster per extra percent.
-    pub agility_divisor: NonZeroU16,
-    /// Energy of the caster per extra percent.
-    pub energy_divisor: NonZeroU16,
-    /// Duration before the energy share.
-    pub base_seconds: u16,
-    /// Energy of the caster per extra second.
-    pub seconds_energy_divisor: NonZeroU16,
+    /// Percentage of each blow it removes.
+    pub percent: Quantity,
     /// Percentage of the current mana that each blow costs.
     pub mana_cost_percent: u16,
+    /// Seconds it lasts.
+    pub seconds: Quantity,
 }
 
-/// A guard that keeps only a percentage of the damage received.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A guard behind the piece that gives the skill, which takes a share of every blow.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Halving {
-    /// Percentage of the damage that gets through.
-    pub damage_percent: u16,
-    /// How long it lasts.
-    pub lasting: Duration,
-    /// Item group of shields.
-    pub shield_group: u8,
-    /// Lowest item number of that group that can guard.
-    pub lowest_shield_number: u8,
+    /// Percentage of each blow it removes.
+    pub percent: Quantity,
+    /// Seconds it lasts.
+    pub seconds: Quantity,
 }
 
 impl Halving {
-    /// Whether what the left hand holds is a shield with its skill that can guard.
-    pub(crate) fn admits(self, left_hand: Option<EquipmentItem<'_>>) -> bool {
+    /// Whether what the left hand holds gives this skill and has its option.
+    pub(crate) fn admits(left_hand: Option<EquipmentItem<'_>>, skill: &SkillKey) -> bool {
         left_hand.is_some_and(|item| {
-            let client = item.definition.client;
             let skilled = item
                 .instance
                 .options
                 .get(&OptionKind::Skill)
                 .is_some_and(|&grade| grade != 0);
-            skilled && client.group == self.shield_group && client.number >= self.lowest_shield_number
+            skilled && item.definition.granted_skill() == Some(skill)
         })
     }
 }
 
 /// A rise of the top damage of the left hand.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CriticalIncrease {
     /// Percentage of the left hand's maximum damage that results.
-    pub left_max_percent: u16,
-    /// How long it lasts.
-    pub lasting: Duration,
+    pub percent: Quantity,
+    /// Seconds it lasts.
+    pub seconds: Quantity,
 }
 
 /// What a support skill does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Support {
     /// Gives back life at once.
-    Heal(Growth),
+    Heal(Quantity),
     /// Raises the defense, truncating the energy share.
     RaiseDefense(Raise),
     /// Adds damage after defense, keeping the fraction of the energy share to the end.
@@ -140,9 +114,9 @@ pub(crate) enum Buff {
     LeftMaximum(u32),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Running {
-    skill: u8,
+    skill: SkillKey,
     buff: Buff,
     until: Duration,
 }
@@ -155,7 +129,7 @@ pub struct Buffs {
 
 impl Buffs {
     /// Puts a buff that replaces any of its kind, with a new deadline.
-    pub(crate) fn put(&mut self, skill: u8, buff: Buff, until: Duration) {
+    pub(crate) fn put(&mut self, skill: SkillKey, buff: Buff, until: Duration) {
         self.running
             .retain(|running| discriminant(&running.buff) != discriminant(&buff));
         self.running.push(Running { skill, buff, until });
@@ -167,9 +141,9 @@ impl Buffs {
     }
 
     /// Drops what is over at `now` and returns the skills that ended.
-    pub(crate) fn expire(&mut self, now: Duration) -> Vec<u8> {
+    pub(crate) fn expire(&mut self, now: Duration) -> Vec<SkillKey> {
         let ended = self.running.iter().filter(|running| running.until <= now);
-        let ended = ended.map(|running| running.skill).collect();
+        let ended = ended.map(|running| running.skill.clone()).collect();
         self.running.retain(|running| now < running.until);
         ended
     }
@@ -203,30 +177,6 @@ impl Buffs {
     }
 }
 
-// The original uses level 0 for anything past the highest skill level.
-const HIGHEST_SKILL_LEVEL: u8 = 7;
-
-impl Growth {
-    fn base(self, skill_level: u8) -> u32 {
-        let level = if skill_level > HIGHEST_SKILL_LEVEL {
-            0
-        } else {
-            skill_level
-        };
-        u32::from(self.per_level) * (u32::from(level) + 1)
-    }
-
-    /// The value keeping the fraction of the energy share, as a fraction of `energy_divisor`.
-    fn parts(self, stats: Requirements, skill_level: u8) -> u64 {
-        u64::from(self.base(skill_level)) * u64::from(self.energy_divisor.get()) + u64::from(stats.energy)
-    }
-
-    /// The value with the energy share truncated before anything else.
-    pub(crate) fn truncated(self, stats: Requirements, skill_level: u8) -> u32 {
-        self.base(skill_level) + u32::from(stats.energy / self.energy_divisor)
-    }
-}
-
 impl Raise {
     fn percent_for(&self, class: &ClassKey) -> u64 {
         let listed = self.class_percents.iter().find(|(listed, _)| listed == class);
@@ -234,15 +184,46 @@ impl Raise {
     }
 
     /// Defense points for a receiver of this class.
-    pub(crate) fn defense(&self, stats: Requirements, skill_level: u8, receiver: &ClassKey) -> u32 {
-        let points = u64::from(self.growth.truncated(stats, skill_level));
+    pub(crate) fn defense(&self, caster: &CasterStats<'_>, receiver: &ClassKey) -> u32 {
+        let points = u64::from(caster.value(&self.amount));
         whole(points * self.percent_for(receiver) / 100)
     }
 
-    /// Damage points for a receiver of this class, truncated only once.
-    pub(crate) fn damage(&self, stats: Requirements, skill_level: u8, receiver: &ClassKey) -> u32 {
-        let parts = self.growth.parts(stats, skill_level) * self.percent_for(receiver);
-        whole(parts / (u64::from(self.growth.energy_divisor.get()) * 100))
+    /// Damage points for a receiver of this class, keeping the energy fraction to the end.
+    pub(crate) fn damage(&self, caster: &CasterStats<'_>, receiver: &ClassKey) -> u32 {
+        let energy = u64::from(caster.stats.energy);
+        let (divisor, fraction) = match self.amount.terms_for(caster.class).energy_divisor {
+            Some(divisor) => (u64::from(divisor.get()), energy % u64::from(divisor.get())),
+            None => (1, 0),
+        };
+        let parts = (u64::from(caster.value(&self.amount)) * divisor + fraction) * self.percent_for(receiver);
+        whole(parts / (divisor * 100))
+    }
+}
+
+// The original uses level 0 for anything past the highest skill level.
+const HIGHEST_SKILL_LEVEL: u8 = 7;
+
+/// What the quantities of a support read from whoever casts it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CasterStats<'a> {
+    pub(crate) class: &'a ClassKey,
+    pub(crate) stats: Requirements,
+    pub(crate) skill_level: u8,
+}
+
+impl CasterStats<'_> {
+    pub(crate) fn value(&self, quantity: &Quantity) -> u32 {
+        let level = if self.skill_level > HIGHEST_SKILL_LEVEL {
+            0
+        } else {
+            self.skill_level
+        };
+        quantity.value(self.class, self.stats, level)
+    }
+
+    pub(crate) fn lasting(&self, seconds: &Quantity) -> Duration {
+        Duration::from_secs(self.value(seconds).into())
     }
 }
 
@@ -259,17 +240,8 @@ fn raised_life(maximum: f32, points: u32) -> f32 {
 
 impl Fortitude {
     /// Life added to a maximum, fixed at the moment of the cast.
-    pub(crate) fn points(self, stats: Requirements, maximum: f32) -> u32 {
-        let percent = u32::from(self.base_percent)
-            + u32::from(stats.vitality / self.vitality_divisor)
-            + u32::from(stats.energy / self.energy_divisor);
-        truncate_to_u32(f64::from(maximum) * f64::from(percent) / 100.0)
-    }
-
-    /// How long it lasts on a caster without a party.
-    pub(crate) fn lasting(self, stats: Requirements) -> Duration {
-        let seconds = u64::from(self.base_seconds) + u64::from(stats.energy / self.seconds_energy_divisor);
-        Duration::from_secs(seconds)
+    pub(crate) fn points(&self, caster: &CasterStats<'_>, maximum: f32) -> u32 {
+        truncate_to_u32(f64::from(maximum) * f64::from(caster.value(&self.percent)) / 100.0)
     }
 }
 
@@ -287,20 +259,11 @@ fn through_barrier((damage, mana): (u32, Amount), reduction: u32, mana_cost: u32
 
 impl Barrier {
     /// What the barrier takes, as fixed at the moment of the cast.
-    pub(crate) fn buff(self, stats: Requirements) -> Buff {
-        let reduction = u32::from(self.base_percent)
-            + u32::from(stats.agility / self.agility_divisor)
-            + u32::from(stats.energy / self.energy_divisor);
+    pub(crate) fn buff(&self, caster: &CasterStats<'_>) -> Buff {
         Buff::Barrier {
-            reduction,
+            reduction: caster.value(&self.percent),
             mana_cost: self.mana_cost_percent.into(),
         }
-    }
-
-    /// How long it lasts.
-    pub(crate) fn lasting(self, stats: Requirements) -> Duration {
-        let seconds = u64::from(self.base_seconds) + u64::from(stats.energy / self.seconds_energy_divisor);
-        Duration::from_secs(seconds)
     }
 }
 

@@ -10,9 +10,10 @@ use tokio::time::{Instant, MissedTickBehavior, interval};
 
 use crate::config::Config;
 use crate::dice::SystemDice;
+use crate::monster_experience::MonsterExperienceRule;
 use crate::profile::items::{Item, inventory_bytes};
 use crate::world_thread::shop::ShopSnapshot;
-use crate::world_thread::{AttackRules, ToWorld, WorldHandle, WorldLimits, spawn_world_with_shops};
+use crate::world_thread::{AttackRules, Experience, Features, ToWorld, WorldHandle, WorldLimits, spawn_world_with};
 use protocol::profiles::custom_1_02_09::game::{ContainerItems, ContainerItemsItem};
 
 pub(super) struct Simulation {
@@ -22,7 +23,11 @@ pub(super) struct Simulation {
 }
 
 impl Simulation {
-    pub fn start(config: &Config, generation: &mut Generation) -> std::io::Result<Self> {
+    pub fn start(
+        config: &Config,
+        generation: &mut Generation,
+        rule: Arc<MonsterExperienceRule>,
+    ) -> std::io::Result<Self> {
         let mut dice = SystemDice::from_system()?;
         let world = populated_world(config, generation, &mut dice)?;
         let limits = WorldLimits {
@@ -33,7 +38,14 @@ impl Simulation {
         };
         let shops = shop_packets(generation)?;
         let attacks = attack_rules(generation);
-        let (handle, thread) = spawn_world_with_shops(world, limits, shops, dice, attacks)?;
+        let experience_dice = Box::new(SystemDice::from_system()?);
+        let experience = Experience::start(rule, &config.limits.monster_experience, experience_dice)?;
+        let features = Features {
+            shops,
+            attacks,
+            experience: Some(experience),
+        };
+        let (handle, thread) = spawn_world_with(world, limits, dice, features)?;
         let turn_milliseconds = config.limits.turn_milliseconds.get();
         let every = Duration::from_millis(turn_milliseconds);
         let watchdog_seconds = config.supervision.watchdog_seconds.get();
@@ -174,7 +186,8 @@ mod tests {
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mu-world.example.toml");
         let config = config::load(&file).expect("the example configuration should load");
         let mut generation = config.load_generation().expect("the example generation should load");
-        let simulation = Simulation::start(&config, &mut generation).expect("the simulation should start");
+        let rules = crate::session::GameServices::prepare_rules(&config, &generation).expect("the rules load");
+        let simulation = Simulation::start(&config, &mut generation, rules.experience_rule()).expect("starts");
         let mut count = simulation.handle.subscribe_player_count();
         drop(simulation);
         let closed = tokio::time::timeout(Duration::from_secs(2), count.changed()).await;
