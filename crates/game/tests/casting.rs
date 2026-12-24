@@ -35,6 +35,7 @@ const DEFENSE: u8 = 18;
 const RAGEFUL_BLOW: u8 = 42;
 const POISON: u8 = 1;
 const ICE: u8 = 7;
+const BOW_SHOT: u8 = 24;
 
 /// Rolls in order, each with the number of sides the game is expected to ask for.
 struct Scripted(VecDeque<(u32, u32)>);
@@ -149,6 +150,13 @@ fn catalog() -> SkillCatalog {
         weapon_skill("death_stab", DEATH_STAB, 230, [10, 10], [15, 12]),
         only_for("dark_knight", false, DEFENSE),
         only_for("dark_wizard", true, RAGEFUL_BLOW),
+        SkillKind {
+            damage: SkillDamage::Bow {
+                percent: 100,
+                element: None,
+            },
+            ..kind("bow_shot", BOW_SHOT, 0, [5, 0], SkillTarget::Enemy)
+        },
     ] {
         catalog.insert(skill).expect("distinct skills");
     }
@@ -177,6 +185,7 @@ fn book() -> SkillBook {
             DEATH_STAB,
             DEFENSE,
             RAGEFUL_BLOW,
+            BOW_SHOT,
         ]
         .map(skill_key),
     );
@@ -189,6 +198,7 @@ fn book() -> SkillBook {
         (4, DEATH_STAB),
         (5, DEFENSE),
         (6, RAGEFUL_BLOW),
+        (7, BOW_SHOT),
     ] {
         let place = SkillPlace {
             position,
@@ -534,6 +544,12 @@ fn a_skill_the_player_does_not_hold_is_refused() {
 fn an_area_skill_cannot_be_cast_on_one_target() {
     let mut duel = Duel::beside();
     assert_eq!(duel.refused(TWISTING_SLASH, Pace::OnTime), CastRefusal::NotTargeted);
+}
+
+#[test]
+fn a_bow_skill_is_never_struck_with_the_hands() {
+    let mut duel = Duel::beside();
+    assert_eq!(duel.refused(BOW_SHOT, Pace::OnTime), CastRefusal::NotTargeted);
 }
 
 #[test]

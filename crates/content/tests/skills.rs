@@ -593,6 +593,75 @@ fn a_percentage_cannot_change_for_an_unknown_class() {
     );
 }
 
+const LUNGE_PERCENT: &str =
+    "percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { energy_divisor = 30 } } }";
+
+/// The message of loading season 1 with the percentage of the first weapon skill written this way.
+fn error_with_percent(percent: &str) -> io::Result<String> {
+    error_after("skills.toml", |text| text.replacen(LUNGE_PERCENT, percent, 1))
+}
+
+#[test]
+fn a_loose_number_is_the_base_of_a_percentage() {
+    let directory = changed("skills.toml", |text| text.replace(LUNGE_PERCENT, "percent = 180")).unwrap();
+
+    let season = load_for_database(directory.path(), "repack-1.02i", None, None).unwrap();
+
+    assert_eq!(weapon_skill(&season, "lunge").1, [180, 180]);
+}
+
+#[test]
+fn a_percentage_that_does_not_fit_its_number_is_rejected_with_its_line() {
+    for percent in ["percent = -1", "percent = 65536"] {
+        let error = error_with_percent(percent).unwrap();
+        assert!(
+            error.contains("skills.toml:") && error.contains("u16"),
+            "{percent}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_percentage_with_an_unknown_term_is_rejected() {
+    let error = error_with_percent("percent = { base = 200, luck_divisor = 10 }").unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("luck_divisor"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_percentage_that_adds_nothing_is_rejected_with_its_line() {
+    for percent in [
+        "percent = 0",
+        "percent = {}",
+        "percent = { base = 0 }",
+        "percent = { by_class = { magic_gladiator = { base = 200 } } }",
+    ] {
+        let error = error_with_percent(percent).unwrap();
+        assert!(
+            error.contains("skills.toml:") && error.contains("percent adds nothing"),
+            "{percent}: {error}"
+        );
+    }
+}
+
+// Casting spends no arrow yet, so the one target of a bow skill cannot be served.
+#[test]
+fn a_bow_skill_cannot_take_a_single_target() {
+    let error = error_after("skills.toml", |text| {
+        text.replace(
+            "target = { kind = \"listed\", radius = 8 }",
+            "target = { kind = \"enemy\" }",
+        )
+    })
+    .unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("triple_shot") && error.contains("bow"),
+        "{error}"
+    );
+}
+
 #[test]
 fn a_percentage_cannot_be_divided_by_zero_energy() {
     let error = error_after("skills.toml", |text| {

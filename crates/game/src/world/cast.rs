@@ -144,7 +144,7 @@ impl World {
             .map(|player| &player.class)
             .filter(|class| skill.allows(class))
             .ok_or(CastRefusal::WrongClass)?;
-        let force = caster.force(skill, class);
+        let force = caster.force(skill, class)?;
         caster.attacker.check_skill(force).map_err(AttackRefusal::from)?;
         let reach = skill.range.saturating_mul(TENTHS_PER_CELL);
         map.check_aim(number == at, cast.player, aim, reach)?;
@@ -179,18 +179,17 @@ impl World {
 
 impl<'a> Caster<'a> {
     /// A weapon skill hits with the hands whatever the class; a magic one uses the magic count if there is one.
-    fn force(&self, skill: &SkillKind, class: &ClassKey) -> SkillForce {
-        match &skill.damage {
+    fn force(&self, skill: &SkillKind, class: &ClassKey) -> Result<SkillForce, CastRefusal> {
+        Ok(match &skill.damage {
             SkillDamage::Weapon { percent, .. } => SkillForce::Hands {
                 percent: percent.of(class, self.energy),
             },
-            &SkillDamage::Bow { percent, .. } => SkillForce::Hands {
-                percent: percent.into(),
-            },
+            // No cast spends an arrow yet.
+            SkillDamage::Bow { .. } => return Err(CastRefusal::NotTargeted),
             &SkillDamage::Magic { base, .. } => self.wizardry.map_or(SkillForce::Hands { percent: 100 }, |wizardry| {
                 SkillForce::Magic(wizardry.skill_damage(base), wizardry.bonus)
             }),
-        }
+        })
     }
 
     fn targeted(&self, number: u8) -> Result<&'a SkillKind, CastRefusal> {
