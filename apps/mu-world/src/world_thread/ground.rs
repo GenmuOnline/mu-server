@@ -6,6 +6,7 @@ use game::{
     Cell, Fact, GroundClaim, GroundDropReservation, GroundIdentity, GroundPickupReservation, LootRefusal, MapNumber,
     PlacedLoot, PlayerId,
 };
+use protocol::Packet;
 use runtime::Outbox;
 use tokio::sync::oneshot;
 
@@ -142,8 +143,8 @@ pub enum GroundCommand {
     FinishPickUp {
         reservation: GroundPickupReservation,
         committed: bool,
-        /// The carried Zen to show the player on the connection that asked for the pickup.
-        balance: Option<(PlayerId, Outbox, u32)>,
+        /// The success to queue for the player on the connection that asked for the pickup.
+        notice: Option<(PlayerId, Outbox, Packet)>,
         reply: oneshot::Sender<bool>,
     },
 }
@@ -199,14 +200,24 @@ impl WorldHandle {
 
     pub async fn reserve_ground_pickup(&self, player: PlayerId, index: u16, key: u16) -> Option<GroundPickupLease> {
         let (reply, received) = oneshot::channel();
+        self.queue_ground_pickup(player, index, key, reply).ok()?;
+        received.await.ok()
+    }
+
+    /// Asks without waiting, so the pile is named before the caller can fall behind.
+    pub(crate) fn queue_ground_pickup(
+        &self,
+        player: PlayerId,
+        index: u16,
+        key: u16,
+        reply: oneshot::Sender<GroundPickupLease>,
+    ) -> Result<(), WorldGone> {
         self.send(ToWorld::Ground(GroundCommand::PickUp {
             player,
             index,
             key,
             reply,
         }))
-        .ok()?;
-        received.await.ok()
     }
 
     pub fn release_ground_movement(&self, player: PlayerId, ticket: u64) -> Result<(), WorldGone> {
@@ -236,19 +247,19 @@ impl WorldHandle {
         self.finish_ground_pickup_showing(reservation, committed, None).await
     }
 
-    /// Queues the balance before answering, so it cannot overtake a later one.
+    /// Queues the notice before answering, so no later change of the inventory can overtake it.
     pub(crate) async fn finish_ground_pickup_showing(
         &self,
         reservation: GroundPickupReservation,
         committed: bool,
-        balance: Option<(PlayerId, Outbox, u32)>,
+        notice: Option<(PlayerId, Outbox, Packet)>,
     ) -> bool {
         let (reply, received) = oneshot::channel();
         if self
             .send(ToWorld::Ground(GroundCommand::FinishPickUp {
                 reservation,
                 committed,
-                balance,
+                notice,
                 reply,
             }))
             .is_err()
@@ -299,10 +310,10 @@ impl Simulation {
             GroundCommand::FinishPickUp {
                 reservation,
                 committed,
-                balance,
+                notice,
                 reply,
             } => {
-                let _ = reply.send(self.finish_pickup(reservation, committed, balance));
+                let _ = reply.send(self.finish_pickup(reservation, committed, notice));
             }
         }
     }
@@ -499,7 +510,7 @@ impl Simulation {
         &mut self,
         reservation: GroundPickupReservation,
         committed: bool,
-        balance: Option<(PlayerId, Outbox, u32)>,
+        notice: Option<(PlayerId, Outbox, Packet)>,
     ) -> bool {
         let mut facts = Vec::new();
         if !self.world.finish_ground_pickup(reservation, committed, &mut facts) {
@@ -514,11 +525,13 @@ impl Simulation {
         }
         self.send_facts(facts, None);
         // Never to another player, nor to a connection that replaced the one that asked.
-        if let Some((player, asked, zen)) = balance
+        if committed
+            && let Some((player, asked, packet)) = notice
             && let Some(connection) = self.clients.get(&player).and_then(Client::connection)
             && connection.outbox.same_connection(&asked)
         {
-            self.show_zen(player, zen);
+            // A full or closed outbox ends its own connection.
+            let _ = connection.outbox.push(packet);
         }
         true
     }

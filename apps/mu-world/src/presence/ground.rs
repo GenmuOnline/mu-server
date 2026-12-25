@@ -2,14 +2,14 @@ use std::sync::Arc;
 
 use game::inventory::{CharacterSlot, Grid, Size};
 use game::items::ItemInstance;
-use game::{Cell, MapNumber};
+use game::{Cell, MapNumber, PlayerId};
 use protocol::profiles::custom_1_02_09::game::{DropItem, DropItemResult, PickUpItem, PickUpResult};
 use runtime::{CloseReason, Flow, Outbox};
 use storage::{
     GroundItem, GroundLocation, GroundOperation, GroundReconciliation, GroundTransfer, InventoryOutcome,
     InventoryParticipant, ItemId, ItemPosition, ItemSlot, OperationId, StoredItem,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{MutexGuard, oneshot};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
@@ -139,23 +139,15 @@ impl PresenceSession {
 
     async fn ground_request(&self, request: Request, index: u16, open: bool) -> Flow {
         let wait = self.presence.0.limits.database_timeout;
-        let Ok(playing) = tokio::time::timeout(wait, self.link.playing.lock()).await else {
-            return Flow::Ignore;
+        let (playing, played) = match self.admit_ground(&request, open).await {
+            Ok(admitted) => admitted,
+            Err(flow) => return flow,
         };
-        let Some(Playing::Active(played)) = playing.as_ref() else {
-            return Flow::Close(CloseReason::Refused);
-        };
-        let played = played.clone();
-        match mark_pending(&played, open, request.kind()) {
-            GroundStart::Started => {}
-            GroundStart::Pending => return Flow::Ignore,
-            GroundStart::Refused => return request.refused(),
-            GroundStart::Unavailable => return Flow::Close(CloseReason::Refused),
-        }
         let presence = self.presence.clone();
         let token = self.token;
         let (reply, result) = oneshot::channel();
         let (released, movement_released) = oneshot::channel();
+        let (reserving, reserved) = oneshot::channel();
         let cancel = CancellationToken::new();
         let link = self.link.clone();
         let work_request = request.clone();
@@ -168,7 +160,9 @@ impl PresenceSession {
             released,
         };
         let task = self.presence.0.jobs.spawn(async move {
-            let flow = presence.run_ground(&work_played, &work_request, attempt).await;
+            let flow = presence
+                .run_ground(&work_played, &work_request, attempt, reserved)
+                .await;
             // Freed before anyone waits to hear: an exit holds `playing` while it settles deaths.
             clear_pending(&work_played);
             if let Err(flow) = reply.send(flow) {
@@ -179,6 +173,7 @@ impl PresenceSession {
             clear_pending(&played);
             return request.refused();
         }
+        self.queue_pickup(&request, played.player, index, reserving);
         drop(playing);
         match tokio::time::timeout(wait, result).await {
             Ok(Ok(flow)) => flow,
@@ -187,6 +182,45 @@ impl PresenceSession {
                 let _ = tokio::time::timeout(wait, movement_released).await;
                 Flow::Reply(Vec::new())
             }
+        }
+    }
+
+    /// Locks the character and marks the floor request as the one in progress.
+    async fn admit_ground(
+        &self,
+        request: &Request,
+        open: bool,
+    ) -> Result<(MutexGuard<'_, Option<Playing>>, Arc<Played>), Flow> {
+        let playing = match request {
+            // A pickup names a key that another pile may take over, so it never waits its turn.
+            Request::PickUp(_) => self.link.playing.try_lock().map_err(|_| request.refused())?,
+            Request::Drop(_) => {
+                let wait = self.presence.0.limits.database_timeout;
+                let locked = tokio::time::timeout(wait, self.link.playing.lock()).await;
+                locked.map_err(|_| Flow::Ignore)?
+            }
+        };
+        let Some(Playing::Active(played)) = playing.as_ref() else {
+            return Err(Flow::Close(CloseReason::Refused));
+        };
+        let played = played.clone();
+        match mark_pending(&played, open, request.kind()) {
+            GroundStart::Started => Ok((playing, played)),
+            GroundStart::Pending => Err(Flow::Ignore),
+            GroundStart::Refused => Err(request.refused()),
+            GroundStart::Unavailable => Err(Flow::Close(CloseReason::Refused)),
+        }
+    }
+
+    // Sent before this task can yield: a job scheduled late would find the key on another pile.
+    fn queue_pickup(&self, request: &Request, player: PlayerId, index: u16, reply: oneshot::Sender<GroundPickupLease>) {
+        if let Request::PickUp(pickup) = request {
+            // A stopped world drops the sender, which the job reads as a refusal.
+            let _ = self
+                .presence
+                .0
+                .world
+                .queue_ground_pickup(player, index, pickup.index, reply);
         }
     }
 }
@@ -244,10 +278,16 @@ async fn deliver_late(link: &Link, played: &Played, flow: Flow) {
 }
 
 impl Presence {
-    async fn run_ground(&self, played: &Played, request: &Request, attempt: GroundAttempt) -> Flow {
+    async fn run_ground(
+        &self,
+        played: &Played,
+        request: &Request,
+        attempt: GroundAttempt,
+        reserved: oneshot::Receiver<GroundPickupLease>,
+    ) -> Flow {
         match request {
             Request::Drop(wanted) => self.run_drop(played, request, wanted, attempt).await,
-            Request::PickUp(pickup) => self.run_pickup(played, request, pickup.index, attempt).await,
+            Request::PickUp(_) => self.run_pickup(played, request, attempt, reserved).await,
         }
     }
 
@@ -262,10 +302,15 @@ impl Presence {
         self.transfer_ground(played, request, pending, attempt).await
     }
 
-    // The pile is reserved before any database wait: once it expires, another one may take its key.
-    async fn run_pickup(&self, played: &Played, request: &Request, key: u16, attempt: GroundAttempt) -> Flow {
-        let reserved = self.0.world.reserve_ground_pickup(played.player, attempt.index, key);
-        let Some(lease) = reserved.await else {
+    // The answer is always read, even once cancelled: a lease dropped unread would never be given back.
+    async fn run_pickup(
+        &self,
+        played: &Played,
+        request: &Request,
+        attempt: GroundAttempt,
+        reserved: oneshot::Receiver<GroundPickupLease>,
+    ) -> Flow {
+        let Ok(lease) = reserved.await else {
             let _ = attempt.released.send(());
             return request.refused();
         };

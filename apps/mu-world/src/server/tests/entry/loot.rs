@@ -8,7 +8,7 @@ use game::items::{ItemInstance, ItemKey, OptionKind};
 use game::{Cell, MapNumber, PlacedLoot, PlayerId};
 use protocol::Packet;
 use sqlx::PgPool;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 use super::super::Config;
 use super::reentry::select_knight;
@@ -365,6 +365,64 @@ async fn a_delayed_pickup_never_takes_what_later_uses_its_key(pool: PgPool) -> T
 }
 
 #[sqlx::test]
+async fn a_pickup_is_refused_at_once_while_the_character_is_busy(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    let pile = world.zen(10, 0, 30).await?;
+    let (ready, held) = oneshot::channel();
+    let (release, released) = oneshot::channel();
+    let presence = world.server.presence.clone();
+    let busy = tokio::spawn(async move { presence.pause_active_character_for_test(ready, released).await });
+    held.await?;
+
+    // A request left waiting would name a key that another pile may hold by the time it goes on.
+    assert_eq!(world.pick_up(pile).await?, REFUSED);
+
+    release.send(()).map_err(|()| "the character was let go early")?;
+    busy.await?;
+    world.pick_up(pile).await?;
+    assert_eq!(zen(&pool, "Knight").await?, 10);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_late_pickup_is_shown_before_a_death_takes_the_item(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.database.acquire_seconds = std::num::NonZeroU64::MIN;
+    let mut world = TestWorld::start_with(&pool, config, 0).await?;
+    let loot = world.kris(None).await?;
+    delay_inventory_commits(&pool).await?;
+    let (lock, blocker) = hold_advisory_lock_seven(&pool).await?;
+    send(&mut world.knight, request(loot)?).await;
+    wait_for_a_second_waiter(&pool, blocker).await?;
+
+    // Whatever still has to go through the session waits until the character is let go.
+    let (ready, held) = oneshot::channel();
+    let (release, released) = oneshot::channel();
+    let presence = world.server.presence.clone();
+    let busy = tokio::spawn(async move { presence.pause_active_character_for_test(ready, released).await });
+    held.await?;
+    lock.commit().await?;
+    let shown = receive_code(&mut world.knight, PICK_UP).await;
+    assert_eq!(shown.as_bytes()[..4], [0xc3, 11, 0x22, 12]);
+    assert_eq!(shown.as_bytes()[4..], KRIS);
+    release.send(()).map_err(|()| "the character was let go early")?;
+    busy.await?;
+
+    // The pickup may still be freeing the inventory, and a death asks again until it does.
+    tokio::time::timeout(WAIT, async {
+        while !world.server.presence.drop_death_item_for_test(MapNumber(0), PILE).await {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    let lost = receive_code(&mut world.knight, 0x28).await;
+    assert_eq!(lost.as_bytes(), [0xc1, 5, 0x28, 12, 1]);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
 async fn a_pile_credited_without_a_receipt_is_not_paid_again(pool: PgPool) -> TestResult {
     let mut config = example()?;
     config.database.acquire_seconds = std::num::NonZeroU64::MIN;
@@ -431,13 +489,28 @@ async fn a_pickup_by_a_deleted_character_leaves_the_pile_for_others(pool: PgPool
 
 /// The pickup commits once advisory lock 7 is free, with its receipt already gone.
 async fn purge_the_zen_receipt_at_commit(pool: &PgPool) -> Result<(), sqlx::Error> {
+    delay_inventory_commits(pool).await?;
     sqlx::raw_sql(
         "CREATE FUNCTION purge_zen_receipt() RETURNS trigger LANGUAGE plpgsql AS
-             $$ BEGIN PERFORM set_config('lock_timeout', '0', true); PERFORM pg_advisory_xact_lock(7);
-                DELETE FROM applied_operations WHERE id = NEW.id; RETURN NEW; END $$;
+             $$ BEGIN DELETE FROM applied_operations WHERE id = NEW.id; RETURN NEW; END $$;
          CREATE CONSTRAINT TRIGGER purge_zen_receipt AFTER INSERT ON applied_operations
              DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.kind = 'inventory')
              EXECUTE FUNCTION purge_zen_receipt();",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Inventory writes commit only once advisory lock 7 is free.
+async fn delay_inventory_commits(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(
+        "CREATE FUNCTION delay_commit() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN PERFORM set_config('lock_timeout', '0', true); PERFORM pg_advisory_xact_lock(7);
+                RETURN NEW; END $$;
+         CREATE CONSTRAINT TRIGGER delay_commit AFTER INSERT ON applied_operations
+             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.kind = 'inventory')
+             EXECUTE FUNCTION delay_commit();",
     )
     .execute(pool)
     .await?;

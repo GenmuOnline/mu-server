@@ -5,7 +5,7 @@ use std::time::Duration;
 use game::MAX_CARRIED_ZEN;
 use game::inventory::Size;
 use game::items::ItemInstance;
-use protocol::profiles::custom_1_02_09::game::PickUpResult;
+use protocol::profiles::custom_1_02_09::game::{PickUpResult, ZenBalance};
 use runtime::{CloseReason, Flow, Outbox};
 use storage::{
     InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,
@@ -22,14 +22,10 @@ use crate::character_inventory::CharacterInventory;
 use crate::profile::items::{Item, inventory_bytes};
 use crate::world_thread::{GroundPickupLease, LootGoods};
 
-/// What the client is told once the pickup is saved.
+/// What the world tells the connection that asked, and no other, once the pickup is saved.
 enum Reply {
-    Item {
-        slot: u8,
-        bytes: [u8; 7],
-    },
-    /// The world queues the balance for the connection that asked, never for another player.
-    Zen(Outbox),
+    Item { slot: u8, bytes: [u8; 7], asked: Outbox },
+    Zen { asked: Outbox },
 }
 
 /// What became of the write of a pickup, once nothing can still change it.
@@ -201,21 +197,31 @@ impl Presence {
     ) -> Flow {
         let zen = u32::try_from(stored.zen).ok().filter(|zen| *zen <= MAX_CARRIED_ZEN);
         let installed = self.replace_inventory(played, vec![stored]).is_some();
-        let (balance, answer) = match reply {
-            Reply::Item { slot, bytes } => (None, Some(pick_up_result(slot, bytes))),
-            Reply::Zen(asked) => {
-                let balance = zen.filter(|_| installed).map(|zen| (played.player, asked, zen));
-                let answer = balance.is_some().then(|| Flow::Reply(Vec::new()));
-                (balance, answer)
-            }
+        let (asked, written) = match reply {
+            Reply::Item { slot, bytes, asked } => (
+                asked,
+                Some(
+                    PickUpResult {
+                        result: slot,
+                        item: bytes,
+                    }
+                    .write(),
+                ),
+            ),
+            Reply::Zen { asked } => (asked, zen.map(|zen| ZenBalance { zen }.write())),
+        };
+        let (notice, answer) = match written.filter(|_| installed) {
+            Some(Ok(packet)) => (Some((played.player, asked, packet)), Some(Flow::Reply(Vec::new()))),
+            Some(Err(_)) => (None, Some(Flow::Close(CloseReason::CannotSend))),
+            None => (None, None),
         };
         let settled = self
             .0
             .world
-            .finish_ground_pickup_showing(lease.reservation, true, balance)
+            .finish_ground_pickup_showing(lease.reservation, true, notice)
             .await;
         match answer {
-            Some(answer) if installed && settled => answer,
+            Some(answer) if settled => answer,
             _ => distrusted(played),
         }
     }
@@ -295,7 +301,11 @@ fn plan(played: &Played, goods: &LootGoods, asked: &Outbox) -> Option<(Vec<Inven
         LootGoods::Item { instance, .. } => {
             let (cell, bytes) = item_cell(&state, instance)?;
             let item = new_item(cell, instance);
-            let reply = Reply::Item { slot: cell + 12, bytes };
+            let reply = Reply::Item {
+                slot: cell + 12,
+                bytes,
+                asked: asked.clone(),
+            };
             Some((vec![InventoryChange::Create { character, item }], reply))
         }
         LootGoods::Zen(amount) => {
@@ -308,7 +318,7 @@ fn plan(played: &Played, goods: &LootGoods, asked: &Outbox) -> Option<(Vec<Inven
                 expected: state.zen,
                 balance,
             });
-            Some((vec![change], Reply::Zen(asked.clone())))
+            Some((vec![change], Reply::Zen { asked: asked.clone() }))
         }
     }
 }

@@ -61,13 +61,15 @@ Una caída que nace sin titular es de todos desde que aparece, cualquiera sea el
 
 ## Identidad y persistencia
 
-El botín conserva en memoria su identidad, las propiedades sorteadas y los dos vencimientos. Antes de guardar el desgaste del equipo o pedir el identificador de operación a la base, el mundo reserva la caída. Así, aunque otra caída pueda usar después el mismo lugar del mapa, el pedido original solo vale para la primera. La reserva es exclusiva. Si se tomó a tiempo, la operación puede terminar después del vencimiento. Un pedido nuevo en el instante de vencimiento se rechaza.
+El botín conserva en memoria su identidad, las propiedades sorteadas y los dos vencimientos. La clave que manda el cliente puede volver a usarse para otra caída. Si otra operación tiene ocupada la sesión, el servidor rechaza la recogida en el momento y el jugador puede volver a pedirla. Al aceptar el pedido, el servidor solicita la reserva al hilo del mundo antes de esperar el guardado del desgaste o el identificador de operación de la base.
+
+La reserva es exclusiva y corresponde a una sola caída. Si se tomó a tiempo, la operación puede terminar después del vencimiento. Un pedido nuevo en el instante de vencimiento se rechaza.
 
 El servidor guarda el ítem o el Zen y el recibo de la operación en la misma transacción. Una confirmación de la escritura sigue siendo válida aunque se purgue el recibo. Si se pierde la respuesta, el servidor espera a que termine la transacción y consulta el recibo. Ante un rechazo confirmado devuelve la caída al piso con los plazos originales.
 
 Si faltan tanto la respuesta como el recibo, el servidor compara el inventario guardado con el anterior al pedido. Solo devuelve la caída al piso si ambos coinciden y pasaron menos de 12 horas desde el intento, la mitad del plazo mínimo de conservación de recibos. Si todavía hay dudas, retira la caída, registra el caso y cierra la sesión para evitar un segundo cobro. Esto puede dejar sin botín a quien no llegó a cobrarlo. Ver las [pruebas de recogida](../../../apps/mu-world/src/server/tests/entry/loot.rs).
 
-Al confirmar una recogida de Zen, el mundo envía el saldo guardado a la conexión que hizo el pedido antes de permitir el siguiente cambio de saldo. Si el personaje muere mientras recoge Zen, esa conexión recibe primero el saldo con el crédito y después el saldo con la penalización.
+Al confirmar la recogida, el mundo pone el aviso del ítem o del saldo guardado en la cola de la conexión que hizo el pedido. Lo hace antes de permitir la siguiente operación de inventario. Si el personaje muere mientras recoge Zen, esa conexión recibe primero el saldo con el crédito y después el saldo con la penalización. Si la muerte le quita el ítem recién recogido, el cliente ve primero el alta y después la baja de la misma casilla.
 
 Si el ítem vence sin recogida o el mundo se reinicia, la caída generada se descarta. Los ítems que un jugador saca de su inventario y tira al piso conservan el mismo UUID y la transferencia confirmada de [#130](https://github.com/GenmuOnline/mu-server/pull/130).
 
