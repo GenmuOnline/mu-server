@@ -269,3 +269,61 @@ fn zen_adds_the_bonus_the_finisher_had_at_the_death() {
 
     assert_eq!(piles(&arena), [40]);
 }
+
+/// A dies under XP ×1.5, B in the turn that publishes XP ×5; both proposals arrive after it.
+fn die_around_a_publication(zen_before: f64, zen_after: f64) -> Arena {
+    let rates = |experience, zen| KillRates::new(experience, 1.0, zen).expect("finite rates");
+    let (mut arena, mut worker) = held(paying("rates-before", 3), 2);
+    drop_loot(&mut arena, false);
+    let mut initial = revision(1, 1.0, paying("rates-first", 3));
+    initial.rates = rates(1.5, zen_before);
+    arena.sim.world.set_kill_rates(initial.rates);
+    let mut candidate = revision(2, 1.0, paying("rates-after", 3));
+    candidate.rates = rates(5.0, zen_after);
+    arena.kill(1, 1_000);
+
+    arena.sim.publication = Some(Publication {
+        base: 1,
+        candidate: Arc::new(candidate),
+        published: Published::new(initial),
+        decision: Arc::default(),
+        done: oneshot::channel().0,
+    });
+    arena.kill(2, 1_050);
+    answer_at(&mut arena, &mut worker, 1_100);
+    assert_eq!(experience_of(&arena, arena.hero), Some(4));
+    answer_at(&mut arena, &mut worker, 1_150);
+    assert_eq!(experience_of(&arena, arena.hero), Some(4 + 15));
+    arena
+}
+
+#[test]
+fn a_publication_leaves_each_death_its_own_experience_and_zen_rates() {
+    let arena = die_around_a_publication(1.0, 2_500.0);
+
+    assert_eq!(piles(&arena), [10, 7_507]);
+    assert_eq!(losses(&arena), (0, 0));
+}
+
+#[test]
+fn a_publication_of_the_experience_rate_alone_leaves_the_zen_as_it_was() {
+    let arena = die_around_a_publication(2_500.0, 2_500.0);
+
+    assert_eq!(piles(&arena), [7_507, 7_507]);
+    assert_eq!(losses(&arena), (0, 0));
+}
+
+#[test]
+fn a_death_whose_rule_fails_loses_its_zen_once() {
+    let rule = custom("zen-failing", "error('broken rule')", &budget(1)).expect("registers");
+    let (mut arena, mut worker) = held(rule, 1);
+    drop_loot(&mut arena, true);
+    arena.kill(1, 1_000);
+
+    answer_at(&mut arena, &mut worker, 1_050);
+    arena.turn(1_500);
+
+    assert_eq!(piles(&arena), Vec::<u32>::new());
+    assert_eq!(counts(&arena), (0, 1, 0));
+    assert_eq!(losses(&arena), (1, 0));
+}
