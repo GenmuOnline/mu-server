@@ -195,7 +195,8 @@ fn elf() -> Attacker {
             critical_rate: 0,
             excellent_rate: 0,
         },
-        zen_bonus_percent: 0,
+        // The elf wears a Zen bonus, so a kill by the summon shows it took none of it.
+        zen_bonus_percent: 40,
     }
 }
 

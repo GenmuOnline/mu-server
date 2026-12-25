@@ -847,7 +847,10 @@ fn a_skill_of_the_evolved_class_is_refused_before_evolving() {
 #[test]
 fn a_dead_monster_wins_over_an_unknown_skill() {
     let mut duel = Duel::beside();
-    kill(&mut duel);
+    duel.attacker.zen_bonus_percent = 40;
+    let facts = kill(&mut duel);
+    let kept = |fact: &Fact| matches!(fact, Fact::MonsterKilled(kill) if kill.finisher.zen_bonus_percent == 40);
+    assert!(facts.iter().any(kept), "{facts:?}");
     assert_eq!(
         duel.refused(METEORITE, Pace::OnTime),
         CastRefusal::Attack(AttackRefusal::TargetDead)
@@ -1002,7 +1005,7 @@ fn a_magic_gladiator_gains_less_from_energy() {
 }
 
 /// Leaves the monster dead with one huge Energy Ball; the clock of the caster stays where it moved.
-fn kill(duel: &mut Duel) {
+fn kill(duel: &mut Duel) -> Vec<Fact> {
     let wizardry = duel.wizardry;
     duel.wizardry = Some(Wizardry {
         damage: DamageRange { min: 200, max: 200 },
@@ -1011,8 +1014,12 @@ fn kill(duel: &mut Duel) {
     });
     // From 203 to 204.
     let mut dice = Scripted::new([(42, 3), (1, 0), (2, 0), (26, 1)]);
-    duel.cast(ENERGY_BALL, &mut dice).expect("the killing cast");
+    let mut facts = Vec::new();
+    let pace = &mut Verdict(Pace::OnTime);
+    duel.cast_paced((ENERGY_BALL, 0), pace, &mut dice, &mut facts)
+        .expect("the killing cast");
     duel.wizardry = wizardry;
+    facts
 }
 
 /// The skill and the success bit the caster is shown.
