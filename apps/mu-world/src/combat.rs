@@ -280,6 +280,11 @@ impl PlayerCombat {
         Ok(packets)
     }
 
+    /// Drops the values kept for shots already paid, which may hold a support.
+    pub(crate) fn forget_paid_values(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     /// Maximum life from class, level and vitality alone.
     pub(crate) fn support_base_health(&self) -> f32 {
         self.base_life

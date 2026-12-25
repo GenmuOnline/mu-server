@@ -264,3 +264,18 @@ async fn a_buff_ends_on_time_while_its_owner_is_disconnected() {
 
     assert_eq!(arena.values(player), knight());
 }
+
+#[tokio::test]
+async fn death_leaves_no_buff_in_the_values_kept_for_paid_shots() {
+    let mut arena = Arena::new().await;
+    let hero = arena.hero("Alice", 1).await;
+    let player = hero.player;
+    arena.buff(player, &greater_defense());
+    let (paid, revision) = (arena.values(player), arena.combat(player).revision());
+    arena.sim.attacks.keep_loaded(player, paid, revision);
+
+    arena.hit(player, 500);
+
+    let combat = arena.sim.clients[&player].combat.as_ref().expect("combat");
+    assert_eq!(arena.sim.attacks.loaded(player, combat), knight());
+}

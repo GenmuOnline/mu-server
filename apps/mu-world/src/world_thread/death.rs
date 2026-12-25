@@ -107,6 +107,9 @@ impl Simulation {
             map,
             cell,
         });
+        if let Some(combat) = client.combat.as_mut() {
+            combat.forget_paid_values();
+        }
         // Taken here, on the live values and behind the fallen mark, so it happens once per death.
         if cause == DeathCause::Monster
             && let Some(combat) = client.combat.as_mut()
