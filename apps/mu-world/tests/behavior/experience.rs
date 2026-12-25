@@ -161,6 +161,56 @@ async fn a_kill_raises_a_level_that_is_told_saved_at_once_and_kept_on_return(poo
     );
 }
 
+/// A stat points rule that gives a Dark Knight two more points than the configured table.
+const TWO_MORE_FOR_KNIGHTS: &str = "MUna.on_stat_points(function(level_up)
+    if level_up.class.key == 'dark_knight' then
+        return level_up.default_points + 2
+    end
+    return level_up.default_points
+end)";
+
+/// The generation goes back too, since it is deleted when dropped.
+async fn start_with_points_rule(pool: &PgPool, label: &str, rule: &str) -> (Running, Generation) {
+    let generation = Generation::copy(label);
+    generation.write("scripts/points.luau", rule);
+    let settings = format!(
+        "[stat_points_module]\npath = '{}'\nsource_bytes = 65536\nmemory_bytes = 4194304\n\
+         execution_milliseconds = 2000\npreparation_milliseconds = 60000\nmax_points = 100\n",
+        generation.path("scripts/points.luau").display()
+    );
+    let running = start(pool, label, &settings, |config| generation.apply(config)).await;
+    (running, generation)
+}
+
+#[sqlx::test]
+async fn a_level_reached_in_play_gives_the_points_prepared_before_the_start(pool: PgPool) {
+    seed_hunt(&pool).await;
+    let (running, generation) = start_with_points_rule(&pool, "experience-points", TWO_MORE_FOR_KNIGHTS).await;
+    // Without a reload, the file on disk no longer decides anything.
+    generation.write("scripts/points.luau", "MUna.on_stat_points(function() return 1 end)");
+    let (mut knight, entry, monster) = enter(&running).await;
+    assert_eq!(entry.points_to_assign, 0);
+
+    hunt(&mut knight, monster).await;
+    let (before, _) = until_experience(&mut knight).await;
+
+    let level = before
+        .iter()
+        .find_map(|packet| LevelUp::read(packet).unwrap())
+        .expect("the level is told before the experience");
+    assert_eq!((level.level, level.points_to_assign), (2, 7));
+    let saved = tokio::time::timeout(WAIT, async {
+        while stored(&pool).await != (2, 100, 7) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(saved.is_ok(), "stored {:?}", stored(&pool).await);
+    drop(knight);
+    let (_returned, entry) = enter_alone(&running).await;
+    assert_eq!((entry.experience, entry.points_to_assign), (100, 7));
+}
+
 /// The hunting knight turned into a weak wizard, short of mana, whose Energy Ball alone fells the monster at once.
 async fn seed_skill_hunt(pool: &PgPool) {
     seed_hunt(pool).await;

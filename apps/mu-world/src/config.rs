@@ -21,6 +21,7 @@ mod limits;
 mod login;
 mod moves;
 mod presence;
+mod stat_points;
 mod vaults;
 
 pub(crate) use death::DeathZenModuleConfig;
@@ -29,6 +30,7 @@ pub use limits::{LimitsConfig, MonsterExperienceLimits};
 pub use login::LoginConfig;
 pub use moves::{CommandsConfig, MoveConfig, StaffConfig, TravelConfig};
 pub use presence::PresenceConfig;
+pub(crate) use stat_points::StatPointsModuleConfig;
 pub use vaults::VaultConfig;
 pub(crate) use vaults::VaultFeeModuleConfig;
 
@@ -71,6 +73,8 @@ pub struct Config {
     pub vaults: VaultConfig,
     #[serde(default)]
     pub(crate) death_zen_module: Option<DeathZenModuleConfig>,
+    #[serde(default)]
+    pub(crate) stat_points_module: Option<StatPointsModuleConfig>,
     #[serde(default)]
     pub commands: CommandsConfig,
     #[serde(default)]
@@ -409,6 +413,9 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
         config.commands.resolve_paths(directory);
         config.vaults.resolve_paths(directory);
         if let Some(rule) = &mut config.death_zen_module {
+            rule.path = directory.join(&rule.path);
+        }
+        if let Some(rule) = &mut config.stat_points_module {
             rule.path = directory.join(&rule.path);
         }
     }

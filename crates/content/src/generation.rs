@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use game::items::ItemCatalog;
 use game::skills::SkillCatalog;
-use game::{MapNumber, MapRules, VisibilityUpdate};
+use game::{ClassKey, LevelPoints, MapNumber, MapRules, VisibilityUpdate};
 use regex::Regex;
 use serde::Deserialize;
 use toml::Spanned;
@@ -303,6 +303,19 @@ impl Generation {
     /// A world's rules are resolved against its own catalog even when worlds share a generation.
     pub fn game_rules(&self) -> &GameRules {
         &self.game_rules
+    }
+
+    /// Swaps only the level-up points; refused unless they cover exactly the classes already ruled.
+    #[must_use]
+    pub fn replace_stat_points(&mut self, points: BTreeMap<ClassKey, LevelPoints>) -> bool {
+        let Some(progression) = &mut self.game_rules.progression else {
+            return false;
+        };
+        let same_classes = progression.stat_points.keys().eq(points.keys());
+        if same_classes {
+            progression.stat_points = points;
+        }
+        same_classes
     }
 
     /// Prepares every class using the configured kits and only the supplied additions.

@@ -11,6 +11,7 @@ pub enum RuleModule {
     Move,
     VaultFee,
     DeathZen,
+    StatPoints,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -19,6 +20,7 @@ pub(super) struct ModuleLines {
     move_aliases: Option<usize>,
     vault_fee: Option<usize>,
     death_zen: Option<usize>,
+    stat_points: Option<usize>,
 }
 
 #[derive(Default, Deserialize)]
@@ -27,6 +29,7 @@ struct Document {
     commands: Commands,
     vaults: Vaults,
     death_zen_module: Option<PathModule>,
+    stat_points_module: Option<PathModule>,
 }
 
 #[derive(Default, Deserialize)]
@@ -66,6 +69,7 @@ impl ModuleLines {
                 .map(|aliases| line(aliases.span().start)),
             vault_fee: document.vaults.fee_module.map(|fee| line(fee.path.span().start)),
             death_zen: document.death_zen_module.map(|rule| line(rule.path.span().start)),
+            stat_points: document.stat_points_module.map(|rule| line(rule.path.span().start)),
         }
     }
 }
@@ -78,6 +82,7 @@ impl Config {
             RuleModule::Move => (lines.movement, "commands.move.module"),
             RuleModule::VaultFee => (lines.vault_fee, "vaults.fee_module.path"),
             RuleModule::DeathZen => (lines.death_zen, "death_zen_module.path"),
+            RuleModule::StatPoints => (lines.stat_points, "stat_points_module.path"),
         };
         self.declared(line, key)
     }
