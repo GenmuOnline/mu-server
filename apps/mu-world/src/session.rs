@@ -529,10 +529,6 @@ impl GameSession {
             | ClientMessage::TradeCancel(_)
             | ClientMessage::TradeConfirm(_)
             | ClientMessage::TradeZenOffer(_)) => self.trade_message(message).await,
-            message @ (ClientMessage::PartyRequest(_)
-            | ClientMessage::PartyAnswer(_)
-            | ClientMessage::PartyListRequest(_)
-            | ClientMessage::PartyLeave(_)) => self.party_message(message).await,
             ClientMessage::Chat(chat) => self.chat(&chat.text).await,
             message @ (ClientMessage::TalkToNpc(_)
             | ClientMessage::CloseShop(_)
@@ -543,7 +539,7 @@ impl GameSession {
 
             ClientMessage::PingReply(_) => self.ping_reply(),
             ClientMessage::Teleport(request) => self.teleport(&request),
-            _ => Flow::Close(CloseReason::BadPacket),
+            message => self.party_message(&message),
         }
     }
 
