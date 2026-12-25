@@ -268,7 +268,7 @@ impl Duel {
         mut dice: Scripted,
     ) -> (Vec<Fact>, Option<u32>) {
         let mut facts = Vec::new();
-        let mut struck = None;
+        let mut struck = Vec::new();
         let actor = Actor {
             player: self.player,
             now: Duration::from_secs(20),
@@ -281,7 +281,7 @@ impl Duel {
         };
         resolve(&mut self.world, actor, swing, &mut facts);
         assert!(dice.0.is_empty(), "rolls left over: {:?}", dice.0);
-        (facts, struck.map(|struck: Struck| struck.defense))
+        (facts, struck.first().map(|struck: &Struck| struck.defense))
     }
 
     /// One swing at the monster, received that long after the world started.

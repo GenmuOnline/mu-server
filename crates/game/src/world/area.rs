@@ -6,6 +6,7 @@ use super::cast::{Charge, Projectile, Turn};
 use super::combat::{Aim, Blow};
 use super::{AttackJudges, AttackRefusal, CastRefusal, Caster, Map, MonsterTarget, PlayerId, SwingPace, World};
 use crate::ammunition::Shot;
+use crate::durability::Stroke;
 use crate::recovery::Amount;
 use crate::skills::{AreaLimits, SkillAction, SkillDamage, SkillKey, SkillTarget};
 use crate::{AttackOutcome, Cell, Dice, Fact, Pace, SkillForce, resolve_skill_hit};
@@ -47,6 +48,10 @@ pub struct AreaBlow {
     pub index: u16,
     /// Accuracy, damage, reaction and the life left, as for a basic swing.
     pub attack: AttackOutcome,
+    /// Defense the blow met, which the monster may not live to tell.
+    pub defense: u32,
+    /// What dealt the blow, for the wear of the weapon.
+    pub stroke: Stroke,
 }
 
 /// What an accepted announcement decided.
@@ -261,6 +266,10 @@ impl World {
                 continue;
             };
             self.point_summon(sweep.player, target);
+            let (stroke, defense) = match sweep.force {
+                SkillForce::Magic(..) => (Stroke::Magical, self.monster_magic_defense(target)),
+                SkillForce::Hands { .. } => (Stroke::Physical, self.monster_defense(target)),
+            };
             let attack = resolve_skill_hit(&attacker, sweep.force, aim.defender, dice)?;
             attacker.life = attack.life_left;
             let blow = Blow {
@@ -273,7 +282,12 @@ impl World {
                 zen_bonus_percent: attacker.zen_bonus_percent,
             };
             self.settle(blow, &attack, facts)?;
-            blows.push(AreaBlow { index, attack });
+            blows.push(AreaBlow {
+                index,
+                attack,
+                defense: defense.unwrap_or_default(),
+                stroke,
+            });
         }
         Ok(blows)
     }

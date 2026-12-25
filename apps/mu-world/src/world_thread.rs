@@ -15,6 +15,7 @@ use crate::dice::SystemDice;
 pub use crate::presence::{TradeLink, TradeReservation};
 use crate::session::PlayerSlot;
 
+mod area;
 mod attack;
 mod cast;
 mod combat;
@@ -38,6 +39,8 @@ mod trade_offers;
 pub(crate) mod wear;
 pub use crate::combat::PlayerCombat;
 pub use crate::death::{DeathCause, DeathHandle};
+use area::QueuedArea;
+pub use area::{AreaOrder, AreaRequest};
 pub use attack::AttackRequest;
 pub(crate) use attack::AttackRules;
 use attack::Struck;
@@ -150,6 +153,8 @@ pub enum ToWorld {
     Attack(AttackRequest),
     /// A skill on one monster, ordered like a basic attack.
     Cast(CastRequest),
+    /// An area skill or one of its lists, ordered like a basic attack.
+    Area(AreaRequest),
     EquipmentChanged {
         player: PlayerId,
         change: EquipmentChange,
@@ -244,6 +249,7 @@ impl ToWorld {
             Self::Teleport { .. } => "teleport",
             Self::Attack(_) => "attack",
             Self::Cast(_) => "skill",
+            Self::Area(_) => "area skill",
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Consume(_) => "item use",
             Self::AddStatPoint(_) => "stat point",
@@ -318,7 +324,8 @@ impl WorldHandle {
         | ToWorld::TurnFrom { player, .. }
         | ToWorld::Teleport { player, .. }
         | ToWorld::Attack(AttackRequest { player, .. })
-        | ToWorld::Cast(CastRequest { player, .. }) = message
+        | ToWorld::Cast(CastRequest { player, .. })
+        | ToWorld::Area(AreaRequest { player, .. }) = message
         {
             return self
                 .movements
@@ -1136,6 +1143,7 @@ impl Simulation {
             | ToWorld::Teleport { .. }) => self.handle_movement_message(message),
             ToWorld::Attack(request) => self.queue_attack(request),
             ToWorld::Cast(request) => self.queue_cast(request),
+            ToWorld::Area(request) => self.queue_area(request),
             ToWorld::EquipmentChanged { player, change } => self.change_equipment(player, change),
             ToWorld::Consume(request) => self.handle_consume(request),
             ToWorld::AddStatPoint(request) => self.handle_stat_point(request),
@@ -1509,7 +1517,7 @@ impl Simulation {
                 }
             }
             Movement::Teleport(_) => self.refuse_teleport(player),
-            Movement::Turn(_) | Movement::Attack(_) | Movement::Cast(_) => {}
+            Movement::Turn(_) | Movement::Attack(_) | Movement::Cast(_) | Movement::Area(_) => {}
         }
     }
 
@@ -1527,6 +1535,12 @@ impl Simulation {
         let (player, index) = (request.player, request.player_index);
         let queued = QueuedCast::admit(&self.world, request);
         self.queue_movement(player, Movement::Cast(queued), Some(index));
+    }
+
+    fn queue_area(&mut self, request: AreaRequest) {
+        let (player, index) = (request.player, request.player_index);
+        let queued = QueuedArea::admit(&self.world, request);
+        self.queue_movement(player, Movement::Area(queued), Some(index));
     }
 
     fn enter(
@@ -1813,7 +1827,9 @@ impl Simulation {
             let mut purse = None;
             for movement in movements.drain(..ahead) {
                 let mut facts = Vec::new();
-                let (mut struck, mut paid) = (None, None);
+                let (mut struck, mut paid) = (Vec::new(), None);
+                // An area skill tells what it cost before it is shown.
+                let cost_first = matches!(movement, Movement::Area(_));
                 let actor = Actor {
                     player,
                     now: self.now,
@@ -1827,12 +1843,15 @@ impl Simulation {
                 moved
                     .closed_interactions
                     .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
-                moved.struck.extend(struck.map(|struck| (player, struck)));
+                moved.struck.extend(struck.into_iter().map(|struck| (player, struck)));
                 moved.kills.extend(experience::kills_in(&facts));
                 moved.expired.extend(experience::expired_in(&facts));
                 collect_npc_losses(&facts, lost_npcs);
+                let cost = paid.map(mana_left);
+                let (before, after) = if cost_first { (cost, None) } else { (None, cost) };
+                before.into_iter().for_each(|packet| deliveries.push(player, packet));
                 deliveries.queue(&self.world, facts, None);
-                paid.inspect(|&left| deliveries.push(player, mana_left(left)));
+                after.into_iter().for_each(|packet| deliveries.push(player, packet));
                 purse = paid.or(purse);
             }
             moved.paid.extend(purse.map(|left| (player, left)));

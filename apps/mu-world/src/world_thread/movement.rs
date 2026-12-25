@@ -6,6 +6,7 @@ use game::{Direction, Fact, Path, PlayerId, World};
 use runtime::Outbox;
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::area::{self, AreaRequest, QueuedArea};
 use super::attack::{self, Actor, AttackRequest, Swing};
 use super::cast::{self, CastRequest, QueuedCast};
 use super::teleport::Jump;
@@ -23,6 +24,7 @@ pub(super) enum Movement {
     Attack(Swing),
     Teleport(Jump),
     Cast(QueuedCast),
+    Area(QueuedArea),
 }
 
 /// A movement request occupies a slot until the world takes it for a turn.
@@ -65,6 +67,7 @@ impl MovementSlots {
             | ToWorld::Teleport { player_index, .. }
             | ToWorld::Attack(AttackRequest { player_index, .. })
             | ToWorld::Cast(CastRequest { player_index, .. })
+            | ToWorld::Area(AreaRequest { player_index, .. })
             if player_index != available.index)
         {
             return undelivered(inbox, message);
@@ -121,6 +124,10 @@ pub(super) fn apply(world: &mut World, actor: Actor<'_>, movement: Movement, fac
         }
         Movement::Cast(queued) => {
             cast::resolve(world, actor, queued, facts);
+            false
+        }
+        Movement::Area(queued) => {
+            area::resolve(world, actor, queued, facts);
             false
         }
         // A jump needs the whole simulation; the turn takes it out before this.

@@ -508,7 +508,9 @@ impl GameSession {
             message @ (ClientMessage::ActionRequest(_)
             | ClientMessage::Walk(_)
             | ClientMessage::Attack(_)
-            | ClientMessage::SkillAttack(_)) => self.movement_message(message).await,
+            | ClientMessage::SkillAttack(_)
+            | ClientMessage::AreaSkill(_)
+            | ClientMessage::AreaSkillHits(_)) => self.movement_message(message).await,
             ClientMessage::Keepalive(_) => Flow::Reply(Vec::new()),
             ClientMessage::SelectCharacter(request) => self.enter(&request.name).await,
             ClientMessage::CloseRequest(request) => self.request_exit(request.mode),
@@ -535,8 +537,6 @@ impl GameSession {
             ClientMessage::QuestStateRequest(_) => self.quest_state(),
 
             ClientMessage::PingReply(_) => self.ping_reply(),
-            // Area casting is not wired yet, so the request is dropped like any unknown one.
-            ClientMessage::AreaSkill(_) | ClientMessage::AreaSkillHits(_) => Flow::Ignore,
             ClientMessage::Teleport(request) => self.teleport(&request),
             _ => Flow::Close(CloseReason::BadPacket),
         }
@@ -548,6 +548,8 @@ impl GameSession {
             ClientMessage::Walk(request) => self.walk(request).await,
             ClientMessage::Attack(request) => self.attack(request).await,
             ClientMessage::SkillAttack(request) => self.cast(request).await,
+            ClientMessage::AreaSkill(request) => self.announce_area(request).await,
+            ClientMessage::AreaSkillHits(request) => self.area_hits(request).await,
             _ => Flow::Ignore,
         }
     }
@@ -1046,6 +1048,34 @@ impl GameSession {
             .game
             .playing
             .cast(presence, playing, slot.index(), request)
+            .await
+    }
+
+    async fn announce_area(&self, request: game::AreaSkill) -> Flow {
+        if self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        self.services
+            .game
+            .playing
+            .announce_area(presence, playing, slot.index(), request)
+            .await
+    }
+
+    async fn area_hits(&self, request: game::AreaSkillHits) -> Flow {
+        if self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        self.services
+            .game
+            .playing
+            .area_hits(presence, playing, slot.index(), request)
             .await
     }
 

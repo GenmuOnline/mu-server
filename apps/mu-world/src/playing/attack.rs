@@ -1,12 +1,14 @@
 use std::time::Instant;
 
-use protocol::profiles::custom_1_02_09::game::{Attack, SkillAttack};
+use game::Cell;
+use game::skills::SkillKey;
+use protocol::profiles::custom_1_02_09::game::{AreaSkill, AreaSkillHits, Attack, SkillAttack};
 use runtime::{CloseReason, Flow};
 
 use super::{Playing, PlayingService};
 use crate::presence::PresenceSession;
 use crate::profile::direction;
-use crate::world_thread::{AttackRequest, CastRequest, ToWorld};
+use crate::world_thread::{AreaOrder, AreaRequest, AttackRequest, CastRequest, ToWorld};
 
 /// The action the 1.02i client sends with every basic attack.
 const ATTACK_ACTION: u8 = 0x78;
@@ -68,16 +70,75 @@ impl PlayingService {
         if !presence.admit_turn(playing.player).await {
             return Flow::Ignore;
         }
-        // The client's number stops here; the world only hears the key.
-        let skill = self.intro.skills.catalog.by_client_number(request.skill);
         let cast = CastRequest {
             player: playing.player,
             player_index: index,
-            skill: skill.map(|kind| kind.key.clone()),
+            skill: self.skill_key(request.skill),
             target: request.target,
             received,
         };
-        match self.world.send(ToWorld::Cast(cast)) {
+        self.send_skill(ToWorld::Cast(cast))
+    }
+
+    pub(crate) async fn announce_area(
+        &self,
+        presence: &PresenceSession,
+        playing: &Playing,
+        index: u16,
+        request: AreaSkill,
+    ) -> Flow {
+        let order = AreaOrder::Announce {
+            skill: self.skill_key(request.skill),
+            cell: Cell {
+                x: request.x,
+                y: request.y,
+            },
+            heading: request.heading,
+        };
+        self.area_order(presence, (playing, index), order).await
+    }
+
+    pub(crate) async fn area_hits(
+        &self,
+        presence: &PresenceSession,
+        playing: &Playing,
+        index: u16,
+        request: AreaSkillHits,
+    ) -> Flow {
+        let order = AreaOrder::Hits {
+            skill: self.skill_key(request.skill),
+            targets: request.targets.iter().map(|target| target.key).collect(),
+        };
+        self.area_order(presence, (playing, index), order).await
+    }
+
+    async fn area_order(
+        &self,
+        presence: &PresenceSession,
+        (playing, index): (&Playing, u16),
+        order: AreaOrder,
+    ) -> Flow {
+        // Before any wait, so that the pace measures arrivals.
+        let received = Instant::now();
+        if !presence.admit_turn(playing.player).await {
+            return Flow::Ignore;
+        }
+        self.send_skill(ToWorld::Area(AreaRequest {
+            player: playing.player,
+            player_index: index,
+            order,
+            received,
+        }))
+    }
+
+    /// The client's number stops here; the world only hears the key.
+    fn skill_key(&self, number: u8) -> Option<SkillKey> {
+        let skill = self.intro.skills.catalog.by_client_number(number);
+        skill.map(|kind| kind.key.clone())
+    }
+
+    fn send_skill(&self, message: ToWorld) -> Flow {
+        match self.world.send(message) {
             Ok(()) => Flow::Reply(Vec::new()),
             Err(_) => Flow::Close(CloseReason::Shutdown),
         }

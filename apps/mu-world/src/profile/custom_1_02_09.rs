@@ -73,11 +73,10 @@ pub(crate) fn packets(
         | Fact::ExperienceExpired(_)
         | Fact::LeveledUp { .. }
         | Fact::SummonLife { .. }
-        | Fact::SummonStrike { .. }
-        // Area casting is not wired yet, so there is nothing to show.
-        | Fact::AreaSkillCast { .. } => Vec::new(),
+        | Fact::SummonStrike { .. } => Vec::new(),
         Fact::ExperienceGained { .. } => experience_packets(&fact),
         Fact::SkillCast { .. } => skills::skill_shown(&fact, skills, appearance),
+        Fact::AreaSkillCast { .. } => skills::area_skill_shown(&fact, skills, appearance),
         Fact::Attacked { .. }
         | Fact::AttackResult { .. }
         | Fact::MonsterAttacked { .. }

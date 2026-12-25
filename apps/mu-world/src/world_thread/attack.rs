@@ -250,7 +250,7 @@ pub(super) struct Actor<'a> {
     pub dice: &'a mut dyn Dice,
     pub attacks: &'a mut Attacks,
     /// Filled when a blow beat the target's defense, which wears the weapon.
-    pub struck: &'a mut Option<Struck>,
+    pub struck: &'a mut Vec<Struck>,
     /// What earlier casts of this turn left, not yet kept.
     pub purse: Option<Vitals>,
     /// Filled with what is left when a skill is paid.
@@ -282,10 +282,10 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
     let defense = world.monster_defense(target);
     let attacker = attacker(combat.life(), &attributes, reach);
     let result = world.attack(order, &attacker, judges, facts);
-    *actor.struck = judged(result).and(defense).map(|defense| Struck {
+    actor.struck.extend(judged(result).and(defense).map(|defense| Struck {
         defense,
         stroke: Stroke::Physical,
-    });
+    }));
 }
 
 /// Logs a refusal and keeps only the swings that wear the weapon.

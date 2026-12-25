@@ -170,8 +170,8 @@ async fn entering_gives_the_character_and_an_empty_inventory(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn an_area_skill_that_cannot_be_cast_yet_leaves_the_connection_open(pool: PgPool) {
-    let (_running, mut player) = one_player(&pool, "area-skill-unwired", OPEN_CELL, false).await;
+async fn an_area_skill_the_character_does_not_hold_leaves_the_connection_open(pool: PgPool) {
+    let (_running, mut player) = one_player(&pool, "area-skill-unheld", OPEN_CELL, false).await;
     player.enter("Knight", OPEN_CELL).await;
     let announcement = [41, 178, 117, 0, 0, 0, 0xff, 0xff, 0];
     player
