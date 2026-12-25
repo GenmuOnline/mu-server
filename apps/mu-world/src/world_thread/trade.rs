@@ -483,7 +483,7 @@ impl Simulation {
         })
     }
 
-    fn trade_busy(&self, player: PlayerId) -> bool {
+    pub(super) fn trade_busy(&self, player: PlayerId) -> bool {
         self.trades.participants(player).is_some()
             || self.clients.get(&player).is_some_and(|client| {
                 matches!(&client.attachment, Attachment::Online(connection) if connection.interaction.is_some())

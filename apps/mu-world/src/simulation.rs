@@ -61,6 +61,7 @@ impl Simulation {
                 &generation.vip,
                 generation.game_rules().progression.is_some(),
             ),
+            party: generation.game_rules().party,
         };
         let (handle, thread) = spawn_world_with(world, limits, dice, features)?;
         let turn_milliseconds = config.limits.turn_milliseconds.get();
