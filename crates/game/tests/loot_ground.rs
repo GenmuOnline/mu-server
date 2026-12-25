@@ -144,6 +144,9 @@ fn a_third_party_waits_for_the_priority_and_stops_at_the_end_of_life() {
     let mut world = world();
     let (owner, other) = (enter(&mut world, "Owner"), enter(&mut world, "Other"));
     let loot = place(&mut world, equipment(Some(owner)));
+    assert!(!may_take(&mut world, other, loot, 129_999));
+    assert!(may_take(&mut world, other, loot, 130_000));
+    assert!(may_take(&mut world, owner, loot, 130_000));
     assert!(may_take(&mut world, other, loot, 159_999));
     assert!(!may_take(&mut world, other, loot, 160_000));
 }
