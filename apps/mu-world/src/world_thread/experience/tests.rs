@@ -33,6 +33,7 @@ use crate::world_thread::{
     VisibleIndex, WorldHandle, WorldLimits, simulation, snapshot::SaveSnapshot,
 };
 
+mod bow_lists;
 mod zen;
 
 const MAP: MapNumber = MapNumber(0);

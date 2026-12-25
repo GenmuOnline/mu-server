@@ -15,7 +15,7 @@ use game::{AttackReachRules, AttackSpeedMode, AttackSpeedRules, CombatAttributes
 
 use super::*;
 use crate::combat::PlayerCombat;
-use crate::world_thread::{AreaOrder, AreaRequest, Arming, AttackRules, LooseRequest};
+use crate::world_thread::{AreaOrder, AreaRequest, Arming, AttackRules, EquipmentChange, LooseRequest};
 
 fn bow_skill() -> SkillKey {
     SkillKey("triple_shot".to_owned())
@@ -176,6 +176,44 @@ fn reserve(floor: &mut Floor) {
 fn mana(floor: &Floor) -> Amount {
     let client = &floor.sim.clients[&floor.player];
     client.combat.as_ref().expect("combat").vitals().mana
+}
+
+fn take_the_bow_off(floor: &mut Floor) {
+    let change = EquipmentChange {
+        equipment: crate::profile::EMPTY_APPEARANCE,
+        changes: Vec::new(),
+        attributes: CombatAttributes {
+            reach: WeaponReach::Hand,
+            ..attributes()
+        },
+        skills: Vec::new(),
+    };
+    let player = floor.player;
+    assert!(floor.handle.send(ToWorld::EquipmentChanged { player, change }).is_ok());
+    floor.run_inbox();
+}
+
+#[tokio::test]
+async fn a_waiting_skill_is_not_cast_once_the_bow_is_taken_off() {
+    let mut floor = armed_floor().await;
+    let asked = announcement(&floor, None);
+    ask_to_cast(&mut floor, asked);
+
+    take_the_bow_off(&mut floor);
+    turn(&mut floor, 1_000);
+
+    assert_eq!(mana(&floor), Amount::from_units(20));
+}
+
+#[tokio::test]
+async fn a_held_shot_has_no_effect_once_the_bow_is_taken_off() {
+    let mut floor = held_shot().await;
+
+    confirm(&mut floor);
+    take_the_bow_off(&mut floor);
+    turn(&mut floor, 1_100);
+
+    assert_eq!(mana(&floor), Amount::from_units(20));
 }
 
 #[tokio::test]
