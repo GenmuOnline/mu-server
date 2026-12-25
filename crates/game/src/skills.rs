@@ -120,6 +120,11 @@ pub enum SkillAction {
         /// Farthest it jumps, in cells on each axis.
         reach: u8,
     },
+    /// Brings a monster to fight beside the caster.
+    Summon {
+        /// Stable key of the monster that answers.
+        monster: String,
+    },
 }
 
 /// What bounds the lists of targets that follow one announcement.
@@ -315,7 +320,7 @@ impl SkillCatalog {
     pub fn teleport(&self) -> Option<(&SkillKind, u8)> {
         self.skills.values().find_map(|skill| match skill.action {
             SkillAction::Teleport { reach } => Some((skill, reach)),
-            SkillAction::Damage(_) | SkillAction::Support(_) => None,
+            SkillAction::Damage(_) | SkillAction::Support(_) | SkillAction::Summon { .. } => None,
         })
     }
 

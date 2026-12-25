@@ -40,7 +40,7 @@ pub use combat::{
     Accuracy, Ailment, Ailments, AttackOutcome, Attacker, Boost, DamageError, DamageRange, DamageSource, Defender, Hit,
     Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, Wizardry, resolve_hit, roll_accuracy,
 };
-pub(crate) use combat::{SkillForce, resolve_monster_hit, resolve_skill_hit};
+pub(crate) use combat::{SkillForce, provokes, resolve_monster_hit, resolve_skill_hit};
 pub use death::{
     DeathRules, ExperienceBand, ItemDrop, LevelTier, LevelTiers, PenaltyReply, PenaltySettlement, RankPenalty,
     Reputation, RespawnArea,
@@ -52,7 +52,7 @@ pub use experience_proposal::{ExperienceProposal, ExperienceShare};
 pub use ground::GroundIndex;
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 pub use monster::{
-    Attribute, Contribution, Emotion, LifecycleRules, MonsterKind, MonsterRules, Spawn, SpawnFacing,
+    Attribute, Contribution, Emotion, LifecycleRules, MonsterKind, MonsterRules, Spawn, SpawnFacing, SummonRules,
     accepts_destination, path,
 };
 pub use npc::{Npc, NpcKind};
@@ -69,6 +69,6 @@ pub use world::{
     CastOutcome, CastRefusal, Caster, ClassKey, EnterError, ExperienceAnswer, ExperienceWaiting, Finisher,
     GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates, Location, MapNumber, MapRules, MonsterId,
     MonsterSighting, MonsterTarget, OmittedBirth, PlayerId, RelocateError, Settlement, ShareMode, SpawnError, Strike,
-    StrikeOutcome, StrikeRefusal, SupportCast, SupportRefusal, SwingPace, TeleportOrder, TeleportRefusal, Victim,
-    World,
+    StrikeOutcome, StrikeRefusal, SummonBlow, SummonOrder, SummonOutcome, SummonRefusal, SupportCast, SupportRefusal,
+    SwingPace, TeleportOrder, TeleportRefusal, Victim, World,
 };

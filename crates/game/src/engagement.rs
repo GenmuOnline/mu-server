@@ -2,13 +2,16 @@
 
 use std::time::Duration;
 
-use crate::{Attribute, Cell, Emotion, MonsterKind, PlayerId, Terrain};
+use crate::monster::SUMMON;
+use crate::{Attribute, Cell, Emotion, MonsterId, MonsterKind, PlayerId, Terrain};
 
 mod pursuit;
 mod reaction;
 mod sight;
 
+pub(crate) use pursuit::heel;
 pub use reaction::Blow;
+pub(crate) use sight::distance;
 
 const NOTICED_TURNS: u8 = 30;
 const BLOCKED_TURNS: u8 = 10;
@@ -16,8 +19,16 @@ const INTERRUPTED_TURNS: u8 = 1;
 // Species from this attack type on reach further than their catalog range.
 const LONG_REACH_TYPES: u16 = 100;
 const LONG_REACH_BONUS: u8 = 2;
-// Attribute 0 never acts; summons, attribute 100, hunt monsters rather than players.
-const NEVER_HUNT_PLAYERS: [Attribute; 2] = [Attribute(0), Attribute(100)];
+const NEVER_ACTS: Attribute = Attribute(0);
+
+/// Whom a monster can go after.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Quarry {
+    /// A character.
+    Player(PlayerId),
+    /// A summon, or what a summon goes after.
+    Monster(MonsterId),
+}
 
 /// Whether a player can be fought at all.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,11 +43,11 @@ pub enum Standing {
     GameMaster,
 }
 
-/// A player in the monster's direct view.
+/// Somebody the monster can see.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Candidate {
-    /// The player's identity.
-    pub player: PlayerId,
+    /// Who it is.
+    pub quarry: Quarry,
     /// Current position.
     pub cell: Cell,
     /// Whether they can be fought.
@@ -70,11 +81,11 @@ pub struct Surroundings<'a> {
 }
 
 impl Surroundings<'_> {
-    fn living(&self, player: PlayerId) -> Option<Candidate> {
+    fn living(&self, quarry: Quarry) -> Option<Candidate> {
         self.in_view
             .iter()
             .copied()
-            .find(|seen| seen.player == player && seen.standing != Standing::Dead)
+            .find(|seen| seen.quarry == quarry && seen.standing != Standing::Dead)
     }
 }
 
@@ -149,8 +160,8 @@ pub enum Action {
     Hold,
     /// Let the current route go on.
     KeepWalking,
-    /// Resolve one hit on this player.
-    Strike(PlayerId),
+    /// Resolve one hit on this quarry.
+    Strike(Quarry),
     /// Walk toward this cell.
     Chase(Cell),
     /// No way to the quarry: roam with this emotion, and call `lose_target` if a route was chosen.
@@ -186,13 +197,13 @@ impl Turn {
 /// What a monster remembers between turns. A reborn monster starts from the default.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Mind {
-    target: Option<PlayerId>,
+    target: Option<Quarry>,
     mood: Mood,
 }
 
 impl Mind {
     /// Whom the monster is after.
-    pub fn target(&self) -> Option<PlayerId> {
+    pub fn target(&self) -> Option<Quarry> {
         self.target
     }
 
@@ -206,6 +217,14 @@ impl Mind {
         self.target = None;
     }
 
+    /// Goes after a quarry somebody else chose, unless it already has one.
+    pub fn take(&mut self, quarry: Quarry) {
+        if self.target.is_none() {
+            self.target = Some(quarry);
+            self.mood = Mood::Alert { turns: NOTICED_TURNS };
+        }
+    }
+
     /// Stops the monster deciding for its next turns, whether or not it has a quarry.
     pub fn interrupt(&mut self) {
         self.mood = Mood::Interrupted {
@@ -215,7 +234,7 @@ impl Mind {
 
     /// Takes one decision. Call it only when the monster's previous wait has passed.
     pub fn turn(&mut self, hunter: &Hunter<'_>, around: &Surroundings<'_>, tempo: &Tempo) -> Turn {
-        let quarry = self.target.and_then(|player| around.living(player));
+        let quarry = self.target.and_then(|quarry| around.living(quarry));
         let mood = self.mood;
         self.mood = mood.tick();
         match (mood, quarry) {
@@ -254,7 +273,7 @@ impl Mind {
         } else if quarry.standing == Standing::Teleporting {
             Action::Hold
         } else {
-            Action::Strike(quarry.player)
+            Action::Strike(quarry.quarry)
         };
         Turn::lasting(action, hunter.kind.attack_interval)
     }
@@ -272,19 +291,21 @@ impl Mind {
     }
 }
 
-/// The closest live player inside the view range, on safe ground or not, keeping the first of equal distances.
-fn nearest_prey(hunter: &Hunter<'_>, around: &Surroundings<'_>) -> Option<PlayerId> {
-    if NEVER_HUNT_PLAYERS.contains(&hunter.kind.attribute) {
+/// The closest live prey in view range, safe ground or not, first of equals; summons hunt only monsters.
+fn nearest_prey(hunter: &Hunter<'_>, around: &Surroundings<'_>) -> Option<Quarry> {
+    if hunter.kind.attribute == NEVER_ACTS {
         return None;
     }
+    let summoned = hunter.kind.attribute == SUMMON;
     around
         .in_view
         .iter()
         .filter(|seen| seen.standing == Standing::Alive)
-        .map(|seen| (sight::distance(hunter.cell, seen.cell), seen.player))
+        .filter(|seen| !summoned || matches!(seen.quarry, Quarry::Monster(_)))
+        .map(|seen| (sight::distance(hunter.cell, seen.cell), seen.quarry))
         .filter(|&(distance, _)| distance < u32::from(hunter.kind.view_range))
         .min_by_key(|&(distance, _)| distance)
-        .map(|(_, player)| player)
+        .map(|(_, quarry)| quarry)
 }
 
 fn reach(kind: &MonsterKind) -> u8 {

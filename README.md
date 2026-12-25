@@ -96,6 +96,10 @@ Each world reads the latest published revision of its generation at startup. Exi
 
 **Upgrading a customized installation?** The migration seeds the bundled data. The world ignores local `monsters.toml` and `spawns.toml`. Save your customizations first, import your areas and check species settings in the editor before publishing. Other generation files still supply terrain, NPCs and game settings.
 
+Before upgrading, check the species keys used by `summons` in [skills.toml](generations/season-1/content/skills.toml). Season 1 needs `goblin` and `stone_golem` from the original population. Migration 0012 adds `dark_knight`, `elite_yeti`, `assassin`, `bali` and `soldier` only where both the key and the species number are free. It preserves custom species and spawn areas.
+
+If the published population calls species 21 `my_assassin`, set `summons = "my_assassin"` under `[skills.summon_assassin]` before starting the world. Alternatively, publish the expected key in the editor and update any areas that use the previous key. An unresolved reference stops startup and identifies the revision, skill and missing key. The editor also checks these references before publishing.
+
 To reproduce the original conversion, supply both inputs outside the repository and an empty output directory on a filesystem that supports hard links.
 
 ```sh
@@ -224,7 +228,7 @@ lists_per_cast = 5
 targets_per_list = 5
 ```
 
-The world also requires all monster rules, even in a generation with no monsters. The bundled `generation.toml` uses these values.
+The world also requires all monster rules, even in a generation with no monsters. The bundled [game profile](generations/season-1/profiles/repack-1.02i.toml) uses these values.
 
 ```toml
 [monsters]
@@ -245,6 +249,10 @@ chase_milliseconds = 400
 blocked_milliseconds = 400
 flee_milliseconds = 800
 reaction_milliseconds = 100
+summon_leash_cells = 14
+summon_roam_cells = 15
+summon_step_milliseconds = 200
+summon_follow_milliseconds = 1000
 ```
 
 A game profile and the world's content settings may override any of these keys. The bundled generation and profile already include them. The values are read at startup, so restart the world after changing them.

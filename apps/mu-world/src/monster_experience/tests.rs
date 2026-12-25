@@ -224,6 +224,7 @@ fn request(death: &Death, heroes: &[Hero], party: Option<&[usize]>) -> (Experien
     kill.finisher = Finisher {
         player: players[heroes.len()],
         level: death.finisher_level,
+        summoned: false,
     };
     kill.mode = party.map_or(ShareMode::Individual, |_| ShareMode::Party);
     kill.contributions = players

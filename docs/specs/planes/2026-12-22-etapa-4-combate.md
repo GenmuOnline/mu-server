@@ -858,12 +858,14 @@ El Zen levantado se suma al saldo con su propia operación. Si el saldo resultan
 
 ### 25. Teletransportarse e invocar
 
-**Archivos.** `crates/game/src/world/teleport.rs`, `crates/game/src/skill/summon.rs`. `protocols/custom-1.02.09/game/teleport.toml`.
+**Archivos.** `crates/game/src/world/teleport.rs`, `crates/game/src/world/summons.rs`. `protocols/custom-1.02.09/game/teleport.toml`.
 
-**Interfaz.** `World::teleport` permite saltar desde fuera de una zona segura hasta 8 celdas por eje. La celda de destino debe tener atributo de terreno cero ([F97](../evidencia/etapa-4.md#habilidades)). El salto conserva la vista y avisa de los cambios. Una invocación es un monstruo del catálogo con dueño: lo sigue y ataca a lo que el dueño ataca. Si queda a más de 14 celdas aparece a su lado, como en `gObjMonster.cpp:1624-1640`. Desaparece cuando el dueño muere o sale del mundo.
+**Interfaz.** `World::teleport` permite saltar desde fuera de una zona segura hasta 8 celdas por eje. La celda de destino debe tener atributo de terreno cero ([F97](../evidencia/etapa-4.md#habilidades)). El salto conserva la vista y avisa de los cambios. Una invocación es un monstruo del catálogo con dueño: lo sigue y busca monstruos por su cuenta. Solo cuando no tiene blanco toma el que el dueño ataca; si el dueño cambia de blanco, conserva el suyo ([F102](../evidencia/etapa-4.md#habilidades)). Si queda a más de 14 celdas aparece a su lado, como en `gObjMonster.cpp:1624-1640`. Desaparece cuando el dueño muere o sale del mundo.
+
+**Alcance actual de las invocaciones.** Están los datos, las reglas del mundo y la descripción de los mensajes. La sesión todavía no las lanza ni aplica sus golpes, así que ningún jugador puede usarlas.
 
 - [ ] El teletransporte a una celda bloqueada, fuera de alcance o estando muerto se rechaza y el cliente vuelve a su celda.
-- [ ] Una elfa invoca el monstruo que corresponde a su habilidad. Una segunda invocación reemplaza a la primera. La XP de lo que mata la invocación va al dueño con la regla de la evidencia.
+- [ ] Una elfa invoca el monstruo que corresponde a su habilidad. Fuera de Icarus y con recursos suficientes, repetir una invocación cancela la que está, sin cargo ni reemplazo ([F102](../evidencia/etapa-4.md#habilidades)). La XP de lo que mata la invocación va al dueño con la regla de la evidencia.
 - [ ] Los monstruos tratan a una invocación como blanco. Hasta la tarea 29, una invocación no ataca a jugadores.
 
 ## G. Grupos

@@ -1,16 +1,20 @@
-//! Monsters going after players: their turns, their answer to a hit and the blows they land.
+//! Monsters going after their quarry: their turns, their answer to a hit and the blows they order.
 
+use std::num::NonZeroU8;
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::combat::UNTARGETABLE;
 use super::monsters::Monster;
 use super::viewport::Subject;
 use super::wandering::{Routine, Turn};
-use super::{Map, MonsterId, PlayerId, World};
-use crate::engagement::{Action, Blow, Candidate, Hunter, Mind, Standing, Surroundings, Tempo};
+use super::{Map, MonsterId, MonsterSighting, PlayerId, World};
+use crate::engagement::{
+    Action, Blow, Candidate, Hunter, Mind, Quarry, Standing, Surroundings, Tempo, Turn as Decision, distance, heel,
+};
 use crate::monster::behavior::{Draw, Idle, wander};
 use crate::path::SafeGround;
-use crate::{Buffs, Cell, Direction, Emotion, Fact, Hit, MonsterKind, path, resolve_monster_hit};
+use crate::{Buffs, Cell, Direction, Emotion, Fact, Hit, MonsterKind, MonsterRules, path, resolve_monster_hit};
 
 /// Messages a monster can hold while their delay runs, as many as the original's object queue.
 const PENDING_MESSAGES: usize = 10;
@@ -35,7 +39,7 @@ pub(super) struct Hunt {
 /// What a hit leaves for the monster to handle later.
 #[derive(Clone, Copy)]
 pub(super) enum Message {
-    Reaction(PlayerId),
+    Reaction(Quarry),
     Interruption,
 }
 
@@ -54,6 +58,10 @@ struct Refuge {
 }
 
 impl Refuge {
+    fn shelters(&self, quarry: Quarry) -> bool {
+        matches!(quarry, Quarry::Player(player) if self.sheltered.contains(&player))
+    }
+
     /// Notes where the quarry stands and says whether it has just fled to safety.
     fn fled(&mut self, quarry: PlayerId, safe: bool) -> bool {
         if !safe {
@@ -69,6 +77,14 @@ impl Refuge {
 }
 
 impl Hunt {
+    pub(super) fn take(&mut self, quarry: Quarry) {
+        self.mind.take(quarry);
+    }
+
+    pub(super) fn kind(&self) -> &MonsterKind {
+        &self.kind
+    }
+
     pub(super) fn new(kind: Arc<MonsterKind>) -> Self {
         Self {
             kind,
@@ -120,7 +136,7 @@ impl World {
     /// Only drops the current quarry: a hit from the game master is still answered, as in 1.02i.
     fn release_hunters(&mut self, player: PlayerId) {
         let hunters = self.monsters.values_mut().map(|monster| &mut monster.hunt.mind);
-        for mind in hunters.filter(|mind| mind.target() == Some(player)) {
+        for mind in hunters.filter(|mind| mind.target() == Some(Quarry::Player(player))) {
             mind.lose_target();
         }
     }
@@ -143,6 +159,7 @@ impl World {
         dice: &mut dyn crate::Dice,
         facts: &mut Vec<Fact>,
     ) -> Option<Hit> {
+        self.summoner(monster).is_none().then_some(())?;
         let monster = self.monsters.get(monster).filter(|monster| !monster.life.is_dead())?;
         let map = self.maps.get(&monster.map)?;
         map.players.get(player).filter(|player| !player.fallen)?;
@@ -153,8 +170,13 @@ impl World {
 }
 
 impl Map {
-    /// One decision of a monster somebody has on screen.
+    /// One decision of a monster somebody has on screen, or of a summon.
     pub(super) fn hunt(&mut self, key: u16, monster: &mut Monster, turn: &mut Turn<'_>) {
+        let owner = self.summons.get(&key).copied();
+        if let Some(owner) = owner.filter(|&owner| self.left_behind(key, owner, turn.rules.summon.leash_cells)) {
+            self.bring_back(key, monster, owner, turn);
+            return;
+        }
         // As in 1.02i, a due message is handled before the monster's wait is looked at.
         self.answer_hits(key, monster, turn);
         self.respect_safety(key, monster, turn.facts);
@@ -162,25 +184,71 @@ impl Map {
             return;
         }
         monster.routine.acted_at = turn.now;
-        let tempo = Tempo {
-            chase: turn.rules.chase,
-            blocked: turn.rules.blocked,
-            flee: turn.rules.flee,
-        };
-        let mut seen = self.seen_by(key);
-        seen.retain(|candidate| !monster.hunt.refuge.sheltered.contains(&candidate.player));
-        let around = Surroundings {
-            terrain: &self.rules.terrain,
-            in_view: &seen,
-        };
-        let hunter = hunter(&monster.hunt.kind, &self.monsters[&key], &monster.routine);
-        let decision = monster.hunt.mind.turn(&hunter, &around, &tempo);
+        let decision = self.decision(key, monster, turn.rules);
         self.carry_out(key, monster, decision.action, turn);
         if let Some(delay) = decision.delay {
             monster.routine.wait = delay;
         }
         // The turn may have found a quarry or given a route.
         self.respect_safety(key, monster, turn.facts);
+    }
+
+    fn decision(&self, key: u16, monster: &mut Monster, rules: MonsterRules) -> Decision {
+        let tempo = Tempo {
+            chase: rules.chase,
+            blocked: rules.blocked,
+            flee: rules.flee,
+        };
+        let target = monster.hunt.mind.target();
+        let mut seen = match self.summons.get(&key) {
+            Some(&owner) => self.prey_of_summon(monster.hunt.kind.view_range, owner),
+            None => self.seen_by(key),
+        };
+        // Only a summon keeps a quarry out of its view, since its elf may have pointed it there.
+        let pointed = self.summons.contains_key(&key);
+        if pointed && seen.iter().all(|candidate| Some(candidate.quarry) != target) {
+            seen.extend(target.and_then(|quarry| self.candidate(quarry)));
+        }
+        seen.retain(|candidate| !monster.hunt.refuge.shelters(candidate.quarry));
+        let around = Surroundings {
+            terrain: &self.rules.terrain,
+            in_view: &seen,
+        };
+        let hunter = hunter(&monster.hunt.kind, &self.monsters[&key], &monster.routine);
+        monster.hunt.mind.turn(&hunter, &around, &tempo)
+    }
+
+    fn left_behind(&self, key: u16, owner: PlayerId, leash: NonZeroU8) -> bool {
+        let cell = self.monsters[&key].cell;
+        let owner = self.players.get(owner);
+        owner.is_some_and(|owner| distance(cell, owner.cell) > u32::from(leash.get()))
+    }
+
+    /// Puts a summon back beside its owner, forgetting what it was doing.
+    fn bring_back(&mut self, key: u16, monster: &mut Monster, owner: PlayerId, turn: &mut Turn<'_>) {
+        let Some(at) = self.players.get(owner).map(|owner| owner.cell) else {
+            return;
+        };
+        let Some(sighting) = self.monsters.get(&key).copied() else {
+            return;
+        };
+        monster.hunt.forget();
+        monster.routine.path.clear();
+        // A blow ordered at the cell it leaves does not follow it.
+        turn.clashes.retain(|&(_, victim)| victim != sighting.monster);
+        self.withdraw(key, turn.facts);
+        self.put_beside(sighting, at, turn.facts);
+    }
+
+    /// Stands a summon one cell east of its owner, as 1.02i does without looking at the terrain.
+    pub(super) fn put_beside(&mut self, mut sighting: MonsterSighting, at: Cell, facts: &mut Vec<Fact>) {
+        sighting.cell = Cell {
+            x: at.x.saturating_add(1),
+            y: at.y,
+        };
+        sighting.target = sighting.cell;
+        self.place_monster(sighting);
+        self.refresh_around(vec![sighting.cell], facts);
     }
 
     /// Lets go of a quarry that fled to safe ground and keeps the pursuit out of it.
@@ -190,7 +258,11 @@ impl Map {
             monster.hunt.refuge.exposed = None;
             return;
         };
-        if monster.hunt.refuge.fled(quarry, self.in_safety(quarry)) {
+        let fled = match quarry {
+            Quarry::Player(player) => monster.hunt.refuge.fled(player, self.in_safety(player)),
+            Quarry::Monster(_) => false,
+        };
+        if fled {
             monster.hunt.mind.lose_target();
             self.halt(key, monster, facts);
         } else if self.heads_into_safety(key, &monster.routine) {
@@ -214,12 +286,9 @@ impl Map {
 
     fn carry_out(&mut self, key: u16, monster: &mut Monster, action: Action, turn: &mut Turn<'_>) {
         match action {
-            // Only a connected screen makes an idle monster roam.
-            Action::Rest if self.watched.contains_key(&key) => self.roam(key, &mut monster.routine, turn),
-            // Unwatched, it owes no rest: it decides as soon as a screen comes back.
-            Action::Rest => monster.routine.wait = Duration::ZERO,
+            Action::Rest => self.idle_turn(key, monster, turn),
             Action::Hold | Action::KeepWalking => {}
-            Action::Strike(victim) => self.swing_at(key, victim, turn.facts),
+            Action::Strike(victim) => self.swing_at(key, victim, turn),
             Action::Chase(goal) | Action::Flee(goal) => {
                 self.set_off(key, &mut monster.routine, (goal, SafeGround::Avoided), turn);
             }
@@ -228,9 +297,33 @@ impl Map {
         }
     }
 
+    /// Nobody to fight: a summon follows its owner and any other monster roams.
+    fn idle_turn(&mut self, key: u16, monster: &mut Monster, turn: &mut Turn<'_>) {
+        if let Some(&owner) = self.summons.get(&key) {
+            self.follow(key, monster, owner, turn);
+        } else if self.watched.contains_key(&key) {
+            // Only a connected screen makes an idle monster roam.
+            self.roam(key, &mut monster.routine, turn);
+        } else {
+            // Unwatched, it owes no rest: it decides as soon as a screen comes back.
+            monster.routine.wait = Duration::ZERO;
+        }
+    }
+
+    fn follow(&mut self, key: u16, monster: &mut Monster, owner: PlayerId, turn: &mut Turn<'_>) {
+        monster.routine.wait = turn.rules.summon.follow_wait;
+        let Some(owner) = self.players.get(owner).map(|owner| owner.cell) else {
+            return;
+        };
+        let hunter = hunter(&monster.hunt.kind, &self.monsters[&key], &monster.routine);
+        if let Some(goal) = heel(&hunter, &self.rules.terrain, owner) {
+            self.set_off(key, &mut monster.routine, (goal, SafeGround::Crossed), turn);
+        }
+    }
+
     /// Turns to the victim, shows the swing and orders the blow.
-    fn swing_at(&mut self, key: u16, victim: PlayerId, facts: &mut Vec<Fact>) {
-        let Some(target) = self.players.get(victim).map(|player| player.cell) else {
+    fn swing_at(&mut self, key: u16, victim: Quarry, turn: &mut Turn<'_>) {
+        let Some(target) = self.candidate(victim).map(|victim| victim.cell) else {
             return;
         };
         let Some(sighting) = self.monsters.get_mut(&key) else {
@@ -240,12 +333,12 @@ impl Map {
         sighting.facing = facing.number();
         let id = sighting.monster;
         for to in self.monster_watchers(key) {
-            facts.push(Fact::MonsterAttacked { to, key, facing });
+            turn.facts.push(Fact::MonsterAttacked { to, key, facing });
         }
-        facts.push(Fact::MonsterStrike {
-            monster: id,
-            player: victim,
-        });
+        match victim {
+            Quarry::Player(player) => turn.facts.push(Fact::MonsterStrike { monster: id, player }),
+            Quarry::Monster(victim) => turn.clashes.push((id, victim)),
+        }
     }
 
     /// The way to the quarry failed: roam instead, dropping the quarry if that finds somewhere to go.
@@ -306,10 +399,10 @@ impl Map {
         }
     }
 
-    fn react_to(&self, key: u16, monster: &mut Monster, attacker: PlayerId, dice: &mut dyn crate::Dice) {
+    fn react_to(&self, key: u16, monster: &mut Monster, attacker: Quarry, dice: &mut dyn crate::Dice) {
         let mut seen = self.seen_by(key);
         // The original only asks that the attacker be alive, listed among the viewers or not.
-        if seen.iter().all(|candidate| candidate.player != attacker) {
+        if seen.iter().all(|candidate| candidate.quarry != attacker) {
             seen.extend(self.candidate(attacker));
         }
         let around = Surroundings {
@@ -337,18 +430,54 @@ impl Map {
             })
     }
 
-    /// The monster's bounded list of viewers, in slot order.
+    /// The monster's bounded list of viewers, in slot order, and then their summons.
     fn seen_by(&self, key: u16) -> Vec<Candidate> {
-        self.observers
+        let viewers: Vec<PlayerId> = self
+            .observers
             .get(&Subject::Monster(key))
             .into_iter()
             .flatten()
             .flatten()
-            .filter_map(|&player| self.candidate(player))
+            .copied()
+            .collect();
+        let summons = self
+            .summons
+            .iter()
+            .filter(|(_, owner)| viewers.contains(owner))
+            .filter_map(|(key, _)| self.monsters.get(key))
+            .map(standing_monster);
+        let players = viewers.iter().filter_map(|&player| self.player_candidate(player));
+        players.chain(summons).collect()
+    }
+
+    /// The monsters of the map near a summon's owner that can be attacked at all.
+    fn prey_of_summon(&self, view_range: u8, owner: PlayerId) -> Vec<Candidate> {
+        let Some(owner) = self.players.get(owner).map(|owner| owner.cell) else {
+            return Vec::new();
+        };
+        let mut keys: Vec<u16> = self.monster_grid.in_view(owner, view_range).collect();
+        keys.sort_unstable();
+        keys.iter()
+            .filter(|key| !self.summons.contains_key(key))
+            .filter_map(|key| self.monsters.get(key))
+            .filter(|monster| !UNTARGETABLE.contains(&monster.number))
+            .map(standing_monster)
+            .filter(|prey| distance(owner, prey.cell) < u32::from(view_range))
             .collect()
     }
 
-    fn candidate(&self, id: PlayerId) -> Option<Candidate> {
+    fn candidate(&self, quarry: Quarry) -> Option<Candidate> {
+        match quarry {
+            Quarry::Player(player) => self.player_candidate(player),
+            // Dead monsters are off the map.
+            Quarry::Monster(id) => {
+                let found = self.monsters.values().find(|monster| monster.monster == id);
+                found.map(standing_monster)
+            }
+        }
+    }
+
+    fn player_candidate(&self, id: PlayerId) -> Option<Candidate> {
         let player = self.players.get(id)?;
         let standing = if player.fallen {
             Standing::Dead
@@ -358,14 +487,22 @@ impl Map {
             Standing::Alive
         };
         Some(Candidate {
-            player: id,
+            quarry: Quarry::Player(id),
             cell: player.cell,
             standing,
         })
     }
 }
 
-fn hunter<'a>(kind: &'a MonsterKind, sighting: &super::MonsterSighting, routine: &Routine) -> Hunter<'a> {
+fn standing_monster(monster: &MonsterSighting) -> Candidate {
+    Candidate {
+        quarry: Quarry::Monster(monster.monster),
+        cell: monster.cell,
+        standing: Standing::Alive,
+    }
+}
+
+fn hunter<'a>(kind: &'a MonsterKind, sighting: &MonsterSighting, routine: &Routine) -> Hunter<'a> {
     Hunter {
         kind,
         cell: sighting.cell,

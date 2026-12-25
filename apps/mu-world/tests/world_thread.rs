@@ -1,11 +1,11 @@
 use std::net::SocketAddr;
-use std::num::{NonZeroU16, NonZeroU32, NonZeroUsize};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
 use std::time::Duration;
 
 use game::{
     Arrival, Attribute, Cell, ClassKey, Dice, Direction, MapNumber, MapRules, MonsterKind, MonsterRules, Path,
-    PlayerId, Spawn, SpawnFacing, Terrain, World, path,
+    PlayerId, Spawn, SpawnFacing, SummonRules, Terrain, World, path,
 };
 use mu_world::world_thread::{
     AttackRequest, ConnectionIdentity, GroundDropCompletion, Jump, PlayerPosition, PublishedGroundItem, ToWorld,
@@ -1292,13 +1292,19 @@ fn world_with_a_monster_at(cell: Cell) -> World {
     let mut world = open_world();
     assert_eq!(world.set_monsters(&[kind], &[spawn], &mut NoRolls), Ok(Vec::new()));
     world.set_monster_rules(MonsterRules {
+        summon: SummonRules {
+            leash_cells: NonZeroU8::MIN.saturating_add(13),
+            roam_cells: NonZeroU8::MIN.saturating_add(14),
+            step: Duration::from_millis(200),
+            follow_wait: Duration::from_millis(1000),
+        },
         decision: Duration::from_millis(500),
         path_step: Duration::from_millis(300),
         path_nodes: 14,
         path_retreats: 9,
         rest: Duration::from_millis(500),
         stuck_rest: Duration::from_millis(1000),
-        destination_attempts: std::num::NonZeroU8::MIN.saturating_add(9),
+        destination_attempts: NonZeroU8::MIN.saturating_add(9),
         diagonal_percent: std::num::NonZeroU16::MIN.saturating_add(129),
         chase: Duration::from_millis(400),
         blocked: Duration::from_millis(400),

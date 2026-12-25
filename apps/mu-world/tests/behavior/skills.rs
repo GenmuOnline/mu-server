@@ -486,7 +486,7 @@ pub(crate) fn items_without_the_scroll() -> String {
 }
 
 // No item of season 1 gives these yet: the weapons and the orb of the client table are not in the catalog.
-const WAITING_FOR_THEIR_ITEM: [&str; 31] = [
+const WAITING_FOR_THEIR_ITEM: [&str; 38] = [
     "aqua_beam",
     "cometfall",
     "cyclone",
@@ -514,6 +514,13 @@ const WAITING_FOR_THEIR_ITEM: [&str; 31] = [
     "rageful_blow",
     "slash",
     "soul_barrier",
+    "summon_assassin",
+    "summon_bali",
+    "summon_dark_knight",
+    "summon_elite_yeti",
+    "summon_goblin",
+    "summon_soldier",
+    "summon_stone_golem",
     "teleport",
     "twister",
     "twisting_slash",

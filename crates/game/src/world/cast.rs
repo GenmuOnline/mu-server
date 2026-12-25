@@ -139,6 +139,7 @@ impl World {
     ) -> Result<CastOutcome, CastRefusal> {
         let Admitted { aim, force, charge } = self.admit_cast(cast, caster, judges.pace)?;
         self.end_guard(cast.player);
+        self.point_summon(cast.player, cast.target);
         let stroke = match force {
             SkillForce::Magic(..) => Stroke::Magical,
             SkillForce::Hands { .. } => Stroke::Physical,

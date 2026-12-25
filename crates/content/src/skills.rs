@@ -14,6 +14,7 @@ use serde::de::{self, MapAccess, Unexpected, Visitor};
 use serde::{Deserialize, Deserializer};
 use toml::Spanned;
 
+use crate::monsters::is_key;
 use crate::requirements;
 use crate::vip::valid_key;
 use crate::{ClassData, ContentError, FileError, Source};
@@ -59,6 +60,7 @@ struct SkillRecord {
     damage: Option<DamageRecord>,
     #[serde(default)]
     effects: Vec<EffectRecord>,
+    summons: Option<Spanned<String>>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -322,7 +324,7 @@ impl SkillRecord {
         })
     }
 
-    /// A skill either hits or has one effect.
+    /// A skill either hits, has one effect or summons.
     fn action(
         &self,
         source: &Source,
@@ -331,12 +333,16 @@ impl SkillRecord {
         key: &str,
     ) -> Result<SkillAction, ContentError> {
         let wrong = |problem: String| source.wrong(&self.client, format!("skill {key:?}: {problem}"));
-        match (&self.damage, self.effects.as_slice()) {
-            (Some(damage), []) => Ok(SkillAction::Damage(self.damage(damage, source, classes)?)),
-            (None, [effect]) => Reading { classes, admitted }
+        match (&self.damage, self.effects.as_slice(), &self.summons) {
+            (Some(damage), [], None) => Ok(SkillAction::Damage(self.damage(damage, source, classes)?)),
+            (None, [effect], None) => Reading { classes, admitted }
                 .action(effect, self.target.into())
                 .map_err(wrong),
-            _ => Err(wrong("needs either damage or one effect".to_owned())),
+            (None, [], Some(monster)) if matches!(self.target, TargetRecord::Caster {}) => summon(monster, source, key),
+            (None, [], Some(_)) => Err(wrong("a summon needs target kind \"self\"".to_owned())),
+            _ => Err(wrong(
+                "needs either damage, one effect or a monster to summon".to_owned(),
+            )),
         }
     }
 
@@ -364,6 +370,16 @@ impl SkillRecord {
             },
         })
     }
+}
+
+/// Whether some monster has the key is only known once the population arrives.
+fn summon(monster: &Spanned<String>, source: &Source, key: &str) -> Result<SkillAction, ContentError> {
+    let name = monster.get_ref();
+    if !is_key(name) {
+        let problem = format!("skill {key:?}: summons = {name:?} is not a monster key");
+        return Err(source.wrong(monster, problem));
+    }
+    Ok(SkillAction::Summon { monster: name.clone() })
 }
 
 impl QuantityTerms {

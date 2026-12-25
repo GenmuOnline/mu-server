@@ -1491,7 +1491,9 @@ fn apply_visibility_fact(views: &mut PlayerViews, fact: Fact) {
         | Fact::ExperienceExpired(_)
         | Fact::PlayerDamaged { .. }
         | Fact::ExperienceGained { .. }
-        | Fact::LeveledUp { .. } => {}
+        | Fact::LeveledUp { .. }
+        | Fact::SummonLife { .. }
+        | Fact::SummonStrike { .. } => {}
     }
 }
 

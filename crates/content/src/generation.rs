@@ -136,7 +136,10 @@ pub fn load_for_world(
 ) -> Result<ServerContent, ContentError> {
     let mut server = load_for_database(folder, game_profile, settings, vip_profile)?;
     let generation = &mut server.generation;
-    (generation.monsters, generation.spawns) = spawns::load(&folder.join("content"), &generation.maps)?;
+    let content = folder.join("content");
+    let (monsters, spawns) = spawns::load(&content, &generation.maps)?;
+    generation.check_summonable(content.join("monsters.toml"), &monsters)?;
+    (generation.monsters, generation.spawns) = (monsters, spawns);
     Ok(server)
 }
 

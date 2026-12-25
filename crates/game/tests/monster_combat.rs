@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use game::{
     Arrival, AttackJudges, AttackOrder, Attacker, Attribute, Cell, ClassKey, CountedHands, DamageRange, Dice,
-    Direction, Fact, Hit, MapNumber, MapRules, MonsterId, MonsterKind, MonsterRules, Pace, Path, PhysicalDamage,
-    PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Substitutions, SwingPace, TeleportOrder, Terrain, Victim, World,
+    Direction, Fact, Hit, Location, MapNumber, MapRules, MonsterId, MonsterKind, MonsterRules, Pace, Path,
+    PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Substitutions, SummonRules, SwingPace,
+    TeleportOrder, Terrain, Victim, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -52,6 +53,12 @@ fn millis(value: u64) -> Duration {
 
 fn rules() -> MonsterRules {
     MonsterRules {
+        summon: SummonRules {
+            leash_cells: NonZeroU8::MIN.saturating_add(13),
+            roam_cells: NonZeroU8::MIN.saturating_add(14),
+            step: millis(200),
+            follow_wait: millis(1000),
+        },
         decision: millis(500),
         path_step: millis(300),
         path_nodes: 14,
@@ -107,13 +114,17 @@ impl Arena {
     }
 
     fn with_kind(cells: &[(u8, u8, u8)], kind: MonsterKind) -> Self {
+        Self::with_view(cells, kind, 15)
+    }
+
+    fn with_view(cells: &[(u8, u8, u8)], kind: MonsterKind, view_cells: u8) -> Self {
         let mut terrain: Box<[u8; 65_536]> = Box::new([0; 65_536]);
         for &(x, y, attribute) in cells {
             terrain[usize::from(y) * 256 + usize::from(x)] = attribute;
         }
         let map = MapRules {
             terrain: Terrain::new(terrain),
-            view_cells: 15,
+            view_cells,
             step: millis(10),
             start_tolerance_cells: 3,
             longest_path_steps: 14,
@@ -392,6 +403,27 @@ fn a_player_who_loses_the_connection_stays_the_quarry() {
     arena.world.set_connected(player, false);
 
     assert_eq!(arena.strikes_on(player, 5_000), [3_000, 5_000]);
+}
+
+#[test]
+fn a_quarry_out_of_view_is_not_recovered_while_somebody_else_keeps_the_monster_awake() {
+    let mut arena = Arena::with_view(&[], bull_fighter(), 3);
+    let alice = arena.enter("Alice", BESIDE);
+    let watcher = arena.enter("Bob", Cell { x: 98, y: 100 });
+    arena.world.set_game_master(watcher, true);
+    assert_eq!(arena.strikes_on(alice, 1_000), [1_000]);
+    let away = Location {
+        map: MAP,
+        cell: Cell { x: 105, y: 100 },
+        facing: Direction::West,
+    };
+    arena
+        .world
+        .relocate(alice, away, &mut Vec::new())
+        .expect("open destination");
+
+    assert!(arena.strikes_on(alice, 8_000).is_empty());
+    assert_eq!(arena.monster(watcher).2, DEN);
 }
 
 #[test]

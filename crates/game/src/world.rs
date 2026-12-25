@@ -12,6 +12,7 @@ mod experience;
 mod hunting;
 mod kills;
 mod monsters;
+mod summons;
 mod support;
 mod teleport;
 mod viewport;
@@ -29,6 +30,7 @@ pub use experience::{ExperienceAnswer, ExperienceWaiting, Settlement};
 pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
+pub use summons::{SummonBlow, SummonOrder, SummonOutcome, SummonRefusal};
 pub use support::{Aid, SupportCast, SupportRefusal};
 pub use teleport::{TeleportOrder, TeleportRefusal};
 use viewport::{Subject, Viewport};
@@ -148,6 +150,7 @@ pub struct World {
     player_maps: SlotMap<PlayerId, MapNumber>,
     npcs: BTreeMap<u16, crate::Npc>,
     monsters: SlotMap<MonsterId, monsters::Monster>,
+    summoning: summons::Summoning,
     wandering: Option<wandering::Wandering>,
     /// Dead monsters by the instant their wait must exceed.
     respawns: BTreeSet<(Duration, MonsterId)>,
@@ -175,6 +178,7 @@ impl World {
             player_maps: SlotMap::with_key(),
             npcs: BTreeMap::new(),
             monsters: SlotMap::with_key(),
+            summoning: summons::Summoning::default(),
             wandering: None,
             respawns: BTreeSet::new(),
             states: wandering::Pulse::new(lifecycle.state_pulse),
@@ -304,7 +308,6 @@ impl World {
             .get(&destination.map)
             .ok_or(EnterError::UnknownMap(destination.map))?;
         map.validate_arrival(destination.cell)?;
-
         let local = (*map_number == destination.map).then_some(destination.cell);
         let mut character = self
             .maps
@@ -320,6 +323,7 @@ impl World {
         };
         map.enter(player, character, facts);
         *map_number = destination.map;
+        self.follow_owner(player, facts);
         Ok(())
     }
 
@@ -343,6 +347,7 @@ impl World {
 
     /// Advances due steps, brings back due monsters, lets those in view wander and reports what players see.
     pub fn advance(&mut self, now: Duration, dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
+        self.retire_orphans(facts);
         let pulses = self.due_pulses(now);
         if let Some(beat) = pulses.step {
             self.advance_players(beat.saturating_sub(Duration::from_nanos(1)), facts);
@@ -370,6 +375,7 @@ impl World {
         {
             map.leave(player, None, facts);
         }
+        self.dismiss(player, facts);
     }
 
     /// Cancels a walk at the last completed step and tells nearby observers.
@@ -569,6 +575,8 @@ struct Map {
     monsters: BTreeMap<u16, MonsterSighting>,
     /// Players who have each monster on screen; the inverse list is too short to tell.
     watched: BTreeMap<u16, usize>,
+    /// Who each summon on this map belongs to.
+    summons: BTreeMap<u16, PlayerId>,
     /// Monsters with steps left to take.
     walking: BTreeSet<u16>,
     observers: BTreeMap<Subject, Vec<Option<PlayerId>>>,
@@ -588,6 +596,7 @@ impl Map {
             npcs: BTreeMap::new(),
             monsters: BTreeMap::new(),
             watched: BTreeMap::new(),
+            summons: BTreeMap::new(),
             walking: BTreeSet::new(),
             observers: BTreeMap::new(),
             due: BTreeSet::new(),

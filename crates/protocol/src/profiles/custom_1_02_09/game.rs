@@ -2183,6 +2183,120 @@ impl SkillShown {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SummonLife {
+    pub percent: u8,
+}
+
+impl SummonLife {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("SummonLife", Kind::C1, 5, 0xf3, Some(0x20));
+        writer.u8(4, self.percent);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xf3, Some(0x20)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "SummonLife", 5)?;
+        let percent = reader.u8(4);
+        Ok(Some(Self { percent }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SummonsAppear {
+    pub summons: Vec<SummonsAppearSummon>,
+}
+
+impl SummonsAppear {
+    pub fn write(&self, client_encoding: TextEncoding) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("SummonsAppear", Kind::C2, 5 + self.summons.len() * 24, 0x1f, None);
+        writer.u8(4, wire::count("SummonsAppear", "summons", self.summons.len())?);
+        for (index, entry) in self.summons.iter().enumerate() {
+            write_summons_appear_summon(&mut writer, 5 + index * 24, entry, client_encoding)?;
+        }
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet, client_encoding: TextEncoding) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C2, 0x1f, None) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "SummonsAppear", 5)?;
+        let count = usize::from(reader.u8(4));
+        reader.check_list("summons", count, 5, 24)?;
+        let summons = (0..count)
+            .map(|index| read_summons_appear_summon(&reader, 5 + index * 24, client_encoding))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(Self { summons }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SummonsAppearSummon {
+    pub key: u16,
+    pub class: u16,
+    pub effects: u32,
+    pub x: u8,
+    pub y: u8,
+    pub target_x: u8,
+    pub target_y: u8,
+    pub facing_and_pk: u8,
+    pub owner: String,
+}
+
+fn write_summons_appear_summon(
+    writer: &mut Writer,
+    base: usize,
+    entry: &SummonsAppearSummon,
+    client_encoding: TextEncoding,
+) -> Result<(), WriteError> {
+    writer.u16_be(base, entry.key);
+    writer.u16_be(base + 2, entry.class);
+    writer.u32_le(base + 4, entry.effects);
+    writer.u8(base + 8, entry.x);
+    writer.u8(base + 9, entry.y);
+    writer.u8(base + 10, entry.target_x);
+    writer.u8(base + 11, entry.target_y);
+    writer.u8(base + 12, entry.facing_and_pk);
+    writer.text(
+        base + 13,
+        10,
+        "owner",
+        &writer.encode("owner", &entry.owner, client_encoding)?,
+    )?;
+    Ok(())
+}
+
+fn read_summons_appear_summon(
+    reader: &Reader,
+    base: usize,
+    client_encoding: TextEncoding,
+) -> Result<SummonsAppearSummon, ReadError> {
+    let key = reader.u16_be(base);
+    let class = reader.u16_be(base + 2);
+    let effects = reader.u32_le(base + 4);
+    let x = reader.u8(base + 8);
+    let y = reader.u8(base + 9);
+    let target_x = reader.u8(base + 10);
+    let target_y = reader.u8(base + 11);
+    let facing_and_pk = reader.u8(base + 12);
+    let owner = reader.text(base + 13, 10, "owner", client_encoding)?;
+    Ok(SummonsAppearSummon {
+        key,
+        class,
+        effects,
+        x,
+        y,
+        target_x,
+        target_y,
+        facing_and_pk,
+        owner,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TalkToNpc {
     pub index: u16,
 }

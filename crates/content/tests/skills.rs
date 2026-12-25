@@ -4,7 +4,7 @@ use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use content::{ContentError, Generation, load_for_database};
+use content::{ContentError, Generation, load_for_database, load_for_world};
 use game::items::{ItemSkill, Requirements};
 use game::skills::{Element, Quantity, SkillAction, SkillDamage, SkillKey, SkillRequirements, SkillTarget, Terms};
 use game::{Barrier, ClassKey, CriticalIncrease, Fortitude, Halving, Raise, Support};
@@ -133,6 +133,95 @@ fn teleport_has_its_published_values() {
     );
     let (found, reach) = season.skills().teleport().expect("teleport");
     assert_eq!((found.client.number, reach), (6, 8));
+}
+
+// Energy and mana are the client's (docs/specs/habilidades.md); none costs AG.
+#[test]
+fn an_elf_has_a_skill_for_each_monster_she_summons() {
+    let season = load_for_world(&season_one(), "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .unwrap();
+    let rows = [
+        (30, "summon_goblin", ("goblin", 26), 40, 30),
+        (31, "summon_stone_golem", ("stone_golem", 32), 70, 60),
+        (32, "summon_assassin", ("assassin", 21), 110, 90),
+        (33, "summon_elite_yeti", ("elite_yeti", 20), 160, 130),
+        (34, "summon_dark_knight", ("dark_knight", 10), 200, 170),
+        (35, "summon_bali", ("bali", 150), 250, 210),
+        (36, "summon_soldier", ("soldier", 151), 350, 300),
+    ];
+    let elf = ClassKey("fairy_elf".to_owned());
+    let knight = ClassKey("dark_knight".to_owned());
+    for (number, key, (monster, species), mana, energy) in rows {
+        let skill = season.skills().get(key).expect(key);
+        let summons = SkillAction::Summon {
+            monster: monster.to_owned(),
+        };
+        assert_eq!(
+            (skill.client.number, skill.target, &skill.action),
+            (number, SkillTarget::Caster, &summons)
+        );
+        let requires = SkillRequirements {
+            energy,
+            ..SkillRequirements::default()
+        };
+        assert_eq!(
+            (skill.mana, skill.ag, skill.range, skill.requires),
+            (mana, 0, 0, requires),
+            "{key}"
+        );
+        assert!(skill.allows(&elf) && !skill.allows(&knight), "{key}");
+        let answers = season.monsters.iter().find(|kind| kind.key == monster).expect(monster);
+        assert_eq!(answers.number, species, "{key}");
+    }
+}
+
+#[test]
+fn a_summon_that_takes_another_target_is_rejected_with_its_line() {
+    let error = error_after("skills.toml", |text| {
+        format!(
+            "{text}\n[skills.stray_summon]\nclient = {{ number = 200 }}\nclasses = [\"fairy_elf\"]\n\
+             target = {{ kind = \"enemy\" }}\nsummons = \"goblin\"\n"
+        )
+    })
+    .unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("a summon needs target kind \"self\""),
+        "{error}"
+    );
+}
+
+/// Season 1 with one more summon skill, which names this monster.
+fn with_stray_summon(monster: &str) -> impl FnOnce(String) -> String {
+    let stray = format!(
+        "[skills.stray_summon]\nclient = {{ number = 200 }}\nclasses = [\"fairy_elf\"]\n\
+         target = {{ kind = \"self\" }}\nsummons = \"{monster}\"\n"
+    );
+    move |text| format!("{text}\n{stray}")
+}
+
+#[test]
+fn a_summon_of_a_malformed_monster_key_is_rejected_with_its_skill_and_field() {
+    for monster in ["", "Goblin", "my-assassin", "goblin "] {
+        let error = error_after("skills.toml", with_stray_summon(monster)).unwrap();
+
+        assert!(
+            error.contains("skills.toml:")
+                && error.contains("\"stray_summon\"")
+                && error.contains("summons")
+                && error.contains(&format!("{monster:?}")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_summon_takes_any_key_a_monster_can_have() {
+    for monster in ["my_assassin", "9_lives", "_guard"] {
+        let error = error_after("skills.toml", with_stray_summon(monster)).unwrap();
+
+        assert_eq!(error, "the generation loaded", "{monster:?}");
+    }
 }
 
 #[test]
@@ -938,7 +1027,9 @@ fn the_support_skills_have_the_numbers_of_the_evidence() {
     let season = season().unwrap();
     let support = |key| match &season.skills().get(key).expect(key).action {
         SkillAction::Support(support) => support.clone(),
-        other @ (SkillAction::Damage(_) | SkillAction::Teleport { .. }) => panic!("{key}: {other:?}"),
+        other @ (SkillAction::Damage(_) | SkillAction::Teleport { .. } | SkillAction::Summon { .. }) => {
+            panic!("{key}: {other:?}")
+        }
     };
     let raise = |per_level, energy| Raise {
         amount: by_level(per_level, energy),
@@ -1075,7 +1166,7 @@ fn a_skill_cannot_both_hit_and_help() {
     )
     .unwrap();
     assert!(
-        error.contains("skills.toml:") && error.contains("either damage or one effect"),
+        error.contains("skills.toml:") && error.contains("either damage, one effect or a monster to summon"),
         "{error}"
     );
 }
