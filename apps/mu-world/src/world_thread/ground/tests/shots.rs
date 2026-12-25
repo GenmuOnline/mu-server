@@ -1,17 +1,20 @@
 //! A shot on its way to the world, against what happens to the player meanwhile.
 
 use std::collections::BTreeSet;
-use std::num::NonZeroU8;
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Instant;
 
-use game::ammunition::Shot;
+use game::ammunition::{NoAmmunition, Shot};
 use game::items::ClassRequirement;
 use game::recovery::Amount;
 use game::skills::{
     AreaLimits, ClientSkill, SkillAction, SkillBook, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillRequirements,
     SkillTarget,
 };
-use game::{AttackReachRules, AttackSpeedMode, AttackSpeedRules, CombatAttributes, CountedHands, WeaponReach};
+use game::{
+    AttackReachRules, AttackSpeedMode, AttackSpeedRules, Attribute, CombatAttributes, CountedHands, MonsterKind,
+    MonsterTarget, Spawn, SpawnFacing, WeaponReach,
+};
 
 use super::*;
 use crate::combat::PlayerCombat;
@@ -269,4 +272,91 @@ async fn a_skill_asked_before_a_move_within_the_map_is_still_cast() {
 
     assert_eq!(moved.try_recv().ok(), Some(true));
     assert_eq!(mana(&floor), Amount::from_units(15));
+}
+
+const BESIDE: Cell = Cell { x: 101, y: 100 };
+
+/// Any blow kills it, and it cannot dodge.
+fn fragile() -> MonsterKind {
+    MonsterKind {
+        key: "bull_fighter".into(),
+        number: 0,
+        attribute: Attribute(2),
+        level: 6,
+        life: NonZeroU32::MIN,
+        min_damage: 1,
+        max_damage: 2,
+        defense: 0,
+        magic_defense: 0,
+        accuracy: 1,
+        evasion: 0,
+        move_range: 0,
+        attack_type: 0,
+        attack_range: 1,
+        view_range: 5,
+        move_interval: Duration::from_millis(400),
+        attack_interval: Duration::from_millis(1600),
+        respawn: Duration::from_secs(600),
+        item_rate: NonZeroU32::MIN,
+        money_rate: NonZeroU32::MIN,
+        max_item_level: 0,
+        skill: 0,
+        resistances: [0; 4],
+    }
+}
+
+/// Puts one fragile monster beside the hero.
+fn spawn_beside(floor: &mut Floor) -> MonsterTarget {
+    let spawn = Spawn {
+        id: None,
+        monster: "bull_fighter".into(),
+        map: MAP,
+        start: BESIDE,
+        end: BESIDE,
+        distance: 0,
+        facing: SpawnFacing::from(0),
+        count: NonZeroU16::MIN,
+        life: None,
+        respawn: None,
+    };
+    let born = floor
+        .sim
+        .world
+        .set_monsters(&[fragile()], &[spawn], &mut floor.sim.dice);
+    assert!(born.is_ok());
+    floor.sim.world.monster_at(floor.player, 1).expect("the monster")
+}
+
+#[tokio::test]
+async fn a_list_of_a_paid_shot_that_arrives_during_a_reservation_still_hits() {
+    let mut floor = armed_floor().await;
+    let target = spawn_beside(&mut floor);
+    let mut paid = announcement(&floor, None);
+    paid.order = AreaOrder::Announce {
+        skill: Some(bow_skill()),
+        cell: BESIDE,
+        heading: 0,
+    };
+    ask_to_cast(&mut floor, paid);
+    turn(&mut floor, 1_000);
+    assert_eq!(mana(&floor), Amount::from_units(15));
+    reserve(&mut floor);
+
+    let mut list = announcement(&floor, None);
+    list.order = AreaOrder::Hits {
+        skill: Some(bow_skill()),
+        targets: vec![1],
+    };
+    list.arming.shot = Err(NoAmmunition);
+    ask_to_cast(&mut floor, list);
+    let fresh = announcement(&floor, None);
+    ask_to_cast(&mut floor, fresh);
+    turn(&mut floor, 2_000);
+    turn(&mut floor, 2_100);
+
+    assert!(
+        floor.sim.world.monster_defense(target).is_none(),
+        "the list did not hit"
+    );
+    assert_eq!(mana(&floor), Amount::from_units(15), "nothing new is cast");
 }
