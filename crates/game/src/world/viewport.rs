@@ -265,6 +265,9 @@ impl Map {
             return;
         }
         player.connected = connected;
+        if !connected {
+            player.departures = player.departures.wrapping_add(1);
+        }
         let monsters: Vec<u16> = player
             .view
             .entries()

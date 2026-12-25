@@ -6,7 +6,9 @@ use game::ammunition::{NoAmmunition, Shot};
 use game::durability::Stroke;
 use game::recovery::Vitals;
 use game::skills::SkillKey;
-use game::{AttackJudges, Attacker, Cast, CastOutcome, CastRefusal, Caster, Fact, MonsterTarget, PlayerId, World};
+use game::{
+    AttackJudges, Attacker, Cast, CastOutcome, CastRefusal, Caster, Fact, MonsterTarget, PlayerId, PlayerTarget, World,
+};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::Mana;
@@ -33,7 +35,7 @@ pub struct CastRequest {
 pub(super) struct QueuedCast {
     target: Option<MonsterTarget>,
     /// The player the same number named, whom only a support aims at.
-    pub(super) receiver: Option<PlayerId>,
+    pub(super) receiver: Option<PlayerTarget>,
     pub(super) skill: Option<SkillKey>,
     arming: Arming,
     pub(super) received: Instant,

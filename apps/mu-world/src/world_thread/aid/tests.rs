@@ -3,7 +3,7 @@ use std::num::{NonZeroU8, NonZeroUsize};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use game::items::{ClassRequirement, Requirements};
+use game::items::ClassRequirement;
 use game::skills::{
     AreaLimits, ClientSkill, Quantity, Restored, SkillAction, SkillBook, SkillCatalog, SkillKey, SkillKind, SkillPlace,
     SkillRequirements, SkillTarget, Terms,

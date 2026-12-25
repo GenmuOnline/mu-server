@@ -36,7 +36,7 @@ pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Str
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
 pub use stats::{Stat, StatAdded, StatRefusal, Stats};
 pub use summons::{SummonBlow, SummonOrder, SummonOutcome, SummonRefusal};
-pub use support::{Aid, Aided, Bearer, SupportCast, SupportOrder, SupportRefusal};
+pub use support::{Aid, Aided, Bearer, PlayerTarget, SupportCast, SupportOrder, SupportRefusal};
 pub use teleport::{TeleportOrder, TeleportRefusal};
 use viewport::{Subject, Viewport};
 
@@ -319,6 +319,7 @@ impl World {
                 walk: Walk::default(),
                 connected: true,
                 fallen: false,
+                departures: 0,
                 game_master: false,
                 last_swing: None,
                 area: None,
@@ -359,6 +360,9 @@ impl World {
         character.walk = Walk::default();
         character.area = None;
         character.held = None;
+        if *map_number != destination.map {
+            character.departures = character.departures.wrapping_add(1);
+        }
         let Some(map) = self.maps.get_mut(&destination.map) else {
             unreachable!("validated destination map must still exist");
         };
@@ -639,6 +643,8 @@ struct Player {
     connected: bool,
     last_swing: Option<Duration>,
     fallen: bool,
+    /// Times the player stopped being there to aim at: a death, a lost connection or another map.
+    departures: u32,
     game_master: bool,
     /// The announcement whose lists of targets still count.
     area: Option<area::AreaWindow>,

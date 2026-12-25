@@ -35,6 +35,14 @@ pub struct SupportCast<'a> {
     pub left_hand: Option<EquipmentItem<'a>>,
 }
 
+/// A player as named at one moment, which a death, a lost connection or another map leaves behind.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PlayerTarget {
+    /// Who was named.
+    pub player: PlayerId,
+    departures: u32,
+}
+
 /// A support skill a player asks to use.
 #[derive(Clone, Copy, Debug)]
 pub struct SupportOrder<'a> {
@@ -42,8 +50,8 @@ pub struct SupportOrder<'a> {
     pub player: PlayerId,
     /// Skill the player asked for.
     pub skill: &'a SkillKey,
-    /// Who receives; the caster themselves or another player.
-    pub receiver: PlayerId,
+    /// Who receives, as named when the request arrived.
+    pub receiver: PlayerTarget,
     /// Instant the skill is resolved.
     pub now: Duration,
 }
@@ -104,6 +112,9 @@ pub enum SupportRefusal {
     /// The base health cannot be used.
     #[error("the base health is not a positive number")]
     NoBaseHealth,
+    /// The receiver died, lost the connection or changed map after being named.
+    #[error("the receiver is no longer the one named")]
+    ReceiverChanged,
     /// This support is only for the caster.
     #[error("the support is only for its caster")]
     OnlyOnSelf,
@@ -128,9 +139,10 @@ impl World {
             return Err(CastRefusal::NotTargeted);
         };
         self.map_of_player(order.player)?.1.class_for(order.player, skill)?;
+        let receiver = self.still_named(order.receiver)?;
         let cast = SupportCast {
             caster: order.player,
-            receiver: order.receiver,
+            receiver,
             skill: order.skill,
             support,
             stats: bearer.stats,
@@ -139,7 +151,7 @@ impl World {
             left_hand: bearer.left_hand,
         };
         let gift = self.weigh(&cast, order.now)?;
-        let number = self.number_in_reach(order.player, order.receiver, skill.range)?;
+        let number = self.number_in_reach(order.player, receiver, skill.range)?;
         let turn = Turn {
             player: order.player,
             now: order.now,
@@ -152,18 +164,32 @@ impl World {
     }
 
     /// The player with this object number, when it is the observer or one in view who can be helped.
-    pub fn player_at(&self, observer: PlayerId, number: u16) -> Option<PlayerId> {
+    pub fn player_at(&self, observer: PlayerId, number: u16) -> Option<PlayerTarget> {
         let map = self.maps.get(self.player_maps.get(observer)?)?;
         let view = &map.players.get(observer)?.view;
         let seen = view.entries().filter_map(|subject| match subject {
             Subject::Player(player) => Some(player),
             _ => None,
         });
-        std::iter::once(observer).chain(seen).find(|&player| {
-            map.players
-                .get(player)
-                .is_some_and(|player| player.index == number && player.connected && !player.fallen)
+        std::iter::once(observer).chain(seen).find_map(|player| {
+            let named = map.players.get(player)?;
+            let there = named.index == number && named.connected && !named.fallen;
+            there.then_some(PlayerTarget {
+                player,
+                departures: named.departures,
+            })
         })
+    }
+
+    fn still_named(&self, target: PlayerTarget) -> Result<PlayerId, SupportRefusal> {
+        let map = self
+            .player_maps
+            .get(target.player)
+            .and_then(|number| self.maps.get(number));
+        map.and_then(|map| map.players.get(target.player))
+            .filter(|player| player.departures == target.departures)
+            .map(|_| target.player)
+            .ok_or(SupportRefusal::ReceiverChanged)
     }
 
     /// What is active on a player in the world.

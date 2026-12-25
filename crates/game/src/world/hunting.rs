@@ -118,6 +118,7 @@ impl World {
                 player.area = None;
                 player.held = None;
                 player.buffs = Buffs::default();
+                player.departures = player.departures.wrapping_add(1);
             }
         }
     }
