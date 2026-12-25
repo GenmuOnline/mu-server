@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use game::party::PartyRules;
 use game::{Arrival, Cell, ClassKey, Direction, MapNumber, MapRules, PlayerId, Terrain, World};
@@ -16,7 +16,9 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-use super::super::{Attachment, Features, JoiningOutput, Simulation, VisibleIndex, WorldLimits, simulation};
+use super::super::{
+    Attachment, Features, JoiningOutput, Simulation, ToWorld, TradeCommand, VisibleIndex, WorldLimits, simulation,
+};
 use super::PartyAction;
 use crate::dice::SystemDice;
 
@@ -240,4 +242,59 @@ async fn both_hear_of_an_acceptance_refused_because_the_leader_got_busy() {
         [invitation, busy.clone(), no_party.clone()]
     );
     assert_eq!(leader.party_packets().await, [busy, no_party]);
+}
+
+/// An invitation whose time is over, with no turn or party request since to notice it.
+async fn lapsed_invitation() -> (Stage, Member, Member) {
+    let mut stage = Stage::new().await;
+    let leader = stage.join("Anna", LEADER, Cell { x: 141, y: 74 }).await;
+    let guest = stage.join("Bruno", GUEST, Cell { x: 142, y: 74 }).await;
+    let sim = &mut stage.sim;
+    sim.party_epoch = Instant::now().checked_sub(TIMEOUT).expect("a clock that old");
+    let invite = PartyAction::Invite(GUEST);
+    sim.handle_party((leader.player, LEADER, &leader.outbox), invite, sim.party_epoch);
+    assert!(sim.party_pending(leader.player) && sim.party_pending(guest.player));
+    (stage, leader, guest)
+}
+
+#[tokio::test]
+async fn a_lapsed_invitation_is_over_when_either_player_talks_to_an_npc() {
+    for asks in [LEADER, GUEST] {
+        let (mut stage, leader, guest) = lapsed_invitation().await;
+        let player = if asks == LEADER { leader.player } else { guest.player };
+        let (reply, _answer) = oneshot::channel();
+
+        stage.sim.handle(ToWorld::TalkToNpc {
+            player,
+            player_index: asks,
+            npc_index: 0,
+            reply,
+        });
+
+        assert!(!stage.sim.party_pending(leader.player), "asked by {asks}");
+        assert!(!stage.sim.party_pending(guest.player), "asked by {asks}");
+    }
+}
+
+#[tokio::test]
+async fn a_lapsed_invitation_does_not_keep_either_player_from_trading() {
+    for asks in [LEADER, GUEST] {
+        let (mut stage, leader, guest) = lapsed_invitation().await;
+        let (from, target) = if asks == LEADER {
+            (&leader, GUEST)
+        } else {
+            (&guest, LEADER)
+        };
+        let (reply, mut offered) = oneshot::channel();
+
+        stage.sim.handle(ToWorld::Trade(TradeCommand::InviteBound {
+            player: from.player,
+            index: asks,
+            outbox: from.outbox.clone(),
+            target,
+            reply,
+        }));
+
+        assert_eq!(offered.try_recv(), Ok(true), "asked by {asks}");
+    }
 }
