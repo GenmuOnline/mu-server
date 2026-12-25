@@ -1091,6 +1091,7 @@ fn a_summons_kill_pays_its_elf_experience_and_a_level() {
     track_progress(&mut arena, short_of_the_level);
     arena.call();
     let kill = arena.fight_to_a_death();
+    assert_eq!((kill.finisher.summoned, kill.finisher.level), (true, level));
     let proposal = ExperienceProposal {
         kill: kill.id,
         shares: vec![ExperienceShare {
@@ -1110,12 +1111,29 @@ fn a_summons_kill_pays_its_elf_experience_and_a_level() {
         recipients: &recipients,
     };
 
+    let mut told = Vec::new();
+
     let settled = arena
         .world
-        .apply_experience(&kill, answer, millis(arena.now), &mut arena.facts)
+        .apply_experience(&kill, answer, millis(arena.now), &mut told)
         .expect("a valid proposal");
 
     assert!(settled.left.is_empty(), "{settled:?}");
+    let [
+        Fact::ExperienceGained {
+            to: paid, experience, ..
+        },
+        Fact::LeveledUp {
+            to: raised,
+            level: reached,
+            unspent_stat_points,
+        },
+    ] = told[..]
+    else {
+        panic!("one award and one level: {told:?}");
+    };
+    assert_eq!((paid, experience), (arena.elf, 100));
+    assert_eq!((raised, reached, unspent_stat_points), (arena.elf, level + 1, 5));
     let leveled = Progress {
         level: level + 1,
         experience: 116_000,
