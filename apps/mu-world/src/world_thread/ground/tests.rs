@@ -15,10 +15,12 @@ use tokio_util::sync::CancellationToken;
 use super::{GroundCommand, GroundPickupLease, LootDrop, LootGoods, PickupGoods};
 use crate::dice::SystemDice;
 use crate::world_thread::{
-    Features, JoiningOutput, Simulation, ToWorld, VisibleIndex, WorldHandle, WorldLimits, simulation,
+    ConnectionIdentity, Features, JoiningOutput, OnlineTarget, RelocationRequest, Simulation, ToWorld, VisibleIndex,
+    WorldHandle, WorldLimits, simulation,
 };
 
 const MAP: MapNumber = MapNumber(0);
+const ELSEWHERE: MapNumber = MapNumber(1);
 const HERO: Cell = Cell { x: 100, y: 100 };
 const INDEX: u16 = 1;
 const LIFE: Duration = Duration::from_secs(30);
@@ -47,20 +49,13 @@ struct Floor {
 
 impl Floor {
     async fn new(capacity: u16) -> Self {
-        let map = MapRules {
-            terrain: Terrain::new(Box::new([0; 65_536])),
-            view_cells: 15,
-            step: Duration::from_millis(300),
-            start_tolerance_cells: 1,
-            longest_path_steps: 14,
-        };
         let limits = WorldLimits {
             pending_messages_per_player: NonZeroUsize::MIN,
             messages_per_player_per_turn: NonZeroUsize::MIN,
             text_encoding: TextEncoding::Windows1252,
             trade_invite_duration: Duration::from_secs(30),
         };
-        let mut world = World::new([(MAP, map)].into());
+        let mut world = World::new([(MAP, open_map()), (ELSEWHERE, open_map())].into());
         assert!(world.set_ground_capacity(capacity));
         let dice = SystemDice::from_system().expect("dice");
         let (handle, mut sim, inbox) = simulation(world, limits, dice, Features::default());
@@ -108,6 +103,35 @@ impl Floor {
         lease
     }
 
+    /// The hero as a staff move finds them, reserved until the move is committed.
+    fn staff_target(&mut self) -> OnlineTarget {
+        let (reply, mut found) = oneshot::channel();
+        let lookup = RelocationRequest::Lookup {
+            actor: ConnectionIdentity {
+                player: self.player,
+                index: INDEX,
+            },
+            target: None,
+            reply,
+        };
+        assert!(self.handle.send(ToWorld::Relocation(lookup)).is_ok());
+        self.run_inbox();
+        found.try_recv().expect("reply").expect("a target")
+    }
+
+    fn queue_move(&self, target: OnlineTarget, map: MapNumber) -> oneshot::Receiver<bool> {
+        let (reply, moved) = oneshot::channel();
+        let commit = RelocationRequest::Commit {
+            target,
+            map,
+            cell: HERO,
+            zen: None,
+            reply,
+        };
+        assert!(self.handle.send(ToWorld::Relocation(commit)).is_ok());
+        moved
+    }
+
     /// Queues a pile and returns without knowing its key.
     fn queue_pile(&self, amount: u32) {
         let (reply, _) = oneshot::channel();
@@ -122,6 +146,16 @@ impl Floor {
         while let Ok(message) = self.inbox.try_recv() {
             self.sim.handle(message);
         }
+    }
+}
+
+fn open_map() -> MapRules {
+    MapRules {
+        terrain: Terrain::new(Box::new([0; 65_536])),
+        view_cells: 15,
+        step: Duration::from_millis(300),
+        start_tolerance_cells: 1,
+        longest_path_steps: 14,
     }
 }
 
@@ -191,4 +225,26 @@ async fn a_pile_appearing_under_another_key_leaves_a_queued_pickup_valid() {
     floor.run_inbox();
 
     assert_eq!(lease.try_recv().ok().as_ref().and_then(zen), Some(10));
+}
+
+#[tokio::test]
+async fn a_pickup_queued_behind_a_move_never_reserves_the_destination_pile_under_its_key() {
+    let mut floor = Floor::new(1).await;
+    let asked = floor.sim.place_loot(pile(10)).expect("room").key;
+    let other = LootDrop {
+        map: ELSEWHERE,
+        ..pile(100)
+    };
+    assert_eq!(floor.sim.place_loot(other).expect("room").key, asked);
+
+    let target = floor.staff_target();
+    let mut moved = floor.queue_move(target, ELSEWHERE);
+    let mut late = floor.ask(asked);
+    floor.run_inbox();
+
+    assert_eq!(moved.try_recv().ok(), Some(true));
+    assert_eq!(late.try_recv().ok().as_ref().and_then(zen), None);
+    let mut next = floor.ask(asked);
+    floor.run_inbox();
+    assert_eq!(next.try_recv().ok().as_ref().and_then(zen), Some(100));
 }
