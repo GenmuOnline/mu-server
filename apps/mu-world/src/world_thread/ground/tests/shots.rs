@@ -1,4 +1,4 @@
-//! A shot whose arrow is already spent, against a reservation of the player.
+//! A shot on its way to the world, against what happens to the player meanwhile.
 
 use std::collections::BTreeSet;
 use std::num::NonZeroU8;
@@ -111,8 +111,8 @@ fn turn(floor: &mut Floor, milliseconds: u64) {
     floor.run_inbox();
 }
 
-/// A floor whose hero announced with an arrow to spend, and was told to spend it.
-async fn held_shot() -> Floor {
+/// A floor whose hero holds a bow skill and twenty of mana.
+async fn armed_floor() -> Floor {
     let mut floor = Floor::new(1).await;
     let skills = catalog();
     let mut book = SkillBook::new(20, BTreeSet::from([bow_skill()]));
@@ -120,8 +120,12 @@ async fn held_shot() -> Floor {
     let combat = PlayerCombat::entering(attributes(), 110.0, 20.0).with_skills(book, Arc::clone(&skills));
     floor.sim.clients.get_mut(&floor.player).expect("the hero").combat = Some(combat);
     floor.sim.attacks.rules = Some(rules(skills));
-    let (held, mut accepted) = oneshot::channel();
-    let request = AreaRequest {
+    floor
+}
+
+/// An announcement that the session receives now, with an arrow in hand.
+fn announcement(floor: &Floor, held: Option<oneshot::Sender<()>>) -> AreaRequest {
+    AreaRequest {
         player: floor.player,
         player_index: INDEX,
         order: AreaOrder::Announce {
@@ -131,12 +135,23 @@ async fn held_shot() -> Floor {
         },
         arming: Arming {
             shot: Ok(Some(Shot { slot: 0, remaining: 3 })),
-            held: Some(held),
+            held,
         },
         received: Instant::now(),
-    };
+    }
+}
+
+fn ask_to_cast(floor: &mut Floor, request: AreaRequest) {
     assert!(floor.handle.send(ToWorld::Area(request)).is_ok());
     floor.run_inbox();
+}
+
+/// A floor whose hero announced with an arrow to spend, and was told to spend it.
+async fn held_shot() -> Floor {
+    let mut floor = armed_floor().await;
+    let (held, mut accepted) = oneshot::channel();
+    let request = announcement(&floor, Some(held));
+    ask_to_cast(&mut floor, request);
     turn(&mut floor, 1_000);
     assert_eq!(accepted.try_recv(), Ok(()));
     floor
@@ -182,5 +197,38 @@ async fn a_shot_confirmed_while_the_player_is_reserved_still_takes_effect() {
     confirm(&mut floor);
     turn(&mut floor, 1_100);
 
+    assert_eq!(mana(&floor), Amount::from_units(15));
+}
+
+#[tokio::test]
+async fn a_skill_asked_before_a_move_to_another_map_is_not_cast_there() {
+    let mut floor = armed_floor().await;
+    let asked = announcement(&floor, None);
+    let target = floor.staff_target();
+    let mut moved = floor.queue_move(target, ELSEWHERE);
+
+    ask_to_cast(&mut floor, asked);
+    turn(&mut floor, 1_000);
+    assert_eq!(moved.try_recv().ok(), Some(true));
+    assert_eq!(mana(&floor), Amount::from_units(20));
+
+    // The one place for a waiting request is free again, and the new map casts as usual.
+    let fresh = announcement(&floor, None);
+    ask_to_cast(&mut floor, fresh);
+    turn(&mut floor, 2_000);
+    assert_eq!(mana(&floor), Amount::from_units(15));
+}
+
+#[tokio::test]
+async fn a_skill_asked_before_a_move_within_the_map_is_still_cast() {
+    let mut floor = armed_floor().await;
+    let asked = announcement(&floor, None);
+    let target = floor.staff_target();
+    let mut moved = floor.queue_move(target, MAP);
+
+    ask_to_cast(&mut floor, asked);
+    turn(&mut floor, 1_000);
+
+    assert_eq!(moved.try_recv().ok(), Some(true));
     assert_eq!(mana(&floor), Amount::from_units(15));
 }
