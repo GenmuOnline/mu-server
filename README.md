@@ -2,9 +2,9 @@
 
 A MU Online server in Rust, for the 1.02i client.
 
-**Stage 4 is in progress. Tasks 1–15 are on `main`.** `mu-login` serves the world list. `mu-world` handles characters, movement, equipment, ground items, shops, vaults and trade. In Lorencia and Noria, monsters roam, pursue players, attack and respawn. Players can use basic attacks, consume potions and ammunition, die, return to safety and repair worn equipment.
+**Stage 4 is in progress.** `mu-login` serves the world list. `mu-world` handles characters, movement, equipment, ground items, shops, vaults and trade. In Lorencia and Noria, monsters roam, pursue players, attack and respawn. Players can use basic attacks, consume potions and ammunition, die, return to safety and repair worn equipment.
 
-Monster kills award XP and raise levels, but do not yet generate loot. The [stage 4 plan](docs/specs/planes/2026-12-22-etapa-4-combate.md) and [handoff](docs/specs/planes/2026-12-22-stage-4-handoff.md) track the remaining work. Stage 3 closeout and verification with two original Windows clients are still pending.
+Monster kills award XP and can drop Zen. Players can level up, distribute stat points and use the attack and support skills they know. The [catalog plan](docs/specs/planes/2026-12-24-catalogo-de-datos.md) covers the remaining scrolls and orbs in E9 and equipment drops in E10. The [stage 4 plan](docs/specs/planes/2026-12-22-etapa-4-combate.md) and [handoff](docs/specs/planes/2026-12-22-stage-4-handoff.md) track the remaining work. Stage 3 closeout and verification with two original Windows clients are still pending.
 
 - [Documents](docs/specs/README.md) (in Spanish): design, decisions, plan and evidence.
 - [AGENTS.md](AGENTS.md): rules and commands, for people and agents.
