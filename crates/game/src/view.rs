@@ -2,7 +2,7 @@ use crate::skills::SkillKey;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use crate::{Cell, ClassKey, Direction, Hit, PlayerId};
+use crate::{Cell, ClassKey, Direction, GroundIdentity, Hit, PlayerId};
 
 /// Controls when visibility is updated for scheduled steps with the same deadline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,7 +38,7 @@ pub struct GroundSighting {
     /// Ground cell.
     pub cell: Cell,
     /// Stable item identity supplied by the caller.
-    pub item: u128,
+    pub item: GroundIdentity,
 }
 
 /// A movement or visibility change addressed to a player.

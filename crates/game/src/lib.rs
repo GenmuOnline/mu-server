@@ -49,7 +49,7 @@ pub use decimal::ExactDecimal;
 pub use dice::Dice;
 pub use experience::{ExperienceError, Progress, Recipient, experience_to_leave};
 pub use experience_proposal::{ExperienceProposal, ExperienceShare};
-pub use ground::GroundIndex;
+pub use ground::{GroundClaim, GroundIdentity, GroundIndex};
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 pub use monster::{
     Attribute, Contribution, Emotion, LifecycleRules, MonsterKind, MonsterRules, Spawn, SpawnFacing, SummonRules,
@@ -67,8 +67,9 @@ pub use walk::Path;
 pub use world::{
     Aid, AreaBlow, AreaCast, AreaList, AreaOutcome, Arrival, AttackJudges, AttackOrder, AttackRefusal, Cast,
     CastOutcome, CastRefusal, Caster, ClassKey, EnterError, ExperienceAnswer, ExperienceWaiting, Finisher,
-    GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates, Location, MapNumber, MapRules, MonsterId,
-    MonsterSighting, MonsterTarget, OmittedBirth, PlayerId, RelocateError, Settlement, ShareMode, SpawnError, Stat,
-    StatAdded, StatRefusal, Stats, Strike, StrikeOutcome, StrikeRefusal, SummonBlow, SummonOrder, SummonOutcome,
-    SummonRefusal, SupportCast, SupportRefusal, SwingPace, TeleportOrder, TeleportRefusal, Victim, World,
+    GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates, Location, LootRefusal, MapNumber,
+    MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlacedLoot, PlayerId, RelocateError, Settlement,
+    ShareMode, SpawnError, Stat, StatAdded, StatRefusal, Stats, Strike, StrikeOutcome, StrikeRefusal, SummonBlow,
+    SummonOrder, SummonOutcome, SummonRefusal, SupportCast, SupportRefusal, SwingPace, TeleportOrder, TeleportRefusal,
+    Victim, World,
 };

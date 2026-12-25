@@ -5,8 +5,8 @@ use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use game::{
-    Arrival, Attribute, Cell, ClassKey, Dice, Direction, Fact, MapNumber, MapRules, MonsterKind, MonsterSighting, Npc,
-    NpcKind, OmittedBirth, PlayerId, Spawn, SpawnError, SpawnFacing, Terrain, World,
+    Arrival, Attribute, Cell, ClassKey, Dice, Direction, Fact, GroundIdentity, MapNumber, MapRules, MonsterKind,
+    MonsterSighting, Npc, NpcKind, OmittedBirth, PlayerId, Spawn, SpawnError, SpawnFacing, Terrain, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -462,7 +462,7 @@ fn a_later_drop_does_not_displace_a_monster_or_allow_a_blind_pickup() {
     assert!(world.confirm_ground_drop(drop, &mut facts));
     assert!(facts.is_empty());
     assert!(world.ground_sightings(owner).is_empty());
-    assert!(world.reserve_ground_pickup(owner, drop.key).is_none());
+    assert!(world.reserve_ground_pickup(owner, drop.key, Duration::ZERO).is_none());
     assert_eq!(world.monster_sightings(owner).len(), 75);
 }
 
@@ -476,10 +476,10 @@ fn an_item_uses_the_first_slot_until_pickup_admits_monster_seventy_five() {
     let mut facts = Vec::new();
     assert!(world.confirm_ground_drop(drop, &mut facts));
     let newcomer = world.enter(visitor(at), &mut facts).unwrap();
-    assert_eq!(world.ground_sightings(newcomer)[0].item, 42);
+    assert_eq!(world.ground_sightings(newcomer)[0].item, GroundIdentity::Stored(42));
     assert!(world.monster_sightings(newcomer).iter().map(|s| s.index).eq(1..=74));
     assert!(world.sightings(newcomer).is_empty());
-    let pickup = world.reserve_ground_pickup(newcomer, drop.key).unwrap();
+    let pickup = world.reserve_ground_pickup(newcomer, drop.key, Duration::ZERO).unwrap();
     facts.clear();
     assert!(world.finish_ground_pickup(pickup, true, &mut facts));
     let last = world.monster_sightings(owner)[74];

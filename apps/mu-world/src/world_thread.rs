@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use game::{Arrival, Cell, Direction, EnterError, Fact, MapNumber, Path, PlayerId, World};
+use game::{Arrival, Cell, Direction, EnterError, Fact, GroundIdentity, MapNumber, Path, PlayerId, World};
 use protocol::{Packet, TextEncoding};
 use runtime::Outbox;
 use storage::{VaultPosition, VaultSummary};
@@ -50,7 +50,10 @@ use delivery::Deliveries;
 pub(crate) use experience::{Experience, ExperienceStats};
 use game::recovery::Vitals;
 use game::skills::SkillCatalog;
-pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
+pub use ground::{
+    GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, LootDrop, LootGoods, PickupGoods,
+    PublishedGroundItem,
+};
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 pub use shop::ShopCommand;
@@ -627,6 +630,7 @@ fn simulation(
         clients: BTreeMap::new(),
         ground_items: BTreeMap::new(),
         ground_instances: BTreeMap::new(),
+        loot: BTreeMap::new(),
         ground_holds: BTreeMap::new(),
         trades: game::trade::TradeBook::new(),
         trade_reservations: BTreeMap::new(),
@@ -950,8 +954,9 @@ struct Simulation {
     /// Exits whose final state waits for experience already owed to the leaver.
     exiting: Vec<(PlayerId, oneshot::Sender<snapshot::SaveSnapshot>)>,
     clients: BTreeMap<PlayerId, Client>,
-    ground_items: BTreeMap<u128, [u8; 7]>,
-    ground_instances: BTreeMap<u128, ground::GroundInstance>,
+    ground_items: BTreeMap<GroundIdentity, [u8; 7]>,
+    ground_instances: BTreeMap<GroundIdentity, ground::GroundInstance>,
+    loot: BTreeMap<GroundIdentity, LootGoods>,
     ground_holds: BTreeMap<PlayerId, u64>,
     trades: game::trade::TradeBook<PlayerId, u128, TradeItemSnapshot>,
     trade_reservations: BTreeMap<PlayerId, TradeReservation>,
@@ -1736,6 +1741,7 @@ impl Simulation {
         self.prune_disconnected();
         self.now = self.now.max(now);
         self.publish_rules();
+        self.expire_loot();
         for players in self.trades.expire(trade::ticks(self.now)) {
             self.trade_reservations.remove(&players[0]);
             if self.trade_invitations.remove(&players[0]).is_some() {

@@ -2,21 +2,22 @@ use std::sync::Arc;
 
 use game::inventory::{CharacterSlot, Grid, Size};
 use game::items::ItemInstance;
-use game::{Cell, MapNumber};
+use game::{Cell, MapNumber, PlayerId};
 use protocol::profiles::custom_1_02_09::game::{DropItem, DropItemResult, PickUpItem, PickUpResult};
-use runtime::{CloseReason, Flow};
+use runtime::{CloseReason, Flow, Outbox};
 use storage::{
     GroundItem, GroundLocation, GroundOperation, GroundReconciliation, GroundTransfer, InventoryOutcome,
     InventoryParticipant, ItemId, ItemPosition, ItemSlot, OperationId, StoredItem,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{MutexGuard, oneshot};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use super::{Link, Played, Playing, Presence, PresenceSession, SessionToken, ToWorld, database_deadline};
 use crate::character_inventory::{CharacterInventory, GroundRequestKind, item_instance};
 use crate::profile::items::{Item, inventory_bytes};
-use crate::world_thread::{GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
+use crate::wear::Hold;
+use crate::world_thread::{GroundDropCompletion, GroundDropLease, GroundPickupLease, PickupGoods, PublishedGroundItem};
 
 const UNCONFIRMED: &str = "shut down before the transfer was confirmed";
 
@@ -57,11 +58,13 @@ struct ConfirmedGround {
     item: Option<GroundItem>,
 }
 
-struct GroundAttempt {
-    token: SessionToken,
+pub(super) struct GroundAttempt {
+    pub(super) token: SessionToken,
     index: u16,
-    cancel: CancellationToken,
-    released: oneshot::Sender<()>,
+    /// The connection that asked.
+    pub(super) outbox: Outbox,
+    pub(super) cancel: CancellationToken,
+    pub(super) released: oneshot::Sender<()>,
 }
 
 /// What became of the item a death owes the floor.
@@ -136,23 +139,15 @@ impl PresenceSession {
 
     async fn ground_request(&self, request: Request, index: u16, open: bool) -> Flow {
         let wait = self.presence.0.limits.database_timeout;
-        let Ok(playing) = tokio::time::timeout(wait, self.link.playing.lock()).await else {
-            return Flow::Ignore;
+        let (playing, played) = match self.admit_ground(&request, open).await {
+            Ok(admitted) => admitted,
+            Err(flow) => return flow,
         };
-        let Some(Playing::Active(played)) = playing.as_ref() else {
-            return Flow::Close(CloseReason::Refused);
-        };
-        let played = played.clone();
-        match mark_pending(&played, open, request.kind()) {
-            GroundStart::Started => {}
-            GroundStart::Pending => return Flow::Ignore,
-            GroundStart::Refused => return request.refused(),
-            GroundStart::Unavailable => return Flow::Close(CloseReason::Refused),
-        }
         let presence = self.presence.clone();
         let token = self.token;
         let (reply, result) = oneshot::channel();
         let (released, movement_released) = oneshot::channel();
+        let (reserving, reserved) = oneshot::channel();
         let cancel = CancellationToken::new();
         let link = self.link.clone();
         let work_request = request.clone();
@@ -160,14 +155,14 @@ impl PresenceSession {
         let attempt = GroundAttempt {
             token,
             index,
+            outbox: link.outbox.clone(),
             cancel: cancel.clone(),
             released,
         };
         let task = self.presence.0.jobs.spawn(async move {
-            let flow = match presence.flush_wear(&work_played, token).await {
-                Some(_hold) => presence.run_ground(&work_played, &work_request, attempt).await.0,
-                None => work_request.refused(),
-            };
+            let flow = presence
+                .run_ground(&work_played, &work_request, attempt, reserved)
+                .await;
             // Freed before anyone waits to hear: an exit holds `playing` while it settles deaths.
             clear_pending(&work_played);
             if let Err(flow) = reply.send(flow) {
@@ -178,6 +173,7 @@ impl PresenceSession {
             clear_pending(&played);
             return request.refused();
         }
+        self.queue_pickup(&request, played.player, index, reserving);
         drop(playing);
         match tokio::time::timeout(wait, result).await {
             Ok(Ok(flow)) => flow,
@@ -186,6 +182,45 @@ impl PresenceSession {
                 let _ = tokio::time::timeout(wait, movement_released).await;
                 Flow::Reply(Vec::new())
             }
+        }
+    }
+
+    /// Locks the character and marks the floor request as the one in progress.
+    async fn admit_ground(
+        &self,
+        request: &Request,
+        open: bool,
+    ) -> Result<(MutexGuard<'_, Option<Playing>>, Arc<Played>), Flow> {
+        let playing = match request {
+            // A pickup names a key that another pile may take over, so it never waits its turn.
+            Request::PickUp(_) => self.link.playing.try_lock().map_err(|_| request.refused())?,
+            Request::Drop(_) => {
+                let wait = self.presence.0.limits.database_timeout;
+                let locked = tokio::time::timeout(wait, self.link.playing.lock()).await;
+                locked.map_err(|_| Flow::Ignore)?
+            }
+        };
+        let Some(Playing::Active(played)) = playing.as_ref() else {
+            return Err(Flow::Close(CloseReason::Refused));
+        };
+        let played = played.clone();
+        match mark_pending(&played, open, request.kind()) {
+            GroundStart::Started => Ok((playing, played)),
+            GroundStart::Pending => Err(Flow::Ignore),
+            GroundStart::Refused => Err(request.refused()),
+            GroundStart::Unavailable => Err(Flow::Close(CloseReason::Refused)),
+        }
+    }
+
+    // Sent before this task can yield: a job scheduled late would find the key on another pile.
+    fn queue_pickup(&self, request: &Request, player: PlayerId, index: u16, reply: oneshot::Sender<GroundPickupLease>) {
+        if let Request::PickUp(pickup) = request {
+            // A stopped world drops the sender, which the job reads as a refusal.
+            let _ = self
+                .presence
+                .0
+                .world
+                .queue_ground_pickup(player, index, pickup.index, reply);
         }
     }
 }
@@ -219,7 +254,7 @@ fn clear_pending(played: &Played) {
     }
 }
 
-fn invalidate_inventory(played: &Played) {
+pub(super) fn invalidate_inventory(played: &Played) {
     played
         .progress
         .stale
@@ -243,17 +278,116 @@ async fn deliver_late(link: &Link, played: &Played, flow: Flow) {
 }
 
 impl Presence {
-    async fn run_ground(&self, played: &Played, request: &Request, attempt: GroundAttempt) -> (Flow, bool) {
-        let Some((lease, plan, operation)) = self.prepare_ground(played, attempt.index, request).await else {
-            let _ = attempt.released.send(());
-            return (request.refused(), false);
+    async fn run_ground(
+        &self,
+        played: &Played,
+        request: &Request,
+        attempt: GroundAttempt,
+        reserved: oneshot::Receiver<GroundPickupLease>,
+    ) -> Flow {
+        match request {
+            Request::Drop(wanted) => self.run_drop(played, request, wanted, attempt).await,
+            Request::PickUp(_) => self.run_pickup(played, request, attempt, reserved).await,
+        }
+    }
+
+    async fn run_drop(&self, played: &Played, request: &Request, wanted: &DropItem, attempt: GroundAttempt) -> Flow {
+        let Some(_hold) = self.flush_wear(played, attempt.token).await else {
+            return request.refused();
         };
-        self.attempt_ground(played, &plan, &operation, (&attempt.cancel, attempt.token, false))
+        let Some(pending) = self.prepare_ground_drop(played, attempt.index, wanted).await else {
+            let _ = attempt.released.send(());
+            return request.refused();
+        };
+        self.transfer_ground(played, request, pending, attempt).await
+    }
+
+    // The answer is always read, even once cancelled: a lease dropped unread would never be given back.
+    async fn run_pickup(
+        &self,
+        played: &Played,
+        request: &Request,
+        attempt: GroundAttempt,
+        reserved: oneshot::Receiver<GroundPickupLease>,
+    ) -> Flow {
+        let Ok(lease) = reserved.await else {
+            let _ = attempt.released.send(());
+            return request.refused();
+        };
+        let flush = self.flush_wear(played, attempt.token);
+        tokio::pin!(flush);
+        // A cancelled request frees the pile and the walk at once, but a wear write still completes.
+        match cancellable_attempt(&attempt.cancel, &mut flush).await {
+            Some(Some(hold)) => self.save_pickup(played, request, (lease, hold), attempt).await,
+            Some(None) => {
+                self.abandon_pickup(played, lease, attempt.released).await;
+                request.refused()
+            }
+            None => {
+                self.abandon_pickup(played, lease, attempt.released).await;
+                let _ = flush.await;
+                request.refused()
+            }
+        }
+    }
+
+    async fn save_pickup(
+        &self,
+        played: &Played,
+        request: &Request,
+        (lease, _hold): (GroundPickupLease, Hold),
+        attempt: GroundAttempt,
+    ) -> Flow {
+        let id = cancellable_attempt(&attempt.cancel, self.ground_operation_id()).await;
+        let Some(id) = id.flatten() else {
+            self.abandon_pickup(played, lease, attempt.released).await;
+            return request.refused();
+        };
+        let (item, instance) = match &lease.goods {
+            PickupGoods::Stored { id, item } => (ItemId::from_u128(*id), item),
+            PickupGoods::Loot(goods) => {
+                let goods = goods.clone();
+                return self.pick_up_loot(played, (id, lease, goods), attempt).await;
+            }
+        };
+        let Some(plan) = pickup_plan(played, item, instance) else {
+            self.abandon_pickup(played, lease, attempt.released).await;
+            return request.refused();
+        };
+        let operation = GroundOperation {
+            id,
+            item: plan.id,
+            ground: self.ground_location(lease.reservation.map.0, lease.reservation.cell),
+            transfer: GroundTransfer::PickUp(plan.position),
+        };
+        let lease = Lease::PickUp(lease);
+        let pending = PendingGround { lease, plan, operation };
+        self.transfer_ground(played, request, pending, attempt).await
+    }
+
+    /// Gives back a pickup that never reached its save.
+    async fn abandon_pickup(&self, played: &Played, lease: GroundPickupLease, released: oneshot::Sender<()>) {
+        let _ = self.0.world.finish_ground_pickup(lease.reservation, false).await;
+        let _ = self.0.world.release_ground_movement(played.player, lease.movement);
+        let _ = released.send(());
+    }
+
+    async fn transfer_ground(
+        &self,
+        played: &Played,
+        request: &Request,
+        pending: PendingGround,
+        attempt: GroundAttempt,
+    ) -> Flow {
+        let admission = (&attempt.cancel, attempt.token, false);
+        self.attempt_ground(played, &pending.plan, &pending.operation, admission)
             .await;
-        let _ = self.0.world.release_ground_movement(played.player, lease.movement());
+        let _ = self
+            .0
+            .world
+            .release_ground_movement(played.player, pending.lease.movement());
         let _ = attempt.released.send(());
-        self.resolve_ground(played, request, PendingGround { lease, plan, operation })
-            .await
+        self.resolve_ground(played, request, pending).await.0
     }
 
     async fn attempt_ground(
@@ -292,32 +426,18 @@ impl Presence {
         }
     }
 
-    async fn prepare_ground(
-        &self,
-        played: &Played,
-        index: u16,
-        request: &Request,
-    ) -> Option<(Lease, ItemPlan, GroundOperation)> {
-        let id = database_deadline(
+    async fn ground_operation_id(&self) -> Option<OperationId> {
+        database_deadline(
             self.0.limits.database_timeout,
             "ground operation id",
             self.0.database.new_operation_id(),
         )
         .await
-        .ok()?;
-        match request {
-            Request::Drop(request) => self.prepare_ground_drop(played, index, request, id).await,
-            Request::PickUp(request) => self.prepare_ground_pickup(played, index, request, id).await,
-        }
+        .ok()
     }
 
-    async fn prepare_ground_drop(
-        &self,
-        played: &Played,
-        index: u16,
-        request: &DropItem,
-        id: OperationId,
-    ) -> Option<(Lease, ItemPlan, GroundOperation)> {
+    async fn prepare_ground_drop(&self, played: &Played, index: u16, request: &DropItem) -> Option<PendingGround> {
+        let id = self.ground_operation_id().await?;
         let plan = drop_plan(played, request.slot)?;
         let cell = Cell {
             x: request.x,
@@ -335,34 +455,8 @@ impl Presence {
             ground: location,
             transfer: GroundTransfer::Drop(plan.position),
         };
-        Some((Lease::Drop(lease), plan, operation))
-    }
-
-    async fn prepare_ground_pickup(
-        &self,
-        played: &Played,
-        index: u16,
-        request: &PickUpItem,
-        id: OperationId,
-    ) -> Option<(Lease, ItemPlan, GroundOperation)> {
-        let lease = self
-            .0
-            .world
-            .reserve_ground_pickup(played.player, index, request.index)
-            .await?;
-        let Some(plan) = pickup_plan(played, ItemId::from_u128(lease.reservation.item), &lease.item) else {
-            let _ = self.0.world.finish_ground_pickup(lease.reservation, false).await;
-            let _ = self.0.world.release_ground_movement(played.player, lease.movement);
-            return None;
-        };
-        let location = self.ground_location(lease.reservation.map.0, lease.reservation.cell);
-        let operation = GroundOperation {
-            id,
-            item: plan.id,
-            ground: location,
-            transfer: GroundTransfer::PickUp(plan.position),
-        };
-        Some((Lease::PickUp(lease), plan, operation))
+        let lease = Lease::Drop(lease);
+        Some(PendingGround { lease, plan, operation })
     }
 
     fn ground_location(&self, map: u8, cell: Cell) -> GroundLocation {
@@ -445,7 +539,7 @@ impl Presence {
             .ok()
     }
 
-    async fn ground_retry_wait(&self) -> bool {
+    pub(super) async fn ground_retry_wait(&self) -> bool {
         tokio::select! {
             () = self.0.jobs.shutdown.cancelled() => false,
             () = tokio::time::sleep(self.0.limits.retry_interval) => true,
@@ -519,7 +613,11 @@ impl Presence {
         (request.response(plan.wire_slot, plan.bytes, applied), applied)
     }
 
-    fn replace_inventory(&self, played: &Played, inventories: Vec<storage::StoredInventory>) -> Option<bool> {
+    pub(super) fn replace_inventory(
+        &self,
+        played: &Played,
+        inventories: Vec<storage::StoredInventory>,
+    ) -> Option<bool> {
         let stored = inventories
             .into_iter()
             .find(|inventory| inventory.character == played.character.id)?;
@@ -715,7 +813,7 @@ fn slot_of(played: &Played, item: ItemId) -> Option<u8> {
         .map(|(&slot, _)| slot)
 }
 
-async fn cancellable_attempt<T>(
+pub(super) async fn cancellable_attempt<T>(
     cancel: &CancellationToken,
     attempt: impl std::future::Future<Output = T>,
 ) -> Option<T> {

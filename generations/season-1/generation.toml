@@ -13,6 +13,10 @@ access = "group"
 priority_seconds = 30
 lifetime_seconds = 60
 
+[loot.zen]
+priority_seconds = 0
+lifetime_seconds = 30
+
 [monsters]
 decision_milliseconds = 500
 path_step_milliseconds = 300

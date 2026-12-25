@@ -1,6 +1,7 @@
+use super::super::PROGRESSION;
 use super::{
-    Config, LootAccess, MANIFEST, PROFILE, Scratch, append, example_config, generation_copy, loot, policy, refuses,
-    with_settings,
+    Config, LootAccess, MANIFEST, PROFILE, RATES, Scratch, append, example_config, generation_copy, loot, missing_rule,
+    policy, refuses, with_settings, zen,
 };
 
 const TOO_LONG: &str = "exceeds the clock's supported duration, got 9223372036854775807";
@@ -17,7 +18,7 @@ fn rejects_unreachable_period(world: &Config, file: &std::path::Path, line: usiz
 #[test]
 fn refuses_loot_deadlines_the_clock_cannot_reach() {
     let scratch = Scratch::new("loot-periods");
-    for table in ["loot", "loot.excellent", "loot.items.kris"] {
+    for table in ["loot", "loot.excellent", "loot.items.kris", "loot.zen"] {
         for field in ["lifetime_seconds", "priority_seconds"] {
             let settings = format!("[{table}]\n{field} = {}", i64::MAX);
             let world = with_settings(example_config(), &scratch, &settings);
@@ -213,7 +214,8 @@ fn validates_catalog_keys_after_two_valid_items() {
     refuses(&world, &["world-settings.toml", "loot.items.unknown_sword", "catalog"]);
 }
 
-pub(super) const LISTS: [(&str, &str); 3] = [
+pub(super) const LISTS: [(&str, &str); 4] = [
+    ("loot.zen", "[0, 30]"),
     ("loot.excellent", "[0, 120, 0]"),
     ("loot.items.kris", "[0, 120]"),
     ("loot", "['group', 0, 60, {}, {}]"),
@@ -438,4 +440,121 @@ fn an_unknown_access_names_the_value_and_the_available_policies() {
             "public",
         ],
     );
+}
+
+#[test]
+fn the_repack_gives_zen_shorter_periods_than_equipment() {
+    let world = example_config();
+    assert_eq!(zen(&world), policy(LootAccess::Group, 0, 30));
+    assert_eq!(loot(&world, "kris", false), policy(LootAccess::Group, 30, 60));
+}
+
+#[test]
+fn a_shorter_zen_lifetime_in_another_world_leaves_equipment_alone() {
+    let scratch = Scratch::new("zen-world-lifetime");
+    let inherited = example_config();
+    let world = with_settings(inherited.clone(), &scratch, "[loot.zen]\nlifetime_seconds = 20");
+    assert_eq!(zen(&world), policy(LootAccess::Group, 0, 20));
+    assert_eq!(loot(&world, "kris", false), policy(LootAccess::Group, 30, 60));
+    assert_eq!(loot(&world, "kris", true), policy(LootAccess::Group, 30, 60));
+    assert_eq!(zen(&inherited), policy(LootAccess::Group, 0, 30));
+}
+
+#[test]
+fn zen_periods_do_not_follow_the_equipment_rules() {
+    let scratch = Scratch::new("zen-apart");
+    let world = with_settings(
+        example_config(),
+        &scratch,
+        "[loot]\npriority_seconds = 40\nlifetime_seconds = 90\n[loot.excellent]\nlifetime_seconds = 120",
+    );
+    assert_eq!(zen(&world), policy(LootAccess::Group, 0, 30));
+}
+
+#[test]
+fn each_later_layer_replaces_only_the_zen_period_it_declares() {
+    let scratch = Scratch::new("zen-layers");
+    let world = generation_copy(&scratch);
+    scratch.write(
+        "generation.toml",
+        &format!("{MANIFEST}{PROGRESSION}[loot.zen]\npriority_seconds = 5\nlifetime_seconds = 40"),
+    );
+    let profile = example_config().world.generation.join(PROFILE);
+    let profile = std::fs::read_to_string(profile).expect("repack profile");
+    let inheriting = profile.replace("[loot.zen]\npriority_seconds = 0\nlifetime_seconds = 30\n", "");
+    assert_ne!(inheriting, profile, "the repack profile declares Zen periods");
+    scratch.write(PROFILE, &inheriting);
+    append(&scratch, PROFILE, "\n[loot.zen]\nlifetime_seconds = 45");
+    assert_eq!(zen(&world), policy(LootAccess::Group, 5, 45));
+    let world = with_settings(world, &scratch, "[loot.zen]\npriority_seconds = 10");
+    assert_eq!(zen(&world), policy(LootAccess::Group, 10, 45));
+}
+
+#[test]
+fn zen_does_not_inherit_the_equipment_priority_when_no_layer_declares_one() {
+    missing_rule(
+        "missing-zen-priority",
+        &format!("{RATES}[loot]\naccess = 'group'\npriority_seconds = 30\nlifetime_seconds = 60"),
+        "loot.zen.priority_seconds",
+    );
+}
+
+#[test]
+fn zen_does_not_inherit_the_equipment_lifetime_when_no_layer_declares_one() {
+    missing_rule(
+        "missing-zen-lifetime",
+        &format!(
+            "{RATES}[loot]\naccess = 'group'\npriority_seconds = 30\nlifetime_seconds = 60\n\
+             [loot.zen]\npriority_seconds = 0"
+        ),
+        "loot.zen.lifetime_seconds",
+    );
+}
+
+#[test]
+fn rejects_a_zero_zen_lifetime() {
+    let scratch = Scratch::new("zen-zero-life");
+    let world = with_settings(example_config(), &scratch, "[loot.zen]\nlifetime_seconds = 0");
+    refuses(
+        &world,
+        &["world-settings.toml:2: loot.zen.lifetime_seconds must be positive, got 0"],
+    );
+}
+
+#[test]
+fn rejects_a_zen_priority_that_outlasts_the_pile() {
+    let scratch = Scratch::new("zen-long-priority");
+    let world = with_settings(example_config(), &scratch, "[loot.zen]\npriority_seconds = 31");
+    refuses(
+        &world,
+        &[
+            "world-settings.toml:2: loot.zen.priority_seconds (31) exceeds",
+            PROFILE,
+            "loot.zen.lifetime_seconds (30)",
+        ],
+    );
+}
+
+#[test]
+fn public_loot_rejects_a_positive_zen_priority() {
+    let scratch = Scratch::new("zen-public");
+    let world = with_settings(
+        example_config(),
+        &scratch,
+        "[loot]\naccess = 'public'\npriority_seconds = 0\n[loot.zen]\npriority_seconds = 10",
+    );
+    refuses(
+        &world,
+        &[
+            "world-settings.toml:2: loot.access is public and requires zero priority",
+            "world-settings.toml:5 loot.zen.priority_seconds is 10",
+        ],
+    );
+}
+
+#[test]
+fn zen_periods_reject_access_overrides() {
+    let scratch = Scratch::new("zen-access");
+    let world = with_settings(example_config(), &scratch, "[loot.zen]\naccess = 'public'");
+    refuses(&world, &["world-settings.toml:2", "unknown field `access`"]);
 }

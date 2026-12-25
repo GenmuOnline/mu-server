@@ -1,9 +1,17 @@
+use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
-use game::{Cell, Fact, GroundDropReservation, GroundPickupReservation, MapNumber, PlayerId};
+use game::items::ItemInstance;
+use game::{
+    Cell, Fact, GroundClaim, GroundDropReservation, GroundIdentity, GroundPickupReservation, LootRefusal, MapNumber,
+    PlacedLoot, PlayerId,
+};
+use protocol::Packet;
+use runtime::Outbox;
 use tokio::sync::oneshot;
 
-use super::{Attachment, Simulation, ToWorld, WorldGone, WorldHandle};
+use super::{Attachment, Client, Simulation, ToWorld, WorldGone, WorldHandle};
+use crate::profile::items::zen_floor_bytes;
 
 #[derive(Clone, Copy, Debug)]
 pub struct GroundDropLease {
@@ -15,7 +23,48 @@ pub struct GroundDropLease {
 pub struct GroundPickupLease {
     pub reservation: GroundPickupReservation,
     pub movement: u64,
-    pub item: game::items::ItemInstance,
+    pub goods: PickupGoods,
+}
+
+/// What a monster left, as a pickup has to turn it into property.
+#[derive(Clone, Debug)]
+pub enum LootGoods {
+    /// Its bytes on the floor need the catalog, so whoever drops it encodes them.
+    Item {
+        instance: ItemInstance,
+        bytes: [u8; 7],
+    },
+    Zen(NonZeroU32),
+}
+
+impl LootGoods {
+    fn floor_bytes(&self) -> [u8; 7] {
+        match self {
+            Self::Item { bytes, .. } => *bytes,
+            Self::Zen(amount) => zen_floor_bytes(amount.get()),
+        }
+    }
+}
+
+/// What a reserved drop holds, and so how it is saved.
+#[derive(Clone, Debug)]
+pub enum PickupGoods {
+    /// A row in storage that moves from the floor to the backpack.
+    Stored { id: u128, item: ItemInstance },
+    /// Something that only exists once the pickup is committed.
+    Loot(LootGoods),
+}
+
+/// One drop of a death, ready to appear.
+#[derive(Debug)]
+pub struct LootDrop {
+    pub map: MapNumber,
+    pub cell: Cell,
+    /// Who has priority; without one it is for anyone.
+    pub owner: Option<PlayerId>,
+    pub priority: Duration,
+    pub lifetime: Duration,
+    pub goods: LootGoods,
 }
 
 pub struct PublishedGroundItem {
@@ -71,6 +120,11 @@ pub enum GroundCommand {
         cell: Cell,
         reply: oneshot::Sender<GroundDropReservation>,
     },
+    /// Only tests send it: the death draw, which runs inside a turn, is not wired yet.
+    PlaceLoot {
+        drop: LootDrop,
+        reply: oneshot::Sender<Result<PlacedLoot, LootRefusal>>,
+    },
     PickUp {
         player: PlayerId,
         index: u16,
@@ -89,6 +143,8 @@ pub enum GroundCommand {
     FinishPickUp {
         reservation: GroundPickupReservation,
         committed: bool,
+        /// The success to queue for the player on the connection that asked for the pickup.
+        notice: Option<(PlayerId, Outbox, Packet)>,
         reply: oneshot::Sender<bool>,
     },
 }
@@ -134,16 +190,34 @@ impl WorldHandle {
         received.await.ok()
     }
 
+    /// Places a drop from outside a turn, `None` once stopped; only tests do until a death draws loot.
+    pub async fn place_loot(&self, drop: LootDrop) -> Option<Result<PlacedLoot, LootRefusal>> {
+        let (reply, received) = oneshot::channel();
+        self.send(ToWorld::Ground(GroundCommand::PlaceLoot { drop, reply }))
+            .ok()?;
+        received.await.ok()
+    }
+
     pub async fn reserve_ground_pickup(&self, player: PlayerId, index: u16, key: u16) -> Option<GroundPickupLease> {
         let (reply, received) = oneshot::channel();
+        self.queue_ground_pickup(player, index, key, reply).ok()?;
+        received.await.ok()
+    }
+
+    /// Asks without waiting, so the pile is named before the caller can fall behind.
+    pub(crate) fn queue_ground_pickup(
+        &self,
+        player: PlayerId,
+        index: u16,
+        key: u16,
+        reply: oneshot::Sender<GroundPickupLease>,
+    ) -> Result<(), WorldGone> {
         self.send(ToWorld::Ground(GroundCommand::PickUp {
             player,
             index,
             key,
             reply,
         }))
-        .ok()?;
-        received.await.ok()
     }
 
     pub fn release_ground_movement(&self, player: PlayerId, ticket: u64) -> Result<(), WorldGone> {
@@ -170,11 +244,22 @@ impl WorldHandle {
     }
 
     pub async fn finish_ground_pickup(&self, reservation: GroundPickupReservation, committed: bool) -> bool {
+        self.finish_ground_pickup_showing(reservation, committed, None).await
+    }
+
+    /// Queues the notice before answering, so no later change of the inventory can overtake it.
+    pub(crate) async fn finish_ground_pickup_showing(
+        &self,
+        reservation: GroundPickupReservation,
+        committed: bool,
+        notice: Option<(PlayerId, Outbox, Packet)>,
+    ) -> bool {
         let (reply, received) = oneshot::channel();
         if self
             .send(ToWorld::Ground(GroundCommand::FinishPickUp {
                 reservation,
                 committed,
+                notice,
                 reply,
             }))
             .is_err()
@@ -205,6 +290,9 @@ impl Simulation {
                 reply,
             } => self.reserve_drop(player, index, (item, cell), reply),
             GroundCommand::DeathDrop { map, item, cell, reply } => self.reserve_death_drop(map, (item, cell), reply),
+            GroundCommand::PlaceLoot { drop, reply } => {
+                let _ = reply.send(self.place_loot(drop));
+            }
             GroundCommand::PickUp {
                 player,
                 index,
@@ -222,9 +310,10 @@ impl Simulation {
             GroundCommand::FinishPickUp {
                 reservation,
                 committed,
+                notice,
                 reply,
             } => {
-                let _ = reply.send(self.finish_pickup(reservation, committed));
+                let _ = reply.send(self.finish_pickup(reservation, committed, notice));
             }
         }
     }
@@ -332,15 +421,10 @@ impl Simulation {
         if reply.is_closed() || !self.can_hold_ground_player(player, index) {
             return;
         }
-        let Some(reservation) = self.world.reserve_ground_pickup(player, key) else {
+        let Some(reservation) = self.world.reserve_ground_pickup(player, key, self.now) else {
             return;
         };
-        let Some(item) = self
-            .ground_instances
-            .get(&reservation.item)
-            .filter(|item| Instant::now() < item.expires_at)
-            .map(|item| item.item.instance.clone())
-        else {
+        let Some(goods) = self.pickup_goods(reservation.item) else {
             self.world.finish_ground_pickup(reservation, false, &mut Vec::new());
             return;
         };
@@ -352,13 +436,48 @@ impl Simulation {
             .send(GroundPickupLease {
                 reservation,
                 movement,
-                item,
+                goods,
             })
             .is_err()
         {
             self.world.finish_ground_pickup(reservation, false, &mut Vec::new());
             self.release_ground_hold(player, movement);
         }
+    }
+
+    fn pickup_goods(&self, identity: GroundIdentity) -> Option<PickupGoods> {
+        match identity {
+            GroundIdentity::Stored(id) => self
+                .ground_instances
+                .get(&identity)
+                .filter(|item| Instant::now() < item.expires_at)
+                .map(|item| PickupGoods::Stored {
+                    id,
+                    item: item.item.instance.clone(),
+                }),
+            GroundIdentity::Loot(_) => self.loot.get(&identity).cloned().map(PickupGoods::Loot),
+        }
+    }
+
+    /// The periods of the drop count from the turn in which it appears.
+    pub(super) fn place_loot(&mut self, drop: LootDrop) -> Result<PlacedLoot, LootRefusal> {
+        let claim = GroundClaim::new(drop.owner, self.now, drop.priority, drop.lifetime);
+        let mut facts = Vec::new();
+        let placed = self.world.place_loot(drop.map, drop.cell, claim, &mut facts)?;
+        self.ground_items.insert(placed.identity, drop.goods.floor_bytes());
+        self.loot.insert(placed.identity, drop.goods);
+        self.send_facts(facts, None);
+        Ok(placed)
+    }
+
+    /// Removes and announces in one step, so no request of the turn finds what has just expired.
+    pub(super) fn expire_loot(&mut self) {
+        let mut facts = Vec::new();
+        for gone in self.world.expire_loot(self.now, &mut facts) {
+            self.ground_items.remove(&gone);
+            self.loot.remove(&gone);
+        }
+        self.send_facts(facts, None);
     }
 
     fn finish_drop(
@@ -387,18 +506,33 @@ impl Simulation {
         Some(GroundDropCompletion::Published(expires_at))
     }
 
-    fn finish_pickup(&mut self, reservation: GroundPickupReservation, committed: bool) -> bool {
+    fn finish_pickup(
+        &mut self,
+        reservation: GroundPickupReservation,
+        committed: bool,
+        notice: Option<(PlayerId, Outbox, Packet)>,
+    ) -> bool {
         let mut facts = Vec::new();
         if !self.world.finish_ground_pickup(reservation, committed, &mut facts) {
             return false;
         }
         if committed {
             self.ground_items.remove(&reservation.item);
+            self.loot.remove(&reservation.item);
             if let Some(item) = self.ground_instances.remove(&reservation.item) {
                 item.item.lifetime.cancel();
             }
         }
         self.send_facts(facts, None);
+        // Never to another player, nor to a connection that replaced the one that asked.
+        if committed
+            && let Some((player, asked, packet)) = notice
+            && let Some(connection) = self.clients.get(&player).and_then(Client::connection)
+            && connection.outbox.same_connection(&asked)
+        {
+            // A full or closed outbox ends its own connection.
+            let _ = connection.outbox.push(packet);
+        }
         true
     }
 }

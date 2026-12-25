@@ -34,7 +34,7 @@ fn a_world_inherits_chance_declared_only_by_the_profile() {
     scratch.write(
         PROFILE,
         &format!(
-            "{MONSTERS}{ATTACK_TABLES}{}[loot]\naccess = 'group'\npriority_seconds = 30\nlifetime_seconds = 60",
+            "{MONSTERS}{ATTACK_TABLES}{}[loot]\naccess = 'group'\npriority_seconds = 30\nlifetime_seconds = 60\n[loot.zen]\npriority_seconds = 0\nlifetime_seconds = 30",
             super::RATES
         ),
     );
@@ -248,7 +248,7 @@ fn all_three_rates_can_come_from_the_generation() {
     );
     scratch.write(
         PROFILE,
-        &format!("{MONSTERS}{ATTACK_TABLES}[loot]\naccess = 'group'\npriority_seconds = 30\nlifetime_seconds = 60"),
+        &format!("{MONSTERS}{ATTACK_TABLES}[loot]\naccess = 'group'\npriority_seconds = 30\nlifetime_seconds = 60\n[loot.zen]\npriority_seconds = 0\nlifetime_seconds = 30"),
     );
     check_rates(&world, [5.0, 0.25, 1.5]);
 }

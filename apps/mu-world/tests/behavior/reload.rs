@@ -194,6 +194,21 @@ async fn a_setting_that_needs_a_restart_is_listed_next_to_what_was_applied(pool:
 }
 
 #[sqlx::test]
+async fn new_experience_applies_while_a_new_loot_priority_waits_for_a_restart(pool: PgPool) {
+    let settings = "[loot]\npriority_seconds = 30\n\n[rewards.experience]\nmonster_multiplier = 1.5\n";
+    let mut world = World::start(&pool, "reload-priority", settings).await;
+    world.edit("world.toml", "priority_seconds = 30", "priority_seconds = 20");
+    world.set_experience("5.0");
+
+    let answer = world.reload();
+
+    let values = "previous_xp=1.5 previous_common_chance=0.42857142857142855 previous_zen=2500.0 \
+                  applied_xp=5.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0";
+    assert_applied(&answer, "reward rates applied", values);
+    assert_eq!(world.answer(), "restart to apply: generation");
+}
+
+#[sqlx::test]
 async fn an_invalid_file_or_module_keeps_everything_in_force(pool: PgPool) {
     let settings = MUNA.replace("modules = []", "modules = ['welcome']");
     let mut world = World::start(&pool, "reload-invalid", &settings).await;

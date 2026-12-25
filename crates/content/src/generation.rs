@@ -480,5 +480,8 @@ fn season_one_has_neutral_rates_and_group_loot_before_any_overrides() -> Result<
     assert_eq!(loot.access(), crate::LootAccess::Group);
     assert_eq!(loot.priority(), Duration::from_secs(30));
     assert_eq!(loot.lifetime(), Duration::from_secs(60));
+    let zen = rules.loot.for_zen();
+    assert_eq!(zen.priority(), Duration::ZERO);
+    assert_eq!(zen.lifetime(), Duration::from_secs(30));
     Ok(())
 }

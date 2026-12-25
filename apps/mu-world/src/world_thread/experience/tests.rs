@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use game::items::{ItemInstance, ItemKey, OptionKind};
 use game::skills::{SkillAction, SkillBook, SkillCatalog, SkillKey};
 use game::{
     Arrival, AttackReachRules, AttackSpeedMode, AttackSpeedRules, Attribute, Cell, ClassKey, CombatAttributes,
@@ -28,8 +29,8 @@ use crate::world_thread::movement::Movement;
 use crate::world_thread::reload::Publication;
 use crate::world_thread::teleport::{Jump, TeleportSkill};
 use crate::world_thread::{
-    Attachment, AttackRequest, AttackRules, Client, Features, Simulation, Swing, ToWorld, VisibleIndex, WorldHandle,
-    WorldLimits, simulation, snapshot::SaveSnapshot,
+    Attachment, AttackRequest, AttackRules, Client, Features, LootDrop, LootGoods, Simulation, Swing, ToWorld,
+    VisibleIndex, WorldHandle, WorldLimits, simulation, snapshot::SaveSnapshot,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -737,6 +738,60 @@ fn a_publication_keeps_the_rule_and_rates_of_the_deaths_before_it() {
     worker.answer(reply);
     arena.turn(1_150);
     assert_eq!(experience_of(&arena, arena.hero), Some(24 + 60));
+}
+
+/// A kris on the floor since the world started, with the periods of equipment.
+fn kris_of(arena: &mut Arena, owner: PlayerId) -> u16 {
+    let instance = ItemInstance {
+        definition: ItemKey("kris".to_owned()),
+        level: 0,
+        durability: 20,
+        options: [(OptionKind::Luck, 1)].into(),
+    };
+    let drop = LootDrop {
+        map: MAP,
+        cell: Cell { x: 100, y: 101 },
+        owner: Some(owner),
+        priority: Duration::from_secs(30),
+        lifetime: Duration::from_secs(60),
+        goods: LootGoods::Item {
+            instance,
+            bytes: [0, 4, 20, 0, 0, 0, 0],
+        },
+    };
+    arena.sim.place_loot(drop).expect("room for the kris").key
+}
+
+fn may_reserve(arena: &mut Arena, player: PlayerId, key: u16) -> bool {
+    let world = &mut arena.sim.world;
+    world.reserve_ground_pickup(player, key, arena.sim.now).is_some()
+}
+
+#[test]
+fn a_death_in_the_publication_turn_pays_the_new_rate_and_loot_keeps_its_priority() {
+    let (mut arena, mut worker) = held(paying("priority-before", 3), 1);
+    let initial = revision(1, 1.5, paying("priority-first", 3));
+    arena.sim.world.set_kill_rates(initial.rates);
+    let other = join(&mut arena);
+    let hero = arena.hero;
+    let kris = kris_of(&mut arena, hero);
+
+    arena.sim.publication = Some(Publication {
+        base: 1,
+        candidate: Arc::new(revision(2, 5.0, paying("priority-after", 3))),
+        published: Published::new(initial),
+        decision: Arc::default(),
+        done: oneshot::channel().0,
+    });
+    arena.kill(1, 25_000);
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(25_050);
+
+    assert_eq!(experience_of(&arena, hero), Some(15));
+    assert!(!may_reserve(&mut arena, other, kris));
+    arena.turn(30_000);
+    assert!(may_reserve(&mut arena, other, kris));
 }
 
 #[test]

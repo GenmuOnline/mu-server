@@ -24,6 +24,7 @@ mod death;
 mod death_drop;
 mod death_receipts;
 mod facing;
+mod loot;
 mod moves;
 mod periodic;
 mod reconcile;
