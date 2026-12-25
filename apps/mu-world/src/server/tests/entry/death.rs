@@ -11,7 +11,9 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::timeout;
 
 use super::reentry::{reservation, select_knight};
-use super::scrolls::{lose_the_selection_without_saying_whose, return_to_the_knight};
+use super::scrolls::{
+    hold_advisory_lock_seven, lose_the_selection_without_saying_whose, return_to_the_knight, wait_for_a_second_waiter,
+};
 use super::wire::Wire;
 use super::{Server, Simulation, WAIT, example, login, receive, send, start_arranged, start_with_config};
 use crate::config::{Config, DeathZenModuleConfig};
@@ -444,8 +446,9 @@ async fn a_use_does_not_wait_without_limit_for_another_writer(pool: PgPool) -> T
 }
 
 const REFUSES: &str = "RAISE EXCEPTION 'not yet';";
-/// Longer than the one second the tests below give the database.
-const ANSWERS_LATE: &str = "PERFORM pg_sleep(1.5); RETURN NEW;";
+/// Reject the automatic save so the test can hold the next attempt past the lesson's deadline.
+const WAITS_AFTER_REFUSING: &str = "IF currval('level_writes') = 1 THEN RAISE EXCEPTION 'not yet'; END IF;
+    PERFORM set_config('lock_timeout', '0', true); PERFORM pg_advisory_xact_lock(7); RETURN NEW;";
 
 /// A Dark Wizard holding Fire Ball's scroll, whose level 2 the store has just failed to take.
 async fn wizard_with_unsaved_level(
@@ -464,13 +467,6 @@ async fn wizard_with_unsaved_level(
     fell_the_monster(&mut wizard).await?;
     timeout(WAIT, async {
         while level_writes(pool).await? == 0 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        Ok::<_, sqlx::Error>(())
-    })
-    .await??;
-    timeout(WAIT, async {
-        while writes_are_sleeping(pool).await? {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         Ok::<_, sqlx::Error>(())
@@ -518,16 +514,15 @@ async fn swing_until_paid(client: &mut Wire, [high, low]: [u8; 2]) -> TestResult
     Ok(())
 }
 
-async fn writes_are_sleeping(pool: &PgPool) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep')",
-    )
-    .fetch_one(pool)
-    .await
-}
-
 async fn level_writes(pool: &PgPool) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM level_writes")
+        .fetch_one(pool)
+        .await
+}
+
+async fn waits_behind(pool: &PgPool, blocker: i32) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))")
+        .bind(blocker)
         .fetch_one(pool)
         .await
 }
@@ -536,10 +531,22 @@ async fn level_writes(pool: &PgPool) -> Result<i64, sqlx::Error> {
 async fn a_late_level_write_does_not_stop_a_lesson_the_saved_level_allows(pool: PgPool) -> TestResult {
     let mut config = example()?;
     config.database.acquire_seconds = std::num::NonZeroU64::MIN;
-    let (server, simulation, mut wizard, _) = wizard_with_unsaved_level(&pool, config, ANSWERS_LATE).await?;
+    let (server, simulation, mut wizard, _) = wizard_with_unsaved_level(&pool, config, WAITS_AFTER_REFUSING).await?;
+    let (lock, blocker) = hold_advisory_lock_seven(&pool).await?;
+    // The spend queues behind the level write only once the lesson has stopped waiting for it.
+    let release = async {
+        wait_for_a_second_waiter(&pool, blocker).await?;
+        lock.commit().await?;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    };
 
-    assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0xf3, 0x11]);
+    let (answer, ()) = tokio::try_join!(use_the_scroll(&mut wizard), release)?;
+
+    assert_eq!(answer[2..4], [0xf3, 0x11]);
+    assert_eq!(scrolls_and_fire_balls(&pool).await?, (0, 1));
+    // The write answered after its deadline, so it was not committed.
     assert_eq!(stored_level(&pool).await?.0, 1);
+    assert_eq!(level_writes(&pool).await?, 2);
 
     // The attempt is kept, so a later save still stores the level.
     sqlx::query("DROP TRIGGER refuse_level ON characters")
@@ -558,14 +565,20 @@ async fn a_late_level_write_keeps_the_scroll_that_needs_that_level(pool: PgPool)
     let mut config = example()?;
     config.world.generation.clone_from(&generation.0);
     config.database.acquire_seconds = std::num::NonZeroU64::MIN;
-    let (server, simulation, mut wizard, _) = wizard_with_unsaved_level(&pool, config, ANSWERS_LATE).await?;
+    let (server, simulation, mut wizard, _) = wizard_with_unsaved_level(&pool, config, WAITS_AFTER_REFUSING).await?;
+    let (lock, blocker) = hold_advisory_lock_seven(&pool).await?;
 
     assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0x26, 0xfd]);
+    assert!(waits_behind(&pool, blocker).await?);
+    assert_eq!(level_writes(&pool).await?, 2);
     assert_eq!(scrolls_and_fire_balls(&pool).await?, (1, 0));
 
+    lock.commit().await?;
+    // Waits for the held write to end before it can drop the trigger.
     sqlx::query("DROP TRIGGER refuse_level ON characters")
         .execute(&pool)
         .await?;
+    assert_eq!(stored_level(&pool).await?.0, 1);
     drop(wizard);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
