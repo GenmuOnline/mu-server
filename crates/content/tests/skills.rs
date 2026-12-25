@@ -108,6 +108,33 @@ fn the_loaded_skills_have_their_published_values() {
     );
 }
 
+// The reach is not a column of the table: 1.02i checks it apart (F97).
+#[test]
+fn teleport_has_its_published_values() {
+    let season = season().unwrap();
+    let skill = season.skills().get("teleport").expect("teleport");
+    let classes: Vec<(&str, bool)> = skill
+        .classes
+        .iter()
+        .map(|class| (class.key.0.as_str(), class.promoted))
+        .collect();
+    assert_eq!((skill.client.number, skill.mana, skill.ag, skill.range), (6, 30, 0, 6));
+    assert_eq!(classes, [("dark_wizard", false)]);
+    assert_eq!(
+        skill.requires,
+        SkillRequirements {
+            energy: 88,
+            ..SkillRequirements::default()
+        }
+    );
+    assert_eq!(
+        (skill.target, &skill.action),
+        (SkillTarget::Cell, &SkillAction::Teleport { reach: 8 })
+    );
+    let (found, reach) = season.skills().teleport().expect("teleport");
+    assert_eq!((found.client.number, reach), (6, 8));
+}
+
 #[test]
 fn only_the_dark_wizard_is_born_with_a_skill() {
     let season = season().unwrap();
@@ -519,6 +546,37 @@ fn a_class_cannot_start_with_a_skill_of_its_evolved_class() {
     );
 }
 
+// The request names no skill number, so two of them could not be told apart.
+#[test]
+fn a_second_teleport_skill_is_rejected_with_its_line() {
+    let error = error_after("skills.toml", |text| {
+        format!(
+            "{text}\n[skills.second_teleport]\nclient = {{ number = 200 }}\nclasses = [\"dark_wizard\"]\n\
+             target = {{ kind = \"cell\" }}\neffects = [{{ kind = \"teleport\", reach = 8 }}]\n"
+        )
+    })
+    .unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("only one skill can teleport"),
+        "{error}"
+    );
+}
+
+// Only an effect can use the cell a client names; a hit has nobody to land on.
+#[test]
+fn a_damage_skill_that_takes_a_cell_is_rejected_with_its_line() {
+    let fire_ball = "target = { kind = \"enemy\" }\ndamage = { school = \"magic\", base = 8, element = \"fire\" }";
+    let error = error_after("skills.toml", |text| {
+        assert!(text.contains(fire_ball), "Fire Ball is written another way");
+        text.replacen(fire_ball, &fire_ball.replace("\"enemy\"", "\"cell\""), 1)
+    })
+    .unwrap();
+    assert!(
+        error.contains("skills.toml:5: skill \"fire_ball\": damage cannot take a cell as its target"),
+        "{error}"
+    );
+}
+
 /// Client number, mana, AG and range, then the percentage with 300 energy of a knight and a gladiator.
 fn weapon_skill(season: &Generation, key: &str) -> ((u8, u16, u16, u8), [u32; 2]) {
     let Some(skill) = season.skills().get(key) else {
@@ -634,6 +692,24 @@ fn a_percentage_with_an_unknown_term_is_rejected() {
         "{error}"
     );
 }
+
+#[test]
+fn a_generation_without_a_teleport_skill_loads() {
+    let directory = changed("skills.toml", |text| {
+        assert!(text.contains(TELEPORT), "teleport is written another way");
+        text.replace(
+            TELEPORT,
+            "target = { kind = \"enemy\" }\ndamage = { school = \"magic\", base = 0 }",
+        )
+    })
+    .unwrap();
+    let loaded = load_for_database(directory.path(), "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .unwrap();
+    assert!(loaded.skills().teleport().is_none());
+}
+
+const TELEPORT: &str = "target = { kind = \"cell\" }\neffects = [{ kind = \"teleport\", reach = 8 }]";
 
 #[test]
 fn a_percentage_that_adds_nothing_is_rejected_with_its_line() {
@@ -856,7 +932,7 @@ fn the_support_skills_have_the_numbers_of_the_evidence() {
     let season = season().unwrap();
     let support = |key| match &season.skills().get(key).expect(key).action {
         SkillAction::Support(support) => support.clone(),
-        other @ SkillAction::Damage(_) => panic!("{key}: {other:?}"),
+        other @ (SkillAction::Damage(_) | SkillAction::Teleport { .. }) => panic!("{key}: {other:?}"),
     };
     let raise = |per_level, energy| Raise {
         amount: by_level(per_level, energy),
@@ -963,6 +1039,24 @@ fn an_effect_has_to_fit_whom_the_skill_reaches() {
     let error = error_with_skill_text("kind = \"ally\" }", "kind = \"self\" }").unwrap();
     assert!(
         error.contains("skills.toml:") && error.contains("target kind \"ally\""),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_teleport_that_takes_the_caster_is_rejected_with_its_line() {
+    let error = error_with_skill_text(TELEPORT, &TELEPORT.replace("\"cell\"", "\"self\"")).unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("skill \"teleport\": the effect needs target kind \"cell\""),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_heal_that_takes_a_cell_is_rejected_with_its_line() {
+    let error = error_with_skill_text("kind = \"ally\" }", "kind = \"cell\" }").unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("skill \"heal\": the effect needs target kind \"ally\""),
         "{error}"
     );
 }

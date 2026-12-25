@@ -11,6 +11,16 @@ range = 6
 target = { kind = "enemy" }
 damage = { school = "magic", base = 8, element = "fire" }
 
+# The packaged table gives 88 energy. Its level column (17) is not a level requirement.
+[skills.teleport]
+client = { number = 6 }
+classes = ["dark_wizard"]
+requires = { energy = 88 }
+cost = { mana = 30 }
+range = 6
+target = { kind = "cell" }
+effects = [{ kind = "teleport", reach = 8 }]
+
 [skills.energy_ball]
 client = { number = 17 }
 classes = ["dark_wizard", "magic_gladiator"]

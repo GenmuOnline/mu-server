@@ -43,6 +43,7 @@ impl Exit {
                     | ClientMessage::DropItem(_)
                     | ClientMessage::PickUpItem(_)
                     | ClientMessage::Walk(_)
+                    | ClientMessage::Teleport(_)
                     | ClientMessage::CloseRequest(_)
                     | ClientMessage::SaveClientSettings(_)
             )

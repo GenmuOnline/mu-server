@@ -69,5 +69,5 @@ pub use world::{
     EnterError, ExperienceAnswer, ExperienceWaiting, Finisher, GroundDropReservation, GroundPickupReservation, Kill,
     KillId, KillRates, Location, MapNumber, MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth,
     PlayerId, RelocateError, Settlement, ShareMode, SpawnError, Strike, StrikeOutcome, StrikeRefusal, SupportCast,
-    SupportRefusal, SwingPace, Victim, World,
+    SupportRefusal, SwingPace, TeleportOrder, TeleportRefusal, Victim, World,
 };

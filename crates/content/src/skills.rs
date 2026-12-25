@@ -91,6 +91,7 @@ enum TargetRecord {
     Ally {},
     #[serde(rename = "self")]
     Caster {},
+    Cell {},
     Listed {
         radius: u8,
     },
@@ -203,6 +204,9 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
         if let Some(reason) = unsupported(&skill, classes) {
             return Err(source.wrong(key, format!("skill {:?}: {reason}", key.get_ref())));
         }
+        if matches!(skill.action, SkillAction::Teleport { .. }) && catalog.teleport().is_some() {
+            return Err(source.wrong(key, "only one skill can teleport the caster"));
+        }
         if skill.range > MOST_RANGE {
             return Err(source.wrong(key, format!("range must not exceed {MOST_RANGE} cells")));
         }
@@ -220,6 +224,9 @@ fn unsupported(skill: &SkillKind, classes: &[ClassData]) -> Option<String> {
     };
     if matches!(skill.target, SkillTarget::Ally | SkillTarget::Caster) {
         return Some("damage cannot take a player as its target".to_owned());
+    }
+    if skill.target == SkillTarget::Cell {
+        return Some("damage cannot take a cell as its target".to_owned());
     }
     match damage {
         SkillDamage::Bow { .. } if skill.target == SkillTarget::Enemy => {
@@ -303,8 +310,7 @@ impl SkillRecord {
         match (&self.damage, self.effects.as_slice()) {
             (Some(damage), []) => Ok(SkillAction::Damage(self.damage(damage, source, classes)?)),
             (None, [effect]) => Reading { classes, admitted }
-                .support(effect, self.target.into())
-                .map(SkillAction::Support)
+                .action(effect, self.target.into())
                 .map_err(wrong),
             _ => Err(wrong("needs either damage or one effect".to_owned())),
         }
@@ -405,6 +411,7 @@ impl From<TargetRecord> for SkillTarget {
             TargetRecord::Enemy {} => Self::Enemy,
             TargetRecord::Ally {} => Self::Ally,
             TargetRecord::Caster {} => Self::Caster,
+            TargetRecord::Cell {} => Self::Cell,
             TargetRecord::Listed { radius } => Self::Listed { radius },
         }
     }

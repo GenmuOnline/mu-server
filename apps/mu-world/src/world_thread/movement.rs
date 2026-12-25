@@ -8,6 +8,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::attack::{self, Actor, AttackRequest, Swing};
 use super::cast::{self, CastRequest, QueuedCast};
+use super::teleport::Jump;
 use super::{ToWorld, WorldGone};
 
 struct Available {
@@ -20,6 +21,7 @@ pub(super) enum Movement {
     Walk(Path),
     Turn(Direction),
     Attack(Swing),
+    Teleport(Jump),
     Cast(QueuedCast),
 }
 
@@ -60,6 +62,7 @@ impl MovementSlots {
         if matches!(message,
             ToWorld::WalkFrom { player_index, .. }
             | ToWorld::TurnFrom { player_index, .. }
+            | ToWorld::Teleport { player_index, .. }
             | ToWorld::Attack(AttackRequest { player_index, .. })
             | ToWorld::Cast(CastRequest { player_index, .. })
             if player_index != available.index)
@@ -120,6 +123,8 @@ pub(super) fn apply(world: &mut World, actor: Actor<'_>, movement: Movement, fac
             cast::resolve(world, actor, queued, facts);
             false
         }
+        // A jump needs the whole simulation; the turn takes it out before this.
+        Movement::Teleport(_) => false,
     }
 }
 

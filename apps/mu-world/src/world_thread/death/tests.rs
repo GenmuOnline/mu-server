@@ -27,6 +27,7 @@ use crate::dice::SystemDice;
 mod equipment;
 mod experience;
 mod strikes;
+mod teleport;
 
 const AT: Cell = Cell { x: 141, y: 74 };
 /// Half way through level 50.

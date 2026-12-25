@@ -215,6 +215,8 @@ La rama de la 22 ya escribe en el formato nuevo `falling_slash`, `lunge`, `upper
 
 La rama de la 24 escribe en el formato nuevo sus [siete habilidades de soporte](../habilidades.md#lo-que-trae-la-tarea-24), con las correcciones de la tabla. Fire Ball ya venía de `main`. Trae los datos y las reglas del mundo, no la sesión ni la red, así que no cierra la tarea 24. Ningún ítem las da, y el arranque avisa por las siete además de las seis de la 22.
 
+De la tarea 25, el teletransporte ya está en el formato nuevo, con 88 de energía, sin nivel, y el efecto `teleport` sobre una celda. Ningún ítem lo enseña todavía, así que el arranque también avisa por él. Las invocaciones siguen en su rama y las puertas esperan a `gates.toml`.
+
 - [ ] Las pruebas de daño, área, mejoras, invocación y traslado dan las mismas cuentas, salvo en los valores de esta tabla.
 - [ ] Con las cinco integradas, `skills.toml` tiene 41 habilidades y cada número coincide con [la tabla](../habilidades.md#la-tabla-de-habilidades).
 - [ ] `just spot-check` pasa con las 23 especies de la rama de invocaciones, que ya adaptó sus dos pruebas del editor. La integración continua no corre ese control.

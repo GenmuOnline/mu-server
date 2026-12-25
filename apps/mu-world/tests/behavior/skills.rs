@@ -486,7 +486,7 @@ pub(crate) fn items_without_the_scroll() -> String {
 }
 
 // No item of season 1 gives these yet: the weapons and the orb of the client table are not in the catalog.
-const WAITING_FOR_THEIR_ITEM: [&str; 13] = [
+const WAITING_FOR_THEIR_ITEM: [&str; 14] = [
     "cyclone",
     "death_stab",
     "defense",
@@ -499,6 +499,7 @@ const WAITING_FOR_THEIR_ITEM: [&str; 13] = [
     "lunge",
     "slash",
     "soul_barrier",
+    "teleport",
     "uppercut",
 ];
 

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use game::ClassKey;
 use game::items::ClassRequirement;
-use game::skills::{Quantity, SkillTarget, Terms};
+use game::skills::{Quantity, SkillAction, SkillTarget, Terms};
 use game::{Barrier, CriticalIncrease, Fortitude, Halving, Raise, Support};
 use serde::Deserialize;
 
@@ -44,6 +44,9 @@ pub(super) enum EffectRecord {
         percent: QuantityRecord,
         seconds: QuantityRecord,
     },
+    Teleport {
+        reach: u8,
+    },
 }
 
 /// Turns the records of one skill's effect into the rule, checking them against its classes.
@@ -53,23 +56,26 @@ pub(super) struct Reading<'a> {
 }
 
 impl Reading<'_> {
-    /// The effect, or why the server cannot use it.
-    pub(super) fn support(&self, effect: &EffectRecord, target: SkillTarget) -> Result<Support, String> {
-        let support = self.read(effect)?;
+    /// What the effect does, or why the server cannot use it.
+    pub(super) fn action(&self, effect: &EffectRecord, target: SkillTarget) -> Result<SkillAction, String> {
+        let action = self.read(effect)?;
         // Without parties, only a heal and the two raises reach somebody else.
-        let reaches = match support {
-            Support::Heal(_) | Support::RaiseDefense(_) | Support::RaiseDamage(_) => SkillTarget::Ally,
-            _ => SkillTarget::Caster,
+        let (reaches, kind) = match action {
+            SkillAction::Teleport { .. } => (SkillTarget::Cell, "cell"),
+            SkillAction::Support(Support::Heal(_) | Support::RaiseDefense(_) | Support::RaiseDamage(_)) => {
+                (SkillTarget::Ally, "ally")
+            }
+            _ => (SkillTarget::Caster, "self"),
         };
         if target != reaches {
-            let kind = if reaches == SkillTarget::Ally { "ally" } else { "self" };
             return Err(format!("the effect needs target kind {kind:?}"));
         }
-        Ok(support)
+        Ok(action)
     }
 
-    fn read(&self, effect: &EffectRecord) -> Result<Support, String> {
-        Ok(match effect {
+    fn read(&self, effect: &EffectRecord) -> Result<SkillAction, String> {
+        let support = match effect {
+            EffectRecord::Teleport { reach } => return Ok(SkillAction::Teleport { reach: *reach }),
             EffectRecord::Heal { amount } => Support::Heal(self.quantity("amount", amount)?),
             EffectRecord::RaiseDefense {
                 amount,
@@ -98,7 +104,8 @@ impl Reading<'_> {
             EffectRecord::RaiseLeftHandDamage { percent, seconds } => {
                 Support::CriticalIncrease(self.left_hand(percent, seconds)?)
             }
-        })
+        };
+        Ok(SkillAction::Support(support))
     }
 
     fn quantity(&self, field: &str, record: &QuantityRecord) -> Result<Quantity, String> {

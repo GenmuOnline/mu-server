@@ -8,8 +8,8 @@ use game::{
     PlayerId, Spawn, SpawnFacing, Terrain, World, path,
 };
 use mu_world::world_thread::{
-    AttackRequest, ConnectionIdentity, GroundDropCompletion, PlayerPosition, PublishedGroundItem, ToWorld, WorldHandle,
-    WorldLimits, spawn_world,
+    AttackRequest, ConnectionIdentity, GroundDropCompletion, Jump, PlayerPosition, PublishedGroundItem, ToWorld,
+    WorldHandle, WorldLimits, spawn_world,
 };
 use protocol::{Packet, Plain, TextEncoding};
 use runtime::{CloseReason, Flow, Limits, Outbox, Service, Session, Stats, Transport};
@@ -863,6 +863,150 @@ async fn paid_relocation_keeps_the_original_position_if_the_output_rejects_the_t
     server.stop().await;
 }
 
+const REFUSED_JUMP: [u8; 8] = [0xc3, 8, 0x1c, 0, 0, 141, 74, 3];
+
+/// A jump of a character who knows no skill: it is refused whenever it is answered.
+fn request_jump(world: &WorldHandle, player: PlayerId, player_index: u16) {
+    world
+        .send(ToWorld::Teleport {
+            player,
+            player_index,
+            jump: Jump {
+                to: Cell { x: 143, y: 74 },
+                skill: None,
+            },
+        })
+        .unwrap_or_else(|error| panic!("send jump to world: {error}"));
+}
+
+/// Runs a turn and checks that nothing else was waiting to be sent.
+async fn expect_nothing_more(world: &WorldHandle, socket: &mut TcpStream) {
+    world
+        .send(ToWorld::Time(Duration::from_millis(50)))
+        .unwrap_or_else(|error| panic!("send turn to world: {error}"));
+    let more = timeout(Duration::from_millis(150), socket.read(&mut [0; 64])).await;
+    assert!(more.is_err(), "unexpected bytes: {more:?}");
+}
+
+#[tokio::test]
+async fn relocation_answers_a_waiting_jump_from_the_old_cell_before_the_map_change() {
+    let mut server = Server::start().await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    let actor = ConnectionIdentity {
+        player: alice,
+        index: 1,
+    };
+    let target = server.world.online_target(actor, None).await.unwrap().unwrap();
+    request_jump(&server.world, alice, 1);
+
+    let destination = Cell { x: 142, y: 74 };
+    assert!(
+        server
+            .world
+            .relocate(target, MapNumber(0), destination, None)
+            .await
+            .unwrap()
+    );
+
+    assert_eq!(read_bytes(&mut socket, 8).await, REFUSED_JUMP);
+    assert_eq!(read_bytes(&mut socket, 8).await, [0xc3, 8, 0x1c, 1, 0, 142, 74, 3]);
+    expect_nothing_more(&server.world, &mut socket).await;
+    server.stop().await;
+}
+
+const EXIT_ANSWER: [u8; 5] = [0xc1, 5, 0xf1, 2, 1];
+
+#[tokio::test]
+async fn leaving_answers_a_waiting_jump_before_the_exit() {
+    let mut server = Server::start().await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    request_jump(&server.world, alice, 1);
+
+    server.world.save_snapshot(alice, true).await.unwrap();
+    assert!(server.finish_exit(alice).await);
+
+    assert_eq!(read_bytes(&mut socket, 8).await, REFUSED_JUMP);
+    assert_eq!(read_bytes(&mut socket, 5).await, EXIT_ANSWER);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_jump_answered_before_leaving_is_not_answered_again() {
+    let mut server = Server::start().await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    request_jump(&server.world, alice, 1);
+    server.world.send(ToWorld::Time(Duration::from_millis(50))).unwrap();
+
+    server.world.save_snapshot(alice, true).await.unwrap();
+    assert!(server.finish_exit(alice).await);
+
+    assert_eq!(read_bytes(&mut socket, 8).await, REFUSED_JUMP);
+    assert_eq!(read_bytes(&mut socket, 5).await, EXIT_ANSWER);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_pickup_answers_every_jump_it_drops() {
+    let mut server = Server::start().await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    request_jump(&server.world, alice, 1);
+    request_jump(&server.world, alice, 1);
+
+    let cell = Cell { x: 141, y: 74 };
+    let held = server.world.reserve_ground_drop(alice, 1, 42, cell).await;
+    assert!(held.is_some());
+
+    assert_eq!(read_bytes(&mut socket, 8).await, REFUSED_JUMP);
+    assert_eq!(read_bytes(&mut socket, 8).await, REFUSED_JUMP);
+    expect_nothing_more(&server.world, &mut socket).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_trade_invitation_answers_the_waiting_jumps_of_both_players() {
+    let mut server = Server::start().await;
+    let (alice, mut socket, outbox) = server.enter_with_outbox("Alice", 1).await;
+    let (bob, mut other) = server.enter("Bobby", 2).await;
+    read_bytes(&mut socket, 49).await;
+    read_bytes(&mut other, 49).await;
+    request_jump(&server.world, alice, 1);
+    request_jump(&server.world, bob, 2);
+    request_jump(&server.world, bob, 2);
+
+    assert!(server.world.invite_trade_bound(alice, 1, outbox, 2).await);
+
+    assert_eq!(read_bytes(&mut socket, 8).await, REFUSED_JUMP);
+    assert_eq!(read_bytes(&mut other, 8).await, REFUSED_JUMP);
+    assert_eq!(read_bytes(&mut other, 8).await, REFUSED_JUMP);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_jump_ends_its_players_share_of_the_turn() {
+    let share = NonZeroUsize::new(2).unwrap_or_else(|| panic!("positive share"));
+    let mut server = Server::start_with_share(open_world(), TextEncoding::Windows1252, service(), share).await;
+    let (alice, mut socket) = server.enter("Alice", 1).await;
+    let (_, mut observer) = server.enter("Bobby", 2).await;
+    read_bytes(&mut socket, 49).await;
+    read_bytes(&mut observer, 49).await;
+    request_jump(&server.world, alice, 1);
+    server
+        .world
+        .send(ToWorld::TurnFrom {
+            player: alice,
+            player_index: 1,
+            facing: Direction::South,
+        })
+        .unwrap();
+
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+    assert_eq!(read_bytes(&mut socket, 8).await, REFUSED_JUMP);
+    assert_eq!(server.world.position(alice).await.unwrap().facing, Direction::NorthEast);
+    server.world.send(ToWorld::Time(Duration::from_millis(50))).unwrap();
+    assert_eq!(read_bytes(&mut observer, 7).await, [0xc1, 7, 0x18, 0, 1, 5, 0x7a]);
+    server.stop().await;
+}
+
 async fn wait_for_turn(world: &WorldHandle, turn: u64) {
     timeout(WAIT, async {
         while world.turns() < turn {
@@ -943,11 +1087,20 @@ impl Server {
     }
 
     async fn start_with_world(world: World, text_encoding: TextEncoding, settings: Service) -> Self {
+        Self::start_with_share(world, text_encoding, settings, NonZeroUsize::MIN).await
+    }
+
+    async fn start_with_share(
+        world: World,
+        text_encoding: TextEncoding,
+        settings: Service,
+        messages_per_player_per_turn: NonZeroUsize,
+    ) -> Self {
         let (world, thread) = spawn_world(
             world,
             WorldLimits {
                 pending_messages_per_player: NonZeroUsize::new(2).unwrap_or_else(|| panic!("positive queue limit")),
-                messages_per_player_per_turn: NonZeroUsize::MIN,
+                messages_per_player_per_turn,
                 text_encoding,
                 trade_invite_duration: Duration::from_secs(5),
             },

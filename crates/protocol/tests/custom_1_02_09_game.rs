@@ -14,9 +14,9 @@ use protocol::profiles::custom_1_02_09::game::{
     NpcsAppear, NpcsAppearNpc, ObjectDied, ObjectsDisappear, ObjectsDisappearObject, PickUpItem, Ping, PingReply,
     PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, RepairItem, RepairResult, Respawn,
     SaveClientSettings, SelectCharacter, SellItem, SellItemResult, ShopTax, SkillAttack, SkillShown, TalkToNpc,
-    TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite,
-    TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, UseItem, VaultClosed,
-    VaultPinAction, VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
+    Teleport, TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation,
+    TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, UseItem,
+    VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -1348,6 +1348,36 @@ fn map_change_example_1_writes_as_its_bytes() {
 }
 
 #[test]
+fn map_change_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x08, 0x1c, 0x00, 0x00, 0x78, 0x82, 0x02]).unwrap();
+    assert_eq!(
+        MapChange::read(&packet),
+        Ok(Some(MapChange {
+            gate: 0,
+            map: 0,
+            x: 120,
+            y: 130,
+            facing: 2
+        }))
+    );
+}
+
+#[test]
+fn map_change_example_2_writes_as_its_bytes() {
+    let value = MapChange {
+        gate: 0,
+        map: 0,
+        x: 120,
+        y: 130,
+        facing: 2,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x08, 0x1c, 0x00, 0x00, 0x78, 0x82, 0x02]
+    );
+}
+
+#[test]
 fn move_item_result_example_1_reads_as_its_value() {
     let packet = packet_of(&[0xc3, 0x0c, 0x24, 0x00, 0x03, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00]).unwrap();
     assert_eq!(
@@ -2179,6 +2209,42 @@ fn talk_to_npc_example_1_is_found_by_its_code() {
     assert_eq!(
         read(&packet, TextEncoding::Ascii),
         Ok(Some(ClientMessage::TalkToNpc(TalkToNpc { index: 1 })))
+    );
+}
+
+#[test]
+fn teleport_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x06, 0x1c, 0x00, 0x78, 0x82]).unwrap();
+    assert_eq!(
+        Teleport::read(&packet),
+        Ok(Some(Teleport {
+            gate: 0,
+            x: 120,
+            y: 130
+        }))
+    );
+}
+
+#[test]
+fn teleport_example_1_writes_as_its_bytes() {
+    let value = Teleport {
+        gate: 0,
+        x: 120,
+        y: 130,
+    };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x06, 0x1c, 0x00, 0x78, 0x82]);
+}
+
+#[test]
+fn teleport_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x06, 0x1c, 0x00, 0x78, 0x82]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::Teleport(Teleport {
+            gate: 0,
+            x: 120,
+            y: 130
+        })))
     );
 }
 

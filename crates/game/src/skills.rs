@@ -43,6 +43,8 @@ pub enum SkillTarget {
     Ally,
     /// Whoever casts it; nobody is chosen.
     Caster,
+    /// The one cell the client names.
+    Cell,
     /// The enemies the client lists.
     Listed {
         /// How far from the announced cell each one may be.
@@ -92,6 +94,11 @@ pub enum SkillAction {
     Damage(SkillDamage),
     /// Helps a player instead of hitting.
     Support(Support),
+    /// Moves the caster to a cell of the same map.
+    Teleport {
+        /// Farthest it jumps, in cells on each axis.
+        reach: u8,
+    },
 }
 
 /// Final values a character needs to learn a skill; an item's are coefficients instead.
@@ -270,6 +277,14 @@ impl SkillCatalog {
     /// Every skill, in key order.
     pub fn kinds(&self) -> impl Iterator<Item = &SkillKind> {
         self.skills.values()
+    }
+
+    /// The skill that moves its caster, with its reach.
+    pub fn teleport(&self) -> Option<(&SkillKind, u8)> {
+        self.skills.values().find_map(|skill| match skill.action {
+            SkillAction::Teleport { reach } => Some((skill, reach)),
+            SkillAction::Damage(_) | SkillAction::Support(_) => None,
+        })
     }
 
     /// The skills a character of this class can hold.

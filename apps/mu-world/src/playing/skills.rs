@@ -2,13 +2,14 @@
 
 use std::sync::Arc;
 
-use game::ClassKey;
 use game::skills::{Restored, SkillBook, SkillCatalog, SkillKey, SkillPlace};
-use runtime::Flow;
+use game::{Cell, ClassKey};
+use runtime::{CloseReason, Flow};
 use storage::{StoredCharacter, StoredSkill};
 use tracing::warn;
 
-use super::PlayingService;
+use super::{Playing, PlayingService};
+use crate::world_thread::{Jump, TeleportSkill, ToWorld};
 
 /// What the generation says about skills.
 #[derive(Clone)]
@@ -38,6 +39,23 @@ impl SkillRules {
 }
 
 impl PlayingService {
+    /// Asks the world for a jump, with the skill that carries it out.
+    pub(crate) fn teleport(&self, playing: &Playing, index: u16, to: Cell) -> Flow {
+        let skill = self.intro.skills.catalog.teleport();
+        let message = ToWorld::Teleport {
+            player: playing.player,
+            player_index: index,
+            jump: Jump {
+                to,
+                skill: skill.map(|(skill, reach)| TeleportSkill::new(skill, reach)),
+            },
+        };
+        match self.world.send(message) {
+            Ok(()) => Flow::Reply(Vec::new()),
+            Err(_) => Flow::Close(CloseReason::Shutdown),
+        }
+    }
+
     /// The learned skills, recovering any starting skill the character lacks and has room for.
     pub(super) async fn load_skills(&self, character: &StoredCharacter) -> Result<SkillBook, Flow> {
         let saved = self.query(self.database.load_skills(character.id)).await?;

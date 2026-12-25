@@ -53,6 +53,8 @@ mod skills;
 #[cfg(test)]
 mod support;
 #[cfg(test)]
+mod teleport;
+#[cfg(test)]
 #[path = "../../../../tests/support/terminal.rs"]
 mod terminal;
 #[cfg(test)]

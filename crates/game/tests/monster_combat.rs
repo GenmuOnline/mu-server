@@ -9,7 +9,7 @@ use std::time::Duration;
 use game::{
     Arrival, AttackJudges, AttackOrder, Attacker, Attribute, Cell, ClassKey, CountedHands, DamageRange, Dice,
     Direction, Fact, Hit, MapNumber, MapRules, MonsterId, MonsterKind, MonsterRules, Pace, Path, PhysicalDamage,
-    PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Substitutions, SwingPace, Terrain, Victim, World,
+    PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Substitutions, SwingPace, TeleportOrder, Terrain, Victim, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -255,6 +255,31 @@ fn a_bull_fighter_strikes_an_adjacent_player_every_two_seconds() {
     let player = arena.enter("Alice", BESIDE);
 
     assert_eq!(arena.strikes_on(player, 5_000), [1_000, 3_000, 5_000]);
+}
+
+#[test]
+fn a_teleport_does_not_delay_a_monsters_strike() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", BESIDE);
+    let (monster, key, _) = arena.monster(player);
+    arena.pulse();
+    // One millisecond before the next decision, so any delay after the jump would miss it.
+    arena.world.advance(millis(999), &mut arena.dice, &mut Vec::new());
+    let across = TeleportOrder {
+        to: Cell { x: 102, y: 100 },
+        reach: 8,
+    };
+    assert_eq!(arena.world.teleport(player, across, &mut Vec::new()), Ok(()));
+
+    let facts = arena.pulse();
+
+    assert!(facts.contains(&Fact::MonsterStrike { monster, player }), "{facts:?}");
+    let swing = Fact::MonsterAttacked {
+        to: player,
+        key,
+        facing: Direction::East,
+    };
+    assert!(facts.contains(&swing), "{facts:?}");
 }
 
 #[test]
