@@ -64,7 +64,10 @@ impl MonsterExperienceRule {
         budget: &MonsterExperienceLimits,
         classes: Vec<String>,
     ) -> Result<Self, LoadError> {
-        let scripts = Scripts::of(generation);
+        Self::load_from(&Scripts::of(generation), budget, classes)
+    }
+
+    fn load_from(scripts: &Scripts, budget: &MonsterExperienceLimits, classes: Vec<String>) -> Result<Self, LoadError> {
         let path = scripts.module(MODULE);
         let name = content::diagnostic_path(&path);
         let source = scripts

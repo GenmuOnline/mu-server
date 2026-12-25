@@ -1,14 +1,13 @@
 //! One trial of each division before the world opens, on made-up players: nothing is granted.
 
 use std::num::{NonZeroU16, NonZeroU32};
-use std::path::Path;
 
 use game::Dice;
 use muna::{ExperienceContributor, ExperienceDivision, ExperienceMember, ExperienceRecipient, MonsterExperience};
 
 use super::{EvaluationError, LoadError, MonsterExperienceRule, duration};
 use crate::config::MonsterExperienceLimits;
-use crate::luau_module::exhausted_budget;
+use crate::luau_module::{Scripts, exhausted_budget};
 
 const SETTINGS: &str = "limits.monster_experience";
 
@@ -31,11 +30,11 @@ impl Dice for ZeroDraw {
 impl MonsterExperienceRule {
     /// Loads the rule and has it answer both samples, each call with its own budget.
     pub(crate) fn prepare(
-        generation: &Path,
+        scripts: &Scripts,
         budget: &MonsterExperienceLimits,
         classes: Vec<String>,
     ) -> Result<Self, String> {
-        let rule = Self::load(generation, budget, classes).map_err(|error| load_problem(&error, budget))?;
+        let rule = Self::load_from(scripts, budget, classes).map_err(|error| load_problem(&error, budget))?;
         rule.try_samples()?;
         Ok(rule)
     }

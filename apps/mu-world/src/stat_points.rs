@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU16;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use content::Generation;
@@ -14,15 +13,22 @@ use crate::luau_module::{Scripts, SourceError, exhausted_budget};
 
 const TABLE: &str = "stat_points_module";
 
+#[cfg(test)]
+mod tests;
+
 /// Replaces the level-up points with the rule's answers, or changes nothing.
-pub(crate) fn apply(config: &StatPointsModuleConfig, folder: &Path, generation: &mut Generation) -> Result<(), String> {
+pub(crate) fn apply(
+    config: &StatPointsModuleConfig,
+    scripts: &Scripts,
+    generation: &mut Generation,
+) -> Result<(), String> {
     let name = content::diagnostic_path(&config.path);
     let Some(progression) = &generation.game_rules().progression else {
         return Err(format!("{name}: the module needs [progression] rules"));
     };
     let classes: Vec<&str> = generation.classes.iter().map(|class| class.key.0.as_str()).collect();
     let budget = Budget::start(config).ok_or_else(|| format!("{name}: the preparation deadline is out of range"))?;
-    let rule = Rule::load(&budget, folder, &name)?;
+    let rule = Rule::load(&budget, scripts, &name)?;
     let points = rule.table(progression, &classes)?;
     budget.check().map_err(|reason| format!("{name}: {reason}"))?;
     if generation.replace_stat_points(points) {
@@ -73,16 +79,19 @@ impl<'a> Budget<'a> {
     }
 
     /// The setting behind a failure of MUna, or nothing when no budget ran out.
-    fn exhausted(&self, cause: &str) -> String {
-        if Instant::now() >= self.end {
+    fn exhausted(&self, message: &str) -> String {
+        // MUna appends this line to another error that ended late, and that error stays the cause.
+        let cause = message.strip_suffix("\ntime limit exceeded").unwrap_or(message);
+        let setting = exhausted_budget(cause, TABLE, self.config.memory_bytes, self.execution());
+        if Instant::now() >= self.end && setting.contains(".execution_milliseconds") {
             return self.total_exhausted();
         }
-        exhausted_budget(cause, TABLE, self.config.memory_bytes, self.execution())
+        setting
     }
 
-    fn read(&self, folder: &Path) -> Result<String, String> {
+    fn read(&self, scripts: &Scripts) -> Result<String, String> {
         let maximum = self.config.source_bytes.get();
-        let source = Scripts::of(folder).read(&self.config.path, maximum);
+        let source = scripts.read(&self.config.path, maximum);
         source.map_err(|error| match error {
             SourceError::TooLarge(_) => format!("{error} ({TABLE}.source_bytes = {maximum})"),
             other => other.to_string(),
@@ -97,10 +106,10 @@ struct Rule<'a> {
 }
 
 impl<'a> Rule<'a> {
-    /// Reads the source once, then compiles and registers it within one step.
-    fn load(budget: &'a Budget<'a>, folder: &Path, name: &'a str) -> Result<Self, String> {
+    /// Takes the source, then compiles and registers it within one step.
+    fn load(budget: &'a Budget<'a>, scripts: &Scripts, name: &'a str) -> Result<Self, String> {
         let source = budget
-            .read(folder)
+            .read(scripts)
             .map_err(|reason| format!("{name}: read: {reason}"))?;
         budget.check().map_err(|reason| format!("{name}: read: {reason}"))?;
         let limits = budget.limits();

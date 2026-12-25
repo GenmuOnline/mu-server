@@ -71,17 +71,25 @@ impl SessionRules {
 }
 
 impl GameServices {
+    #[cfg(test)]
     pub(super) fn prepare_rules(config: &Config, generation: &content::Generation) -> Result<SessionRules, String> {
-        let scripts = Scripts::of(&config.world.generation);
+        Self::prepare_rules_from(config, generation, &Scripts::of(&config.world.generation))
+    }
+
+    pub(super) fn prepare_rules_from(
+        config: &Config,
+        generation: &content::Generation,
+        scripts: &Scripts,
+    ) -> Result<SessionRules, String> {
         Ok(SessionRules {
-            moves: Self::prepare_moves(config, &scripts, generation)
+            moves: Self::prepare_moves(config, scripts, generation)
                 .map_err(|error| format!("/move: {}{error}", config.move_origin(&error)))?,
-            vault_fees: VaultFees::prepare(&config.vaults, &scripts).map_err(|error| {
+            vault_fees: VaultFees::prepare(&config.vaults, scripts).map_err(|error| {
                 let origin = config.module_origin(RuleModule::VaultFee);
                 format!("vault withdrawal fees: {origin}{error}")
             })?,
-            death_zen: Self::prepare_death_zen(config, &scripts, generation)?,
-            experience: Self::prepare_experience(config, generation)
+            death_zen: Self::prepare_death_zen(config, scripts, generation)?,
+            experience: Self::prepare_experience(config, generation, scripts)
                 .map_err(|error| format!("monster experience: {error}"))?,
         })
     }
@@ -105,9 +113,10 @@ impl GameServices {
     fn prepare_experience(
         config: &Config,
         generation: &content::Generation,
+        scripts: &Scripts,
     ) -> Result<Arc<MonsterExperienceRule>, String> {
         let classes = generation.classes.iter().map(|class| class.key.0.clone()).collect();
-        MonsterExperienceRule::prepare(&config.world.generation, &config.limits.monster_experience, classes)
+        MonsterExperienceRule::prepare(scripts, &config.limits.monster_experience, classes)
             .map(Arc::new)
             .map_err(|error| format!("profile {}: {error}", config.world.game_profile))
     }
