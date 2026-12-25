@@ -75,7 +75,10 @@ fn rules(members: u8, levels: u16, seconds: u64) -> Option<(u8, u16, Duration)> 
 /// The diagnostic of a world file whose second line is wrong.
 fn world_rejection(line: &str) -> io::Result<String> {
     let (_directory, settings) = world(line)?;
-    let error = load(&season_one(), Some(&settings)).expect_err(line).to_string();
+    let Err(error) = load(&season_one(), Some(&settings)) else {
+        return Err(io::Error::other(format!("{line} was accepted")));
+    };
+    let error = error.to_string();
     assert!(error.contains("server.toml:2:"), "{error}");
     Ok(error)
 }
