@@ -327,3 +327,74 @@ fn a_death_whose_rule_fails_loses_its_zen_once() {
     assert_eq!(counts(&arena), (0, 1, 0));
     assert_eq!(losses(&arena), (1, 0));
 }
+
+#[test]
+fn a_death_without_a_worker_counts_as_one_without_experience() {
+    let (mut arena, _worker) = held(paying("none", 24), 1);
+    drop_loot(&mut arena, false);
+    arena.sim.experience = None;
+
+    arena.kill(1, 1_000);
+    arena.kill(2, 1_050);
+    arena.turn(1_100);
+
+    assert_eq!(arena.handle.experience().without_experience, 2);
+    assert_eq!(losses(&arena), (2, 0));
+}
+
+#[test]
+fn a_death_without_a_worker_counts_even_when_nothing_was_drawn() {
+    let (mut arena, _worker) = held(paying("none", 24), 1);
+    arena.sim.experience = None;
+    arena.sim.monster_loot = None;
+
+    arena.kill(1, 1_000);
+    arena.turn(1_050);
+
+    assert_eq!(arena.handle.experience().without_experience, 1);
+    assert_eq!(losses(&arena), (0, 0));
+}
+
+/// The warnings of one death paid `experience` under this Zen rate.
+fn warnings_of_a_death(experience: u32, zen_rate: f64) -> Vec<String> {
+    let (warnings, _guard) = capture("mu_world::world_thread::loot");
+    let (mut arena, mut worker) = dropping(experience, true);
+    let rates = KillRates::new(1.0, 1.0, zen_rate).expect("finite rates");
+    arena.sim.world.set_kill_rates(rates);
+    arena.kill(1, 1_000);
+    answer_at(&mut arena, &mut worker, 1_050);
+    let told = warnings.lock().expect("warnings").clone();
+    told
+}
+
+#[test]
+fn a_pile_above_the_cap_tells_which_pile_it_was_and_what_made_it() {
+    let warnings = warnings_of_a_death(1_000_000, 2_500.0);
+
+    let (ordinary, extra): (Vec<_>, Vec<_>) = warnings.iter().partition(|told| told.contains("ordinary pile:"));
+    assert_eq!((ordinary.len(), extra.len()), (1, 4), "{warnings:?}");
+    for value in ["2500000007", "Zen rate 2500.0", "finisher percent 0", "fixed extra 7.0"] {
+        assert!(ordinary[0].contains(value), "missing {value:?} in {}", ordinary[0]);
+    }
+    for told in extra {
+        for value in ["extra pile:", "2500000000", "shares [1000000]", "Zen rate 2500.0"] {
+            assert!(told.contains(value), "missing {value:?} in {told}");
+        }
+        assert!(!told.contains("fixed extra"), "{told}");
+    }
+}
+
+#[test]
+fn a_fault_of_the_whole_death_is_told_once_as_such() {
+    let warnings = warnings_of_a_death(24, 1e20);
+
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    for value in [
+        "whole death:",
+        "base 24",
+        "shares [24]",
+        "Zen rate 100000000000000000000.0",
+    ] {
+        assert!(warnings[0].contains(value), "missing {value:?} in {}", warnings[0]);
+    }
+}
