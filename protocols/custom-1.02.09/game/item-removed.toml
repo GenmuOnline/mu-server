@@ -4,8 +4,8 @@ header       = "C1"
 code         = 0x28
 exact_length = true
 status       = "inferred"
-sent_when    = "Un ítem del inventario desaparece, por ejemplo al gastar la última unidad."
-effect       = "El cliente vacía la casilla."
+sent_when    = "Un ítem del inventario desaparece, por ejemplo al gastar la última unidad. Con la casilla 0xFF y la marca 1, un pergamino que no sirve al personaje por clase, duplicado, lista llena o conversión fallida."
+effect       = "El cliente vacía la casilla. La casilla 0xFF no vacía ninguna y solo libera la espera del uso."
 evidence     = ["GameServer protocol.cpp GCInventoryItemDeleteSend y CGUseItemRecv"]
 
 [[field]]

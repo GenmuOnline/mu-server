@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use content::FileDigests;
 use game::KillRates;
+use storage::Database;
 use tokio::time::{sleep, timeout};
 
 use super::*;
@@ -39,6 +40,7 @@ fn revision(number: u64, experience: f64) -> Result<GameRevision, &'static str> 
         moves: None,
         vault_fees: VaultFees::Default,
         experience: Arc::new(season_one()),
+        progression: None,
     })
 }
 
@@ -157,6 +159,120 @@ fn a_larger_experience_budget_waits_for_a_restart() -> TestResult {
 
     let refused = read::read(&startup).err().ok_or("a refusal")?;
     assert!(refused.contains(&format!("{started}-byte budget")), "{refused}");
+    Ok(())
+}
+
+const POINTS_RULE: &str = "generation/scripts/points.luau";
+const POINTS_SECTION: &str = "\n[stat_points_module]\npath = \"generation/scripts/points.luau\"\n\
+    source_bytes = 65536\nmemory_bytes = 4194304\nexecution_milliseconds = 2000\n\
+    preparation_milliseconds = 60000\nmax_points = 100\n";
+
+/// A Dark Knight's points at level 2 and the names of what waits for a restart.
+type PointsRead = (Option<u16>, Vec<&'static str>);
+
+/// What a new reading would publish.
+fn points_read(startup: &Startup) -> Result<PointsRead, Box<dyn Error>> {
+    let Reading::Candidate(candidate, restart) = read::read(startup)? else {
+        return Err("a candidate".into());
+    };
+    let knight = game::ClassKey("dark_knight".to_owned());
+    let points = candidate.progression.and_then(|rules| rules.points_at(&knight, 2));
+    Ok((points, restart.names))
+}
+
+/// A world started with a points rule that gives three.
+fn prepared_with_points(folder: &Folder) -> Result<PreparedWorld, Box<dyn Error>> {
+    let world = folder.read("world.toml")?;
+    folder.write("world.toml", &(world + POINTS_SECTION))?;
+    folder.write(POINTS_RULE, "MUna.on_stat_points(function() return 3 end)")?;
+    Ok(PreparedWorld::of(&folder.config()?)?)
+}
+
+fn started_with_points(folder: &Folder) -> Result<Startup, Box<dyn Error>> {
+    Ok(prepared_with_points(folder)?.startup)
+}
+
+#[test]
+fn a_reload_prepares_the_points_table_again() -> TestResult {
+    let folder = Folder::new("mu-reload-points")?;
+    let world = folder.read("world.toml")?;
+    let startup = started_with_points(&folder)?;
+
+    folder.write(POINTS_RULE, "MUna.on_stat_points(function() return 4 end)")?;
+    assert_eq!(points_read(&startup)?, (Some(4), Vec::new()));
+    folder.write("world.toml", &world)?;
+    assert_eq!(points_read(&startup)?, (Some(5), Vec::new()));
+    Ok(())
+}
+
+#[test]
+fn a_points_module_added_while_running_keeps_everything_for_a_restart() -> TestResult {
+    let folder = Folder::new("mu-reload-points-added")?;
+    let PreparedWorld { startup, .. } = PreparedWorld::of(&folder.config()?)?;
+    let world = folder.read("world.toml")?;
+    folder.write("world.toml", &(world + POINTS_SECTION))?;
+    folder.write(POINTS_RULE, "error('must not run')")?;
+    let profile = "generation/profiles/repack-1.02i.toml";
+    let rates = folder.read(profile)?;
+    let raised = rates.replace("monster_multiplier = 1000.0", "monster_multiplier = 2000.0");
+    assert_ne!(raised, rates);
+    folder.write(profile, &raised)?;
+
+    let Reading::Kept(restart) = read::read(&startup)? else {
+        return Err("everything kept".into());
+    };
+    assert_eq!(restart.names, ["stat_points_module"]);
+    Ok(())
+}
+
+#[test]
+fn a_broken_points_rule_refuses_the_whole_reading() -> TestResult {
+    let folder = Folder::new("mu-reload-points-broken")?;
+    let startup = started_with_points(&folder)?;
+    let last_level = "MUna.on_stat_points(function(level_up)
+        if level_up.level == 400 then error('broken points') end
+        return 3
+    end)";
+    folder.write(POINTS_RULE, last_level)?;
+
+    let refused = read::read(&startup).err().ok_or("a refusal")?;
+    assert!(refused.contains("level 400"), "{refused}");
+    assert!(refused.contains("broken points"), "{refused}");
+    Ok(())
+}
+
+#[test]
+fn a_changed_points_budget_waits_for_a_restart_and_the_running_one_applies() -> TestResult {
+    let folder = Folder::new("mu-reload-points-limit")?;
+    let startup = started_with_points(&folder)?;
+    let world = folder.read("world.toml")?;
+    // The new limit would refuse the three points of the rule.
+    let lowered = world.replace("max_points = 100", "max_points = 2");
+    assert_ne!(lowered, world);
+    folder.write("world.toml", &lowered)?;
+
+    assert_eq!(points_read(&startup)?, (Some(3), vec!["stat_points_module"]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn reloading_unedited_files_with_a_points_rule_changes_nothing() -> TestResult {
+    let folder = Folder::new("mu-reload-unedited")?;
+    let PreparedWorld {
+        mut generation,
+        rules,
+        startup,
+    } = prepared_with_points(&folder)?;
+    let config = folder.config()?;
+    let simulation = Simulation::start(&config, &mut generation, rules.experience_rule())?;
+    // Only the services of a start build its first revision; nothing here reaches a database.
+    let database = Database::connect_lazy("postgres://nobody@127.0.0.1:1/mu", (&config.database).into())?;
+    let game = GameServices::new(&config, &generation, database, simulation.handle.clone(), rules)?;
+    let mut reloads = Reloads::new(startup, game.published(), simulation.handle.clone());
+
+    assert_eq!(reloads.request(), None);
+    let answer = timeout(Duration::from_secs(30), reloads.answer()).await?;
+    assert_eq!(answer, report::UNCHANGED);
     Ok(())
 }
 

@@ -14,7 +14,10 @@ fn world_with(name: &str, module: &str, settings: &str) -> (Scratch, Config) {
 }
 
 fn selecting_welcome() -> String {
-    SETTINGS.replace("modules = []", "modules = [\"welcome\"]")
+    // None of these tests is about the time limit, so a loaded machine must not reach it.
+    let settings = SETTINGS.replace("timeout_ms = 500", "timeout_ms = 30000");
+    assert_ne!(settings, SETTINGS);
+    settings.replace("modules = []", "modules = [\"welcome\"]")
 }
 
 fn lord_items(config: &Config) -> Vec<(u8, String)> {
@@ -61,7 +64,7 @@ fn a_module_that_equips_what_creation_cannot_show_keeps_the_world_closed() {
     );
     let (_scratch, config) = world_with("muna-raven", module, &settings);
     let error = config.load_generation().expect_err("an equipped Raven").to_string();
-    for detail in ["dark_lord", "13:5", "slot 1", "welcome.luau:2"] {
+    for detail in ["world \"Main\"", "dark_lord", "13:5", "slot 1", "welcome.luau:2"] {
         assert!(error.contains(detail), "{error}");
     }
 }

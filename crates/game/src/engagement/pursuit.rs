@@ -24,6 +24,15 @@ pub(super) fn goal(hunter: &Hunter<'_>, terrain: &Terrain, quarry: Candidate, em
     beside(hunter, terrain, short, quarry.cell, emotion)
 }
 
+/// Where a summon heads to stay by its owner, who may stand on safe ground.
+pub(crate) fn heel(hunter: &Hunter<'_>, terrain: &Terrain, owner: Cell) -> Option<Cell> {
+    let short = short_of(owner, hunter.cell, reach(hunter.kind));
+    if terrain.can_walk(short) && !terrain.is_reserved(short) {
+        return Some(short);
+    }
+    beside(hunter, terrain, short, owner, Emotion::Provoked)
+}
+
 /// The cell `range` short of the quarry on each axis where the two differ.
 fn short_of(quarry: Cell, monster: Cell, range: u8) -> Cell {
     let axis = |quarry: u8, monster: u8| match monster.cmp(&quarry) {

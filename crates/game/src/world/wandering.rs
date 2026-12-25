@@ -10,7 +10,9 @@ use super::monsters::Monster;
 use super::{Map, MonsterId, World};
 use crate::monster::behavior::{Idle, Roaming, idle};
 use crate::path::SafeGround;
-use crate::{Cell, Dice, Direction, Fact, MonsterKind, MonsterRules, PlayerId, Spawn, VisibilityUpdate, path};
+use crate::{
+    Cell, Dice, Direction, Fact, MonsterKind, MonsterRules, PlayerId, Spawn, SummonRules, VisibilityUpdate, path,
+};
 
 pub(super) struct Wandering {
     decisions: Pulse,
@@ -21,6 +23,10 @@ pub(super) struct Wandering {
 impl Wandering {
     pub(super) fn reaction(&self) -> Duration {
         self.rules.reaction
+    }
+
+    pub(super) fn summon(&self) -> SummonRules {
+        self.rules.summon
     }
 
     pub(super) fn new(rules: MonsterRules) -> Self {
@@ -46,6 +52,8 @@ pub(super) struct Turn<'a> {
     pub(super) rules: MonsterRules,
     pub(super) dice: &'a mut dyn Dice,
     pub(super) facts: &'a mut Vec<Fact>,
+    /// Blows ordered between monsters, settled once every monster has decided.
+    pub(super) clashes: Vec<(MonsterId, MonsterId)>,
 }
 
 /// A timer on the world's clock that drops what it missed.
@@ -154,12 +162,15 @@ impl World {
         let mut turn = Turn {
             now,
             rules: wandering.rules,
-            dice,
-            facts,
+            dice: &mut *dice,
+            facts: &mut *facts,
+            clashes: Vec::new(),
         };
         for map in self.maps.values_mut() {
             map.decide(&mut self.monsters, &mut turn);
         }
+        let clashes = turn.clashes;
+        self.settle_clashes(clashes, now, dice, facts);
     }
 
     /// Moves the monsters and the players due at the same `beat` before anyone's view is compared.
@@ -179,6 +190,7 @@ impl Map {
     fn decide(&mut self, monsters: &mut SlotMap<MonsterId, Monster>, turn: &mut Turn<'_>) {
         let mut awake: BTreeSet<u16> = self.watched.keys().copied().collect();
         awake.extend(self.held_views());
+        awake.extend(self.summons.keys());
         for key in awake {
             let Some(monster) = monsters.get_mut(self.monsters[&key].monster) else {
                 continue;

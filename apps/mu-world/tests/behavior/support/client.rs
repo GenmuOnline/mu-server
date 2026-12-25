@@ -43,7 +43,7 @@ impl Client {
         assert!(response.is_err(), "unexpected traffic or close: {response:?}");
     }
 
-    async fn next(&mut self) -> Option<Packet> {
+    pub(crate) async fn next(&mut self) -> Option<Packet> {
         self.0.next().await.expect("read from the world")
     }
 
@@ -61,6 +61,18 @@ impl Client {
 
     pub(crate) async fn expect_login_result(&mut self, result: u8) {
         assert_eq!(self.receive().await.as_bytes(), [0xc1, 5, 0xf1, 1, result]);
+    }
+
+    /// Every entry ends with the skill list; a character without skills gets an empty one.
+    pub(crate) async fn expect_empty_skill_list(&mut self) {
+        assert_eq!(self.receive().await.as_bytes(), [0xc1, 5, 0xf3, 0x11, 0]);
+    }
+
+    /// The inventory of an entry, consuming the empty skill list that follows it.
+    pub(crate) async fn receive_inventory(&mut self) -> Packet {
+        let inventory = self.receive().await;
+        self.expect_empty_skill_list().await;
+        inventory
     }
 
     pub(crate) async fn keepalive(&mut self, tick: u32) {
@@ -85,9 +97,14 @@ impl Client {
     }
 
     pub(crate) async fn expect_no_opcode(&mut self, opcode: u8, limit: Duration) {
+        self.expect_none_of(&[opcode], limit).await;
+    }
+
+    /// Watches for all of them at once: a window per code would drop the others unseen.
+    pub(crate) async fn expect_none_of(&mut self, opcodes: &[u8], limit: Duration) {
         let result = timeout(limit, async {
             while let Some(packet) = self.next().await {
-                assert_ne!(packet.code(), opcode, "unexpected packet: {packet:?}");
+                assert!(!opcodes.contains(&packet.code()), "unexpected packet: {packet:?}");
             }
         })
         .await;

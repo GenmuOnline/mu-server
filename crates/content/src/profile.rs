@@ -4,6 +4,7 @@ mod death;
 mod loot;
 mod progression;
 mod recovery;
+mod skills;
 
 use std::fmt;
 use std::io;
@@ -15,7 +16,7 @@ use std::time::Duration;
 use game::items::ItemCatalog;
 use game::recovery::RecoveryRules;
 use game::{DeathRules, ProgressionRules};
-use game::{LifecycleRules, MonsterRules};
+use game::{LifecycleRules, MonsterRules, SummonRules};
 use serde::{Deserialize, Deserializer, de};
 use toml::Spanned;
 
@@ -35,6 +36,8 @@ use progression::ProgressionDraft;
 pub(super) use progression::ProgressionLayer;
 use recovery::RecoveryDraft;
 pub(super) use recovery::RecoveryLayer;
+use skills::AreaDraft;
+pub(super) use skills::SkillsLayer;
 
 const EXPERIENCE: &str = "rewards.experience.monster_multiplier";
 const COMMON_CHANCE: &str = "rewards.loot.monsters.common_chance_multiplier";
@@ -55,12 +58,24 @@ pub struct GameRules {
     pub attack_speed: Option<game::AttackSpeedRules>,
     /// How far each kind of weapon reaches; absent when no layer declares it.
     pub attack_reach: Option<game::AttackReachRules>,
+    /// What bounds the target lists of area skills; absent when no layer declares `[skills.area]`.
+    pub area_skills: Option<game::skills::AreaLimits>,
     /// Absent when no layer declares `[recovery]`.
     pub recovery: Option<RecoveryRules>,
     /// Absent when no layer declares `[death]`; the world decides whether it can run without it.
     pub death: Option<DeathRules>,
     /// Absent when no layer declares `[progression]`.
     pub progression: Option<ProgressionRules>,
+}
+
+impl GameRules {
+    /// A replacement catalog must keep the potions to what a profile may declare as one.
+    pub(crate) fn check_potions(&self, catalog: &ItemCatalog) -> Result<(), String> {
+        let potions = self.recovery.iter().flat_map(|rules| rules.potions.keys());
+        potions
+            .filter_map(|key| catalog.get(&key.0))
+            .try_for_each(recovery::check_potion)
+    }
 }
 
 /// Overriding one reward leaves the other two rates unchanged.
@@ -107,6 +122,7 @@ struct Profile {
     monsters: Option<Table<MonsterLayer>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
+    skills: Option<Table<SkillsLayer>>,
     progression: Option<Table<ProgressionLayer>>,
 }
 
@@ -118,6 +134,10 @@ pub(super) struct MonsterLayer {
     blocked_milliseconds: Option<NonZeroU32>,
     flee_milliseconds: Option<NonZeroU32>,
     reaction_milliseconds: Option<NonZeroU32>,
+    summon_leash_cells: Option<NonZeroU8>,
+    summon_roam_cells: Option<NonZeroU8>,
+    summon_step_milliseconds: Option<NonZeroU32>,
+    summon_follow_milliseconds: Option<NonZeroU32>,
     path_step_milliseconds: Option<NonZeroU32>,
     path_nodes: Option<Spanned<u8>>,
     path_retreats: Option<u8>,
@@ -203,6 +223,7 @@ pub(super) struct GameRuleLayers {
     monsters: MonsterDraft,
     attack_speed: AttackSpeedDraft,
     attack_reach: AttackReachDraft,
+    area_skills: AreaDraft,
     progression: ProgressionDraft,
 }
 
@@ -213,6 +234,10 @@ struct MonsterDraft {
     blocked: Option<NonZeroU32>,
     flee: Option<NonZeroU32>,
     reaction: Option<NonZeroU32>,
+    summon_leash: Option<NonZeroU8>,
+    summon_roam: Option<NonZeroU8>,
+    summon_step: Option<NonZeroU32>,
+    summon_follow: Option<NonZeroU32>,
     path_step: Option<NonZeroU32>,
     path_nodes: Option<u8>,
     path_retreats: Option<u8>,
@@ -251,6 +276,12 @@ impl MonsterDraft {
             diagonal_percent: self
                 .diagonal_percent
                 .ok_or_else(|| absent("monsters.diagonal_percent"))?,
+            summon: SummonRules {
+                leash_cells: self.summon_leash.ok_or_else(|| absent("monsters.summon_leash_cells"))?,
+                roam_cells: self.summon_roam.ok_or_else(|| absent("monsters.summon_roam_cells"))?,
+                step: period(self.summon_step, "monsters.summon_step_milliseconds")?,
+                follow_wait: period(self.summon_follow, "monsters.summon_follow_milliseconds")?,
+            },
         };
         let lifecycle = LifecycleRules {
             state_pulse: period(self.state_pulse, "monsters.state_pulse_milliseconds")?,
@@ -279,6 +310,7 @@ impl GameRuleLayers {
         self.apply_progression(source, profile.progression, classes)?;
         self.apply_attack_speed(source, profile.attack_speed)?;
         self.apply_attack_reach(profile.attack_reach);
+        self.apply_skills(profile.skills);
         self.apply_monsters(source, profile.monsters)?;
         self.apply(source, profile.rewards, profile.loot, catalog)?;
         self.apply_recovery(source, profile.recovery, catalog)?;
@@ -320,6 +352,10 @@ impl GameRuleLayers {
         draft.blocked = layer.blocked_milliseconds.or(draft.blocked);
         draft.flee = layer.flee_milliseconds.or(draft.flee);
         draft.reaction = layer.reaction_milliseconds.or(draft.reaction);
+        draft.summon_leash = layer.summon_leash_cells.or(draft.summon_leash);
+        draft.summon_roam = layer.summon_roam_cells.or(draft.summon_roam);
+        draft.summon_step = layer.summon_step_milliseconds.or(draft.summon_step);
+        draft.summon_follow = layer.summon_follow_milliseconds.or(draft.summon_follow);
         draft.path_step = layer.path_step_milliseconds.or(draft.path_step);
         draft.path_retreats = layer.path_retreats.or(draft.path_retreats);
         draft.rest = layer.rest_milliseconds.or(draft.rest);
@@ -357,6 +393,12 @@ impl GameRuleLayers {
     pub(super) fn apply_attack_reach(&mut self, layer: Option<Table<AttackReachLayer>>) {
         if let Some(Table(layer)) = layer {
             self.attack_reach.apply(layer);
+        }
+    }
+
+    pub(super) fn apply_skills(&mut self, layer: Option<Table<SkillsLayer>>) {
+        if let Some(Table(layer)) = layer {
+            self.area_skills.apply(layer);
         }
     }
 
@@ -420,6 +462,7 @@ impl GameRuleLayers {
             monster_lifecycle,
             attack_speed: self.attack_speed.resolve(profile)?,
             attack_reach: self.attack_reach.resolve(profile)?,
+            area_skills: self.area_skills.resolve(profile)?,
             recovery: self.recovery.resolve(profile)?,
             death: self.death.resolve(profile)?,
             progression: self.progression.resolve(profile, classes)?,

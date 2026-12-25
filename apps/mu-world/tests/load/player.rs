@@ -193,6 +193,11 @@ async fn choose_character(wire: &mut Wire, character: &Character, phase: &mut Ph
     if inventory.as_bytes() != [0xc4, 0, 6, 0xf3, 0x10, 0] {
         return Err(Failure::Entry);
     }
+    // Every entry ends with the skill list, empty for these characters.
+    let skills = receive(wire).await.ok_or(Failure::Entry)?;
+    if skills.as_bytes() != [0xc1, 5, 0xf3, 0x11, 0] {
+        return Err(Failure::Entry);
+    }
     Ok(())
 }
 

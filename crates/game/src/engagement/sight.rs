@@ -3,7 +3,7 @@
 use crate::{Cell, Terrain};
 
 /// Straight-line distance, truncated.
-pub(super) fn distance(from: Cell, to: Cell) -> u32 {
+pub(crate) fn distance(from: Cell, to: Cell) -> u32 {
     from.distance_squared(to).isqrt()
 }
 

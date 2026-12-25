@@ -5,18 +5,20 @@ use protocol::Packet;
 use protocol::TextEncoding;
 use protocol::profiles::Secret;
 use protocol::profiles::custom_1_02_09::game::{
-    ActionRequest, ActionShown, AddStatPoint, AddStatPointResult, Attack, AttackResult, BuyItem, BuyItemResult,
-    CharacterList, CharacterListCharacter, CharacterListRequest, ClientMessage, ClientSettings, CloseRequest,
-    CloseResult, CloseShop, CloseVault, ContainerItems, ContainerItemsItem, CreateCharacter, CreateCharacterResult,
-    DeleteCharacter, DeleteCharacterResult, DropItem, DropItemResult, EnterWorld, EquipmentShown, ExperienceGained,
-    GroundItemsAppear, GroundItemsAppearItem, GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory,
-    InventoryItem, ItemDurability, ItemRemoved, Keepalive, LevelUp, Life, Login, LoginResult, Mana, MapChange,
-    MoveItem, MoveItemResult, Moved, NpcWindow, NpcsAppear, NpcsAppearNpc, ObjectDied, ObjectsDisappear,
-    ObjectsDisappearObject, PickUpItem, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState,
-    QuestStateRequest, RepairItem, RepairResult, Respawn, SaveClientSettings, SelectCharacter, SellItem,
-    SellItemResult, ShopTax, TalkToNpc, TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation,
-    TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer,
-    TradeZenResult, UseItem, VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
+    ActionRequest, ActionShown, AddStatPoint, AddStatPointResult, AreaSkill, AreaSkillHits, AreaSkillHitsTarget,
+    AreaSkillShown, Attack, AttackResult, BuyItem, BuyItemResult, CharacterList, CharacterListCharacter,
+    CharacterListRequest, ClientMessage, ClientSettings, CloseRequest, CloseResult, CloseShop, CloseVault,
+    ContainerItems, ContainerItemsItem, CreateCharacter, CreateCharacterResult, DeleteCharacter, DeleteCharacterResult,
+    DropItem, DropItemResult, EnterWorld, EquipmentShown, ExperienceGained, GroundItemsAppear, GroundItemsAppearItem,
+    GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory, InventoryItem, ItemDurability, ItemRemoved,
+    Keepalive, LevelUp, Life, Login, LoginResult, Mana, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow,
+    NpcsAppear, NpcsAppearNpc, ObjectDied, ObjectsDisappear, ObjectsDisappearObject, PickUpItem, Ping, PingReply,
+    PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, RepairItem, RepairResult, Respawn,
+    SaveClientSettings, SelectCharacter, SellItem, SellItemResult, ShopTax, SkillAttack, SkillShown, SummonLife,
+    SummonsAppear, SummonsAppearSummon, TalkToNpc, Teleport, TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm,
+    TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult,
+    TradeZenOffer, TradeZenResult, UseItem, VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest,
+    VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -167,6 +169,152 @@ fn add_stat_point_example_2_is_found_by_its_code() {
     assert_eq!(
         read(&packet, TextEncoding::Ascii),
         Ok(Some(ClientMessage::AddStatPoint(AddStatPoint { stat: 1 })))
+    );
+}
+
+#[test]
+fn area_skill_hits_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc3, 0x0e, 0x10, 0x09, 0x65, 0x64, 0x01, 0x02, 0x02, 0xb4, 0x00, 0x02, 0xb5, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        AreaSkillHits::read(&packet),
+        Ok(Some(AreaSkillHits {
+            skill: 9,
+            x: 101,
+            y: 100,
+            batch: 1,
+            targets: vec![
+                AreaSkillHitsTarget { key: 692, extra: 0 },
+                AreaSkillHitsTarget { key: 693, extra: 0 }
+            ]
+        }))
+    );
+}
+
+#[test]
+fn area_skill_hits_example_1_writes_as_its_bytes() {
+    let value = AreaSkillHits {
+        skill: 9,
+        x: 101,
+        y: 100,
+        batch: 1,
+        targets: vec![
+            AreaSkillHitsTarget { key: 692, extra: 0 },
+            AreaSkillHitsTarget { key: 693, extra: 0 },
+        ],
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [
+            0xc3, 0x0e, 0x10, 0x09, 0x65, 0x64, 0x01, 0x02, 0x02, 0xb4, 0x00, 0x02, 0xb5, 0x00
+        ]
+    );
+}
+
+#[test]
+fn area_skill_hits_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[
+        0xc3, 0x0e, 0x10, 0x09, 0x65, 0x64, 0x01, 0x02, 0x02, 0xb4, 0x00, 0x02, 0xb5, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::AreaSkillHits(AreaSkillHits {
+            skill: 9,
+            x: 101,
+            y: 100,
+            batch: 1,
+            targets: vec![
+                AreaSkillHitsTarget { key: 692, extra: 0 },
+                AreaSkillHitsTarget { key: 693, extra: 0 }
+            ]
+        })))
+    );
+}
+
+#[test]
+fn area_skill_shown_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x09, 0x1e, 0x29, 0x12, 0xc0, 0xe1, 0x33, 0x43]).unwrap();
+    assert_eq!(
+        AreaSkillShown::read(&packet),
+        Ok(Some(AreaSkillShown {
+            skill: 41,
+            source: 4800,
+            x: 225,
+            y: 51,
+            heading: 67
+        }))
+    );
+}
+
+#[test]
+fn area_skill_shown_example_1_writes_as_its_bytes() {
+    let value = AreaSkillShown {
+        skill: 41,
+        source: 4800,
+        x: 225,
+        y: 51,
+        heading: 67,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x09, 0x1e, 0x29, 0x12, 0xc0, 0xe1, 0x33, 0x43]
+    );
+}
+
+#[test]
+fn area_skill_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x0c, 0x1e, 0x29, 0xe1, 0x33, 0x43, 0x00, 0x00, 0xff, 0xff, 0x00]).unwrap();
+    assert_eq!(
+        AreaSkill::read(&packet),
+        Ok(Some(AreaSkill {
+            skill: 41,
+            x: 225,
+            y: 51,
+            heading: 67,
+            toward: 0,
+            back: 0,
+            target: 65535,
+            magic_key: 0
+        }))
+    );
+}
+
+#[test]
+fn area_skill_example_1_writes_as_its_bytes() {
+    let value = AreaSkill {
+        skill: 41,
+        x: 225,
+        y: 51,
+        heading: 67,
+        toward: 0,
+        back: 0,
+        target: 65535,
+        magic_key: 0,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x0c, 0x1e, 0x29, 0xe1, 0x33, 0x43, 0x00, 0x00, 0xff, 0xff, 0x00]
+    );
+}
+
+#[test]
+fn area_skill_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x0c, 0x1e, 0x29, 0xe1, 0x33, 0x43, 0x00, 0x00, 0xff, 0xff, 0x00]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::AreaSkill(AreaSkill {
+            skill: 41,
+            x: 225,
+            y: 51,
+            heading: 67,
+            toward: 0,
+            back: 0,
+            target: 65535,
+            magic_key: 0
+        })))
     );
 }
 
@@ -1442,6 +1590,36 @@ fn map_change_example_1_writes_as_its_bytes() {
 }
 
 #[test]
+fn map_change_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x08, 0x1c, 0x00, 0x00, 0x78, 0x82, 0x02]).unwrap();
+    assert_eq!(
+        MapChange::read(&packet),
+        Ok(Some(MapChange {
+            gate: 0,
+            map: 0,
+            x: 120,
+            y: 130,
+            facing: 2
+        }))
+    );
+}
+
+#[test]
+fn map_change_example_2_writes_as_its_bytes() {
+    let value = MapChange {
+        gate: 0,
+        map: 0,
+        x: 120,
+        y: 130,
+        facing: 2,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x08, 0x1c, 0x00, 0x00, 0x78, 0x82, 0x02]
+    );
+}
+
+#[test]
 fn move_item_result_example_1_reads_as_its_value() {
     let packet = packet_of(&[0xc3, 0x0c, 0x24, 0x00, 0x03, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00]).unwrap();
     assert_eq!(
@@ -2206,6 +2384,117 @@ fn shop_tax_example_1_writes_as_its_bytes() {
 }
 
 #[test]
+fn skill_attack_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x06, 0x19, 0x11, 0x02, 0xb4]).unwrap();
+    assert_eq!(
+        SkillAttack::read(&packet),
+        Ok(Some(SkillAttack { skill: 17, target: 692 }))
+    );
+}
+
+#[test]
+fn skill_attack_example_1_writes_as_its_bytes() {
+    let value = SkillAttack { skill: 17, target: 692 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x06, 0x19, 0x11, 0x02, 0xb4]);
+}
+
+#[test]
+fn skill_attack_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x06, 0x19, 0x11, 0x02, 0xb4]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::SkillAttack(SkillAttack { skill: 17, target: 692 })))
+    );
+}
+
+#[test]
+fn skill_shown_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x08, 0x19, 0x11, 0x12, 0xc0, 0x82, 0xb4]).unwrap();
+    assert_eq!(
+        SkillShown::read(&packet),
+        Ok(Some(SkillShown {
+            skill: 17,
+            source: 4800,
+            target: 33460
+        }))
+    );
+}
+
+#[test]
+fn skill_shown_example_1_writes_as_its_bytes() {
+    let value = SkillShown {
+        skill: 17,
+        source: 4800,
+        target: 33460,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x08, 0x19, 0x11, 0x12, 0xc0, 0x82, 0xb4]
+    );
+}
+
+#[test]
+fn summon_life_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0xf3, 0x20, 0x64]).unwrap();
+    assert_eq!(SummonLife::read(&packet), Ok(Some(SummonLife { percent: 100 })));
+}
+
+#[test]
+fn summon_life_example_1_writes_as_its_bytes() {
+    let value = SummonLife { percent: 100 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0xf3, 0x20, 0x64]);
+}
+
+#[test]
+fn summons_appear_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc2, 0x00, 0x1d, 0x1f, 0x01, 0x92, 0xc0, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x00, 0x63, 0x65, 0x63, 0x65, 0x20,
+        0x54, 0x65, 0x73, 0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        SummonsAppear::read(&packet, TextEncoding::Ascii),
+        Ok(Some(SummonsAppear {
+            summons: vec![SummonsAppearSummon {
+                key: 37568,
+                class: 26,
+                effects: 0,
+                x: 99,
+                y: 101,
+                target_x: 99,
+                target_y: 101,
+                facing_and_pk: 32,
+                owner: "Tester".to_owned()
+            }]
+        }))
+    );
+}
+
+#[test]
+fn summons_appear_example_1_writes_as_its_bytes() {
+    let value = SummonsAppear {
+        summons: vec![SummonsAppearSummon {
+            key: 37568,
+            class: 26,
+            effects: 0,
+            x: 99,
+            y: 101,
+            target_x: 99,
+            target_y: 101,
+            facing_and_pk: 32,
+            owner: "Tester".to_owned(),
+        }],
+    };
+    assert_eq!(
+        value.write(TextEncoding::Ascii).unwrap().as_bytes(),
+        [
+            0xc2, 0x00, 0x1d, 0x1f, 0x01, 0x92, 0xc0, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x00, 0x63, 0x65, 0x63, 0x65, 0x20,
+            0x54, 0x65, 0x73, 0x74, 0x65, 0x72, 0x00, 0x00, 0x00, 0x00, 0x00
+        ]
+    );
+}
+
+#[test]
 fn talk_to_npc_example_1_reads_as_its_value() {
     let packet = packet_of(&[0xc3, 0x05, 0x30, 0x00, 0x01]).unwrap();
     assert_eq!(TalkToNpc::read(&packet), Ok(Some(TalkToNpc { index: 1 })));
@@ -2223,6 +2512,42 @@ fn talk_to_npc_example_1_is_found_by_its_code() {
     assert_eq!(
         read(&packet, TextEncoding::Ascii),
         Ok(Some(ClientMessage::TalkToNpc(TalkToNpc { index: 1 })))
+    );
+}
+
+#[test]
+fn teleport_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x06, 0x1c, 0x00, 0x78, 0x82]).unwrap();
+    assert_eq!(
+        Teleport::read(&packet),
+        Ok(Some(Teleport {
+            gate: 0,
+            x: 120,
+            y: 130
+        }))
+    );
+}
+
+#[test]
+fn teleport_example_1_writes_as_its_bytes() {
+    let value = Teleport {
+        gate: 0,
+        x: 120,
+        y: 130,
+    };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x06, 0x1c, 0x00, 0x78, 0x82]);
+}
+
+#[test]
+fn teleport_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x06, 0x1c, 0x00, 0x78, 0x82]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::Teleport(Teleport {
+            gate: 0,
+            x: 120,
+            y: 130
+        })))
     );
 }
 

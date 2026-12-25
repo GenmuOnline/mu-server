@@ -1,6 +1,7 @@
 //! A player's basic attack, from the request the world admits to the swing it resolves.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use game::{
@@ -9,6 +10,10 @@ use game::{
     PlayerId, ShareMode, SwingPace, World,
 };
 
+use game::durability::Stroke;
+use game::recovery::Vitals;
+use game::skills::{AreaLimits, SkillCatalog};
+
 use super::EquipmentChange;
 use crate::combat::PlayerCombat;
 
@@ -16,10 +21,12 @@ use crate::combat::PlayerCombat;
 mod tests;
 
 /// What the game profile says about attacks; a world started without it resolves none.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct AttackRules {
     pub speed: AttackSpeedRules,
     pub reach: AttackReachRules,
+    pub skills: Arc<SkillCatalog>,
+    pub area_skills: AreaLimits,
 }
 
 /// A basic attack as the session sends it, naming the target by its object number.
@@ -133,7 +140,7 @@ impl AttackPace {
 
 /// The attack rules and what each player has spent of them.
 pub(super) struct Attacks {
-    rules: Option<AttackRules>,
+    pub(super) rules: Option<AttackRules>,
     /// Zero of the clock the swings are timed on.
     epoch: Instant,
     paces: BTreeMap<PlayerId, AttackPace>,
@@ -150,7 +157,7 @@ impl Attacks {
 
     /// Keep only the speed changes that the oldest swing in the inbox has not reached.
     pub(super) fn before_refit(&mut self, player: PlayerId, speed: u32, oldest: Option<Instant>) {
-        let Some(rules) = self.rules else { return };
+        let Some(rules) = &self.rules else { return };
         let pace = self.paces.entry(player).or_default();
         pace.speed.get_or_insert(speed);
         let until = oldest.map_or(Duration::MAX, |time| time.saturating_duration_since(self.epoch));
@@ -180,7 +187,7 @@ impl Attacks {
 }
 
 /// The pace of one swing, asked by the game once the swing can reach.
-struct Paced<'a> {
+pub(super) struct Paced<'a> {
     pace: &'a mut AttackPace,
     rules: AttackSpeedRules,
     speed: u32,
@@ -206,6 +213,34 @@ impl SwingPace for Paced<'_> {
     }
 }
 
+impl Attacks {
+    /// The clock that swings and skills share, ready to judge one of them.
+    pub(super) fn paced(
+        &mut self,
+        player: PlayerId,
+        rules: AttackSpeedRules,
+        worn: u32,
+        received: Instant,
+    ) -> Paced<'_> {
+        let received = received.saturating_duration_since(self.epoch);
+        let pace = self.paces.entry(player).or_default();
+        pace.catch_up(&rules, received);
+        Paced {
+            received,
+            speed: pace.speed_for(worn),
+            pace,
+            rules,
+        }
+    }
+}
+
+/// What a blow that wears the weapon leaves to be worn.
+#[derive(Clone, Copy)]
+pub(super) struct Struck {
+    pub defense: u32,
+    pub stroke: Stroke,
+}
+
 /// Who acts in a turn and what the world thread lends to resolve it.
 pub(super) struct Actor<'a> {
     pub player: PlayerId,
@@ -214,15 +249,20 @@ pub(super) struct Actor<'a> {
     pub combat: Option<&'a PlayerCombat>,
     pub dice: &'a mut dyn Dice,
     pub attacks: &'a mut Attacks,
-    /// Filled with the target's defense when the swing beat it, which wears the weapon.
-    pub struck: &'a mut Option<u32>,
+    /// Filled when a blow beat the target's defense, which wears the weapon.
+    pub struck: &'a mut Option<Struck>,
+    /// What earlier casts of this turn left, not yet kept.
+    pub purse: Option<Vitals>,
+    /// Filled with what is left when a skill is paid.
+    pub paid: &'a mut Option<Vitals>,
 }
 
 /// The world decides whether the swing lands; a refusal tells the client nothing more.
 pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: &mut Vec<Fact>) {
-    let (Some(target), Some(combat), Some(rules)) = (swing.target, actor.combat, actor.attacks.rules) else {
+    let (Some(target), Some(combat), Some(rules)) = (swing.target, actor.combat, &actor.attacks.rules) else {
         return;
     };
+    let (speed, reach) = (rules.speed, rules.reach);
     let order = AttackOrder {
         player: actor.player,
         target,
@@ -232,24 +272,20 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
     };
     let attributes = swing.attributes(combat);
 
-    let received = swing.received.saturating_duration_since(actor.attacks.epoch);
-    let pace = actor.attacks.paces.entry(actor.player).or_default();
-    pace.catch_up(&rules.speed, received);
-    let mut paced = Paced {
-        received,
-        speed: pace.speed_for(attributes.attack_interval_speed),
-        pace,
-        rules: rules.speed,
-    };
+    let worn = attributes.attack_interval_speed;
+    let mut paced = actor.attacks.paced(actor.player, speed, worn, swing.received);
     let judges = AttackJudges {
         dice: actor.dice,
         pace: &mut paced,
     };
     // Read first: a killing blow removes the monster.
     let defense = world.monster_defense(target);
-    let attacker = attacker(combat.life(), &attributes, rules.reach);
+    let attacker = attacker(combat.life(), &attributes, reach);
     let result = world.attack(order, &attacker, judges, facts);
-    *actor.struck = judged(result).and(defense);
+    *actor.struck = judged(result).and(defense).map(|defense| Struck {
+        defense,
+        stroke: Stroke::Physical,
+    });
 }
 
 /// Logs a refusal and keeps only the swings that wear the weapon.
@@ -257,7 +293,7 @@ fn judged(result: Result<AttackOutcome, AttackRefusal>) -> Option<()> {
     result.inspect_err(report).ok().and_then(wearing_blow)
 }
 
-fn report(refusal: &AttackRefusal) {
+pub(super) fn report(refusal: &AttackRefusal) {
     if matches!(refusal, AttackRefusal::InvalidDamage(_)) {
         return report_invalid(refusal);
     }
@@ -269,12 +305,12 @@ fn report_invalid(refusal: &AttackRefusal) {
 }
 
 // Only a physical blow that beat the defense wears; a swing replaced by a skill wears no melee weapon.
-fn wearing_blow(outcome: AttackOutcome) -> Option<()> {
+pub(super) fn wearing_blow(outcome: AttackOutcome) -> Option<()> {
     (outcome.base_damaged && outcome.spell.is_none()).then_some(())
 }
 
 /// Life is always the current one; `attributes` are those that paid for the swing.
-fn attacker(life: f32, attributes: &CombatAttributes, reach: AttackReachRules) -> Attacker {
+pub(super) fn attacker(life: f32, attributes: &CombatAttributes, reach: AttackReachRules) -> Attacker {
     let range = |[min, max]: [u32; 2]| DamageRange { min, max };
     let chance = |percent: u32| u8::try_from(percent).unwrap_or(u8::MAX);
     Attacker {
@@ -291,7 +327,7 @@ fn attacker(life: f32, attributes: &CombatAttributes, reach: AttackReachRules) -
             right: range(attributes.right_hand),
             left: range(attributes.left_hand),
             counted: attributes.counted_hands,
-            bonus: 0,
+            bonus: attributes.damage_bonus,
             boosts: Vec::new(),
             ignore_defense_rate: 0,
             critical_rate: chance(attributes.critical_rate),

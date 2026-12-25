@@ -10,15 +10,15 @@ use game::items::CatalogError;
 use game::{CombatAttributes, CountedHands, Dice, PlayerId, Stats};
 use protocol::Packet;
 use protocol::profiles::WriteError;
-use protocol::profiles::custom_1_02_09::game::LevelUp;
 use runtime::Outbox;
 use storage::StoredCharacter;
 use tracing::warn;
 
+use super::attack::Struck;
 use super::stats::stored_points;
 use super::{Attachment, Client, Simulation};
 use crate::character_inventory::{CharacterInventory, SharedInventory};
-use crate::combat::{ag_word, resource_word};
+use crate::combat::level_packet;
 use crate::wear::item_durability;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -91,19 +91,6 @@ fn level_attributes(gear: &GearTracking) -> Option<(CombatAttributes, CombatAttr
     }
 }
 
-fn level_up_packet(level: u16, points: u16, attributes: &CombatAttributes) -> Result<Packet, WriteError> {
-    LevelUp {
-        level,
-        points_to_assign: points,
-        max_life: resource_word(attributes.max_health),
-        max_mana: resource_word(attributes.max_mana),
-        max_ability_points: ag_word(attributes.max_ag),
-        added_points: 0,
-        max_added_points: 0,
-    }
-    .write()
-}
-
 fn announce(outbox: &Outbox, lost: &[(u8, u8)]) {
     let packets: Result<Vec<_>, _> = lost
         .iter()
@@ -154,9 +141,9 @@ impl Simulation {
     }
 
     /// Wears the weapon behind each blow of this turn that dealt damage.
-    pub(super) fn wear_weapons(&mut self, blows: Vec<(PlayerId, u32)>) {
-        for (player, target_defense) in blows {
-            self.wear_weapon(player, target_defense);
+    pub(super) fn wear_weapons(&mut self, blows: Vec<(PlayerId, Struck)>) {
+        for (player, struck) in blows {
+            self.wear_weapon(player, struck);
         }
     }
 
@@ -177,7 +164,7 @@ impl Simulation {
         );
     }
 
-    fn wear_weapon(&mut self, player: PlayerId, target_defense: u32) {
+    fn wear_weapon(&mut self, player: PlayerId, struck: Struck) {
         let counted = self
             .clients
             .get(&player)
@@ -193,7 +180,8 @@ impl Simulation {
                 let equipment = state.equipment_items()?;
                 let blow = Blow {
                     both_hands: counted == CountedHands::Both,
-                    target_defense,
+                    target_defense: struck.defense,
+                    stroke: struck.stroke,
                 };
                 let wear = weapon_blow_wear(&rules.wear, catalog.durability_rules(), &equipment, blow, dice)?;
                 Ok(apply_hit(state, wear, frozen))
@@ -248,27 +236,22 @@ impl Simulation {
         let Some((attributes, base)) = attributes else {
             return;
         };
-        self.send_level(player, level_up_packet(level, unspent_stat_points, &attributes));
+        let level = level_packet(level, unspent_stat_points, &attributes);
+        self.send_level(player, level.map(|packet| vec![packet]));
         self.refit_player(player, attributes);
-        let Some(client) = self.clients.get_mut(&player) else {
+        let Some(combat) = self.clients.get_mut(&player).and_then(Client::combat_mut) else {
             return;
         };
-        match client.combat.as_mut().map(|combat| combat.refill_for_level(&base)) {
-            Some(Ok(packets)) => {
-                if let Some(connection) = client.connection() {
-                    let _ = connection.outbox.push_all(packets);
-                }
-            }
-            Some(Err(error)) => warn!(%error, "cannot send the refill of a level"),
-            None => {}
-        }
+        combat.refill_for_level(&base);
+        let resources = combat.current_resources().map(Vec::from);
+        self.send_level(player, resources);
     }
 
-    fn send_level(&self, player: PlayerId, packet: Result<Packet, WriteError>) {
-        match packet {
-            Ok(packet) => {
+    fn send_level(&self, player: PlayerId, packets: Result<Vec<Packet>, WriteError>) {
+        match packets {
+            Ok(packets) => {
                 if let Some(connection) = self.clients.get(&player).and_then(Client::connection) {
-                    let _ = connection.outbox.push_all(vec![packet]);
+                    let _ = connection.outbox.push_all(packets);
                 }
             }
             Err(error) => warn!(%error, "cannot send a level"),

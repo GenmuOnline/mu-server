@@ -40,6 +40,24 @@ pub(crate) struct CharacterService {
     database_notice: Notice,
 }
 
+/// The level of each character in the last list the client got.
+#[derive(Default)]
+pub(crate) struct ListedLevels(Vec<(String, u16)>);
+
+impl ListedLevels {
+    pub(crate) fn of(&self, name: &str) -> Option<u16> {
+        let name = name.to_lowercase();
+        let listed = self.0.iter().find(|(listed, _)| listed.to_lowercase() == name)?;
+        Some(listed.1)
+    }
+
+    /// Drops a character who entered: from then on the client hears its levels as they happen.
+    pub(crate) fn forget(&mut self, name: &str) {
+        let name = name.to_lowercase();
+        self.0.retain(|(listed, _)| listed.to_lowercase() != name);
+    }
+}
+
 pub(crate) struct CharacterSession<'a> {
     pub(crate) account: &'a AccountForLogin,
     pub(crate) presence: &'a crate::presence::PresenceSession,
@@ -67,7 +85,8 @@ impl CharacterService {
         })
     }
 
-    pub(crate) async fn list(&self, account: AccountId, packet: &Packet) -> Flow {
+    /// Answers the list and keeps in `listed` what a sent one says of each level.
+    pub(crate) async fn list(&self, account: AccountId, packet: &Packet, listed: &mut ListedLevels) -> Flow {
         if !matches!(CharacterListRequest::read(packet), Ok(Some(_))) {
             return Flow::Close(CloseReason::BadPacket);
         }
@@ -89,7 +108,13 @@ impl CharacterService {
                 Some((character, self.equipment_preview(inventory)))
             })
             .collect();
-        reply(list_packet(characters, highest, self.encoding))
+        match list_packet(characters, highest, self.encoding) {
+            Ok((packet, levels)) => {
+                *listed = levels;
+                Flow::Reply(vec![packet])
+            }
+            Err(error) => reply(Err(error)),
+        }
     }
 
     fn equipment_preview(&self, mut stored: StoredInventory) -> [u8; 17] {
@@ -164,7 +189,7 @@ impl CharacterService {
         })?;
         let result = session
             .presence
-            .create_character(character, self.slots, items)
+            .create_character(character, self.slots, (items, class.starting_skills()))
             .await
             .map_err(|failure| match failure {
                 CreationFailure::NotCommitted(error) => {

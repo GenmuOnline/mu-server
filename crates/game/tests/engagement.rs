@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
-use game::engagement::{Action, Blow, Candidate, Hunter, Mind, Mood, Standing, Surroundings, Tempo, Turn};
+use game::engagement::{Action, Blow, Candidate, Hunter, Mind, Mood, Quarry, Standing, Surroundings, Tempo, Turn};
 use game::{
     Arrival, Attribute, Cell, ClassKey, Dice, Direction, Emotion, MapNumber, MapRules, MonsterKind, PlayerId, Spawn,
     SpawnFacing, Terrain, World, path,
@@ -68,14 +68,14 @@ fn terrain(marks: &[(u8, u8, u8)]) -> Terrain {
     Terrain::new(cells)
 }
 
-fn players<const N: usize>() -> [PlayerId; N] {
+fn players<const N: usize>() -> [Quarry; N] {
     let mut ids = SlotMap::<PlayerId, ()>::with_key();
-    std::array::from_fn(|_| ids.insert(()))
+    std::array::from_fn(|_| Quarry::Player(ids.insert(())))
 }
 
-fn at(player: PlayerId, x: u8, y: u8) -> Candidate {
+fn at(quarry: Quarry, x: u8, y: u8) -> Candidate {
     Candidate {
-        player,
+        quarry,
         cell: Cell { x, y },
         standing: Standing::Alive,
     }
@@ -97,7 +97,7 @@ fn turn(mind: &mut Mind, hunter: &Hunter<'_>, terrain: &Terrain, in_view: &[Cand
 }
 
 /// A mind that has noticed `quarry` standing two cells east.
-fn noticing(kind: &MonsterKind, quarry: PlayerId) -> Mind {
+fn noticing(kind: &MonsterKind, quarry: Quarry) -> Mind {
     let mut mind = Mind::default();
     turn(&mut mind, &standing(kind), &terrain(&[]), &[at(quarry, 182, 127)]);
     mind
@@ -260,7 +260,7 @@ fn a_wall_on_the_way_detours_and_then_waits_ten_turns() {
 }
 
 /// Thirty counted turns beside `quarry`, and the one that finds the count spent and still fights.
-fn spent_temper(kind: &MonsterKind, quarry: PlayerId) -> Mind {
+fn spent_temper(kind: &MonsterKind, quarry: Quarry) -> Mind {
     let mut mind = noticing(kind, quarry);
     for _ in 0..31 {
         let turn = turn(&mut mind, &standing(kind), &terrain(&[]), &[at(quarry, 181, 127)]);
@@ -367,7 +367,7 @@ fn a_quarry_that_dies_or_leaves_view_is_abandoned() {
 
 fn strike(mind: &mut Mind, hunter: &Hunter<'_>, ground: &Terrain, view: &[Candidate], (life, rolls): (u32, &[u32])) {
     let blow = Blow {
-        attacker: view[0].player,
+        attacker: view[0].quarry,
         life,
         max_life: hunter.kind.life,
     };
@@ -464,7 +464,7 @@ fn a_hit_between_two_blows_neither_tosses_a_coin_nor_changes_the_quarry() {
 }
 
 /// A walking monster that has noticed a player and is then hit by another.
-fn hit_on_the_move(attribute: u8, life: u32, from: u8, roll: u32) -> (Mind, PlayerId) {
+fn hit_on_the_move(attribute: u8, life: u32, from: u8, roll: u32) -> (Mind, Quarry) {
     let kind = MonsterKind {
         attribute: Attribute(attribute),
         ..bull_fighter()
@@ -640,12 +640,12 @@ fn the_twenty_first_viewer_of_a_monster_is_not_hunted_even_when_adjacent() {
         .into_iter()
         .map(|player| {
             let (_, cell) = world.where_is(player).expect("in the world");
-            at(player, cell.x, cell.y)
+            at(Quarry::Player(player), cell.x, cell.y)
         })
         .collect();
     let mut mind = Mind::default();
     turn(&mut mind, &standing(&kind), &terrain(&[]), &view);
-    assert_eq!(mind.target(), Some(first));
+    assert_eq!(mind.target(), Some(Quarry::Player(first)));
 }
 
 #[test]

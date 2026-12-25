@@ -11,6 +11,8 @@ pub(super) struct Roles {
     moderator: bool,
     game_master: bool,
     administrator: bool,
+    /// The text these permissions were read from.
+    source: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -45,8 +47,11 @@ impl Roles {
 
     /// The bytes of a permissions file that parses.
     pub(super) fn checked_file(path: &Path) -> Result<Vec<u8>, String> {
-        Self::load(path)?;
-        fs::read(path).map_err(|error| format!("{}: {error}", content::diagnostic_path(path)))
+        Self::load(path).map(|roles| roles.source.into_bytes())
+    }
+
+    pub(super) fn source(&self) -> &str {
+        &self.source
     }
 
     pub(super) fn may_move(&self, grants: &[AccountRole]) -> bool {
@@ -75,6 +80,7 @@ impl Roles {
             moderator,
             game_master,
             administrator,
+            source: source.to_owned(),
         })
     }
 }

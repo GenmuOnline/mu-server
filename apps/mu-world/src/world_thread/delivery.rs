@@ -1,5 +1,8 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+use game::skills::SkillCatalog;
 
 use game::{Cell, Direction, Fact, GroundSighting, PlayerId, World};
 use protocol::profiles::WriteError;
@@ -11,7 +14,7 @@ use runtime::OutboxBatch;
 use tracing::warn;
 
 use super::{Client, monsters};
-use crate::profile;
+use crate::profile::{self, Arrivals};
 
 struct Recipient<'a> {
     index: u16,
@@ -45,7 +48,11 @@ pub(super) struct Deliveries<'a> {
     clients: &'a BTreeMap<PlayerId, Client>,
     ground_items: &'a BTreeMap<u128, [u8; 7]>,
     encoding: TextEncoding,
+    // Turns the skills of the facts into the client's numbers.
+    skills: Arc<SkillCatalog>,
     recipients: HashMap<PlayerId, Recipient<'a>>,
+    /// Whose appearances come from a jump.
+    teleported: Option<PlayerId>,
 }
 
 impl<'a> Deliveries<'a> {
@@ -53,13 +60,20 @@ impl<'a> Deliveries<'a> {
         clients: &'a BTreeMap<PlayerId, Client>,
         ground_items: &'a BTreeMap<u128, [u8; 7]>,
         encoding: TextEncoding,
+        skills: Arc<SkillCatalog>,
     ) -> Self {
         Self {
             clients,
             ground_items,
             encoding,
+            skills,
             recipients: HashMap::new(),
+            teleported: None,
         }
+    }
+
+    pub(super) fn showing_teleport_of(&mut self, player: PlayerId) {
+        self.teleported = Some(player);
     }
 
     fn recipient(&mut self, to: PlayerId) -> Option<&mut Recipient<'a>> {
@@ -86,6 +100,8 @@ impl<'a> Deliveries<'a> {
         let clients = self.clients;
         let ground_items = self.ground_items;
         let encoding = self.encoding;
+        let teleported = self.teleported;
+        let skills = Arc::clone(&self.skills);
         let mut previous = None;
         for fact in facts {
             // A kill is resolved by the game; no client is told about that fact itself.
@@ -116,7 +132,8 @@ impl<'a> Deliveries<'a> {
                     .map(|client| recipient.appearance(client, player == to))
             };
             let deaths = fallen_in_view(&fact, clients);
-            let mut packets = profile::packets(fact, appearance, newcomer, world, encoding);
+            let arrivals = Arrivals { newcomer, teleported };
+            let mut packets = profile::packets(fact, appearance, arrivals, world, (encoding, &skills));
             packets.extend(deaths);
             if let (Some(movement), [Ok(packet)]) = (movement, packets.as_slice()) {
                 previous = Some((movement, packet.clone()));
@@ -165,9 +182,15 @@ fn addressee(fact: &Fact) -> Option<PlayerId> {
         | Fact::PlayerDamaged { to, .. }
         | Fact::ExperienceGained { to, .. }
         | Fact::LeveledUp { to, .. }
+        | Fact::SummonLife { to, .. }
+        | Fact::SkillCast { to, .. }
+        | Fact::AreaSkillCast { to, .. }
         | Fact::AttackResult { to, .. } => Some(*to),
         Fact::WalkRefused { player, .. } => Some(*player),
-        Fact::MonsterKilled(_) | Fact::MonsterStrike { .. } | Fact::ExperienceExpired(_) => None,
+        Fact::MonsterKilled(_)
+        | Fact::MonsterStrike { .. }
+        | Fact::SummonStrike { .. }
+        | Fact::ExperienceExpired(_) => None,
     }
 }
 
