@@ -2,9 +2,10 @@
 
 use std::time::Duration;
 
-use game::items::Requirements;
+use game::inventory::equipment::EquipmentItem;
+use game::items::{ClientItem, EquipKind, ItemDefinition, ItemInstance, ItemKey, ItemSkill, OptionKind, Requirements};
 use game::skills::{Quantity, SkillKey, Terms};
-use game::{Barrier, CombatAttributes, Fact, Fortitude, PlayerId, Raise, Support, SupportCast};
+use game::{Barrier, CombatAttributes, Fact, Fortitude, Halving, MonsterId, PlayerId, Raise, Support, SupportCast};
 
 use super::super::super::EquipmentChange;
 use super::super::DamageOutcome;
@@ -53,6 +54,10 @@ fn barrier() -> Support {
 impl Arena {
     /// The player casts on themselves and the world applies it, as the session does.
     pub(super) fn buff(&mut self, player: PlayerId, support: &Support) {
+        self.buff_holding(player, support, None);
+    }
+
+    fn buff_holding(&mut self, player: PlayerId, support: &Support, left_hand: Option<EquipmentItem<'_>>) {
         let skill = SkillKey("support".to_owned());
         let cast = SupportCast {
             caster: player,
@@ -62,7 +67,7 @@ impl Arena {
             stats: Requirements::default(),
             skill_level: 0,
             receiver_base_health: self.combat(player).support_base_health(),
-            left_hand: None,
+            left_hand,
         };
         let now = self.sim.now;
         self.sim.world.support(cast, now).expect("accepted");
@@ -327,4 +332,102 @@ async fn death_leaves_no_buff_in_the_values_kept_for_paid_shots() {
     arena.hit(player, 500);
 
     assert_eq!(arena.paid_values(player).defense, knight().defense);
+}
+
+/// A shield whose skill option gives the skill the helpers cast.
+fn guarding_shield() -> (ItemDefinition, ItemInstance) {
+    let key = ItemKey("guarding_shield".to_owned());
+    let definition = ItemDefinition {
+        key: key.clone(),
+        client: ClientItem {
+            group: 6,
+            number: 0,
+            level: None,
+        },
+        size: [2, 2],
+        durability: 20,
+        base_level: 1,
+        requirements: Requirements::default(),
+        classes: Vec::new(),
+        equip: Some(EquipKind::Shield),
+        weapon: None,
+        defense: None,
+        blocking: 0,
+        max_level: 15,
+        options: [OptionKind::Skill].into(),
+        resistance: [0; 4],
+        skill: Some(ItemSkill::Grants(SkillKey("support".to_owned()))),
+    };
+    let instance = ItemInstance {
+        definition: key,
+        level: 0,
+        durability: 20,
+        options: [(OptionKind::Skill, 1)].into(),
+    };
+    (definition, instance)
+}
+
+/// A knight who cannot evade and has 3 defense, beside a bull fighter whose every blow is 19 before defense.
+async fn knight_before_a_bull_fighter() -> (Arena, super::Hero, MonsterId) {
+    let mut arena = with_bull_fighter().await;
+    let hero = arena.hero("Alice", 1).await;
+    let monster = arena.sim.world.monster_sightings(hero.player)[0].monster;
+    let unevasive = CombatAttributes {
+        dodge: 0,
+        defense: 3,
+        ..knight()
+    };
+    arena.sim.refit_player(hero.player, unevasive);
+    (arena, hero, monster)
+}
+
+impl Arena {
+    fn monster_blow(&mut self, monster: MonsterId, player: PlayerId) {
+        self.sim
+            .land_monster_blows(vec![Fact::MonsterStrike { monster, player }]);
+    }
+}
+
+#[tokio::test]
+async fn a_shield_guard_halves_a_monster_blow() {
+    let (mut arena, mut hero, monster) = knight_before_a_bull_fighter().await;
+    let player = hero.player;
+    let guard = Support::Halving(Halving {
+        percent: fixed(50),
+        seconds: fixed(60),
+    });
+    let (definition, instance) = guarding_shield();
+    let shield = EquipmentItem {
+        definition: &definition,
+        instance: &instance,
+    };
+    arena.buff_holding(player, &guard, Some(shield));
+
+    arena.monster_blow(monster, player);
+
+    // Unguarded, this blow takes 16.
+    assert_eq!(arena.combat(player).life(), 102.0);
+    hero.expects(&[0xc1, 8, 0xd7, 0, 1, 0, 8]).await;
+}
+
+#[tokio::test]
+async fn greater_defense_softens_monster_blows_only_while_it_lasts() {
+    let (mut arena, mut hero, monster) = knight_before_a_bull_fighter().await;
+    let player = hero.player;
+    let ten_more = Support::RaiseDefense(Raise {
+        amount: fixed(10),
+        seconds: fixed(60),
+        class_percents: Vec::new(),
+    });
+    arena.buff(player, &ten_more);
+
+    arena.monster_blow(monster, player);
+    assert_eq!(arena.combat(player).life(), 104.0);
+    hero.expects(&[0xc1, 8, 0xd7, 0, 1, 0, 6]).await;
+
+    arena.sim.expire_aid(END);
+    arena.monster_blow(monster, player);
+
+    assert_eq!(arena.combat(player).life(), 88.0);
+    hero.expects(&[0xc1, 8, 0xd7, 0, 1, 0, 16]).await;
 }
