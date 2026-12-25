@@ -1168,12 +1168,26 @@ fn a_monster_lets_go_of_a_summon_whose_elf_left_its_view() {
 fn nothing_is_summoned_while_the_connection_is_lost() {
     let mut arena = Arena::empty();
     arena.world.set_connected(arena.elf, false);
+    arena.facts.clear();
+    // Neither the pace nor the cost gets a say.
+    arena.mana = 0;
 
+    let hurried = arena.cast_paced(arena.elf, GOBLIN, Pace::Refused);
     let outcome = arena.cast(arena.elf, GOBLIN);
 
+    assert_eq!(hurried, Err(SummonRefusal::CannotCommand));
     assert_eq!(outcome, Err(SummonRefusal::CannotCommand));
-    assert_eq!((arena.world.summon_of(arena.elf), arena.mana), (None, 1000));
+    assert!(arena.facts.is_empty(), "{:?}", arena.facts);
+    assert_eq!(arena.world.last_swing(arena.elf), None);
+    assert_eq!(arena.world.summon_of(arena.elf), None);
     assert!(arena.world.monster_sightings(arena.elf).is_empty());
+
+    arena.world.set_connected(arena.elf, true);
+    arena.mana = 1000;
+    let summon = arena.call();
+
+    assert_eq!(arena.world.summon_of(arena.elf), Some(summon));
+    assert_eq!(arena.mana, 950);
 }
 
 #[test]
