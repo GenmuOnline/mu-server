@@ -20,6 +20,7 @@ pub mod items;
 pub mod loot;
 mod monster;
 mod npc;
+pub mod party;
 mod progression;
 pub mod recovery;
 pub mod shop;
