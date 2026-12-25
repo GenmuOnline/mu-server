@@ -121,6 +121,8 @@ async fn an_ended_fortitude_takes_back_the_life_above_the_maximum() {
     assert_eq!(arena.values(player), knight());
     hero.expects(&LIFE_110).await;
     hero.expects(&MAXIMUM_LIFE_110).await;
+    let at = |packet: [u8; 7]| hero.seen.windows(7).position(|window| window == packet);
+    assert!(at(MAXIMUM_LIFE_110) < at(LIFE_110), "{:x?}", hero.seen);
 }
 
 #[tokio::test]

@@ -9,7 +9,7 @@ use protocol::Packet;
 use protocol::profiles::WriteError;
 
 use super::movement::Movement;
-use super::{PlayerCombat, PlayerPosition, Simulation};
+use super::{Deliveries, PlayerCombat, PlayerPosition, Simulation};
 
 /// What a confirmed change of equipment means for the player and for those who see them.
 pub struct EquipmentChange {
@@ -109,9 +109,18 @@ impl Simulation {
     pub(super) fn expire_aid(&mut self, now: Duration) {
         let players: Vec<_> = self.clients.keys().copied().collect();
         for player in players {
-            if !self.world.expire_buffs(player, now).is_empty() {
-                self.refresh_aid(player);
+            let ended = self.world.expire_buffs(player, now);
+            if ended.is_empty() {
+                continue;
             }
+            self.refresh_aid(player);
+            // The end of the effect is told after the values it leaves.
+            let skills = self.skills();
+            Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding, skills).aid_ended(
+                &self.world,
+                player,
+                &ended,
+            );
         }
     }
 

@@ -274,7 +274,10 @@ impl PlayerCombat {
     pub(crate) fn take_aid(&mut self, aid: Buffs) -> Result<Vec<Packet>, WriteError> {
         let before = Shown::of(self);
         self.aid = aid;
-        self.recalculate(before)
+        let mut packets = self.recalculate(before)?;
+        // A support announces the maximum before the life or mana it trims.
+        packets.sort_by_key(|packet| packet.as_bytes().get(3) != Some(&MAXIMUM));
+        Ok(packets)
     }
 
     /// Maximum life from class, level and vitality alone.
