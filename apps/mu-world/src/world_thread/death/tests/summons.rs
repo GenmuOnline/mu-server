@@ -39,6 +39,24 @@ async fn a_summon_still_queued_does_not_arrive_after_reconnecting() {
     assert_eq!(arena.sim.world.summon_of(hero.player), None);
 }
 
+#[tokio::test]
+async fn an_owner_revived_by_the_next_turn_comes_back_without_the_summon() {
+    let (mut arena, player, _hero) = summoner().await;
+    arena.hit(player, 500);
+    arena.sim.turn(Duration::from_secs(10));
+    assert!(!arena.sim.is_dead(player), "the hero is back");
+    assert_eq!(arena.sim.world.summon_of(player), None);
+}
+
+#[tokio::test]
+async fn a_death_tells_the_owner_and_observers_at_once_that_the_summon_left() {
+    let (mut arena, player, mut owner) = summoner().await;
+    let mut observer = arena.hero("Bobby", 2).await;
+    arena.hit(player, 500);
+    owner.expects(&[0xc1, 5, 0xf3, 0x20, 0]).await;
+    observer.expects(&[0xc1, 6, 0x14, 1, 0, 1]).await;
+}
+
 fn detach(arena: &mut Arena, player: PlayerId) {
     let (safe, _detached) = oneshot::channel();
     arena.sim.handle(ToWorld::Detach { player, safe });

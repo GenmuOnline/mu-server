@@ -220,13 +220,18 @@ async fn what_a_summon_kills_gives_its_owner_the_experience(pool: PgPool) {
 
     cast_summon(&mut elf).await;
 
-    let (_, reward) = until_experience(&mut elf).await;
+    let (before, reward) = until_experience(&mut elf).await;
+    let death = [0xc1, 5, 0x17, monster[0], monster[1]];
+    let told: Vec<_> = before.iter().filter(|packet| packet.code() == 0x17).collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].as_bytes(), death);
+    assert_eq!(next(&mut watcher.client, 0x17).await.as_bytes(), death);
     assert_eq!(reward.key.to_be_bytes(), monster);
     assert!(reward.experience > 0 && reward.damage > 0, "{reward:?}");
     let quiet = Duration::from_millis(400);
     // One death pays once: neither is told again.
     elf.client.expect_none_of(&[0x16, 0x17], quiet).await;
-    watcher.client.expect_none_of(&[0x16], quiet).await;
+    watcher.client.expect_none_of(&[0x16, 0x17], quiet).await;
 }
 
 #[sqlx::test]
