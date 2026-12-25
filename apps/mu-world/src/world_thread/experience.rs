@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use content::VipCatalog;
-use game::{Dice, ExperienceAnswer, ExperienceError, Fact, Kill, KillId, PlayerId, Recipient, World};
+use game::{Dice, ExperienceAnswer, ExperienceError, Fact, Kill, KillId, PlayerId, Progress, Recipient, World};
 use thiserror::Error;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc::{self, error::TrySendError};
@@ -305,14 +305,21 @@ impl Simulation {
         let Some(experience) = &mut self.experience else {
             return;
         };
+        // Combat owns the experience, which a death lowers; the world owns the level and free points.
         for player in experience.awaited_players() {
-            let progress = self
-                .clients
-                .get(&player)
-                .and_then(|client| client.combat.as_ref()?.progress());
-            if let Some(progress) = progress {
-                self.world.set_progress(player, progress);
-            }
+            let Some(combat) = self.clients.get(&player).and_then(|client| client.combat.as_ref()) else {
+                continue;
+            };
+            let Some(total) = combat.experience() else {
+                continue;
+            };
+            let mut progress = self.world.progress(player).unwrap_or(Progress {
+                level: combat.attributes().level,
+                experience: total,
+                unspent_stat_points: 0,
+            });
+            progress.experience = total;
+            self.world.set_progress(player, progress);
         }
         let mut facts = Vec::new();
         experience.settle(self.now, &mut self.world, &mut facts);
@@ -328,7 +335,7 @@ impl Simulation {
             };
             let progress = self.world.progress(to);
             if let (Some(progress), Some(combat)) = (progress, self.clients.get_mut(&to).and_then(Client::combat_mut)) {
-                combat.set_progress(progress);
+                combat.set_experience(progress.experience);
             }
             if let &Fact::LeveledUp {
                 level,
@@ -378,17 +385,23 @@ impl Simulation {
         }
     }
 
-    fn participant(&self, player: PlayerId) -> Option<Participant> {
+    /// The level the character has, even while its attributes are still being recalculated.
+    fn level_of(&self, player: PlayerId) -> Option<u16> {
         let combat = self.clients.get(&player)?.combat.as_ref()?;
+        let progress = self.world.progress(player);
+        Some(progress.map_or(combat.attributes().level, |progress| progress.level))
+    }
+
+    fn participant(&self, player: PlayerId) -> Option<Participant> {
         Some(Participant {
             player,
-            level: NonZeroU16::new(combat.level())?,
+            level: NonZeroU16::new(self.level_of(player)?)?,
             class: self.world.class_of(player)?.clone(),
         })
     }
 
     fn recipient(&self, player: PlayerId) -> Option<Recipient> {
-        let level = self.clients.get(&player)?.combat.as_ref()?.level();
+        let level = self.level_of(player)?;
         let catalog = &self.experience.as_ref()?.vip;
         let live = self.gear.get(&player).map(|gear| &gear.inventory.live);
         Some(Recipient {

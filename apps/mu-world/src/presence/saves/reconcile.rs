@@ -118,7 +118,7 @@ impl Presence {
         self.0.jobs.closing.is_empty()
     }
 
-    async fn reconcile_account(&self, account: &Account) -> Result<bool, StorageError> {
+    pub(in crate::presence) async fn reconcile_account(&self, account: &Account) -> Result<bool, StorageError> {
         let Ok(session) = Session::selected(account).await else {
             return Ok(false);
         };

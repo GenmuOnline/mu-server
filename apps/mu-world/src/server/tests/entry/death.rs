@@ -11,7 +11,9 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::timeout;
 
 use super::reentry::{reservation, select_knight};
-use super::scrolls::{lose_the_selection_without_saying_whose, return_to_the_knight};
+use super::scrolls::{
+    hold_advisory_lock_seven, lose_the_selection_without_saying_whose, return_to_the_knight, wait_for_a_second_waiter,
+};
 use super::wire::Wire;
 use super::{Server, Simulation, WAIT, example, login, receive, send, start_arranged, start_with_config};
 use crate::config::{Config, DeathZenModuleConfig};
@@ -155,6 +157,54 @@ async fn a_periodic_save_keeps_the_experience_until_the_zen_is_charged(pool: PgP
 }
 
 #[sqlx::test]
+async fn growth_that_waited_for_the_zen_is_stored_as_soon_as_it_is_charged(pool: PgPool) -> TestResult {
+    let rule = RuleFile::write("growth", TAKES_FROM_THE_VAULTS)?;
+    let mut world = TestWorld::start(&pool, &rule).await?;
+    refuse_charges(&pool).await?;
+    world.kill_knight().await?;
+    // A level with one of its points already spent, as the simulation leaves it to be stored.
+    let inventory = world.server.presence.active_inventory_for_test().await;
+    inventory.live.reach(storage::StatPoints {
+        level: 11,
+        strength: 29,
+        agility: 20,
+        vitality: 25,
+        energy: 10,
+        command: 0,
+        unspent_stat_points: 4,
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(stored_growth(&pool).await?, (10, EXPERIENCE, 28, 0));
+
+    sqlx::raw_sql("DROP TRIGGER refuse_charge ON characters")
+        .execute(&pool)
+        .await?;
+    assert_eq!(zen_told(&mut world.traveler).await?, 95_000);
+
+    // The periodic save is minutes away and the server is still running.
+    let waited = timeout(WAIT, async {
+        while stored_growth(&pool).await? != (11, EXPERIENCE_AFTER, 29, 4) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await;
+    match waited {
+        Ok(read) => read?,
+        Err(_) => panic!("stored {:?}", stored_growth(&pool).await?),
+    }
+    world.stop().await;
+    Ok(())
+}
+
+/// Level, experience, strength and free points as stored.
+async fn stored_growth(pool: &PgPool) -> Result<(i32, i64, i32, i32), sqlx::Error> {
+    sqlx::query_as("SELECT level, experience, strength, unspent_stat_points FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+}
+
+#[sqlx::test]
 async fn a_level_held_back_by_a_debt_is_saved_as_soon_as_the_zen_is_charged(pool: PgPool) -> TestResult {
     let mut config = example()?;
     // No periodic save can stand in for the one the settlement owes.
@@ -219,37 +269,65 @@ async fn a_scroll_is_not_spent_on_a_level_held_back_by_a_debt(pool: PgPool) -> T
     let mut config = example()?;
     config.world.generation.clone_from(&generation.0);
     config.presence.save_interval_seconds = 3600.try_into()?;
-    let (server, simulation, address, _) = start_beside_a_still_monster(&pool, config).await?;
+    let (server, simulation, mut wizard) = wizard_leveled_under_a_debt(&pool, config).await?;
+
+    assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0x26, 0xfd]);
+    assert_eq!(stored_level(&pool).await?, (1, 0, 0));
+    assert_eq!(scrolls_and_fire_balls(&pool).await?, (1, 0));
+
+    drop(wizard);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+/// A Dark Wizard with the energy and the scroll of Fire Ball, whose level 2 a Zen debt keeps unsaved.
+async fn wizard_leveled_under_a_debt(pool: &PgPool, config: Config) -> TestResult<(Server, Simulation, Wire)> {
+    let (server, simulation, address, _) = start_beside_a_still_monster(pool, config).await?;
     let mut wizard = login(address, "Player", 1).await;
-    send(&mut wizard, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
-    assert_eq!(&receive(&mut wizard).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    create_wizard_owing_a_level(pool, &mut wizard).await?;
+    let monster = enter_beside_the_monster(&mut wizard).await?;
+    server.presence.give_up_zen_for_test("Knight").await;
+    swing_until_paid(&mut wizard, monster).await?;
+    Ok((server, simulation, wizard))
+}
+
+/// A Dark Wizard one monster away from level 2, carrying Zen and the scroll of Fire Ball.
+async fn create_wizard_owing_a_level(pool: &PgPool, client: &mut Wire) -> TestResult {
+    send(client, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
     sqlx::query(
         "UPDATE characters SET class = 'dark_wizard', energy = 40, position_x = 178, position_y = 116,
          strength = 2000, agility = 2000, zen = $1 WHERE name = 'Knight'",
     )
     .bind(CARRIED)
-    .execute(&pool)
+    .execute(pool)
     .await?;
     sqlx::query(
         "INSERT INTO items (character_id, location, slot, definition, level, durability)
          SELECT id, 'inventory', 0, 'scroll_of_fire_ball', 0, 1 FROM characters WHERE name = 'Knight'",
     )
-    .execute(&pool)
+    .execute(pool)
     .await?;
-    // A wizard is listed with its starting skill, so the knight's selection helper does not fit.
-    send(&mut wizard, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
-    let monster = receive_matching_code(&mut wizard, 0x13).await?;
-    let monster = [monster.as_bytes()[5] & 0x7f, monster.as_bytes()[6]];
-    server.presence.give_up_zen_for_test("Knight").await;
-    let swing = Packet::short(0xd7, &[monster[0], monster[1], 0x78, 3])?;
-    for _ in 0..5 {
-        send(&mut wizard, swing.clone()).await;
-    }
-    receive_matching_code(&mut wizard, 0x16).await?;
+    Ok(())
+}
 
-    assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0x26, 0xfd]);
+#[sqlx::test]
+async fn a_point_of_a_level_held_back_by_a_debt_does_not_stop_a_lesson_already_allowed(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.presence.save_interval_seconds = 3600.try_into()?;
+    let (server, simulation, mut wizard) = wizard_leveled_under_a_debt(&pool, config).await?;
+    send(&mut wizard, Packet::short(0xf3, &[6, 2])?).await;
+    assert_eq!(receive_matching(&mut wizard, 0xf3, 0x06).await?.as_bytes()[4], 0x12);
+
+    assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0xf3, 0x11]);
+
+    assert_eq!(scrolls_and_fire_balls(&pool).await?, (0, 1));
     assert_eq!(stored_level(&pool).await?, (1, 0, 0));
-    assert_eq!(scrolls_and_fire_balls(&pool).await?, (1, 0));
+    let vitality: i32 = sqlx::query_scalar("SELECT vitality FROM characters WHERE name = 'Knight'")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(vitality, 25);
 
     drop(wizard);
     server.stop(WAIT).await;
@@ -368,8 +446,9 @@ async fn a_use_does_not_wait_without_limit_for_another_writer(pool: PgPool) -> T
 }
 
 const REFUSES: &str = "RAISE EXCEPTION 'not yet';";
-/// Longer than the one second the tests below give the database.
-const ANSWERS_LATE: &str = "PERFORM pg_sleep(1.5); RETURN NEW;";
+/// Reject the automatic save so the test can hold the next attempt past the lesson's deadline.
+const WAITS_AFTER_REFUSING: &str = "IF currval('level_writes') = 1 THEN RAISE EXCEPTION 'not yet'; END IF;
+    PERFORM set_config('lock_timeout', '0', true); PERFORM pg_advisory_xact_lock(7); RETURN NEW;";
 
 /// A Dark Wizard holding Fire Ball's scroll, whose level 2 the store has just failed to take.
 async fn wizard_with_unsaved_level(
@@ -388,13 +467,6 @@ async fn wizard_with_unsaved_level(
     fell_the_monster(&mut wizard).await?;
     timeout(WAIT, async {
         while level_writes(pool).await? == 0 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        Ok::<_, sqlx::Error>(())
-    })
-    .await??;
-    timeout(WAIT, async {
-        while writes_are_sleeping(pool).await? {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         Ok::<_, sqlx::Error>(())
@@ -422,23 +494,24 @@ async fn seed_wizard_whose_level_writes(pool: &PgPool, on_write: &str) -> Result
 
 /// Enters the world and returns once the monster beside it paid its experience.
 async fn fell_the_monster(client: &mut Wire) -> TestResult {
+    let monster = enter_beside_the_monster(client).await?;
+    swing_until_paid(client, monster).await
+}
+
+/// Selects the character, listed with its skills, and returns the number of the monster it sees.
+async fn enter_beside_the_monster(client: &mut Wire) -> TestResult<[u8; 2]> {
     send(client, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
     let monster = receive_matching_code(client, 0x13).await?;
-    let monster = [monster.as_bytes()[5] & 0x7f, monster.as_bytes()[6]];
-    let swing = Packet::short(0xd7, &[monster[0], monster[1], 0x78, 3])?;
+    Ok([monster.as_bytes()[5] & 0x7f, monster.as_bytes()[6]])
+}
+
+async fn swing_until_paid(client: &mut Wire, [high, low]: [u8; 2]) -> TestResult {
+    let swing = Packet::short(0xd7, &[high, low, 0x78, 3])?;
     for _ in 0..5 {
         send(client, swing.clone()).await;
     }
     receive_matching_code(client, 0x16).await?;
     Ok(())
-}
-
-async fn writes_are_sleeping(pool: &PgPool) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep')",
-    )
-    .fetch_one(pool)
-    .await
 }
 
 async fn level_writes(pool: &PgPool) -> Result<i64, sqlx::Error> {
@@ -447,14 +520,33 @@ async fn level_writes(pool: &PgPool) -> Result<i64, sqlx::Error> {
         .await
 }
 
+async fn waits_behind(pool: &PgPool, blocker: i32) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))")
+        .bind(blocker)
+        .fetch_one(pool)
+        .await
+}
+
 #[sqlx::test]
 async fn a_late_level_write_does_not_stop_a_lesson_the_saved_level_allows(pool: PgPool) -> TestResult {
     let mut config = example()?;
     config.database.acquire_seconds = std::num::NonZeroU64::MIN;
-    let (server, simulation, mut wizard, _) = wizard_with_unsaved_level(&pool, config, ANSWERS_LATE).await?;
+    let (server, simulation, mut wizard, _) = wizard_with_unsaved_level(&pool, config, WAITS_AFTER_REFUSING).await?;
+    let (lock, blocker) = hold_advisory_lock_seven(&pool).await?;
+    // The spend queues behind the level write only once the lesson has stopped waiting for it.
+    let release = async {
+        wait_for_a_second_waiter(&pool, blocker).await?;
+        lock.commit().await?;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    };
 
-    assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0xf3, 0x11]);
+    let (answer, ()) = tokio::try_join!(use_the_scroll(&mut wizard), release)?;
+
+    assert_eq!(answer[2..4], [0xf3, 0x11]);
+    assert_eq!(scrolls_and_fire_balls(&pool).await?, (0, 1));
+    // The write answered after its deadline, so it was not committed.
     assert_eq!(stored_level(&pool).await?.0, 1);
+    assert_eq!(level_writes(&pool).await?, 2);
 
     // The attempt is kept, so a later save still stores the level.
     sqlx::query("DROP TRIGGER refuse_level ON characters")
@@ -473,14 +565,20 @@ async fn a_late_level_write_keeps_the_scroll_that_needs_that_level(pool: PgPool)
     let mut config = example()?;
     config.world.generation.clone_from(&generation.0);
     config.database.acquire_seconds = std::num::NonZeroU64::MIN;
-    let (server, simulation, mut wizard, _) = wizard_with_unsaved_level(&pool, config, ANSWERS_LATE).await?;
+    let (server, simulation, mut wizard, _) = wizard_with_unsaved_level(&pool, config, WAITS_AFTER_REFUSING).await?;
+    let (lock, blocker) = hold_advisory_lock_seven(&pool).await?;
 
     assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0x26, 0xfd]);
+    assert!(waits_behind(&pool, blocker).await?);
+    assert_eq!(level_writes(&pool).await?, 2);
     assert_eq!(scrolls_and_fire_balls(&pool).await?, (1, 0));
 
+    lock.commit().await?;
+    // Waits for the held write to end before it can drop the trigger.
     sqlx::query("DROP TRIGGER refuse_level ON characters")
         .execute(&pool)
         .await?;
+    assert_eq!(stored_level(&pool).await?.0, 1);
     drop(wizard);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);

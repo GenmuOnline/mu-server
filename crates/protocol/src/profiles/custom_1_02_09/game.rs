@@ -58,6 +58,60 @@ impl ActionShown {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddStatPointResult {
+    pub result: u8,
+    pub max_vitality_or_energy: u16,
+    pub max_ag: u16,
+}
+
+impl AddStatPointResult {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("AddStatPointResult", Kind::C1, 10, 0xf3, Some(0x06));
+        writer.u8(4, self.result);
+        writer.u16_le(6, self.max_vitality_or_energy);
+        writer.u16_le(8, self.max_ag);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xf3, Some(0x06)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "AddStatPointResult", 10)?;
+        let result = reader.u8(4);
+        let max_vitality_or_energy = reader.u16_le(6);
+        let max_ag = reader.u16_le(8);
+        Ok(Some(Self {
+            result,
+            max_vitality_or_energy,
+            max_ag,
+        }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddStatPoint {
+    pub stat: u8,
+}
+
+impl AddStatPoint {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("AddStatPoint", Kind::C1, 5, 0xf3, Some(0x06));
+        writer.u8(4, self.stat);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xf3, Some(0x06)) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "AddStatPoint", 5)?;
+        let stat = reader.u8(4);
+        Ok(Some(Self { stat }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AreaSkillHits {
     pub skill: u8,
     pub x: u8,
@@ -2779,6 +2833,7 @@ pub use super::zen_balance::ZenBalance;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientMessage {
     ActionRequest(ActionRequest),
+    AddStatPoint(AddStatPoint),
     AreaSkillHits(AreaSkillHits),
     AreaSkill(AreaSkill),
     Attack(Attack),
@@ -2817,8 +2872,9 @@ pub enum ClientMessage {
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 35] = [
+const CLIENT_READERS: [ClientReader; 36] = [
     |packet, _| Ok(ActionRequest::read(packet)?.map(ClientMessage::ActionRequest)),
+    |packet, _| Ok(AddStatPoint::read(packet)?.map(ClientMessage::AddStatPoint)),
     |packet, _| Ok(AreaSkillHits::read(packet)?.map(ClientMessage::AreaSkillHits)),
     |packet, _| Ok(AreaSkill::read(packet)?.map(ClientMessage::AreaSkill)),
     |packet, _| Ok(Attack::read(packet)?.map(ClientMessage::Attack)),

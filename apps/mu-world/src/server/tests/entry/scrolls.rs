@@ -312,8 +312,8 @@ async fn skill_list(client: &mut Wire) -> Vec<u8> {
     }
 }
 
-/// Waits until something queues behind the commit that `blocker` is holding.
-async fn wait_for_a_second_waiter(pool: &PgPool, blocker: i32) -> TestResult {
+/// Waits until something queues behind the transaction that `blocker` is holding.
+pub(super) async fn wait_for_a_second_waiter(pool: &PgPool, blocker: i32) -> TestResult {
     let queued = "SELECT EXISTS (
                       SELECT FROM pg_stat_activity AS waiting, unnest(pg_blocking_pids(waiting.pid)) AS holder
                       WHERE $1 = ANY(pg_blocking_pids(holder)))";
@@ -343,11 +343,17 @@ async fn purge_the_receipt_at_commit(pool: &PgPool) -> Result<(Transaction<'stat
     )
     .execute(pool)
     .await?;
+    hold_advisory_lock_seven(pool).await
+}
+
+/// Holds advisory lock 7 in a new transaction and returns it with its backend PID.
+pub(super) async fn hold_advisory_lock_seven(
+    pool: &PgPool,
+) -> Result<(Transaction<'static, Postgres>, i32), sqlx::Error> {
     let mut lock = pool.begin().await?;
     let blocker = sqlx::query_scalar("SELECT pg_backend_pid() FROM pg_advisory_xact_lock(7)")
         .fetch_one(&mut *lock)
         .await?;
-
     Ok((lock, blocker))
 }
 

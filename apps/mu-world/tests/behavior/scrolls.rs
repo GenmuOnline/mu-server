@@ -23,6 +23,7 @@ const FIRE_BALL_ADDED: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 0xfe, 1, 4, 0];
 const SCROLL_REMOVED: [u8; 5] = [0xc1, 5, 0x28, FIRST_CELL, 1];
 const BOTH_BALLS_LISTED: [u8; 11] = [0xc1, 11, 0xf3, 0x11, 2, 0, 17, 1, 1, 4, 4];
 const EMPTY_BACKPACK: [u8; 6] = [0xc4, 0, 6, 0xf3, 0x10, 0];
+const ENERGY: u8 = 3;
 
 async fn put_scroll(pool: &PgPool, name: &str, cell: i16) {
     sqlx::query(
@@ -157,6 +158,160 @@ async fn a_scroll_asks_for_the_energy_of_its_skill(pool: PgPool) {
     assert_keeps_the_scroll(&pool, &mut player, &NOTHING_USED).await;
 }
 
+fn energy_point() -> Packet {
+    Packet::short(0xf3, &[6, ENERGY]).unwrap()
+}
+
+async fn spend_energy(player: &mut Player) {
+    player.client.send(energy_point()).await;
+    assert_eq!(next_of_code(player, 0xf3).await[3..5], [6, 0x10 | ENERGY]);
+}
+
+/// Energy and free points as stored, which a world killed now would come back with.
+async fn saved_energy(pool: &PgPool) -> (i32, i32) {
+    sqlx::query_as("SELECT energy, unspent_stat_points FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// A wizard one point short of the energy of Fire Ball, holding its scroll.
+async fn seed_student_short_of_energy(pool: &PgPool, free: i32) {
+    seed_student(pool, "dark_wizard", 39).await;
+    sqlx::query("UPDATE characters SET unspent_stat_points = $1")
+        .bind(free)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test]
+async fn an_energy_point_spent_in_play_lets_the_scroll_teach(pool: PgPool) {
+    seed_student_short_of_energy(&pool, 1).await;
+    let (_running, mut player) = playing(&pool, "scroll-spent-energy").await;
+    assert_keeps_the_scroll(&pool, &mut player, &NOTHING_USED).await;
+
+    spend_energy(&mut player).await;
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(use_outcome(&mut player).await, FIRE_BALL_ADDED);
+    assert_eq!(saved_skills(&pool).await, both_balls());
+}
+
+#[sqlx::test]
+async fn a_scroll_is_not_spent_on_energy_that_could_not_be_saved(pool: PgPool) {
+    seed_student_short_of_energy(&pool, 1).await;
+    let logged = "[log]\nlevel = \"debug\"\ndirectory = \"logs\"";
+    let running = start(&pool, "scroll-unsaved-energy", logged, |config| config).await;
+    let mut player = enter(&running).await;
+    // Each test has its own database, so the constraint cannot reach another one.
+    sqlx::query("ALTER TABLE characters ADD CONSTRAINT refuse_spending CHECK (unspent_stat_points > 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    spend_energy(&mut player).await;
+    wait_for_log(&running, "cannot save a spent point yet").await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+    let outcome = use_outcome(&mut player).await;
+
+    // Read while the player is still inside: leaving would write the point and hide the gap.
+    assert_eq!(saved_skills(&pool).await, saved(&[(0, "energy_ball")]));
+    assert_eq!((scrolls(&pool).await, saved_energy(&pool).await), (1, (39, 1)));
+    assert_eq!(outcome, NOTHING_USED);
+
+    sqlx::query("ALTER TABLE characters DROP CONSTRAINT refuse_spending")
+        .execute(&pool)
+        .await
+        .unwrap();
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(use_outcome(&mut player).await, FIRE_BALL_ADDED);
+    assert_eq!(saved_energy(&pool).await, (40, 0));
+    assert_eq!(scrolls(&pool).await, 0);
+    assert_eq!(saved_skills(&pool).await, both_balls());
+}
+
+/// Vitality, energy and free points as stored.
+async fn saved_vitality_and_energy(pool: &PgPool) -> (i32, i32, i32) {
+    sqlx::query_as("SELECT vitality, energy, unspent_stat_points FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test]
+async fn an_unsaved_point_the_skill_does_not_ask_for_does_not_hold_back_the_scroll(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 40).await;
+    sqlx::query("UPDATE characters SET unspent_stat_points = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let logged = "[log]\ndirectory = \"logs\"";
+    let mut running = start(&pool, "scroll-unsaved-vitality", logged, |config| config).await;
+    let mut player = enter(&running).await;
+    sqlx::query("ALTER TABLE characters ADD CONSTRAINT refuse_spending CHECK (unspent_stat_points > 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let vitality_point = Packet::short(0xf3, &[6, 2]).unwrap();
+    player.client.send(vitality_point).await;
+    assert_eq!(next_of_code(&mut player, 0xf3).await[3..5], [6, 0x12]);
+    wait_for_log(&running, "cannot save a spent point yet").await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(use_outcome(&mut player).await, FIRE_BALL_ADDED);
+    assert_eq!(answer(&mut player).await, SCROLL_REMOVED);
+    assert_eq!(saved_vitality_and_energy(&pool).await, (25, 40, 1));
+    assert_eq!((scrolls(&pool).await, saved_skills(&pool).await), (0, both_balls()));
+
+    sqlx::query("ALTER TABLE characters DROP CONSTRAINT refuse_spending")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The exit save carries the point that was left pending.
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+    assert_eq!(saved_vitality_and_energy(&pool).await, (26, 40, 0));
+}
+
+#[sqlx::test]
+async fn a_use_that_finds_the_selection_lost_stops_spending_and_closes(pool: PgPool) {
+    seed_student_short_of_energy(&pool, 2).await;
+    let running = start(&pool, "scroll-lost-selection", NO_RETRY_WITHIN_THE_WAIT, |config| {
+        config
+    })
+    .await;
+    let mut player = enter(&running).await;
+    sqlx::query("ALTER TABLE characters ADD CONSTRAINT refuse_spending CHECK (energy = 39)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    spend_energy(&mut player).await;
+    wait_for_log(&running, "cannot save a spent point yet").await;
+    sqlx::query("UPDATE account_sessions SET character_id = NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Sent together, so that the second point is already asked when the use finds the loss.
+    let scroll = Packet::encrypted_short(0x26, &[FIRST_CELL, 0, 0]).unwrap();
+    player.client.send_sequence([scroll, energy_point()]).await;
+    // The refusals may or may not arrive before the close; a spent point must never.
+    tokio::time::timeout(WAIT, async {
+        while let Some(packet) = player.client.next().await {
+            if let [0xc1, _, 0xf3, 6, result, ..] = packet.as_bytes() {
+                assert_eq!(*result, 0, "a point was spent: {packet:?}");
+            }
+        }
+    })
+    .await
+    .expect("the connection closes");
+    assert_eq!(saved_skills(&pool).await, saved(&[(0, "energy_ball")]));
+    assert_eq!((scrolls(&pool).await, saved_energy(&pool).await), (1, (39, 2)));
+}
+
 /// The failed level save is retried after this, so only the use can be what closes the connection.
 const NO_RETRY_WITHIN_THE_WAIT: &str =
     "[registry]\nrenew_seconds = 60\ntakeover_seconds = 120\n[log]\ndirectory = \"logs\"\n";
@@ -202,7 +357,7 @@ async fn saved_level(pool: &PgPool) -> (i32, i64) {
         .unwrap()
 }
 
-async fn wait_for_log(running: &Running, line: &str) {
+pub(super) async fn wait_for_log(running: &Running, line: &str) {
     tokio::time::timeout(WAIT, async {
         while !log_text(running).contains(line) {
             tokio::time::sleep(Duration::from_millis(20)).await;

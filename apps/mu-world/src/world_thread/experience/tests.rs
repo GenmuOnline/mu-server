@@ -779,8 +779,7 @@ fn a_death_awaiting_its_experience_keeps_the_points_table_it_died_under() {
 }
 
 fn level_and_points(arena: &Arena) -> (u16, u16) {
-    let combat = arena.sim.clients[&arena.hero].combat.as_ref().expect("combat");
-    let progress = combat.progress().expect("progress");
+    let progress = arena.sim.world.progress(arena.hero).expect("progress");
     (progress.level, progress.unspent_stat_points)
 }
 
@@ -979,7 +978,7 @@ fn a_death_after_an_exit_began_pays_the_one_who_stayed_and_does_not_delay_it() {
 }
 
 #[test]
-fn a_level_reached_without_worn_gear_is_kept_for_the_save() {
+fn a_level_reached_without_worn_gear_is_kept_by_the_world() {
     let body = "local member = kill.contributions[1]
          return { shares = { { recipient = member.recipient, base_experience = 100000 } } }";
     let rule = custom("without-gear", body, &budget(1)).expect("registers");
@@ -991,8 +990,7 @@ fn a_level_reached_without_worn_gear_is_kept_for_the_save() {
     worker.answer(reply);
     arena.turn(1_050);
 
-    let combat = arena.sim.clients[&arena.hero].combat.as_ref().expect("combat");
-    let progress = combat.progress().expect("progress");
+    let progress = arena.sim.world.progress(arena.hero).expect("progress");
     assert_eq!((progress.level, progress.unspent_stat_points), (8, 5));
 }
 

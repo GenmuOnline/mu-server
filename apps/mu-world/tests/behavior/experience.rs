@@ -413,6 +413,108 @@ async fn a_proposal_after_its_deadline_grants_nothing_and_is_recorded(pool: PgPo
     assert_eq!(stored(&pool).await, (1, 0, 0));
 }
 
+#[sqlx::test]
+async fn a_point_spent_after_a_level_stays_spent_through_later_saves_and_a_restart(pool: PgPool) {
+    still_monsters(&pool, 2).await;
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("UPDATE characters SET strength = 2000, agility = 2000 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut running = start(&pool, "experience-spend", "", |config| config).await;
+    let (mut knight, monsters) = enter_among(&running, 2).await;
+    hunt(&mut knight, monsters[0]).await;
+    until_experience(&mut knight).await;
+
+    spend_strength(&mut knight).await;
+    // A second death and its level must not bring the spent point back.
+    hunt(&mut knight, monsters[1]).await;
+    until_experience(&mut knight).await;
+    spend_strength(&mut knight).await;
+    drop(knight);
+    send_terminate(&running);
+    assert!(wait_for_exit(&mut running).success());
+
+    assert_eq!(grown(&pool).await, (3, 440, 2002, 8));
+    let restarted = start(&pool, "experience-spent", "", |config| config).await;
+    let (_knight, entry, _) = enter(&restarted).await;
+    assert_eq!((entry.strength, entry.points_to_assign), (2002, 8));
+}
+
+async fn wait_for_grown(pool: &PgPool, expected: (i32, i64, i32, i32)) {
+    let reached = tokio::time::timeout(WAIT, async {
+        while grown(pool).await != expected {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    assert!(reached.await.is_ok(), "stored {:?}", grown(pool).await);
+}
+
+async fn run_sql(pool: &PgPool, statements: &'static str) {
+    sqlx::raw_sql(statements).execute(pool).await.unwrap();
+}
+
+/// A level that cannot be stored yet must not reach the database through a spent point.
+#[sqlx::test]
+async fn a_spent_point_never_stores_a_level_without_its_experience(pool: PgPool) {
+    seed_hunt(&pool).await;
+    let settings = "[presence]\nsave_interval_seconds = 1";
+    let mut running = start(&pool, "experience-coherent", settings, |config| config).await;
+    let (mut knight, _, monster) = enter(&running).await;
+    run_sql(
+        &pool,
+        "CREATE FUNCTION refuse_experience() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+         CREATE TRIGGER refuse_experience BEFORE UPDATE ON characters FOR EACH ROW
+             WHEN (NEW.experience <> OLD.experience) EXECUTE FUNCTION refuse_experience();",
+    )
+    .await;
+    hunt(&mut knight, monster).await;
+    until_experience(&mut knight).await;
+
+    spend_strength(&mut knight).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(grown(&pool).await, (1, 0, 2000, 0));
+
+    // The same write now commits without its answer arriving.
+    run_sql(
+        &pool,
+        "CREATE FUNCTION slow_level() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN PERFORM pg_sleep(7); RETURN NULL; END $$;
+         CREATE CONSTRAINT TRIGGER slow_level AFTER UPDATE ON characters DEFERRABLE INITIALLY DEFERRED
+             FOR EACH ROW WHEN (NEW.level <> OLD.level) EXECUTE FUNCTION slow_level();
+         DROP TRIGGER refuse_experience ON characters;",
+    )
+    .await;
+    wait_for_grown(&pool, (2, 100, 2001, 4)).await;
+    run_sql(&pool, "DROP TRIGGER slow_level ON characters").await;
+    spend_strength(&mut knight).await;
+    wait_for_grown(&pool, (2, 100, 2002, 3)).await;
+    drop(knight);
+    send_terminate(&running);
+    assert!(wait_for_exit(&mut running).success());
+    assert_eq!(grown(&pool).await, (2, 100, 2002, 3));
+}
+
+async fn spend_strength(knight: &mut Player) {
+    knight.client.send(Packet::short(0xf3, &[6, 0]).unwrap()).await;
+    let answer = loop {
+        let packet = knight.client.receive().await;
+        if packet.code() == 0xf3 {
+            break packet;
+        }
+    };
+    assert_eq!(answer.as_bytes()[4], 0x10, "{answer:?}");
+}
+
+/// Level, experience, strength and free points as stored.
+async fn grown(pool: &PgPool) -> (i32, i64, i32, i32) {
+    sqlx::query_as("SELECT level, experience, strength, unspent_stat_points FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 /// A rate so low that only the VIP bonus is worth a whole point.
 fn faint_experience(label: &str) -> Generation {
     experience_with_gold(label, "0.000001")

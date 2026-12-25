@@ -184,5 +184,5 @@ fn the_two_weapon_share_is_a_percentage_from_1_to_100() {
 fn a_new_dark_lord_keeps_the_resources_of_this_generation() {
     let generation = season_1();
     let lord = attributes(&generation, "dark_lord", 20, &[]);
-    assert_eq!((lord.max_health, lord.max_mana, lord.max_ag), (110.0, 60.0, 23));
+    assert_eq!((lord.max_health, lord.max_mana, lord.max_ag), (110.0, 60.0, 16));
 }

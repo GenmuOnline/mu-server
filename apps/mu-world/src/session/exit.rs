@@ -41,6 +41,7 @@ impl Exit {
                     | ClientMessage::MoveItem(_)
                     | ClientMessage::UseItem(_)
                     | ClientMessage::DropItem(_)
+                    | ClientMessage::AddStatPoint(_)
                     | ClientMessage::PickUpItem(_)
                     | ClientMessage::Walk(_)
                     | ClientMessage::Teleport(_)

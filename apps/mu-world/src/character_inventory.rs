@@ -55,6 +55,8 @@ pub(crate) struct SharedInventory {
     pub(crate) state: Arc<Mutex<CharacterInventory>>,
     pub(crate) trade: Arc<TradeGate>,
     pub(crate) class: Arc<ClassCombat>,
+    /// Whether the class is born with command, and so takes points on it.
+    pub(crate) takes_command: bool,
     /// Absent when the generation has no wear numbers.
     pub(crate) rules: Option<Arc<content::WearSettings>>,
     /// Held by whoever writes this inventory, from before the write until its outcome is installed.

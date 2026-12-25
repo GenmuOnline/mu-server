@@ -306,7 +306,6 @@ impl PlayingService {
             let attributes = state.combat_attributes(&class, character)?;
             let mut combat = PlayerCombat::entering(attributes, character.current_health, character.current_mana)
                 .with_experience(character.experience)
-                .with_stat_points(character.unspent_stat_points)
                 .with_skills(skills, self.intro.skills.catalog.clone())
                 .of_class(&character.class);
             combat.wear_skills(&granted_skills(equipped))?;
@@ -320,6 +319,7 @@ impl PlayingService {
                 state: Arc::new(Mutex::new(state)),
                 trade: Arc::default(),
                 class: Arc::new(class),
+                takes_command: self.intro.takes_command(&character.class),
                 rules: self.intro.wear_rules(),
                 economy: Arc::default(),
                 live: Arc::new(LiveCharacter::of_account(character, vip)),

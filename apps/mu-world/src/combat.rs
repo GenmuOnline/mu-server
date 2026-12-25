@@ -5,11 +5,11 @@ use std::time::Duration;
 
 use game::recovery::{Amount, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, Surroundings, Vitals};
 use game::skills::{Restored, SkillBook, SkillCatalog, SkillKey, SkillPlace};
-use game::{CombatAttributes, Progress, Wizardry};
+use game::{CombatAttributes, Wizardry};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{LevelUp, Life, Mana};
-use storage::{CharacterCondition, LevelReached};
+use storage::CharacterCondition;
 
 use crate::profile::skills::{SkillPacketError, skill_addition, skill_change, skill_list};
 
@@ -28,9 +28,6 @@ pub struct PlayerCombat {
     attributes: CombatAttributes,
     /// Absent when nothing loaded it, so that a save never writes a made-up value.
     experience: Option<u64>,
-    unspent_stat_points: u16,
-    /// The level reached since entering, so that a save writes it only when it happened.
-    level_up: Option<LevelReached>,
     /// Counts the changes of `attributes`, so that values kept aside can be told apart.
     revision: u64,
     resources: Resources,
@@ -83,44 +80,12 @@ impl PlayerCombat {
             revision: 0,
             attributes,
             experience: None,
-            unspent_stat_points: 0,
-            level_up: None,
         }
     }
 
     pub(crate) fn with_experience(mut self, experience: u64) -> Self {
         self.experience = Some(experience);
         self
-    }
-
-    pub(crate) fn with_stat_points(mut self, unspent: u16) -> Self {
-        self.unspent_stat_points = unspent;
-        self
-    }
-
-    /// The level the character has, even while its attributes are still being recalculated.
-    pub(crate) fn level(&self) -> u16 {
-        self.level_up.map_or(self.attributes.level, |reached| reached.level)
-    }
-
-    /// What a death may add to, when the experience was loaded.
-    pub(crate) fn progress(&self) -> Option<Progress> {
-        Some(Progress {
-            level: self.level(),
-            experience: self.experience?,
-            unspent_stat_points: self.unspent_stat_points,
-        })
-    }
-
-    pub(crate) fn set_progress(&mut self, progress: Progress) {
-        if progress.level != self.level() {
-            self.level_up = Some(LevelReached {
-                level: progress.level,
-                unspent_stat_points: progress.unspent_stat_points,
-            });
-        }
-        self.experience = Some(progress.experience);
-        self.unspent_stat_points = progress.unspent_stat_points;
     }
 
     pub(crate) fn with_skills(mut self, skills: SkillBook, catalog: Arc<SkillCatalog>) -> Self {
@@ -200,6 +165,11 @@ impl PlayerCombat {
         self.experience
     }
 
+    /// Takes the total left by a grant.
+    pub(crate) fn set_experience(&mut self, total: u64) {
+        self.experience = Some(total);
+    }
+
     /// Applies what a rule takes from the experience, if it was loaded.
     pub(crate) fn lose_experience(&mut self, remaining: impl FnOnce(u64) -> u64) {
         self.experience = self.experience.map(remaining);
@@ -211,7 +181,6 @@ impl PlayerCombat {
             experience: self.experience,
             health: self.life(),
             mana: self.mana(),
-            level_up: self.level_up,
         }
     }
 
@@ -223,6 +192,13 @@ impl PlayerCombat {
         self.knight = knight;
         self.rules = Some(rules);
         self
+    }
+
+    /// Takes the maximums of the same character without equipment, after its attributes change.
+    pub(crate) fn rebase(&mut self, base: &CombatAttributes) {
+        self.base_life = base.max_health;
+        self.base_mana = base.max_mana;
+        self.base_ag = base.max_ag;
     }
 
     /// Starts the recovery clock on entering the world, so that earlier time gives nothing.

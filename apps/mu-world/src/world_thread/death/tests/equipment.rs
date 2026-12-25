@@ -119,6 +119,7 @@ async fn elf_about_to_wear_a_bow(arena: &mut Arena, pool: &PgPool) -> (Hero, Equ
         state: Arc::new(Mutex::new(state)),
         trade: Arc::default(),
         class: Arc::new(class),
+        takes_command: false,
         rules: None,
         economy: Arc::default(),
         live: Arc::new(LiveCharacter::new(&character, Vec::new())),
@@ -178,12 +179,7 @@ async fn a_bow_prepared_before_a_level_keeps_the_level_and_gives_its_skill_once(
         experience: 100,
         unspent_stat_points: 5,
     };
-    let combat = arena
-        .sim
-        .clients
-        .get_mut(&player)
-        .and_then(|client| client.combat.as_mut());
-    combat.expect("combat").set_progress(reached);
+    assert!(arena.sim.world.set_progress(player, reached));
     arena.sim.reach_level(player, 2, 5);
     let risen = arena.sim.gear_attributes(player).expect("gear values");
     assert_eq!((change.attributes.level, risen.level), (1, 2));
@@ -193,7 +189,7 @@ async fn a_bow_prepared_before_a_level_keeps_the_level_and_gives_its_skill_once(
 
     let client = &arena.sim.clients[&player];
     let combat = client.combat.as_ref().expect("combat");
-    assert_eq!(combat.progress(), Some(reached));
+    assert_eq!(arena.sim.world.progress(player), Some(reached));
     assert_eq!(combat.attributes(), &risen);
     assert_eq!(combat.skill_list().expect("list").as_bytes(), TRIPLE_SHOT_LIST);
     assert_eq!(inventory.state.lock().unwrap().slots.len(), 1);

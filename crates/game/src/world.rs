@@ -12,6 +12,7 @@ mod experience;
 mod hunting;
 mod kills;
 mod monsters;
+mod stats;
 mod summons;
 mod support;
 mod teleport;
@@ -30,6 +31,7 @@ pub use experience::{ExperienceAnswer, ExperienceWaiting, Settlement};
 pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
+pub use stats::{Stat, StatAdded, StatRefusal, Stats};
 pub use summons::{SummonBlow, SummonOrder, SummonOutcome, SummonRefusal};
 pub use support::{Aid, SupportCast, SupportRefusal};
 pub use teleport::{TeleportOrder, TeleportRefusal};
@@ -159,6 +161,7 @@ pub struct World {
     kill_rates: KillRates,
     confirmed_kills: u64,
     experience: Option<experience::Ledger>,
+    maximum_stat_value: Option<u16>,
 }
 
 impl World {
@@ -186,6 +189,7 @@ impl World {
             kill_rates: KillRates::NEUTRAL,
             confirmed_kills: 0,
             experience: None,
+            maximum_stat_value: None,
         }
     }
 
@@ -286,6 +290,7 @@ impl World {
                 area: None,
                 buffs: Buffs::default(),
                 progress: None,
+                stats: None,
             },
             facts,
         );
@@ -562,6 +567,7 @@ struct Player {
     area: Option<area::AreaWindow>,
     buffs: Buffs,
     progress: Option<crate::experience::Progress>,
+    stats: Option<Stats>,
 }
 
 struct Map {

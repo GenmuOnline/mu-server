@@ -30,6 +30,7 @@ pub(crate) mod reload;
 mod relocation;
 pub(crate) mod shop;
 mod snapshot;
+pub(crate) mod stats;
 mod teleport;
 mod trade;
 mod trade_offers;
@@ -150,6 +151,13 @@ pub enum ToWorld {
     },
     /// Items spent by their owner, and what comes of it.
     Consume(ConsumeRequest),
+    AddStatPoint(stats::StatRequest),
+    /// The values the attacks of a player are resolved with.
+    #[cfg(test)]
+    CombatValues {
+        player: PlayerId,
+        reply: oneshot::Sender<Option<game::CombatAttributes>>,
+    },
     Ground(GroundCommand),
     Trade(TradeCommand),
     Npc(NpcRequest),
@@ -233,6 +241,9 @@ impl ToWorld {
             Self::Cast(_) => "skill",
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Consume(_) => "item use",
+            Self::AddStatPoint(_) => "stat point",
+            #[cfg(test)]
+            Self::CombatValues { .. } => "combat values",
             Self::Ground(_) => "ground interaction",
             Self::Trade(_) => "trade",
             Self::Npc(_) => "npc interaction",
@@ -1100,26 +1111,15 @@ impl Simulation {
             }
             ToWorld::Detach { player, safe } => reply_if_present(safe, self.detach(player)),
             reattach @ ToWorld::Reattach { .. } => self.handle_reattach(reattach),
-            ToWorld::Walk { player, path } => self.queue_movement(player, Movement::Walk(path), None),
-            ToWorld::WalkFrom {
-                player,
-                player_index,
-                path,
-            } => self.queue_movement(player, Movement::Walk(path), Some(player_index)),
-            ToWorld::TurnFrom {
-                player,
-                player_index,
-                facing,
-            } => self.queue_movement(player, Movement::Turn(facing), Some(player_index)),
-            ToWorld::Teleport {
-                player,
-                player_index,
-                jump,
-            } => self.queue_movement(player, Movement::Teleport(jump), Some(player_index)),
+            message @ (ToWorld::Walk { .. }
+            | ToWorld::WalkFrom { .. }
+            | ToWorld::TurnFrom { .. }
+            | ToWorld::Teleport { .. }) => self.handle_movement_message(message),
             ToWorld::Attack(request) => self.queue_attack(request),
             ToWorld::Cast(request) => self.queue_cast(request),
             ToWorld::EquipmentChanged { player, change } => self.change_equipment(player, change),
             ToWorld::Consume(request) => self.handle_consume(request),
+            ToWorld::AddStatPoint(request) => self.handle_stat_point(request),
             ToWorld::Ground(command) => self.handle_ground(command),
             ToWorld::Trade(command) => self.handle_trade(command),
             ToWorld::Npc(request) => self.npc_command(request.player, request.player_index, request.command),
@@ -1139,6 +1139,11 @@ impl Simulation {
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
+            #[cfg(test)]
+            ToWorld::CombatValues { player, reply } => {
+                let combat = self.clients.get(&player).and_then(|client| client.combat.as_ref());
+                let _ = reply.send(combat.map(|combat| *combat.attributes()));
+            }
             ToWorld::Leave { player } => self.leave(player),
             ToWorld::FinishExit {
                 player,
@@ -1149,6 +1154,29 @@ impl Simulation {
             ToWorld::Publish(publication) => self.publication = Some(*publication),
             ToWorld::Stop => {}
         }
+    }
+
+    fn handle_movement_message(&mut self, message: ToWorld) {
+        let (player, movement, index) = match message {
+            ToWorld::Walk { player, path } => (player, Movement::Walk(path), None),
+            ToWorld::WalkFrom {
+                player,
+                player_index,
+                path,
+            } => (player, Movement::Walk(path), Some(player_index)),
+            ToWorld::TurnFrom {
+                player,
+                player_index,
+                facing,
+            } => (player, Movement::Turn(facing), Some(player_index)),
+            ToWorld::Teleport {
+                player,
+                player_index,
+                jump,
+            } => (player, Movement::Teleport(jump), Some(player_index)),
+            _ => return,
+        };
+        self.queue_movement(player, movement, index);
     }
 
     fn handle_vault_message(&mut self, message: ToWorld) {
@@ -1537,17 +1565,18 @@ impl Simulation {
                 fallen: None,
             },
         );
+        if let Some(gear) = gear {
+            self.track_gear(player, *gear);
+        }
         self.publish_presence();
         // A lost reply after a confirmed entry is a disconnect, so the session owns cleanup.
         if entered.send(Ok(player)).is_err() && !retained {
             self.world.leave(player, &mut Vec::new());
             self.movements.disconnect(player);
             self.clients.remove(&player);
+            self.gear.remove(&player);
             self.publish_presence();
             return;
-        }
-        if let Some(gear) = gear {
-            self.track_gear(player, *gear);
         }
         self.send_facts(facts, Some(player));
     }

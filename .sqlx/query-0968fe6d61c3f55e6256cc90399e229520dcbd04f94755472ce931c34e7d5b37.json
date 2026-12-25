@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT save_version, map_number, position_x, position_y, facing_direction,\n                    level, unspent_stat_points, experience, current_health, current_mana\n             FROM characters\n             WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL",
+  "query": "SELECT save_version, map_number, position_x, position_y, facing_direction,\n                    experience, current_health, current_mana,\n                    ARRAY[level, strength, agility, vitality, energy, command, unspent_stat_points] AS \"stat_points!\"\n             FROM characters\n             WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -60,28 +60,6 @@
       },
       {
         "ordinal": 5,
-        "name": "level",
-        "type_info": "Int4",
-        "origin": {
-          "Table": {
-            "table": "characters",
-            "name": "level"
-          }
-        }
-      },
-      {
-        "ordinal": 6,
-        "name": "unspent_stat_points",
-        "type_info": "Int4",
-        "origin": {
-          "Table": {
-            "table": "characters",
-            "name": "unspent_stat_points"
-          }
-        }
-      },
-      {
-        "ordinal": 7,
         "name": "experience",
         "type_info": "Int8",
         "origin": {
@@ -92,7 +70,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 6,
         "name": "current_health",
         "type_info": "Float4",
         "origin": {
@@ -103,7 +81,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 7,
         "name": "current_mana",
         "type_info": "Float4",
         "origin": {
@@ -112,6 +90,12 @@
             "name": "current_mana"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "stat_points!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -129,9 +113,8 @@
       false,
       false,
       false,
-      false,
-      false
+      null
     ]
   },
-  "hash": "4dc4ab31a16c82978e118342344cb2f6a9406e2929f2d11f2aba79a074a45974"
+  "hash": "0968fe6d61c3f55e6256cc90399e229520dcbd04f94755472ce931c34e7d5b37"
 }

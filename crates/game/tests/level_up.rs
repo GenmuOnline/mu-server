@@ -11,7 +11,7 @@ use game::experience::{ExperienceError, GrantError, MAXIMUM_EXPERIENCE, Progress
 use game::recovery::{Maxima, Pool, Vitals};
 use game::{
     ClassKey, Dice, ExperienceAnswer, ExperienceProposal, ExperienceWaiting, Fact, Kill, LevelPoints, PlayerId,
-    PointTier, ProgressionRules, Settlement, ShareMode, World, experience_to_leave,
+    PointTier, ProgressionRules, Settlement, ShareMode, Stat, StatRefusal, Stats, World, experience_to_leave,
 };
 
 // Every roll lands on the first face.
@@ -262,6 +262,25 @@ fn each_death_adds_its_own_share() {
         apply(&mut world, &reply).expect("granted");
     }
     assert_eq!(world.progress(players[0]), Some(progress(10, 7, 0)));
+}
+
+#[test]
+fn a_reloaded_stat_maximum_applies_to_the_next_point() {
+    let (mut world, players) = leveling(&["dark_knight"], 1, 0);
+    assert!(world.set_progress(players[0], progress(1, 0, 1)));
+    let stats = Stats {
+        strength: 28,
+        agility: 20,
+        vitality: 25,
+        energy: 10,
+        command: None,
+    };
+    assert!(world.set_stats(players[0], stats));
+    let mut lower = rules();
+    lower.maximum_stat_value = 28;
+    world.replace_progression_rules(lower);
+    let refused = world.add_stat_point(players[0], Stat::Strength);
+    assert_eq!(refused, Err(StatRefusal::Maximum));
 }
 
 #[test]

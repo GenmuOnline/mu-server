@@ -531,7 +531,7 @@ async fn two_deaths_are_two_charges_in_order() {
 
 #[cfg(feature = "obfuscation")]
 impl super::Presence {
-    async fn active_played_for_test(&self) -> Arc<super::Played> {
+    pub(in crate::presence) async fn active_played_for_test(&self) -> Arc<super::Played> {
         let accounts = self.0.accounts.live();
         let [account] = accounts.as_slice() else {
             panic!("expected one active account");
@@ -591,7 +591,7 @@ impl super::Presence {
         Ok([first, second])
     }
 
-    async fn rotate_token_for_test(
+    pub(in crate::presence) async fn rotate_token_for_test(
         &self,
         account: storage::AccountId,
     ) -> Result<storage::SessionToken, Box<dyn std::error::Error>> {

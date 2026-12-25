@@ -529,7 +529,15 @@ async fn happen(
     inventory: &crate::character_inventory::SharedInventory,
     (simulation, player): (&Simulation, game::PlayerId),
 ) -> Result<(), Box<dyn std::error::Error>> {
-    inventory.live.reach(2, 5);
+    inventory.live.reach(storage::StatPoints {
+        level: 2,
+        strength: 28,
+        agility: 20,
+        vitality: 25,
+        energy: 10,
+        command: 0,
+        unspent_stat_points: 5,
+    });
     match meanwhile {
         Meanwhile::LevelsUp => Ok(()),
         Meanwhile::LevelsUpAndFalls => fell(simulation, player).await,
