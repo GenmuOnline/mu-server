@@ -15,7 +15,10 @@ fn players<const N: usize>() -> [PlayerId; N] {
 }
 
 fn parties() -> Parties {
-    Parties::new(PartyRules::new(5, 130, TIMEOUT).unwrap())
+    match PartyRules::new(5, 130, TIMEOUT) {
+        Ok(rules) => Parties::new(rules),
+        Err(error) => panic!("the usual party rules must be valid: {error}"),
+    }
 }
 
 fn same_level(_: PlayerId) -> u16 {
@@ -36,8 +39,10 @@ fn accept(parties: &mut Parties, inviter: PlayerId, invitee: PlayerId) -> Result
 }
 
 fn join(parties: &mut Parties, leader: PlayerId, member: PlayerId) {
-    invite(parties, leader, member).unwrap();
-    accept(parties, leader, member).unwrap();
+    let joined = invite(parties, leader, member).and_then(|()| accept(parties, leader, member));
+    if let Err(refusal) = joined {
+        panic!("{member:?} could not join {leader:?}: {refusal}");
+    }
 }
 
 fn party_of<const N: usize>(members: [PlayerId; N]) -> Parties {
@@ -411,6 +416,40 @@ fn a_party_left_with_one_member_disbands() {
 
     assert_eq!(parties.leave(friend), Ok(Departure::Disbanded { members }));
     assert_eq!(parties.slots_of(leader), None);
+}
+
+#[test]
+fn disbanding_withdraws_the_invitation_the_party_had_sent() {
+    let [leader, friend, newcomer] = players();
+
+    for gone in [leader, friend] {
+        let mut parties = party_of([leader, friend]);
+        invite(&mut parties, leader, newcomer).unwrap();
+
+        let departure = parties.leave(gone);
+
+        assert!(matches!(departure, Ok(Departure::Disbanded { .. })));
+        for player in [leader, friend, newcomer] {
+            assert_eq!(parties.invitation_of(player), None);
+        }
+        assert_eq!(parties.pending_invitations(), 0);
+        assert_eq!(accept(&mut parties, leader, newcomer), Err(PartyRefusal::NoInvitation));
+        assert_eq!(parties.slots_of(leader), None);
+        assert_eq!(parties.slots_of(newcomer), None);
+    }
+}
+
+#[test]
+fn an_invitation_stays_open_while_the_party_goes_on() {
+    let [leader, second, third, newcomer] = players();
+    let mut parties = party_of([leader, second, third]);
+    invite(&mut parties, leader, newcomer).unwrap();
+
+    parties.leave(second).unwrap();
+
+    assert_eq!(parties.invitation_of(newcomer), Some(between(leader, newcomer)));
+    let joined = slots([Some(leader), Some(newcomer), Some(third)]);
+    assert_eq!(accept(&mut parties, leader, newcomer), Ok(Answered::Joined(joined)));
 }
 
 #[test]
