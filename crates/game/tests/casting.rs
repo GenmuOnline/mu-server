@@ -383,7 +383,9 @@ fn greater_damage(duel: &mut Duel) {
 /// The highest Energy Ball of the duelling wizard with whatever buffs run at that moment.
 fn top_energy_ball(duel: &mut Duel, millis: u64) -> Hit {
     let buffs = duel.world.buffs(duel.player).expect("in the world");
-    duel.wizardry = Some(buffs.boost(wizard_attributes()).wizardry());
+    let attributes = buffs.boost(wizard_attributes());
+    duel.attacker.damage.bonus = attributes.damage_bonus;
+    duel.wizardry = Some(attributes.wizardry());
     let mut dice = Scripted::new([(42, 3), (1, 0), (6, 5), (26, 1)]);
     let outcome = duel.cast_paced(
         (ENERGY_BALL, millis),
@@ -401,7 +403,9 @@ fn greater_damage_adds_to_a_magic_skill_after_defense_until_it_expires() {
 
     // Eleven against six defense, then the fifteen of the buff.
     assert_eq!(top_energy_ball(&mut duel, 1_000), hit_for(20));
-    duel.world.expire_buffs(duel.player, Duration::from_secs(60));
+    let early = duel.world.expire_buffs(duel.player, Duration::from_millis(59_999));
+    assert!(early.is_empty());
+    assert!(!duel.world.expire_buffs(duel.player, Duration::from_secs(60)).is_empty());
     assert_eq!(top_energy_ball(&mut duel, 60_000), hit_for(5));
 }
 
@@ -913,6 +917,17 @@ fn a_weapon_skill_scales_the_damage_after_defense() {
         (outcome.mana, outcome.ag),
         (Amount::from_units(45), Amount::from_units(8))
     );
+}
+
+#[test]
+fn a_weapon_skill_also_scales_the_damage_buff() {
+    let mut duel = swordsman(50);
+    duel.attacker.damage.bonus = 18;
+
+    let outcome = duel.cast(DEATH_STAB, &mut weapon_hit()).expect("cast");
+
+    // (106 - 6 + 18) at 235 percent.
+    assert_eq!(outcome.attack.hit, hit_for(277));
 }
 
 #[test]
