@@ -4,6 +4,7 @@ mod death;
 mod loot;
 mod progression;
 mod recovery;
+mod skills;
 
 use std::fmt;
 use std::io;
@@ -34,6 +35,8 @@ use progression::ProgressionDraft;
 pub(super) use progression::ProgressionLayer;
 use recovery::RecoveryDraft;
 pub(super) use recovery::RecoveryLayer;
+use skills::AreaDraft;
+pub(super) use skills::SkillsLayer;
 
 const EXPERIENCE: &str = "rewards.experience.monster_multiplier";
 const COMMON_CHANCE: &str = "rewards.loot.monsters.common_chance_multiplier";
@@ -54,6 +57,8 @@ pub struct GameRules {
     pub attack_speed: Option<game::AttackSpeedRules>,
     /// How far each kind of weapon reaches; absent when no layer declares it.
     pub attack_reach: Option<game::AttackReachRules>,
+    /// What bounds the target lists of area skills; absent when no layer declares `[skills.area]`.
+    pub area_skills: Option<game::skills::AreaLimits>,
     /// Absent when no layer declares `[recovery]`.
     pub recovery: Option<RecoveryRules>,
     /// Absent when no layer declares `[death]`; the world decides whether it can run without it.
@@ -116,6 +121,7 @@ struct Profile {
     monsters: Option<Table<MonsterLayer>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
+    skills: Option<Table<SkillsLayer>>,
     progression: Option<Table<ProgressionLayer>>,
 }
 
@@ -210,6 +216,7 @@ pub(super) struct GameRuleLayers {
     monsters: MonsterDraft,
     attack_speed: AttackSpeedDraft,
     attack_reach: AttackReachDraft,
+    area_skills: AreaDraft,
     progression: ProgressionDraft,
 }
 
@@ -286,6 +293,7 @@ impl GameRuleLayers {
         self.apply_progression(source, profile.progression, classes)?;
         self.apply_attack_speed(source, profile.attack_speed)?;
         self.apply_attack_reach(profile.attack_reach);
+        self.apply_skills(profile.skills);
         self.apply_monsters(source, profile.monsters)?;
         self.apply(source, profile.rewards, profile.loot, catalog)?;
         self.apply_recovery(source, profile.recovery, catalog)?;
@@ -367,6 +375,12 @@ impl GameRuleLayers {
         }
     }
 
+    pub(super) fn apply_skills(&mut self, layer: Option<Table<SkillsLayer>>) {
+        if let Some(Table(layer)) = layer {
+            self.area_skills.apply(layer);
+        }
+    }
+
     pub(super) fn apply_death(
         &mut self,
         source: &Source,
@@ -427,6 +441,7 @@ impl GameRuleLayers {
             monster_lifecycle,
             attack_speed: self.attack_speed.resolve(profile)?,
             attack_reach: self.attack_reach.resolve(profile)?,
+            area_skills: self.area_skills.resolve(profile)?,
             recovery: self.recovery.resolve(profile)?,
             death: self.death.resolve(profile)?,
             progression: self.progression.resolve(profile, classes)?,

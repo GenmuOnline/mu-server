@@ -218,6 +218,11 @@ pub(super) fn attack_rules() -> AttackRules {
             bow: tenths(60),
         },
         skills: Default::default(),
+        area_skills: game::skills::AreaLimits {
+            window: ms(8000),
+            lists_per_cast: 5,
+            targets_per_list: 5,
+        },
     }
 }
 

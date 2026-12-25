@@ -183,6 +183,7 @@ fn addressee(fact: &Fact) -> Option<PlayerId> {
         | Fact::ExperienceGained { to, .. }
         | Fact::LeveledUp { to, .. }
         | Fact::SkillCast { to, .. }
+        | Fact::AreaSkillCast { to, .. }
         | Fact::AttackResult { to, .. } => Some(*to),
         Fact::WalkRefused { player, .. } => Some(*player),
         Fact::MonsterKilled(_) | Fact::MonsterStrike { .. } | Fact::ExperienceExpired(_) => None,

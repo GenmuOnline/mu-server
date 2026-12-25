@@ -208,8 +208,8 @@ async fn row_of(pool: &PgPool, key: &str, position: i16) -> String {
 
 #[sqlx::test]
 async fn an_unknown_saved_skill_stops_the_start(pool: PgPool) {
-    let error = refused_start(&pool, "unknown-saved-skill", "nova", 0).await;
-    let row = row_of(&pool, "nova", 0).await;
+    let error = refused_start(&pool, "unknown-saved-skill", "no_such_skill", 0).await;
+    let row = row_of(&pool, "no_such_skill", 0).await;
     assert!(error.contains("character_skills") && error.contains(&row), "{error}");
 }
 
@@ -241,14 +241,14 @@ async fn a_saved_skill_that_only_equipment_gives_now_is_kept_and_listed(pool: Pg
 async fn an_unknown_skill_saved_after_the_start_is_hidden_and_keeps_its_row(pool: PgPool) {
     let (_running, mut player) = created(&pool, "late-unknown-skill", DARK_WIZARD).await;
     // Another world with a newer catalog taught it while this one runs.
-    save_skill(&pool, "nova", 1, 0).await;
+    save_skill(&pool, "no_such_skill", 1, 0).await;
 
     let entry = enter(&mut player, "Tester").await;
 
     assert_eq!(entry.list.as_bytes(), ENERGY_BALL_LIST);
     assert_eq!(
         saved_skills(&pool).await,
-        [(0, "energy_ball".to_owned()), (1, "nova".to_owned())]
+        [(0, "energy_ball".to_owned()), (1, "no_such_skill".to_owned())]
     );
 }
 
@@ -486,20 +486,37 @@ pub(crate) fn items_without_the_scroll() -> String {
 }
 
 // No item of season 1 gives these yet: the weapons and the orb of the client table are not in the catalog.
-const WAITING_FOR_THEIR_ITEM: [&str; 14] = [
+const WAITING_FOR_THEIR_ITEM: [&str; 31] = [
+    "aqua_beam",
+    "cometfall",
     "cyclone",
     "death_stab",
+    "decay",
     "defense",
+    "electric_spike",
+    "evil_spirit",
     "falling_slash",
+    "fire_slash",
+    "flame",
     "greater_damage",
     "greater_defense",
     "greater_fortitude",
     "heal",
+    "hellfire",
+    "ice_arrow",
+    "ice_storm",
     "increase_critical_damage",
+    "inferno",
     "lunge",
+    "nova",
+    "penetration",
+    "power_slash",
+    "rageful_blow",
     "slash",
     "soul_barrier",
     "teleport",
+    "twister",
+    "twisting_slash",
     "uppercut",
 ];
 

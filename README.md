@@ -215,6 +215,15 @@ An abrupt process kill skips cleanup. On restart the new owner waits for the pre
 
 Check each class for `[class.combat]` and supply `[attack_speed]` and `[attack_reach]` in the generation or gameplay profile. Use the [Season 1 profile](generations/season-1/profiles/repack-1.02i.toml) as a reference for recovery and death rules. Adapt potion keys and respawn maps to your catalog.
 
+The Season 1 profile sets three limits for skills that accept target lists. Each world can override individual limits. Supply all three positive values across the configuration layers or omit all three to disable lists. A repeated monster uses one entry for each hit attempt. These limits apply in the combat model. Live sessions currently ignore area announcements and target lists.
+
+```toml
+[skills.area]
+window_milliseconds = 8000
+lists_per_cast = 5
+targets_per_list = 5
+```
+
 The world also requires all monster rules, even in a generation with no monsters. The bundled `generation.toml` uses these values.
 
 ```toml

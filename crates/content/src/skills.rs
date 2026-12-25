@@ -95,6 +95,21 @@ enum TargetRecord {
     Listed {
         radius: u8,
     },
+    Around {
+        radius: u8,
+    },
+    EnemyThenListed {
+        radius: u8,
+    },
+}
+
+impl TargetRecord {
+    fn radius(self) -> Option<u8> {
+        match self {
+            Self::Listed { radius } | Self::Around { radius } | Self::EnemyThenListed { radius } => Some(radius),
+            Self::Enemy {} | Self::Ally {} | Self::Caster {} | Self::Cell {} => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -175,6 +190,11 @@ struct TermsRecord {
 enum ElementRecord {
     Fire,
     Wind,
+    Earth,
+    Water,
+    Lightning,
+    Ice,
+    Poison,
 }
 
 // A generation without the file has no skills.
@@ -209,6 +229,10 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
         }
         if skill.range > MOST_RANGE {
             return Err(source.wrong(key, format!("range must not exceed {MOST_RANGE} cells")));
+        }
+        let radius = record.target.radius();
+        if radius.is_some_and(|radius| !(1..=MOST_RANGE).contains(&radius)) {
+            return Err(source.wrong(key, format!("radius must be between 1 and {MOST_RANGE} cells")));
         }
         catalog
             .insert(skill)
@@ -413,6 +437,8 @@ impl From<TargetRecord> for SkillTarget {
             TargetRecord::Caster {} => Self::Caster,
             TargetRecord::Cell {} => Self::Cell,
             TargetRecord::Listed { radius } => Self::Listed { radius },
+            TargetRecord::Around { radius } => Self::Around { radius },
+            TargetRecord::EnemyThenListed { radius } => Self::EnemyThenListed { radius },
         }
     }
 }
@@ -422,6 +448,11 @@ impl From<ElementRecord> for Element {
         match value {
             ElementRecord::Fire => Self::Fire,
             ElementRecord::Wind => Self::Wind,
+            ElementRecord::Earth => Self::Earth,
+            ElementRecord::Water => Self::Water,
+            ElementRecord::Lightning => Self::Lightning,
+            ElementRecord::Ice => Self::Ice,
+            ElementRecord::Poison => Self::Poison,
         }
     }
 }

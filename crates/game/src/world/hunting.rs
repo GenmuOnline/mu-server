@@ -99,6 +99,7 @@ impl World {
         if let Some(player) = self.player_mut(player) {
             player.fallen = fallen;
             if fallen {
+                player.area = None;
                 player.buffs = Buffs::default();
             }
         }

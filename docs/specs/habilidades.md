@@ -409,7 +409,7 @@ Después el ítem se destruye y la habilidad se guarda en la misma transacción.
 
 ### Usar
 
-La traen las tareas 22 a 25. Cambian de dónde leen los números, no lo que hacen: quién puede lanzarla, qué se cobra, cuándo y qué recibe cada blanco siguen siendo reglas de Rust. Sin maná o sin AG no hay efecto ni cobro. Un arma sin durabilidad conserva su habilidad y aporta 0 de daño, como en el original. Un arco sin flechas también sigue al original: el uso se cobra y no hace daño (`mu-server-repack-research-102i` `7253ea15`, `gameserver/ghidra/out/all/00456687.c:56–88`, `00457b30.c:13–32`). La rama de la tarea 23 todavía lo rechaza sin cobrar.
+La traen las tareas 22 a 25. Cambian de dónde leen los números, no lo que hacen: quién puede lanzarla, qué se cobra, cuándo y qué recibe cada blanco siguen siendo reglas de Rust. Sin maná o sin AG no hay efecto ni cobro. Un arma sin durabilidad conserva su habilidad y aporta 0 de daño, como en el original. Un arco sin flechas también sigue al original: el uso se cobra y no hace daño (`mu-server-repack-research-102i` `7253ea15`, `gameserver/ghidra/out/all/00456687.c:56–88`, `00457b30.c:13–32`). El modelo de combate de la tarea 23 cobra el uso con el carcaj vacío y rechaza sin costo el intento de disparar sin arco ni ballesta. Falta que la sesión le pase el estado del arma y la munición.
 
 ## En la base
 

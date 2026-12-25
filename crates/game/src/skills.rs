@@ -5,6 +5,7 @@ mod learning;
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU16;
+use std::time::Duration;
 
 use thiserror::Error;
 
@@ -45,6 +46,16 @@ pub enum SkillTarget {
     Caster,
     /// The one cell the client names.
     Cell,
+    /// Every enemy around the announced cell, chosen by the server.
+    Around {
+        /// How far from the announced cell each one may be.
+        radius: u8,
+    },
+    /// The one enemy the client names, and then those it lists around it.
+    EnemyThenListed {
+        /// How far from that enemy a listed one may be.
+        radius: u8,
+    },
     /// The enemies the client lists.
     Listed {
         /// How far from the announced cell each one may be.
@@ -59,6 +70,16 @@ pub enum Element {
     Fire,
     /// Wind.
     Wind,
+    /// Earth.
+    Earth,
+    /// Water.
+    Water,
+    /// Lightning.
+    Lightning,
+    /// Ice.
+    Ice,
+    /// Poison.
+    Poison,
 }
 
 /// What a skill hits with.
@@ -99,6 +120,17 @@ pub enum SkillAction {
         /// Farthest it jumps, in cells on each axis.
         reach: u8,
     },
+}
+
+/// What bounds the lists of targets that follow one announcement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AreaLimits {
+    /// How long after the announcement a list still counts.
+    pub window: Duration,
+    /// Lists that count for one announcement.
+    pub lists_per_cast: u8,
+    /// Entries read from one list.
+    pub targets_per_list: u8,
 }
 
 /// Final values a character needs to learn a skill; an item's are coefficients instead.

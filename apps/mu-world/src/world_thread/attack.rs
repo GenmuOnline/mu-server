@@ -12,7 +12,7 @@ use game::{
 
 use game::durability::Stroke;
 use game::recovery::Vitals;
-use game::skills::SkillCatalog;
+use game::skills::{AreaLimits, SkillCatalog};
 
 use super::EquipmentChange;
 use crate::combat::PlayerCombat;
@@ -26,6 +26,7 @@ pub(crate) struct AttackRules {
     pub speed: AttackSpeedRules,
     pub reach: AttackReachRules,
     pub skills: Arc<SkillCatalog>,
+    pub area_skills: AreaLimits,
 }
 
 /// A basic attack as the session sends it, naming the target by its object number.

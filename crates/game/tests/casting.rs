@@ -7,20 +7,21 @@ use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
+use game::ammunition::NoAmmunition;
 use game::durability::Stroke;
 use game::inventory::equipment::EquipmentItem;
 use game::items::{ClassRequirement, Requirements};
 use game::items::{ClientItem, ItemDefinition, ItemInstance, ItemKey, ItemSkill, OptionKind};
 use game::recovery::{Amount, Shortage, Vitals};
 use game::skills::{
-    ClientSkill, Quantity, Restored, SkillAction, SkillBook, SkillCatalog, SkillDamage, SkillKey, SkillKind,
-    SkillPlace, SkillRequirements, SkillTarget, Terms, worn_skills,
+    AreaLimits, ClientSkill, Quantity, Restored, SkillAction, SkillBook, SkillCatalog, SkillDamage, SkillKey,
+    SkillKind, SkillPlace, SkillRequirements, SkillTarget, Terms, worn_skills,
 };
 use game::{
-    Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal, Caster, Cell, ClassKey,
-    CombatAttributes, CountedHands, DamageRange, Dice, Direction, Fact, Halving, Hit, MapNumber, MapRules, MonsterKind,
-    MonsterTarget, Pace, PhysicalDamage, PlayerId, Raise, ShareMode, Spawn, SpawnFacing, Spellcasting, Substitutions,
-    Support, SupportCast, SwingPace, Terrain, WeaponReach, Wizardry, World,
+    AreaCast, Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal, Caster, Cell,
+    ClassKey, CombatAttributes, CountedHands, DamageRange, Dice, Direction, Fact, Halving, Hit, MapNumber, MapRules,
+    MonsterKind, MonsterTarget, Pace, PhysicalDamage, PlayerId, Raise, ShareMode, Spawn, SpawnFacing, Spellcasting,
+    Substitutions, Support, SupportCast, SwingPace, Terrain, WeaponReach, Wizardry, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -35,6 +36,11 @@ const DEFENSE: u8 = 18;
 const HEAL: u8 = 26;
 const RAGEFUL_BLOW: u8 = 42;
 const BOW_SHOT: u8 = 24;
+const AREA_LIMITS: AreaLimits = AreaLimits {
+    window: Duration::from_millis(8000),
+    lists_per_cast: 5,
+    targets_per_list: 5,
+};
 
 /// Rolls in order, each with the number of sides the game is expected to ask for.
 struct Scripted(VecDeque<(u32, u32)>);
@@ -144,7 +150,7 @@ fn catalog() -> SkillCatalog {
             TWISTING_SLASH,
             0,
             [10, 10],
-            SkillTarget::Listed { radius: 4 },
+            SkillTarget::Around { radius: 4 },
         ),
         weapon_skill("falling_slash", FALLING_SLASH, 200, [10, 30], [9, 0]),
         weapon_skill("death_stab", DEATH_STAB, 230, [10, 10], [15, 12]),
@@ -532,6 +538,8 @@ impl Duel {
             vitals: self.vitals,
             book: &self.book,
             skills: &skills,
+            limits: AREA_LIMITS,
+            shot: Ok(None),
         };
         let key = skill_key(skill);
         let cast = Cast {
@@ -717,7 +725,10 @@ fn an_area_skill_cannot_be_cast_on_one_target() {
 #[test]
 fn a_bow_skill_is_never_struck_with_the_hands() {
     let mut duel = Duel::beside();
-    assert_eq!(duel.refused(BOW_SHOT, Pace::OnTime), CastRefusal::NotTargeted);
+    assert_eq!(
+        duel.refused(BOW_SHOT, Pace::OnTime),
+        CastRefusal::NoAmmunition(NoAmmunition)
+    );
 }
 
 #[test]
@@ -732,6 +743,41 @@ fn an_accepted_cast_ends_the_shield_defense() {
     guard(&mut duel);
 
     duel.cast(ENERGY_BALL, &mut magic_hit(6, 0)).expect("cast");
+
+    assert_eq!(taken_of_ten(&duel), 10);
+}
+
+#[test]
+fn an_announced_area_skill_ends_the_shield_defense() {
+    let mut duel = Duel::beside();
+    guard(&mut duel);
+    let skills = catalog();
+    let caster = Caster {
+        attacker: &duel.attacker,
+        wizardry: duel.wizardry,
+        energy: duel.energy,
+        vitals: duel.vitals,
+        book: &duel.book,
+        skills: &skills,
+        limits: AREA_LIMITS,
+        shot: Ok(None),
+    };
+    let key = skill_key(TWISTING_SLASH);
+    let cast = AreaCast {
+        player: duel.player,
+        skill: &key,
+        cell: cell(100, 100),
+        heading: 0,
+        now: Duration::ZERO,
+    };
+    let judges = AttackJudges {
+        dice: &mut Scripted::new([(42, 2)]),
+        pace: &mut Verdict(Pace::OnTime),
+    };
+
+    duel.world
+        .cast_area(cast, &caster, judges, &mut Vec::new())
+        .expect("announced");
 
     assert_eq!(taken_of_ten(&duel), 10);
 }

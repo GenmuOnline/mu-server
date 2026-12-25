@@ -211,7 +211,9 @@ Un pull request por rama. Cada una escribe sus habilidades en el formato nuevo y
 | 25, invocaciones | El maná y la energía del cliente. `summons` por clave de monstruo y no por número de especie |
 | 25, teletransporte | 88 de energía, sin nivel. El efecto, con la forma común |
 
-La rama de la 22 ya escribe en el formato nuevo `falling_slash`, `lunge`, `uppercut`, `cyclone`, `slash` y `death_stab`, este sin daño base, con su porcentaje en la [forma común](../habilidades.md#cantidades). Ningún ítem del catálogo las da todavía, así que el arranque avisa por las seis. Como un lanzamiento todavía no gasta flechas, `bow` con `enemy` es un error al cargar. Eso no cierra la tarea 22: siguen pendientes las seis habilidades y los efectos de [más arriba](#las-ramas-en-curso), y las ramas 23 a 25.
+La rama de la 22 ya escribe en el formato nuevo `falling_slash`, `lunge`, `uppercut`, `cyclone`, `slash` y `death_stab`, este sin daño base, con su porcentaje en la [forma común](../habilidades.md#cantidades). Ningún ítem del catálogo las da todavía, así que el arranque avisa por las seis. El catálogo todavía rechaza `bow` con `enemy`. Siguen pendientes las seis habilidades y los efectos de [más arriba](#las-ramas-en-curso).
+
+La rama de la 23 agrega 17 habilidades de área a las 17 anteriores, entre ellas Triple Shot, que ya usaba `listed`. Con las correcciones de la tabla quedan siete habilidades de tipo `around` y dos de tipo `enemy_then_listed`. Los seis radios elegidos figuran con ¹ en la [tabla de habilidades](../habilidades.md#la-tabla-de-habilidades). Ninguna de las 17 nuevas tiene un ítem o una clase que la otorgue. El arranque avisa por 31 de las 34. Falta conectar los anuncios y las listas con la sesión.
 
 La rama de la 24 escribe en el formato nuevo sus [siete habilidades de soporte](../habilidades.md#lo-que-trae-la-tarea-24), con las correcciones de la tabla. Fire Ball ya venía de `main`. Trae los datos y las reglas del mundo, no la sesión ni la red, así que no cierra la tarea 24. Ningún ítem las da, y el arranque avisa por las siete además de las seis de la 22.
 

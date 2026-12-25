@@ -190,3 +190,175 @@ requires = { energy = 102, command = 300 }
 cost = { mana = 50, ag = 50 }
 target = { kind = "self" }
 effects = [{ kind = "raise_left_hand_damage", percent = 150, seconds = 60 }]
+
+# We chose the radii for Triple Shot, Evil Spirit, Aqua Beam, Ice Arrow, Penetration and Fire Slash.
+
+[skills.flame]
+client = { number = 5 }
+classes = ["dark_wizard", "magic_gladiator"]
+requires = { energy = 160 }
+cost = { mana = 50 }
+range = 6
+target = { kind = "listed", radius = 2 }
+damage = { school = "magic", base = 25, element = "fire" }
+
+[skills.twister]
+client = { number = 8 }
+classes = ["dark_wizard", "magic_gladiator"]
+requires = { energy = 180 }
+cost = { mana = 60 }
+range = 6
+target = { kind = "listed", radius = 2 }
+damage = { school = "magic", base = 35, element = "wind" }
+
+[skills.evil_spirit]
+client = { number = 9 }
+classes = ["dark_wizard", "magic_gladiator"]
+requires = { energy = 220 }
+cost = { mana = 90 }
+range = 6
+target = { kind = "listed", radius = 8 }
+damage = { school = "magic", base = 45 }
+
+[skills.hellfire]
+client = { number = 10 }
+classes = ["dark_wizard", "magic_gladiator"]
+requires = { energy = 260 }
+cost = { mana = 160 }
+target = { kind = "listed", radius = 3 }
+damage = { school = "magic", base = 120, element = "fire" }
+
+[skills.aqua_beam]
+client = { number = 12 }
+classes = ["dark_wizard", "magic_gladiator"]
+requires = { energy = 345 }
+cost = { mana = 140 }
+range = 6
+target = { kind = "listed", radius = 8 }
+damage = { school = "magic", base = 80, element = "water" }
+
+[skills.cometfall]
+client = { number = 13 }
+classes = ["dark_wizard", "magic_gladiator"]
+requires = { energy = 500 }
+cost = { mana = 150 }
+range = 3
+target = { kind = "enemy_then_listed", radius = 2 }
+damage = { school = "magic", base = 70, element = "lightning" }
+
+[skills.inferno]
+client = { number = 14 }
+classes = ["dark_wizard", "magic_gladiator"]
+requires = { energy = 724 }
+cost = { mana = 200 }
+target = { kind = "listed", radius = 3 }
+damage = { school = "magic", base = 100, element = "fire" }
+
+[skills.decay]
+client = { number = 38 }
+classes = ["soul_master"]
+requires = { energy = 953 }
+cost = { mana = 110, ag = 7 }
+range = 6
+target = { kind = "around", radius = 4 }
+damage = { school = "magic", base = 95, element = "poison" }
+
+[skills.ice_storm]
+client = { number = 39 }
+classes = ["soul_master"]
+requires = { energy = 849 }
+cost = { mana = 100, ag = 5 }
+range = 6
+target = { kind = "around", radius = 4 }
+damage = { school = "magic", base = 80, element = "ice" }
+
+# The client table gives no damage; 250 is one of the two repack values.
+[skills.nova]
+client = { number = 40 }
+classes = ["soul_master"]
+requires = { energy = 1052 }
+cost = { mana = 180, ag = 45 }
+range = 6
+target = { kind = "around", radius = 10 }
+damage = { school = "magic", base = 250, element = "fire" }
+
+[skills.twisting_slash]
+client = { number = 41 }
+classes = ["dark_knight", "magic_gladiator"]
+requires = { level = 80 }
+cost = { mana = 10, ag = 10 }
+range = 2
+target = { kind = "around", radius = 4 }
+
+[skills.twisting_slash.damage]
+school = "weapon"
+percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { energy_divisor = 30 } } }
+element = "wind"
+
+[skills.rageful_blow]
+client = { number = 42 }
+classes = ["blade_knight"]
+requires = { level = 170 }
+cost = { mana = 25, ag = 20 }
+range = 3
+target = { kind = "around", radius = 4 }
+
+[skills.rageful_blow.damage]
+school = "weapon"
+percent = { base = 240, energy_divisor = 10 }
+element = "earth"
+
+[skills.ice_arrow]
+client = { number = 51 }
+classes = ["muse_elf"]
+requires = { agility = 646 }
+cost = { mana = 10, ag = 12 }
+range = 8
+target = { kind = "enemy_then_listed", radius = 10 }
+damage = { school = "bow", percent = 200, element = "ice" }
+
+[skills.penetration]
+client = { number = 52 }
+classes = ["fairy_elf"]
+requires = { level = 130 }
+cost = { mana = 7, ag = 9 }
+range = 6
+target = { kind = "listed", radius = 8 }
+damage = { school = "bow", percent = 250, element = "wind" }
+
+[skills.fire_slash]
+client = { number = 55 }
+classes = ["magic_gladiator"]
+requires = { strength = 596 }
+cost = { mana = 15, ag = 20 }
+range = 2
+target = { kind = "listed", radius = 4 }
+
+[skills.fire_slash.damage]
+school = "weapon"
+percent = { base = 230, energy_divisor = 30 }
+element = "poison"
+
+# A skill a weapon gives is never learned, so it asks for nothing.
+[skills.power_slash]
+client = { number = 56 }
+classes = ["magic_gladiator"]
+cost = { mana = 15 }
+range = 5
+target = { kind = "around", radius = 5 }
+
+[skills.power_slash.damage]
+school = "weapon"
+percent = { base = 230, energy_divisor = 30 }
+
+[skills.electric_spike]
+client = { number = 65 }
+classes = ["dark_lord"]
+requires = { energy = 126, command = 340 }
+cost = { ag = 100 }
+range = 10
+target = { kind = "around", radius = 4 }
+
+[skills.electric_spike.damage]
+school = "weapon"
+percent = { base = 230, energy_divisor = 30 }

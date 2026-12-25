@@ -201,8 +201,11 @@ fn a_class_cannot_start_with_a_skill_it_cannot_hold() {
 
 #[test]
 fn a_class_cannot_start_with_a_missing_skill() {
-    let error = error_after("classes.toml", |text| text.replace("\"energy_ball\"", "\"nova\"")).unwrap();
-    assert!(error.contains("unknown skill \"nova\""), "{error}");
+    let error = error_after("classes.toml", |text| {
+        text.replace("\"energy_ball\"", "\"no_such_skill\"")
+    })
+    .unwrap();
+    assert!(error.contains("unknown skill \"no_such_skill\""), "{error}");
 }
 
 #[test]
@@ -469,9 +472,12 @@ fn the_classes_of_every_teaching_item_are_among_those_of_its_skill() {
 
 #[test]
 fn an_item_cannot_give_a_missing_skill() {
-    let error = error_after("items.toml", |text| text.replace("\"triple_shot\"", "\"nova\"")).unwrap();
+    let error = error_after("items.toml", |text| {
+        text.replace("\"triple_shot\"", "\"no_such_skill\"")
+    })
+    .unwrap();
     assert!(
-        error.contains("items.toml:") && error.contains("unknown skill \"nova\""),
+        error.contains("items.toml:") && error.contains("unknown skill \"no_such_skill\""),
         "{error}"
     );
 }
@@ -794,8 +800,8 @@ fn a_class_change_that_changes_nothing_is_rejected_with_its_line() {
 fn a_bow_skill_cannot_take_a_single_target() {
     let error = error_after("skills.toml", |text| {
         text.replace(
-            "target = { kind = \"listed\", radius = 8 }",
-            "target = { kind = \"enemy\" }",
+            "target = { kind = \"listed\", radius = 8 }\ndamage = { school = \"bow\", percent = 100 }",
+            "target = { kind = \"enemy\" }\ndamage = { school = \"bow\", percent = 100 }",
         )
     })
     .unwrap();
@@ -1195,4 +1201,218 @@ fn a_common_number_that_every_class_replaces_is_not_checked() {
     let outcome = error_with_guard(&format!("percent = {percent}, seconds = 4")).unwrap();
 
     assert_eq!(outcome, "the generation loaded");
+}
+
+/// Key, client number, mana, AG, range and whom it reaches.
+type AreaRow = (&'static str, u8, [u16; 3], SkillTarget);
+
+const fn listed(radius: u8) -> SkillTarget {
+    SkillTarget::Listed { radius }
+}
+
+const fn around(radius: u8) -> SkillTarget {
+    SkillTarget::Around { radius }
+}
+
+const fn enemy_then_listed(radius: u8) -> SkillTarget {
+    SkillTarget::EnemyThenListed { radius }
+}
+
+const AREA_SKILLS: [AreaRow; 17] = [
+    ("flame", 5, [50, 0, 6], listed(2)),
+    ("twister", 8, [60, 0, 6], listed(2)),
+    ("evil_spirit", 9, [90, 0, 6], listed(8)),
+    ("hellfire", 10, [160, 0, 0], listed(3)),
+    ("aqua_beam", 12, [140, 0, 6], listed(8)),
+    ("cometfall", 13, [150, 0, 3], enemy_then_listed(2)),
+    ("inferno", 14, [200, 0, 0], listed(3)),
+    ("decay", 38, [110, 7, 6], around(4)),
+    ("ice_storm", 39, [100, 5, 6], around(4)),
+    ("nova", 40, [180, 45, 6], around(10)),
+    ("twisting_slash", 41, [10, 10, 2], around(4)),
+    ("rageful_blow", 42, [25, 20, 3], around(4)),
+    ("ice_arrow", 51, [10, 12, 8], enemy_then_listed(10)),
+    ("penetration", 52, [7, 9, 6], listed(8)),
+    ("fire_slash", 55, [15, 20, 2], listed(4)),
+    ("power_slash", 56, [15, 0, 5], around(5)),
+    ("electric_spike", 65, [0, 100, 10], around(4)),
+];
+
+#[test]
+fn every_area_skill_has_the_numbers_and_reach_of_the_table() {
+    let season = season().unwrap();
+    for (key, number, costs, target) in AREA_SKILLS {
+        let skill = season.skills().get(key).expect(key);
+        assert_eq!(
+            (skill.client.number, [skill.mana, skill.ag, u16::from(skill.range)]),
+            (number, costs),
+            "{key}"
+        );
+        assert_eq!(skill.target, target, "{key}");
+    }
+}
+
+#[test]
+fn every_area_skill_admits_the_classes_of_the_table() {
+    let season = season().unwrap();
+    let wizards: &[(&str, bool)] = &[("dark_wizard", false), ("magic_gladiator", false)];
+    let soul_master: &[(&str, bool)] = &[("dark_wizard", true)];
+    let gladiator: &[(&str, bool)] = &[("magic_gladiator", false)];
+    for (key, expected) in [
+        ("flame", wizards),
+        ("twister", wizards),
+        ("evil_spirit", wizards),
+        ("hellfire", wizards),
+        ("aqua_beam", wizards),
+        ("cometfall", wizards),
+        ("inferno", wizards),
+        ("decay", soul_master),
+        ("ice_storm", soul_master),
+        ("nova", soul_master),
+        ("twisting_slash", &[("dark_knight", false), ("magic_gladiator", false)]),
+        ("rageful_blow", &[("dark_knight", true)]),
+        ("ice_arrow", &[("fairy_elf", true)]),
+        ("penetration", &[("fairy_elf", false)]),
+        ("fire_slash", gladiator),
+        ("power_slash", gladiator),
+        ("electric_spike", &[("dark_lord", false)]),
+    ] {
+        let classes: Vec<(&str, bool)> = season
+            .skills()
+            .get(key)
+            .expect(key)
+            .classes
+            .iter()
+            .map(|class| (class.key.0.as_str(), class.promoted))
+            .collect();
+        assert_eq!(classes, expected, "{key}");
+    }
+}
+
+#[test]
+fn the_area_skills_ask_for_their_nominal_requirements() {
+    let season = season().unwrap();
+    // Level, strength, agility, energy and command.
+    for (key, [level, strength, agility, energy, command]) in [
+        ("flame", [0, 0, 0, 160, 0]),
+        ("twister", [0, 0, 0, 180, 0]),
+        ("evil_spirit", [0, 0, 0, 220, 0]),
+        ("hellfire", [0, 0, 0, 260, 0]),
+        ("aqua_beam", [0, 0, 0, 345, 0]),
+        ("cometfall", [0, 0, 0, 500, 0]),
+        ("inferno", [0, 0, 0, 724, 0]),
+        ("decay", [0, 0, 0, 953, 0]),
+        ("ice_storm", [0, 0, 0, 849, 0]),
+        ("nova", [0, 0, 0, 1052, 0]),
+        ("twisting_slash", [80, 0, 0, 0, 0]),
+        ("rageful_blow", [170, 0, 0, 0, 0]),
+        ("ice_arrow", [0, 0, 646, 0, 0]),
+        ("penetration", [130, 0, 0, 0, 0]),
+        ("fire_slash", [0, 596, 0, 0, 0]),
+        ("power_slash", [0, 0, 0, 0, 0]),
+        ("electric_spike", [0, 0, 0, 126, 340]),
+    ] {
+        let expected = SkillRequirements {
+            level,
+            strength,
+            agility,
+            energy,
+            command,
+        };
+        assert_eq!(season.skills().get(key).expect(key).requires, expected, "{key}");
+    }
+}
+
+#[test]
+fn the_area_magic_skills_have_their_damage_and_element() {
+    let season = season().unwrap();
+    for (key, base, element) in [
+        ("flame", 25, Some(Element::Fire)),
+        ("twister", 35, Some(Element::Wind)),
+        ("evil_spirit", 45, None),
+        ("hellfire", 120, Some(Element::Fire)),
+        ("aqua_beam", 80, Some(Element::Water)),
+        ("cometfall", 70, Some(Element::Lightning)),
+        ("inferno", 100, Some(Element::Fire)),
+        ("decay", 95, Some(Element::Poison)),
+        ("ice_storm", 80, Some(Element::Ice)),
+        ("nova", 250, Some(Element::Fire)),
+    ] {
+        assert_eq!(
+            season.skills().get(key).expect(key).action,
+            SkillAction::Damage(SkillDamage::Magic { base, element }),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn the_area_weapon_skills_have_their_published_percentages_and_element() {
+    let season = season().unwrap();
+    // Percentage with 300 energy of a knight or lord, then of a gladiator.
+    for (key, percentages, element) in [
+        ("twisting_slash", [230, 210], Some(Element::Wind)),
+        ("rageful_blow", [270, 270], Some(Element::Earth)),
+        ("fire_slash", [240, 240], Some(Element::Poison)),
+        ("power_slash", [240, 240], None),
+        ("electric_spike", [240, 240], None),
+    ] {
+        let skill = season.skills().get(key).expect(key);
+        let SkillAction::Damage(SkillDamage::Weapon {
+            percent,
+            element: found,
+        }) = &skill.action
+        else {
+            panic!("{key} does not hit with the weapon");
+        };
+        let at = |class: &str| percent.of(&ClassKey(class.to_owned()), 300);
+        assert_eq!([at("dark_knight"), at("magic_gladiator")], percentages, "{key}");
+        assert_eq!(*found, element, "{key}");
+    }
+}
+
+#[test]
+fn only_the_bow_skills_hit_with_a_bow() {
+    let season = season().unwrap();
+    let shooting: Vec<(&str, u16, Option<Element>)> = season
+        .skills()
+        .kinds()
+        .filter_map(|skill| match skill.action {
+            SkillAction::Damage(SkillDamage::Bow { percent, element }) => {
+                Some((skill.key.0.as_str(), percent, element))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        shooting,
+        [
+            ("ice_arrow", 200, Some(Element::Ice)),
+            ("penetration", 250, Some(Element::Wind)),
+            ("triple_shot", 100, None),
+        ]
+    );
+}
+
+#[test]
+fn nobody_of_a_base_class_holds_an_area_skill_of_the_evolved_one() {
+    let season = season().unwrap();
+    for (key, class) in [
+        ("decay", "dark_wizard"),
+        ("ice_storm", "dark_wizard"),
+        ("nova", "dark_wizard"),
+        ("rageful_blow", "dark_knight"),
+        ("ice_arrow", "fairy_elf"),
+    ] {
+        let skill = season.skills().get(key).expect(key);
+        assert!(!skill.allows(&ClassKey(class.to_owned())), "{key}");
+    }
+}
+
+#[test]
+fn an_area_skill_whose_radius_reaches_nothing_or_too_far_is_rejected_with_its_line() {
+    for radius in ["radius = 0 }", "radius = 26 }"] {
+        let error = error_after("skills.toml", move |text| text.replacen("radius = 4 }", radius, 1)).unwrap();
+        assert!(error.contains("skills.toml:") && error.contains("radius"), "{error}");
+    }
 }

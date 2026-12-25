@@ -71,7 +71,9 @@ pub(crate) fn packets(
         | Fact::MonsterWalking { .. }
         | Fact::NpcRangeLost { .. }
         | Fact::ExperienceExpired(_)
-        | Fact::LeveledUp { .. } => Vec::new(),
+        | Fact::LeveledUp { .. }
+        // Area casting is not wired yet, so there is nothing to show.
+        | Fact::AreaSkillCast { .. } => Vec::new(),
         Fact::ExperienceGained { .. } => experience_packets(&fact),
         Fact::SkillCast { .. } => skills::skill_shown(&fact, skills, appearance),
         Fact::Attacked { .. }

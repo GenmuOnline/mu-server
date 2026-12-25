@@ -170,6 +170,33 @@ async fn entering_gives_the_character_and_an_empty_inventory(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn an_area_skill_that_cannot_be_cast_yet_leaves_the_connection_open(pool: PgPool) {
+    let (_running, mut player) = one_player(&pool, "area-skill-unwired", OPEN_CELL, false).await;
+    player.enter("Knight", OPEN_CELL).await;
+    let announcement = [41, 178, 117, 0, 0, 0, 0xff, 0xff, 0];
+    player
+        .client
+        .send(Packet::encrypted_short(0x1e, &announcement).unwrap())
+        .await;
+    let list = [9, 178, 117, 1, 0];
+    player.client.send(Packet::encrypted_short(0x10, &list).unwrap()).await;
+
+    player.client.send(Packet::encrypted_short(0xa0, &[]).unwrap()).await;
+
+    assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 4, 0xa0, 0]);
+    // Triple Shot lists, of as many targets as the client puts in one.
+    for targets in 1..=5 {
+        let mut list = vec![24, 178, 117, 1, targets];
+        list.extend((1..=targets).flat_map(|key| [0, key, 0]));
+        player.client.send(Packet::encrypted_short(0x10, &list).unwrap()).await;
+
+        player.client.send(Packet::encrypted_short(0xa0, &[]).unwrap()).await;
+
+        assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 4, 0xa0, 0]);
+    }
+}
+
+#[sqlx::test]
 async fn another_accounts_character_cannot_be_entered(pool: PgPool) {
     seed(&pool, "Other", "Forbidden", OPEN_CELL).await;
     let (_running, mut player) = one_player(&pool, "enter-other-character", OPEN_CELL, false).await;
