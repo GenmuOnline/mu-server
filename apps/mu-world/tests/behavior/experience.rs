@@ -240,7 +240,7 @@ async fn seed_skill_hunt(pool: &PgPool) {
 }
 
 /// The current mana of each mana packet, in the order they arrived.
-fn mana_told(packets: &[Packet]) -> Vec<u16> {
+pub(super) fn mana_told(packets: &[Packet]) -> Vec<u16> {
     packets
         .iter()
         .map(Packet::as_bytes)
@@ -265,6 +265,24 @@ fn assert_paid_before_the_level_and_refilled_after(packets: &[Packet], max_mana:
         "{echoes} echoes, {paid:?}"
     );
     assert_eq!(mana_told(after), [max_mana]);
+}
+
+/// One Energy Ball fells the monster, so every echo but that of the killing one answers a reported miss.
+fn assert_no_cast_reached_the_dead_monster(packets: &[Packet], [high, low]: [u8; 2]) {
+    let is_death = |packet: &Packet| packet.code() == 0x17;
+    assert_eq!(
+        packets.iter().filter(|packet| is_death(packet)).count(),
+        1,
+        "{packets:?}"
+    );
+    let (alive, dead) = packets.split_at(packets.iter().position(is_death).expect("a death"));
+    let echoes = |part: &[Packet]| part.iter().filter(|packet| packet.code() == 0x19).count();
+    let missed = [0xd7, high, low, 0, 0];
+    let misses = alive
+        .iter()
+        .filter(|packet| packet.as_bytes().get(2..7) == Some(&missed[..]))
+        .count();
+    assert_eq!((echoes(alive), echoes(dead)), (misses + 1, 0), "{packets:?}");
 }
 
 async fn character_skills(pool: &PgPool) -> Vec<(i16, String)> {
@@ -298,10 +316,11 @@ async fn a_kill_by_a_skill_raises_one_level_that_is_saved_and_keeps_the_skill(po
     // Each level of a dark wizard adds 2 mana.
     assert_eq!(levels, [(2, 4002)]);
     assert_paid_before_the_level_and_refilled_after(&before, 4002);
+    assert_no_cast_reached_the_dead_monster(&before, [high, low]);
     assert!(gained.experience > 0 && gained.damage > 0, "{gained:?}");
     wizard
         .client
-        .expect_none_of(&[0x16, 0xf3], Duration::from_millis(300))
+        .expect_none_of(&[0x16, 0x19, 0x27, 0xf3], Duration::from_millis(400))
         .await;
     let saved = tokio::time::timeout(WAIT, async {
         while stored(&pool).await != (2, 100, 5) {

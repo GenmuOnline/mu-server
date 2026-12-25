@@ -3,10 +3,12 @@
 use std::time::Duration;
 
 use protocol::Packet;
+use protocol::profiles::custom_1_02_09::game::LevelUp;
 use sqlx::PgPool;
 
 use crate::attack::{arrivals, attack, next, still_monster};
 use crate::characters::Generation;
+use crate::experience::{mana_told, until_experience};
 use crate::login::start;
 use crate::program::Running;
 use crate::skills::items_without_the_scroll;
@@ -23,14 +25,19 @@ const EAST: u8 = 3;
 /// A monster that stays put and that every skill hits for its full damage.
 async fn soft_monster(pool: &PgPool) {
     still_monster(pool).await;
+    // More than the casts of a test can take.
+    soft_monster_with_life(pool, 30000).await;
+}
+
+/// Leaves the monsters already published without defense or evasion, with this life.
+async fn soft_monster_with_life(pool: &PgPool, life: u32) {
     let database = database_of(pool).await;
     let catalog = database.population("season-1", None).await.unwrap().unwrap();
     let mut monsters = catalog.monsters.clone();
     for (field, value) in [
         (r#""defense": ?\d+"#, r#""defense":0"#),
         (r#""evasion": ?\d+"#, r#""evasion":0"#),
-        // More than the casts of a test can take.
-        (r#""life": ?\d+"#, r#""life":30000"#),
+        (r#""life": ?\d+"#, &format!(r#""life":{life}"#)),
     ] {
         let field = regex::Regex::new(field).unwrap();
         monsters = field.replace_all(&monsters, value).into_owned();
@@ -126,6 +133,37 @@ async fn energy_ball_hurts_the_monster_costs_mana_and_is_shown(pool: PgPool) {
         assert_eq!(&mana.as_bytes()[4..6], &left.to_be_bytes());
         assert_eq!(next(&mut scene.watcher.client, 0x19).await.as_bytes(), echo);
     }
+}
+
+#[sqlx::test]
+async fn a_monster_felled_by_a_skill_costs_one_cast_and_gives_one_reward(pool: PgPool) {
+    seed_wizard(&pool, OPEN_CELL).await;
+    soft_monster_with_life(&pool, 1).await;
+    let running = start(&pool, "cast-kill", "", delay_resources).await;
+    let mut scene = scene(running).await;
+
+    scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
+    let (before, reward) = until_experience(&mut scene.caster).await;
+
+    let levels: Vec<_> = before
+        .iter()
+        .filter_map(|packet| LevelUp::read(packet).unwrap())
+        .collect();
+    let [level] = &levels[..] else {
+        panic!("one level: {before:?}");
+    };
+    assert_eq!(level.level, 2);
+    let count = |code: u8| before.iter().filter(|packet| packet.code() == code).count();
+    assert_eq!((count(0x19), count(0x17)), (1, 1), "{before:?}");
+    // Counted from the echo, past whatever the entry still had to tell.
+    let echo = before.iter().position(|packet| packet.code() == 0x19).expect("an echo");
+    assert_eq!(mana_told(&before[echo..]), [399, level.max_mana]);
+    assert!(reward.experience > 0, "{reward:?}");
+    scene
+        .caster
+        .client
+        .expect_none_of(&[0x16, 0x17, 0x19, 0x27, 0xf3], Duration::from_millis(400))
+        .await;
 }
 
 #[sqlx::test]
