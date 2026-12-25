@@ -326,6 +326,13 @@ pub(super) fn kills_in(facts: &[Fact]) -> impl Iterator<Item = Kill> {
     })
 }
 
+/// The level the character has, even while its attributes are still being recalculated.
+pub(super) fn level_in(clients: &BTreeMap<PlayerId, Client>, world: &World, player: PlayerId) -> Option<u16> {
+    let combat = clients.get(&player)?.combat.as_ref()?;
+    let progress = world.progress(player);
+    Some(progress.map_or(combat.attributes().level, |progress| progress.level))
+}
+
 impl Simulation {
     /// Applies the proposals that arrived and tells their recipients.
     pub(super) fn settle_experience(&mut self) {
@@ -429,11 +436,8 @@ impl Simulation {
         });
     }
 
-    /// The level the character has, even while its attributes are still being recalculated.
     pub(super) fn level_of(&self, player: PlayerId) -> Option<u16> {
-        let combat = self.clients.get(&player)?.combat.as_ref()?;
-        let progress = self.world.progress(player);
-        Some(progress.map_or(combat.attributes().level, |progress| progress.level))
+        level_in(&self.clients, &self.world, player)
     }
 
     fn participant(&self, player: PlayerId) -> Option<Participant> {

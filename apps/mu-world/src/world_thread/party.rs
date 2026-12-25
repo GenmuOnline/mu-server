@@ -1,11 +1,13 @@
 //! Parties on the world thread: who may ask whom, and who is told what changed.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use game::PlayerId;
 use game::party::{Answer, Answered, Departure, Invitation, PartyRefusal, PartySlots, Reach};
+use game::{PlayerId, World};
 use runtime::Outbox;
 
+use super::experience::level_in;
 use super::{Attachment, Client, Simulation, ToWorld, WorldHandle};
 
 mod messages;
@@ -164,37 +166,41 @@ impl Simulation {
         };
         let reach = self.reach(inviter, invitee);
         let invitation = Invitation { inviter, invitee };
-        // Taken out so that levels can be read while it changes.
-        let Some(mut parties) = self.parties.take() else {
+        let Some(parties) = &mut self.parties else {
             return self.party_result(inviter, DENIED);
         };
-        let invited = parties.invite(invitation, reach, |player| self.party_level(player), now);
-        if let Err(refusal) = invited {
+        let level = |player| party_level(&self.clients, &self.world, player);
+        if let Err(refusal) = parties.invite(invitation, reach, level, now) {
             if let Some(code) = refusal_code(refusal) {
                 self.party_result(inviter, code);
             }
         } else if !self.party_invitation(invitee, inviter) {
-            parties.cancel_invitation(inviter);
+            if let Some(parties) = &mut self.parties {
+                parties.cancel_invitation(inviter);
+            }
             self.party_result(inviter, UNAVAILABLE);
         }
-        self.parties = Some(parties);
     }
 
     fn answer_party(&mut self, invitee: PlayerId, number: u16, accept: bool, now: Duration) {
-        let Some(mut parties) = self.parties.take() else {
+        let Some(invitation) = self.invitation_from(invitee, number) else {
             return;
         };
-        // An answer naming anyone else leaves the pending invitation alone.
-        let pending = parties.invitation_of(invitee).filter(|pending| {
-            let inviter = self.clients.get(&pending.inviter);
-            pending.invitee == invitee && inviter.is_some_and(|client| client.index.number() == number)
-        });
-        if let Some(invitation) = pending {
-            let answer = self.party_answer(invitation, accept);
-            let answered = parties.answer(invitation, answer, |player| self.party_level(player), now);
-            self.tell_answer(invitation, answered, parties.slots_of(invitation.inviter));
-        }
-        self.parties = Some(parties);
+        let answer = self.party_answer(invitation, accept);
+        let Some(parties) = &mut self.parties else {
+            return;
+        };
+        let level = |player| party_level(&self.clients, &self.world, player);
+        let answered = parties.answer(invitation, answer, level, now);
+        let current = parties.slots_of(invitation.inviter);
+        self.tell_answer(invitation, answered, current);
+    }
+
+    /// The invitation waiting for `invitee`, unless the answer names someone else and so leaves it alone.
+    fn invitation_from(&self, invitee: PlayerId, number: u16) -> Option<Invitation> {
+        let pending = self.parties.as_ref()?.invitation_of(invitee)?;
+        let inviter = self.clients.get(&pending.inviter)?;
+        (pending.invitee == invitee && inviter.index.number() == number).then_some(pending)
     }
 
     fn party_answer(&self, Invitation { inviter, invitee }: Invitation, accept: bool) -> Answer {
@@ -225,21 +231,13 @@ impl Simulation {
                 }
             }
             // The inviter only learns that its invitation is over.
-            Err(PartyRefusal::Unavailable) => {
-                self.party_result(invitation.inviter, BUSY);
-                self.party_result(invitation.invitee, UNAVAILABLE);
-            }
             Err(refusal) => {
                 if let Some(code) = refusal_code(refusal) {
+                    self.party_result(invitation.inviter, BUSY);
                     self.party_result(invitation.invitee, code);
                 }
             }
         }
-    }
-
-    fn party_level(&self, player: PlayerId) -> u16 {
-        // Only a player without a character has no level.
-        self.level_of(player).unwrap_or(1)
     }
 
     fn leave_party_place(&mut self, player: PlayerId, place: u8) {
@@ -296,6 +294,11 @@ impl Simulation {
             self.party_list(member, Some(slots));
         }
     }
+}
+
+fn party_level(clients: &BTreeMap<PlayerId, Client>, world: &World, player: PlayerId) -> u16 {
+    // Only a player without a character has no level.
+    level_in(clients, world, player).unwrap_or(1)
 }
 
 fn refusal_code(refusal: PartyRefusal) -> Option<u8> {
