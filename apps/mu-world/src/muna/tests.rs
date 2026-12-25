@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use content::{ClassData, Generation, MunaLimits, MunaModule, MunaSettings, load_for_world};
 use game::items::OptionKind;
@@ -348,12 +350,18 @@ fn a_hard_linked_module_is_refused_before_it_is_read_again() {
 fn the_host_checks_count_against_the_preparation_deadline() {
     let modules = Modules::new(&[("welcome", FESTIVAL)]);
     let mut limited = settings(&["welcome"]);
-    limited.limits.timeout_ms = NonZeroU64::new(1_000).expect("positive");
-    let prepared = super::prepare(&modules.0, &base(), &limited).expect("in time");
-    std::thread::sleep(std::time::Duration::from_millis(1_000));
+    limited.limits.timeout_ms = NonZeroU64::new(60_000).expect("positive");
+    let limit = Duration::from_secs(60);
+    let before = Instant::now();
+    let mut prepared = super::prepare(&modules.0, &base(), &limited).expect("in time");
+    let after = Instant::now();
+    let deadline = prepared.deadline.as_mut().expect("modules ran under a deadline");
+    assert!((before + limit..=after + limit).contains(&deadline.at));
+    // Expires the deadline as slow host checks would, without waiting for it.
+    deadline.at = Instant::now();
     let error = prepared.in_time().expect_err("the checks ended late").to_string();
     assert!(error.contains("world-settings.toml: time limit exceeded"), "{error}");
-    assert!(error.contains("muna.limits.timeout_ms = 1000"), "{error}");
+    assert!(error.contains("muna.limits.timeout_ms = 60000"), "{error}");
 }
 
 #[test]
@@ -383,7 +391,13 @@ fn a_module_that_never_ends_is_stopped_at_the_preparation_deadline() {
     let modules = Modules::new(&[("welcome", "MUna.on_starter(function() while true do end end)")]);
     let mut limited = settings(&["welcome"]);
     limited.limits.timeout_ms = NonZeroU64::new(100).expect("positive");
-    let error = modules.prepare(&limited).expect_err("an endless module");
+    let (finished, result) = mpsc::channel();
+    // The test must be able to time out even if preparation never returns.
+    std::thread::spawn(move || finished.send(modules.prepare(&limited)));
+    let error = result
+        .recv_timeout(Duration::from_secs(10))
+        .expect("preparation must finish within the outer timeout")
+        .expect_err("an endless module");
     assert!(error.contains("muna.limits.timeout_ms"), "{error}");
 }
 
