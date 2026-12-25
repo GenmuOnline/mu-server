@@ -174,7 +174,7 @@ impl Map {
     pub(super) fn hunt(&mut self, key: u16, monster: &mut Monster, turn: &mut Turn<'_>) {
         let owner = self.summons.get(&key).copied();
         if let Some(owner) = owner.filter(|&owner| self.left_behind(key, owner, turn.rules.summon.leash_cells)) {
-            self.bring_back(key, monster, owner, turn.facts);
+            self.bring_back(key, monster, owner, turn);
             return;
         }
         // As in 1.02i, a due message is handled before the monster's wait is looked at.
@@ -204,8 +204,9 @@ impl Map {
             Some(&owner) => self.prey_of_summon(monster.hunt.kind.view_range, owner),
             None => self.seen_by(key),
         };
-        // A quarry already chosen stays a candidate wherever it was found.
-        if seen.iter().all(|candidate| Some(candidate.quarry) != target) {
+        // Only a summon keeps a quarry out of its view, since its elf may have pointed it there.
+        let pointed = self.summons.contains_key(&key);
+        if pointed && seen.iter().all(|candidate| Some(candidate.quarry) != target) {
             seen.extend(target.and_then(|quarry| self.candidate(quarry)));
         }
         seen.retain(|candidate| !monster.hunt.refuge.shelters(candidate.quarry));
@@ -224,7 +225,7 @@ impl Map {
     }
 
     /// Puts a summon back beside its owner, forgetting what it was doing.
-    fn bring_back(&mut self, key: u16, monster: &mut Monster, owner: PlayerId, facts: &mut Vec<Fact>) {
+    fn bring_back(&mut self, key: u16, monster: &mut Monster, owner: PlayerId, turn: &mut Turn<'_>) {
         let Some(at) = self.players.get(owner).map(|owner| owner.cell) else {
             return;
         };
@@ -233,8 +234,10 @@ impl Map {
         };
         monster.hunt.forget();
         monster.routine.path.clear();
-        self.withdraw(key, facts);
-        self.put_beside(sighting, at, facts);
+        // A blow ordered at the cell it leaves does not follow it.
+        turn.clashes.retain(|&(_, victim)| victim != sighting.monster);
+        self.withdraw(key, turn.facts);
+        self.put_beside(sighting, at, turn.facts);
     }
 
     /// Stands a summon one cell east of its owner, as 1.02i does without looking at the terrain.

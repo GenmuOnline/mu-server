@@ -367,6 +367,10 @@ impl Map {
 
     /// Takes a monster off the map without a death.
     pub(super) fn withdraw(&mut self, key: u16, facts: &mut Vec<Fact>) {
+        // Its watchers are found from its cell, which a number off the map does not have.
+        if !self.monsters.contains_key(&key) {
+            return;
+        }
         let viewers = self.monster_watchers(key);
         if let Some(gone) = self.monsters.remove(&key) {
             self.walking.remove(&key);

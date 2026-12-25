@@ -1111,6 +1111,71 @@ fn monsters_notice_and_attack_a_summon_that_has_not_struck() {
     assert!(!struck_the_elf);
 }
 
+/// One wild monster right below the summon.
+fn beside_the_summon(marks: &[(Cell, u8)]) -> Arena {
+    let den = Den {
+        at: cell(99, 102),
+        count: 1,
+    };
+    Arena::new(marks, &[den], species())
+}
+
+#[test]
+fn a_blow_ordered_before_the_summon_returns_to_its_elf_misses_it() {
+    let mut arena = beside_the_summon(&[(cell(115, 101), SAFE)]);
+    let summon = arena.call();
+    // The wild monster notices the summon; its blow is due on the next decision.
+    arena.run(500);
+    arena.facts.clear();
+    arena.place_elf(MAP, cell(114, 101));
+
+    arena.run(500);
+
+    let swung = arena
+        .facts
+        .iter()
+        .any(|fact| matches!(fact, Fact::MonsterAttacked { .. }));
+    assert!(swung, "no blow was ordered: {:?}", arena.facts);
+    assert_eq!(arena.seen(summon).expect("in view").cell, cell(115, 101));
+    assert!(arena.life_reports().is_empty(), "{:?}", arena.facts);
+}
+
+#[test]
+fn a_monster_lets_go_of_a_summon_whose_elf_left_its_view() {
+    let mut arena = beside_the_summon(&[]);
+    // A leash long enough for the summon to stay while its elf goes out of view.
+    arena.world.set_monster_rules(with_summon(SummonRules {
+        leash_cells: NonZeroU8::new(40).expect("cells"),
+        ..summon_rules()
+    }));
+    let watcher = enter(&mut arena.world, "Watcher", MAP, cell(99, 104), &mut arena.facts);
+    arena.world.set_game_master(watcher, true);
+    arena.call();
+    arena.run(1_000);
+    assert!(
+        arena.life_reports().iter().any(|&percent| percent < 100),
+        "never struck"
+    );
+    arena.place_elf(MAP, cell(130, 101));
+    arena.facts.clear();
+
+    arena.run(5_000);
+
+    assert!(arena.life_reports().is_empty(), "{:?}", arena.facts);
+}
+
+#[test]
+fn nothing_is_summoned_while_the_connection_is_lost() {
+    let mut arena = Arena::empty();
+    arena.world.set_connected(arena.elf, false);
+
+    let outcome = arena.cast(arena.elf, GOBLIN);
+
+    assert_eq!(outcome, Err(SummonRefusal::CannotCommand));
+    assert_eq!((arena.world.summon_of(arena.elf), arena.mana), (None, 1000));
+    assert!(arena.world.monster_sightings(arena.elf).is_empty());
+}
+
 #[test]
 fn a_dead_summon_leaves_nothing_and_never_returns() {
     let mut kinds = species();

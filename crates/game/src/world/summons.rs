@@ -58,6 +58,9 @@ pub enum SummonRefusal {
     /// What would also refuse any other skill.
     #[error(transparent)]
     Cast(#[from] CastRefusal),
+    /// The player is dead, absent or without a connection.
+    #[error("the player cannot command a summon")]
+    CannotCommand,
     /// The skill brings no monster.
     #[error("the skill summons nothing")]
     NotASummon,
@@ -204,6 +207,9 @@ impl World {
     ) -> Result<Admitted<'a>, SummonRefusal> {
         if !caster.attacker.alive {
             return Err(CastRefusal::Attack(AttackRefusal::AttackerDead).into());
+        }
+        if !self.commands(order.player) {
+            return Err(SummonRefusal::CannotCommand);
         }
         let skill = caster.held(order.skill)?;
         let SkillAction::Summon { monster } = &skill.action else {
