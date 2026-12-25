@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use game::KillRates;
+use game::{ExactDecimal, KillRates};
 use tracing::{info, warn};
 
 pub(super) const UNCHANGED: &str = "the file is good; the reward rates did not change";
@@ -68,22 +68,9 @@ fn decimals(rates: KillRates) -> [String; 3] {
     .map(decimal)
 }
 
-/// The shortest decimal that reads back as `value`; between two as close, the one ending in an even digit.
 fn decimal(value: f64) -> String {
-    // Adding zero turns a negative zero into the plain one.
-    let value = value + 0.0;
-    let shortest = format!("{value:?}");
-    let nearest = if let Some((mantissa, _)) = shortest.split_once('e') {
-        let digits = mantissa.chars().filter(char::is_ascii_digit).count();
-        format!("{value:.precision$e}", precision = digits.saturating_sub(1))
-    } else {
-        let decimals = shortest.split_once('.').map_or(0, |(_, fraction)| fraction.len());
-        format!("{value:.decimals$}")
-    };
-    let same = nearest
-        .parse::<f64>()
-        .is_ok_and(|read| read.to_bits() == value.to_bits());
-    if same { nearest } else { shortest }
+    // Rates are finite and never negative, so the plain writing is never needed.
+    ExactDecimal::canonical(value).map_or_else(|| value.to_string(), |decimal| decimal.to_string())
 }
 
 #[cfg(test)]
@@ -99,12 +86,14 @@ mod tests {
             (0.0, "0.0"),
             (-0.0, "0.0"),
             (0.1, "0.1"),
+            (1e16, "10000000000000000.0"),
+            (1e-5, "0.00001"),
             (0.428_571_428_571_428_55, "0.42857142857142855"),
             // Both decimals ending in 2 and 3 are as close to two to the minus twenty five.
             (2.0_f64.powi(-25), "2.9802322387695312e-8"),
-            (1e300, "1e300"),
         ] {
             assert_eq!(decimal(value), text);
         }
+        assert_eq!(decimal(1e300), format!("1{}.0", "0".repeat(300)));
     }
 }

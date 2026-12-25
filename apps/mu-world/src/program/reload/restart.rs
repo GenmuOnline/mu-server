@@ -117,7 +117,9 @@ fn changes_modality(start: &Snapshot, read: &Snapshot) -> bool {
             config.vaults.withdrawal_fee_zen.is_some(),
         )
     };
+    let first_points = start.config.stat_points_module.is_none() && read.config.stat_points_module.is_some();
     start.has_muna != read.has_muna
+        || first_points
         || moves(&start.config) != moves(&read.config)
         || fee(&start.config) != fee(&read.config)
 }

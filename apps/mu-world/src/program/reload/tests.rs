@@ -198,14 +198,22 @@ fn a_reload_prepares_the_points_table_again() -> TestResult {
 }
 
 #[test]
-fn a_points_module_added_while_running_waits_for_a_restart_unrun() -> TestResult {
+fn a_points_module_added_while_running_keeps_everything_for_a_restart() -> TestResult {
     let folder = Folder::new("mu-reload-points-added")?;
     let PreparedWorld { startup, .. } = PreparedWorld::of(&folder.config()?)?;
     let world = folder.read("world.toml")?;
     folder.write("world.toml", &(world + POINTS_SECTION))?;
     folder.write(POINTS_RULE, "error('must not run')")?;
+    let profile = "generation/profiles/repack-1.02i.toml";
+    let rates = folder.read(profile)?;
+    let raised = rates.replace("monster_multiplier = 1000.0", "monster_multiplier = 2000.0");
+    assert_ne!(raised, rates);
+    folder.write(profile, &raised)?;
 
-    assert_eq!(points_read(&startup)?, (Some(5), vec!["stat_points_module"]));
+    let Reading::Kept(restart) = read::read(&startup)? else {
+        return Err("everything kept".into());
+    };
+    assert_eq!(restart.names, ["stat_points_module"]);
     Ok(())
 }
 
