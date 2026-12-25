@@ -2206,6 +2206,31 @@ impl SkillAttack {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillCancelled {
+    pub skill: u8,
+    pub key: u16,
+}
+
+impl SkillCancelled {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("SkillCancelled", Kind::C1, 6, 0x1b, None);
+        writer.u8(3, self.skill);
+        writer.u16_be(4, self.key);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x1b, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "SkillCancelled", 6)?;
+        let skill = reader.u8(3);
+        let key = reader.u16_be(4);
+        Ok(Some(Self { skill, key }))
+    }
+}
+
 pub use super::skill_list::SkillList;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
