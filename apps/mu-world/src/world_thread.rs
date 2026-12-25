@@ -909,7 +909,7 @@ struct Connection {
     changed_map_at: u64,
     /// When that move happened, against the arrival of what waits to be cast.
     left_map: Option<Instant>,
-    /// When its character became what others can name: on connecting, standing up or changing map.
+    /// When its character became what others can name: on going online, standing up or changing map.
     renewed: Instant,
     interaction: Option<NpcInteraction>,
     vault_selecting: bool,
@@ -1597,11 +1597,11 @@ impl Simulation {
             return;
         }
         let mut queued = QueuedCast::admit(&self.world, request).armed(arming);
-        // A support meant the receiver as they were when it was asked, however late it is admitted.
+        // A support meant caster and receiver as they were when asked, however late it is admitted.
         let received = queued.received;
         queued.receiver = queued
             .receiver
-            .filter(|named| !self.renewed_since(named.player, received));
+            .filter(|named| !self.renewed_since(player, received) && !self.renewed_since(named.player, received));
         self.queue_movement(player, Movement::Cast(queued), Some(index));
     }
 
@@ -1693,6 +1693,7 @@ impl Simulation {
             self.world.leave(player, &mut Vec::new());
             return;
         }
+        connection.renewed = Instant::now();
         self.world.set_game_master(player, game_master);
         self.movements.connect(
             player,
@@ -1768,7 +1769,7 @@ impl Simulation {
     fn reattach(
         &mut self,
         player: PlayerId,
-        connection: Connection,
+        mut connection: Connection,
         introduce: Introduction<Reentry>,
         attached: oneshot::Sender<PlayerPosition>,
     ) -> bool {
@@ -1788,6 +1789,7 @@ impl Simulation {
         if !introduce(Reentry { position, combat }, &connection.outbox) {
             return false;
         }
+        connection.renewed = Instant::now();
         self.movements.connect(
             player,
             connection.index,
